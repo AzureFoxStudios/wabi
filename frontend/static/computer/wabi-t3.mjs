@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { asObject, chooseDispatch, Desk, effortIn, effortNow, effortOf, limitsText, noOrders, readLimits, setEffort, webLink, withEffort } from './dispatch.mjs';
-import { chooseShown, everyChat, newestFirst, RUNNING, Shown, written } from './chats.mjs';
+import { asked, chooseShown, everyChat, newestFirst, RUNNING, Shown, shows, written } from './chats.mjs';
 
 const FILE = process.env.WABI_T3_STATE || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wabi-t3', 'state.json');
 const SHOWN = new Shown(join(dirname(FILE), 'shown.json'));
@@ -244,6 +244,10 @@ export class Bridge {
 		const { state } = this;
 		const [, command, rest = ''] = text.match(/^!(new|stop|status|limits|effort|model|help|chats|open|back)\b\s*([\s\S]*)$/i) ?? [];
 		const word = command?.toLowerCase();
+		if (state.look && !this.may({ projectId: state.look.project, env: state.look.env })) {
+			state.look = null; save(state);
+			if (!['chats', 'open', 'back', 'help', 'limits'].includes(word)) return this.say('The chat you were reading is not shown in Wabi any more. You are back in your own chat with me. I sent nothing, so please write it again if it was for me.');
+		}
 		// Nothing meant for another chat may end up in the person's own.
 		if (state.look && (!word || word === 'stop' || word === 'new')) return this.say(`You are reading “${state.look.title}”. I cannot write into other chats yet, so I sent nothing. Do it in T3 Code, or send !back first if it was for your own chat with me.`);
 		switch (word) {
@@ -376,16 +380,21 @@ export class Bridge {
 		return { selection, option, level: wanted ?? effortNow(selection, option) };
 	}
 
-	/** Every chat that is not put away, on this computer and on those linked to it in T3 Code. Those that wait for the person come first. */
+	/** Whether the person chose on this computer that Wabi may show it. */
+	may(thread) { return shows(SHOWN.read().show, thread); }
+	/** Every chat that is not put away and whose project may show, on this computer and on those linked to it in T3 Code. Those that wait for the person come first. */
 	async chats(search) {
 		const { state } = this;
-		const { threads, away } = await everyChat(this.t3, SignedOut, { search });
+		const { show } = SHOWN.read();
+		if (!show) return this.say(`This computer shows none of its chats in Wabi. To change that, run this on it: ${RUN} show`);
+		const { threads, off } = await everyChat(this.t3, SignedOut, { search });
+		const away = off.filter(({ env }) => asked(show, env)).map(({ on }) => on);
 		const missing = away.length ? `\n${away.map(plain).join(' and ')} ${away.length === 1 ? 'does' : 'do'} not answer, so the chats there are missing here.` : '';
-		const found = threads.sort(newestFirst);
+		const found = threads.filter((thread) => shows(show, thread) || (!thread.env && thread.threadId === state.thread)).sort(newestFirst);
 		const shown = found.slice(0, 60);
 		if (!shown.length) return this.say(search ? `No chat has “${search.slice(0, 200)}” in its name.${missing}` : `There is no chat in T3 Code that is still open.${missing}`);
 		// The numbers stay those of this list until the next one is asked for.
-		state.list = shown.map((thread) => ({ id: thread.threadId, title: plain(thread.title), ...(thread.env ? { env: thread.env } : {}) })); save(state);
+		state.list = shown.map((thread) => ({ id: thread.threadId, title: plain(thread.title), project: thread.projectId, ...(thread.env ? { env: thread.env } : {}) })); save(state);
 		const waiting = found.filter((thread) => thread.waitingForInput).length;
 		this.say(`${waiting ? `${waiting} ${waiting === 1 ? 'waits' : 'wait'} for you.` : 'None waits for you.'} Read one with !open and its number.\n\n${shown.map((thread, n) => `${n + 1}. ${plain(thread.title).slice(0, 90)} · ${doing(thread)}${thread.on ? ` · on ${plain(thread.on)}` : ''}${!thread.env && thread.threadId === state.thread ? ' · your own chat with me' : ''}`).join('\n')}${found.length > shown.length ? `\nAnd ${found.length - shown.length} more. !chats with a word behind it searches the names.` : ''}${missing}`);
 	}
@@ -397,9 +406,13 @@ export class Bridge {
 		if (!wanted) return this.say(state.list ? `Write !open and a number from 1 to ${state.list.length}. !chats shows the list.` : 'Send !chats first. Then !open and a number from that list.');
 		const threadId = wanted.id, own = !wanted.env && threadId === state.thread;
 		const place = wanted.env ? { environmentId: wanted.env } : {};
+		const hidden = 'That chat is not shown in Wabi: its project was left out on your computer. You are in your own chat with me.';
+		if (!own && !this.may({ projectId: wanted.project, env: wanted.env })) return this.say(hidden);
 		// Before it is read: what is written next must not go to the person's own chat when this fails.
 		state.look = own ? null : wanted; save(state);
 		const { thread, items } = await this.t3.tool('t3_thread_read', { threadId, ...place, limit: 60, maxCharsPerItem: 20_000 });
+		// It may have moved to another project since the list.
+		if (!own && !this.may({ projectId: thread.projectId, env: wanted.env })) { state.look = null; save(state); return this.say(hidden); }
 		const title = plain(thread.title);
 		const words = items.filter((item) => item.text?.trim() && written(item)).sort((a, b) => a.position - b.position);
 		const told = words.filter((item) => item.type === 'user_message').at(-1);

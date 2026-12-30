@@ -54,7 +54,7 @@ export async function everyChat(t3, SignedOut, { search, projects = false } = {}
 			off.push({ env: link.environmentId, on: plain(link.label) });
 		}
 	}
-	return { off, away: off.map(({ on }) => on), threads: all.filter((thread) => thread.relationshipToParent !== 'subagent' && !thread.movedTo && (thread.waitingForInput || !(thread.settledAt || thread.snoozedUntil))) };
+	return { off, threads: all.filter((thread) => thread.relationshipToParent !== 'subagent' && !thread.movedTo && (thread.waitingForInput || !(thread.settledAt || thread.snoozedUntil))) };
 }
 export const rank = (thread) => thread.waitingForInput ? 0 : RUNNING.has(thread.status) || thread.status === 'waiting' ? 1 : 2;
 export const newestFirst = (a, b) => rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
@@ -62,6 +62,9 @@ export const newestFirst = (a, b) => rank(a) - rank(b) || Date.parse(b.updatedAt
 const doing = (thread) => thread.waitingForInput ? 'asks' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'background' : thread.status === 'failed' ? 'failed' : 'finished';
 /** Whether the person chose this project on this computer. A project of the same number on another machine is another one. */
 export const shows = (show, thread) => show === 'all' || (Array.isArray(show) && show.some((project) => project.id === thread.projectId && (project.env ?? null) === (thread.env ?? null)));
+
+/** A machine without a chosen project is none of Wabi's business, not even that it is away. */
+export const asked = (show, env) => show === 'all' || (Array.isArray(show) && show.some((project) => project.env === env));
 
 /** What the person chose, in a file of its own: `show` changes it while the program runs, and the program must not write over it. */
 export class Shown {
@@ -100,7 +103,7 @@ export class Reader {
 				for (const { env } of threads) if (env) this.heard.set(env, this.lookedAt);
 				const patient = new Set(off.filter(({ env }) => Date.now() - (this.heard.get(env) ?? 0) < GRACE).map(({ env }) => env));
 				threads.push(...[...this.rows.values()].map(({ thread }) => thread).filter(({ env }) => patient.has(env)));
-				this.away = off.filter(({ env }) => !patient.has(env)).map(({ on }) => on);
+				this.away = off.filter(({ env }) => !patient.has(env) && asked(this.show, env)).map(({ on }) => on);
 				let room = NAMES;
 				const all = threads.filter((thread) => shows(this.show, thread)).sort(newestFirst);
 				this.rows = new Map(all.slice(0, MOST).map((thread) => {
@@ -243,7 +246,7 @@ export async function chooseShown(shown, t3, SignedOut, ask) {
 		const there = await within(t3.tool('t3_project_list', { environmentId: link.environmentId }), 8000).catch((error) => { if (error instanceof SignedOut) throw error; return null; });
 		projects.push(...(there?.projects ?? []).filter((project) => !project.archivedAt && !project.deletedAt).map((project) => ({ id: project.id, title: project.title, env: link.environmentId, on: plain(link.label) })));
 	}
-	console.log('\nWabi can show you your T3 Code chats in your DMs, to read. Nobody else there sees them, and no AI. Names and the chat you have open go through the Wabi server without being saved; whoever runs that server could read along. (What you fetch yourself with !chats and !open in your private chat is apart from this.)');
+	console.log('\nWabi can show you your T3 Code chats in your DMs, to read. Nobody else there sees them, and no AI. Names and the chat you have open go through the Wabi server without being saved; whoever runs that server could read along. The same choice holds for !chats and !open in your private chat, and what you open there stays in that chat.');
 	projects.forEach((project, n) => console.log(`${n + 1}. ${project.title}${project.on ? `  (on ${project.on})` : ''}`));
 	let show;
 	for (;;) {
