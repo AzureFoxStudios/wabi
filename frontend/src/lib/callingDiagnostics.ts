@@ -30,7 +30,8 @@ export function resetCallConnectionDiagnostics(state: ConnectionLifecycleState =
 		updatedAt: null,
 		packetsSent: null,
 		packetsReceived: null,
-		source: null
+		source: null,
+		throughHelper: null
 	});
 }
 
@@ -90,6 +91,30 @@ async function applyAdaptiveVideoQualityTier(nextTier: VideoQualityTier): Promis
 	}
 }
 
+type CandidatePair = RTCStats & { currentRoundTripTime?: number; localCandidateId?: string; remoteCandidateId?: string };
+
+/** The pair of addresses this connection uses now. */
+function selectedPairOf(stats: RTCStatsReport): CandidatePair | null {
+	let selected: CandidatePair | null = null;
+	let nominated: CandidatePair | null = null;
+	for (const report of stats.values()) {
+		if (report.type === 'transport') selected = stats.get(report.selectedCandidatePairId) ?? selected;
+		if (report.type !== 'candidate-pair' || report.state !== 'succeeded') continue;
+		// Firefox marks the pair itself, and can nominate several that it does not use.
+		if (report.selected) selected ??= report;
+		if (report.nominated) nominated = report;
+	}
+	return selected ?? nominated;
+}
+
+/** Whether a call helper carries this connection: a relay address at either end is enough. */
+function goesThroughHelper(stats: RTCStatsReport): boolean | null {
+	const pair = selectedPairOf(stats);
+	const ends = [pair?.localCandidateId, pair?.remoteCandidateId].map((id) => id && stats.get(id)?.candidateType);
+	if (ends.includes('relay')) return true;
+	return ends.every(Boolean) ? false : null;
+}
+
 async function sampleCallConnectionDiagnostics(): Promise<void> {
 	try {
 		const callStates = getCallStates();
@@ -106,8 +131,12 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			return;
 		}
 
-		const preferredState = callStates.find((state) => state.pc.connectionState === 'connected') || callStates[0];
-		const stats = await preferredState.pc.getStats();
+		const connected = callStates.filter((state) => state.pc.connectionState === 'connected');
+		const reports = await Promise.all((connected.length ? connected : callStates.slice(0, 1)).map((state) => state.pc.getStats()));
+		// The numbers are those of one connection. Which way it goes is asked of each: in a group one
+		// person can be behind a call helper and the others not.
+		const stats = reports[0];
+		const helped = reports.map(goesThroughHelper);
 
 		let pingMs: number | null = null;
 		let jitterMs: number | null = null;
@@ -121,41 +150,8 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 		let packetsReceived = 0;
 		let packetsLostInbound = 0;
 
-		let selectedPair: RTCStats | null = null;
-		stats.forEach((report) => {
-			if (report.type === 'transport') {
-				const selectedCandidatePairId = (report as RTCTransportStats).selectedCandidatePairId;
-				if (selectedCandidatePairId) {
-					const pair = stats.get(selectedCandidatePairId);
-					if (pair) {
-						selectedPair = pair;
-					}
-				}
-			}
-		});
-
-		if (!selectedPair) {
-			stats.forEach((report) => {
-				if (report.type === 'candidate-pair') {
-					const pair = report as RTCStats & {
-						selected?: boolean;
-						nominated?: boolean;
-						state?: string;
-						currentRoundTripTime?: number;
-					};
-					if ((pair.selected || pair.nominated) && pair.state === 'succeeded') {
-						selectedPair = report;
-					}
-				}
-			});
-		}
-
-		if (selectedPair) {
-			const pair = selectedPair as RTCStats & { currentRoundTripTime?: number };
-			if (typeof pair.currentRoundTripTime === 'number') {
-				pingMs = pair.currentRoundTripTime * 1000;
-			}
-		}
+		const selectedPair = selectedPairOf(stats);
+		if (typeof selectedPair?.currentRoundTripTime === 'number') pingMs = selectedPair.currentRoundTripTime * 1000;
 
 		stats.forEach((report) => {
 			if (report.type === 'outbound-rtp') {
@@ -219,7 +215,8 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			updatedAt: now,
 			packetsSent,
 			packetsReceived,
-			source: 'webrtc'
+			source: 'webrtc',
+			throughHelper: helped.includes(true) || (helped.includes(null) ? null : false)
 		});
 
 		const nextTier = getVideoQualityTierForNetwork(jitterMs, outboundPacketLossPct, inboundPacketLossPct);
