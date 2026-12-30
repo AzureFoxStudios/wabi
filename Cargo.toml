@@ -37,8 +37,6 @@ incremental = false
 [profile.dev.package]
 bcrypt.opt-level = 3
 blowfish.opt-level = 3
-argon2.opt-level = 3
-blake2.opt-level = 3
 
 [profile.test]
 incremental = false

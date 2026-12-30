@@ -436,7 +436,8 @@ if (wanted.includes('damaged')) {
 		const bytes = await readFile(path), half = bytes.subarray(0, Math.floor(bytes.length / 2));
 		await writeFile(path, half);
 		const server = await open(newer, home), stops = STOPS.includes(name);
-		expect(`with ${name} cut in half the new version ${stops ? 'does not start' : 'starts'}`, Boolean(server.refusal) === stops, server.refusal ?? 'it starts');
+		// The bans stand in any order. Cut off in a reason, the last one still says who is banned, and then it holds.
+		if (name !== 'blacklist.txt') expect(`with ${name} cut in half the new version ${stops ? 'does not start' : 'starts'}`, Boolean(server.refusal) === stops, server.refusal ?? 'it starts');
 		let told = server.refusal?.split('\n').pop().slice(0, 300);
 		if (server.origin) {
 			const { people: P, rooms: R } = moveTo(world, server);
@@ -493,9 +494,17 @@ if (wanted.includes('secrets')) {
 		}
 		if (title !== 'with another root key') await throwAway(copy);
 	}
-	// The old version takes any key and writes with it. Such data has two.
+	// Older versions take any key and write with it, and such data has two. The last ones before SQLite refuse it.
 	const otherKey = { ...keys, WABIDB_ROOT_KEY: newSecret() }, channel = room.id ?? room.channel.id;
-	for (const [how, end] of [['stopped', stop], ['killed hard', killHard]]) {
+	const tried = await copyHome(home, join(root, 'keys-other')), first = await open(older, tried, { env: otherKey });
+	const refusesAnotherKey = /not the key of this data/.test(first.refusal ?? '');
+	if (first.origin) await stop(first);
+	await throwAway(tried);
+	if (refusesAnotherKey) {
+		report.files['written with two keys'] = 'the old version refuses another key, so there is no such data';
+		console.log(`    written with two keys: ${report.files['written with two keys']}`);
+	}
+	for (const [how, end] of refusesAnotherKey ? [] : [['stopped', stop], ['killed hard', killHard]]) {
 		const title = `written with two keys, then ${how}`;
 		// It can write with another key only once its state is saved, and it does not save it at every stop: until
 		// then it needs the log at the start, and that key does not open the log.

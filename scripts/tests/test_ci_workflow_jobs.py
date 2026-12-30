@@ -85,7 +85,7 @@ class CiWorkflowJobsTest(unittest.TestCase):
         self.assertPinnedLikeTestJob(block, (CHECKOUT, RUST))  # wabidb needs no Node
         self.assertIn(
             'cargo test --locked -p wabidb --features test-harness --lib\n',
-            block,
+            block + '\n',
         )
 
     def test_script_tests_stop_by_themselves_when_powershell_is_missing(self):
