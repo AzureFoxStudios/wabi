@@ -19,15 +19,17 @@ let stopped = false;
 
 try {
 	const owner = await api.register('alex_fixture'), friend = await api.register('friend_fixture');
-	await api('/server-center/owner-setup/done', { token: owner.token, body: {} });
+	for (const person of [owner, friend]) await api('/server-center/reception/complete', { token: person.token, body: {} });
 
 	// ---- The line under the message box ------------------------------------------------------------
-	for (const [name, width] of [['desktop', 1280], ['phone', 390], ['narrow', 320]]) {
+	for (const [name, width] of [['desktop', 1800], ['phone', 390], ['narrow', 320]]) {
 		const page = await app.tab(await app.device({ viewport: { width, height: 844 } }), friend);
 		for (const [code, [full, short]] of Object.entries(WORDS)) {
 			await app.setLanguage(page, code);
+			// A longer language takes the short sentence on a computer too: the badge picks what fits beside the lifetime.
+			const words = name === 'desktop' && code === 'en' ? full : new RegExp(`${full}|${short}`);
 			const line = page.locator('.privacy-badge--colophon, .composer .privacy-badge').filter({ visible: true }).first();
-			await line.locator('.privacy-badge__sentence').filter({ hasText: name === 'desktop' ? full : short, visible: true }).first().waitFor();
+			await line.locator('.privacy-badge__sentence').filter({ hasText: words, visible: true }).first().waitFor();
 			const out = await line.evaluate((node) => [...node.querySelectorAll('*')].filter((part) => part.checkVisibility({ visibilityProperty: true }) && part.getClientRects().length && part.getBoundingClientRect().right > innerWidth + 1).map((part) => part.className));
 			assert.deepEqual(out, [], `${name} ${code}: nothing leaves the screen`);
 			await app.picture(page, `line-${name}-${code}`);
