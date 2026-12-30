@@ -125,10 +125,6 @@ export function emitFlowRun(boardId: string, message: FlowRunMessage): void {
 	if (openBoards.get(boardId)?.joined) sendChange(boardId, message);
 }
 
-export function emitLayerSelectPatch(boardId: string, id: string): void {
-	sendChange(boardId, { op: 'layer:select', id });
-}
-
 // ---------------------------------------------------------------------------
 // Remote patch application
 // ---------------------------------------------------------------------------
@@ -180,12 +176,9 @@ export function applyRemotePatch(payload: { patch: any }): void {
 			}
 			break;
 		}
-		case 'layer:select': {
-			if (typeof patch.id === 'string') {
-				boardStore.setActiveLayerIdSilent(patch.id);
-			}
+		// Which layer they draw on. An older app says it, and it is nobody else's concern.
+		case 'layer:select':
 			break;
-		}
 		case 'replace': {
 			const document = patch.document as WhiteboardDocument | undefined;
 			if (!document) return;
@@ -599,11 +592,6 @@ export function createSyncSession(
 				emitLayerReorderPatch(boardId, p.id, p.dir);
 				break;
 			}
-			case 'layer:select': {
-				const p = payload as { id: string };
-				emitLayerSelectPatch(boardId, p.id);
-				break;
-			}
 		}
 	});
 
@@ -636,7 +624,7 @@ export function createSyncSession(
 		clearPendingUpdates(boardId);
 		unsubEvents();
 		leaveWhiteboard(boardId);
-		if (!boardStore.hasUnsaved(boardId)) boardStore.forget(boardId);
+		if (!boardStore.hasUnsaved(boardId)) boardStore.forget(boardId, true);
 		document.removeEventListener('visibilitychange', onVisChange);
 		window.removeEventListener('beforeunload', onBeforeUnload);
 	}

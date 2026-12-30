@@ -14,18 +14,18 @@
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
-	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
+	import { canKeepKeys } from '$lib/canKeepKeys';
 	import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
 	import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
 	import { confirmAction } from '$lib/confirm';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
-	import { deviceGetsNoKey } from '$lib/e2eeSendFailure';
 	import { getLineDmResolvedProfile, lineDmAddonStore, setLineDmAddonEnabled } from '$lib/lineDmAddon';
 	import { openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
 	import { askPaymentAccess, paymentAccessStore } from '$lib/payments/paymentAccessStore';
-	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
+	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, connected, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
 	import { missingDeviceParticipantLabel } from '$lib/dmPresentation';
 	import { showToast } from '$lib/toast';
 	import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
@@ -75,9 +75,9 @@
 	let e2eeStatus: E2eeRoomStatus | null = null;
 	$: e2eeBusy = $conversationsChanging.includes(channelId);
 	let e2eeChecking = false;
+	const looks = timesToLook();
+	$: if ($connected) looks.again();
 	let e2eeError: DmActionError | null = null;
-	/** This device was refused a key. What needs one stays shut here and says why, whatever is known about the conversation. */
-	let noKeyHere = false;
 	let mounted = true;
 	let followLatest = true;
 	$: showJumpToLatest = (!followLatest || Boolean($channelHasNewerHistory[historyKey])) && messages.length > 0;
@@ -119,16 +119,20 @@
 		keepCase: true,
 		onSelect: () => void setRetention(option.value)
 	}) as MenuEntry);
-	$: sendGate = noKeyHere && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
+	// A device that was refused a key: what needs one stays shut here and says why, everything else is open.
+	// It cannot turn encryption on either, so it is not asked what that does to an AI.
+	$: noKey = whyNoKeyHere($e2eeStatusRevision);
+	$: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
+	$: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords);
 	// The pause itself says that the check failed, so there is no second notice for it.
-	$: checkFailed = e2eeError?.action === 'check' && (sendGate?.kind === 'checking' || (noKeyHere && sendGate?.kind === 'pending')) ? e2eeError : null;
+	$: checkFailed = noKeyError ?? (e2eeError?.action === 'check' && sendGate?.kind === 'checking' ? e2eeError : null);
 	// Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
 	// per conversation state, and a failure leaves the gate and its button in place.
 	const autoGateTried = new Set<string>();
 	function settleGateAutomatically(status: E2eeRoomStatus | null, busy: boolean, autoUpdateKeys: boolean, readableByDefault: boolean): void {
 		if (!status || !channelId || busy) return;
 		const action = automaticGateAction(status, { autoUpdateKeys, readableByDefault });
-		if (!action) return;
+		if (!action || (action === 'rekey' && whyNoKeyHere())) return;
 		const key = automaticGateKey(channelId, action, status);
 		if (autoGateTried.has(key)) return;
 		autoGateTried.add(key);
@@ -146,7 +150,7 @@
 
 	// Both flags are named here, so the buttons re-render when a request ends or fails.
 	$: gateActions = (sendGate?.actions ?? []).map((action) => dmGateActionView(action, { checking: e2eeChecking, busy: e2eeBusy }));
-	$: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
+	$: canEncrypt = Boolean(e2eeStatus && !noKey && canKeepKeys() && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
 	$: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0 && aiToLeaveOut.length === 0);
 	let toolItems: MenuEntry[] = [];
 	$: toolItems = [
@@ -170,7 +174,7 @@
 		if (id === 'rekey') void updateEncryptionKeys();
 		else if (id === 'server-readable') void useServerReadable();
 		else if (id === 'enable') void enableE2ee(aiToLeaveOut);
-		else void loadE2eeStatus(channelId, { reportFailure: true });
+		else { looks.again(); void loadE2eeStatus(channelId, { reportFailure: true }); }
 	}
 
 	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && $paymentAccessStore.canCreate;
@@ -207,6 +211,7 @@
 		const requestedChannelId = channelId;
 		statusChannelId = requestedChannelId;
 		e2eeStatus = cachedE2eeStatus(requestedChannelId);
+		looks.again();
 		e2eeError = null;
 		void loadE2eeStatus(requestedChannelId);
 	}
@@ -216,11 +221,13 @@
 		e2eeChecking = true;
 		try {
 			const status = await prepareNewConversationEncryption(targetChannelId);
-			if (mounted && channelId === targetChannelId) { e2eeStatus = status; e2eeError = null; noKeyHere = false; }
+			if (mounted && channelId === targetChannelId) { e2eeStatus = status; e2eeError = null; }
 		} catch (error) {
 			if (!mounted || channelId !== targetChannelId) return;
-			noKeyHere = deviceGetsNoKey(error);
-			if (reportFailure || !e2eeStatus || (noKeyHere && (e2eeStatus.enabled || e2eeStatus.pendingDefault))) e2eeError = failed('check', error);
+			const wasKnown = Boolean(e2eeStatus);
+			e2eeStatus ??= cachedE2eeStatus(targetChannelId);
+			if (!e2eeStatus || (reportFailure && wasKnown)) e2eeError = failed('check', error);
+			else if (!wasKnown) e2eeError = null;
 		} finally {
 			if (mounted && channelId === targetChannelId) e2eeChecking = false;
 		}
@@ -350,12 +357,12 @@
 			observedSocket?.on('e2ee-room-updated', onEncryptionUpdate);
 			if (next && channelId) void loadE2eeStatus(channelId);
 		};
-		const onFocus = () => { if (channelId) void loadE2eeStatus(channelId); };
+		const onFocus = () => { looks.again(); if (channelId) void loadE2eeStatus(channelId); };
 		window.addEventListener('focus', onFocus);
 		bindSocket();
 		const poll = window.setInterval(() => {
 			bindSocket();
-			if (channelId && e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.serverReadableSelected && !e2eeChecking && !e2eeBusy) void loadE2eeStatus(channelId);
+			if (channelId && worthAnotherLook(e2eeStatus, noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
 		}, 5000);
 		return () => {
 			document.removeEventListener('visibilitychange', markVisibleMessagesRead);

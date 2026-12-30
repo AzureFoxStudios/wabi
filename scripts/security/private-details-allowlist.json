@@ -33,16 +33,6 @@
       "reason": "SSRF guard design: link-local range and the well-known cloud metadata address."
     },
     {
-      "path": "docs/testing/geographic-2026-10-02/producer-current-sources.json.gz",
-      "values": ["100.64.1.2"],
-      "reason": "Frozen copy of Rust source; the value is the shared CGNAT test fixture in core/crates/wabi-server."
-    },
-    {
-      "path": "docs/testing/geographic-2026-10-02/signed-checkpoint-library-sources.json.gz",
-      "values": ["100.64.1.2"],
-      "reason": "Frozen copy of Rust source; the value is the shared CGNAT test fixture in core/crates/wabi-server."
-    },
-    {
       "path": "frontend/scripts/desktop-host-browser-smoke.mjs",
       "values": ["192.168.1.25", "10.0.0.2"],
       "reason": "Smoke-test fixtures for the LAN sharing flow; the host page uses 192.168.1.25 as its input placeholder."

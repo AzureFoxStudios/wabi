@@ -5,13 +5,12 @@
 // Remote debug builds need --features field-embed: ordinary rust-embed debug
 // binaries read frontend/build from the build machine and serve an empty shell
 // when that tree is absent on a remote host.
-// WABI_PASSIVE_MOVE_ONLY=1 exercises guarded activation of a caught-up receiver.
 import assert from 'node:assert/strict';
 import { runRoomLoad, validateOptions } from './geographic-acceptance/room-load.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,10 +24,6 @@ const { io } = require('socket.io-client');
 assert.ok(process.argv[2], 'Supply a freshly built wabi-server binary');
 const binary = resolve(process.argv[2]);
 const snapshotBinary = process.argv[3] ? resolve(process.argv[3]) : null;
-const replicaBinary = process.argv[4] ? resolve(process.argv[4]) : null;
-assert.ok(!replicaBinary || snapshotBinary, 'A replica receiver needs the snapshot binary');
-assert.ok(process.env.WABI_PASSIVE_MOVE_ONLY !== '1' || replicaBinary,
-  'A passive move check needs the replica receiver binary');
 const loadOptions = process.env.WABI_THREE_SITE_LOAD_OPTIONS
   ? validateOptions(JSON.parse(process.env.WABI_THREE_SITE_LOAD_OPTIONS)) : null;
 let loadEvidence = null;
@@ -44,10 +39,6 @@ if (fieldSites) {
       assert.equal(site.binary, `${site.root}/wabi-server`);
       if (snapshotBinary && ['authority', 'materials'].includes(role))
         assert.equal(site.snapshotBinary, `${site.root}/wabi-instance-snapshot`);
-      if (replicaBinary && role === 'materials') {
-        assert.equal(site.replicaBinary, `${site.root}/wabi-db-replica-dev`);
-        assert.ok(Number.isInteger(site.replicaPort) && site.replicaPort > 1024 && site.replicaPort < 65536);
-      }
     }
   }
 }
@@ -62,15 +53,8 @@ const sockets = new Set();
 let remoteClientProbes = [];
 let materialsMeter;
 let equipmentMeter;
-let liveReceiver;
 let cacheOriginBytes;
 let staticOriginBytes;
-let replicaEvidence;
-let passiveCutoverStartedAt;
-let deletedMessageId;
-let revokedFileUrl;
-let clearedChannelId;
-let expiredChannelId;
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const shellQuote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 const bounded = async (promise, ms, label) => {
@@ -359,105 +343,6 @@ if matches():
     String(remotePid), site.binary, data].map(shellQuote).join(' '), 15_000);
 }
 
-async function receiverTokenOn(site, path) {
-  if (!site) {
-    const token = randomBytes(32).toString('hex');
-    await writeFile(path, token, { mode: 0o600 });
-    return token;
-  }
-  const { stdout } = await remoteCommand(site,
-    `umask 077; openssl rand -hex 32 > ${shellQuote(path)}; cat ${shellQuote(path)}`);
-  const token = stdout.trim();
-  assert.match(token, /^[a-f0-9]{64}$/);
-  return token;
-}
-
-async function launchReceiver(site, passiveRoot) {
-  assert.ok(replicaBinary, 'Supply the development receiver binary');
-  const siteRoot = site?.root ?? root;
-  const tokenPath = join(siteRoot, 'sync-token');
-  const token = await receiverTokenOn(site, tokenPath);
-  const binaryPath = site?.replicaBinary ?? replicaBinary;
-  const args = [binaryPath, '--data-dir', join(passiveRoot, 'data', 'wabidb'),
-    '--uploads-dir', join(passiveRoot, 'data', 'uploads'),
-    '--instance-dir', join(passiveRoot, 'data'), '--token-file', tokenPath,
-    '--listen', `${site?.bind ?? '127.0.0.1'}:${site?.replicaPort ?? await unusedLocalPort()}`,
-    '--experimental-replication'];
-  if (site?.ssh) args.push('--allow-remote-listen');
-  const logPath = join(siteRoot, 'receiver-stderr.log');
-  const supervisor = `
-import json, subprocess, sys
-with open(sys.argv[2], 'wb') as errors:
-    child = subprocess.Popen(json.loads(sys.argv[1]), stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=errors, text=True, bufsize=1)
-    try:
-        line = child.stdout.readline()
-        if not line: raise RuntimeError('receiver exited before listening')
-        print(line.strip(), flush=True)
-        sys.stdin.readline()
-    finally:
-        if child.poll() is None: child.terminate()
-        try: child.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
-`;
-  const pythonArgs = ['python3', '-u', '-c', supervisor, JSON.stringify(args), logPath];
-  const child = site?.ssh
-    ? spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', site.ssh,
-      pythonArgs.map(shellQuote).join(' ')], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] })
-    : spawn(pythonArgs[0], pythonArgs.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
-  running.add(child);
-  const exited = new Promise((done, reject) => {
-    child.once('error', reject);
-    child.once('exit', (code, signal) => done({ code, signal }));
-  });
-  exited.catch(() => {});
-  let diagnostic = '';
-  child.stderr.on('data', bytes => { diagnostic = (diagnostic + bytes).slice(-2000); });
-  const lines = createInterface({ input: child.stdout });
-  const announced = new Promise((done, reject) => {
-    lines.once('line', done);
-    exited.then(result => reject(new Error(`receiver exited before binding: ${JSON.stringify(result)} ${diagnostic}`)), reject);
-  });
-  const banner = await bounded(announced, 30_000, 'receiver listener');
-  const address = banner.match(/^Fenced WabiDB development receiver listening on (.+)$/)?.[1];
-  assert.ok(address, `unexpected receiver banner: ${banner}`);
-  const origin = `http://${address}`;
-  const live = await fetch(`${origin}/livez`, { signal: AbortSignal.timeout(10_000) });
-  assert.equal(live.status, 200, 'receiver livez');
-  return { child, exited, lines, origin, token };
-}
-
-async function stopReceiver(receiver) {
-  if (!receiver) return;
-  if (receiver.child.exitCode === null && receiver.child.signalCode === null)
-    receiver.child.stdin.end();
-  const result = await bounded(receiver.exited, 15_000, 'receiver shutdown');
-  assert.deepEqual(result, { code: 0, signal: null });
-  receiver.lines.close();
-  running.delete(receiver.child);
-  if (liveReceiver === receiver) liveReceiver = undefined;
-}
-
-async function receiverStatus(receiver) {
-  const response = await fetch(`${receiver.origin}/api/v1/sync/status`, {
-    headers: { 'x-wabi-sync-token': receiver.token },
-    signal: AbortSignal.timeout(10_000),
-  });
-  assert.equal(response.status, 200, 'receiver status');
-  return response.json();
-}
-
-async function waitReceiver(receiver, predicate, label) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const status = await receiverStatus(receiver);
-    if (predicate(status)) return status;
-    await pause(200);
-  }
-  throw new Error(`receiver did not reach ${label}`);
-}
-
 async function snapshotOn(site, ...args) {
   if (!site) return snapshot(...args);
   assert.ok(snapshotBinary && site.snapshotBinary, 'both snapshot binaries are required');
@@ -564,53 +449,6 @@ for path in sorted(root.rglob('*')):
     if path.is_file() and path.name not in ('.lock', 'writer-fenced-v1'):
         files[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
 print(json.dumps(files, sort_keys=True))
-`;
-  const args = ['python3', '-c', source, data];
-  const { stdout } = site
-    ? await remoteCommand(site, args.map(shellQuote).join(' '))
-    : await execFileAsync('python3', ['-c', source, data], { cwd: root, timeout: 30_000 });
-  return JSON.parse(stdout);
-}
-
-async function stoppedDirectoryListOn(site, data) {
-  const source = `
-import json, pathlib, sys
-root = pathlib.Path(sys.argv[1])
-directories = []
-for path in root.rglob('*'):
-    if path.is_symlink(): raise AssertionError('symlink in disposable recovery tree')
-    if path.is_dir(): directories.append(path.relative_to(root).as_posix())
-print(json.dumps(sorted(directories)))
-`;
-  const args = ['python3', '-c', source, data];
-  const { stdout } = site
-    ? await remoteCommand(site, args.map(shellQuote).join(' '))
-    : await execFileAsync('python3', ['-c', source, data], { cwd: root, timeout: 30_000 });
-  return JSON.parse(stdout);
-}
-
-async function fileDigestOn(site, path) {
-  if (!site) return createHash('sha256').update(await readFile(path)).digest('hex');
-  const { stdout } = await remoteCommand(site, `sha256sum -- ${shellQuote(path)}`);
-  const digest = stdout.split(/\s+/)[0];
-  assert.match(digest, /^[a-f0-9]{64}$/);
-  return digest;
-}
-
-async function projectionSnapshotOn(site, data) {
-  const source = `
-import hashlib, json, pathlib, sys
-path = pathlib.Path(sys.argv[1]) / 'wabidb/projections/snapshot.json'
-record = json.loads(path.read_text())
-canonical = []
-for name, entries in record['indexes']:
-    canonical.append([name, sorted(entries, key=lambda entry:
-        json.dumps(entry, sort_keys=True, separators=(',', ':')))])
-record['indexes'] = sorted(canonical, key=lambda item: item[0])
-payload = json.dumps(record, sort_keys=True, separators=(',', ':')).encode()
-print(json.dumps({'sha256': hashlib.sha256(payload).hexdigest(),
-    'watermark': record['watermark'], 'indexes': len(canonical),
-    'entries': sum(len(item[1]) for item in canonical)}))
 `;
   const args = ['python3', '-c', source, data];
   const { stdout } = site
@@ -864,482 +702,134 @@ try {
     const oldRoot = oldSite?.root ?? root;
     const replacementRoot = replacementSite?.root ?? root;
     await clearStoppedLocksOn(oldSite, authority);
-    if (replicaBinary) {
-      const passiveIdentity = join(replacementRoot, 'live-passive.agekey');
-      const { stdout: passiveKeygen } = await snapshotOn(replacementSite,
-        'keygen', '--identity-file', passiveIdentity);
-      const passiveRecipient = passiveKeygen.match(/^Recipient: (age\S+)$/m)?.[1];
-      assert.ok(passiveRecipient, 'live receiver baseline recipient');
-      const baselineSource = join(oldRoot, 'live-baseline.age');
-      await snapshotOn(oldSite, 'export', '--data-dir', authority.data,
-        '--uploads-dir', join(authority.data, 'uploads'),
-        '--recipient', passiveRecipient, '--output', baselineSource);
-      const baselineArchive = join(replacementRoot, 'live-baseline.age');
-      if (fieldSites) await transferBetweenSites(oldSite, baselineSource,
-        replacementSite, baselineArchive);
-      const passiveRoot = join(replacementRoot, 'live-passive');
-      await snapshotOn(replacementSite, 'restore', '--input', baselineArchive,
-        '--identity-file', passiveIdentity, '--target-root', passiveRoot,
-        '--passive-replica');
-      liveReceiver = await launchReceiver(replacementSite, passiveRoot);
-      const baselineStatus = await receiverStatus(liveReceiver);
-      assert.equal(baselineStatus.writerFenced, true);
-      assert.equal(baselineStatus.fullInstanceReady, false);
-      assert.equal(baselineStatus.uploadCopyEnabled, true);
-      assert.equal(baselineStatus.sidecarCopyEnabled, true);
-      assert.equal(baselineStatus.appliedCommitSeq, baselineStatus.indexedCommitSeq);
-      const catchupAuthority = await launch('authority', undefined, {
-        site: oldSite, data: authority.data,
-        uploadsDir: join(authority.data, 'uploads'),
-        extraEnv: {
-          WABIDB_EXPERIMENTAL_REPLICATION: 'true',
-          WABIDB_PEER_ENDPOINT: liveReceiver.origin,
-          WABIDB_ALLOW_PRIVATE_HTTP: 'true',
-          WABIDB_SYNC_INTERVAL_MS: '200',
-          WABIDB_REPLICATE_SIDECARS: 'true',
-          WABI_SYNC_TOKEN: liveReceiver.token,
-        },
-      });
-      const laterMessage = await api(catchupAuthority.origin, '/api/messages', {
-        method: 'POST', body: { channel_id: channelId,
-          content: 'Live fenced receiver canary', message_type: 'text' },
-        token: owner.accessToken,
-      });
-      assert.ok(laterMessage.id, 'live-replicated write accepted');
-      const laterBytes = Buffer.alloc(4096, 'L');
-      const laterUpload = await api(catchupAuthority.origin, '/api/upload/resumable/init', {
-        method: 'POST', body: { fileName: 'live-replica-canary.txt',
-          fileSize: laterBytes.length, mimeType: 'text/plain', channelId },
-        token: owner.accessToken,
-      });
-      const laterChunk = await fetch(`${catchupAuthority.origin}/api/upload/resumable/chunk?uploadId=${encodeURIComponent(laterUpload.uploadId)}&offset=0`, {
-        method: 'PUT', headers: { authorization: `Bearer ${owner.accessToken}`,
-          'x-upload-token': laterUpload.uploadToken,
-          'content-type': 'application/octet-stream' },
-        body: laterBytes, signal: AbortSignal.timeout(10_000),
-      });
-      assert.equal(laterChunk.status, 200, 'post-baseline upload chunk');
-      const laterFile = await api(catchupAuthority.origin, '/api/upload/resumable/complete', {
-        method: 'POST', body: { uploadId: laterUpload.uploadId,
-          uploadToken: laterUpload.uploadToken }, token: owner.accessToken,
-      });
-      const filename = decodeURIComponent(new URL(laterFile.fileUrl,
-        catchupAuthority.origin).pathname.split('/').at(-1));
-      assert.match(filename, /^[A-Za-z0-9._-]+$/);
-      const passiveFile = join(passiveRoot, 'data', 'uploads', filename);
-      const expectedDigest = createHash('sha256').update(laterBytes).digest('hex');
-      const catchupStatus = await waitReceiver(liveReceiver,
-        status => status.appliedCommitSeq > baselineStatus.appliedCommitSeq
-          && status.indexedCommitSeq === status.appliedCommitSeq,
-        'post-baseline database catch-up');
-      let passiveDigest;
-      for (let attempt = 0; attempt < 100; attempt++) {
-        passiveDigest = await fileDigestOn(replacementSite, passiveFile).catch(() => undefined);
-        if (passiveDigest === expectedDigest) break;
-        await pause(200);
-      }
-      assert.equal(passiveDigest, expectedDigest,
-        'newly published upload bytes reach the fenced remote receiver');
-      assert.equal(catchupStatus.writerFenced, true);
-      assert.equal(catchupStatus.fullInstanceReady, false);
-      const deletedMessage = await api(catchupAuthority.origin, '/api/messages', {
-        method: 'POST', body: { channel_id: channelId,
-          content: 'Delete before passive move', message_type: 'text' },
-        token: owner.accessToken,
-      });
-      deletedMessageId = deletedMessage.id;
-      assert.ok(deletedMessageId);
-      const deleteSocket = await connect(catchupAuthority.origin, owner.accessToken,
-        'deletion canary');
-      await joinChannel(deleteSocket, channelId, 'deletion canary');
-      const deletionAcknowledged = bounded(new Promise((resolve, reject) => {
-        deleteSocket.on('message-deleted', payload => {
-          if (payload?.messageId === deletedMessageId) resolve(payload);
-        });
-        deleteSocket.on('delete-error', payload => {
-          if (payload?.messageId === deletedMessageId) reject(new Error(payload.error));
-        });
-      }), 10_000, 'durable message deletion');
-      deleteSocket.emit('delete-message', { channelId, messageId: deletedMessageId });
-      await deletionAcknowledged;
-      deleteSocket.close();
-      assert.ok(!(await api(catchupAuthority.origin, `/api/messages/${channelId}`,
-        { token: owner.accessToken })).messages.some(item => item.id === deletedMessageId),
-      'deleted message is absent before replication cutover');
-      revokedFileUrl = laterFile.fileUrl;
-      const deletion = await api(catchupAuthority.origin,
-        `/api/server-center/storage/${encodeURIComponent(filename)}`, {
-          method: 'DELETE', token: owner.accessToken,
-        });
-      assert.equal(deletion.removedFromDisk, true,
-        'owner removed the copied upload after durable revocation');
-      assert.equal((await fetch(catchupAuthority.origin + revokedFileUrl,
-        { signal: AbortSignal.timeout(10_000) })).status, 410,
-      'revoked upload is denied on the source');
-      const clearChannel = await api(catchupAuthority.origin, '/api/channels', {
-        method: 'POST', body: { name: 'bulk-clear-canary', channel_type: 'text' },
-        token: owner.accessToken,
-      });
-      clearedChannelId = clearChannel.id ?? clearChannel.channel?.id;
-      assert.ok(clearedChannelId, 'bulk-clear channel identity');
-      await api(catchupAuthority.origin, `/api/channels/${clearedChannelId}/retention`, {
-        method: 'PUT', body: { retention: 'forever' }, token: owner.accessToken,
-      });
-      const clearedMessage = await api(catchupAuthority.origin, '/api/messages', {
-        method: 'POST', body: { channel_id: clearedChannelId,
-          content: 'Bulk clear before passive move', message_type: 'text' },
-        token: owner.accessToken,
-      });
-      const clearSocket = await connect(catchupAuthority.origin, owner.accessToken,
-        'bulk-clear canary');
-      await joinChannel(clearSocket, clearedChannelId, 'bulk-clear canary');
-      const clearAcknowledged = bounded(new Promise((resolve, reject) => {
-        clearSocket.on('channel-messages-cleared', payload => {
-          if (payload?.channelId === clearedChannelId) resolve(payload);
-        });
-        clearSocket.on('clear-channel-error', payload => {
-          if (payload?.channelId === clearedChannelId) reject(new Error(payload.error));
-        });
-      }), 10_000, 'durable channel clear');
-      clearSocket.emit('clear-channel-messages', { channelId: clearedChannelId });
-      await clearAcknowledged;
-      clearSocket.close();
-      assert.ok(!(await api(catchupAuthority.origin,
-        `/api/messages/${clearedChannelId}`, { token: owner.accessToken })).messages
-        .some(item => item.id === clearedMessage.id),
-      'bulk-cleared message is absent on the source');
-      const expiringChannel = await api(catchupAuthority.origin, '/api/channels', {
-        method: 'POST', body: { name: 'retention-expiry-canary', channel_type: 'text' },
-        token: owner.accessToken,
-      });
-      expiredChannelId = expiringChannel.id ?? expiringChannel.channel?.id;
-      assert.ok(expiredChannelId, 'expiry channel identity');
-      await api(catchupAuthority.origin, `/api/channels/${expiredChannelId}/retention`, {
-        method: 'PUT', body: { retention: '5s' }, token: owner.accessToken,
-      });
-      const expiringMessage = await api(catchupAuthority.origin, '/api/messages', {
-        method: 'POST', body: { channel_id: expiredChannelId,
-          content: 'Expire before passive move', message_type: 'text' },
-        token: owner.accessToken,
-      });
-      assert.ok(expiringMessage.id);
-      assert.ok((await api(catchupAuthority.origin,
-        `/api/messages/${expiredChannelId}`, { token: owner.accessToken })).messages
-        .some(item => item.id === expiringMessage.id),
-      'short-lived message is visible before retention expiry');
-      let expiredOnSource = false;
-      for (let attempt = 0; attempt < 100; attempt++) {
-        const sourceHistory = await api(catchupAuthority.origin,
-          `/api/messages/${expiredChannelId}`, { token: owner.accessToken });
-        if (!sourceHistory.messages.some(item => item.id === expiringMessage.id)) {
-          expiredOnSource = true;
-          break;
-        }
-        await pause(200);
-      }
-      assert.equal(expiredOnSource, true, 'retention sweep removed expired source history');
-      const sourceRegistryDigest = await fileDigestOn(oldSite,
-        join(authority.data, 'upload_registry.json'));
-      const sourceSyncResponse = await fetch(`${catchupAuthority.origin}/api/sync/status`, {
-        headers: { 'x-wabi-sync-token': liveReceiver.token },
-        signal: AbortSignal.timeout(10_000),
-      });
-      assert.equal(sourceSyncResponse.status, 200, 'source sync status after revocation');
-      const sourceSyncStatus = await sourceSyncResponse.json();
-      assert.ok(Number.isSafeInteger(sourceSyncStatus.latestCommitSeq),
-        'source exposes a durable commit position after revocation');
-      const deletionStatus = await waitReceiver(liveReceiver,
-        status => status.appliedCommitSeq >= sourceSyncStatus.latestCommitSeq
-          && status.indexedCommitSeq === status.appliedCommitSeq
-          && status.uploadPrunedThroughCommitSeq >= status.appliedCommitSeq,
-        'source-confirmed message deletion and upload revocation cleanup');
-      let passiveRegistryDigest;
-      for (let attempt = 0; attempt < 100; attempt++) {
-        passiveRegistryDigest = await fileDigestOn(replacementSite,
-          join(passiveRoot, 'data', 'upload_registry.json')).catch(() => undefined);
-        if (passiveRegistryDigest === sourceRegistryDigest) break;
-        await pause(200);
-      }
-      assert.equal(passiveRegistryDigest, sourceRegistryDigest,
-        'revoked upload registry reached the passive copy');
-      assert.equal(await fileDigestOn(replacementSite, passiveFile).catch(() => undefined),
-        undefined, 'receiver removed the revoked upload bytes');
-      const finalStatus = await receiverStatus(liveReceiver);
-      assert.ok(finalStatus.appliedCommitSeq >= deletionStatus.appliedCommitSeq);
-      assert.equal(finalStatus.indexedCommitSeq, finalStatus.appliedCommitSeq);
-      replicaEvidence = {
-        baselineAppliedCommitSeq: baselineStatus.appliedCommitSeq,
-        caughtUpAppliedCommitSeq: finalStatus.appliedCommitSeq,
-        uploadSha256: passiveDigest,
-        uploadBytes: laterBytes.length,
-        revokedUploadPruned: true,
-        deletedMessageId,
-        writerFenced: finalStatus.writerFenced,
-        fullInstanceReady: finalStatus.fullInstanceReady,
-        sidecarCopyEnabled: finalStatus.sidecarCopyEnabled,
-      };
-      if (process.env.WABI_PASSIVE_MOVE_ONLY === '1') passiveCutoverStartedAt = Date.now();
-      await stop(catchupAuthority);
-      await stopReceiver(liveReceiver);
-      const [sourceManifest, passiveManifest] = await Promise.all([
-        stoppedDataManifestOn(oldSite, authority.data),
-        stoppedDataManifestOn(replacementSite, join(passiveRoot, 'data')),
-      ]);
-      for (const sharedPath of ['wabidb/root_key', 'jwt_secret']) {
-        assert.ok(sourceManifest[sharedPath], `${sharedPath} is present in stopped Authority`);
-        assert.equal(passiveManifest[sharedPath], sourceManifest[sharedPath],
-          `${sharedPath} matches in the fenced passive tree`);
-      }
-      assert.ok(!sourceManifest[`uploads/${filename}`] && !passiveManifest[`uploads/${filename}`],
-        'revoked upload bytes stay absent on both stopped trees');
-      replicaEvidence.stoppedFileComparison = {
-        sourceOnly: Object.keys(sourceManifest).filter(path => !(path in passiveManifest)),
-        passiveOnly: Object.keys(passiveManifest).filter(path => !(path in sourceManifest)),
-        changed: Object.keys(sourceManifest).filter(path =>
-          path in passiveManifest && passiveManifest[path] !== sourceManifest[path]),
-      };
-      const [sourceProjection, passiveProjection] = await Promise.all([
-        projectionSnapshotOn(oldSite, authority.data),
-        projectionSnapshotOn(replacementSite, join(passiveRoot, 'data')),
-      ]);
-      assert.deepEqual(passiveProjection, sourceProjection,
-        'stopped source and fenced receiver have the same decoded projection snapshot');
-      replicaEvidence.projectionSnapshot = sourceProjection;
-      await assertAuthorityRefusesOn(replacementSite, join(passiveRoot, 'data'),
-        join(passiveRoot, 'data', 'uploads'), /fenc/i);
-      await clearStoppedLocksOn(oldSite, catchupAuthority);
-      checks.push(replacementSite?.ssh
-        ? 'running Authority database and verified upload catch up on a remote fenced receiver'
-        : 'running Authority database and verified upload catch up on a loopback fenced receiver');
-    }
-    if (replicaBinary && process.env.WABI_PASSIVE_MOVE_ONLY === '1') {
-      const passiveRoot = join(replacementRoot, 'live-passive');
-      // The receiver may leave its empty upload staging directory after a
-      // completed transfer. Refuse nonempty staging rather than promoting it.
-      const replicaStage = join(passiveRoot, 'data', 'uploads', '.replica');
-      if (replacementSite) {
-        await remoteCommand(replacementSite, ['rmdir', '--', replicaStage]
-          .map(shellQuote).join(' '));
-      } else {
-        await execFileAsync('rmdir', ['--', replicaStage], { cwd: root, timeout: 10_000 });
-      }
-      const [oldDirectories, passiveDirectories] = await Promise.all([
-        stoppedDirectoryListOn(oldSite, authority.data),
-        stoppedDirectoryListOn(replacementSite, join(passiveRoot, 'data')),
-      ]);
-      assert.deepEqual(passiveDirectories, oldDirectories,
-        'complete source/passive directory inventories must match before activation');
-      await snapshotOn(oldSite, 'fence-stopped', '--data-dir', authority.data);
-      const sourceReceipt = join(oldRoot, 'passive-move-receipt.json');
-      await snapshotOn(oldSite, 'seal-passive-move', '--data-dir', authority.data,
-        '--uploads-dir', join(authority.data, 'uploads'), '--receipt', sourceReceipt);
-      const receipt = join(replacementRoot, 'passive-move-receipt.json');
-      if (fieldSites) await transferBetweenSites(oldSite, sourceReceipt, replacementSite, receipt);
-      await assertAuthorityRefusesOn(oldSite, authority.data,
-        join(authority.data, 'uploads'), /fenc/i);
-      // A passive restore never writes the sign-in key; the operator copies
-      // it by hand from the stopped old Authority before activation.
-      const passiveKey = join(passiveRoot, 'data', 'jwt_secret');
-      await transferBetweenSites(oldSite, join(authority.data, 'jwt_secret'),
-        replacementSite, passiveKey);
-      if (replacementSite) {
-        await remoteCommand(replacementSite, ['chmod', '600', '--', passiveKey]
-          .map(shellQuote).join(' '));
-      } else {
-        await chmod(passiveKey, 0o600);
-      }
-      await assert.rejects(snapshotOn(replacementSite, 'activate-passive',
-        '--target-root', passiveRoot, '--receipt', receipt), /external|review/i);
-      await snapshotOn(replacementSite, 'activate-passive',
-        '--target-root', passiveRoot, '--receipt', receipt, '--external-state-reviewed');
-      const replacement = await launch('authority', undefined, {
-        site: replacementSite,
-        data: join(passiveRoot, 'data'), uploadsDir: join(passiveRoot, 'data', 'uploads'),
-      });
-      const repointed = await launch('equipment', replacement.origin, { port: equipmentPort });
-      const plannedCutoverMs = Date.now() - passiveCutoverStartedAt;
-      assert.equal(repointed.origin, rememberedEquipmentUrl,
-        'member-facing Anchor address survives passive activation');
-      const restoredRoster = await api(repointed.origin, '/api/community/roster',
-        { token: member.accessToken });
-      assert.equal(restoredRoster.body.communityId, initialRoster.body.communityId);
-      const restoredHistory = await api(repointed.origin, `/api/messages/${channelId}`,
-        { token: member.accessToken });
-      for (const id of [ack.messageId, reverseAck.messageId, fallback.id]) {
-        assert.equal(restoredHistory.messages.filter(item => item.id === id).length, 1,
-          `message ${id} survives passive activation exactly once`);
-      }
-      assert.ok(restoredHistory.messages.some(item => item.content === 'Live fenced receiver canary'),
-        'post-baseline write survives passive activation');
-      assert.ok(!restoredHistory.messages.some(item => item.id === deletedMessageId),
-        'deleted message stays absent after passive activation');
-      assert.deepEqual((await api(repointed.origin, `/api/messages/${clearedChannelId}`,
-        { token: owner.accessToken })).messages, [],
-      'bulk-cleared channel stays empty after passive activation');
-      assert.deepEqual((await api(repointed.origin, `/api/messages/${expiredChannelId}`,
-        { token: owner.accessToken })).messages, [],
-      'expired channel history stays empty after passive activation');
-      const restoredFile = await fetch(repointed.origin + file.fileUrl, {
-        headers: { authorization: `Bearer ${member.accessToken}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      assert.equal(restoredFile.status, 200);
-      assert.deepEqual(Buffer.from(await restoredFile.arrayBuffer()), bytes);
-      assert.equal((await fetch(repointed.origin + revokedFileUrl,
-        { signal: AbortSignal.timeout(10_000) })).status, 410,
-      'revoked upload stays denied after passive activation');
-      const newMessage = await api(repointed.origin, '/api/messages', {
-        method: 'POST', body: { channel_id: channelId,
-          content: 'Write after passive move', message_type: 'text' },
-        token: owner.accessToken,
-      });
-      assert.ok((await api(repointed.origin, `/api/messages/${channelId}`,
-        { token: member.accessToken })).messages.some(item => item.id === newMessage.id));
-      await stop(repointed);
-      await stop(replacement);
-      await assertAuthorityRefusesOn(oldSite, authority.data,
-        join(authority.data, 'uploads'), /fenc/i);
-      replicaEvidence.passiveMove = {
-        oldWriterFenced: true, matchedBeforeActivation: true,
-        sameCommunityAndSession: true, postMoveWrite: true, plannedCutoverMs,
-        deletedMessageStayedDeleted: true, revokedUploadStayedDenied: true,
-        bulkClearStayedClear: true, timedExpiryStayedExpired: true,
-      };
-      checks.push('caught-up passive activated only after old writer fence and whole-tree match',
-        'known Anchor URL retained community, session, history and upload',
-        'deleted message, cleared channel, expired message and revoked upload stayed denied after passive activation',
-        'replacement Authority accepted a new write while old writer refused startup');
-    } else {
-      const identity = join(replacementRoot, 'recovery.agekey');
-      const { stdout: keygen } = await snapshotOn(replacementSite,
-        'keygen', '--identity-file', identity);
-      const recipient = keygen.match(/^Recipient: (age\S+)$/m)?.[1];
-      assert.ok(recipient, 'recovery recipient');
-      await snapshotOn(oldSite, 'fence-stopped', '--data-dir', authority.data);
-      const sourceArchive = join(oldRoot, 'handoff.age');
-      await snapshotOn(oldSite, 'export', '--data-dir', authority.data, '--uploads-dir',
-        join(authority.data, 'uploads'), '--recipient', recipient, '--output', sourceArchive);
-      const archive = join(replacementRoot, 'handoff.age');
-      if (fieldSites) await transferBetweenSites(oldSite, sourceArchive, replacementSite, archive);
-      const restoredRoot = join(replacementRoot, 'replacement-host');
-      await snapshotOn(replacementSite, 'restore', '--input', archive, '--identity-file', identity,
-        '--target-root', restoredRoot, '--controlled-move');
-      await assertAuthorityRefusesOn(replacementSite, join(restoredRoot, 'data'),
-        join(restoredRoot, 'data', 'uploads'), /activation-pending/i);
-      const sourceReceipt = join(oldRoot, 'fence-receipt.json');
-      await snapshotOn(oldSite, 'fence-stopped', '--data-dir', authority.data,
-        '--archive', sourceArchive, '--receipt', sourceReceipt);
-      await assertAuthorityRefusesOn(oldSite, authority.data,
-        join(authority.data, 'uploads'), /fenc/i);
-      const receipt = join(replacementRoot, 'fence-receipt.json');
-      if (fieldSites) await transferBetweenSites(oldSite, sourceReceipt, replacementSite, receipt);
-      await snapshotOn(replacementSite, 'activate-restored',
-        '--target-root', restoredRoot, '--receipt', receipt);
+    const identity = join(replacementRoot, 'recovery.agekey');
+    const { stdout: keygen } = await snapshotOn(replacementSite,
+      'keygen', '--identity-file', identity);
+    const recipient = keygen.match(/^Recipient: (age\S+)$/m)?.[1];
+    assert.ok(recipient, 'recovery recipient');
+    await snapshotOn(oldSite, 'fence-stopped', '--data-dir', authority.data);
+    const sourceArchive = join(oldRoot, 'handoff.age');
+    await snapshotOn(oldSite, 'export', '--data-dir', authority.data, '--uploads-dir',
+      join(authority.data, 'uploads'), '--recipient', recipient, '--output', sourceArchive);
+    const archive = join(replacementRoot, 'handoff.age');
+    if (fieldSites) await transferBetweenSites(oldSite, sourceArchive, replacementSite, archive);
+    const restoredRoot = join(replacementRoot, 'replacement-host');
+    await snapshotOn(replacementSite, 'restore', '--input', archive, '--identity-file', identity,
+      '--target-root', restoredRoot, '--controlled-move');
+    await assertAuthorityRefusesOn(replacementSite, join(restoredRoot, 'data'),
+      join(restoredRoot, 'data', 'uploads'), /activation-pending/i);
+    const sourceReceipt = join(oldRoot, 'fence-receipt.json');
+    await snapshotOn(oldSite, 'fence-stopped', '--data-dir', authority.data,
+      '--archive', sourceArchive, '--receipt', sourceReceipt);
+    await assertAuthorityRefusesOn(oldSite, authority.data,
+      join(authority.data, 'uploads'), /fenc/i);
+    const receipt = join(replacementRoot, 'fence-receipt.json');
+    if (fieldSites) await transferBetweenSites(oldSite, sourceReceipt, replacementSite, receipt);
+    await snapshotOn(replacementSite, 'activate-restored',
+      '--target-root', restoredRoot, '--receipt', receipt);
 
-      const replacement = await launch('authority', undefined, {
-        site: replacementSite,
-        data: join(restoredRoot, 'data'), uploadsDir: join(restoredRoot, 'data', 'uploads'),
-      });
-      const repointed = await launch('equipment', replacement.origin, { port: equipmentPort });
-      assert.equal(repointed.origin, rememberedEquipmentUrl,
-        'the member-facing Anchor address survives the planned move');
-      const restoredRoster = await api(repointed.origin, '/api/community/roster',
-        { token: member.accessToken });
-      assert.equal(restoredRoster.body.communityId, initialRoster.body.communityId);
-      assert.equal(restoredRoster.body.version, 1);
-      const restoredHistory = await api(repointed.origin, `/api/messages/${channelId}`,
-        { token: member.accessToken });
-      for (const id of [ack.messageId, reverseAck.messageId, fallback.id]) {
-        assert.equal(restoredHistory.messages.filter(item => item.id === id).length, 1,
-          `message ${id} survives exactly once`);
-      }
-      const restoredFile = await fetch(repointed.origin + file.fileUrl, {
-        headers: { authorization: `Bearer ${member.accessToken}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      assert.equal(restoredFile.status, 200, 'upload survives full-instance restore');
-      assert.deepEqual(Buffer.from(await restoredFile.arrayBuffer()), bytes);
-      const newMessage = await api(repointed.origin, '/api/messages', {
-        method: 'POST', body: { channel_id: channelId,
-          content: 'Post-move write through known site', message_type: 'text' },
-        token: owner.accessToken,
-      });
-      assert.ok((await api(repointed.origin, `/api/messages/${channelId}`,
-        { token: member.accessToken })).messages.some(item => item.id === newMessage.id));
-      const updatedRoster = await publishRoster(repointed.origin, owner.accessToken,
-        ownerCredentials.password, 1, [
-          { nodeId: 'roofing', role: 'authority', url: replacement.origin },
-          { nodeId: 'equipment', role: 'anchor', url: repointed.origin },
-        ]);
-      assert.equal(updatedRoster.body.communityId, initialRoster.body.communityId);
-      assert.equal(updatedRoster.body.version, 2);
-      assert.equal((await api(repointed.origin, '/api/community/roster',
-        { token: member.accessToken })).body.version, 2);
-      await assertAuthorityRefusesOn(oldSite, authority.data,
-        join(authority.data, 'uploads'), /fenc/i);
-      await stop(repointed);
-      await stop(replacement);
-      await clearStoppedLocksOn(replacementSite, replacement);
-      const reseedIdentity = join(oldRoot, 'reseed.agekey');
-      const { stdout: reseedKeygen } = await snapshotOn(oldSite,
-        'keygen', '--identity-file', reseedIdentity);
-      const reseedRecipient = reseedKeygen.match(/^Recipient: (age\S+)$/m)?.[1];
-      assert.ok(reseedRecipient, 'retired-site reseed recipient');
-      const reseedSource = join(replacementRoot, 'reseed.age');
-      await snapshotOn(replacementSite, 'export', '--data-dir', join(restoredRoot, 'data'),
-        '--uploads-dir', join(restoredRoot, 'data', 'uploads'),
-        '--recipient', reseedRecipient, '--output', reseedSource);
-      const reseedArchive = join(oldRoot, 'reseed.age');
-      if (fieldSites) await transferBetweenSites(replacementSite, reseedSource,
-        oldSite, reseedArchive);
-      const passiveRoot = join(oldRoot, 'retired-passive');
-      await snapshotOn(oldSite, 'restore', '--input', reseedArchive,
-        '--identity-file', reseedIdentity, '--target-root', passiveRoot,
-        '--passive-replica');
-      await assertAuthorityRefusesOn(oldSite, join(passiveRoot, 'data'),
-        join(passiveRoot, 'data', 'uploads'), /fenc/i);
-      const [newManifest, passiveManifest] = await Promise.all([
-        stoppedDataManifestOn(replacementSite, join(restoredRoot, 'data')),
-        stoppedDataManifestOn(oldSite, join(passiveRoot, 'data')),
-      ]);
-      assert.ok(Object.keys(newManifest).length > 0, 'the new Authority has durable files');
-      // A passive restore never writes the sign-in key (data/jwt_secret).
-      assert.ok(newManifest.jwt_secret, 'the new Authority holds its sign-in key');
-      assert.ok(!passiveManifest.jwt_secret, 'the retired passive copy holds no sign-in key');
-      delete newManifest.jwt_secret;
-      assert.deepEqual(passiveManifest, newManifest,
-        'retired passive copy must contain the new Authority state after its later write');
-      await assertAuthorityRefusesOn(oldSite, authority.data,
-        join(authority.data, 'uploads'), /fenc/i);
-      const resumed = await launch('authority', undefined, {
-        site: replacementSite,
-        data: join(restoredRoot, 'data'), uploadsDir: join(restoredRoot, 'data', 'uploads'),
-      });
-      const resumedEntry = await launch('equipment', resumed.origin, { port: equipmentPort });
-      assert.ok((await api(resumedEntry.origin, `/api/messages/${channelId}`,
-        { token: member.accessToken })).messages.some(item => item.id === newMessage.id),
-      'new Authority resumes with its post-move write');
-      await stop(resumedEntry);
-      await stop(resumed);
-      checks.push('pending restored Authority startup refused before receipt',
-        fieldSites
-          ? 'fenced encrypted stopped move across two site networks with same community, session, messages and upload'
-          : 'fenced encrypted stopped move with same community, session, messages and upload',
-        'known Anchor URL repointed to new Authority', 'old Authority restart refused',
-        'new Authority write and signed roster update',
-        'retired site reseeded as a fenced passive copy with matching durable state',
-        'new Authority resumed after its stopped reseed export');
+    const replacement = await launch('authority', undefined, {
+      site: replacementSite,
+      data: join(restoredRoot, 'data'), uploadsDir: join(restoredRoot, 'data', 'uploads'),
+    });
+    const repointed = await launch('equipment', replacement.origin, { port: equipmentPort });
+    assert.equal(repointed.origin, rememberedEquipmentUrl,
+      'the member-facing Anchor address survives the planned move');
+    const restoredRoster = await api(repointed.origin, '/api/community/roster',
+      { token: member.accessToken });
+    assert.equal(restoredRoster.body.communityId, initialRoster.body.communityId);
+    assert.equal(restoredRoster.body.version, 1);
+    const restoredHistory = await api(repointed.origin, `/api/messages/${channelId}`,
+      { token: member.accessToken });
+    for (const id of [ack.messageId, reverseAck.messageId, fallback.id]) {
+      assert.equal(restoredHistory.messages.filter(item => item.id === id).length, 1,
+        `message ${id} survives exactly once`);
     }
+    const restoredFile = await fetch(repointed.origin + file.fileUrl, {
+      headers: { authorization: `Bearer ${member.accessToken}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(restoredFile.status, 200, 'upload survives full-instance restore');
+    assert.deepEqual(Buffer.from(await restoredFile.arrayBuffer()), bytes);
+    const newMessage = await api(repointed.origin, '/api/messages', {
+      method: 'POST', body: { channel_id: channelId,
+        content: 'Post-move write through known site', message_type: 'text' },
+      token: owner.accessToken,
+    });
+    assert.ok((await api(repointed.origin, `/api/messages/${channelId}`,
+      { token: member.accessToken })).messages.some(item => item.id === newMessage.id));
+    const updatedRoster = await publishRoster(repointed.origin, owner.accessToken,
+      ownerCredentials.password, 1, [
+        { nodeId: 'roofing', role: 'authority', url: replacement.origin },
+        { nodeId: 'equipment', role: 'anchor', url: repointed.origin },
+      ]);
+    assert.equal(updatedRoster.body.communityId, initialRoster.body.communityId);
+    assert.equal(updatedRoster.body.version, 2);
+    assert.equal((await api(repointed.origin, '/api/community/roster',
+      { token: member.accessToken })).body.version, 2);
+    await assertAuthorityRefusesOn(oldSite, authority.data,
+      join(authority.data, 'uploads'), /fenc/i);
+    await stop(repointed);
+    await stop(replacement);
+    await clearStoppedLocksOn(replacementSite, replacement);
+    const reseedIdentity = join(oldRoot, 'reseed.agekey');
+    const { stdout: reseedKeygen } = await snapshotOn(oldSite,
+      'keygen', '--identity-file', reseedIdentity);
+    const reseedRecipient = reseedKeygen.match(/^Recipient: (age\S+)$/m)?.[1];
+    assert.ok(reseedRecipient, 'retired-site reseed recipient');
+    const reseedSource = join(replacementRoot, 'reseed.age');
+    await snapshotOn(replacementSite, 'export', '--data-dir', join(restoredRoot, 'data'),
+      '--uploads-dir', join(restoredRoot, 'data', 'uploads'),
+      '--recipient', reseedRecipient, '--output', reseedSource);
+    const reseedArchive = join(oldRoot, 'reseed.age');
+    if (fieldSites) await transferBetweenSites(replacementSite, reseedSource,
+      oldSite, reseedArchive);
+    const passiveRoot = join(oldRoot, 'retired-inactive');
+    await snapshotOn(oldSite, 'restore', '--input', reseedArchive,
+      '--identity-file', reseedIdentity, '--target-root', passiveRoot,
+      '--inactive');
+    await assertAuthorityRefusesOn(oldSite, join(passiveRoot, 'data'),
+      join(passiveRoot, 'data', 'uploads'), /fenc/i);
+    const [newManifest, passiveManifest] = await Promise.all([
+      stoppedDataManifestOn(replacementSite, join(restoredRoot, 'data')),
+      stoppedDataManifestOn(oldSite, join(passiveRoot, 'data')),
+    ]);
+    assert.ok(Object.keys(newManifest).length > 0, 'the new Authority has durable files');
+    // An inactive restore never writes the sign-in key (data/jwt_secret).
+    assert.ok(newManifest.jwt_secret, 'the new Authority holds its sign-in key');
+    assert.ok(!passiveManifest.jwt_secret, 'the retired inactive copy holds no sign-in key');
+    delete newManifest.jwt_secret;
+    assert.deepEqual(passiveManifest, newManifest,
+      'retired inactive copy must contain the new Authority state after its later write');
+    await assertAuthorityRefusesOn(oldSite, authority.data,
+      join(authority.data, 'uploads'), /fenc/i);
+    const resumed = await launch('authority', undefined, {
+      site: replacementSite,
+      data: join(restoredRoot, 'data'), uploadsDir: join(restoredRoot, 'data', 'uploads'),
+    });
+    const resumedEntry = await launch('equipment', resumed.origin, { port: equipmentPort });
+    assert.ok((await api(resumedEntry.origin, `/api/messages/${channelId}`,
+      { token: member.accessToken })).messages.some(item => item.id === newMessage.id),
+    'new Authority resumes with its post-move write');
+    await stop(resumedEntry);
+    await stop(resumed);
+    checks.push('pending restored Authority startup refused before receipt',
+      fieldSites
+        ? 'fenced encrypted stopped move across two site networks with same community, session, messages and upload'
+        : 'fenced encrypted stopped move with same community, session, messages and upload',
+      'known Anchor URL repointed to new Authority', 'old Authority restart refused',
+      'new Authority write and signed roster update',
+      'retired site reseeded as a fenced inactive copy with matching durable state',
+      'new Authority resumed after its stopped reseed export');
   }
   console.log(JSON.stringify({ result: 'PASS', scope: fieldSites && Object.values(fieldSites).some(site => site.ssh)
     ? 'configured remote field transport; physical site count verified separately'
     : 'single-host loopback only',
     checks,
     localAssetBytesPerSite: sourceAsset.length,
-    remoteClientProbes, staticOriginBytes, cacheOriginBytes, replicaEvidence, loadEvidence }));
+    remoteClientProbes, staticOriginBytes, cacheOriginBytes, loadEvidence }));
 } finally {
   for (const socket of sockets) socket.close();
-  if (liveReceiver) await stopReceiver(liveReceiver).catch(() => {});
   for (const meter of [materialsMeter, equipmentMeter]) await meter?.close().catch(() => {});
   for (const instance of remoteInstances) {
     await stopRemoteTestProcess(instance).catch(error => {

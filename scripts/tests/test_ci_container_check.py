@@ -15,7 +15,7 @@ class ContainerCheckTest(unittest.TestCase):
             self.assertNotIn('OPT_LEVEL', (ROOT / name).read_text(), name)
 
     def test_only_a_pull_request_asks_for_it(self):
-        job = re.search(r'\n  container-install:\n(.*?)\n  [\w-]+:\n', (ROOT / '.github/workflows/ci.yml').read_text(), re.S).group(1)
+        job = re.search(r'\n  container-install:\n(.*?)\n  [\w-]+:\n', (ROOT / '.github/workflows/server-checks.yml').read_text(), re.S).group(1)
         self.assertIn("CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ github.event_name == 'pull_request' && '0' || '3' }}\n", job)
         self.assertIn('--build-arg CARGO_PROFILE_RELEASE_OPT_LEVEL ', job)
 

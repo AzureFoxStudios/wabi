@@ -1,3 +1,15 @@
+import { get } from 'svelte/store';
+import { addressIsToBlame } from './canKeepKeys';
+import { _ } from './i18n';
+
+/** Nobody said how a conversation stands. The words are those of whatever got in the way, the server's own among them. */
+export class E2eeUnansweredError extends Error {
+	constructor(cause: unknown) {
+		super(cause instanceof Error ? cause.message : 'The server did not answer.');
+		this.name = 'E2eeUnansweredError';
+	}
+}
+
 /**
  * A send or edit that could not be encrypted, in plain words for a toast. The raw error is
  * logged by the caller and never shown (design contract §7.16): it repeats internal terms such
@@ -9,6 +21,9 @@ export function encryptionFailureText(error: unknown, what: 'message' | 'edit'):
 	const nothing = what === 'message' ? 'Nothing was sent.' : 'The message was not changed.';
 	if (raw.includes('registered account') || raw.includes('sign in with')) return `This account can’t use encryption. Sign in with a registered account. ${nothing}`;
 	if (raw.includes('session expired') || raw.includes('sign in again')) return `Your session ended. Sign in again, then try once more. ${nothing}`;
+	const unanswered = `Couldn’t check who can read this conversation. ${nothing} Try again.`;
+	if (error instanceof E2eeUnansweredError) return unanswered;
+	if (raw.includes('webcrypto') && addressIsToBlame()) return get(_)(what === 'message' ? 'messages.no_crypto_send' : 'messages.no_crypto_edit');
 	if (raw.includes('webcrypto') || raw.includes('persist') || raw.includes('key material')) return `This browser can’t keep encryption keys. Try another browser, or leave private browsing. ${nothing}`;
 	if (raw.includes('missing') && raw.includes('device')) return `Some devices aren’t ready yet: everyone needs an updated Wabi first. ${nothing}`;
 	if (raw.includes('active devices')) return `This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. ${nothing}`;
@@ -17,6 +32,8 @@ export function encryptionFailureText(error: unknown, what: 'message' | 'edit'):
 	if (raw.includes('changed identity keys') || raw.includes('require verification') || raw.includes('needs verification')) {
 		return `A device in this conversation changed. ${nothing} Review the participant devices, then update the keys.`;
 	}
+	// A key that could not be fetched or renewed, because the line dropped.
+	if (/request failed|failed to fetch|networkerror|load failed|timed out|json/.test(raw)) return unanswered;
 	return what === 'message'
 		? `This message couldn’t be sent with experimental encryption. ${nothing}`
 		: `This edit couldn’t be saved with experimental encryption. ${nothing}`;

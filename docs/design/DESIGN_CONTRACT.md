@@ -54,7 +54,7 @@ Three directions were explored (Quiet Ledger, Instrument, Studio) and scored by 
 | D2 | Stub labels | **Vertical** 11px labels (current code) inside the pinned folder-tab treatment. Horizontal labels rejected: "Transfers", "Models" and plugin `shortLabel`s do not fit 44px unabbreviated | Implementability judge over the visual graft |
 | D3 | Daylight lift | New derived role `--w-lift` from `roles.ts` (dark: `bg2`; light: `bg` mixed 70% toward white) plus `--w-shadow-1` in `character.css`. `--w-lift → --w-sink` rejected (inverts the sink role, breaks custom light themes) | Studio idea, implementability constraint |
 | D4 | Identity ink | OKLCH lightness clamp keeping hue and chroma, then `ensureContrastOnAll` 4.5:1, computed in `roles.ts` (JS), memoized per theme. No CSS `oklch(from …)` (WebKitGTK/WKWebView risk). Delete the `brightness(.6)` filter | Studio idea, Ledger mechanism |
-| D5 | Role marks | The word `ADMIN` / `MOD` in `--w-t-micro` uppercase `--w-faint`, no box, after the name. Never a glyph, never accent, never seal | Product + implementability judges |
+| D5 | Role marks | The word `OWNER` / `ADMIN` / `MOD` in `--w-t-micro` uppercase `--w-faint`, no box, after the name. Never a glyph, never accent, never seal | Product + implementability judges |
 | D6 | DM destination name | **"DMs"** everywhere (sidebar row, stub, phone nav, panel title, hub title). Friends is a segment inside DMs. "Home"/"Messages" retired for this place. Server home is reached only by the community block | All judges: one name per place |
 | D7 | Encryption pending sentence | "Messages wait for everyone's devices. You can choose to send server-readable instead." Ledger's "Nothing is sent until you choose" rejected (misstates behavior) | Studio copy |
 | D8 | Retention | Its own clock chip beside the colophon state, reading the duration. Never part of the privacy word, never "private" | Studio |
@@ -353,7 +353,7 @@ Track `--w-bg2`, hairline, 2px padding, radius `--radius-md + 2px`. Options 26px
 ### 7.9 Tags, chips, badges, counts, reactions
 - **Tag `.w-tag`:** 22px, pill, hairline, `--w-mute`, `--w-t-caption`, padding 0 9, optional 6px dot. Locality: "Private · this device", "Only you · this device", "Synced to server". Status: "Away" (warn dot), "High" (warn dot).
 - **Maturity tag `.w-tag--mat`:** 18px, `--radius-sm`, `--w-line-strong` edge, mono 10px uppercase 0.1em, `--w-faint`, padding 0 6. Words: `PREVIEW`, `EXPERIMENTAL`, `OPTIONAL ADD-ON` (§9). `title` carries the explanation.
-- **Role word `.w-role`:** mono 10px uppercase 0.1em `--w-faint`, no box. `ADMIN`, `MOD`, `BOT`. `title="Community admin"`.
+- **Role word `.w-role`:** mono 10px uppercase 0.1em `--w-faint`, no box. `OWNER`, `ADMIN`, `MOD`, `BOT`. `title="Community admin"`.
 - **Seal chip `.w-seal`:** 22px pill, `--w-seal-soft` fill, 60% seal edge, 13px privacy glyph in `--w-seal`, label `--w-text` `--w-t-caption`. Used only where the colophon is not visible: DM headers, thread lists, document Share sheet, palette results.
 - **Retention chip:** a `.w-tag` with a 12px clock glyph: "Kept 24 hours", "Kept 7 days", "Live only · not saved". Never "private".
 - **Badge `.w-badge`:** ink pill (`--w-text` fill, `--w-bg` numerals), mono 500. 18px with 11px numerals; `--sm` 16px with 10px. 1–99, then "99+". `aria-label="N unread"`. Never animated. Where it overlaps an icon it carries a 2px ring in the surface color.
@@ -696,7 +696,7 @@ Office tools are an **integration candidate, not a deployed feature**. Every ent
 |---|---|---|---|
 | `PREVIEW` | `.w-tag--mat` | Folio after the Office group (once); office editor crumb; Documents/Sheets/Present library titles; More menu and palette rows ("preview" hint in lowercase mono inside menus); phone Workspaces sheet group "OFFICE · PREVIEW"; gate kicker | "Integration candidate, not a deployed feature" |
 | `OPTIONAL ADD-ON · PREVIEW` | kicker | Sheets/Present gate; Settings › Add-ons rows | same |
-| `EXPERIMENTAL` | `.w-tag--mat` | Volunteer boost card; replication / warm-standby settings (admins); experimental call transports if exposed | "Experimental: not a production guarantee" |
+| `EXPERIMENTAL` | `.w-tag--mat` | Volunteer boost card; experimental call transports if exposed | "Experimental: not a production guarantee" |
 | "off on this device" | menu/palette hint (`--w-t-micro`) | Sheets/Present when the add-on is off | — |
 
 Never: "Beta", "New", "NEW!" badges on features, "Available now", "Coming soon", "Production", "Shipped", "Recommended", "Pro". The unread marker **NEW** is the only use of that word and it marks messages, not features. Wiki pages lose the "NEW" badge.

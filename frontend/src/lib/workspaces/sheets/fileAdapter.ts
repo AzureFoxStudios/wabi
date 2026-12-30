@@ -1,6 +1,6 @@
 import type { CellObject, WorkSheet } from 'xlsx';
 import { zipLimits } from '../zipLimits';
-import { calculate, columnName, cellKey, heads, renderFormula, literal, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
+import { calculate, columnName, cellKey, heads, renderFormula, literal, FORMULA_FUNCTIONS, type Expr, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
 
 export interface ImportedStyle { fill?: string; format?: 'number' | 'percent' | 'currency' | 'text' | 'date'; precision?: number; currency?: string; }
 export interface ImportedCell { r: number; c: number; input: string; literal?: Scalar; cached?: Scalar; style?: ImportedStyle; }
@@ -72,6 +72,22 @@ export function safeText(value: Scalar): string {
     return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(text) ? "'" + text : text;
 }
 
+const OPERATORS = new Set(['=', '<>', '<', '>', '<=', '>=', '&', '+', '-', '*', '/', '^']);
+/**
+ * Whether Wabi calculates every part of a formula itself. A shared spreadsheet or a backup from somebody
+ * else can hold functions this app doesn't know, and one that reaches the internet would send your
+ * numbers away as soon as Excel opens the file.
+ */
+function ownFormula(expr: Expr): boolean {
+    switch (expr.type) {
+        case 'value': return expr.value === null || ['string', 'number', 'boolean'].includes(typeof expr.value);
+        case 'ref': case 'range': return true;
+        case 'unary': return ['+', '-'].includes(expr.op) && ownFormula(expr.value);
+        case 'binary': return OPERATORS.has(expr.op) && ownFormula(expr.left) && ownFormula(expr.right);
+        case 'call': return FORMULA_FUNCTIONS.has(expr.name) && expr.args.every(ownFormula);
+        default: return false;
+    }
+}
 /** Only a parsed, supported native expression may become an executable Office formula. */
 export function officeCell(version: CellVersion, book: WorkbookSnapshot, sheetId: string, value: Scalar, error?: string): CellObject {
     if (version.literal !== undefined) {
@@ -79,6 +95,7 @@ export function officeCell(version: CellVersion, book: WorkbookSnapshot, sheetId
         return { t: typeof val === 'number' ? 'n' : typeof val === 'boolean' ? 'b' : 's', v: val ?? '' };
     }
     if (version.expression) {
+        if (!ownFormula(version.expression)) return { t: 's', v: renderFormula(version.expression, book, sheetId) };
         return { t: typeof value === 'string' ? 's' : typeof value === 'boolean' ? 'b' : 'n', f: renderFormula(version.expression, book, sheetId).slice(1), ...(!error && value !== null ? { v: value } : {}) };
     }
     // Unknown/external formulas stay recoverable strings, never executable code in a recipient's app.

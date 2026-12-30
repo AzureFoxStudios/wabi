@@ -46,6 +46,9 @@ pub enum NodeCapability {
     FileCache,
     MediaRelay,
     BlobCache,
+    /// `Backup` and `Standby` do nothing since the copying between servers was
+    /// taken out (tag `takeover-code-2026-12-30`). They stay readable, because
+    /// a saved list of helpers may still name them; no new code gives them out.
     Backup,
     Standby,
     Anchor,
@@ -98,14 +101,6 @@ pub struct NodeLoad {
     pub upload_mbps: Option<f32>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct StandbySnapshotMetadata {
-    pub last_snapshot_id: Option<String>,
-    pub last_snapshot_at: Option<DateTime<Utc>>,
-    pub last_snapshot_status: Option<String>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HelperNode {
@@ -124,9 +119,6 @@ pub struct HelperNode {
     /// Used by the authority to route same-LAN clients directly to this helper.
     #[serde(default)]
     pub lan_reachable_at: Option<String>,
-    /// Snapshot status for high-trust standby/backup nodes.
-    #[serde(default)]
-    pub standby: StandbySnapshotMetadata,
     /// The account that made the pairing code this machine joined with, when
     /// recorded. For the owner and admins; the machine itself is not told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -375,6 +367,14 @@ impl NodeRegistry {
                 "at least one capability is required".into(),
             ));
         }
+        if let Some(gone) = capabilities
+            .iter()
+            .find(|power| matches!(power, NodeCapability::Backup | NodeCapability::Standby))
+        {
+            return Err(NodeRegistryError::InvalidInput(format!(
+                "\"{gone}\" no longer exists: a helper does not keep a copy of the server. Use the encrypted backups instead"
+            )));
+        }
         let now = Utc::now();
         let ttl = ChronoDuration::from_std(ttl)
             .map_err(|e| NodeRegistryError::InvalidInput(e.to_string()))?;
@@ -444,7 +444,6 @@ impl NodeRegistry {
             last_heartbeat_at: None,
             revoked_at: None,
             lan_reachable_at: None,
-            standby: StandbySnapshotMetadata::default(),
             paired_by: token.created_by,
         };
         next.node_secrets
@@ -532,38 +531,6 @@ impl NodeRegistry {
             return Err(NodeRegistryError::NodeRevoked);
         }
         Ok(node.clone())
-    }
-
-    pub async fn record_standby_snapshot(
-        &self,
-        node_id: &str,
-        snapshot_id: &str,
-        status: impl Into<String>,
-    ) -> Result<HelperNode, NodeRegistryError> {
-        let mut data = self.inner.write().await;
-        let mut next = data.clone();
-        let node = next
-            .nodes
-            .iter_mut()
-            .find(|node| node.node_id == node_id)
-            .ok_or(NodeRegistryError::NodeNotFound)?;
-        if node.status == NodeStatus::Revoked {
-            return Err(NodeRegistryError::NodeRevoked);
-        }
-        if !node.capabilities.contains(&NodeCapability::Standby)
-            && !node.capabilities.contains(&NodeCapability::Backup)
-        {
-            return Err(NodeRegistryError::InvalidInput(
-                "node does not have standby or backup capability".into(),
-            ));
-        }
-        node.standby.last_snapshot_id = Some(snapshot_id.to_string());
-        node.standby.last_snapshot_at = Some(Utc::now());
-        node.standby.last_snapshot_status = Some(status.into());
-        let updated = node.clone();
-        self.persist_locked(&next).await?;
-        *data = next;
-        Ok(updated)
     }
 
     pub async fn revoke_node(&self, node_id: &str) -> Result<HelperNode, NodeRegistryError> {
@@ -798,8 +765,8 @@ mod tests {
         let registry = NodeRegistry::new_persistent("authority-test".into(), path.clone()).unwrap();
         let token = registry
             .create_pairing_token(
-                "standby".into(),
-                vec![NodeCapability::Standby],
+                "worker".into(),
+                vec![NodeCapability::BlobCache],
                 Duration::from_secs(60),
             )
             .await
@@ -807,8 +774,8 @@ mod tests {
         let joined = registry
             .join_with_token(JoinNodeRequest {
                 token: token.token,
-                display_name: "standby-1".into(),
-                public_key: "standby-public-key".into(),
+                display_name: "worker-1".into(),
+                public_key: "worker-public-key".into(),
                 reachability: NodeReachability::OutboundOnly,
                 endpoint: None,
             })
@@ -978,7 +945,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn heartbeat_cannot_grant_itself_standby_trust() {
+    async fn heartbeat_cannot_grant_itself_another_power() {
         let registry = test_registry();
         let token = registry
             .create_pairing_token(
@@ -1003,7 +970,7 @@ mod tests {
                 &joined.node.node_id,
                 &joined.node_secret,
                 NodeHeartbeatRequest {
-                    capabilities: Some(vec![NodeCapability::CpuWorker, NodeCapability::Standby]),
+                    capabilities: Some(vec![NodeCapability::CpuWorker, NodeCapability::MediaRelay]),
                     ..Default::default()
                 },
             )
@@ -1012,10 +979,6 @@ mod tests {
         let stored = registry.list_nodes().await;
         assert_eq!(stored[0].status, NodeStatus::Pending);
         assert_eq!(stored[0].capabilities, vec![NodeCapability::CpuWorker]);
-        assert!(registry
-            .record_standby_snapshot(&joined.node.node_id, "untrusted-snapshot", "received")
-            .await
-            .is_err());
     }
 
     #[tokio::test]
@@ -1051,69 +1014,6 @@ mod tests {
                 &joined.node_secret,
                 NodeHeartbeatRequest::default(),
             )
-            .await;
-
-        assert!(matches!(result, Err(NodeRegistryError::NodeRevoked)));
-    }
-
-    #[tokio::test]
-    async fn standby_snapshot_metadata_requires_standby_or_backup_capability() {
-        let registry = test_registry();
-        let token = registry
-            .create_pairing_token(
-                "worker".to_string(),
-                vec![NodeCapability::CpuWorker],
-                Duration::from_secs(60),
-            )
-            .await
-            .expect("token created");
-        let joined = registry
-            .join_with_token(JoinNodeRequest {
-                token: token.token,
-                display_name: "worker-1".to_string(),
-                public_key: "worker-key".to_string(),
-                reachability: NodeReachability::OutboundOnly,
-                endpoint: None,
-            })
-            .await
-            .expect("joined");
-
-        let result = registry
-            .record_standby_snapshot(&joined.node.node_id, "snap-test", "received")
-            .await;
-
-        assert!(matches!(result, Err(NodeRegistryError::InvalidInput(_))));
-    }
-
-    #[tokio::test]
-    async fn revoked_standby_node_cannot_record_snapshot() {
-        let registry = test_registry();
-        let token = registry
-            .create_pairing_token(
-                "standby".to_string(),
-                vec![NodeCapability::Standby],
-                Duration::from_secs(60),
-            )
-            .await
-            .expect("token created");
-        let joined = registry
-            .join_with_token(JoinNodeRequest {
-                token: token.token,
-                display_name: "standby-1".to_string(),
-                public_key: "age1standbykey".to_string(),
-                reachability: NodeReachability::OutboundOnly,
-                endpoint: None,
-            })
-            .await
-            .expect("joined");
-
-        registry
-            .revoke_node(&joined.node.node_id)
-            .await
-            .expect("revoked");
-
-        let result = registry
-            .record_standby_snapshot(&joined.node.node_id, "snap-test", "received")
             .await;
 
         assert!(matches!(result, Err(NodeRegistryError::NodeRevoked)));

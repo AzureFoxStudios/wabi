@@ -11,18 +11,22 @@
  * Truth rules:
  * - The composer shows only when the room status is known and lets this member send; every other
  *   case (status not loaded yet, pending devices, someone else's server-readable choice, a key
- *   update) is a paused row with its reason. Nothing here unpauses sending.
+ *   update, a page on plain http that has no key) is a paused row with its reason. Nothing here
+ *   unpauses sending.
  * - A failed request never shows the raw Error.message (it is logged by the caller) and never
  *   says "E2EE": the member sees the cause in plain words and what stayed unchanged.
  */
+import { get } from 'svelte/store';
+import { addressIsToBlame, canKeepKeys } from '../canKeepKeys';
 import type { E2eeRoomStatus } from '../e2ee';
+import { _ } from '../i18n';
 import type { Translate } from '../i18n/translate';
 import { privacyWords, retentionFact, retentionLabel } from '../privacy/privacyState';
 import { DEFAULT_DM_RETENTION, MESSAGE_RETENTION_PRESETS } from '../../../../shared/messageRetention.js';
 
 // ---------------------------------------------------------------------------- sending paused
 
-export type DmSendGateKind = 'rekey' | 'pending' | 'without-ai' | 'confirm-readable' | 'checking';
+export type DmSendGateKind = 'rekey' | 'pending' | 'without-ai' | 'no-encryption-here' | 'confirm-readable' | 'checking';
 export type DmSendGateActionId = 'rekey' | 'check' | 'server-readable' | 'enable';
 
 export interface DmSendGateAction {
@@ -66,8 +70,20 @@ const REKEY: DmSendGateAction = { id: 'rekey', label: 'Trust devices and update 
  *
  * `ai` is there when only AI accounts are without a device (`aiAccountsNotice`): then nothing
  * starts by itself, and the row says what encryption does to them before anybody presses it.
+ * Without `encrypts` (a page on plain http) this device waits for nothing: an encrypted conversation
+ * stays shut here, and a new one starts server-readable only when this member presses that.
  */
-export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = '', ai: DmAiChoiceWords | null = null): DmSendGate | null {
+export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = '', ai: DmAiChoiceWords | null = null, encrypts = canKeepKeys()): DmSendGate | null {
+	if (!encrypts && (status?.enabled || status?.pendingDefault)) {
+		return {
+			kind: 'no-encryption-here',
+			glyph: 'lock',
+			title: get(_)(status.enabled ? 'dmconv.no_crypto_locked_title' : 'dmconv.no_crypto_title'),
+			text: get(_)(!addressIsToBlame() ? 'messages.no_crypto_browser' : status.enabled ? 'messages.no_crypto_locked_text' : 'dmconv.no_crypto_text'),
+			detail: status.enabled ? '' : get(_)(addressIsToBlame() ? 'dmconv.no_crypto_readable' : 'dmconv.no_crypto_readable_https'),
+			actions: status.enabled ? [] : [{ ...SEND_READABLE, label: get(_)('dmconv.no_crypto_send'), busyLabel: get(_)('dmconv.no_crypto_sending') }]
+		};
+	}
 	if (status && !status.pendingDefault && !status.needsRekey && (!status.serverReadableSelected || status.serverReadableAllowedByMe)) {
 		return null;
 	}
@@ -195,7 +211,10 @@ export function dmEncryptionError(action: DmEncryptionAction, error: unknown): D
 	if (message.includes('session expired') || message.includes('sign in again')) {
 		return { action, title: 'Your session ended', text: `Sign in again, then try once more. ${action === 'check' ? 'Nothing was sent.' : 'Nothing changed.'}` };
 	}
-	if (message.includes('webcrypto') || message.includes('persist') || message.includes('key material')) {
+	if (message.includes('webcrypto')) {
+		return { action, title: get(_)('dmconv.no_crypto_title'), text: `${get(_)(addressIsToBlame() ? 'dmconv.no_crypto_text' : 'messages.no_crypto_browser')} ${tail}` };
+	}
+	if (message.includes('persist') || message.includes('key material')) {
 		return { action, title: 'This browser can’t keep encryption keys', text: `Try another browser, or leave private browsing. ${tail}` };
 	}
 	if (message.includes('missing') && message.includes('device')) {

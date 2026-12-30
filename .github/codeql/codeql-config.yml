@@ -13,7 +13,6 @@ name: "Wabi CodeQL"
 paths-ignore:
   - .agents/skills/turnstile-spin/tests
   - core/addons/lore/backend/tests
-  - core/crates/wabi-consensus/tests
   - core/crates/wabi-server/tests
   - core/crates/wabidb/src/tests
   - core/crates/wabidb/tests

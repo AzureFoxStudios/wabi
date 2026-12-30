@@ -8,17 +8,20 @@ import { DEFAULT_THEME_ID } from './themeTypes';
 import { getServerUrl } from '../serverUrl';
 import { authStore } from '../authStore';
 import { getAuthToken } from '../authSession';
+import { signInIsOver } from '../api/authRefresh';
+import { fetchWithTimeout } from '../api/utils';
 
 
-const THEME_API_TIMEOUT_MS = 15000;
-const THEME_API_RETRY_DELAY_MS = 250;
-
-function isAbortError(error: unknown): boolean {
-	return error instanceof DOMException && error.name === 'AbortError';
-}
-
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+/** Renews the sign-in when that is all that's wrong, like every other request does. */
+function themeRequest(path: string, init: Parameters<typeof fetchWithTimeout>[1]): Promise<Response> {
+	const token = getAuthToken();
+	return fetchWithTimeout(`${getServerUrl()}/api/user/theme${path}`, {
+		...init,
+		headers: {
+			...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+			'Content-Type': 'application/json'
+		}
+	});
 }
 
 /**
@@ -64,45 +67,7 @@ export function neverChosen(data: Record<string, unknown>): boolean {
  * Fetch theme preferences from server
  */
 export async function fetchThemePreferences(): Promise<ThemePreferencesResponse> {
-	const token = getAuthToken();
-
-
-	let response;
-	let lastError: unknown = null;
-	for (let attempt = 1; attempt <= 2; attempt++) {
-		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), THEME_API_TIMEOUT_MS);
-		try {
-			response = await fetch(`${getServerUrl()}/api/user/theme`, {
-				method: 'GET',
-				headers: {
-					...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-					'Content-Type': 'application/json'
-				},
-				credentials: 'include',
-				signal: controller.signal
-			});
-			break;
-		} catch (networkError) {
-			lastError = networkError;
-			if (attempt < 2 && isAbortError(networkError)) {
-				await sleep(THEME_API_RETRY_DELAY_MS);
-				continue;
-			}
-			console.error('[ThemeApi] Network error:', networkError);
-			throw new Error(
-				`Network error: ${isAbortError(networkError) ? `request timed out after ${THEME_API_TIMEOUT_MS}ms` : networkError instanceof Error ? networkError.message : 'Failed to reach server'}`
-			);
-		} finally {
-			clearTimeout(timeout);
-		}
-	}
-
-	if (!response) {
-		throw new Error(
-			`Network error: ${isAbortError(lastError) ? `request timed out after ${THEME_API_TIMEOUT_MS}ms` : 'Failed to reach server'}`
-		);
-	}
+	const response = await themeRequest('', { method: 'GET', retries: 1 });
 
 	if (!response.ok) {
 		let errorText = '';
@@ -114,7 +79,7 @@ export async function fetchThemePreferences(): Promise<ThemePreferencesResponse>
 
 
 		if (response.status === 401) {
-			authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
+			if (signInIsOver()) authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 			throw new Error('Unauthorized - invalid or expired token');
 		} else if (response.status >= 500) {
 			throw new Error('Server error - theme service unavailable');
@@ -158,34 +123,11 @@ export async function saveThemePreferences(
 	prefs: SaveThemePayload,
 	backgroundImage?: BackgroundImage | null
 ): Promise<void> {
-	const token = getAuthToken();
 	const body: SaveThemePayload =
 		backgroundImage !== undefined ? { ...prefs, background_image: backgroundImage } : { ...prefs };
+	const response = await themeRequest('', { method: 'POST', body: JSON.stringify(body) });
 
-	let response;
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), THEME_API_TIMEOUT_MS);
-	try {
-		response = await fetch(`${getServerUrl()}/api/user/theme`, {
-			method: 'POST',
-			headers: {
-				...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-				'Content-Type': 'application/json'
-			},
-			credentials: 'include',
-			body: JSON.stringify(body),
-			signal: controller.signal
-		});
-	} catch (networkError) {
-		console.error('[ThemeApi] Network error during save:', networkError);
-		throw new Error(
-			`Network error: ${isAbortError(networkError) ? `request timed out after ${THEME_API_TIMEOUT_MS}ms` : networkError instanceof Error ? networkError.message : 'Failed to reach server'}`
-		);
-	} finally {
-		clearTimeout(timeout);
-	}
-
-		if (!response.ok) {
+	if (!response.ok) {
 		let errorText = '';
 		try {
 			errorText = await response.text();
@@ -194,7 +136,7 @@ export async function saveThemePreferences(
 		}
 
 		if (response.status === 401) {
-			authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
+			if (signInIsOver()) authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 			throw new Error('Unauthorized - invalid or expired token');
 		} else if (response.status >= 500) {
 			throw new Error('Server error - theme service unavailable');
@@ -218,24 +160,7 @@ export async function saveThemePreferences(
  * Reset theme preferences to default
  */
 export async function resetThemePreferences(): Promise<void> {
-	const token = getAuthToken();
-
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), THEME_API_TIMEOUT_MS);
-	let response;
-	try {
-		response = await fetch(`${getServerUrl()}/api/user/theme/reset`, {
-			method: 'POST',
-			headers: {
-				...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-				'Content-Type': 'application/json'
-			},
-			credentials: 'include',
-			signal: controller.signal
-		});
-	} finally {
-		clearTimeout(timeout);
-	}
+	const response = await themeRequest('/reset', { method: 'POST' });
 
 	if (!response.ok) {
 		if (response.status === 401) {

@@ -2,8 +2,6 @@
 //!
 //! The `wabi-server` executable is a thin wrapper around [`run`].
 
-#[cfg(target_os = "linux")]
-use crate::recovery_node;
 use crate::{api, helper_client, listener, personal_planner, state};
 use crate::nodes::NodeCapability;
 use crate::state::AppState;
@@ -23,13 +21,6 @@ use crate::secrets::resolve_jwt_secret;
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Wabi self-hosted server")]
 struct Args {
-    /// Run only experimental recovery control/material stores from a private operator file
-    #[arg(long, value_name = "FILE", conflicts_with_all = [
-        "personal_planner", "build_info", "helper_mode", "desktop_managed",
-        "primary_url", "pairing_token", "lan_reachable_at", "print_bound_address",
-        "host", "port", "data_dir"
-    ])]
-    recovery_node_config: Option<std::path::PathBuf>,
     /// Private desktop Planner operation over stdin/stdout; opens no network listener
     #[arg(long, conflicts_with_all = ["helper_mode", "desktop_managed", "build_info"])]
     personal_planner: bool,
@@ -209,31 +200,13 @@ pub async fn run() -> anyhow::Result<()> {
 /// [`run`] for a host executable that carries domain modules
 /// (`crate::domain_modules`). The stock `wabi-server` passes none.
 ///
-/// Modules are loaded only by the normal server path. The helper,
-/// recovery-node and Planner modes and the `WABI_PURGE_ORPHANS`
+/// Modules are loaded only by the normal server path. The helper and
+/// Planner modes and the `WABI_PURGE_ORPHANS`
 /// maintenance run open no module.
 pub async fn run_with_modules(
     modules: Vec<crate::domain_modules::DomainModule>,
 ) -> anyhow::Result<()> {
     let args = Args::parse();
-    // Dedicated opt-in before logging, maintenance, JWT, AppState/WabiDB and
-    // upload setup. Recovery peers never become another community Authority.
-    if let Some(path) = args.recovery_node_config.clone() {
-        anyhow::ensure!(std::env::var_os("WABI_PURGE_ORPHANS").is_none(),
-            "Recovery node mode cannot run Authority maintenance");
-        anyhow::ensure!(std::env::var_os("WABI_SERVER_ROLE").is_none(),
-            "Recovery node mode requires a dedicated role-free environment");
-        #[cfg(target_os = "linux")]
-        {
-            recovery_node::run(path, wait_for_shutdown(args.shutdown_on_stdin_close)).await?;
-            return Ok(());
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = path;
-            anyhow::bail!("Recovery node mode is supported only on Linux");
-        }
-    }
     if args.personal_planner {
         return personal_planner::run(std::path::Path::new(&args.data_dir));
     }
@@ -392,6 +365,11 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     // creating upload directories, or opening any file-backed sidecar.
     state::ensure_authority_not_fenced(&args.data_dir)?;
 
+    if let Some(warning) = crate::config::removed_settings_warning(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty())) {
+        tracing::warn!("{warning}");
+        eprintln!("{warning}");
+    }
+
     // Reserve the actual requested socket before storage/helpers are opened.
     // Port zero remains reserved; every helper sees the allocated port.
     let listener = TcpListener::from_std(listener::bind_configured(&args.host, args.port)?)?;
@@ -548,17 +526,6 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     if args.desktop_managed && state.needs_setup().await && !bound_addr.ip().is_loopback() {
         anyhow::bail!("Create the owner with local-only hosting before enabling LAN sharing");
     }
-
-    // Auto-register the Hermes service bot on startup so cron jobs and
-    // outbound deliveries can emit messages as this bot account.
-    let hermes_state = state.clone();
-    let hermes_operations = hermes_state.instance_operations.clone();
-    hermes_operations.spawn(async move {
-        match crate::api::bots::ensure_hermes_bot(&hermes_state).await {
-            Ok(id) => tracing::info!("[bot:hermes] ready: {}", id),
-            Err(e) => tracing::warn!("[bot:hermes] registration failed: {e}"),
-        }
-    });
 
     // Stale heartbeat detector: marks helpers offline if >120s since last heartbeat
     {
@@ -932,12 +899,6 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     .with_graceful_shutdown(async move {
         wait_for_shutdown(args.shutdown_on_stdin_close).await;
         let _ = door_stop.send(());
-        #[cfg(target_os = "linux")]
-        if let Some(publisher) = &shutdown_state.recovery_publication {
-            if let Err(error) = publisher.shutdown().await {
-                tracing::error!("Recovery publication drain failed: {error}");
-            }
-        }
         // SocketIo owns SioState, which owns AppState. Remove this back
         // reference so runtime task teardown can drop the engine and its
         // lock after requests drain; close alone leaves an Arc cycle.
@@ -954,7 +915,6 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                 tracing::warn!("Socket.IO close exceeded 5 seconds during shutdown");
             }
         }
-        shutdown_state.checkpoint_jobs.shutdown_peer_verification().await;
         shutdown_state.tailcat.shutdown().await;
         let _ = drain.send(());
     })
@@ -982,21 +942,11 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         None => Ok(()),
     };
 
-    // Also drain after an unexpected serve error or a cancelled graceful
-    // waiter. Retained supervision returns the actual repeated terminal
-    // result; it must not report success merely because stop was requested.
-    #[cfg(target_os = "linux")]
-    let publication_result = match &state.recovery_publication {
-        Some(publisher) => publisher.shutdown().await,
-        None => Ok(()),
-    };
     // A settings file made in the last minute is missed too if it is gone at the next start.
     state.seen_files.note();
     write_last_snapshot(&state).await;
     server_result?;
     door_result?;
-    #[cfg(target_os = "linux")]
-    publication_result?;
 
     info!("Server shut down gracefully");
     Ok(())

@@ -39,7 +39,7 @@ it still fails on the mistake it caught.
 | `frontend/src/lib/moderationCase.test.ts`: `the state label sets its own text colour; a shared .status rule once made it unreadable` | A new style gave the state of a report the warning colour again. | before it reached `main` |
 | `frontend/src/lib/componentEvents.test.ts` | A picture in an album's list did not open and the small map's search found nothing: both waited for an event that was never sent. | 668fa6c84 |
 | `core/crates/wabi-server/tests/settings_files_contract.rs` | A new server that was stopped during its first upload did not start again. | 87e5e7d5d |
-| `core/crates/wabi-server/src/recovery_publication_jobs/genuine_restart_tests.rs`: `full_router_automatically_reconciles_original_genuine_capture_intent` | The clean-up task of a starting server could use live connections before they were set up, and died. It fails about 1 in 400 times until that is repaired. | open on 27 December 2026 |
+| `core/crates/wabi-server/tests/guest_admission_shutoff_contract.rs`: `nobody_gets_the_live_connections_before_they_are_ready` | A task of a starting server could use the live connections before they were set up, and died, about once in 400 starts. An older test, gone since, had failed by chance because of it. | 07af9278d |
 
 About half of them start the real server, or the real app in a browser, and check what a person gets.
 

@@ -3,7 +3,9 @@ import { get, writable } from 'svelte/store';
 mock.module('$lib/notes/scope', () => ({ notebookOwner:writable({owner:null}),captureNotebookOwner:async()=>({scopeId:'account',isCurrent:()=>true}) }));
 mock.module('$lib/serverUrl', () => ({getServerUrl:()=> 'https://community.test',activeServerUrl:writable('https://community.test')}));
 mock.module('$lib/authSession', () => ({getAuthToken:()=> 'token',onAuthSessionCleared:()=>()=>{}}));
-const { openWorkspace, targets, workspaceToolFromTab, ensureWorkspaceTab, enterWorkspaceTab, workspaceTabId, OFFICE_TOOL_VIEW, OFFICE_TAB_LABEL } = await import('./bridge');
+let renewals=0;
+mock.module('$lib/api/authRefresh', () => ({tryRefresh:async()=>{renewals++;return true;}}));
+const { request, openWorkspace, targets, workspaceToolFromTab, ensureWorkspaceTab, enterWorkspaceTab, workspaceTabId, OFFICE_TOOL_VIEW, OFFICE_TAB_LABEL } = await import('./bridge');
 const { mobileTabQueue } = await import('../mobileTabQueue');
 const { createWorkspaceNavigation } = await import('../workspaceNavigation');
 
@@ -42,6 +44,15 @@ test('opening an Office workspace navigates the center while preserving its side
         expect(get(targets).documents).toEqual({id:'artifact'});
         expect(get(targets).sheets).toEqual({id:'sheet-artifact'});
     } finally {globalThis.window=before;}
+});
+test('a sign-in that ran out is renewed once before anybody hears of it',async()=>{
+    const scope={scopeId:'account',server:'https://community.test',isCurrent:()=>true},before=globalThis.fetch,answers=[401,200,401,401];
+    globalThis.fetch=(async()=>{const status=answers.shift()!;return Response.json(status===200?{ok:1}:{error:'Token expired'},{status});}) as unknown as typeof fetch;
+    try{
+        expect(await request<{ok:number}>(scope,'/artifacts')).toEqual({ok:1});expect(renewals).toBe(1);
+        await expect(request(scope,'/artifacts')).rejects.toMatchObject({status:401});expect(renewals).toBe(2);
+        expect(answers).toEqual([]);
+    }finally{globalThis.fetch=before;}
 });
 test('only Office addon tokens select an Office editor',()=>{
     expect(workspaceToolFromTab('addon:workspace-present')).toBe('present');

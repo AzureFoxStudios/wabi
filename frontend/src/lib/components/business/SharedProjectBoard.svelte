@@ -79,6 +79,8 @@
 	$: doneCount = trackedTasks.filter(task => task.status === 'done').length;
 	$: workingCount = trackedTasks.filter(task => task.status === 'in_progress').length;
 	$: listed = showScrapped ? visibleTasks : trackedTasks;
+	/** Made anew with the list of people: cards that came first would keep "Member #6" otherwise. */
+	$: nameOf = (id: Parameters<typeof getAssigneeName>[0]) => getAssigneeName(id, members);
 	$: rows = tableRows(listed, lens, query, card => card.assigneeUserId == null ? $_('kan.opt_unassigned') : getAssigneeName(card.assigneeUserId, members));
 	$: scrappedCount = visibleTasks.filter(task => task.status === 'scrapped').length;
 	$: completionPercent = trackedTasks.length ? Math.round(doneCount / trackedTasks.length * 100) : 0;
@@ -158,7 +160,7 @@
 				const arrivals = new Set(update.added);
 				if (tasks.some(task => arrivals.has(task.taskId) && !members.some(member => member.id === task.createdByUserId))) void loadMembers();
 			}
-			void loadHistory();
+			if (overviewVisible || showBurn) void loadHistory();
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
@@ -195,6 +197,14 @@
 		if (ref?.kind === 'project_card') handleCardClick({ id: ref.taskId });
 	}
 
+	// The history loads when the overview or the burndown comes up, however that happens, and then
+	// with every look at the board.
+	let historyOnScreen = false;
+	$: historyComesUp(overviewVisible || showBurn);
+	function historyComesUp(wanted: boolean): void {
+		if (wanted && !historyOnScreen && shown) void loadHistory();
+		historyOnScreen = wanted;
+	}
 	async function loadHistory(): Promise<void> {
 		const owner = tracker;
 		try {
@@ -342,7 +352,6 @@
 	}
 	function toggleBurndown(): void {
 		showBurn = !showBurn;
-		if (showBurn) void loadHistory();
 	}
 </script>
 
@@ -379,7 +388,7 @@
 	</div>
 	{#if visibleTasks.length || (view === 'timeline' && shown)}
 		<div class="color-row">
-			<ProjectColors items={listed} bind:lens who={getAssigneeName} bar>
+			<ProjectColors items={listed} bind:lens who={nameOf} bar>
 				{#if view === 'timeline'}<ProjectWeekNav bind:week />{/if}
 			</ProjectColors>
 		</div>
@@ -387,10 +396,10 @@
 	{#if error && !modalOpen}<div class="board-notice"><Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} /></div>{/if}
 	{#if !loading}
 		{#if showBurn}<ProjectBurndown {history} error={historyError} />{/if}
-		{#if overviewVisible}<ProjectMap {tasks} history={history as any} me={currentUserId} nameOf={getAssigneeName} onOpen={(id) => handleCardClick({ id })} />{/if}
+		{#if overviewVisible}<ProjectMap {tasks} history={history as any} me={currentUserId} {nameOf} onOpen={(id) => handleCardClick({ id })} />{/if}
 		{#if view !== 'cards'}
 			<ProjectTable {rows} {query} {week} all={visibleTasks} {lens}
-				timeline={view === 'timeline'} who={(id) => getAssigneeName(id, members)}
+				timeline={view === 'timeline'} who={nameOf}
 				open={(id) => handleCardClick({ id })} claim={(card) => void claimTask(toTodo(card))}
 				canClaim={(card) => claimAllowed(currentUserId, card.assigneeUserId, card.status)}
 				{saving} />
@@ -403,10 +412,10 @@
 				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={(todo) => faceOf(todo.id, tasks, $dateLocale)}
 				getAssigneeColor={(id) => (id && $plannerUserById.get(id)?.color) || ''}
 				getAssigneeAvatarUrl={(id) => (id ? $plannerUserById.get(id)?.profile_picture : undefined)}
-				{getAssigneeName} {claimTask} isReadOnly={saving}
+				getAssigneeName={nameOf} {claimTask} isReadOnly={saving}
 				canClaim={(todo) => claimAllowed(currentUserId, todo.assignedTo ? Number(todo.assignedTo) : null, todo.status)}
 				getClaimLabel={(todo) => todo.assignedTo ? $_('spb.start_working') : $_('spb.claim_task')}
-				getWorkingLabel={(todo) => { const task = tasks.find(t => t.taskId===todo.id); return task?.assigneeUserId != null && task.status==='in_progress' ? $_('spb.is_working', { values: { name: getAssigneeName(task.assigneeUserId) } }) : ''; }}
+				getWorkingLabel={(todo) => { const task = tasks.find(t => t.taskId===todo.id); return task?.assigneeUserId != null && task.status==='in_progress' ? $_('spb.is_working', { values: { name: nameOf(task.assigneeUserId) } }) : ''; }}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
 				moveTodo={(todo, status) => moveTask(todo.id, status)} />

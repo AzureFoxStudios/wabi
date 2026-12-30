@@ -53,6 +53,10 @@
 
 	let presence: WhiteboardPresenceUser[] = [];
 	let remoteCursors: RemoteCursorEntry[] = [];
+	/** Who else moved on this board in the last minute, and when. No server says yet who has it open. */
+	let active: WhiteboardPresenceUser[] = [];
+	const movedAt = new Map<string, number>();
+	const ACTIVE_MS = 60_000;
 	let errorMessage = '';
 	let exportBusy = false;
 	let errorTimer: ReturnType<typeof setTimeout> | null = null;
@@ -140,8 +144,9 @@
 	$: boardParticipants = (() => {
 		const seen = new Set<string>();
 		const list: WhiteboardPresenceUser[] = [selfParticipant];
-		seen.add(selfParticipant.userId);
-		for (const user of presence) {
+		// On a second device of theirs somebody is still the same person.
+		seen.add(selfParticipant.userId).add(`user-${$currentUser?.dbUserId}`);
+		for (const user of presence.length > 0 ? presence : active) {
 			if (!seen.has(user.userId)) {
 				list.push(user);
 				seen.add(user.userId);
@@ -175,6 +180,8 @@
 	function resetSessionState(): void {
 		presence = [];
 		remoteCursors = [];
+		active = [];
+		movedAt.clear();
 		syncReady = false;
 		keptBoth = 0;
 		errorMessage = '';
@@ -195,8 +202,9 @@
 	function ensureCursorCleanupTimer(): void {
 		if (cursorCleanupTimer) return;
 		cursorCleanupTimer = setInterval(() => {
-			const cutoff = Date.now() - 2500;
-			remoteCursors = remoteCursors.filter((cursor) => cursor.lastSeenAt >= cutoff);
+			const now = Date.now(), here = active.filter(({ userId }) => now - movedAt.get(userId)! < ACTIVE_MS);
+			remoteCursors = remoteCursors.filter((cursor) => cursor.lastSeenAt >= now - 2500);
+			if (here.length < active.length) active = here;
 		}, 800);
 	}
 
@@ -238,6 +246,10 @@
 				};
 				const next = remoteCursors.filter((item) => item.userId !== payload.userId);
 				remoteCursors = [...next, entry];
+				movedAt.set(entry.userId, entry.lastSeenAt);
+				if (!active.some(({ userId, username, color }) => userId === entry.userId && username === entry.username && color === entry.color)) {
+					active = [...active.filter(({ userId }) => userId !== entry.userId), entry];
+				}
 			},
 			onPresence(payload) {
 				presence = payload.users || [];
@@ -388,8 +400,8 @@
 			</span>
 			{#if !syncReady && !desktopRequired}
 				<span role="status">{$_('wb.joining')}</span>
-			{:else}
-				<span>{$_('wb.active_count', { values: { count: presence.length } })}</span>
+			{:else if boardParticipants.length > 1}
+				<span>{$_('wb.active_count', { values: { count: boardParticipants.length } })}</span>
 			{/if}
 		</div>
 		<div class="wb-bar__actions">
