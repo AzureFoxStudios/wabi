@@ -20,7 +20,7 @@ mock.module('$lib/e2ee', () => ({
 	allowServerReadableRoom: async () => {},
 	setAlbumsAgreement: async () => {}
 }));
-const { cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, prepareNewConversationEncryption, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
+const { cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, prepareNewConversationEncryption, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
 
 let heard: Array<E2eeRoomStatus | null> = [];
 e2eeStatusRevision.subscribe(() => { heard.push(cachedE2eeStatus('dm-1')); });
@@ -40,21 +40,22 @@ test('it is left alone while somebody has no device yet, and that is what the ot
 	expect(heard).toEqual([waiting]);
 });
 
-test('where somebody else was faster their choice counts; where it fails for good the caller hears why', async () => {
+test('where somebody else was faster their choice counts; where it fails for good the caller hears why, and how things stand is known', async () => {
 	turnOn = async () => { throw new Error('E2EE request failed (409).'); };
 	answers = [readable, encrypted];
 	expect(await prepareNewConversationEncryption('dm-1')).toEqual(encrypted);
 	expect(heard).toEqual([encrypted]);
 	answers = [readable, readable];
 	await expect(prepareNewConversationEncryption('dm-1')).rejects.toThrow('409');
+	expect(cachedE2eeStatus('dm-1')).toEqual(readable);
 });
 
-test('a second view that opens meanwhile finds it unknown, not readable', async () => {
+test('the button counts as pressed when only the answer to it was lost', async () => {
+	turnOn = async () => { throw new TypeError('Failed to fetch'); };
+	answers = [encrypted];
+	expect(await turnOnE2ee('dm-1', [5])).toEqual(encrypted);
 	answers = [readable];
-	let meanwhile: E2eeRoomStatus | null | undefined;
-	turnOn = async () => { meanwhile = cachedE2eeStatus('dm-1'); return encrypted; };
-	await prepareNewConversationEncryption('dm-1');
-	expect([meanwhile, cachedE2eeStatus('dm-1')]).toEqual([null, encrypted]);
+	await expect(turnOnE2ee('dm-1', [5])).rejects.toThrow('Failed to fetch');
 });
 
 test('a device that gets no key: what needs none is open, the rest says why, and a dropped line changes neither', async () => {
@@ -79,4 +80,12 @@ test('looked at again by itself: what nobody knows yet, and what still waits for
 	const chosen = { ...readable, serverReadableSelected: true };
 	expect([null, readable, encrypted, chosen].map((status) => worthAnotherLook(status, null))).toEqual([true, true, false, false]);
 	expect([null, readable, encrypted, chosen].map((status) => worthAnotherLook(status, new Error('no key')))).toEqual([true, false, false, false]);
+});
+
+test('the longer nothing changes, the more seldom a view looks, until something happens', () => {
+	const looks = timesToLook();
+	const looked = (from: number, to: number) => Array.from({ length: (to - from) / 5 }, (_, step) => from + step * 5).filter((second) => looks.due(second * 1000));
+	expect(looked(5, 200)).toEqual([5, 10, 20, 40, 75, 135, 195]);
+	looks.again();
+	expect(looked(200, 220)).toEqual([200, 205, 215]);
 });

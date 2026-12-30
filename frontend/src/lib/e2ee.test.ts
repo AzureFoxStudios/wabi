@@ -37,7 +37,7 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
-const { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, getE2eeRoomStatus, prepareIncomingE2eeMessage } = await import('./e2ee');
+const { E2EE_MESSAGE_PREFIX, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
 
 const subtle = globalThis.crypto.subtle;
@@ -304,14 +304,70 @@ test('a device removed from the account registers again under a new identity', a
 	}
 });
 
+const halfway = () => new Response(new ReadableStream({ start(body) { body.enqueue(enc.encode('{"ena')); body.error(new Error('timed out')); } }), { status: 200 });
+const noAnswer = (): Response => { throw new TypeError('Failed to fetch'); };
+const OF_NO_USE = [halfway, () => new Response('', { status: 200 }), () => new Response('{}', { status: 200 }), () => new Response('{"error":"Too many requests"}', { status: 429 })];
+const readable = () => setStatus({ enabled: false, epoch: 0 });
+const statusKey = () => `wabi:e2ee-room-status:v1:${REALM}:${channel}`;
+const send = () => encryptMessageForChannel(channel, 'hello', 'text');
+const attach = () => encryptAttachmentForChannel(channel, new File(['x'], 'x.txt'));
+
 test('an answer that stops halfway is no answer: nobody takes it for "not encrypted", and nothing goes out', async () => {
-	const halfway = () => new Response(new ReadableStream({ start(body) { body.enqueue(enc.encode('{"ena')); body.error(new Error('timed out')); } }), { status: 200 });
-	for (const answer of [halfway, () => new Response('', { status: 200 }), () => new Response('{}', { status: 200 })]) {
+	for (const answer of OF_NO_USE) {
 		roomStatus = answer;
 		await expect(getE2eeRoomStatus(channel, false)).rejects.toThrow();
-		await expect(encryptMessageForChannel(channel, 'hello', 'text')).rejects.toThrow();
+		await expect(send()).rejects.toThrow();
 	}
 	expect([...store.keys()].filter((key) => key.includes('room-status'))).toEqual([]);
+});
+
+test('an older "not encrypted" counts without a line, but not beside an answer that is of no use', async () => {
+	readable();
+	expect([await send(), await attach()]).toEqual([null, null]);
+	roomStatus = noAnswer;
+	expect([await send(), await attach()]).toEqual([null, null]);
+	for (const answer of OF_NO_USE) {
+		roomStatus = answer;
+		await expect(send()).rejects.toThrow();
+		await expect(attach()).rejects.toThrow();
+	}
+	// An older Wabi wrote such answers down.
+	store.set(statusKey(), '{}');
+	roomStatus = noAnswer;
+	expect(storedE2eeRoomStatus(channel)).toBeNull();
+	await expect(send()).rejects.toThrow('Failed to fetch');
+});
+
+/** The server turns encryption on when `asked` is over; without it the request gets no answer. */
+async function whileTurningOn<T>(asked: Promise<unknown> | null, run: () => Promise<T>): Promise<T> {
+	const original = (globalThis as any).fetch;
+	(globalThis as any).fetch = async (url: string, init?: RequestInit) => {
+		if (!String(url).endsWith('/enable')) return original(url, init);
+		if (!asked) { roomStatus = noAnswer; throw new TypeError('Failed to fetch'); }
+		await asked;
+		setStatus({});
+		return new Response('{}');
+	};
+	try { return await run(); } finally { (globalThis as any).fetch = original; }
+}
+
+test('what is sent while encryption is being turned on waits for it, and goes out sealed', async () => {
+	readable();
+	expect(await send()).toBeNull();
+	const [status, second, message, file] = await whileTurningOn(new Promise((over) => setTimeout(over, 30)), () =>
+		Promise.all([enableE2eeRoom(channel), enableE2eeRoom(channel), send(), attach()]));
+	expect([status.enabled, second.enabled, message?.epoch, file?.metadata.epoch]).toEqual([true, true, 1, 1]);
+	expect(message!.wireText.startsWith(E2EE_MESSAGE_PREFIX)).toBe(true);
+	expect(message!.wireText).not.toContain('hello');
+});
+
+test('when the answer to turning it on is lost, only the server can say that the conversation is readable', async () => {
+	readable();
+	expect(await send()).toBeNull();
+	await whileTurningOn(null, async () => { await expect(enableE2eeRoom(channel)).rejects.toThrow('Failed to fetch'); });
+	await expect(send()).rejects.toThrow('Failed to fetch');
+	readable();
+	expect(await send()).toBeNull();
 });
 
 test('a browser with no room left goes on with what it knows, and never forgets that a conversation is encrypted', async () => {
@@ -322,9 +378,39 @@ test('a browser with no room left goes on with what it knows, and never forgets 
 		setStatus({ epoch: 2 });
 		expect(await getE2eeRoomStatus(channel, false)).toMatchObject({ enabled: true, epoch: 2 });
 		setStatus({ enabled: false });
-		expect(await getE2eeRoomStatus(channel, false)).toMatchObject({ enabled: true, epoch: 1 });
+		expect(await getE2eeRoomStatus(channel, false)).toMatchObject({ enabled: true, epoch: 2 });
 		expect(await getE2eeRoomStatus(`${channel}-readable`, false)).toMatchObject({ enabled: false });
-		setStatus({});
-		await expect(getE2eeRoomStatus(`${channel}-new`, false)).rejects.toThrow('persist');
+	} finally { localStorage.setItem = setItem; }
+});
+
+test('a full browser hears that a readable conversation is encrypted by now, and the old state is not left behind', async () => {
+	const { setItem } = localStorage;
+	// `room`: how many letters still fit. A server's whole answer does not, the bare fact may.
+	for (const room of [0, 300]) {
+		channel = `${channel}-${room}`;
+		readable();
+		expect(await send()).toBeNull();
+		localStorage.setItem = (key: string, value: string) => { if (value.length > room) throw new Error('QuotaExceededError'); setItem(key, value); };
+		try {
+			setStatus({});
+			await expect(send()).rejects.toThrow();
+			roomStatus = noAnswer;
+			await expect(send()).rejects.toThrow();
+			expect(storedE2eeRoomStatus(channel)).toMatchObject({ enabled: true, epoch: 1 });
+			expect(store.has(statusKey()) ? JSON.parse(store.get(statusKey())!).enabled : null).toBe(room ? true : null);
+		} finally { localStorage.setItem = setItem; }
+	}
+});
+
+test('a full browser goes on with a new room key for as long as the page is open', async () => {
+	readable();
+	await whileTurningOn(Promise.resolve(), () => enableE2eeRoom(channel));
+	channel = `${channel}-next`;
+	readable();
+	const { setItem } = localStorage;
+	localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+	try {
+		await whileTurningOn(Promise.resolve(), () => enableE2eeRoom(channel));
+		expect((await send())?.epoch).toBe(1);
 	} finally { localStorage.setItem = setItem; }
 });

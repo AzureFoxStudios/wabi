@@ -26,6 +26,10 @@ const THROWN = [
 	'Room-key signature verification failed. Wabi refused the key.',
 	'Invalid E2EE room key length.',
 	'E2EE request failed (429).',
+	'The answer does not say whether this conversation is encrypted.',
+	'Failed to fetch',
+	'signal timed out',
+	'Unexpected end of JSON input',
 	'E2EE devices are limited to 8 active devices per account'
 ];
 
@@ -52,13 +56,14 @@ test('each cause gets its own plain sentence', () => {
 	expect(say(THROWN[7])).toContain('Confirm server-readable');
 	expect(say(THROWN[8])).toContain('A device in this conversation changed');
 	expect(say(THROWN[9])).toContain('A device in this conversation changed');
-	expect(say(THROWN[13])).toBe('This message couldn’t be sent with experimental encryption. Nothing was sent.');
-	expect(say(THROWN[14])).toBe('This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. Nothing was sent.');
+	expect(say(THROWN[12])).toBe('This message couldn’t be sent with experimental encryption. Nothing was sent.');
+	for (const raw of THROWN.slice(13, 18)) expect(say(raw)).toBe('Couldn’t check who can read this conversation. Nothing was sent. Try again.');
+	expect(say(THROWN[18])).toBe('This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. Nothing was sent.');
 	expect(encryptionFailureText('not an error object', 'edit')).toBe('This edit couldn’t be saved with experimental encryption. The message was not changed.');
 });
 
 test('a device that gets no key is told from a line that dropped', () => {
-	const noKey = [THROWN[0], THROWN[3], THROWN[14]];
-	for (const raw of [...THROWN, 'Failed to fetch', 'The operation timed out.']) expect([raw, deviceGetsNoKey(new Error(raw))]).toEqual([raw, noKey.includes(raw)]);
+	const noKey = [THROWN[0], THROWN[3], THROWN[18]];
+	for (const raw of [...THROWN, 'The operation timed out.']) expect([raw, deviceGetsNoKey(new Error(raw))]).toEqual([raw, noKey.includes(raw)]);
 	expect(deviceGetsNoKey(undefined)).toBe(false);
 });

@@ -18,8 +18,6 @@ import { getServerUrl } from '$lib/serverUrl';
 import { writable } from 'svelte/store';
 
 const statusCache = new Map<string, E2eeRoomStatus>();
-/** Conversations whose encryption is being turned on: until that is through nobody may take them for readable ones. */
-const turningOn = new Set<string>();
 /** Why this device gets no key, by account: it has as many devices as it may, or this browser keeps none. */
 const refusals = new Map<string, unknown>();
 
@@ -52,7 +50,7 @@ function remember(channelId: string, status: E2eeRoomStatus): E2eeRoomStatus {
  */
 export function cachedE2eeStatus(channelId: string): E2eeRoomStatus | null {
 	const key = cacheKey(channelId);
-	if (!key || turningOn.has(key)) return null;
+	if (!key) return null;
 	const cached = statusCache.get(key);
 	if (cached) return cached;
 	const stored = channelId ? storedE2eeRoomStatus(channelId) : null;
@@ -189,6 +187,23 @@ async function deviceHasKey(): Promise<boolean> {
 /** Worth another look by itself: nothing is known yet, or encryption waits for somebody and this device could turn it on. */
 export const worthAnotherLook = (status: E2eeRoomStatus | null, noKey: unknown): boolean => !status || (!noKey && !status.enabled && !status.serverReadableSelected);
 
+/** When a view that has seen nothing new looks again: soon, then ever more seldom, down to once a minute. A weak line has better things to carry. */
+export function timesToLook(first = 4_000, longest = 60_000) {
+	let pause = first;
+	let next = 0;
+	return {
+		/** It is time, and the next one is this much later. */
+		due(now = Date.now()): boolean {
+			if (now < next) return false;
+			next = now + pause;
+			pause = Math.min(pause * 2, longest);
+			return true;
+		},
+		/** Something happened: the line is back, or somebody asked. */
+		again(): void { pause = first; next = 0; }
+	};
+}
+
 /**
  * Encrypt future messages when every participant has an updated device.
  * Existing server-readable history remains readable; an explicit readable
@@ -203,20 +218,7 @@ export async function prepareNewConversationEncryption(channelId: string): Promi
 	const found = await getE2eeRoomStatus(channelId, false);
 	if (found.enabled || found.serverReadableSelected || found.missingUserIds.length) return remember(channelId, found);
 	// Nobody hears of a status that ends here: a message field would open for it, server-readable.
-	const key = cacheKey(channelId) ?? '';
-	let status: E2eeRoomStatus;
-	let failure: unknown = null;
-	turningOn.add(key);
-	try { status = await enableE2eeRoom(channelId); }
-	catch (error) {
-		// Another participant may have enabled encryption or explicitly chosen
-		// server-readable mode while this device wrapped the room key.
-		status = await getE2eeRoomStatus(channelId, false);
-		if (!status.enabled && !status.serverReadableSelected) failure = error;
-	} finally { turningOn.delete(key); }
-	remember(channelId, status);
-	if (failure) throw failure;
-	return status;
+	return turnOnE2ee(channelId);
 }
 
 export async function chooseServerReadable(channelId: string): Promise<E2eeRoomStatus> {
@@ -262,10 +264,18 @@ export async function probeE2eeOnce(): Promise<void> {
 
 /**
  * Turn on E2EE for a conversation. Rekeys when the participant set changed.
- * Returns the fresh status. Callers show the actual setup failure to the user.
+ * Returns the fresh status. Callers show the actual setup failure to the user, and how things stand
+ * is known then all the same (`cachedE2eeStatus`).
  */
 export async function turnOnE2ee(channelId: string, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
-	return remember(channelId, await enableE2eeRoom(channelId, withoutAiAccounts));
+	try { return remember(channelId, await enableE2eeRoom(channelId, withoutAiAccounts)); }
+	catch (error) {
+		// Another participant may have enabled encryption or explicitly chosen server-readable mode
+		// while this device wrapped the room key, or only the answer got lost.
+		const status = await refreshE2eeStatus(channelId);
+		if (status.enabled || status.serverReadableSelected) return status;
+		throw error;
+	}
 }
 
 /** Rekey after membership changes (or when the server reports needsRekey). */
