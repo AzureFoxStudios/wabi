@@ -73,6 +73,14 @@ structure of the file is found. A file system with checksums (btrfs, ZFS) notice
 - **One thread writes.** It takes every change that waits, applies them one after the
   other, and saves them with one disk wait. A hundred people who write at once cost the
   disk as much as one.
+- **A busy room shares its saves too.** Messages of one room are checked one after the
+  other, but the next one does not wait for the disk: once a message has its place in the
+  writer's line, the next one may take its own, and both are saved together. The room is
+  still told in the order in which they were stored, each message once. Whoever needs the
+  room for themselves (a ban, a join, an edit, a delete, a call) waits until every message
+  that is being saved was told (`message_turn_beside_others` and `publication_gate` in
+  `core/crates/wabi-server/src/channel_access.rs`; test:
+  `core/crates/wabi-server/tests/message_delivery_contract.rs::a_busy_room_shows_everybody_the_stored_order`).
 - **Everybody reads at the same time**, on a few connections of their own. Reading never
   waits for writing, and writing never waits for reading.
 - **There is one copy**, and every message is in it once. Nothing is built up in memory at a start, so a server with a
