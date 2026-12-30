@@ -1,7 +1,8 @@
 /**
- * A message in a few words, for the places outside the stream that print one: Activity, the pinned
- * lists, the chat in the scratchpad tray, a report. messageQuote.ts decides whether its own words
- * may be shown; this says what stands there when they may not, and what a message without words is.
+ * A message in a few words, for the places that print one besides its own row: a quote, Activity,
+ * Following, the pinned lists, the chat in the scratchpad tray, a report. messageQuote.ts decides
+ * whether its own words may be shown; this says what stands there when they may not, and what a
+ * message without words is.
  */
 import { derived } from 'svelte/store';
 import { _ } from './i18n';

@@ -1,14 +1,18 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { tablesAsText } from '$lib/messageTables';
+	import { inFewWords } from '$lib/inFewWords';
+	import { quoteState } from '$lib/messageQuote';
+	import { isCovered } from '$lib/spoilers';
 	import type { Message } from '$lib/socket';
 
 	export let editingMessage: Message | null = null;
 	export let replyingTo: Message | null = null;
+	/** The channel hides every message. */
+	export let roomCovered = false;
 	export let onCancelEdit: () => void;
 	export let onCancelReply: () => void;
-	$: words = tablesAsText(replyingTo?.text ?? '');
+	$: words = !replyingTo ? '' : quoteState(replyingTo, $isCovered, roomCovered) === 'covered' ? $_('gallery.spoiler') : $inFewWords(replyingTo, '').words;
 </script>
 
 {#if editingMessage}
@@ -23,17 +27,7 @@
 	<div class="reply-bar">
 		<div class="reply-info">
 			<span class="reply-label">{$_('chat.compose.replying_to', { values: { user: replyingTo.user } })}</span>
-			<span class="reply-preview">
-				{#if replyingTo.text}
-					{words.substring(0, 50)}{words.length > 50 ? '…' : ''}
-				{:else if replyingTo.type === 'gif'}
-					GIF
-				{:else if replyingTo.type === 'emoji'}
-					:{replyingTo.emojiName || 'sticker'}:
-				{:else}
-					{$_('chat.compose.attachment')}
-				{/if}
-			</span>
+			<span class="reply-preview">{words.substring(0, 50)}{words.length > 50 ? '…' : ''}</span>
 		</div>
 		<button type="button" class="cancel-reply" aria-label={$_('common.cancel')} title={$_('common.cancel')} on:click={onCancelReply}><Icon name="x" size={14} /></button>
 	</div>

@@ -2,7 +2,7 @@
  * How a message looks, on the real components (server-rendered): what a spoiler covers, what a quote
  * may show, files of every kind, and the words of the card in the reader's own language.
  */
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { registerSvelteServerPlugin } from '../../../../test/svelteServerPlugin';
 
 registerSvelteServerPlugin();
@@ -16,6 +16,8 @@ const { render } = await import('svelte/server');
 const { default: MessageContent } = await import('./MessageContent.svelte');
 const { default: MessageHeader } = await import('./MessageHeader.svelte');
 const { default: MessageReplyPreview } = await import('./MessageReplyPreview.svelte');
+const { default: EditReplyStatus } = await import('../chat/EditReplyStatus.svelte');
+const { channels } = await import('$lib/channelStore');
 const { default: LinkPreviewMarker } = await import('../../../../test/fixtures/LinkPreviewMarker.svelte');
 
 const noop = () => {};
@@ -115,23 +117,41 @@ describe('a spoiler room covers every message', () => {
 	});
 });
 
-describe('a quote keeps a spoiler to itself', () => {
-	const quote = (message: Record<string, unknown>, props: Record<string, unknown> = {}) =>
-		render(MessageReplyPreview as any, {
-			props: { replyToMsg: { id: 'q', user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', ...message }, onJumpToMessage: noop, ...props }
-		}).body;
+describe('a quote, above a reply and above the field', () => {
+	beforeAll(() => channels.set([ROOM, { ...SPOILER_ROOM, id: 'finale' }] as never));
+	afterAll(() => channels.set([]));
+	const quoted = (message: Record<string, unknown>) => ({ id: 'q', user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', ...message });
+	const above = (message: Record<string, unknown>, inSpoilerRoom = false): string[] => [
+		render(MessageReplyPreview as any, { props: { replyToMsg: quoted(message), channelId: inSpoilerRoom ? 'finale' : ROOM.id, onJumpToMessage: noop } }).body,
+		render(EditReplyStatus as any, { props: { replyingTo: quoted(message), roomCovered: inSpoilerRoom, onCancelEdit: noop, onCancelReply: noop } }).body
+	];
 
 	test('of a covered message it says only that', () => {
-		for (const html of [quote({ text: 'the butler did it', isSpoiler: true }), quote({ text: 'the butler did it' }, { roomCovered: true })]) {
+		for (const html of [...above({ text: 'the butler did it', isSpoiler: true }), ...above({ text: 'the butler did it' }, true)]) {
 			expect(html).not.toContain('butler');
 			expect(html).toContain('Spoiler');
 		}
 	});
 
 	test('hidden words in the middle stay hidden', () => {
-		const html = quote({ text: 'it was ||the butler||' });
-		expect(html).toContain('it was •••');
-		expect(html).not.toContain('butler');
+		for (const html of above({ text: 'it was ||the butler||' })) {
+			expect(html).toContain('it was •••');
+			expect(html).not.toContain('butler');
+		}
+	});
+
+	test('files, GIFs and stickers say what they are, in your language', () => {
+		locale.set('es');
+		const picture = { fileUrl: '/uploads/table.png', fileName: 'table.png' };
+		for (const [message, words] of [
+			[{ type: 'file', text: 'Shared: table.png', ...picture }, 'Imagen'],
+			[{ type: 'file', text: 'Shared 2 files', files: [picture, { fileUrl: '/uploads/menu.pdf', fileName: 'menu.pdf' }] }, '2 archivos'],
+			[{ type: 'file', text: 'our table', ...picture }, 'our table'],
+			[{ type: 'gif', text: 'Shared a GIF' }, 'GIF']
+		] as const) for (const html of above(message)) {
+			expect(html).toContain(words);
+			expect(html).not.toContain('Shared');
+		}
 	});
 });
 

@@ -1,16 +1,14 @@
 <script lang="ts">
 	import type { Message } from '$lib/socket';
 	import { _ } from '$lib/i18n';
-	import { quotedWords, quoteState } from '$lib/messageQuote';
-	import { isCovered } from '$lib/spoilers';
+	import { inFewWords } from '$lib/inFewWords';
 
 	export let replyToMsg: Message | undefined = undefined;
 	/** The quoted message when it is not loaded: nothing is known but its id. */
 	export let quotedId = '';
-	/** The channel hides every message. */
-	export let roomCovered = false;
-	$: state = replyToMsg ? quoteState(replyToMsg, $isCovered, roomCovered) : 'open';
-	$: words = quotedWords(replyToMsg?.text);
+	/** The channel it is in, which may hide every message. */
+	export let channelId = '';
+	$: words = replyToMsg ? $inFewWords(replyToMsg, channelId).words : $_('messages.jump.quoted');
 	$: targetId = replyToMsg?.id ?? quotedId;
 	export let onJumpToMessage: (messageId: string) => void;
 
@@ -36,25 +34,7 @@
 		{#if replyToMsg}<span class="reply-username">
 			{replyToMsg.user || $_('messages.unknown_user')}
 		</span>{/if}
-		<span class="reply-text">
-			{#if !replyToMsg}
-				{$_('messages.jump.quoted')}
-			{:else if state === 'sealed'}
-				{$_('messages.opening_encrypted')}
-			{:else if state === 'covered'}
-				{$_('gallery.spoiler')}
-			{:else if replyToMsg.text}
-				{words.substring(0, 100)}{words.length > 100 ? '...' : ''}
-			{:else if replyToMsg.type === 'gif'}
-				GIF
-			{:else if replyToMsg.type === 'emoji'}
-				:{replyToMsg.emojiName || 'sticker'}:
-			{:else if replyToMsg.fileUrl}
-				{replyToMsg.fileName || $_('messages.file')}
-			{:else}
-				{$_('messages.message')}
-			{/if}
-		</span>
+		<span class="reply-text">{words.substring(0, 100)}{words.length > 100 ? '...' : ''}</span>
 	</div>
 </div>
 

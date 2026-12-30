@@ -59,8 +59,8 @@
 	import { copyOrShow } from './message/copyOrShow';
 	import { authorOf } from './message/streamPeople';
 	import { getUserByUsername, userLookup } from '$lib/userLookupStore';
-	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
-	import { quotedWords, quoteState } from '$lib/messageQuote';
+	import { coverAgain, uncover } from '$lib/spoilers';
+	import { inFewWords } from '$lib/inFewWords';
 	import { longpress } from '$lib/actions/longpress';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
@@ -2114,7 +2114,7 @@
 		/>
 		{#if onShowResult}
 			<div class="stream-older__action stream-older__action--result">
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {quoteState(message, $isCovered, activeMessageChannel?.forceSpoiler) === 'covered' ? $_('gallery.spoiler') : quotedWords(messageText).slice(0, 60)}</span></button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {$inFewWords({ ...message, text: filteredMessage.text }, activeChannelId).words.slice(0, 60)}</span></button>
 			</div>
 		{/if}
 	{/if}
