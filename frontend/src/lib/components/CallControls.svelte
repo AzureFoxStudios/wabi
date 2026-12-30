@@ -26,6 +26,7 @@
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
 	import Segmented from './ui/Segmented.svelte';
+	import RecordKey from './RecordKey.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 
 	/** The phone dock: only Mic, Sound, More and Leave sit on the bar. */
@@ -335,26 +336,7 @@
 					><Icon name="screen" /></button>
 				</Tooltip>
 			{:else if control === 'record'}
-				<Tooltip text={recordOn ? $_('recording.stop') : $_('recording.record')} placement="top">
-					{#if recordOn || $callRecordingState.status === 'saving'}
-						<button
-							type="button"
-							class="w-ibtn call-dock__btn call-dock__record"
-							aria-label={$_('recording.record')}
-							aria-pressed={recordOn}
-							disabled={$callRecordingState.status === 'saving'}
-							on:click={() => void pressRecord()}
-						><Icon name="record" /></button>
-					{:else}
-						<Menu
-							items={recordItems}
-							label={$_('recording.menu')}
-							triggerLabel={$_('recording.record')}
-							class="w-ibtn call-dock__btn call-dock__record"
-							gap={DOCK_MENU_GAP}
-						><Icon name="record" /></Menu>
-					{/if}
-				</Tooltip>
+				<RecordKey class="call-dock__btn" />
 			{/if}
 		{/each}
 		<Tooltip text={$_('call.more_controls')} placement="top">

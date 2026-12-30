@@ -103,6 +103,7 @@
 	import { callConnectionDetailsOpen, leaveCall as leaveViewedCall, openConnectionDetails } from '$lib/callSurfaces';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import CallControls from './CallControls.svelte';
+	import RecordKey from './RecordKey.svelte';
 	import IncomingCallModal from './IncomingCallModal.svelte';
 	import OutgoingCallModal from './OutgoingCallModal.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -1171,6 +1172,7 @@
 		</div>
 		<div class="docked-actions">
 			<button type="button" class="w-btn w-btn--sm" on:click={() => setViewportMode('embedded')}>{$_('call_modal.open')}</button>
+			{#if !compactDock}<RecordKey />{/if}
 			<button
 				type="button"
 				class="w-ibtn docked-mic"

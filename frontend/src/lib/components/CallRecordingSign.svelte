@@ -29,7 +29,8 @@
 <style>
 	.recording-sign {
 		position: fixed;
-		top: calc(env(safe-area-inset-top, 0px) + 6px);
+		/* Under the masthead: its buttons stay visible. */
+		top: calc(env(safe-area-inset-top, 0px) + var(--w-mast) + 6px);
 		left: 50%;
 		z-index: var(--z-call-overlay);
 		display: flex;
@@ -49,6 +50,5 @@
 		pointer-events: none;
 		translate: -50% 0;
 	}
-	@media (max-width: 768px) { .recording-sign { top: calc(env(safe-area-inset-top, 0px) + 52px); } }
 	span { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--w-danger); }
 </style>

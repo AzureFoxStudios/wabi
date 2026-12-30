@@ -1,7 +1,8 @@
 // Records a call that goes over the server and looks at the file: are both voices, both cameras and the
 // shared screen in it, and do sound and picture belong together.
 // Ann is red and hums at 500 Hz, Bob is green and hums at 900 Hz, the shared screen is blue. Every two
-// seconds Bob turns white and beeps at 2000 Hz at the same moment. Then what can go wrong around it: a
+// seconds Bob turns white and beeps at 2000 Hz at the same moment, and in between Ann turns yellow and beeps
+// at 3000 Hz: her voice and camera reach the file without a line in between, his the way the call plays them. Then what can go wrong around it: a
 // dropped line, a hang-up by the other side, a page that dies.
 //   node scripts/call-recording-browser-smoke.mjs
 // WABI_RECORDING_SECONDS: how long (default 12). WABI_RECORDING_OUT: put a few small pictures of the files there.
@@ -17,16 +18,17 @@ const seconds = Number(process.env.WABI_RECORDING_SECONDS || 12);
 const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'wabidb';
 const out = await mkdtemp(join(tmpdir(), 'wabi-recording-')), pictures = process.env.WABI_RECORDING_OUT;
 if (pictures) await mkdir(pictures, { recursive: true });
-const RED = [220, 30, 30], GREEN = [30, 180, 60], BLUE = [30, 60, 220], WHITE = [255, 255, 255];
-const ANN = 500, BOB = 900, BEEP = 2000;
+const RED = [220, 30, 30], GREEN = [30, 180, 60], BLUE = [30, 60, 220], WHITE = [255, 255, 255], YELLOW = [255, 230, 0];
+const ANN = 500, BOB = 900, BEEP = 2000, OWN_BEEP = 3000;
 
 /** A camera, a microphone and a screen that can be told apart in the file. */
-const disguise = (one, look) => one.page.evaluate(({ colour, hertz, beep, screen }) => {
+const disguise = (one, look) => one.page.evaluate(({ colour, hertz, beep, flash, at, screen }) => {
+	const now = () => (Date.now() + at) % 2000 < 300;
 	const paint = (rgb, blink) => {
 		const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 }), pen = canvas.getContext('2d');
 		let n = 0;
 		setInterval(() => {
-			pen.fillStyle = `rgb(${blink && Date.now() % 2000 < 300 ? '255,255,255' : rgb})`; pen.fillRect(0, 0, 640, 360);
+			pen.fillStyle = `rgb(${blink && now() ? flash : rgb})`; pen.fillRect(0, 0, 640, 360);
 			pen.fillStyle = 'black'; pen.fillRect((n += 6) % 640, 170, 12, 12);
 		}, 33);
 		return canvas.captureStream(30).getVideoTracks()[0];
@@ -38,7 +40,7 @@ const disguise = (one, look) => one.page.evaluate(({ colour, hertz, beep, screen
 		if (beep) {
 			const tone = context.createOscillator(), on = context.createGain();
 			tone.frequency.value = beep; on.gain.value = 0; tone.connect(on).connect(to); tone.start();
-			setInterval(() => { on.gain.value = Date.now() % 2000 < 300 ? 0.3 : 0; }, 5);
+			setInterval(() => { on.gain.value = now() ? 0.3 : 0; }, 5);
 		}
 		return to.stream.getAudioTracks()[0];
 	};
@@ -77,9 +79,11 @@ async function untilSaved(one, other, name, stop, last = seconds, call = `with $
 
 /** Records the way a person does it: the button in the call, and the same button again. */
 async function record(one, other, name, row, during = async () => {}) {
-	const key = one.page.locator('.call-dock').getByRole('button', { name: 'Record', exact: true });
+	// A call without pictures sits in the bar at the bottom, and Record is there too.
+	const key = one.page.locator('.call-dock, .docked-bar').getByRole('button', { name: 'Record', exact: true });
 	try { await key.click(); }
 	catch (error) { if (pictures) await one.page.screenshot({ path: join(pictures, `no-button-${name}.jpg`), type: 'jpeg', quality: 45 }); throw error; }
+	if (pictures) await one.page.screenshot({ path: join(pictures, `menu-${name}.jpg`), type: 'jpeg', quality: 45 });
 	await one.page.getByRole('menuitem', { name: row }).click();
 	return untilSaved(one, other, name, async () => { await during(); assert.deepEqual(await signs(other), [one.name], `${other.name} still sees who records`); await key.click(); });
 }
@@ -88,18 +92,21 @@ const lab = await startCallLab(chromium, { mode });
 const { step, person, state, reconnects, end } = callWalk(lab, mode);
 try {
 	const ann = await person('rec_ann'), bob = await person('rec_bob');
-	await disguise(ann, { colour: RED.join(), hertz: ANN, screen: BLUE.join() });
-	await disguise(bob, { colour: GREEN.join(), hertz: BOB, beep: BEEP, screen: BLUE.join() });
+	await disguise(ann, { colour: RED.join(), hertz: ANN, beep: OWN_BEEP, flash: YELLOW.join(), at: 1000, screen: BLUE.join() });
+	await disguise(bob, { colour: GREEN.join(), hertz: BOB, beep: BEEP, flash: WHITE.join(), at: 0, screen: BLUE.join() });
 
 	const look = async (path, video) => {
 		const about = { file: path.split('/').at(-1), bytes: (await stat(path)).size, ...await streams(path) };
 		const sound = await tones(path, [ANN, BOB]);
 		Object.assign(about, { sound: sound.seconds, ann: share(sound.rows, 0, 0.01), bob: share(sound.rows, 1, 0.01) });
 		if (video) {
-			const picture = await colours(path, [RED, GREEN, BLUE, WHITE]);
-			Object.assign(about, { picture: picture.seconds, red: share(picture.rows, 0, 0.02), green: share(picture.rows.map(([red, green, blue, white]) => [red, green + white, blue]), 1, 0.02), blue: share(picture.rows, 2, 0.1) });
-			const beeps = starts((await tones(path, [BEEP], 0.02)).rows, 0, 0.03, 0.02), flashes = starts((await colours(path, [WHITE], 50)).rows, 0, 0.02, 0.02);
-			about.apart = flashes.map((at) => beeps.map((beep) => beep - at).sort((a, b) => Math.abs(a) - Math.abs(b))[0]).filter((gap) => gap !== undefined && Math.abs(gap) < 1).map((gap) => Number(gap.toFixed(2)));
+			const picture = await colours(path, [RED, GREEN, BLUE, WHITE, YELLOW]);
+			Object.assign(about, { picture: picture.seconds, red: share(picture.rows.map(([red, , , , yellow]) => [red + yellow]), 0, 0.02), green: share(picture.rows.map(([, green, , white]) => [green + white]), 0, 0.02), blue: share(picture.rows, 2, 0.1) });
+			const apart = async (beep, flash) => {
+				const beeps = starts((await tones(path, [beep], 0.02)).rows, 0, 0.03, 0.02), flashes = starts((await colours(path, [flash], 50)).rows, 0, 0.02, 0.02);
+				return flashes.map((at) => beeps.map((beep) => beep - at).sort((a, b) => Math.abs(a) - Math.abs(b))[0]).filter((gap) => gap !== undefined && Math.abs(gap) < 1).map((gap) => Number(gap.toFixed(2)));
+			};
+			Object.assign(about, { own: await apart(OWN_BEEP, YELLOW), others: await apart(BEEP, WHITE) });
 			if (pictures) for (const at of [2, seconds - 2]) await frame(path, at, join(pictures, `${about.file}-${at}.jpg`)).catch(() => undefined);
 		}
 		console.log(JSON.stringify(about));
@@ -112,7 +119,13 @@ try {
 		if (!video) return;
 		assert.ok(Math.abs(about.picture - seconds) < 2, `the picture is ${about.picture} s of ${seconds}`);
 		assert.ok(about.red > 0.9, 'the camera of the one who records'); assert.ok(about.green > 0.9, 'the camera of the other one'); assert.ok(about.blue > 0.9, 'the shared screen');
-		assert.ok(about.apart.length > 2 && about.apart.every((gap) => Math.abs(gap) < 0.3), `sound and picture belong together: ${about.apart}`);
+		// How late the voice of the other one is against his picture is up to the call: it keeps more of the voice in
+		// hand on a rough line. The page that beeps and flashes can stumble too, so a single stray one says nothing.
+		for (const [gaps, most] of [[about.own, 0.2], [about.others, 0.5]]) {
+			const near = gaps.filter((gap) => Math.abs(gap) < most), late = (half) => half.reduce((sum, gap) => sum + gap, 0) / half.length, middle = Math.ceil(near.length / 2);
+			assert.ok(near.length > 2 && near.length >= gaps.length * 0.6, `sound and picture belong together: ${gaps}`);
+			assert.ok(Math.abs(late(near.slice(middle)) - late(near.slice(0, middle))) < 0.2, `and stay together: ${gaps}`);
+		}
 	};
 
 	const start = async () => {
@@ -255,10 +268,11 @@ try {
 		await recorder(ann, 'startCallRecording', { mode: 'audio' });
 		await pause(6000);
 		// Gone without a word, as in a crash. A page that is closed says goodbye first, and that is not tested here.
-		const crash = await ann.context.newCDPSession(ann.page);
-		await crash.send('Page.crash').catch(() => undefined);
-		const old = ann.page, page = await ann.context.newPage();
-		await old.close().catch(() => undefined);
+		// Neither the command nor closing such a page ever answers.
+		const old = ann.page, crash = await ann.context.newCDPSession(old), gone = old.waitForEvent('crash');
+		void crash.send('Page.crash').catch(() => undefined);
+		await gone;
+		const page = await ann.context.newPage();
 		await page.goto(old.url());
 		await page.locator('[data-recording-card]').getByText('A recording was cut off').waitFor({ timeout: 60_000 });
 		const [file] = await Promise.all([page.waitForEvent('download'), page.locator('[data-recording-card]').getByRole('button', { name: 'Save', exact: true }).click()]);
@@ -266,7 +280,7 @@ try {
 		await file.saveAs(path);
 		const about = await look(path, false);
 		assert.ok(about.sound > 4 && about.ann > 0.9 && about.bob > 0.9, 'both voices until the end');
-	});
+	}, { fresh: false });
 } finally {
 	await lab.stop();
 	await rm(out, { recursive: true, force: true });

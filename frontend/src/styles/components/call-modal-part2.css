@@ -61,7 +61,8 @@
 
 .call-dock .call-dock__mic[aria-pressed='true'],
 .call-dock .call-dock__sound[aria-pressed='true'],
-.call-dock .call-dock__record[aria-pressed='true'] {
+.call-dock .record-key[aria-pressed='true'],
+.docked-actions .record-key[aria-pressed='true'] {
 	color: var(--w-danger);
 }
 
