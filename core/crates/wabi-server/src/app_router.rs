@@ -950,6 +950,32 @@ async fn build_files_are_the_same_for_all(request: Request, next: axum::middlewa
     response
 }
 
+/// The page and the service worker are asked for at every start, and are mostly the ones the browser
+/// has. It says which (`If-None-Match`), and then gets a line instead of the file. Weak, because a
+/// proxy may compress the body.
+fn unless_the_browser_has_it(headers: &HeaderMap, mut response: Response, body: &[u8]) -> Response {
+    use sha2::{Digest, Sha256};
+    let tag = format!("W/\"{}\"", hex::encode(&Sha256::digest(body)[..16]));
+    let same = |sent: &str| {
+        let bare = |tag: &str| tag.trim().trim_start_matches("W/").to_string();
+        sent.split(',').any(|sent| bare(sent) == bare(&tag))
+    };
+    let has_it = headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(same);
+    response
+        .headers_mut()
+        .insert(header::ETAG, tag.parse().expect("hexadecimal"));
+    if has_it {
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        *response.body_mut() = Body::empty();
+        response.headers_mut().remove(header::CONTENT_LENGTH);
+    }
+    response
+}
+
 /// Serve static assets with SPA fallback
 async fn serve_static(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
@@ -1006,9 +1032,12 @@ async fn serve_static(
             };
             let mut response = (
                 [(CONTENT_TYPE, mime.as_ref()), (CACHE_CONTROL, cache)],
-                body,
+                body.clone(),
             )
                 .into_response();
+            if path == "index.html" || path == "sw.js" {
+                response = unless_the_browser_has_it(&request_headers, response, &body);
+            }
             if path == "index.html" {
                 // WS-6a: referrer policy on the SPA index.html response.
                 response.headers_mut().insert(

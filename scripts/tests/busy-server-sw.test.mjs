@@ -11,7 +11,7 @@ async function open(status, copies) {
   const handlers = new Map(), stored = [];
   vm.runInNewContext(source, {
     self: { location: { origin: 'https://wabi.test' }, addEventListener: (name, handler) => handlers.set(name, handler) },
-    URL, Request, Response, Headers,
+    URL, Request, Response, Headers, setTimeout: (run, ms) => setTimeout(run, ms).unref(),
     fetch: async () => new Response(status === 200 ? 'fresh page' : '{"error":"Rate limit exceeded."}', {
       status, headers: { 'Content-Type': status === 200 ? 'text/html' : 'application/json' },
     }),

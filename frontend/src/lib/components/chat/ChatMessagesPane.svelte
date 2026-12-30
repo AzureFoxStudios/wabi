@@ -3,6 +3,7 @@
 	import { _ } from '$lib/i18n';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { channelHasMoreHistory, channelHasNewerHistory, channelHistoryLoading, channels, currentUser, serverMembers, users, type Message, type User } from '$lib/socket';
+	import { connected } from '$lib/socketConnectionState';
 	import { inkFor } from '$lib/theme/identity';
 	import { isPrivateConversationType } from '$lib/privacy/privacyState';
 	import { composerPostingBlocked } from './composerPrivacy';
@@ -77,6 +78,16 @@
 	$: historyLoading = Boolean($channelHistoryLoading[historyKey || currentChannel]);
 	// Nor is one whose latest messages are gone while older ones are there.
 	$: roomEmpty = filteredMessages.length === 0 && pinnedMessages.length === 0 && !searchInput && !(historyKey && ($channelHasMoreHistory[historyKey] || $channelHasNewerHistory[historyKey]));
+	// Without a connection nobody knows whether the room is empty: skeleton rows, and after a moment words.
+	let noSignal = false;
+	let noSignalTimer: ReturnType<typeof setTimeout> | undefined;
+	function watchSignal(waiting: boolean): void {
+		clearTimeout(noSignalTimer);
+		if (!waiting) noSignal = false;
+		else if (!noSignal) noSignalTimer = setTimeout(() => (noSignal = true), 4000);
+	}
+	$: watchSignal(roomEmpty && !$connected);
+	onDestroy(() => clearTimeout(noSignalTimer));
 
 	// ---- typing row (§7.17): a 20px stamp, "Iris is writing", three dots; one polite
 	// announcement per 10 seconds, read from words the row does not repeat to assistive tech.
@@ -142,7 +153,12 @@
 		{#if !searchInput}
 			<PinnedMessages {pinnedMessages} channelId={currentChannel} />
 		{/if}
-		{#if roomEmpty && historyLoading}
+		{#if roomEmpty && noSignal}
+			<div class="stream-start stream-start--empty">
+				<h2 class="stream-start__title">{roomName}</h2>
+				<p class="stream-start__desc stream-start__next" role="status">{$_('messages.not_here_yet')}</p>
+			</div>
+		{:else if roomEmpty && (historyLoading || !$connected)}
 			<div class="stream-older stream-older--first">
 				<Skeleton variant="message" rows={3} label={$_('messages.pagination.loading')} />
 			</div>

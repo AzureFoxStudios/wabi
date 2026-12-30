@@ -59,7 +59,8 @@
     "loading": "Loading…",
     "unsaved_changes": "Unsaved changes",
     "delete": "Delete",
-    "remove_named": "Remove {name}"
+    "remove_named": "Remove {name}",
+    "get_on_with_it": "I know, get on with it"
   },
   "settings": {
     "title": "Settings",
@@ -237,7 +238,10 @@
       "password_mismatch": "Passwords do not match",
       "registration_failed": "Couldn’t create the account",
       "username_password_required": "Username and password required",
-      "login_failed": "Couldn’t sign in"
+      "login_failed": "Couldn’t sign in",
+      "no_answer": "The server didn’t answer in time. The signal may be weak: just try again.",
+      "no_answer_account": "The server didn’t answer in time. Your account may already be there: press the button again and Wabi checks.",
+      "no_answer_guest": "The server didn’t answer in time. The signal may be weak: try again. If your name is taken now, it was you a moment ago: pick another one."
     },
     "qr": {
       "open_modal": "Join with a QR code",
@@ -537,7 +541,9 @@
       "no_room": "You cannot open the room this link points to.",
       "show_in_room": "Show in conversation",
       "quoted": "Quoted message. Press to show it.",
-      "hidden": "That message is not shown: it has just expired, or your word filter hides it."
+      "hidden": "That message is not shown: it has just expired, or your word filter hides it.",
+      "work_failed": "That work didn't load. Check your connection and try again.",
+      "place_gone": "That place isn't on the map any more."
     },
     "confirm": {
       "delete_title": "Delete this message?",
@@ -588,7 +594,8 @@
     "no_crypto_send": "This browser can't encrypt here, because the address starts with http. Nothing was sent.",
     "no_crypto_edit": "This browser can't encrypt here, because the address starts with http. The message was not changed.",
     "no_crypto_locked_text": "It has experimental encryption, and that doesn't work on an address that starts with http. Use a device you've read it on before: a new one only opens what is sent after it was added.",
-    "no_crypto_browser": "This browser doesn't have what experimental encryption needs. Use another browser, or the Wabi app on a computer."
+    "no_crypto_browser": "This browser doesn't have what experimental encryption needs. Use another browser, or the Wabi app on a computer.",
+    "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal."
   },
   "context_menu": {
     "aria_label": "Message actions",
@@ -2303,8 +2310,6 @@
     "send_feedback": "Send feedback",
     "more_by": "More by {name}",
     "upload": "Upload",
-    "upload_failed": "Some files were not uploaded",
-    "more_errors": "…and {count} more",
     "filter_label": "Kind of work",
     "open_work": "Open {name}",
     "show_all": "Show all",
@@ -2327,7 +2332,33 @@
     "upload_spoiler": "As spoiler",
     "upload_spoiler_hint": "What you add next stays covered until someone clicks it",
     "spoiler_hides": "The caption and comments show up once you open it.",
-    "spoiler_failed": "The spoiler mark was not changed"
+    "spoiler_failed": "The spoiler mark was not changed",
+    "not_loaded": "The gallery didn't load.",
+    "partly_loaded": "Not everything loaded, so some works are missing here.",
+    "feedback": "Feedback",
+    "delete_comment": "Delete comment",
+    "delete_comment_title": "Delete your comment?",
+    "comments_not_loaded": "The comments didn't load.",
+    "comment_not_sent": "Your comment wasn't sent. It's still in the box.",
+    "comment_not_deleted": "Your comment wasn't deleted. Try again.",
+    "comments_signed_out": "You're signed out. Sign in to see the comments.",
+    "comments_context": "This gallery changed. Close the picture and open it again.",
+    "not_uploaded": "Not uploaded",
+    "not_uploaded_text": "That didn't get through. Nothing is lost: it's all still on your device.",
+    "not_uploaded_refused": "You're not allowed to add anything here.",
+    "not_added": "Not added to the gallery",
+    "not_added_text": "The gallery takes pictures, videos, PDFs, text files and 3D models (GLB, glTF, OBJ, STL).",
+    "upload_cut_off": "You left before the upload was done. {count} of {total} files made it into the gallery.",
+    "ref_copied": "Reference copied. Paste it into a message.",
+    "work_actions": "Actions for {name}",
+    "remove": "Remove from gallery",
+    "remove_title": "Remove “{name}” from the gallery?",
+    "remove_title_spoiler": "Remove this spoiler from the gallery?",
+    "remove_body": "It's gone for everyone here, comments included. The file itself stays on the server, and people who saved its address may still be able to open it.",
+    "remove_failed": "Couldn't remove it. Check your connection and try again.",
+    "remove_refused": "You're not allowed to remove this one.",
+    "removed_meanwhile": "That work was just removed from the gallery.",
+    "link_gone": "Couldn't find that work. It was probably removed."
   },
   "notebook": {
     "blank_title": "Your personal notebook",
@@ -2617,7 +2648,22 @@
     "corner_radius": "Corner radius",
     "math_example": "e.g.",
     "tool_pen": "Pen",
-    "tool_eraser": "Eraser"
+    "tool_eraser": "Eraser",
+    "full": "This board is full",
+    "full_text": "What you added last is only on your screen. Erase something to make room. Until it is saved, keep this page open.",
+    "almost_full": "This board is more than {percent}% full",
+    "almost_full_text": "When it is full, nothing new is saved. Erase what nobody needs any more.",
+    "save_copy": "Save a copy",
+    "not_saved": "What you drew is not saved",
+    "not_saved_text": "{why} Until it is saved, keep this page open.",
+    "not_opened": "This board did not open",
+    "why_restricted": "You can look at this board, but not draw on it right now.",
+    "why_rules": "Read the rules of this server first, then try again.",
+    "why_staff": "In an announcement channel only moderators and above can draw.",
+    "why_encrypted": "The server can read what is on a board, and right now this conversation takes nothing from you that the server can read.",
+    "why_look_only": "You can only look at this board.",
+    "why_no_access": "The server does not let you on this board right now. You may have left the channel, deleted the chat or been signed out.",
+    "why_failed": "The server could not do it. Try again in a moment."
   },
   "outside_link": {
     "failed": "That link couldn’t be opened in your browser.",
@@ -5257,21 +5303,56 @@
   },
   "join_page": {
     "title": "Join a community — Wabi",
-    "eyebrow": "Wabi · Invitation",
-    "heading": "Join this community",
-    "password_rule": "Use at least eight characters and repeat the same password.",
-    "refused": "The invitation was refused. It may be expired, revoked or already used. Ask the host for a new invitation.",
-    "create_account": "Create your member account",
-    "belongs_to": "Your account will belong to",
-    "confirm_community": "Continue only if this is the community you intended to join. No server will start on this computer.",
-    "unencrypted": "This local-network connection uses unencrypted HTTP. Use a trusted network and a unique password.",
     "username": "Username",
-    "repeat_password": "Repeat password",
-    "accept": "Accept invitation & create account",
-    "one_member": "Whoever made the link decided how many people it lets in and until when. Reloading clears it from this page; reopen the original link to try again.",
-    "already_member": "Already a member? Sign in",
-    "my_communities": "My communities · Join another community",
-    "many_at_once": "Many people are joining at the same time. Keep this page open; it tries again by itself."
+    "my_communities": "My communities",
+    "many_at_once": "Many people are joining at the same time. Keep this page open; it tries again by itself.",
+    "language": "Language",
+    "invited_to": "You're invited to",
+    "invited": "You're invited",
+    "name": "Your name",
+    "name_hint": "Your friends see this name.",
+    "handle_line": "You'll be {handle} here. That can't be changed later.",
+    "handle_pick": "Pick another",
+    "handle_hint": "Lowercase letters and numbers. It can't be changed later.",
+    "password_hint": "At least 8 characters.",
+    "password_hint_http": "At least 8 characters. Others in this Wi-Fi could see it, so take one you don't use anywhere else.",
+    "join": "Join",
+    "joining": "Joining…",
+    "skips_welcome": "Skips the welcome page.",
+    "have_account": "Already have an account here?",
+    "sign_in": "Sign in",
+    "slow": "Still trying. A weak signal makes this slow. Nothing you typed is lost.",
+    "you_are_in": "You're in, {name}",
+    "app_loading": "Wabi is loading. With a weak signal that takes a minute or two.",
+    "known": "You're signed in here as {name}.",
+    "go_in": "Go in",
+    "somebody_else": "I'm somebody else",
+    "signs_out": "This signs {name} out on this device.",
+    "lost_title": "Open your invitation again",
+    "lost_text": "This page forgets the link when it is loaded again. Tap the link once more, or ask your friend for a new one.",
+    "wrong_title": "That link doesn't work",
+    "problem_used_up": "This invitation is used up or too old. Ask your friend for a new one. If it was you who used it, sign in below.",
+    "problem_made_before": "Your account was already made at the try before, with this name and password. Press Join.",
+    "problem_name_missing": "Your name is missing.",
+    "problem_name_taken": "That name is taken here, or too close to somebody else's. Take another one.",
+    "problem_name": "That name doesn't work. Up to 32 letters, and no @ in front.",
+    "problem_handle_taken": "That handle is taken here. Take another one.",
+    "problem_handle": "2 to 32 lowercase letters and numbers, starting with a letter.",
+    "problem_password_short": "That password is too short. At least 8 characters.",
+    "problem_password_long": "That password is too long. Take a shorter one.",
+    "problem_password_wrong": "Name or password is wrong.",
+    "problem_too_many": "Too many tries from your network. Wait an hour, then try again.",
+    "problem_busy": "Too many people at once. Try again in a minute.",
+    "problem_closed": "Nobody new gets in here at the moment. Ask your friend.",
+    "problem_blocked": "Your network isn't let in here. Ask your friend.",
+    "problem_unreachable_home": "Your friend's computer doesn't answer. Is it on, is Wabi open there, and are you in the same Wi-Fi?",
+    "problem_unreachable": "This server doesn't answer. Try again in a moment.",
+    "problem_not_wabi": "There is no Wabi at this address. Check the link with your friend.",
+    "problem_not_ready": "Your friend hasn't finished setting it up. Try again later.",
+    "problem_needs_https": "This address has no https. Over the internet Wabi only connects with https.",
+    "problem_own_address": "This address only works on the computer it was made on. Ask your friend for the link for the Wi-Fi.",
+    "problem_link": "This isn't an invitation from Wabi. Copy the whole link your friend sent you, from http to the end.",
+    "problem_unknown": "That did not work. Try again."
   },
   "ink_editor": {
     "full": "This sheet is full. Erase a stroke before adding more.",
@@ -8830,7 +8911,9 @@
     "update_text": "Finish or copy any unsent draft, then reload for the latest fixes.",
     "update_aria": "Wabi update available",
     "dismiss_aria": "Dismiss update notice",
-    "later": "Later"
+    "later": "Later",
+    "sign_in_first_title": "The server can’t be reached like this",
+    "sign_in_first_text": "Something in front of it wants to see you first, like a sign-in page. Reload to get there."
   },
   "msgl": {
     "unit_s": "s",
@@ -9274,7 +9357,9 @@
     "send_sticker": "Send {name}",
     "favorite": "Add to favorites",
     "unfavorite": "Remove from favorites",
-    "favorite_toggle": "Favorite: {name}"
+    "favorite_toggle": "Favorite: {name}",
+    "skin_tones": "Skin tones",
+    "skin_tones_of": "Skin tones of {name}"
   },
   "app_page": {
     "setting_up": "Setting up Wabi",
@@ -9299,7 +9384,10 @@
     "staff_reset_message": "Your password on this server was reset by a staff member on {date}. If you did not ask for this, tell the server owner and choose a new password. You see this at each sign-in until you choose a password of your own.",
     "signed_out_in_another_tab": "You signed out in another tab.",
     "shared_lost": "What you shared did not arrive or was kept too long. Please share it again.",
-    "shared_sign_in_first": "What you shared is waiting on this device. Sign in to go on."
+    "shared_sign_in_first": "What you shared is waiting on this device. Sign in to go on.",
+    "app_coming": "You’re signed in. Wabi is on its way.",
+    "app_coming_reload": "Load again",
+    "app_coming_slow": "On a weak signal the first time can take two minutes."
   },
   "switcher": {
     "remove_title": "Remove {name} from saved servers?",
@@ -9536,7 +9624,8 @@
     "checking": "Checking for updates…",
     "version_available": "Version {version} is available.",
     "up_to_date": "Wabi is up to date.",
-    "downloading": "Downloading version {version}… Wabi will restart."
+    "downloading": "Downloading version {version}… Wabi will restart.",
+    "quit": "Quit Wabi"
   },
   "overview": {
     "reading_status": "Reading server status…",
@@ -12232,7 +12321,7 @@
     "kind_better": "Better",
     "kind_fixed": "Fixed",
     "hosts": "For hosts",
-    "next": "In this build, not released yet",
+    "next": "The newest, already in this version",
     "day_again": "{day}, update {count}",
     "pull_request": "Pull request {number}",
     "settings_waits": "Settings (something's new)",

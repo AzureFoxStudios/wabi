@@ -467,8 +467,10 @@ pub(crate) async fn replay_projections_rebuilding(
 /// Raw records one stream cursor reads per file open. The segment file is
 /// closed between batches, so a tree with many streams never holds one open
 /// file per stream; buffered memory is at most this many raw records per
-/// stream directory.
+/// stream directory, and no further one after [`READ_AHEAD_BYTES`].
 const READ_AHEAD_RECORDS: usize = 32;
+/// The record of a shared file can take 96 MiB, and 32 of those no memory holds.
+const READ_AHEAD_BYTES: usize = 1024 * 1024;
 
 /// Segment number from a `NNNNNNNN.wseg` path, if it has one.
 fn segment_id(path: &Path) -> Option<u64> {
@@ -563,9 +565,13 @@ impl StreamCursor {
                     continue;
                 }
             };
-            while self.buffered.len() < READ_AHEAD_RECORDS {
+            let mut bytes = 0;
+            while self.buffered.len() < READ_AHEAD_RECORDS && bytes < READ_AHEAD_BYTES {
                 match reader.next_record().await {
-                    Ok(Some(record)) => self.buffered.push_back(record),
+                    Ok(Some(record)) => {
+                        bytes += record.payload.len();
+                        self.buffered.push_back(record);
+                    }
                     Ok(None) => {
                         segment.exhausted = true;
                         break;
@@ -1184,6 +1190,36 @@ mod tests {
             peak <= 2 * streams,
             "replay held {peak} decoded events at once for {streams} streams and {total} events"
         );
+    }
+
+    /// Large records are read one by one: 32 shared files at once fit into no memory.
+    #[tokio::test]
+    async fn large_records_are_not_read_ahead() {
+        use crate::format::record::RecordHeader;
+        let dir = tempfile::tempdir().unwrap();
+        let mut writer =
+            crate::stream_log::segment_writer::SegmentWriter::open(dir.path(), "files".into())
+                .await
+                .unwrap();
+        let payload = vec![7u8; READ_AHEAD_BYTES];
+        for seq in 1..=3 {
+            let header =
+                RecordHeader::new(RecordKind::Event, seq, [0; 16], payload.len() as u32, 0);
+            writer.append(&header, &payload).await.unwrap();
+        }
+        let mut cursor = StreamCursor {
+            dir: dir.path().into(),
+            candidates: Vec::new(),
+            segments: [(Some(1), writer.path().to_path_buf())].into(),
+            current: None,
+            buffered: VecDeque::new(),
+            head: None,
+        };
+        for seq in 1..=3 {
+            let (record, _) = cursor.next_record().await.unwrap();
+            assert_eq!((record.header.commit_seq, cursor.buffered.len()), (seq, 0));
+        }
+        assert!(cursor.next_record().await.is_none());
     }
 
     /// Move the "channels" stream's segment 1 behind its segment 2 and point

@@ -62,6 +62,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },
 	{ where: 'routes/business/+page.svelte: page', why: ownPage },
+	{ where: 'routes/host/+page.svelte: page', why: 'Only in a browser, which has no tunnel: an invitation opens on the page of its own server.' },
 	{ where: 'routes/personal/+page.svelte: page', why: ownPage },
 	{ where: 'routes/showcase/+page.svelte: page', why: ownPage },
 	{ where: 'routes/connect-ai/[id]/+page.svelte: page', why: 'It goes back to the AI program that asked, never to the server.' }
@@ -96,7 +97,9 @@ test('no worker loads from a server', async () => {
 
 test('the key is asked for before the app sends anything', async () => {
 	const hooks = await Bun.file(`${SRC}hooks.client.ts`).text();
-	const init = hooks.slice(hooks.indexOf('export const init'));
+	// `init` starts `begin` first; the look beside it only waits for the app's own stylesheets.
+	expect(hooks).toMatch(/export const init[^\n]*\n\tawait Promise\.all\(\[begin\(\), window\.__wabiLook\?\.\(\)\]\);\n\};/);
+	const init = hooks.slice(hooks.indexOf('async function begin('));
 	const first = init.indexOf('await installTunnelDoor(');
 	expect(first).toBeGreaterThan(0);
 	expect(init.slice(0, first).match(/await (?!import\()\w+/g)).toBeNull();

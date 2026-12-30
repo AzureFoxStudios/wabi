@@ -139,9 +139,10 @@ async fn upload_work(
         .await
 }
 
-/// The work, unless it is from before this person deleted the DM.
+/// The work, unless it was removed or is from before this person deleted the DM.
 async fn work_for(state: &AppState, user_id: i64, channel_id: &str, work_id: &str) -> Result<Option<wabidb::domain::GalleryWork>, AppError> {
-    let Some(work) = state.wdb.get_gallery_work(channel_id, work_id).await? else { return Ok(None) };
+    let work = state.wdb.get_gallery_work(channel_id, work_id).await?.filter(|work| !work.is_deleted);
+    let Some(work) = work else { return Ok(None) };
     let hidden = crate::channel_access::made_before_delete(state, user_id, channel_id, work.created_at_micros).await?;
     Ok((!hidden).then_some(work))
 }
@@ -182,7 +183,6 @@ async fn edit_work(
             let _work = work_locks().lock(&format!("{channel_id}:{work_id}")).await;
             let existing = work_for(&state, auth.user_id, &channel_id, &work_id)
                 .await?
-                .filter(|work| !work.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
             require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id, None)
                 .await?;
@@ -222,7 +222,6 @@ async fn delete_work(
             let _work = work_locks().lock(&format!("{channel_id}:{work_id}")).await;
             let existing = work_for(&state, auth.user_id, &channel_id, &work_id)
                 .await?
-                .filter(|work| !work.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
             require_author_or_moderator(
                 &state,

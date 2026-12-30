@@ -4,7 +4,7 @@ import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
 import {
 	canMarkRooms, canCarryMark, canReset, markWarning, parseRoomAiSpace, parseServerAiSpaces, planSave, resetAiSpaces, roomAiNotice,
-	roomChoiceOptions, roomsChangedByDefault, saveProblem, saveRoomAiSpace, saveServerAiSpaceDefault, type RoomAiSpace
+	roomChoiceOptions, roomsChangedByDefault, saveProblem, saveRoomAiSpace, saveServerAiSpaceDefault, type AiBot, type RoomAiSpace
 } from './aiSpaceChoice';
 
 type Locale = { ai_space: Record<string, string> };
@@ -65,15 +65,20 @@ describe('words before and after a change', () => {
 		expect(markWarning(t, 'ai', 'ai', bots)).toBeNull();
 	});
 	test('the notices promise only what the server does', () => {
-		const notice = (state: Partial<RoomAiSpace>) => roomAiNotice(t, { ...parseRoomAiSpace(wire), ...state } as RoomAiSpace)!;
+		const notice = (state: Partial<RoomAiSpace>) => roomAiNotice(t, { ...parseRoomAiSpace(wire), ...state } as RoomAiSpace, true)!;
 		const human = notice({ effective: 'human' } as Partial<RoomAiSpace>);
 		expect(human.short).toBe('Human space');
 		for (const part of ['cannot read or write here', 'anyone who has their link', 'runs this server', 'their own']) expect(human.body).toContain(part);
 		expect(human.shutOut).toBe(true);
 		expect(notice({}).body).toContain('runs this server');
-		expect(roomAiNotice(t, { state: 'unknown' })).toBeNull();
-		expect(roomAiNotice(t, { state: 'none' })).toBeNull();
+		expect(roomAiNotice(t, { state: 'unknown' }, true)).toBeNull();
+		expect(roomAiNotice(t, { state: 'none' }, true)).toBeNull();
 		for (const text of Object.values(words)) expect(text).not.toMatch(/\bno AI\b|AI-free|\bprivate\b(?! chats)|encrypted/i);
+	});
+	test('"AI space" is only said on a server that has an AI; a human space always says so', () => {
+		const notice = (effective: 'ai' | 'human', anyAi: boolean, inRoom: AiBot[] = []) => roomAiNotice(t, { ...parseRoomAiSpace(wire), effective, bots: inRoom } as RoomAiSpace, anyAi)?.short;
+		expect([notice('ai', false), notice('ai', true), notice('ai', false, bots)]).toEqual([undefined, 'AI space', 'AI space']);
+		expect([notice('human', false), notice('human', true)]).toEqual(['Human space', 'Human space']);
 	});
 	test('every text exists in Spanish and Thai, translated', () => {
 		for (const other of [es, th] as unknown as Locale[]) {
