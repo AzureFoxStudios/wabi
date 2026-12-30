@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { checkCommunityForJoin, createHostedCommunity, hostStateLabel, restoreHostedSnapshot, shouldOpenHosting, type HostCommand, type HostStatus } from './desktopHostFlow';
+import { createHostedCommunity, hostStateLabel, restoreHostedSnapshot, shouldOpenHosting, type HostCommand, type HostStatus } from './desktopHostFlow';
 
 const fresh: HostStatus = {
 	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', error: null,
@@ -58,21 +58,6 @@ describe('desktop existing navigation and status', () => {
 		expect(hostStateLabel({ ...ready, ready: false })).toBe('Starting');
 		expect(hostStateLabel(ready)).toBe('Ready');
 		expect(hostStateLabel({ ...fresh, error: 'Cannot open storage' })).toBe('Failed');
-	});
-});
-
-describe('joining requires an existing community without starting a server', () => {
-	test('checks exact intended server with no ambient account credentials or redirects', async () => {
-		const calls: unknown[] = [];
-		const request = async (url: string, options: RequestInit) => { calls.push([url, options.credentials, options.redirect]); return Response.json({ setupRequired: false }); };
-		await checkCommunityForJoin('https://community.example', request);
-		expect(calls).toEqual([['https://community.example/api/setup/status', 'omit', 'error']]);
-	});
-	test('rejects unowned, unreachable or non-Wabi targets before changing server', async () => {
-		for (const response of [Response.json({ setupRequired: true }), Response.json({}), new Response('offline', { status: 503 })]) {
-			await expect(checkCommunityForJoin('https://community.example', async () => response)).rejects.toThrow();
-		}
-		await expect(checkCommunityForJoin('https://community.example', async () => { throw new TypeError('Failed to fetch'); })).rejects.toThrow('ask the host to start it');
 	});
 });
 

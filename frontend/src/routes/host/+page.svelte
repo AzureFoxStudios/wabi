@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { isTauriRuntime } from '$lib/tauri-platform';
 	import QRCode from 'qrcode';
 	import { canUseDesktopHosting, hostCommand, openCommunity, useCommunityAccount, type HostStatus, type HostAccount } from '$lib/desktopHosting';
-	import { checkCommunityForJoin, createHostedCommunity, hostStateLabel, restoreHostedSnapshot } from '$lib/desktopHostFlow';
+	import { createHostedCommunity, hostStateLabel, restoreHostedSnapshot } from '$lib/desktopHostFlow';
+	import { checkCommunityForJoin } from '$lib/hosting/community';
+	import { PlainProblem } from '$lib/hosting/plainProblem';
 	import type { StarterChannel } from '$lib/api/auth';
 	import { clearAuthToken, getAuthToken } from '$lib/authSession';
 	import { deviceProofHeader } from '$lib/deviceProof';
@@ -85,7 +88,7 @@
 	async function run(label: string, action: () => Promise<void>) {
 		if (busy) return;
 		busy = label; error = ''; message = '';
-		try { await action(); } catch (e) { error = String(e).replace(/^Error: /, ''); }
+		try { await action(); } catch (e) { error = e instanceof PlainProblem ? $_(e.text) : String(e).replace(/^Error: /, ''); }
 		finally {
 			busy = ''; pending = null;
 			if (available) await refresh();
@@ -131,7 +134,8 @@
 		await run($_('host_page.busy_checking'), async () => {
 			if (join.includes('#')) {
 				parseInvitation(join);
-				await goto(`/join#ticket=${encodeURIComponent(join.trim())}`);
+				if (isTauriRuntime()) await goto(`/join#ticket=${encodeURIComponent(join.trim())}`);
+				else location.assign(join.trim()); // in a browser it opens on the page of its own server
 			} else {
 				const typed = join.trim();
 				const server = parseJoinAddress(!typed || /^https?:\/\//i.test(typed) ? typed : `${schemeFor(typed)}://${typed}`);
