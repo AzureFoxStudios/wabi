@@ -79,7 +79,9 @@ async function files(lore: string): Promise<Shown> {
 /** Everything of one's own Planner, on today. */
 function planner(component: () => Promise<{ default: unknown }>) {
 	return async (): Promise<Shown> => {
-		const [store, projects] = await Promise.all([import('$lib/business/store'), import('$lib/business/projectStore')]);
+		const [store, projects, { plannerStorage }] = await Promise.all([import('$lib/business/store'), import('$lib/business/projectStore'), import('$lib/business/deviceStorage')]);
+		// What is added before this account's planner is open counts for nothing.
+		while (!get(plannerStorage).loaded) await new Promise((later) => setTimeout(later, 20));
 		if (!get(store.todos).length) {
 			store.addTodo({ title: 'Water the plants', status: 'todo', priority: 'medium', dueDate: noon(), createdBy: '1' } as Parameters<typeof store.addTodo>[0]);
 			store.addCalendarEvent({ title: 'Dentist', startDate: noon(), allDay: true } as Parameters<typeof store.addCalendarEvent>[0]);

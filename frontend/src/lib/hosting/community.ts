@@ -46,7 +46,8 @@ export async function askForFace(server: string): Promise<Face> {
 	return faceOf(server, launch.brandName, launch.logoUrl);
 }
 
-async function call<T>(server: string, path: string, method = 'GET'): Promise<T> {
+/** Asks as the person who is signed in there. */
+export async function call<T>(server: string, path: string, method = 'GET'): Promise<T> {
 	await ensureFreshAccessToken(server);
 	const token = getAuthToken(server);
 	if (!token) throw new Error('Not signed in');
@@ -89,4 +90,11 @@ export async function skipWelcome(server: string, evenIfFull = false): Promise<v
 	if (!room || !(evenIfFull && !welcome.waitingForRole) && !welcomeIsEmpty(welcome, rules, page)) return;
 	await call(server, 'server-center/reception/complete', 'POST');
 	setPendingChannelNavigation(server, room);
+}
+
+/** Puts the room to talk in first: set-up and the Welcome page wait for the next time then. */
+export async function leadToRoom(server: string): Promise<void> {
+	const [page, { channels }] = await Promise.all([call<Page>(server, 'public/frontend-app-metadata'), call<{ channels: Room[] }>(server, 'channels')]);
+	const room = firstRoom(channels, page.deskStartingRoomId);
+	if (room) setPendingChannelNavigation(server, room);
 }
