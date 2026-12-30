@@ -20,8 +20,8 @@ mock.module('socket.io-client', () => ({ io: () => {
 
 /** What the queue keeps on the device. It stays when the page is loaded again. */
 export const kept = new Map<string, any>();
-/** Set to make the device refuse to keep anything. */
-export const device = { full: false };
+/** `full`: the device refuses to keep anything. `during`: what happens while it is writing a change. */
+export const device = { full: false, during: null as (() => void) | null };
 mock.module('../src/lib/wabidb/queue/db', () => ({ QueueDB: class {
 	async put(key: string, value: unknown) { await null; if (device.full) throw new Error('QuotaExceededError'); kept.set(key, structuredClone(value)); }
 	async get(key: string) { return structuredClone(kept.get(key)); }
@@ -32,9 +32,17 @@ mock.module('../src/lib/wabidb/queue/db', () => ({ QueueDB: class {
 	async trimToSize() {}
 	async updateAction(key: string, update: (current: any) => any) {
 		await null;
+		device.during?.();
 		const next = kept.has(key) ? update(structuredClone(kept.get(key))) : null;
 		if (next) kept.set(key, { ...next, key });
 		return Boolean(next);
+	}
+	async takeAction(key: string, expected: (current: any) => boolean) {
+		await null;
+		const there = structuredClone(kept.get(key));
+		if (!there || !expected(there)) return null;
+		kept.delete(key);
+		return there;
 	}
 } }));
 
@@ -48,10 +56,11 @@ mock.module('../src/lib/socketConnection', () => ({
 const { SocketManager } = await import('../src/lib/socketConnectionCore');
 export const { channelMessages } = await import('../src/lib/messageStore');
 const { openWabiDB } = await import('../src/lib/wabidb');
+const { startUnsentMessages } = await import('../src/lib/unsentNotice');
 export const { toasts } = await import('../src/lib/toast');
 
 /** The rooms of this server, and the person's own account in it. */
-export const ROOMS = [{ id: 'hall', type: 'text', name: 'hall' }, { id: 'attic', type: 'text', name: 'attic' }];
+export const ROOMS: any[] = [{ id: 'hall', type: 'text', name: 'hall' }, { id: 'attic', type: 'text', name: 'attic' }];
 const ACCOUNT = { id: `user-${ME}`, dbUserId: ME, username: 'me', isRegistered: false };
 /** A message of this person, as the server keeps it. */
 export const mine = (id: string, text: string, more = {}) => ({ id, user: 'me', userId: ACCOUNT.id, senderStableId: ACCOUNT.id, text, type: 'text', timestamp: Date.now(), ...more }) as any;
@@ -59,6 +68,8 @@ export const rows = (room = 'hall') => get(channelMessages)[room] ?? [];
 export const row = (id: string, room = 'hall') => rows(room).find((message) => message.id === id || message.clientMessageId === id);
 /** What waits on the device, oldest first. */
 export const waiting = () => [...kept.values()].filter(({ status }) => status === 'pending');
+/** A moment passes on the clock, for what is due at once. */
+export const moment = async (ms = 5) => { await new Promise((resolve) => setTimeout(resolve, ms)); await settle(); };
 /** Everything the person was told, by toast. */
 export const told = () => { const now = toasts.snapshot(); return [now.current, ...now.queued].flatMap((item) => (item ? [item.message] : [])); };
 
@@ -72,15 +83,23 @@ export async function arrive(): Promise<FixtureSocket> {
 	await settle();
 	return now;
 }
-/** The page is open and connected, with these messages in the hall. */
-export async function openPage(messages: any[] = []): Promise<FixtureSocket> {
-	kept.clear(); device.full = false; toasts.clear(); sockets.length = 0;
+let unfollow = () => {};
+/** The page is loaded, or loaded again: it remembers nothing but what the device keeps, and no server has answered yet. */
+export async function load(rooms: Record<string, any[]> = {}): Promise<void> {
+	unfollow(); toasts.clear(); sockets.length = 0; device.during = null;
 	manager?.reconnect.cancelReconnect(); manager?.heartbeat.stop();
 	await openWabiDB();
 	manager = new SocketManager();
 	connected.set(false); socket.set(null);
-	channelMessages.set({ hall: messages });
+	channelMessages.set(rooms);
+	unfollow = startUnsentMessages();
 	manager.connect('me');
+	await settle();
+}
+/** The page is open and connected, with these messages in the hall. */
+export async function openPage(messages: any[] = []): Promise<FixtureSocket> {
+	kept.clear(); device.full = false;
+	await load({ hall: messages });
 	return arrive();
 }
 /** The browser notices that the line is gone, and the app will try again later. */

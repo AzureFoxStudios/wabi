@@ -1,0 +1,284 @@
+import { expect, test } from 'bun:test';
+import { get } from 'svelte/store';
+import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, sockets, told, waiting } from '../../test/lineFixture';
+
+const { sendMessage } = await import('./messageStore');
+const { messageDeliveries } = await import('./messageDelivery');
+const { sendRefusalText } = await import('./limitRefusal');
+const { composerHandoff, takeComposerHandoff } = await import('./composerHandoff');
+const { editUnsent, unsentActs } = await import('./unsentActions');
+const { patience, takeUnsent } = await import('./unsentMessages');
+patience.ask = patience.late = 0;
+
+type Sent = { channelId: string; clientMessageId: string };
+/** What the server says about a message. */
+const taken = ({ channelId, clientMessageId }: Sent, messageId = 'm1') => ({ channelId, clientMessageId, messageId, timestamp: Date.now() });
+const refused = ({ channelId, clientMessageId }: Sent, more = {}) => ({ channelId, clientMessageId, code: 'muted', outcome: 'rejected', error: 'Muted.', ...more });
+const hall = (...messages: any[]) => ({ channelId: 'hall', messages });
+const texts = () => rows().map((message) => message.text);
+const NOT_KNOWN = { deliveryState: 'sending', deliveryOutcome: 'unknown' };
+const MAYBE_LOST = { deliveryState: 'failed', deliveryOutcome: 'unknown' };
+
+test('the line goes while a waiting message is about to leave: it waits on, and leaves once', async () => {
+	await openPage();
+	await lose();
+	await sendMessage('hall', 'hello');
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'queued' }]);
+	device.during = () => { device.during = null; sockets.at(-1)!.connected = false; };
+	expect((await back()).all('message')).toEqual([]);
+	expect(waiting().map((entry) => entry.attemptedAt)).toEqual([undefined]);
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'queued' }]);
+	await lose();
+	const line = await back();
+	expect(line.all('message')).toMatchObject([{ channelId: 'hall', text: 'hello' }]);
+	line.receive('message-accepted', taken(line.all('message')[0]));
+	await settle();
+	expect(row('m1')?.deliveryState).toBeUndefined();
+	expect(kept.size).toBe(0);
+});
+
+test('a waiting message is refused after the page was loaded again: its writer is told, and it stands in its room with the reason', async () => {
+	await openPage();
+	await lose();
+	await sendMessage('hall', 'hello');
+	await load();
+	expect(waiting()).toHaveLength(1);
+	const line = await arrive();
+	expect(line.all('message')).toHaveLength(1);
+	line.receive('message-error', refused(line.all('message')[0]));
+	await settle();
+	expect(told()).toEqual(['Not sent to hall: You are muted here.']);
+	line.receive('channel-messages', hall(mine('m0', 'earlier')));
+	expect(rows()).toMatchObject([{ text: 'earlier' }, { text: 'hello', deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: 'Not sent: You are muted here.' }]);
+	// Still there the next day, and nothing sends it by itself.
+	await load();
+	const next = await arrive();
+	next.receive('channel-messages', hall());
+	expect(next.all('message')).toEqual([]);
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryError: 'Not sent: You are muted here.' }]);
+	expect(told()).toEqual([]);
+});
+
+test('no answer in time is no verdict: nothing is offered while the line stands, and the answer still counts', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'hello');
+	const [sent] = line.all('message');
+	messageDeliveries.unconfirm(line);
+	expect(rows()).toMatchObject([{ text: 'hello', ...NOT_KNOWN }]);
+	expect(unsentActs('hall', rows()[0])).toBeNull();
+	line.receive('message-accepted', taken(sent));
+	await settle();
+	expect(rows()).toHaveLength(1);
+	expect(row('m1')?.deliveryState ?? row('m1')?.deliveryOutcome).toBeUndefined();
+	expect(kept.size).toBe(0);
+});
+
+test('the server cannot say either: the room is asked once, and only then its writer decides', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'hello');
+	const joined = line.all('join-channel').length;
+	line.receive('message-error', refused(line.all('message')[0], { code: 'persistence_unconfirmed', outcome: 'unknown' }));
+	await settle();
+	expect(rows()).toMatchObject([NOT_KNOWN]);
+	await moment();
+	expect(line.all('join-channel').slice(joined)).toEqual(['hall']);
+	line.receive('channel-messages', hall());
+	expect(rows()).toMatchObject([NOT_KNOWN]);
+	await moment();
+	expect(rows()).toMatchObject([{ text: 'hello', ...MAYBE_LOST }]);
+	expect(unsentActs('hall', rows()[0])?.tryAgain).toBeFunction();
+	expect(told()).toEqual(['Your message to hall may not have arrived.']);
+});
+
+test('the line is cut before the answer: what the room has is there, the rest is not sent again by itself', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'arrived');
+	await sendMessage('hall', 'lost');
+	const [arrived] = line.all('message');
+	await lose();
+	expect(rows()).toMatchObject([NOT_KNOWN, NOT_KNOWN]);
+	const next = await back();
+	next.receive('channel-messages', hall(mine('m1', 'arrived', { clientMessageId: arrived.clientMessageId })));
+	await moment();
+	expect(next.all('message')).toEqual([]);
+	expect(rows()).toMatchObject([{ id: 'm1', text: 'arrived' }, { text: 'lost', ...MAYBE_LOST }]);
+	expect(row('m1')?.deliveryState).toBeUndefined();
+	expect([...kept.values()]).toMatchObject([{ status: 'failed', payload: { text: 'lost' } }]);
+	// The old line brought it after all, only late.
+	const [, late] = line.all('message');
+	next.receive('message', { channelId: 'hall', message: mine('m2', 'lost', { clientMessageId: late.clientMessageId }) });
+	await settle();
+	expect(rows().map(({ id }) => id)).toEqual(['m1', 'm2']);
+	expect(row('m2')?.deliveryState).toBeUndefined();
+	expect(kept.size).toBe(0);
+});
+
+test('the page is loaded again before the answer came: the message is found, or its writer is asked', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'arrived');
+	await sendMessage('attic', 'lost');
+	const [arrived] = line.all('message');
+	await load();
+	const next = await arrive();
+	await moment();
+	expect(next.all('message')).toEqual([]);
+	// The hall comes by itself, the attic only because something is open there.
+	expect([...next.all('join-channel')].sort()).toEqual(['attic', 'hall']);
+	next.receive('channel-messages', hall(mine('m1', 'arrived', { clientMessageId: arrived.clientMessageId })));
+	next.receive('channel-messages', { channelId: 'attic', messages: [] });
+	await moment();
+	expect(rows()).toMatchObject([{ id: 'm1', text: 'arrived' }]);
+	expect(rows('attic')).toMatchObject([{ text: 'lost', ...MAYBE_LOST }]);
+	expect(told()).toEqual(['Your message to attic may not have arrived.']);
+});
+
+test('a server that was started anew has forgotten the names messages had here: the same words at that time are the message', async () => {
+	await openPage([mine('m0', 'again', { clientMessageId: 'optimistic:hall:1:a' })]);
+	await sendMessage('hall', 'again');
+	await sendMessage('hall', 'again');
+	await lose();
+	const next = await back();
+	next.receive('channel-messages', hall(mine('m0', 'again'), mine('m1', 'again')));
+	await moment();
+	expect(rows()).toMatchObject([{ id: 'm0' }, { id: 'm1' }, { text: 'again', ...MAYBE_LOST }]);
+	expect(rows()).toHaveLength(3);
+	expect([...kept.values()]).toHaveLength(1);
+});
+
+test('the group changed while a message waited: it stays with the reason, and goes out when its writer says so', async () => {
+	const trip = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
+	ROOMS.push(trip);
+	try {
+		await openPage();
+		channelMessages.update((state) => ({ ...state, 'group-1': [] }));
+		await lose();
+		await sendMessage('group-1', 'see you at eight');
+		Object.assign(trip, { members: ['user-1', 'user-2', 'user-3'], membershipRevision: '2' });
+		const line = await back();
+		expect(line.all('message')).toEqual([]);
+		const [left] = rows('group-1');
+		expect(left).toMatchObject({ text: 'see you at eight', deliveryState: 'failed', deliveryError: sendRefusalText({ code: 'group_changed' }) });
+		unsentActs('group-1', left)!.tryAgain!();
+		await moment();
+		expect(line.all('message')).toMatchObject([{ channelId: 'group-1', text: 'see you at eight' }]);
+		expect(rows('group-1')).toHaveLength(1);
+		expect(kept.size).toBe(1);
+	} finally { ROOMS.pop(); }
+});
+
+test('once more is a new message with the same content. A second press sends nothing, and nothing is left of the old one', async () => {
+	const line = await openPage([mine('m0', 'question')]);
+	const entities = [{ kind: 'channel', start: 0, end: 5, targetId: 'attic', label: 'attic' }];
+	await sendMessage('hall', 'attic, of course', 'text', { replyTo: 'm0', isSpoiler: true, entities });
+	line.receive('message-error', refused(line.all('message')[0]));
+	await settle();
+	const acts = unsentActs('hall', rows()[1])!;
+	acts.tryAgain!();
+	acts.tryAgain!();
+	await moment();
+	const [first, second] = line.all('message');
+	expect(line.all('message')).toHaveLength(2);
+	expect(second.clientMessageId).not.toBe(first.clientMessageId);
+	expect(second).toEqual({ ...first, clientMessageId: second.clientMessageId });
+	expect(rows()).toMatchObject([{ id: 'm0' }, { replyTo: 'm0', isSpoiler: true, entities, deliveryState: 'sending' }]);
+	expect([...kept.keys()]).toEqual([`corechat:${second.clientMessageId}`]);
+});
+
+test('when it cannot go once more either, it stays as it was', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'hello');
+	line.receive('message-error', refused(line.all('message')[0]));
+	await settle();
+	await lose();
+	device.full = true;
+	unsentActs('hall', rows()[0])!.tryAgain!();
+	await moment();
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'failed', deliveryError: 'Not sent: You are muted here.' }]);
+	expect(kept.size).toBe(1);
+	expect(told().at(-1)).toBe('Not sent: This device could not keep it for later.');
+	// And the button works again.
+	device.full = false;
+	unsentActs('hall', rows()[0])!.tryAgain!();
+	await moment();
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'queued' }]);
+	expect(kept.size).toBe(1);
+});
+
+test('taken back into the message box with what it answered. Without a box that can take it, it stays', async () => {
+	await openPage([mine('m0', 'question')]);
+	await lose();
+	await sendMessage('hall', 'anser', 'text', { replyTo: 'm0' });
+	await editUnsent('hall', rows()[1]);
+	await settle();
+	expect(rows()).toMatchObject([{ id: 'm0' }, { text: 'anser', deliveryState: 'queued' }]);
+	expect(waiting()).toHaveLength(1);
+
+	const inTheBox: unknown[] = [];
+	const box = composerHandoff.subscribe((item) => { if (item) inTheBox.push([takeComposerHandoff(item.id, 'hall'), item.returned?.replyTo]); });
+	await editUnsent('hall', rows()[1]);
+	box();
+	expect(inTheBox).toEqual([['anser', 'm0']]);
+	expect(texts()).toEqual(['question']);
+	expect(kept.size).toBe(0);
+	expect(get(composerHandoff)).toBeNull();
+	expect((await back()).all('message')).toEqual([]);
+});
+
+test('removed, and put back while there is still time', async () => {
+	await openPage();
+	await lose();
+	await sendMessage('hall', 'hello');
+	const putBack = await takeUnsent('hall', rows()[0]);
+	expect(rows()).toEqual([]);
+	expect(kept.size).toBe(0);
+	putBack!();
+	await settle();
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'queued' }]);
+	const line = await back();
+	expect(line.all('message')).toHaveLength(1);
+	// It has left: now it cannot be held any more.
+	expect(await takeUnsent('hall', { ...rows()[0], deliveryState: 'queued' })).toBeNull();
+	expect(rows()).toHaveLength(1);
+});
+
+test('what was done in another tab shows here too', async () => {
+	await openPage();
+	await lose();
+	await sendMessage('hall', 'hello');
+	const [[key, entry]] = [...kept];
+	const otherTab = new BroadcastChannel('wabi-queue');
+	kept.set(key, { ...entry, status: 'failed', attemptedAt: 1, deliveryOutcome: 'rejected', reason: 'muted', error: 'Not sent: Muted.' });
+	otherTab.postMessage(null);
+	await moment(30);
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'failed', deliveryError: 'Not sent: You are muted here.' }]);
+	expect(told()).toEqual([]);
+	kept.delete(key);
+	otherTab.postMessage(null);
+	await moment(30);
+	expect(rows()).toEqual([]);
+	otherTab.close();
+});
+
+test('a device that can keep nothing: no row that looks as if it waited, and its writer knows', async () => {
+	await openPage();
+	await lose();
+	device.full = true;
+	expect(await sendMessage('hall', 'hello')).toEqual({ ok: false, reason: 'queue_failed', told: true });
+	expect(rows()).toEqual([]);
+	expect(told()).toEqual(['Not sent: This device could not keep it for later.']);
+});
+
+test('what goes out over a live line stays on the device until the server has it, and holds nothing up', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'hello');
+	const [sent] = line.all('message');
+	await settle();
+	expect([...kept.values()]).toMatchObject([{ status: 'pending', attemptedAt: expect.any(Number), payload: { text: 'hello' } }]);
+	line.receive('message-accepted', taken(sent));
+	await settle();
+	expect(kept.size).toBe(0);
+	device.full = true;
+	expect(await sendMessage('hall', 'and again')).toMatchObject({ ok: true });
+	expect(line.all('message')).toHaveLength(2);
+	expect(told()).toEqual([]);
+});

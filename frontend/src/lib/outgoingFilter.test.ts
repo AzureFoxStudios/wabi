@@ -42,7 +42,8 @@ test('every place that sends words asks the filter, or says here why not', () =>
 		'components/media-albums/MediaAlbumsTabImpl.svelte': 'no: the line that tells the chat about a new album is Wabi’s own',
 		'directDm/directDmSession.ts': 'no: DirectDmDialog hands it words that were asked about',
 		'forwardMessage.ts': 'asks',
-		'messageStore.ts': 'no: what comes in here has been asked about, and may be a message that waited'
+		'messageStore.ts': 'no: what comes in here has been asked about, and may be a message that waited',
+		'unsentMessages.ts': 'no: it sends again what was asked about the first time'
 	};
 	const root = new URL('.', import.meta.url).pathname;
 	const found: Record<string, string> = {};

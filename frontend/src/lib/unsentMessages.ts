@@ -140,11 +140,9 @@ function place(action: QueuedAction): void {
 		return;
 	}
 	const next = stateOf(action);
-	// Only forward: this tab hears an answer before the queue does. The rest was done in another tab.
-	const moves = row.deliveryState === 'queued' ? next.deliveryState !== 'queued'
-		: row.deliveryState === 'sending' ? next.deliveryState === 'failed'
-			: row.deliveryState === 'failed' && next.deliveryState === 'queued';
-	if (isLocalRow(row) && moves) _updateOptimisticMessage(channelId, (message) => message.id === row.id, next);
+	// The row can know more than the queue: this tab sends, and hears an answer, before that is written down.
+	const ahead = next.deliveryState === 'queued' ? isUnderWay(of(action)) : next.deliveryState === 'sending' && row.deliveryState === 'failed';
+	if (isLocalRow(row) && row.deliveryState !== next.deliveryState && !ahead) _updateOptimisticMessage(channelId, (message) => message.id === row.id, next);
 }
 
 // ---------------------------------------------------------------- an answer that never came

@@ -108,7 +108,7 @@ import type { MediaAlbum } from '$lib/api';
 		text: string,
 		type: string,
 		opts?: Record<string, unknown>
-	) => void | Promise<{ ok: boolean; reason?: string } | void>;
+	) => void | Promise<{ ok: boolean; reason?: string; told?: boolean } | void>;
 	const sendChatMessage = sendMessage as unknown as SendChatMessage;
 
 	// Chat keys the composer by identity/channel. Capture ownership once; never
