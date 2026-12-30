@@ -179,7 +179,7 @@ export function showNotification(
 	const state = quoteState(msg, (_id, marked) => marked);
 	const shouldHidePreview = Boolean(msg.encrypted || msg.iv || looksLikeCiphertext || state === 'sealed');
 	const preview = (words: string): string =>
-		!showMessagePreview || shouldHidePreview ? 'New message' : state === 'covered' ? get(_)('gallery.spoiler') : words;
+		!showMessagePreview || shouldHidePreview ? 'New message' : state === 'covered' ? get(_)('messages.spoiler') : words;
 	const fallbackTitle = typeof (msg as unknown as { title?: string }).title === 'string'
 		? String((msg as unknown as { title?: string }).title).trim()
 		: '';

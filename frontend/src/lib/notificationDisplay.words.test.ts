@@ -3,7 +3,7 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 import { readable } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true }));
-mock.module('./i18n', () => ({ _: readable((key: string) => (key === 'gallery.spoiler' ? 'Spoiler' : key)) }));
+mock.module('./i18n', () => ({ _: readable((key: string) => (key === 'messages.spoiler' ? 'Spoiler' : key)) }));
 mock.module('./branding', () => ({ brandName: 'Wabi' }));
 mock.module('./tauri-platform', () => ({ isTauriRuntime: () => true }));
 const notify = mock(async (_title: string, _body: string) => true);

@@ -446,6 +446,7 @@
     "unknown_user": "Unknown user",
     "file": "File",
     "message": "Message",
+    "spoiler": "Spoiler",
     "actions": {
       "reply": "Reply",
       "more": "More"

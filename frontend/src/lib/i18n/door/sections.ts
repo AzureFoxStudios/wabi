@@ -7,7 +7,7 @@
  * `node scripts/check-first-visit.mjs`, after a build, names a part that is used there and missing here.
  */
 export const DOOR_SECTIONS = [
-	'app_page', 'calls', 'channel_type', 'common', 'community_roles', 'connection_badge', 'delivery', 'desktop', 'device_keys', 'downtime', 'error_page', 'follow_level', 'gallery', 'guest_closing',
+	'app_page', 'calls', 'channel_type', 'common', 'community_roles', 'connection_badge', 'delivery', 'desktop', 'device_keys', 'downtime', 'error_page', 'follow_level', 'guest_closing',
 	'join_page', 'jump', 'layout', 'limit_refusal', 'login', 'login_connection', 'lore_viewer', 'main_layout', 'messages', 'outside_link',
 	'owner_recovery', 'panels', 'password_wait', 'phone_share', 'privacy', 'recovery_codes', 'refused_on_phone', 'settings', 'shell', 'sidebar', 'titlebar', 'voice_rules'
 ] as const;

@@ -446,6 +446,7 @@
     "unknown_user": "Usuario desconocido",
     "file": "Archivo",
     "message": "Mensaje",
+    "spoiler": "Spoiler",
     "actions": {
       "reply": "Responder",
       "more": "Más"
