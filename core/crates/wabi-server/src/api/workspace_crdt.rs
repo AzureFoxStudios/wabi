@@ -7,6 +7,9 @@ use crate::error::AppError;
 use super::workspace::{Artifact,bad,sheet_rules};
 type Result<T>=std::result::Result<T,AppError>;
 pub(super) const MAX_DOCUMENT:usize=12*1024*1024;
+/// The text of a document, in characters: the same number for every script. `MAX_DOCUMENT` stays the ceiling in bytes.
+pub(super) const MAX_TEXT:usize=1024*1024;
+pub(super) fn longer_than(text:&str,characters:usize)->bool{text.len()>characters&&text.chars().count()>characters}
 fn bytes(text:&str,limit:usize)->Result<Vec<u8>>{if text.len()>limit*4/3+8{return Err(bad("Encoded update exceeds limit"));}let bytes=STANDARD.decode(text).map_err(|_|bad("Invalid update encoding"))?;if bytes.len()>limit{return Err(bad("Update exceeds limit"));}Ok(bytes)}
 fn empty()->Doc{let mut options=Options::default();options.offset_kind=yrs::OffsetKind::Utf16;let doc=Doc::with_options(options);doc.get_or_insert_text("title");doc.get_or_insert_text("body");doc.get_or_insert_map("data");doc}
 fn apply(doc:&Doc,encoded:&str)->Result<()>{if encoded.is_empty(){return Ok(());}let raw=bytes(encoded,MAX_DOCUMENT)?;let update=Update::decode_v1(&raw).map_err(|_|bad("Invalid collaborative update"))?;doc.transact_mut().apply_update(update).map_err(|_|bad("Update cannot be integrated"))?;Ok(())}
@@ -41,7 +44,7 @@ fn walk(value:&Value,depth:usize,count:&mut usize)->Result<()>{
 fn validate(doc:&Doc,kind:&str)->Result<String>{
     let transaction=doc.transact();if transaction.root_refs().any(|(name,_)|!["title","body","data"].contains(&name)){return Err(bad("Unknown workspace root"));}drop(transaction);
     let title=doc.get_or_insert_text("title").get_string(&doc.transact());if title.trim().is_empty()||title.chars().count()>200{return Err(bad("Title must contain 1–200 characters"));}
-    if doc.get_or_insert_text("body").get_string(&doc.transact()).len()>1024*1024{return Err(bad("Document text exceeds limit"));}
+    if longer_than(&doc.get_or_insert_text("body").get_string(&doc.transact()),MAX_TEXT){return Err(bad("Document text exceeds limit"));}
     let value=data(doc)?;walk(&value,0,&mut 0)?;
     match kind{
         "document"=>{if value.as_object().is_none_or(|map|!map.is_empty()){return Err(bad("Document has unexpected structured data"));}},

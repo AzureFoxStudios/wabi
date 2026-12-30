@@ -79,6 +79,9 @@ pub(super) struct Capabilities {
     pub sheets: bool,
     pub present: bool,
 }
+/// All suggested wordings of one document together, in bytes. They lie in its own record, and one record
+/// of the store takes 16 MiB: without a limit, enough of them would leave no room for the document itself.
+const MAX_SUGGESTED: usize = 8 * 1024 * 1024;
 pub(super) struct Runtime {
     pub instance: String,
     budget: Mutex<BTreeMap<i64, (Instant, u32)>>,
@@ -304,7 +307,7 @@ pub(super) async fn save(
         .await
 }
 fn what_it_can_do(on: &Capabilities, admin: bool) -> Json<Value> {
-    Json(json!({"documents":true,"sheets":on.sheets,"present":on.present,"officeConversion":on.present&&conversion::configured(),"sheetRules":sheet_rules::RULES,"admin":admin}))
+    Json(json!({"documents":true,"sheets":on.sheets,"present":on.present,"officeConversion":on.present&&conversion::configured(),"sheetRules":sheet_rules::RULES,"textCounts":"characters","admin":admin}))
 }
 async fn capabilities(State(state): State<WorkspaceState>, auth: AuthUser) -> Result<Json<Value>> {
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
@@ -592,12 +595,17 @@ async fn review(
                     (None, payload.anchor)
                 };
                 let base_hash = if kind == "suggestion" {
+                    let proposal = payload.proposal.as_deref().unwrap_or_default();
+                    if crdt::longer_than(proposal, crdt::MAX_TEXT) {
+                        return Err(bad("Suggested wording is limited to 1,048,576 characters"));
+                    }
+                    let kept: usize = artifact.reviews.iter().filter_map(|review| review.proposal.as_ref()).map(String::len).sum();
+                    if kept + proposal.len() > MAX_SUGGESTED {
+                        return Err(bad("This document holds as many suggested wordings as fit. Write a comment instead, or change a private copy"));
+                    }
                     if artifact.kind != "document"
                         || payload.base_sequence != Some(artifact.sequence)
-                        || payload
-                            .proposal
-                            .as_ref()
-                            .is_none_or(|proposal| proposal.len() > 1024 * 1024)
+                        || payload.proposal.is_none()
                     {
                         return Err(AppError::Conflict(
                             "Suggestion needs the current document revision".into(),

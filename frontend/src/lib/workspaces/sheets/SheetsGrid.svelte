@@ -184,6 +184,8 @@
     }
     function beginEdit(){if(!editable||!current||isProtected(activeRow,activeColumn))return;if(!editingTarget){editingTarget={sheet:current.id,row:activeRow,column:activeColumn,parents:selectedVersions.map(version=>version.id)};bufferId='cell:'+crypto.randomUUID();}editing=true;}
     function stage(value:string){draft=value;if(!editingTarget)beginEdit();if(!editingTarget)return;const target=editingTarget;attempt(()=>session.stageDraft(bufferId,{kind:'cell',text:value,context:{...target},updatedAt:Date.now()}));}
+    // The owner froze the file or took the access away in the middle of a cell: what was typed waits under "Recover cell drafts".
+    $effect(()=>{if(editing&&!editable){editing=false;editingTarget=null;}});
     function commit():boolean{
         if(!editing)return true;if(!editingTarget)return false;const target=editingTarget;
         try{
