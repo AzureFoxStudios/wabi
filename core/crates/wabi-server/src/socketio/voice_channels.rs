@@ -185,6 +185,7 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
             "members": current_members,
         }),
     );
+    tell_who_records(&io, &channel_id, &socket_id, &stable_id).await;
 
     // Its breakouts are shown only to people who were let in, so whoever comes
     // in while they are open learns of them now.
@@ -340,6 +341,7 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
     });
     add_voice_reasons(&state, &channel_id, user_id_num, &mut reply).await;
     let _ = socket.emit("voice-channel-admitted", &reply);
+    tell_who_records(&io, &channel_id, &socket_id, &stable_id).await;
     emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({
         "channelId": channel_id,
         "members": current_members,
@@ -723,6 +725,7 @@ async fn on_voice_channel_kick(socket: SocketRef, data: Value, state: SioState, 
             "userId":    target_user_id,
             "socketId":  p.socket_id,
         })).await;
+        withdraw_channel_recording(&io, &state.app, &channel_id, &p.socket_id).await;
     }
     stop_shares_of(&io, &state.app, &channel_id, &target_user_id).await;
 

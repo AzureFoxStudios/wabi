@@ -215,6 +215,21 @@ pub fn recording_presence_keep_notified(socket_id: &str, rooms: &[String]) {
     }
 }
 
+/// The recordings running in `channel_id`, each named for that room only, for
+/// somebody who comes in as `stable_id`. Their stop will tell them too.
+pub fn recording_presence_enter(channel_id: &str, stable_id: &str) -> Vec<RecordingPresenceEntry> {
+    let mut map = recording_presence_map().write().expect("recording presence lock");
+    map.values_mut()
+        .filter(|entry| entry.channel_ids.iter().any(|id| id == channel_id))
+        .map(|entry| {
+            if !entry.notified_rooms.iter().any(|room| room == stable_id) {
+                entry.notified_rooms.push(stable_id.to_string());
+            }
+            RecordingPresenceEntry { channel_ids: vec![channel_id.to_string()], ..entry.clone() }
+        })
+        .collect()
+}
+
 /// Forget a socket's recording (explicit stop or disconnect). Returns the
 /// entry so the caller can broadcast the deactivation.
 pub fn recording_presence_remove(socket_id: &str) -> Option<RecordingPresenceEntry> {

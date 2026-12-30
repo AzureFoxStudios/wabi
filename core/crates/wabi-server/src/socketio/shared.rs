@@ -403,6 +403,23 @@ async fn stop_shares_of(io: &SocketIo, state: &AppState, channel_id: &str, targe
     })).await;
 }
 
+/// End the recording a roster slot had announced in this room: the slot was taken
+/// away, so its REC badge must not outlive it.
+async fn withdraw_channel_recording(io: &SocketIo, state: &AppState, channel_id: &str, socket_id: &str) {
+    let Some(entry) = recording_presence_drop_channel(socket_id, channel_id) else { return; };
+    // The people told before, and the room's remaining roster members, as
+    // disconnect cleanup addresses them; the recorder's own room is always added.
+    let mut rooms = entry.notified_rooms.clone();
+    let voice = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
+    if let Some(voice) = voice {
+        if let Some(members) = voice.read().await.get(channel_id) {
+            rooms.extend(members.iter().map(|member| member.stable_id.clone()));
+        }
+    }
+    broadcast_recording_presence(io, &entry, false, rooms).await;
+}
+
 /// Tell the room's viewers each evicted roster slot is gone, as disconnect does,
 /// end the person's browser-to-browser shares there, and withdraw a channel
 /// recording the slot announced in the room so its REC badge does not outlive
@@ -414,19 +431,7 @@ async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channe
             "userId":    participant.stable_id,
             "socketId":  participant.socket_id,
         })).await;
-        if let Some(entry) = recording_presence_drop_channel(&participant.socket_id, channel_id) {
-            // The room's remaining roster members, as disconnect cleanup
-            // addresses them; the recorder's own room is always added.
-            let mut rooms: Vec<String> = Vec::new();
-            let voice = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
-                .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
-            if let Some(voice) = voice {
-                if let Some(members) = voice.read().await.get(channel_id) {
-                    rooms.extend(members.iter().map(|member| member.stable_id.clone()));
-                }
-            }
-            broadcast_recording_presence(io, &entry, false, rooms).await;
-        }
+        withdraw_channel_recording(io, state, channel_id, &participant.socket_id).await;
     }
     let people: HashSet<&str> = removed.iter().map(|participant| participant.stable_id.as_str()).collect();
     for person in people {

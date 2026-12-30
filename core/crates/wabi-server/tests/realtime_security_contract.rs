@@ -3291,6 +3291,70 @@ async fn one_device_answers_or_declines_and_the_others_stop_ringing() {
     assert!(!laptop.events.iter().any(|event| event[0] == "call-cancelled"), "the other device stopped ringing");
 }
 
+/// Whoever comes into a room where somebody records is told at once, and hears when it ends. A
+/// recording that nobody could be told about is refused, and staff who take the recorder out of the
+/// room take the notice away with them.
+#[tokio::test]
+async fn whoever_comes_in_is_told_who_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let mut late = Vec::new();
+    for name in ["comes later", "listens later"] {
+        late.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    let room = state.wdb.create_channel("recorded room", ChannelKind::Voice, owner, false).await.unwrap();
+    let group = state.wdb.create_channel("recorded group", ChannelKind::GroupDm, owner, false).await.unwrap();
+    for uid in [member, late[0], late[1]] {
+        for place in [&room, &group] { state.wdb.add_channel_member(place, uid, MemberRole::Member).await.unwrap(); }
+    }
+    let app = app(&state);
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut speaker = SocketClient::connect(&app, &jwt(&state, &claims(late[0], false))).await;
+    let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(late[1], false))).await;
+    let mut staff = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let recorder_stable = format!("user-{member}");
+    const CHANGED: &str = "call-recording-presence-changed";
+
+    // Not in any call: there is nobody to tell, so nothing is announced.
+    for scope in ["channel", "direct"] {
+        recorder.emit("call-recording-set-active", json!({"active": true, "scope": scope})).await;
+        recorder.barrier().await;
+        assert!(!recorder.events.iter().any(|event| event[0] == CHANGED), "{scope}: announced outside a call");
+    }
+
+    recorder.emit("voice-channel-join", json!({"channelId": room})).await;
+    recorder.event("voice-channel-admitted").await;
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    assert_eq!(recorder.event(CHANGED).await["active"], true);
+    for (client, how) in [(&mut speaker, "voice-channel-join"), (&mut listener, "voice-channel-subscribe")] {
+        client.emit(how, json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+        let told = client.event(CHANGED).await;
+        assert_eq!((told["active"].clone(), told["channelIds"].clone()), (json!(true), json!([room])), "{how}: {told}");
+        assert_eq!(told["recorder"]["userId"], recorder_stable.as_str());
+    }
+    staff.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": recorder_stable})).await;
+    for client in [&mut speaker, &mut listener] {
+        let ended = client.event(CHANGED).await;
+        assert_eq!((ended["active"].clone(), ended["channelIds"].clone()), (json!(false), json!([room])), "{ended}");
+    }
+
+    // The same in a group call.
+    recorder.emit("call-initiate", json!({"channelId": group, "requestId": "recorded"})).await;
+    recorder.event("group-call-started").await;
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "group", "channelId": group})).await;
+    speaker.event("call-incoming").await;
+    speaker.barrier().await;
+    assert!(!speaker.events.iter().any(|event| event[0] == CHANGED), "told before coming in");
+    speaker.emit("call-answer", json!({"callerId": recorder_stable, "channelId": group, "requestId": "in"})).await;
+    speaker.event("group-call-admitted").await;
+    let told = speaker.event(CHANGED).await;
+    assert_eq!((told["active"].clone(), told["scope"].clone(), told["channelIds"].clone()), (json!(true), json!("group"), json!([group])), "{told}");
+    recorder.emit("call-recording-set-active", json!({"active": false})).await;
+    assert_eq!(speaker.event(CHANGED).await["active"], false);
+}
+
 #[tokio::test]
 async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() {
     let dir = tempfile::tempdir().unwrap();

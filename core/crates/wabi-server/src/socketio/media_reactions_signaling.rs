@@ -659,8 +659,8 @@ async fn scoped_screen_share_audience(socket: &SocketRef, state: &SioState, data
     Some((username, audience))
 }
 
-/// Recording presence's legacy audience: everyone sharing a
-/// voice channel, group call session, or DM call link with them.
+/// Everyone sharing a voice channel, group call session, or DM call link with
+/// them.
 async fn screen_share_audience(
     socket: &SocketRef,
     state: &SioState,
@@ -798,32 +798,53 @@ async fn on_call_recording_set_active(
         }
     };
 
-    // Audience = everyone sharing a call relationship with the recorder
-    // (same consent scan as screen-share notifications) + the recorder's own
-    // stable-id room (their other devices stay in sync).
-    let (_, audience) = screen_share_audience(&socket, &state).await;
-    let extra_rooms: Vec<String> = audience.into_iter().map(|(id, _)| id).collect();
-    let entry = RecordingPresenceEntry {
-        stable_id: stable_id.clone(),
-        username,
-        scope: scope.clone(),
-        channel_ids,
-        notified_rooms: extra_rooms.clone(),
+    // Remembered before the people are looked up: somebody who comes in at this
+    // moment is either among them, or finds this entry (`tell_who_records`).
+    let socket_id = socket.id.to_string();
+    let entry = RecordingPresenceEntry { stable_id, username, scope, channel_ids, notified_rooms: Vec::new() };
+    let previous = recording_presence_upsert(&socket_id, entry.clone());
+    let audience: Vec<String> = recording_presence_rooms(&state, &entry).await.into_iter()
+        .filter(|room| *room != entry.stable_id).collect();
+    // A recording nobody could be told about is refused. The page takes the
+    // answer as "everybody sees it now" and starts to record. Being alone in a
+    // voice room or a group call is fine: whoever comes in is told then.
+    let refused = match entry.scope.as_str() {
+        "channel" => entry.channel_ids.is_empty(),
+        "direct" => audience.is_empty(),
+        _ => false,
     };
-    // Scope changes mid-recording first deactivate the previous scope, for
-    // everyone who was told it started, so no stale REC badge survives
-    // (e.g. group → channel). Re-announcing the same recording keeps the
-    // people told earlier among those its stop will reach.
-    if let Some(previous) = recording_presence_upsert(&socket.id.to_string(), entry.clone()) {
-        if previous.scope != entry.scope || previous.channel_ids != entry.channel_ids {
+    // A changed or refused scope first ends the previous one, for everyone who
+    // was told it started, so no stale REC badge survives (e.g. group →
+    // channel). Re-announcing the same recording keeps the people told earlier
+    // among those its stop will reach.
+    if let Some(previous) = previous {
+        if refused || previous.scope != entry.scope || previous.channel_ids != entry.channel_ids {
             let told = previous.notified_rooms.clone();
             broadcast_recording_presence(&io, &previous, false, told).await;
         } else {
-            recording_presence_keep_notified(&socket.id.to_string(), &previous.notified_rooms);
+            recording_presence_keep_notified(&socket_id, &previous.notified_rooms);
         }
     }
-    broadcast_recording_presence(&io, &entry, true, extra_rooms).await;
+    if refused {
+        recording_presence_remove(&socket_id);
+        let _ = ack.send(&json!({"ok": false, "error": "not in this call"}));
+        return;
+    }
+    recording_presence_keep_notified(&socket_id, &audience);
+    broadcast_recording_presence(&io, &entry, true, audience).await;
     let _ = ack.send(&json!({"ok": true}));
+}
+
+/// Tell somebody who has just come into a voice room or group call who is
+/// recording there. Call it after they are on its roster. They count from now on
+/// among the people a stop must reach.
+async fn tell_who_records(io: &SocketIo, channel_id: &str, socket_id: &str, stable_id: &str) {
+    let recordings = recording_presence_enter(channel_id, stable_id);
+    if recordings.is_empty() { return; }
+    let Some(target) = io.sockets().into_iter().find(|socket| socket.id.to_string() == socket_id) else { return; };
+    for entry in recordings {
+        let _ = target.emit("call-recording-presence-changed", &recording_presence_payload(&entry, true));
+    }
 }
 
 fn recording_presence_payload(entry: &RecordingPresenceEntry, active: bool) -> Value {
@@ -839,8 +860,7 @@ fn recording_presence_payload(entry: &RecordingPresenceEntry, active: bool) -> V
 }
 
 /// Fan out one recording-state change. `extra_rooms` carries the
-/// consent-scoped audience (live handlers have a socket to scan with);
-/// disconnect cleanup passes the departed channels' members instead.
+/// people in the call and those who were told before.
 async fn broadcast_recording_presence(
     io: &SocketIo,
     entry: &RecordingPresenceEntry,
@@ -860,15 +880,18 @@ async fn broadcast_recording_presence(
         .await;
 }
 
-/// Stable-id rooms to notify about `entry` when the recorder's own socket is
-/// already gone (disconnect cleanup): every remaining member of the recorded
-/// channels. Live activation/deactivation uses the consent scan instead.
-async fn recording_presence_departure_rooms(
+/// Stable-id rooms of the people in the recorded call: everybody in the
+/// recorded channels, or the other side of a direct call. Also right when the
+/// recorder's own socket is already gone (disconnect cleanup), except that a
+/// direct call may have been unlinked by then.
+async fn recording_presence_rooms(
     state: &SioState,
     entry: &RecordingPresenceEntry,
 ) -> Vec<String> {
     let mut rooms: Vec<String> = Vec::new();
-    if entry.scope == "channel" || entry.scope == "group" {
+    if entry.scope == "direct" {
+        rooms.extend(dm_link_peers(&entry.stable_id));
+    } else {
         let voice = state.voice_channels.read().await;
         let groups = state.group_call_sessions.read().await;
         for channel_id in &entry.channel_ids {

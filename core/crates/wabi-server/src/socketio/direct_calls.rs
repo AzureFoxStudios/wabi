@@ -299,6 +299,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             "channelId": channel_id, "requestId": data.get("requestId"),
             "established": !existing_connected.is_empty(),
         }));
+        tell_who_records(&io, &channel_id, &socket.id.to_string(), &my_stable_id).await;
         for participant in existing_connected {
             let _ = io.to(participant).emit("group-call-participant-joined", &json!({
                 "channelId": channel_id, "channelName": ch_name,
@@ -500,6 +501,7 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
         let _ = socket.emit("group-call-admitted", &json!({
             "channelId": channel_id, "requestId": data.get("requestId"),
         }));
+        tell_who_records(&io, &channel_id, &socket.id.to_string(), &my_stable_id).await;
         for existing_id in existing_connected {
             let _ = io
                 .to(existing_id)

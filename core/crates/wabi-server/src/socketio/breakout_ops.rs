@@ -299,6 +299,7 @@ async fn emit_voice_self_moved(io: &SocketIo, moved: &MovedParticipant, to_chann
             }),
         )
         .await;
+    tell_who_records(io, to_channel_id, &moved.participant.socket_id, &moved.participant.stable_id).await;
 }
 
 /// Round-robin `member_count` members across `room_count` rooms; returns the

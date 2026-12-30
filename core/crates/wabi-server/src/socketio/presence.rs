@@ -751,7 +751,8 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     // stable-id room is always added, so this never becomes a namespace-wide
     // emit (socketioxide treats an empty room list as "every socket").
     if let Some(entry) = recording_presence_remove(&socket_id) {
-        let mut rooms = recording_presence_departure_rooms(&state, &entry).await;
+        let mut rooms = recording_presence_rooms(&state, &entry).await;
+        rooms.extend(entry.notified_rooms.iter().cloned());
         if entry.scope == "direct" {
             if account_still_connected {
                 rooms.extend(dm_link_peers(&departed_stable));
@@ -759,6 +760,8 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
                 rooms.extend(direct_call_peers.iter().cloned());
             }
         }
+        rooms.sort();
+        rooms.dedup();
         broadcast_recording_presence(&io, &entry, false, rooms).await;
     }
 
