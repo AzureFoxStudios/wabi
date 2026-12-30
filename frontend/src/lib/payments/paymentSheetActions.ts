@@ -74,10 +74,8 @@ export async function savePaymentQrImage(source: string, intentId?: string): Pro
 		URL.revokeObjectURL(objectUrl);
 		return saved;
 	} catch {
-		anchor.href = source;
-		anchor.target = '_blank';
-		anchor.rel = 'noopener noreferrer';
-		anchor.click();
+		// Not a link: one that is not in the page opens nothing in the Android app.
+		window.open(source, '_blank', 'noopener,noreferrer');
 		return { actionInfo: 'Opened QR image. Use browser save if download was blocked.' };
 	}
 }

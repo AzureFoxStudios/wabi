@@ -1,7 +1,11 @@
 /** In the Android app a download ends nowhere, so what somebody saves goes to the share sheet. */
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
+import { addMessages, init } from 'svelte-i18n';
+import en from './i18n/locales/en.json';
 
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 let asked: [string, any][] = [], refuses = false;
 mock.module('$lib/tauri-platform', () => ({ getTauriPlatform: () => 'android', isDesktopTauri: () => false, isMobileTauri: () => true, isTauriRuntime: () => true, isMainWindow: () => true }));
 mock.module('./addonInventory', () => ({ hasAddonCapability: async () => false })); // looks for the add-ons in the way of the build
@@ -62,6 +66,27 @@ test('what the share sheet does not take is not called saved: a download opens t
 	const { shareOut } = await import('./share/shareOut');
 	refuses = true;
 	expect(await pressing(() => shareOut({ files: [new File(['x'], 'a.jpg')] }))).toEqual({ answer: 'failed', pressed: [] });
+});
+
+test('a file that came and that the sheet does not take is not called gone', async () => {
+	const [{ openUploadAndTell }, { toasts }] = await Promise.all([import('./openUpload'), import('./toast')]);
+	const before = globalThis.fetch;
+	globalThis.fetch = (async () => new Response('plan')) as never;
+	refuses = true;
+	try { await openUploadAndTell('https://other.example/uploads/plan.pdf?lk=1&le=5000&lu=2&lsi=a-b&li=3&ls=ab', { save: true }); } finally { globalThis.fetch = before; }
+	expect(toasts.snapshot().current?.message).toBe('That could not be shared.');
+	toasts.clear();
+});
+
+test('a picture of a payment that this page may not read opens in the browser', async () => {
+	const { savePaymentQrImage } = await import('./payments/paymentSheetActions');
+	const before = { fetch: globalThis.fetch, open: globalThis.window?.open }, opened: string[] = [];
+	globalThis.fetch = (async () => { throw new TypeError('Failed to fetch'); }) as never;
+	((globalThis as any).window ??= globalThis).open = (url: string) => { opened.push(url); return null; };
+	try {
+		const { pressed } = await pressing(() => savePaymentQrImage('https://pay.example/qr.png'));
+		expect([opened, pressed]).toEqual([['https://pay.example/qr.png'], []]);
+	} finally { globalThis.fetch = before.fetch; globalThis.window.open = before.open; }
 });
 
 test('an export of a document goes there too, and nobody is sent to the downloads of a browser', async () => {

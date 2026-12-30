@@ -482,7 +482,7 @@
 		const data = JSON.parse(active.recovery());
 		data.privateNotes = notes;
 		download(`${active.title}.private.wabi.json`, JSON.stringify(data, null, 2));
-		toast('Private notes backup saved. It contains your speaker notes: keep it private.', { tone: 'info', timeout: 7000 });
+		toast('This backup contains your speaker notes: keep it private.', { tone: 'info', timeout: 7000 });
 	}
 	const exports = $derived.by((): MenuEntry[] => [
 		{ id: 'pptx', label: 'PPTX subset (.pptx)', icon: 'download', hint: 'Visible slides · no speaker notes', onSelect: () => void run(exportPptx, "Couldn't export the PPTX", 'Preparing the PPTX…') },

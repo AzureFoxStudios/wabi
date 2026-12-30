@@ -3429,7 +3429,8 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 				// Some of a group may have got it already: take it back there, and say so.
 				if (stream && get(isVideoOff)) await Promise.allSettled(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
 				console.error('[Calling] Camera toggle failed:', error);
-				handleMediaError(error as DOMException, 'starting');
+				// LiveKit opens the camera itself, and its error does not say which device it was.
+				handleMediaError(Object.assign(error as DOMException, { device: 'camera' }), 'starting', true);
 			}
 		}
 	})();
@@ -4059,7 +4060,8 @@ export function isSfuMediaTransportActive(): boolean {
 // Utility Functions
 // ============================================================================
 
-function handleMediaError(error: DOMException | Error, action: string) {
+/** `running`: the call goes on, and a notice that stands over it is not about this. */
+function handleMediaError(error: DOMException | Error, action: string, running = false) {
 	if (error instanceof NoMediaHereError) {
 		callOfflineNotice.set(null); // it says that the connection is to blame
 		showToast(error.message, 'error');
@@ -4067,7 +4069,7 @@ function handleMediaError(error: DOMException | Error, action: string) {
 	}
 	const message = error?.message || String(error);
 	if (error instanceof DOMException && error.name === 'NotAllowedError') {
-		callOfflineNotice.set(null); // it says that the connection is to blame
+		if (!running) callOfflineNotice.set(null); // it says that the connection is to blame
 		showToast(callRefusedOnPhone(error) ?? `Permission denied: Please allow camera and microphone access to ${action === 'starting' ? 'start' : 'answer'} a call.`, 'error');
 	} else if (error instanceof DOMException && error.name === 'NotFoundError') {
 		showToast(`No camera or microphone found to ${action === 'starting' ? 'start' : 'answer'} the call.`, 'error');
