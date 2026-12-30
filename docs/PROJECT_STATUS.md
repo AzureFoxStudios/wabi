@@ -576,10 +576,11 @@ Authority alongside the client; mobile remains client-only. See the
 [hosting guide](deployment/SELF-HOST-GUIDE.md) and
 [implementation and validation record](deployment/DESKTOP_HOSTING.md).
 
-Host now offers Simple or Configurable setup. Simple ends at a ready community
-with an invitation action, discovers active private IPv4 addresses after LAN
-opt-in, and asks the user to choose when several networks are present. It does
-not infer internet reachability. Tailcat first-time invitation enrollment is
+The app opens with "Make a place for your friends" and "I have an invitation".
+Making one takes a name for the place, a name and one password; the invitation
+asks before it opens the place to the Wi-Fi, finds this computer's address in the home network by itself
+and says when the friend has joined. After a restart the place stays shut until the
+owner lets friends in again. Hosting does not infer internet reachability. Tailcat first-time invitation enrollment is
 still separate unfinished integration work; existing member transport is not
 an automatic remote join flow.
 
@@ -591,8 +592,8 @@ first time, after the fsync and stream-directory fixes in PRs 287 and 293. Befor
 those the Authority could not start on Windows at all. This is one smoke test on
 a hosted CI runner, not acceptance on a real Windows machine.
 The app does not automatically provision internet/private access or a system
-service. A saved local community is started from Server status after reopening
-the app. Server-readable content remains server-readable.
+service. A saved local community is started from the app's first page after reopening
+it. Server-readable content remains server-readable.
 
 ## Local field pilot — in `main`, off by default, not field validated
 
@@ -716,7 +717,7 @@ capacity, traffic, regional-locality or failover result is claimed.
 
 - **Engine writer identity — current worktree:** the Authority and stopped placement backfill now select their node ID before WabiDB opens. The engine keeps an immutable runtime ID; the adapter reads that value instead of maintaining a separately mutable copy. Every provided owner condition must match both this local ID and the placement owner/epoch, so a caller cannot claim a remote room's recorded identity to write here. Default embedding still uses `node-1`; custom embedding uses an identity-aware opener, and the old builder is only an assertion. See [operator contract](deployment/NODE_RUNTIME_IDENTITY.md). This is operator configuration, not authenticated node enrollment, a distributed lease, complete room-write admission, routing or failover.
 
-- **One SQLite database instead of the log (31 December 2026, branch `feature/sqlite-store`, not in `main` yet):** everything the server keeps in its database is in one file, `wabidb/wabi.sqlite3`. Before, every change went into an encrypted log, from there into tables in memory, and a part of it into a SQLite file beside them; the log grew for good, and deleted text stayed in it. Now a change is one transaction, an answer comes when it is on the disk, and changes that wait at the same moment share one disk wait. The tables are read from the file instead of being kept in memory. Deleted and edited text is in no file of the running database any more after a few minutes (tests: `tests::store_flow::deleted_text_is_in_no_file`, `old_copies_of_deleted_text_go_too`). The first start moves an older data folder over, compares every row, and keeps the old files beside it for a week; `wabi-server --write-older-files` writes a folder that the version before can start from. The database is not encrypted on the disk, only its owner can read it; the log was encrypted, the tables beside it were not. A live backup holds a copy of the database; older backups can still be restored. See [persistence](architecture/PERSISTENCE_MODEL.md), [the files](architecture/STORAGE_FORMAT.md) and [the move](deployment/BACKUP_AND_RECOVERY.md#the-move-into-one-database).
+- **One SQLite database instead of the log (in `main` since the turn of the year 2026/27; live as soon as "Live on the owner's server" above names a version that has it):** everything the server keeps in its database is in one file, `wabidb/wabi.sqlite3`. Before, every change went into an encrypted log, from there into tables in memory, and a part of it into a SQLite file beside them; the log grew for good, and deleted text stayed in it. Now a change is one transaction, an answer comes when it is on the disk, and changes that wait at the same moment share one disk wait. The tables are read from the file instead of being kept in memory. Deleted and edited text is in no file of the running database any more after a few minutes (tests: `tests::store_flow::deleted_text_is_in_no_file`, `old_copies_of_deleted_text_go_too`). The first start moves an older data folder over, compares every row, and keeps the old files beside it for a week; `wabi-server --write-older-files` writes a folder that the version before can start from. The database is not encrypted on the disk, only its owner can read it; the log was encrypted, the tables beside it were not. A live backup holds a copy of the database; older backups can still be restored. See [persistence](architecture/PERSISTENCE_MODEL.md), [the files](architecture/STORAGE_FORMAT.md) and [the move](deployment/BACKUP_AND_RECOVERY.md#the-move-into-one-database).
 
 - **Every message once, and keep times in the database (31 December 2026, branch `feature/keep-times`, not in `main` yet):** a message is one row; before, it was stored twice, whole, in two tables with three more indexes. How long a room keeps its messages was in a file beside the database that was read for every message and written whole at each change; now it is a row that is saved in the same way as everything else. Each message has the moment at which it is over, so what is over is one short question for all rooms, every second. A deleted message leaves a line without text that says who, when and why. The first start of this version brings both over and compares every message. See [message retention](features/MESSAGE_RETENTION.md) and [the storage format](architecture/STORAGE_FORMAT.md).
 

@@ -7,8 +7,8 @@
 
 	/** Initial text when entering edit mode */
 	export let editText: string;
-	/** Receives the final draft so parent does not need two-way bind through rest-props */
-	export let onSave: (text: string) => void;
+	/** Receives the final draft so parent does not need two-way bind through rest-props. It closes this form once the edit is on its way. */
+	export let onSave: (text: string) => Promise<unknown>;
 	export let onCancel: () => void;
 
 	// Local draft — never relies on bind:editText through MessageItem rest props.
@@ -32,10 +32,13 @@
 		return { destroy: () => cancelAnimationFrame(frame) };
 	}
 
-	function commit() {
+	/** On its way. The words stand still meanwhile, or what is typed now would be gone when the form closes. */
+	let saving = false;
+	async function commit() {
 		const next = draft.trim();
-		if (!next) return;
-		onSave(next);
+		if (!next || saving) return;
+		saving = true;
+		try { await onSave(next); } finally { saving = false; }
 	}
 </script>
 
@@ -48,6 +51,7 @@
 		on:compositionend={() => suggestions?.update()}
 		class="edit-textarea"
 		rows="3"
+		readonly={saving}
 		use:begin
 		on:paste={pasteTable}
 		on:keydown={(e) => {
@@ -57,13 +61,13 @@
 				commit();
 			} else if (e.key === 'Escape') {
 				e.preventDefault();
-				onCancel();
+				if (!saving) onCancel();
 			}
 		}}
 	></textarea>
 	<TextSuggestions {field} bind:this={suggestions} bind:value={draft} />
 	<div class="edit-actions">
-		<button type="button" class="edit-cancel" on:click={onCancel}>{$_('common.cancel')}</button>
-		<button type="button" class="edit-save" on:click={commit}>{$_('common.save')}</button>
+		<button type="button" class="edit-cancel" disabled={saving} on:click={onCancel}>{$_('common.cancel')}</button>
+		<button type="button" class="edit-save" aria-busy={saving} on:click={commit}>{$_('common.save')}</button>
 	</div>
 </div>

@@ -527,7 +527,7 @@ A newer version can change how things are stored. It can always open the data of
 
 ### The move into one database
 
-*Not in `main` yet (built 30 December 2026).*
+*From the version with one database on (turn of the year 2026/27).*
 
 Until then Wabi kept an encrypted log of every change, with several files beside it. Now everything is in one SQLite file, `wabidb/wabi.sqlite3`. **The first start moves the data over, once.**
 

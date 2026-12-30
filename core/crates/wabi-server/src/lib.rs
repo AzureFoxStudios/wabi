@@ -57,6 +57,7 @@ pub mod jobs;
 pub mod lan;
 pub mod listener;
 pub mod login_guard;
+pub(crate) mod lost_renewals;
 pub mod mdns;
 pub mod media;
 pub mod member_ai;

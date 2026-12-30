@@ -395,8 +395,8 @@
 								<label class="addon-item__name" for={`addon-alias-${alias.id}`}>{alias.trigger} {$_('utilities.becomes')}</label>
 								<div class="addon-actions addon-actions--field">
 									<input id={`addon-alias-${alias.id}`} class="w-field" type="text" bind:value={editingAliasDraft} on:keydown={(event) => { if (event.key === 'Enter') saveChatAliasEdit(alias); if (event.key === 'Escape') { event.stopPropagation(); editingAliasId = null; } }} />
-									<button class="w-btn w-btn--sm w-btn--quiet" on:click={() => (editingAliasId = null)}>Cancel</button>
-									<button class="w-btn w-btn--sm" on:click={() => saveChatAliasEdit(alias)} disabled={!editingAliasDraft.trim()}>Save</button>
+									<button class="w-btn w-btn--sm w-btn--quiet" on:click={() => (editingAliasId = null)}>{$_('common.cancel')}</button>
+									<button class="w-btn w-btn--sm" on:click={() => saveChatAliasEdit(alias)} disabled={!editingAliasDraft.trim()}>{$_('common.save')}</button>
 								</div>
 							{:else}
 								<span class="addon-item__name" class:is-off={!alias.enabled}><code>{alias.trigger}</code> {$_('utilities.becomes')} {alias.replacement}{#if !alias.enabled} {$_('utilities.off_marker')}{/if}</span>

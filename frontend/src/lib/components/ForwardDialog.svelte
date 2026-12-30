@@ -5,6 +5,7 @@
 	import { currentChannel, socket, connected } from '$lib/socket';
 	import { getWabiDB } from '$lib/wabidb';
 	import { _ } from '$lib/i18n';
+	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { tablesAsText } from '$lib/messageTables';
 	import ChannelPickerDialog from './ChannelPickerDialog.svelte';
 
@@ -13,10 +14,12 @@
 
 	async function forwardToChannel(channelId: string) {
 		if (!message || !$socket) return;
+		const text = filterOutgoing(message.text ?? '');
+		if (text === null) return;
 
 		const payload = {
 			channelId,
-			text: message.text,
+			text,
 			type: message.type,
 			gifUrl: message.gifUrl,
 			fileUrl: message.fileUrl && plainUploadUrl(message.fileUrl),

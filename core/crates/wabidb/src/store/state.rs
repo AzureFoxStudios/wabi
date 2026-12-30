@@ -523,11 +523,6 @@ impl ProjectionState {
     pub(super) fn empty_log(&self, patience: Duration) -> Result<bool> {
         self.write_with(|writing| connection::empty_log(&mut writing.sql, patience))
     }
-
-    #[cfg(test)]
-    pub(crate) fn set_applied_commit_seq(&self, seq: u64) {
-        self.shared.applied.send_if_modified(|applied| seq > *applied && { *applied = seq; true });
-    }
 }
 
 impl Default for ProjectionState {
