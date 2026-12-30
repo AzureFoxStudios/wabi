@@ -1,85 +1,22 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import Icon from '../ui/Icon.svelte';
+	import { createGifFeed } from './gifFeed';
 
 	const dispatch = createEventDispatcher<{
 		select: string;
 	}>();
 
-	let gifs: any[] = [];
-	let gifLoading = false;
-	let gf: { trending: (args: { limit: number }) => Promise<{ data: any[] }>; search: (query: string, args: { limit: number }) => Promise<{ data: any[] }> } | null = null;
-	let giphyInitPromise: Promise<void> | null = null;
-	let gifSearchQuery = '';
-	let giphyStatus: 'unknown' | 'ready' | 'missing' | 'error' = 'unknown';
-	let searchTimer: ReturnType<typeof setTimeout> | null = null;
-	const GIF_PAGE_SIZE = 12;
+	const key = import.meta.env.VITE_GIPHY_API_KEY;
+	const feed = createGifFeed(async () => {
+		const { GiphyFetch } = await import('@giphy/js-fetch-api');
+		return new GiphyFetch(key);
+	});
+	let words = '';
 
-	async function ensureGiphyClient(): Promise<void> {
-		if (gf || giphyInitPromise) return;
-		if (!import.meta.env.VITE_GIPHY_API_KEY) {
-			giphyStatus = 'missing';
-			return;
-		}
-		giphyInitPromise = import('@giphy/js-fetch-api')
-			.then((mod) => {
-				gf = new mod.GiphyFetch(import.meta.env.VITE_GIPHY_API_KEY);
-				giphyStatus = 'ready';
-			})
-			.catch((error) => {
-				giphyStatus = 'error';
-			console.error('Failed to load GIPHY SDK:', error);
-			})
-			.finally(() => {
-				giphyInitPromise = null;
-			});
-		await giphyInitPromise;
-	}
-
-	async function loadTrendingGifs() {
-		await ensureGiphyClient();
-		if (!gf) return;
-		gifLoading = true;
-		try {
-			const { data } = await gf.trending({ limit: GIF_PAGE_SIZE });
-			gifs = data;
-		} catch (error) {
-			giphyStatus = 'error';
-			console.error('Error fetching trending GIFs:', error);
-			gifs = [];
-		}
-		gifLoading = false;
-	}
-
-	async function searchGifs() {
-		if (searchTimer) clearTimeout(searchTimer);
-		searchTimer = setTimeout(() => void searchGifsNow(), 250);
-	}
-
-	async function searchGifsNow() {
-		await ensureGiphyClient();
-		if (!gf) return;
-		if (!gifSearchQuery.trim()) {
-			loadTrendingGifs();
-			return;
-		}
-		gifLoading = true;
-		try {
-			const { data } = await gf.search(gifSearchQuery, { limit: GIF_PAGE_SIZE });
-			gifs = data;
-		} catch (error) {
-			giphyStatus = 'error';
-			console.error('Error fetching GIFs:', error);
-		}
-		gifLoading = false;
-	}
-
-	function selectGif(gif: any) {
-		dispatch('select', gif.images.fixed_height.url);
-	}
-
-	onMount(() => void loadTrendingGifs());
+	onMount(() => { if (key) void feed.ask(''); });
+	onDestroy(feed.stop);
 </script>
 
 <div class="gif-picker">
@@ -89,25 +26,26 @@
 			type="search"
 			placeholder={$_('gif_picker.placeholder')}
 			aria-label={$_('gif_picker.label')}
-			bind:value={gifSearchQuery}
-			on:input={searchGifs}
+			bind:value={words}
+			on:input={(event) => { if (key) feed.typed(event.currentTarget.value); }}
 		/>
 	</div>
-	<div class="gif-grid" class:loading={gifLoading}>
-		{#if giphyStatus === 'missing'}
+	<div class="gif-grid" class:loading={$feed.state === 'loading' && $feed.gifs.length > 0}>
+		{#if !key}
 			<p>{$_('gif_picker.not_configured')}</p>
-		{:else if giphyStatus === 'error'}
+		{:else if $feed.state === 'error'}
 			<p role="alert">{$_('gif_picker.unavailable')}</p>
-		{:else if gifLoading && gifs.length === 0}
-			<p role="status">{$_('gif_picker.loading')}</p>
-		{:else if gifs.length === 0}
-			<p>{$_('gif_picker.none')}</p>
-		{:else}
-			{#each gifs as gif (gif.id)}
-				<button type="button" class="gif-item" on:click={() => selectGif(gif)}>
+			<button type="button" class="w-btn w-btn--sm gif-retry" on:click={() => void feed.ask(words)}>{$_('common.retry')}</button>
+		{:else if $feed.gifs.length > 0}
+			{#each $feed.gifs as gif (gif.id)}
+				<button type="button" class="gif-item" on:click={() => dispatch('select', gif.images.fixed_height.url)}>
 					<img src={gif.images.fixed_height_small.url} alt={gif.title} loading="lazy" decoding="async" />
 				</button>
 			{/each}
+		{:else if $feed.state === 'loading'}
+			<p role="status">{$_('gif_picker.loading')}</p>
+		{:else}
+			<p>{$_('gif_picker.none')}</p>
 		{/if}
 	</div>
 </div>
@@ -147,6 +85,11 @@
 		margin: 0;
 		color: var(--w-mute);
 		font: var(--w-t-ui);
+	}
+	.gif-retry {
+		grid-column: 1 / -1;
+		justify-self: start;
+		margin-top: 8px;
 	}
 
 	.gif-item {
