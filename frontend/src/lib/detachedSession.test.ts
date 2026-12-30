@@ -168,7 +168,7 @@ describe('the main window lends', () => {
 	test('what is typed in a window it told to close comes here before that window goes', async () => {
 		auth.setAuthToken(`h.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 900 }))}.seven_______`, SERVER);
 		const { composerDraftRealm, composerDrafts } = await import('./composerDraftState');
-		const draft = { text: 'not sent yet', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null };
+		const draft = { text: 'not sent yet', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', album: null, reply: null, editing: null };
 		const typed = (realm = composerDraftRealm()) => ({ realm, filesLeft: 0, drafts: [{ kind: 'chat', channel: 'c1', surface: 'panel', draft }] });
 		await say({ type: 'hello', id: 'detached-1', panelId: 'channel:c1', server: SERVER });
 		await say({ type: 'drafts', id: 'detached-1', drafts: typed() }); // nobody asked it to close
