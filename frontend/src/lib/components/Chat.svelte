@@ -432,7 +432,10 @@
 	>
 		{#if isLiveChannel}
 			{#await import('./live/LiveChannelView.svelte') then module}
-				<svelte:component this={module.default} channel={currentChannelData} />
+				<!-- One view per room: who went in, and what was said there, belongs to that room only. -->
+				{#key viewChannelId}
+					<svelte:component this={module.default} channel={currentChannelData} />
+				{/key}
 			{/await}
 		{:else if currentChannelType === 'gallery'}
 			{#await import('./GalleryChannel.svelte') then module}
