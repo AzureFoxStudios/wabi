@@ -255,7 +255,7 @@ impl UploadRegistry {
         let staging_dir = self.prepare_staging(uploads_dir).await?;
         let staging_path = registry_staging_path(&staging_dir, filename);
         let result = async {
-            match tokio::fs::OpenOptions::new()
+            let written = match tokio::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&staging_path)
@@ -264,6 +264,7 @@ impl UploadRegistry {
                 Ok(mut file) => {
                     file.write_all(bytes).await?;
                     file.sync_all().await?;
+                    file.metadata().await?
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     let metadata = tokio::fs::symlink_metadata(&staging_path).await?;
@@ -277,9 +278,10 @@ impl UploadRegistry {
                             "existing staged upload bytes differ",
                         ));
                     }
+                    metadata
                 }
                 Err(error) => return Err(error),
-            }
+            };
             sync_upload_directory(&staging_dir).await?;
             self.record(
                 filename,
@@ -299,7 +301,7 @@ impl UploadRegistry {
             .await?;
             tokio::fs::rename(&staging_path, uploads_dir.join(filename)).await?;
             sync_upload_directory(uploads_dir).await?;
-            self.note_published(uploads_dir, filename).await;
+            self.note_published(filename, &written).await;
             Ok(())
         }
         .await;
@@ -529,10 +531,13 @@ impl UploadRegistry {
         // Reading takes a second for every gigabyte or two, far longer on a hard
         // disk. It has a thread of its own.
         tokio::task::spawn_blocking(move || {
-            let (restored, read) = check_published(&mut registry, records, &uploads_dir)?;
+            let save = |registry: &UploadRegistryData| {
+                let bytes = serde_json::to_vec_pretty(registry).map_err(io::Error::other)?;
+                write_registry_atomically(&data_path, &bytes)
+            };
+            let (restored, read) = check_published(&mut registry, records, &uploads_dir, save)?;
             if restored + read > 0 {
-                let bytes = serde_json::to_vec_pretty(&*registry).map_err(io::Error::other)?;
-                write_registry_atomically(&data_path, &bytes)?;
+                save(&registry)?;
             }
             Ok(restored)
         })
@@ -540,13 +545,14 @@ impl UploadRegistry {
         .map_err(io::Error::other)?
     }
 
-    /// The bytes at the public path were written or read just now and are the
-    /// published ones: the next start need not read them. The note is saved with
-    /// the next change of the registry; without it the file is read once more.
-    pub async fn note_published(&self, uploads_dir: &Path, filename: &str) {
-        let Ok(metadata) = tokio::fs::symlink_metadata(uploads_dir.join(filename)).await else { return };
+    /// The file is at the public path now, and its bytes are the published ones: the
+    /// next start need not read them. `written`: what the disk said about it when
+    /// they were written, or before they were read, so that a change since then
+    /// shows. The note is saved with the next change of the registry; without it the
+    /// file is read once more.
+    pub async fn note_published(&self, filename: &str, written: &std::fs::Metadata) {
         if let Some(meta) = self.inner.write().await.files.get_mut(filename) {
-            meta.unchanged_since = written_at(&metadata);
+            meta.unchanged_since = written_at(written);
         }
     }
 
@@ -815,16 +821,27 @@ fn resumable_staging_path(staging_dir: &Path, filename: &str) -> Option<PathBuf>
     Some(staging_dir.join(id))
 }
 
+/// Reading all files can take minutes: when they come from an older version, or from
+/// a backup. What was found out is saved this often, so that a start which is cut
+/// off goes on from there.
+const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 10 });
+
 /// Compares every published file with its record. Answers how many entries the
 /// registry did not have, and how many files had to be read.
 fn check_published(
     registry: &mut UploadRegistryData,
     records: Vec<asset_projection::UploadAssetRecord>,
     uploads_dir: &Path,
+    save: impl Fn(&UploadRegistryData) -> io::Result<()>,
 ) -> io::Result<(usize, usize)> {
     let refuse = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidData, why));
     let (mut restored, mut read) = (0, 0);
+    let (mut saved_at, mut saved) = (std::time::Instant::now(), 0);
     for record in records {
+        if read > saved && saved_at.elapsed() >= SAVE_EVERY {
+            save(registry)?;
+            (saved_at, saved) = (std::time::Instant::now(), read);
+        }
         let kind = match record.kind.as_str() {
             "attachment" => UploadKind::Attachment,
             "avatar" => UploadKind::Avatar,
@@ -1453,6 +1470,12 @@ mod tests {
         write(b"right", written);
         assert_eq!(start().await.unwrap(), 0);
         assert_eq!(noted(), 2);
+
+        // A start that ends in the middle has not read for nothing.
+        std::fs::write(&register, old.to_string()).unwrap();
+        std::fs::write(uploads.join("two.bin"), b"wrong").unwrap();
+        assert!(start().await.is_err());
+        assert_eq!(noted(), 1);
     }
 
     #[tokio::test]

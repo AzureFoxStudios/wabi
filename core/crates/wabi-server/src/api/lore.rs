@@ -296,7 +296,8 @@ async fn record_lore_commit_and_change(
 const NAMED_IN_FEED: usize = 500;
 
 /// Writes down a change of several files and tells the room. Lines that are there already are
-/// left out: the server may have been ended in the middle of this.
+/// left out: the server may have been ended in the middle of this. A line that cannot be read
+/// counts as missing: nobody learns of the change from it, and a line too many does no harm.
 async fn record_set(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64, repo_name: &str, set: wabi_lore::RecordedSet) -> u64 {
     let mut lines: Vec<(&str, &str, Option<&str>)> = set.files.iter().map(|(path, etag)| (path.as_str(), "upload", Some(etag.as_str())))
         .chain(set.removals.iter().map(|path| (path.as_str(), "delete", None))).collect();

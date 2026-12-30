@@ -685,7 +685,7 @@ async fn finalize_upload(
         }
     }
 
-    if staged {
+    let written = if staged {
         let file = OpenOptions::new()
             .write(true)
             .open(&session.temp_path)
@@ -723,6 +723,7 @@ async fn finalize_upload(
                 session.file_size,
             )
             .await?;
+        let written = tokio::fs::metadata(&session.temp_path).await?;
         let sha256 = crate::upload_registry::sha256_file(&session.temp_path).await?;
         state
             .upload_registry
@@ -734,6 +735,7 @@ async fn finalize_upload(
             )
             .await?;
         tokio::fs::rename(&session.temp_path, &final_path).await?;
+        written
     } else {
         // A previous completion may have renamed the file but failed its
         // directory sync. Keep the session so a retry can finish publication.
@@ -741,7 +743,8 @@ async fn finalize_upload(
         if !meta.is_some_and(|meta| meta.size == session.file_size) {
             return Err(anyhow::anyhow!("Upload staging file is missing").into());
         }
-        if tokio::fs::metadata(&final_path).await?.len() != session.file_size {
+        let written = tokio::fs::metadata(&final_path).await?;
+        if written.len() != session.file_size {
             return Err(anyhow::anyhow!("Published upload size changed").into());
         }
         let sha256 = crate::upload_registry::sha256_file(&final_path).await?;
@@ -754,10 +757,11 @@ async fn finalize_upload(
                 room_owner_precondition,
             )
             .await?;
-    }
+        written
+    };
     let uploads_dir = PathBuf::from(&state.config.uploads_dir);
     crate::upload_registry::sync_upload_directory(&uploads_dir).await?;
-    state.upload_registry.note_published(&uploads_dir, &final_name).await;
+    state.upload_registry.note_published(&final_name, &written).await;
     tracing::info!(
         "Completed upload: {} -> {:?} ({} bytes)",
         session.file_name,
