@@ -151,7 +151,8 @@ try {
     await card.click();
     assert.equal(await blurred(), 'none'); assert.equal(await viewer.count(), 0, 'the first press only shows it');
     await card.click(); await viewer.locator('.lightbox-feedback-input').waitFor(); await more.click();
-    await page.getByRole('menuitem', { name: 'Remove spoiler', exact: true }).click();
+    // The answer first: right after the click the stand-in may not have been asked yet.
+    await Promise.all([page.waitForResponse(answer => answer.url().endsWith('/spoiler')), page.getByRole('menuitem', { name: 'Remove spoiler', exact: true }).click()]);
     assert.equal(items[2].spoiler, false); await close();
     assert.equal(await card.getAttribute('aria-label'), 'Open study-3.svg');
     // Somebody else's work: nothing to choose.
