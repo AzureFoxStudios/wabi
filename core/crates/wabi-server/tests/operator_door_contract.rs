@@ -143,6 +143,35 @@ async fn operator_door_serves_break_glass_and_checkpoints() {
     }
 }
 
+/// The script that stops the server says so first (`scripts/going-down.sh`).
+#[tokio::test]
+async fn operator_door_tells_that_the_server_goes_down() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
+    let door = build_operator_router(state.clone());
+    let (path, plan) = ("/api/operator/downtime", r#"{"inSeconds":120,"forSeconds":300}"#);
+    for (secret, forwarded) in [(None, false), (Some("wrong"), false), (Some(SECRET), true)] {
+        // Refused before the body is read.
+        for body in [plan, "{"] {
+            assert_eq!(call(&door, "POST", path, secret, forwarded, body).await.0, StatusCode::FORBIDDEN);
+        }
+    }
+    for body in ["", "{}", r#"{"inSeconds":0,"forSeconds":0}"#, r#"{"inSeconds":120,"forSeconds":300,"note":"Hi"}"#] {
+        let (status, answer) = call(&door, "POST", path, Some(SECRET), false, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+    }
+    assert_eq!(state.downtime.words(), None);
+
+    let (status, answer) = call(&door, "POST", path, Some(SECRET), false, plan).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer["downtime"]["backBy"].as_i64() > answer["downtime"]["startsAt"].as_i64(), "{answer}");
+    assert!(state.downtime.words().is_some());
+    assert_eq!(call(&door, "DELETE", path, None, false, "").await.0, StatusCode::FORBIDDEN);
+    assert!(state.downtime.words().is_some());
+    assert_eq!(call(&door, "DELETE", path, Some(SECRET), false, "").await.0, StatusCode::OK);
+    assert_eq!(state.downtime.words(), None);
+}
+
 const WRONG_SECRET_TEXT: &str = "Wrong or missing operator secret. Send the value of WABI_OPERATOR_SECRET from this server's settings in the x-operator-secret header.";
 const FORWARDED_TEXT: &str =
     "Operator commands must come straight from a program on this machine, not through a proxy, tunnel or forwarder.";

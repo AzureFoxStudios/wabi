@@ -61,7 +61,7 @@
 	<LoadLine active={loading} label={$_('pflow.loading')} class="decisions-load" />
 	<div class="column">
 		<header>
-			<p>{$_('pflow.decisions_hint')}</p>
+			<div><h2>{$_('pflow.decisions')}</h2><p>{$_('pflow.decisions_hint')}</p></div>
 			{#if mayDecide && !writing}<button type="button" class="w-btn w-btn--primary" onclick={() => { replacing = null; writing = true; }}><Icon name="plus" size={16} />{$_('pflow.new')}</button>{/if}
 		</header>
 		{#if writing}<DecisionForm {channelId} onsaved={saved} oncancel={closeForm} />{/if}
@@ -90,8 +90,11 @@
 <style>
 	.decisions { position: relative; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 0 var(--w-gutter) 40px; color: var(--w-text); }
 	.decisions > :global(.decisions-load) { position: absolute; inset: 0 0 auto; }
-	.column { max-width: 46rem; }
-	header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; min-height: 52px; padding: 10px 0; }
+	.column { max-width: 56rem; margin-inline: auto; }
+	h2 { margin: 0 0 4px; font: var(--w-t-title); }
+	header > div { flex: 1 1 22rem; min-width: 0; }
+	header { border-bottom: var(--w-bw) solid var(--w-line-strong); margin-bottom: 14px; }
+	header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; min-height: 52px; padding: 20px 0 16px; }
 	header p, .none { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.none { padding: 16px 0; }
 	.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 4px 0 8px; }

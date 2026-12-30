@@ -369,7 +369,7 @@ The Authority imports an existing `community_roster.json` once into the WabiDB e
 
 ## Safest supported backup: stop, copy, start
 
-Until a live/hot-backup protocol has a documented consistency guarantee, take file backups while the Authority is stopped.
+Until a live/hot-backup protocol has a documented consistency guarantee, take file backups while the Authority is stopped. If people or AIs are on the server, [tell them first](FRESH_INSTALL.md#before-you-stop-the-server).
 
 ### Docker / Podman example
 

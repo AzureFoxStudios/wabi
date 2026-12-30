@@ -4,6 +4,8 @@
 
 Within community-bound My Planner, calendars, tasks, journal entries, projects and related collections are stored on the current device, scoped to the selected server and account. The separate personal workspace described below does not require a community account. Guests use a separate guest identity. These records are not shared with other channel members or synchronized to an Authority. A project channel link is context, not publication or permission enforcement.
 
+The calendar and the Tasks panel also show the person's own dated cards from shared Projects. Those belong to the Project and are not part of the Planner's data, export or import; see [Shared Project workspace](PROJECT_WORKSPACE.md#calendar).
+
 ## Views
 
 The current worktree offers Calendar, Board, Journal and Projects. Projects opens a searchable inventory, with an Overview for each selected project and optional Reports & sprints for existing charts. Overview counts non-archived, non-scrapped tasks across every descendant once; chart scopes retain their existing direct-project behavior. Existing saved Insights navigation resolves to Projects.

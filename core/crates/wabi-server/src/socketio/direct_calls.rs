@@ -407,6 +407,9 @@ async fn emit_init(socket: &SocketRef, state: &SioState, stable_id: &str, rooms:
             .filter_map(|session| session.invited_participants.get(stable_id)?.call_at(now)))
         .cloned()
         .collect();
+    // Held as well: a notice given now is sent after init, which clears what came before it.
+    let downtime = state.app.downtime.held();
+    init["downtime"] = downtime.view();
     if let Err(e) = socket.emit("init", &init) {
         warn!("[sio] init emit failed: {}", e);
     }

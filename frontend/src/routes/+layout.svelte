@@ -34,6 +34,7 @@
 	import { watchMissingEmojiPictures } from '$lib/builtInEmoji';
 	import LocalVisualEffectsHost from '$lib/effects/LocalVisualEffectsHost.svelte';
 	import ConnectionBadge from '$lib/effects/ConnectionBadge.svelte';
+	import DowntimeNotice from '$lib/components/DowntimeNotice.svelte';
 	import { startSocketErrorToasts } from '$lib/socketErrorToasts';
 	import { toast } from '$lib/toast';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -376,6 +377,7 @@ function isLocalPreviewHost(): boolean {
 <DesktopTitlebar />
 <div class="app-content-layer">
 	<ConnectionBadge />
+	<DowntimeNotice />
 
 	<!-- Call UI (docked bar + center-stage shell) is mounted by MainLayout
 	     via CallModal — the legacy fullscreen CallView overlay was removed

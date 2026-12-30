@@ -25,6 +25,8 @@
 		card: ProjectCard | null;
 		/** Lane of a new card. */
 		status?: TodoStatus;
+		/** Due day of a new card, as a date field writes it (2026-09-23). */
+		dueDate?: string;
 		cards: ProjectCard[];
 		members: ProjectMember[];
 		columns: KanbanColumn[];
@@ -34,9 +36,9 @@
 		onarchive: (fields: ReturnType<typeof cardFields>) => void;
 		onclose: () => void;
 	}
-	let { card, status = 'todo', cards, members, columns, saving = false, error = '', onsave, onarchive, onclose }: Props = $props();
+	let { card, status = 'todo', dueDate = '', cards, members, columns, saving = false, error = '', onsave, onarchive, onclose }: Props = $props();
 
-	let opened = untrack(() => cardDraft(card, status));
+	let opened = untrack(() => (card ? cardDraft(card) : { ...cardDraft(null, status), dueDate }));
 	const draft = $state(untrack(() => structuredClone(opened)));
 	let seenRevision = untrack(() => card?.revision);
 	/** Text both people wrote while the card was open: this person's is in the form, theirs is told. */

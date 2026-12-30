@@ -4,6 +4,7 @@
 	import { _ } from '$lib/i18n';
 	import { connectionState, type ConnectionState } from '$lib/socketConnectionState';
 	import { callCornerClearance } from '$lib/callShell';
+	import { awayForUpdate, clockTime, downtime } from '$lib/downtime';
 
 	import { badgeIsLoud, badgeStatus, HICCUP_MS, type BadgeStatus } from './connectionBadgeStatus';
 
@@ -13,6 +14,9 @@
 	let socketState: ConnectionState = 'disconnected';
 	let status: BadgeStatus = 'idle';
 	let unsubSocket: (() => void) | null = null;
+	let unsubDowntime: (() => void) | null = null;
+	/** The server said that it would be away now. This is no trouble, so it is said quietly. */
+	let updating = false;
 	/** Loud: the red line across the top and the red label. */
 	let loud = false;
 	let wasOnline = false;
@@ -31,8 +35,9 @@
 			lostAt = performance.now();
 		}
 		const lostFor = lostAt ? performance.now() - lostAt : 0;
-		loud = badgeIsLoud(status, loud, wasOnline, lostFor);
-		if (lostAt && wasOnline && !loud) hiccup = setTimeout(recompute, Math.max(50, HICCUP_MS - lostFor));
+		updating = Boolean(lostAt) && status !== 'offline' && awayForUpdate();
+		loud = !updating && badgeIsLoud(status, loud, wasOnline, lostFor);
+		if (lostAt && wasOnline && !loud && !updating) hiccup = setTimeout(recompute, Math.max(50, HICCUP_MS - lostFor));
 	}
 
 	function onBrowserOnline() {
@@ -60,7 +65,7 @@
 	// Connected is the normal state and your own name already shows it, so only trouble is said here.
 	$: trouble = status === 'idle' || status === 'online' ? null : status;
 	// Loud says it in one word first, then what is going on.
-	$: words = !trouble ? '' : loud && trouble !== 'offline' ? `${labels.offline} · ${labels[trouble]}` : labels[trouble];
+	$: words = !trouble ? '' : updating && $downtime ? $_('downtime.badge', { values: { time: clockTime($downtime.backBy) } }) : loud && trouble !== 'offline' ? `${labels.offline} · ${labels[trouble]}` : labels[trouble];
 	// The corner is shared with the call foot and the call dock (phones, and a stage that reaches
 	// the window edge): the badge rises above them, so it never paints over Leave.
 	$: callBarRise = $callCornerClearance;
@@ -72,6 +77,8 @@
 			socketState = s;
 			recompute();
 		});
+		// It ends at the time the server named: from then on this is trouble like any other.
+		unsubDowntime = downtime.subscribe(recompute);
 		window.addEventListener('online', onBrowserOnline);
 		window.addEventListener('offline', onBrowserOffline);
 		// Finding 32: named handler so destroy can remove it
@@ -83,6 +90,7 @@
 		if (!browser) return;
 		clearTimeout(hiccup);
 		unsubSocket?.();
+		unsubDowntime?.();
 		window.removeEventListener('online', onBrowserOnline);
 		window.removeEventListener('offline', onBrowserOffline);
 		window.removeEventListener('wabi:work-offline', onWorkOffline);

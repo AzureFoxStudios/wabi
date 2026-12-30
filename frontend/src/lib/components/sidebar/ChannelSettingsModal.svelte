@@ -912,7 +912,10 @@
 					bind:this={tabButtons[tab.id]}
 					on:click={() => selectTab(tab.id)}
 					on:keydown={handleTabKeydown}
-				>{tab.label}</button>
+				>
+					<Icon name={tab.id === 'permissions' ? 'shield' : tab.id === 'retention' ? 'clock' : 'sliders'} size={16} />
+					{tab.label}
+				</button>
 			{/each}
 		</div>
 
@@ -1119,8 +1122,8 @@
 				{/if}
 
 				{#if (isChatLikeChannel && !isConversation && canClearMessages) || canDeleteChannel}
-					<section class="cs-section cs-danger" aria-labelledby="{uid}-danger-title">
-						<h3 class="cs-section__title" id="{uid}-danger-title">{$_('lore_project.danger_zone')}</h3>
+					<details class="cs-section cs-danger">
+						<summary class="cs-section__title">{$_('lore_project.danger_zone')}</summary>
 						<div class="w-srows">
 							{#if isChatLikeChannel && !isConversation && canClearMessages}
 								<div class="w-srow">
@@ -1154,7 +1157,7 @@
 						{:else if clearState === 'error'}
 							<Notice class="cs-notice" title={$_('chset.clear_failed_title')} text={clearProblem} ondismiss={() => (clearState = 'idle')} />
 						{/if}
-					</section>
+					</details>
 				{/if}
 			{:else if activeTab === 'permissions'}
 				<div class="w-srows">
@@ -1415,6 +1418,10 @@
 		align-self: start;
 	}
 	.cs-tabs > button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 40px;
 		width: 100%;
 	}
 	/* One fixed frame for every section: the dialog keeps its size and place when you switch tabs
@@ -1470,7 +1477,16 @@
 		text-wrap: pretty;
 	}
 	/* The danger zone is a hairline section (its rows' rules), never a box or a seal. */
-	.cs-danger .cs-section__title {
+	.cs-danger summary {
+		cursor: pointer;
+		color: var(--w-danger);
+		padding-block: 12px;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.cs-danger summary:focus-visible {
+		outline: 2px solid var(--w-accent);
+	}
+	.cs-danger[open] .cs-section__title {
 		margin-bottom: 12px;
 	}
 	.cs-rows + .cs-section {
@@ -1567,6 +1583,7 @@
 		.cs-tabs > button {
 			width: auto;
 		}
+		.cs-tabs > button :global(svg) { display: none; }
 		.cs-lore {
 			grid-template-columns: minmax(0, 1fr);
 		}

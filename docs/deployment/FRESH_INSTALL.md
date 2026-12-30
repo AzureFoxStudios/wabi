@@ -268,14 +268,42 @@ Read [../architecture/SERVER_MESH_PLAN.md](../architecture/SERVER_MESH_PLAN.md) 
 
 Before a meaningful upgrade:
 
-1. take a stopped-server backup;
-2. record the current Wabi commit/release;
-3. upgrade/build;
-4. verify `/livez` and `/readyz`;
-5. log in and prove representative reads/writes;
-6. only then clean up the pre-upgrade backup.
+1. tell everyone who is on the server (below);
+2. take a stopped-server backup;
+3. record the current Wabi commit/release;
+4. upgrade/build;
+5. verify `/livez` and `/readyz`;
+6. log in and prove representative reads/writes;
+7. only then clean up the pre-upgrade backup.
 
 Do not assume a green process-liveness check means WabiDB application/replay is healthy; readiness is the stronger gate.
+
+### Before you stop the server
+
+People then see a bar with the two times, and AIs hear them with their next answer, so nobody starts
+something long. Two ways, both only announce and stop nothing:
+
+- **In the app:** as the owner, Server Center › Diagnostics › Before an update.
+- **On the machine**, for a script, with `WABI_OPERATOR_SECRET` set in the server's settings:
+
+  ```bash
+  # Down in 2 minutes, back within 5 minutes after that. Returns when the 2 minutes are over.
+  WABI_ENV_FILE=/path/to/your/.env scripts/going-down.sh 2 5
+  # Not today after all:
+  WABI_ENV_FILE=/path/to/your/.env scripts/going-down.sh cancel
+  ```
+
+  In Docker the operator door listens inside the container, so the script cannot reach it. Send it from there:
+
+  ```bash
+  docker exec wabi-server sh -c 'wget -qO- --header "x-operator-secret: $WABI_OPERATOR_SECRET" --header "content-type: application/json" --post-data "{\"inSeconds\":120,\"forSeconds\":300}" http://127.0.0.1:3091/api/operator/downtime'
+  ```
+
+  Take it back in the app. The line was tried against a server without a container, not in Docker.
+
+Name a time you can keep: count the backup in, not only the restart. The notice is gone when the server has
+started again, or at the time it named. A version from before this change does not know it, so the first update to a
+version with it goes without.
 
 ## Minimal mental model
 

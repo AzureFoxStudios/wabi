@@ -28,6 +28,8 @@
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { plannerNewRequest, plannerViewFrom, takePlannerNewRequest, type PlannerView } from '$lib/business/plannerBoard';
 	import { tasksPanelShown, togglePlannerTasksPanel } from '$lib/business/plannerTasksPanel';
+	import { projectCardsShown, toggleProjectCards } from '$lib/business/projectDeadlines';
+	import { personalWorkspace } from '$lib/business/personalWorkspace';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -157,9 +159,12 @@
 			: 'Saved';
 	$: synced = $businessSyncAvailable === true;
 	$: localityLabel = synced ? $_('locality.synced') : $_('locality.only_you_device');
-	$: localityTitle = synced
+	// Cards of shared projects are drawn here too; they are the project's, so the tag says so.
+	$: withProjects = $projectCardsShown && !$personalWorkspace;
+	$: localityTitle = (synced
 		? 'Your Planner syncs to the server for your account.'
-		: 'Your Planner is stored on this device only. Use Export or Import in Planner options to move it to another device.';
+		: 'Your Planner is stored on this device only. Use Export or Import in Planner options to move it to another device.')
+		+ (withProjects ? ` ${$_('project_calendar.planner_note')}` : '');
 
 	// ── New ▾ ──
 	$: newItems = [
@@ -197,7 +202,16 @@
 			// The Tasks companion on the rail (§7.21), not a private split inside the Planner.
 			checked: $tasksPanelShown,
 			onSelect: () => togglePlannerTasksPanel()
-		}
+		},
+		// The personal workspace belongs to no server, so there are no projects to show.
+		...($personalWorkspace ? [] : [{
+			id: 'project-cards',
+			label: $_('project_calendar.planner_show'),
+			icon: 'columns' as const,
+			role: 'menuitemcheckbox' as const,
+			checked: $projectCardsShown,
+			onSelect: toggleProjectCards
+		}])
 	] satisfies MenuEntry[];
 
 	const moreAction: StageHeaderAction = {
