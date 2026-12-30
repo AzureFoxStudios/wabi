@@ -2,7 +2,8 @@
 // Wabi's change notes (changes/README.md says how to write one).
 //
 //   node scripts/changes.mjs picture crt-slider           takes the picture for that note, by the steps beside it
-//   node scripts/changes.mjs check [--base origin/main]   every note can be read; a change to the app has one
+//   node scripts/changes.mjs check [--base origin/main]   every note can be read; a change to the app has one,
+//                                                         and a picture when people can see it
 //   node scripts/changes.mjs live 2026-12-28              the waiting notes go live: into a folder with that date
 //                                 [--title "Six new themes"]  what the post about them is called
 //   node scripts/changes.mjs print [folder] --for room    the post for the Wabi Updates room, with its pictures
@@ -24,8 +25,12 @@ const APP = [/^frontend\/src\//, /^frontend\/static\//, /^core\/crates\/[^/]+\/s
 const NOT_APP = [/\.test\.[cm]?[jt]s$/, /(?:^|\/)tests?\//, /\.md$/];
 export const isAppFile = (path) => APP.some((one) => one.test(path)) && !NOT_APP.some((one) => one.test(path));
 
-/** A commit may say that there is nothing to tell, and why. */
+/** Files that say how the app looks. */
+export const isLookFile = (path) => /^frontend\/src\/.+\.(?:svelte|css)$/.test(path);
+
+/** A commit may say that there is nothing to tell, or nothing to see, and why. */
 const NOTHING = /^Nothing to tell: *(\S.*)$/im;
+const NO_PICTURE = /^No picture: *(\S.*)$/im;
 
 export function readNotes(root) {
 	const top = join(root, 'changes');
@@ -64,6 +69,16 @@ export function missingNote({ changed, added, messages }) {
 	return `This changes the app and has no change note:\n${shown}${app.length > 5 ? `\n  and ${app.length - 5} more` : ''}\n\n` +
 		`Add changes/${NEXT}/<name>.md (changes/README.md shows one), or say in a commit message why there is nothing to tell:\n` +
 		'  Nothing to tell: only moves code';
+}
+
+/** The same for the picture. `notes` are the notes this change wrote. One picture is enough for all of them. */
+export function missingPicture({ changed, notes, messages }) {
+	const looks = changed.filter(isLookFile);
+	if (!looks.length || !notes.length || notes.some((note) => note.picture) || NO_PICTURE.test(messages)) return null;
+	const [name] = notes[0].path.split('/').pop().split('.');
+	return `This changes how the app looks, and its change note has no picture:\n${looks.slice(0, 5).map((path) => `  ${path}`).join('\n')}${looks.length > 5 ? `\n  and ${looks.length - 5} more` : ''}\n\n` +
+		`Take one: node scripts/changes.mjs picture ${name}   (changes/README.md, "Its picture"). Or say in a commit message why there is none:\n` +
+		'  No picture: it looks the same, only the wait is shorter';
 }
 
 export function goLive(root, day, commit, title) {
@@ -138,8 +153,8 @@ function main() {
 			const start = git('merge-base', base, 'HEAD');
 			const list = (...args) => git('diff', '--name-only', '-z', ...args, start).split('\0').filter(Boolean);
 			const loose = git('ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean);
-			const missing = missingNote({ changed: [...list(), ...loose], added: [...list('--diff-filter=AM'), ...loose], messages: git('log', '--format=%B', `${start}..HEAD`) });
-			if (missing) problems.push(missing);
+			const changed = [...list(), ...loose], added = [...list('--diff-filter=AM'), ...loose], messages = git('log', '--format=%B', `${start}..HEAD`);
+			for (const missing of [missingNote({ changed, added, messages }), missingPicture({ changed, notes: readNotes(root).filter((note) => added.includes(note.path)), messages })]) if (missing) problems.push(missing);
 		}
 		if (problems.length) { console.error(problems.join('\n')); return 1; }
 		console.log(`${readNotes(root).length} change notes, all readable`);
@@ -163,7 +178,7 @@ function main() {
 		if (pictures.length) console.error(`\nPictures to post with it, in this order and under these names:\n${pictures.map(({ file, as }) => `${join('changes', release.id, file)}  as  ${as}`).join('\n')}`);
 		return 0;
 	}
-	console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 9).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
+	console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 10).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
 	return 2;
 }
 

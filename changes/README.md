@@ -37,6 +37,8 @@ Only what whoever runs a server has to do or know: before updating, before going
 
 **Nothing to tell?** Then a commit message says why, on a line of its own: `Nothing to tell: only moves code`. GitHub asks for one of the two when a pull request changes the app.
 
+**Nothing to see?** `No picture: it looks the same, only the wait is shorter`, also in a commit message. GitHub asks for a picture or this line when a change with a note touches a `.svelte` or `.css` file of the app. One picture is enough for several notes.
+
 ## Its picture
 
 Every change people can see brings its own picture. One command takes it, in the real app, with made-up people and what they made up:
