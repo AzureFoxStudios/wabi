@@ -153,7 +153,7 @@ would break self-hosted instances.
 | Step | Mode | Fails CI on |
 | --- | --- | --- |
 | `supply_chain_check.py --mode advisory` | **advisory** | **blocks immediately**: Bun < 1.4.4 anywhere, unapproved lifecycle script, exact worm IOC, malicious typosquat |
-| `pin_actions.py --check` | blocking | any `uses:` not a 40-char SHA |
+| `pin_actions.py --check` | blocking | any `uses:` not a 40-char SHA, except a workflow of this repository called by another one |
 | `npm_audit_gate.py --mode blocking` | **blocking** | any **new** high/critical npm advisory not in the committed baseline |
 | `npm audit --audit-level=high` (test job) | advisory (`continue-on-error: true`) | nothing — grades existing 10-advisory debt |
 | `cargo deny check advisories licenses sources` (`cargo-deny` 0.20.2) | advisory (`continue-on-error: true`) | nothing yet |

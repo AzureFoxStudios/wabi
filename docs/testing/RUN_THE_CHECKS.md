@@ -29,8 +29,10 @@ The first seven are the quick ones.
 
 **What a failure means.** Something is wrong until you know otherwise. A few tests cannot pass on some machines (no IPv6, signed in as root); `.agents/skills/wabi-run-tests/SKILL.md` lists them with the reason. The command does not hide them, so that a new failure is never mistaken for an old one.
 
-**What it does not run.** The container install (`docker build`), the checks of the installed desktop app (`scripts/desktop-*-smoke.mjs`, see [Build the desktop client](../deployment/BUILD-NATIVE.md)), calls between real devices, and the Windows script tests where PowerShell 7 is missing. GitHub runs the first and the last on every pull request.
+**What it does not run.** The container install (`docker build`), the checks of the installed desktop app (`scripts/desktop-*-smoke.mjs`, see [Build the desktop client](../deployment/BUILD-NATIVE.md)), calls between real devices, and the Windows script tests where PowerShell 7 is missing. GitHub runs the last on every pull request, and the first on each one that changes more than the page.
 
 **A run on GitHub that says "cancelled".** A newer push to the same pull request stopped it, so look at the newest run: it holds the answer. Runs on `main`, for a tag, on the schedule or started by hand are never stopped this way.
 
-GitHub does not use this command: its jobs name each step so that they can run side by side. `scripts/tests/test_check_command.py` fails when a step of `ci.yml` is missing here.
+**A check that is not there.** It is not waiting, it was never started. A pull request that touches nothing but the page (`frontend/src`, `static`, `scripts`, `test`), `changes/` or `docs/` skips the server's tests, the container install and the installers, because they would find nothing. The exact list is at the top of `.github/workflows/server-checks.yml`. After the merge, `main` runs everything. For the server's tests and the installers before that, start `build.yml` by hand on the branch: `gh workflow run build.yml --ref BRANCH`.
+
+GitHub does not use this command: its jobs name each step so that they can run side by side. `scripts/tests/test_check_command.py` fails when a step of `ci.yml`, `server-checks.yml` or `frontend-checks.yml` is missing here.

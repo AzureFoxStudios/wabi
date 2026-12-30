@@ -278,11 +278,15 @@ function getStamp(size: number, hardness: number, color: string): HTMLCanvasElem
 	const ctx = stamp.getContext('2d')!;
 	const radius = diameter / 2;
 	const edge = Math.max(0, Math.min(1, hardness));
+	// First how much there is of the colour, then the colour: on its way to `transparent` it would turn black.
 	const gradient = ctx.createRadialGradient(radius, radius, 0, radius, radius, radius);
-	gradient.addColorStop(0, parseColor(color));
-	gradient.addColorStop(Math.max(0.01, edge), parseColor(color));
+	gradient.addColorStop(0, '#000000');
+	gradient.addColorStop(Math.max(0.01, edge), '#000000');
 	gradient.addColorStop(1, 'transparent');
 	ctx.fillStyle = gradient;
+	ctx.fillRect(0, 0, diameter, diameter);
+	ctx.globalCompositeOperation = 'source-in';
+	ctx.fillStyle = parseColor(color);
 	ctx.fillRect(0, 0, diameter, diameter);
 	stampCache.set(key, stamp);
 	return stamp;
