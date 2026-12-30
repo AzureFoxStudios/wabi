@@ -6,10 +6,10 @@ import * as Y from 'yjs';
 import { calculate } from './calculate';
 import { addChart } from './charts';
 import { codeOf, lookOfCode } from './excelCodes';
-import { nameStandsFor, writtenOut, type Names } from './excelFormulas';
+import { leavesAs, nameStandsFor, writtenOut, type Names } from './excelFormulas';
 import { exportBook, importBook, type ImportedWorkbook } from './fileAdapter';
 import { fileBook, writeBook } from './fileSnapshot';
-import { cellKey } from './formula';
+import { cellKey, parseFormula } from './formula';
 import { joinCells, joinedCells } from './merges';
 import { addCfRule, addSheet, axes, cachedResultIsStale, cfRules, columnWidth, insertAxis, orderedSheets, setCell, setColumnWidth, setStyle, snapshot, styleOf, type CellStyle } from './model';
 
@@ -148,6 +148,13 @@ describe('a file and back', () => {
 		const codes = ['00000', '0.0,,"M"', '# ?/?', 'ddd d/m', '_-* #,##0.00\\ [$kr-41D]_-'], cells = Object.fromEntries(codes.map((z, i) => [`A${i + 1}`, { t: 'n', v: 1234.5, z } as XLSX.CellObject]));
 		const book = opened(await importBook(made(cells), 'codes.xlsx')), read = XLSX.read((await save(book)).bytes, { type: 'array', cellNF: true });
 		expect(codes.map((_, i) => read.Sheets.Data[`A${i + 1}`].z)).toEqual(codes);
+	});
+	test('a function has the name each kind of file knows it by', () => {
+		const book = fresh();
+		for (const [typed, excel, open] of [['BAHTTEXT(5)', 'BAHTTEXT(5)', 'COM.MICROSOFT.BAHTTEXT(5)'], ['AGGREGATE(9,6,A1:A3)', '_xlfn.AGGREGATE(9,6,A1:A3)', 'COM.MICROSOFT.AGGREGATE(9,6,A1:A3)'], ['XOR(TRUE)', '_xlfn.XOR(TRUE)', 'XOR(TRUE)'], ['SUM(A1:A3)', 'SUM(A1:A3)', 'SUM(A1:A3)']]) {
+			const version = { id: 'v', cell: 'c', input: `=${typed}`, parents: [], expression: parseFormula(`=${typed}`, snapshot(book.data), book.id) };
+			expect((['xlsx', 'ods'] as const).map((format) => (leavesAs(version, snapshot(book.data), book.id, format, false) as { formula: string }).formula)).toEqual([excel, open]);
+		}
 	});
 	test('formulas with several values stay one formula', async () => {
 		const book = fresh();

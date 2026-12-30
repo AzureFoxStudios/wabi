@@ -27,7 +27,8 @@ try {
 		const seen = await page.evaluate(() => {
 			const shown = [...document.body.children].filter((node) => getComputedStyle(node).display !== 'none').map((node) => node.className);
 			const cut = [...document.querySelectorAll('.sheet-print :is(td, th)')].filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.textContent);
-			return { shown, cut, back: getComputedStyle(document.body).backgroundColor, ink: getComputedStyle(document.querySelector('.sheet-print')).color, title: window.printTitle };
+			const charts = [...document.querySelectorAll('.sheet-print svg.sheet-chart__drawing')].map((node) => [...node.querySelectorAll('rect, text')].map((part) => part.getBoundingClientRect()).filter((box) => box.width > 3 && box.height > 3).length);
+			return { charts, shown, cut, back: getComputedStyle(document.body).backgroundColor, ink: getComputedStyle(document.querySelector('.sheet-print')).color, title: window.printTitle };
 		});
 		const pdf = await page.pdf({ preferCSSPageSize: true });
 		await page.emulateMedia({ media: 'screen' });
@@ -58,7 +59,8 @@ try {
 	assert.deepEqual(await onPaper(page), [[['What we spent in December'], ['What', 'Amount'], ['Rent', '$700.00'], ['Food', '$215.40'], ['Total', '$915.40']]]);
 	assert.equal(budget.title, 'Budget');
 	assert.equal(budget.pages, 1);
-	assert.equal(await page.locator('.sheet-print svg.sheet-chart__drawing').count(), 1);
+	assert.equal(budget.charts.length, 1);
+	assert(budget.charts[0] >= 6, `two bars, two names and the numbers beside them are drawn, not ${budget.charts[0]} things`);
 	assert.equal(await page.locator('.sheet-print button').count(), 0);
 	await page.waitForFunction((title) => document.title !== title, 'Budget');
 	console.log(`- a budget on one page, with what was just typed and its chart (the tab said "${before}")`);

@@ -52,7 +52,8 @@
                 <ul class="sheet-chart__legend">{#each parts as part,index}<li><span class="sheet-chart__key" style:background-color={colors[index%colors.length]}></span><span class="sheet-chart__name">{data.labels[index]}</span><span class="sheet-chart__value">{format(data.series[0].values[index]??0)}</span><span class="sheet-chart__share">{percent(part.share)}</span></li>{/each}{#if (data.series[0].values).some(value=>(value??0)<0)}<li class="sheet-chart__hint">{$_('office.sheets.chart_pie_note')}</li>{/if}</ul>
             </div>
         {:else}
-            <div class="sheet-chart__body" bind:clientWidth={width}>
+            <!-- On paper the page around it is hidden and measures 0; the drawing keeps the width it had. -->
+            <div class="sheet-chart__body" bind:clientWidth={null,(seen:number)=>{if(seen)width=seen;}}>
                 {#if data.series.length>1||data.series[0].name}<ul class="sheet-chart__names">{#each data.series as one,index}<li><span class="sheet-chart__key" style:background-color={colors[index%colors.length]}></span>{one.name||index+1}</li>{/each}</ul>{/if}
                 <svg class="sheet-chart__drawing" viewBox={`0 0 ${width} ${HEIGHT}`} width={width} height={HEIGHT} role="img" aria-label={summary}>
                     {#each lines as line}<line x1={left} x2={width-8} y1={y(line)} y2={y(line)} class="sheet-chart__axis" class:zero={line===0}/><text x={left-8} y={y(line)+4} text-anchor="end">{format(line)}</text>{/each}
