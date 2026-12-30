@@ -397,8 +397,14 @@ try {
 	await inlineEdit.pressSequentially('art');
 	await inlineEdit.press('Tab');
 	assert.equal(await inlineEdit.inputValue(), 'Updated ❤️ ');
+	assert.equal(await page.locator('.message:has(.edit-textarea) .message-actions').count(), 0, 'no buttons over a message while it is changed');
+	const changed = await page.locator('.message:has(.edit-textarea)').boundingBox();
+	await page.mouse.move(changed.x + changed.width / 2, changed.y + changed.height - 8);
 	await inlineEdit.press('Enter');
 	await peer.getByText('Updated ❤️', { exact: true }).last().waitFor();
+	const under = page.locator('.message:hover', { hasText: 'Updated ❤️' }).locator('.message-actions');
+	await under.waitFor();
+	assert.notEqual(await under.evaluate((tools) => tools.style.getPropertyValue('--tool-x')), '', 'the buttons that come back look for their place, though the mouse never left');
 	ok('the in-row edit form accepts a suggestion and sends only on the following Enter');
 
 	await go(page, 'lounge');
@@ -483,14 +489,36 @@ try {
 	await mobilePicker.locator('.emoji-cell').filter({ hasText: 'Sending love' }).waitFor();
 	await collections.selectOption('pack');
 	await mobilePicker.getByRole('tab', { name: /emoji/i }).tap();
+	// More groups than fit: one is cut at the edge, and the one you are in is always in sight.
+	const groupRow = () => mobilePicker.locator('.section-jumps').evaluate(row => {
+		const edge = row.getBoundingClientRect(), now = row.querySelector('[aria-pressed=true]')?.getBoundingClientRect();
+		return {
+			more: row.scrollWidth > row.clientWidth + 1,
+			cut: [...row.children].some(button => { const at = button.getBoundingClientRect(); return at.left < edge.right - at.width / 4 && at.right > edge.right + at.width / 4; }),
+			here: Boolean(now && now.left >= edge.left - 1 && now.right <= edge.right + 1)
+		};
+	});
+	assert.deepEqual(await groupRow(), { more: true, cut: true, here: true });
 	await mobilePicker.locator('[data-jump=flags]').tap();
 	await mobilePicker.locator('[data-section=flags]').waitFor();
+	await phone.waitForFunction(() => document.querySelector('.emoji-picker [data-jump=flags]')?.getAttribute('aria-pressed') === 'true');
+	assert.equal((await groupRow()).here, true);
 	verifyBounds(await mobilePicker.boundingBox(), phone.viewportSize());
 	await shot(phone, '09-small-flags');
 	const editStar = mobilePicker.getByRole('button', { name: 'Edit favorites' });
 	assert((await editStar.boundingBox()).width >= 44);
-	await editStar.tap();
 	const phoneQuery = mobilePicker.locator('input[type=search]');
+	await phoneQuery.fill('waving hand');
+	const wave = mobilePicker.locator('.emoji-cell').first();
+	assert.match(await wave.locator('.emoji-btn').getAttribute('title'), /^waving hand/i);
+	await wave.locator('.tones-btn').waitFor();
+	const middle = await wave.boundingBox();
+	assert.equal(await phone.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.className.includes('emoji-btn'),
+		[middle.x + middle.width / 2 + 1, middle.y + middle.height / 2 + 1]), true, 'a tap in the middle of a hand takes the hand, not its skin tones');
+	await wave.locator('.tones-btn').tap();
+	await mobilePicker.locator('.emoji-cell.tone').first().waitFor();
+	await phoneQuery.fill('');
+	await editStar.tap();
 	await phoneQuery.fill('joy');
 	const result = mobilePicker.locator('.emoji-btn').first();
 	assert.match(await result.getAttribute('title'), /tears of joy/i);

@@ -91,7 +91,7 @@ async fn a_queued_message_is_not_stored_after_a_timeout() {
     let w = World::new().await;
     let report = w.report(w.s.member).await;
     let c = w.client(w.s.member).await;
-    let held = w.s.state.retention_policy_lock.lock().await;
+    let held = w.s.state.retention_policy_lock.write().await;
     for i in 0..5 { c.emit("message", msg(&w.text, &format!("q{i}"), &format!("queued {i}"))).await; }
     c.emit("edit-message", json!({"channelId": w.text, "messageId": "none", "newText": "x"})).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -110,7 +110,7 @@ async fn a_safety_rule_never_shortens_a_timeout() {
     w.rules(&[("beet", 1)]).await;
     let report = w.report(w.s.admin).await;
     let c = w.client(w.s.admin).await;
-    let held = w.s.state.retention_policy_lock.lock().await;
+    let held = w.s.state.retention_policy_lock.write().await;
     c.emit("message", msg(&w.text, "b", "beet")).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let (st, r) = w.act(w.s.owner, &report, "channel_timeout", 10_080).await;
@@ -152,7 +152,7 @@ async fn board_saves_and_messages_in_a_dm_never_block_each_other() {
     }
     let done = tokio::time::timeout(Duration::from_secs(40), futures::future::join_all(tasks)).await.is_ok();
     // Still stuck after they had every chance?
-    let lock_free = tokio::time::timeout(Duration::from_secs(3), w.s.state.retention_policy_lock.lock()).await.is_ok();
+    let lock_free = tokio::time::timeout(Duration::from_secs(3), w.s.state.retention_policy_lock.write()).await.is_ok();
     assert!(done && lock_free, "requests finished: {done}, retention lock free: {lock_free}");
 }
 

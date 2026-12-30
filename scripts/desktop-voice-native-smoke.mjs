@@ -261,8 +261,7 @@ try {
   const member = 'voice_smoke_member';
   await page.locator('#new-name').fill(member);
   await page.locator('#new-password').fill('Disposable-Voice-Peer-2026!');
-  await page.locator('#repeat-password').fill('Disposable-Voice-Peer-2026!');
-  await page.getByRole('button', { name: 'Accept invitation & create account' }).click();
+  await page.getByRole('button', { name: 'Join', exact: true }).click();
   await page.locator('.app-container').waitFor();
   peerPage = page;
 

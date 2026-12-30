@@ -143,8 +143,7 @@ try {
     await page.goto(invitation, { waitUntil: 'domcontentloaded' });
     await page.locator('#new-name').fill('native_invited_member');
     await page.locator('#new-password').fill('Disposable-Native-Peer-2026!');
-    await page.locator('#repeat-password').fill('Disposable-Native-Peer-2026!');
-    await page.getByRole('button', { name: 'Accept invitation & create account' }).click();
+    await page.getByRole('button', { name: 'Join', exact: true }).click();
     await page.locator('.app-container').waitFor();
     assert.equal(await page.locator('#owner-name').count(), 0, 'Join never creates another Authority');
     await page.screenshot({ path: join(scratch, 'invited-client.png') });

@@ -10,6 +10,10 @@ Enabling a packaged addon in the client and permitting it on the server are sepa
 
 Local drafts are scoped by account and server. Sharing is an explicit upload to the chosen Wabi server and uses server-enforced artifact permissions. The server operator can read uploaded artifact contents; this feature does not claim end-to-end encryption. A link alone grants no new access. Snapshot publication and live synchronization are distinct modes.
 
+A shared file sends what waits on the device while it is open, once more when somebody looks away or closes it, and after that from the background: when the app starts, when the connection is back, and otherwise after 5, 10, 20 and then every 30 minutes as long as something waits. One file that doesn't get through doesn't hold up the others. What somebody typed in the very last second before they switch to another server or sign out waits until they are back in this account. The list of files that wait is `wabi-office-waiting` in the browser's local storage; the work itself stays in the file's own record until the server has taken it. A pile the server refused goes out again only when something in it, the person's rights or the protected cells change, or after five minutes.
+
+While a file is frozen (Snapshot), only its owner can type in it, and their draft leaves the device only with **Publish revision**. What an editor typed just before the freeze stays on their device and goes out when the owner opens the file for editing again. An owner with two devices can publish from both: the newer state is fetched and merged first.
+
 ## Editing and handoffs
 
 The document editor preserves local edits and unsubmitted review drafts. The spreadsheet editor additionally retains unfinished cell entries and conflicting scalar versions. A protected range is enforced by the server, not merely by a disabled input.
@@ -19,6 +23,18 @@ Discuss in chat stages an unsent, access-controlled reference. It does not send 
 For delimited spreadsheet input, UTF-8 CSV/TSV values remain literal text, including leading zeros and strings beginning with `=`. Safe-text CSV/TSV export neutralizes formula-looking string prefixes. XLSX/ODS exports preserve literal values as typed cells; only supported, parsed native expressions become formulas. Unknown or external expressions remain text instead of executable Office formulas. Resolve scalar conflicts before exporting a workbook.
 
 Current import limits are 12 MiB originals, 20 sheets, 10,000 rows, 256 columns, and 50,000 populated cells per spreadsheet import. These limits are deliberately visible; they do not establish acceptance of a 100,000-cell import target.
+
+## What a shared spreadsheet takes
+
+The server checks the whole workbook at every change and every time somebody opens it, history and removed sheets included (`core/crates/wabi-server/src/api/workspace_sheets.rs`). It calculates nothing, so it takes a function by the shape of its name: a capital first, then capitals, digits, dots and underscores, 40 characters at most. Functions that fetch from the internet or start another program (`REACHES_OUT`: WEBSERVICE, IMAGE, RTD, CALL and others) stay refused, because older apps would write them into an Excel file as live formulas. A formula holds at most 512 parts and 48 levels (about 28 functions inside one another), a sheet at most 100 color rules; the app stops at 50. A whole workbook holds at most 300,000 stored values, history included (`workspace_crdt.rs`); a typed cell takes five or six, a formula like `=A1+B1` about 22. The app doesn't count them yet.
+
+`GET /api/workspace/capabilities` lists in `sheetRules` what the server takes beyond the first version: `functions`, `underline`, `color`, `colorRules`. The app keeps out of a shared spreadsheet what its server doesn't list, and tells the person. Whoever adds something to the stored workbook adds a name to `RULES` there and to `sharedLimits.ts` in the app, or one refused thing holds up everything typed after it.
+
+A color rule that covers a protected cell belongs to the owner, because it can make the number invisible. The same goes for moving a protected row into or out of a colored range, also when other rows of the same protection stay where they are.
+
+A refused change stays on the device, with everything typed after it, and the app says so. It keeps bringing in what others write. It sends the waiting changes again when something changes, when somebody presses Retry or opens the file again, when the server comes back after being away, and otherwise every five minutes. Documents and presentations use the same loop (`frontend/src/lib/workspaces/session.ts`).
+
+A server without `sheetRules` doesn't open a shared spreadsheet that holds one of these things. After going back to an older version, such spreadsheets open again with the next update; nothing in them is lost.
 
 ## Present and audience privacy
 

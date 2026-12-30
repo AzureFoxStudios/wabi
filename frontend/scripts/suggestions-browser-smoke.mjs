@@ -112,6 +112,71 @@ try {
 	await search.press('Escape');
 	await picker.locator('[data-jump=flags]').waitFor();
 	ok('section jumps work across ten thousand custom rows, a favorite stays in place and tones remain searchable');
+
+	// Skin tones wait behind their sign. When they open or close, the chosen emoji and the focus stay with what they stand on.
+	await search.fill('heart');
+	const hands = picker.locator('.emoji-btn[title^="heart hands"]'), chosen = picker.locator('.emoji-btn.active');
+	const arrowOf = title => picker.locator('.emoji-cell').filter({ has: page.locator('.emoji-btn[title^="' + title + '"]') }).locator('.tones-btn');
+	const focusedOn = title => page.waitForFunction(title => {
+		const cell = document.activeElement?.closest('.emoji-cell');
+		return document.activeElement?.matches('.tones-btn') && cell.querySelector('.emoji-btn').title.startsWith(title);
+	}, title);
+	const handsAre = count => page.waitForFunction(count => document.querySelectorAll('.emoji-btn[title^="heart hands"]').length === count, count);
+	await arrowOf('heart hands').waitFor();
+	assert.equal(await hands.count(), 1, 'one hand sign');
+	assert.equal(await picker.locator('.emoji-btn[title*="skin tone"]').count(), 0, 'no hand and no couple in other tones beside the plain one');
+	await search.press('ArrowDown');
+	await search.press('ArrowDown');
+	const mine = await chosen.getAttribute('title');
+	assert.doesNotMatch(mine, /^heart hands/);
+	await arrowOf('heart hands').click();
+	await handsAre(6);
+	await focusedOn('heart hands');
+	assert.equal(await chosen.getAttribute('title'), mine, 'the chosen emoji moved on when tones opened');
+	await arrowOf('love-you gesture').click();
+	await handsAre(1);
+	await focusedOn('love-you gesture');
+	assert.equal(await chosen.getAttribute('title'), mine);
+	await page.keyboard.press('Escape');
+	await page.waitForFunction(() => !document.querySelector('.tones-btn[aria-expanded=true]'));
+	await focusedOn('love-you gesture');
+	assert.equal(await search.inputValue(), 'heart', 'Escape closes the tones first');
+	await page.keyboard.press('ArrowRight');
+	await page.waitForFunction(() => document.activeElement?.matches('.emoji-btn'));
+	await search.press('Escape');
+	await picker.locator('[data-jump=flags]').waitFor();
+	// A couple has 25 tones, so three rows and more go when a later sign opens. That one has to stay under the pointer.
+	const far = await page.evaluate(async () => {
+		const { emojis } = await import('/src/lib/emoji-store.ts');
+		const { filterEmojiLibrary, skinTones } = await import('/src/lib/emoji-library.ts');
+		let all; emojis.subscribe(value => all = value)();
+		const tones = skinTones(all);
+		for (const query of ['hand', 'person', 'woman', 'man']) {
+			const found = filterEmojiLibrary(all, { mode: 'emoji', collection: 'all', query });
+			const couple = found.findIndex(emoji => tones(emoji).length > 20);
+			const later = found.findIndex((emoji, at) => couple >= 0 && at > couple && at >= 40 && tones(emoji).length);
+			if (later > 0 && found.length > later + 60) return { query, couple, later, tones: tones(found[couple]).length };
+		}
+	});
+	assert(far, 'no search has a couple and a sign far behind it');
+	await search.fill(far.query);
+	const cells = picker.locator('.emoji-grid'), arrowAt = at => picker.locator('[data-tones="' + at + '"]');
+	const bring = async at => {
+		for (let step = 0; step < 200 && !await arrowAt(at).count(); step++) await cells.evaluate(grid => new Promise(done => { grid.scrollTop += 100; requestAnimationFrame(() => requestAnimationFrame(done)); }));
+		await arrowAt(at).evaluate(button => { const grid = button.closest('.emoji-grid'); grid.scrollTop += button.getBoundingClientRect().y - grid.getBoundingClientRect().y - 120; });
+	};
+	await bring(far.couple);
+	await arrowAt(far.couple).click();
+	await bring(far.later + far.tones);
+	const laterY = (await arrowAt(far.later + far.tones).boundingBox()).y;
+	await arrowAt(far.later + far.tones).click();
+	await page.waitForFunction(at => document.activeElement?.matches('[data-tones="' + at + '"][aria-expanded=true]'), far.later);
+	const movedBy = (await arrowAt(far.later).boundingBox()).y - laterY;
+	assert(Math.abs(movedBy) <= 2, 'the sign moved by ' + movedBy + ' px as the tones above it closed');
+	await search.press('Escape');
+	await search.press('Escape');
+	await picker.locator('[data-jump=flags]').waitFor();
+	ok('a sign comes once, its skin tones open behind it, and neither the chosen emoji nor the focus slips');
 	const limits = [];
 	for (const type of ['emoji', 'sticker']) {
 		if (type === 'sticker') await picker.getByRole('tab', { name: 'Stickers' }).click();

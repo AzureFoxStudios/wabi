@@ -76,10 +76,36 @@ The server answers with `Vary: Origin`: "this answer depends on who asks". Brows
 
 Repaired in both places: the worker ignores the header for build files, and the server no longer sends it for them. Build files are public and the same for everybody. Answers of the API and uploads keep their headers; a test holds that.
 
+## An invitation on one bar of signal, 30 December
+
+Most people meet Wabi at an invitation, on a phone. In a home network that is plain http, and the line can be bad. Measured on a line like one bar of signal (100 kbit/s down, 50 up, 600 ms there and back, 1 packet in 100 lost), one run each, from opening the link:
+
+| What the friend sees | Before | Now |
+|---|---|---|
+| anything at all | 22 s | 3 to 5 s: whose place it is, and that it is loading |
+| the form | 71 s | 55 s |
+| can write in the room | 162 s, after a sign-in form that nobody had asked for | 156 s |
+| longest time without any change on the screen | 44 s | 33 s |
+
+The whole takes as long as the app is heavy: 543 kB until the form, about 1 MB more until one can write. That is as it was. Changed is what somebody sees meanwhile, and that nothing they typed gets lost.
+
+| Cause | What was done |
+|---|---|
+| the start screen waited for two large stylesheets it does not use | they come beside it and are switched on when they are here (`data-wabi-look`); the app waits for them |
+| an invitation got no list of its files and asked for them step by step | the build writes one for `/join`, beside the one of the sign-in page |
+| over plain http a browser opens six connections to a server, and six large files took them all: what somebody pressed waited behind them | four files at a time |
+| the app's start stood in the page before the script that takes the start screen away. If the end of the page came late, nobody heard the app say "ready", and **the start screen stayed for good**. On `/` as well, for everybody who had the files already | the app comes last in the page |
+| a stylesheet of the invitation page lost on the way led to an error page, without the invitation | it is asked for until it is here |
+| a script lost on the way cannot be asked for again without a reload (see below) | the start screen says so and offers "Try again"; the link stays, and so does the name typed before |
+| after joining, the app opened at once and showed its sign-in form until its files had come | the invitation page stays, with a line that shows how much has arrived |
+
+Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to the error page.
+
 ## What guards it
 
 - `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with.
 - `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
+- `frontend/scripts/invitation-weak-signal-browser-smoke.mjs`, with the other browser checks: an invitation whose files come slowly, one whose stylesheets each get lost three times or are gone from the server, and one with a lost script.
 - A server test for the compressed files and their headers.
 
 ## What the second agent proved, and what was done

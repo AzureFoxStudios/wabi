@@ -8,7 +8,7 @@ const HOME = 'https://home.invalid';
 const KEY = '?lk=1&le=5000&lu=2&lsi=a-b&li=3&ls=ab';
 
 /** Everything the module does to the outside, written down. */
-function world({ open = false, canShow = true, status = 200, body = 'text' } = {}) {
+function world({ open = false, canShow = true, status = 200, body = 'text', most = 32 * 1024 * 1024 } = {}) {
 	const did: unknown[][] = [];
 	const deps: Deps = {
 		server: (url) => (url.startsWith(`${HOME}/uploads/`) ? HOME : null),
@@ -17,7 +17,8 @@ function world({ open = false, canShow = true, status = 200, body = 'text' } = {
 		show: async (...what) => { did.push(['show', ...what]); },
 		fetch: async (url) => { did.push(['fetch', url]); return new Response(body, { status }); },
 		browser: async (url) => { did.push(['browser', url]); },
-		save: async (name, blob) => { did.push(['save', name, blob.size]); return 'saved'; }
+		save: async (name, blob) => { did.push(['save', name, blob.size]); return 'saved'; },
+		most
 	};
 	return { did, go: (address: string, options?: Parameters<typeof openUpload>[1]) => openUpload(address, options, deps) };
 }
@@ -83,6 +84,9 @@ test('only an address of a file counts as a key, and a stranger saves nothing bi
 	const at = world({ body: 'x'.repeat(33 * 1024 * 1024) });
 	expect(await at.go(`https://other.invalid/uploads/a.pdf${KEY}`)).toBe('failed');
 	expect(await at.go(`${HOME}/uploads/a.pdf`)).toBe('saved');
+	// On Android the share sheet asks for a file of any size.
+	const phone = world({ body: 'x'.repeat(33 * 1024 * 1024), most: Infinity });
+	expect(await phone.go(`https://other.invalid/uploads/a.pdf${KEY}`)).toBe('saved');
 });
 
 test('an error is told without its address', async () => {

@@ -278,7 +278,8 @@ their AIs can pass work to the GPT sessions there. Both come from T3 Code, which
    computer's **Its rooms**, or the outcome cannot be posted. Until then the computer takes no orders and names no project.
 
 **The owner is not asked a second time.** An approved AI of the member, one that is not switched off, stands behind the computer: without one, or while
-the owner has paused all of them, there is no computer. Each member has one. The owner sees it in Server Center › AI, as
+the owner has paused all of them, no computer can be added, and one that is there reports nothing and gets no new orders.
+It goes on by itself when the owner lets one of them work again. What was already running finishes, and the private chat with the computer goes on. Each member has one. The owner sees it in Server Center › AI, as
 "joey's computer", and can pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
 their own computer without an approved AI. Only the account made this way can report as the computer: a program that was
 connected through an **Other** invite instead has to be connected once more, here, and gets its rooms ticked again.

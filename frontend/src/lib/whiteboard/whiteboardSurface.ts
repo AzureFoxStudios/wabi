@@ -1,4 +1,6 @@
 import { derived, writable } from 'svelte/store';
+import { onAuthSessionCleared } from '$lib/authSession';
+import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 import { currentChannel } from '$lib/socket';
 import type { UploadedWhiteboardImage } from './imageImports';
 
@@ -26,6 +28,13 @@ const pendingImports = writable<Record<string, PendingWhiteboardImport[]>>({});
 
 export const whiteboardSurfaces = surfaceByChannel;
 export const whiteboardPendingImports = pendingImports;
+
+// They go with the sign-in: a room id says nothing without its server and its person.
+onAuthSessionCleared((server) => {
+	if (normalizeServerUrl(server) !== normalizeServerUrl(getServerUrl())) return;
+	surfaceByChannel.set({});
+	pendingImports.set({});
+});
 
 export const currentChatSurface = derived(
 	[surfaceByChannel, currentChannel],

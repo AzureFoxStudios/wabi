@@ -35,12 +35,14 @@
 	import LocalVisualEffectsHost from '$lib/effects/LocalVisualEffectsHost.svelte';
 	import ConnectionBadge from '$lib/effects/ConnectionBadge.svelte';
 	import DowntimeNotice from '$lib/components/DowntimeNotice.svelte';
+	import { connected } from '$lib/socketConnectionState';
 	import { startSocketErrorToasts } from '$lib/socketErrorToasts';
 	import { toast } from '$lib/toast';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { startFailedScreenLoadNotice } from '$lib/failedScreenLoad';
 	import { startInstallPromptCapture } from '$lib/pwa/installPrompt';
 	import { whenPageIsQuiet } from '$lib/pwa/quietPage';
+	import { askWorkerForNews, goOnAfterStop, pageVersion } from '$lib/pwa/offlineCopy';
 	import { startMobileShell } from '$lib/pwa/mobileShell';
 	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
@@ -62,13 +64,17 @@
 	// The document shell covers every URL, but only the workspace page owns
 	// session/bootstrap readiness. Reveal standalone pages and route errors
 	// after they mount, including navigation away from a pending workspace.
-	afterNavigate(() => {
+	afterNavigate(({ type }) => {
 		if ($page.route.id !== '/' || $page.error) {
-			window.dispatchEvent(new CustomEvent('wabi:boot-hide'));
+			window.dispatchEvent(new CustomEvent('wabi:boot-hide', { detail: { failed: Boolean($page.error) } }));
 		}
+		// A link into the app that was followed inside it. The one it was opened with is read in onMount.
+		const place = type === 'enter' ? null : consumeWabiNavFromLocation();
+		if (place) askForPlace(place);
 	});
 
 let relayInitTimer: ReturnType<typeof setTimeout> | null = null;
+	let cleanupOutbox: (() => void) | null = null, gone = false;
 let onlineHandler: (() => void) | null = null;
 let cleanupInstallPrompt: (() => void) | null = null;
 let cleanupUploadKeeper: (() => void) | null = null;
@@ -77,7 +83,11 @@ let cleanupEmojiPictures: (() => void) | null = null;
 let cleanupSwNav: (() => void) | null = null;
 let cleanupMobileShell: (() => void) | null = null;
 let cleanupSwUpdate: (() => void) | null = null;
-let pwaUpdateReady = false;
+/** What the notice is about: a new version, or that something in front of the server wants a sign-in. */
+let pwaUpdateReady: '' | 'version' | 'sign_in' = '';
+	/** What the notice is about. "Later" holds for that as long as this page is open. */
+	let pwaNews = '';
+	const pwaPutOff = new Set<string>();
 
 function reloadUpdatedApp(): void {
 	window.location.reload();
@@ -256,32 +266,52 @@ function isLocalPreviewHost(): boolean {
 				console.warn('Failed to clear local preview service workers:', error);
 			}
 		} else if (import.meta.env.PROD && 'serviceWorker' in navigator && !isRunningInTauri()) {
-			let hadController = Boolean(navigator.serviceWorker.controller);
 			let registrationForChecks: ServiceWorkerRegistration | null = null;
-			const onControllerChange = () => {
-				if (hadController) pwaUpdateReady = true;
-				hadController = true;
-			};
 			const checkForUpdate = () => {
 				if (document.visibilityState === 'visible' && navigator.onLine) {
 					void registrationForChecks?.update().catch(() => {});
+					// A complete new version waits until the worker before it has nothing to do any more, and
+					// then says so by itself. A question now would only wake that one up again.
+					if (!registrationForChecks?.waiting) askWorkerForNews();
 				}
 			};
-			navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+			// Another version than this page is complete on the device, or the server has moved on so far
+			// that this page no longer fits it.
+			const onWorkerMessage = (event: MessageEvent) => {
+				const news = event.data?.version ?? event.data?.type;
+				// This page is the new version already; the worker before it had answered for its own.
+				if (event.data?.type === 'wabi-version' && event.data.version === pageVersion() && pwaUpdateReady === 'version' && pwaNews !== 'wabi-too-old') pwaUpdateReady = '';
+				if (pwaPutOff.has(news)) return;
+				if (event.data?.type === 'wabi-too-old' || (event.data?.type === 'wabi-version' && event.data.version !== pageVersion())) {
+					pwaUpdateReady = 'version';
+					pwaNews = news;
+				} else if (event.data?.type === 'wabi-sign-in-first' && !pwaUpdateReady) {
+					pwaUpdateReady = 'sign_in';
+					pwaNews = news;
+				}
+			};
+			navigator.serviceWorker.addEventListener('message', onWorkerMessage);
+			askWorkerForNews();
 			window.addEventListener('focus', checkForUpdate);
 			document.addEventListener('visibilitychange', checkForUpdate);
 			cleanupSwUpdate = () => {
-				navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+				navigator.serviceWorker.removeEventListener('message', onWorkerMessage);
 				window.removeEventListener('focus', checkForUpdate);
 				document.removeEventListener('visibilitychange', checkForUpdate);
 			};
+			const register = () => navigator.serviceWorker.register(`/sw.js?v=${__WABI_SW_VERSION__}`);
 			void whenPageIsQuiet().then(() => {
 				startupMark('layout:sw:register:start');
-				return navigator.serviceWorker.register(`/sw.js?v=${__WABI_SW_VERSION__}`);
+				return register();
 			}).then((registration) => {
+				goOnAfterStop(registration, () => register().then(async (next) => {
+					if (next.active && !next.installing) await next.update();
+					return next;
+				}));
 				console.log('✅ Service Worker registered:', registration);
 				registrationForChecks = registration;
-				checkForUpdate();
+				// No question to the worker here: this is often the very moment a new version gets ready.
+				void registration.update().catch(() => {});
 				startupMark('layout:sw:register:end');
 				startupMeasure('layout:sw:register', 'layout:sw:register:start', 'layout:sw:register:end');
 			}).catch((error) => {
@@ -299,6 +329,13 @@ function isLocalPreviewHost(): boolean {
 				startupMeasure('layout:relay:init', 'layout:relay:init:start', 'layout:relay:init:end');
 			});
 		});
+
+		// Shared documents somebody closed before everything in them had gone out. Not before somebody is signed in: the
+		// sign-in page has to be there quickly, and this brings a part of the app along.
+		const waitForSignIn = connected.subscribe((on) => {
+			if (on) void import('$lib/workspaces/waiting').then(({ installOutbox }) => { if (!gone && cleanupOutbox === waitForSignIn) { waitForSignIn(); cleanupOutbox = installOutbox(); } }, () => {});
+		});
+		cleanupOutbox = waitForSignIn;
 
 		// NOTE: Socket initialization is handled ONLY by +page.svelte
 		// This prevents duplicate connections when both layout and page mount
@@ -331,6 +368,8 @@ function isLocalPreviewHost(): boolean {
 		cleanupUploadKeeper?.();
 		cleanupEmojiPictures?.();
 		cleanupInlineMotion?.();
+		gone = true;
+		cleanupOutbox?.();
 		if (cleanupInstallPrompt) {
 			cleanupInstallPrompt();
 			cleanupInstallPrompt = null;
@@ -388,10 +427,10 @@ function isLocalPreviewHost(): boolean {
 	{#if pwaUpdateReady}
 		<div class="w-notice w-notice--info pwa-update" role="region" aria-label={$_('layout.update_aria')}>
 			<Icon name="refresh" />
-			<p class="w-notice__title">{$_('layout.update_title')}</p>
-			<p class="w-notice__text">{$_('layout.update_text')}</p>
+			<p class="w-notice__title">{$_(pwaUpdateReady === 'sign_in' ? 'layout.sign_in_first_title' : 'layout.update_title')}</p>
+			<p class="w-notice__text">{$_(pwaUpdateReady === 'sign_in' ? 'layout.sign_in_first_text' : 'layout.update_text')}</p>
 			<div class="w-notice__actions">
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('layout.dismiss_aria')} on:click={() => (pwaUpdateReady = false)}>{$_('layout.later')}</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('layout.dismiss_aria')} on:click={() => { pwaPutOff.add(pwaNews); pwaUpdateReady = ''; }}>{$_('layout.later')}</button>
 				<button type="button" class="w-btn w-btn--primary w-btn--sm" on:click={reloadUpdatedApp}>{$_('community_roles.reload')}</button>
 			</div>
 		</div>
