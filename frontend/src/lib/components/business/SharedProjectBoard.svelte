@@ -81,6 +81,11 @@
 	$: listed = showScrapped ? visibleTasks : trackedTasks;
 	/** Made anew with the list of people: cards that came first would keep "Member #6" otherwise. */
 	$: nameOf = (id: Parameters<typeof getAssigneeName>[0]) => getAssigneeName(id, members);
+	// A new function when the names arrive, and they can come after the cards. One written in the markup stays the same, and so did its words.
+	$: workingLabel = (todo: Pick<Todo, 'id'>): string => {
+		const task = tasks.find((item) => item.taskId === todo.id);
+		return task?.assigneeUserId != null && task.status === 'in_progress' ? $_('spb.is_working', { values: { name: nameOf(task.assigneeUserId) } }) : '';
+	};
 	$: rows = tableRows(listed, lens, query, card => card.assigneeUserId == null ? $_('kan.opt_unassigned') : getAssigneeName(card.assigneeUserId, members));
 	$: scrappedCount = visibleTasks.filter(task => task.status === 'scrapped').length;
 	$: completionPercent = trackedTasks.length ? Math.round(doneCount / trackedTasks.length * 100) : 0;
@@ -415,7 +420,7 @@
 				getAssigneeName={nameOf} {claimTask} isReadOnly={saving}
 				canClaim={(todo) => claimAllowed(currentUserId, todo.assignedTo ? Number(todo.assignedTo) : null, todo.status)}
 				getClaimLabel={(todo) => todo.assignedTo ? $_('spb.start_working') : $_('spb.claim_task')}
-				getWorkingLabel={(todo) => { const task = tasks.find(t => t.taskId===todo.id); return task?.assigneeUserId != null && task.status==='in_progress' ? $_('spb.is_working', { values: { name: nameOf(task.assigneeUserId) } }) : ''; }}
+				getWorkingLabel={workingLabel}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
 				moveTodo={(todo, status) => moveTask(todo.id, status)} />
