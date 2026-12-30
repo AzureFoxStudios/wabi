@@ -3,6 +3,7 @@ import { ComposerDraftMemory } from './composerDrafts';
 import { sendComposerBatch } from './composerSendBatch';
 import { captureDraft, settleComposerEdit, settleComposerExtra, settleComposerUpload } from './composerSendSettlement';
 import type { ComposerDraft } from './composerDraftState';
+import type { MessageEntity } from './socket-types';
 
 const attachment = () => new File(['same bytes'], 'attachment.txt', { type: 'text/plain', lastModified: 1 });
 const draft = (files: File[]): ComposerDraft => ({ text: 'caption', gifCaption: '', entities: [], files,
@@ -43,6 +44,15 @@ describe('attachment handoff settlement', () => {
     expect(settled).toMatchObject({ createAlbum: true, album: { id: 7 } });
     // Another album was chosen while the files went up.
     expect(settleComposerUpload({ ...submitted, album: null }, submitted, true)).toMatchObject({ files: [], createAlbum: true });
+  });
+
+  test('what was typed behind the caption on the way stays without it, with the places marked in it', () => {
+    const submitted = draft([attachment()]);
+    const place = (start: number, end: number) => ({ kind: 'channel', start, end, targetId: 'hall', label: '#hall' }) as unknown as MessageEntity;
+    const typed = { ...submitted, text: 'caption\nand then #hall', entities: [place(0, 7), place(17, 22)] };
+    expect(settleComposerUpload(typed, submitted, true)).toMatchObject({ files: [], text: 'and then #hall', entities: [{ start: 9, end: 14 }] });
+    // The caption was taken out of the field meanwhile: all of it is the next message.
+    expect(settleComposerUpload(typed, { ...submitted, text: '' }, true)).toMatchObject({ files: [], text: typed.text });
   });
 
   test('a pending attachment blocks the remounted editor and settles its files after acceptance', async () => {

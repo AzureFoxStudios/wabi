@@ -1,0 +1,181 @@
+import { beforeEach, describe, expect, mock, test } from 'bun:test';
+
+// The line breaks off between the files, their album and the message, and somebody presses send again.
+// What the server has already does not go up a second time, and there is one album, not one for each try.
+
+type Entry = { id: string; albumId: string; attachmentUrl: string; attachmentName: string; caption: string | null; spoiler: boolean };
+type Album = { id: string; name: string; createdBy: number; entries: Entry[] };
+let albums: Album[] = [];
+/** What went up, and what the server was asked about albums. */
+let sent: string[] = [];
+let asked: string[] = [];
+/** The requests that get no answer. `lost` ones were done all the same. */
+let dead = new Set<string>();
+let lost = new Set<string>();
+/** The key the chat uses now; null for a chat the server can read. */
+let epoch: number | null = null;
+let account = 'mira';
+
+class MediaAlbumApiError extends Error { constructor(words: string, readonly status: number) { super(words); } }
+const server = async <T>(what: string, work: () => T): Promise<T> => {
+	asked.push(what);
+	const [kind] = what.split(' ');
+	if (dead.has(kind) || dead.has(what)) throw new TypeError('Failed to fetch');
+	const done = work();
+	if (lost.has(kind)) throw new TypeError('Failed to fetch');
+	return done;
+};
+const album = (id: unknown) => {
+	const found = albums.find((one) => one.id === id);
+	if (!found) throw new MediaAlbumApiError('Album not found', 404);
+	return found;
+};
+const entry = (id: unknown, item: unknown) => album(id).entries.find((one) => one.id === item)!;
+
+const session = await import('$lib/authSession');
+mock.module('$lib/authSession', () => ({ ...session, getAuthToken: () => 'token', getStoredDbUserId: () => 1 }));
+mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => account }));
+mock.module('$lib/fileLinks/uploadLinks', () => ({ plainUploadUrl: (url: string) => url }));
+mock.module('$lib/e2ee', () => ({
+	encryptAttachmentForChannel: async (_room: string, file: File) => epoch === null ? null
+		: { file: new File(['sealed'], `${file.name}.${epoch}`), metadata: { epoch, fileId: crypto.randomUUID() } }
+}));
+mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
+mock.module('./uploadResumable', () => ({
+	UploadRefusedError: class extends Error {},
+	uploadFileResumable: async (file: File) => {
+		if (dead.has(file.name)) throw new TypeError('Failed to fetch');
+		sent.push(file.name);
+		return { fileUrl: `/uploads/${sent.length}-${file.name}`, fileName: file.name, fileSize: file.size };
+	}
+}));
+mock.module('$lib/api', () => ({
+	MediaAlbumApiError,
+	createMediaAlbum: (_token: string, wish: { name: string }) => server('make', () => {
+		const made = { id: `alb_${albums.length + 1}`, name: wish.name, createdBy: 1, entries: [] };
+		albums.push(made);
+		return made;
+	}),
+	listMediaAlbums: () => server('list', () => albums.map((one) => ({ ...one, itemCount: one.entries.length }))),
+	listMediaAlbumItems: (_token: string, id: string) => server('look', () => ({ items: [...album(id).entries] })),
+	addMediaAlbumItem: (_token: string, id: string, wish: Partial<Entry>) => server(`add ${wish.attachmentName}`, () => {
+		const added = { spoiler: false, caption: null, ...wish, id: `item_${asked.length}`, albumId: id } as Entry;
+		album(id).entries.push(added);
+		return added;
+	}),
+	setMediaAlbumItemSpoiler: (_token: string, id: string, item: string, spoiler: boolean) => server('cover', () => Object.assign(entry(id, item), { spoiler })),
+	setMediaAlbumItemWords: (_token: string, id: string, item: string, words: { caption: string | null }) => server('words', () => Object.assign(entry(id, item), { caption: words.caption })),
+	deleteMediaAlbumItem: async () => {}
+}));
+
+const { orchestrateUpload } = await import('./uploadOrchestrator');
+const { albumIsGone } = await import('./uploadFailure');
+const { photoPlaceOut } = await import('$lib/privacy/photoPlace');
+
+let files: File[] = [];
+let made: unknown[] = [];
+/** One press of send. */
+const press = (more: Record<string, unknown> = {}) => orchestrateUpload({
+	files, channelId: 'garden', channelType: 'text', dmChannelId: undefined, dmOtherDbUserId: null, authToken: 'token', messageInput: '', replyToId: undefined,
+	markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '', albumScopeType: null, albumScopeId: null, targetAlbum: null,
+	onAlbumMade: (one) => made.push(one), getCompressionMetadata: () => undefined, onProgress: () => {}, ...more
+});
+const summer = { createAlbum: true, albumName: 'Summer', albumScopeType: 'channel', albumScopeId: 'garden' };
+const pictures = (one: Album) => one.entries.map(({ attachmentUrl, caption, spoiler }) => `${attachmentUrl}${caption ? ` “${caption}”` : ''}${spoiler ? ' covered' : ''}`);
+type Sent = { fileUrl: string; attachmentEncryption?: { epoch: number; fileId: string } };
+
+beforeEach(() => {
+	files = ['lake.png', 'boat.png', 'pier.png'].map((name) => new File([name], name, { type: 'image/png' }));
+	albums = []; sent = []; asked = []; made = []; dead = new Set(); lost = new Set(); epoch = null; account = 'mira';
+	photoPlaceOut.set(true);
+});
+
+describe('send pressed again after the line broke off', () => {
+	test('what is up already stays up, and only the rest goes', async () => {
+		dead.add('pier.png');
+		await expect(press()).rejects.toThrow('fetch');
+		dead.clear();
+		const message = await press();
+		expect(sent).toEqual(['lake.png', 'boat.png', 'pier.png']);
+		expect((message.options.files as Sent[]).map(({ fileUrl }) => fileUrl)).toEqual(['/uploads/1-lake.png', '/uploads/2-boat.png', '/uploads/3-pier.png']);
+	});
+
+	test('it goes up again for another account, another room, and once photos shall lose their place', async () => {
+		files = [files[0]];
+		photoPlaceOut.set(false);
+		await press();
+		await press();
+		expect(sent).toHaveLength(1);
+		photoPlaceOut.set(true);
+		await press();
+		account = 'nora';
+		await press();
+		await press({ channelId: 'attic' });
+		expect(sent).toHaveLength(4);
+	});
+
+	test('in an encrypted chat with the key it went up with, and never when it went up readable or for an older key', async () => {
+		files = [files[0]];
+		const chat = { channelType: 'dm' };
+		await press(chat);
+		expect(sent).toEqual(['lake.png']);
+		// Encryption was turned on in between.
+		epoch = 1;
+		const first = (await press(chat)).options as Sent;
+		const again = (await press(chat)).options as Sent;
+		expect(sent).toEqual(['lake.png', 'lake.png.1']);
+		expect(again).toEqual(first);
+		epoch = 2;
+		expect((await press(chat)).options).toMatchObject({ fileUrl: '/uploads/3-lake.png.2', attachmentEncryption: { epoch: 2 } });
+	});
+});
+
+describe('the album of pictures that did not get through at once', () => {
+	test('the first try asks for nothing more than before: one album, and each picture into it', async () => {
+		expect((await press(summer)).text).toBe('Shared 3 photos in album "Summer"');
+		expect(asked).toEqual(['make', 'add lake.png', 'add boat.png', 'add pier.png']);
+		expect(made).toEqual([{ id: 'alb_1', name: 'Summer' }]);
+	});
+
+	test('one album, and each picture in it once', async () => {
+		dead = new Set(['add boat.png']);
+		await expect(press(summer)).rejects.toThrow('fetch');
+		// The message box goes on with the album it was told about. So does a try that was not told.
+		for (const targetAlbum of [made[0], null]) {
+			dead = new Set(targetAlbum ? ['add pier.png'] : []);
+			await press({ ...summer, targetAlbum }).catch(() => {});
+		}
+		expect(albums.map(pictures)).toEqual([['/uploads/1-lake.png', '/uploads/2-boat.png', '/uploads/3-pier.png']]);
+		expect(sent).toHaveLength(3);
+	});
+
+	test('the answer to the new album got lost: it is looked for before a second one is made', async () => {
+		albums = [{ id: 'alb_1', name: 'Summer', createdBy: 2, entries: [] }];
+		lost = new Set(['make']);
+		await press(summer);
+		expect(albums.map(pictures)).toEqual([[], ['/uploads/1-lake.png', '/uploads/2-boat.png', '/uploads/3-pier.png']]);
+		// Nobody could look either.
+		dead = new Set(['list']);
+		await expect(press({ ...summer, albumName: 'Autumn' })).rejects.toThrow('fetch');
+		dead.clear(); lost.clear();
+		await press({ ...summer, albumName: 'Autumn' });
+		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Summer', 0], ['Summer', 3], ['Autumn', 3]]);
+	});
+
+	test('a caption or a cover that came with the second try reaches the album too', async () => {
+		await press(summer);
+		await press({ ...summer, messageInput: 'By the lake', markAsSpoiler: true });
+		expect(albums.map(pictures)).toEqual([['/uploads/1-lake.png “By the lake” covered', '/uploads/2-boat.png “By the lake” covered', '/uploads/3-pier.png “By the lake” covered']]);
+	});
+
+	test('deleted meanwhile: a new one takes all of them, but one that somebody picked is not made again', async () => {
+		await press(summer);
+		albums = [];
+		await press(summer);
+		expect(albums.map(pictures)).toEqual([['/uploads/1-lake.png', '/uploads/2-boat.png', '/uploads/3-pier.png']]);
+		const gone = await press({ ...summer, targetAlbum: { id: 'alb_9', name: 'Trip' } }).then(() => null, (error) => error);
+		expect(albumIsGone(gone)).toBe(true);
+		expect(albums).toHaveLength(1);
+		expect(sent).toHaveLength(3);
+	});
+});

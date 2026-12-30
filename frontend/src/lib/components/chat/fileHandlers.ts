@@ -30,11 +30,13 @@ export function revokePreviewUrl(url: string): void {
 export function enforcePreviewBudget(
 	previews: FilePreview[],
 	files: File[],
-	maxImages: number
+	maxImages: number,
+	/** So many wait already. They stay, also a photo taken here that came on top: it exists nowhere else. */
+	waiting = 0
 ): { previews: FilePreview[]; files: File[]; dropped: number } {
 	let images = 0;
-	const kept = previews.filter((entry) => {
-		if (!entry.file.type.startsWith('image/') || ++images <= maxImages) return true;
+	const kept = previews.filter((entry, at) => {
+		if (!entry.file.type.startsWith('image/') || ++images <= maxImages || at < waiting) return true;
 		revokePreviewUrl(entry.preview);
 		return false;
 	});

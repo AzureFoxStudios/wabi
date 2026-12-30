@@ -206,4 +206,11 @@ describe('several pictures and videos in one message', () => {
 		expect(kept.files.map((file) => file.name)).toEqual(['v.mp4', '1.jpg', '2.jpg', 'w.mp4']);
 		expect(kept.dropped).toBe(1);
 	});
+
+	test('what waits in the card stays when more come, also a photo from the camera that is already one too many', () => {
+		const previews = ['1.jpg', '2.jpg', 'camera.jpg', 'new.jpg'].map((name) => entry(name, 'image/jpeg'));
+		const kept = enforcePreviewBudget(previews, previews.map(({ file }) => file), 2, 3);
+		expect(kept.files.map((file) => file.name)).toEqual(['1.jpg', '2.jpg', 'camera.jpg']);
+		expect(kept.dropped).toBe(1);
+	});
 });

@@ -28,6 +28,8 @@
 	export let uploadAlbumName = '';
 	export let suggestedAlbumName = '';
 	export let onAlbumUploadToggle: (checked: boolean) => void;
+	/** Somebody goes for the choice of an album. A draft that waited in its room comes back without the list. */
+	export let onAlbumsWanted: () => void = () => {};
 	export let onCancelUpload: () => void;
 	export let onRemoveFile: (file: File) => void;
 	export let albums: { id: number; name: string }[] = [];
@@ -171,7 +173,8 @@
 					<span>{$_('file_upload_preview.album_toggle')}</span>
 				</label>
 				{#if createAlbumFromUpload}
-					<div class="staged-album__fields">
+					<!-- svelte-ignore a11y_no_static_element_interactions (only loads the list of albums) -->
+					<div class="staged-album__fields" on:pointerenter={onAlbumsWanted} on:focusin={onAlbumsWanted}>
 						{#if albums.length > 0}
 							<label class="staged-field">
 								<span>{$_('context_menu.add_to_album')}</span>

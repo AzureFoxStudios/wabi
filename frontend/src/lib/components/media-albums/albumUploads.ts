@@ -11,7 +11,8 @@ export const answered = (error: unknown): boolean => {
 	return status >= 400 && status < 500;
 };
 
-interface Arrived {
+/** A file the server has, and how far it is on its way into an album. */
+export interface Arrived {
 	upload: UploadedAlbumFile;
 	/** The album that was asked to take it in. Its answer can get lost after it did. */
 	askedIn: number | null;
@@ -23,6 +24,10 @@ export interface AlbumEntryWish {
 	spoiler?: boolean;
 	/** Asked between the steps: whoever wanted this is still here, on the same server and account. */
 	isCurrent?: () => boolean;
+	/** It went up for a message already. */
+	arrived?: Arrived;
+	/** The member's Stop, while the server has no time for it. */
+	signal?: AbortSignal;
 }
 
 /** Puts files into albums. A second try sends nothing the server has already, and adds it only once. */
@@ -33,7 +38,7 @@ export function albumUploads() {
 
 	async function put(channelId: string, albumId: number, file: File, wish: AlbumEntryWish = {}): Promise<MediaAlbumItem> {
 		const isCurrent = wish.isCurrent ?? (() => true);
-		const there: Arrived = arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent, leaving.signal), askedIn: null };
+		const there: Arrived = wish.arrived ?? arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent, leaving.signal), askedIn: null };
 		arrived.set(file, there);
 		// Sending can take longer than a sign-in lasts.
 		const token = getAuthToken();
@@ -68,7 +73,7 @@ export function albumUploads() {
 				attachmentMime: wish.mime === undefined ? there.upload.mimeType : wish.mime,
 				...(wish.caption ? { caption: wish.caption } : {}),
 				...(wish.spoiler ? { spoiler: true } : {})
-			}, { isCurrent }), token, wish, entryIn);
+			}, { isCurrent, signal: wish.signal }), token, wish, entryIn);
 		} catch (error) {
 			// Look before saying that it failed.
 			const entry = answered(error) || !isCurrent() ? undefined : await entryIn(albumId).catch(() => undefined);
