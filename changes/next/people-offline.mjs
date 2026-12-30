@@ -1,4 +1,4 @@
-/** Sofia has closed the app. Her picture stays beside her words, and a click on her name opens her card. */
+/** Sofia has closed the app. The picture stays beside the words, and a click on the name opens the card. */
 export default async ({ page, open, world }) => {
 	world.online.sofia.socket.disconnect();
 	await page.reload();
