@@ -41,7 +41,7 @@
 	const others = $derived(orderedTiles.filter((tile) => !heroIds.includes(tile.id)));
 	const nameOf = (tile: RenderTile) => (tile.isLocal && tile.kind !== 'screen' ? $_('call_stage.you') : tile.label);
 	/** In the call, but nothing comes from them. */
-	const awayOf = (tile: RenderTile) => !tile.isLocal && !tile.stream;
+	const awayOf = (tile: RenderTile) => !tile.isLocal && !tile.stream && !tile.listed;
 	const mutedOf = (tile: RenderTile) => tile.kind !== 'screen' && Boolean(tile.isLocal ? $isMuted : tile.isMuted);
 </script>
 

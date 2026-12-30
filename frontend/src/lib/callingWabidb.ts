@@ -605,6 +605,13 @@ async function doConnectWabidbCall(
 				onRemoteAudioUnavailable: (fromUserId: string) => {
 					if (relay) selectRelayAudio(relay, audioSessionId, fromUserId, false);
 				},
+				...(groupMembership.tracks(targetChannelId) ? {
+					onPersonHeard: (userId: string) => {
+						void import('./calling_impl_core').then(({ handleGroupCallPersonHeard }) => {
+							if (!signal?.aborted && access()) handleGroupCallPersonHeard(targetChannelId, userId);
+						});
+					}
+				} : {}),
 				...(isDirectCall
 					? {
 						kind: 'dm' as const, peerStableUserId: peerUserId,

@@ -28,7 +28,7 @@
 
 	/** The phone dock: only Mic, Sound, More and Leave sit on the bar. */
 	export let compact: boolean = false;
-	/** One line of feedback from a dock action ("Captured frame queued for the whiteboard."). */
+	/** One line of feedback from a dock action ("Picture taken. It is going on the whiteboard now."). */
 	export let feedback: string = '';
 
 	export let isMuted: boolean = false;
