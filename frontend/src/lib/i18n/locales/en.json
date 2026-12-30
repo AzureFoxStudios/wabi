@@ -523,6 +523,7 @@
       "retrying": "Retrying…",
       "retry": "Retry"
     },
+    "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
     "pagination": {
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",
@@ -8161,6 +8162,8 @@
     "meta_title": "Wabi — talk, create, and work together",
     "meta_img_alt": "Wabi communication workspace interface",
     "update_title": "Wabi has an update",
+    "sign_in_first_title": "The server can’t be reached like this",
+    "sign_in_first_text": "Something in front of it wants to see you first, like a sign-in page. Reload to get there.",
     "update_text": "Finish or copy any unsent draft, then reload for the latest fixes.",
     "update_aria": "Wabi update available",
     "dismiss_aria": "Dismiss update notice",

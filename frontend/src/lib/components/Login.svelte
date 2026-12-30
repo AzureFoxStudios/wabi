@@ -13,7 +13,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	import { isCurrentTailcatProxy, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { describeConnectionFailure, isNetworkFailure } from '$lib/connectionDiagnostics';
-	import { accountMaker, lostAccountOfThisTab, appCanComeWhileTyping, noAnswer } from '$lib/signingIn';
+	import { accountMaker, lostAccountOfThisTab, lineIsQuick, noAnswer } from '$lib/signingIn';
 	import { brandConfig, brandName, selectBrandConfig, smallBrandLogo } from '$lib/branding';
 	import { currentSavedServer } from '$lib/savedServerStore';
 	import LaunchPanel from '$lib/components/login/LaunchPanel.svelte';
@@ -59,9 +59,9 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		if (noAnswer(err)) return t(silence);
 		return err instanceof Error ? err.message : t(otherwise);
 	}
-	const appMayCome = typeof performance === 'undefined' || appCanComeWhileTyping(performance.now());
+	const pageTookMs = typeof performance === 'undefined' ? 0 : performance.now();
 	function bringApp(): void {
-		if (appMayCome) window.__wabiFetchApp?.().catch(() => {});
+		if (lineIsQuick(pageTookMs)) window.__wabiFetchApp?.().catch(() => {});
 	}
 	let gone = false;
 	onDestroy(() => { gone = true; });
