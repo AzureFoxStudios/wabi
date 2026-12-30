@@ -143,6 +143,12 @@ describe('passing over quiet rounds', () => {
 			}
 		};
 		same(readFlowText('store F1: start 7\nstore F2: start 33\nstore X0: limit 9, start 1\nstore X1: limit 9, start 4\nstep S0\nstep S1: takes 5 rounds\nstep S2: takes 8 rounds\nsource W: 3 every 30 rounds, chance 50%\nW -> X0\nF1 -> S0: 1\nF2 -> S1: 2\nF2 -> S2: 2\nS0 -> X1: 6\nS2 -> X0: 1\nS1 -> X0: 2\nS2 -> X1: 6\nS0 -> X0: 4').doc, 'found');
+		// Full stores that pass things round while something else pushes in, and a jar that opens in the very round.
+		for (const text of [
+			'store A: start 5, limit 5\nstore B: start 5, limit 5\nsource C: 2 every 2 rounds\nA -> B\nB -> A\nC -> A',
+			'source C: 2\nstore A: limit 1\nstore B: start 3, limit 5\nC -> B\nA -> B\nB -> A\ngoal D\nrule R: when D under 3, slow C to 7%',
+			'round: 10 min\nsource Fans: 1 every 2 h\nFans -> Seen\nstore Jar: start 100, while look\nplayer Me: 8:10 Morning = look 30\nJar -> Coins: 5'
+		]) same(readFlowText(text).doc, text);
 		for (let seed = 1; seed <= 1500; seed++) {
 			const pick = seeded(seed);
 			const parts: (Partial<Part> & { id: string; kind: Part['kind'] })[] = [];

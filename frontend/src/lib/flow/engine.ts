@@ -100,7 +100,7 @@ export interface FlowNet {
 	rounds: number;
 	seed: number;
 	usesToday: boolean;
-	/** After so many rounds, every order in which steps can be first in line for room was tried. */
+	/** After so many rounds, every order in which links can be first in line was tried. */
 	turns: number;
 	/** What it costs to go through everything once. */
 	weight: number;
@@ -135,7 +135,7 @@ export interface FlowState {
 	today: Float64Array;
 	got: Float64Array;
 	grew: Int32Array;
-	/** For how many rounds nothing moved while a step only stood still because another one was first in line for the same room. Every round has another order. */
+	/** For how many rounds nothing moved while something only stood still because another one was first in line for the same room. Every round has another order. */
 	crowded: number;
 	/** What wanted to move in the last round. Something else, and every order has to be tried again. */
 	wanted: number;
@@ -168,7 +168,8 @@ export function roundsIn(doc: Pick<FlowDoc, 'round' | 'cycle'>, n: number, unit:
 	const rounds = (n * SECONDS[unit]) / seconds;
 	// Twelve months are a year and four weeks a month, whatever thirty days make of that.
 	const near = Math.round(rounds);
-	return !doc.round && near && /^(?:month|year)$/.test(UNIT_WORDS[doc.cycle.name.toLowerCase()] ?? '') && Math.abs(rounds / near - 1) < 0.1 ? near : rounds;
+	const inMonths = doc.round ? doc.round % SECONDS.month === 0 : /^(?:month|year)$/.test(UNIT_WORDS[doc.cycle.name.toLowerCase()] ?? '');
+	return near && inMonths && Math.abs(rounds / near - 1) < 0.1 ? near : rounds;
 }
 
 /** Rounds once around the clock, whatever the map counts its days as. */
@@ -276,8 +277,9 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 	}
 	net.outs = outs.map((list) => Int32Array.from(list));
 	net.ins = ins.map((list) => Int32Array.from(list));
+	// Among five links, any two, three or four of them may still want something.
 	const both = (a: number, b: number): number => (b ? both(b, a % b) : a);
-	for (const list of ins) if (list.length > 1) net.turns = Math.min(5040, (net.turns / both(net.turns, list.length)) * list.length);
+	for (let n = Math.max(1, ...ins.map((list) => list.length), ...outs.map((list) => list.length)); n > 1; n--) net.turns = Math.min(5040, (net.turns / both(net.turns, n)) * n);
 
 	// Out of a chance, a link without a share is what the others leave.
 	parts.forEach((part, i) => {
@@ -862,6 +864,8 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 				sum += wants[k];
 			}
 			if (sum <= room) continue;
+			// Who gets the last of it is another one in every round.
+			if (list.length > 1 && room > 0) s.crowded = 1;
 			const shares = shareOut(Math.max(0, room), wants, t, x.shares[list.length]);
 			for (let k = 0; k < list.length; k++) if (kind[from[list[k]]] !== STEP) lower(list[k], shares[k]);
 		}
@@ -878,6 +882,8 @@ export function quietRounds(net: FlowNet, s: FlowState): number {
 	const { speed } = scratchOf(net);
 	const inCycle = s.round % net.cycle;
 	if ((s.crowded && s.crowded <= net.turns) || (inCycle === 0 && net.cycle > 1)) return 0;
+	// Something opens or closes right now.
+	if (net.day > 1 && s.round > 0 && net.until[(s.round - 1) % net.day] === 1) return 0;
 	readRules(net, s, speed);
 	let quiet = Math.min(net.cycle > 1 ? net.cycle - inCycle : Infinity, net.day > 1 ? net.until[s.round % net.day] : Infinity);
 	for (let i = 0; i < net.parts.length; i++) {

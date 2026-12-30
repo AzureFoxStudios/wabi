@@ -1,4 +1,4 @@
-import { NUMBER, UNIT_WORDS, VALUE, percent, readCarries, readSource, readSpan, tidy, unclear, wordList, type Carries, type HowOften } from './amount';
+import { NUMBER, UNIT_WORDS, VALUE, isPlainName, percent, readCarries, readSource, readSpan, tidy, unclear, wordList, type Carries, type HowOften } from './amount';
 import { SECONDS, canGiveTo, roundsIn, roundsInDay, secondsInRound } from './engine';
 import {
 	FLOW_LIMITS, FLOW_VIEWS, PART_KINDS, emptyDoc,
@@ -20,7 +20,7 @@ import {
 export interface FlowMistake {
 	line: number;
 	/** Text key: `flow.mistake.<why>`. */
-	why: 'line' | 'word' | 'part' | 'dial' | 'link' | 'twice' | 'many' | 'long' | 'empty' | 'time' | 'short' | 'clock' | 'whole' | 'player' | 'share' | 'odds' | 'after' | 'fed' | 'place' | 'same';
+	why: 'line' | 'word' | 'part' | 'dial' | 'link' | 'twice' | 'many' | 'long' | 'empty' | 'time' | 'short' | 'uneven' | 'clock' | 'whole' | 'player' | 'share' | 'odds' | 'after' | 'fed' | 'place' | 'same';
 	what: string;
 }
 export interface FlowReading {
@@ -68,6 +68,10 @@ function unique(names: string[]): string[] {
 	return names.filter((name) => !seen.has(name.toLowerCase()) && seen.add(name.toLowerCase()));
 }
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** "12:30", "8 pm": only a map with a clock knows when that is. */
+const ON_THE_CLOCK = /\d:\d|\d\s*[ap]m\b/i;
+/** A name behind a time that is the rest of the time: "8:00 and 18:00", "9:00-12:00, 14:00-18:00". */
+const goesOn = (text: string) => !text.startsWith('"') && (ON_THE_CLOCK.test(text) || /^(?:[^\p{L}\p{N}("\p{Extended_Pictographic}]|(?:and|or|to|until|till|am|pm)\b)/iu.test(text));
 
 function num(text: string): Num {
 	return text.startsWith('{') ? called(text.slice(1, -1)) : Number(text);
@@ -129,15 +133,19 @@ export function readFlowText(source: string): FlowReading {
 		if (['title', 'about', 'round', 'length', 'cycle', 'day starts', 'seed', 'start as', 'show'].includes(word) && line.text.includes(':')) timed.push({ line: line.n, head: word, rest });
 		else later.push(line);
 	}
-	for (const { line, head, rest } of timed) {
-		if (head === 'title') doc.title = bare(rest).slice(0, 120);
+	for (const [i, { line, head, rest }] of timed.entries()) {
+		if (timed.findIndex((one) => one.head === head) < i) wrong(line, 'twice', head);
+		else if (head === 'title') doc.title = bare(rest).slice(0, 120);
 		else if (head === 'about') doc.about = bare(rest).slice(0, 600);
-		else if (head === 'seed') doc.seed = Math.floor(Number(rest)) || 1;
+		else if (head === 'seed') {
+			if (/^\d{1,9}$/.test(rest)) doc.seed = Number(rest) || 1;
+			else wrong(line, 'word', rest);
+		}
 		else if (head === 'length') length = rest;
 		else if (head === 'cycle') cycle = rest;
 		else if (head === 'round') {
 			const long = readSpan(tidy(rest));
-			if (long && long.unit !== 'round' && long.from > 0) doc.round = Math.min(SECONDS.year, Math.max(1, long.from * SECONDS[long.unit as keyof typeof SECONDS]));
+			if (long && long.unit !== 'round' && long.from > 0 && long.from === long.to) doc.round = Math.min(SECONDS.year, Math.max(1, long.from * SECONDS[long.unit as keyof typeof SECONDS]));
 			else wrong(line, 'time', rest);
 		} else if (head === 'day starts') {
 			const at = clockTime(rest);
@@ -151,6 +159,8 @@ export function readFlowText(source: string): FlowReading {
 		}
 	}
 	const clocked = doc.round > 0;
+	const start = timed.find((one) => one.head === 'day starts');
+	if (opens && !clocked) wrong(start!.line, 'clock', start!.rest);
 	const cycleWord = (word: string) => same(word, doc.cycle.name) || same(word, `${doc.cycle.name}s`);
 	/** "every fight" on a map of fights, and a month as long as the map says. A day is always a day. */
 	const unitOf = (word: string): TimeUnit | undefined => {
@@ -167,6 +177,15 @@ export function readFlowText(source: string): FlowReading {
 		if (long.from > 0 && roundsOf(long.from, long.unit) < 1) wrong(line, 'short', what);
 		return long;
 	};
+	/** Everything takes whole rounds. That is named when it makes more than a tenth of a difference. */
+	const even = (line: number, meant: number, is: number, what: string) => {
+		if (meant >= 1 && Math.abs(is / meant - 1) > 0.1) wrong(line, 'uneven', what);
+	};
+	/** A stretch between two times goes from the first one up in whole rounds. */
+	const evenSpan = (line: number, { from, to, unit }: Span, what: string) => {
+		const [least, most] = [roundsOf(from, unit), roundsOf(to, unit)];
+		if (most > least && least >= 1) even(line, most, least + Math.floor(most - least + 1e-9), what);
+	};
 	const isRound = ({ from, to, unit }: Span) => from === to && roundsOf(from, unit) === 1;
 	// A map that counts in weeks has no days to show.
 	if (clocked && doc.round <= SECONDS.day) {
@@ -177,7 +196,7 @@ export function readFlowText(source: string): FlowReading {
 	if (cycle !== null) {
 		const [name, long] = cut(tidy(cycle), ',');
 		const size = long ? readSpan(long) : null;
-		const rounds = size ? Math.max(1, Math.round(roundsOf(size.from, size.unit))) : 0;
+		const rounds = size && size.from === size.to ? Math.max(1, Math.round(roundsOf(size.from, size.unit))) : 0;
 		// "every 1 100" is no word for anybody.
 		const odd = /^\d|["{},]/.test(bare(name)) || (rounds > 1 && UNIT_WORDS[bare(name).toLowerCase()] === 'round');
 		if (odd) wrong(timed.find((one) => one.head === 'cycle')!.line, 'word', bare(name));
@@ -188,7 +207,7 @@ export function readFlowText(source: string): FlowReading {
 		// A fight or a month here is one of the map, and so is a day.
 		const long = readSpan(tidy(length), (word) => (cycleWord(word) ? 'cycle' : UNIT_WORDS[word.toLowerCase()]));
 		const { line } = timed.find((one) => one.head === 'length')!;
-		if (long && long.from > 0) {
+		if (long && long.from > 0 && long.from === long.to) {
 			doc.length = long.unit === 'cycle' ? long.from : roundsOf(long.from, long.unit) / doc.cycle.rounds;
 			times.push({ line, unit: long.unit, what: length });
 			if (doc.length * doc.cycle.rounds > FLOW_LIMITS.rounds) wrong(line, 'many');
@@ -209,7 +228,8 @@ export function readFlowText(source: string): FlowReading {
 	};
 	/** The same number twice is the whole day. */
 	const hoursOf = (text: string): [number, number] | null => {
-		const [a, b] = text.split(/\s*(?:-|–|\bto\b|\band\b)\s*/);
+		const [a, b, more] = text.split(/\s*(?:-|–|\bto\b|\band\b)\s*/);
+		if (more !== undefined) return null;
 		const from = a === undefined ? null : inDay(a);
 		const to = b === undefined ? null : inDay(b);
 		if (from === null || to === null) return null;
@@ -263,6 +283,8 @@ export function readFlowText(source: string): FlowReading {
 	const rules: { line: number; part: Part; text: string }[] = [];
 	const nameChecks: { line: number; names: string[] }[] = [];
 	const doingChecks: string[][] = [];
+	/** What a part waits for somebody to do. */
+	const waits: { line: number; names: string[] }[] = [];
 	/** Where a part, a step of the loop or a link was described. */
 	const linesOf = new Map<object, number>();
 	/** Shares at the end of a chain, until it is known which part of it is the chance. */
@@ -273,6 +295,8 @@ export function readFlowText(source: string): FlowReading {
 	const numbers: { line: number; name: string; rest: string; text: string }[] = [];
 	const rows: { line: number; name: string; rest: string; text: string }[] = [];
 	const players: { line: number; measure: Measure }[] = [];
+	/** "source Rain 2 every 3 rounds": a long name, or a line without its colon? */
+	const unsaid: { line: number; name: string }[] = [];
 	let loopOpen = false;
 
 	/** What every part can have. True when it was one of those. */
@@ -301,42 +325,57 @@ export function readFlowText(source: string): FlowReading {
 		}
 		askAbout(line, rest);
 		const often: (HowOften & { prop: string })[] = [];
+		/** The first one counts. */
+		const isNew = (key: 'during' | 'odds' | 'hours' | 'start' | 'limit' | 'kinds' | 'takes', prop: string): boolean => {
+			if (part[key] !== undefined) wrong(line, 'word', prop);
+			return part[key] === undefined;
+		};
 		for (const prop of cut(tidy(rest), ',').filter(Boolean)) {
 			if (common(part, prop)) continue;
 			let found: RegExpMatchArray | null;
 			if ((kind === 'source' || kind === 'store') && (found = prop.match(/^(?:only\s+)?while\s+(.+)$/i))) {
+				if (!isNew('during', prop)) continue;
 				part.during = unique(found[1].split(/\s+or\s+/i).map(called)).slice(0, FLOW_LIMITS.lines);
 				doingChecks.push(part.during);
+				waits.push({ line, names: [...part.during] });
 				continue;
 			}
 			if (kind === 'source') {
 				if ((found = prop.match(/^chance\s+(.+)$/i))) {
 					const odds = percent(found[1]);
-					if (odds !== null) part.odds = useOf(line, odds);
-					else wrong(line, 'word', prop);
+					if (odds === null) wrong(line, 'word', prop);
+					else if (isNew('odds', prop)) part.odds = useOf(line, odds);
 				} else if ((found = prop.match(/^(?:only\s+)?(?:between|from)\s+(.+)$/i))) {
 					const hours = hoursOf(found[1]);
 					// From midnight to midnight is always.
-					if (hours && clocked && day < 2) wrong(line, 'short', found[1]);
-					else if (hours && hours[0] !== hours[1]) part.hours = hours;
-					else if (!hours) wrong(line, 'time', found[1]);
+					if (!hours) wrong(line, !clocked && ON_THE_CLOCK.test(found[1]) ? 'clock' : 'time', found[1]);
+					else if (day < 2) wrong(line, clocked ? 'short' : 'clock', found[1]);
+					else if (hours[0] !== hours[1] && isNew('hours', prop)) part.hours = hours;
 				} else often.push({ ...readSource(prop, unitOf), prop });
 				continue;
 			} else if (kind === 'store') {
 				if ((found = prop.match(/^(starts?|limit|holds|max|at most)(?:\s+with|\s+at)?\s+(.+)$/i))) {
-					const { amount, share, wrong: unread } = readCarries(found[2], unitOf);
-					if (amount !== undefined) part[/^start/i.test(found[1]) ? 'start' : 'limit'] = wholeOf(line, amount);
-					if (amount === undefined || share !== undefined || unread) wrong(line, 'word', prop);
+					const { amount, share, every, wrong: unread } = readCarries(found[2], unitOf);
+					if (amount === undefined || share !== undefined || every || unread) wrong(line, 'word', prop);
+					const key = /^start/i.test(found[1]) ? 'start' : 'limit';
+					if (amount !== undefined && isNew(key, prop)) part[key] = wholeOf(line, amount);
+					// It begins full.
+					if (typeof part.start === 'number' && typeof part.limit === 'number' && part.start > part.limit) wrong(line, 'word', `start ${part.start}`);
 					continue;
 				}
 				if ((found = prop.match(/^(?:kinds\s+(\d+)|(\d+)\s+kinds)$/i))) {
-					part.kinds = Math.min(1000, Number(found[1] ?? found[2]));
+					if (isNew('kinds', prop)) part.kinds = Math.min(1000, Number(found[1] ?? found[2]));
 					continue;
 				}
 			} else if (kind === 'step' && (found = prop.match(/^takes\s+(.+)$/i))) {
 				const takes = timeOf(line, readSpan(found[1], unitOf), found[1]);
-				if (takes) part.takes = takes;
-				else wrong(line, 'time', found[1]);
+				if (!takes) wrong(line, 'time', found[1]);
+				else if (isNew('takes', prop)) {
+					part.takes = takes;
+					const least = roundsOf(takes.from, takes.unit);
+					even(line, least, Math.ceil(least - 1e-9), found[1]);
+					evenSpan(line, takes, found[1]);
+				}
 				continue;
 			}
 			wrong(line, 'word', prop);
@@ -346,7 +385,10 @@ export function readFlowText(source: string): FlowReading {
 		for (const said of often) {
 			if (said.wrong || (said.gives !== undefined && part.gives !== undefined) || (said.every && part.every)) wrong(line, said.wrong ?? 'word', said.prop);
 			if (said.gives !== undefined) part.gives ??= wholeOf(line, said.gives);
-			if (said.every && !part.every) part.every = timeOf(line, said.every, said.when!)!;
+			if (said.every && !part.every) {
+				part.every = timeOf(line, said.every, said.when!)!;
+				evenSpan(line, said.every, said.when!);
+			}
 			times ??= said.times;
 		}
 		if (!times || !part.every) return;
@@ -381,7 +423,8 @@ export function readFlowText(source: string): FlowReading {
 		if (!found) return tooMany(line);
 		const { dotted } = found;
 		const names = found.ends.map(called);
-		if (names.some((name) => !name)) return wrong(line, 'link', text);
+		// "A --> B" and "A ->> B" are other arrows, not a part called "A -".
+		if (names.some((name) => !name) || found.ends.some((end) => /^[-=<>.]|[-=<>]$|\s\.+$/.test(end))) return wrong(line, 'link', text);
 		const props: Partial<Link> = {};
 		// A dotted line only says something, so all of it is words.
 		const says = dotted.length > 0 && dotted.every(Boolean);
@@ -401,11 +444,19 @@ export function readFlowText(source: string): FlowReading {
 				// The second price, or the second name.
 				if (said.wrong || (said.share !== undefined && props.share !== undefined) || (said.amount !== undefined && props.amount !== undefined) || (said.share === undefined && said.amount === undefined && !all && props.thing)) wrong(line, 'word', prop);
 				if (said.share !== undefined) props.share ??= useOf(line, said.share);
+				if (said.every) times.push({ line, unit: said.every.unit, what: prop });
 				if (said.amount !== undefined && props.amount === undefined) props.amount = wholeOf(line, said.amount);
 				else if (said.amount !== undefined) continue;
 				if (said.thing) props.thing = said.thing;
 				all ||= !!said.all;
 			}
+		}
+		// "+3 coins" alone is three coins, and with "first 20" alone nobody knows what the second one costs.
+		if ((props.first !== undefined || props.more !== undefined) && props.amount === undefined) {
+			wrong(line, 'word', rest);
+			props.amount = props.first ?? props.more;
+			delete props.first;
+			delete props.more;
 		}
 		const chain: Link[] = [];
 		for (let i = 0; i + 1 < names.length; i++) {
@@ -471,7 +522,10 @@ export function readFlowText(source: string): FlowReading {
 		const [, word = '', tail = ''] = head.match(/^(\S+)\s*(.*)$/) ?? [];
 		const name = called(tail);
 		const key = word.toLowerCase();
-		if (KIND_WORDS[key]) readPart(line, KIND_WORDS[key], name, rest);
+		if (KIND_WORDS[key]) {
+			readPart(line, KIND_WORDS[key], name, rest);
+			if (!rest && /^[^"].*\s(?:every|per|takes|limit|starts?|while|when|between|chance)\s/i.test(tail)) unsaid.push({ line, name });
+		}
 		else if (key === 'dial') {
 			const dial = readDial(name, tidy(rest), (what) => wrong(line, 'word', what));
 			if (!dial) wrong(line, 'line', text);
@@ -491,13 +545,18 @@ export function readFlowText(source: string): FlowReading {
 				const [when, does = ''] = cut(visit, '=', 2);
 				const found = when.match(clocked ? /^(\d{1,2}(?!\d)(?::\d{2})?(?:\s*(?:am|pm)\b)?)\s*(.*)$/i : /^(\d+)\s*(.*)$/);
 				const at = found ? inDay(found[1]) : null;
-				const doings = cut(does, ',').filter(Boolean).map((one) => one.match(new RegExp(String.raw`^(.+?)\s+(${NUMBER})\s*([a-z]*)$`, 'i')));
-				if (at === null || doings.some((one) => !one) || !doings.length) {
+				const doings = cut(does, ',').filter(Boolean).map((one) => one.match(new RegExp(String.raw`^("[^"]*"|[^\d"]+?)\s+(${NUMBER})\s*([a-z]*)$`, 'i')));
+				if (!clocked && ON_THE_CLOCK.test(when)) {
+					wrong(line, 'clock', visit);
+					continue;
+				}
+				// "look 1 h 30 min", "cook for 30 min", "look 5 apples", "8:00 and 18:00 = look 30".
+				if (at === null || !doings.length || doings.some((one) => !one || /\s(?:for|about|around|to|until|up to|~)$/i.test(one[1]) || (one[3] && !unitOf(one[3]))) || goesOn(found![2])) {
 					wrong(line, 'time', visit);
 					continue;
 				}
-				if (clocked && day < 2) {
-					wrong(line, 'short', visit);
+				if (day < 2) {
+					wrong(line, clocked ? 'short' : 'clock', visit);
 					continue;
 				}
 				doingChecks.push(doings.map((one) => called(one![1])));
@@ -507,6 +566,7 @@ export function readFlowText(source: string): FlowReading {
 					does: doings.slice(0, FLOW_LIMITS.lines).map((one) => {
 						const rounds = roundsOf(Number(one![2]), unitOf(one![3]) ?? (clocked ? 'min' : 'round'));
 						if (rounds > 0 && rounds < 1) wrong(line, 'short', one![0]);
+						even(line, rounds, Math.round(rounds), one![0]);
 						return { doing: called(one![1]), rounds: rounds > 0 ? Math.max(1, Math.round(rounds)) : 0 };
 					})
 				});
@@ -524,7 +584,9 @@ export function readFlowText(source: string): FlowReading {
 				marking ||= !!marks;
 				(marking ? chart.marks : chart.parts).push(called(marks?.[1] ?? raw));
 			}
-			chart.parts = unique(chart.parts).slice(0, 4);
+			chart.parts = unique(chart.parts);
+			if (chart.parts.length > 4) wrong(line, 'many');
+			chart.parts = chart.parts.slice(0, 4);
 			chart.marks = unique(chart.marks).slice(0, FLOW_LIMITS.lines);
 			nameChecks.push({ line, names: chart.parts }, { line, names: chart.marks });
 			if (chart.parts.length) doc.chart = chart;
@@ -555,11 +617,15 @@ export function readFlowText(source: string): FlowReading {
 		const long = every && timeOf(line, readSpan(every[1], unitOf, true), every[1]);
 		const bars = cut(rest, ';').filter(Boolean).slice(0, 2 * FLOW_LIMITS.lines).map((bar) => {
 			const found = bar.match(/^(\S+(?:\s*(?:am|pm))?\s*(?:-|–)\s*\S+(?:\s*(?:am|pm)\b)?)\s*(.*)$/i);
-			const hours = found && hoursOf(found[1]);
+			const hours = found && !goesOn(found[2]) && hoursOf(found[1]);
 			return hours ? { from: hours[0], to: hours[1], name: bare(found[2]).slice(0, 40) } : null;
 		});
-		if (bars.length && bars.every(Boolean) && clocked && day < 2) wrong(line, 'short', rest);
-		else if (long) doc.rows.push({ name, bars: [], every: Math.max(1, Math.round(roundsOf(long.from, long.unit))) });
+		if (bars.length && bars.every(Boolean) && day < 2) wrong(line, clocked ? 'short' : 'clock', rest);
+		else if (long && long.from === long.to) {
+			const rounds = roundsOf(long.from, long.unit);
+			even(line, rounds, Math.round(rounds), every![1]);
+			doc.rows.push({ name, bars: [], every: Math.max(1, Math.round(rounds)) });
+		} else if (!clocked && ON_THE_CLOCK.test(rest)) wrong(line, 'clock', rest);
 		else if (bars.length && bars.every(Boolean)) doc.rows.push({ name, bars: bars as { from: number; to: number; name: string }[] });
 		else wrong(line, rest && !/\d/.test(rest) ? 'part' : 'time', rest || text);
 	}
@@ -579,7 +645,7 @@ export function readFlowText(source: string): FlowReading {
 	}
 	for (const { line, part, text } of rules) {
 		askAbout(line, text);
-		const rule = readRule(besideNames(text), (value) => useOf(line, value), part);
+		const rule = readRule(besideNames(text), (value) => useOf(line, value), part, (what) => wrong(line, 'word', what));
 		if (typeof rule === 'string') {
 			wrong(line, rule ? 'word' : 'line', rule || text);
 			parts.delete(part.name.toLowerCase());
@@ -627,6 +693,12 @@ export function readFlowText(source: string): FlowReading {
 			wrong(line, 'after', odds(link.share));
 			delete link.share;
 		}
+		// Only what somebody pays gets dearer.
+		if ((link.first !== undefined || link.more !== undefined) && from.kind !== 'choice' && to.kind !== 'step') {
+			wrong(line, 'word', link.first !== undefined ? `first ${value(link.first)}` : `then +${value(link.more!)}`);
+			delete link.first;
+			delete link.more;
+		}
 		if (from.kind === 'source' && to.kind !== 'step' && !link.remark && !counted.has(link)) link.all = true;
 		// Only what comes in by itself can go along whole. A store would be empty at once.
 		else if (everything.has(link)) wrong(line, 'word', 'all');
@@ -653,10 +725,17 @@ export function readFlowText(source: string): FlowReading {
 			if (known) names[i] = known.key;
 			else if (doc.doings.length < 2 * FLOW_LIMITS.lines) doc.doings.push({ key: name, says: '' });
 		});
+	// "while look and cook", "while not cook": nobody ever does that.
+	const done = new Set(doc.players.flatMap((player) => player.visits.flatMap((visit) => visit.does.map((one) => one.doing.toLowerCase()))));
+	for (const { line, names } of waits) for (const name of names) if (!done.has(name.toLowerCase())) wrong(line, 'word', name);
+	const linked = new Set(doc.links.flatMap((link) => [link.from, link.to]));
+	for (const { line, name } of unsaid) if (!linked.has(parts.get(name.toLowerCase())?.id ?? '')) wrong(line, 'word', name);
 	for (const player of doc.players) for (const visit of player.visits) for (const one of visit.does) one.doing = doc.doings.find((doing) => same(doing.key, one.doing))?.key ?? one.doing;
 	for (const { line, name, whole } of dialUses) {
 		const dial = doc.dials.find((one) => same(one.name, name));
 		if (!dial) wrong(line, 'dial', name);
+		// {Tips} of 45% would be 45 coins.
+		else if (whole && dial.unit?.startsWith('%')) wrong(line, 'word', `{${name}}`);
 		else if (whole && ![dial.value, dial.min, dial.max, dial.step].every(Number.isInteger)) {
 			wrong(dialLines.get(dial)!, 'whole', dial.name);
 			Object.assign(dial, { value: Math.round(dial.value), min: Math.floor(dial.min), max: Math.ceil(dial.max), step: Math.max(1, Math.round(dial.step)) });
@@ -723,7 +802,7 @@ export function readFlowText(source: string): FlowReading {
 		return measure as Measure;
 	}
 
-	function readRule(text: string, use: (value: Num) => Num, part: Part): Rule | string {
+	function readRule(text: string, use: (value: Num) => Num, part: Part, ask: (what: string) => void): Rule | string {
 		// Notes, places and "planned" come last and are not names of parts.
 		const props = cut(text, ',').filter(Boolean);
 		while (props.length) {
@@ -735,7 +814,7 @@ export function readFlowText(source: string): FlowReading {
 		}
 		const found = (props[0] ?? '').match(/^when\s+("[^"]*"|.+?)\s+(?:(has\s+|is\s+|gets\s+)?(over|above|more than|under|below|less than|at least)\s+|(has|reaches|gets)\s+)(.+)$/i);
 		if (!found || props.length < 2) return '';
-		const than = readSource(found[5], unitOf);
+		const than = readSource(found[5], unitOf, true);
 		if (than.gives === undefined || than.wrong || than.times !== undefined) return found[5];
 		// "gets 18 a day" starts over with every day. No other stretch of time is counted.
 		const per = than.every;
@@ -744,6 +823,10 @@ export function readFlowText(source: string): FlowReading {
 		const today = !!per || (doc.cycle.rounds > 1 && /^gets$/i.test((found[4] ?? found[2] ?? '').trim()));
 		const word = (found[3] ?? '').toLowerCase();
 		const when: Rule['when'] = /over|above|more/.test(word) ? 'over' : /under|below|less/.test(word) ? 'under' : 'has';
+		// "gets 100": in a day, or altogether?
+		if (today && !per) ask(`gets ${found[5]}`);
+		// Nothing is always there. Empty is "under 1".
+		if (than.gives === 0 && when !== 'over') return found[5];
 		const act = props.slice(1).join(', ').match(/^(?:then\s+)?(slow|stop|open)\s+(.+)$/i);
 		if (!act) return props[1];
 		let names = act[2];
@@ -761,11 +844,12 @@ export function readFlowText(source: string): FlowReading {
 
 function readDial(name: string, rest: string, wrong: (what: string) => void): Dial | null {
 	const [first, ...others] = cut(rest, ',');
-	// "5 thousand" and "1.500" would be 5 and 1 and a half.
-	const guess = [first, ...others].find((one) => /\d\.\d00\b|\d (?:hundred|thousand|million|dozen)\b/i.test(one ?? ''));
+	const guess = unclear(rest);
 	if (guess) wrong(guess);
 	const value = first?.match(new RegExp(String.raw`^(${NUMBER})\s*(.*)$`));
 	if (!name || !value) return null;
+	// "20-200 coins", "70 coins (20-200)", "1 in 6" and "5 thousand" are no unit.
+	if (value[2] && !/^"[^"]*"$/.test(value[2]) && (/^(?:hundred|thousand|million|billion|dozen|k|m|b|bn|and|or|to|in|out|of)\b|\p{N}|\{/iu.test(value[2]) || !/^[%\p{L}\p{Sc}\p{Extended_Pictographic}]/u.test(value[2]))) wrong(first);
 	let range: RegExpMatchArray | null = null;
 	let steps = 0;
 	for (const other of others.filter(Boolean)) {
@@ -900,7 +984,7 @@ export function writeFlowText(doc: FlowDoc): string {
 				if (link.share !== undefined) props.push(carries(odds(link.share), link.amount === 1 ? link.thing : undefined));
 				// Out of a source, no number means all of it.
 				if (link.all) props.push(...(link.thing ? [carries('', link.thing)] : []));
-				else if (link.amount !== 1 || (link.share === undefined && (link.thing || (kinds.get(link.from) === 'source' && kinds.get(link.to) !== 'step')))) props.push(carries(value(link.amount), link.thing));
+				else if (link.amount !== 1 || link.first !== undefined || link.more !== undefined || (link.share === undefined && (link.thing || (kinds.get(link.from) === 'source' && kinds.get(link.to) !== 'step')))) props.push(carries(value(link.amount), link.thing));
 				if (link.first !== undefined) props.push(`first ${value(link.first)}`);
 				if (link.more !== undefined) props.push(`then +${value(link.more)}`);
 			}

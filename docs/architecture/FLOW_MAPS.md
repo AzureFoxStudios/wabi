@@ -60,9 +60,13 @@ Every part can also have `planned` (drawn dashed, and readers can leave it out),
 
 ### Links
 
-Things come whole: what a source gives, amounts, prices, starts and limits have no fractions, and a slider used for one of them goes in whole steps. Shares and the number in a rule may have them. `1,500`, `1 500` and `a dozen` are numbers, and `$5` as 5 $. How often can be said the way people do: `900 euros, once a month`, `2 pills twice a day`, `5 coins/day`, `1 every other hour`. What can't be read for sure is named as a mistake, and the number in it still counts. Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or less.
+Things come whole: what a source gives, amounts, prices, starts and limits have no fractions, and a slider used for one of them goes in whole steps. Shares and the number in a rule may have them. `1,500`, `1 500` and `a dozen` are numbers, and `$5` as 5 $. How often can be said as `900 euros, once a month`, `2 pills twice a day`, `5 coins/day` or `1 every other hour`.
 
-`A -> B: 5 coins` carries at most five a round. Without a number it carries one, and out of a source all that it gives. Into a step it is what the step needs; out of a choice it is the price, and `20 coins, first 5, then +10` makes it change. In a chain such as `Rain -> Lands? -> Field: 80%` the share belongs to the part that is a chance. A share anywhere else is named as a mistake, and so is an arrow that can carry nothing, such as one out of a goal. `A ..> B: "helps"` is a dotted remark that does nothing; all of its line is words.
+Beside a number stands a plain name. Words and signs that could change the number are none: `5 or less`, `the rest`, `5 coins twice`, `1M gold` and `5 (small)` are named as mistakes, and the number that is there counts. A thing that is really called that goes in quotes: `2 "20-packs"`. This is on purpose, and new ways of saying a number should not be added: a map with a wrong number that nobody hears of is worse than a line that needs a second look.
+
+Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or less. A step, a visit and a row take whole rounds, and one that would be more than a tenth off is named. Times of the day go to the nearest round.
+
+`A -> B: 5 coins` carries at most five a round. Without a number it carries one, and out of a source all that it gives. Into a step it is what the step needs; out of a choice it is the price, and `20 coins, first 5, then +10` makes it change; anywhere else a changing price is named as a mistake. In a chain such as `Rain -> Lands? -> Field: 80%` the share belongs to the part that is a chance. A share anywhere else is named as a mistake, and so is an arrow that can carry nothing, such as one out of a goal. `A ..> B: "helps"` is a dotted remark that does nothing; all of its line is words.
 
 ### For whoever looks at it
 
@@ -83,7 +87,7 @@ Anybody can write a map into a room, and nobody's page may stand still for it. S
 
 ## A round
 
-`flow/text.ts` reads and writes the lines. How many and how often is read word by word in `amount.ts`, and the writer asks it whether a line comes back as it was. `flow/engine.ts` has the rules at the top, `whiteboard/flowSim.ts` has the ones the board needs. The same map and the same seed always give the same run, on every device.
+`flow/text.ts` reads and writes the lines. How many and how often is read in `amount.ts`, which knows only a few forms and names the rest, and the writer asks it whether a line comes back as it was. `flow/engine.ts` has the rules at the top, `whiteboard/flowSim.ts` has the ones the board needs. The same map and the same seed always give the same run, on every device.
 
 - All counts are read first, then everything moves at once. What arrives in a round can leave in the next one.
 - What nobody takes from a source is not made.

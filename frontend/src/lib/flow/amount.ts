@@ -4,8 +4,12 @@ import type { Num, Span, TimeUnit } from './types';
 // How people write how many, and how often: "5 coins", "1,500", "a dozen eggs",
 // "900 euros once a month", "2 pills twice a day", "1 in 6, 10 gems".
 //
-// It goes word by word. What it cannot be sure of it says, and keeps the number:
-// a wrong number that nobody hears of is the worst thing a map can do.
+// Only these few forms are known. Whatever else stands beside a number has to be
+// a plain name, and a word that could change the number is none: "5 or less",
+// "the rest", "5 coins twice", "5 (monthly)". Such a piece is named below the map
+// and its number still counts. So when somebody writes it in a new way, please
+// don't teach it here: a wrong number that nobody hears of is the worst thing a
+// map can do, and every new way of saying it brought some of those.
 // ---------------------------------------------------------------------------
 
 /** Nobody's word finds what every object has anyway, such as "constructor". */
@@ -17,19 +21,30 @@ export const UNIT_WORDS = wordList<TimeUnit>({
 	...all('week weeks', 'week'), ...all('month months', 'month'), ...all('year years', 'year'), ...all('round rounds', 'round')
 });
 const ADVERBS = wordList<string>({ hourly: 'hour', daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year', annually: 'year', everyday: 'day' });
-const SMALL = wordList<number>(Object.fromEntries('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ').map((word, i) => [word, i + 1])));
-const TENS = wordList<number>(Object.fromEntries('twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').map((word, i) => [word, 20 + 10 * i])));
-const BIG = wordList<number>({ hundred: 100, thousand: 1000, million: 1_000_000, dozen: 12 });
-const ORDINALS = wordList<number>(Object.fromEntries('other second third fourth fifth sixth seventh eighth ninth tenth'.split(' ').map((word, i) => [word, Math.max(2, i + 1)])));
-/** "two thirds", "a quarter". */
-const FRACTIONS = wordList<number>({ half: 2, halves: 2, ...all('third thirds', 3), ...all('quarter quarters fourth fourths', 4), ...all('fifth fifths', 5), ...all('sixth sixths', 6), ...all('eighth eighths', 8), ...all('tenth tenths', 10) });
-/** So many that nobody knows how many. */
-const VAGUE = wordList<boolean>(all('few couple several some many most much lot lots bit bunch pair pairs little part share percentage percent times double triple', true));
-/** Times that no map knows. */
-const SOMETIME = wordList<boolean>(all('night nights nightly evening evenings morning mornings afternoon afternoons weekend weekends weekday weekdays fortnight fortnights fortnightly biweekly bimonthly quarterly shift shifts season seasons payday paydays', true));
-/** "500g" is 500 g. */
-const MEASURES = 'mg|g|kg|ml|cl|dl|l|mm|cm|m|km|inch|ft|lb|lbs|oz|w|kw|kb|mb|gb|cc';
+const SMALL = wordList<number>(Object.fromEntries('one two three four five six seven eight nine ten eleven twelve'.split(' ').map((word, i) => [word, i + 1])));
+/** Words that say how many, how often or when. A name with one of them in it goes in quotes. */
+const COUNTING = wordList<boolean>(
+	all(
+		'a an the and or but not no nor none nothing any all every everything each both either neither one two three four five six seven eight nine ten eleven twelve ' +
+			'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety zero hundred hundreds thousand thousands million millions billion billions trillion trillions ' +
+			'dozen dozens k m b bn half halves quarter quarters thirds fourths fifths few couple several some many most much more less fewer max maximum minimum least total altogether only just left rest remaining remainder ' +
+			'free unlimited infinite infinity endless once twice thrice times time double triple x per for from to until till up at in on by than without within before after during while when if unless except between ' +
+			'about around roughly approximately almost nearly over under above below minus plus then ago always never sometimes often usually is are was has have gets hourly daily weekly monthly yearly annually everyday nightly ' +
+			'biweekly bimonthly fortnightly quarterly bi semi night nights evening evenings morning mornings afternoon afternoons noon midnight weekend weekends weekday weekdays fortnight fortnights shift shifts season seasons payday paydays visit ' +
+			'monday mondays tuesday tuesdays wednesday wednesdays thursday thursdays friday fridays saturday saturdays sunday sundays ' +
+			// The other languages of the app: the words of a map are English, but nobody has to know that.
+			'cada por al y o d\u00eda d\u00edas dia dias semana semanas mes meses a\u00f1o a\u00f1os hora horas minuto minutos veces vez mitad resto',
+		true
+	)
+);
+const COUNTING_THAI = /\u0e17\u0e38\u0e01|\u0e15\u0e48\u0e2d|\u0e41\u0e25\u0e30|(?:\u0e27\u0e31\u0e19|\u0e04\u0e23\u0e31\u0e49\u0e07|\u0e0a\u0e31\u0e48\u0e27\u0e42\u0e21\u0e07|\u0e2a\u0e31\u0e1b\u0e14\u0e32\u0e2b\u0e4c|\u0e40\u0e14\u0e37\u0e2d\u0e19|\u0e1b\u0e35)\u0e25\u0e30/;
+/** So many that nobody knows how many, when they come first: "a bit of coal", but not "a drill bit". */
+const VAGUE = wordList<boolean>(all('lot lots bit bits bunch pair pairs little part parts share percentage', true));
+/** "500g" is 500 g. No "5m": that is five metres to some and five million to others. */
+const MEASURES = 'mg|g|kg|ml|mL|cl|dl|l|L|mm|cm|km|inch|ft|lb|lbs|oz|W|kW|KB|MB|GB';
 const MONEY = '$\u20ac\u00a3\u00a5\u0e3f\u20b9';
+/** Letters and pictures, with nothing in them that could be a sum, a range or a remark. */
+const PLAIN = /^[\p{L}\p{Sc}\p{Extended_Pictographic}][\p{L}\p{M}\p{Extended_Pictographic}\d\u200d\ufe0f'\u2019-]*[.!?]?$/u;
 
 export const NUMBER = String.raw`\d+(?:\.\d+)?`;
 export const VALUE = String.raw`(?:${NUMBER}|\{[^{}]+\})`;
@@ -39,14 +54,14 @@ const outside = (text: string, change: (piece: string) => string) => text.split(
 
 const THOUSANDS = new RegExp(String.raw`(?<![\p{L}\d.]|\d,)(?:(\d{1,3}(?:,\d{3})+)(?![\d\p{L}]|,\d)|([1-9]\d{0,2}(?: \d{3})+)(?![\d\p{L}]|-\p{L}))`, 'gu');
 /** "2 200 g bags" are two bags, but "2 500 g" and "12 000 l water" are one number. */
-const PACKS = new RegExp(String.raw`^ (?:${MEASURES}) \p{L}`, 'iu');
+const PACKS = new RegExp(String.raw`^ (?:${MEASURES}|m) \p{L}`, 'u');
 /** "1,500" and "1 500" are one number. What stands in quotes is left alone. */
 export const asNumbers = (text: string): string =>
 	outside(text, (piece) => piece.replace(THOUSANDS, (found, _commas, spaces, at: number) => (spaces && !/ .* | 000$/.test(found) && PACKS.test(piece.slice(at + found.length)) ? found : found.replace(/[, ]/g, ''))));
-/** "33,3%", "0,5" and "1.000" mean one number to some and another one, or two, to others. */
+/** "33,3%", "0,5" and "1.500" mean one number to some and another one, or two, to others. */
 export const unclear = (text: string): string | undefined => {
 	let found: string | undefined;
-	outside(asNumbers(text), (piece) => ((found ??= piece.match(/(?<![\p{L}\d.,])[\d.,]*(?:\d,\d|[1-9]\d{0,2}(?:\.\d{3})*\.000(?!\d))[\d.,]*%?/u)?.[0]), piece));
+	outside(asNumbers(text), (piece) => ((found ??= piece.match(/(?<![\p{L}\d.,])[\d.,]*(?:\d,\d|(?<![\d.])[1-9]\d{0,2}(?:\.\d{3})+(?![\d%]))[\d.,]*%?/u)?.[0]), piece));
 	return found;
 };
 /** The same number however it is written: "$5" is 5 $, and "40 percent" is 40%, "500g" is 500 g. */
@@ -55,7 +70,7 @@ export const tidy = (text: string): string =>
 		piece
 			.replace(new RegExp(String.raw`([${MONEY}]) ?(${NUMBER})`, 'g'), '$2 $1')
 			.replace(new RegExp(String.raw`(\d)([${MONEY}])`, 'g'), '$1 $2')
-			.replace(new RegExp(String.raw`(?<![\p{L}\d.,-])(${NUMBER})(${MEASURES})(?![\p{L}\d])`, 'giu'), '$1 $2')
+			.replace(new RegExp(String.raw`(?<![\p{L}\d.,-])(${NUMBER})(${MEASURES})(?![\p{L}\d])`, 'gu'), '$1 $2')
 			.replace(/(\d|^) ?(?:percent|per cent)(?!\p{L})/giu, '$1%')
 	);
 
@@ -68,43 +83,34 @@ interface Word {
 const wordsOf = (text: string): Word[] => [...text.matchAll(/"[^"]*"|\{[^{}]*\}|[/%"{}]|[^\s"{}/%]+/g)].map((found) => ({ text: found[0], low: found[0].toLowerCase(), from: found.index, to: found.index + found[0].length }));
 const slice = (text: string, words: readonly Word[]) => (words.length ? text.slice(words[0].from, words[words.length - 1].to) : '');
 
-/** "5", "{Price}", "ten", "twenty-five", "a dozen", "two hundred and fifty": the number at `i`, and where it ends. */
+/** Whether these words can only be what something is called. */
+function isName(words: readonly Word[]): boolean {
+	return words.every(({ low, text }, i) => {
+		if (/^"[^"]*"$/.test(text)) return true;
+		const pieces = low.replace(/[.!?]$/, '').split('-');
+		return PLAIN.test(text) && !COUNTING_THAI.test(text) && !/^x\d+$/.test(low) && !(i === 0 && VAGUE[pieces[0]]) && !pieces.some((piece) => COUNTING[piece]);
+	});
+}
+/** The same for a name that stands by itself. */
+export const isPlainName = (text: string): boolean => isName(wordsOf(text));
+
+/** "5", "{Price}", "ten", "a dozen", "2 dozen": the number at `i`, and where it ends. */
 function numberAt(words: readonly Word[], i: number): { n: Num; next: number } | null {
 	const word = words[i];
 	if (!word) return null;
 	if (word.text[0] === '{') return { n: word.text.slice(1, -1).replace(/\s+/g, ' ').trim().slice(0, 80).trim(), next: i + 1 };
-	const small = (at: number): { n: number; next: number } | null => {
-		const { low = '' } = words[at] ?? {};
-		const [ten, one] = low.split('-');
-		if (TENS[ten]) {
-			if (one !== undefined) return SMALL[one]! < 10 ? { n: TENS[ten]! + SMALL[one]!, next: at + 1 } : null;
-			const after = SMALL[words[at + 1]?.low ?? ''] ?? 10;
-			return after < 10 ? { n: TENS[ten]! + after, next: at + 2 } : { n: TENS[ten]!, next: at + 1 };
-		}
-		return SMALL[low] ? { n: SMALL[low]!, next: at + 1 } : null;
-	};
-	const first = /^\d+(?:\.\d+)?$/.test(word.text) ? { n: Number(word.text), next: i + 1 } : /^an?$/.test(word.low) && BIG[words[i + 1]?.low ?? ''] ? { n: 1, next: i + 1 } : small(i);
-	if (!first) return null;
-	let { n, next } = first;
-	let sum = 0;
-	for (let big = BIG[words[next]?.low ?? '']; big; big = BIG[words[next]?.low ?? '']) {
-		n *= big;
-		next++;
-		const more = big < 100 ? null : small(words[next]?.low === 'and' ? next + 1 : next);
-		if (!more) continue;
-		if (big >= 1000) {
-			sum += n;
-			n = more.n;
-		} else n += more.n;
-		next = more.next;
-	}
-	return { n: sum + n, next };
+	const dozen = words[i + 1]?.low === 'dozen' ? 12 : 0;
+	const n = /^\d+(?:\.\d+)?$/.test(word.text) ? Number(word.text) : (SMALL[word.low] ?? (dozen && /^an?$/.test(word.low) ? 1 : undefined));
+	return n === undefined ? null : { n: n * (dozen || 1), next: i + (dozen ? 2 : 1) };
 }
+
+/** "a coin" is one, and nobody knows how many "a few" are. */
+const oneOf = (words: readonly Word[]) => (words.length > 1 && /^an?$/.test(words[0].low) && isName(words.slice(1)) ? { n: 1, next: 1 } : null);
 
 export type UnitOf = (word: string) => TimeUnit | undefined;
 const plainUnit: UnitOf = (word) => UNIT_WORDS[word.toLowerCase()];
 
-/** "10 s", "1-3 min", "a week", "half an hour", "two days"; behind "every" also "other day" and "third round". */
+/** "10 s", "1-3 min", "a week", "half an hour", "two days"; behind "every" also "other day" and "2nd day". */
 export function readSpan(text: string, unitOf: UnitOf = plainUnit, every = false): Span | null {
 	// Longer than any name of a time.
 	if (text.length > 90) return null;
@@ -121,34 +127,21 @@ export function readSpan(text: string, unitOf: UnitOf = plainUnit, every = false
 	const count = numberAt(words, 0);
 	const known = count && typeof count.n === 'number' ? of(count.n, count.n, text.slice(words[count.next]?.from ?? text.length)) : null;
 	if (known) return known;
-	const other = every && words.length > 1 ? ORDINALS[words[0].low] : undefined;
+	const other = every && words.length > 1 ? { other: 2, second: 2, third: 3 }[words[0].low] : undefined;
 	return (other && of(other, other, text.slice(words[1].from))) || of(1, 1, text.replace(/^an? /i, ''));
 }
 
-/** Takes "every 3 days", "a day", "/ h" or "daily" off the end. `anywhere`: "900 monthly salary" is a time too. */
-function takeTime(text: string, words: Word[], unitOf: UnitOf, anywhere: boolean): { left: Word[]; every?: Span; when?: string } {
+/** Takes "every 3 days", "a day", "/ h" or "daily" off the end. */
+function takeTime(text: string, words: Word[], unitOf: UnitOf): { left: Word[]; every?: Span; when?: string } {
 	for (let i = 0; i + 1 < words.length; i++) {
 		if (!/^(?:every|each|per|an?|\/)$/.test(words[i].low)) continue;
 		const when = text.slice(words[i + 1].from);
 		const every = readSpan(when, unitOf, words[i].low === 'every');
 		if (every) return { left: words.slice(0, i), every, when };
 	}
-	const adverb = anywhere ? words.findIndex((word) => ADVERBS[word.low]) : ADVERBS[words[words.length - 1]?.low ?? ''] ? words.length - 1 : -1;
-	const unit = adverb >= 0 && unitOf(ADVERBS[words[adverb].low]!);
-	return unit ? { left: words.filter((_, i) => i !== adverb), every: { from: 1, to: 1, unit }, when: words[adverb].text } : { left: words };
-}
-
-/**
- * Whether a name has something in it that is no name: a number, in digits or in words, a share, or how
- * much nobody knows. Rather one name too many asked about than a number that nobody hears of.
- */
-function isOdd(words: readonly Word[]): boolean {
-	const [first] = words;
-	return (
-		!!first &&
-		(first.text[0] === '%' || !!FRACTIONS[first.low] || !!VAGUE[first.low] || /^\d+(?:\.\d+)?[a-z]+$/.test(first.low) ||
-			words.some(({ low, text }) => /^[^\p{L}"]*\d[^\p{L}"]*$/u.test(text) || /^(?:x\d+|\d+x|times)$/.test(low) || /^(?:[{}]|"$)/.test(text) || (low !== 'one' && !!(SMALL[low] || TENS[low] || BIG[low]))))
-	);
+	const last = words[words.length - 1];
+	const unit = last && ADVERBS[last.low] && unitOf(ADVERBS[last.low]!);
+	return unit ? { left: words.slice(0, -1), every: { from: 1, to: 1, unit }, when: last.text } : { left: words };
 }
 
 export interface HowOften {
@@ -162,65 +155,51 @@ export interface HowOften {
 	wrong?: 'time' | 'word';
 }
 
-/** What a source gives, and when: one piece between two commas. Which thing it is, is up to the links. */
-export function readSource(text: string, unitOf: UnitOf = plainUnit): HowOften {
+/** What a source gives, and when: one piece between two commas. Which thing it is, is up to the links. `exact`: "about 5" is not 5. */
+export function readSource(text: string, unitOf: UnitOf = plainUnit, exact = false): HowOften {
 	const said: HowOften = {};
-	const time = takeTime(text, wordsOf(text), unitOf, true);
+	const time = takeTime(text, wordsOf(text), unitOf);
 	let left = time.left;
 	if (time.every) Object.assign(said, { every: time.every, when: time.when });
-	while (left.length > 1 && /^(?:only|about|around|roughly|maybe|just|exactly|another)$/.test(left[0].low)) left = left.slice(1);
-	const often = (word?: Word) => (word?.low === 'once' ? 1 : word?.low === 'twice' ? 2 : undefined);
-	const isTimes = (word?: Word) => word?.low === 'times' || word?.low === 'x';
-	const start = numberAt(left, 0);
-	const last = left[left.length - 1];
+	if (!exact && left.length > 1 && /^(?:only|just|about|around|roughly)$/.test(left[0].low)) left = left.slice(1);
 	if (said.every) {
-		if (often(left[0])) [said.times, left] = [often(left[0]), left.slice(1)];
-		else if (often(last)) [said.times, left] = [often(last), left.slice(0, -1)];
-		else if (start && typeof start.n === 'number' && isTimes(left[start.next])) [said.times, left] = [start.n, left.slice(start.next + 1)];
-		else if (isTimes(last)) {
-			for (let i = Math.max(0, left.length - 6); i < left.length - 1; i++) {
-				const count = numberAt(left, i);
-				if (count?.next !== left.length - 1 || typeof count.n !== 'number') continue;
-				[said.times, left] = [count.n, left.slice(0, i)];
-				break;
-			}
-		} else if (/^\d+x$/.test(last?.low ?? '')) [said.times, left] = [parseInt(last.low, 10), left.slice(0, -1)];
+		// "once a day", "3 times a day", "5x a day": before the thing or behind it.
+		const timesAt = (i: number): { times: number; next: number } | null => {
+			const low = left[i]?.low ?? '';
+			if (low === 'once' || low === 'twice') return { times: low === 'once' ? 1 : 2, next: i + 1 };
+			if (/^\d+x$/.test(low)) return { times: parseInt(low, 10), next: i + 1 };
+			const count = numberAt(left, i);
+			return count && typeof count.n === 'number' && /^(?:times|x)$/.test(left[count.next]?.low ?? '') ? { times: count.n, next: count.next + 1 } : null;
+		};
+		const first = timesAt(0);
+		const from = first ? 0 : Math.max(0, left.length - 3);
+		const last = first ? null : left.slice(from).map((_, i) => ({ at: from + i, found: timesAt(from + i) })).find(({ found }) => found?.next === left.length);
+		if (first) [said.times, left] = [first.times, left.slice(first.next)];
+		else if (last) [said.times, left] = [last.found!.times, left.slice(0, last.at)];
 	}
-	const count = numberAt(left, 0);
+	const count = numberAt(left, 0) ?? oneOf(left);
 	if (count) said.gives = count.n;
-	else if (left.length && /^an?$/.test(left[0].low)) said.gives = 1;
-	else if (left.length) said.wrong = 'word';
-	const words = left.slice(count ? count.next : 1);
-	if (isOdd(words) || words.some(({ low }) => /^(?:on|at|until|till|between|before|after|during|while|when|if|once|twice|chance)$/.test(low))) said.wrong = 'word';
-	// "every payday", "/ visit", "2 a night", "a quarter of" an hour: a time, but which?
-	const end = left.length - 1;
-	const odd = ({ low }: Word, i: number) =>
-		low === 'every' || low === 'per' || low === '/' || !!SOMETIME[low] || (low === 'each' && i < end) || (i > 0 && /^an?$/.test(low) && ((i === end - 1 && !/^(?:of|with|in|for|from|like)$/.test(left[i - 1].low)) || !!unitOf(left[i + 1]?.low ?? '')));
-	if (left.some(odd) || (end >= 0 && (/^(?:and|or|of|to|an?)$/.test(left[end].low) || (end > 0 && !!unitOf(left[end].low))))) said.wrong = 'time';
+	const name = left.slice(count?.next ?? 0);
+	// "every payday", "/ visit", "a day at noon", "5 days": a time, but which?
+	const isTime = ({ low }: Word, i: number) => /^(?:every|each|per|\/)$/.test(low) || (!!unitOf(low) && (i === name.length - 1 || /^an?$/.test(name[i - 1]?.low ?? '')));
+	if (name.some(isTime)) said.wrong = 'time';
+	else if ((left.length && !count) || !isName(name)) said.wrong = 'word';
 	return said;
 }
 
-/** "4 in 10", "1/12", "one in six", "1 out of 6", "40%", "ten percent", "two thirds of them": in percent, and where it ends. */
+/** "4 in 10", "1/12", "one in six", "1 out of 6", "40%": in percent, and where it ends. */
 function shareAt(words: readonly Word[]): { share: Num; next: number } | null {
-	const top = numberAt(words, 0) ?? (/^an?$/.test(words[0]?.low ?? '') ? { n: 1, next: 1 } : FRACTIONS[words[0]?.low ?? ''] === 2 ? { n: 1, next: 0 } : null);
+	const top = numberAt(words, 0);
 	if (!top) return null;
 	const [a, b] = [words[top.next]?.low, words[top.next + 1]?.low];
-	if (a === '%' || a === 'percent') return { share: top.n, next: top.next + 1 };
-	if (a === 'per' && b === 'cent') return { share: top.n, next: top.next + 2 };
-	if (typeof top.n !== 'number') return null;
-	const of = FRACTIONS[a ?? ''];
-	if (of) {
-		// "half", "half the time", "a third of them". "Half a coin" is something else.
-		const rest = words.slice(top.next + 1).map(({ low }) => low).join(' ');
-		return /^(?:the time|of (?:them|it|all|the time))?$/.test(rest) ? { share: Math.min(100, (top.n / of) * 100), next: words.length } : null;
-	}
+	if (a === '%') return { share: top.n, next: top.next + 1 };
 	const long = (a === 'out' && b === 'of') || (a === 'in' && b === 'every');
-	if (!long && !/^(?:in|of|\/)$/.test(a ?? '')) return null;
+	if (typeof top.n !== 'number' || (!long && !/^(?:in|of|\/)$/.test(a ?? ''))) return null;
 	const most = numberAt(words, top.next + (long ? 2 : 1));
 	return typeof most?.n === 'number' && most.n > 0 ? { share: Math.min(100, (top.n / most.n) * 100), next: most.next } : null;
 }
 
-/** "4 in 10", "40%", "{Tips}%", "{Tips}", "half": in percent. */
+/** "4 in 10", "40%", "{Tips}%", "{Tips}": in percent. */
 export function percent(text: string): Num | null {
 	const words = wordsOf(text);
 	const found = shareAt(words);
@@ -234,6 +213,8 @@ export interface Carries {
 	/** "all coins". */
 	all?: boolean;
 	thing?: string;
+	/** "5 coins a day": a time that has to be one round long. */
+	every?: Span;
 	/** Something in it that could not be read. What could is there anyway. */
 	wrong?: boolean;
 }
@@ -244,25 +225,27 @@ export function readCarries(piece: string, unitOf: UnitOf = plainUnit, isRound: 
 	// "3x swords" and "swords x3", the way games write it.
 	const text = piece.replace(/^(\d+) ?x (?=\p{L})/iu, '$1 ').replace(/^(\p{L}[^"{}]*) x ?(\d+)$/iu, '$2 $1');
 	/** The rest of the words are what it is called. In quotes that can be anything. */
-	const name = (thing: string) => {
-		if (!thing) return;
+	const name = (words: readonly Word[]) => {
+		if (!words.length) return;
+		const thing = slice(text, words);
 		const quoted = /^"[^"]*"$/.test(thing);
 		said.thing = (quoted ? thing.slice(1, -1) : thing).replace(/\s+/g, ' ').trim().slice(0, 40).trim();
-		if (!quoted && isOdd(wordsOf(thing))) said.wrong = true;
+		// "5 min" of what?
+		if (!quoted && (!isName(words) || unitOf(words[words.length - 1].low))) said.wrong = true;
 	};
 	const words = wordsOf(text);
 	const share = shareAt(words);
 	if (share) {
 		said.share = share.share;
-		name(text.slice(words[share.next]?.from ?? text.length));
+		name(words.slice(share.next));
 		return said;
 	}
-	const { left, every } = takeTime(text, words, unitOf, false);
-	const [before, last] = left.slice(-2);
-	if ((every && !isRound(every)) || (last && SOMETIME[last.low] && /^(?:every|each|per|an?|\/)$/.test(before.low))) said.wrong = true;
-	const count = numberAt(left, 0) ?? (left.length > 1 && /^an?$/.test(left[0].low) ? { n: 1, next: 1 } : null);
+	const { left, every } = takeTime(text, words, unitOf);
+	if (every) said.every = every;
+	if (every && !isRound(every)) said.wrong = true;
+	const count = numberAt(left, 0) ?? oneOf(left);
 	if (count) said.amount = count.n;
 	else if (/^(?:all|everything)$/.test(left[0]?.low ?? '')) said.all = true;
-	name(slice(text, left.slice(count ? count.next : said.all ? 1 : 0)));
+	name(left.slice(count ? count.next : said.all ? 1 : 0));
 	return said;
 }
