@@ -31,10 +31,10 @@ export async function pressCover(event: KeyboardEvent): Promise<void> {
 	if (!cover.isConnected) words.querySelector<HTMLElement>(`[data-covers="${CSS.escape(id)}"]`)?.focus();
 }
 
-/** Hidden words that nobody has opened here. */
+/** Hidden words that nobody has opened here. `tunnelDoor.ts` has it written out. */
 export const CLOSED = '.spoiler[data-spoiler="true"]:not(.revealed)';
 
-/** What stands readable in a part of a page, for a list of headings or a bookmark. */
+/** What stands readable in a part of a page, for a list of headings, a bookmark or the name of a link. */
 export function readableText(part: Element): string {
 	if (!part.querySelector(CLOSED)) return part.textContent ?? '';
 	const copy = part.cloneNode(true) as Element;

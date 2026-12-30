@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
-import { spoilerKeepsClick } from './spoilerClick';
+import { readableText, spoilerKeepsClick } from './spoilerClick';
 
 const spoiler = (tagName: string, revealed: boolean) =>
 	({ tagName, classList: { contains: (name: string) => revealed && name === 'revealed' } }) as unknown as Element;
@@ -24,6 +24,18 @@ test('a link, a mention or a button in opened words takes its own press', () => 
 		expect(spoilerKeepsClick(spoiler('SPAN', false), false, on(what))).toBe(false);
 	}
 	expect(spoilerKeepsClick(words, false, on('em'))).toBe(false);
+});
+
+test('a link is called by what stands readable on it, and the page stays as it is', () => {
+	/** A link with a cover in its words, or with that cover open. */
+	const link = (open: boolean, cover = { textContent: 'butler' }): Element => {
+		const closed = open ? [] : [cover];
+		return { get textContent() { return `Rose, the ${cover.textContent}`; }, querySelector: () => closed[0] ?? null, querySelectorAll: () => closed, cloneNode: () => link(open, { ...cover }) } as unknown as Element;
+	};
+	const shut = link(false);
+	expect(readableText(shut)).toBe('Rose, the •••');
+	expect(shut.textContent).toBe('Rose, the butler');
+	expect(readableText(link(true))).toBe('Rose, the butler');
 });
 
 test('hidden words cannot be marked, or they would take the color of a selection', () => {

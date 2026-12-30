@@ -147,6 +147,8 @@ test('a copied link pressed in the app opens here; one held with Ctrl or of anot
 	expect(await press(`https://wabi.test${work}`)).toBe(true);
 	expect(opened).toEqual(['gallery_work']);
 	expect(await press(`https://wabi.test${work}`, { ctrlKey: true })).toBe(false);
+	// Under a cover: this press opened the cover, and the next one is for the link.
+	expect(await press(`https://wabi.test${work}`, { defaultPrevented: true })).toBe(false);
 	expect(await press(`https://other.test${work}`)).toBe(false);
 	expect(await press('https://wabi.test/privacy')).toBe(false);
 	expect(opened).toEqual(['gallery_work']);

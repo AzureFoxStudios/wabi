@@ -275,7 +275,11 @@ function hookCopies(view: Window & typeof globalThis): void {
 		if (!door || !selection?.rangeCount || selection.isCollapsed) return null;
 		const box = doc.implementation.createHTMLDocument('').createElement('div');
 		box.append(selection.getRangeAt(0).cloneContents());
-		return holdsKey(box) ? { html: drawn.get!.call(box), text: withoutKey(selection.toString()) } : null;
+		if (!holdsKey(box)) return null;
+		// The browser keeps words that nobody opened out of its own copies. This one is made here.
+		// It is `CLOSED` of spoilerClick.ts, written out because every page loads this file.
+		for (const cover of box.querySelectorAll('.spoiler[data-spoiler="true"]:not(.revealed)')) cover.remove();
+		return { html: drawn.get!.call(box), text: withoutKey(selection.toString()) };
 	};
 	const onCopy = (event: ClipboardEvent) => {
 		const copy = event.defaultPrevented || isField(event.target) ? null : selected();

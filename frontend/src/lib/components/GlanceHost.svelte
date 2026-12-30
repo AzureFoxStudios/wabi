@@ -4,6 +4,7 @@
  import { onMount } from 'svelte';
  import { embedsBlocked } from '$lib/desktopEmbeds';
  import EmbedNotice from './EmbedNotice.svelte';
+ import { readableText } from './message/spoilerClick';
  import { glanceMediaKind } from '$lib/glanceTarget';
  import { glance, closeGlance, openGlance, openWebsiteGlance } from '$lib/glance';
  import { navigateToRef } from '$lib/navigateToRef';
@@ -94,7 +95,7 @@
     if (node.dataset.refKind === 'gallery_work') ref = {kind:'gallery_work',workId:id};
    }
    if (node instanceof HTMLAnchorElement) ref = forumShareNavigation(node.href, getServerUrl() || location.origin) || ref;
-   const opened = ref ? openGlance(ref) : node instanceof HTMLAnchorElement && openWebsiteGlance(node.href, node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || undefined);
+   const opened = ref ? openGlance(ref) : node instanceof HTMLAnchorElement && openWebsiteGlance(node.href, node.getAttribute('aria-label') || node.getAttribute('title') || readableText(node));
    if (opened || ref) {event.preventDefault();event.stopImmediatePropagation();}
   }
   document.addEventListener('click', intercept, true);

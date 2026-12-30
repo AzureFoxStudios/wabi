@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { CLOSED } from './components/message/spoilerClick';
 
 const kept = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -10,10 +11,16 @@ Object.defineProperty(globalThis, 'localStorage', {
 const went: string[] = [];
 class Xhr { open(_method: string, url: string, sync?: boolean) { went.push(`xhr ${url} ${sync}`); } send(body?: unknown) { went.push(`xhr body ${body}`); } get responseURL() { return ''; } }
 class Socket { constructor(readonly address: string, readonly protocols?: string) { went.push(`socket ${address}`); } send(data: unknown) { went.push(`socket data ${data}`); } get url() { return this.address; } }
-class Node_ { attributes: Record<string, string> = {}; constructor(readonly localName: string) {}
+class Node_ { attributes: Record<string, string> = {}; inside: (Node_ | string)[] = []; constructor(readonly localName: string) {}
 	setAttribute(name: string, value: string) { this.attributes[name] = value; } getAttribute(name: string) { return this.attributes[name] ?? null; }
 	setAttributeNS(_space: string, name: string, value: string) { this.attributes[name] = value; } getAttributeNS(_space: string, name: string) { return this.attributes[name] ?? null; }
-	get innerHTML() { return ''; } set innerHTML(_markup: string) {} get outerHTML() { return ''; } }
+	get innerHTML() { return this.inside.join(''); } set innerHTML(_markup: string) {} get outerHTML() { return ''; }
+	toString() { return `<${this.localName}${Object.entries(this.attributes).map(([name, value]) => ` ${name}="${value}"`).join('')}>${this.inside.join('')}`; }
+	append(parts: (Node_ | string)[]) { this.inside.push(...parts); } remove() { box.inside = box.inside.filter((one) => one !== this); }
+	querySelectorAll(what: string) { return this.inside.filter((one): one is Node_ => typeof one !== 'string' && (what === '*' || (what === CLOSED && one.attributes['data-spoiler'] === 'true'))); } }
+/** Where a copy is put together, what somebody marked for it, and what the page listens for. */
+let box: Node_, marked: { rangeCount: number; isCollapsed: boolean; getRangeAt: () => { cloneContents: () => (Node_ | string)[] }; toString: () => string };
+const heard: Record<string, (event: object) => void> = {};
 const empty = () => class { get url() { return ''; } get currentSrc() { return ''; } get value() { return ''; } };
 class Style { getPropertyValue() { return ''; } setProperty(name: string, value: string) { went.push(`style ${name} ${value}`); } }
 Object.defineProperty(globalThis, 'window', {
@@ -22,9 +29,11 @@ Object.defineProperty(globalThis, 'window', {
 		fetch: async (input: string | Request, init?: RequestInit) => { went.push(`fetch ${typeof input === 'string' ? input : `${input.method} ${input.url}`}${init?.body ? ` ${init.body}` : ''}`); return new Response('ok'); },
 		XMLHttpRequest: Xhr, WebSocket: Socket, Element: Node_, Request, Response: empty(), Attr: empty(), CSSStyleDeclaration: Style,
 		HTMLImageElement: empty(), HTMLSourceElement: empty(), HTMLMediaElement: empty(), HTMLVideoElement: empty(), HTMLTrackElement: empty(), HTMLInputElement: empty(), HTMLLinkElement: empty(),
-		document: { implementation: { createHTMLDocument: () => ({}) } }, navigator: {}, addEventListener() {}
+		document: { implementation: { createHTMLDocument: () => ({ createElement: (name: string) => (box = new Node_(name)) }) } }, navigator: {},
+		getSelection: () => marked, addEventListener: (type: string, hear: (event: object) => void) => { heard[type] = hear; }
 	}
 });
+Object.assign(globalThis, { Element: Node_, HTMLInputElement: empty(), HTMLTextAreaElement: empty() });
 
 const { closedToOthers, doorOf, forgetTunnelAddress, installTunnelDoor, keyedAttribute, keyedUrl, tunnelDoor, useDoor, withoutKey } = await import('./tunnelDoor');
 const view = window as unknown as { fetch: typeof fetch; XMLHttpRequest: typeof XMLHttpRequest; WebSocket: typeof WebSocket };
@@ -89,6 +98,17 @@ test('every way out of the page adds the key at the door and takes it off elsewh
 		`socket ws://127.0.0.1:41000/_wabi-tunnel/${KEY}/socket.io/`, `socket data ${DOOR}/a`
 	]);
 	expect(socket.url).toBe('ws://127.0.0.1:41000/socket.io/');
+});
+
+test('words that nobody opened stay out of a copy that is made here, as they do when the browser makes it', () => {
+	const picture = new Node_('img'), cover = new Node_('span');
+	picture.setAttribute('src', `${DOOR}/a.png`);
+	cover.setAttribute('data-spoiler', 'true');
+	cover.append(['the butler']);
+	marked = { rangeCount: 1, isCollapsed: false, getRangeAt: () => ({ cloneContents: () => [picture, 'it was ', cover, ' in the end'] }), toString: () => 'it was  in the end' };
+	const copied: Record<string, string> = {};
+	heard.copy({ clipboardData: { setData: (kind: string, words: string) => { copied[kind] = words; } }, preventDefault() {} });
+	expect(copied).toEqual({ 'text/html': `<img src="${DOOR}/a.png">it was  in the end`, 'text/plain': 'it was  in the end' });
 });
 
 test('nothing is sent to an old address of a tunnel, until somebody chooses it for a server', async () => {
