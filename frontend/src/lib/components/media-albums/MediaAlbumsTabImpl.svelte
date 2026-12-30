@@ -9,7 +9,8 @@
 	import { mayOfferItemRemoval } from './albumItemRemoval';
 	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { channels, currentChannel, currentUser, sendMessage } from '$lib/socket';
+	import { channels, currentChannel, currentUser, sendMessage, serverMembers, users } from '$lib/socket';
+	import { voiceMemberRole } from '$lib/voiceModerationRank';
 
 	export let variant: 'compact' | 'full' = 'compact';
 	import { getAuthToken as getSessionAuthToken } from '$lib/authSession';
@@ -261,7 +262,9 @@
 	}
 
 	function canDeleteItem(item: MediaAlbumItem, album: MediaAlbum | null): boolean {
-		return mayOfferItemRemoval(item, album?.createdBy ?? null, currentUserDbId(), canModerateAlbums());
+		return mayOfferItemRemoval(
+			item, album?.createdBy ?? null, currentUserDbId(), scopeType === 'dm' ? null : $currentUser?.highestRole, voiceMemberRole(String(item.uploadedBy), $users, $serverMembers)
+		);
 	}
 
 	/** The gallery's name for the same item, so what is open there is open here. */

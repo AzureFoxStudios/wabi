@@ -52,7 +52,7 @@ Users need a persistent, collaborative "album" surface to find media quickly and
   - `sort_order` (manual order support)
   - `uploaded_by`
   - `uploaded_at`
-  - `caption` (optional)
+  - `caption` (optional; name and caption are changed by whoever added the item and nobody else, `PUT /api/albums/{id}/items/{item_id}/words`)
   - `spoiler` (covered until somebody clicks it; set by whoever may delete the item, `PUT /api/albums/{id}/items/{item_id}/spoiler`)
 
 ## Wabi Integration Points
