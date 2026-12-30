@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { renderToString } from 'katex';
 	import {
 		boardStore,
@@ -15,7 +15,7 @@
 		layers
 	} from '$lib/whiteboard/boardStore';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
-	import { onMathPlacement, buildMathElement, type MathPlacement } from '$lib/whiteboard/tools';
+	import { alignSelection, onMathPlacement, buildMathElement, type MathPlacement } from '$lib/whiteboard/tools';
 	import { uploadWhiteboardFont, whiteboardFonts } from '$lib/whiteboard/fontAssets';
 	import Icon from './ui/Icon.svelte';
 	import Select from './ui/Select.svelte';
@@ -143,36 +143,6 @@
 		boardStore.setStyle({ fillColor: color });
 	}
 
-	function alignElements(axis: 'x' | 'y', mode: 'min' | 'center' | 'max') {
-		const sel = $selection;
-		if (sel.size < 2) return;
-		const els = $elements.filter((e) => sel.has(e.id) && !isFlowLink(e));
-		if (els.length < 2) return;
-		let ref: number;
-		if (axis === 'x') {
-			if (mode === 'min') ref = Math.min(...els.map((e) => e.x));
-			else if (mode === 'max') ref = Math.max(...els.map((e) => e.x + (e.width || 0)));
-			else ref = els.reduce((s, e) => s + e.x + (e.width || 0) / 2, 0) / els.length;
-		} else {
-			if (mode === 'min') ref = Math.min(...els.map((e) => e.y));
-			else if (mode === 'max') ref = Math.max(...els.map((e) => e.y + (e.height || 0)));
-			else ref = els.reduce((s, e) => s + e.y + (e.height || 0) / 2, 0) / els.length;
-		}
-		boardStore.asOneStep(() => {
-			for (const el of els) {
-				if (axis === 'x') {
-					if (mode === 'min') boardStore.updateElement(el.id, { x: ref });
-					else if (mode === 'max') boardStore.updateElement(el.id, { x: ref - (el.width || 0) });
-					else boardStore.updateElement(el.id, { x: ref - (el.width || 0) / 2 });
-				} else {
-					if (mode === 'min') boardStore.updateElement(el.id, { y: ref });
-					else if (mode === 'max') boardStore.updateElement(el.id, { y: ref - (el.height || 0) });
-					else boardStore.updateElement(el.id, { y: ref - (el.height || 0) / 2 });
-				}
-			}
-		});
-	}
-
 	const MATH_FONT_SIZE = 32;
 
 	let mathEditorOpen = false;
@@ -275,6 +245,9 @@
 	$: chosen = $selection.size === 1 ? $elements.find((e) => $selection.has(e.id)) : undefined;
 	$: hasFlow = $activeTool === 'flow' || isFlowNode(chosen) || isFlowLink(chosen);
 	$: if ($flowNameWanted) optionsOpen = true;
+	let rail: HTMLDivElement;
+	// The board can be slim on a wide screen too.
+	onMount(() => { if ((rail.parentElement?.clientWidth ?? Infinity) <= 560) optionsOpen = false; });
 	$: hasOptions = !readOnly && (hasInk || hasBrush || hasFlow || $selection.size >= 2 || fontPickerVisible);
 	$: activeToolLabel = tools.find((tool) => tool.id === $activeTool)?.labelKey;
 	$: dashOptions = ['solid', 'dashed', 'dotted'].map((value) => ({ value, label: $_(`wb.dash_${value}`) }));
@@ -290,7 +263,7 @@
 	const fillOf = (value: number, min: number, max: number) => `--w-range-fill: ${((value - min) / (max - min)) * 100}%`;
 </script>
 
-<div class="wb-rail" role="toolbar" aria-orientation="vertical" aria-label={$_('wb.tools_label')}>
+<div class="wb-rail" bind:this={rail} role="toolbar" aria-orientation="vertical" aria-label={$_('wb.tools_label')}>
 	{#each tools as tool}
 		<button
 			type="button"
@@ -408,22 +381,22 @@
 		{/if}
 		{#if $selection.size >= 2}
 			<div class="wb-aligns">
-				<button type="button" class="w-ibtn" title={$_('wb.align_left')} aria-label={$_('wb.align_left')} on:click={() => alignElements('x', 'min')} disabled={readOnly}>
+				<button type="button" class="w-ibtn" title={$_('wb.align_left')} aria-label={$_('wb.align_left')} on:click={() => alignSelection('x', 'min')} disabled={readOnly}>
 					<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="12" height="12" rx="1.5"/><line x1="5" y1="15" x2="15" y2="15"/></svg>
 				</button>
-				<button type="button" class="w-ibtn" title={$_('wb.align_center')} aria-label={$_('wb.align_center')} on:click={() => alignElements('x', 'center')} disabled={readOnly}>
+				<button type="button" class="w-ibtn" title={$_('wb.align_center')} aria-label={$_('wb.align_center')} on:click={() => alignSelection('x', 'center')} disabled={readOnly}>
 					<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="12" height="12" rx="1.5"/><line x1="10" y1="4" x2="10" y2="16"/></svg>
 				</button>
-				<button type="button" class="w-ibtn" title={$_('wb.align_right')} aria-label={$_('wb.align_right')} on:click={() => alignElements('x', 'max')} disabled={readOnly}>
+				<button type="button" class="w-ibtn" title={$_('wb.align_right')} aria-label={$_('wb.align_right')} on:click={() => alignSelection('x', 'max')} disabled={readOnly}>
 					<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="12" height="12" rx="1.5"/><line x1="15" y1="4" x2="5" y2="16"/></svg>
 				</button>
-				<button type="button" class="w-ibtn" title={$_('wb.align_top')} aria-label={$_('wb.align_top')} on:click={() => alignElements('y', 'min')} disabled={readOnly}>
+				<button type="button" class="w-ibtn" title={$_('wb.align_top')} aria-label={$_('wb.align_top')} on:click={() => alignSelection('y', 'min')} disabled={readOnly}>
 					<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="12" height="12" rx="1.5"/><line x1="4" y1="5" x2="16" y2="5"/></svg>
 				</button>
-				<button type="button" class="w-ibtn" title={$_('wb.align_middle')} aria-label={$_('wb.align_middle')} on:click={() => alignElements('y', 'center')} disabled={readOnly}>
+				<button type="button" class="w-ibtn" title={$_('wb.align_middle')} aria-label={$_('wb.align_middle')} on:click={() => alignSelection('y', 'center')} disabled={readOnly}>
 					<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="12" height="12" rx="1.5"/><line x1="4" y1="10" x2="16" y2="10"/></svg>
 				</button>
-				<button type="button" class="w-ibtn" title={$_('wb.align_bottom')} aria-label={$_('wb.align_bottom')} on:click={() => alignElements('y', 'max')} disabled={readOnly}>
+				<button type="button" class="w-ibtn" title={$_('wb.align_bottom')} aria-label={$_('wb.align_bottom')} on:click={() => alignSelection('y', 'max')} disabled={readOnly}>
 					<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="12" height="12" rx="1.5"/><line x1="4" y1="15" x2="16" y2="5"/></svg>
 				</button>
 			</div>
@@ -609,9 +582,10 @@
 		overflow: hidden;
 		opacity: 0;
 	}
+	/* Above the zoom. */
 	.wb-policy {
 		position: absolute;
-		inset-block-end: 12px;
+		inset-block-end: 64px;
 		inset-inline-end: 12px;
 		z-index: 20;
 		display: inline-flex;
@@ -619,6 +593,12 @@
 		gap: 6px;
 		color: var(--w-mute);
 		font: var(--w-t-caption);
+	}
+
+	@container wb (max-width: 900px) {
+		:global(.has-flow) .wb-policy {
+			inset-block-end: 120px;
+		}
 	}
 
 	.wb-math-overlay {
@@ -703,7 +683,8 @@
 			width: auto;
 			max-height: 55%;
 		}
-		.wb-policy {
+		.wb-policy,
+		:global(.has-flow) .wb-policy {
 			inset-block: 12px auto;
 		}
 	}

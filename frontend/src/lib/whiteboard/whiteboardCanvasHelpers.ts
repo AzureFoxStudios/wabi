@@ -79,7 +79,7 @@ export function createRenderLoop(
 			const bbox = getSelectionBBox(selectedEls);
 			if (bbox) {
 				renderSelectionBox(intCtx, bbox, vp);
-				const handles = getSelectionHandles(bbox, vp, 8);
+				const handles = getSelectionHandles(bbox, vp);
 				renderHandles(intCtx, handles);
 			}
 		}

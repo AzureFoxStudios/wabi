@@ -4,6 +4,7 @@ import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
 import { layerToDrawOn, resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId } from './layers';
+import { placeLine, roundFine } from './penLine';
 
 type PatchType = 'create' | 'update' | 'delete' | 'reorder' | 'replace';
 type PatchListener = (type: PatchType, payload: unknown) => void;
@@ -68,6 +69,9 @@ export interface UpdateElementOptions {
 	emitPatch?: boolean;
 }
 
+/** The drawing of a layer is kept until this differs. Two changes can come within one millisecond. */
+const laterThan = (el: BoardElement, now = Date.now()): number => Math.max(now, (el.updatedAt || 0) + 1);
+
 export function updateElement(
 	state: BoardState,
 	id: string,
@@ -86,7 +90,7 @@ export function updateElement(
 		isDirty: true
 	};
 	const layerId = partial.layerId ? resolveWhiteboardLayerId(next.layers, partial.layerId) : next.elements[idx].layerId;
-	next.elements[idx] = { ...next.elements[idx], ...partial, layerId, updatedAt: Date.now() } as BoardElement;
+	next.elements[idx] = { ...next.elements[idx], ...partial, layerId, updatedAt: laterThan(next.elements[idx]) } as BoardElement;
 	if (emitPatch && patchListener) patchListener('update', { id, changes: partial });
 	return next;
 }
@@ -126,10 +130,19 @@ export function updateElementsBatch(
 		const partial = byId.get(el.id);
 		if (!partial) continue;
 		const layerId = partial.layerId ? resolveWhiteboardLayerId(next.layers, partial.layerId) : el.layerId;
-		next.elements[i] = { ...el, ...partial, layerId, updatedAt: Date.now() } as BoardElement;
+		next.elements[i] = { ...el, ...partial, layerId, updatedAt: laterThan(el) } as BoardElement;
 		if (emitPatch && patchListener) patchListener('update', { id: el.id, changes: partial });
 	}
 	return next;
+}
+
+/** Those of them that no lock holds on the board. */
+export function mayErase({ elements, layers }: Pick<BoardState, 'elements' | 'layers'>, ids: Iterable<string>): string[] {
+	const there = new Map(elements.map((el) => [el.id, el])), on = new Map(layers.map((layer) => [layer.id, layer]));
+	return [...ids].filter((id) => {
+		const el = there.get(id), layer = el && on.get(el.layerId);
+		return el && !el.locked && !layer?.locked && !layer?.lockPixels && !layer?.lockPosition;
+	});
 }
 
 export function deleteElements(
@@ -138,7 +151,7 @@ export function deleteElements(
 	patchListener: PatchListener | null
 ): BoardState {
 	if (ids.length === 0) return state;
-	ids = ids.filter(id => { const element = state.elements.find(element => element.id === id); const layer = state.layers.find(layer => layer.id === element?.layerId); return element && !element.locked && !layer?.locked && !layer?.lockPixels && !layer?.lockPosition; });
+	ids = mayErase(state, ids);
 	if (!ids.length) return state;
 	// A link is nothing without its part, so it goes in the same step.
 	ids = [...new Set([...ids, ...flowLinksTouching(state.elements, new Set(ids)).map((link) => link.id)])];
@@ -186,56 +199,50 @@ export function reorderElement(
 	return next;
 }
 
-export function duplicateElements(
+/**
+ * New things made like these, so far away from them and on top of the layer each goes to, and they are what is selected
+ * then. A link between two of them joins the two new ones.
+ */
+function addCopies(
 	state: BoardState,
-	ids: string[],
+	from: BoardElement[],
+	dx: number,
+	dy: number,
+	layerFor: (el: BoardElement) => string,
 	patchListener: PatchListener | null
 ): BoardState {
-	const newEls: BoardElement[] = [];
-	let offset = 1;
-	const copyOf = new Map<string, string>();
-	for (const id of ids) {
-		const src = state.elements.find((e) => e.id === id);
-		if (!src || isFlowLink(src) || !layerAllowsNewContent(state.layers.find(layer => layer.id === src.layerId))) continue;
-		const maxZ = state.elements
-			.filter((element) => element.layerId === src.layerId)
-			.reduce((m, e) => Math.max(m, e.zIndex), 0);
-		const baseDup = {
-			...src,
-			id: generateElementId(),
-			x: src.x + 20,
-			y: src.y + 20,
-			zIndex: maxZ + offset,
-			layerId: resolveWhiteboardLayerId(state.layers, src.layerId),
-			updatedAt: Date.now()
-		};
-		const dup = src.type === 'stroke'
-			? ({ ...baseDup, points: src.points.map((point) => ({ ...point, x: point.x + 20, y: point.y + 20 })) } as BoardElement)
-			: (baseDup as BoardElement);
-		newEls.push(dup);
-		copyOf.set(src.id, dup.id);
-		offset++;
-	}
-	// Links between two copied parts come along and join the copies.
-	for (const link of state.elements) {
-		if (!isFlowLink(link)) continue;
-		const fromId = copyOf.get(link.fromId);
-		const toId = copyOf.get(link.toId);
-		if (!fromId || !toId || !layerAllowsNewContent(state.layers.find((layer) => layer.id === link.layerId))) continue;
-		newEls.push({ ...link, id: generateElementId(), fromId, toId, x: link.x + 20, y: link.y + 20, zIndex: link.zIndex + offset, updatedAt: Date.now() });
-	}
-	if (!newEls.length) return state;
-
-	const next: BoardState = {
-		...state,
-		elements: [...state.elements, ...newEls],
-		selection: new Set(newEls.map((e) => e.id)),
-		isDirty: true
+	const added: BoardElement[] = [], copyOf = new Map<string, string>(), top = new Map<string, number>();
+	for (const { layerId, zIndex } of state.elements) top.set(layerId, Math.max(top.get(layerId) ?? 0, zIndex));
+	const place = ({ x, y }: { x: number; y: number }) => ({ x: roundFine(x + dx), y: roundFine(y + dy) });
+	const add = (el: BoardElement, more: object = {}) => {
+		const layerId = layerFor(el);
+		if (!layerAllowsNewContent(state.layers.find((layer) => layer.id === layerId))) return;
+		const id = generateElementId(), zIndex = (top.get(layerId) ?? 0) + 1;
+		top.set(layerId, zIndex);
+		copyOf.set(el.id, id);
+		added.push({ ...el, ...place(el), id, layerId, zIndex, updatedAt: Date.now(), ...more } as BoardElement);
 	};
-	for (const el of newEls) {
-		if (patchListener) patchListener('create', el);
+	for (const el of from) if (!isFlowLink(el)) add(el, el.type === 'stroke' ? placeLine(el)(place) : {});
+	for (const link of from) {
+		if (!isFlowLink(link)) continue;
+		const fromId = copyOf.get(link.fromId), toId = copyOf.get(link.toId);
+		if (fromId && toId) add(link, { fromId, toId });
 	}
-	return next;
+	if (!added.length) return state;
+	for (const el of added) patchListener?.('create', el);
+	return { ...state, elements: [...state.elements, ...added], selection: new Set(added.map(({ id }) => id)), isDirty: true };
+}
+
+export function duplicateElements(state: BoardState, ids: string[], patchListener: PatchListener | null): BoardState {
+	// Links between two copied parts come along.
+	const from = state.elements.filter((el) => ids.includes(el.id) || isFlowLink(el)).sort((a, b) => a.zIndex - b.zIndex);
+	return addCopies(state, from, 20, 20, ({ layerId }) => resolveWhiteboardLayerId(state.layers, layerId), patchListener);
+}
+
+/** What was copied, here or on another board, on the layer this person draws on. */
+export function pasteElements(state: BoardState, from: BoardElement[], dx: number, dy: number, patchListener: PatchListener | null): BoardState {
+	const layerId = resolveWritableWhiteboardLayerId(state.layers, state.activeLayerId);
+	return addCopies(state, from, dx, dy, () => layerId, patchListener);
 }
 
 export function addElementSilent(state: BoardState, el: BoardElement): BoardState {
@@ -255,8 +262,7 @@ export function updateElementSilent(state: BoardState, id: string, partial: Part
 		...els[idx],
 		...partial,
 		layerId: partial.layerId ? resolveWhiteboardLayerId(state.layers, partial.layerId) : els[idx].layerId,
-		// The drawing of a layer is kept until this differs.
-		updatedAt: Math.max(partial.updatedAt ?? Date.now(), els[idx].updatedAt + 1)
+		updatedAt: laterThan(els[idx], partial.updatedAt)
 	} as BoardElement;
 	return { ...state, elements: els };
 }

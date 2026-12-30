@@ -1,18 +1,27 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import WhiteboardLayerThumbnail from './WhiteboardLayerThumbnail.svelte';
-	import { boardStore, layers, selection, activeLayerId } from '$lib/whiteboard/boardStore';
+	import Icon from './ui/Icon.svelte';
+	import { boardStore, layers, lookOnly, selection, activeLayerId } from '$lib/whiteboard/boardStore';
 	import { MAX_WHITEBOARD_LAYERS, sortWhiteboardLayers, WHITEBOARD_BLEND_MODES, blendModeLabel } from '$lib/whiteboard/layers';
 
 	$: stackLayers = [...sortWhiteboardLayers($layers)].reverse();
 	$: activeLayer = stackLayers.find((layer) => layer.id === $activeLayerId) || stackLayers[0] || null;
 	$: selectedCount = $selection.size;
 	$: noMore = stackLayers.length >= MAX_WHITEBOARD_LAYERS;
+	$: activeAt = stackLayers.findIndex((layer) => layer.id === activeLayer?.id);
+	$: locks = activeLayer ? [
+		{ key: 'locked', label: 'wb.lock_everything', tip: 'wb.lock_everything_tip', on: activeLayer.locked },
+		{ key: 'lockPosition', label: 'wb.lock_position', tip: 'wb.lock_position_tip', on: !!activeLayer.lockPosition },
+		{ key: 'lockPixels', label: 'wb.lock_content', tip: 'wb.lock_content_tip', on: !!activeLayer.lockPixels },
+		...(activeLayer.mode === 'raster' ? [{ key: 'lockAlpha', label: 'wb.lock_transparency', tip: 'wb.lock_transparency_tip', on: !!activeLayer.lockAlpha }] : [])
+	] : [];
 	let draggedLayerId = '';
 	let renamingLayerId = '';
 	let renameValue = '';
 
 	function startRename(layer: { id: string; name: string }) {
+		if ($lookOnly) return;
 		renamingLayerId = layer.id;
 		renameValue = layer.name;
 		queueMicrotask(() => {
@@ -22,8 +31,10 @@
 	}
 
 	function commitRename(layerId: string) {
-		const value = renameValue.trim() || 'Layer';
-		boardStore.renameLayer(layerId, value);
+		// With Escape the field goes, and tells that it lost the focus.
+		if (renamingLayerId !== layerId) return;
+		const value = renameValue.trim();
+		if (value) boardStore.renameLayer(layerId, value);
 		renamingLayerId = '';
 	}
 
@@ -33,12 +44,12 @@
 
 	function createLayer(mode: 'vector' | 'raster' = 'vector'): void {
 		if (mode === 'raster') {
-			const next = boardStore.addRasterLayer(`Paint ${stackLayers.filter((layer) => layer.mode === 'raster').length + 1}`);
+			const next = boardStore.addRasterLayer(`${$_('wb.layer_paint')} ${stackLayers.filter((layer) => layer.mode === 'raster').length + 1}`);
 			boardStore.setActiveLayerId(next.id);
 			return;
 		}
 		const next = boardStore.addLayer({
-			name: `Layer ${stackLayers.length + 1}`,
+			name: $_('wb.layer_number', { values: { number: stackLayers.length + 1 } }),
 			kind: 'content',
 			visible: true,
 			locked: false,
@@ -50,10 +61,6 @@
 
 	function selectLayer(id: string): void {
 		boardStore.setActiveLayerId(id);
-	}
-
-	function renameLayer(id: string, value: string): void {
-		boardStore.renameLayer(id, value);
 	}
 
 	function toggleLayerVisible(id: string, visible: boolean): void {
@@ -99,20 +106,20 @@
 	<header class="layer-panel-header">
 		<div>
 			<div class="layer-panel-title">{$_('wb.layers')}</div>
-			<div class="layer-panel-subtitle">{stackLayers.length} {stackLayers.length === 1 ? 'layer' : 'layers'}</div>
+			<div class="layer-panel-subtitle">{$_('wb.layer_count', { values: { count: stackLayers.length } })}</div>
 		</div>
 		<div class="layer-add-actions" role="group" aria-label={$_('wb.add_layer')}>
-			<button type="button" class="w-btn w-btn--sm" disabled={noMore} on:click={() => createLayer('vector')}>{$_('wb.add_vector')}</button>
-			<button type="button" class="w-btn w-btn--sm" disabled={noMore} on:click={() => createLayer('raster')}>{$_('wb.add_paint')}</button>
+			<button type="button" class="w-btn w-btn--sm" disabled={noMore || $lookOnly} on:click={() => createLayer('vector')}><Icon name="plus" size={14} /><span>{$_('wb.layer_vector')}</span></button>
+			<button type="button" class="w-btn w-btn--sm" disabled={noMore || $lookOnly} on:click={() => createLayer('raster')}><Icon name="plus" size={14} /><span>{$_('wb.layer_paint')}</span></button>
 		</div>
 	</header>
-	{#if noMore}<p class="layer-no-more" role="status">{$_('wb.no_more_layers', { values: { count: MAX_WHITEBOARD_LAYERS } })}</p>{/if}
+	{#if $lookOnly}<p class="layer-no-more" role="status">{$_('wb.layers_look_only')}</p>{:else if noMore}<p class="layer-no-more" role="status">{$_('wb.no_more_layers', { values: { count: MAX_WHITEBOARD_LAYERS } })}</p>{/if}
 
-	{#if activeLayer}
+	{#if activeLayer && !$lookOnly}
 		<section class="layer-inspector" aria-label={$_('wb.selected_layer')}>
 			<div class="inspector-topline">
 				<span class="inspector-name">{activeLayer.name}</span>
-				<span class="inspector-kind">{activeLayer.mode === 'raster' ? 'Paint' : 'Vector'}</span>
+				<span class="inspector-kind">{$_(activeLayer.mode === 'raster' ? 'wb.layer_paint' : 'wb.layer_vector')}</span>
 			</div>
 			<label class="inspector-row">
 				<span>{$_('wb.opacity')}</span>
@@ -127,15 +134,17 @@
 					{/each}
 				</select>
 			</label>
-			<div class="layer-locks" role="group" aria-label={$_('wb.layer_locks')}>
-                <button type="button" class="w-btn w-btn--sm" aria-pressed={!!activeLayer.lockPosition} on:click={() => boardStore.updateLayer(activeLayer.id, { lockPosition: !activeLayer.lockPosition })} title={$_('wb.lock_position_tip')}>{$_('wb.lock_position')}</button>
-                <button type="button" class="w-btn w-btn--sm" aria-pressed={!!activeLayer.lockPixels} on:click={() => boardStore.updateLayer(activeLayer.id, { lockPixels: !activeLayer.lockPixels })} title={$_('wb.lock_content_tip')}>{$_('wb.lock_content')}</button>
-                {#if activeLayer.mode === 'raster'}<button type="button" class="w-btn w-btn--sm" aria-pressed={!!activeLayer.lockAlpha} on:click={() => boardStore.updateLayer(activeLayer.id, { lockAlpha: !activeLayer.lockAlpha })} title={$_('wb.lock_transparency_tip')}>{$_('wb.lock_transparency')}</button>{/if}
-            </div>
+			<div class="inspector-row layer-locks" role="group" aria-label={$_('wb.layer_locks')}>
+				<span>{$_('wb.lock')}</span>
+				<div>
+					{#each locks as { key, label, tip, on } (key)}
+						<button type="button" class="w-btn w-btn--sm" data-lock={key} aria-pressed={on} on:click={() => boardStore.updateLayer(activeLayer.id, { [key]: !on })} title={$_(tip)}>{#if on}<Icon name="lock" size={14} />{/if}<span>{$_(label)}</span></button>
+					{/each}
+				</div>
+			</div>
 			<div class="inspector-actions">
-				<button type="button" class="w-btn w-btn--sm" aria-pressed={activeLayer.locked} on:click={() => toggleLayerLocked(activeLayer.id, !activeLayer.locked)}>{activeLayer.locked ? 'Unlock layer' : 'Lock layer'}</button>
-				<button type="button" class="w-btn w-btn--sm" on:click={() => moveLayerVisually(activeLayer.id, 'up')} title={$_('wb.bring_forward')}>↑</button>
-				<button type="button" class="w-btn w-btn--sm" on:click={() => moveLayerVisually(activeLayer.id, 'down')} title={$_('wb.send_backward')}>↓</button>
+				<button type="button" class="w-ibtn w-ibtn--sm" disabled={activeAt === 0} on:click={() => moveLayerVisually(activeLayer.id, 'up')} aria-label={$_('wb.bring_forward')} title={$_('wb.bring_forward')}><Icon name="arrowUp" size={16} /></button>
+				<button type="button" class="w-ibtn w-ibtn--sm" disabled={activeAt === stackLayers.length - 1} on:click={() => moveLayerVisually(activeLayer.id, 'down')} aria-label={$_('wb.send_backward')} title={$_('wb.send_backward')}><Icon name="arrowDown" size={16} /></button>
 				{#if selectedCount > 0}<button type="button" class="w-btn w-btn--sm" on:click={() => assignSelection(activeLayer.id)} title={$_('wb.move_selection_tip', { values: { count: selectedCount, layer: activeLayer.name } })}>{$_('wb.move_selection_here')}</button>{/if}
 				<button type="button" class="w-btn w-btn--sm w-btn--danger" on:click={() => deleteLayer(activeLayer.id)} disabled={stackLayers.length <= 1} title={$_('wb.delete_layer')}>{$_('wb.delete')}</button>
 			</div>
@@ -147,13 +156,13 @@
 				class="layer-row"
 				class:active={layer.id === $activeLayerId}
 				role="listitem"
-				draggable="true"
+				draggable={!$lookOnly}
 				on:dragstart={() => (draggedLayerId = layer.id)}
 				on:dragover|preventDefault
 				on:drop|preventDefault={() => dropLayer(layer.id)}
 			>
-				<button type="button" class="layer-select" on:click={() => selectLayer(layer.id)} aria-label={`Select ${layer.name}`}>
-					<span class="layer-row-handle" aria-hidden="true">⠿</span>
+				<button type="button" class="layer-select" on:click={() => selectLayer(layer.id)} aria-label={$_('wb.select_layer', { values: { name: layer.name } })}>
+					{#if !$lookOnly}<span class="layer-row-handle"><Icon name="grip" size={14} /></span>{/if}
 					<WhiteboardLayerThumbnail {layer} />
 				</button>
 				{#if renamingLayerId === layer.id}
@@ -169,16 +178,12 @@
 						}}
 					/>
 				{:else}
-					<button type="button" class="layer-name-btn" title={$_('wb.double_click_rename')} on:click={() => selectLayer(layer.id)} on:dblclick={() => startRename(layer)}>
+					<button type="button" class="layer-name-btn" title={$lookOnly ? layer.name : $_('wb.double_click_rename')} on:click={() => selectLayer(layer.id)} on:dblclick={() => startRename(layer)} on:keydown={(e) => { if (e.key === 'F2' && !$lookOnly) startRename(layer); }}>
 						{layer.name}
 					</button>
 				{/if}
-				<button type="button" class="layer-icon-btn" class:off={!layer.visible} on:click={() => toggleLayerVisible(layer.id, !layer.visible)} aria-label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`} title={layer.visible ? 'Hide' : 'Show'}>
-					{#if layer.visible}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 10s2.5-4 7.5-4 7.5 4 7.5 4-2.5 4-7.5 4-7.5-4-7.5-4Z"/><circle cx="10" cy="10" r="1.8"/></svg>{:else}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 4 12 12M8.3 5.2A8.6 8.6 0 0 1 10 5c5 0 7.5 5 7.5 5a12 12 0 0 1-2.1 2.6M5.4 7.1C3.5 8.2 2.5 10 2.5 10s2.5 4 7.5 4c.6 0 1.2-.1 1.7-.2"/></svg>{/if}
-				</button>
-				<button type="button" class="layer-icon-btn" class:off={!layer.locked} on:click={() => toggleLayerLocked(layer.id, !layer.locked)} aria-label={layer.locked ? `Unlock ${layer.name}` : `Lock ${layer.name}`} title={layer.locked ? 'Unlock' : 'Lock'}>
-					{#if layer.locked}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="8" width="12" height="9" rx="1.5"/><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg>{:else}<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="8" width="12" height="9" rx="1.5"/><path d="M6.5 8V6a3.5 3.5 0 0 1 5.2-3.1"/></svg>{/if}
-				</button>
+				<button type="button" class="layer-icon-btn" class:off={!layer.visible} disabled={$lookOnly} on:click={() => toggleLayerVisible(layer.id, !layer.visible)} aria-label={$_(layer.visible ? 'wb.hide_layer' : 'wb.show_layer', { values: { name: layer.name } })} title={$_(layer.visible ? 'wb.hide_layer' : 'wb.show_layer', { values: { name: layer.name } })}><Icon name={layer.visible ? 'eye' : 'eyeOff'} size={16} /></button>
+				<button type="button" class="layer-icon-btn" class:off={!layer.locked} disabled={$lookOnly} on:click={() => toggleLayerLocked(layer.id, !layer.locked)} aria-label={$_(layer.locked ? 'wb.unlock_layer' : 'wb.lock_layer', { values: { name: layer.name } })} title={$_(layer.locked ? 'wb.unlock_layer' : 'wb.lock_layer', { values: { name: layer.name } })}><Icon name={layer.locked ? 'lock' : 'lockOpen'} size={16} /></button>
 			</div>
 		{/each}
 	</div>
@@ -262,12 +267,16 @@
 		width: 52px;
 		box-sizing: border-box;
 	}
-	.layer-locks,
+	.layer-locks {
+		align-items: baseline;
+	}
+	.layer-locks div,
 	.inspector-actions {
+		display: flex;
 		flex-wrap: wrap;
 		gap: 6px;
 	}
-	:is(.layer-locks, .inspector-actions) [aria-pressed='true'] {
+	.layer-locks [aria-pressed='true'] {
 		border-color: var(--w-accent);
 		background: var(--w-raise);
 	}
@@ -304,6 +313,7 @@
 		cursor: grab;
 	}
 	.layer-row-handle {
+		display: grid;
 		color: var(--w-faint);
 	}
 	.layer-name-btn {
@@ -337,8 +347,25 @@
 	.layer-icon-btn.off {
 		color: var(--w-faint);
 	}
-	.layer-icon-btn svg {
-		width: 16px;
-		height: 16px;
+	.layer-icon-btn:disabled {
+		color: var(--w-faint);
+		cursor: default;
+	}
+	@media (max-width: 599px), (pointer: coarse) {
+		.inspector-row :is(select, .opacity-number),
+		.layer-name-input {
+			height: 44px;
+		}
+		.layer-row {
+			grid-template-columns: auto minmax(0, 1fr) 44px 44px;
+			gap: 4px;
+		}
+		.layer-icon-btn,
+		.layer-name-btn {
+			height: 44px;
+		}
+		.layer-icon-btn {
+			width: 44px;
+		}
 	}
 </style>

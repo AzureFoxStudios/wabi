@@ -1,7 +1,8 @@
 import { get } from 'svelte/store';
-import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
+import type { BatchEntry } from './boardElements';
+import type { BoardElement, Point, StrokeElement, MathElement, TextElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
-import { boardStore, type BoardStyle, type ToolType } from './boardStore';
+import { boardStore, lookOnly, type BoardStyle, type ToolType } from './boardStore';
 import {
 	pickElement,
 	hitTestElement,
@@ -9,22 +10,31 @@ import {
 	getSelectionHandles,
 	getSelectionBBox,
 	getElementBBox,
+	angleOf,
+	frameOf,
+	middleOf,
 	movableOf,
 	normalizeRect,
+	turned,
+	type Frame,
 	type HandlePosition,
 	type BBox
 } from './coords';
-import { isFlowLink, placeFlowLinks } from './flowMap';
+import { canSnap, snapTo, type Guide } from './boardSnap';
+import { placeFlowLinks } from './flowMap';
 import { createFlowTool } from './flowTool';
 import { resolveWritableWhiteboardLayerId } from './layers';
 import { beginRasterStroke, commitRasterLayer, paintRasterDab, paintRasterSegment } from './rasterLayers';
 import { measureMathElement, preloadMathElement } from './mathRender';
+import { evenLine, isSoft, placeLine, roundFine, roundFor, smoothStrokePoints, storedLine } from './penLine';
 
 // ---------------------------------------------------------------------------
 // Tool event / interaction interfaces
 // ---------------------------------------------------------------------------
 
 export interface ToolPointerEvent {
+	/** A finger. */
+	touch?: boolean;
 	boardX: number;
 	boardY: number;
 	screenX: number;
@@ -41,6 +51,8 @@ export interface ToolInteraction {
 	onPointerUp(e: ToolPointerEvent): void;
 	getPreview(): BoardElement | null;
 	getSelectionRect(): BBox | null;
+	/** What is in line with something else right now. */
+	getGuides?(): Guide[];
 }
 
 export interface ToolHandler {
@@ -80,111 +92,6 @@ function makeBase(style: BoardStyle, type: string, x: number, y: number, element
 		createdBy: '',
 		updatedAt: Date.now(),
 		locked: false
-	};
-}
-
-// ---------------------------------------------------------------------------
-// Brush helpers (pure, unit-testable)
-// ---------------------------------------------------------------------------
-
-/**
- * Map a normalized pressure value to a stroke width.
- *   width(p) = size * (minSize + (1 - minSize) * p)
- * Undefined pressure (legacy strokes, pressure-less input) renders full width.
- */
-export function strokeWidthAt(pressure: number | undefined, size: number, minSize = 0.4): number {
-	const p = typeof pressure === 'number' && Number.isFinite(pressure)
-		? Math.max(0, Math.min(1, pressure))
-		: 1;
-	return size * (minSize + (1 - minSize) * p);
-}
-
-/**
- * Smooth a raw polyline of input points into a denser, rounded polyline using
- * centripetal Catmull-Rom interpolation. Sampled ~`segments` times per input
- * segment with a `tension` scaling on the tangents (0.5 default = soft rounding).
- * Pure function: same inputs always produce the same outputs.
- */
-export function smoothStrokePoints(points: Point[], tension = 0.5, segments = 6): Point[] {
-	if (points.length === 0) return [];
-	if (points.length === 1) return [{ ...points[0] }];
-
-	const alpha = 0.5; // centripetal
-	const firstInput = points[0];
-	const result: Point[] = [{
-		...firstInput,
-		pressure: typeof firstInput.pressure === 'number' ? firstInput.pressure : 1
-	}];
-	const seg = Math.max(1, Math.round(segments));
-
-	for (let i = 0; i < points.length - 1; i++) {
-		const p0 = points[Math.max(0, i - 1)];
-		const p1 = points[i];
-		const p2 = points[i + 1];
-		const p3 = points[Math.min(points.length - 1, i + 2)];
-
-		for (let j = 1; j <= seg; j++) {
-			result.push(sampleCatmullRom(p0, p1, p2, p3, j / seg, alpha, tension));
-		}
-	}
-
-	// Force the final point to be exact so the stroke ends precisely under the cursor.
-	const lastInput = points[points.length - 1];
-	result[result.length - 1] = {
-		...lastInput,
-		pressure: typeof lastInput.pressure === 'number'
-			? lastInput.pressure
-			: interpolatePressure(points[points.length - 2], lastInput, 1)
-	};
-	return result;
-}
-
-function distanceBetween(a: Point, b: Point): number {
-	return Math.hypot(b.x - a.x, b.y - a.y);
-}
-
-function interpolatePressure(p1: Point, p2: Point, t: number): number {
-	const a = typeof p1.pressure === 'number' ? p1.pressure : 1;
-	const b = typeof p2.pressure === 'number' ? p2.pressure : 1;
-	return a + (b - a) * t;
-}
-
-/**
- * Centripetal Catmull-Rom segment evaluated in Hermite form between p1 and p2,
- * using knot intervals derived from chord length (alpha = 0.5). `tension` scales
- * the tangent vectors: 0 = classic Catmull-Rom, 1 = zero tangents (straight).
- */
-function sampleCatmullRom(p0: Point, p1: Point, p2: Point, p3: Point, t: number, alpha: number, tension: number): Point {
-	const t0 = 0;
-	const t1 = t0 + Math.pow(distanceBetween(p0, p1), alpha);
-	const t2 = t1 + Math.pow(distanceBetween(p1, p2), alpha);
-	const t3 = t2 + Math.pow(distanceBetween(p2, p3), alpha);
-
-	const delta = t2 - t1;
-	if (delta < 1e-9) return { ...p2, pressure: interpolatePressure(p1, p2, 1) };
-
-	const invT2T0 = t2 - t0 || 1;
-	const invT3T1 = t3 - t1 || 1;
-	const scale = 1 - tension;
-
-	// Tangent vectors at p1 and p2 (centripetal knot parameterization).
-	const m1x = scale * ((p2.x - p0.x) / invT2T0);
-	const m1y = scale * ((p2.y - p0.y) / invT2T0);
-	const m2x = scale * ((p3.x - p1.x) / invT3T1);
-	const m2y = scale * ((p3.y - p1.y) / invT3T1);
-
-	// Cubic Hermite basis over [t1, t2].
-	const t2_ = t * t;
-	const t3_ = t2_ * t;
-	const h00 = 2 * t3_ - 3 * t2_ + 1;
-	const h10 = t3_ - 2 * t2_ + t;
-	const h01 = -2 * t3_ + 3 * t2_;
-	const h11 = t3_ - t2_;
-
-	return {
-		x: h00 * p1.x + h10 * delta * m1x + h01 * p2.x + h11 * delta * m2x,
-		y: h00 * p1.y + h10 * delta * m1y + h01 * p2.y + h11 * delta * m2y,
-		pressure: interpolatePressure(p1, p2, t)
 	};
 }
 
@@ -239,11 +146,17 @@ export function createPenTool(): ToolHandler {
 		cursor: 'crosshair',
 		onPointerDown(e) {
 			const state = get(boardStore);
+			const { zoom } = state.viewport;
 			const base = makeBase(state.style, 'stroke', e.boardX, e.boardY, state.elements);
-			const MIN_POINT_DIST = 1.5; // thinning in board space
+			const how = { zoom, soft: isSoft(state.style) };
+			const MIN_POINT_DIST = 1.5 / Math.max(1, zoom); // thinning in board space
 			const raw: Point[] = [{ x: e.boardX, y: e.boardY, pressure: e.pressure }];
-			const smoothed = () => smoothStrokePoints(raw);
-			let preview: StrokeElement = { ...base, points: smoothed() };
+			// Drawn the way the stored line will be, so that nothing changes when the pen is lifted.
+			const smoothed = () => {
+				const points = smoothStrokePoints(raw);
+				return evenLine(points, base.strokeWidth, how) ?? { points };
+			};
+			let preview: StrokeElement = { ...base, ...smoothed() };
 
 			return {
 				onPointerMove(e) {
@@ -253,16 +166,11 @@ export function createPenTool(): ToolHandler {
 					if (dx * dx + dy * dy >= MIN_POINT_DIST * MIN_POINT_DIST) {
 						raw.push({ x: e.boardX, y: e.boardY, pressure: e.pressure });
 					}
-					preview = { ...preview, points: smoothed() };
+					preview = { ...base, ...smoothed() };
 				},
 				onPointerUp() {
-					const points = smoothStrokePoints(raw);
-					const bbox = computeStrokeBBox(points);
-					const el: StrokeElement = {
-						...base,
-						...bbox,
-						points
-					};
+					const line = storedLine(smoothStrokePoints(raw), base.strokeWidth, how);
+					const el: StrokeElement = { ...base, ...computeStrokeBBox(line.points), ...line };
 					boardStore.addElement(el);
 					preview = null as any;
 				},
@@ -282,7 +190,7 @@ function computeStrokeBBox(pts: Point[]): { x: number; y: number; width: number;
 		if (p.x > maxX) maxX = p.x;
 		if (p.y > maxY) maxY = p.y;
 	}
-	return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+	return { x: minX, y: minY, width: roundFine(maxX - minX), height: roundFine(maxY - minY) };
 }
 
 // ---------------------------------------------------------------------------
@@ -301,12 +209,27 @@ function createShapeTool(toolType: 'line' | 'rect' | 'ellipse' | 'arrow'): ToolH
 
 			const startX = e.boardX;
 			const startY = e.boardY;
-			let preview: BoardElement = { ...base };
+			const round = roundFor(state.viewport.zoom);
+			let preview: BoardElement = { ...base }, guides: Guide[] = [];
+			const snap = toolType === 'line' || toolType === 'arrow' ? null : snapTo(state.elements, state.layers, new Set(), state.viewport.zoom);
+			/** Less than this, on screen, is a click and not a drawing. */
+			const tiny = 3 / state.viewport.zoom;
+			/** The corner that is pulled. With Shift it is a square, and that stays one. */
+			const corner = (ev: ToolPointerEvent): { boardX: number; boardY: number } => {
+				guides = [];
+				if (!snap || ev.shiftKey || ev.ctrlKey) return ev;
+				const { dx, dy, guides: lines } = snap({ x: ev.boardX, y: ev.boardY, width: 0, height: 0 }, [0], [0]);
+				// It never snaps shut.
+				const wide = Math.abs(ev.boardX + dx - startX) >= tiny, high = Math.abs(ev.boardY + dy - startY) >= tiny;
+				guides = lines.filter(({ axis }) => axis === 'x' ? wide : high);
+				return { boardX: ev.boardX + (wide ? dx : 0), boardY: ev.boardY + (high ? dy : 0) };
+			};
 
 			return {
 				onPointerMove(ev) {
-					let w = ev.boardX - startX;
-					let h = ev.boardY - startY;
+					const { boardX, boardY } = corner(ev);
+					let w = boardX - startX;
+					let h = boardY - startY;
 					// Shift = constrain aspect ratio
 					if (ev.shiftKey) {
 						const size = Math.max(Math.abs(w), Math.abs(h));
@@ -321,27 +244,24 @@ function createShapeTool(toolType: 'line' | 'rect' | 'ellipse' | 'arrow'): ToolH
 					}
 				},
 				onPointerUp(ev) {
-					let w = ev.boardX - startX;
-					let h = ev.boardY - startY;
+					// Skip tiny accidental clicks
+					if (Math.abs(ev.boardX - startX) < tiny && Math.abs(ev.boardY - startY) < tiny) return;
+					const { boardX, boardY } = corner(ev);
+					let w = boardX - startX;
+					let h = boardY - startY;
 					if (ev.shiftKey) {
 						const size = Math.max(Math.abs(w), Math.abs(h));
 						w = size * Math.sign(w || 1);
 						h = size * Math.sign(h || 1);
 					}
-					// Skip tiny accidental clicks
-					if (Math.abs(w) < 3 && Math.abs(h) < 3) return;
-
-					let el: BoardElement;
-					if (toolType === 'line' || toolType === 'arrow') {
-						el = { ...base, width: w, height: h } as BoardElement;
-					} else {
-						const norm = normalizeRect(startX, startY, w, h);
-						el = { ...base, x: norm.x, y: norm.y, width: norm.width, height: norm.height } as BoardElement;
-					}
-					boardStore.addElement(el);
+					const { x, y, width, height } = toolType === 'line' || toolType === 'arrow'
+						? { x: startX, y: startY, width: w, height: h }
+						: normalizeRect(startX, startY, w, h);
+					boardStore.addElement({ ...base, x: round(x), y: round(y), width: round(width), height: round(height) } as BoardElement);
 				},
 				getPreview() { return preview; },
-				getSelectionRect() { return null; }
+				getSelectionRect() { return null; },
+				getGuides: () => guides
 			};
 		}
 	};
@@ -488,17 +408,17 @@ export function createSelectTool(): ToolHandler {
 					const vp = state.viewport;
 
 					// Check if clicking a resize/rotate handle on current selection
-					if (state.selection.size > 0) {
+					if (state.selection.size > 0 && !get(lookOnly)) {
 						const selectedEls = movableOf(state.elements).filter((el) => { const layer = state.layers.find(layer => layer.id === el.layerId); return state.selection.has(el.id) && !layer?.locked && !layer?.lockPosition && !layer?.lockPixels; });
-						const selBBox = getSelectionBBox(selectedEls);
-						if (selBBox) {
-							const handles = getSelectionHandles(selBBox, vp, 12);
-							const hitHandle = hitTestHandle(handles, e.screenX, e.screenY, 22);
+						const frame = frameOf(selectedEls);
+						if (frame) {
+							const handles = getSelectionHandles(frame, vp);
+							const hitHandle = hitTestHandle(handles, e.screenX, e.screenY, e.touch ? 44 : 22);
 							if (hitHandle) {
 								if (hitHandle.position === 'rotate') {
-									return createRotateInteraction(selectedEls, selBBox, e);
+									return createRotateInteraction(selectedEls, frame, e);
 								}
-								return createResizeInteraction(selectedEls, selBBox, hitHandle.position, e);
+								return createResizeInteraction(selectedEls, frame, hitHandle.position, e);
 							}
 						}
 					}
@@ -508,15 +428,11 @@ export function createSelectTool(): ToolHandler {
 			const hit = pickElement(state.elements, e.boardX, e.boardY, tolerance, state.layers);
 
 			if (hit) {
-				// Select and start move
-				if (!state.selection.has(hit.id)) {
-					if (e.shiftKey) {
-						boardStore.toggleSelection(hit.id);
-					} else {
-						boardStore.select([hit.id]);
-					}
-				}
-				return createMoveInteraction(e);
+				// With Shift one more, or one less.
+				const chosen = state.selection.has(hit.id);
+				if (e.shiftKey) boardStore.toggleSelection(hit.id);
+				else if (!chosen) boardStore.select([hit.id]);
+				return get(lookOnly) || (e.shiftKey && chosen) ? null : createMoveInteraction(e);
 			}
 
 			// Empty click: start rubber band selection
@@ -526,275 +442,189 @@ export function createSelectTool(): ToolHandler {
 	};
 }
 
+const lineOf = (el: BoardElement) => el.type === 'stroke' ? placeLine(el) : null;
+
+/** Everything on it is moved so far. */
+type Mover = (dx: number, dy: number) => Partial<BoardElement>;
+function moverOf(el: BoardElement): Mover {
+	const line = lineOf(el);
+	return (dx, dy) => ({ x: roundFine(el.x + dx), y: roundFine(el.y + dy), ...line?.((p) => ({ x: p.x + dx, y: p.y + dy })) }) as Partial<BoardElement>;
+}
+
+/** What of the selection can be moved. */
+function selectedToMove(): BoardElement[] {
+	const { elements, selection, layers } = get(boardStore), hidden = new Set(layers.filter(({ visible }) => visible === false).map(({ id }) => id));
+	return movableOf(elements).filter((el) => selection.has(el.id) && !el.locked && !hidden.has(el.layerId));
+}
+
+/** A step with an arrow key. `goesOn`: the key is still held, and one Undo takes back all of it. */
+export function nudgeSelection(dx: number, dy: number, goesOn: boolean): boolean {
+	const all = selectedToMove();
+	if (!all.length) return false;
+	if (!goesOn) boardStore.pushHistoryCheckpoint();
+	boardStore.updateElementsBatch(all.map((el) => ({ id: el.id, partial: moverOf(el)(dx, dy) })), { recordHistory: false });
+	return true;
+}
+
+export function alignSelection(axis: 'x' | 'y', mode: 'min' | 'center' | 'max'): void {
+	const all = selectedToMove(), part = { min: 0, center: 0.5, max: 1 }[mode];
+	if (all.length < 2) return;
+	const at = all.map((el) => { const box = getElementBBox(el); return box[axis] + part * (axis === 'x' ? box.width : box.height); });
+	const to = mode === 'min' ? Math.min(...at) : mode === 'max' ? Math.max(...at) : at.reduce((sum, one) => sum + one, 0) / at.length;
+	boardStore.updateElementsBatch(all.map((el, index) => ({ id: el.id, partial: moverOf(el)(axis === 'x' ? to - at[index] : 0, axis === 'y' ? to - at[index] : 0) })));
+}
+
+/** So far the pointer goes, on screen, before a press is a drag. A click with an unsteady hand moves nothing. */
+const STILL = 2;
+
+/** Changes the selection once per frame while the pointer moves, and all of it is one step to take back. */
+function dragging(from: ToolPointerEvent, change: (e: ToolPointerEvent) => BatchEntry[]): ToolInteraction {
+	let started = false, pending: BatchEntry[] = [], frame: number | null = null;
+	const flush = () => {
+		frame = null;
+		if (pending.length) boardStore.updateElementsBatch(pending, { recordHistory: false });
+		pending = [];
+	};
+	return {
+		onPointerMove(e) {
+			if (!started) {
+				if (Math.hypot(e.screenX - from.screenX, e.screenY - from.screenY) < STILL) return;
+				boardStore.pushHistoryCheckpoint();
+				started = true;
+			}
+			pending = change(e);
+			frame ??= requestAnimationFrame(flush);
+		},
+		onPointerUp() {
+			if (frame !== null) cancelAnimationFrame(frame);
+			flush();
+		},
+		getPreview() { return null; },
+		getSelectionRect() { return null; }
+	};
+}
+
 export function createMoveInteraction(startEvent: ToolPointerEvent): ToolInteraction {
-	let didStartMove = false;
-	let baseline: Map<string, { type: string; x: number; y: number; points: Point[] | null }> | null = null;
-	let pending: Array<{ id: string; partial: Partial<BoardElement> }> = [];
-	let rafId: number | null = null;
-
-	function flush() {
-		rafId = null;
-		if (pending.length === 0) return;
-		boardStore.updateElementsBatch(pending, { recordHistory: false });
-		pending = [];
-	}
-	function schedule() {
-		if (rafId == null) rafId = requestAnimationFrame(flush);
-	}
-
-	return {
-		onPointerMove(e) {
-			if (!didStartMove) {
-				boardStore.pushHistoryCheckpoint();
-				didStartMove = true;
-				const state = get(boardStore);
-				baseline = new Map();
-				for (const id of state.selection) {
-					const el = state.elements.find((x) => x.id === id);
-					if (!el || isFlowLink(el)) continue;
-					baseline.set(id, {
-						type: el.type,
-						x: el.x,
-						y: el.y,
-						points: el.type === 'stroke' ? el.points.map((p) => ({ ...p })) : null
-					});
-				}
-			}
-			if (!baseline) return;
-
-			const totalDx = e.boardX - startEvent.boardX;
-			const totalDy = e.boardY - startEvent.boardY;
-			if (Math.abs(totalDx) < 0.001 && Math.abs(totalDy) < 0.001) return;
-
-			pending = [];
-			for (const [id, base] of baseline) {
-				if (base.type === 'stroke' && base.points) {
-					const pts = base.points.map((p) => ({ ...p, x: p.x + totalDx, y: p.y + totalDy }));
-					pending.push({ id, partial: { x: base.x + totalDx, y: base.y + totalDy, points: pts } as Partial<BoardElement> });
-				} else {
-					pending.push({ id, partial: { x: base.x + totalDx, y: base.y + totalDy } });
-				}
-			}
-			schedule();
-		},
-		onPointerUp() {
-			if (rafId != null) {
-				cancelAnimationFrame(rafId);
-				rafId = null;
-			}
-			flush();
-		},
-		getPreview() { return null; },
-		getSelectionRect() { return null; }
-	};
+	const { elements, layers, selection, viewport: { zoom } } = get(boardStore), round = roundFor(zoom);
+	const moved = selectedToMove(), all = moved.map((el) => ({ id: el.id, move: moverOf(el) }));
+	// With Ctrl it goes anywhere.
+	const box = moved.some(canSnap) ? getSelectionBBox(moved) : null, snap = box && snapTo(elements, layers, selection, zoom);
+	let guides: Guide[] = [];
+	const drag = dragging(startEvent, (e) => {
+		let dx = round(e.boardX - startEvent.boardX), dy = round(e.boardY - startEvent.boardY);
+		guides = [];
+		if (box && snap && !e.ctrlKey) {
+			const snapped = snap({ ...box, x: box.x + dx, y: box.y + dy });
+			[dx, dy, guides] = [dx + snapped.dx, dy + snapped.dy, snapped.guides];
+		}
+		return all.map(({ id, move }) => ({ id, partial: move(dx, dy) }));
+	});
+	return { ...drag, getGuides: () => guides };
 }
 
-function createResizeInteraction(
-	selectedEls: BoardElement[],
-	origBBox: BBox,
-	handle: HandlePosition,
-	startEvent: ToolPointerEvent
-): ToolInteraction {
-	const startBX = startEvent.boardX;
-	const startBY = startEvent.boardY;
-	const origX = origBBox.x;
-	const origY = origBBox.y;
-	const origW = origBBox.width;
-	const origH = origBBox.height;
-	let didStartResize = false;
+/** Letters do not stretch. They get larger and smaller, with their box. */
+const LETTERS: ReadonlySet<string> = new Set(['text', 'code', 'math']);
+/** Nothing gets smaller than this by its handles. */
+const LEAST_SIZE = 8;
+/** And letters not smaller than this. */
+const LEAST_LETTERS = 4;
+const letterSize = (el: BoardElement): number => (el as TextElement).fontSize || (el.type === 'code' ? 13 : 16);
 
-	// Snapshot original positions relative to selection bbox
-	const origPositions = selectedEls.map((el) => ({
-		id: el.id,
-		type: el.type,
-		originalX: el.x,
-		originalY: el.y,
-		originalWidth: el.width,
-		originalHeight: el.height,
-		originalPoints:
-			el.type === 'stroke' ? el.points.map((point) => ({ ...point })) : null,
-		relX: (el.x - origX) / (origW || 1),
-		relY: (el.y - origY) / (origH || 1),
-		relW: el.width / (origW || 1),
-		relH: el.height / (origH || 1)
-	}));
+function createResizeInteraction(selectedEls: BoardElement[], frame: Frame, handle: HandlePosition, startEvent: ToolPointerEvent): ToolInteraction {
+	const { angle = 0, width, height } = frame, middle = middleOf(frame), none = { x: 0, y: 0 };
+	const toX = handle.includes('e') ? 1 : handle.includes('w') ? -1 : 0, toY = handle.includes('s') ? 1 : handle.includes('n') ? -1 : 0;
+	// Something turned in a group would come out slanted if only one side got longer.
+	const asOne = (toX !== 0 && toY !== 0) || (selectedEls.length > 1 ? selectedEls.some((el) => angleOf(el)) : LETTERS.has(selectedEls[0].type));
+	const all = selectedEls.map((el) => ({ el, line: lineOf(el) }));
+	const legible = Math.max(0, ...selectedEls.filter(({ type }) => LETTERS.has(type)).map((el) => Math.min(1, LEAST_LETTERS / letterSize(el))));
+	const { elements, layers, selection, viewport: { zoom } } = get(boardStore);
+	const snap = angle || !selectedEls.some(canSnap) ? null : snapTo(elements, layers, selection, zoom);
+	let guides: Guide[] = [];
 
-	let pending: Array<{ id: string; partial: Partial<BoardElement> }> = [];
-	let rafId: number | null = null;
-
-	function flush() {
-		rafId = null;
-		if (pending.length === 0) return;
-		boardStore.updateElementsBatch(pending, { recordHistory: false });
-		pending = [];
-	}
-	function schedule() {
-		if (rafId == null) rafId = requestAnimationFrame(flush);
-	}
-
-	return {
-		onPointerMove(e) {
-			const dx = e.boardX - startBX;
-			const dy = e.boardY - startBY;
-			if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return;
-			if (!didStartResize) {
-				boardStore.pushHistoryCheckpoint();
-				didStartResize = true;
+	const drag = dragging(startEvent, (e) => {
+		// Along the sides of the frame, however it is turned.
+		const pulled = turned({ x: e.boardX - startEvent.boardX, y: e.boardY - startEvent.boardY }, none, -angle);
+		guides = [];
+		const least = (side: number) => Math.min(1, LEAST_SIZE / side);
+		let byX = toX && width ? Math.max(least(width), (width + toX * pulled.x) / width) : 1;
+		let byY = toY && height ? Math.max(least(height), (height + toY * pulled.y) / height) : 1;
+		if (asOne || e.shiftKey) {
+			// Where the pointer is along the diagonal, or along the one side.
+			const along = !toX ? byY : !toY ? byX : (byX * width ** 2 + byY * height ** 2) / (width ** 2 + height ** 2) || 1;
+			byX = byY = Math.max(legible, along);
+		}
+		if (snap && !e.ctrlKey) {
+			const w = width * byX, h = height * byY, x = toX < 0 ? frame.x + width - w : frame.x, y = toY < 0 ? frame.y + height - h : frame.y;
+			const onX = toX && width ? snap({ x: toX > 0 ? x + w : x, y, width: 0, height: h }, [0], []) : null;
+			const onY = toY && height ? snap({ x, y: toY > 0 ? y + h : y, width: w, height: 0 }, [], [0]) : null;
+			// The side that is pulled snaps. Of a corner only the nearer one of its two does: the other follows.
+			const nearX = !!onX?.guides.length && !(onY?.guides.length && Math.abs(onY.dy) < Math.abs(onX.dx)), one = nearX ? onX : onY;
+			const by = !one?.guides.length ? 0 : nearX ? (w + toX * one.dx) / width : (h + toY * one.dy) / height;
+			if (one && by >= least(nearX ? width : height) && by >= legible) {
+				if (nearX || asOne || e.shiftKey) byX = by;
+				if (!nearX || asOne || e.shiftKey) byY = by;
+				guides = one.guides;
 			}
-
-			// Shift = uniform scale
-			const uniformScale = e.shiftKey || handle === 'se' || handle === 'sw' || handle === 'ne' || handle === 'nw';
-
-			let newX = origX, newY = origY, newW = origW, newH = origH;
-
-			if (handle.includes('e')) newW = origW + dx;
-			if (handle.includes('w')) { newX = origX + dx; newW = origW - dx; }
-			if (handle.includes('s')) newH = origH + dy;
-			if (handle.includes('n')) { newY = origY + dy; newH = origH - dy; }
-
-			// Shift-drag corner handle: uniform scale
-			if (uniformScale && (handle === 'se' || handle === 'sw' || handle === 'ne' || handle === 'nw')) {
-				const cornerScale = handle.startsWith('s') ? (newH / origH) : ((origH - newH) / origH);
-				const dir = handle.startsWith('s') ? 1 : -1;
-				const scale = Math.max(0.1, dir === 1 ? newH / origH : origH / Math.max(1, newH));
-				// Use the dominant axis for uniform scaling
-				const primaryScale = Math.abs(newW / origW) > Math.abs(newH / origH)
-					? newW / origW : newH / origH;
-				if (handle.startsWith('w')) { newX = origX + origW * (1 - primaryScale); }
-				if (handle.startsWith('n')) { newY = origY + origH * (1 - primaryScale); }
-				newW = origW * primaryScale;
-				newH = origH * primaryScale;
+		}
+		// The side across from the handle stays where it is.
+		const fixed = turned({ x: middle.x - toX * width / 2, y: middle.y - toY * height / 2 }, middle, angle);
+		const place = (p: { x: number; y: number }) => {
+			const from = turned(p, fixed, -angle);
+			return turned({ x: fixed.x + (from.x - fixed.x) * byX, y: fixed.y + (from.y - fixed.y) * byY }, fixed, angle);
+		};
+		return all.map(({ el, line }) => {
+			if (line) {
+				const { points, ...more } = line(place);
+				return { id: el.id, partial: { ...computeStrokeBBox(points!), ...more, points } as Partial<BoardElement> };
 			}
-
-			if (newW < 8) { if (handle.includes('w')) newX = origX + origW - 8; newW = 8; }
-			if (newH < 8) { if (handle.includes('n')) newY = origY + origH - 8; newH = 8; }
-
-			// Apply scaled positions to all selected elements
-			pending = [];
-			for (const orig of origPositions) {
-				const nextX = newX + orig.relX * newW;
-				const nextY = newY + orig.relY * newH;
-				const nextWidth = orig.relW * newW;
-				const nextHeight = orig.relH * newH;
-				if (orig.type === 'stroke' && orig.originalPoints) {
-					const scaleX = origW === 0 ? 1 : newW / origW;
-					const scaleY = origH === 0 ? 1 : newH / origH;
-					pending.push({
-						id: orig.id,
-						partial: {
-							x: nextX,
-							y: nextY,
-							width: nextWidth,
-							height: nextHeight,
-							points: orig.originalPoints.map((point) => ({
-								...point,
-								x: newX + (point.x - origX) * scaleX,
-								y: newY + (point.y - origY) * scaleY
-							}))
-						} as Partial<BoardElement>
-					});
-					continue;
-				}
-				pending.push({
-					id: orig.id,
-					partial: {
-						x: nextX,
-						y: nextY,
-						width: nextWidth,
-						height: nextHeight
-					}
-				});
-			}
-			schedule();
-		},
-		onPointerUp() {
-			if (rafId != null) {
-				cancelAnimationFrame(rafId);
-				rafId = null;
-			}
-			flush();
-		},
-		getPreview() { return null; },
-		getSelectionRect() { return null; }
-	};
+			if (el.type === 'line' || el.type === 'arrow') return { id: el.id, partial: withEnds(el, place) };
+			const stiff = LETTERS.has(el.type) && byX !== byY, to = place(middleOf(el));
+			const w = el.width * (stiff ? 1 : byX), h = el.height * (stiff ? 1 : byY);
+			const partial: Record<string, number> = { x: roundFine(to.x - w / 2), y: roundFine(to.y - h / 2), width: roundFine(w), height: roundFine(h) };
+			if (LETTERS.has(el.type) && !stiff) partial.fontSize = roundFine(letterSize(el) * byX);
+			return { id: el.id, partial: partial as Partial<BoardElement> };
+		});
+	});
+	return { ...drag, getGuides: () => guides };
 }
 
-function createRotateInteraction(
-	selectedEls: BoardElement[],
-	origBBox: BBox,
-	startEvent: ToolPointerEvent
-): ToolInteraction {
-	const startBX = startEvent.boardX;
-	const startBY = startEvent.boardY;
-	const origCX = origBBox.x + origBBox.width / 2;
-	const origCY = origBBox.y + origBBox.height / 2;
-	const startScreenX = startEvent.screenX;
-	const startScreenY = startEvent.screenY;
-	const state = get(boardStore);
-	const vp = state.viewport;
-	const startAngle = Math.atan2(startScreenY - vp.y - origCY * vp.zoom, startScreenX - vp.x - origCX * vp.zoom);
-	let didStartRotate = false;
-	let pending: Array<{ id: string; partial: Partial<BoardElement> }> = [];
-	let rafId: number | null = null;
-
-	function flush() {
-		rafId = null;
-		if (pending.length === 0) return;
-		boardStore.updateElementsBatch(pending, { recordHistory: false });
-		pending = [];
-	}
-	function schedule() {
-		if (rafId == null) rafId = requestAnimationFrame(flush);
-	}
-
-	return {
-		onPointerMove(e) {
-			if (!didStartRotate) {
-				boardStore.pushHistoryCheckpoint();
-				didStartRotate = true;
-			}
-			const dx = e.screenX - startScreenX;
-			const dy = e.screenY - startScreenY;
-			if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
-			const currentAngle = Math.atan2(e.screenY - vp.y - origCY * vp.zoom, e.screenX - vp.x - origCX * vp.zoom);
-			let deltaAngle = currentAngle - startAngle;
-			// Snap to 15-degree increments when shift is held
-			if (e.shiftKey) {
-				const snap = Math.PI / 12; // 15 degrees
-				deltaAngle = Math.round(deltaAngle / snap) * snap;
-			}
-			const cos = Math.cos(deltaAngle);
-			const sin = Math.sin(deltaAngle);
-			pending = [];
-			for (const el of selectedEls) {
-				const relX = el.x - origCX;
-				const relY = el.y - origCY;
-				const newX = origCX + relX * cos - relY * sin;
-				const newY = origCY + relX * sin + relY * cos;
-				if (el.type === 'stroke' && el.points) {
-					const pts = el.points.map((p) => ({
-						...p,
-						x: origCX + (p.x - origCX) * cos - (p.y - origCY) * sin,
-						y: origCY + (p.x - origCX) * sin + (p.y - origCY) * cos
-					}));
-					pending.push({ id: el.id, partial: { x: newX, y: newY, points: pts, rotation: (el.rotation || 0) + deltaAngle } as Partial<BoardElement> });
-				} else {
-					pending.push({ id: el.id, partial: { x: newX, y: newY, rotation: (el.rotation || 0) + deltaAngle } });
-				}
-			}
-			schedule();
-		},
-		onPointerUp() {
-			if (rafId != null) {
-				cancelAnimationFrame(rafId);
-				rafId = null;
-			}
-			flush();
-		},
-		getPreview() { return null; },
-		getSelectionRect() { return null; }
-	};
+/** A line or an arrow whose two ends go somewhere else. */
+function withEnds(el: BoardElement, place: (p: { x: number; y: number }) => { x: number; y: number }): Partial<BoardElement> {
+	const from = place(el), to = place({ x: el.x + el.width, y: el.y + el.height });
+	return { x: roundFine(from.x), y: roundFine(from.y), width: roundFine(to.x - from.x), height: roundFine(to.y - from.y) };
 }
+
+function createRotateInteraction(selectedEls: BoardElement[], frame: Frame, startEvent: ToolPointerEvent): ToolInteraction {
+	const middle = middleOf(frame), { angle = 0 } = frame;
+	const towards = (e: ToolPointerEvent) => Math.atan2(e.boardY - middle.y, e.boardX - middle.x), began = towards(startEvent);
+	const all = selectedEls.map((el) => ({ el, line: lineOf(el) }));
+
+	return dragging(startEvent, (e) => {
+		let by = towards(e) - began;
+		// With Shift in steps of 15 degrees, counted from upright.
+		const step = Math.PI / 12;
+		if (e.shiftKey) by = Math.round((angle + by) / step) * step - angle;
+		const place = (p: { x: number; y: number }) => turned(p, middle, by);
+		return all.map(({ el, line }) => {
+			if (line) {
+				const { points, ...more } = line(place);
+				return { id: el.id, partial: { ...computeStrokeBBox(points!), ...more, points } as Partial<BoardElement> };
+			}
+			if (el.type === 'line' || el.type === 'arrow') return { id: el.id, partial: withEnds(el, place) };
+			const from = middleOf(el), to = place(from);
+			const partial: Partial<BoardElement> = { x: roundFine(el.x + to.x - from.x), y: roundFine(el.y + to.y - from.y) };
+			// A part of a flow map goes along and stays upright.
+			if (el.type !== 'flow-node') partial.angle = roundAngle(upTo(angleOf(el) + by));
+			return { id: el.id, partial };
+		});
+	});
+}
+
+/** Fine enough that the far end of something large stays in its place. */
+const roundAngle = (angle: number): number => Math.round(angle * 1e5) / 1e5;
+
+/** The same direction as an angle from minus half a turn to half a turn. */
+const upTo = (angle: number): number => Math.atan2(Math.sin(angle), Math.cos(angle));
 
 function createRubberBandInteraction(startEvent: ToolPointerEvent): ToolInteraction {
 	const startBX = startEvent.boardX;
@@ -891,39 +721,30 @@ function createRasterEraserTool(): ToolHandler {
 	};
 }
 
+/** How far around the pointer it erases, in pixels of the screen. */
+const ERASER_RADIUS = 20;
+
 export function createEraserTool(): ToolHandler {
 	const activeState = get(boardStore);
 	const activeLayer = activeState.layers.find((layer) => layer.id === activeState.activeLayerId);
 	if (activeLayer?.mode === 'raster') return createRasterEraserTool();
-	const ERASER_RADIUS = 20; // board-space radius
-
 	return {
 		id: 'eraser',
 		cursor: 'cell',
 		onPointerDown(e) {
 			// Whatever one sweep erases comes back in one step.
 			boardStore.pushHistoryCheckpoint();
+			// Touching a shape deletes the whole element. What is hidden cannot be touched.
+			const erase = ({ boardX, boardY }: ToolPointerEvent) => {
+				const state = get(boardStore);
+				const hidden = new Set(state.layers.filter((layer) => layer.visible === false).map((layer) => layer.id));
+				const touched = placeFlowLinks(state.elements)
+					.filter((el) => !el.locked && !hidden.has(el.layerId) && hitTestElement(el, boardX, boardY, ERASER_RADIUS / state.viewport.zoom));
+				if (touched.length > 0) boardStore.deleteElements(touched.map((el) => el.id), { recordHistory: false });
+			};
+			erase(e);
 			return {
-				onPointerMove(ev) {
-					const state = get(boardStore);
-					const eraserX = ev.boardX;
-					const eraserY = ev.boardY;
-					const toDelete: string[] = [];
-
-					// hitTestElement covers every element type: stroke points,
-					// line/arrow segments, and bbox shapes (rect/ellipse/text/
-					// image/math). Touching a shape deletes the whole element.
-					for (const el of placeFlowLinks(state.elements)) {
-						if (el.locked) continue;
-						if (hitTestElement(el, eraserX, eraserY, ERASER_RADIUS)) {
-							toDelete.push(el.id);
-						}
-					}
-
-					if (toDelete.length > 0) {
-						boardStore.deleteElements(toDelete, { recordHistory: false });
-					}
-				},
+				onPointerMove: erase,
 				onPointerUp() {},
 				getPreview() { return null; },
 				getSelectionRect() { return null; }

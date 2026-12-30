@@ -17,7 +17,8 @@ import {
 	layerToDrawOn,
 	normalizeWhiteboardLayers,
 	onSavedPicture,
-	resolveWhiteboardLayerId
+	resolveWhiteboardLayerId,
+	sortWhiteboardLayers
 } from './layers';
 import {
 	cloneElements,
@@ -182,6 +183,7 @@ let _oneStep = false;
  * of the last one, or `none`.
  */
 function change(make: (s: BoardState) => BoardState, history: 'step' | 'more' | 'none' = 'step', store = activeStore()): void {
+	if (history !== 'none' && get(lookOnly)) return;
 	const before = _telling, told: Array<[PatchType, unknown]> = [];
 	_telling = told;
 	try {
@@ -196,6 +198,9 @@ function change(make: (s: BoardState) => BoardState, history: 'step' | 'more' | 
 	}
 	for (const [type, payload] of told) notifyPatch(type, payload);
 }
+
+/** This person may look at the board on screen and no more. Whatever would change it does nothing then; the server would refuse it. */
+export const lookOnly = writable(false);
 
 const historyOf = ({ recordHistory = true }: { recordHistory?: boolean }) => recordHistory ? 'step' : 'more';
 
@@ -344,6 +349,7 @@ function setWhiteboardPolicy(policy: WhiteboardPolicy): void {
 
 /** Changes with `recordHistory: false` that follow, like those of a drag, are one step. */
 function pushHistoryCheckpoint(): void {
+	if (get(lookOnly)) return;
 	activeStore().update((s) => ({ ...s, undoStack: remember(s, []) }));
 }
 
@@ -391,6 +397,20 @@ function reorderElement(id: string, dir: 'front' | 'back' | 'forward' | 'backwar
 
 function duplicateElements(ids: string[]): void {
 	change((s) => fromState(s, elemOps.duplicateElements(toState(s), ids, notifyPatch)));
+}
+
+function pasteElements(from: BoardElement[], dx: number, dy: number): void {
+	change((s) => fromState(s, elemOps.pasteElements(toState(s), from, dx, dy, notifyPatch)));
+}
+
+/** Out of a file, with its layers. The others get it with the next save: one by one it would be sent twice. */
+function bringBack({ elements, layers, canvasBgColor }: { elements: BoardElement[]; layers: WhiteboardLayer[]; canvasBgColor?: string }): void {
+	change((s) => {
+		const all = sortWhiteboardLayers([...s.layers, ...layers]);
+		return { ...s, layers: all, elements: [...s.elements, ...normalizeElements(elements, all)], canvasBgColor: canvasBgColor ?? s.canvasBgColor };
+	});
+	notifyPatch('replace', { document: null });
+	showPictures(_activeBoardId, layers);
 }
 
 /** A change that came from somebody else. */
@@ -553,6 +573,8 @@ function zoomTo(zoom: number, cx: number, cy: number): void {
 	activeStore().update((s) => fromState(s, vpOps.zoomTo(toState(s), zoom, cx, cy)));
 }
 
+const MOST_ONE_BY_ONE = 50;
+
 /** Others see a step back at once, as the single changes it is. */
 function tellStep(changes: Difference[]): void {
 	const of = (list: string) => changes.filter(([key]) => key.startsWith(`${list}:`)).map(([key, was, is]) => ({ id: key.slice(list.length + 1), was, is }));
@@ -561,8 +583,12 @@ function tellStep(changes: Difference[]): void {
 	// A layer that comes back is there before what lies on it.
 	for (const { was, is } of inLayers) if (!was) notifyPatch('layer:create', is);
 	if (gone.length) notifyPatch('delete', { ids: gone.map(({ id }) => id) });
-	for (const { was, is } of inElements) if (!was) notifyPatch('create', is);
-	for (const one of inElements) if (one.was && one.is) notifyPatch('update', { id: one.id, changes: fields(one) });
+	// So many at once come with the save that follows. One by one all of it would be sent twice.
+	const back = inElements.filter(({ was }) => !was);
+	if (back.length <= MOST_ONE_BY_ONE) for (const { is } of back) notifyPatch('create', is);
+	// What it did not have before has to be said as well: left out, the others would keep it.
+	const said = (changes: Thing) => Object.fromEntries(Object.entries(changes).map(([field, value]) => [field, value ?? (field === 'angle' ? 0 : null)]));
+	for (const one of inElements) if (one.was && one.is) notifyPatch('update', { id: one.id, changes: said(fields(one)) });
 	for (const one of inLayers) if (one.was && one.is) notifyPatch('layer:update', { id: one.id, changes: fields(one) });
 	for (const { id, is } of inLayers) if (!is) notifyPatch('layer:delete', { id });
 	notifyPatch('replace', { document: null });
@@ -571,7 +597,7 @@ function tellStep(changes: Difference[]): void {
 /** One step of this person back, or done again. One that changes nothing, since others changed or erased the same, is passed over. */
 function take(way: Way): void {
 	// The stroke that is being painted would come on top of what goes, and nothing could be done again.
-	if (_painting()) return;
+	if (get(lookOnly) || _painting()) return;
 	const [from, to] = way === 'undo' ? ['undoStack', 'redoStack'] as const : ['redoStack', 'undoStack'] as const;
 	for (;;) {
 		const s = get(activeStore()), step = s[from].at(-1);
@@ -624,7 +650,8 @@ function getDocument(): BoardDocument {
 		elements: cloneElements(s.elements),
 		layers: cloneWhiteboardLayers(s.layers),
 		activeLayerId: s.activeLayerId,
-		viewport: { ...s.viewport }
+		viewport: { ...s.viewport },
+		canvasBgColor: s.canvasBgColor
 	};
 }
 
@@ -758,6 +785,8 @@ export const boardStore = {
 	deleteElements,
 	reorderElement,
 	duplicateElements,
+	pasteElements,
+	bringBack,
 	addElementSilent,
 	updateElementSilent,
 	deleteElementsSilent,

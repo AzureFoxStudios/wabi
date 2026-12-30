@@ -2,16 +2,17 @@ import { replacementUrl, shownUrl, signedUploadUrl } from '../fileLinks/uploadLi
 import { isWaiting } from '../fileLinks/uploadLinks';
 import type { WhiteboardViewport } from './boardTypes';
 import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
-import type { BBox, Handle } from './coords';
-import { boardToScreen } from './coords';
+import type { Guide } from './boardSnap';
+import type { BBox, Frame, Handle } from './coords';
+import { angleOf, boardToScreen, getElementBBox, getSelectionHandles, middleOf, turned } from './coords';
 import type { WhiteboardLayer } from './boardTypes';
 import { sortWhiteboardLayers, WHITEBOARD_BLEND_MODES } from './layers';
-import { boardFile } from './boardFiles';
-import { strokeWidthAt } from './tools';
+import { boardFile, fetchBoardFile } from './boardFiles';
+import { strokeWidthAt } from './penLine';
 import { renderMathToCanvas } from './mathRender';
 import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
-import { renderRasterLayer } from './rasterLayers';
-import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont } from './textMetrics';
+import { paintedArea, renderRasterLayer } from './rasterLayers';
+import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont, measureCodeCard, measureText } from './textMetrics';
 import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor, type HighlightedLine } from './codeHighlight';
 import { drawFlowElement, flowDrawKey, restingFigures } from './flowDraw';
 import { placeFlowLinks } from './flowMap';
@@ -23,6 +24,9 @@ import { ensureBoardFont, getActiveFontScope, getFontEpoch, resolveFontFamily } 
 
 const imageCache = new Map<string, HTMLImageElement>();
 const imageLoadCache = new Map<string, Promise<void>>();
+/** The files themselves, as they came. A backup need not fetch them again. */
+const imageFiles = new Map<string, Blob>();
+export const pictureFile = (address: string): Blob | undefined => imageFiles.get(address);
 
 /** A picture that was put on a board is a file of the board: only who is signed in and may open it gets it. */
 function protectedImage(src: string): ReturnType<typeof boardFile> {
@@ -30,12 +34,13 @@ function protectedImage(src: string): ReturnType<typeof boardFile> {
 	return file && /\/api\/whiteboard\/boards\/[^/]+\/files\/[^/]+$/.test(new URL(file.url).pathname) ? file : null;
 }
 
-async function loadProtectedImage(img: HTMLImageElement, { url, headers }: NonNullable<ReturnType<typeof boardFile>>): Promise<void> {
-	const response = await fetch(url, { method: 'GET', headers });
+async function loadProtectedImage(img: HTMLImageElement, src: string, file: NonNullable<ReturnType<typeof boardFile>>): Promise<void> {
+	const response = await fetchBoardFile(file);
 	if (!response.ok) {
 		throw new Error(`Failed to load protected whiteboard image (${response.status})`);
 	}
 	const blob = await response.blob();
+	imageFiles.set(src, blob);
 	const objectUrl = URL.createObjectURL(blob);
 	img.onload = () => {
 		URL.revokeObjectURL(objectUrl);
@@ -72,7 +77,7 @@ export function preloadImage(address: string): HTMLImageElement {
 	if (file) {
 		imageLoadCache.set(
 			src,
-			loadProtectedImage(img, file)
+			loadProtectedImage(img, src, file)
 				.catch((error) => {
 					console.warn('[Whiteboard] Failed to preload protected image:', error);
 				})
@@ -82,6 +87,16 @@ export function preloadImage(address: string): HTMLImageElement {
 		);
 	}
 	return img;
+}
+
+/** Whether this picture is here, still on its way, or not to be had. `preloadImage` asks for it. */
+export function pictureState(address: string): 'here' | 'coming' | 'gone' {
+	const img = imageCache.get(address);
+	if (!img || !address) return 'gone';
+	if (img.complete && img.naturalWidth > 0) return 'here';
+	if (imageLoadCache.has(address)) return 'coming';
+	if (!img.src) return protectedImage(address) ? 'gone' : 'coming';
+	return img.complete ? 'gone' : 'coming';
 }
 
 // ---------------------------------------------------------------------------
@@ -118,19 +133,7 @@ export function renderElements(
 		const layer = visibleLayers.get(el.layerId || '') || null;
 		if (layer && layer.visible === false) continue;
 		ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity * (layer ? layerOpacity.get(layer.id) ?? 1 : 1)));
-		switch (el.type) {
-			case 'stroke': renderStroke(ctx, el); break;
-			case 'line': renderLine(ctx, el); break;
-			case 'rect': renderRect(ctx, el); break;
-			case 'ellipse': renderEllipse(ctx, el); break;
-			case 'arrow': renderArrow(ctx, el); break;
-			case 'text': renderText(ctx, el); break;
-			case 'code': renderCode(ctx, el); break;
-			case 'image': renderImage(ctx, el); break;
-			case 'math': renderMath(ctx, el); break;
-			case 'flow-node':
-			case 'flow-link': drawFlowElement(ctx, el, figures); break;
-		}
+		drawElement(ctx, el, figures);
 	}
 	ctx.globalAlpha = 1;
 	ctx.restore();
@@ -140,34 +143,29 @@ export function renderElements(
 // Layer blend compositing (canonical render path)
 // ---------------------------------------------------------------------------
 
-interface LayerOffscreen {
+/** The part of a layer that is on screen, and a bit around it, drawn as large as it is shown. */
+interface LayerDrawing {
 	canvas: HTMLCanvasElement;
 	ctx: CanvasRenderingContext2D;
-	// Backing pixel dimensions of the bitmap.
-	pxW: number;
-	pxH: number;
-	dpr: number;
-	// Board-space rectangle this bitmap covers (top-left origin + size, board units).
-	originX: number;
-	originY: number;
-	contentW: number;
-	contentH: number;
-	blendMode: string;
+	/** Pixels per board unit. */
+	scale: number;
+	/** Its corner on the board, in whole pixels: so all layers lie on the same grid when they are put together. */
+	left: number;
+	top: number;
 	contentKey: string;
 	// Monotonic clock for LRU eviction.
 	lastUsed: number;
 }
 
-// Cached per-layer offscreen canvases, keyed by layer id. Each bitmap holds a
-// layer's vector content rasterized in BOARD space (independent of the current
-// viewport), so pan/zoom only re-blits the cached bitmap instead of
-// re-rasterizing. The cache key is content identity only (see contentKey
-// construction in renderLayersWithBlend), never the viewport.
-const layerCanvasCache = new Map<string, LayerOffscreen>();
+interface Box { minX: number; minY: number; maxX: number; maxY: number }
 
-// Extra board-space padding around a layer's content bbox so strokes / soft
-// edges / shadows are never clipped by the bitmap boundary.
+const layerCanvasCache = new Map<string, LayerDrawing>();
+
+// What a thing draws outside its own box, in board units: heads of arrows, soft edges, names of flow parts.
 const LAYER_MARGIN = 256;
+
+/** How far beyond the screen a layer is drawn, as a part of the screen. So far one can move without drawing it anew. */
+const BEYOND = 0.25;
 
 // Cap on simultaneously cached layer bitmaps.
 const MAX_CACHED_LAYER_BITMAPS = 8;
@@ -177,51 +175,40 @@ let layerCacheClock = 0;
 let drawnAt = 0;
 let drawnBefore = 0;
 
-function getLayerCanvas(
-	layerId: string,
-	pxW: number,
-	pxH: number,
-	dpr: number,
-	originX: number,
-	originY: number,
-	contentW: number,
-	contentH: number,
-	blendMode: string
-): LayerOffscreen {
-	const cached = layerCanvasCache.get(layerId);
-	if (
-		cached &&
-		cached.pxW === pxW &&
-		cached.pxH === pxH &&
-		cached.dpr === dpr &&
-		cached.originX === originX &&
-		cached.originY === originY &&
-		cached.contentW === contentW &&
-		cached.contentH === contentH &&
-		cached.blendMode === blendMode
-	) {
-		return cached;
-	}
-	const canvas = document.createElement('canvas');
-	canvas.width = Math.max(1, Math.round(pxW));
-	canvas.height = Math.max(1, Math.round(pxH));
-	const entry: LayerOffscreen = {
-		canvas,
-		ctx: canvas.getContext('2d')!,
-		pxW,
-		pxH,
-		dpr,
-		originX,
-		originY,
-		contentW,
-		contentH,
-		blendMode,
-		contentKey: '',
-		lastUsed: ++layerCacheClock
-	};
-	layerCanvasCache.set(layerId, entry);
+const grown = (box: Box, x: number, y = x): Box => ({ minX: box.minX - x, minY: box.minY - y, maxX: box.maxX + x, maxY: box.maxY + y });
+const shared = (a: Box, b: Box): Box => ({ minX: Math.max(a.minX, b.minX), minY: Math.max(a.minY, b.minY), maxX: Math.min(a.maxX, b.maxX), maxY: Math.min(a.maxY, b.maxY) });
+const isEmpty = (box: Box): boolean => !(box.maxX > box.minX && box.maxY > box.minY);
+
+/** Gives back what the drawings of the layers take. They are made anew when the board is drawn next. */
+export function dropDrawings(): void {
+	for (const { canvas } of layerCanvasCache.values()) canvas.width = canvas.height = 0;
+	layerCanvasCache.clear();
+}
+
+/** Whether the drawing has all of this part of the board. Half a pixel may be missing: that is rounding. */
+function covers({ canvas, scale, left, top }: LayerDrawing, part: Box): boolean {
+	return part.minX * scale >= left - 0.5 && part.minY * scale >= top - 0.5
+		&& part.maxX * scale <= left + canvas.width + 0.5 && part.maxY * scale <= top + canvas.height + 0.5;
+}
+
+/** This part of a layer, drawn at this scale. */
+function drawLayer(layerId: string, els: BoardElement[], part: Box, scale: number, contentKey: string, figures: ReadonlyMap<string, string>): LayerDrawing {
+	const canvas = layerCanvasCache.get(layerId)?.canvas ?? document.createElement('canvas');
+	const left = Math.floor(part.minX * scale), top = Math.floor(part.minY * scale);
+	const width = Math.max(1, Math.ceil(part.maxX * scale) - left), height = Math.max(1, Math.ceil(part.maxY * scale) - top);
+	if (canvas.width !== width) canvas.width = width;
+	if (canvas.height !== height) canvas.height = height;
+	const ctx = canvas.getContext('2d')!;
+	ctx.clearRect(0, 0, width, height);
+	ctx.save();
+	ctx.translate(-left, -top);
+	ctx.scale(scale, scale);
+	drawSortedElements(ctx, els.filter((el) => !isEmpty(shared(grown(drawnBox(el), LAYER_MARGIN), part))), figures);
+	ctx.restore();
+	const drawing = { canvas, ctx, scale, left, top, contentKey, lastUsed: ++layerCacheClock };
+	layerCanvasCache.set(layerId, drawing);
 	enforceLayerCacheCap();
-	return entry;
+	return drawing;
 }
 
 /**
@@ -238,41 +225,14 @@ function enforceLayerCacheCap(): void {
 /**
  * Draw a flat, zIndex-sorted list of elements into the current context using
  * the element renderers. Each element's own opacity is applied via globalAlpha.
- * Shared by both the viewport-based orphan path and the board-space layer
- * rasterizer, so cached bitmaps are pixel-identical to a direct draw.
+ * Shared by the orphan path and the drawings of the layers, so both look the same.
  */
 function drawSortedElements(ctx: CanvasRenderingContext2D, els: BoardElement[], figures: ReadonlyMap<string, string>): void {
 	const sorted = [...els].sort((a, b) => a.zIndex - b.zIndex);
 	for (const el of sorted) {
 		ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity ?? 1));
-		// Locked element indicator: diagonal strike-through
-		if (el.locked) {
-			ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-			ctx.lineWidth = 1;
-			ctx.setLineDash([3, 3]);
-			ctx.beginPath();
-			ctx.moveTo(el.x + 2, el.y + 2);
-			ctx.lineTo(el.x + (el.width || 0) - 2, el.y + (el.height || 0) - 2);
-			ctx.stroke();
-			ctx.beginPath();
-			ctx.moveTo(el.x + (el.width || 0) - 2, el.y + 2);
-			ctx.lineTo(el.x + 2, el.y + (el.height || 0) - 2);
-			ctx.stroke();
-			ctx.setLineDash([]);
-		}
-		switch (el.type) {
-			case 'stroke': renderStroke(ctx, el); break;
-			case 'line': renderLine(ctx, el); break;
-			case 'rect': renderRect(ctx, el); break;
-			case 'ellipse': renderEllipse(ctx, el); break;
-			case 'arrow': renderArrow(ctx, el); break;
-			case 'text': renderText(ctx, el); break;
-			case 'code': renderCode(ctx, el); break;
-			case 'image': renderImage(ctx, el); break;
-			case 'math': renderMath(ctx, el); break;
-			case 'flow-node':
-			case 'flow-link': drawFlowElement(ctx, el, figures); break;
-		}
+		if (el.locked) drawTurned(ctx, el, () => strikeThrough(ctx, el));
+		drawElement(ctx, el, figures);
 	}
 	ctx.globalAlpha = 1;
 }
@@ -297,97 +257,73 @@ function drawElementsToCtx(
 	ctx.restore();
 }
 
-/**
- * Compute the board-space bounding box of a single element. Strokes use their
- * point cloud; all other element types use their x/y/width/height rect (which
- * may have negative extents, e.g. ellipses). A small pad guards stroke width
- * and soft-edge shadow bleed; the layer-level LAYER_MARGIN provides the bulk of
- * the safety margin.
- */
-function getElementBBox(el: BoardElement): { minX: number; minY: number; maxX: number; maxY: number } {
-	if (el.type === 'stroke') {
-		const pts = (el as StrokeElement).points;
-		if (pts.length === 0) {
-			return { minX: el.x, minY: el.y, maxX: el.x + (el.width || 0), maxY: el.y + (el.height || 0) };
-		}
-		let minX = Infinity;
-		let minY = Infinity;
-		let maxX = -Infinity;
-		let maxY = -Infinity;
-		for (const p of pts) {
-			if (p.x < minX) minX = p.x;
-			if (p.y < minY) minY = p.y;
-			if (p.x > maxX) maxX = p.x;
-			if (p.y > maxY) maxY = p.y;
-		}
-		const size = el.strokeWidth || 1;
-		const hardness = typeof el.hardness === 'number' ? Math.max(0, Math.min(1, el.hardness)) : 1;
-		const soft = hardness < 0.999 ? (1 - hardness) * size * 2 : 0;
-		const pad = size / 2 + soft;
-		return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
-	}
-	const x = el.x;
-	const y = el.y;
-	const w = el.width || 0;
-	const h = el.height || 0;
-	const minX = Math.min(x, x + w);
-	const maxX = Math.max(x, x + w);
-	const minY = Math.min(y, y + h);
-	const maxY = Math.max(y, y + h);
-	const pad = (el.type === 'line' || el.type === 'arrow') ? (el.strokeWidth || 1) / 2 : 0;
+const lettersCache = new WeakMap<BoardElement, { font: string; box: Box }>();
+
+/** `box` with the letters that stand out of it: whoever pulls at a text makes its box smaller, not the letters. */
+function withLetters(el: BoardElement, box: Box): Box {
+	if (el.type !== 'text' && el.type !== 'code') return box;
+	const font = el.type === 'text' ? resolveFontFamily(getActiveFontScope(), el.fontId, el.fontFamily || 'sans-serif') : '', epoch = `${getFontEpoch()} ${font}`;
+	const known = lettersCache.get(el);
+	if (known?.font === epoch) return known.box;
+	const { width, height } = el.type === 'text' ? measureText(el.text, el.fontSize || 16, font) : measureCodeCard(String(el.code || ''), el.fontSize || 13);
+	const align = el.type === 'text' ? el.textAlign : 'left';
+	const left = align === 'center' ? (box.minX + box.maxX - width) / 2 : align === 'right' ? box.maxX - width : box.minX;
+	const all = { minX: Math.min(box.minX, left), minY: box.minY, maxX: Math.max(box.maxX, left + width), maxY: Math.max(box.maxY, box.minY + height) };
+	lettersCache.set(el, { font: epoch, box: all });
+	return all;
+}
+
+/** The upright box around a thing and its letters, as it is on the board. */
+function uprightBox(el: BoardElement): Box {
+	const own = getElementBBox(el.type === 'text' || el.type === 'code' ? { ...el, angle: 0 } : el);
+	const box = withLetters(el, { minX: own.x, minY: own.y, maxX: own.x + own.width, maxY: own.y + own.height });
+	const angle = el.type === 'text' || el.type === 'code' ? angleOf(el) : 0;
+	if (!angle) return box;
+	const middle = middleOf(own), corners = [[box.minX, box.minY], [box.maxX, box.minY], [box.minX, box.maxY], [box.maxX, box.maxY]].map(([x, y]) => turned({ x, y }, middle, angle));
+	const xs = corners.map(({ x }) => x), ys = corners.map(({ y }) => y);
+	return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+}
+
+/** The part of the board a thing is drawn on, with the width of its line and its soft edge. */
+function drawnBox(el: BoardElement): Box {
+	const { minX, minY, maxX, maxY } = uprightBox(el), size = el.strokeWidth || 0;
+	const hardness = typeof el.hardness === 'number' ? Math.max(0, Math.min(1, el.hardness)) : 1;
+	// The head of an arrow is twice as wide as its line, and five wide at least.
+	const pad = el.type === 'arrow' ? Math.max(5, size * 2) : size / 2 + (el.type === 'stroke' && hardness < 0.999 ? (1 - hardness) * size * 2 : 0);
 	return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
 }
 
-function computeLayerBBox(els: BoardElement[]): { minX: number; minY: number; maxX: number; maxY: number } {
-	let minX = Infinity;
-	let minY = Infinity;
-	let maxX = -Infinity;
-	let maxY = -Infinity;
-	for (const el of els) {
-		const b = getElementBBox(el);
-		if (b.minX < minX) minX = b.minX;
-		if (b.minY < minY) minY = b.minY;
-		if (b.maxX > maxX) maxX = b.maxX;
-		if (b.maxY > maxY) maxY = b.maxY;
+/** The box around all of them, or null. */
+function around(boxes: Iterable<Box>): Box | null {
+	const all: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+	for (const { minX, minY, maxX, maxY } of boxes) {
+		if (minX < all.minX) all.minX = minX;
+		if (minY < all.minY) all.minY = minY;
+		if (maxX > all.maxX) all.maxX = maxX;
+		if (maxY > all.maxY) all.maxY = maxY;
 	}
-	if (!Number.isFinite(minX)) {
-		return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-	}
-	return { minX, minY, maxX, maxY };
+	return Number.isFinite(all.minX) ? all : null;
 }
 
-/**
- * Rasterize a layer's elements into BOARD space: scale by dpr, then translate so
- * the layer's bitmap origin (originX/originY, already including LAYER_MARGIN)
- * maps to bitmap pixel (0,0). The viewport is intentionally NOT applied — pan/zoom
- * are handled at composite time by transforming the cached bitmap.
- */
-function rasterizeLayerToCanvas(
-	ctx: CanvasRenderingContext2D,
-	els: BoardElement[],
-	originX: number,
-	originY: number,
-	dpr: number,
-	figures: ReadonlyMap<string, string>
-): void {
-	ctx.save();
-	ctx.scale(dpr, dpr);
-	ctx.translate(-originX, -originY);
-	drawSortedElements(ctx, els, figures);
-	ctx.restore();
+/** The part of the board that has something to see, or null. */
+export function areaOf(elements: BoardElement[], layers: WhiteboardLayer[]): BBox | null {
+	const hidden = new Set(layers.filter(({ visible }) => visible === false).map(({ id }) => id));
+	const drawn = placeFlowLinks(elements).filter(({ layerId }) => !hidden.has(layerId)).map(drawnBox);
+	const painted = layers.filter(({ id, mode }) => mode === 'raster' && !hidden.has(id)).map(({ id }) => paintedArea(id)).filter((area) => area !== null);
+	const all = around([...drawn, ...painted.map(({ x, y, width, height }) => ({ minX: x, minY: y, maxX: x + width, maxY: y + height }))]);
+	return all && { x: all.minX, y: all.minY, width: all.maxX - all.minX, height: all.maxY - all.minY };
 }
 
 /**
  * Bottom-to-top layer compositing with per-layer opacity + blend mode.
  *
- * Each visible vector layer is rasterized into a BOARD-space offscreen bitmap
- * (sized to the layer's content bbox + LAYER_MARGIN, dpr-scaled) the first time
- * its content identity changes, then cached. At composite time the cached bitmap
- * is transformed by the current viewport and blitted — so pan/zoom only re-blits,
- * it never re-rasterizes. Layer opacity is applied via globalAlpha at composite
- * time (never baked into the cache key), so the opacity slider recomposites
- * without re-rasterizing. The grid is intentionally NOT part of any layer —
- * render it on the main canvas before calling this.
+ * Of each visible layer the part on screen is drawn on a canvas of its own, at the zoom it is shown with, and kept. It
+ * is drawn anew when something on the layer changes, when somebody has moved past what it holds, and for another zoom.
+ * So it never gets larger than a screen and a half each way, however far apart the things on it lie. Layer opacity comes
+ * in when the layers are put together, so its slider draws nothing anew. The grid is no layer: draw it before.
+ *
+ * `moving`: the zoom is changing right now. What is there may be stretched then, as long as it reaches. Returns whether
+ * everything is as sharp as it gets; if not, draw once more when the zoom rests.
  */
 export function renderLayersWithBlend(
 	ctx: CanvasRenderingContext2D,
@@ -398,8 +334,9 @@ export function renderLayersWithBlend(
 	canvasH: number,
 	dpr: number,
 	/** The numbers of a running flow map. Without them its parts show how they start. */
-	flowFigures?: ReadonlyMap<string, string>
-): void {
+	flowFigures?: ReadonlyMap<string, string>,
+	moving = false
+): boolean {
 	drawnBefore = drawnAt;
 	drawnAt = layerCacheClock;
 	const figures = flowFigures ?? restingFigures(elements);
@@ -429,6 +366,10 @@ export function renderLayersWithBlend(
 		drawElementsToCtx(ctx, orphaned, viewport, 1, figures);
 	}
 
+	const { x, y, zoom } = viewport, scale = dpr * zoom;
+	const screen: Box = { minX: x, minY: y, maxX: x + canvasW / zoom, maxY: y + canvasH / zoom };
+	let sharp = true;
+
 	for (const layer of sortWhiteboardLayers(layers)) {
 		if (layer.visible === false) continue;
 		const els = byLayer.get(layer.id);
@@ -451,43 +392,37 @@ export function renderLayersWithBlend(
 			? layer.blendMode
 			: 'source-over';
 
-		// Content-identity cache key — viewport is deliberately absent so pan/zoom
-		// reuse the cached bitmap. Layer opacity is also absent (applied at
-		// composite), so the opacity slider recomposites without re-rasterizing.
+		const box = grown(around(els.map(drawnBox)) ?? screen, LAYER_MARGIN), part = shared(screen, box);
+		if (isEmpty(part)) continue;
+
 		// The font epoch folds in async custom-font loads: text elements' updatedAt
 		// do not change when their font finishes loading, but their raster must. So does the
 		// picture epoch for an image or a formula that arrives late.
-		const contentKey = `${blendMode}:${dpr}:${getFontEpoch()}:${getPictureEpoch()}|${els
+		const contentKey = `${getFontEpoch()}:${getPictureEpoch()}|${els
 			.map((el) => `${el.id}:${el.updatedAt}:${el.zIndex}:${el.opacity}:${el.locked}${flowDrawKey(el, figures)}`)
 			.join('|')}`;
 
-		const box = computeLayerBBox(els);
-		const originX = box.minX - LAYER_MARGIN;
-		const originY = box.minY - LAYER_MARGIN;
-		const contentW = box.maxX - box.minX + LAYER_MARGIN * 2;
-		const contentH = box.maxY - box.minY + LAYER_MARGIN * 2;
-		const pxW = Math.max(1, Math.ceil(contentW * dpr));
-		const pxH = Math.max(1, Math.ceil(contentH * dpr));
-
-		const off = getLayerCanvas(layer.id, pxW, pxH, dpr, originX, originY, contentW, contentH, blendMode);
-		if (off.contentKey !== contentKey) {
-			off.ctx.clearRect(0, 0, off.canvas.width, off.canvas.height);
-			rasterizeLayerToCanvas(off.ctx, els, originX, originY, dpr, figures);
-			off.contentKey = contentKey;
+		let drawing = layerCanvasCache.get(layer.id);
+		if (!drawing || drawing.contentKey !== contentKey || !(drawing.scale === scale || moving) || !covers(drawing, part)) {
+			const wide = grown(screen, BEYOND * (screen.maxX - screen.minX), BEYOND * (screen.maxY - screen.minY));
+			drawing = drawLayer(layer.id, els, shared(wide, box), scale, contentKey, figures);
 		}
-		off.lastUsed = ++layerCacheClock;
+		drawing.lastUsed = ++layerCacheClock;
 
-		// Composite: the main context is already dpr-scaled by the caller. Apply
-		// the viewport transform, then blit the board-space bitmap at its board
-		// rect. This is mathematically equivalent to drawing the elements with
-		// scale(dpr) · scale(zoom) · translate(-vp) directly — pan/zoom only
-		// change this transform, never the cached pixels.
+		const { canvas, left, top } = drawing;
 		ctx.save();
-		ctx.scale(viewport.zoom, viewport.zoom);
-		ctx.translate(-viewport.x, -viewport.y);
 		ctx.globalAlpha = Math.max(0, Math.min(1, layer.opacity ?? 1));
 		ctx.globalCompositeOperation = blendMode as GlobalCompositeOperation;
-		ctx.drawImage(off.canvas, originX, originY, contentW, contentH);
+		// The main context is already dpr-scaled by the caller.
+		if (drawing.scale === scale) {
+			// Pixel on pixel. Between two pixels everything would be blurred again.
+			ctx.scale(1 / dpr, 1 / dpr);
+			ctx.drawImage(canvas, left - Math.round(x * scale), top - Math.round(y * scale));
+		} else {
+			sharp = false;
+			const by = zoom / drawing.scale;
+			ctx.drawImage(canvas, left * by - x * zoom, top * by - y * zoom, canvas.width * by, canvas.height * by);
+		}
 		ctx.restore();
 	}
 
@@ -503,11 +438,57 @@ export function renderLayersWithBlend(
 			layerCanvasCache.delete(id);
 		}
 	}
+	return sharp;
 }
 
 // ---------------------------------------------------------------------------
 // Element renderers
 // ---------------------------------------------------------------------------
+
+/** Everything `draw` puts on the canvas is turned as far as the thing is. */
+function drawTurned(ctx: CanvasRenderingContext2D, el: BoardElement, draw: () => void): void {
+	const angle = angleOf(el);
+	if (!angle) return draw();
+	const { x, y } = middleOf(el);
+	ctx.save();
+	ctx.translate(x, y);
+	ctx.rotate(angle);
+	ctx.translate(-x, -y);
+	draw();
+	ctx.restore();
+}
+
+function drawElement(ctx: CanvasRenderingContext2D, el: BoardElement, figures: ReadonlyMap<string, string>): void {
+	drawTurned(ctx, el, () => {
+		switch (el.type) {
+			case 'stroke': renderStroke(ctx, el); break;
+			case 'line': renderLine(ctx, el); break;
+			case 'rect': renderRect(ctx, el); break;
+			case 'ellipse': renderEllipse(ctx, el); break;
+			case 'arrow': renderArrow(ctx, el); break;
+			case 'text': renderText(ctx, el); break;
+			case 'code': renderCode(ctx, el); break;
+			case 'image': renderImage(ctx, el); break;
+			case 'math': renderMath(ctx, el); break;
+			case 'flow-node':
+			case 'flow-link': drawFlowElement(ctx, el, figures); break;
+		}
+	});
+}
+
+/** Something locked has a faint cross through it. */
+function strikeThrough(ctx: CanvasRenderingContext2D, { x, y, width = 0, height = 0 }: BoardElement): void {
+	ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+	ctx.lineWidth = 1;
+	ctx.setLineDash([3, 3]);
+	ctx.beginPath();
+	ctx.moveTo(x + 2, y + 2);
+	ctx.lineTo(x + width - 2, y + height - 2);
+	ctx.moveTo(x + width - 2, y + 2);
+	ctx.lineTo(x + 2, y + height - 2);
+	ctx.stroke();
+	ctx.setLineDash([]);
+}
 
 function renderStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
 	const pts = el.points;
@@ -521,9 +502,12 @@ function renderStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
 	ctx.lineCap = 'round';
 	ctx.lineJoin = 'round';
 
-	// Soft edge: bloom via shadowBlur when hardness < 1.
-	ctx.shadowColor = color;
-	ctx.shadowBlur = hardness < 0.999 ? (1 - hardness) * size * 2 : 0;
+	// Soft edge: bloom via shadowBlur when hardness < 1. A canvas does not scale that by itself.
+	if (hardness < 0.999) {
+		const { a, b } = ctx.getTransform();
+		ctx.shadowColor = color;
+		ctx.shadowBlur = (1 - hardness) * size * 2 * Math.hypot(a, b);
+	}
 
 	if (pts.length === 1) {
 		const r = Math.max(0.5, strokeWidthAt(pts[0].pressure, size) / 2);
@@ -535,7 +519,8 @@ function renderStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
 		return;
 	}
 
-	if (hasPressureData(pts)) {
+	// Older apps make the same difference, so everybody sees the same line.
+	if (pts.some((point) => typeof point.pressure === 'number')) {
 		drawVariableWidthStroke(ctx, pts, size, color);
 	} else {
 		ctx.strokeStyle = color;
@@ -555,53 +540,55 @@ function renderStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
 	ctx.shadowBlur = 0;
 }
 
-function hasPressureData(pts: Point[]): boolean {
-	return pts.some((p) => typeof p.pressure === 'number');
-}
-
 /**
- * Draw a stroke whose width follows pressure: width(p) = size * (minSize + (1 - minSize) * p).
- * Each segment is a filled quad (two points offset by the local normal on each side),
- * so adjacent segments never overlap — globalAlpha (element opacity) stays correct.
- * Round caps are stamped at both ends.
+ * A stroke whose width follows the pressure, as one shape: an outline along both sides as long as it goes straight on,
+ * and round at its ends and where it bends. Filled piece by piece, the edges between the pieces showed as stripes,
+ * see-through ink was darker where two of them met, and a soft edge was laid over itself again and again.
  */
-function drawVariableWidthStroke(
-	ctx: CanvasRenderingContext2D,
-	pts: Point[],
-	size: number,
-	color: string
-): void {
-	ctx.fillStyle = color;
-
-	for (let i = 0; i < pts.length - 1; i++) {
-		const a = pts[i];
-		const b = pts[i + 1];
-		const dx = b.x - a.x;
-		const dy = b.y - a.y;
-		const len = Math.hypot(dx, dy);
-		if (len < 1e-6) continue;
-
-		const nx = -dy / len;
-		const ny = dx / len;
-		const ra = Math.max(0.25, strokeWidthAt(a.pressure, size) / 2);
-		const rb = Math.max(0.25, strokeWidthAt(b.pressure, size) / 2);
-
-		ctx.beginPath();
-		ctx.moveTo(a.x + nx * ra, a.y + ny * ra);
-		ctx.lineTo(b.x + nx * rb, b.y + ny * rb);
-		ctx.lineTo(b.x - nx * rb, b.y - ny * rb);
-		ctx.lineTo(a.x - nx * ra, a.y - ny * ra);
+function drawVariableWidthStroke(ctx: CanvasRenderingContext2D, pts: Point[], size: number, color: string): void {
+	type Way = { x: number; y: number };
+	const radius = (point: Point) => Math.max(0.25, strokeWidthAt(point.pressure, size) / 2);
+	// All of them turn the same way, so that it is still filled where two overlap.
+	const round = (point: Point) => {
+		const r = radius(point);
+		ctx.moveTo(point.x + r, point.y);
+		ctx.arc(point.x, point.y, r, 0, Math.PI * 2);
+	};
+	let there: number[][] = [], back: number[][] = [];
+	const across = (point: Point, way: Way) => {
+		const r = radius(point);
+		there.push([point.x + way.y * r, point.y - way.x * r]);
+		back.push([point.x - way.y * r, point.y + way.x * r]);
+	};
+	const outline = () => {
+		[...there, ...back.reverse()].forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
 		ctx.closePath();
-		ctx.fill();
-	}
+		[there, back] = [[], []];
+	};
 
-	// Round caps
-	for (const end of [pts[0], pts[pts.length - 1]]) {
-		const r = Math.max(0.25, strokeWidthAt(end.pressure, size) / 2);
-		ctx.beginPath();
-		ctx.arc(end.x, end.y, r, 0, Math.PI * 2);
-		ctx.fill();
+	ctx.fillStyle = color;
+	ctx.beginPath();
+	round(pts[0]);
+	let a = pts[0], before: Way | null = null;
+	for (const b of pts) {
+		const long = Math.hypot(b.x - a.x, b.y - a.y);
+		// So short that the inner side of a bend could go backwards.
+		if (long < 0.05) continue;
+		const way = { x: (b.x - a.x) / long, y: (b.y - a.y) / long };
+		if (before && Math.hypot(way.x - before.x, way.y - before.y) * radius(a) > 0.05) {
+			across(a, before);
+			outline();
+			round(a);
+		}
+		across(a, way);
+		[a, before] = [b, way];
 	}
+	if (before) {
+		across(a, before);
+		outline();
+		round(a);
+	}
+	ctx.fill();
 }
 
 function renderLine(ctx: CanvasRenderingContext2D, el: BoardElement): void {
@@ -918,24 +905,31 @@ export function renderGrid(ctx: CanvasRenderingContext2D, viewport: WhiteboardVi
 // Selection overlays
 // ---------------------------------------------------------------------------
 
-export function renderSelectionBox(ctx: CanvasRenderingContext2D, bbox: BBox, viewport: WhiteboardViewport): void {
-	const tl = boardToScreen(bbox.x, bbox.y, viewport);
-	const br = boardToScreen(bbox.x + bbox.width, bbox.y + bbox.height, viewport);
-	const sw = br.x - tl.x;
-	const sh = br.y - tl.y;
-
+export function renderSelectionBox(ctx: CanvasRenderingContext2D, frame: Frame, viewport: WhiteboardViewport): void {
+	const corners = getSelectionHandles(frame, viewport).filter(({ position }) => position.length === 2);
 	ctx.strokeStyle = '#6366f1';
 	ctx.lineWidth = 1.5;
 	ctx.setLineDash([6, 3]);
-	ctx.strokeRect(tl.x, tl.y, sw, sh);
+	ctx.beginPath();
+	for (const { x, y } of corners) ctx.lineTo(x, y);
+	ctx.closePath();
+	ctx.stroke();
 	ctx.setLineDash([]);
 }
 
 export function renderHandles(ctx: CanvasRenderingContext2D, handles: Handle[]): void {
 	const size = 12;
+	const [top, turn] = ['n', 'rotate'].map((position) => handles.find((h) => h.position === position));
+	if (top && turn) {
+		ctx.strokeStyle = '#6366f1';
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(top.x, top.y);
+		ctx.lineTo(turn.x, turn.y);
+		ctx.stroke();
+	}
 	for (const h of handles) {
 		if (h.position === 'rotate') {
-			// Rotate handle: circle with crosshair
 			ctx.fillStyle = '#ffffff';
 			ctx.strokeStyle = '#6366f1';
 			ctx.lineWidth = 1.5;
@@ -943,15 +937,6 @@ export function renderHandles(ctx: CanvasRenderingContext2D, handles: Handle[]):
 			ctx.arc(h.x, h.y, size / 2 + 2, 0, Math.PI * 2);
 			ctx.fill();
 			ctx.stroke();
-			// Line from bbox center to rotate handle
-			ctx.strokeStyle = 'rgba(99,102,241,0.4)';
-			ctx.lineWidth = 1;
-			ctx.setLineDash([3, 3]);
-			ctx.beginPath();
-			ctx.moveTo(h.x, h.y);
-			ctx.lineTo(h.x, h.y + 6);
-			ctx.stroke();
-			ctx.setLineDash([]);
 		} else {
 			ctx.fillStyle = '#ffffff';
 			ctx.strokeStyle = '#6366f1';
@@ -971,19 +956,8 @@ export function renderDrawPreview(
 	ctx.scale(viewport.zoom, viewport.zoom);
 	ctx.translate(-viewport.x, -viewport.y);
 	ctx.globalAlpha = previewEl.opacity;
-	switch (previewEl.type) {
-		case 'stroke': renderStroke(ctx, previewEl); break;
-		case 'line': renderLine(ctx, previewEl); break;
-		case 'rect': renderRect(ctx, previewEl); break;
-		case 'ellipse': renderEllipse(ctx, previewEl); break;
-		case 'arrow': renderArrow(ctx, previewEl); break;
-		case 'text': renderText(ctx, previewEl); break;
-		case 'code': renderCode(ctx, previewEl); break;
-		case 'image': renderImage(ctx, previewEl); break;
-		case 'math': renderMath(ctx, previewEl); break;
-		case 'flow-node':
-		case 'flow-link': drawFlowElement(ctx, previewEl, restingFigures([previewEl])); break;
-	}
+	drawElement(ctx, previewEl, restingFigures([previewEl]));
+
 	ctx.restore();
 }
 
@@ -995,6 +969,21 @@ export function renderSelectionRect(ctx: CanvasRenderingContext2D, rect: BBox, v
 	ctx.lineWidth = 1;
 	ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
 	ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+}
+
+/** Thin lines through everything that is in line with what is dragged. */
+export function renderGuides(ctx: CanvasRenderingContext2D, guides: Guide[], vp: WhiteboardViewport): void {
+	ctx.strokeStyle = '#db2777';
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	for (const { axis, at, from, to } of guides) {
+		const start = axis === 'x' ? boardToScreen(at, from, vp) : boardToScreen(from, at, vp), end = axis === 'x' ? boardToScreen(at, to, vp) : boardToScreen(to, at, vp);
+		// In the middle of a pixel, so that it is one pixel wide.
+		const aside = axis === 'x' ? [Math.round(start.x) + 0.5, 0] : [0, Math.round(start.y) + 0.5];
+		ctx.moveTo(aside[0] || start.x, aside[1] || start.y);
+		ctx.lineTo(aside[0] || end.x, aside[1] || end.y);
+	}
+	ctx.stroke();
 }
 
 // ---------------------------------------------------------------------------
