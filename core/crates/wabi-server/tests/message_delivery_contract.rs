@@ -2330,3 +2330,22 @@ async fn a_message_sent_again_is_there_once_in_a_room_that_keeps_nothing() {
     assert_eq!(sender.event("message-accepted").await, first);
     assert!(state.wdb.list_messages_typed(&room, 100).await.unwrap().is_empty());
 }
+
+/// Files often go out without a word, so the words alone don't say which message it is.
+#[tokio::test]
+async fn two_files_under_one_name_are_two_messages_and_a_file_sent_again_is_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, _, room) = seed(&state).await;
+    let mut sender = Client::connect(&router(&state), &token(&state, sender_id)).await;
+    let file = |url: &str| json!({"channelId": room, "clientMessageId": "c1", "type": "file", "fileUrl": url, "fileName": "a.png", "fileSize": 3});
+    let mut ids = vec![];
+    // The last one is the first again, with another signature.
+    for url in ["/uploads/a.png?lk=1", "/uploads/b.png", "/uploads/a.png?lk=2"] {
+        sender.emit("message", file(url)).await;
+        ids.push(sender.event("message-accepted").await["messageId"].clone());
+    }
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids[0], ids[2]);
+    assert_eq!(state.wdb.list_messages_typed(&room, 100).await.unwrap().len(), 2);
+}

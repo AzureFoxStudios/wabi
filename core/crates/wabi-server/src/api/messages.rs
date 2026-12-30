@@ -221,7 +221,7 @@ async fn send_message(
         // Channel policy changes use this same boundary when evicting live rooms.
         let retention_guard = state.retention_policy_lock.read().await;
         let sent = crate::message_repeats::Sent {
-            user_id: auth.user_id, channel_id: &req.channel_id, client_message_id: req.client_message_id.as_deref(), text: &req.content,
+            user_id: auth.user_id, channel_id: &req.channel_id, client_message_id: req.client_message_id.as_deref(), text: &req.content, carries: &[],
         };
         let turn = sent.turn(&state).await;
         // Here already: the first answer once more, and nothing else happens. As in `on_message`.

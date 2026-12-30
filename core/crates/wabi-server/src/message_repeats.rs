@@ -4,8 +4,8 @@
 //! arrived. So it sends it again, with the same `clientMessageId`, and the server has to know it.
 //! No list is kept for that: the id of a stored message is made from who wrote what, where and under
 //! which `clientMessageId`. The same message gets the same id again, also after a restart and over
-//! the other way in (live connection or `POST /api/messages`). The text is part of it, because an app
-//! may use one `clientMessageId` for two different messages.
+//! the other way in (live connection or `POST /api/messages`). What it says and which files and pictures
+//! it carries are part of it, because an app may use one `clientMessageId` for two different messages.
 //!
 //! A room that keeps nothing has no record to look at. For those `LiveSent` remembers for a quarter
 //! of an hour which messages there were, so that one that was deleted or cleared away stays away. It
@@ -57,6 +57,8 @@ pub(crate) struct Sent<'a> {
     pub channel_id: &'a str,
     pub client_message_id: Option<&'a str>,
     pub text: &'a str,
+    /// The addresses of its files and pictures (`message_content::carried`).
+    pub carries: &'a [String],
 }
 
 /// The message the server has already.
@@ -72,7 +74,8 @@ impl Sent<'_> {
     fn number(&self) -> Option<uuid::Uuid> {
         let client_id = self.client_message_id.filter(|id| !id.trim().is_empty())?;
         let mut hash = Sha256::new();
-        for part in [&self.user_id.to_string(), self.channel_id, client_id, self.text] {
+        let user_id = self.user_id.to_string();
+        for part in [user_id.as_str(), self.channel_id, client_id, self.text].into_iter().chain(self.carries.iter().map(String::as_str)) {
             hash.update((part.len() as u64).to_le_bytes());
             hash.update(part.as_bytes());
         }
@@ -119,7 +122,7 @@ mod tests {
     use super::*;
 
     fn sent<'a>(user_id: i64, channel_id: &'a str, client: &'a str, text: &'a str) -> Sent<'a> {
-        Sent { user_id, channel_id, client_message_id: Some(client), text }
+        Sent { user_id, channel_id, client_message_id: Some(client), text, carries: &[] }
     }
 
     #[test]
@@ -135,9 +138,20 @@ mod tests {
     }
 
     #[test]
+    fn another_file_is_another_message() {
+        let with = |files: &[&str]| {
+            let carries: Vec<String> = files.iter().map(|file| file.to_string()).collect();
+            Sent { user_id: 1, channel_id: "general", client_message_id: Some("c1"), text: "", carries: &carries }.message_id(false)
+        };
+        assert_eq!(with(&["/uploads/a.png"]), with(&["/uploads/a.png"]));
+        let ids = [with(&[]), with(&["/uploads/a.png"]), with(&["/uploads/b.png"]), with(&["/uploads/a.png", "/uploads/b.png"])];
+        assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
+    }
+
+    #[test]
     fn without_a_client_id_every_message_is_new() {
         for none in [None, Some(""), Some("  ")] {
-            let message = Sent { user_id: 1, channel_id: "general", client_message_id: none, text: "hello" };
+            let message = Sent { user_id: 1, channel_id: "general", client_message_id: none, text: "hello", carries: &[] };
             assert_ne!(message.message_id(false), message.message_id(false));
         }
     }

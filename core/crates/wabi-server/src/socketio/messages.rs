@@ -236,8 +236,9 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         fail("authentication_required", "rejected", "Sign in before sending a message.");
         return;
     }
+    let carries = crate::message_content::carried(&cmd);
     let sent = crate::message_repeats::Sent {
-        user_id: user_id_num, channel_id: &channel_id, client_message_id: client_message_id.as_deref(), text: &text,
+        user_id: user_id_num, channel_id: &channel_id, client_message_id: client_message_id.as_deref(), text: &text, carries: &carries,
     };
     // True when this message is here already, or nobody can tell. Its writer hears the first receipt
     // once more and nobody else hears anything. Asked before the checks: somebody who was timed out

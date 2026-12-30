@@ -42,6 +42,7 @@ async fn a_signed_address_is_never_stored_or_sent_on() {
     ben.emit("join-channel", json!(room)).await;
     ben.first(&["channel-messages"]).await;
     ben.drain().await;
+    let mut sent = 0;
     for (address, stored) in [
         (format!("/uploads/a.png{SIGNED}"), "/uploads/a.png"),
         ("/uploads/a.png?lk=0".into(), "/uploads/a.png"),
@@ -54,15 +55,18 @@ async fn a_signed_address_is_never_stored_or_sent_on() {
             let mut message = files.clone();
             message["channelId"] = json!(room);
             message["type"] = json!("file");
-            message["clientMessageId"] = json!("client-1");
+            // The same file under the same name twice would be one message that comes again.
+            sent += 1;
+            let client = format!("client-{sent}");
+            message["clientMessageId"] = json!(client);
             let (event, answer) = anna.ask("message", message, &["message-accepted", "message-error"]).await;
             assert_eq!(event, "message-accepted", "{answer}");
-            assert_eq!(answer["clientMessageId"], "client-1");
+            assert_eq!(answer["clientMessageId"], client.as_str());
             let id = answer["messageId"].as_str().unwrap();
             let saved = server.state.wdb.get_message_typed(id).await.unwrap().unwrap();
             assert_eq!(saved.files[0].file_url, stored);
             let (_, heard) = ben.first(&["message"]).await;
-            assert_eq!(heard["message"]["clientMessageId"], "client-1");
+            assert_eq!(heard["message"]["clientMessageId"], client.as_str());
             let shown = heard["message"]["fileUrl"].as_str().or(heard["message"]["files"][0]["fileUrl"].as_str());
             assert_eq!(shown, Some(stored), "{heard}");
         }
