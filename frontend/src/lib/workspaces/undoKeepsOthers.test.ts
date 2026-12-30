@@ -65,3 +65,11 @@ test('one Undo takes back one new thing, and nothing older', () => {
 	undo.undo(); expect(sheet.axes(value, 'rows')).toHaveLength(100); expect(sheet.versions(value, row, column)[0].input).toBe('first');
 	undo.undo(); expect(sheet.versions(value, row, column)).toEqual([]);
 });
+test('sheets that were undone don’t use up the places for sheets', () => {
+	const { a, origin, undo } = two(sheet.initialize);
+	for (let i = 0; i < 40; i++) { sheet.newSheet(a, `Try ${i}`, origin); expect(shown(a)).toEqual(['Sheet 1', `Try ${i}`]); undo.undo(); }
+	expect(sheet.sheets(a).size).toBe(20);
+	// One somebody wrote in keeps its place, also when it was removed.
+	for (const { value } of [...sheet.sheets(a)].map(([, value]) => ({ value })).filter(({ value }) => value.get('removed'))) (value.get('ops') as Y.Map<unknown>).set('x', { cell: 'a|b', input: '1', parents: [] });
+	expect(() => sheet.newSheet(a, 'One more', origin)).toThrow();
+});

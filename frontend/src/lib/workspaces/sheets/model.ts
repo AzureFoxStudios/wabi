@@ -24,13 +24,20 @@ export function addSheet(data:Y.Map<unknown>,name:string,rows=100,columns=20){
     for(let i=0;i<columns;i++){const id=uid();map<Axis>(sheet,'columns').set(id,{id,position:i});}
     return{id,sheet};
 }
+/** Nothing in it but its rows and columns: no cell, look, width, rule or anything a newer app keeps there. */
+const neverUsed=(sheet:YSheet)=>[...sheet.keys()].every(key=>['name','position','removed','rows','columns','ops','styles','structureEdits'].includes(key))&&['ops','styles','structureEdits'].every(part=>map(sheet,part).size===0);
 /**
  * Somebody else may have written in it by the time it is undone. So it is made first, hidden as a removed one is,
  * and what Undo takes back is only that it shows. Rows and columns do the same.
  */
 export function newSheet(data:Y.Map<unknown>,name:string,origin:unknown):string{
-    let made!:ReturnType<typeof addSheet>;
-    data.doc!.transact(()=>{made=addSheet(data,name);made.sheet.set('removed',true);});
+    let made!:{id:string;sheet:YSheet};
+    data.doc!.transact(()=>{
+        // An undone sheet still takes up a place. When all are taken, one nobody ever used is taken again.
+        const spare=sheets(data).size>=20?[...sheets(data)].find(([,sheet])=>sheet.get('removed')===true&&neverUsed(sheet)):undefined;
+        if(spare){made={id:spare[0],sheet:spare[1]};made.sheet.set('name',name.trim().slice(0,100)||'Sheet');made.sheet.set('position',Math.max(0,...orderedSheets(data).map(item=>Number(item.value.get('position'))||0))+1);}
+        else{made=addSheet(data,name);made.sheet.set('removed',true);}
+    });
     data.doc!.transact(()=>made.sheet.set('removed',false),origin);
     return made.id;
 }
