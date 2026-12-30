@@ -18,8 +18,8 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 	file: ({ lore }) => files(lore),
 	folder: ({ lore }) => files(lore),
 	note: async () => {
-		const [{ notebookOwner }, { LocalNotebook }] = await Promise.all([import('$lib/notes/scope'), import('$lib/notes/db')]);
-		const book = new LocalNotebook(get(notebookOwner).owner!);
+		const [{ captureNotebookOwner }, { LocalNotebook }] = await Promise.all([import('$lib/notes/scope'), import('$lib/notes/db')]);
+		const book = new LocalNotebook(await captureNotebookOwner());
 		if (!(await book.list()).length) await book.create('Shopping', 'Milk and rice.');
 		return { component: import('$lib/components/NotesWorkspace.svelte') };
 	},
@@ -61,13 +61,15 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 			draft: [{ key: 'steam:620', title: 'Portal 2', platform: 'PC', tags: [], note: '', rotation: false, favorite: false, invitations: true, visibility: 'server' }]
 		}
 	}),
-	place: () => ({
-		component: import('$lib/addons/server-map/map/MapPlaceSidebar.svelte'),
-		props: {
+	place: async () => {
+		const { placeThing } = await import('$lib/addons/server-map/map/placeThing');
+		const nothing = () => {};
+		return { component: import('$lib/addons/server-map/map/MapPlaceSidebar.svelte'), props: {
+			placeMenu: (place: Parameters<typeof placeThing>[0]) => placeThing(place, { open: nothing, edit: nothing, remove: nothing }),
 			variant: 'full', searchQuery: '', loading: false, loadError: '', canManagePlaces: true, activePlace: null, editorMode: 'view', normalizedQuery: '',
 			visiblePlaces: [{ id: 'p1', slug: 'pier', name: 'The pier', aliases: [], lat: null, lon: null, mapRotation: 0, poiThemePreset: 'classic', mapLayers: [], pois: [], tags: [] }]
-		}
-	})
+		} };
+	}
 };
 
 async function files(lore: string): Promise<Shown> {
@@ -79,7 +81,9 @@ async function files(lore: string): Promise<Shown> {
 /** Everything of one's own Planner, on today. */
 function planner(component: () => Promise<{ default: unknown }>) {
 	return async (): Promise<Shown> => {
-		const [store, projects] = await Promise.all([import('$lib/business/store'), import('$lib/business/projectStore')]);
+		const [store, projects, { plannerStorage }] = await Promise.all([import('$lib/business/store'), import('$lib/business/projectStore'), import('$lib/business/deviceStorage')]);
+		// What is kept here comes first, or a second task would stand beside it.
+		await new Promise<void>((resolve) => { const stop = plannerStorage.subscribe(({ loaded }) => { if (loaded) { queueMicrotask(() => stop()); resolve(); } }); });
 		if (!get(store.todos).length) {
 			store.addTodo({ title: 'Water the plants', status: 'todo', priority: 'medium', dueDate: noon(), createdBy: '1' } as Parameters<typeof store.addTodo>[0]);
 			store.addCalendarEvent({ title: 'Dentist', startDate: noon(), allDay: true } as Parameters<typeof store.addCalendarEvent>[0]);

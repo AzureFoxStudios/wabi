@@ -50,6 +50,9 @@
 
 	import { matchingPlaces } from '$lib/placeMatches';
 	import MapPlaceSidebar from './map/MapPlaceSidebar.svelte';
+	import { openedThing, type Thing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { placeThing } from './map/placeThing';
 	import MapCompactToolbar from './map/MapCompactToolbar.svelte';
 	import MapPlaceHeader from './map/MapPlaceHeader.svelte';
 	import MapEmptyStage from './map/MapEmptyStage.svelte';
@@ -535,6 +538,14 @@
 	}
 
 	/** Editing and deleting work on the place that is open: from the list it is opened first. */
+	const placeMenu = (place: PlaceRecord): Thing => placeThing(place, {
+		open: () => selectPlace(place),
+		...(canManagePlaces ? {
+			edit: () => onPlace(place, beginEditingCurrentPlace),
+			remove: () => onPlace(place, deleteCurrentPlaceRecord)
+		} : {})
+	});
+
 	async function onPlace(place: PlaceRecord | undefined, act: () => Promise<void>): Promise<void> {
 		if (place && place.id !== activePlace?.id) await selectPlace(place);
 		await tick();
@@ -854,7 +865,7 @@
 		on:searchChange={(event) => (searchQuery = event.detail)}
 		on:newPlace={beginNewPlace}
 		on:editPlace={(event) => void onPlace(event.detail, beginEditingCurrentPlace)}
-		on:deletePlace={(event) => void onPlace(event.detail, deleteCurrentPlaceRecord)}
+		{placeMenu}
 		on:selectPlace={(event) => void selectPlace(event.detail)}
 	/>
 	</div>
@@ -872,6 +883,7 @@
 		{#if stagePlace}
 			{#if !isCompactLayout}
 				<MapPlaceHeader
+					menu={editorMode === 'view' ? openedThing(placeMenu(stagePlace)) : null}
 					{stagePlace}
 					{stageMapLayers}
 					{allStagePois}
@@ -904,6 +916,7 @@
 						<span>{$_((stageMapLayers.length || (stagePlace.mapImageUrl ? 1 : 0)) === 1 ? 'map.layers_one' : 'map.layers_other', { values: { count: stageMapLayers.length || (stagePlace.mapImageUrl ? 1 : 0) } })}{#if allStagePois.length > 0} | {$_(allStagePois.length === 1 ? 'map.pois_one' : 'map.pois_other', { values: { count: allStagePois.length } })}{/if}</span>
 					</div>
 					<div class="compact-stage-controls">
+						{#if editorMode === 'view'}<ThingDots thing={openedThing(placeMenu(stagePlace))} />{/if}
 						{#if stageMapLayers.length > 1}
 							<label class="display-mode-field compact-display-mode-field">
 								<span>{$_('message_content.layer_label')}</span>

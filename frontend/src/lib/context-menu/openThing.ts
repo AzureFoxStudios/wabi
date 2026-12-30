@@ -27,10 +27,25 @@ export interface OpenThing {
 
 export const openThing = writable<OpenThing | null>(null);
 
+/**
+ * A thing that is open already, for the dots on top of it: the menu it has in the list, without "Open".
+ * `change` puts in what only the open one can do.
+ */
+export const openedThing = (thing: Thing, change: (actions: ThingActions) => ThingActions = (actions) => actions): Thing => ({
+	...thing,
+	actions: () => change({ ...thing.actions(), open: undefined })
+});
+
+/** The same in a form that is saved or cancelled: its fields and buttons change the thing, so the menu only takes it elsewhere. */
+export const thingInForm = (thing: Thing): Thing =>
+	openedThing(thing, ({ href, newTab, copyLink, copyText, share, download }) => ({ href, newTab, copyLink, copyText, share, download }));
+
+export const thingMenu = (thing: Thing) => buildThingMenu(thing.actions(), thingWorld());
+
 type Where = { x: number; y: number } | { below: HTMLElement; align?: 'start' | 'end' };
 
 export function showThingMenu(thing: Thing, where: Where, from: HTMLElement | null = null, node: HTMLElement | null = null): boolean {
-	const items = buildThingMenu(thing.actions(), thingWorld());
+	const items = thingMenu(thing);
 	if (!items.length) return false;
 	const below = 'below' in where ? where.below : null;
 	const box = below?.getBoundingClientRect();

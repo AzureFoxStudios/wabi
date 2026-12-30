@@ -56,7 +56,7 @@
 	import Skeleton from './ui/Skeleton.svelte';
 	import LoreFileViewer from './lore/LoreFileViewer.svelte';
 	import { thing } from '$lib/context-menu/thing';
-	import type { Thing } from '$lib/context-menu/openThing';
+	import { openedThing, type Thing } from '$lib/context-menu/openThing';
 	import { loreFileLink, openHere } from '$lib/context-menu/thingLinks';
 	import { shareFile } from '$lib/context-menu/thingActs';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
@@ -821,6 +821,7 @@
 									<button type="button" class="w-btn w-btn--sm" onclick={() => previewPath && downloadFile(previewPath)}>
 										<Icon name="download" size={16} />{$_('files_ws.download')}
 									</button>
+									<ThingDots thing={openedThing(fileThing(previewPath, () => {}))} />
 									{#if !narrow}
 										<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('files_ws.close_preview')} title={$_('files_ws.close_preview')} onclick={clearPreview}>
 											<Icon name="x" size={16} />

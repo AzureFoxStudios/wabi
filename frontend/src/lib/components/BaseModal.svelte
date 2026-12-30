@@ -24,6 +24,8 @@
 	import { modalFocus } from '$lib/actions/modalFocus';
 	import { portal } from '$lib/actions/portal';
 	import Icon from './ui/Icon.svelte';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import type { Thing } from '$lib/context-menu/openThing';
 
 	export let isOpen: boolean = false;
 	export let onClose: () => void;
@@ -41,6 +43,8 @@
 	export let title: string = '';
 	/** One-line scope note beside the title ("Saved on this device · not shared"). */
 	export let note: string = '';
+	/** What the dialog is about, if it has a menu: its dots stand beside the close button (needs a `title`). */
+	export let menu: Thing | null = null;
 	/** A longer description under the title row. */
 	export let subtitle: string = '';
 	export let headerTag: string = '';
@@ -109,6 +113,7 @@
 				<header class="w-dialog__head base-modal__head" class:base-modal__head--rule={!padded}>
 					<h2 class="w-dialog__title" id={titleId}>{title}</h2>
 					{#if note}<p class="w-dialog__note">{note}</p>{/if}
+					{#if menu}<ThingDots thing={menu} size={18} class="w-ibtn w-dialog__menu" />{/if}
 					{#if showCloseButton}
 						<button type="button" class="w-ibtn w-dialog__close" on:click={onClose} aria-label={closeLabel}>
 							<Icon name="x" size={18} />
@@ -233,7 +238,8 @@
 
 	@media (pointer: coarse) {
 		.base-modal__close,
-		.w-dialog__close {
+		.w-dialog__close,
+		:global(.w-dialog__menu) {
 			width: 44px;
 			height: 44px;
 		}

@@ -25,7 +25,7 @@
      .w-skel (bar) --disc · .w-skel-row > .w-skel--disc + .w-skel-stack > .w-skel
      .w-loadline (role=progressbar)
      .w-scrim + .w-dialog (--sm --md --lg --settings) > .w-dialog__head (.w-dialog__title,
-       .w-dialog__note, .w-dialog__close) · .w-dialog__body · .w-dialog__foot (--rule, .w-dialog__foot-start)
+       .w-dialog__note, .w-dialog__menu, .w-dialog__close) · .w-dialog__body · .w-dialog__foot (--rule, .w-dialog__foot-start)
      .w-scrim + .w-sheet > .w-sheet__grabber · .w-sheet__title · .w-sheet__body (.w-sheet__row)
    ========================================================================== */
 
@@ -652,9 +652,17 @@ dialog.w-dialog::backdrop {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.w-dialog__close {
+.w-dialog__close,
+.w-dialog__menu {
 	grid-column: 3;
 	align-self: center;
+}
+/* The dots of what the dialog is about, close to the close button. */
+.w-dialog__menu {
+	margin-inline-end: -10px;
+}
+.w-dialog__menu + .w-dialog__close {
+	grid-column: 4;
 }
 .w-dialog__body {
 	flex: 1 1 auto;

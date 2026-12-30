@@ -21,7 +21,7 @@ export type { Thing } from './openThing';
 
 let hosted = false;
 /** The menu itself, once per window: no page has to remember it, a panel in its own window included. */
-function host(): void {
+export function host(): void {
 	if (hosted) return;
 	hosted = true;
 	mount(ThingMenuHost, { target: document.body });

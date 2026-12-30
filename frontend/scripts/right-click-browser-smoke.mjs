@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { waitForState } from './office-state-wait.mjs';
 import { startApp } from './signed-in-page.mjs';
 
 const LANES = ['Move to:', 'Ideas', 'To do', 'In progress', 'Done'];
@@ -30,6 +31,24 @@ const MENUS = {
 	emote: ['Use', '-', 'Add to favorites'],
 	game: ['Open', '-', 'View on Steam', 'Join'],
 	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
+};
+const COLORS = ['Color:', 'No color', 'Theme color', 'Green', 'Amber', 'Red', 'Blue', 'Gray'];
+/**
+ * What the dots on top of an open thing give: the menu of the list without "Open", so nothing hangs on
+ * a long press alone. A dialog changes the thing with its own fields, so there it only takes it elsewhere.
+ */
+const OPENED = {
+	file: ['Open in a new tab', '-', 'Copy link', 'Download'],
+	note: ['Open in a new tab', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Add a drawing', 'Open a copy in Reader', '-', ...COLORS, '-', 'Move to Trash'],
+	wiki_page: ['Open in a new tab', '-', 'Copy link', 'Copy text', 'Share to a room…', '-', 'Edit', 'New subpage', 'Copy reference', 'History', 'Copy citation', 'Reload pages', '-', 'Delete page'],
+	thread: ['Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Change labels…', 'Copy reference', '-', 'Remove thread'],
+	event: ['Open in a new tab', '-', 'Copy text'],
+	day: ['Open in a new tab'],
+	task: ['Open in a new tab', '-', 'Copy text'],
+	card: ['Open in a new tab', '-', 'Copy link', 'Copy text'],
+	project: ['Edit', 'Add sub-project', '-', 'Delete project…'],
+	day_entry: ['Copy text', '-', 'Edit', '-', 'Delete entry'],
+	document: ['Copy text']
 };
 /** Things with an address are real links, for the wheel button and Ctrl. */
 const LINKS = ['file', 'wiki_page', 'room'];
@@ -288,7 +307,7 @@ try {
 					let id; store.todos.subscribe((all) => { id = all[0].id; })();
 					store.updateTodo(id, { title });
 				}, title);
-				const has = (where, title) => where.waitForFunction(async (title) => {
+				const has = (where, title) => waitForState(where, async (title) => {
 					const store = await import('/src/lib/business/store.ts');
 					let now; store.todos.subscribe((all) => { now = all[0].title; })();
 					return now === title;
@@ -339,6 +358,27 @@ try {
 		assert.deepEqual(rows.filter((row) => row !== 'Share…'), entries(MENUS[kind]).filter((row) => row !== 'Open in a window'));
 		await close(phone);
 	});
+	const wide = await open(await app.device({ deviceScaleFactor: 1 }));
+	for (const [where, page] of [['a computer', wide], ['a phone', phone]]) for (const [kind, rows] of Object.entries(OPENED)) await right(`an open ${kind} on ${where}`, async () => {
+		const thing = await show(page, kind);
+		await thing.scrollIntoViewIfNeeded();
+		if (['day', 'day_entry'].includes(kind)) await thing.click({ button: 'right', position: { x: 6, y: 6 } });
+		else await thing.click({ button: 'right' });
+		await page.getByRole('menuitem', { name: MENUS[kind][0], exact: true }).click();
+		await page.locator('[role=menu]').waitFor({ state: 'detached' });
+		const dots = page.locator(['event', 'day', 'task', 'card'].includes(kind) ? '[role=dialog] .w-dialog__head .thing-dots' : '#things .thing-dots:not(.thing-dots--over)').first();
+		await dots.waitFor({ timeout: 10_000 });
+		await app.picture(page, `opened-${page === phone ? 'phone-' : ''}${kind}`);
+		await dots.click();
+		const seen = await menu(page);
+		await app.picture(page, `opened-${page === phone ? 'phone-' : ''}${kind}-menu`);
+		if (page === phone) assert.deepEqual(entries(seen).filter((row) => row !== 'Share…'), entries(rows));
+		else assert.deepEqual(seen, rows);
+		await close(page);
+		assert.ok(await dots.evaluate((node) => node === document.activeElement), 'the focus comes back to the dots');
+		if (await page.getByRole('dialog').count()) { await page.keyboard.press('Escape'); await page.getByRole('dialog').first().waitFor({ state: 'detached' }); }
+	});
+	await wide.context().close();
 	// A link card in a message: one press opens one menu, and beside the card the message still gets it.
 	await right('a thing in something else with a long press', async () => {
 		const box = await (await show(phone, 'link')).boundingBox();

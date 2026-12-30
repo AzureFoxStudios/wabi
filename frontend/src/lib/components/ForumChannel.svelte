@@ -38,10 +38,10 @@
 		type ForumSort
 	} from '$lib/forumView';
 	import { watchArrivals } from '$lib/arrivals';
-	import { forumShareItems } from '$lib/forumMenus';
 	import { toast } from '$lib/toast';
 	import { refActions, refEntry } from '$lib/context-menu/refThing';
-	import type { Thing } from '$lib/context-menu/openThing';
+	import { openedThing, type Thing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { SUGGESTED_LABELS, countLabels, hasLabels, labelsAsSaved, labelsOf, sameLabel, uniqueLabels, type ForumLabel } from '$lib/forumLabels';
 	import { canGiveAward, type ForumAward } from '$lib/forumExtras';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
@@ -366,19 +366,6 @@
 
 	$: threadStarterAuthor = threadStarter ? $forumAuthors.get(threadStarter.author_user_id) : undefined;
 	$: starterName = threadStarterAuthor?.username ?? (threadStarter ? $_('forum_channel.member_number', { values: { id: threadStarter.author_user_id } }) : '');
-	$: threadMenuItems = threadStarter
-		? forumShareItems(
-			{ kind: 'forum_post', id: threadStarter.post_id, slug: slugify(threadStarter.title), title: threadStarter.title, channelId: effectiveChannel, subtitle: threadStarterAuthor?.username },
-			[
-				...(canCurrentUserPost && canManageForumPost($currentUser, threadStarter.author_user_id)
-					? [{ id: 'labels', label: $_('forum_labels.change'), icon: 'pencil', onSelect: () => editLabels(threadStarter as ForumPost) } as MenuEntry]
-					: []),
-				...(canDeleteForumPost($currentUser, threadStarter.author_user_id)
-				? [{ id: 'remove-thread', label: $_('forum_channel.remove_thread'), icon: 'trash', danger: true, disabled: Boolean(deletingPostId), onSelect: () => void handleDeletePost(threadStarter as ForumPost) } as MenuEntry]
-				: []),
-			],
-		)
-		: [];
 	let starterActionsEl: HTMLElement | null = null;
 
 	// The server keeps one vote per account and says which one is the viewer's (ForumPost.my_vote).
@@ -946,9 +933,7 @@
 									{#if !givingAward && canGiveAward(extras, $currentUser?.dbUserId, threadStarter)}
 										<button type="button" class="w-btn w-btn--quiet forum-give-award" on:click={() => (givingAward = true)}><Icon name="award" size={14} />{$_('forum_awards.give')}</button>
 									{/if}
-									<Menu class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} triggerLabel={$_('forum_channel.thread_actions')} align="end" items={threadMenuItems}>
-										<Icon name="more" />
-									</Menu>
+									<ThingDots class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} size={18} thing={openedThing(threadThing(threadStarter))} />
 								</div>
 								{#if starterVoteNote}<p class="forum-vote-source">{starterVoteNote}</p>{/if}
 								<ForumAwards

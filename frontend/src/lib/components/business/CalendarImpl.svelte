@@ -49,7 +49,7 @@
 	import { dayField, isProjectTask, type ProjectTask } from '$lib/business/projectCalendar';
 	import { tickProjectTask } from '$lib/business/projectTaskTick';
 	import { thing } from '$lib/context-menu/thing';
-	import type { Thing } from '$lib/context-menu/openThing';
+	import { thingInForm, type Thing } from '$lib/context-menu/openThing';
 	import { taskThing } from '$lib/business/plannerThings';
 	import { ownTab } from '$lib/context-menu/thingLinks';
 	import { dayOf } from '$lib/forumReferences';
@@ -731,6 +731,7 @@
 <!-- Event Modal -->
 {#if showEventModal}
 	<CalendarEventModal
+		menu={editingEvent && thingInForm(eventThing(editingEvent))}
 		{editingEvent}
 		bind:formTitle
 		bind:formDescription
@@ -755,6 +756,7 @@
 <!-- Day Detail Modal: its task rows open the task (the prop keeps its old name). -->
 {#if showDayModal}
 	<CalendarDayModal
+		menu={thingInForm(dayThing(new Date($selectedDate)))}
 		{selectedDayEvents}
 		modalDayTasks={tasksOn(new Date($selectedDate), taskMap)}
 		{isReadOnly}

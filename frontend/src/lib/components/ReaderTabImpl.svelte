@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { thing } from '$lib/context-menu/thing';
+	import { openedThing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { pictureThing } from '$lib/context-menu/pictureThing';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _, currentLocale } from '$lib/i18n';
@@ -88,6 +90,9 @@
 	const isImageMode = $derived($readerSelection?.contentType === 'images');
 	const isCodeDocument = $derived($readerSelection?.format === 'code');
 	const images = $derived($readerSelection?.images || []);
+	const imageThing = (image: (typeof images)[number], index: number) => pictureThing({
+		title: image.alt || $_('rann.image_n', { values: { n: index + 1 } }), url: image.url, open: () => { lightboxIndex = index; }
+	});
 	const textLayout = $derived(isCodeDocument ? 'scroll' : layout);
 	const isPrinted = $derived(!!images[0]?.draw);
 	const horizontal = $derived(isImageMode ? $readerPreferences.readingDirection === 'horizontal' : textLayout === 'paged');
@@ -535,6 +540,7 @@
 				{#if onedit}<button type="button" class="reader-tool" aria-label={$_('rti.work_on_post')} title={$_('rti.work_on_post')} onclick={onedit}><ReaderIcon name="edit" /></button>{/if}
 				<button type="button" class="reader-tool" aria-label={focusMode ? $_('rti.exit_focus_aria') : $_('rti.enter_focus_aria')} title={$_('rti.focus_title')} aria-pressed={focusMode} onclick={() => { lastAnchor = currentAnchor(); focusMode = !focusMode; }}><ReaderIcon name="focus" /></button>
 				<button type="button" class="reader-tool" aria-label={$_('rti.sidebar_toggle')} title={$_('rti.sidebar_title')} aria-expanded={sidebarOpen} onclick={() => { lastAnchor = currentAnchor(); sidebarOpen = !sidebarOpen; }}><ReaderIcon name="contents" /></button>
+				<ThingDots class="reader-tool" size={18} thing={{ kind: 'document', title: $readerSelection.title, actions: () => ({ copyText: isImageMode ? null : $readerSelection?.content || null }) }} />
 			{#if post}<button type="button" class="reader-tool" aria-label={$_('rti.reader_home')} title={$_('rti.reader_home')} onclick={returnHome}><ReaderIcon name="book" /></button>
 			{:else}<button type="button" class="reader-open-button" onclick={() => fileInput?.click()} disabled={busy}><ReaderIcon name="file" /><span>{$_('common.open')}</span></button>{/if}
 		</div>
@@ -578,7 +584,7 @@
 				{#if isImageMode}
 					<div class="reader-gallery" data-fit={$readerPreferences.imageFit} dir={$readerPreferences.readingDirection === 'rtl' ? 'rtl' : 'ltr'}>
 						{#each images as image, index (`${index}:${image.url}`)}
-							<figure class="reader-image-page" use:thing={image.draw ? null : pictureThing({ title: image.alt || $_('rann.image_n', { values: { n: index + 1 } }), url: image.url, open: () => { lightboxIndex = index; } })}>{#if image.draw}<ReaderDrawnPage {image} pageIndex={index} documentKey={$readerSelection.docKey} onopen={() => { lightboxIndex = index; }} />{:else}<ReaderImageAnnotator {image} pageIndex={index} documentKey={$readerSelection.docKey} on:open={() => { lightboxIndex = index; }} />{/if}<figcaption>{index + 1} / {images.length}<span>{image.alt}</span></figcaption></figure>
+							<figure class="reader-image-page" use:thing={image.draw ? null : imageThing(image, index)}>{#if image.draw}<ReaderDrawnPage {image} pageIndex={index} documentKey={$readerSelection.docKey} onopen={() => { lightboxIndex = index; }} />{:else}<ReaderImageAnnotator {image} pageIndex={index} documentKey={$readerSelection.docKey} on:open={() => { lightboxIndex = index; }} />{/if}<figcaption>{index + 1} / {images.length}<span>{image.alt}</span></figcaption></figure>
 						{/each}
 					</div>
 				{:else}
@@ -684,7 +690,7 @@
 	{#if lightboxIndex !== null && images[lightboxIndex]}
 		<dialog bind:this={lightbox} class="reader-lightbox" aria-label={$_('rti.image_viewer')} oncancel={() => { lightboxIndex = null; }} onclick={(e) => { if (e.target === lightbox) lightboxIndex = null; }}>
 			<div class="reader-lightbox-image">{#if images[lightboxIndex].draw}{#if lightboxDrawn}<img src={lightboxDrawn} alt={images[lightboxIndex].alt} />{/if}{:else}<img src={shownUrl(images[lightboxIndex].url)} alt={images[lightboxIndex].alt} />{/if}</div>
-			<div class="reader-lightbox-toolbar"><button type="button" class="reader-secondary-button" disabled={lightboxIndex === 0} onclick={() => { lightboxIndex = Math.max(0, (lightboxIndex || 0) - 1); }}>{$_('messages.viewer.previous')}</button><span>{lightboxIndex + 1} / {images.length}</span><button type="button" class="reader-secondary-button" disabled={lightboxIndex === images.length - 1} onclick={() => { lightboxIndex = Math.min(images.length - 1, (lightboxIndex || 0) + 1); }}>{$_('login.wizard.next')}</button><button type="button" class="reader-secondary-button" onclick={() => { lightboxIndex = null; }}>{$_('common.close')}</button></div>
+			<div class="reader-lightbox-toolbar"><button type="button" class="reader-secondary-button" disabled={lightboxIndex === 0} onclick={() => { lightboxIndex = Math.max(0, (lightboxIndex || 0) - 1); }}>{$_('messages.viewer.previous')}</button><span>{lightboxIndex + 1} / {images.length}</span><button type="button" class="reader-secondary-button" disabled={lightboxIndex === images.length - 1} onclick={() => { lightboxIndex = Math.min(images.length - 1, (lightboxIndex || 0) + 1); }}>{$_('login.wizard.next')}</button>{#if !images[lightboxIndex].draw}<ThingDots class="reader-secondary-button" thing={openedThing(imageThing(images[lightboxIndex], lightboxIndex))} />{/if}<button type="button" class="reader-secondary-button" onclick={() => { lightboxIndex = null; }}>{$_('common.close')}</button></div>
 		</dialog>
 	{/if}
 </section>

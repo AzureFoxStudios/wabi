@@ -34,6 +34,8 @@
 	import { confirmAction } from '$lib/confirm';
 	import { thing, type Thing } from '$lib/context-menu/thing';
 	import { pictureThing } from '$lib/context-menu/pictureThing';
+	import { openedThing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { DAY_MS, sameDay, startOfDay } from '$lib/business/plannerCalendar';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import SignatureRow from './SignatureRow.svelte';
@@ -305,7 +307,11 @@
 			copyText: entry.content.trim() || null,
 			edit: isReadOnly ? undefined : () => selectEntry(entry, true),
 			remove: isReadOnly ? undefined : { label: $_('diary.delete_entry'), asks: 'itself', run: async () => {
-				if (await askDelete(new Date(entry.date))) deleteDiaryEntry(entry.id);
+				if (!await askDelete(new Date(entry.date))) return;
+				deleteDiaryEntry(entry.id);
+				if (currentEntry?.id !== entry.id) return;
+				currentEntry = null;
+				resetForm();
 			} }
 		})
 	});
@@ -473,6 +479,7 @@
 			<header class="jr-day">
 				{#if relativeDay(selectedDate)}<p class="jr-kicker">{relativeDay(selectedDate)}</p>{/if}
 				<h2 class="jr-day__title" aria-live="polite">{longDate.format(selectedDate)}</h2>
+				{#if currentEntry && !isEditing}<ThingDots class="w-ibtn jr-day__more" size={18} thing={openedThing(entryThing(currentEntry))} />{/if}
 			</header>
 
 			{#if isEditing}

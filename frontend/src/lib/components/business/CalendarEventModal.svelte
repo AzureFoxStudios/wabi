@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import BaseModal from '$lib/components/BaseModal.svelte';
+	import type { Thing } from '$lib/context-menu/openThing';
 	import type { CalendarEvent } from '$lib/business/types';
 	import SignatureRow from './SignatureRow.svelte';
 
 	export let editingEvent: CalendarEvent | null = null;
+	export let menu: Thing | null = null;
 	export let formTitle = '';
 	export let formDescription = '';
 	export let formStartDate = '';
@@ -26,7 +28,7 @@
 	export let closeModal: () => void;
 </script>
 
-<BaseModal isOpen onClose={closeModal} size="md" closeLabel={$_('cal.close')} title={editingEvent?.recurring ? $_('cal.edit_series') : editingEvent ? $_('cal.edit_event') : $_('cal.add_event')}>
+<BaseModal isOpen {menu} onClose={closeModal} size="md" closeLabel={$_('cal.close')} title={editingEvent?.recurring ? $_('cal.edit_series') : editingEvent ? $_('cal.edit_event') : $_('cal.add_event')}>
 	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
 	<div class="planner-dialog planner"><div class="modal modal--framed">
 		<form on:submit|preventDefault={handleSubmit}>
