@@ -1,17 +1,41 @@
-import { writable, get } from 'svelte/store';
-import { buildRTCConfig, prefetchTurnCredentials } from './turnConfig';
-import { requirePeerConnection } from './mediaCapabilities';
+/**
+ * A file straight from one device to another, over a WebRTC data channel.
+ *
+ * The server passes on the offer, the answer and a few short words, and sees what is in them: who
+ * offers whom how much, and how the two devices can be reached. In a private chat the name is not
+ * among it (`nameless`); it goes from device to device with the file.
+ *
+ * Nothing connects before the other person accepts. Offer and answer leave when every way to reach
+ * this device is known: the server drops what overtakes an offer, and the other person takes their time.
+ * Once the two are connected the server is not needed any more, so everything after that is said there.
+ */
+import { get, writable } from 'svelte/store';
+import { _ } from '$lib/i18n';
 import { onAuthSessionCleared } from './authSession';
+import {
+	activeTransfers,
+	incomingFileOffers,
+	isTerminalStatus,
+	transferHistory,
+	transfersTab,
+	transferSize,
+	type FileTransfer,
+	type IncomingFileOffer,
+	type TransferNote,
+	type TransferPerson,
+	type TransferStatus
+} from './fileTransfers';
+import { openRightPanel } from './layoutStoreRightPanel';
+import { hasPeerConnection } from './mediaCapabilities';
+import { gathered } from './peerConnectionReady';
+import { socket } from './socketConnectionState';
+import { expressionScope } from './stickers/preferences';
+import { toast, type ToastHandle } from './toast';
+import { buildRTCConfig, prefetchTurnCredentials } from './turnConfig';
 import { saveToComputer } from './workspaces/fileExport';
-import { activeTransfers, incomingFileOffers, isTerminalStatus, transferHistory, type FileTransfer, type IncomingFileOffer, type TransferStatus } from './fileTransfers';
+import { exportFileName } from './workspaces/fileExportCore';
 
-export { activeTransfers, incomingFileOffers, transferHistory };
-
-const CHUNK_SIZE = 64 * 1024; // 64KB chunks
-
-// ============================================================================
-// Types
-// ============================================================================
+export { incomingFileOffers, transferHistory };
 
 export interface TransferSettings {
 	askEveryTime: boolean;
@@ -20,16 +44,6 @@ export interface TransferSettings {
 	maxSimultaneousDownloads: number;
 	maxSimultaneousUploads: number;
 }
-
-// ============================================================================
-// Stores
-// ============================================================================
-
-// Names of files and people are not for the next person on this device.
-onAuthSessionCleared(() => {
-	transferHistory.set([]);
-	incomingFileOffers.set([]);
-});
 
 /** Local transfer settings (UI scaffold — no server policy) */
 export const transferSettings = writable<TransferSettings>({
@@ -56,650 +70,507 @@ if (typeof localStorage !== 'undefined') {
 	});
 }
 
-// ============================================================================
-// Internal state
-// ============================================================================
+const CHUNK_SIZE = 64 * 1024;
+/** With more than this waiting to leave, the next piece is not read yet. */
+const LINE_FULL = 8 * CHUNK_SIZE;
+/** Received pieces are handed over in blocks of 16 MB: a browser can keep those on disk. */
+const CHUNKS_PER_BLOCK = 256;
+/** People need time to look. After that nobody waits any longer. */
+const ANSWER_LIMIT_MS = 10 * 60_000;
+const CONNECT_LIMIT_MS = 45_000;
+/** How long an ended row stays in the list it ran in. */
+const ENDED_STAYS_MS = 10_000;
+/** What the server is told instead of a name it should not see. */
+const NAMELESS = 'file';
+
+const UNREACHABLE: TransferNote = { key: 'direct_dm.problem.connect_failed' };
+const NOT_WHOLE: TransferNote = { key: 'transfer.why_not_whole' };
+
+/** What travels where the server expects an answer. `by` tells the devices of one person apart. */
+type Answer =
+	| { type: 'answer'; sdp: string; by?: string }
+	| { type: 'declined'; by?: string }
+	/** The sender took it back, or has not waited any longer. */
+	| { type: 'withdrawn' }
+	/** The person has answered on the device `by`: the offer is gone from their others. */
+	| { type: 'settled'; by?: string };
+
+/** One transfer on this device, from the first word to the last. */
+interface Run {
+	id: string;
+	way: FileTransfer['direction'];
+	person: TransferPerson;
+	scope: string;
+	name: string;
+	size: number;
+	/** What is being sent. */
+	file?: File;
+	pc: RTCPeerConnection | null;
+	dc: RTCDataChannel | null;
+	/** Bytes that left or arrived. */
+	moved: number;
+	/** The offer or the answer has left this device. */
+	out: boolean;
+	/** The device that answered. */
+	by?: string;
+	answered: boolean;
+	open: boolean;
+	paused: boolean;
+	/** The last piece has left; the other side says when it is there. */
+	sent: boolean;
+	over: boolean;
+	late: RTCIceCandidateInit[];
+	chunks: ArrayBuffer[];
+	blocks: Blob[];
+	speed: { at: number; bytes: number }[];
+	limit?: ReturnType<typeof setTimeout>;
+	/** Ends the sleep of the one who sends. */
+	wake?: () => void;
+}
+
+const runs = new Map<string, Run>();
+/** The line on screen that says an offer has come. It goes when the offer goes. */
+const announced = new Map<string, ToastHandle>();
+/** Offers made on this device, also those that are over. */
+const mine = new Set<string>();
+
+const named = (key: string, person: TransferPerson): TransferNote => ({ key, values: { name: person.name } });
+
+function change(id: string, now: Partial<FileTransfer>): void {
+	activeTransfers.update((rows) => rows.map((row) => (row.id === id ? { ...row, ...now } : row)));
+}
+
+function begin(what: Pick<Run, 'id' | 'way' | 'person' | 'name' | 'size' | 'file' | 'by'>, row: Pick<FileTransfer, 'status' | 'source'>): Run {
+	const run: Run = {
+		...what, scope: get(expressionScope), pc: null, dc: null, moved: 0, out: false, answered: false,
+		open: false, paused: false, sent: false, over: false, late: [], chunks: [], blocks: [], speed: []
+	};
+	const { id, way, person, name, size } = run;
+	runs.set(id, run);
+	activeTransfers.update((rows) => [...rows.filter((other) => other.id !== id), {
+		id, fileName: name, fileSize: size, transferredBytes: 0, person, direction: way, progress: 0,
+		totalChunks: Math.ceil(size / CHUNK_SIZE), completedChunks: 0, ...row
+	}]);
+	return run;
+}
+
+/** To the other side through the server. False when this device has no line to it, or to another one by now. */
+function say(to: { id: string; person: TransferPerson; scope: string }, event: 'p2p-offer' | 'p2p-answer' | 'p2p-ice-candidate', content: object): boolean {
+	const line = get(socket);
+	if (!line?.connected || to.scope !== get(expressionScope)) return false;
+	line.emit(event, { transferId: to.id, targetId: to.person.id, ...content });
+	return true;
+}
+const reply = (to: Parameters<typeof say>[0], answer: Answer): boolean => say(to, 'p2p-answer', { answer });
+
+/** To the other side directly. False when the two are not connected. */
+function tell(run: Run, action: 'pause' | 'resume' | 'cancel' | 'received' | 'broken'): boolean {
+	if (run.dc?.readyState !== 'open') return false;
+	run.dc.send(JSON.stringify({ type: 'transfer-control', action, transferId: run.id }));
+	return true;
+}
+
+/** Nobody waits for ever. */
+function limit(run: Run, ms: number, note: TransferNote): void {
+	clearTimeout(run.limit);
+	run.limit = setTimeout(() => {
+		if (run.way === 'send' && !run.answered) reply(run, { type: 'withdrawn' });
+		finish(run, 'failed', note);
+	}, ms);
+}
+
+// ---- how it ends
 
 /**
- * Architecture boundary:
- * - The backend (wabi-server) is the shared source of truth for transfer offers,
- *   restart requests, sender/receiver intent, policy, and relay/helper state.
- * - Browser storage/IndexedDB is only for local cache/checkpoints/chunks that
- *   cannot live server-side. It must not become the canonical transfer coordinator.
- *
- * The maps below are intentionally app-session runtime state: open WebRTC
- * objects, selected File handles, and pause/cancel flags. They make the current
- * P2P transport controls real while the server-side transfer-session reducers are not
- * available yet.
+ * Hangs up. After a last word of ours the other side does that, so the word cannot be cut off; when
+ * they do not, we do it five seconds later.
  */
-const peerConnections = new Map<string, RTCPeerConnection>();
-const dataChannels = new Map<string, RTCDataChannel>();
-const receiveBuffers = new Map<string, ArrayBuffer[]>();
-const receiveMetadata = new Map<string, { fileName: string; fileSize: number }>();
-const sendFiles = new Map<string, File>();
-const transferSockets = new Map<string, any>();
-const transferTargets = new Map<string, string>();
-const transferControls = new Map<string, { paused: boolean; cancelled: boolean }>();
-
-function getTransferControl(transferId: string): { paused: boolean; cancelled: boolean } {
-	let control = transferControls.get(transferId);
-	if (!control) {
-		control = { paused: false, cancelled: false };
-		transferControls.set(transferId, control);
-	}
-	return control;
-}
-
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-// ============================================================================
-// Send a file via P2P WebRTC data channel
-// ============================================================================
-
-export async function sendFileP2P(
-	socket: any,
-	targetUserId: string,
-	file: File
-): Promise<string> {
-	const transferId = `p2p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-	return startOutgoingTransfer(socket, targetUserId, file, transferId);
-}
-
-async function startOutgoingTransfer(
-	socket: any,
-	targetUserId: string,
-	file: File,
-	transferId: string
-): Promise<string> {
-	requirePeerConnection();
-	await prefetchTurnCredentials();
-	const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-
-	const transfer: FileTransfer = {
-		id: transferId,
-		fileName: file.name,
-		fileSize: file.size,
-		transferredBytes: 0,
-		senderId: socket.id!,
-		receiverId: targetUserId,
-		direction: 'send',
-		progress: 0,
-		status: 'connecting',
-		chunkSize: CHUNK_SIZE,
-		totalChunks,
-		completedChunks: 0
+function hangUp(run: Run, afterWord = false): void {
+	const { pc, dc } = run;
+	run.pc = run.dc = null;
+	if (pc) pc.onconnectionstatechange = pc.onicecandidate = pc.ondatachannel = null;
+	if (dc) dc.onopen = dc.onmessage = dc.onclose = dc.onerror = null;
+	const close = () => {
+		clearTimeout(late);
+		dc?.close();
+		pc?.close();
 	};
-
-	sendFiles.set(transferId, file);
-	transferSockets.set(transferId, socket);
-	transferTargets.set(transferId, targetUserId);
-	transferControls.set(transferId, { paused: false, cancelled: false });
-
-	activeTransfers.update((transfers) => {
-		const withoutExisting = transfers.filter((t) => t.id !== transferId);
-		return [...withoutExisting, transfer];
-	});
-
-	// Create peer connection
-	const pc = new RTCPeerConnection(buildRTCConfig());
-	peerConnections.set(transferId, pc);
-
-	// Create data channel
-	const dc = pc.createDataChannel('file-transfer', { ordered: true });
-	dataChannels.set(transferId, dc);
-
-	dc.binaryType = 'arraybuffer';
-	dc.onmessage = (event) => handleTransferControlMessage(transferId, event.data);
-	dc.onopen = () => {
-		// Send file metadata first
-		dc.send(
-			JSON.stringify({
-				type: 'file-meta',
-				fileName: file.name,
-				fileSize: file.size,
-				transferId
-			})
-		);
-		// Stream file chunks
-		void sendFileChunks(transferId, dc, file);
-	};
-
-	dc.onerror = () => connectionLost(transferId, 'Data channel error');
-
-	// ICE candidates
-	pc.onicecandidate = (event) => {
-		if (event.candidate) {
-			socket.emit('p2p-ice-candidate', {
-				transferId,
-				targetId: targetUserId,
-				candidate: event.candidate.toJSON()
-			});
-		}
-	};
-
-	// 'disconnected' is a gap the connection can come back from; 'failed' is the end.
-	pc.onconnectionstatechange = () => {
-		if (pc.connectionState === 'failed') connectionLost(transferId, 'Peer connection failed');
-	};
-
-	// Create and send offer
-	const offer = await pc.createOffer();
-	await pc.setLocalDescription(offer);
-
-	socket.emit('p2p-offer', {
-		transferId,
-		targetId: targetUserId,
-		offer: pc.localDescription,
-		fileName: file.name,
-		fileSize: file.size
-	});
-
-	return transferId;
+	const late = setTimeout(close, 5_000);
+	if (afterWord && dc?.readyState === 'open') dc.onclose = dc.onerror = close;
+	else close();
 }
 
-/** The server did not pass an offer on. Its words are the same whoever the person is. */
-export function handleP2PRefused(refusal: { transferId: string; error: string }): void {
-	const current = get(activeTransfers).find((transfer) => transfer.id === refusal.transferId);
-	if (!current || current.direction !== 'send' || isTerminalStatus(current.status)) return;
-	updateTransferStatus(refusal.transferId, 'failed', refusal.error);
-	cleanup(refusal.transferId);
+/** Nothing of the file or the connection is kept. */
+function end(run: Run, afterWord = false): void {
+	run.over = true;
+	runs.delete(run.id);
+	clearTimeout(run.limit);
+	run.wake?.();
+	hangUp(run, afterWord);
+	run.chunks = [];
+	run.blocks = [];
 }
 
-async function sendFileChunks(
-	transferId: string,
-	dc: RTCDataChannel,
-	file: File
-): Promise<void> {
-	updateTransferStatus(transferId, 'transferring');
+function finish(run: Run, status: Extract<TransferStatus, 'complete' | 'failed' | 'cancelled'>, note?: TransferNote, afterWord = false): void {
+	if (run.over) return;
+	end(run, afterWord);
+	change(run.id, { ...moved(run), status, note, speedBytesPerSec: undefined, ...(status === 'complete' ? { source: undefined } : {}) });
+	const row = get(activeTransfers).find(({ id }) => id === run.id);
+	if (row) fileAway(row);
+}
 
-	const arrayBuffer = await file.arrayBuffer();
-	let offset = 0;
-	let completedChunks = 0;
-	const speedSamples: { time: number; bytes: number }[] = [];
-	let lastSpeedUpdate = 0;
-	const control = getTransferControl(transferId);
+/** Into the history, and out of the running ones a little later. */
+function fileAway(transfer: FileTransfer): void {
+	const { id, note } = transfer;
+	transferHistory.update((entries) => [{ transfer, completedAt: Date.now() }, ...entries].slice(0, 200));
+	setTimeout(() => activeTransfers.update((rows) => rows.filter((row) => row.id !== id || !isTerminalStatus(row.status))), ENDED_STAYS_MS);
+	if (!note) return;
+	whenSeen(
+		() => get(transferHistory).some((entry) => entry.transfer === transfer),
+		() => toast(`${transfer.fileName || get(_)('messages.file')}: ${get(_)(note.key, { values: note.values })}`, { tone: transfer.status === 'failed' ? 'warning' : 'info' })
+	);
+}
 
+/** A line that comes and goes in a hidden tab is said to nobody: it waits until somebody looks, if it is still true then. */
+function whenSeen(stillTrue: () => boolean, speak: () => void): void {
+	if (typeof document === 'undefined' || !document.hidden) return speak();
+	document.addEventListener('visibilitychange', () => { if (stillTrue()) speak(); }, { once: true });
+}
+
+/** The connection went away before the end. */
+function lost(run: Run): void {
+	finish(run, 'failed', run.open ? named('transfer.why_lost', run.person) : UNREACHABLE);
+}
+
+/** What is here is not what was offered. */
+function broken(run: Run, note: TransferNote): void {
+	finish(run, 'failed', note, tell(run, 'broken'));
+}
+
+// ---- how two devices find each other
+
+/** Makes the connection; `greet` says the first words on it. What goes wrong here ends the transfer in words. */
+async function connect(run: Run, greet: (pc: RTCPeerConnection) => Promise<void>): Promise<void> {
 	try {
-		while (offset < arrayBuffer.byteLength) {
-			if (control.cancelled) {
-				updateTransferStatus(transferId, 'cancelled');
-				cleanup(transferId);
-				return;
-			}
-
-			if (control.paused) {
-				updateTransferStatus(transferId, 'paused');
-				while (control.paused && !control.cancelled) {
-					await sleep(100);
-				}
-				if (control.cancelled) {
-					updateTransferStatus(transferId, 'cancelled');
-					cleanup(transferId);
-					return;
-				}
-				updateTransferStatus(transferId, 'transferring');
-			}
-
-			// Backpressure: wait for buffer to drain
-			while (dc.bufferedAmount > CHUNK_SIZE * 8) {
-				if (control.cancelled) {
-					updateTransferStatus(transferId, 'cancelled');
-					cleanup(transferId);
-					return;
-				}
-				await sleep(10);
-			}
-
-			if (dc.readyState !== 'open') {
-				throw new Error('Data channel closed before transfer completed');
-			}
-
-			const end = Math.min(offset + CHUNK_SIZE, arrayBuffer.byteLength);
-			const chunk = arrayBuffer.slice(offset, end);
-			dc.send(chunk);
-			offset = end;
-			completedChunks++;
-
-			const now = Date.now();
-			speedSamples.push({ time: now, bytes: offset });
-			if (now - lastSpeedUpdate > 500) {
-				lastSpeedUpdate = now;
-				const cutoff = now - 3000;
-				while (speedSamples.length > 1 && speedSamples[0].time < cutoff) {
-					speedSamples.shift();
-				}
-				const speed = speedSamples.length > 1
-					? Math.round((speedSamples[speedSamples.length - 1].bytes - speedSamples[0].bytes)
-						/ ((speedSamples[speedSamples.length - 1].time - speedSamples[0].time) / 1000))
-					: undefined;
-				updateTransferProgress(transferId, offset / arrayBuffer.byteLength, offset, completedChunks, speed);
-			}
-		}
-
-		updateTransferStatus(transferId, 'verifying');
-		updateTransferProgress(transferId, 1, offset, completedChunks, 0);
-
-		if (dc.readyState === 'open') {
-			dc.send(JSON.stringify({ type: 'file-complete' }));
-		}
-		updateTransferStatus(transferId, 'complete');
-		setTimeout(() => cleanup(transferId), 5000);
+		await prefetchTurnCredentials();
+		if (run.over) return;
+		const pc = (run.pc = new RTCPeerConnection(buildRTCConfig()));
+		// Those found in time are in the offer or the answer already.
+		pc.onicecandidate = ({ candidate }) => { if (candidate && run.out) say(run, 'p2p-ice-candidate', { candidate: candidate.toJSON() }); };
+		// 'disconnected' is a gap it can come back from; 'failed' is the end.
+		pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') lost(run); };
+		await greet(pc);
 	} catch (error) {
-		if (control.cancelled) {
-			updateTransferStatus(transferId, 'cancelled');
-		} else {
-			updateTransferStatus(
-				transferId,
-				'failed',
-				error instanceof Error ? error.message : 'Transfer failed while sending chunks'
-			);
-		}
-		cleanup(transferId);
+		if (run.over) return;
+		console.warn('[P2P] No connection:', error);
+		finish(run, 'failed', UNREACHABLE);
 	}
 }
 
-function handleTransferControlMessage(transferId: string, data: unknown): void {
-	if (typeof data !== 'string') return;
-	let msg: { type?: string; action?: string };
+/** Another way to reach the other side. It waits for their description, which it belongs to. */
+function reach(run: Run, ...ways: RTCIceCandidateInit[]): void {
+	run.late.push(...ways);
+	if (!run.pc?.remoteDescription) return;
+	for (const way of run.late.splice(0)) run.pc.addIceCandidate(way).catch((error) => console.warn('[P2P] Unusable candidate:', error));
+}
+
+function attach(run: Run, dc: RTCDataChannel): void {
+	run.dc = dc;
+	dc.binaryType = 'arraybuffer';
+	dc.bufferedAmountLowThreshold = LINE_FULL / 2;
+	dc.onbufferedamountlow = () => run.wake?.();
+	dc.onmessage = ({ data }) => (typeof data === 'string' ? hear(run, data) : take(run, data));
+	dc.onclose = dc.onerror = () => lost(run);
+	dc.onopen = () => opened(run);
+	if (dc.readyState === 'open') opened(run);
+}
+
+function opened(run: Run): void {
+	if (run.open) return;
+	run.open = true;
+	clearTimeout(run.limit);
+	change(run.id, { status: 'transferring', note: undefined });
+	if (run.file) void stream(run, run.file);
+}
+
+/** What the other device says. */
+function hear(run: Run, text: string): void {
+	let said: { type?: unknown; action?: unknown; fileName?: unknown } | null;
 	try {
-		msg = JSON.parse(data);
+		said = JSON.parse(text);
 	} catch {
 		return;
 	}
-	if (msg.type !== 'transfer-control') return;
-
-	const control = getTransferControl(transferId);
-	if (msg.action === 'pause') {
-		control.paused = true;
-		updateTransferStatus(transferId, 'paused');
-	} else if (msg.action === 'resume') {
-		control.paused = false;
-		control.cancelled = false;
-		updateTransferStatus(transferId, 'transferring');
-	} else if (msg.action === 'cancel') {
-		control.cancelled = true;
-		updateTransferStatus(transferId, 'cancelled');
-		cleanup(transferId);
+	switch (said?.type === 'transfer-control' ? said.action : said?.type) {
+		case 'file-meta':
+			// The offered name is the one they accepted; only where none was offered does it come from here.
+			if (run.way === 'receive' && !run.name) change(run.id, { fileName: (run.name = exportFileName(String(said?.fileName ?? ''))) });
+			break;
+		case 'file-complete':
+			if (run.way === 'receive') void arrived(run);
+			break;
+		case 'received':
+			if (run.sent) finish(run, 'complete');
+			break;
+		case 'broken':
+			finish(run, 'failed', NOT_WHOLE);
+			break;
+		case 'cancel':
+			finish(run, 'cancelled', named('transfer.why_stopped', run.person));
+			break;
+		case 'pause':
+		case 'resume':
+			rest(run, said?.action === 'pause');
 	}
 }
 
-// ============================================================================
-// Receive — handle incoming P2P offer
-// ============================================================================
+// ---- the file itself
 
-export function handleP2PIncomingOffer(data: {
-	transferId: string;
-	senderId: string;
-	senderUsername: string;
-	offer: RTCSessionDescriptionInit;
-	fileName: string;
-	fileSize: number;
-}): void {
-	const offer: IncomingFileOffer = {
-		transferId: data.transferId,
-		senderId: data.senderId,
-		senderUsername: data.senderUsername,
-		fileName: data.fileName,
-		fileSize: data.fileSize,
-		offer: data.offer
-	};
-	incomingFileOffers.update((offers) => [...offers, offer]);
+const moved = (run: Run) => ({
+	transferredBytes: run.moved,
+	progress: run.size ? run.moved / run.size : 1,
+	completedChunks: Math.ceil(run.moved / CHUNK_SIZE)
+});
+
+/** How far it is and how fast, four times a second at most: each time the list is drawn again. */
+function progress(run: Run): void {
+	const now = Date.now();
+	const last = run.speed.at(-1);
+	if (last && now - last.at < 250) return;
+	run.speed.push({ at: now, bytes: run.moved });
+	while (now - run.speed[0].at > 3_000) run.speed.shift();
+	const [first] = run.speed;
+	change(run.id, { ...moved(run), speedBytesPerSec: now > first.at ? Math.round(((run.moved - first.bytes) * 1000) / (now - first.at)) : undefined });
 }
 
-export async function acceptFileTransfer(socket: any, transferId?: string): Promise<void> {
-	// Before the offer is consumed, so it stays listed and can still be declined.
-	requirePeerConnection();
-	await prefetchTurnCredentials();
-	const offers = get(incomingFileOffers);
-	const offer = transferId
-		? offers.find((o) => o.transferId === transferId)
-		: offers[0];
-	if (!offer) return;
+/** Sends piece by piece, as fast as the line takes it. */
+async function stream(run: Run, file: File): Promise<void> {
+	run.dc?.send(JSON.stringify({ type: 'file-meta', fileName: file.name, fileSize: file.size, transferId: run.id }));
+	while (run.moved < run.size) {
+		while (!run.over && (run.paused || run.dc!.bufferedAmount > LINE_FULL)) await new Promise<void>((wake) => { run.wake = wake; });
+		if (run.over) return;
+		const chunk = await file.slice(run.moved, run.moved + CHUNK_SIZE).arrayBuffer().catch(() => null);
+		if (run.over) return;
+		// Moved, deleted or changed since it was picked.
+		if (!chunk?.byteLength) return broken(run, { key: 'transfer.why_unreadable' });
+		if (run.dc?.readyState !== 'open') return lost(run);
+		run.dc.send(chunk);
+		run.moved += chunk.byteLength;
+		progress(run);
+	}
+	if (run.dc?.readyState !== 'open') return lost(run);
+	run.dc.send(JSON.stringify({ type: 'file-complete' }));
+	run.sent = true;
+	change(run.id, { ...moved(run), status: 'verifying', speedBytesPerSec: undefined });
+}
 
-	incomingFileOffers.update((offers) => offers.filter((o) => o.transferId !== offer.transferId));
+function take(run: Run, chunk: ArrayBuffer): void {
+	if (run.way !== 'receive') return;
+	run.moved += chunk.byteLength;
+	if (run.moved > run.size) return broken(run, NOT_WHOLE);
+	run.chunks.push(chunk);
+	if (run.chunks.length === CHUNKS_PER_BLOCK) run.blocks.push(new Blob(run.chunks.splice(0)));
+	progress(run);
+}
 
-	const totalChunks = Math.ceil(offer.fileSize / CHUNK_SIZE);
-	const transfer: FileTransfer = {
-		id: offer.transferId,
-		fileName: offer.fileName,
-		fileSize: offer.fileSize,
-		transferredBytes: 0,
-		senderId: offer.senderId,
-		receiverId: socket.id!,
-		direction: 'receive',
-		progress: 0,
-		status: 'connecting',
-		chunkSize: CHUNK_SIZE,
-		totalChunks,
-		completedChunks: 0
-	};
+/** The sender says that was all. They hear that it is here before this device saves it: a save window can take a while. */
+async function arrived(run: Run): Promise<void> {
+	if (run.moved !== run.size) return broken(run, NOT_WHOLE);
+	hangUp(run, tell(run, 'received'));
+	change(run.id, { ...moved(run), status: 'verifying', speedBytesPerSec: undefined });
+	const saved = await saveToComputer(run.name, new Blob([...run.blocks, ...run.chunks]));
+	if (saved === 'error') finish(run, 'failed', { key: 'transfer.why_not_saved' });
+	else finish(run, saved === 'cancelled' ? 'cancelled' : 'complete');
+}
 
-	activeTransfers.update((transfers) => {
-		const withoutExisting = transfers.filter((t) => t.id !== transfer.id);
-		return [...withoutExisting, transfer];
+/** Either side can pause it, and either can let it go on. */
+function rest(run: Run, paused: boolean): void {
+	if (run.sent) return;
+	run.paused = paused;
+	run.speed = [];
+	change(run.id, { status: paused ? 'paused' : 'transferring', speedBytesPerSec: undefined });
+	run.wake?.();
+}
+
+// ---- what a person does
+
+export async function sendFileP2P(person: TransferPerson, file: File, { nameless = false }: { nameless?: boolean } = {}): Promise<string> {
+	const id = `p2p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	mine.add(id);
+	const run = begin({ id, way: 'send', person, name: file.name, size: file.size, file }, { status: 'preparing', source: { file, nameless } });
+	await connect(run, async (pc) => {
+		attach(run, pc.createDataChannel('file-transfer', { ordered: true }));
+		await pc.setLocalDescription(await pc.createOffer());
+		await gathered(pc);
+		if (run.over) return;
+		run.out = say(run, 'p2p-offer', { offer: { type: 'offer', sdp: pc.localDescription?.sdp }, fileName: nameless ? NAMELESS : file.name, fileSize: file.size });
+		if (!run.out) return finish(run, 'failed', { key: 'wb.away' });
+		change(id, { status: 'requesting', note: named('transfer.waiting_for', person) });
+		limit(run, ANSWER_LIMIT_MS, named('transfer.why_no_answer', person));
 	});
+	return id;
+}
 
-	// Create peer connection
-	const pc = new RTCPeerConnection(buildRTCConfig());
-	peerConnections.set(offer.transferId, pc);
+export async function acceptFileTransfer(id: string): Promise<void> {
+	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
+	if (!offer) return;
+	// The offer stays where it is, to be refused, or accepted when it can work.
+	const cannot = !hasPeerConnection() ? 'direct_dm.problem.no_webrtc' : !get(socket)?.connected ? 'wb.away' : null;
+	if (cannot) return void toast(get(_)(cannot), { tone: 'warning' });
+	unlist(id);
+	const run = begin({ id, way: 'receive', person: offer.person, name: offer.fileName, size: offer.fileSize, by: Math.random().toString(36).slice(2) }, { status: 'connecting' });
+	await connect(run, async (pc) => {
+		pc.ondatachannel = ({ channel }) => { if (!run.dc) attach(run, channel); };
+		await pc.setRemoteDescription(offer.offer);
+		reach(run, ...offer.late);
+		await pc.setLocalDescription(await pc.createAnswer());
+		await gathered(pc);
+		if (run.over) return;
+		run.out = reply(run, { type: 'answer', sdp: pc.localDescription?.sdp ?? '', by: run.by });
+		if (!run.out) return finish(run, 'failed', { key: 'wb.away' });
+		limit(run, CONNECT_LIMIT_MS, UNREACHABLE);
+	});
+}
 
-	// Handle incoming data channel
-	pc.ondatachannel = (event) => {
-		const dc = event.channel;
-		dc.binaryType = 'arraybuffer';
-		dataChannels.set(offer.transferId, dc);
-		transferControls.set(offer.transferId, { paused: false, cancelled: false });
-		receiveBuffers.set(offer.transferId, []);
+export function rejectFileTransfer(id: string): void {
+	const offer = unlist(id);
+	if (offer) reply(offer, { type: 'declined' });
+}
 
-		let receiveSpeedSamples: { time: number; bytes: number }[] = [];
-		let receiveLastSpeedUpdate = 0;
+export function cancelTransfer(id: string): void {
+	const run = runs.get(id);
+	if (!run) return;
+	const told = tell(run, 'cancel');
+	if (!told && run.way === 'receive') reply(run, { type: 'declined', by: run.by });
+	else if (!told && run.out) reply(run, { type: 'withdrawn' });
+	finish(run, 'cancelled', undefined, told);
+}
 
-		dc.onmessage = (msgEvent) => {
-			if (typeof msgEvent.data === 'string') {
-				const msg = JSON.parse(msgEvent.data);
-				if (msg.type === 'file-meta') {
-					receiveMetadata.set(offer.transferId, {
-						fileName: msg.fileName,
-						fileSize: msg.fileSize
-					});
-					updateTransferStatus(offer.transferId, 'transferring');
-				} else if (msg.type === 'file-complete') {
-					updateTransferStatus(offer.transferId, 'verifying');
-					assembleAndDownload(offer.transferId);
-				}
-			} else {
-				if (getTransferControl(offer.transferId).cancelled) return;
-				// Binary chunk
-				const chunks = receiveBuffers.get(offer.transferId);
-				if (chunks) {
-					chunks.push(msgEvent.data as ArrayBuffer);
-					const meta = receiveMetadata.get(offer.transferId);
-					if (meta) {
-						const received = chunks.reduce((sum, c) => sum + c.byteLength, 0);
-						const completedChunks = chunks.length;
-						const totalChunks = Math.ceil(meta.fileSize / CHUNK_SIZE);
+export function pauseTransfer(id: string): void {
+	const run = runs.get(id);
+	if (run && tell(run, 'pause')) rest(run, true);
+}
 
-						// Speed tracking
-						const now = Date.now();
-						receiveSpeedSamples.push({ time: now, bytes: received });
-						let speed: number | undefined;
-						if (now - receiveLastSpeedUpdate > 500) {
-							receiveLastSpeedUpdate = now;
-							const cutoff = now - 3000;
-							while (receiveSpeedSamples.length > 1 && receiveSpeedSamples[0].time < cutoff) {
-								receiveSpeedSamples.shift();
-							}
-							if (receiveSpeedSamples.length > 1) {
-								speed = Math.round(
-									(receiveSpeedSamples[receiveSpeedSamples.length - 1].bytes - receiveSpeedSamples[0].bytes)
-									/ ((receiveSpeedSamples[receiveSpeedSamples.length - 1].time - receiveSpeedSamples[0].time) / 1000)
-								);
-							}
-						}
-						updateTransferProgress(offer.transferId, received / meta.fileSize, received, completedChunks, speed);
-					}
-				}
-			}
-		};
+export function resumeTransfer(id: string): void {
+	const run = runs.get(id);
+	if (run && tell(run, 'resume')) rest(run, false);
+}
 
-		dc.onerror = () => connectionLost(offer.transferId, 'Data channel error');
+/** The same file to the same person, as a new offer. The row of the last try goes. */
+export function restartTransfer(id: string): void {
+	const row = [...get(activeTransfers), ...get(transferHistory).map(({ transfer }) => transfer)].find((transfer) => transfer.id === id);
+	if (!row?.source || !isTerminalStatus(row.status)) return;
+	activeTransfers.update((rows) => rows.filter((transfer) => transfer.id !== id));
+	transferHistory.update((entries) => entries.filter(({ transfer }) => transfer.id !== id));
+	transfersTab.set('outgoing');
+	void sendFileP2P(row.person, row.source.file, { nameless: row.source.nameless });
+}
+
+/** Names of files and people are not for the next person on this device, and nothing goes on without them. */
+onAuthSessionCleared(() => {
+	for (const id of [...runs.keys()]) cancelTransfer(id);
+	for (const line of announced.values()) line.dismiss();
+	announced.clear();
+	incomingFileOffers.set([]);
+	activeTransfers.set([]);
+	transferHistory.set([]);
+});
+
+// ---- what the server passes on
+
+function unlist(id: string): IncomingFileOffer | undefined {
+	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
+	if (offer) incomingFileOffers.update((offers) => offers.filter((listed) => listed.id !== id));
+	announced.get(id)?.dismiss();
+	announced.delete(id);
+	return offer;
+}
+
+export function handleP2PIncomingOffer(data: { transferId: string; senderId: string; senderUsername: string; offer: RTCSessionDescriptionInit; fileName: string; fileSize: number }): void {
+	const id = data.transferId;
+	const known = get(incomingFileOffers).find((listed) => listed.id === id);
+	// My own offer comes back when it goes to another device of mine; nobody else may use a number that is taken.
+	if (mine.has(id) || runs.has(id) || (known && known.person.id !== data.senderId)) return;
+	const offer: IncomingFileOffer = {
+		id,
+		person: { id: data.senderId, name: data.senderUsername },
+		fileName: !data.fileName || data.fileName === NAMELESS ? '' : exportFileName(data.fileName),
+		fileSize: Number.isSafeInteger(data.fileSize) && data.fileSize > 0 ? data.fileSize : 0,
+		offer: data.offer,
+		late: [],
+		scope: get(expressionScope)
 	};
+	incomingFileOffers.update((offers) => (known ? offers.map((listed) => (listed === known ? offer : listed)) : [...offers, offer]));
+	if (known) return;
+	whenSeen(
+		() => get(incomingFileOffers).some((listed) => listed.id === id),
+		() => announced.set(id, toast(get(_)('transfer.offered', { values: { name: offer.person.name, size: transferSize(offer.fileSize) } }), {
+			action: get(_)('panels.show'),
+			onAction: () => {
+				transfersTab.set('incoming');
+				openRightPanel('transfers');
+			},
+			timeout: 30_000
+		}))
+	);
+}
 
-	// ICE candidates
-	pc.onicecandidate = (event) => {
-		if (event.candidate) {
-			socket.emit('p2p-ice-candidate', {
-				transferId: offer.transferId,
-				targetId: offer.senderId,
-				candidate: event.candidate.toJSON()
+/** The server does not pass an offer on. It does not say why, so neither does this. */
+export function handleP2PRefused({ transferId }: { transferId: string }): void {
+	const run = runs.get(transferId);
+	if (run?.way === 'send') finish(run, 'failed', named('transfer.why_refused', run.person));
+}
+
+export async function handleP2PAnswer({ transferId: id, senderId, answer }: { transferId: string; senderId: string; answer: Answer | RTCSessionDescriptionInit }): Promise<void> {
+	const word = answer as Answer;
+	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
+	const run = runs.get(id);
+	if ((offer ?? run)?.person.id !== senderId) {
+		// A yes to an offer that is over here: they hear it, or they wait for a connection that never comes.
+		if (!run && word.type === 'answer' && mine.has(id)) reply({ id, person: { id: senderId, name: '' }, scope: get(expressionScope) }, { type: 'withdrawn' });
+		return;
+	}
+	if (offer) {
+		if (word.type !== 'withdrawn' && word.type !== 'settled') return;
+		unlist(id);
+		if (word.type === 'withdrawn') {
+			fileAway({
+				id, fileName: offer.fileName, fileSize: offer.fileSize, transferredBytes: 0, person: offer.person, direction: 'receive', progress: 0,
+				status: 'cancelled', totalChunks: 0, completedChunks: 0, note: named('transfer.why_withdrawn', offer.person)
 			});
 		}
-	};
-
-	pc.onconnectionstatechange = () => {
-		if (pc.connectionState === 'failed') connectionLost(offer.transferId, 'Peer connection failed');
-	};
-
-	// Set remote description and create answer
-	await pc.setRemoteDescription(new RTCSessionDescription(offer.offer));
-	const answer = await pc.createAnswer();
-	await pc.setLocalDescription(answer);
-
-	socket.emit('p2p-answer', {
-		transferId: offer.transferId,
-		targetId: offer.senderId,
-		answer: pc.localDescription
-	});
-}
-
-export function rejectFileTransfer(transferId?: string): void {
-	incomingFileOffers.update((offers) =>
-		transferId ? offers.filter((o) => o.transferId !== transferId) : []
-	);
-}
-
-// ============================================================================
-// Handle signaling responses
-// ============================================================================
-
-export async function handleP2PAnswer(data: {
-	transferId: string;
-	senderId: string;
-	answer: RTCSessionDescriptionInit;
-}): Promise<void> {
-	const pc = peerConnections.get(data.transferId);
-	if (!pc) return;
-	await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
-}
-
-export function handleP2PIceCandidate(data: {
-	transferId: string;
-	senderId: string;
-	candidate: RTCIceCandidateInit;
-}): void {
-	const pc = peerConnections.get(data.transferId);
-	if (!pc) return;
-	pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch((err) => {
-		console.warn('[P2P] Failed to add ICE candidate:', err);
-	});
-}
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-function assembleAndDownload(transferId: string): void {
-	const chunks = receiveBuffers.get(transferId);
-	const meta = receiveMetadata.get(transferId);
-	if (!chunks || !meta) return;
-
-	void saveToComputer(meta.fileName, new Blob(chunks));
-	updateTransferStatus(transferId, 'complete');
-	setTimeout(() => cleanup(transferId), 5000);
-}
-
-function updateTransferProgress(
-	transferId: string,
-	progress: number,
-	transferredBytes?: number,
-	completedChunks?: number,
-	speedBytesPerSec?: number
-): void {
-	activeTransfers.update((transfers) =>
-		transfers.map((t) =>
-			t.id === transferId
-				? {
-						...t,
-						progress,
-						...(transferredBytes !== undefined ? { transferredBytes } : {}),
-						...(completedChunks !== undefined ? { completedChunks } : {}),
-						...(speedBytesPerSec !== undefined ? { speedBytesPerSec } : {})
-				  }
-				: t
-		)
-	);
-}
-
-function updateTransferStatus(transferId: string, status: TransferStatus, errorMessage?: string): void {
-	activeTransfers.update((transfers) =>
-		transfers.map((t) =>
-			t.id === transferId ? { ...t, status, ...(errorMessage !== undefined ? { errorMessage } : {}) } : t
-		)
-	);
-}
-
-/** The connection went away. A transfer that is over stays the way it ended. */
-function connectionLost(transferId: string, message: string): void {
-	const current = get(activeTransfers).find((t) => t.id === transferId);
-	if (current && !isTerminalStatus(current.status)) updateTransferStatus(transferId, 'failed', message);
-	cleanup(transferId);
-}
-
-function moveToHistory(transferId: string): void {
-	const transfer = get(activeTransfers).find((t) => t.id === transferId);
-	if (transfer && isTerminalStatus(transfer.status)) {
-		transferHistory.update((h) => [
-			{ transfer, completedAt: Date.now() },
-			...h.filter((entry) => entry.transfer.id !== transferId).slice(0, 199) // keep last 200 unique transfer ids
-		]);
-	}
-}
-
-function cleanup(transferId: string): void {
-	cleanupTransportOnly(transferId);
-
-	// Move to history then remove from active after a delay
-	moveToHistory(transferId);
-	setTimeout(() => {
-		activeTransfers.update((transfers) => transfers.filter((t) => t.id !== transferId));
-	}, 10000);
-}
-
-function cleanupTransportOnly(transferId: string): void {
-	const dc = dataChannels.get(transferId);
-	if (dc) {
-		dc.close();
-		dataChannels.delete(transferId);
-	}
-
-	const pc = peerConnections.get(transferId);
-	if (pc) {
-		pc.close();
-		peerConnections.delete(transferId);
-	}
-
-	receiveBuffers.delete(transferId);
-	receiveMetadata.delete(transferId);
-}
-
-function sendControlMessage(transferId: string, action: 'pause' | 'resume' | 'cancel'): void {
-	const dc = dataChannels.get(transferId);
-	if (!dc || dc.readyState !== 'open') return;
-	dc.send(JSON.stringify({ type: 'transfer-control', action, transferId }));
-}
-
-export function cancelTransfer(transferId: string): void {
-	const control = getTransferControl(transferId);
-	control.cancelled = true;
-	control.paused = false;
-	sendControlMessage(transferId, 'cancel');
-	updateTransferStatus(transferId, 'cancelled');
-	cleanup(transferId);
-}
-
-export function pauseTransfer(transferId: string): void {
-	const control = getTransferControl(transferId);
-	control.paused = true;
-	sendControlMessage(transferId, 'pause');
-	updateTransferStatus(transferId, 'paused');
-}
-
-export function resumeTransfer(transferId: string): void {
-	const control = getTransferControl(transferId);
-	const dc = dataChannels.get(transferId);
-	if (!dc || dc.readyState !== 'open') {
-		updateTransferStatus(transferId, 'failed', 'Data channel not available for resume');
-		return;
-	}
-	control.paused = false;
-	control.cancelled = false;
-	updateTransferStatus(transferId, 'resuming');
-	sendControlMessage(transferId, 'resume');
-	setTimeout(() => {
-		const current = get(activeTransfers).find((t) => t.id === transferId);
-		if (current && current.status === 'resuming') updateTransferStatus(transferId, 'transferring');
-	}, 100);
-}
-
-/**
- * Restart/retry a transfer.
- *
- * Current guarantee: outgoing transfers can be restarted during the same app
- * session because the sender keeps the original File object in memory and
- * emits a fresh WebRTC offer for the same transfer id.
- *
- * Still missing until the server-side transfer-session work lands: durable restart
- * after page reload/device restart and receiver-originated re-request routing.
- */
-export function restartTransfer(transferId: string, socket?: any): void {
-	let transfer = get(activeTransfers).find((t) => t.id === transferId);
-	if (!transfer) {
-		const historyEntry = get(transferHistory).find((e) => e.transfer.id === transferId);
-		if (historyEntry) {
-			transfer = historyEntry.transfer;
-			transferHistory.update((h) => h.filter((e) => e.transfer.id !== transferId));
+	} else if (run?.way === 'receive') {
+		if (word.type === 'withdrawn') finish(run, 'cancelled', named('transfer.why_withdrawn', run.person));
+		else if (word.type === 'settled' && word.by !== run.by) {
+			// Another device of mine was faster: it goes on there, and leaves no row here.
+			end(run);
+			activeTransfers.update((rows) => rows.filter((row) => row.id !== id));
+		}
+	} else if (run && word.type === 'declined' && (!run.answered || word.by === run.by)) {
+		if (!run.answered) reply(run, { type: 'settled' });
+		finish(run, 'cancelled', named(run.answered ? 'transfer.why_stopped' : 'transfer.why_declined', run.person));
+	} else if (run?.pc && word.type === 'answer' && !run.answered) {
+		run.answered = true;
+		run.by = word.by;
+		reply(run, { type: 'settled', by: word.by });
+		change(id, { status: 'connecting', note: undefined });
+		limit(run, CONNECT_LIMIT_MS, UNREACHABLE);
+		try {
+			await run.pc.setRemoteDescription({ type: 'answer', sdp: word.sdp });
+			reach(run);
+		} catch (error) {
+			console.warn('[P2P] Unusable answer:', error);
+			finish(run, 'failed', UNREACHABLE);
 		}
 	}
+}
 
-	if (!transfer) return;
-
-	if (transfer.direction !== 'send') {
-		activeTransfers.update((transfers) => {
-			const withoutExisting = transfers.filter((t) => t.id !== transferId);
-			return [
-				...withoutExisting,
-				{
-					...transfer!,
-					status: 'requesting',
-					progress: 0,
-					transferredBytes: 0,
-					completedChunks: 0,
-					speedBytesPerSec: undefined,
-					errorMessage: 'Restart requested. Receiver-side re-request needs server-side transfer-session routing; ask the sender to resend for now.'
-				}
-			];
-		});
+export function handleP2PIceCandidate({ transferId: id, senderId, candidate }: { transferId: string; senderId: string; candidate: RTCIceCandidateInit }): void {
+	const run = runs.get(id);
+	if (run) {
+		if (run.person.id === senderId) reach(run, candidate);
 		return;
 	}
-
-	const file = sendFiles.get(transferId);
-	const targetUserId = transferTargets.get(transferId) || transfer.receiverId;
-	const effectiveSocket = socket || transferSockets.get(transferId);
-
-	if (!file || !effectiveSocket || !targetUserId) {
-		activeTransfers.update((transfers) => {
-			const withoutExisting = transfers.filter((t) => t.id !== transferId);
-			return [
-				...withoutExisting,
-				{
-					...transfer!,
-					status: 'failed',
-					errorMessage: 'Cannot restart: original file/socket is no longer available in this app session.'
-				}
-			];
-		});
-		return;
-	}
-
-	cleanupTransportOnly(transferId);
-	transferControls.set(transferId, { paused: false, cancelled: false });
-	void startOutgoingTransfer(effectiveSocket, targetUserId, file, transferId).catch((error) => {
-		updateTransferStatus(
-			transferId,
-			'failed',
-			error instanceof Error ? error.message : 'Failed to restart transfer'
-		);
-	});
+	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
+	if (offer?.person.id === senderId && offer.late.length < 50) offer.late.push(candidate);
 }

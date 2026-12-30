@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { activeTransfers, incomingFileOffers, isTerminalStatus, transferHistory, transferSize, type IncomingFileOffer } from '$lib/fileTransfers';
+	import { activeTransfers, incomingFileOffers, isTerminalStatus, transferHistory, transfersTab, transferSize } from '$lib/fileTransfers';
 	import {
 		transferSettings,
 		acceptFileTransfer,
@@ -14,11 +14,7 @@
 	import TransferCard from './TransferCard.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Switch from './ui/Switch.svelte';
-	import { getSocket } from '$lib/socket';
-	import { showToast } from '$lib/toast';
 	import { serverMembers, users } from '$lib/presenceIdentity';
-
-	let activeTab: 'incoming' | 'active' | 'outgoing' | 'history' | 'settings' = 'incoming';
 
 	$: incoming = $incomingFileOffers;
 	$: active = $activeTransfers;
@@ -27,50 +23,25 @@
 
 	$: incomingCount = incoming.length;
 	$: outgoing = active.filter((t) => t.direction === 'send');
-	$: activeQueue = active.filter((t) => t.direction === 'receive' && !isTerminalStatus(t.status));
+	$: arriving = active.filter((t) => t.direction === 'receive');
 	// A new offer brings its list forward once; after that the person chooses what to look at.
 	let offersSeen = 0;
 	$: {
-		if (incomingCount > offersSeen && activeTab === 'active') activeTab = 'incoming';
+		if (incomingCount > offersSeen && $transfersTab === 'active') $transfersTab = 'incoming';
 		offersSeen = incomingCount;
 	}
 	$: tabs = [
 		{ id: 'incoming', label: $_('transfer_center.incoming'), count: incomingCount },
-		{ id: 'active', label: $_('transfer_center.active'), count: activeQueue.length },
+		{ id: 'active', label: $_('transfer_center.active'), count: arriving.filter((t) => !isTerminalStatus(t.status)).length },
 		{ id: 'outgoing', label: $_('transfer_center.outgoing'), count: outgoing.filter((t) => !isTerminalStatus(t.status)).length },
 		{ id: 'history', label: $_('transfer_center.history'), count: 0 }
 	] as const;
-	$: shown = activeTab === 'active' ? activeQueue : activeTab === 'outgoing' ? outgoing : [];
+	$: shown = $transfersTab === 'active' ? arriving : $transfersTab === 'outgoing' ? outgoing : [];
 
-	async function handleAccept(offer: IncomingFileOffer) {
-		const socket = getSocket();
-		if (!socket) return;
-		try {
-			await acceptFileTransfer(socket, offer.transferId);
-		} catch (error) {
-			// e.g. a web engine without WebRTC: say why instead of failing silently.
-			showToast(error instanceof Error ? error.message : String(error), 'warning');
-		}
-	}
-
-	function handleReject(offer: IncomingFileOffer) {
-		rejectFileTransfer(offer.transferId);
-	}
-
-	function handleCancel(transferId: string) {
-		cancelTransfer(transferId);
-	}
-
-	function handlePause(transferId: string) {
-		pauseTransfer(transferId);
-	}
-
-	function handleResume(transferId: string) {
-		resumeTransfer(transferId);
-	}
-
-	function handleRestart(transferId: string) {
-		restartTransfer(transferId, getSocket());
+	function accept(id: string) {
+		void acceptFileTransfer(id);
+		// That was the last one: what happens now is in the next list.
+		if (!$incomingFileOffers.length) $transfersTab = 'active';
 	}
 
 	function handleSettingsChange(field: keyof TransferSettings, value: boolean | number) {
@@ -87,37 +58,38 @@
 <div class="transfers">
 	<div class="tabs" role="group" aria-label={$_('transfer_center.title')}>
 		{#each tabs as tab (tab.id)}
-			<button type="button" aria-pressed={activeTab === tab.id} on:click={() => (activeTab = tab.id)}>{tab.label}{#if tab.count > 0}<span class="w-count">{tab.count}</span>{/if}</button>
+			<button type="button" aria-pressed={$transfersTab === tab.id} on:click={() => ($transfersTab = tab.id)}>{tab.label}{#if tab.count > 0}<span class="w-count">{tab.count}</span>{/if}</button>
 		{/each}
-		<button type="button" class="w-ibtn w-ibtn--sm" aria-pressed={activeTab === 'settings'} on:click={() => (activeTab = 'settings')} title={$_('transfer_center.settings_title')} aria-label={$_('transfer_center.settings_title')}><Icon name="gear" size={16} /></button>
+		<button type="button" class="w-ibtn w-ibtn--sm" aria-pressed={$transfersTab === 'settings'} on:click={() => ($transfersTab = 'settings')} title={$_('transfer_center.settings_title')} aria-label={$_('transfer_center.settings_title')}><Icon name="gear" size={16} /></button>
 	</div>
 
 	<div class="body">
-		{#if activeTab === 'incoming'}
-			{#each incoming as offer (offer.transferId)}
+		{#if $transfersTab === 'incoming'}
+			{#if incomingCount > 0}<p class="none">{$_('transfer.ip_note')}</p>{/if}
+			{#each incoming as offer (offer.id)}
 				<article class="offer">
 					<Icon name="file" size={16} />
 					<div class="what">
-						<strong title={offer.fileName}>{offer.fileName}</strong>
-						<span><b>{transferSize(offer.fileSize)}</b> {$_('transfer_center.from', { values: { name: offer.senderUsername } })}</span>
+						<strong title={offer.fileName}>{offer.fileName || $_('messages.file')}</strong>
+						<span><b>{transferSize(offer.fileSize)}</b> {$_('transfer_center.from', { values: { name: offer.person.name } })}</span>
 					</div>
 					<div class="acts">
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => handleReject(offer)} title={$_('transfer_center.decline_title')}>{$_('transfer_center.reject')}</button>
-						<button type="button" class="w-btn w-btn--sm" on:click={() => handleAccept(offer)} title={$_('transfer_center.accept_title')}>{$_('transfer_center.download')}</button>
+						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => rejectFileTransfer(offer.id)} title={$_('transfer_center.decline_title')}>{$_('transfer_center.reject')}</button>
+						<button type="button" class="w-btn w-btn--sm" on:click={() => accept(offer.id)} title={$_('transfer_center.accept_title')}>{$_('transfer_center.download')}</button>
 					</div>
 				</article>
 			{:else}
 				<p class="none">{$_('transfer_center.no_offers')}</p>
 			{/each}
-		{:else if activeTab === 'active' || activeTab === 'outgoing'}
+		{:else if $transfersTab === 'active' || $transfersTab === 'outgoing'}
 			{#each shown as transfer (transfer.id)}
-				<TransferCard {transfer} on:cancel={() => handleCancel(transfer.id)} on:pause={() => handlePause(transfer.id)} on:resume={() => handleResume(transfer.id)} on:restart={() => handleRestart(transfer.id)} />
+				<TransferCard {transfer} on:cancel={() => cancelTransfer(transfer.id)} on:pause={() => pauseTransfer(transfer.id)} on:resume={() => resumeTransfer(transfer.id)} on:restart={() => restartTransfer(transfer.id)} />
 			{:else}
-				<p class="none">{activeTab === 'active' ? $_('transfer_center.no_active') : $_('transfer_center.no_outgoing')}</p>
+				<p class="none">{$transfersTab === 'active' ? $_('transfer_center.no_active') : $_('transfer_center.no_outgoing')}</p>
 			{/each}
-		{:else if activeTab === 'history'}
+		{:else if $transfersTab === 'history'}
 			{#each history as entry (entry.transfer.id + entry.completedAt)}
-				<TransferCard transfer={entry.transfer} on:restart={() => handleRestart(entry.transfer.id)} />
+				<TransferCard transfer={entry.transfer} on:restart={() => restartTransfer(entry.transfer.id)} />
 			{:else}
 				<p class="none">{$_('transfer_center.no_history')}</p>
 			{/each}

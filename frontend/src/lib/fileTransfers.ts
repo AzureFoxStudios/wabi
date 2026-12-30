@@ -5,43 +5,62 @@
 import { writable } from 'svelte/store';
 
 export type TransferStatus =
+	/** Waits until another one is done. */
 	| 'pending'
-	| 'connecting'
 	| 'preparing'
-	| 'hashing'
+	/** Offered: the other person has not answered yet. */
 	| 'requesting'
+	| 'connecting'
 	| 'transferring'
 	| 'paused'
-	| 'resuming'
+	/** All of it has left; the other side has not said yet that it is there. */
 	| 'verifying'
 	| 'complete'
 	| 'failed'
 	| 'cancelled';
 
+/** The one at the other end: the account ("user-2") and the name it goes by. */
+export interface TransferPerson {
+	id: string;
+	name: string;
+}
+
+/** A sentence of the language files, for whoever shows it. */
+export interface TransferNote {
+	key: string;
+	values?: Record<string, string>;
+}
+
 export interface FileTransfer {
 	id: string;
+	/** Empty while only the other device knows it. */
 	fileName: string;
 	fileSize: number;
 	transferredBytes: number;
-	senderId: string;
-	receiverId: string;
+	person: TransferPerson;
 	direction: 'send' | 'receive';
 	progress: number; // 0-1
 	status: TransferStatus;
-	chunkSize: number;
 	totalChunks: number;
 	completedChunks: number;
 	speedBytesPerSec?: number;
-	errorMessage?: string;
+	/** What it waits for, or how it ended. */
+	note?: TransferNote;
+	/** What is being sent, for as long as it can be sent again. */
+	source?: { file: File; nameless: boolean };
 }
 
 export interface IncomingFileOffer {
-	transferId: string;
-	senderId: string;
-	senderUsername: string;
+	id: string;
+	person: TransferPerson;
+	/** Empty when the sender's device tells it only once the two are connected. */
 	fileName: string;
 	fileSize: number;
 	offer: RTCSessionDescriptionInit;
+	/** Ways to reach the sender that came after the offer. */
+	late: RTCIceCandidateInit[];
+	/** The server and account it came to. */
+	scope: string;
 }
 
 export interface TransferHistoryEntry {
@@ -53,6 +72,8 @@ export const activeTransfers = writable<FileTransfer[]>([]);
 export const incomingFileOffers = writable<IncomingFileOffer[]>([]);
 /** Completed, failed and cancelled ones, newest first. */
 export const transferHistory = writable<TransferHistoryEntry[]>([]);
+/** Which list the panel shows. What a person starts brings its own list forward. */
+export const transfersTab = writable<'incoming' | 'active' | 'outgoing' | 'history' | 'settings'>('incoming');
 
 /** It is over, one way or another: nothing changes it any more. */
 export function isTerminalStatus(status: TransferStatus): boolean {
