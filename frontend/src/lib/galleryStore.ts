@@ -1,8 +1,7 @@
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
-import { uploadAlbumFile, type UploadedAlbumFile } from '$lib/components/media-albums/mediaAlbumUpload';
-import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+import { albumUploads, answered, statusOf } from '$lib/components/media-albums/albumUploads';
 import { serverMembers, users, type User } from '$lib/socket';
 import { groupMembership } from './groupAccess';
 import type { MembershipLease } from './groupMembership';
@@ -11,7 +10,6 @@ import {
 	listMediaAlbums,
 	listMediaAlbumItems,
 	createMediaAlbum,
-	addMediaAlbumItem,
 	setMediaAlbumItemSpoiler,
 	setMediaAlbumItemWords,
 	deleteMediaAlbumItem,
@@ -117,11 +115,6 @@ export function isGalleryFile(file: File): boolean {
 	return guessGalleryMediaKind(resolveGalleryMime(file), file.name) !== 'unknown';
 }
 
-/** The status a failed request ended with; undefined when no answer came. */
-const statusOf = (error: unknown): number | undefined => (error as { status?: number } | null)?.status;
-/** The server itself said no. Anything else may have been done all the same, and only the answer got lost. */
-const answered = (error: unknown): boolean => (statusOf(error) ?? 500) < 500;
-
 function tokenSubject(token: string | null): string | null {
 	if (!token) return null;
 	try {
@@ -141,12 +134,6 @@ function sessionCurrent(serverBefore: string, tokenBefore: string | null): boole
 	if (next === tokenBefore) return true;
 	const before = tokenSubject(tokenBefore);
 	return !!before && before === tokenSubject(next);
-}
-
-interface Arrived {
-	upload: UploadedAlbumFile;
-	/** The album that was asked to take it in. Its answer can get lost after it did. */
-	askedIn: number | null;
 }
 
 type MembershipHelper = {
@@ -210,18 +197,13 @@ export function createGalleryWorkspace() {
 	/** Counts the looks. What one up to `outdated` brings is older than what the page shows. */
 	let looks = 0;
 	let outdated = 0;
-	/** Files that are on the server but not in the gallery yet, for another try. */
-	let arrived = new WeakMap<File, Arrived>();
-	/** Ends the requests of an upload that was left behind. */
-	let leaving = new AbortController();
+	const uploads = albumUploads();
 
 	function clear() {
 		generation += 1;
 		loadRequestId += 1;
-		leaving.abort();
-		leaving = new AbortController();
 		takenOut.clear();
-		arrived = new WeakMap();
+		uploads.forget();
 		galleryLeaving.set(new Set());
 		galleryItems.set([]);
 		galleryCreators.set([]);
@@ -527,36 +509,6 @@ export function createGalleryWorkspace() {
 		}
 	}
 
-	/** Put a file into an album. A second try sends nothing the server has already, and adds it only once. */
-	async function putInAlbum(channelId: string, albums: MediaAlbum[], album: MediaAlbum, file: File, spoiler: boolean, isCurrent: () => boolean) {
-		const there: Arrived = arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent, leaving.signal), askedIn: null };
-		arrived.set(file, there);
-		const token = getAuthToken();
-		if (!token || !isCurrent()) throw new Error(`Uploaded ${file.name} but the gallery changed; it was not added to the album`);
-		const address = plainUploadUrl(there.upload.fileUrl);
-		const isIn = async (albumId: number) =>
-			(await listMediaAlbumItems(token, albumId, GALLERY_ALBUM_ITEM_LIMIT)).items.some((item) => plainUploadUrl(item.attachmentUrl) === address);
-		if (albums.some((one) => one.id === there.askedIn) && (await isIn(there.askedIn!))) {
-			arrived.delete(file);
-			return;
-		}
-		if (!isCurrent()) throw new Error('Stopped: the gallery context changed during upload');
-		there.askedIn = album.id;
-		try {
-			await addMediaAlbumItem(token, album.id, {
-				attachmentUrl: there.upload.fileUrl,
-				attachmentName: there.upload.fileName,
-				attachmentSize: there.upload.fileSize,
-				attachmentMime: resolveGalleryMime(file),
-				...(spoiler ? { spoiler } : {})
-			}, { isCurrent });
-		} catch (error) {
-			// Look before saying that it failed.
-			if (answered(error) || !isCurrent() || !(await isIn(album.id).catch(() => false))) throw error;
-		}
-		arrived.delete(file);
-	}
-
 	async function uploadGalleryImages(
 		channelId: string,
 		files: File[],
@@ -647,7 +599,7 @@ export function createGalleryWorkspace() {
 					break;
 				}
 				try {
-					await putInAlbum(channelId, albums, targetAlbum, file, spoiler, isCurrent);
+					await uploads.put(channelId, targetAlbum.id, file, { mime: resolveGalleryMime(file), spoiler, isCurrent });
 					result.uploaded++;
 					result.failed = result.failed.filter((other) => other !== file);
 				} catch (error) {
