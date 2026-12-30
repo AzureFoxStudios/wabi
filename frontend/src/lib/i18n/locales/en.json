@@ -1741,6 +1741,7 @@
     "add_layer": "Add layer",
     "add_vector": "+ Vector",
     "add_paint": "+ Paint",
+    "no_more_layers": "A board can have {count} layers. Delete one to add another.",
     "selected_layer": "Selected layer",
     "layer_opacity_percent": "Layer opacity percent",
     "blend": "Blend",
