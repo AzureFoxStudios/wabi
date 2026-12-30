@@ -140,7 +140,7 @@ describe('a file sent straight to another device', () => {
 	test('keeps its name off the server when it should; the other device hears it directly', async () => {
 		const { channel } = await sending(file('hello', 'secret plan.txt'), { nameless: true });
 		expect(JSON.stringify(said)).not.toContain('secret');
-		expect(channel.words()[0]).toMatchObject({ type: 'file-meta', fileName: 'secret plan.txt' });
+		expect(channel.words()[1]).toMatchObject({ type: 'file-meta', fileName: 'secret plan.txt' });
 	});
 
 	test('is complete when the other side has it all, not when it has left', async () => {
@@ -156,8 +156,8 @@ describe('a file sent straight to another device', () => {
 
 	test('may be empty', async () => {
 		const { id, channel } = await sending(file(''));
-		await until(() => channel.words().length > 1);
-		expect(channel.words().map((word) => word.type)).toEqual(['file-meta', 'file-complete']);
+		await until(() => channel.words().length > 2);
+		expect(channel.words().map((word) => word.type)).toEqual(['transfer-control', 'file-meta', 'file-complete']);
 		channel.receive(RECEIVED);
 		expect(row(id)).toMatchObject({ status: 'complete', progress: 1 });
 	});
@@ -316,6 +316,19 @@ describe('a file that comes straight from another device', () => {
 		expect(listed()).toEqual([]);
 	});
 
+	test('is answered on the line once a word has come from there: said too early, one can get lost', async () => {
+		const { channel } = await receiving('first word');
+		expect(channel.words()).toMatchObject([{ action: 'ready' }]);
+		offer('changed my mind');
+		const accepted = accept('changed my mind');
+		await settled();
+		peer().gathered();
+		await accepted;
+		peer().arrive(false);
+		cancelTransfer('changed my mind');
+		expect(words().at(-1)).toEqual(['user-2', 'declined']);
+	});
+
 	test('has the name and the size that were offered, and nothing beyond', async () => {
 		const { channel } = await receiving('whole');
 		channel.receive(bytes('hello'));
@@ -425,7 +438,7 @@ describe('what somebody chose about direct files', () => {
 		const first = await sending(file('hello'));
 		const second = await sending(file('hello'));
 		await until(() => row(first.id)?.status === 'verifying');
-		expect(second.channel.words()).toMatchObject([{ action: 'wait' }]);
+		expect(second.channel.words()).toMatchObject([{ action: 'here' }, { action: 'wait' }]);
 		expect(row(second.id)?.status).toBe('pending');
 		first.channel.receive(RECEIVED);
 		await until(() => row(second.id)?.status === 'verifying');

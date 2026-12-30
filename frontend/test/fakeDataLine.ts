@@ -16,10 +16,12 @@ export class FakeChannel {
 	onbufferedamountlow: Handler = null;
 	/** Everything this side has sent, texts already read as JSON. */
 	sent: any[] = [];
+	/** It has only just arrived here. It calls itself open, but what is said on it now gets lost: Chromium does that now and then. */
+	early = false;
 
 	send(data: string | ArrayBuffer): void {
 		if (this.readyState !== 'open') throw new Error('InvalidStateError: the channel is not open');
-		this.sent.push(typeof data === 'string' ? JSON.parse(data) : data);
+		if (!this.early) this.sent.push(typeof data === 'string' ? JSON.parse(data) : data);
 	}
 	close(): void {
 		this.readyState = 'closed';
@@ -31,6 +33,7 @@ export class FakeChannel {
 	}
 	/** Something arrives from the other device. */
 	receive(data: object | ArrayBuffer): void {
+		this.early = false;
 		this.onmessage?.({ data: data instanceof ArrayBuffer ? data : JSON.stringify(data) });
 	}
 	/** The other device is gone, or closed its end. */
@@ -111,11 +114,13 @@ export class FakePeer {
 		this.onconnectionstatechange?.({});
 		for (const listener of this.listeners.get('connectionstatechange') ?? []) listener();
 	}
-	/** The other device's channel arrives here, already open. */
-	arrive(): FakeChannel {
+	/** The other device's channel arrives here, and a moment later its first word. */
+	arrive(speaks = true): FakeChannel {
 		this.channel = new FakeChannel();
 		this.channel.readyState = 'open';
+		this.channel.early = true;
 		this.ondatachannel?.({ channel: this.channel });
+		if (speaks) this.channel.receive({ type: 'transfer-control', action: 'here' });
 		return this.channel;
 	}
 }

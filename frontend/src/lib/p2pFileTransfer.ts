@@ -8,6 +8,7 @@
  * Nothing connects before the other person accepts. Offer and answer leave when every way to reach
  * this device is known: the server drops what overtakes an offer, and the other person takes their time.
  * Once the two are connected the server is not needed any more, so everything after that is said there.
+ * The one who offered the file speaks first, and the other one only answers (see `attach`).
  */
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
@@ -146,8 +147,8 @@ function say(to: { id: string; person: TransferPerson; scope: string }, event: '
 const reply = (to: Parameters<typeof say>[0], answer: Answer): boolean => say(to, 'p2p-answer', { answer });
 
 /** To the other side directly. False when the two are not connected. */
-function tell(run: Run, action: 'ready' | 'wait' | 'pause' | 'resume' | 'cancel' | 'received' | 'broken'): boolean {
-	if (run.dc?.readyState !== 'open') return false;
+function tell(run: Run, action: 'here' | 'ready' | 'wait' | 'pause' | 'resume' | 'cancel' | 'received' | 'broken'): boolean {
+	if (!run.open || run.dc?.readyState !== 'open') return false;
 	run.dc.send(JSON.stringify({ type: 'transfer-control', action, transferId: run.id }));
 	return true;
 }
@@ -323,6 +324,9 @@ function attach(run: Run, dc: RTCDataChannel): void {
 	dc.onbufferedamountlow = () => run.wake?.();
 	dc.onmessage = ({ data }) => (typeof data === 'string' ? hear(run, data) : take(run, data));
 	dc.onclose = dc.onerror = () => lost(run);
+	// It arrives at the other device as "open" a moment too early: what is said on it right then is
+	// sometimes lost without an error (seen in Chromium). So for them it is open with our first word.
+	if (run.way === 'receive') return;
 	dc.onopen = () => opened(run);
 	if (dc.readyState === 'open') opened(run);
 }
@@ -331,6 +335,7 @@ function opened(run: Run): void {
 	if (run.open) return;
 	run.open = true;
 	change(run.id, { note: undefined });
+	if (run.way === 'send') tell(run, 'here');
 	fillPlaces();
 }
 
@@ -372,6 +377,9 @@ function hear(run: Run, text: string): void {
 		return;
 	}
 	switch (said?.type === 'transfer-control' ? said.action : said?.type) {
+		case 'here':
+			opened(run);
+			break;
 		case 'ready':
 			run.ready = true;
 			fillPlaces();
