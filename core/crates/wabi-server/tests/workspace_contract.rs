@@ -1341,12 +1341,14 @@ async fn text_limits_count_characters_in_every_script() {
     const TITLE: usize = 2000;
     const SLIDE: usize = 16_000;
     const DOCUMENT: usize = 1024 * 1024;
+    // What may be written, not what one request may carry: a long text reaches a server in pieces, here in one.
+    let big = || axum::extract::DefaultBodyLimit::max(17 * 1024 * 1024);
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let owner = state.wdb.create_user("letters-owner", None, "hash").await.unwrap();
     *state.owner_user_id.write().await = Some(owner as i64);
     let token = jwt(&state, owner);
-    let app = create_api_router(state.clone()).with_state(state.clone());
+    let app = create_api_router(state.clone()).with_state(state.clone()).layer(big());
     let (status, on) = request(&app, Method::PUT, "/workspace/capabilities", &token, json!({"sheets":false,"present":true})).await;
     assert_eq!(status, StatusCode::OK, "{on}");
     assert_eq!(on["textCounts"], "characters");
@@ -1413,7 +1415,7 @@ async fn text_limits_count_characters_in_every_script() {
     drop(app);
     drop(state);
     let state = Arc::new(writer_drain::app_state(&config).await.unwrap());
-    let app = create_api_router(state.clone()).with_state(state.clone());
+    let app = create_api_router(state.clone()).with_state(state.clone()).layer(big());
     for (id, letter) in kept {
         let (status, found) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &token, json!({"vector":""})).await;
         assert_eq!(status, StatusCode::OK);
