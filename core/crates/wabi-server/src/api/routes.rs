@@ -29,6 +29,8 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         // Bot account routes (owner-only token lifecycle)
         .nest("/bot", bots::routes(state.clone()))
         .nest("/ai-connections", super::ai_connect::routes(state.clone()))
+        // The Discord companion: official OAuth for a person's own account, and nothing relayed.
+        .nest("/discord", super::discord::routes(state.clone()))
         .nest("/games", super::games::routes(state.clone()))
         // User routes
         .nest("/user", user::routes(state.clone()))

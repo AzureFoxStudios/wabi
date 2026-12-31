@@ -45,6 +45,12 @@
 		type SavedServerView
 	} from '$lib/savedServers';
 	import { loadRailLayout, persistRailLayout } from '$lib/railLayout';
+	import {
+		closeDiscordCompanion,
+		discordOpen,
+		discordRailState,
+		openDiscordCompanion
+	} from '$lib/discord/discordCompanion';
 
 	type RailDropPosition = 'before' | 'after' | 'inside';
 
@@ -288,6 +294,32 @@
 				</button>
 			</Tooltip>
 		{/each}
+	</div>
+
+	<!--
+		The companion's tile (design contract §8.1). Discord is not another saved community: it
+		stands under the rail's rule with its own mark, and pressing it again goes back to Wabi.
+		The dot is a connection that is not there yet; the words in the tile's name say which.
+	-->
+	<div class="rail-companions">
+		<hr class="rail-divider" aria-hidden="true" />
+		<Tooltip text={$_(`discord.rail_${$discordRailState}`)} placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
+			<button
+				type="button"
+				class="server-pill discord-pill"
+				class:active={$discordOpen}
+				aria-label={$_(`discord.rail_${$discordRailState}`)}
+				aria-current={$discordOpen ? 'page' : undefined}
+				aria-pressed={$discordOpen}
+				on:click={() => ($discordOpen ? closeDiscordCompanion() : openDiscordCompanion())}
+			>
+				<span class="server-mark discord-rail-mark" aria-hidden="true"><Icon name="globe" size={20} /></span>
+				<span class="server-name" aria-hidden="true">{$_('discord.rail_tile')}</span>
+				{#if $discordRailState !== 'linked'}
+					<span class="discord-rail-state" class:warn={$discordRailState === 'error'} aria-hidden="true"></span>
+				{/if}
+			</button>
+		</Tooltip>
 	</div>
 
 	<div class="rail-foot">

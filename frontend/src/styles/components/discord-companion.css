@@ -1,0 +1,586 @@
+/* ==========================================================================
+   DISCORD COMPANION
+   The rail's Discord tile, the sidebar that stands in ChannelSidebar's column, and the
+   workspace in center stage. Design contract §8.1 (column and masthead), §8.2 (stage
+   masthead), §7.16 (real states). Roles, type and spacing tokens only: no raw colours.
+
+   The sidebar reuses `.channel-sidebar`, `.sb-mast`, `.sb-head` and `.channel-list` from the
+   sidebar's own sheets, so its column, masthead rule and scroller are the ones Wabi already
+   draws. What is here is only what Discord's list adds.
+   ========================================================================== */
+
+/* ---------- rail: the companion tile ---------- */
+
+.rail-companions {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	padding: 4px 0 10px;
+}
+
+.rail-companions .rail-divider {
+	width: 44px;
+	height: 0;
+	margin: 2px 0 6px;
+	border: 0;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+
+.server-rail .discord-rail-mark {
+	display: grid;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	border-radius: var(--radius-inner);
+	background: var(--w-raise);
+	color: var(--w-text);
+}
+
+.server-rail .server-pill.discord-pill.active .discord-rail-mark {
+	box-shadow: 0 0 0 2px var(--w-sig);
+}
+
+/* A connection that is missing says so with a mark, and with words in the tile's name. */
+.server-rail .discord-rail-state {
+	position: absolute;
+	top: 8px;
+	right: 10px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--w-faint);
+}
+.server-rail .discord-rail-state.ok {
+	background: var(--w-accent);
+}
+.server-rail .discord-rail-state.warn {
+	background: var(--w-seal);
+}
+
+/* ---------- sidebar ---------- */
+
+.discord-sidebar .discord-mark {
+	flex: none;
+	width: 26px;
+	height: 26px;
+	border-radius: 50%;
+	border: 2px solid var(--w-sig);
+	box-sizing: border-box;
+}
+
+.discord-sidebar .discord-mast {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.discord-sidebar .discord-mast-name {
+	font: var(--w-t-label);
+	color: var(--w-text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.discord-sidebar .discord-mast-sub {
+	font: var(--w-t-micro);
+	color: var(--w-faint);
+	letter-spacing: 0.04em;
+}
+
+.discord-sidebar .discord-session-row {
+	display: flex;
+	align-items: center;
+	padding: 0 12px;
+	height: var(--w-head-b);
+}
+
+.discord-sidebar .discord-session {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+	font: var(--w-t-small);
+	color: var(--w-faint);
+}
+
+.discord-sidebar .discord-session-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--w-text);
+}
+
+.discord-sidebar .discord-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 6px 8px 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.discord-sidebar .discord-kicker {
+	display: block;
+	padding: 12px 8px 4px;
+}
+
+.discord-sidebar .discord-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	box-sizing: border-box;
+	min-height: 40px;
+	margin: 0;
+	padding: 5px 8px;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--w-text);
+	font: var(--w-t-label);
+	text-align: left;
+	cursor: pointer;
+	transition: background-color var(--w-dur-1) var(--w-ease);
+}
+
+.discord-sidebar .discord-row:hover {
+	background: color-mix(in srgb, var(--w-raise) 70%, transparent);
+}
+
+.discord-sidebar .discord-row.active {
+	background: var(--w-raise);
+}
+
+.discord-sidebar .discord-row:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
+}
+
+.discord-sidebar .discord-row-text {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.discord-sidebar .discord-row-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.discord-sidebar .discord-row-role {
+	font: var(--w-t-micro);
+	color: var(--w-faint);
+}
+
+.discord-stamp {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	overflow: hidden;
+	border-radius: var(--radius-inner);
+	background: var(--w-sink);
+	color: var(--w-text);
+	font: var(--w-t-label);
+	letter-spacing: 0.02em;
+}
+
+.discord-stamp img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.discord-stamp--lg {
+	width: 44px;
+	height: 44px;
+	font: var(--w-t-label);
+}
+
+.discord-stamp--xl {
+	width: 64px;
+	height: 64px;
+	border-radius: var(--radius-md);
+	font: var(--w-t-h3, var(--w-t-label));
+}
+
+.discord-side-note {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 10px 6px;
+	padding: 12px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--radius-md);
+	background: color-mix(in srgb, var(--w-raise) 45%, transparent);
+	font: var(--w-t-small);
+	color: var(--w-faint);
+	line-height: 1.55;
+}
+
+.discord-side-note p {
+	margin: 0;
+}
+
+.discord-side-note-title {
+	font: var(--w-t-label);
+	color: var(--w-text);
+}
+
+.discord-side-note--quiet {
+	border: 0;
+	background: transparent;
+	padding: 4px 8px;
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.discord-linkish {
+	border: 0;
+	padding: 0;
+	background: transparent;
+	color: var(--w-accent);
+	font: inherit;
+	cursor: pointer;
+	text-decoration: underline;
+}
+
+.discord-sidebar .discord-foot {
+	flex: none;
+	box-sizing: border-box;
+	min-height: var(--w-foot);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 4px;
+	padding: 8px 12px;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+
+.discord-sidebar .discord-manage {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	box-sizing: border-box;
+	height: 32px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--w-text);
+	font: var(--w-t-label);
+	text-align: left;
+	cursor: pointer;
+}
+
+.discord-sidebar .discord-manage:hover,
+.discord-sidebar .discord-manage.active {
+	background: var(--w-raise);
+}
+
+.discord-sidebar .discord-manage:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
+}
+
+.discord-sidebar .discord-foot-note {
+	margin: 0;
+	font: var(--w-t-micro);
+	color: var(--w-faint);
+}
+
+/* ---------- the stage ---------- */
+
+.discord-workspace {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	background: var(--w-bg);
+	color: var(--w-text);
+}
+
+.discord-stage-head {
+	flex: none;
+	box-sizing: border-box;
+	min-height: var(--w-mast);
+	display: flex;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 12px var(--w-gutter, 24px);
+	border-bottom: var(--w-bw) solid var(--w-line);
+}
+
+.discord-stage-title {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	min-width: 0;
+	flex-wrap: wrap;
+}
+
+.discord-stage-name {
+	margin: 0;
+	font-family: var(--w-serif);
+	font-size: calc(22px * var(--w-fs, 1));
+	font-weight: 600;
+	line-height: 1.2;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.discord-stage-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.discord-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 20px var(--w-gutter, 24px) 40px;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	width: 100%;
+	max-width: var(--w-measure, 900px);
+	box-sizing: border-box;
+}
+
+.discord-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 18px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--radius-md);
+	background: var(--w-bg2);
+}
+
+.discord-panel h2 {
+	margin: 0;
+	font-family: var(--w-serif);
+	font-size: calc(18px * var(--w-fs, 1));
+	font-weight: 600;
+}
+
+.discord-panel p {
+	margin: 0;
+	font: var(--w-t-body, var(--w-t-label));
+	line-height: 1.6;
+	color: var(--w-faint);
+}
+
+.discord-panel--waiting {
+	border-color: var(--w-accent);
+}
+
+.discord-panel-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 2px;
+}
+
+.discord-server {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.discord-server-card {
+	display: flex;
+	align-items: flex-start;
+	gap: 16px;
+	padding: 20px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--radius-md);
+	background: var(--w-bg2);
+}
+
+.discord-server-text {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+
+.discord-server-text h2 {
+	margin: 0;
+	font-family: var(--w-serif);
+	font-size: calc(24px * var(--w-fs, 1));
+	font-weight: 600;
+	line-height: 1.2;
+}
+
+.discord-server-text p {
+	margin: 0;
+	font: var(--w-t-label);
+	line-height: 1.6;
+	color: var(--w-faint);
+	max-width: 60ch;
+}
+
+.discord-server-role {
+	font: var(--w-t-micro) !important;
+	letter-spacing: 0.02em;
+	color: var(--w-text) !important;
+}
+
+.discord-account {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.discord-account-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.discord-account-name {
+	font-family: var(--w-serif);
+	font-size: calc(18px * var(--w-fs, 1));
+	font-weight: 600;
+}
+
+.discord-account-handle,
+.discord-account-when {
+	font: var(--w-t-micro);
+	color: var(--w-faint);
+}
+
+.discord-shared-title {
+	margin-top: 6px;
+}
+
+.discord-list-plain {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	font: var(--w-t-label);
+	color: var(--w-text);
+}
+
+.discord-list-plain li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.discord-quiet {
+	font: var(--w-t-small);
+	color: var(--w-faint);
+	margin: 0;
+}
+
+.discord-setup {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 8px;
+	padding-top: 12px;
+	border-top: var(--w-bw) solid var(--w-line);
+	font: var(--w-t-small);
+	color: var(--w-faint);
+}
+
+.discord-setup p {
+	margin: 0;
+}
+
+.discord-mono {
+	font: var(--w-mono);
+	font-size: calc(11px * var(--w-fs, 1));
+}
+
+.discord-code {
+	display: block;
+	padding: 8px 10px;
+	border-radius: var(--radius-inner);
+	background: var(--w-sink);
+	color: var(--w-text);
+	font: var(--w-mono);
+	font-size: calc(11px * var(--w-fs, 1));
+	overflow-wrap: anywhere;
+}
+
+.discord-facts {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+	gap: 16px;
+}
+
+.discord-fact h3 {
+	margin: 0 0 6px;
+	font-family: var(--w-serif);
+	font-size: calc(15px * var(--w-fs, 1));
+	font-weight: 600;
+	color: var(--w-text);
+}
+
+.discord-fact p {
+	margin: 0;
+	font: var(--w-t-small);
+	line-height: 1.6;
+	color: var(--w-faint);
+	max-width: 52ch;
+}
+
+/* The Wabi stage stays mounted behind the companion, so its project, tab and scroll
+   positions are exactly where they were when the person comes back. It is out of flow and
+   hidden, never unmounted; `inert` keeps it out of the tab order and the accessibility tree. */
+.main-content .chat-stack.discord-hidden {
+	position: absolute;
+	inset: 0;
+	visibility: hidden;
+	pointer-events: none;
+}
+
+/* The companion panel's zone keeps its contents (an unsaved draft included) but gives up the
+   stage while Discord is open: no Wabi surface may be reachable behind it. */
+.app-container.discord-on .right-panel-zone {
+	display: none;
+}
+
+/* The column keeps its width while Discord's own list stands in it. */
+.app-container .channel-sidebar-container > .discord-sidebar {
+	height: 100%;
+}
+
+@media (max-width: 768px) {
+	.discord-stage-head {
+		padding: 10px 16px;
+		flex-wrap: wrap;
+	}
+	.discord-body {
+		padding: 14px 16px 32px;
+	}
+	.discord-server-card {
+		flex-direction: column;
+	}
+}
