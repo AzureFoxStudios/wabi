@@ -117,10 +117,6 @@
 	}
 	.language {
 		width: auto;
-	}
-	.language,
-	.row .w-field,
-	.row .w-btn {
 		min-height: 44px;
 	}
 	.places {
@@ -185,6 +181,10 @@
 	.row .w-field {
 		flex: 1;
 		min-width: 0;
+		min-height: 44px;
+	}
+	.row .w-btn {
+		min-height: 44px;
 	}
 	.own {
 		flex-wrap: wrap;
