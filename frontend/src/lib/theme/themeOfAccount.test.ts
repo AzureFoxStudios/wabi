@@ -78,3 +78,13 @@ test('a look chosen while the account\'s own is still on its way is the one that
 	onTheWay = null;
 	expect(kept['https://a.test']).toMatchObject({ theme_id: 'light', ...ownFonts });
 });
+
+test('a look chosen without a line is still there after a reload', async () => {
+	reachable = false;
+	await open('https://a.test');
+	themeStore.setThemeId('blue');
+	await expect(saveThemeRecord()).rejects.toThrow();
+	await open('https://a.test');
+	expect(get(themeStore).themeId).toBe('blue');
+	reachable = true;
+});

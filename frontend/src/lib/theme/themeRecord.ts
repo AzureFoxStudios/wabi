@@ -53,7 +53,12 @@ async function changeAccountTheme(shown: ThemePreferences): Promise<boolean> {
 
 /** Saves what is on screen now: to the account when signed in, else to this browser. */
 export async function saveThemeRecord(): Promise<void> {
-	if (shownMeanwhile && getAuthToken() && !(await changeAccountTheme(shownMeanwhile))) return;
+	if (shownMeanwhile && getAuthToken()) {
+		// Without a line it still applies on this device.
+		const now = get(themeStore);
+		saveThemeToLocalStorage(now.themeId, now.customTheme, get(backgroundImageSetting), themeRecord(now));
+		if (!(await changeAccountTheme(shownMeanwhile))) return;
+	}
 	const state = get(themeStore);
 	const record = themeRecord(state);
 	saveThemeToLocalStorage(state.themeId, state.customTheme, get(backgroundImageSetting), record);
