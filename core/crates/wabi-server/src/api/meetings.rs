@@ -103,8 +103,13 @@ async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<MeetingRecord>) -> V
 
 async fn name_for_guest(state: &AppState, auth: &AuthUser, rows: &[MeetingRecord]) {
     if auth.is_guest {
-        let people = rows.iter().flat_map(|row| row.asked_user_ids.iter().copied().chain(row.answers.iter().map(|one| one.user_id)).chain([row.created_by_user_id]));
-        crate::socketio::name_authors_for_guest(state, auth.user_id, people.map(|id| id as i64)).await;
+        let mut people: Vec<i64> = Vec::new();
+        for row in rows {
+            people.push(row.created_by_user_id as i64);
+            people.extend(row.asked_user_ids.iter().map(|id| *id as i64));
+            people.extend(row.answers.iter().map(|one| one.user_id as i64));
+        }
+        crate::socketio::name_authors_for_guest(state, auth.user_id, people.into_iter()).await;
     }
 }
 

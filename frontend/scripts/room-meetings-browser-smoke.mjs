@@ -29,12 +29,12 @@ try {
 	const open = async (context, person) => {
 		const page = await app.tab(context, person);
 		page.on('pageerror', (error) => errors.push(`${person.name}: ${error.message}`));
-		const box = page.locator('.composer-input, .chat-composer textarea, [contenteditable="true"][role="textbox"]').first();
-		for (let tries = 0; tries < 6 && !(await page.locator('.stage-bar').getByText('night-market').first().isVisible().catch(() => false)); tries++) {
+		const box = page.getByPlaceholder('Message #night-market');
+		for (let tries = 0; tries < 6 && !(await box.isVisible()); tries++) {
 			const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
 			if (await channels.isVisible()) await channels.click();
 			await page.locator('nav.channel-sidebar').getByText('night-market', { exact: true }).filter({ visible: true }).first().click();
-			await page.waitForTimeout(700);
+			await box.waitFor({ timeout: 3000 }).catch(() => {});
 		}
 		await box.waitFor();
 		return page;
@@ -42,8 +42,7 @@ try {
 	const computer = await app.device({ viewport: { width: 1360, height: 860 }, acceptDownloads: true, timezoneId: 'Asia/Bangkok' });
 	const pocket = await app.device({ ...phone, timezoneId: 'Europe/Madrid' });
 	const desk = await open(computer, mina), hand = await open(pocket, theo);
-	const composer = (page) => page.getByRole('textbox', { name: /message/i }).last();
-	const say = async (page, words) => { await composer(page).fill(words); await composer(page).press('Enter'); await page.locator('.messages').getByText(words).first().waitFor(); };
+	const say = async (page, words) => { const box = page.getByPlaceholder('Message #night-market'); await box.fill(words); await page.getByRole('button', { name: 'Send message' }).click(); await page.locator('.messages').getByText(words).first().waitFor(); };
 	await say(desk, 'The noodle stall said yes. Now we need a plan for Sunday.');
 	const line = (page) => page.getByRole('region', { name: 'Next meeting' });
 	const card = (page, title) => page.locator('.messages').getByRole('article', { name: title });
@@ -52,13 +51,15 @@ try {
 	const fits = async (page, where) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${where} runs off the side`);
 
 	// One person asks another, from the paperclip.
-	await desk.getByRole('button', { name: 'Attach', exact: false }).first().click();
+	await desk.getByRole('button', { name: 'Attach a file' }).first().click();
 	await desk.getByRole('menuitem', { name: 'Make a meeting', exact: true }).click();
 	const form = desk.getByRole('dialog', { name: 'Make a meeting' });
 	await form.getByLabel('What for').fill('Plan the stall');
 	const day = await desk.evaluate(() => { const at = new Date(Date.now() + 2 * 86_400_000); return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`; });
 	await form.getByLabel('Day', { exact: true }).fill(day);
 	await form.getByLabel('Time', { exact: true }).fill('20:00');
+	await form.getByRole('button', { name: /^Where/ }).click();
+	await desk.getByRole('menuitemradio', { name: 'Lounge' }).click();
 	await form.getByRole('radio', { name: 'Some people' }).click();
 	await form.getByRole('combobox', { name: /Some people/ }).fill('the');
 	await form.getByRole('option', { name: 'Theo' }).click();
@@ -164,7 +165,7 @@ try {
 	const older = await app.device();
 	await older.route('**/api/meetings**', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
 	const old = await open(older, ana);
-	await old.getByRole('button', { name: 'Attach', exact: false }).first().click();
+	await old.getByRole('button', { name: 'Attach a file' }).first().click();
 	await old.getByRole('menuitem').first().waitFor();
 	assert.equal(await old.getByRole('menuitem', { name: 'Make a meeting' }).count(), 0);
 	assert.equal(await line(old).count(), 0);

@@ -23,7 +23,7 @@
 		<button type="button" class="open" onclick={onopen}>
 			<Icon name="calendar" size={16} />
 			<span class="what" class:struck={next.state === 'cancelled'}>{next.title}</span>
-			<span class="when">{when.short}{#if next.state === 'on'} · {begins && next.startsAtMillis <= $now ? $_('meet.running') : when.away}{/if}</span>
+			<span class="when">{when.short}{#if next.state === 'on'}{' · '}{begins && next.startsAtMillis <= $now ? $_('meet.running') : when.away}{/if}</span>
 			{#if others}<span class="more">{$_('meet.more', { values: { n: others } })}</span>{/if}
 			<span class="mine" class:ask={next.state === 'on' && !mine}>{state}</span>
 		</button>

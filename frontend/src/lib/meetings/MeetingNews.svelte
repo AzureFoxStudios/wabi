@@ -35,7 +35,7 @@
 		if (document.hidden && (await pushReaches())) return;
 		// Made or answered this late, whoever comes knows that it is about to begin.
 		if (document.hidden) showNotification({ title: `#${roomName(meeting.channelId)}`, body: isNotificationPreviewEnabled() ? words : get(_)('meet.news_hidden') }, false, undefined, { onClick: () => { window.focus(); openChannel(meeting.channelId); } });
-		toast(words, { action: get(_)('meet.open'), onAction: () => openChannel(meeting.channelId), timeout: news.kind === 'begins' ? 30_000 : 12_000 });
+		toast(words, { action: get(_)('meet.open'), onAction: () => openChannel(meeting.channelId), timeout: news.kind === 'begins' ? 20_000 : 12_000 });
 	}
 
 	onMount(() => {
