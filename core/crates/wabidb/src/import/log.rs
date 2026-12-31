@@ -8,7 +8,8 @@
 //!   16 bytes. The key is made from the stream's id and the root key.
 //!
 //! An event that no entry names was never confirmed to anybody: the server
-//! stopped before the change was saved. It is not read.
+//! stopped before the change was saved. Or the entry is missing. Its number tells
+//! that it is there ([`Log::gaps`]); it is not read.
 
 use crate::error::{Result, WabiError};
 use crate::projections::handler::DurableEvent;
@@ -16,9 +17,9 @@ use crate::store::writer::LatestTime;
 use crate::stream_identity::stream_id_hash;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
-use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Log {
@@ -30,6 +31,9 @@ pub(super) struct Log {
     /// Changes that the operator told the server to leave out
     /// (`global/quarantine.json`).
     left_out: BTreeSet<u64>,
+    /// What in the index itself shows that a part of it is missing. Most files do not
+    /// say how many entries they had; see [`Log::gaps`].
+    pub(super) incomplete: Option<String>,
     root_key: [u8; 32],
     open: HashMap<PathBuf, File>,
 }
@@ -40,7 +44,9 @@ struct Commit {
     /// When it was, in microseconds since 1970.
     at: i64,
     first: usize,
-    events: usize,
+    events: u32,
+    /// The file of the index that names it.
+    file: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -71,9 +77,9 @@ pub(super) enum KeyFits {
 impl Log {
     pub(super) fn open(data_dir: &Path, root_key: &[u8; 32]) -> Result<Self> {
         let (mut commits, mut places) = (Vec::new(), Vec::new());
-        read_index(&data_dir.join("global").join("commit-index"), |entry| {
+        let incomplete = read_index(&data_dir.join("global").join("commit-index"), |file, entry| {
             let (seq, at, named) = read_entry(entry)?;
-            commits.push(Commit { seq, at, first: places.len(), events: named.len() });
+            commits.push(Commit { seq, at, first: places.len(), events: named.len() as u32, file });
             places.extend(named);
             Ok(())
         })?;
@@ -89,6 +95,7 @@ impl Log {
             places,
             streams: find_streams(&data_dir.join("streams"))?,
             left_out: read_left_out(data_dir)?,
+            incomplete,
             root_key: *root_key,
             open: HashMap::new(),
         })
@@ -119,8 +126,8 @@ impl Log {
                 tracing::warn!("change {seq} is left out, as global/quarantine.json says");
                 continue;
             }
-            let mut events = Vec::with_capacity(count);
-            for place in first..first + count {
+            let mut events = Vec::with_capacity(count as usize);
+            for place in first..first + count as usize {
                 events.push(self.event_at(seq, self.places[place])?);
             }
             each(seq, events)?;
@@ -195,7 +202,7 @@ impl Log {
     /// it was written.
     fn key_opens(&mut self, commit: Commit) -> Result<Option<bool>> {
         let mut answer = None;
-        for index in (commit.first..commit.first + commit.events).take(4) {
+        for index in (commit.first..commit.first + commit.events as usize).take(4) {
             let place = self.places[index];
             for (id, record) in self.records_at(commit.seq, &place)? {
                 let hash = blake3::hash(record.locked());
@@ -297,17 +304,148 @@ fn read_record(open: &mut HashMap<PathBuf, File>, path: PathBuf, place: &Place) 
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
         Err(error) => return Err(error.into()),
     }
-    let header_is_whole = &bytes[..4] == b"WABI"
-        && field(&bytes, 4) == 1u16.to_le_bytes()
-        && field(&bytes, 6) == (HEADER as u16).to_le_bytes()
-        && field(&bytes, 10) == [0u8; 2]
-        && field(&bytes, 40) == crc32c::crc32c(&bytes[..40]).to_le_bytes();
     let end = HEADER + u32::from_le_bytes(field(&bytes, 36)) as usize;
-    let whole = header_is_whole
+    let whole = header_is_whole(&bytes)
         && end.checked_next_multiple_of(16) == Some(bytes.len())
         && end >= HEADER + TAG
         && bytes[end..].iter().all(|byte| *byte == 0);
     Ok(whole.then_some(Record { bytes, end }))
+}
+
+fn header_is_whole(bytes: &[u8]) -> bool {
+    &bytes[..4] == b"WABI"
+        && field(bytes, 4) == 1u16.to_le_bytes()
+        && field(bytes, 6) == (HEADER as u16).to_le_bytes()
+        && field(bytes, 10) == [0u8; 2]
+        && field(bytes, 40) == crc32c::crc32c(&bytes[..40]).to_le_bytes()
+}
+
+// ---- Changes that the index does not name --------------------------------
+
+/// What the older version wrote at once, at most. After a power cut that many events can
+/// be there without an entry in the index.
+pub(super) const MOST_AT_ONCE: u64 = 32;
+
+/// What the streams say without the index. The older version wrote the events of a
+/// change first and its entry in the index afterwards.
+#[derive(Default)]
+pub(super) struct Streams {
+    /// The highest number of a change that has an event.
+    pub(super) highest: u64,
+    /// The changes with an event that the index does not name.
+    unnamed: BTreeSet<u64>,
+    /// Why not all of it was looked at.
+    pub(super) unreadable: Option<String>,
+}
+
+impl Streams {
+    /// What cannot be read is noted, and the rest is looked at all the same.
+    fn or_nothing<T: Default>(&mut self, place: &Path, read: Result<T>) -> T {
+        read.unwrap_or_else(|error| {
+            self.unreadable.get_or_insert_with(|| format!("{}: {error}", place.display()));
+            T::default()
+        })
+    }
+}
+
+/// Changes that the index does not name, in a place where it can have lost entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Gap {
+    pub(super) first: u64,
+    pub(super) last: u64,
+    pub(super) changes: u64,
+}
+
+impl Log {
+    /// Looks at the header of every event there is, whether the index names it or not.
+    pub(super) fn look_at_streams(&self, data_dir: &Path) -> Streams {
+        let mut found = Streams::default();
+        let root = data_dir.join("streams");
+        for kind in found.or_nothing(&root, folders_in(&root)) {
+            for stream in found.or_nothing(&kind, folders_in(&kind)) {
+                let events = stream.join("events");
+                for segment in found.or_nothing(&events, numbered(&events, "wseg")).into_values() {
+                    let read = each_header(&segment, |seq| {
+                        found.highest = found.highest.max(seq);
+                        if self.commits.binary_search_by_key(&seq, |commit| commit.seq).is_err() {
+                            found.unnamed.insert(seq);
+                        }
+                    });
+                    found.or_nothing(&segment, read);
+                }
+            }
+        }
+        found
+    }
+
+    /// Where the index can have lost entries: between two of its files, and after `found`,
+    /// the last change that the index or the saved tables have. Inside a file nothing gets
+    /// lost: a number that is not there was given to a change that failed.
+    pub(super) fn gaps(&self, streams: &Streams, found: u64) -> Vec<Gap> {
+        let begun = |range: std::ops::Range<u64>| {
+            let mut changes = streams.unnamed.range(range).copied();
+            let first = changes.next()?;
+            let (more, last) = changes.fold((0, first), |(more, _), seq| (more + 1, seq));
+            Some(Gap { first, last, changes: more + 1 })
+        };
+        let mut gaps = Vec::new();
+        let mut before = Commit { seq: 0, at: 0, first: 0, events: 0, file: 0 };
+        for commit in &self.commits {
+            if commit.file > before.file + 1 && commit.seq > before.seq + 1 && before.seq > 0 {
+                // A file between them names no change at all, and the events can be missing
+                // as well as the entries.
+                let (first, last) = (before.seq + 1, commit.seq - 1);
+                gaps.push(Gap { first, last, changes: last - first + 1 });
+            } else if commit.file != before.file || before.seq == 0 {
+                gaps.extend(begun(before.seq + 1..commit.seq));
+            }
+            before = *commit;
+        }
+        gaps.extend(begun(found.max(self.newest()) + 1..u64::MAX));
+        gaps
+    }
+}
+
+/// Hands the number of the change of every event in a file to `each`. Damage in one of
+/// them does not hide the ones behind it.
+fn each_header(segment: &Path, mut each: impl FnMut(u64)) -> Result<()> {
+    let mut file = BufReader::new(File::open(segment)?);
+    let mut header = [0; HEADER];
+    loop {
+        match file.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+        if header_is_whole(&header) {
+            each(u64::from_le_bytes(field(&header, 12)));
+            let event = u64::from(u32::from_le_bytes(field(&header, 36)));
+            file.seek_relative(event.next_multiple_of(16) as i64)?;
+        } else {
+            // A record begins at a multiple of 16 bytes.
+            file.seek_relative(16 - HEADER as i64)?;
+        }
+    }
+}
+
+/// The files in a folder that have a number as their name, in order. No folder, no files.
+fn numbered(folder: &Path, ending: &str) -> Result<BTreeMap<u64, PathBuf>> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut files = BTreeMap::new();
+    for entry in entries {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.split_once('.'));
+        if let Some((number, _)) = name.filter(|(number, rest)| *rest == ending && number.len() >= 8) {
+            if number.bytes().all(|byte| byte.is_ascii_digit()) {
+                files.extend(number.parse().ok().map(|number: u64| (number, path)));
+            }
+        }
+    }
+    Ok(files)
 }
 
 /// The folders of all streams, by the hash the index names them with.
@@ -369,31 +507,36 @@ const SECTOR: usize = 512;
 /// The file was finished: nothing in it can be half written.
 const SEALED: u16 = 1;
 /// The number of entries in the header is what was on the disk before the last
-/// write began.
+/// write began. In a finished file it is how many there are.
 const COUNT_IS_SAVED: u16 = 2;
 
-/// Hands every entry of the index to `each`, without its length and checksum.
-fn read_index(folder: &Path, mut each: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
-    for number in 0u32.. {
-        let path = folder.join(format!("{number:08}.widx"));
-        match std::fs::read(&path) {
-            Ok(data) => read_index_file(&path, &data, &mut each)?,
-            Err(error) if error.kind() == ErrorKind::NotFound => break,
-            Err(error) => return Err(error.into()),
+/// Hands every entry of the index to `each`, with the number of its file and without its
+/// length and checksum. Returns what shows that entries are missing: the older version
+/// numbered the files one after the other and never deleted one, and the ones from the
+/// end of December 2026 on, or from an ordinary end, say how many entries they had.
+fn read_index(folder: &Path, mut each: impl FnMut(u32, &[u8]) -> Result<()>) -> Result<Option<String>> {
+    let mut missing = None;
+    for (expected, (number, path)) in (0..).zip(numbered(folder, "widx")?) {
+        if number != expected && missing.is_none() {
+            missing = Some(format!("global/commit-index/{expected:08}.widx is missing, and later files are there"));
         }
+        let fewer = read_index_file(&path, &std::fs::read(&path)?, |entry| each(number as u32, entry))?;
+        missing = missing.or(fewer);
     }
-    Ok(())
+    Ok(missing)
 }
 
-fn read_index_file(path: &Path, data: &[u8], each: &mut impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+fn read_index_file(path: &Path, data: &[u8], mut each: impl FnMut(&[u8]) -> Result<()>) -> Result<Option<String>> {
     if data.len() < FILE_HEADER {
-        return Ok(());
+        // The power went before the first entry, or it was cut off later: [`Log::gaps`].
+        return Ok(None);
     }
     // A header that is damaged itself is not believed when it says that the file
     // was not finished.
     let flags = u16::from_le_bytes(field(data, 6));
-    let unfinished = crc32c::crc32c(&data[..12]).to_le_bytes() == field(data, 12) && flags & SEALED == 0;
-    let saved = (unfinished && flags & COUNT_IS_SAVED != 0).then(|| u32::from_le_bytes(field(data, 8)) as usize);
+    let believed = crc32c::crc32c(&data[..12]).to_le_bytes() == field(data, 12);
+    let unfinished = believed && flags & SEALED == 0;
+    let counted = (believed && flags & (SEALED | COUNT_IS_SAVED) != 0).then(|| u32::from_le_bytes(field(data, 8)) as usize);
     let (mut at, mut entries) = (FILE_HEADER, 0);
     // A finished file ends with 32 bytes that are shorter than any entry.
     while at + 4 + SHORTEST_ENTRY + 4 <= data.len() {
@@ -414,18 +557,20 @@ fn read_index_file(path: &Path, data: &[u8], each: &mut impl FnMut(&[u8]) -> Res
         let empty = data[at..].iter().all(|byte| *byte == 0);
         let plausible = (SHORTEST_ENTRY..=LONGEST_ENTRY).contains(&length);
         let cut_off = unfinished && plausible && end + 4 > data.len();
-        let half_written = saved.is_some_and(|saved| entries >= saved)
+        let half_written = unfinished
+            && counted.is_some_and(|saved| entries >= saved)
             && has_empty_sector(data, at, if plausible { end + 4 } else { at + 4 });
         if empty || cut_off || half_written {
             tracing::warn!("{}: the last write was not finished; it is left out", path.display());
-            return Ok(());
+            break;
         }
         return Err(WabiError::Corrupt {
             location: path.display().to_string(),
             detail: format!("the entry at {at} is damaged"),
         });
     }
-    Ok(())
+    let missing = counted.filter(|counted| entries < *counted);
+    Ok(missing.map(|counted| format!("{} had {counted} entries and has {entries}", path.display())))
 }
 
 /// Whether a part of `from..to` was never written: new space in a file is zeros

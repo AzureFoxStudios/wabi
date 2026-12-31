@@ -79,9 +79,12 @@ struct Args {
 
 fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
     use api::retention_policy::{write_old_file, OLD_FILE};
+    use wabidb::error::WabiError;
     let database = data.join("wabidb");
     let newest = wabidb::inspect::older_files_from_database(&database, target).map_err(|error| match error {
-        wabidb::error::WabiError::AlreadyRunning => anyhow::anyhow!("a server runs on this data; stop it first"),
+        WabiError::AlreadyRunning => anyhow::anyhow!("a server runs on this data; stop it first"),
+        // Most often nothing is damaged, and the place is only not a good one.
+        WabiError::Corrupt { location, detail } => anyhow::anyhow!("{location}: {detail}"),
         other => other.into(),
     })?;
     if let Err(error) = write_old_file(&database.join("wabi.sqlite3"), target) {
@@ -91,17 +94,21 @@ fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
     }
     println!(
         "Written and compared, up to change {newest}: {target}\n\
-         To start the version before SQLite (Git tag before-sqlite) with it:\n\
-         1. In {database}, move every file whose name begins with wabi.sqlite3, the file projections and, if it is \
+         To start the version before SQLite (Git tag before-sqlite) with it, do this in this order. Then no version \
+         begins an empty server, also when it is started in between:\n\
+         1. Move the folder {target} into {database}.\n\
+         2. In {database}, move every file whose name begins with wabi.sqlite3, the file projections and, if it is \
          there, the folder before-sqlite to another place.\n\
-         2. Move the file {OLD_FILE} from {target} into {data}. It replaces the one that is there.\n\
-         3. Move everything else that is in {target} into {database}.\n\
-         The file root_key stays where it is, and so does everything else beside that folder.\n\
+         3. Move the file {OLD_FILE} out of the folder {name} into {data}. It replaces the one that is there.\n\
+         4. In {database}, move the folder projections out of the folder {name} to where the file of that name was, \
+         and last the file storage-manifest.json. The folder {name} is empty then; delete it.\n\
+         The file root_key stays where it is, and so does everything else beside {database}.\n\
          {target} holds everything the server knows, and it is not encrypted. If you do not go back after all, \
          delete it: a backup takes it along when it is in the data folder.",
         target = target.display(),
         database = database.display(),
         data = data.display(),
+        name = target.file_name().unwrap_or(target.as_os_str()).display(),
     );
     Ok(())
 }
@@ -884,30 +891,35 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     Ok(())
 }
 
-/// The files of the version before `wabi.sqlite3` stay for a week after the data
-/// moved, in case somebody wants to go back. They hold text that people delete in
-/// that week, so not longer.
-const KEEP_OLDER_FILES: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
-
+/// The files of the version before `wabi.sqlite3` stay until the server has run on ten
+/// different days since the data moved, in case somebody wants to go back. They hold text
+/// that people delete in that time, so not longer.
 fn spawn_deleting_of_older_files(state: &Arc<AppState>) {
+    use wabidb::engine::OlderFiles;
     let state = state.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            let deleted = state.instance_operations.run(state.wdb.engine().forget_older_files(KEEP_OLDER_FILES)).await;
-            match deleted {
-                Ok(true) => info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)"),
-                Ok(false) => {}
-                Err(error) => {
-                    // Looking at everything once an hour would only cost time.
+            match state.instance_operations.run(state.wdb.engine().forget_older_files()).await {
+                Ok(OlderFiles::Later) => {}
+                Ok(OlderFiles::None) => return,
+                Ok(OlderFiles::Deleted) => {
+                    info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)");
+                    return;
+                }
+                Ok(OlderFiles::Stay(why)) => {
                     let told = format!(
-                        "The files of the older version (wabidb/before-sqlite) stay until the next start: {error}"
+                        "The files of the older version (wabidb/before-sqlite) stay until you delete them: {why}"
                     );
                     tracing::warn!("{told}");
                     eprintln!("Wabi: {told}");
                     return;
+                }
+                // A full disk, for example. The next hour is another chance.
+                Err(error) => {
+                    tracing::warn!("The files of the older version (wabidb/before-sqlite) are not deleted yet: {error}");
                 }
             }
         }

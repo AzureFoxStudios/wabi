@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { copyHome, fingerprints, serverSettings, start, stop, throwAway } from './server.mjs';
 process.removeAllListeners('warning');
 const { DatabaseSync } = await import('node:sqlite');
@@ -197,17 +197,27 @@ export async function rowsFromTheLog(program, home) {
 /**
  * The way back that keeps everything (docs/deployment/BACKUP_AND_RECOVERY.md,
  * "The move into one database"): the newer version writes the files of the one
- * before it, and what it prints is then done. Returns where the newer data stands.
+ * before it, and what it prints is then done. Returns how many moves that takes.
+ * `most`: somebody stops after so many of them.
  */
-export async function goBackToTheLog(program, home) {
+export async function goBackToTheLog(program, home, most = Infinity) {
 	const written = `${home}/older-files`, aside = `${home}/set-aside`;
 	const { status, stdout, stderr } = spawnSync(program, ['--data-dir', `${home}/data`, '--write-older-files', written], { cwd: home, env: serverSettings(home), encoding: 'utf8' });
 	assert.equal(status, 0, `the older files are not written: ${stderr}`);
 	assert.match(stdout, /Written and compared, up to change \d+/);
 	await mkdir(aside);
-	for (const name of await readdir(engine(home))) if (/^(wabi\.sqlite3.*|projections|before-sqlite)$/.test(name)) await rename(`${engine(home)}/${name}`, `${aside}/${name}`);
-	for (const name of await readdir(written)) await rename(`${written}/${name}`, `${MOVED_FILES.includes(name) ? `${home}/data` : engine(home)}/${name}`);
-	return aside;
+	// The printed steps, in their order.
+	const inside = `${engine(home)}/older-files`;
+	const away = (await readdir(engine(home))).filter(name => /^(wabi\.sqlite3.*|projections|before-sqlite)$/.test(name));
+	const moves = [
+		[written, inside],
+		...away.map(name => [`${engine(home)}/${name}`, `${aside}/${name}`]),
+		...(await readdir(written)).filter(name => MOVED_FILES.includes(name)).map(name => [`${inside}/${name}`, `${home}/data/${name}`]),
+		...['projections', 'storage-manifest.json'].map(name => [`${inside}/${name}`, `${engine(home)}/${name}`])
+	];
+	for (const [from, to] of moves.slice(0, most)) await rename(from, to);
+	if (most >= moves.length) await rmdir(inside);
+	return moves.length;
 }
 
 /** The ids of all rooms, and of everybody who is in one, those with the most rooms first, from a STOPPED copy. */

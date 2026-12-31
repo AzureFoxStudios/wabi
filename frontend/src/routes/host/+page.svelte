@@ -16,7 +16,7 @@
 	import { makeInvitation, parseInvitation, parseJoinAddress } from '$lib/hostInvites';
 	import { checkCommunityForJoin, leadToRoom } from '$lib/hosting/community';
 	import GetOnWithIt from '$lib/hosting/GetOnWithIt.svelte';
-	import { hostProblem } from '$lib/hosting/hostProblem';
+	import { hostProblem, wasStopped } from '$lib/hosting/hostProblem';
 	import HostSettings from '$lib/hosting/HostSettings.svelte';
 	import InviteCode from '$lib/hosting/InviteCode.svelte';
 	import OwnerSignIn from '$lib/hosting/OwnerSignIn.svelte';
@@ -45,6 +45,8 @@
 	let host = $state<HostStatus | null>(null);
 	let configured = $state<string | null>(null);
 	let busy = $state<Button>('');
+	/** It takes longer than a start does as a rule. The first one after an update can: it may move all the data. */
+	let slow = $state(false);
 	let problem = $state<Problem | null>(null);
 	let main = $state<HTMLElement>();
 	/** Another page is opening: nothing here may be pressed any more. */
@@ -105,11 +107,17 @@
 		if (busy) return;
 		busy = button;
 		problem = null;
-		try { await action(); } catch (cause) { problem = explain(cause); }
+		const timer = setTimeout(() => (slow = true), 5000);
+		try { await action(); } catch (cause) { problem = wasStopped(cause) ? null : explain(cause); }
+		clearTimeout(timer);
+		slow = false;
 		if (leaving) return;
 		busy = '';
 		await refresh();
 	}
+
+	/** Whoever waits for a start needs a way out of it. The start gives up then, and `run` tidies up. */
+	const stopStarting = () => void hostCommand('host_stop').catch(() => {});
 
 	let asking = false;
 	/** It ran while this page was open, so "Wabi was shut down" is not why it is closed. */
@@ -333,6 +341,8 @@
 <svelte:head><title>{$_('host_page.title')}</title><meta name="description" content={$_('host_page.meta_desc')} /></svelte:head>
 
 {#snippet press(button: Button, label: string, doing: string)}<span class="w-btn__swap"><span>{label}</span><span>{busy === button ? doing : ''}</span></span>{/snippet}
+<!-- For everything that starts the server, or starts it again. -->
+{#snippet slowly()}{#if slow}<p class="under-button" role="status">{$_('host_page.start_takes')} <button type="button" class="text-link" onclick={stopStarting}>{$_('host_page.stop')}</button></p>{/if}{/snippet}
 <!-- Below a field stands either what is wrong with it or what to know about it. -->
 {#snippet foot(field: string, hint = '')}
 	{#if hint || at === field}<p class="w-field-foot" id="{field}-foot">
@@ -444,7 +454,7 @@
 			{/if}
 			{#if !at || at === 'form'}<Trouble problem={trouble} />{/if}
 			<button class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'}>{@render press('main', $_('host_page.make_it'), $_('host_page.making'))}</button>
-			{#if busy}<p class="w-field-hint waiting" role="status">{$_('host_page.making_takes')}</p>{/if}
+			{#if busy}<p class="w-field-hint waiting" role="status">{$_('host_page.making_takes')}{#if slow}{' '}<button type="button" class="text-link" onclick={stopStarting}>{$_('host_page.stop')}</button>{/if}</p>{/if}
 		</form>
 		{#if !quick}<GetOnWithIt does={$_('host_page.make_skips')} doing={$_('host_page.making')} busy={busy === 'skip'} disabled={!!busy} onclick={() => makeIt('skip')} />{/if}
 
@@ -465,6 +475,7 @@
 		<Trouble problem={trouble} />
 		<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', fromWifi)}>{@render press('main', $_('host_page.wifi_let_in'), $_('host_page.opening'))}</button></div>
 		{#if !fromSettings}<GetOnWithIt does={$_('host_page.wifi_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', async () => { await stayShut(); await goIn(); })} />{/if}
+		{@render slowly()}
 
 	{:else if step === 'code'}
 		<header><h1 tabindex="-1">{$_('host_page.code_title')}</h1></header>
@@ -486,6 +497,7 @@
 			<div class="actions"><button type="button" class="w-btn w-btn--primary w-btn--lg" onclick={() => run('main', makeCode)}>{tooOld ? $_('host_page.help_new_link') : $_('host_page.try_again')}</button></div>
 		{/if}
 		<GetOnWithIt does={$_('host_page.code_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', goIn)} />
+		{@render slowly()}
 
 	{:else if step === 'here'}
 		<header><h1 tabindex="-1">{$_('host_page.here_title', { values: { names, count: here.length } })}</h1></header>
@@ -504,6 +516,7 @@
 			<p class="under-button">{$_('host_page.let_in_text')}</p>
 			<GetOnWithIt does={$_('host_page.closed_skips')} doing={$_('host_page.opening')} busy={busy === 'skip'} disabled={!!busy} onclick={() => run('skip', () => openAgain(false))} />
 		{/if}
+		{@render slowly()}
 		<footer class="ways"><button type="button" class="text-link" disabled={!!busy} onclick={back}>{$_('host_page.nav_mine')}</button><button type="button" class="text-link" disabled={!!busy} onclick={() => show('settings')}>{$_('host_page.settings_title')}</button></footer>
 
 	{:else if step === 'moved'}
@@ -514,7 +527,7 @@
 		<div class="actions"><button type="button" class="w-btn w-btn--lg" disabled={!!busy} aria-busy={busy === 'main'} onclick={() => run('main', async () => { rememberSharedAddress(localStorage, host!, address); await (toFriend ? toInvite() : open(url)); })}>{@render press('main', $_('host_page.moved_done'), $_('host_page.opening'))}</button></div>
 
 	{:else if host}
-		<HostSettings bind:host busy={!!busy} problem={trouble}
+		<HostSettings bind:host busy={!!busy} {slow} {stopStarting} problem={trouble}
 			run={(action) => run('other', action)}
 			enter={() => host?.ready ? run('other', () => open(url)) : show('closed')}
 			invite={() => run('other', toInvite)}

@@ -19,6 +19,9 @@ export const HOST_KNOWN: KnownAnswers = [
 	['This address cannot identify your computer to a guest', 'host_page.problem_own_address']
 ];
 
+/** Somebody pressed Stop while it was starting: that is no problem to tell them about. */
+export const wasStopped = (cause: unknown) => /^(Error: )?Stopped while it was starting/.test(String(cause));
+
 export function hostProblem(cause: unknown): Problem {
 	const problem = plainProblem(cause, 'join_page.problem_unknown', [...HOST_KNOWN, ...KNOWN]);
 	// Why it did not start (a taken port, a full disk) is worth passing on to whoever helps.

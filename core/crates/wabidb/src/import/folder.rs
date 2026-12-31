@@ -1,11 +1,11 @@
 //! The files of an older version: whether they are there, and where they go when
 //! their data is in the new database.
 
-use super::KEPT;
+use super::{DAYS_KEPT, KEPT};
 use crate::error::{Result, WabiError};
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) const MANIFEST: &str = "storage-manifest.json";
@@ -15,6 +15,12 @@ pub(super) const MANIFEST: &str = "storage-manifest.json";
 /// as long as it is there, a start can tell whether these are the files that the
 /// database was made from.
 const OLD: [&str; 4] = [MANIFEST, "projections", "streams", "global"];
+
+/// Lies in the folder with the older files and says for how long, and in its last line
+/// from which move they are. Without it, or with another number, the server never
+/// deletes anything there: then somebody put a backup into that folder.
+pub(super) const NOTE: &str = "about-these-files.txt";
+const NOTE_NUMBER: &str = "move ";
 
 /// Every folder with a database has this file. An older version looks for a folder
 /// with this name; it finds a file, and does not start: it would begin an empty
@@ -67,8 +73,14 @@ fn mounts(text: &str) -> Vec<PathBuf> {
 /// An older version that was started beside the database by mistake left a manifest
 /// and nothing else. It says nothing, and it is in the way of later checks.
 pub(super) fn forget_manifest(data_dir: &Path) -> Result<()> {
-    match std::fs::remove_file(data_dir.join(MANIFEST)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+    remove(&data_dir.join(MANIFEST))
+}
+
+/// A file, or a folder with everything in it. Nothing there is fine too.
+fn remove(path: &Path) -> Result<()> {
+    let removed = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+    match removed {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
 }
@@ -79,10 +91,12 @@ pub(super) fn in_the_way(data_dir: &Path) -> Vec<&'static str> {
 }
 
 /// Put the old files into a folder of their own. When this is cut off, the next
-/// start goes on with it.
-pub(super) fn put_away(data_dir: &Path) -> Result<()> {
+/// start goes on with it. The note is there before the first of them.
+pub(super) fn put_away(data_dir: &Path, moved_at: i64, doubt: Option<&str>) -> Result<()> {
     let kept = data_dir.join(KEPT);
     std::fs::create_dir_all(&kept)?;
+    write_note(&kept, moved_at, doubt)?;
+    fsync_dir_sync(data_dir)?;
     for name in old_files(data_dir) {
         std::fs::rename(data_dir.join(name), free_name(&kept, name)).map_err(|error| WabiError::Corrupt {
             location: data_dir.display().to_string(),
@@ -95,6 +109,63 @@ pub(super) fn put_away(data_dir: &Path) -> Result<()> {
         fsync_dir_sync(data_dir)?;
     }
     sign(data_dir)
+}
+
+fn write_note(kept: &Path, moved_at: i64, doubt: Option<&str>) -> Result<()> {
+    let until = match doubt {
+        None => format!(
+            "Wabi deletes them when it has run on {DAYS_KEPT} different days since. To keep them, move them somewhere else."
+        ),
+        Some(doubt) => format!(
+            "Wabi does not delete them, because perhaps not everything arrived from them:\n{doubt}.\n\
+             When nothing is missing, delete this folder."
+        ),
+    };
+    let mut note = std::fs::File::create(kept.join(NOTE))?;
+    write!(
+        note,
+        "The database wabi.sqlite3 was made from these files of an older version of Wabi.\n{until}\n\
+         They still hold what people have deleted since the move.\n\n{NOTE_NUMBER}{moved_at}\n"
+    )?;
+    note.sync_all()?;
+    fsync_dir_sync(kept)
+}
+
+/// The move that the files in the folder are from, as their note says.
+pub(super) fn note(data_dir: &Path) -> Option<i64> {
+    let text = std::fs::read_to_string(data_dir.join(KEPT).join(NOTE)).ok()?;
+    text.lines().last()?.strip_prefix(NOTE_NUMBER)?.parse().ok()
+}
+
+/// Delete what [`put_away`] and [`put_log_away`] put there, and nothing else. When this is
+/// cut off, the note is still there, and the next try goes on.
+pub(super) fn delete_kept(data_dir: &Path) -> Result<()> {
+    let kept = data_dir.join(KEPT);
+    let logs = store::files_beside(Path::new(store::FILE_NAME));
+    let names = OLD.into_iter().chain(logs.iter().filter_map(|name| name.to_str()));
+    for name in names {
+        for entry in std::fs::read_dir(&kept)? {
+            let entry = entry?;
+            let found = entry.file_name();
+            // [`free_name`] gives some of them a number.
+            let number = found.to_str().and_then(|found| found.strip_prefix(name));
+            let ours = number.is_some_and(|number| {
+                number.is_empty() || number.strip_prefix('-').is_some_and(|number| number.parse::<u32>().is_ok())
+            });
+            if ours {
+                remove(&entry.path())?;
+            }
+        }
+    }
+    fsync_dir_sync(&kept)?;
+    remove(&kept.join(NOTE))?;
+    match std::fs::remove_dir(&kept) {
+        Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => {
+            tracing::warn!("{KEPT} has something in it that is not from the older version. It stays");
+        }
+        removed => removed?,
+    }
+    fsync_dir_sync(data_dir)
 }
 
 /// A log that SQLite kept for a database that is not here any more. The new one gets

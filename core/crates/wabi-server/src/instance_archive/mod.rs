@@ -1135,8 +1135,8 @@ fn ensure_sound_database(data: &Path) -> Result<()> {
 
 /// What a backup of a stopped server leaves out besides the locks: copies, a move
 /// that was cut off, SQLite's index of its log, and the files from which the
-/// database was made. The server deletes those a week after the move, and with
-/// them what was deleted since; a backup would keep it.
+/// database was made. The server deletes those ten days of use after the move, and
+/// with them what was deleted since; a backup would keep it.
 const NOT_IN_A_BACKUP: [&str; 4] = [
     "data/wabidb/before-sqlite",
     "data/wabidb/copies",
@@ -1848,7 +1848,7 @@ mod tests {
         assert!(!archive.exists());
     }
 
-    /// The server deletes these files a week after the move, and SQLite makes the
+    /// The server deletes these files some days after the move, and SQLite makes the
     /// others again. The log beside the database has to come along: a server
     /// that was killed has its last changes in it.
     #[test]

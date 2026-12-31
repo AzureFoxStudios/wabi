@@ -714,13 +714,11 @@ impl AppState {
                 .await?,
         );
         if moves {
+            // When something may be missing, the job that deletes them says so at every start.
             eprintln!(
-                "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in wabidb/before-sqlite \
-                 and are deleted in a week."
+                "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in \
+                 wabidb/before-sqlite; a note there says for how long."
             );
-        }
-        if let Some(perhaps_lost) = wdb.engine().perhaps_lost() {
-            eprintln!("Wabi: {perhaps_lost}. If something is missing, a backup may have it.");
         }
         wdb.set_clock_floor({
             let hidden = conversation_hidden.clone();

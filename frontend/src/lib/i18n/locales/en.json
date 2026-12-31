@@ -6672,6 +6672,7 @@
     "make_it": "Make it",
     "making": "Making it…",
     "making_takes": "The first time takes up to a minute.",
+    "start_takes": "This can take several minutes, above all after an update.",
     "make_skips": "Leaves the rest as it is and goes straight in. Friends can come later.",
     "ready_title": "{name} is ready",
     "ready_text": "So far only you can get in.",

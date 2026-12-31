@@ -89,13 +89,8 @@ pub fn unreadable(data_dir: &Path) -> Result<Vec<String>> {
     Ok(look(data_dir, unreadable_in)?.into_iter().map(line).collect())
 }
 
-/// How many rows this version cannot read.
-pub(crate) fn count_unreadable(sql: &Connection) -> Result<i64> {
-    Ok(unreadable_in(sql)?.into_values().map(|(rows, _)| rows).sum())
-}
-
 /// How many of each table, and the first of them.
-fn unreadable_in(sql: &Connection) -> Result<BTreeMap<String, (i64, String)>> {
+pub(crate) fn unreadable_in(sql: &Connection) -> Result<BTreeMap<String, (i64, String)>> {
     let mut found = BTreeMap::new();
     let mut note = |table: &str, which: String, error: WabiError| {
         found.entry(table.to_owned()).or_insert_with(|| (0, format!("{which}: {error}"))).0 += 1;
@@ -186,10 +181,16 @@ pub fn database_from_older_files(data_dir: &Path, root_key: &[u8; 32], target: &
 /// The way back: write what the database holds into `target`, a folder that does
 /// not exist yet, as the files that the last version before SQLite starts from
 /// (Git tag `before-sqlite`). Every row is compared afterwards. The data folder
-/// stays as it is, and no server may run on it. Returns the number of the last
-/// change.
+/// stays as it is, and no server may run on it. `target` must not be in it: a server
+/// deletes some folders there by itself. Returns the number of the last change.
 pub fn older_files_from_database(data_dir: &Path, target: &Path) -> Result<u64> {
     let database = there(data_dir)?;
+    let refused = |why: String| WabiError::Corrupt { location: target.display().to_string(), detail: why };
+    let beside = std::path::absolute(target)?.parent().map(Path::to_owned).unwrap_or_default();
+    let beside = beside.canonicalize().map_err(|error| refused(format!("there is no folder for it: {error}")))?;
+    if beside.starts_with(data_dir.canonicalize()?) {
+        return Err(refused(format!("choose a place outside of {}. Nothing was written", data_dir.display())));
+    }
     let _nobody_else = crate::engine::process_lock::try_take(&data_dir.join(".lock"))?.ok_or(WabiError::AlreadyRunning)?;
     import::back::write(&database, target)
 }
