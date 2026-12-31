@@ -24,6 +24,18 @@ test('a note from one window stays when the other one scrolls', async () => {
 	expect(get(reader.readerLibrary)['rdoc-1'].notes).toHaveLength(2);
 });
 
+test('a note in a PDF and one in a working copy stay too', async () => {
+	const reader = await import('./readerLibrary');
+	reader.addReaderNote('rimg-1', 'in a PDF', at);
+	reader.addReaderNote('wdoc-1', 'in a copy', at);
+	const key = 'wabi:reader:library:v1';
+	otherWindow<Record<string, unknown>>(key, (now) => ({ ...now, 'rdoc-2': { anchor: at, bookmarks: [], notes: [] } }));
+	reader.saveReaderAnchor('rdoc-1', at);
+	const kept = JSON.parse(values.get(key)!);
+	expect(['rimg-1', 'wdoc-1'].map((document) => kept[document].notes[0].text)).toEqual(['in a PDF', 'in a copy']);
+	expect(Object.keys(kept)).toContain('rdoc-2');
+});
+
 test('mutes, followed channels, pins and people of two windows are all kept', async () => {
 	const { toggleServerMutedChannelId } = await import('./serverSettings');
 	const { followChannel } = await import('./following');

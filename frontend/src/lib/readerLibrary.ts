@@ -39,7 +39,7 @@ function cleanLibrary(raw: unknown): Record<string, ReaderReadingRecord> {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
 	const records: Record<string, ReaderReadingRecord> = {};
 	for (const [key, value] of Object.entries(raw)) {
-		if (!key.startsWith('rdoc-') || !value || typeof value !== 'object') continue;
+		if (!/^(rdoc|rimg|wdoc)-/.test(key) || !value || typeof value !== 'object') continue;
 		const entry = value as Partial<ReaderReadingRecord>;
 		const bookmarks: ReaderBookmark[] = [];
 		const notes: ReaderNote[] = [];
