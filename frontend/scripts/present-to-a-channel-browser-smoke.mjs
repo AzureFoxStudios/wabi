@@ -31,7 +31,12 @@ try {
 	const owner = await app.api.register('owner'), ben = await app.api.register('ben');
 	await app.api('/server-center/reception/complete', { token: ben.token });
 	await app.api('/workspace/capabilities', { token: owner.token, method: 'PUT', body: { sheets: true, present: true } });
-	for (const [name, channel_type] of [['garden', 'text'], ['news', 'announcement']]) assert.equal((await app.api('/channels', { token: owner.token, body: { name, channel_type } })).status, 200);
+	const rooms = {};
+	for (const [name, channel_type] of [['garden', 'text'], ['news', 'announcement']]) {
+		const { status, body } = await app.api('/channels', { token: owner.token, body: { name, channel_type } });
+		assert.equal(status, 200); rooms[name] = body.id;
+	}
+	const join = async (name) => assert.equal((await app.api(`/channels/${rooms[name]}/join`, { token: ben.token, body: {} })).status, 200);
 	const tab = async (person) => { const page = await app.tab(await app.device(), person); page.on('pageerror', (error) => errors.push(error.message)); page.on('console', (line) => { if (line.text().includes('[i18n]')) console.log(line.text()); }); await page.evaluate(async () => { await (await import('/src/lib/workspaces/addonState.ts')).setWorkspaceAddonEnabled('present', true); }); return page; };
 	const o = await tab(owner), b = await tab(ben);
 	const deck = await o.evaluate(async () => {
@@ -57,7 +62,10 @@ try {
 
 	// ---- In front of a channel ----
 	const room = await start('garden', () => everywhere(o, 'start', (language) => o.getByRole('dialog').getByRole('button', { name: words[language].office.present.start, exact: true }).waitFor()));
-	await watch(b, room); await heading(b, 'Garden plan');
+	await watch(b, room);
+	await b.getByText(words.en.audience_ws.no_access, { exact: true }).waitFor();
+	await join('garden');
+	await press(b, 'Try again'); await heading(b, 'Garden plan');
 	console.log('- the visible slides reach somebody in the channel');
 
 	// ---- The laser rests while the slides go on ----
@@ -106,7 +114,7 @@ try {
 
 	// ---- Where only staff may write ----
 	const news = await start('news');
-	await watch(back, news); await heading(back, 'Garden plan');
+	await join('news'); await watch(back, news); await heading(back, 'Garden plan');
 	if (!await back.getByText(words.en.audience_ws.cannot_ask, { exact: true }).isVisible()) await back.getByRole('button', { name: /^Questions/ }).first().click();
 	await everywhere(back, 'only-watching', (language) => back.getByText(words[language].audience_ws.cannot_ask, { exact: true }).waitFor());
 	assert.equal(await back.getByRole('button', { name: 'Post question', exact: true }).count(), 0);

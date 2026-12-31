@@ -11740,7 +11740,7 @@
     "untitled": "Untitled slide",
     "bad_link": "That isn’t a presentation link. Paste the whole link the presenter shared.",
     "other_server": "This link is for another server. Switch to that server first.",
-    "no_access": "You can’t open this presentation. It needs an account here and access to its channel.",
+    "no_access": "You can’t open this presentation yet. Open the channel it is shown in once, then try again.",
     "unreachable": "Couldn’t reach the presentation",
     "command_failed": "That didn’t work. The others still see what they saw before.",
     "cannot_present": "This person can’t present in this channel. Pick somebody else.",

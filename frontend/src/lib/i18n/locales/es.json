@@ -11740,7 +11740,7 @@
     "untitled": "Diapositiva sin título",
     "bad_link": "Eso no es un enlace de presentación. Pega el enlace completo que compartió el presentador.",
     "other_server": "Este enlace es de otro servidor. Cambia antes a ese servidor.",
-    "no_access": "No puedes abrir esta presentación. Hace falta una cuenta aquí y acceso a su canal.",
+    "no_access": "Todavía no puedes abrir esta presentación. Abre una vez el canal donde se muestra y vuelve a intentarlo.",
     "unreachable": "No se ha podido conectar con la presentación",
     "command_failed": "No ha funcionado. Los demás siguen viendo lo mismo que antes.",
     "cannot_present": "Esta persona no puede presentar en este canal. Elige a otra.",
