@@ -38,7 +38,7 @@ export function leaveCommunityAccount(server: string): void {
 	clearAuthSession(server);
 	clearStoredIdentity(server);
 	if (!browserRemembersSignIn(server)) localStorage.removeItem('wabi_has_logged_in');
-	void dropAllShared().catch(() => {});
+	void dropAllShared(normalizeServerUrl(server) ?? server).catch(() => {});
 	if (typeof caches !== 'undefined') void caches.keys().then((all) => Promise.all(all.filter((name) => name.startsWith('media-cache-')).map((name) => caches.delete(name)))).catch(() => {});
 }
 

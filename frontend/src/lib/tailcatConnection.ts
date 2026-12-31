@@ -1,5 +1,6 @@
 /** Desktop Tailcat's loopback proxy is a temporary address, not a server identity. */
 import { closedToOthers } from './tunnelDoor';
+import { carryPresence } from './presenceChoice';
 import { getConfiguredServerRememberPreference, getConfiguredServerUrl, normalizeServerUrl, setConfiguredServerUrl } from './serverUrl';
 
 const PREVIOUS_URL_KEY = 'wabi.tailcat.prevServerUrl';
@@ -79,6 +80,7 @@ export function restoreTailcatConnection(): boolean {
 			return true;
 		}
 		const remember = localStorage.getItem(PREVIOUS_REMEMBER_KEY) === 'true';
+		if (proxy) carryPresence(proxy, previous);
 		setConfiguredServerUrl(previous, remember);
 		clearTailcatConnection();
 		return true;

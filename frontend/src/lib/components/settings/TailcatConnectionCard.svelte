@@ -6,14 +6,15 @@
 	 * Desktop-only flow: register this device's key with the server, then
 	 * dial the server's tc… address. The Tauri shell runs the SOCKS tunnel
 	 * plus a local forwarder; the app's server URL is switched to the
-	 * forwarder (existing setConfiguredServerUrl mechanism) so server-bound
+	 * forwarder (existing goToServerOnLoad mechanism) so server-bound
 	 * API, socket.io and upload requests use the encrypted tunnel. Disconnect
 	 * restores the previous server URL.
 	 */
 	import { onMount } from 'svelte';
 	import { clearAuthSession, clearStoredIdentity, getAuthToken } from '$lib/authSession';
 	import { isTauriRuntime } from '$lib/tauri-platform';
-	import { getServerUrl, setConfiguredServerUrl } from '$lib/serverUrl';
+	import { carryPresence } from '$lib/presenceChoice';
+	import { getServerUrl, goToServerOnLoad } from '$lib/serverUrl';
 	import { clearTailcatConnection, recoverStoppedTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import {
 		getTailcatConnectInfo,
@@ -136,7 +137,8 @@
 				clearAuthSession(proxyUrl);
 				clearStoredIdentity(proxyUrl);
 			}
-			setConfiguredServerUrl(proxyUrl, false);
+			carryPresence(previousUrl, proxyUrl);
+			goToServerOnLoad(proxyUrl, false, false);
 			// Authentication is URL-scoped. Reconnect through the new address;
 			// do not copy a bearer token to an unverified loopback proxy.
 			window.location.reload();

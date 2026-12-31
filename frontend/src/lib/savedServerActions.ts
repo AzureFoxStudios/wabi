@@ -9,7 +9,8 @@ import type { SavedServerEntry } from './savedServers';
 import { getLaunchPageConfigFrom, getPublicFrontendAppMetadata } from './api';
 import { authSessionGeneration, getAuthToken, getGuestSessionId, getStoredDbUserId, getStoredUsername, setAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
 import { canCarrySessionTo, getPinnedCommunityRoster } from './communityRoster';
-import { getConfiguredServerRememberPreference, normalizeServerUrl, resolveServerUrl, setConfiguredServerUrl, useServerInThisTab } from './serverUrl';
+import { carryPresence } from './presenceChoice';
+import { goToServerOnLoad, leavingFor, normalizeServerUrl, resolveServerUrl } from './serverUrl';
 import { setPendingChannelNavigation } from './pendingServerNavigation';
 import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersState, currentSavedServer, buildStateRailItems } from './savedServerStore';
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
@@ -262,6 +263,7 @@ export function switchToSavedServer(url: string, onlyHere = false): void {
 	const normalizedUrl = normalizeServerUrl(url);
 	if (!normalizedUrl || !browser) return;
 	const request = ++switchRequest;
+	leavingFor.set(normalizedUrl);
 	void (async () => {
 		const fromUrl = normalizeServerUrl(resolveServerUrl().url);
 		const accountId = fromUrl ? getStoredDbUserId(fromUrl) : null;
@@ -279,12 +281,12 @@ export function switchToSavedServer(url: string, onlyHere = false): void {
 					setAuthToken(token, normalizedUrl);
 					setStoredUsername(getStoredUsername(fromUrl), normalizedUrl);
 					setStoredDbUserId(accountId, normalizedUrl);
+					carryPresence(fromUrl, normalizedUrl);
 				}
 			}
 		}
 		if (request !== switchRequest) return;
-		if (onlyHere) useServerInThisTab(normalizedUrl);
-		else setConfiguredServerUrl(normalizedUrl, getConfiguredServerRememberPreference());
+		goToServerOnLoad(normalizedUrl, onlyHere);
 		recordSuccessfulServerConnection({ url: normalizedUrl });
 		enterCommunityApp();
 	})();
@@ -299,12 +301,17 @@ function enterCommunityApp(): void {
 	else window.location.reload();
 }
 
+/** You are on this server, and not on the way to another one. On the way, a click on it is the way back. */
+export function staysOn(server: { url: string; isActive: boolean }): boolean {
+	return server.isActive && (get(leavingFor) ?? server.url) === server.url;
+}
+
 /**
  * Choose a server from a list of saved ones. The server you are already in needs no switch, but
  * from a page outside the app (/host, /join) choosing it still has to take you there.
  */
 export function openSavedServer(server: { url: string; isActive: boolean }): void {
-	if (!server.isActive) switchToSavedServer(server.url);
+	if (!staysOn(server)) switchToSavedServer(server.url);
 	else if (browser && OUTSIDE_APP.test(window.location.pathname)) enterCommunityApp();
 }
 

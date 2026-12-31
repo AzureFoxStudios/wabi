@@ -242,7 +242,7 @@
 		restoreDraft();
 		creatingPage = false;
 	}
-	const stopAuth = onAuthSessionCleared(retireDraft);
+	const stopAuth = onAuthSessionCleared((server) => { if (server === getServerUrl()) retireDraft(); });
 	const stopContext = groupMembership.onContextChanged(retireDraft);
 	const stopRevocation = groupMembership.onRevoked(({ channelId }) => {
 		if (channelId === draftChannel) retireDraft();

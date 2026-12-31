@@ -28,6 +28,7 @@ mock.module('../src/lib/authSession', () => ({
 	clearAuthToken: (server = active) => { sessions.get(server)!.token = null; },
 	authSessionGeneration: (server = active) => sessions.get(server)?.generation ?? 0,
 	getStoredDbUserId: (server = active) => server === A ? 1 : 2,
+	isKeyOfAnotherServer: () => false,
 	onAuthSessionCleared: () => () => {},
 	persistRememberedAuthAfterRefresh: (server: string) => { persistedServers.push(server); },
 	getPersistedRefreshToken: () => null,

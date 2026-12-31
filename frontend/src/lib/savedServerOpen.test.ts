@@ -1,4 +1,5 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { get } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 // The real module pulls in the whole add-on registry; only its two metadata reads matter here.
@@ -21,9 +22,10 @@ Object.assign(globalThis, {
 });
 globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
 const { openSavedServer } = await import('./savedServerActions');
+const { leavingFor } = await import('./serverUrl');
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-beforeEach(() => { went.length = 0; });
+beforeEach(() => { went.length = 0; leavingFor.set(null); });
 
 test('switching from inside the community app reloads it in place', async () => {
 	pathname = '/';
@@ -49,6 +51,18 @@ test('the server you are already in: nothing to do inside the app, a way back fr
 	openSavedServer({ url: 'https://here.example', isActive: true });
 	await settle();
 	expect(went).toEqual(['/']);
+});
+
+test('on the way to another server, a click on the one you are on brings you back', async () => {
+	pathname = '/';
+	openSavedServer({ url: 'https://other.example', isActive: false });
+	openSavedServer({ url: 'https://here.example', isActive: true });
+	await settle();
+	expect(went).toEqual(['reload', 'reload']);
+	expect(get(leavingFor)).toBe('https://here.example');
+	openSavedServer({ url: 'https://here.example', isActive: true });
+	await settle();
+	expect(went).toHaveLength(2);
 });
 
 test('a server without an icon of its own is not given the black Wabi drawing as one', async () => {

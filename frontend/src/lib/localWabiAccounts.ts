@@ -1,6 +1,6 @@
-import { browser } from '$app/environment';
 import type { User } from '$lib/socket';
-import { derived, get, writable } from 'svelte/store';
+import { derived, get } from 'svelte/store';
+import { listOfAllWindows } from './listOfAllWindows';
 import { normalizeServerUrl, resolveServerUrl } from './serverUrl';
 
 const LOCAL_WABI_ACCOUNTS_STORAGE_KEY = 'wabi.localWabiAccounts.v1';
@@ -126,26 +126,6 @@ function sanitizeState(input: unknown): LocalWabiAccountsState {
 	};
 }
 
-function safeReadState(): LocalWabiAccountsState {
-	if (!browser) return { ...DEFAULT_STATE };
-	try {
-		const raw = localStorage.getItem(LOCAL_WABI_ACCOUNTS_STORAGE_KEY);
-		if (!raw) return { ...DEFAULT_STATE };
-		return sanitizeState(JSON.parse(raw));
-	} catch {
-		return { ...DEFAULT_STATE };
-	}
-}
-
-function safeWriteState(state: LocalWabiAccountsState): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(LOCAL_WABI_ACCOUNTS_STORAGE_KEY, JSON.stringify(state));
-	} catch {
-		// best-effort persistence
-	}
-}
-
 function buildRecord(
 	user: LocalWabiSnapshotLike,
 	serverUrl: string,
@@ -191,13 +171,7 @@ function hasRecordChanged(
 	);
 }
 
-export const localWabiAccountsStore = writable<LocalWabiAccountsState>(safeReadState());
-
-if (browser) {
-	localWabiAccountsStore.subscribe((state) => {
-		safeWriteState(sanitizeState(state));
-	});
-}
+export const localWabiAccountsStore = listOfAllWindows<LocalWabiAccountsState>(LOCAL_WABI_ACCOUNTS_STORAGE_KEY, sanitizeState, DEFAULT_STATE);
 
 export const localWabiAccountListStore = derived(localWabiAccountsStore, ($state) =>
 	Object.values($state.accounts).sort((a, b) => b.updatedAt - a.updatedAt)
@@ -215,7 +189,7 @@ export function rememberLocalWabiAccount(
 	const scopedServerUrl = resolveScopedServerUrl(serverUrl);
 	const key = getLocalWabiAccountKey(user, scopedServerUrl);
 	if (!key) return '';
-	localWabiAccountsStore.update((current) => {
+	localWabiAccountsStore.change((current) => {
 		const existing = current.accounts[key] || null;
 		const nextRecord = buildRecord(user, scopedServerUrl, serverLabel, existing);
 		if (!nextRecord) return current;
@@ -239,7 +213,7 @@ export function rememberLocalWabiAccount(
 
 export function setDefaultLocalWabiAccount(accountKey: string | null | undefined): void {
 	const normalizedKey = sanitizeString(accountKey);
-	localWabiAccountsStore.update((current) => ({
+	localWabiAccountsStore.change((current) => ({
 		...current,
 		defaultAccountKey: normalizedKey && current.accounts[normalizedKey] ? normalizedKey : current.defaultAccountKey
 	}));
@@ -260,7 +234,7 @@ export function hasHandledLocalWabiImportPrompt(targetKey: string | null | undef
 export function markLocalWabiImportPromptHandled(targetKey: string | null | undefined): void {
 	const normalizedKey = sanitizeString(targetKey);
 	if (!normalizedKey) return;
-	localWabiAccountsStore.update((current) => {
+	localWabiAccountsStore.change((current) => {
 		if (current.importPromptHandledTargetKeys.includes(normalizedKey)) return current;
 		return {
 			...current,

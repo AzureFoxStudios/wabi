@@ -39,7 +39,7 @@ try {
         // holds one unexpired token and no refresh token, so the renewal ends without a request
         // and nothing replaces or clears the token.
         export const normalizeServerUrl=value=>{const text=String(value||'').trim();if(!text)return null;try{const url=new URL(/^https?:[/][/]/i.test(text)?text:'https://'+text);if(url.protocol!=='http:'&&url.protocol!=='https:')return null;return url.origin+(url.pathname==='/'?'':url.pathname.replace(/[/]+$/,''));}catch{return null;}};
-        export const authSessionGeneration=()=>0;export const getPersistedRefreshToken=()=>null;export const getRememberedWebAuthPair=()=>null;
+        export const authSessionGeneration=()=>0;export const isKeyOfAnotherServer=()=>false;export const getPersistedRefreshToken=()=>null;export const getRememberedWebAuthPair=()=>null;
         export const setAuthToken=()=>{};export const clearAuthToken=()=>{};export const persistRememberedAuthAfterRefresh=()=>{};
         export const serverMembers=writable(accounts.map(a=>({dbUserId:a.id,username:a.name})));
         export const currentUser=writable({dbUserId:account.id,username:account.name});
