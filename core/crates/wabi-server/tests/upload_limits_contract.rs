@@ -160,3 +160,40 @@ async fn an_upload_that_is_being_finished_is_not_cleared() {
     assert_eq!(clear_unfinished(&s.state, Duration::ZERO, true).await, 0);
     assert!(s.file("uploads/.tmp").join(id).exists());
 }
+
+#[tokio::test]
+async fn the_bytes_of_a_part_are_kept_only_for_whoever_may_send_them() {
+    use futures::StreamExt;
+    use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+    let s = Server::start().await;
+    let (_, begun) = s.call("POST", "/upload/resumable/init", s.anna,
+        json!({"fileName": "a.png", "fileSize": 10_000_000, "mimeType": "image/png", "channelId": ""})).await;
+    // A part whose bytes never all arrive: how many of these the server has begun to read.
+    let reading = Arc::new(AtomicUsize::new(0));
+    let part = |token: &str| {
+        let reading = reading.clone();
+        let bytes = futures::stream::once(async move {
+            reading.fetch_add(1, Ordering::SeqCst);
+            Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"ab"))
+        }).chain(futures::stream::pending());
+        let id = begun["uploadId"].as_str().unwrap();
+        let request = axum::http::Request::put(format!("/upload/resumable/chunk?uploadId={id}&offset=0"))
+            .header("x-upload-token", token).body(axum::body::Body::from_stream(bytes)).unwrap();
+        tower::ServiceExt::oneshot(s.app.clone(), request)
+    };
+    let token = begun["uploadToken"].as_str().unwrap();
+    let waiting: Vec<_> = (0..40).map(|_| tokio::spawn(part(token))).collect();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(reading.load(Ordering::SeqCst), 16);
+    // One that breaks off makes room for the next.
+    waiting.iter().for_each(|part| part.abort());
+    for _ in 0..16 { drop(tokio::spawn(part(token))); }
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(reading.load(Ordering::SeqCst), 32);
+
+    // A wrong key is told so once the part has arrived, and nothing of it is kept.
+    let request = axum::http::Request::put(format!("/upload/resumable/chunk?uploadId={}&offset=0", begun["uploadId"].as_str().unwrap()))
+        .header("x-upload-token", "wrong").body(axum::body::Body::from(vec![0; 1_000_000])).unwrap();
+    let answer = tower::ServiceExt::oneshot(s.app.clone(), request).await.unwrap();
+    assert!(answer.status().is_server_error() || answer.status().is_client_error());
+}

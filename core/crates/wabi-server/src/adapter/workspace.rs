@@ -141,6 +141,32 @@ impl WdbAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_save_does_not_wait_for_a_walk() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(directory.path()).await.unwrap();
+        let uid = store.create_user("walker", None, "registered").await.unwrap();
+        let value = serde_json::json!({ "updates": [] });
+        store.workspace_put(uid, "artifact:one", 0, uid, value.clone()).await.unwrap();
+        let (begins, begun) = tokio::sync::oneshot::channel();
+        let (saved, goes_on) = std::sync::mpsc::channel();
+        let mut begins = Some(begins);
+        let walk = store.workspace_walk("artifact:", move |_| {
+            if let Some(begins) = begins.take() {
+                let _ = begins.send(());
+            }
+            Ok(Some(goes_on.recv_timeout(std::time::Duration::from_secs(20)).is_ok()))
+        });
+        let save = async {
+            begun.await.unwrap();
+            store.workspace_put(uid, "artifact:two", 0, uid, value).await.unwrap();
+            saved.send(()).unwrap();
+        };
+        let (seen, ()) = tokio::join!(walk, save);
+        assert_eq!(seen.unwrap(), [true]);
+    }
+
     #[tokio::test]
     async fn workspace_cas_preserves_committed_content() {
         let directory = tempfile::tempdir().unwrap();

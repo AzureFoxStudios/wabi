@@ -342,8 +342,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         info!("📡 Starting stateless regional anchor on {}", bound_addr);
         info!("↪ Authority: {}", authority_url);
         axum::serve(
-            answers_at_once(listener),
-            app.into_make_service_with_connect_info::<SocketAddr>(),
+            crate::connections::Connections::new(answers_at_once(listener)),
+            crate::connections::peers(app),
         )
         .with_graceful_shutdown(wait_for_shutdown(args.shutdown_on_stdin_close))
         .await?;
@@ -912,8 +912,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     let shutdown_state = state.clone();
     let (drain, draining) = tokio::sync::oneshot::channel::<()>();
     let serving = axum::serve(
-        answers_at_once(listener),
-        app.into_make_service_with_connect_info::<SocketAddr>(),
+        crate::connections::Connections::new(answers_at_once(listener)),
+        crate::connections::peers(app),
     )
     .with_graceful_shutdown(async move {
         wait_for_shutdown(args.shutdown_on_stdin_close).await;

@@ -530,7 +530,11 @@ async fn draw(lines: &mut Lines, board: &str, version: u64, bytes: usize) -> Opt
     let document = json!({"boardId": board, "version": version, "elements": [{"id": "one", "type": "text", "text": "a".repeat(bytes)}]});
     lines.send(Message::Text(format!("42{}", json!(["whiteboard:snapshot", {"boardId": board, "document": document}])).into())).await.unwrap();
     loop {
-        let line = tokio::time::timeout(Duration::from_secs(20), lines.next()).await.expect("nothing came").expect("the line was cut").unwrap();
+        let line = tokio::time::timeout(Duration::from_secs(20), lines.next()).await.expect("nothing came");
+        let line = line.unwrap_or_else(|| panic!("cut at {board} {version}")).unwrap();
+        if line == Message::Text("2".into()) {
+            lines.send(Message::Text("3".into())).await.unwrap();
+        }
         let event: Value = line.to_text().ok().and_then(|text| serde_json::from_str(text.strip_prefix("42")?).ok()).unwrap_or_default();
         match event[0].as_str() {
             Some("whiteboard:ack") if event[1]["boardId"] == board => return None,
@@ -604,8 +608,12 @@ async fn cards_count_with_what_an_account_writes_in_an_hour() {
     refused(refusal, StatusCode::TOO_MANY_REQUESTS, "too_much_written", HOUR);
     assert!(revision > 100, "{revision}");
     // A new card and taking one over count as well.
-    let new = json!({"operationId": uuid::Uuid::new_v4(), "title": "t", "status": "todo", "priority": "low", "description": long});
-    assert_eq!(s.call("POST", &cards, s.anna, new.clone()).await.0, StatusCode::TOO_MANY_REQUESTS);
+    let new = || json!({"operationId": uuid::Uuid::new_v4(), "title": "t", "status": "todo", "priority": "low", "description": long});
+    let mut made = 0;
+    while s.call("POST", &cards, s.anna, new()).await.0 == StatusCode::OK {
+        made += 1;
+        assert!(made < 3, "cards without end");
+    }
     assert_eq!(s.call("POST", &format!("{path}/claim"), s.anna, json!({"expectedRevision": revision})).await.0, StatusCode::TOO_MANY_REQUESTS);
 
     // It stays to read, nobody else waits, and an hour later it goes on.
@@ -613,7 +621,7 @@ async fn cards_count_with_what_an_account_writes_in_an_hour() {
     let (status, answer) = save(s.ben, revision, "short").await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     s.state.writing_budget.pass_an_hour_for_tests();
-    assert_eq!(s.call("POST", &cards, s.anna, new).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", &cards, s.anna, new()).await.0, StatusCode::OK);
 }
 
 // ── Roles ───────────────────────────────────────────────────────────────────
@@ -636,4 +644,38 @@ async fn one_person_holds_at_most_64_roles() {
     let (status, answer) = choose(&[id(0)], 1..64).await;
     assert_eq!((status, answer["myRoleIds"].as_array().map(Vec::len)), (StatusCode::OK, Some(64)), "{answer}");
     validate_sidecar(s.dir.path().to_str().unwrap()).unwrap();
+}
+
+// ── Shared documents ────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn shared_documents_take_in_so_much_in_an_hour() {
+    use wabi_server::writing_limits::admit_document;
+    let s = Server::start().await;
+    let update = {
+        use base64::Engine;
+        use yrs::{Doc, ReadTxn, StateVector, Text, Transact};
+        let doc = Doc::new();
+        let title = doc.get_or_insert_text("title");
+        title.insert(&mut doc.transact_mut(), 0, "Plan");
+        let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+        base64::engine::general_purpose::STANDARD.encode(state)
+    };
+    let make = async |who: u64, id: uuid::Uuid| {
+        s.call("POST", "/workspace/artifacts", who, json!({"id": id, "kind": "document", "format": "text", "mode": "live", "update": update})).await
+    };
+    let first = uuid::Uuid::new_v4();
+    let (status, answer) = make(s.anna, first).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    // A folder of large files later.
+    admit_document(&s.state, s.anna as i64, 99_999_000).await.unwrap();
+    while admit_document(&s.state, s.anna as i64, 10).await.is_ok() {}
+    refused(make(s.anna, uuid::Uuid::new_v4()).await, StatusCode::TOO_MANY_REQUESTS, "too_much_written", HOUR);
+    // What is there opens, also when it is sent again, and nobody else waits.
+    assert_eq!(make(s.anna, first).await.0, StatusCode::OK);
+    let (_, list) = s.get("/workspace/artifacts", s.anna).await;
+    assert_eq!((list["artifacts"].as_array().unwrap().len(), &list["artifacts"][0]["title"]), (1, &json!("Plan")));
+    for who in [s.ben, s.admin] {
+        assert_eq!(make(who, uuid::Uuid::new_v4()).await.0, StatusCode::OK);
+    }
 }

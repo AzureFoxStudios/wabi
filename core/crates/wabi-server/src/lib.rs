@@ -30,6 +30,7 @@ pub mod bot_surface_limits;
 pub mod bot_work_log;
 pub mod call_access;
 pub mod channel_access;
+pub mod connections;
 pub mod conversation_erase;
 pub mod conversation_hidden;
 pub mod domain_modules;

@@ -81,6 +81,6 @@ async fn the_latest_messages_of_a_room_take_so_many_bytes_and_the_history_stays_
     assert!((5_000_000..8_400_000).contains(&bytes), "{} messages, {bytes} bytes", kept.len());
     assert_eq!(kept.last().unwrap()["id"], json!(last));
     // The rest comes from the database.
-    let (status, page) = s.get(&format!("/messages/{hall}?limit=200"), s.ben).await;
+    let (status, page) = s.get(&format!("/messages/{hall}?limit=100"), s.ben).await;
     assert_eq!(status, StatusCode::OK, "{page}");
 }

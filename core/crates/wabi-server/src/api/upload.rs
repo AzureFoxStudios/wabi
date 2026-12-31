@@ -18,15 +18,17 @@
 //! [`upload_chunk`] for why the account is not checked there.
 
 use axum::{
-    extract::{Query, State},
+    extract::{FromRequest, Query, Request, State},
+    response::{IntoResponse, Response},
     routing::{post, put},
     Json, Router,
 };
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use tower_http::limit::RequestBodyLimitLayer;
 use uuid::Uuid;
 
@@ -82,9 +84,23 @@ pub struct UploadSession {
 #[derive(Debug, Default)]
 pub struct UploadState {
     pub sessions: RwLock<HashMap<String, UploadSession>>,
+    places: std::sync::Mutex<HashMap<i64, Arc<Semaphore>>>,
 }
 
+/// Chunks of one account that are in memory at a time. The app sends a few, and the next one waits.
+const CHUNKS_AT_ONCE: usize = 16;
+
 impl UploadState {
+    /// A place for one chunk of this account, from before its bytes are read until they are written.
+    async fn place(&self, account: i64) -> Option<OwnedSemaphorePermit> {
+        let places = {
+            let mut all = self.places.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            all.retain(|_, places| Arc::strong_count(places) > 1);
+            all.entry(account).or_insert_with(|| Arc::new(Semaphore::new(CHUNKS_AT_ONCE))).clone()
+        };
+        places.acquire_owned().await.ok()
+    }
+
     /// Forget the unfinished uploads of an erased DM, with their bytes.
     pub async fn drop_channel(&self, channel_id: &str) -> std::io::Result<()> {
         let mut sessions = self.sessions.write().await;
@@ -403,8 +419,26 @@ async fn upload_chunk(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Query(query): Query<ChunkQuery>,
-    body: axum::body::Bytes,
-) -> Result<Json<InitUploadResponse>> {
+    request: Request,
+) -> Response {
+    let session = match session_of_chunk(&state, &headers, &query).await {
+        Ok(session) => session,
+        Err(error) => {
+            // Read and dropped, so that whoever sends it hears why.
+            let mut rest = request.into_body().into_data_stream();
+            while let Some(Ok(_)) = rest.next().await {}
+            return error.into_response();
+        }
+    };
+    let _place = state.upload_state.place(session.uploader_id.unwrap_or(0)).await;
+    match axum::body::Bytes::from_request(request, &()).await {
+        Ok(body) => append_chunk(&state, &query, session, body).await.into_response(),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+/// The upload this chunk belongs to. Asked before any of its bytes are read.
+async fn session_of_chunk(state: &AppState, headers: &axum::http::HeaderMap, query: &ChunkQuery) -> Result<UploadSession> {
     // The upload token is carried in a header (not the query string) so it is
     // not leaked into access logs / browser history.
     let upload_token = headers
@@ -425,6 +459,15 @@ async fn upload_chunk(
     if session.upload_token != upload_token {
         return Err(anyhow::anyhow!("Invalid upload token").into());
     }
+    Ok(session)
+}
+
+async fn append_chunk(
+    state: &AppState,
+    query: &ChunkQuery,
+    session: UploadSession,
+    body: axum::body::Bytes,
+) -> Result<Json<InitUploadResponse>> {
     // The upload token alone gets this far, so the pause is asked here: a
     // paused bot cannot go on with an upload it opened earlier. Asked again
     // under the gate, which another chunk may hold for a while.
@@ -487,7 +530,7 @@ async fn upload_chunk(
 
     Ok(Json(InitUploadResponse {
         upload_id: query.upload_id.clone(),
-        upload_token: upload_token.to_string(),
+        upload_token: session.upload_token.clone(),
         uploaded_bytes,
         completed: uploaded_bytes >= session.file_size,
         file_url: None,
