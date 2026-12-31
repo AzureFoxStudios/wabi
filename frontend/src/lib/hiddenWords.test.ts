@@ -371,6 +371,9 @@ test('a link to an address that does not open leaves its words as they are, hidd
 	expect(parseMessage('[||the butler||](www.example.com)')).toContain(`${COVER}the butler</span>`);
 	expect(words(parseMessage('[ask @mira](docs/a.md)')).trim()).toBe('ask @mira');
 	expect(parseMessage('[x](docs/a.md)')).not.toContain('<a');
+	// A < that begins no tag takes nothing with it.
+	expect(words(parseMessage('[if a<b](notes.txt) then stop')).trim()).toBe('if a&lt;b then stop');
+	expect(parseMessage('[if a<b, the **plan**](https://a.example) and `c`')).toContain('>if a&lt;b, the <strong>plan</strong></a> and <code>c</code>');
 });
 
 test('a formula or a name in the address of a link stays what was typed', () => {

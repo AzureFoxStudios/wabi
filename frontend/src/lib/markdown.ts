@@ -126,10 +126,11 @@ const renderer = {
     }
     return `<pre><code>${escapeHtml(code)}</code></pre>`;
   },
-  link(token: any) {
+  link(this: any, token: any) {
     const href = token?.href || '';
     const title = token?.title ? ` title="${escapeHtml(String(token.title))}"` : '';
-    const text = unknownTagsAsText(token?.text || href);
+    // An address that is its own words is no Markdown.
+    const text = token.autolink || !token.text ? escapeHtml(token.text || href) : this.parser.parseInline(token.tokens);
     // The words alone, as a link would show them.
     if (!isSafeUrl(href)) return text;
     return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"${title}>${text}</a>`;
