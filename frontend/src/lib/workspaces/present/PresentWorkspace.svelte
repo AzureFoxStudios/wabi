@@ -365,7 +365,7 @@
 		importAbort.abort();
 		importAbort = new AbortController();
 		const signal = importAbort.signal;
-		const result = await (await import('./files')).importSlides(pdf, signal, (text) => { if (!disposed && sourceScope?.isCurrent()) progress = text; });
+		const result = await (await import('./files')).importSlides(pdf, signal, (step) => { if (!disposed && sourceScope?.isCurrent()) progress = $_(step.key, { values: step.values }); }, slideName);
 		if (disposed || !sourceScope?.isCurrent() || signal.aborted) return;
 		proposed = { title: original.name, ...result, warnings: [...warnings, ...result.warnings], source: original };
 		pendingOffice = null;
