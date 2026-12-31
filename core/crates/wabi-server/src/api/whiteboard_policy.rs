@@ -266,11 +266,8 @@ pub(crate) async fn boards_in_use(state: &AppState, channel: &str) -> Result<std
     if in_use {
         boards.extend(own);
     }
-    documents.prefix_scan("whiteboard_docs", format!("cad-review:{channel}:").as_bytes(), |key, _| {
-        if let Ok(id) = std::str::from_utf8(key) {
-            boards.insert(id.to_owned());
-        }
-    })?;
+    let reviews = documents.keys_with_prefix("whiteboard_docs", format!("cad-review:{channel}:").as_bytes())?;
+    boards.extend(reviews.into_iter().filter_map(|key| String::from_utf8(key).ok()));
     Ok(boards)
 }
 
@@ -287,13 +284,9 @@ const MANY_REVIEWS: AppError = AppError::TooMuch {
 pub(crate) async fn admit_save(state: &AppState, user_id: i64, board_id: &str, bytes: usize) -> Result<()> {
     let before = state.wdb.get_whiteboard_doc(board_id).await?.map(|saved| saved.len());
     if before.is_none() && board_id.starts_with("cad-review:") {
-        let mut reviews = 0;
-        state.wdb.engine().projection_state().prefix_scan(
-            "whiteboard_docs",
-            format!("cad-review:{}:", channel_id(board_id)).as_bytes(),
-            |_, _| reviews += 1,
-        );
-        if reviews >= MAX_REVIEWS_IN_A_ROOM {
+        let reviews = state.wdb.engine().projection_state()
+            .keys_with_prefix("whiteboard_docs", format!("cad-review:{}:", channel_id(board_id)).as_bytes())?;
+        if reviews.len() >= MAX_REVIEWS_IN_A_ROOM {
             return Err(MANY_REVIEWS);
         }
     }

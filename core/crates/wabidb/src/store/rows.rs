@@ -51,6 +51,17 @@ pub(super) fn value(sql: &Connection, read: &ReadSql, key: &[u8]) -> Result<Opti
         .map_err(sql_error)
 }
 
+/// The keys with `from <= key` and, when given, `key < to`, in their order. What is stored
+/// under them is not read.
+pub(super) fn keys(sql: &Connection, read: &ReadSql, from: &[u8], to: Option<&[u8]>) -> Result<Vec<Vec<u8>>> {
+    let mut statement = sql.prepare_cached(if to.is_some() { &read.keys_to } else { &read.keys }).map_err(sql_error)?;
+    let found = match to {
+        Some(to) => statement.query_map(params![from, to], |row| row.get(0)),
+        None => statement.query_map(params![from], |row| row.get(0)),
+    };
+    found.and_then(Iterator::collect).map_err(sql_error)
+}
+
 pub(super) fn number_of_rows(sql: &Connection, read: &ReadSql) -> Result<u64> {
     sql.prepare_cached(&read.count)
         .and_then(|mut statement| statement.query_row([], |row| row.get::<_, i64>(0)))
