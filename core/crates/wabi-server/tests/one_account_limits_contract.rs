@@ -1,5 +1,5 @@
 //! How much one account may ask of the server: open reports, the length of a message, and
-//! what it writes in wikis and forums.
+//! what it writes in wikis, forums and projects, draws on boards, and holds of roles.
 use axum::http::StatusCode;
 use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -427,7 +427,7 @@ async fn every_way_to_write_a_message_has_the_same_longest_length() {
 const TITLE: (&str, &str) = ("title_too_long", "A title, address or tag can have at most 300 characters");
 const TAGS: (&str, &str) = ("too_many_tags", "A post can have at most 100 tags");
 const BODY: (&str, &str) = ("body_too_long", "A page or post can have at most 200,000 characters. Divide it into several");
-const HOUR: &str = "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again";
+const HOUR: &str = "You have written or drawn a great deal in the last hour. Wait a while, then save again";
 
 #[tokio::test]
 async fn a_page_and_a_post_have_a_longest_length() {
@@ -521,4 +521,119 @@ async fn one_account_writes_so_much_in_wikis_and_forums_in_an_hour() {
     for n in 0..11 {
         assert_eq!(s.call("POST", &pages, s.admin, json!({"title": "t", "body": whole})).await.0, StatusCode::OK, "{n}");
     }
+}
+
+// ── Boards ──────────────────────────────────────────────────────────────────
+
+/// Save a board of so many bytes; the code of the refusal, if any.
+async fn draw(lines: &mut Lines, board: &str, version: u64, bytes: usize) -> Option<String> {
+    let document = json!({"boardId": board, "version": version, "elements": [{"id": "one", "type": "text", "text": "a".repeat(bytes)}]});
+    lines.send(Message::Text(format!("42{}", json!(["whiteboard:snapshot", {"boardId": board, "document": document}])).into())).await.unwrap();
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(20), lines.next()).await.expect("nothing came").expect("the line was cut").unwrap();
+        let event: Value = line.to_text().ok().and_then(|text| serde_json::from_str(text.strip_prefix("42")?).ok()).unwrap_or_default();
+        match event[0].as_str() {
+            Some("whiteboard:ack") if event[1]["boardId"] == board => return None,
+            Some("whiteboard:error") => return Some(event[1]["code"].as_str().unwrap().into()),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_board_counts_only_what_it_grows_by() {
+    let s = Server::start().await;
+    let hall = room(&s, "hall", ChannelKind::Text).await;
+    let mut anna = websocket(&s, s.anna).await;
+    // An evening on one large board: it saves itself again and again.
+    let own = format!("channel:{hall}");
+    for version in 0..15 {
+        assert_eq!(draw(&mut anna, &own, version, 1_900_000).await, None, "{version}");
+    }
+    // Marks on many drawings add up.
+    let mut kept = 0;
+    let refusal = loop {
+        match draw(&mut anna, &format!("cad-review:{hall}:drawing{kept}"), 0, 1_900_000).await {
+            None => kept += 1,
+            Some(code) => break code,
+        }
+        assert!(kept < 20, "boards without end");
+    };
+    assert_eq!((refusal.as_str(), kept), ("too_much_written", 9));
+    // What is there is still drawn on, and made smaller.
+    assert_eq!(draw(&mut anna, &own, 15, 1_900_000).await, None);
+    assert_eq!(draw(&mut anna, &own, 16, 10).await, None);
+    let mut ben = websocket(&s, s.ben).await;
+    assert_eq!(draw(&mut ben, &format!("cad-review:{hall}:drawing{kept}"), 0, 1_900_000).await, None);
+}
+
+#[tokio::test]
+async fn a_room_keeps_marks_on_a_thousand_drawings() {
+    let s = Server::start().await;
+    let (hall, office) = (room(&s, "hall", ChannelKind::Text).await, room(&s, "office", ChannelKind::Text).await);
+    for n in 0..1_000 {
+        s.state.wdb.put_whiteboard_doc(&format!("cad-review:{hall}:{n}"), r#"{"version":1,"elements":[]}"#).await.unwrap();
+    }
+    let mut anna = websocket(&s, s.anna).await;
+    assert_eq!(draw(&mut anna, &format!("cad-review:{hall}:new"), 0, 10).await.as_deref(), Some("too_many_reviews"));
+    assert_eq!(draw(&mut anna, &format!("cad-review:{hall}:7"), 1, 10).await, None);
+    assert_eq!(draw(&mut anna, &format!("channel:{hall}"), 0, 10).await, None);
+    assert_eq!(draw(&mut anna, &format!("cad-review:{office}:new"), 0, 10).await, None);
+}
+
+// ── Projects ────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn cards_count_with_what_an_account_writes_in_an_hour() {
+    let s = Server::start().await;
+    let cards = format!("/projects/{}/tasks", room(&s, "project", ChannelKind::Planning).await);
+    let (_, card) = s.call("POST", &cards, s.anna, json!({"operationId": uuid::Uuid::new_v4(), "title": "t", "status": "todo", "priority": "low"})).await;
+    let path = format!("{cards}/{}", card["taskId"].as_str().unwrap());
+    let save = async |who: u64, revision: u64, text: &str| {
+        s.call("PUT", &path, who, json!({"expectedRevision": revision, "title": "t", "status": "todo", "priority": "low", "description": text})).await
+    };
+    // Each save keeps the whole card once more: 64,000 bytes before, and as much after.
+    let long = "🙂".repeat(16_000);
+    let mut revision = card["revision"].as_u64().unwrap();
+    let refusal = loop {
+        let (status, answer) = save(s.anna, revision, &long).await;
+        if status != StatusCode::OK { break (status, answer); }
+        revision = answer["revision"].as_u64().unwrap();
+        assert!(revision < 1_000, "saves without end");
+    };
+    refused(refusal, StatusCode::TOO_MANY_REQUESTS, "too_much_written", HOUR);
+    assert!(revision > 100, "{revision}");
+    // A new card and taking one over count as well.
+    let new = json!({"operationId": uuid::Uuid::new_v4(), "title": "t", "status": "todo", "priority": "low", "description": long});
+    assert_eq!(s.call("POST", &cards, s.anna, new.clone()).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(s.call("POST", &format!("{path}/claim"), s.anna, json!({"expectedRevision": revision})).await.0, StatusCode::TOO_MANY_REQUESTS);
+
+    // It stays to read, nobody else waits, and an hour later it goes on.
+    assert_eq!(s.get(&cards, s.anna).await.0, StatusCode::OK);
+    let (status, answer) = save(s.ben, revision, "short").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    s.state.writing_budget.pass_an_hour_for_tests();
+    assert_eq!(s.call("POST", &cards, s.anna, new).await.0, StatusCode::OK);
+}
+
+// ── Roles ───────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn one_person_holds_at_most_64_roles() {
+    let s = Server::start().await;
+    let id = |n: usize| format!("community-role{n}");
+    let roles: Vec<Value> = (0..66).map(|n| json!({"id": id(n), "name": format!("Role {n}"), "selfAssignable": n > 0})).collect();
+    let (status, answer) = s.call("PUT", "/server-center/community-roles", s.owner, json!({"expectedRevision": 0, "roles": roles})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = s.call("PUT", &format!("/server-center/members/{}/roles", s.anna), s.owner, json!({"roleIds": [id(0)]})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let choose = async |held: &[String], chosen: std::ops::Range<usize>| {
+        let chosen: Vec<String> = chosen.map(id).collect();
+        s.call("PUT", "/server-center/reception/roles", s.anna, json!({"expectedRoleIds": held, "roleIds": chosen})).await
+    };
+    // The one staff gave counts with the chosen ones.
+    assert_eq!(choose(&[id(0)], 1..65).await.0, StatusCode::BAD_REQUEST);
+    let (status, answer) = choose(&[id(0)], 1..64).await;
+    assert_eq!((status, answer["myRoleIds"].as_array().map(Vec::len)), (StatusCode::OK, Some(64)), "{answer}");
+    validate_sidecar(s.dir.path().to_str().unwrap()).unwrap();
 }

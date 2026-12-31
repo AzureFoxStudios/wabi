@@ -1085,6 +1085,7 @@ async fn tool(state: &AppState, auth: &AuthUser, channel: &str, p: &Step) -> Res
                     "task_{}",
                     uuid::Uuid::parse_str(&p.operation_id).unwrap().simple()
                 );
+                super::project_tasks::admit_card(state, auth, None, &fields).await?;
                 state
                     .wdb
                     .create_project_task(channel, &id, fields, auth.user_id as u64)
@@ -1097,6 +1098,8 @@ async fn tool(state: &AppState, auth: &AuthUser, channel: &str, p: &Step) -> Res
                     .ok_or_else(|| AppError::BadRequest("Missing expectedRevision".into()))?;
                 let id = string(a, "taskId")?;
                 super::project_tasks::require_card_left_to_people(state, channel, id, revision, &fields, auth.user_id as u64)?;
+                let before = state.wdb.get_project_task(channel, id)?;
+                super::project_tasks::admit_card(state, auth, before.as_ref(), &fields).await?;
                 state
                     .wdb
                     .update_project_task(

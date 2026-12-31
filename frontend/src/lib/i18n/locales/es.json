@@ -10553,7 +10553,8 @@
     "title_too_long": "Un título, una dirección o una etiqueta puede tener como máximo 300 caracteres.",
     "too_many_tags": "Una publicación puede tener como máximo 100 etiquetas.",
     "body_too_long": "Una página o publicación puede tener como máximo 200.000 caracteres. Divídela en varias.",
-    "too_much_written": "Has escrito muchísimo en wikis y foros durante la última hora. Espera un rato y vuelve a guardar.",
+    "too_much_written": "Has escrito o dibujado muchísimo durante la última hora. Espera un rato y vuelve a guardar.",
+    "too_many_reviews": "Esta sala ya tiene marcas en 1000 dibujos. No puede guardar más.",
     "file_name_too_long": "El nombre de un archivo puede tener como máximo 255 caracteres. Ponle uno más corto y vuelve a enviarlo.",
     "too_many_uploads": "Tienes 1.000 subidas sin terminar. Termina algunas o espera: cada una se borra un día después de recibir sus últimos datos.",
     "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra."

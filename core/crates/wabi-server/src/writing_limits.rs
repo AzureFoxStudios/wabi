@@ -1,5 +1,5 @@
-//! How much one account writes in wikis and forums. Every page and post is kept in memory, and
-//! so are the old versions of a page.
+//! How much one account writes in wikis, forums and projects and draws on boards. All of it is
+//! kept in memory, and so are the old versions of a page and of a card.
 //!
 //! The owner and admins are never asked: they bring in whole wikis. For everybody else a title
 //! and a text have a longest length, and there is so much to write in an hour, in all rooms
@@ -24,6 +24,7 @@ const MAX_TITLE_CHARS: usize = 300;
 const MAX_TAGS: usize = 100;
 const MAX_BODY_CHARS: usize = 200_000;
 const HOUR: Duration = Duration::from_secs(3600);
+const MINUTE: Duration = Duration::from_secs(60);
 const BYTES_AN_HOUR: usize = 20_000_000;
 /// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
 const LEAST_BYTES: usize = 10_000;
@@ -32,7 +33,7 @@ const LONG_TITLE: AppError = too_long("title_too_long", "A title, address or tag
 const MANY_TAGS: AppError = too_long("too_many_tags", "A post can have at most 100 tags");
 const LONG_BODY: AppError = too_long("body_too_long", "A page or post can have at most 200,000 characters. Divide it into several");
 const ENOUGH: AppError = AppError::TooMuch { status: StatusCode::TOO_MANY_REQUESTS, code: "too_much_written",
-    message: "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again" };
+    message: "You have written or drawn a great deal in the last hour. Wait a while, then save again" };
 
 const fn too_long(code: &'static str, message: &'static str) -> AppError {
     AppError::TooMuch { status: StatusCode::BAD_REQUEST, code, message }
@@ -66,7 +67,11 @@ impl WritingBudget {
         if writes.iter().map(|(_, bytes)| bytes).sum::<usize>() + bytes > BYTES_AN_HOUR {
             return false;
         }
-        writes.push_back((now, bytes));
+        match writes.back_mut() {
+            // A board saves itself every few seconds: one entry for a minute is enough.
+            Some((at, sum)) if now.saturating_duration_since(*at) < MINUTE => *sum += bytes,
+            _ => writes.push_back((now, bytes)),
+        }
         true
     }
 
@@ -96,11 +101,27 @@ pub async fn admit(state: &AppState, account: i64, words: Words<'_>, before: Opt
     if words.body.chars().count() > longest {
         return Err(LONG_BODY);
     }
-    let bytes = words.bytes() + before.as_ref().map_or(0, Words::bytes);
-    if !state.writing_budget.take(account as u64, bytes.max(LEAST_BYTES), Instant::now()) {
-        return Err(ENOUGH);
+    count(state, account, words.bytes() + before.as_ref().map_or(0, Words::bytes))
+}
+
+/// The same for a project card, whose fields have their own longest lengths. `bytes` is the
+/// whole card as it will be: every save keeps one more copy of it.
+pub async fn admit_card(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    if state.is_admin(account).await { Ok(()) } else { count(state, account, bytes) }
+}
+
+/// The same for a board, where only what it grows by counts: a save replaces the one before, and
+/// an open board saves itself all the time.
+pub async fn admit_growth(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    if bytes == 0 || state.is_admin(account).await || state.writing_budget.take(account as u64, bytes, Instant::now()) {
+        Ok(())
+    } else {
+        Err(ENOUGH)
     }
-    Ok(())
+}
+
+fn count(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    if state.writing_budget.take(account as u64, bytes.max(LEAST_BYTES), Instant::now()) { Ok(()) } else { Err(ENOUGH) }
 }
 
 #[cfg(test)]

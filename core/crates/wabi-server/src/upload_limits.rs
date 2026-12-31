@@ -86,7 +86,11 @@ fn fits(free: u64, total: u64, coming: u64) -> bool {
 pub async fn require_room(folder: &Path, coming: u64) -> io::Result<()> {
     static SAID: AtomicBool = AtomicBool::new(false);
     let folder = folder.to_path_buf();
-    let measured = tokio::task::spawn_blocking(move || Ok::<_, io::Error>((fs4::available_space(&folder)?, fs4::total_space(&folder)?)))
+    let measured = tokio::task::spawn_blocking(move || {
+        // A folder that is made with its first file is on the disk of the one around it.
+        let there = folder.ancestors().find(|part| part.exists()).unwrap_or(Path::new("."));
+        Ok::<_, io::Error>((fs4::available_space(there)?, fs4::total_space(there)?))
+    })
         .await
         .map_err(io::Error::other)?;
     let Ok((free, total)) = measured else { return Ok(()) };
