@@ -194,16 +194,26 @@ test('a translation has the covers of the message, and one that lost them waits'
 	expect(draw(ROOM, { translatedText: 'fue el mayordomo o <Rosa>' })).toContain('fue el mayordomo o &lt;Rosa>');
 });
 
-test('hidden words in the translation of a long message can be opened', () => {
-	for (const translatedText of [`fue ||el mayordomo||. ${'Y siguió. '.repeat(200)}`, `fue el mayordomo. ${'Y siguió. '.repeat(200)}`]) {
-		const { draw } = message(`it was ||the butler||. ${'He walked on. '.repeat(200)}`);
+test('hidden words in a translation can be opened, where the message has no cover for them too', () => {
+	const later = 'He walked on. '.repeat(200);
+	const cases: Array<[text: string, more: Record<string, unknown>, room: Record<string, unknown>]> = [
+		[`it was ||the butler||. ${later}`, {}, ROOM], [`it was ||the butler||. ${later}`, {}, NEWS], ['**Who**\n\nIt was ||the butler||.', soup, NEWS],
+		['![||a lamp||](/uploads/lamp.png) it was ||the butler||', {}, ROOM]
+	];
+	for (const [text, more, room] of cases) for (const translatedText of ['fue ||el mayordomo||', 'fue el mayordomo']) {
+		const { draw } = message(text, more);
 		const props = { translatedText };
-		expect(buttons(draw(ROOM, props))).toBe(1);
-		expect(draw(ROOM, props).replace(/<span class="spoiler" .*?<\/span>/gs, '')).not.toContain('mayordomo');
-		uncover(keyOf(draw(ROOM, props)));
-		expect(buttons(draw(ROOM, props))).toBe(0);
-		expect(draw(ROOM, props)).toContain('el mayordomo');
+		for (const key of [...draw(room).matchAll(/data-covers="([^"]*)"/g)]) uncover(key[1]);
+		expect({ text, translatedText, covers: buttons(draw(room, props)) }).toEqual({ text, translatedText, covers: 1 });
+		expect(draw(room, props).replace(/<span class="spoiler" .*?<\/span>/gs, '')).not.toContain('mayordomo');
+		uncover(keyOf(draw(room, props)));
+		expect(buttons(draw(room, props))).toBe(0);
+		expect(draw(room, props)).toContain('el mayordomo');
 	}
+	// A cover of the message opens no other words of the translation.
+	const { draw } = message('![||a lamp||](/uploads/lamp.png) it was ||the butler||');
+	uncover(keyOf(draw()));
+	expect(draw(ROOM, { translatedText: '![||una vela||](/uploads/lamp.png) fue ||el mayordomo||' }).replace(/<span class="spoiler" .*?<\/span>/gs, '')).not.toMatch(/vela|mayordomo/);
 });
 
 test('an edit covers the hidden words of a message again', () => {

@@ -155,19 +155,21 @@
 		allShown ? 'shown' : covered ? 'covered' : pieceCovered(piece, name) ? 'closed' : 'open', $_('gallery.show_spoiler'));
 	// What is still covered has nothing below the message either: no card of a link, a page or a game.
 	$: hides = !allShown && messageText.includes('||');
-	$: drawnCovers = hides && !isLongReaderMessage && !isAnnouncementPost ? coversIn(parseMessage(messageText, message.entities || [], drawing)) : 0;
+	$: drawnCovers = hides && !isLongReaderMessage && !asPost ? coversIn(parseMessage(messageText, message.entities || [], drawing)) : 0;
 	// Where the covers are not the pieces of the words one by one, none counts as open.
 	$: pieceOpen = (piece: number, count: number) => count === drawnCovers && !pieceCovered(piece);
 	$: readable = hides ? shownWords(messageText, message.entities ?? [], pieceOpen) : { text: messageText, entities: message.entities ?? [] };
 	// A translation has the covers of the message. Where it lost their marks, or has more of them, its words
-	// wait until all of those are open. A long message has no covers to open: there it gets one of its own.
+	// wait until all of those are open. A long message and a post have none to open here, and neither have
+	// the words of a picture: there the translation has covers of its own, or one over all of it.
 	$: pieces = hides && showTranslation ? countPieces(messageText, message.entities ?? []) : 0;
 	$: sameCovers = hides && countPieces(translatedText ?? '') === pieces;
+	$: translationCovers = drawnCovers === pieces ? covers : `${covers}/translation`;
 	$: translation = !hides ? plainHtml(translatedText ?? '')
-		: sameCovers ? dress(coveredText(translatedText ?? ''))
-		: !Array.from({ length: pieces }).some((_piece, piece) => pieceCovered(piece)) ? plainHtml(shownWords(translatedText ?? '', [], () => true).text)
-		: isLongReaderMessage ? dress(coveredHtml(plainHtml(shownWords(translatedText ?? '', [], () => true).text)), `${covers}/translation`)
-		: plainHtml($_('messages.translation_waits'));
+		: sameCovers ? dress(coveredText(translatedText ?? ''), translationCovers)
+		: translationCovers !== covers ? dress(coveredHtml(plainHtml(shownWords(translatedText ?? '', [], () => true).text)), translationCovers)
+		: Array.from({ length: pieces }).some((_piece, piece) => pieceCovered(piece)) ? plainHtml($_('messages.translation_waits'))
+		: plainHtml(shownWords(translatedText ?? '', [], () => true).text);
 
 	const OBJECT_ENTITY_KINDS = new Set(['forum_post', 'wiki_page', 'gallery_work', 'place']);
 
@@ -179,9 +181,10 @@
 
 	// An announcement room shows a post with pictures, or a long one, as a card (§7.19). What is under a
 	// spoiler, kept on the device or translated stays an ordinary message, and so does any other file.
-	$: announced = (currentChannelRecord?.type as string | undefined) === 'announcement' && !effectiveSpoiler && !contentOnDevice && !showTranslation && !opening && !message.e2eeUnreadable && !albumAnnouncement;
+	$: announced = (currentChannelRecord?.type as string | undefined) === 'announcement' && !effectiveSpoiler && !contentOnDevice && !opening && !message.e2eeUnreadable && !albumAnnouncement;
 	$: announcedPictures = announced && (message.type === 'file' || isLongReaderMessage) ? postPictures(message) : null;
-	$: isAnnouncementPost = announcedPictures !== null && (announcedPictures.length > 0 || isLongReaderMessage);
+	$: asPost = announcedPictures !== null && (announcedPictures.length > 0 || isLongReaderMessage);
+	$: isAnnouncementPost = asPost && !showTranslation;
 
 	// Long bodies (§7.18): a message taller than 22rem is clamped behind a quiet "Show more" on the
 	// wrapper, so the text itself is never a scroll container.
