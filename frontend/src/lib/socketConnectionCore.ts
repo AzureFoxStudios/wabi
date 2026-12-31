@@ -267,11 +267,7 @@ export class SocketManager {
 	private fastReconnectCount = 0;
 
 	constructor() {
-		this.heartbeat = new SocketHeartbeat(() => {
-			// Our own disconnect() counts as a wish to stay offline, so the retry is asked for here.
-			this.destroySocket();
-			this.scheduleReconnect();
-		});
+		this.heartbeat = new SocketHeartbeat(() => this.startOver());
 		this.reconnect = new SocketReconnectionManager();
 		onAuthSessionCleared((server) => {
 			// Asked by whose rooms are in memory: a sign-out may have ended the connection first.
@@ -371,6 +367,17 @@ export class SocketManager {
 	}
 
 	// ==================== RECONNECTION ====================
+
+	/** This line carries nothing any more, though nobody has said so. */
+	private startOver(): void {
+		this.heartbeat.stop();
+		// Our own disconnect() counts as a wish to stay offline, so the retry is asked for here.
+		this.destroySocket();
+		this.scheduleReconnect();
+	}
+
+	/** Lines in a row that broke off in the middle of the change to a websocket. */
+	private brokeInTheChange = 0;
 
 	/** "Connection lost" was said for this outage. */
 	private lossTold = false;
@@ -538,11 +545,17 @@ export class SocketManager {
 
 		console.log('[SocketManager] Connecting to:', serverUrl, token ? '(token)' : sessionId ? '(session)' : '(new)');
 
+		// Where the change to a websocket broke off twice in a row, this line stays with polling: slower, but
+		// everything gets through. The one after it tries again.
+		const upgrade = this.brokeInTheChange < 2;
+		if (!upgrade) this.brokeInTheChange = 0;
+
 		this.socketInstance = io(serverUrl, {
 			// Establish HTTP polling first, then upgrade to WebSocket when available.
 			// Socket.IO does not try the second transport when a WebSocket-first
 			// handshake fails, so that order strands some mobile/tunnel clients.
 			transports: ['polling', 'websocket'],
+			upgrade,
 			reconnection: false,
 			timeout: this.connectTimeoutMs,
 			withCredentials: true,
@@ -741,12 +754,26 @@ export class SocketManager {
 		sock.on('auth-failed', (payload?: { reason?: string }) => void handleAuthRejection('auth-failed', payload));
 		sock.on('auth-revoked', (payload?: { reason?: string }) => void handleAuthRejection('auth-revoked', payload));
 
-		if (sock.io?.engine) {
-			sock.io.engine.on('upgrade', (transport) => {
+		const engine = sock.io?.engine;
+		if (engine) {
+			let changing = false;
+			engine.on('upgrading', () => { changing = true; });
+			engine.on('upgrade', (transport) => {
+				changing = false;
+				this.brokeInTheChange = 0;
 				console.log('[SocketManager] Transport upgraded to:', transport.name);
 			});
+			// Polling stops as soon as the websocket has answered. If that one breaks off before it has taken
+			// over, the library goes on with neither: nothing leaves and nothing comes, and it notices only
+			// when the next ping is missing, up to 45 seconds later.
+			engine.on('upgradeError', () => {
+				if (!changing || engine.readyState !== 'open' || this.socketInstance !== sock) return;
+				console.warn('[SocketManager] The websocket broke off before it took over, connecting anew');
+				this.brokeInTheChange += 1;
+				this.startOver();
+			});
 
-			sock.io.engine.on('packet', () => {
+			engine.on('packet', () => {
 				this.heartbeat.recordPong();
 			});
 		}

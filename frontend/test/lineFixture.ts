@@ -17,10 +17,20 @@ Object.assign((globalThis as any).document, {
 	elementFromPoint: () => drawn.covered ? null : drawnRow
 });
 
+/** What carries a connection: it begins with polling and changes to a websocket. `says`: one of the library's own events. */
+class Engine {
+	readyState = 'open';
+	private listeners: Record<string, ((data?: any) => void)[]> = {};
+	constructor(public options: { upgrade?: boolean } = {}) {}
+	on(event: string, listener: (data?: any) => void) { (this.listeners[event] ??= []).push(listener); return this; }
+	says(event: string, data?: any) { for (const listener of this.listeners[event] ?? []) listener(data); }
+}
+export const engineOf = (line: FixtureSocket) => (line.io as unknown as { engine: Engine }).engine;
 /** Every connection the app has opened, the newest last. */
 export const sockets: FixtureSocket[] = [];
-mock.module('socket.io-client', () => ({ io: () => {
+mock.module('socket.io-client', () => ({ io: (uri: string, options: { upgrade?: boolean }) => {
 	const socket = new FixtureSocket(`line-${sockets.length + 1}`);
+	Object.assign(socket.io, { engine: new Engine(options) });
 	socket.connected = false;
 	sockets.push(socket);
 	return socket;
