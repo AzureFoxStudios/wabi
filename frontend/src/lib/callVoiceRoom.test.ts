@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, tracks, type FixtureSocket } from '../../test/callCoreFixture';
 
 const calling = await import('./calling_impl_core');
 const { groupMembership } = await import('./groupAccess');
@@ -114,6 +114,17 @@ describe('a call taken from a voice room', () => {
 			expect({ cameras: liveTracks('video'), off: get(calling.isVideoOff) }).toEqual({ cameras: 0, off: true });
 		});
 	}
+
+	test('a group call whose camera is unplugged while nothing is connected: it is off, and the button says so', async () => {
+		const socket = await room();
+		await ways['a group call'](socket, true);
+		await settle();
+		expect(get(calling.isVideoOff)).toBe(false);
+		lose(socket);
+		tracks.findLast(track => track.kind === 'video' && get(calling.localStream)!.getVideoTracks().includes(track as never))!.unplug();
+		await settle();
+		expect({ off: get(calling.isVideoOff), cameras: get(calling.localStream)!.getVideoTracks().length }).toEqual({ off: true, cameras: 0 });
+	});
 
 	test('and nothing connects it again later', async () => {
 		jest.useFakeTimers();

@@ -87,12 +87,14 @@ export async function request<T>(scope:Scope,path:string,body?:unknown,method?:s
     const controller=new AbortController();
     const cancel=()=>controller.abort(signal?.reason);
     if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
-    const timer=setTimeout(()=>controller.abort(new DOMException('Workspace request timed out; local work is retained.','TimeoutError')),45000);
+    const text=body===undefined?undefined:JSON.stringify(body);
+    // Pictures take their time on a weak line: a second more for every 6 KB.
+    const timer=setTimeout(()=>controller.abort(new DOMException('Workspace request timed out; local work is retained.','TimeoutError')),45_000+(text?.length??0)/6);
     const send=()=>{
         const token=getAuthToken(scope.server);
         if(!token)throw new WorkspaceError(401,'Sign in to share work. Local editing remains available.');
         // Something small still arrives when the window closes behind it. Browsers don't allow that for more than 64 KB.
-        const text=body===undefined?undefined:JSON.stringify(body),keepalive=typeof document!=='undefined'&&document.hidden&&!!text&&text.length<30_000;
+        const keepalive=typeof document!=='undefined'&&document.hidden&&!!text&&text.length<30_000;
         return fetch(`${scope.server}/api/workspace${path}`,{method:method||(body===undefined?'GET':'POST'),headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:text,keepalive,signal:controller.signal});
     };
     try {

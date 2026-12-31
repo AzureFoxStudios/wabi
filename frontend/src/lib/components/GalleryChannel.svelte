@@ -56,10 +56,10 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mayOfferItemRemoval } from './media-albums/albumItemRemoval';
 	import { MediaAlbumApiError } from '$lib/api/albums';
-	import { findWorkRoom, galleryRef } from '$lib/galleryRef';
+	import { findWorkRoom, listedGalleryRef, sharedGalleryRef } from '$lib/galleryRef';
 	import { fileNameOf, labelOf, nameForTitle, titleOf } from '$lib/galleryTitle';
 	import { isGuestAccount } from '$lib/guestAccount';
-	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
+	import { coverAgain, isCovered, isCoveredForAll, uncover } from '$lib/spoilers';
 	import { toast } from '$lib/toast';
 	import { initObjectRefRegistry, registerObjectRef } from '$lib/objectRefRegistry';
 	import { openShareModal } from '$lib/shareStore';
@@ -68,6 +68,7 @@
 	import { navigateToRef } from '$lib/navigateToRef';
 	import { openModelAssetAt } from '$lib/modelOpenActions';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { listedPicture } from '$lib/listedPicture';
 	import { openReaderDocument } from '$lib/readerWorkspace';
 	import { isBookFile } from '$lib/bookFile';
 	import { openUploadedBook } from '$lib/openBook';
@@ -176,7 +177,8 @@
 	initObjectRefRegistry();
 
 	$: if (allItems.length > 0 && effectiveChannel) {
-		for (const item of allItems) registerObjectRef(galleryRef(item, effectiveChannel));
+		// Whoever uncovered a work reads its name in the list behind ^, and what they pick there still goes by number.
+		for (const item of allItems) registerObjectRef(listedGalleryRef(item, effectiveChannel, coveredNow(item), coveredOutside(item)));
 	}
 
 	/** The works' one menu: under the three dots that opened it, or where the right-click was. */
@@ -196,7 +198,7 @@
 
 	/** What a tab of its own shows: the file, if a browser can, or else Wabi with this work open. There a cover stays on. */
 	$: tabAddress = (item: GalleryItem): string => {
-		return showsInTab(item.attachmentUrl) && !coveredNow(item) ? plainUploadUrl(mediaUrl(item.attachmentUrl)) : buildShareLink(galleryRef(item, effectiveChannel));
+		return showsInTab(item.attachmentUrl) && !coveredNow(item) ? plainUploadUrl(mediaUrl(item.attachmentUrl)) : buildShareLink(sharedGalleryRef(item, effectiveChannel, coveredOutside(item)));
 	};
 
 	/** The tile's menu starts with what a press on the tile does. */
@@ -216,7 +218,7 @@
 
 	/** What can be done with a work: the same list on its tile and in the viewer. */
 	$: workActions = (item: GalleryItem): MenuEntry[] => {
-		const ref = galleryRef(item, effectiveChannel);
+		const ref = sharedGalleryRef(item, effectiveChannel, coveredOutside(item));
 		return [
 			...(hasTabs() ? [{ id: 'tab', label: $_('messages.viewer.open_new_tab'), icon: 'externalLink' as const, onSelect: () => openInTab(tabAddress(item)) }] : []),
 			{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => copy(buildShareLink(ref), $_('image_viewer.link_copied')) },
@@ -274,6 +276,8 @@
 
 	$: roomCovered = $channels.find((channel) => channel.id === effectiveChannel)?.forceSpoiler === true;
 	$: coveredNow = (item: GalleryItem) => $isCovered(item.id, item.spoiler, roomCovered);
+	/** For a link or a card somewhere else. Who uncovered it did that for themselves. */
+	$: coveredOutside = (item: GalleryItem) => coveredNow(item) || $isCoveredForAll(item.spoiler, roomCovered);
 
 	/** Nobody rewrites somebody else's words, staff included. An old entry names no adder: then it is whoever uploaded the file. */
 	$: mayReword = (item: GalleryItem) => !!$currentUser?.dbUserId && (item.addedBy ?? item.uploadedBy) === $currentUser.dbUserId;
@@ -527,8 +531,9 @@
 			}
 			return;
 		}
-		lightboxIndex = index;
-		lightboxItems = items;
+		// The next one is one that opens here as well.
+		lightboxItems = items.filter((item) => kindOf(item) !== 'document' && kindOf(item) !== 'model');
+		lightboxIndex = Math.max(0, picked ? lightboxItems.indexOf(picked) : 0);
 		lightboxVisible = true;
 	}
 
@@ -698,7 +703,7 @@
 			<span class="sheet__opens">{$_(kind === 'model' ? 'gallery.opens_model' : 'gallery.opens_document')}</span>
 		</span>
 	{:else}
-		<img src={shownUrl(item.attachmentUrl)} alt={covered ? '' : item.attachmentName} loading="lazy" decoding="async" on:load={(event) => { const image = event.currentTarget; if (image instanceof HTMLImageElement) noteShape(item.id, image.naturalWidth, image.naturalHeight); }} />
+		<img src={shownUrl(listedPicture(item.attachmentUrl, item))} alt={covered ? '' : item.attachmentName} loading="lazy" decoding="async" on:load={(event) => { const image = event.currentTarget; if (image instanceof HTMLImageElement) noteShape(item.id, image.naturalWidth, image.naturalHeight); }} />
 	{/if}
 {/snippet}
 
@@ -892,6 +897,7 @@
 		workId={lightboxItems[lightboxIndex]?.id || null}
 		onFilterByCreator={handleLightboxFilterByCreator}
 		covered={coveredNow}
+		{coveredOutside}
 		{workActions}
 		leaving={$galleryLeavingStore}
 	/>

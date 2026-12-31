@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { VOICE_SHAPES, type VoiceShape } from './relayAudioCapture';
 
 /** Execute the shipped worker glue AND real libopus WASM with a minimal
  * worker host. This tests codecs, not physical devices, CSP or audibility. */
@@ -74,4 +75,37 @@ test('real Opus pages -> real decoder -> actual playback processor preserve a co
 	expect(Math.sqrt(energy / played)).toBeGreaterThan(0.2);
 	expect(Math.sqrt(energy / played)).toBeLessThan(0.35);
 	await encoder.send({ command: 'close' });
+});
+
+test('a thin voice takes much less room, and the same decoder goes on with it in the middle of a word', async () => {
+	/** So many seconds of something like a voice: a buzz with overtones that gets louder and quieter, and a hiss. */
+	const speak = async (shape: VoiceShape, seconds: number) => {
+		const encoder = await codec('encoder');
+		await encoder.send({ command: 'init', encoderSampleRate: 48000, originalSampleRate: 48000, numberOfChannels: 1, ...VOICE_SHAPES[shape] });
+		await encoder.send({ command: 'getHeaderPages' });
+		for (let offset = 0; offset < seconds * 48000; offset += 960) await encoder.send({ command: 'encode', buffers: [Float32Array.from({ length: 960 }, (_, i) => {
+			const time = (offset + i) / 48000, loud = 0.1 * (1 + Math.sin(2 * Math.PI * 4 * time));
+			return loud * [1, 2, 3, 5, 8].reduce((sum, over) => sum + Math.sin(2 * Math.PI * 130 * over * time) / over, 0) + 0.01 * Math.sin(1e7 * time * time);
+		})] });
+		await encoder.send({ command: 'close' });
+		return encoder.outputs.filter((m) => m.message === 'page').map((m) => m.page as Uint8Array);
+	};
+	const full = await speak('full', 6), thin = await speak('thin', 6), decoder = await codec('decoder');
+	/** Bytes a second on the way: as text, with some words around each piece. The first two are the header. */
+	const perSecond = (pages: Uint8Array[]) => pages.slice(2).reduce((sum, page) => sum + page.length * 4 / 3 + 110, 0) / 6;
+	expect([full.length, thin.length]).toEqual([152, 52]);
+	expect(perSecond(thin)).toBeLessThan(3_600);
+	expect(perSecond(full)).toBeGreaterThan(perSecond(thin) * 2.5);
+
+	await decoder.send({ command: 'init', decoderSampleRate: 48000, outputBufferSampleRate: 48000, bufferLength: 960 });
+	const heard = async (pages: Uint8Array[]) => {
+		decoder.outputs.length = 0;
+		for (const pages_ of pages) await decoder.send({ command: 'decode', pages: pages_ });
+		const pcm = decoder.outputs.filter(Array.isArray).flatMap((channels) => [...channels[0]] as number[]);
+		return { seconds: pcm.length / 48000, loud: Math.sqrt(pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length) };
+	};
+	const before = await heard(full), after = await heard(thin);
+	expect(before.seconds).toBeGreaterThan(5.9);
+	expect(after.seconds).toBeGreaterThan(5.9);
+	expect(after.loud / before.loud).toBeWithin(0.8, 1.2);
 });

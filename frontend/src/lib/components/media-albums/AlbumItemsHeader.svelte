@@ -3,10 +3,10 @@
 	import Icon from '../ui/Icon.svelte';
 	import type { MediaAlbum } from '$lib/api';
 
-	export let album: MediaAlbum | null = null;
-	export let canDelete: boolean = false;
-	export let isDeleting: boolean = false;
-	export let loadedItemCount: number | null = null;
+	export let album: MediaAlbum;
+	export let canAdd = false;
+	export let canDelete = false;
+	export let isDeleting = false;
 
 	export let onDelete: () => void = () => {};
 	export let onAddMedia: () => void = () => {};
@@ -14,32 +14,16 @@
 
 <div class="items-header">
 	<div class="items-header-title">
-		<strong>{album?.name || $_('album_header.default_name')}</strong>
+		<strong>{album.name}</strong>
 		<span>
-			{album ? $_('album_header.loaded', { values: { count: loadedItemCount ?? album.itemCount ?? 0 } }) : ''}
-			{#if album?.isFeatured}
+			{$_('message_content.album_items_count', { values: { count: album.itemCount } })}
+			{#if album.isFeatured}
 				&middot; {$_('album_header.featured')}
 			{/if}
 		</span>
 	</div>
 	<div class="items-header-actions">
-		<button
-			type="button"
-			class="w-btn w-btn--primary"
-			on:click={onAddMedia}
-			title={$_('album_header.add_file')}
-			aria-label={$_('album_header.add_file')}
-		>
-			<Icon name="plus" size={16} />{$_('album_header.add_file')}
-		</button>
-		<button
-			type="button"
-			class="w-btn w-btn--danger"
-			on:click={onDelete}
-			disabled={isDeleting || !canDelete}
-			title={$_('album_header.delete')}
-		>
-			{isDeleting ? $_('album_header.deleting') : $_('album_header.delete_album')}
-		</button>
+		{#if canAdd}<button type="button" class="w-btn w-btn--primary" on:click={onAddMedia}><Icon name="plus" size={16} />{$_('album_header.add_file')}</button>{/if}
+		{#if canDelete}<button type="button" class="w-btn w-btn--danger" on:click={onDelete} aria-busy={isDeleting} disabled={isDeleting}>{$_(isDeleting ? 'album_header.deleting' : 'album_header.delete_album')}</button>{/if}
 	</div>
 </div>

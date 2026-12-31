@@ -210,7 +210,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     };
     if cmd.get("text").is_some_and(|value| !value.is_string())
         || cmd.get("type").is_some_and(|value| !value.is_string())
-        || cmd.get("clientMessageId").is_some_and(|value| !value.is_string())
+        // The app's own has the id of the room and some fifty characters more.
+        || cmd.get("clientMessageId").is_some_and(|value| value.as_str().is_none_or(|id| id.len() > 512))
     {
         fail("invalid_request", "rejected", "The message request is invalid.");
         return;
@@ -389,6 +390,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         }
     }
 
+    let marked = extras.entities_json.clone();
     if is_live {
         message_id = format!("live_{}", uuid::Uuid::new_v4());
         if e2ee {
@@ -430,17 +432,13 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
             "files": [],
         })
     } else {
-        json!({
+        let mut view = json!({
             "id": message_id.clone(), "user": username, "userId": stable_id.clone(), "senderStableId": stable_id,
             "color": color, "text": text, "timestamp": timestamp, "bornAt": timestamp,
-            "type": cmd.get("type").and_then(|v| v.as_str()).unwrap_or("text"),
-            "clientMessageId": client_message_id.clone(), "encrypted": cmd.get("encrypted"), "iv": cmd.get("iv"),
-            "isSpoiler": is_spoiler, "replyTo": cmd.get("replyTo"), "gifUrl": cmd.get("gifUrl"),
-            "emojiUrl": cmd.get("emojiUrl"), "emojiName": cmd.get("emojiName"), "fileUrl": cmd.get("fileUrl"),
-            "fileName": cmd.get("fileName"), "fileSize": cmd.get("fileSize"), "files": cmd.get("files"),
-            "attachmentEncryption": cmd.get("attachmentEncryption"), "attachmentStorage": cmd.get("attachmentStorage"),
-            "entities": cmd.get("entities"),
-        })
+            "clientMessageId": client_message_id.clone(), "isSpoiler": is_spoiler,
+        });
+        crate::message_content::show_sent(&mut view, &cmd, &files, marked);
+        view
     };
     state.app.small_copies.mark(&mut message_view);
 
@@ -452,6 +450,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
         if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
         msgs.push(message_view.clone());
+        state.app.latest_bytes.added(&mut session, &channel_id, crate::event_budget::Weight::bytes(&message_view));
     }
     drop(retention_guard);
 
@@ -580,6 +579,7 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         (messages, has_more)
     };
     attach_reactions(&state, &socket, &mut messages).await;
+    answered(&socket, &messages);
     let _ = socket.emit("history-loaded", &json!({
         "channelId": channel_id, "messages": messages, "hasMore": has_more, "hasNewer": has_newer,
         "direction": req.get("direction").unwrap_or(&json!("before")), "requestId": req.get("requestId"),
@@ -627,7 +627,10 @@ async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
         crate::error::Result::Ok(messages)
     };
     match read.await {
-        Ok(messages) => { let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": messages })); }
+        Ok(messages) => {
+            answered(&socket, &messages);
+            let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": messages }));
+        }
         Err(error) => {
             warn!("pins of {} not read: {}", channel_id, error);
             let _ = socket.emit("pins-error", &json!({ "channelId": channel_id, "error": "Pinned messages could not be loaded" }));
