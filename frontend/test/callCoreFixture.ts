@@ -19,7 +19,7 @@ export class FixtureTrack {
 	onended: (() => void) | null = null;
 	constructor(public kind: 'audio' | 'video') { tracks.push(this); }
 	stop() { this.readyState = 'ended'; }
-	clone() { return new FixtureTrack(this.kind); }
+	clone() { return Object.assign(new FixtureTrack(this.kind), { enabled: this.enabled }); }
 	getSettings() { return {}; }
 	applyConstraints() { return Promise.resolve(); }
 	addEventListener() {}
