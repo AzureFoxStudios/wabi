@@ -16,6 +16,8 @@ export interface Call {
 	userId: string;
 	username: string;
 	stream: MediaStream;
+	/** The way to this person's computer is not there yet, or it broke: nothing arrives in `stream`. */
+	isDown?: boolean;
 	isVideoEnabled: boolean;
 	/** Sound arrives over this connection. Whether Wabi plays it, or the server's copy of it, is another matter. */
 	isAudioEnabled: boolean;
