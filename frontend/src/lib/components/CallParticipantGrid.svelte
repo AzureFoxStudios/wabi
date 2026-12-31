@@ -10,7 +10,8 @@
 	import type { CallLayoutTemplate } from '$lib/callLayoutManager';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { isMuted } from '$lib/calling';
-	import { PICTURE_WORDS, selectedPictureTrouble } from '$lib/callingVideoState';
+	import { activeGroupCall } from '$lib/callingStateStores';
+	import { PICTURE_WORDS, selectedPictureTrouble, selectedRemoteVideo } from '$lib/callingVideoState';
 	import { videoStreamKey } from '$lib/pictureStreams';
 	import { inkFor } from '$lib/theme/identity';
 	import CallParticipantTile from './CallParticipantTile.svelte';
@@ -44,11 +45,14 @@
 	const nameOf = (tile: RenderTile) => (tile.isLocal && tile.kind !== 'screen' ? $_('call_stage.you') : tile.label);
 	/** In the call, but nothing comes from them. */
 	const awayOf = (tile: RenderTile) => !tile.isLocal && !tile.stream && !tile.listed;
-	/** Why this picture is not what it should be. */
-	const troubleOf = (tile: RenderTile) => {
+	const keyOf = (tile: RenderTile) => {
 		const source = tile.kind === 'screen' ? 'screen' : 'camera';
-		return $selectedPictureTrouble.get(tile.isLocal ? `own:${source}` : videoStreamKey(tile.participantId, source)) ?? null;
+		return tile.isLocal ? `own:${source}` : videoStreamKey(tile.participantId, source);
 	};
+	/** Why this picture is not what it should be. */
+	const troubleOf = (tile: RenderTile) => $selectedPictureTrouble.get(keyOf(tile)) ?? null;
+	/** In a group a camera can come straight from the other computer as well, and that way has the first word. */
+	const isDirect = (tile: RenderTile) => Boolean($activeGroupCall) && tile.kind === 'video' && !tile.isLocal && !!tile.stream && tile.stream !== $selectedRemoteVideo.get(keyOf(tile));
 	const mutedOf = (tile: RenderTile) => tile.kind !== 'screen' && Boolean(tile.isLocal ? $isMuted : tile.isMuted);
 </script>
 
@@ -64,6 +68,7 @@
 			isMuted={mutedOf(tile)}
 			isAway={awayOf(tile)}
 			trouble={troubleOf(tile)}
+			isDirect={isDirect(tile)}
 			{onPin}
 			{presenterOverlayVisible}
 			{activePresenterOverlayTileId}

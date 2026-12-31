@@ -375,7 +375,7 @@ type RelayWait = {
 };
 let relayWait: RelayWait | null = null;
 
-/** Whether sound goes from browser to browser now, whatever became of the relay. */
+/** Whether sound and pictures go from browser to browser now, whatever became of the relay. */
 function directWayOpen(peerId: string): boolean {
 	return peerConnections.get(getConnectionKey(peerId, 'call'))?.pc.connectionState === 'connected';
 }
@@ -935,7 +935,7 @@ function createPeerConnection(
 	pc.onconnectionstatechange = () => {
 		if (peerConnections.get(key) !== state) return;
 		console.log(`[WebRTC] Connection state for ${key}: ${pc.connectionState}`);
-		showGroupCamera(state);
+		if (type === 'call') showWay(targetId);
 
 		switch (pc.connectionState) {
 			case 'connected':
@@ -1499,47 +1499,54 @@ function teardownCallSessionOnly(): void {
 
 let toldPictureOffAt = -Infinity;
 
-/** This side's line is too weak for a picture, or carries it again: both people see why. */
+/**
+ * This side's line is too weak for a picture, or carries it again: both people see why. In a group the picture still goes
+ * through the server, and only that way knows how it arrives.
+ */
 function sayWhatIsHeldBack(state: PeerConnectionState, socket: Socket, more: boolean): void {
 	const key = getConnectionKey(state.targetId, 'call'), held = state.heldBack ?? [];
 	if (peerConnections.get(key) !== state) return; // the call ended while the browser was at it
-	tellTrouble(state, 'own:camera', held.includes('camera') ? 'off' : null);
-	tellTrouble(state, 'own:screen', held.includes('screen') ? 'still' : null);
-	if (more && Date.now() - toldPictureOffAt > 60_000) {
+	if (!state.channelId) {
+		tellTrouble(state, 'own:camera', held.includes('camera') ? 'off' : null);
+		tellTrouble(state, 'own:screen', held.includes('screen') ? 'still' : null);
+	}
+	if (more && !state.channelId && Date.now() - toldPictureOffAt > 60_000) {
 		toldPictureOffAt = Date.now();
 		showToast(get(_)('calls.picture_off_own'), 'warning');
 	}
 	void workOn(key, state, () => tellPeer(key, state, socket)).catch(error => console.warn('[WebRTC] Could not say why the picture is off:', error));
 }
 
-/**
- * Nothing to see from this connection. The other side said its camera is off, while the lane for its picture stays open.
- * Or it is one inside a group and does not stand: then the picture that comes over the server is shown, not a black or an old one.
- */
+/** The other side said its camera is off; the lane for its picture stays open. */
 function remoteCameraOff(userId: string): boolean {
-	const state = peerConnections.get(getConnectionKey(userId, 'call'));
-	return state?.remoteCamera === false || Boolean(state?.channelId && state.pc.connectionState !== 'connected');
+	return peerConnections.get(getConnectionKey(userId, 'call'))?.remoteCamera === false;
 }
 
-/** A connection inside a group stands now, or no longer does. */
-function showGroupCamera({ type, channelId, targetId }: PeerConnectionState): void {
-	if (type !== 'call' || !channelId) return;
-	activeCalls.update(calls => calls.map(call => {
-		const camera = call.stream.getVideoTracks()[0];
-		return call.userId === targetId ? { ...call, isVideoEnabled: Boolean(camera?.enabled && !camera.muted) && !remoteCameraOff(targetId) } : call;
-	}));
-}
-
-/** After a description from the other side: show the picture, or take it away, and say why when its line is too weak for it. */
+/**
+ * After a description from the other side: show the picture, or take it away, and say why when its line is too weak for it.
+ * In a group it comes through the server then, and that way says how it arrives.
+ */
 function showRemoteCamera(userId: string): void {
 	const state = peerConnections.get(getConnectionKey(userId, 'call')), said = state?.remoteCamera;
 	if (!state || said === undefined) return; // an older app does not say
 	const held = (one: PictureKind) => state.remoteHeldBack?.includes(one);
-	tellTrouble(state, `${userId}:camera`, said && held('camera') ? 'off' : null);
-	tellTrouble(state, `${userId}:screen`, held('screen') ? 'still' : null); // its last picture stays
-	const shows = !remoteCameraOff(userId);
-	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isVideoEnabled !== shows
-		? { ...call, isVideoEnabled: shows && call.stream.getVideoTracks().length > 0 } : call));
+	if (!state.channelId) {
+		tellTrouble(state, `${userId}:camera`, said && held('camera') ? 'off' : null);
+		tellTrouble(state, `${userId}:screen`, held('screen') ? 'still' : null); // its last picture stays
+	}
+	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isVideoEnabled !== said
+		? { ...call, isVideoEnabled: said && call.stream.getVideoTracks().length > 0 } : call));
+	showWay(userId);
+}
+
+/** Whether nothing of this person's picture comes straight: the way does not stand, or their line is too weak for a picture. */
+const nothingStraight = (userId: string): boolean =>
+	!directWayOpen(userId) || peerConnections.get(getConnectionKey(userId, 'call'))?.remoteHeldBack?.includes('camera') === true;
+
+/** The way to this person's computer came up or broke, or carries no picture. In a group it comes through the server meanwhile. */
+function showWay(userId: string): void {
+	const isDown = nothingStraight(userId);
+	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isDown !== isDown ? { ...call, isDown } : call));
 }
 
 function addRemoteCallStream(userId: string, username: string, stream: MediaStream): void {
@@ -1554,6 +1561,7 @@ function addRemoteCallStream(userId: string, username: string, stream: MediaStre
 			userId,
 			username: username || 'Unknown',
 			stream,
+			isDown: nothingStraight(userId),
 			isVideoEnabled: videoTrack ? videoTrack.enabled && !remoteCameraOff(userId) : false,
 			isAudioEnabled: Boolean(audioTrack),
 			isSpeaking: false

@@ -26,9 +26,10 @@ describe('who has a tile in a call', () => {
 });
 
 describe('the camera of somebody who has two ways to this device', () => {
-	const over = (server: boolean, direct: { camera: boolean; shows: boolean }) => {
+	const over = (server: boolean, direct: { camera: boolean; shows: boolean; isDown?: boolean }) => {
 		const stream = { getVideoTracks: () => (direct.camera ? [{}] : []) } as unknown as MediaStream, relayed = streamOf('over the server');
-		const [bob] = buildWabidbAwareParticipants([{ id: 'user-2', label: 'Bob', isLocal: false, stream, hasVideo: direct.camera && direct.shows } as never],
+		const call = { userId: 'user-2', username: 'Bob', stream, isDown: direct.isDown, isVideoEnabled: direct.shows, isAudioEnabled: true, isSpeaking: false };
+		const [bob] = buildWabidbAwareParticipants(buildParticipants([call], false, null, true),
 			new Map(server ? [['user-2:camera', relayed]] : [['user-3:camera', relayed]]), null, null, {});
 		return [bob.hasVideo, bob.stream === relayed ? 'over the server' : 'direct'];
 	};
@@ -38,6 +39,12 @@ describe('the camera of somebody who has two ways to this device', () => {
 		expect(over(true, { camera: true, shows: false })).toEqual([true, 'over the server']); // switched off there, but not here
 		expect(over(true, { camera: false, shows: false })).toEqual([true, 'over the server']);
 		expect(over(false, { camera: true, shows: false })).toEqual([false, 'direct']);
+	});
+
+	test('between two homes the direct way often never comes about, or it breaks: then the one over the server counts', () => {
+		expect(over(true, { camera: true, shows: true, isDown: true })).toEqual([true, 'over the server']);
+		expect(over(true, { camera: true, shows: true, isDown: false })).toEqual([true, 'direct']);
+		expect(over(false, { camera: true, shows: true, isDown: true })).toEqual([true, 'direct']); // there is no other
 	});
 });
 
