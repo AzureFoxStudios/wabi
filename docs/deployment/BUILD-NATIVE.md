@@ -112,3 +112,20 @@ See [Release candidates](RELEASE_CANDIDATE.md) for checksums, build identity and
 ### Fedora packaging diagnostics
 
 A successful Rust compile does not prove installer creation. The AppImage GTK plugin also needs the development metadata for librsvg, Ayatana appindicator and its dependencies. On recent Fedora libraries, linuxdeploy's bundled strip utility may reject `.relr.dyn`; upstream supports `NO_STRIP=1` for diagnosis ([linuxdeploy issue 72](https://github.com/linuxdeploy/linuxdeploy/issues/72)). This does not establish compatibility with older distributions. Use the pinned Ubuntu CI build for distributable Linux candidates, then test installation on the target devices.
+
+### Media parts of the AppImage
+
+The AppImage brings its own WebKitGTK, and that engine only finds the media parts (GStreamer plugins) that are packed with it: without them there is no microphone, no sound and no video, whatever the computer has. `bundleMediaFramework` in `src-tauri/tauri.conf.json` packs them, and `GSTREAMER_PLUGINS_DIR` names the folder they come from. `scripts/linux-appimage-media/parts.sh` fills that folder with the ones Wabi needs. For a build by hand:
+
+```bash
+sudo apt-get install -y $(scripts/linux-appimage-media/parts.sh --packages)
+scripts/linux-appimage-media/parts.sh /tmp/media-parts       # Fedora: … /tmp/media-parts /usr/lib64/gstreamer-1.0
+GSTREAMER_PLUGINS_DIR=/tmp/media-parts bunx @tauri-apps/cli build …
+scripts/linux-appimage-media/smoke.sh src-tauri/target/release/bundle/appimage/*.AppImage
+```
+
+Without the variable the bundler takes every media part of an Ubuntu or Debian computer, and stops on Fedora, which keeps them elsewhere. `smoke.sh` runs the engine out of the finished file with a made-up microphone: it has to hear the tone, make sound, read a sound in one go, pack the pictures of a call and play a video. `.deb` and `.rpm` use the engine and the media parts of the system and need none of this.
+
+The `.deb` requires `gstreamer1.0-libav`: without it no video and no voice recording from a phone (MP4, M4A) plays on a fresh Linux Mint. It is a requirement and no recommendation because Mint's own installer, which opens on a double click, passes over recommended packages.
+
+Known limits of the AppImage: videos from phones have a picture but no sound (AAC is not packed), and its camera and shared screen look for PipeWire where Ubuntu keeps it.

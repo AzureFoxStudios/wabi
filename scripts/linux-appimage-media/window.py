@@ -2,12 +2,15 @@
 """A window with the web engine out of an AppImage, or with the one of the system.
 
 window.py VIDEO.webm    ENGINE=<folder with the app's libraries>, or nothing for the system's
+                        SAID=<file> for what the engine and its helpers write themselves
 
 Straight through ctypes: the bindings of a newer system do not fit an older engine. Started by smoke.sh.
 """
 import ctypes as C, http.server, os, sys, threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if os.environ.get("SAID"):  # xvfb-run puts errors and output together
+    os.dup2(os.open(os.environ["SAID"], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 2)
 FILES = {
     "/": ("text/html", b"<!doctype html><meta charset=utf-8><title>media</title><body><script src=/page.js></script>"),
     "/page.js": ("application/javascript", open(os.path.join(HERE, "page.js"), "rb").read()),

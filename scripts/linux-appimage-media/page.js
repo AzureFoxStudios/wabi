@@ -35,6 +35,15 @@
 		}
 		return must(loudest > 0.01 && tone > 400 && tone < 480, `a tone of ${tone} Hz, loudness ${loudest.toFixed(3)}`);
 	});
+	await check('a sound that is read in one go', async () => { // stickers
+		const samples = 12000, wav = new DataView(new ArrayBuffer(44 + samples * 2));
+		[...'RIFF    WAVEfmt                     data    '].forEach((letter, at) => wav.setUint8(at, letter.charCodeAt(0)));
+		for (const [at, value] of [[4, 36 + samples * 2], [16, 16], [24, 24000], [28, 48000], [40, samples * 2]]) wav.setUint32(at, value, true);
+		for (const [at, value] of [[20, 1], [22, 1], [32, 2], [34, 16]]) wav.setUint16(at, value, true);
+		for (let i = 0; i < samples; i += 1) wav.setInt16(44 + i * 2, 9000 * Math.sin(i / 8), true);
+		const heard = await within(8000, sound.decodeAudioData(wav.buffer));
+		return must(Math.abs(heard.duration - 0.5) < 0.05, `${heard.duration.toFixed(2)} s`);
+	});
 	await check('pictures of a call', async () => {
 		let pieces = 0;
 		const encoder = new VideoEncoder({ output: () => { pieces += 1; }, error: (error) => tell(`encoder: ${error}`) });
