@@ -70,8 +70,9 @@ choice. Channel-associated edits use current membership, credentials and rules
 admission; accepted operations retain these guards through durable completion
 and request cancellation. Native exports keep origin validation and explicit
 save/overwrite consent. Sheets and Present packaging and server sharing remain
-independent optional gates. The global 2 MiB JSON request budget remains active;
-large local imports can exceed the server sharing/conversion transport budget.
+independent optional gates. Work in shared files has a JSON request budget of its
+own, 17 MiB for a file of up to 12 MB; conversion keeps the global 2 MiB, which
+large local imports can exceed.
 This is an integration candidate requiring browser/native acceptance before a
 release claim. See [Office operator contract](operations/office-workspaces.md).
 
@@ -96,7 +97,8 @@ writes, duplicate login identities, bot persistence/credential isolation and
 owner transfer. Current credentials and resource permissions are retained
 through accepted writes, including cancellation, across workspace content,
 Project card/wiki/assistant routes, roster updates, jobs and media operations.
-Ordinary API JSON now has a separate 2 MiB streaming budget, including
+Ordinary API JSON now has a separate 2 MiB streaming budget (17 MiB for work in
+shared documents, sheets and presentations), including
 unauthenticated auth and whiteboard document writes; raw file transfers retain
 their larger limits. Lower operator and route-local budgets still apply.
 Whiteboard role changes require the owner, malformed policy fields fail closed,

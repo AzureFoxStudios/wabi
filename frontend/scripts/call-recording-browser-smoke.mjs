@@ -229,6 +229,48 @@ try {
 		assert.deepEqual(await signs(bob), []); assert.equal((await recording(ann)).status, 'idle');
 	}, { fresh: false });
 
+	await step('a browser that cannot record says so before, not after', async () => {
+		// The engine of the Linux app has a recorder, but nothing comes out of it.
+		const asked = (engine) => ann.page.evaluate(async (engine) => {
+			if (engine) Object.defineProperty(navigator, 'userAgent', { value: engine, configurable: true }); else delete navigator.userAgent;
+			(await import('/src/lib/presenceIdentity.ts')).currentUser.update((me) => ({ ...me }));
+		}, engine);
+		await asked('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15');
+		try {
+			await ann.page.locator('.call-dock, .docked-bar').getByRole('button', { name: 'Record', exact: true }).click();
+			const row = ann.page.getByRole('menuitem', { name: 'Record with pictures' });
+			await row.getByText("This browser can't record").waitFor();
+			assert.ok(await row.isDisabled() || await row.getAttribute('aria-disabled') === 'true');
+			await ann.page.keyboard.press('Escape');
+			// A note stays as long as the mouse is on it, and the next one waits.
+			await ann.page.mouse.move(5, 300);
+			await recorder(ann, 'pressRecord', 'audio');
+			await ann.page.getByRole('status').getByText("This browser can't record").waitFor();
+			assert.equal((await recording(ann)).status, 'idle');
+			assert.deepEqual(await signs(bob), []);
+		} finally { await asked(null); }
+	}, { fresh: false });
+
+	await step('a recorder that gives nothing: no empty file, and it says so', async () => {
+		let downloads = 0;
+		const count = () => { downloads++; };
+		ann.page.on('download', count);
+		await ann.page.evaluate(() => {
+			const real = window.MediaRecorder;
+			window.MediaRecorder = class extends real { set ondataavailable(tell) { super.ondataavailable = () => tell({ data: new Blob([]) }); } };
+			window.__recorder = () => { window.MediaRecorder = real; };
+		});
+		try {
+			await recorder(ann, 'pressRecord', 'audio');
+			await pause(2500);
+			await recorder(ann, 'pressRecord');
+			await ann.page.getByText('Nothing was recorded').waitFor();
+			await pause(1500);
+			assert.equal(downloads, 0); assert.equal((await recording(ann)).status, 'idle');
+			assert.deepEqual(await signs(bob), []);
+		} finally { ann.page.off('download', count); await ann.page.evaluate(() => window.__recorder()); }
+	}, { fresh: false });
+
 	await step('the server does not confirm the sign: nothing is recorded, and it says so', async () => {
 		await ann.page.evaluate(async () => { const socket = (await import('/src/lib/socketConnection.ts')).getSocket(), emit = socket.emit; socket.emit = function (event, ...rest) { if (event !== 'call-recording-set-active') return emit.call(this, event, ...rest); rest.at(-1)({ ok: false, error: 'no' }); return this; }; window.__emit = () => { delete socket.emit; }; });
 		try {

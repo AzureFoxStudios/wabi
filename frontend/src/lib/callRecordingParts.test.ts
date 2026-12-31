@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { copyMayGo, dateForFileName, extensionFromMimeType, recordingFileName } from './callRecordingUtils';
+import { copyMayGo, dateForFileName, extensionFromMimeType, noRecorderHere, recordingFileName } from './callRecordingUtils';
 import { mimeCandidates, PRESETS, type CallRecordingSnapshot } from './callRecordingTypes';
 import { KEEP_UNSAVED_MS, sortLeft, type KeptRecording } from './callRecordingKeep';
 import { placeTiles, whoIsInThePicture } from './callRecordingVideo';
@@ -32,6 +32,18 @@ describe('the file', () => {
 		expect(['video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus'].map((type) => extensionFromMimeType('video', type))).toEqual(['mp4', 'webm']);
 		expect(['audio/mp4', 'audio/webm', 'audio/ogg'].map((type) => extensionFromMimeType('audio', type))).toEqual(['m4a', 'webm', 'ogg']);
 	});
+});
+
+test('the Linux app says beforehand that it can\'t record, though it has a recorder', () => {
+	const had = [globalThis.MediaRecorder, globalThis.AudioContext];
+	Object.assign(globalThis, { MediaRecorder: class {}, AudioContext: class {} });
+	try {
+		expect(noRecorderHere(true, true)).toBe('recording.cant_linux_app');
+		expect(noRecorderHere(true, false)).toBe('recording.cant_browser');
+		expect(noRecorderHere(false, true)).toBeNull();
+		Object.assign(globalThis, { MediaRecorder: undefined });
+		expect(noRecorderHere(false, true)).toBe('recording.cant_browser');
+	} finally { Object.assign(globalThis, { MediaRecorder: had[0], AudioContext: had[1] }); }
 });
 
 describe('what a closed page left behind', () => {

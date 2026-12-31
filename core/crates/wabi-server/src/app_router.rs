@@ -1127,6 +1127,22 @@ async fn refuse_operator_paths(request: Request, next: axum::middleware::Next) -
 }
 
 const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// A shared document, sheet or presentation holds 12 MB, pictures included. Written as
+/// text in JSON that is a third more.
+const MAX_OFFICE_BODY_BYTES: usize = 17 * 1024 * 1024;
+
+/// The routes that take work into a shared file: a new file, changes to one, a suggested wording.
+fn office_work_route(method: &Method, path: &str) -> bool {
+    matches!(
+        (method, path),
+        (
+            &Method::POST,
+            "/api/workspace/artifacts"
+                | "/api/workspace/artifacts/{id}/sync"
+                | "/api/workspace/artifacts/{id}/reviews"
+        )
+    )
+}
 
 /// Raw file routes must accept JSON files under the file/transport budget.
 /// Match registered route templates and methods, never attacker-selected paths.
@@ -1169,6 +1185,8 @@ async fn json_body_budget_middleware(
     // These routes have a small body contract regardless of Content-Type.
     let small_route = (method == Method::POST && path.starts_with("/api/auth/"))
         || (method == Method::PUT && path == "/api/whiteboard/boards/{board_id}/document");
+    let office_work = office_work_route(method, path);
+    let budget = if office_work { MAX_OFFICE_BODY_BYTES } else { MAX_JSON_BODY_BYTES };
     let ordinary_json = path.starts_with("/api/")
         && !raw_file_body_route(method, path)
         && json_content_type(request.headers());
@@ -1177,10 +1195,10 @@ async fn json_body_budget_middleware(
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
-            .is_some_and(|length| length > MAX_JSON_BODY_BYTES)
+            .is_some_and(|length| length > budget)
         {
-            return (StatusCode::PAYLOAD_TOO_LARGE, "Request body exceeds 2 MiB limit")
-                .into_response();
+            let refusal = if office_work { "Request body exceeds 17 MiB limit" } else { "Request body exceeds 2 MiB limit" };
+            return (StatusCode::PAYLOAD_TOO_LARGE, refusal).into_response();
         }
         // Wrap now: a later route-local DefaultBodyLimit must not increase
         // this budget. The outer transport limit remains wrapped underneath,
@@ -1190,7 +1208,7 @@ async fn json_body_budget_middleware(
             // wrappers. Flatten existing wrappers before making one fresh
             // Body, preserving the original limit or transport error and all
             // frames. A later route-local limit can add the second wrapper.
-            Body::new(Limited::new(body, MAX_JSON_BODY_BYTES).map_err(|mut error| {
+            Body::new(Limited::new(body, budget).map_err(|mut error| {
                 loop {
                     match error.downcast::<axum::Error>() {
                         Ok(inner) => error = inner.into_inner(),
@@ -1297,11 +1315,15 @@ async fn api_time_limit_middleware(
     }
 }
 
-/// Whether the body is a file, or a form with one.
+/// Whether the body is a file, a form with one, or as large as one: pictures in a shared presentation.
 pub(crate) fn carries_a_file(request: &Request) -> bool {
     let raw = request.extensions().get::<MatchedPath>()
         .is_some_and(|path| raw_file_body_route(request.method(), path.as_str()));
-    raw || request.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
+    let large_work = request.extensions().get::<MatchedPath>()
+        .is_some_and(|path| office_work_route(request.method(), path.as_str()))
+        && request.headers().get(header::CONTENT_LENGTH).and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
+            .is_some_and(|length| length > TimeLimit::PACE);
+    raw || large_work || request.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("multipart/form-data"))
 }
 
@@ -1377,6 +1399,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         ))
         // Socket.IO layer (must be added before the router is finalised)
         .layer(crate::socketio::create_socket_layer(state.clone()))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::socketio::live_requests))
         .layer(axum::middleware::from_fn_with_state(
             live_connection_limit(),
             crate::rate_limit::live_connection_middleware,
