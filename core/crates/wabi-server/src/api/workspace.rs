@@ -434,7 +434,7 @@ async fn sync_artifact(
     if result.changed&&payload.update.is_some(){
         artifact.sequence=artifact.sequence.checked_add(1).ok_or_else(||bad("Sequence exhausted"))?;artifact.updated_at=now();artifact.title=result.title;
         let update=payload.update.unwrap();
-        if result.lost==0&&artifact.updates.len()<31&&artifact.updates.iter().map(String::len).sum::<usize>()+update.len()<12*1024*1024{
+        if !result.anew&&artifact.updates.len()<31&&artifact.updates.iter().map(String::len).sum::<usize>()+update.len()<12*1024*1024{
             row=state.app.wdb.workspace_append(auth.user_id as u64,WorkspaceDelta{key:row.key.clone(),expected_revision:row.revision,update:update.clone(),title:artifact.title.clone(),sequence:artifact.sequence,updated_at:artifact.updated_at}).await?;artifact.updates.push(update);
         }else{artifact.checkpoint=result.snapshot;artifact.updates.clear();row=save(&state,&row,&artifact,auth.user_id as u64).await?;tell_lost(&artifact,result.lost);}
     }

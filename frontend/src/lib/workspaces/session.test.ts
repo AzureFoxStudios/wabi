@@ -773,6 +773,37 @@ describe('a server that lost something', () => {
 		expect(onServer()).toEqual({ first: 'lost on the way', second: 'other window' });
 		expect(waiting()).toBe(0);
 	});
+	test('what another window writes meanwhile is not published along with it', async () => {
+		await shared();
+		const restore = older(() => {});
+		type('a');
+		await clock.pass(3000);
+		server.freeze();
+		await clock.pass(3000);
+		type('b');
+		await clock.pass(500);
+		restore();
+		await over(async (url, init) => {
+			// The server says what it has, and right then the other window keeps a draft of its own.
+			if (JSON.parse(init.body).state) {
+				const files = disk.stores.artifacts, row = structuredClone(files.get(session.record.key)) as typeof session.record, other = new Y.Doc();
+				Y.applyUpdate(other, row.update);
+				const before = Y.encodeStateVector(other);
+				other.getMap('data').set('c', 'not yet');
+				row.pending = { ...row.pending, theirs: Y.encodeStateAsUpdate(other, before) };
+				row.update = Y.encodeStateAsUpdate(other);
+				files.set(row.key, row);
+				new Bus().postMessage(row.key);
+				for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+			}
+			return server.fetch(url, init);
+		}, async () => { const published = session.publish('snapshot'); await clock.pass(3000); await published; });
+		expect(session.data.toJSON()).toEqual({ a: 'mine', b: 'mine', c: 'not yet' });
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine' });
+		expect(waiting()).toBe(1);
+		await session.publish('snapshot');
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine', c: 'not yet' });
+	});
 	test('a server that is asked too often gets it a moment later', async () => {
 		await shared();
 		const restore = older(() => {});

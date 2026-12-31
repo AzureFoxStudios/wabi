@@ -21,6 +21,8 @@ const MAX_VALUES: usize = 2_000_000;
 const MAX_CLOCK: u64 = i32::MAX as u64;
 const MAP: u8 = 118;
 const ARRAY: u8 = 117;
+/// A shared list.
+const LIST: u8 = 0;
 /// A part that holds plain values.
 const VALUES: u8 = 8;
 
@@ -60,17 +62,17 @@ impl Deleted {
 }
 /// Something stored.
 pub(super) fn stored(bytes: &[u8]) -> Option<(Update, Deleted)> {
-    read(bytes, usize::MAX, usize::MAX)
+    read(bytes, false, usize::MAX, usize::MAX)
 }
 /// Something new.
 pub(super) fn edit(bytes: &[u8]) -> Option<(Update, Deleted)> {
-    read(bytes, MAX_TYPES, MAX_VALUES)
+    read(bytes, true, MAX_TYPES, MAX_VALUES)
 }
-fn read(bytes: &[u8], types: usize, values: usize) -> Option<(Update, Deleted)> {
+fn read(bytes: &[u8], new: bool, types: usize, values: usize) -> Option<(Update, Deleted)> {
     if !fits(bytes, 1) {
         return None;
     }
-    let mut reader = Reader { inner: DecoderV1::from(bytes), all: bytes, before: 0, kind: 0, wrong: false, types, values, clock: 0, writer: 0, deleted: Vec::new() };
+    let mut reader = Reader { inner: DecoderV1::from(bytes), all: bytes, before: 0, kind: 0, wrong: false, new, types, values, clock: 0, writer: 0, deleted: Vec::new() };
     let update = Update::decode(&mut reader).ok()?;
     (!reader.wrong).then_some((update, Deleted(reader.deleted)))
 }
@@ -95,6 +97,7 @@ struct Reader<'a> {
     kind: u8,
     /// Found where no answer is possible. The next read gives it.
     wrong: bool,
+    new: bool,
     /// How many shared maps and texts, and how many values, may still come.
     types: usize,
     values: usize,
@@ -215,10 +218,10 @@ impl Decoder for Reader<'_> {
     fn read_parent_info(&mut self) -> Reading<bool> {
         self.inner.read_parent_info()
     }
-    /// Maps and texts. Our pages write no shared lists and nothing as XML.
+    /// Maps and texts. Our pages write no shared lists and nothing as XML. An older server took a list, though.
     fn read_type_ref(&mut self) -> Reading<u8> {
         let kind = self.read_u8()?;
-        if !matches!(kind, 1 | 2) || self.types == 0 {
+        if !(matches!(kind, 1 | 2) || kind == LIST && !self.new) || self.types == 0 {
             return Err(Error::UnexpectedValue);
         }
         self.types -= 1;

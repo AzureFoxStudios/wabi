@@ -102,13 +102,14 @@ async function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:
         catch(error){if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));}
     };
     if(!send)return ask({});
-    const meta=record.meta!,offer=(update:Uint8Array)=>ask({update:to64(update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence});
+    // Another window may store more meanwhile. That isn't part of what goes out here.
+    const meta=record.meta!,whole=record.update,offer=(update:Uint8Array)=>ask({update:to64(update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence});
     try{return await offer(send.update);}
     catch(error){
         if(!(error instanceof WorkspaceError)||error.status!==424)throw error;
         // The change builds on something the server doesn't have. Then everything it lacks goes along.
         const {state}=await ask({state:true});if(state===undefined)throw error;
-        return offer(settled(record.update,from64(state)));
+        return offer(settled(whole,from64(state)));
     }
 }
 function sameFile(record:LocalArtifact,response:SyncResponse){if(response.meta.id!==record.id||response.meta.kind!==record.kind)throw new WorkspaceError(502,'Server returned a different workspace.');}
