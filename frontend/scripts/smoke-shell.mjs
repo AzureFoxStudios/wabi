@@ -79,9 +79,12 @@ export const WORKSPACES = {
 };
 
 /**
- * Go to a room by the channel list. The owner of a new server already stands in its first room:
- * `openWorkspace` stays in the room that is open, so a check with a room of its own comes here first.
+ * Nothing opens by itself for the owner of a new server any more, so there is nothing to skip. Checks
+ * written before that still call this; it can go once none of them does.
  */
+export async function skipOwnerSetup() {}
+
+/** Go to a room by the channel list. */
 export async function openRoom(page, channel) {
 	const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
 	if (await channels.isVisible()) await channels.click();
@@ -112,10 +115,17 @@ export async function openWorkspace(page, { view, label, channel = 'general' }) 
 	}
 }
 
+/** Page loads in which a check already went to its room. */
+const wentToRoom = new WeakMap();
+
 async function switchWorkspace(page, view, label, channel, timeout) {
 	// A new member lands on the server Welcome hub, which has no StageBar; open a text channel
-	// first, as a person would, so the workspace masthead is there to navigate from.
-	if (!(await page.locator('.stage-bar').isVisible())) await openRoom(page, channel);
+	// first, as a person would, so the workspace masthead is there to navigate from. The owner of a
+	// new server already stands in its first room: a check that names another one is taken there once.
+	const loaded = await page.evaluate(() => performance.timeOrigin);
+	const elsewhere = channel !== 'general' && wentToRoom.get(page) !== loaded;
+	if (elsewhere || !(await page.locator('.stage-bar').isVisible())) await openRoom(page, channel);
+	wentToRoom.set(page, loaded);
 	const phoneTrigger = page.locator('.stage-bar .w-folio-trigger');
 	if (await phoneTrigger.isVisible()) {
 		await phoneTrigger.click({ timeout });

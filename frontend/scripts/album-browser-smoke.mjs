@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { emptyServer } from './disposable-server.mjs';
-import { openRoom, openWorkspace, resizeWindow, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
+import { openWorkspace, resizeWindow, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
 
 const { origin, stop } = await emptyServer();
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -37,8 +37,7 @@ const picture = async (page, name) => {
 	if (process.env.WABI_ALBUM_SHOTS) await page.screenshot({ path: `${process.env.WABI_ALBUM_SHOTS}/album-${++shots}-${name}.png` });
 };
 async function openAlbum(page) {
-	await openRoom(page, 'pictures');
-	await openWorkspace(page, WORKSPACES.media);
+	await openWorkspace(page, { ...WORKSPACES.media, channel: 'pictures' });
 	await page.locator('.item-row').nth(2).waitFor();
 }
 async function signedIn(person) {

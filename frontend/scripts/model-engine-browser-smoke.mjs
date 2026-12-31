@@ -18,7 +18,7 @@ import JSZip from 'jszip';
 import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { emptyServer } from './disposable-server.mjs';
-import { openRoom, openWorkspace, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
+import { openWorkspace, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
 import { waitForState } from './office-state-wait.mjs';
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -187,7 +187,6 @@ try {
 		}, { origin, account });
 		await page.goto(origin);
 		await waitForAppShell(page);
-		await openRoom(page, 'models-fixture');
 		// The rules really hold in this page: a stand-in for `Function` would otherwise prove nothing.
 		await page.evaluate(() => setTimeout(() => { try { new Function('return 1')(); window.__text = 'runs'; } catch { window.__text = 'refused'; } }));
 		await waitForState(page, () => window.__text === 'refused');
