@@ -1,5 +1,5 @@
-import { PlainProblem } from './hosting/plainProblem';
-import { communityServerBefore, hasForeignScheme, type Ask } from './serverAddress';
+import { PlainProblem } from './hosting/plainProblem.ts';
+import { communityServerBefore, hasForeignScheme, type Ask } from './serverAddress.ts';
 
 /** No auth credentials are accepted in an address. Invitation secrets stay in
  * fragments (not server logs/referrers) and are redeemed only on registration. */
