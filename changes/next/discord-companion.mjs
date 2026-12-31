@@ -12,7 +12,7 @@ export default async ({ page }) => {
 		guilds: servers.map((one) => ({ id: one.id, name: one.name, owner: one.owner, permissions: one.permissions, members: one.approximate_member_count, iconUrl: at(one.id, one.icon, 'icons'), bannerUrl: at(one.id, one.banner, 'banners') })),
 		places: [{ guildId: JAM, channelId: GENERAL, name: 'show-your-build' }, { guildId: JAM, channelId: '1147291038472619014', name: 'looking-for-team' }]
 	};
-	await page.route('**/api/discord/status', (route) => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }, json: status }));
+	await page.route('**/api/discord/status', (route) => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type' }, json: status }));
 	await page.reload();
 	await page.locator('.server-rail').getByRole('button', { name: 'Discord', exact: true }).click();
 	await page.locator('.discord-sidebar').getByRole('button', { name: /AI Game Jam/ }).click();

@@ -391,7 +391,8 @@ async fn kept_channels_stay_over_a_refresh_while_their_server_is_there() {
 async fn guests_strangers_and_a_server_without_an_application_get_nothing() {
     let world = World::new().await;
     let mira = world.person("mira").await;
-    let guest = jwt(&world.state, 1, true);
+    let visiting = world.state.wdb.create_user("visiting", None, "").await.unwrap();
+    let guest = jwt(&world.state, visiting, true);
     for (method, path, body) in [
         (Method::GET, "/status", Value::Null),
         (Method::POST, "/link/start", Value::Null),
