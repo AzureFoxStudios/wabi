@@ -4,7 +4,8 @@ import { API_TIMEOUT_MS, RequestTimeoutError, type RequestWithTimeout } from './
 export class RoomNotReachedError extends Error {
 	constructor(message: string) { super(message); this.name = 'RoomNotReachedError'; }
 }
-const TOO_BUSY = new Set([429, 502, 503, 504]);
+/** A no comes with 401, 403 or 404. 408 is a request that took too long to get there, and from 500 up it is the trouble of the server or of something in front of it. */
+const hadTrouble = (status: number): boolean => status === 408 || status === 429 || status >= 500;
 export const notReached = (error: unknown): boolean =>
 	error instanceof RoomNotReachedError || error instanceof RequestTimeoutError || error instanceof TypeError;
 
@@ -64,7 +65,7 @@ export function createChannelMembership(deps: {
 				const words = body?.error || `Cannot open channel (${response.status})`;
 				// A server that ends a sign-in takes the token away here. With the token still there, only its renewal got lost.
 				const renewalLost = response.status === 401 && Boolean(deps.token());
-				throw renewalLost || TOO_BUSY.has(response.status) ? new RoomNotReachedError(words) : new Error(words);
+				throw renewalLost || hadTrouble(response.status) ? new RoomNotReachedError(words) : new Error(words);
 			}
 			if (body?.joined !== true || body?.channelId !== channelId) {
 				throw new Error('Server did not confirm channel membership');

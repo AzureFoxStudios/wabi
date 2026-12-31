@@ -9,7 +9,12 @@
  import { navigateToRef } from '$lib/navigateToRef';
  import { forumShareNavigation } from '$lib/forumReferences';
  import { getServerUrl } from '$lib/serverUrl';
- import { channels, channelMessages, joinChannel } from '$lib/socket';
+ import { channelHasMoreHistory, channelHasNewerHistory, channels, channelMessages, joinChannel } from '$lib/socket';
+ import { roomsNotOpened } from '$lib/roomsNotOpened';
+ import { createHistoryReader } from '$lib/historyView';
+ import { rowsAt } from '$lib/historyRuns';
+ import { isNearMessageBottom } from '$lib/messageViewport';
+ import { followGrowth } from '$lib/actions/followGrowth';
  import { onAuthSessionCleared } from '$lib/authSession';
  import { modalFocus } from '$lib/actions/modalFocus';
  import { portal } from '$lib/actions/portal';
@@ -26,7 +31,18 @@
  const channel = $derived($glance && 'ref' in $glance ? $channels.find(item => item.id === $glance.channelId) : undefined);
  /** The kind alone: a room list that arrives again must not take the preview down and open it anew. */
  const roomKind = $derived(channel?.type);
- const messages = $derived(channel ? ($channelMessages[channel.id] || []) : []);
+ // A chat is read here as anywhere else: with rows of its own, from its latest message on.
+ let page = $state<HTMLElement>();
+ let atEnd = true;
+ const reader = createHistoryReader({ container: () => page, following: () => atEnd, follow: (latest) => { atEnd = latest; } });
+ let historyKey = $state('');
+ const messages = $derived(historyKey ? (rowsAt($channelMessages, historyKey) ?? []) : []);
+ $effect(() => { if (messages.length && atEnd && page) page.scrollTop = page.scrollHeight; });
+ function scrolled() {
+  if (!page || !historyKey) return;
+  atEnd = isNearMessageBottom(page, 80) && !$channelHasNewerHistory[historyKey];
+  reader.scrolled(page);
+ }
  /** What is said in a live room is for those inside: from here there is only its promise. */
  const live = $derived(channel?.type === 'text' && isLiveRoom(channel));
  const mediaKind = $derived($glance && 'url' in $glance ? glanceMediaKind($glance.url) : null);
@@ -34,7 +50,7 @@
 
  $effect(() => {
   const target = $glance;
-  Component = null; props = {}; error = ''; loading = !!target;
+  Component = null; props = {}; error = ''; loading = !!target; historyKey = '';
   let active = true;
   if (!target || 'url' in target) { loading = false; return; }
   const id = target.channelId, ref = target.ref;
@@ -60,6 +76,7 @@
     } else if (live) {
      return;
     } else if (kind === 'text') {
+     historyKey = reader.read(id);
      void joinChannel(id);
      const module = await import('./MessageList.svelte');
      if (active) { Component = module.default; props = {channelId: id, messageDomScope: 'glance'}; }
@@ -67,7 +84,7 @@
    } catch { if (active) error = $_('glance.err_load'); }
    finally { if (active) loading = false; }
   })();
-  return () => { active = false; };
+  return () => { active = false; reader.stop(); };
  });
 
  async function proceed() {
@@ -112,10 +129,11 @@
  <div class="glance-backdrop" use:portal role="presentation" onclick={(event) => { if (event.target === event.currentTarget) closeGlance(); }}>
   <div class="glance-dialog" role="dialog" aria-modal="true" aria-label={$_('glance.dialog_label', { values: { title } })} tabindex="-1" use:modalFocus={closeGlance}>
    <header><strong>{title}</strong><button onclick={closeGlance} aria-label={$_('glance.close')}>✕</button></header>
-   <div class="glance-page">
+   <div class="glance-page" bind:this={page} onscroll={scrolled} use:followGrowth={() => Boolean(historyKey) && atEnd}>
     {#if loading}<p role="status">{$_('glance.loading')}</p>{/if}
     {#if error}<p role="alert">{error}</p>{/if}
-    {#if Component}{#key $glance}{#if channel?.type === 'text'}<Component {...props} {messages} />{:else}<Component {...props} />{/if}{/key}
+    {#if Component && channel?.type === 'text' && !messages.length}<p role="status">{$_($channelHasMoreHistory[historyKey] !== undefined ? 'chan_sidebar.no_recent_messages' : $roomsNotOpened[channel.id] ? 'messages.did_not_open' : 'chan_sidebar.loading_recent')}</p>
+    {:else if Component}{#key $glance}{#if channel?.type === 'text'}<Component {...props} {messages} {historyKey} />{:else}<Component {...props} />{/if}{/key}
     {:else if $glance && 'url' in $glance}
      {#if mediaKind === 'image'}<div class="glance-media"><img src={shownUrl($glance.url)} alt={title} onerror={() => error = $_('glance.err_image')} /></div>
      {:else if mediaKind === 'video'}<div class="glance-media"><video src={shownUrl($glance.url)} controls aria-label={title} onerror={() => error = $_('glance.err_video')}></video></div>

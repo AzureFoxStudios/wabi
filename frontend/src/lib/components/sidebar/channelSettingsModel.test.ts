@@ -11,6 +11,7 @@ import {
 	roomAccess,
 	sameAccess,
 	canManageChannel,
+	changedSettings,
 	channelDraftDirty,
 	channelSettingsNote,
 	channelSettingsTabs,
@@ -18,6 +19,7 @@ import {
 	effectiveEntryMode,
 	effectiveListenOnlySpeakers,
 	entryModeChoices,
+	followRoom,
 	hasChannelGate,
 	isChatLikeKind,
 	listenOnlySpeakerChoices,
@@ -27,12 +29,14 @@ import {
 	retentionOptions,
 	retentionProblem,
 	retentionValue,
+	roomFields,
 	type ChannelDraft,
 	type ChannelDraftBaseline,
 	type RoomAccess
 } from './channelSettingsModel';
 import en from '../../i18n/locales/en.json';
 import type { Translate } from '../../i18n/translate';
+import type { Channel } from '../../socket-types';
 const tr: Translate = (id, options) => String(id.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) ?? id)
 	.replace(/\{(\w+)\}/g, (_, name) => String(options?.values?.[name]));
 
@@ -141,6 +145,34 @@ describe('channel settings save rules', () => {
 		expect(channelDraftDirty(draft({ liveFields: ['  '] }), base)).toBe(false);
 		expect(channelDraftDirty(draft({ forceSpoiler: true }), base)).toBe(true);
 		expect(channelDraftDirty(draft({ voiceUserLimit: ' ' }), base)).toBe(false);
+	});
+
+	test('a save sends what was changed, and nothing else', () => {
+		expect(changedSettings(draft(), base)).toEqual({});
+		// Its time, the gate and the live numbers go other ways.
+		expect(changedSettings(draft({ retention: '1h', gate: { minRole: 'admin', roleIds: [] }, name: '  ', liveFields: ['10m', ''] }), base)).toEqual({});
+		expect(changedSettings(draft({ name: ' hello ', description: '', forceSpoiler: true }), { ...base, description: 'Say hi' })).toEqual({ name: 'hello', description: '', forceSpoiler: true });
+	});
+
+	test('a voice limit can be taken away again, and the other voice rules stay out of it', () => {
+		const voice = { ...base, voiceUserLimit: '5', voiceForceSolo: true };
+		const change = (typed: string) => changedSettings(draft({ voiceUserLimit: typed, voiceForceSolo: true }), voice);
+		expect(change('5')).toEqual({});
+		expect(change(' ')).toEqual({ voiceSettings: { userLimit: null } });
+		expect([change('0'), change('250')]).toEqual([{ voiceSettings: { userLimit: 1 } }, { voiceSettings: { userLimit: 99 } }]);
+		expect(changedSettings(draft({ voiceUserLimit: '5', voiceForceSolo: false }), voice)).toEqual({ voiceSettings: { forceSolo: false } });
+		expect(changedSettings(draft({ voiceEntryMode: 'listen_only', voiceListenOnlySpeakers: 'owner' }), base)).toEqual({ voiceSettings: { entryMode: 'listen_only', listenOnlySpeakers: 'owner' } });
+	});
+
+	test('a field nobody has touched goes on following the room', () => {
+		const den = { id: 'v', name: 'den', type: 'voice' } as Channel;
+		const opened = roomFields(den);
+		// The rules of a voice room come a little later than the room itself.
+		const now = roomFields({ ...den, description: 'By the fire', voiceSettings: { userLimit: 5, forceSolo: true } });
+		expect(followRoom(opened, opened, now)).toEqual(now);
+		const mine = followRoom({ ...opened, voiceUserLimit: '8' }, opened, now);
+		expect(mine).toEqual({ ...now, voiceUserLimit: '8' });
+		expect(changedSettings({ ...draft(), ...mine }, { ...base, ...now })).toEqual({ voiceSettings: { userLimit: 8 } });
 	});
 
 	test('an unloaded gate never counts as a change', () => {

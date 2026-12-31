@@ -655,6 +655,18 @@ export function _resetHistoryRequests(): void {
 	roomsNotOpened.set({});
 }
 
+/** Where this room begins is not known any more, in none of its views: the next answer says it. */
+export function _beginningUnknown(channelId: string): void {
+	for (const key of runsOf(channelId)) {
+		setFor(channelHasMoreHistory, key, undefined);
+		setFor(channelOldestMessageId, key, undefined);
+	}
+}
+
+/** Something of this room stands on screen, if only that it is empty, or what this person has just written. */
+export const _showsSomething = (channelId: string): boolean =>
+	runsOf(channelId).some((key) => get(channelHasMoreHistory)[key] !== undefined || rowsOf(key).length > 0);
+
 /** Nothing of this room, or of any, is known any more: another account or server, or access that ended. Its rows go too. */
 export function _forgetHistory(channelId?: string): void {
 	if (channelId === undefined) {

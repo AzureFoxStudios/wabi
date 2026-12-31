@@ -7,7 +7,7 @@ import { get } from 'svelte/store';
 import { _ } from './i18n';
 import { joinChannel } from './channelStore';
 import { enterRoom, insideRoom, leaveRoom } from './historyRuns';
-import { channelHasMoreHistory } from './messagePagination';
+import { _beginningUnknown } from './messagePagination';
 import { _letGoOfLiveRoom } from './messageStore';
 import { _forgetPins } from './channelPins';
 import { keepOwnWords } from './composerDraftState';
@@ -26,8 +26,8 @@ export function goOutOf(channelId: string): boolean {
 	if (!leaveRoom(channelId)) return false;
 	_letGoOfLiveRoom(channelId);
 	_forgetPins(channelId);
-	// The next visit waits for its own answer.
-	channelHasMoreHistory.update(({ [channelId]: _gone, ...rest }) => rest);
+	// The next visit waits for its own answer, and so does a view that can read back by now.
+	_beginningUnknown(channelId);
 	clearMarkdownRenderCache();
 	clearAutoTranslationState();
 	// The message field goes with its view, and only then has it saved what is in it.
