@@ -145,9 +145,10 @@
 	.hero .tile-video {
 		object-fit: contain;
 	}
+	/* Clear, not `visibility: hidden`: Firefox stops a picture nobody can see, and then nobody learns when the camera is back. */
 	.tile-video[hidden] {
 		display: block;
-		visibility: hidden;
+		opacity: 0;
 	}
 	.mirror {
 		transform: scaleX(-1);

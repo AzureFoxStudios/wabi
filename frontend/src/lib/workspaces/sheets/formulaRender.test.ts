@@ -39,11 +39,12 @@ test('brackets that change nothing are dropped', () => {
 	expect(render('=A1-B1-C1')).toBe('=A1-B1-C1');
 });
 
-test('^ is right-associative and keeps the brackets that say otherwise', () => {
-	expect(render('=A1^B1^C1')).toBe('=A1^B1^C1');
+test('^ goes from left to right, and a sign before it goes first; both are written out', () => {
+	expect(render('=A1^B1^C1')).toBe('=(A1^B1)^C1');
 	expect(render('=(A1^B1)^C1')).toBe('=(A1^B1)^C1');
-	expect(render('=A1^(B1^C1)')).toBe('=A1^B1^C1');
-	expect(render('=(-A1)^2')).toBe('=(-A1)^2');
+	expect(render('=A1^(B1^C1)')).toBe('=A1^(B1^C1)');
+	expect(render('=-A1^2')).toBe('=(-A1)^2');
+	expect(render('=-(A1^2)')).toBe('=-(A1^2)');
 	expect(render('=2^-A1')).toBe('=2^-A1');
 });
 
@@ -55,7 +56,7 @@ test('rendering never changes what a formula means: re-parsing gives the same ex
 	const { snapshot: b, sheetId } = book();
 	const cases = [
 		'=A1*10', '=A1+B1*C1', '=(A1+B1)*C1', '=A1-(B1-C1)', '=A1-B1-C1', '=A1/(B1*C1)', '=A1^B1^C1', '=(A1^B1)^C1',
-		'=-(A1+B1)', '=-A1^2', '=(-A1)^2', '=2^-A1', '=A1=B1', '=A1<>B1+1', '=A1&B1&C1', '=A1&(B1&C1)', '=(A1>1)+(B1<2)',
+		'=-(A1+B1)', '=-A1^2', '=(-A1)^2', '=-(A1^2)', '=A1^(B1^C1)', '=(2^A1)^-2', '=2^-A1', '=A1=B1', '=A1<>B1+1', '=A1&B1&C1', '=A1&(B1&C1)', '=(A1>1)+(B1<2)',
 		'=SUM(A1,B1*2,(C1+1)*3)', '=IF(A1>1,A1*2,A1-(B1+C1))', '=-(-A1)', '=A1*-B1', '=A1+-B1', '=2*(3+4)^2', '=(2*3)^2', '=A1%+B1%'
 	];
 	for (const text of cases) {

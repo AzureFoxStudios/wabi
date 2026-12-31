@@ -16,9 +16,9 @@ import { isMobileTauri } from './tauri-platform';
 import { nativeVoiceEnabled } from './nativeVoice';
 import { createCallRecorder, NotInCall, RecordingCancelled, type RecordedCall, type RecorderEnd } from './callRecorder';
 import { CallRecordingSession, type SavedRecording } from './callRecordingSession';
-import { NoRoom } from './callRecordingFile';
+import { NoRoom, NothingRecorded } from './callRecordingFile';
 import { getCurrentSnapshot, recordedCall, recordedCallName, recordingSources } from './callRecordingSnapshot';
-import { copyMayGo, getDefaultMode, getDefaultPreset, triggerBrowserDownload } from './callRecordingUtils';
+import { copyMayGo, getDefaultMode, getDefaultPreset, noRecorderHere, triggerBrowserDownload } from './callRecordingUtils';
 import { unlockAudioContext } from './callRecordingAudio';
 import { lengthSpotIn, withLength } from './webmLength';
 import { dropKept, keptBlob, leftRecordings, markSaved, type KeptRecording } from './callRecordingKeep';
@@ -183,7 +183,10 @@ function stopAndKeep(problem: CallRecordingProblem | null): Promise<void> {
 
 function failed(error: unknown): void {
 	console.warn('[CallRecording] the recording could not be finished:', error);
-	callRecordingState.set({ ...INITIAL_STATE, problem: 'failed' });
+	const empty = error instanceof NothingRecorded;
+	callRecordingState.set({ ...INITIAL_STATE, problem: empty ? 'empty' : 'failed' });
+	// Said here: a call that ended took its button with it.
+	if (empty) toast(words()('recording.problem_empty'), { tone: 'error' });
 }
 
 /** Hands the files over as soon as they are whole, and puts up the card that says where they are. */
@@ -275,8 +278,8 @@ const nativeVoice = writable(false);
 if (typeof window !== 'undefined') void nativeVoiceEnabled().then((on) => nativeVoice.set(on));
 
 export const callRecordingAbility: Readable<RecordingAbility> = derived([_, currentUser, connected, nativeVoice], ([t, me, online, native]) => {
-	const canRecord = typeof MediaRecorder !== 'undefined' && typeof AudioContext !== 'undefined';
-	const why = !canRecord ? t('recording.cant_browser') : native ? t('recording.cant_native') : isGuestAccount(me) ? t('recording.cant_guest') : !online ? t('recording.cant_offline') : null;
+	const noRecorder = noRecorderHere();
+	const why = noRecorder ? t(noRecorder) : native ? t('recording.cant_native') : isGuestAccount(me) ? t('recording.cant_guest') : !online ? t('recording.cant_offline') : null;
 	const pictures = typeof HTMLCanvasElement !== 'undefined' && typeof HTMLCanvasElement.prototype.captureStream === 'function';
 	return { why, whyNoPictures: pictures ? null : t('recording.cant_pictures') };
 });
@@ -286,11 +289,13 @@ export async function pressRecord(mode?: CallRecordingMode): Promise<void> {
 	const t = words(), stopping = recorder.busy();
 	try {
 		if (stopping) return await stopCallRecording();
-		if (get(callRecordingAbility).whyNoPictures) mode = 'audio';
+		const { why, whyNoPictures } = get(callRecordingAbility);
+		if (why) return void toast(why, { tone: 'warning' });
+		if (whyNoPictures) mode = 'audio';
 		await startCallRecording({ mode });
 	} catch (error) {
 		console.warn('[CallRecording]', error);
-		if (stopping) toast(t('recording.problem_failed'), { tone: 'error' });
+		if (stopping) { if (!(error instanceof NothingRecorded)) toast(t('recording.problem_failed'), { tone: 'error' }); }
 		else if (get(callRecordingState).problem === 'old-server') toast(t('recording.problem_old_server'), { tone: 'error' });
 		else toast(t(get(callRecordingState).problem === 'no-sign' ? 'recording.problem_no_sign' : 'recording.problem_start'), { tone: 'error', action: t('common.retry'), onAction: () => void pressRecord(mode) });
 	}

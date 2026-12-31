@@ -1534,6 +1534,13 @@ fn enter_event(socket: &SocketRef, event: &crate::event_budget::Event) -> crate:
     budget.map_or(crate::event_budget::Entry::Goes(None), |budget| budget.enter(event))
 }
 
+/// Count how long an answer to this account was.
+fn answered(socket: &SocketRef, messages: &[Value]) {
+    if let Some(budget) = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>() {
+        budget.answered(messages.iter().map(crate::event_budget::Weight::bytes).sum());
+    }
+}
+
 async fn run_scoped_event<F>(
     event: crate::event_budget::Event,
     entry: crate::event_budget::Entry,
