@@ -2255,13 +2255,14 @@ export async function leaveVoiceChannel(socket: Socket | null, channelId: string
 	listeningVoiceChannels.update(ids => ids.filter(id => id !== channelId));
 	if (!activeVoiceChannelId && !get(listeningVoiceChannels).length) keepRoomMute(null);
 	// Whoever only listens to other rooms from now on shows nobody anything, and has no button for it.
-	if (isPrimary && !get(activeCallSessionId) && !groupCallRun && !answersUnderWay) stopCallCamera();
+	if (isPrimary && !get(activeCallSessionId) && !answersUnderWay) stopCallCamera();
 	pushVoiceChannelNotice(options.notice ?? `Left voice: ${channelId}`);
 	playCallActionSound('leave', sessionSoundOptionsFor(channelId));
 
 	// One leave owns one session, including the primary. Never erase the
 	// group or other listeners from the graph while their relays keep running.
-	if (get(activeCallSessionId) || groupCallRun || activeVoiceChannelId || get(listeningVoiceChannels).length || callSessionManager.list().length ||
+	// A call that is just beginning has the microphone already, and opens the camera.
+	if (get(activeCallSessionId) || groupCallRun || answersUnderWay || startsUnderWay || activeVoiceChannelId || get(listeningVoiceChannels).length || callSessionManager.list().length ||
 		[...pendingVoiceJoins].some(([id, run]) => id !== channelId && !run.controller.signal.aborted)) {
 		void syncLocalAudioState();
 		return;
@@ -2438,7 +2439,8 @@ export async function leaveVoiceRoomsForTimeout(socket: Socket): Promise<void> {
 	}
 }
 
-let answersUnderWay = 0;
+/** Calls between two people that are just beginning. */
+let answersUnderWay = 0, startsUnderWay = 0;
 
 export async function startCall(
 	socket: Socket,
@@ -2449,6 +2451,7 @@ export async function startCall(
 	const taken = () => Boolean(groupCallRun || get(activeCallSessionId) || get(outgoingCall) || get(incomingCall));
 	if (taken()) throw new Error('A call is already active or ringing');
 	let overtaken = false;
+	startsUnderWay++;
 	try {
 		if (!socket.connected) {
 			callOfflineNotice.set(`No connection to server. Calls require an active connection to the ${brandName} server.`);
@@ -2481,8 +2484,8 @@ export async function startCall(
 		}
 		activeGroupCall.set(null);
 		activeCallSessionId.set(directCallSessionKey(targetUserId));
+		giveCameraToCall(isVideoCall); // first, because the next step makes the picture black when the button says off
 		giveMicrophoneToCall();
-		giveCameraToCall(isVideoCall);
 		connectionState.set('signaling');
 		const requestId = `direct-${Date.now()}-${++nextDirectCallRequest}`;
 		// Route handshake: say which routes this device's Call route setting
@@ -2547,12 +2550,14 @@ export async function startCall(
 				clearActiveAudioCaptureSession();
 				stopLocalSpeakingMonitor();
 				isLocalSpeaking.set(false);
+				isInCall.set(false); // the room it was pressed in may have been left meanwhile
 			}
 			throw error;
 		}
 		outgoingRingDeadline.clear();
 		console.error('Error starting call:', error);
 		callOfflineNotice.set('Could not start the call. Check your connection and try again.');
+		stopCallCamera();
 		const leakedStream = get(localStream);
 		if (leakedStream && !activeVoiceChannelId) {
 			leakedStream.getTracks().forEach(track => track.stop());
@@ -2563,9 +2568,11 @@ export async function startCall(
 		outgoingCall.set(null);
 		if (!activeVoiceChannelId) {
 			isInCall.set(false);
-		} else stopCallCamera();
+		}
 		giveMicrophoneBack();
 		throw error;
+	} finally {
+		startsUnderWay--;
 	}
 }
 
@@ -2894,8 +2901,8 @@ export async function answerCall(
 				participants: [{ userId: callerId, username: directCallName(ringing, callerId) ?? '' }]
 			});
 			connectionState.set('signaling');
+			giveCameraToCall(isVideoCall); // first, as in `startCall`
 			giveMicrophoneToCall();
-			giveCameraToCall(isVideoCall);
 			startLocalSpeakingMonitor(stream);
 			startPerformanceGuard();
 			syncSpatialAudioGraph();
@@ -2984,6 +2991,7 @@ export async function answerCall(
 		callSessionManager.unregister(directCallSessionKey(callerId));
 		void disconnectWabidbChannel(callerId);
 		groupCallRingingTargets.set([]);
+		stopCallCamera();
 		if (!activeVoiceChannelId) {
 			// Release the mic/camera acquired for the failed answer. Nulling the
 			// store alone leaves the tracks live — the browser mic indicator
@@ -2998,7 +3006,6 @@ export async function answerCall(
 			callMode.set(null);
 		} else {
 			callMode.set('channel');
-			stopCallCamera();
 			giveMicrophoneBack();
 		}
 		throw error;
