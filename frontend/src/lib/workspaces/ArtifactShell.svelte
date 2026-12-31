@@ -92,7 +92,7 @@
 	let mode = $state<'snapshot' | 'live'>(initialShare || 'live'), recipient = $state(''), recipientRole = $state<Role>('editor');
 	let grants = $state<Record<string, Role>>({}), channelId = $state(''), channelRole = $state<Role>('viewer'), accessRevision = $state(0);
 	let openedInitial = false, alive = true;
-	let comment = $state(''), proposal = $state(''), suggestion = $state(false), wordingStart = $state<string | null>(null), wordingClash = $state(false), reviewAnchor = $state<string | null>(null), replyTo = $state<string | null>(null);
+	let comment = $state(''), proposal = $state(''), suggestion = $state(false), wordingStart = $state<string | null>(null), wordingClash = $state<false | 'place' | 'unknown'>(false), reviewAnchor = $state<string | null>(null), replyTo = $state<string | null>(null);
 	let reviewId: string = crypto.randomUUID();
 	let draftId = $state('review:' + crypto.randomUUID());
 
@@ -262,13 +262,19 @@
 		// Both in one step: the wording and its number belong to the same text.
 		const now = session.body.toString(), sequence = session.record.meta?.sequence ?? 0;
 		if (now === wordingStart) return sequence;
-		const both = wordingStart === null ? { text: proposal, clash: true } : together(wordingStart, proposal, now);
+		const both = wordingStart === null ? { text: proposal, clash: 'unknown' as const } : together(wordingStart, proposal, now);
 		if (!both.clash && both.text !== proposal) note($_('office.comments.caught_up'));
 		proposal = both.text;
 		wordingStart = now;
 		wordingClash = both.clash;
 		stageReview();
 		return both.clash ? null : sequence;
+	}
+	/** What is on its way must not change under it. Everything else that runs leaves the box alone. */
+	let sending = $state(false);
+	async function sendIt() {
+		sending = true;
+		try { await addReview(); } finally { sending = false; }
 	}
 	async function addReview() {
 		// They have seen what stands there now, and press again.
@@ -297,8 +303,10 @@
 		await session.flush();
 		await session.review({ action: 'add', id: sent.id, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: sequence } : {}) });
 		const there = session.record.reviews.find((item) => item.id === sent.id);
-		if (alive && there && (there.body !== sent.body || there.proposal !== sent.proposal)) {
+		if (there && (there.body !== sent.body || there.proposal !== sent.proposal)) {
 			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
+			// Whoever has left by now finds it in the private drafts.
+			if (!alive) return;
 			reviewId = crypto.randomUUID();
 			stageReview();
 			await session.flush();
@@ -320,7 +328,7 @@
 		proposal = typeof draft.context.proposal === 'string' ? draft.context.proposal : '';
 		suggestion = draft.context.suggestion === true;
 		wordingStart = typeof draft.context.wordingStart === 'string' ? draft.context.wordingStart : null;
-		wordingClash = draft.context.wordingClash === true;
+		wordingClash = draft.context.wordingClash === 'unknown' ? 'unknown' : draft.context.wordingClash ? 'place' : false;
 		reviewId = typeof draft.context.reviewId === 'string' ? draft.context.reviewId : crypto.randomUUID();
 		reviewAnchor = typeof draft.context.anchor === 'string' ? draft.context.anchor : null;
 		replyTo = typeof draft.context.parentId === 'string' ? draft.context.parentId : null;
@@ -533,27 +541,27 @@
 				{#if $sessionState.meta?.role !== 'viewer'}
 					<div class="workspace-reviews__composer">
 						{#if replyTo}
-							<p class="workspace-reviews__context">{$_('office.comments.reply_to', { values: { name: recipientName(String($sessionState.reviews.find((item) => item.id === replyTo)?.authorUserId || '')) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => { replyTo = null; stageReview(); }}>{$_('office.comments.new_thread')}</button></p>
+							<p class="workspace-reviews__context">{$_('office.comments.reply_to', { values: { name: recipientName(String($sessionState.reviews.find((item) => item.id === replyTo)?.authorUserId || '')) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={sending} onclick={() => { replyTo = null; stageReview(); }}>{$_('office.comments.new_thread')}</button></p>
 						{/if}
 						{#if reviewAnchor}
-							<p class="workspace-reviews__context">{$_('office.comments.on', { values: { place: placeName(describeAnchor(session.doc, reviewAnchor)) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!!replyTo} onclick={() => { reviewAnchor = null; stageReview(); }}>{$_('office.comments.whole')}</button></p>
+							<p class="workspace-reviews__context">{$_('office.comments.on', { values: { place: placeName(describeAnchor(session.doc, reviewAnchor)) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!!replyTo || sending} onclick={() => { reviewAnchor = null; stageReview(); }}>{$_('office.comments.whole')}</button></p>
 						{/if}
-						<textarea class="w-field workspace-reviews__field" aria-label={$_('office.comments.field')} value={comment} readonly={busy} oninput={(event) => changeComment(event.currentTarget.value)} maxlength="8192" placeholder={$_('office.comments.placeholder')}></textarea>
+						<textarea class="w-field workspace-reviews__field" aria-label={$_('office.comments.field')} value={comment} readonly={sending} oninput={(event) => changeComment(event.currentTarget.value)} maxlength="8192" placeholder={$_('office.comments.placeholder')}></textarea>
 						{#if session.record.kind === 'document'}
-							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={suggestion} onclick={prepareSuggestion}>{suggestion ? $_('office.comments.no_suggestion') : $_('office.comments.suggest')}</button>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={suggestion} disabled={sending} onclick={prepareSuggestion}>{suggestion ? $_('office.comments.no_suggestion') : $_('office.comments.suggest')}</button>
 						{/if}
 						{#if suggestion}
 							<p class="workspace-reviews__hint">{$_('office.comments.suggest_hint')}</p>
-							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={busy} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
+							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={sending} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
-						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_('office.comments.clash')}</p>{/if}
+						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_(wordingClash === 'unknown' ? 'office.comments.clash_unknown' : 'office.comments.clash')}</p>{/if}
 						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{$_('office.comments.full', { values: { max: MOST_COMMENTS } })}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(clearComposer)}>{$_('office.comments.discard')}</button>
 							{/if}
-							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || full || (!comment.trim() && !suggestion)} onclick={() => run(addReview)}>{wordingClash ? $_('office.comments.send_anyway') : $_('office.comments.send')}</button>
+							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || full || (!comment.trim() && !suggestion)} onclick={() => run(sendIt)}>{wordingClash ? $_('office.comments.send_anyway') : $_('office.comments.send')}</button>
 						</div>
 					</div>
 				{/if}

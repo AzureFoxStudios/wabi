@@ -46,13 +46,18 @@ describe('two people change one text', () => {
 	});
 	test('where both changed the same place mine stands, and nothing else of theirs is lost', () => {
 		const theirs = `${base.replace('Plan', 'Their plan').replace('Bring bread.', 'Bring milk.')}\nPS.`, mine = base.replace('Plan', 'My plan');
-		expect(joined(base, mine, theirs)).toEqual({ text: `${base.replace('Plan', 'My plan').replace('Bring bread.', 'Bring milk.')}\nPS.`, clash: true });
+		expect(joined(base, mine, theirs)).toEqual({ text: `${base.replace('Plan', 'My plan').replace('Bring bread.', 'Bring milk.')}\nPS.`, clash: 'place' });
 		// Once theirs is the start, the same wording goes out as it is.
 		expect(joined(theirs, joined(base, mine, theirs).text, theirs).clash).toBe(false);
 	});
 	test('a file with the line ends of Windows is no change of every line', () => {
 		const file = base.replaceAll('\n', '\r\n');
 		expect(joined(file, base.replace('Monday', 'Tuesday'), file.replace('The end.', 'The end!'))).toEqual({ text: base.replace('Monday', 'Tuesday').replace('The end.', 'The end!'), clash: false });
+	});
+	test('where a long text was rewritten far apart nothing is guessed: mine stays as it is, and that is said', () => {
+		const long = Array.from({ length: 6000 }, (_, at) => `line ${at}`), mine = [...long], theirs = [...long];
+		mine[10] = 'mine'; mine[5900] = 'mine too'; theirs[3000] = 'theirs';
+		expect(joined(long.join('\n'), mine.join('\n'), theirs.join('\n'))).toEqual({ text: mine.join('\n'), clash: 'unknown' });
 	});
 	test('a text of as many lines as a file can have is joined, and quickly', () => {
 		const long = Array.from({ length: 500_000 }, (_, at) => String(at % 10)), mine = [...long], theirs = [...long];

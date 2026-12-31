@@ -487,6 +487,8 @@
 		uploaded = false;
 		startOpen = true;
 	}
+	/** The same start asked for again, because no answer came, must not make a second presentation. */
+	let asked = { id: '', what: '' };
 	async function startRoom() {
 		if (!scope || !active) return;
 		const session = active, targetChannel = channelId, approved = editionFingerprint(startPreview, startAspect);
@@ -501,12 +503,15 @@
 		if (!valid()) return;
 		uploaded = true;
 		if (approved !== editionFingerprint(audienceSlides(session.data), Number(session.data.get('aspect') || 16 / 9))) throw new Error($_('office.present.changed'));
-		const state = await request<AudienceState>(session.scope, '/presentations', { id: crypto.randomUUID(), artifactId: session.id, channelId: targetChannel || null, sourceSequence: session.record.meta!.sequence }).catch((e) => {
+		const what = JSON.stringify([session.id, targetChannel, approved]);
+		if (asked.what !== what) asked = { id: crypto.randomUUID(), what };
+		const state = await request<AudienceState>(session.scope, '/presentations', { id: asked.id, artifactId: session.id, channelId: targetChannel || null, sourceSequence: session.record.meta!.sequence }).catch((e) => {
 			if (!(e instanceof WorkspaceError)) throw e;
 			console.error('[office] present', e.status, e.message);
 			throw new Error($_(e.status === 403 && targetChannel ? 'office.present.not_there' : serverWords(e), { values: { file: $_('office.trouble.present') } }));
 		});
 		if (!valid()) return;
+		asked = { id: '', what: '' };
 		roomId = state.id;
 		await session.rememberPresentation(state.id);
 		if (!valid()) return;

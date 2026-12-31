@@ -2155,10 +2155,11 @@
       "state_rejected": "rejected",
       "caught_up": "Somebody else changed the text meanwhile. Their changes are in your wording now.",
       "clash": "Somebody else changed the same place meanwhile. Your wording stands there now, everything else of theirs is in it. Look at it, and put their change in if you want it. Then send it.",
-      "earlier_arrived": "Your comment had arrived before you changed it. The first version is in the list. Send this one too, or discard it.",
+      "earlier_arrived": "An earlier version of this had arrived already and is in the list. Send this one too, or discard it.",
       "outdated": "The document has changed since this wording was suggested, so it can’t be applied any more. Copy what you want to keep from it, or ask for a new one.",
       "send_anyway": "Send it like this",
-      "full": "This file has {max, number} comments, and no more fit, resolved ones included. What you wrote here is kept on this device."
+      "full": "This file has {max, number} comments, and no more fit, resolved ones included. What you wrote here is kept on this device.",
+      "clash_unknown": "Wabi can’t tell what the others changed since you began this. It is exactly as you wrote it, so compare it with the document before you send it."
     },
     "reference": {
       "whole": "Everything",
@@ -11770,7 +11771,7 @@
     "untitled": "Untitled slide",
     "bad_link": "That isn’t a presentation link. Paste the whole link the presenter shared.",
     "other_server": "This link is for another server. Switch to that server first.",
-    "no_access": "You can’t open this presentation yet. Open the channel it is shown in once, then try again.",
+    "no_access": "You can’t open this presentation. If it is shown in a channel, open that channel once and try again.",
     "unreachable": "Couldn’t reach the presentation",
     "command_failed": "That didn’t work. The others still see what they saw before.",
     "cannot_present": "This person can’t present in this channel. Pick somebody else.",
@@ -11846,7 +11847,11 @@
     "resolve": "Mark as answered",
     "reopen": "Reopen",
     "earlier": "A slide from before",
-    "no_questions": "No questions yet."
+    "no_questions": "No questions yet.",
+    "was_away": "The connection was gone for a moment",
+    "was_away_text": "The slides are paused for everybody. You still have them.",
+    "go_on": "Go on",
+    "no_answer": "No answer from the server yet, so nobody knows if the others see it"
   },
   "image_viewer": {
     "link_copied": "Link copied.",

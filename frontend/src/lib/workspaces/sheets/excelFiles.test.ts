@@ -11,7 +11,7 @@ import { exportBook, importBook, type ImportedWorkbook } from './fileAdapter';
 import { fileBook, writeBook } from './fileSnapshot';
 import { cellKey, parseFormula } from './formula';
 import { joinCells, joinedCells } from './merges';
-import { addCfRule, addSheet, axes, cachedResultIsStale, cfRules, columnWidth, insertAxis, noteMove, orderedSheets, renameSheet, setCell, setColumnWidth, setStyle, snapshot, styleOf, type CellStyle } from './model';
+import { addCfRule, addSheet, axes, cachedResultIsStale, cfRules, columnWidth, insertAxis, newSheet, noteMove, orderedSheets, removeSheet, renameSheet, setCell, setColumnWidth, setStyle, snapshot, styleOf, type CellStyle } from './model';
 
 import { filledTo, fromOpenFormula, openFormula, plainReferences } from './fileReferences';
 import { Marks, openParts, openStyle } from './openFile';
@@ -279,7 +279,14 @@ describe('what the program the file comes from can do and Wabi can’t', () => {
 		const { book: other, saved: again } = await open(cells);
 		renameSheet(other.data, other.id, 'Old', by);
 		addSheet(other.data, 'Data', 3, 3);
-		expect(read((await again()).bytes)).toMatchObject({ names: ['Old', 'Data'], formulas: [undefined, undefined], value: 3 });
+		expect(read((await again()).bytes)).toMatchObject({ names: ['Old', 'Data'], formulas: ['SUM({1,2}*A1)', undefined], value: 3 });
+		// The sheet it names is gone, and a new one is called the same.
+		const { book: gone, saved: third } = await open(cells);
+		const notes = newSheet(gone.data, 'Notes', by);
+		expect(read((await third()).bytes).formulas).toEqual(['SUM({1,2}*A1)', 'SUM({1,2}*Data!A1)']);
+		removeSheet(gone.data, notes, by);
+		newSheet(gone.data, 'Notes', by);
+		expect(read((await third()).bytes).formulas).toEqual(['SUM({1,2}*A1)', undefined]);
 		// Nothing in the file names a sheet: the name may change.
 		const { book: plain, saved: last } = await open({ A1: n(1), B1: cells.B1, C1: cells.B1 });
 		renameSheet(plain.data, plain.id, 'Q1/Q2', by);

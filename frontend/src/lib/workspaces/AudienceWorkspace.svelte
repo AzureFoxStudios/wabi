@@ -158,19 +158,30 @@
 	async function command(action: string, extra: Record<string, unknown> = {}) {
 		const owner = scope, state = presentationState, id = sessionId, own = epoch;
 		if (!owner || !state || busy) return;
+		// The server refuses the rest until somebody goes on, and the notice above the slide says so.
+		if (state.controllerLost && !['resume', 'handoff', 'end'].includes(action)) return;
 		busy = true;
 		try {
-			const send = (sequence: number) => request<State>(owner, `/presentations/${id}`, { action, generation: state.generation, sequence, ...extra }, undefined, abort.signal);
+			// Which slides are here already: the answer to a click needn't bring them all again.
+			const address = `/presentations/${id}?edition=${encodeURIComponent(state.edition)}`;
+			const send = (sequence: number) => request<State>(owner, address, { action, generation: state.generation, sequence, ...extra }, undefined, abort.signal);
 			const result = await send(state.sequence).catch(async (e) => {
 				if (!(e instanceof WorkspaceError) || e.status !== 409) throw e;
 				// A question came in, and this page didn't know yet. The slides are as this person saw them, so the click counts.
-				const now = await request<State>(owner, `/presentations/${id}?edition=${encodeURIComponent(state.edition)}`, undefined, undefined, abort.signal);
-				if (!now.canControl || (['generation', 'edition', 'slideId', 'blank', 'paused', 'controllerLost'] as const).some((key) => now[key] !== state[key])) throw e;
+				const now = await request<State>(owner, address, undefined, undefined, abort.signal);
+				if ((['canControl', 'generation', 'edition', 'slideId', 'blank', 'paused', 'controllerLost'] as const).some((key) => now[key] !== state[key])) throw e;
 				return send(now.sequence);
 			});
 			if (current(own, owner, id)) { apply(result); error = ''; lastBeat = 0; }
 		} catch (e) {
-			if (current(own, owner, id)) { const status = e instanceof WorkspaceError ? e.status : 0; fail(e, $_(action === 'handoff' && extra.targetUserId !== $currentUser?.dbUserId && (status === 400 || status === 404 || (status === 403 && presentationState?.mayAsk !== false)) ? 'audience_ws.cannot_present' : status === 403 && presentationState?.mayAsk === false ? 'audience_ws.cannot_write' : 'audience_ws.command_failed')); if (timer) clearTimeout(timer); void refresh(); }
+			if (!current(own, owner, id)) return;
+			if (timer) clearTimeout(timer);
+			if (!(e instanceof WorkspaceError)) {
+				// No answer came, so nobody knows yet whether the others see it. What the server says next is right, and takes this away.
+				error = '';
+				fail(e, $_('audience_ws.no_answer'), true);
+			} else { const status = e.status; fail(e, $_(action === 'handoff' && extra.targetUserId !== $currentUser?.dbUserId && (status === 400 || status === 404 || (status === 403 && presentationState?.mayAsk !== false)) ? 'audience_ws.cannot_present' : status === 403 && presentationState?.mayAsk === false ? 'audience_ws.cannot_write' : 'audience_ws.command_failed')); }
+			void refresh();
 		} finally { if (current(own, owner, id)) busy = false; }
 	}
 	let taking = false;
@@ -242,13 +253,15 @@
 			await storage.savePrivateNote(owner, `session:${id}`, 'id', draftId);
 		}).catch((e) => { if (current(own, owner, id)) privateError = e.message; });
 	}
+	/** Tells the server which slides are here already, so the answer doesn't bring them all again. */
+	const known = () => (presentationState ? `?edition=${encodeURIComponent(presentationState.edition)}` : '');
 	async function ask() {
 		const owner = scope, id = sessionId, own = epoch;
 		if (!owner || busy || !questionDraft.trim()) return;
 		busy = true;
 		try {
 			await draftWrites;
-			const next = await request<State>(owner, `/presentations/${id}/questions`, { action: 'add', id: questionId, slideId: questionSlide || selected?.id, body: questionDraft }, undefined, abort.signal);
+			const next = await request<State>(owner, `/presentations/${id}/questions${known()}`, { action: 'add', id: questionId, slideId: questionSlide || selected?.id, body: questionDraft }, undefined, abort.signal);
 			if (!current(own, owner, id)) return;
 			apply(next);
 			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
@@ -264,7 +277,7 @@
 		if (!owner || busy) return;
 		busy = true;
 		try {
-			const next = await request<State>(owner, `/presentations/${id}/questions`, { action: question.resolved ? 'reopen' : 'resolve', id: question.id }, undefined, abort.signal);
+			const next = await request<State>(owner, `/presentations/${id}/questions${known()}`, { action: question.resolved ? 'reopen' : 'resolve', id: question.id }, undefined, abort.signal);
 			if (current(own, owner, id)) { apply(next); error = ''; }
 		} catch (e) { if (current(own, owner, id)) fail(e, $_('audience_ws.question_update_failed')); }
 		finally { if (current(own, owner, id)) busy = false; }
@@ -346,6 +359,9 @@
 	{/if}
 	{#if privateError}<Notice class="present-notice" title={$_('audience_ws.unsaved')} text={$_('audience_ws.unsaved_text')} error={privateError} />{/if}
 	{#if presenter && presentationState?.mayAsk === false && !presentationState.ended}<Notice class="present-notice" title={$_('audience_ws.cannot_write')} />{/if}
+	{#if presenter && presentationState?.controllerLost && !presentationState.ended && presentationState.mayAsk !== false}<Notice class="present-notice" tone="info" title={$_('audience_ws.was_away')} text={$_('audience_ws.was_away_text')}>
+		{#snippet actions()}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void command('resume')}>{$_('audience_ws.go_on')}</button>{/snippet}
+	</Notice>{/if}
 	{#if starter && presentationState?.controllerLost}<Notice class="present-notice" tone="info" title={$_('audience_ws.gone_title')} text={$_('audience_ws.gone_text')}>
 		{#snippet actions()}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void takeBack()}>{$_('audience_ws.take_back')}</button>{/snippet}
 	</Notice>{/if}

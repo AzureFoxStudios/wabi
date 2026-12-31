@@ -374,6 +374,8 @@ async fn start(
 
     }).await
 }
+/// The slides whoever asks has already. They are left out of the answer then: with pictures in them
+/// they are megabytes, and a click on a weak line would wait for them.
 #[derive(Deserialize)]
 struct Read {
     edition: Option<String>,
@@ -466,6 +468,7 @@ async fn control(
     State(state): State<WorkspaceState>,
     auth: AuthUser,
     Path(id): Path<String>,
+    Query(known): Query<Read>,
     Json(input): Json<Control>,
 ) -> Result<Json<Value>> {
     let turn = turn(&state, &auth, &id).await?;
@@ -636,7 +639,7 @@ async fn control(
             } else {
                 renew(&state, &session, None).await;
             }
-            Ok(Json(response(&state, &session, auth.user_id, None).await))
+            Ok(Json(response(&state, &session, auth.user_id, known.edition.as_deref()).await))
         })
         .await
 }
@@ -652,6 +655,7 @@ async fn question(
     State(state): State<WorkspaceState>,
     auth: AuthUser,
     Path(id): Path<String>,
+    Query(known): Query<Read>,
     Json(input): Json<QuestionAction>,
 ) -> Result<Json<Value>> {
     let turn = turn(&state, &auth, &id).await?;
@@ -680,7 +684,7 @@ async fn question(
                     if question.author_user_id != auth.user_id as u64 {
                         return Err(bad("Question ID is already in use"));
                     }
-                    return Ok(Json(response(&state, &session, auth.user_id, None).await));
+                    return Ok(Json(response(&state, &session, auth.user_id, known.edition.as_deref()).await));
                 }
                 let slide = input
                     .slide_id
@@ -726,7 +730,7 @@ async fn question(
             }
             session.sequence += 1;
             store(&state, &row, &session, auth.user_id as u64).await?;
-            Ok(Json(response(&state, &session, auth.user_id, None).await))
+            Ok(Json(response(&state, &session, auth.user_id, known.edition.as_deref()).await))
         })
         .await
 }

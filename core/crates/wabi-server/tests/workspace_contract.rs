@@ -1341,6 +1341,22 @@ async fn viewer_cannot_control_slides() {
     let (status, value) = request(&app, Method::POST, &path, &jwt(&state, presenter), control).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_ne!(value["sequence"], current["sequence"], "{value}");
+    assert!(value["slides"].is_array(), "a page that says nothing gets the slides: {value}");
+
+    // A page that says which slides it has gets the answer without them.
+    let known = format!("{path}?edition={}", value["edition"].as_str().unwrap());
+    let blank = json!({"action":"blank","generation":value["generation"],"sequence":value["sequence"]});
+    let (status, value) = request(&app, Method::POST, &known, &jwt(&state, presenter), blank).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!((&value["blank"], &value["slides"]), (&json!(true), &Value::Null), "{value}");
+    let question = json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"slideId":value["slideId"],"body":"How much?"});
+    let (status, value) = request(&app, Method::POST, &format!("{path}/questions?edition={}", value["edition"].as_str().unwrap()), &jwt(&state, viewer), question.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!((value["questions"].as_array().unwrap().len(), &value["slides"]), (1, &Value::Null), "{value}");
+    // Slides it doesn't have come along, whatever it says it has.
+    let (status, value) = request(&app, Method::POST, &format!("{path}/questions?edition=another"), &jwt(&state, viewer), question).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert!(value["slides"].is_array(), "{value}");
 }
 
 #[tokio::test]
