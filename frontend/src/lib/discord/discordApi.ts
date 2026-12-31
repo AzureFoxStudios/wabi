@@ -1,132 +1,64 @@
-/**
- * The three calls the Discord companion makes, and a stand-in for all three when Wabi runs
- * without a server (`dev:mock`, and the fixture used for the checks in
- * `docs/testing/DISCORD_COMPANION_2026-12-31.md`).
- *
- * The stand-in is not a second product: it answers the same shape, so the screens, the
- * states and the way back are the real ones. It never signs in anywhere and it is only
- * reachable in a development build.
- */
-import { browser } from '$app/environment';
-import { fetchWithTimeout } from '$lib/api/utils';
-import { getApiBase } from '$lib/api/utils';
+/** The five calls to this server's Discord routes (`core/crates/wabi-server/src/api/discord.rs`). */
+import { fetchWithTimeout, getApiBase } from '$lib/api/utils';
 import { getAuthToken } from '$lib/authSession';
-import { isLocalMockMode } from '$lib/localMockSocket';
-import { normalizeDiscordStatus, sortGuilds, type DiscordStatus } from './discordLinks';
+import { readStatus, type DiscordPlaceLink, type DiscordStatus } from './discordLinks';
 
 export interface DiscordStart {
-	/** Discord's own sign-in page. Opened in a window of its own. */
+	ticket: string;
+	proof: string;
+	/** Discord's own sign-in page. */
 	authorizeUrl: string;
-	/** How long the person has to finish there, in seconds. */
+	/** Seconds until the ticket is worth nothing. */
 	expiresIn: number;
 }
 
-export interface DiscordTransport {
-	readonly fixture: boolean;
-	status(): Promise<DiscordStatus>;
-	start(): Promise<DiscordStart>;
-	unlink(): Promise<void>;
-	/** Fixture only: the stand-in finishes its round trip by itself. */
-	complete?(): Promise<void>;
+/** Why a call came to nothing; the last part of a text key, `discord.error_…`. */
+export type DiscordTrouble = 'no_answer' | 'sign_in' | 'not_set_up' | 'busy' | 'gone' | 'refused' | 'trouble' | 'wrong_code' | 'not_yet' | 'server_file';
+
+export class DiscordError extends Error {
+	constructor(readonly trouble: DiscordTrouble) {
+		super(trouble);
+	}
 }
 
-/** True in a development build with no server behind the page. */
-export function isDiscordFixtureMode(): boolean {
-	return browser && isLocalMockMode();
-}
-
-function endpoint(path: string): string {
-	return `${getApiBase()}/api/discord${path}`;
-}
-
-function authHeaders(): Record<string, string> {
+async function call(path: string, method = 'GET', body?: unknown, by: Partial<Record<number, DiscordTrouble>> = {}): Promise<unknown> {
 	const token = getAuthToken();
-	return token ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' };
-}
-
-async function failureKey(response: Response): Promise<string> {
-	if (response.status === 401) return 'discord.error_sign_in';
-	if (response.status === 404) return 'discord.error_not_configured';
-	if (response.status === 429) return 'discord.error_busy';
-	return 'discord.error_failed';
-}
-
-const live: DiscordTransport = {
-	fixture: false,
-	async status() {
-		const response = await fetchWithTimeout(endpoint('/status'), { headers: authHeaders(), timeoutMs: 15_000 });
-		if (!response.ok) throw new Error(await failureKey(response));
-		const body = (await response.json()) as Partial<DiscordStatus> | null;
-		return normalizeDiscordStatus(body);
-	},
-	async start() {
-		const response = await fetchWithTimeout(endpoint('/link/start'), {
-			method: 'POST',
-			// The server's one answer carries the cookie that ties the return to this browser.
-			credentials: 'include',
-			headers: authHeaders(),
-			timeoutMs: 20_000
+	let answer: Response;
+	try {
+		answer = await fetchWithTimeout(`${getApiBase()}/api/discord${path}`, {
+			method,
+			headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+			body: body === undefined ? undefined : JSON.stringify(body),
+			timeoutMs: 30_000
 		});
-		if (!response.ok) throw new Error(await failureKey(response));
-		const body = (await response.json()) as { authorizeUrl?: unknown; expiresIn?: unknown } | null;
-		const authorizeUrl = typeof body?.authorizeUrl === 'string' ? body.authorizeUrl : '';
-		// Only Discord's own sign-in page is ever opened, whatever the answer says.
-		if (!/^https:\/\/(?:discord\.com|canary\.discord\.com|ptb\.discord\.com)\/oauth2\/authorize\?/.test(authorizeUrl)) {
-			throw new Error('discord.error_failed');
-		}
-		return { authorizeUrl, expiresIn: typeof body?.expiresIn === 'number' ? body.expiresIn : 600 };
-	},
-	async unlink() {
-		const response = await fetchWithTimeout(endpoint('/unlink'), { method: 'POST', headers: authHeaders(), timeoutMs: 15_000 });
-		if (!response.ok) throw new Error(await failureKey(response));
+	} catch {
+		throw new DiscordError('no_answer');
 	}
-};
-
-/* ------------------------------------------------------------------ fixture */
-
-const FIXTURE_GUILDS: DiscordStatus['guilds'] = sortGuilds([
-	{ id: '1047291038472619000', name: 'AI Game Jam', iconUrl: null, owner: false, permissions: '104324673' },
-	{ id: '1047291038472619001', name: 'Friends', iconUrl: null, owner: true, permissions: '32' },
-	{ id: '1047291038472619002', name: 'Redot Dev', iconUrl: null, owner: false, permissions: '0' }
-]);
-
-let fixtureLinked = false;
-
-const fixture: DiscordTransport = {
-	fixture: true,
-	async status() {
-		return {
-			configured: true,
-			redirectUri: 'http://localhost:3001/api/discord/link/callback',
-			linked: fixtureLinked,
-			account: fixtureLinked ? { id: '1047291038472619999', username: 'mira', globalName: 'Mira', avatarUrl: null } : null,
-			guilds: fixtureLinked ? FIXTURE_GUILDS : [],
-			linkedAt: fixtureLinked ? new Date().toISOString() : null,
-			scopes: fixtureLinked ? ['identify', 'guilds'] : []
-		};
-	},
-	async start() {
-		// The real one waits for a person to finish in Discord's window. Here the round trip
-		// is one short pause, so the "finishing" state is seen rather than skipped.
-		await new Promise((resolve) => setTimeout(resolve, 900));
-		return { authorizeUrl: 'https://discord.com/oauth2/authorize?client_id=fixture&scope=identify%20guilds', expiresIn: 600 };
-	},
-	async unlink() {
-		fixtureLinked = false;
-	},
-	async complete() {
-		await new Promise((resolve) => setTimeout(resolve, 600));
-		fixtureLinked = true;
-	}
-};
-
-let override: DiscordTransport | null = null;
-
-/** A stand-in installed by a check (`discordCompanion.test.ts`); never set by the app. */
-export function __setDiscordTransportForTests(transport: DiscordTransport | null): void {
-	override = transport;
+	if (!answer.ok) throw new DiscordError(by[answer.status] ?? ({ 401: 'sign_in', 403: 'sign_in', 404: 'not_set_up', 429: 'busy', 500: 'server_file' } as Record<number, DiscordTrouble>)[answer.status] ?? 'no_answer');
+	return answer.json().catch(() => { throw new DiscordError('no_answer'); });
 }
 
-export function discordTransport(): DiscordTransport {
-	return override ?? (isDiscordFixtureMode() ? fixture : live);
+/** Only Discord's own sign-in page is ever opened, whatever a server answers. */
+export function safeAuthorizeUrl(value: unknown): string | null {
+	try {
+		const url = new URL(String(value));
+		return url.origin === 'https://discord.com' && url.pathname === '/oauth2/authorize' && !url.username ? url.href : null;
+	} catch {
+		return null;
+	}
 }
+
+export const discordApi = {
+	status: async (): Promise<DiscordStatus> => readStatus(await call('/status')),
+	async start(): Promise<DiscordStart> {
+		const from = (await call('/link/start', 'POST')) as Partial<DiscordStart>;
+		const authorizeUrl = safeAuthorizeUrl(from.authorizeUrl);
+		if (!authorizeUrl || typeof from.ticket !== 'string' || typeof from.proof !== 'string') throw new DiscordError('no_answer');
+		return { authorizeUrl, ticket: from.ticket, proof: from.proof, expiresIn: Number(from.expiresIn) || 600 };
+	},
+	complete: async (ticket: string, proof: string, code: string): Promise<DiscordStatus> =>
+		readStatus(await call('/link/complete', 'POST', { ticket, proof, code }, { 400: 'wrong_code', 404: 'gone', 409: 'not_yet' })),
+	places: async (places: DiscordPlaceLink[]): Promise<DiscordStatus> => readStatus(await call('/places', 'PUT', { places }, { 404: 'gone' })),
+	unlink: async (): Promise<DiscordStatus> => readStatus(await call('/unlink', 'POST'))
+};
+export type DiscordApi = typeof discordApi;

@@ -52,7 +52,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/games/GamesWorkspace.svelte: page', why: 'steam://, which the desktop app does not offer.' },
 	{ where: 'lib/effects/CRTPostProcess.svelte: style property', why: 'It names a filter in the page itself (#); the picture that filter reads is drawn there, as data:.' },
 	{ where: 'lib/effects/importEffect.ts: import', why: 'A file the person picked, as a blob: address.' },
-	{ where: 'lib/discord/discordCompanion.ts: page', why: 'Discord\'s own sign-in address, on the internet: the tunnel carries a Wabi server, never Discord. Only used when the browser refused a window of its own.' },
+	{ where: 'lib/discord/discordCompanion.ts: page', why: 'Discord\'s own sign-in address, on the internet: the tunnel carries a Wabi server, never Discord. It goes into the window the press opened for it.' },
 	{ where: 'lib/desktopHosting.ts: page', why: ownPage },
 	{ where: 'lib/savedServerActions.ts: page', why: ownPage },
 	{ where: 'lib/styleNonce.ts: style sheet', why: 'It marks the style elements of the app; it writes no address.' },

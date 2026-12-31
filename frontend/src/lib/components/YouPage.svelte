@@ -27,6 +27,7 @@
 	import { clearActiveCustomStatusPreset } from '$lib/customStatusPresets';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import type { YouSettingsPage } from '$lib/mobileShellModel';
+	import { discordOffered, openDiscord } from '$lib/discord/discordCompanion';
 
 	interface Props {
 		/** Open Settings on a page, or on its list of pages (null). */
@@ -192,6 +193,15 @@
 					<Icon name="chevRight" size={16} class="you-row__chev" />
 				</button>
 			</li>
+			{#if $discordOffered}
+				<li>
+					<button type="button" class="you-row" onclick={openDiscord}>
+						<Icon name="externalLink" size={18} />
+						<span class="you-row__label">Discord</span>
+						<Icon name="chevRight" size={16} class="you-row__chev" />
+					</button>
+				</li>
+			{/if}
 			<li>
 				<button type="button" class="you-row" onclick={() => onopensettings(null)}>
 					<Icon name="gear" size={18} />

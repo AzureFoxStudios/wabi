@@ -27,6 +27,7 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { serverHostLabel, serverUnreadBadge, serverUnreadLabel } from '$lib/serverSwitcherLabels';
 	import { desktopServerRailWidth, switcherPanelGeometry } from '$lib/serverSwitcherLayout';
+	import { discordOffered, openDiscord } from '$lib/discord/discordCompanion';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -1011,6 +1012,16 @@
 					</div>
 				{/each}
 			</div>
+
+			{#if $discordOffered}
+				<div class="switcher-shortcuts">
+					<button type="button" class="w-disclosure switcher-shortcuts-toggle" on:click={() => { openDiscord(); close(); }}>
+						<Icon name="externalLink" size={16} />
+						<span>Discord</span>
+						<span class="switcher-shortcuts-hint">{$_('discord.servers')}</span>
+					</button>
+				</div>
+			{/if}
 
 			<div class="switcher-shortcuts">
 				<button

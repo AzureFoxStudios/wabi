@@ -499,12 +499,9 @@
 	}
 
 	const tipSide = $derived($layoutStore.stubSide === 'left' ? 'right' : 'left');
-
-	/** True while the Discord companion owns the stage: the stubs would open a page that is not there. */
-	let { hidden = false }: { hidden?: boolean } = $props();
 </script>
 
-{#if !$isMobile && !$focusMode && !hidden}
+{#if !$isMobile && !$focusMode}
 	<div
 		bind:this={stripRef}
 		class="rail"

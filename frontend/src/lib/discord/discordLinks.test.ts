@@ -1,190 +1,110 @@
 import { describe, expect, test } from 'bun:test';
-import {
-	DISCORD_SCOPES,
-	DISCORD_WEB_HOME,
-	discordWebHome,
-	guildInitials,
-	guildRole,
-	guildWebLink,
-	isSnowflake,
-	normalizeDiscordStatus,
-	permissionBits,
-	pickSelectedGuild,
-	safeDiscordImageUrl,
-	sortGuilds,
-	type DiscordGuild
-} from './discordLinks';
+import { discordLink, discordPicture, guildInitials, guildRole, isSnowflake, readChannelLink, readStatus, sortGuilds, type DiscordGuild } from './discordLinks';
+import { safeAuthorizeUrl } from './discordApi';
+import { askWidget, readWidget } from './discordWidget';
 
-const guild = (over: Partial<DiscordGuild> = {}): DiscordGuild => ({
-	id: '1047291038472619000',
-	name: 'AI Game Jam',
-	iconUrl: null,
-	owner: false,
-	permissions: '0',
-	...over
-});
+const guild = (over: Partial<DiscordGuild> = {}): DiscordGuild => ({ id: '1047291038472619000', name: 'AI Game Jam', iconUrl: null, bannerUrl: null, owner: false, permissions: '0', members: null, ...over });
 
-describe('the two scopes the link asks for', () => {
-	test('are identify and guilds, in that order', () => {
-		expect([...DISCORD_SCOPES]).toEqual(['identify', 'guilds']);
-	});
-});
-
-describe('a server link', () => {
-	test('is built from a snowflake only', () => {
-		expect(guildWebLink('1047291038472619000')).toBe('https://discord.com/channels/1047291038472619000');
-	});
-
-	test('is refused for anything that is not a snowflake', () => {
+describe('addresses', () => {
+	test('are built out of numbers only', () => {
+		expect(discordLink('1047291038472619000')).toBe('https://discord.com/channels/1047291038472619000');
+		expect(discordLink('1', '2')).toBe('https://discord.com/channels/1/2');
 		for (const bad of ['', '0', '00', 'abc', '12 34', '123456789012345678901', '../@me', '１２３']) {
-			expect(guildWebLink(bad)).toBeNull();
+			expect(discordLink(bad)).toBeNull();
+			expect(discordLink('1', bad)).toBeNull();
+		}
+		expect(isSnowflake(1047291038472)).toBe(false);
+	});
+
+	test('a pasted channel link is read, whichever Discord it was copied from', () => {
+		const found = { guildId: '12', channelId: '34' };
+		for (const link of ['https://discord.com/channels/12/34', ' discord.com/channels/12/34/ ', 'https://ptb.discord.com/channels/12/34/56', 'https://canary.discord.com/channels/12/34?x=1', 'https://discordapp.com/channels/12/34']) {
+			expect(readChannelLink(link)).toEqual(found);
+		}
+		for (const link of ['', 'https://discord.com/channels/@me/34', 'https://discord.gg/abc', 'https://discord.com/channels/12', 'https://evil.example/channels/12/34', 'https://discord.com.evil.example/channels/12/34', 'http://discord.com/channels/12/34']) {
+			expect(readChannelLink(link)).toBeNull();
 		}
 	});
 
-	test('keeps the person on Discord\u2019s own host', () => {
-		expect(discordWebHome()).toBe(DISCORD_WEB_HOME);
-		expect(DISCORD_WEB_HOME.startsWith('https://discord.com/')).toBe(true);
+	test('a picture comes from Discord or not at all', () => {
+		expect(discordPicture('https://cdn.discordapp.com/icons/1/a.png?size=64')).toBe('https://cdn.discordapp.com/icons/1/a.png?size=64');
+		for (const bad of [null, '', 'http://cdn.discordapp.com/a.png', 'https://cdn.discordapp.com.evil.example/a.png', 'https://me@cdn.discordapp.com/a.png', 'https://cdn.discordapp.com:444/a.png', 'javascript:alert(1)']) {
+			expect(discordPicture(bad)).toBeNull();
+		}
 	});
 
-	test('knows a snowflake', () => {
-		expect(isSnowflake('1047291038472619000')).toBe(true);
-		expect(isSnowflake(1047291038472619000 as unknown)).toBe(false);
-		expect(isSnowflake('0000')).toBe(false);
-	});
-});
-
-describe('a picture address', () => {
-	test('is used only when Discord\u2019s image hosts gave it', () => {
-		expect(safeDiscordImageUrl('https://cdn.discordapp.com/icons/1/abc.png?size=64')).toBe(
-			'https://cdn.discordapp.com/icons/1/abc.png?size=64'
-		);
-		expect(safeDiscordImageUrl('https://media.discordapp.net/icons/1/abc.png')).not.toBeNull();
-	});
-
-	test('is refused for another host, a plain address, or credentials', () => {
-		for (const bad of [
-			'https://example.com/icon.png',
-			'https://cdn.discordapp.com.evil.test/icon.png',
-			'http://cdn.discordapp.com/icon.png',
-			'https://user:pass@cdn.discordapp.com/icon.png',
-			'javascript:alert(1)',
-			'',
-			null,
-			42
-		]) {
-			expect(safeDiscordImageUrl(bad)).toBeNull();
+	test('sign-in opens Discord’s own page, whatever a server answers', () => {
+		expect(safeAuthorizeUrl('https://discord.com/oauth2/authorize?client_id=1')).toBe('https://discord.com/oauth2/authorize?client_id=1');
+		for (const bad of [undefined, 'https://discord.com/login', 'https://discord.com.evil.example/oauth2/authorize', 'http://discord.com/oauth2/authorize', 'https://a@discord.com/oauth2/authorize']) {
+			expect(safeAuthorizeUrl(bad)).toBeNull();
 		}
 	});
 });
 
-describe('a role in a server', () => {
-	test('comes from what Discord sent, and decides nothing', () => {
-		expect(guildRole(guild({ owner: true, permissions: '0' }))).toBe('owner');
+describe('the list', () => {
+	test('own servers first, the rest by name', () => {
+		const names = sortGuilds([guild({ id: '1', name: 'beta 10' }), guild({ id: '2', name: 'Zed', owner: true }), guild({ id: '3', name: 'Beta 9' })]).map((each) => each.name);
+		expect(names).toEqual(['Zed', 'Beta 9', 'beta 10']);
+	});
+
+	test('what somebody may do there comes from Discord’s bits', () => {
+		expect(guildRole(guild({ owner: true }))).toBe('owner');
 		expect(guildRole(guild({ permissions: '8' }))).toBe('administrator');
 		expect(guildRole(guild({ permissions: '32' }))).toBe('manager');
-		expect(guildRole(guild({ permissions: '40' }))).toBe('administrator');
-		expect(guildRole(guild({ permissions: '104324673' }))).toBe('member');
-		expect(guildRole(guild({ permissions: '0' }))).toBe('member');
+		expect(guildRole(guild({ permissions: '2248473465835073' }))).toBe('member');
 		expect(guildRole(guild({ permissions: null }))).toBe('member');
-		expect(guildRole(guild({ permissions: 'not-bits' }))).toBe('member');
 	});
 
-	test('reads bits that do not fit a number', () => {
-		// 1 << 63 is past Number.MAX_SAFE_INTEGER; Discord still sends it as a decimal string.
-		expect(permissionBits('9223372036854775807')).toBe(9223372036854775807n);
-		expect(permissionBits('8')).toBe(8n);
-		expect(permissionBits(undefined)).toBe(0n);
-		expect(permissionBits('-8')).toBe(0n);
-	});
-});
-
-describe('letters for a server with no picture', () => {
-	test('take the first letter of its first two words', () => {
-		expect(guildInitials('AI Game Jam')).toBe('AG');
-		expect(guildInitials('Friends')).toBe('F');
-		expect(guildInitials('  redot   dev  ')).toBe('RD');
-		expect(guildInitials('')).toBe('?');
+	test('letters for a server without a picture', () => {
+		expect(guildInitials('  ai game jam ')).toBe('AG');
+		expect(guildInitials('🎮 zone')).toBe('🎮Z');
+		expect(guildInitials(' ')).toBe('?');
 	});
 
-	test('count characters rather than bytes', () => {
-		// Two Thai words: the vowel sign of each is its own character, and both stay.
-		expect(guildInitials('ไทย แล็บ')).toBe('ไแ');
-	});
-});
-
-describe('the server list', () => {
-	test('puts the servers this person runs first, then asks by name', () => {
-		const list = [
-			guild({ id: '3', name: 'zeta', permissions: '0' }),
-			guild({ id: '1', name: 'Alpha', owner: true }),
-			guild({ id: '2', name: 'beta', permissions: '32' })
-		];
-		expect(sortGuilds(list).map((one) => one.name)).toEqual(['Alpha', 'beta', 'zeta']);
-	});
-
-	test('never reorders what the server sent for the person to look at', () => {
-		const list = [guild({ id: '1', name: 'Alpha' }), guild({ id: '2', name: 'Beta' })];
-		const sorted = sortGuilds(list);
-		expect(list.map((one) => one.name)).toEqual(['Alpha', 'Beta']);
-		expect(sorted).not.toBe(list);
-	});
-
-	test('opens the remembered server, or the first one when it is gone', () => {
-		const list = [guild({ id: '1', name: 'Alpha' }), guild({ id: '2', name: 'Beta' })];
-		expect(pickSelectedGuild(list, '2')?.name).toBe('Beta');
-		expect(pickSelectedGuild(list, 'gone')?.name).toBe('Alpha');
-		expect(pickSelectedGuild(list, null)?.name).toBe('Alpha');
-		expect(pickSelectedGuild([], '2')).toBeNull();
-	});
-});
-
-describe('an answer from the server', () => {
-	test('is read into the shape the screens use', () => {
-		const status = normalizeDiscordStatus({
+	test('an answer is read row by row; what makes no sense is left out', () => {
+		const status = readStatus({
 			configured: true,
-			redirectUri: 'https://wabi.example/api/discord/link/callback',
 			linked: true,
-			account: { id: '5', username: 'mira', globalName: 'Mira', avatarUrl: null },
-			guilds: [
-				{ id: '2', name: 'Beta', iconUrl: null, owner: false, permissions: '0' },
-				{ id: '1', name: 'Alpha', iconUrl: null, owner: true, permissions: '0' }
-			],
-			linkedAt: '2026-12-31T10:00:00Z',
-			scopes: ['identify', 'guilds']
+			account: { id: '5', username: 'mira', globalName: null, avatarUrl: 'https://evil.example/a.png' },
+			guilds: [{ id: '1', name: 'One', members: 12, owner: true }, { id: 'x', name: 'Two' }, null, { id: '3', name: ' ' }],
+			places: [{ guildId: '1', channelId: '2', name: 'general' }, { guildId: '1', channelId: '../', name: 'x' }],
+			linkedAt: '2027-01-01T00:00:00Z'
 		});
-		expect(status.linked).toBe(true);
-		expect(status.guilds.map((one) => one.name)).toEqual(['Alpha', 'Beta']);
-		expect(status.account?.username).toBe('mira');
-		expect(status.scopes).toEqual(['identify', 'guilds']);
+		expect(status.account).toEqual({ id: '5', username: 'mira', globalName: null, avatarUrl: null });
+		expect(status.guilds.map((each) => [each.id, each.members, each.owner])).toEqual([['1', 12, true]]);
+		expect(status.places).toEqual([{ guildId: '1', channelId: '2', name: 'general' }]);
+		expect(readStatus('nonsense')).toMatchObject({ configured: false, linked: false, account: null, guilds: [], places: [] });
 	});
+});
 
-	test('is empty rather than wrong when a server says nothing', () => {
-		const status = normalizeDiscordStatus(null);
-		expect(status).toEqual({
-			configured: false,
-			redirectUri: null,
-			linked: false,
-			account: null,
-			guilds: [],
-			linkedAt: null,
-			scopes: []
-		});
-	});
+describe('the public widget', () => {
+	const body = {
+		presence_count: 41,
+		channels: [{ id: '9', name: 'Late night', position: 2 }, { id: '8', name: 'Lobby', position: 1 }, { id: 'x', name: 'bad' }],
+		members: [{ username: 'ana', channel_id: '9', avatar_url: 'https://cdn.discordapp.com/widget-avatars/a' }, { username: 'bo' }]
+	};
 
-	test('drops a server without an id or a name, and long names end at 100', () => {
-		const status = normalizeDiscordStatus({
-			linked: true,
-			guilds: [
-				{ id: '', name: 'No id' },
-				{ id: '1', name: '   ' },
-				{ id: '2', name: 'x'.repeat(400) }
+	test('says who is in which voice channel', () => {
+		expect(readWidget(body)).toEqual({
+			online: 41,
+			voice: [
+				{ id: '8', name: 'Lobby', people: [] },
+				{ id: '9', name: 'Late night', people: [{ name: 'ana', pictureUrl: 'https://cdn.discordapp.com/widget-avatars/a' }] }
 			]
-		} as never);
-		expect(status.guilds).toHaveLength(1);
-		expect(status.guilds[0].name).toHaveLength(100);
+		});
+		expect(readWidget({ message: 'x' })).toBeNull();
 	});
 
-	test('says not linked unless the server said linked', () => {
-		expect(normalizeDiscordStatus({ linked: 'yes' } as never).linked).toBe(false);
+	test('switched off is something else than no answer, and Discord learns nothing about Wabi', async () => {
+		const asked: [string, RequestInit][] = [];
+		const answering = (answer: () => Promise<Response>) => ((url: string, init: RequestInit) => { asked.push([url, init]); return answer(); }) as unknown as typeof fetch;
+		const { signal } = new AbortController();
+		expect(await askWidget('7', signal, answering(async () => new Response('{}', { status: 403 })))).toBe('off');
+		expect(await askWidget('7', signal, answering(async () => new Response('', { status: 502 })))).toBeNull();
+		expect(await askWidget('7', signal, answering(async () => { throw new TypeError('offline'); }))).toBeNull();
+		expect(await askWidget('../7', signal, answering(async () => Response.json(body)))).toBeNull();
+		expect(asked).toHaveLength(3);
+		expect(asked[0][0]).toBe('https://discord.com/api/guilds/7/widget.json');
+		expect(asked[0][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
 	});
 });

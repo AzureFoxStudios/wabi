@@ -215,6 +215,15 @@
 	padding-bottom: env(safe-area-inset-bottom, 0px);
 	border-top: var(--w-bw) solid var(--w-line);
 }
+/* Discord's tile, between the servers and the foot. */
+.server-rail .rail-apart {
+	display: flex;
+	flex: none;
+	justify-content: center;
+	padding: 8px 0;
+	border-top: var(--w-bw) solid var(--w-line);
+}
+
 /* Density: icons only (48px) and hidden. */
 .server-rail.density-icons-only {
 	width: 48px;

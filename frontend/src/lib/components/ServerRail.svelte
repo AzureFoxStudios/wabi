@@ -45,12 +45,7 @@
 		type SavedServerView
 	} from '$lib/savedServers';
 	import { loadRailLayout, persistRailLayout } from '$lib/railLayout';
-	import {
-		closeDiscordCompanion,
-		discordOpen,
-		discordRailState,
-		openDiscordCompanion
-	} from '$lib/discord/discordCompanion';
+	import { closeDiscord, discordOffered, discordOpen, openDiscord } from '$lib/discord/discordCompanion';
 
 	type RailDropPosition = 'before' | 'after' | 'inside';
 
@@ -223,9 +218,10 @@
 		clearDragState();
 	}
 
-	/** The server you are on opens the saved servers; any other one switches to it. */
+	/** The server you are on opens the saved servers, or comes back from under Discord; any other one switches to it. */
 	function handleServerSelect(server: SavedServerView): void {
-		if (staysOn(server)) dispatch('manage');
+		if (staysOn(server) && $discordOpen) closeDiscord();
+		else if (staysOn(server)) dispatch('manage');
 		else switchToSavedServer(server.url);
 	}
 
@@ -254,7 +250,7 @@
 		{#each $savedServerRailItems as item (item.id)}
 			{@const folder = item.kind === 'folder' ? item.folder : null}
 			{@const name = item.kind === 'folder' ? item.folder.effectiveName : item.server.effectiveName}
-			{@const active = item.kind === 'folder' ? Boolean(item.folder.activeMember) : item.server.isActive}
+			{@const active = !$discordOpen && (item.kind === 'folder' ? Boolean(item.folder.activeMember) : item.server.isActive)}
 			{@const unread = item.kind === 'folder' ? getFolderUnreadCount(item.folder) : getServerUnreadCount(item.server.url)}
 			{@const label = item.kind === 'folder' ? $_('rail.folder', { values: { name: tileLabel(name, active, unread) } }) : tileLabel(name, active, unread)}
 			<Tooltip text={label} placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
@@ -296,31 +292,17 @@
 		{/each}
 	</div>
 
-	<!--
-		The companion's tile (design contract §8.1). Discord is not another saved community: it
-		stands under the rail's rule with its own mark, and pressing it again goes back to Wabi.
-		The dot is a connection that is not there yet; the words in the tile's name say which.
-	-->
-	<div class="rail-companions">
-		<hr class="rail-divider" aria-hidden="true" />
-		<Tooltip text={$_(`discord.rail_${$discordRailState}`)} placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
-			<button
-				type="button"
-				class="server-pill discord-pill"
-				class:active={$discordOpen}
-				aria-label={$_(`discord.rail_${$discordRailState}`)}
-				aria-current={$discordOpen ? 'page' : undefined}
-				aria-pressed={$discordOpen}
-				on:click={() => ($discordOpen ? closeDiscordCompanion() : openDiscordCompanion())}
-			>
-				<span class="server-mark discord-rail-mark" aria-hidden="true"><Icon name="globe" size={20} /></span>
-				<span class="server-name" aria-hidden="true">{$_('discord.rail_tile')}</span>
-				{#if $discordRailState !== 'linked'}
-					<span class="discord-rail-state" class:warn={$discordRailState === 'error'} aria-hidden="true"></span>
-				{/if}
-			</button>
-		</Tooltip>
-	</div>
+	{#if $discordOffered}
+		<!-- Discord is not a saved server, so it stands apart from them (§8.1). A second press goes back. -->
+		<div class="rail-apart">
+			<Tooltip text="Discord" placement={$railSide === 'right' ? 'left' : 'right'} describe={false}>
+				<button type="button" class="server-pill" class:active={$discordOpen} aria-label="Discord" aria-pressed={$discordOpen} on:click={() => ($discordOpen ? closeDiscord() : openDiscord())}>
+					<span class="server-mark"><span class="server-avatar-fallback" aria-hidden="true">D</span></span>
+					<span class="server-name" aria-hidden="true">Discord</span>
+				</button>
+			</Tooltip>
+		</div>
+	{/if}
 
 	<div class="rail-foot">
 		<Tooltip text={$_('rail.admin_dashboard')} placement={$railSide === 'right' ? 'left' : 'right'}>

@@ -94,6 +94,10 @@ pub struct AppState {
     pub boosters: crate::api::boosters::Boosters,
     /// `forum_extras.json`: labels and awards of forums.
     pub forum_extras: crate::sidecar_store::SidecarStore<crate::forum_extras::Extras>,
+    /// `discord_links.json`: the Discord account a person connected, for that person only.
+    pub discord_links: crate::sidecar_store::SidecarStore<crate::api::discord::Links>,
+    /// Discord sign-ins under way. Memory only; see api/discord.rs.
+    pub discord_pending: Mutex<crate::api::discord::Pending>,
     /// WabiDB engine handle. The source of truth for all persistence.
     /// Concrete `WdbAdapter` (not the trait object) — `WabiStore` is not
     /// yet dyn-compatible (its async fns need a Send bound for `dyn Trait`).
@@ -658,6 +662,7 @@ impl AppState {
         let instance_operations = crate::instance_operations::InstanceOperations::default();
         let boosters = crate::api::boosters::Boosters::open(&config.data_dir);
         let forum_extras = crate::sidecar_store::SidecarStore::open(&config.data_dir, crate::forum_extras::FILE);
+        let discord_links = crate::sidecar_store::SidecarStore::open(&config.data_dir, crate::api::discord::FILE);
         let push_store = crate::push_store::WebPushStore::new_persistent(&config.data_dir);
         // Resolve exact storage policy before accepting requests or opening WabiDB.
         // A background hydration task can let the first Live message persist.
@@ -836,6 +841,8 @@ impl AppState {
             checkpoint_jobs,
             boosters,
             forum_extras,
+            discord_links,
+            discord_pending: Default::default(),
             wdb,
             community_roster,
             channels: RwLock::new(ChannelManager {

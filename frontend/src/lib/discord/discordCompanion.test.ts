@@ -1,142 +1,110 @@
-/**
- * The connection's states, driven the way the screens drive them.
- *
- * The transport is a stand-in: what is checked is the app's own state machine — asking,
- * finishing at Discord, a link that arrives, a refusal, and taking it away again. The real
- * exchange is `api/discord.rs` and is checked by that module's own tests.
- */
-import { beforeEach, expect, mock, test } from 'bun:test';
+/** The connection as the page sees it, and the markup each state makes. The whole way with a browser and a server: `scripts/discord-browser-smoke.mjs`. */
+import { beforeEach, expect, test } from 'bun:test';
+import { get } from 'svelte/store';
+import { registerSvelteServerPlugin } from '../../../test/svelteServerPlugin';
 
-mock.module('$lib/toast', () => ({ toast: () => ({ close() {} }), showToast: () => {} }));
+registerSvelteServerPlugin();
+(await import('$lib/i18n')).initI18n();
+const { render } = await import('svelte/server');
+const { default: Sidebar } = await import('../components/DiscordSidebar.svelte');
+const { default: Workspace } = await import('../components/DiscordWorkspace.svelte');
+const companion = await import('./discordCompanion');
+const { DiscordError } = await import('./discordApi');
+const { readStatus } = await import('./discordLinks');
+type Api = import('./discordApi').DiscordApi;
 
-const { initI18n } = await import('$lib/i18n');
-initI18n();
-const api = await import('$lib/discord/discordApi');
-const companion = await import('$lib/discord/discordCompanion');
-const { get } = await import('svelte/store');
-
-const guild = { id: '1047291038472619000', name: 'AI Game Jam', iconUrl: null, owner: false, permissions: '0' };
-const emptyStatus = {
+const empty = readStatus({ configured: true });
+const linked = readStatus({
 	configured: true,
-	redirectUri: 'https://wabi.example/api/discord/link/callback',
-	linked: false,
-	account: null,
-	guilds: [],
-	linkedAt: null,
-	scopes: []
-};
-
-function transport(over: Partial<Parameters<typeof api.__setDiscordTransportForTests>[0]> = {}) {
-	let linked = false;
-	let statusCalls = 0;
-	const fake = {
-		fixture: true,
-		async status() {
-			statusCalls += 1;
-			return linked
-				? { ...emptyStatus, linked: true, guilds: [guild], linkedAt: '2026-12-31T10:00:00Z', scopes: ['identify', 'guilds'] }
-				: emptyStatus;
-		},
-		async start() {
-			return { authorizeUrl: 'https://discord.com/oauth2/authorize?client_id=x', expiresIn: 600 };
-		},
-		async complete() {
-			linked = true;
-		},
-		async unlink() {
-			linked = false;
-		},
-		...over
-	};
-	api.__setDiscordTransportForTests(fake as never);
-	return { fake, calls: () => statusCalls, isLinked: () => linked };
-}
+	linked: true,
+	account: { id: '5', username: 'mira', globalName: 'Mira' },
+	guilds: [{ id: '11', name: 'AI Game Jam', permissions: '0', members: 3268 }, { id: '12', name: 'Friends', owner: true }],
+	places: [{ guildId: '12', channelId: '99', name: 'general' }],
+	linkedAt: '2027-01-01T00:00:00Z'
+});
+const waiting = { ticket: 't', proof: 'p', authorizeUrl: 'https://discord.com/oauth2/authorize?state=t', until: Date.now() + 60_000 };
+const api = (over: Partial<Api>): void => companion.useDiscordApi({ status: async () => linked, start: async () => { throw new DiscordError('busy'); }, complete: async () => linked, places: async () => linked, unlink: async () => empty, ...over });
+const state = (over: object): void => companion.discord.set({ status: null, loading: false, busy: false, trouble: null, waiting: null, code: '', ...over });
+const page = (props = {}): string => render(Workspace as never, { props } as never).body;
+const column = (): string => render(Sidebar as never, { props: {} } as never).body;
 
 beforeEach(() => {
-	api.__setDiscordTransportForTests(null);
-	companion.discordConnection.set({ phase: 'idle', status: null, errorKey: null, linking: false });
+	api({});
+	state({});
+	companion.discordView.set('list');
 });
 
-test('asking fills the state and the rail knows a connection is missing', async () => {
-	transport();
-	expect(get(companion.discordRailState)).toBe('unknown');
-	await companion.loadDiscordStatus();
-	expect(get(companion.discordConnection).phase).toBe('ready');
-	expect(get(companion.discordRailState)).toBe('disconnected');
-	expect(get(companion.discordGuilds)).toEqual([]);
+test('a tile only where there is something behind it', () => {
+	expect(get(companion.discordOffered)).toBe(false);
+	state({ status: empty });
+	expect(get(companion.discordOffered)).toBe(true);
+	state({ status: { ...linked, configured: false } });
+	expect(get(companion.discordOffered)).toBe(true);
 });
 
-test('a server that has not set Discord up says that instead', async () => {
-	transport({ status: async () => ({ ...emptyStatus, configured: false }) } as never);
-	await companion.loadDiscordStatus();
-	expect(get(companion.discordRailState)).toBe('not-configured');
+test('not connected: one button, and Discord is reachable anyway', () => {
+	state({ status: empty });
+	expect(page()).toContain('Connect Discord');
+	expect(page()).toContain('href="https://discord.com/channels/@me"');
+	state({ status: readStatus({}) });
+	expect(page()).not.toContain('Connect Discord');
+	expect(page()).toContain('href="https://discord.com/channels/@me"');
 });
 
-test('connecting goes through Discord and comes back linked', async () => {
-	const fake = transport();
-	await companion.connectDiscord();
-	expect(fake.isLinked()).toBe(true);
-	const state = get(companion.discordConnection);
-	expect(state.linking).toBe(false);
-	expect(state.status?.linked).toBe(true);
-	expect(get(companion.discordGuilds).map((one) => one.name)).toEqual(['AI Game Jam']);
-	expect(get(companion.discordRailState)).toBe('linked');
-	// The first server is open without anybody choosing one.
-	expect(get(companion.selectedDiscordGuild)?.name).toBe('AI Game Jam');
+test('waiting for Discord: the code can be typed and the window opened again', () => {
+	state({ status: empty, waiting });
+	expect(page()).toContain('id="discord-code"');
+	expect(page()).toContain('href="https://discord.com/oauth2/authorize?state=t"');
+	state({ status: empty, waiting, trouble: 'wrong_code' });
+	expect(page()).toContain('role="alert"');
 });
 
-test('disconnecting forgets only this account’s link', async () => {
-	const fake = transport();
-	await companion.connectDiscord();
+test('beside the column the stage shows a server, with its channels as links to Discord', () => {
+	state({ status: linked });
+	expect(column()).toContain('AI Game Jam');
+	const shown = page();
+	expect(shown).toContain('>Friends</h1>');
+	expect(shown).toContain('href="https://discord.com/channels/12/99"');
+	companion.showGuild('11');
+	expect(page()).toContain('3,268 members');
+	expect(page()).not.toContain('channels/12/99');
+});
+
+test('on a phone the list comes first and its rows go to the Discord app', () => {
+	state({ status: linked });
+	expect(page({ phone: true })).toContain('href="https://discord.com/channels/11"');
+	expect(page({ phone: true })).not.toContain('</h1>');
+	expect(page({ alone: true })).not.toContain('href="https://discord.com/channels/11"');
+});
+
+test('no answer keeps the list that is there', async () => {
+	state({ status: linked });
+	api({ status: async () => { throw new DiscordError('no_answer'); } });
+	await companion.loadDiscord();
+	expect(get(companion.discord)).toMatchObject({ status: linked, trouble: 'no_answer', loading: false });
+});
+
+test('a slow answer from before does not bring a disconnected account back', async () => {
+	state({ status: linked });
+	let answer = (_: typeof linked) => {};
+	api({ status: () => new Promise((resolve) => (answer = resolve)) });
+	const slow = companion.loadDiscord();
 	await companion.disconnectDiscord();
-	expect(fake.isLinked()).toBe(false);
-	expect(get(companion.discordConnection).status?.linked).toBe(false);
-	expect(get(companion.discordRailState)).toBe('disconnected');
+	answer(linked);
+	await slow;
+	expect(get(companion.discord).status?.linked).toBe(false);
 });
 
-test('a server that cannot answer leaves a reason, not a blank page', async () => {
-	api.__setDiscordTransportForTests({
-		fixture: true,
-		status: async () => {
-			throw new Error('discord.error_sign_in');
-		},
-		start: async () => ({ authorizeUrl: '', expiresIn: 0 }),
-		unlink: async () => {}
-	} as never);
-	await companion.loadDiscordStatus();
-	const state = get(companion.discordConnection);
-	expect(state.phase).toBe('error');
-	expect(state.errorKey).toBe('discord.error_sign_in');
-	expect(get(companion.discordRailState)).toBe('error');
-});
-
-test('a second click while the first is finishing does not start a second exchange', async () => {
-	let starts = 0;
-	transport({ start: async () => { starts += 1; return { authorizeUrl: 'https://discord.com/oauth2/authorize?client_id=x', expiresIn: 600 }; } } as never);
-	const first = companion.connectDiscord();
-	const second = companion.connectDiscord();
-	await Promise.all([first, second]);
-	expect(starts).toBe(1);
-});
-
-test('a start that fails says so and stops waiting', async () => {
-	transport({ start: async () => { throw new Error('discord.error_busy'); } } as never);
-	await companion.connectDiscord();
-	const state = get(companion.discordConnection);
-	expect(state.linking).toBe(false);
-	expect(state.errorKey).toBe('discord.error_busy');
-});
-
-test('the rail tile toggles the companion and the way back keeps Wabi as it was', () => {
-	companion.openDiscordCompanion();
-	expect(get(companion.discordPlace)).toBe('discord');
-	companion.closeDiscordCompanion();
-	expect(get(companion.discordPlace)).toBe('wabi');
-});
-
-test('choosing a server remembers it, and the connection page is its own view', () => {
-	companion.selectDiscordGuild('1047291038472619000');
-	expect(get(companion.discordView)).toBe('server');
-	companion.showDiscordConnection();
-	expect(get(companion.discordView)).toBe('connection');
+test('a wrong code leaves the sign-in open, a used up one ends it', async () => {
+	state({ status: empty, waiting });
+	api({ complete: async () => { throw new DiscordError('wrong_code'); } });
+	expect(await companion.finishDiscord('AAAABBBB')).toBe(false);
+	expect(get(companion.discord)).toMatchObject({ waiting, trouble: 'wrong_code' });
+	api({ complete: async () => { throw new DiscordError('gone'); } });
+	expect(await companion.finishDiscord('AAAABBBB')).toBe(false);
+	expect(get(companion.discord)).toMatchObject({ waiting: null, trouble: 'gone' });
+	state({ status: empty, waiting });
+	api({});
+	expect(await companion.finishDiscord('AAAABBBB')).toBe(true);
+	expect(get(companion.discord)).toMatchObject({ waiting: null, trouble: null, status: { linked: true } });
 });

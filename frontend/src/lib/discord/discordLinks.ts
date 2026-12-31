@@ -1,145 +1,136 @@
 /**
- * The only addresses Wabi sends somebody to for Discord, and the small readings of what
- * Discord answered. Pure functions: no store, no network, so they can be tested alone
- * (`discordLinks.test.ts`).
+ * The only addresses Wabi sends somebody to for Discord, and the small readings of what the
+ * server and Discord answered. Pure functions, no store and no network.
  *
- * Two rules hold here:
- * - Wabi never builds a Discord address out of anything but a server ID it checked is a
- *   Discord snowflake, so a name can never turn into a link.
- * - A picture address is only used when Discord's own image hosts gave it. Anything else is
- *   shown as the server's initial instead.
+ * - A Discord address is only ever built out of numbers that were checked (snowflakes), so a name
+ *   can never turn into a link.
+ * - A picture is only shown when it comes from Discord's own picture hosts.
  */
 
-import type { DiscordGuild, DiscordStatus } from './discordTypes';
+/** One server the person is in. `id` is Discord's number as text; `permissions` its bits, as text. */
+export interface DiscordGuild {
+	id: string;
+	name: string;
+	iconUrl: string | null;
+	bannerUrl: string | null;
+	owner: boolean;
+	permissions: string | null;
+	/** How many people were in it when the list was read. */
+	members: number | null;
+}
 
-// Whose types these are is `discordTypes.ts`; they are re-exported here because this is the
-// module that reads them (`guildRole`, `sortGuilds`, `pickSelectedGuild`, `normalizeDiscordStatus`).
-export type { DiscordGuild, DiscordStatus } from './discordTypes';
+/** A channel the person keeps at hand: they pasted its link and named it. */
+export interface DiscordPlaceLink {
+	guildId: string;
+	channelId: string;
+	name: string;
+}
 
-/** The two scopes the link asks for, and the only ones the server stores. */
-export const DISCORD_SCOPES = ['identify', 'guilds'] as const;
+export interface DiscordAccount {
+	id: string;
+	username: string;
+	globalName: string | null;
+	avatarUrl: string | null;
+}
 
-/** Discord's own web app, where every other door leads. */
-export const DISCORD_WEB_HOME = 'https://discord.com/channels/@me';
+/** `GET /api/discord/status`: this account's own record, or that there is none. */
+export interface DiscordStatus {
+	/** Client ID, client secret and return address are all set on this server. */
+	configured: boolean;
+	redirectUri: string | null;
+	linked: boolean;
+	account: DiscordAccount | null;
+	guilds: DiscordGuild[];
+	places: DiscordPlaceLink[];
+	/** RFC 3339: when the list was read. */
+	linkedAt: string | null;
+}
 
-/** What Discord's terms and manuals describe as its official entry point. */
-const DISCORD_WEB = 'https://discord.com/channels/';
+export const DISCORD_HOME = 'https://discord.com/channels/@me';
+/** Not the longest a list may be, but the most the server takes (`MAX_PLACES` in `api/discord.rs`). */
+export const MAX_PLACES = 200;
+const PICTURE_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
 
-/** Discord's image hosts. Nothing else may put a picture in this workspace. */
-const DISCORD_IMAGE_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
-
-/** Permission bits Discord lists in a guild object (a decimal string). */
-const ADMINISTRATOR = 8n;
-const MANAGE_GUILD = 32n;
-
-/** A Discord snowflake: digits only, up to 20 of them, and not zero. */
+/** Discord's number for a server or a channel: digits only, up to 20 of them, and not zero. */
 export function isSnowflake(value: unknown): value is string {
-	return typeof value === 'string' && value.length > 0 && value.length <= 20 && /^[0-9]+$/.test(value) && !/^0+$/.test(value);
+	return typeof value === 'string' && /^\d{1,20}$/.test(value) && !/^0+$/.test(value);
 }
 
-/**
- * A server's own page in Discord's web app. `null` when the ID is not a snowflake, so a
- * broken answer leaves a plain card instead of a link somewhere else.
- */
-export function guildWebLink(guildId: string | null | undefined): string | null {
-	return isSnowflake(guildId) ? `${DISCORD_WEB}${guildId}` : null;
+/** A server's own page at Discord, or one channel of it. Phones open it in the Discord app. */
+export function discordLink(guildId: string, channelId?: string): string | null {
+	if (!isSnowflake(guildId) || (channelId !== undefined && !isSnowflake(channelId))) return null;
+	return `https://discord.com/channels/${guildId}${channelId ? `/${channelId}` : ''}`;
 }
 
-/** The person's own Discord home, for the server list's "open Discord" row. */
-export function discordWebHome(): string {
-	return DISCORD_WEB_HOME;
+/** What "Copy Link" on a channel gives in Discord, or null. A link to a message counts as its channel. */
+export function readChannelLink(text: string): { guildId: string; channelId: string } | null {
+	const found = /^\s*(?:https:\/\/)?(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(\d{1,20})\/(\d{1,20})(?:\/\d{1,20})?\/?(?:[?#]\S*)?\s*$/i.exec(text);
+	return found && isSnowflake(found[1]) && isSnowflake(found[2]) ? { guildId: found[1], channelId: found[2] } : null;
 }
 
-/** A picture address only when Discord's image hosts produced it; otherwise `null`. */
-export function safeDiscordImageUrl(value: unknown): string | null {
-	if (typeof value !== 'string' || value.length === 0 || value.length > 2048) return null;
-	let url: URL;
+export function discordPicture(value: unknown): string | null {
+	if (typeof value !== 'string' || !value || value.length > 2048) return null;
 	try {
-		url = new URL(value);
+		const url = new URL(value);
+		return url.protocol === 'https:' && !url.username && !url.password && PICTURE_HOSTS.has(url.host) ? url.href : null;
 	} catch {
 		return null;
-	}
-	if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return null;
-	return DISCORD_IMAGE_HOSTS.has(url.hostname) ? url.href : null;
-}
-
-/** The permissions Discord sent, as bits. Unreadable or missing means "no bit known". */
-export function permissionBits(permissions: string | null | undefined): bigint {
-	if (typeof permissions !== 'string' || !/^[0-9]{1,24}$/.test(permissions)) return 0n;
-	try {
-		return BigInt(permissions);
-	} catch {
-		return 0n;
 	}
 }
 
 export type GuildRole = 'owner' | 'administrator' | 'manager' | 'member';
 
-/**
- * What this person may do in that server, in words. It comes from the permissions Discord
- * returned for this account, and it decides nothing: Discord itself still refuses or allows
- * every action.
- */
+/** What the person may do there, from the bits Discord sent. It decides nothing; Discord does. */
 export function guildRole(guild: Pick<DiscordGuild, 'owner' | 'permissions'>): GuildRole {
 	if (guild.owner) return 'owner';
-	const bits = permissionBits(guild.permissions);
-	if ((bits & ADMINISTRATOR) === ADMINISTRATOR) return 'administrator';
-	if ((bits & MANAGE_GUILD) === MANAGE_GUILD) return 'manager';
-	return 'member';
+	const bits = /^\d{1,24}$/.test(guild.permissions ?? '') ? BigInt(guild.permissions!) : 0n;
+	return bits & 8n ? 'administrator' : bits & 32n ? 'manager' : 'member';
 }
 
-/** One or two letters for a server with no picture: the first letters of its first two words. */
+/** One or two letters for a server without a picture. */
 export function guildInitials(name: string): string {
-	const words = name
-		.trim()
-		.split(/\s+/)
-		.filter(Boolean)
-		.slice(0, 2);
-	const letters = words.map((word) => Array.from(word)[0] ?? '').join('');
-	return letters ? letters.toLocaleUpperCase() : '?';
+	const letters = name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0] ?? '').join('');
+	return letters.toLocaleUpperCase() || '?';
 }
 
-/** By name, in the reader's own collation, with the servers this person runs first. */
-export function sortGuilds(guilds: readonly DiscordGuild[], collator?: Intl.Collator): DiscordGuild[] {
-	const compare = collator ?? new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-	return [...guilds].sort((a, b) => {
-		const rank = (guild: DiscordGuild) => (guild.owner ? 0 : guildRole(guild) === 'administrator' ? 1 : 2);
-		const byRank = rank(a) - rank(b);
-		return byRank !== 0 ? byRank : compare.compare(a.name, b.name) || a.id.localeCompare(b.id);
-	});
+/** The person's own servers first, the rest by name. */
+export function sortGuilds(guilds: readonly DiscordGuild[]): DiscordGuild[] {
+	const names = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+	return [...guilds].sort((a, b) => Number(b.owner) - Number(a.owner) || names.compare(a.name, b.name) || a.id.localeCompare(b.id));
 }
 
-/** The server whose page is open, or the first one when the remembered one is gone. */
-export function pickSelectedGuild(
-	guilds: readonly DiscordGuild[],
-	rememberedId: string | null | undefined
-): DiscordGuild | null {
-	if (guilds.length === 0) return null;
-	return guilds.find((guild) => guild.id === rememberedId) ?? guilds[0];
-}
+const text = (value: unknown, most: number): string | null => (typeof value === 'string' && value.trim() ? value.trim().slice(0, most) : null);
+const rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((row) => row && typeof row === 'object') : []);
 
-/** Keeps an answer usable even when an older or a stranger server sends less than the shape. */
-export function normalizeDiscordStatus(body: Partial<DiscordStatus> | null): DiscordStatus {
-	const guilds = Array.isArray(body?.guilds)
-		? sortGuilds(
-				body!.guilds
-					.filter((guild) => guild && isSnowflake(guild.id) && typeof guild.name === 'string' && guild.name.trim().length > 0)
-					.map((guild) => ({
-						id: guild.id,
-						name: guild.name.trim().slice(0, 100),
-						iconUrl: typeof guild.iconUrl === 'string' ? guild.iconUrl : null,
-						owner: guild.owner === true,
-						permissions: typeof guild.permissions === 'string' ? guild.permissions : null
-					}))
-			)
-		: [];
+/** An answer of the server, or a kept copy of one, as the page can use it. */
+export function readStatus(body: unknown): DiscordStatus {
+	const from = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+	const account = from.account as Record<string, unknown> | null | undefined;
+	const username = text(account?.username, 64);
 	return {
-		configured: body?.configured === true,
-		redirectUri: typeof body?.redirectUri === 'string' ? body.redirectUri : null,
-		linked: body?.linked === true,
-		account: body?.account && typeof body.account.id === 'string' ? body.account : null,
-		guilds,
-		linkedAt: typeof body?.linkedAt === 'string' ? body.linkedAt : null,
-		scopes: Array.isArray(body?.scopes) ? body.scopes.filter((scope): scope is string => typeof scope === 'string') : []
+		configured: from.configured === true,
+		redirectUri: text(from.redirectUri, 2048),
+		linked: from.linked === true,
+		account: account && isSnowflake(account.id) && username
+			? { id: account.id, username, globalName: text(account.globalName, 100), avatarUrl: discordPicture(account.avatarUrl) }
+			: null,
+		guilds: sortGuilds(rows(from.guilds).flatMap((row) => {
+			const name = text(row.name, 100);
+			if (!isSnowflake(row.id) || !name) return [];
+			return [{
+				id: row.id,
+				name,
+				iconUrl: discordPicture(row.iconUrl),
+				bannerUrl: discordPicture(row.bannerUrl),
+				owner: row.owner === true,
+				permissions: text(row.permissions, 24),
+				members: Number.isSafeInteger(row.members) && (row.members as number) > 0 ? (row.members as number) : null
+			}];
+		})),
+		places: rows(from.places).flatMap((row) => {
+			const name = text(row.name, 100);
+			return isSnowflake(row.guildId) && isSnowflake(row.channelId) && name ? [{ guildId: row.guildId, channelId: row.channelId, name }] : [];
+		}),
+		linkedAt: text(from.linkedAt, 64)
 	};
 }

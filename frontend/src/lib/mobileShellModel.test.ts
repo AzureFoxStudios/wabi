@@ -18,6 +18,7 @@ const closed: MobileSurfaceState = {
 	workspaceOpen: false,
 	conversationOpen: false,
 	youOpen: false,
+	discordOpen: false,
 	browseOpen: false,
 	rightOverlayOpen: false,
 	serverSwitcherOpen: false,
@@ -203,6 +204,13 @@ describe('Back follows the surfaces opened over the root', () => {
 		stack = reconcileMobileSurfaceStack(stack, { ...closed, youOpen: true });
 		expect(nextMobileBackSurface(stack)).toBe('you');
 		expect(reconcileMobileSurfaceStack(stack, closed)).toEqual([]);
+	});
+
+	test('Discord opened from You: Back returns to You', () => {
+		let stack = reconcileMobileSurfaceStack([], { ...closed, youOpen: true });
+		stack = reconcileMobileSurfaceStack(stack, { ...closed, youOpen: true, discordOpen: true });
+		expect(nextMobileBackSurface(stack)).toBe('discord');
+		expect(reconcileMobileSurfaceStack(stack, { ...closed, youOpen: true })).toEqual(['you']);
 	});
 });
 
