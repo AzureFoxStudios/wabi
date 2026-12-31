@@ -3,12 +3,13 @@ import type { MessageEntity } from '$lib/socket';
 import { createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
 import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
 import { composerDraftRealm } from '$lib/composerDraftState';
-import { encryptAttachmentForChannel, type E2eeAttachmentMeta } from '$lib/e2ee';
+import { encryptAttachmentForChannel, type E2eeAttachmentMeta, type SealedAttachment } from '$lib/e2ee';
 import { E2eeUnansweredError } from '$lib/e2eeSendFailure';
 import { shouldAttemptE2eeForChannelType } from '$lib/e2eeChannelPolicy';
 import {
 	uploadFileResumable,
 	type AttachmentStorageMetadata,
+	type UploadInMemory,
 	type UploadVideoCompressionMetadata
 } from './uploadResumable';
 import { addSmallCopy } from './smallCopy';
@@ -44,6 +45,8 @@ interface Up extends Arrived {
 }
 /** By the file as it was chosen. Another press of send goes on from here: on a weak line everything else would go up twice. */
 const upAlready = new WeakMap<File, Up>();
+/** A file that was sealed and is not up yet, and how far it got. In memory only, until it is up or the chat has another key. */
+const sealedAlready = new WeakMap<File, { place: string; sealed: SealedAttachment; upload: UploadInMemory }>();
 const intoAlbum = albumUploads();
 
 /** A new album for these files, or the one an earlier try with them has made. */
@@ -142,7 +145,9 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		assertCurrent();
 		let uploadFile = file;
 		let attachmentEncryption: E2eeAttachmentMeta | undefined;
-		let persistentResume = true;
+		let resume: true | UploadInMemory = true;
+		let begun = e2eeEligible ? sealedAlready.get(chosen) : undefined;
+		if (begun?.place !== place) begun = undefined;
 		let videoCompression = getCompressionMetadata(chosen);
 
 		// E2EE status is meaningful only for DMs/private group conversations.
@@ -151,7 +156,11 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		// For eligible conversations we remain fail-closed — an E2EE/status error
 		// aborts rather than quietly uploading plaintext.
 		if (e2eeEligible) {
-			const encrypted = await encryptAttachmentForChannel(channelId, file).catch((error) => { throw new FileNotSealedError(error); });
+			const encrypted = await encryptAttachmentForChannel(channelId, file, begun?.sealed).catch((error) => { throw new FileNotSealedError(error); });
+			if (encrypted !== begun?.sealed) {
+				sealedAlready.delete(chosen);
+				begun = undefined;
+			}
 			if (encrypted) {
 				// Albums are server-side indexes containing attachment names/captions. Do
 				// not quietly punch a metadata hole through E2EE; encrypted albums can be a
@@ -161,7 +170,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				}
 				uploadFile = encrypted.file;
 				attachmentEncryption = encrypted.metadata;
-				persistentResume = false;
+				begun ??= { place, sealed: encrypted, upload: {} };
+				resume = begun.upload;
 				// Video transcode/thumbnail helpers require plaintext and therefore do
 				// not run on operator-blind attachments.
 				videoCompression = undefined;
@@ -174,11 +184,12 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		if (up?.upload.attachmentEncryption?.epoch !== attachmentEncryption?.epoch) up = undefined;
 
 		if (!up) {
+			if (begun) sealedAlready.set(chosen, begun);
 			const result = await uploadFileResumable(
 				uploadFile,
 				channelId,
 				progress,
-				persistentResume,
+				resume,
 				videoCompression,
 				ctx.isCurrent,
 				ctx.signal
@@ -195,6 +206,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				attachmentEncryption
 			} };
 			upAlready.set(chosen, up);
+			sealedAlready.delete(chosen);
 			assertCurrent();
 		}
 		if (!up.whole) {

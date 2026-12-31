@@ -11,6 +11,9 @@ let given = 0;
 /** What went up, and what the server was asked about albums. */
 let sent: string[] = [];
 let asked: string[] = [];
+/** What was encrypted, and the uploads that were gone on with. */
+let sealed: string[] = [];
+let wentOn: string[] = [];
 /** The requests that get no answer. `lost` ones were done all the same. */
 let dead = new Set<string>();
 let lost = new Set<string>();
@@ -41,13 +44,21 @@ mock.module('$lib/authSession', () => ({ ...session, getAuthToken: () => 'token'
 mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => account }));
 mock.module('$lib/fileLinks/uploadLinks', () => ({ plainUploadUrl: (url: string) => url }));
 mock.module('$lib/e2ee', () => ({
-	encryptAttachmentForChannel: async (_room: string, file: File) => epoch === null ? null
-		: { file: new File(['sealed'], `${file.name}.${epoch}`), metadata: { epoch, fileId: crypto.randomUUID() } }
+	encryptAttachmentForChannel: async (_room: string, file: File, before?: { metadata: { epoch: number } }) => {
+		if (epoch === null) return null;
+		if (before?.metadata.epoch === epoch) return before;
+		sealed.push(`${file.name}.${epoch}`);
+		return { file: new File(['sealed'], `${file.name}.${epoch}`), metadata: { epoch, fileId: crypto.randomUUID() } };
+	}
 }));
 mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
 mock.module('./uploadResumable', () => ({
 	UploadRefusedError: class extends Error {},
-	uploadFileResumable: async (file: File) => {
+	uploadFileResumable: async (file: File, _room: string, _progress: unknown, held: { uploadId?: string } | boolean) => {
+		if (typeof held === 'object') {
+			if (held.uploadId) wentOn.push(held.uploadId);
+			held.uploadId ??= `half of ${file.name}`;
+		}
 		if (dead.has(file.name)) throw new TypeError('Failed to fetch');
 		sent.push(file.name);
 		then[file.name]?.();
@@ -91,7 +102,7 @@ type Sent = { fileUrl: string; attachmentEncryption?: { epoch: number; fileId: s
 
 beforeEach(() => {
 	files = ['lake.png', 'boat.png', 'pier.png'].map((name) => new File([name], name, { type: 'image/png' }));
-	albums = []; given = 0; sent = []; asked = []; made = []; dead = new Set(); lost = new Set(); epoch = null; account = 'mira'; then = {};
+	albums = []; given = 0; sent = []; asked = []; made = []; sealed = []; wentOn = []; dead = new Set(); lost = new Set(); epoch = null; account = 'mira'; then = {};
 	photoPlaceOut.set(true);
 });
 
@@ -132,6 +143,24 @@ describe('send pressed again after the line broke off', () => {
 		expect(again).toEqual(first);
 		epoch = 2;
 		expect((await press(chat)).options).toMatchObject({ fileUrl: '/uploads/3-lake.png.2', attachmentEncryption: { epoch: 2 } });
+	});
+
+	test('an encrypted one that broke off goes on where it stopped, in the same chat and with the same key', async () => {
+		files = [files[0]];
+		epoch = 1;
+		dead = new Set(['lake.png.1', 'lake.png.2']);
+		const tries = [{}, {}, { channelId: 'attic' }, {}];
+		for (const more of tries) await expect(press({ channelType: 'dm', ...more })).rejects.toThrow('fetch');
+		// The one for another chat is made for that chat, and in between nothing is kept for both.
+		expect(sealed).toEqual(['lake.png.1', 'lake.png.1', 'lake.png.1']);
+		expect(wentOn).toEqual(['half of lake.png.1']);
+		epoch = 2;
+		await expect(press({ channelType: 'dm' })).rejects.toThrow('fetch');
+		expect(sealed).toHaveLength(4);
+		dead.clear();
+		expect((await press({ channelType: 'dm' })).options).toMatchObject({ fileUrl: '/uploads/1-lake.png.2', attachmentEncryption: { epoch: 2 } });
+		expect(sealed).toHaveLength(4);
+		expect(wentOn).toEqual(['half of lake.png.1', 'half of lake.png.2']);
 	});
 });
 
