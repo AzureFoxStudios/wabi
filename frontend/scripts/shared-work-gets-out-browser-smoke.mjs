@@ -45,7 +45,7 @@ async function everywhere(page, name, look) {
 		for (let tries = 0; tries < 3 && await page.evaluate(() => document.documentElement.lang) !== language; tries++) await app.setLanguage(page, language);
 		await look(language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
-			await page.setViewportSize(viewport);
+			await app.resize(page, viewport);
 			const over = await page.locator('.workspace-library, .wabi-workspace').first().evaluate((node) => node.scrollWidth - node.clientWidth);
 			assert(over <= 0, `${name} ${language}${size} is ${over}px too wide`);
 			await app.picture(page, `${name}-${language}${size}`);

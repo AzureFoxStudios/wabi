@@ -1,4 +1,5 @@
 import { retireStreamSource } from '../streamSourceRetire';
+import { graphPlayer, playsCall } from '../callSpeaker';
 
 export type SpatialRenderMode = 'pan_distance' | 'full_3d' | 'stereo';
 
@@ -37,6 +38,7 @@ export class SpatialAudioEngine {
 	private masterGain: GainNode;
 	private options: SpatialEngineOptions;
 	private sources = new Map<string, SpatialSourceNodes>();
+	private endPlaying: () => void;
 
 	constructor(mode: SpatialRenderMode, options: SpatialEngineOptions) {
 		this.context = new AudioContext({ sampleRate: 48000 });
@@ -48,6 +50,7 @@ export class SpatialAudioEngine {
 		this.masterGain = this.context.createGain();
 		this.masterGain.gain.value = this.options.masterStrength;
 		this.masterGain.connect(this.context.destination);
+		this.endPlaying = playsCall(graphPlayer(this.context, this.masterGain));
 
 		try {
 			this.context.listener.positionX.value = 0;
@@ -207,6 +210,7 @@ export class SpatialAudioEngine {
 	}
 
 	dispose(): void {
+		this.endPlaying();
 		for (const sourceId of Array.from(this.sources.keys())) {
 			this.detachSource(sourceId);
 		}

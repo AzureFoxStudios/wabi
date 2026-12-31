@@ -31,6 +31,10 @@ import {
 	flushIceCandidateQueue as flushQueuedIceCandidates
 } from './callingWebrtcHelpers';
 
+/** The sound of a shared screen, without this page's own: otherwise the others hear themselves back when somebody
+ *  shares the sound of the whole computer. A browser that does not know the wish passes over it. */
+const SCREEN_SOUND: MediaTrackConstraints & { restrictOwnAudio: boolean } = { restrictOwnAudio: true };
+
 // ============================================================================
 // Dependency Injection
 // ============================================================================
@@ -131,7 +135,7 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 				// Keep the picker within the user's activation; TURN is fetched
 				// later by peer negotiation, not before getDisplayMedia.
 				stream = await navigator.mediaDevices.getDisplayMedia({
-					video: getScreenShareQualityProfile().constraints, audio: true
+					video: getScreenShareQualityProfile().constraints, audio: SCREEN_SOUND
 				});
 			}
 			if (!ownerCurrent(owner)) {

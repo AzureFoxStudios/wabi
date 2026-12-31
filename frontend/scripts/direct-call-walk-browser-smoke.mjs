@@ -68,9 +68,11 @@ try {
 		await ann.device('audioinput');
 		await bob.sees(ann, { sound: true }, 'with another microphone');
 		await ann.camera(); await bob.sees(ann, { camera: 'moving' }, 'with the first camera');
-		await ann.device('videoinput');
+		const picked = await ann.device('videoinput');
 		await ann.camera(); await ann.camera();
 		await bob.sees(ann, { camera: 'moving', sound: true }, 'with another camera');
+		const sent = await ann.page.evaluate(() => window.__peers.flatMap((pc) => pc.getSenders()).filter(({ track }) => track?.kind === 'video' && track.readyState === 'live').map(({ track }) => track.getSettings().deviceId));
+		assert.deepEqual(sent, [picked], 'the camera that was picked');
 	});
 	await step('hanging up, each side', async () => {
 		await bob.hangUp(); await lab.ended(ann, bob);

@@ -1,9 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import { normalizeAlbumItem } from '$lib/api/albums';
-import { mayOfferItemRemoval } from './albumItemRemoval';
+import { managesAlbumByRank, mayOfferItemRemoval } from './albumItemRemoval';
 
 const [UPLOADER, ADDER, ALBUM_OWNER, OTHER] = [3, 7, 9, 11];
 const item = { uploadedBy: UPLOADER, addedBy: ADDER };
+
+describe('deleting an album and putting it in order', () => {
+	test('whoever made it, and staff who stand above them', () => {
+		const may = (role: string | null, creatorRole?: string, person: number | null = OTHER, switched = false) => managesAlbumByRank(ALBUM_OWNER, person, role, creatorRole, switched);
+		expect(may('member', 'owner', ALBUM_OWNER)).toBe(true);
+		expect([may('mod', 'member'), may('admin', 'mod'), may('owner', 'admin')]).toEqual([true, true, true]);
+		expect([may('mod', 'mod'), may('mod', 'admin'), may('member', 'member'), may(null, 'member'), may('owner', 'member', null)]).toEqual([false, false, false, false, false]);
+		expect([may('admin', 'admin'), may('admin', 'admin', OTHER, true)]).toEqual([false, true]);
+	});
+});
 
 describe('taking an item out of an album', () => {
 	test('the server says who added it, and an older item names nobody', () => {
