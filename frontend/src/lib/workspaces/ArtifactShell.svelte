@@ -86,7 +86,7 @@
 	const trouble = $derived($sessionState.trouble);
 	const troubleTitle = $derived(trouble ? $_(`office.trouble.${trouble}.title`, { values: { file } }) : '');
 
-	let shareOpen = $state(false), error = $state(''), busy = $state(false), reviewOpen = $state(false), recoveryOpen = $state(false);
+	let shareOpen = $state(false), error = $state(''), unexplained = $state(false), busy = $state(false), reviewOpen = $state(false), recoveryOpen = $state(false);
 	let moreAnchor = $state<HTMLElement | null>(null), moreOpen = $state(false);
 	let handoff = $state<ArtifactHandoff>();
 	let mode = $state<'snapshot' | 'live'>(initialShare || 'live'), recipient = $state(''), recipientRole = $state<Role>('editor');
@@ -118,9 +118,11 @@
 		if (busy) return;
 		busy = true;
 		error = '';
-		try { await fn(); } catch (e) { if (alive) error = say(e); }
+		try { await fn(); } catch (e) { if (alive) stop(e); }
 		finally { if (alive) busy = false; }
 	}
+	/** A sentence of our own says what to do next. After anything else it helps to hear that nothing is lost. */
+	function stop(e: unknown) { unexplained = !(e instanceof Said); error = say(e); }
 	function say(e: unknown): string {
 		// What the session itself ran into has its own words in the notice.
 		if (e === $sessionState.error) return '';
@@ -234,7 +236,7 @@
 	function stageReview() {
 		try {
 			session.stageDraft(draftId, { kind: 'review', text: comment, context: { proposal, suggestion, ...(suggestion && wordingStart !== null ? { wordingStart, wordingClash } : {}), reviewId, anchor: reviewAnchor, parentId: replyTo }, updatedAt: Date.now() });
-		} catch (e) { error = say(e); }
+		} catch (e) { stop(e); }
 	}
 	function changeComment(value: string) {
 		if (!comment && !proposal && !replyTo) reviewAnchor = selectionAnchor;
@@ -322,7 +324,7 @@
 		catch (e) { throw e instanceof WorkspaceError && e.status === 409 ? new Said($_('office.comments.outdated')) : e; }
 	}
 	function restoreReview(id: string, draft: PrivateDraft) {
-		if (comment || proposal) { error = $_('office.drafts.one_at_a_time'); return; }
+		if (comment || proposal) { stop(new Said($_('office.drafts.one_at_a_time'))); return; }
 		draftId = id;
 		comment = draft.text;
 		proposal = typeof draft.context.proposal === 'string' ? draft.context.proposal : '';
@@ -336,7 +338,7 @@
 		recoveryOpen = false;
 	}
 	function reply(item: Review) {
-		if (comment || proposal) { error = $_('office.drafts.before_reply'); return; }
+		if (comment || proposal) { stop(new Said($_('office.drafts.before_reply'))); return; }
 		replyTo = item.id;
 		reviewAnchor = item.anchor;
 		reviewOpen = true;
@@ -498,10 +500,13 @@
 <section class="wabi-workspace" aria-label={$_('office.frame.tool_editor', { values: { tool: toolName } })} bind:this={root}>
 	{#if error || trouble}
 		<Notice class="workspace-notice" tone={!error && trouble === 'later' ? 'warn' : 'danger'} title={error || troubleTitle} error={error ? undefined : $sessionState.error}
-			text={error ? $_('office.trouble.kept') : trouble === 'refused' && cause ? cause : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
+			ondismiss={error ? () => (error = '') : undefined} dismissLabel={$_('common.dismiss')}
+			text={error ? (unexplained || trouble ? $_('office.trouble.kept') : undefined) : trouble === 'refused' && cause ? cause : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
 			{#snippet actions()}
-				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>{$_('common.retry')}</button>
-				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>{$_('office.trouble.export')}</button>
+				{#if trouble || unexplained}
+					<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>{$_('common.retry')}</button>
+					<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>{$_('office.trouble.export')}</button>
+				{/if}
 			{/snippet}
 		</Notice>
 	{:else if frozen}

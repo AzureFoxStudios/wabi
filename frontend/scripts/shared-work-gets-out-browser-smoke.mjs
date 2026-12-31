@@ -102,6 +102,7 @@ try {
 	await everywhere(a, 'outdated', async (language) => {
 		await a.locator('.workspace-review').first().getByRole('button', { name: words[language].office.comments.apply, exact: true }).click();
 		await a.getByText(words[language].office.comments.outdated).first().waitFor();
+		assert.equal(await a.locator('.workspace-notice').getByText(words[language].common.retry, { exact: true }).count(), 0, 'there is nothing to retry');
 	});
 	await a.locator('.workspace-review').last().getByRole('button', { name: 'Apply', exact: true }).click();
 	await arrives(b, 'bring two bags');

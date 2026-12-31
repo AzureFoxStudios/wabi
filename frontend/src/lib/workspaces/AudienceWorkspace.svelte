@@ -37,7 +37,7 @@
 	type State = AudienceState & { artifactId?: string | null; controllerLost?: boolean; questions?: Question[]; mayAsk?: boolean };
 	const HEADER_OWNER = 'presentation-room';
 	let scope = $state<Scope | null>(null), sessionId = $state(''), presentationState = $state<State | null>(null), slides = $state<AudienceSlide[]>([]);
-	let follow = $state(true), independentId = $state(''), error = $state(''), unreached = false, errorDetail = $state<unknown>(null), busy = $state(false), address = $state('');
+	let follow = $state(true), independentId = $state(''), error = $state(''), unreached = $state(false), errorDetail = $state<unknown>(null), busy = $state(false), address = $state('');
 	let panel = $state<HTMLDivElement>(), root = $state<HTMLElement>(), slideFrame = $state<HTMLDivElement>();
 	let timer: ReturnType<typeof setTimeout> | undefined, beatTimer: ReturnType<typeof setInterval> | undefined, clock: ReturnType<typeof setInterval> | undefined;
 	let abort = new AbortController(), disposed = false, loading = false, epoch = 0, previous: unknown, unsubscribe = () => {}, beatBusy = false, lastBeat = 0;
@@ -353,7 +353,7 @@
 
 <section class="wabi-workspace room" bind:this={root} aria-label={$_('audience_ws.title')}>
 	{#if error}
-		<Notice class="present-notice" title={error} text={slides.length ? $_('audience_ws.still') : unreached ? $_('audience_ws.check_link') : undefined} error={errorDetail} ondismiss={() => (error = '')} dismissLabel={$_('common.dismiss')}>
+		<Notice class="present-notice" title={error} text={!unreached || presenter ? undefined : $_(slides.length ? 'audience_ws.still' : 'audience_ws.check_link')} error={errorDetail} ondismiss={() => (error = '')} dismissLabel={$_('common.dismiss')}>
 			{#snippet actions()}{#if sessionId && unreached}<button type="button" class="w-btn w-btn--sm" onclick={() => void refresh()}>{$_('audience_ws.reconnect')}</button>{/if}{/snippet}
 		</Notice>
 	{/if}
