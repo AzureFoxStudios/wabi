@@ -13,8 +13,14 @@ async function everywhere(page, name, look) {
 		await look(language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
 			await app.resize(page, viewport);
+			await page.waitForTimeout(800); // the panel at the side slides back after a phone's width
 			await app.picture(page, `${name}-${language}${size}`);
-			const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+			// What sticks out of its place is cut off without a scroll bar, so that counts too.
+			const over = await page.evaluate((desk) => {
+				let most = document.documentElement.scrollWidth - innerWidth;
+				for (let box = document.querySelector('.room'); desk && box; box = box.parentElement) most = Math.max(most, box.scrollWidth - box.clientWidth);
+				return most;
+			}, !size);
 			assert(over <= 0, `${name} ${language}${size} is ${over}px too wide`);
 		}
 		await page.setViewportSize({ width: 1280, height: 900 });
