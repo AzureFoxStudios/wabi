@@ -24,7 +24,7 @@ Object.defineProperty(globalThis, 'document', { value: {}, configurable: true })
 
 const running = { ...await import('./serverUrl') };
 const { getConfiguredServerUrl, setConfiguredServerUrl } = running;
-const { areTunnelAndUsualAddress, isCurrentTailcatProxy, rememberTailcatConnection, recoverStoppedTailcatConnection, restoreTailcatConnection } =
+const { areTunnelAndUsualAddress, isCurrentTailcatProxy, rememberTailcatConnection, recoverStoppedTailcatConnection, rememberNextServer, restoreTailcatConnection } =
 	await import('./tailcatConnection');
 /** The app starts again: a window decides its server once, and the last one's choice for itself is gone. */
 async function restarted() {
@@ -97,6 +97,25 @@ test('a stale marker cannot move a different selected server', async () => {
 	expect(restoreTailcatConnection()).toBe(true);
 	expect(getConfiguredServerUrl()).toBe('https://site-b.example');
 	expect(() => rememberTailcatConnection('https://site-a.example', 'http://evil.example')).toThrow();
+});
+
+test('whoever goes to another server from private access starts there next time', async () => {
+	rememberTailcatConnection('https://site-a.example', 'http://127.0.0.1:41007');
+	setConfiguredServerUrl('http://127.0.0.1:41007', false);
+	expect(rememberNextServer()).toBe(true);
+	setConfiguredServerUrl('https://site-b.example', rememberNextServer());
+	const app = await restarted();
+	expect(app.getConfiguredServerUrl()).toBe('https://site-b.example');
+	expect(await app.recoverStoppedTailcatConnection(async () => ({ connected: false, proxyPort: null }))).toBe(false);
+});
+
+test('turning private access off on another server makes that one the start again', () => {
+	rememberTailcatConnection('https://site-a.example', 'http://127.0.0.1:41008');
+	setConfiguredServerUrl('https://site-b.example', false);
+	expect(restoreTailcatConnection()).toBe(true);
+	expect(getConfiguredServerUrl()).toBe('https://site-b.example');
+	expect(localStorage.getItem('wabi.nextWindow.serverUrl')).toBe('https://site-b.example');
+	expect(localStorage.getItem('wabi.tailcat.proxyUrl')).toBeNull();
 });
 
 test('a reused proxy port cannot inherit a legacy unscoped bearer token', () => {

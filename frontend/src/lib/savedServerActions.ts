@@ -14,7 +14,7 @@ import { goToServerOnLoad, leavingFor, normalizeServerUrl, resolveServerUrl, sta
 import { setPendingChannelNavigation } from './pendingServerNavigation';
 import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersState, currentSavedServer, buildStateRailItems } from './savedServerStore';
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
-import { areTunnelAndUsualAddress } from './tailcatConnection';
+import { areTunnelAndUsualAddress, rememberNextServer } from './tailcatConnection';
 import { injectNeutralBranding } from './components/loginHelpers';
 import { homePath, isOpeningPage } from './place';
 
@@ -292,7 +292,7 @@ export function switchToSavedServer(url: string, onlyHere = false): void {
 		if (request !== switchRequest) return;
 		// Only the choice goes along, never a sign-in.
 		if (fromUrl && areTunnelAndUsualAddress(fromUrl, normalizedUrl)) carryPresence(fromUrl, normalizedUrl);
-		goToServerOnLoad(normalizedUrl, onlyHere);
+		goToServerOnLoad(normalizedUrl, onlyHere, rememberNextServer());
 		recordSuccessfulServerConnection({ url: normalizedUrl });
 		enterCommunityApp();
 	})();
