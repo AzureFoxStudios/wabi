@@ -1,6 +1,10 @@
 import { refusedOnPhone } from '$lib/refusedOnPhone';
 
+import { isWebKitGtk } from '$lib/mediaCapabilities';
+import { OggRecorder, type SoundRecorder } from './oggRecorder';
+
 const MAX_DURATION = 300;
+const BITS_PER_SECOND = 32000;
 const MIME_TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'];
 
 export type RecordingState = 'idle' | 'recording' | 'stopped' | 'preview';
@@ -15,11 +19,10 @@ export interface RecorderEngine {
 	permissionDenied: boolean;
 }
 
-export function getSupportedMimeType(): string {
-	for (const mimeType of MIME_TYPES) {
-		if (MediaRecorder.isTypeSupported(mimeType)) return mimeType;
-	}
-	return 'audio/webm';
+/** Records sound: the engine's own recorder, or ours where it has none that works. */
+export function soundRecorder(stream: MediaStream): SoundRecorder {
+	const mimeType = isWebKitGtk() || typeof MediaRecorder === 'undefined' ? undefined : MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
+	return mimeType ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: BITS_PER_SECOND }) : new OggRecorder(stream, BITS_PER_SECOND);
 }
 
 export function formatTime(seconds: number): string {
@@ -66,9 +69,9 @@ function stopVisualization() {
 	analyser = null;
 }
 
-export async function startRecording(opts: StartRecordingOpts): Promise<{ stream: MediaStream | null; recorder: MediaRecorder | null }> {
+export async function startRecording(opts: StartRecordingOpts): Promise<{ stream: MediaStream | null; recorder: SoundRecorder | null }> {
 	let stream: MediaStream | null = null;
-	let recorder: MediaRecorder | null = null;
+	let recorder: SoundRecorder | null = null;
 	try {
 		stream = await navigator.mediaDevices.getUserMedia({
 			audio: {
@@ -76,8 +79,7 @@ export async function startRecording(opts: StartRecordingOpts): Promise<{ stream
 				echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000
 			}
 		});
-		const mimeType = getSupportedMimeType();
-		recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 });
+		recorder = soundRecorder(stream);
 		const chunks: Blob[] = [];
 		recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
 		const source = stream;
@@ -92,7 +94,7 @@ export async function startRecording(opts: StartRecordingOpts): Promise<{ stream
 			const url = URL.createObjectURL(blob);
 			opts.onComplete(blob, url);
 		};
-		recorder.start(100);
+		await recorder.start(100);
 		opts.onStateChange('recording');
 		let duration = 0;
 		timerInterval = window.setInterval(() => {
@@ -115,6 +117,7 @@ export async function startRecording(opts: StartRecordingOpts): Promise<{ stream
 			}, 50);
 		} catch { /* visualization optional */ }
 	} catch (err) {
+		stream?.getTracks().forEach((track) => track.stop());
 		let error = opts.t('audio.errors.start_failed');
 		let permissionDenied = false;
 		if (err instanceof Error) {
@@ -126,11 +129,11 @@ export async function startRecording(opts: StartRecordingOpts): Promise<{ stream
 	return { stream, recorder };
 }
 
-export function stopRecording(recorder: MediaRecorder | null, state: RecordingState): void {
+export function stopRecording(recorder: SoundRecorder | null, state: RecordingState): void {
 	if (recorder && state === 'recording') recorder.stop();
 }
 
-export function stopAll(stream: MediaStream | null, recorder: MediaRecorder | null, audioUrl: string | null): void {
+export function stopAll(stream: MediaStream | null, recorder: SoundRecorder | null, audioUrl: string | null): void {
 	stopTimer();
 	stopVisualization();
 	if (stream) { stream.getTracks().forEach((track) => track.stop()); }

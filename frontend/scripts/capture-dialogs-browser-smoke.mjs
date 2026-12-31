@@ -1,5 +1,6 @@
 // The voice recorder and the camera, with Chromium's fake devices: the microphone and the camera are
-// on only while something is being recorded or framed, and a cancelled take never comes back.
+// on only while something is being recorded or framed, and a cancelled take never comes back. The
+// recorder once more as the Linux app has it, whose engine cannot record sound by itself.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +29,7 @@ window.live = () => window.tracks.filter((track) => track.readyState === 'live')
 window.sent = [];
 const which = writable('');
 window.show = (name) => which.set(name);
-mount(Host, { target: document.body, props: { which, sent: (blob) => window.sent.push(blob.size) } });
+mount(Host, { target: document.body, props: { which, sent: (blob) => window.sent.push(blob) } });
 window.ready = true;
 `;
 const host = `
@@ -61,9 +62,18 @@ const plugin = {
 	}
 };
 
+/** Vite packs the libraries again when it finds one late, and what this page has loaded by then is no longer there: another visit. */
+async function open(page, url) {
+	for (let visit = 1; ; visit += 1) {
+		await page.goto(url);
+		if (await page.waitForFunction(() => window.ready, null, { timeout: 30_000 }).then(() => true, () => false)) return;
+		assert.ok(visit < 3, 'the page never got ready');
+	}
+}
+
 let browser, vite;
 try {
-	vite = await createServer({ root, configFile: false, cacheDir: `${scratch}/vite-cache`, resolve: { alias: { $lib: `${root}src/lib` } }, plugins: [plugin, svelte({ configFile: false })], server: { host: '127.0.0.1', port: 0, open: false } });
+	vite = await createServer({ root, configFile: false, cacheDir: `${scratch}/vite-cache`, resolve: { alias: { $lib: `${root}src/lib` } }, optimizeDeps: { include: ['opus-recorder'] }, plugins: [plugin, svelte({ configFile: false })], server: { host: '127.0.0.1', port: 0, open: false } });
 	await vite.listen();
 	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 	const page = await browser.newPage({ viewport: { width: 1000, height: 760 } });
@@ -83,8 +93,7 @@ try {
 	page.setDefaultTimeout(10_000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', (error) => errors.push(error.message));
-	await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/capture`);
-	await page.waitForFunction(() => window.ready, null, { timeout: 90_000 });
+	await open(page, `http://127.0.0.1:${vite.httpServer.address().port}/capture`);
 	const show = (name) => page.evaluate((next) => window.show(next), name);
 	const live = () => page.evaluate(() => window.live());
 	const button = (name) => page.getByRole('button', { name, exact: true });
@@ -143,7 +152,36 @@ try {
 	assert.equal((await page.evaluate(() => window.sent)).length, 2);
 	assert.equal(await live(), 0);
 	assert.deepEqual(errors, []);
-	console.log('PASS capture dialogs: devices on only while in use, cancelled takes stay gone');
+
+	const linux = await browser.newPage({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15' });
+	await linux.addInitScript(() => {
+		window.MediaRecorder = class {
+			static isTypeSupported(type) { return type === 'audio/mp4'; }
+			state = 'inactive';
+			start() { this.state = 'recording'; }
+			stop() { this.state = 'inactive'; this.onstop?.(); } // and not one piece of sound, as measured on Mint
+		};
+	});
+	linux.setDefaultTimeout(10_000);
+	linux.on('pageerror', (error) => errors.push(error.message));
+	await open(linux, page.url());
+	const press = (name) => linux.getByRole('button', { name, exact: true }).click();
+	await linux.evaluate(() => window.show('audio')); await linux.getByRole('button', { name: 'Stop', exact: true }).waitFor();
+	await linux.waitForTimeout(2000);
+	await press('Stop'); await press('Send');
+	const take = await linux.evaluate(async () => {
+		const [file] = window.sent, sound = await new AudioContext().decodeAudioData(await file.arrayBuffer());
+		return { type: file.type.split(';')[0], seconds: sound.duration, loudest: Math.max(...sound.getChannelData(0)), microphones: window.live() };
+	});
+	assert.equal(take.type, 'audio/ogg');
+	assert.ok(take.seconds > 1.5 && take.seconds < 4, `two seconds of sound, not ${take.seconds}`);
+	assert.ok(take.loudest > 0.01, 'and something can be heard on it');
+	assert.equal(take.microphones, 0, 'the microphone is off afterwards');
+	await linux.evaluate(() => window.show('audio')); await linux.waitForFunction(() => window.live() === 1);
+	await linux.evaluate(() => window.show('')); await linux.waitForTimeout(1200);
+	assert.equal(await linux.evaluate(() => window.live()), 0, 'closed while it was getting ready: the microphone is off');
+	assert.deepEqual(errors, []);
+	console.log('PASS capture dialogs: devices on only while in use, cancelled takes stay gone, the Linux app records');
 } finally {
 	await browser?.close();
 	await vite?.close();

@@ -11,6 +11,7 @@
     formatTime,
     type RecordingState
   } from './audioRecorderEngine';
+  import type { SoundRecorder } from './oggRecorder';
   import BaseModal from './BaseModal.svelte';
   import Notice from './ui/Notice.svelte';
   import Select from './ui/Select.svelte';
@@ -23,7 +24,7 @@
 
   let state: RecordingState = 'idle';
   let stream: MediaStream | null = null;
-  let recorder: MediaRecorder | null = null;
+  let recorder: SoundRecorder | null = null;
   let duration = 0;
   let audioBlob: Blob | null = null;
   let audioUrl: string | null = null;
