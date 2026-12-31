@@ -682,7 +682,7 @@ try {
 		await tab.goto(link);
 		await viewer(tab).waitFor();
 		assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
-		assert.deepEqual(await tab.evaluate(() => ['wabi.serverUrl', 'wabi.nextWindow.serverUrl'].map((key) => localStorage.getItem(key))), ['http://127.0.0.1:9', 'http://127.0.0.1:9']);
+		assert.deepEqual(await tab.evaluate(() => ['wabi.serverUrl', 'wabi.nextWindow.serverUrl', 'wabi.nextWindow.remember'].map((key) => localStorage.getItem(key))), ['http://127.0.0.1:9', null, null]);
 		// This tab stays there, also after a reload.
 		await tab.reload();
 		await tab.locator('.main-content .chat-surface').first().waitFor();
