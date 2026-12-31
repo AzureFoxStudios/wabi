@@ -36,6 +36,7 @@ pub mod domain_modules;
 pub mod downtime;
 pub mod config;
 pub mod community_roster;
+pub mod community_path;
 pub mod community_setup;
 pub mod device_proof;
 pub mod error;
