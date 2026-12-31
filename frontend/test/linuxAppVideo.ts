@@ -29,17 +29,19 @@ export class LinuxAppVideo {
 	async play(): Promise<void> {}
 }
 
+type MadeUpTrack = { kind: string; id: string; stop(): void };
+const madeUpTrack = (id: string): MadeUpTrack => ({ kind: id === 'microphone' ? 'audio' : 'video', id, stop() {} });
 /** `new MadeUpStream('camera', 'microphone')`: a track for every word, sound where the word is `microphone`. */
 export class MadeUpStream {
-	private tracks: { kind: string; id: string }[];
-	constructor(...tracks: (string | { kind: string; id: string }[])[]) {
-		this.tracks = tracks.flatMap((one) => (typeof one === 'string' ? [{ kind: one === 'microphone' ? 'audio' : 'video', id: one }] : one));
+	private tracks: MadeUpTrack[];
+	constructor(...tracks: (string | MadeUpTrack[])[]) {
+		this.tracks = tracks.flatMap((one) => (typeof one === 'string' ? [madeUpTrack(one)] : one));
 	}
 	getTracks() { return [...this.tracks]; }
 	getAudioTracks() { return this.tracks.filter(({ kind }) => kind === 'audio'); }
 	getVideoTracks() { return this.tracks.filter(({ kind }) => kind === 'video'); }
 	/** Another camera in the same stream. */
-	swap(id: string) { this.tracks = [...this.getAudioTracks(), { kind: 'video', id }]; }
+	swap(id: string) { this.tracks = [...this.getAudioTracks(), madeUpTrack(id)]; }
 }
 
 const LINUX_APP = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15';
