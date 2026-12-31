@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { aMoment, inBrowser, LinuxAppVideo } from '../../test/linuxAppVideo';
 import type { PictureSender as Sender, PictureSenderHost } from './pictureSender';
 import type { WabidbMediaEnvelope } from './pictureWire';
 import { STEPS, type PictureKind } from './pictureBrake';
@@ -171,3 +172,12 @@ test('a phone held upright keeps its shape, and a small picture is not blown up'
 	expect(upright.width * upright.height).toBeLessThanOrEqual(step.width * step.height * 1.02);
 	expect(sizeFor(step, 320, 240)).toEqual({ width: 320, height: 240 });
 });
+
+test('the hidden video that reads the camera gets its pictures in the Linux app too', () => inBrowser('the Linux app', async () => {
+	const video = new LinuxAppVideo(), create = document.createElement;
+	document.createElement = ((name: string) => (name === 'video' ? video : create.call(document, name))) as typeof create;
+	try { await sender('camera'); } finally { document.createElement = create; }
+	await aMoment();
+	expect(video.players.map(({ awake }) => awake)).toEqual([true]);
+	expect(video.muted).toBe(true); // or whoever shares a camera with sound hears themselves
+}));
