@@ -24,11 +24,13 @@ const server = await emptyServer({
 const { port } = new URL(server.origin), api = apiOf(server.origin);
 // On 127.0.0.1 the app keeps no offline copy, so it gets a made-up name that the browser treats as secure.
 const host = 'wabi.example.org', origin = `http://${host}`, place = `${origin}/test`;
+// An invitation needs https or an address at home, so the invited come by this one.
+const home = '192.168.77.7';
 // Nothing here may leave this machine, so a proxy for the outside world is not handed on.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/proxy/i.test(name)));
 // The whole browser, not the slim one Playwright takes by itself: only this one keeps a service worker here.
 const own = process.env.WABI_SMOKE_CHROMIUM_PATH;
-const browser = await chromium.launch({ env, ...(own ? { executablePath: own } : { channel: 'chromium' }), args: ['--no-proxy-server', `--host-resolver-rules=MAP ${host} 127.0.0.1:${port}`, `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
+const browser = await chromium.launch({ env, ...(own ? { executablePath: own } : { channel: 'chromium' }), args: ['--no-proxy-server', `--host-resolver-rules=MAP ${host} 127.0.0.1:${port}, MAP ${home} 127.0.0.1:${port}`, `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
 const WIDE = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
 const broken = [];
 
@@ -105,15 +107,15 @@ try {
 	// ---- a friend with an invitation, opened directly or typed on the opening page: it leads into the community
 	for (const typed of [false, true]) {
 		const { body } = await api('/invites', { token: owner.token, body: { expiresInHours: 1 } });
-		const link = `${origin}/join#invite=${body.token}`;
+		const link = `http://${home}/join#invite=${body.token}`;
 		const { context, page } = await device({ viewport: PHONE });
-		await page.goto(typed ? origin : link);
+		await page.goto(typed ? `http://${home}` : link);
 		if (typed) await type(page, link);
 		await page.locator('#new-name').fill(typed ? 'Mia' : 'Noa');
 		await page.locator('#new-password').fill('Made-up-words-2027!');
 		await page.getByRole('button', { name: 'Join', exact: true }).click();
 		await page.locator('.composer__input').waitFor({ timeout: 60_000 });
-		assert.equal(page.url(), place);
+		assert.equal(page.url(), `http://${home}/test`);
 		await context.close();
 	}
 

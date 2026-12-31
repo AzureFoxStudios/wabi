@@ -38,6 +38,11 @@
       "reason": "The browser check maps this example address to 127.0.0.1. An invitation over plain http only counts on a home network's own address, so a documentation range would be refused. No real host."
     },
     {
+      "path": "frontend/scripts/opening-page-browser-smoke.mjs",
+      "values": ["192.168.77.7"],
+      "reason": "A made-up home address that the browser of this check resolves to the machine itself. No real host."
+    },
+    {
       "path": "frontend/scripts/owner-reminder-browser-smoke.mjs",
       "values": ["192.168.77.7"],
       "reason": "A made-up home address that the browser of this check resolves to the machine itself. No real host."
