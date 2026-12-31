@@ -244,8 +244,9 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		if (!targetAlbum) ctx.onAlbumMade?.(album);
 		const wish = JSON.stringify([messageInput, markAsSpoiler]);
 		const lies = (one: Up) => one.albums.get(album.id) === wish;
-		// When all of them lie there already, no other answer says that the album was deleted meanwhile.
-		if (targetAlbum && up.every(lies)) await listMediaAlbumItems(getAuthToken() ?? authToken, album.id);
+		// When all of them lie there already, no other answer says that the album was deleted meanwhile. Without
+		// an answer the message goes on: it can wait for the connection.
+		if (targetAlbum && up.every(lies)) await listMediaAlbumItems(getAuthToken() ?? authToken, album.id).catch((error) => { if (answered(error)) throw error; });
 		for (const [i, one] of up.entries()) {
 			assertCurrent();
 			if (lies(one)) continue;

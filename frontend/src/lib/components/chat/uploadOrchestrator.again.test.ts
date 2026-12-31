@@ -245,6 +245,10 @@ describe('the album of pictures that did not get through at once', () => {
 		const again = { ...summer, targetAlbum: made[0] };
 		await press(again);
 		expect(asked).toEqual(['look']);
+		// Nobody can look: the message still goes, and waits for the connection if it has to.
+		dead = new Set(['look']);
+		expect((await press(again)).options.files).toHaveLength(3);
+		dead.clear();
 		albums = [];
 		expect(albumIsGone(await press(again).then(() => null, (error) => error))).toBe(true);
 	});
