@@ -16,9 +16,11 @@ Built on `arena/e0f99b41-wabi` (branched from `4656514`). Draft pull request, no
 | The stage | The chosen server: its picture large, its name, the role tag from the permissions Discord shared, a way to open it in Discord, and the panel that says what this companion never does |
 | **Back to Wabi** | Puts the project, the tab and the scroll position back exactly as they were |
 
-The rail is offered as soon as the server has answered about Discord, whether or not it has a
-Discord application. A server without one still has the screen that says so and the browser link
-that always works.
+The rail is offered when this server has a Discord application, or when this person's account is
+already linked — so a server that drops its credentials does not take somebody's own record away
+from them. A server that never set Discord up shows no tile at all: nobody is handed a door to a
+companion that is not there. A guest is never offered one either, because the status call is
+refused and no answer arrives.
 
 Wabi's own sidebar is *replaced*, never duplicated: the same `.channel-sidebar` shell, the same
 masthead row, the same list, drawn from Discord's answer instead of the room list. The project
@@ -135,7 +137,9 @@ Every address the page can open is `https://discord.com/…`; the render checks 
 
 | State | What the person gets |
 |---|---|
-| No credentials on the server | "Discord is not set up on this server", the three lines an owner has to set, the redirect address, and **Open Discord in a new tab** |
+| Credentials removed after a link | The account is still `linked`: its servers, and **Manage connection**, so the record can be taken away. The rail stays until it is |
+| A server that never added Discord | No tile in the rail; nothing changes for anybody |
+| No credentials behind an opened companion | "Discord is not set up on this server", the three lines an owner has to set, the redirect address, and **Open Discord in a new tab** |
 | Signed in, not connected | "Connect your Discord account", what will be read, and the button |
 | Closing the Discord window | "Finishing in Discord" with **I finished in Discord**, which asks the server again |
 | The server cannot be reached | "This server did not answer. Try again in a moment." and **Try again** |

@@ -7,6 +7,7 @@
  * recorded in `docs/testing/DISCORD_COMPANION_2026-12-31.md`.
  */
 import { beforeEach, expect, test } from 'bun:test';
+import { get } from 'svelte/store';
 import { registerSvelteServerPlugin } from '../../../test/svelteServerPlugin';
 
 registerSvelteServerPlugin();
@@ -67,6 +68,17 @@ test('a server that has not set Discord up says so, and still offers the browser
 	expect(shown).not.toContain('Connect Discord');
 	expect(workspace()).toContain('WABI_DISCORD_CLIENT_ID');
 	expect(workspace()).toContain('https://wabi.example/api/discord/link/callback');
+});
+
+test('a link outlives the credentials of the server it was made on', () => {
+	// A server that drops its Discord application does not take somebody's own record away: the
+	// rail still says the account is connected, the list is still there, and the way out with it.
+	ready({ configured: false, linked: true, account: { id: '1047291038472619999', username: 'mira', globalName: 'Mira', avatarUrl: null }, guilds });
+	expect(get(companion.discordRailState)).toBe('linked');
+	const shown = sidebar();
+	expect(shown).toContain('AI Game Jam');
+	expect(shown).not.toContain('Discord is not set up on this server');
+	expect(workspace()).not.toContain('WABI_DISCORD_CLIENT_ID');
 });
 
 test('a server with no connection asks for one and says what is read', () => {

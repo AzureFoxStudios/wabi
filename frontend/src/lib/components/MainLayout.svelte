@@ -577,10 +577,13 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	const SERVER_RAIL_WIDTH = 84;
 	// The rail is the saved-servers rail; it appears with a second saved server, and beside one
 	// when this server offers the Discord companion (its tile lives there too).
-	// Offered once the server has answered, whether or not it has a Discord application: a
-	// server without one still has the screen that says so and the browser links that work.
-	// A guest gets no answer (the call is refused), so a guest is never offered a rail tile.
-	$: discordRailOffered = $discordConnection.phase === 'ready';
+	// Offered when this server has a Discord application, or when this account already has a link, so
+	// that a server which lost its credentials does not hide somebody's own record from them. A
+	// server that never set Discord up gets no tile at all, and a guest never does: the status call
+	// is refused, so no answer arrives.
+	$: discordRailOffered =
+		$discordConnection.phase === 'ready' &&
+		($discordConnection.status?.configured === true || $discordConnection.status?.linked === true);
 	$: desktopServerRailVisible =
 		!$layoutStore.isMobile &&
 		$layoutStore.channelSidebarWidth > 0 &&

@@ -11,20 +11,40 @@ Branch `arena/e0f99b41-wabi`, branched from `4656514`.
 
 | Command | Result |
 |---|---|
-| `bun test src/lib/discord` | **38 pass, 0 fail**, 125 expectations, 3 files |
+| `bun test src/lib/discord` | **39 pass, 0 fail**, 129 expectations, 3 files |
 | `bun test src/lib/discord/discordLinks.test.ts` | 18 pass — snowflakes, picture hosts, permission bits, the order, the normaliser |
-| `bun test src/lib/discord/discordScreens.render.test.ts` | 11 pass — the real `DiscordSidebar.svelte` and `DiscordWorkspace.svelte`, server-rendered, in each state |
+| `bun test src/lib/discord/discordScreens.render.test.ts` | 12 pass — the real `DiscordSidebar.svelte` and `DiscordWorkspace.svelte`, server-rendered, in each state |
 | `bun test src/lib/discord/discordCompanion.test.ts` | 9 pass — the five actions against a fake transport |
 | `bun test src/lib/workspaceNavigation.test.ts` | **236 pass** — Wabi's own project/tab/scroll navigation, unchanged |
 | `node scripts/check-i18n.mjs` | **OK** in `es` and `th`, "All locale files match base keys" (74 `discord.*` keys in each) |
 | `bun run check` (svelte-check, 6 GB heap) | **0 errors**, 65 warnings — all of them pre-existing unused-export and deprecation warnings in files this branch does not touch. The first run found 9 real errors in three of these files (a missing `DiscordGuild` import and a type read through a runtime import); all nine are fixed |
 | Vite dev server, every touched module | HTTP 200 with no compile error (see the list below) |
-| `core/crates/wabi-server/src/api/discord.rs` | **not compiled** — no Rust toolchain on this machine. Parsed with a Rust grammar (0 error nodes), written against `api/steam.rs`'s patterns, and carries 15 unit tests that have not been run |
+| `core/crates/wabi-server/src/api/discord.rs` | **not compiled here** — no Rust toolchain on this machine. Parsed with a Rust grammar (0 error nodes) and written against `api/steam.rs`'s patterns; it does compile on CI (below), but carries 15 unit tests that have not been run yet |
 
 Every module this branch touches, fetched from the running dev server and compiled without error:
 `src/lib/components/DiscordSidebar.svelte`, `DiscordWorkspace.svelte`, `MainLayout.svelte`,
 `ServerRail.svelte`, `RightStubStrip.svelte`, `src/lib/discord/discordCompanion.ts`,
 `discordApi.ts`, `discordLinks.ts`.
+
+### On GitHub, for this branch
+
+The two workflows that gate a pull request ran on `a0d3020`:
+
+| Job | Result |
+|---|---|
+| `frontend-checks` | **pass**, 4m10s — the whole unit suite as CI runs it (`bun test --isolate src/lib`, these 39 checks among them), the static build, the first-visit size limit, the PWA smoke and `svelte-check` |
+| `build-server` | **pass**, 9m39s — `cargo build --locked --release -p wabi-server`, so `core/crates/wabi-server/src/api/discord.rs` **does compile** |
+| `change-note` | pass |
+| `Build the app and a disposable Authority` | pass |
+
+The first run of `frontend-checks` failed, on two repository guards this work had broken, and both
+are fixed: the right-rail guard finds the children of `.chat-stack` by its literal opening tag (that
+tag keeps its first line), and the tunnel guard names every way a page is navigated (Discord's own
+sign-in address is now one of the listed, explained ways). Afterwards: first visit 412 kB of 430,
+"app after sign-in, on top" 687 kB of 720, checked locally against the same script CI runs.
+
+Not yet green when this was written: `test` (`cargo test --workspace`, which would run the module's 15
+unit tests for the first time), `scripts` and one browser smoke ("Role reactions"), all re-running.
 
 ## The states that were rendered
 
@@ -41,6 +61,7 @@ what a person reads and where a door leads:
 | Finishing in Discord | "Finishing in Discord", **I finished in Discord** |
 | Could not be loaded | "This server could not be loaded", **Try again** |
 | Connected, no servers | "No servers yet", with how to refresh |
+| Connected, and the server's own credentials gone | Still the person's list and **Manage connection**, never "not set up": a record outlives the application it was made with |
 | A server that is gone | The list falls back to the first server instead of opening a missing one |
 
 Two behaviours are pinned because they are the point of the feature:
@@ -62,9 +83,9 @@ Two behaviours are pinned because they are the point of the feature:
 - **The whole-repository type check as the CI runs it.** It was run here with
   `NODE_OPTIONS=--max-old-space-size=6144` and finished with 0 errors; on the default heap it runs
   out of memory before printing anything, which is a property of this machine, not of the change.
-- **The Rust build.** No `cargo` on this machine, so `discord.rs` has never been compiled. It is
-  parsed clean by a Rust grammar and reviewed against `steam.rs`, `error.rs`, `auth_extractor.rs`
-  and `sidecar_store.rs`, but the first real build will be the first real type check.
+- **The Rust module's own tests.** It compiles on CI (`build-server`, release build of `wabi-server`),
+  but no `cargo` exists on this machine, so its 15 unit tests have never been run and its first
+  `cargo test` is still to come.
 - **Pixels.** No browser engine: no screenshot of the rail, the list or the stage. Colours, spacing
   and the phone rules are read from `discord-companion.css` and from Wabi's own variables, and the
   markup is the real one, but nobody has looked at it. What a person can do instead: run the dev
@@ -104,8 +125,10 @@ reachable in a development build.
 
 **Verified**
 
-- The rail tile appears for a signed-in person once the server answers, including on a server with
-  no Discord application, and never for a guest (the status call is refused, so there is no tile).
+- The rail tile appears when this server has a Discord application, or when this account already has
+  a link — a server that drops its credentials keeps showing the person their own record, with the
+  way to take it away — and never appears for a guest (the status call is refused, so there is no
+  tile) or on a server that never set Discord up.
 - Choosing Discord replaces Wabi's sidebar with the Discord list; **Back to Wabi** returns without a
   reload, so the project, the tab and the scroll position are the ones that were there. Wabi's
   `.chat-stack` stays mounted, `inert` and `aria-hidden` while Discord owns the stage; the right
@@ -123,7 +146,7 @@ reachable in a development build.
 
 - A live sign-in at Discord (no browser here), and therefore the exact redirect behaviour in the
   desktop app and on a server behind a proxy.
-- That the Rust module compiles and its 15 tests pass (no toolchain here).
+- That the Rust module's 15 unit tests pass (it compiles on CI; the tests have not run).
 - Any pixel: no screenshot exists of this work.
 - Voice: out of scope by design — the companion shows a server's card and never hosts a call, so
   there is nothing to verify. Discord's own app is where voice stays.

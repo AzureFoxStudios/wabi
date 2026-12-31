@@ -66,8 +66,11 @@ export const selectedDiscordGuild = derived([discordGuilds, selectedDiscordGuild
  */
 export const discordRailState = derived(discordConnection, (connection) => {
 	if (connection.phase === 'ready' && connection.status) {
+		// A record outlives the server's credentials: someone whose server lost its Discord
+		// application can still open this and take their own link away.
+		if (connection.status.linked) return 'linked' as const;
 		if (!connection.status.configured) return 'not-configured' as const;
-		return connection.status.linked ? ('linked' as const) : ('disconnected' as const);
+		return 'disconnected' as const;
 	}
 	return connection.phase === 'error' ? ('error' as const) : ('unknown' as const);
 });

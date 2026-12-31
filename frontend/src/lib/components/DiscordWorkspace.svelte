@@ -122,7 +122,7 @@
 				<p>{$_(errorKey ?? 'discord.error_failed')}</p>
 				<button type="button" class="w-btn w-btn--sm" onclick={() => void loadDiscordStatus()}>{$_('discord.retry')}</button>
 			</div>
-		{:else if !configured}
+		{:else if !configured && !linked}
 			<div class="discord-panel">
 				<h2>{$_('discord.not_configured_title')}</h2>
 				<p>{$_('discord.not_configured_body')}</p>
