@@ -16,10 +16,12 @@ mock.module('$lib/serverUrl', () => ({ getServerUrl: () => server, normalizeServ
 /** What each server keeps, and whether it can be reached. */
 const kept: Record<string, Record<string, unknown>> = {};
 let reachable = true;
+/** A bad line: each request for the look waits here until the test lets it through. */
+let onTheWay: (() => Promise<void>) | null = null;
 const themeApi = await import('./themeApi');
 mock.module('./themeApi', () => ({
 	...themeApi,
-	fetchThemePreferences: async () => { if (!reachable) throw new Error('offline'); return kept[server]; },
+	fetchThemePreferences: async () => { await onTheWay?.(); if (!reachable) throw new Error('offline'); return kept[server]; },
 	saveThemePreferences: async (record: Record<string, unknown>) => { if (!reachable) throw new Error('offline'); kept[server] = { ...kept[server], ...record }; }
 }));
 afterAll(() => { Object.assign(globalThis, saved); });
@@ -55,4 +57,24 @@ test('a change goes on top of the look this account has on this server', async (
 	expect(get(themeStore).themeId).toBe('forest');
 	await open('https://b.test');
 	expect(get(themeStore)).toMatchObject({ themeId: 'light', uniformFontFamily: 'serif' });
+});
+
+test('a look chosen while the account\'s own is still on its way is the one that stays', async () => {
+	reachable = true;
+	kept['https://a.test'] = { theme_id: 'forest', custom_theme: null, theme_ambient: null, ...ownFonts };
+	const waiting: (() => void)[] = [];
+	onTheWay = () => new Promise((resolve) => { waiting.push(resolve); });
+	const started = open('https://a.test');
+	await Promise.resolve();
+	themeStore.setThemeId('light');
+	const saving = saveThemeRecord();
+	await Promise.resolve();
+	expect(waiting).toHaveLength(2);
+	waiting[0]();
+	await started;
+	expect(get(themeStore)).toMatchObject({ themeId: 'light', uniformFontFamily: 'serif' });
+	waiting[1]();
+	await saving;
+	onTheWay = null;
+	expect(kept['https://a.test']).toMatchObject({ theme_id: 'light', ...ownFonts });
 });

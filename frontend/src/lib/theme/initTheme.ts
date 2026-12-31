@@ -8,7 +8,7 @@ import { applyTheme, loadThemeFromLocalStorage, saveThemeToLocalStorage, resolve
 import { applyPanelColors } from './panelColors';
 import { fetchThemePreferences, getBackgroundImageFromPrefs } from './themeApi';
 import { get } from 'svelte/store';
-import { accountThemeIsHere, themeRecord, waitForAccountTheme } from './themeRecord';
+import { accountThemeIsHere, themeRecord, waitForAccountTheme, withChangesMeanwhile } from './themeRecord';
 import { startupMark, startupMeasure } from '$lib/startupProfiler';
 import { authSessionGeneration, keyOfAccount } from '$lib/authSession';
 
@@ -67,11 +67,12 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 				console.log('[Theme] Attempting to load preferences from server (registered user)...');
 				startupMark('theme:fetch:start');
 				const session = authSessionGeneration();
-				const prefs = await fetchThemePreferences();
+				const own = await fetchThemePreferences();
 				// They signed out meanwhile: this is not the theme of whoever is here now.
 				if (authSessionGeneration() !== session) return;
 				startupMark('theme:fetch:end');
 				startupMeasure('theme:fetch', 'theme:fetch:start', 'theme:fetch:end');
+				const prefs = withChangesMeanwhile(own);
 				themeStore.load(prefs);
 				accountThemeIsHere();
 				// Load the theme-agnostic background next to theme prefs.

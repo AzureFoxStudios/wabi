@@ -28,15 +28,25 @@ let shownMeanwhile: ThemePreferences | null = null;
 export function waitForAccountTheme(): void { shownMeanwhile = themeRecord(get(themeStore)); }
 export function accountThemeIsHere(): void { shownMeanwhile = null; }
 
+/** `own` with what somebody has changed on this page since `shown`. */
+function withChanges<T extends ThemePreferences>(own: T, shown: ThemePreferences): T {
+	return { ...own, ...Object.fromEntries(Object.entries(themeRecord(get(themeStore)))
+		.filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(shown[field as keyof ThemePreferences]))) };
+}
+
+/** The account's own record has arrived. What was changed while it was on its way stays, and is saved by whoever changed it. */
+export function withChangesMeanwhile<T extends ThemePreferences>(own: T): T {
+	return shownMeanwhile ? withChanges(own, shownMeanwhile) : own;
+}
+
 /** Puts what somebody has changed since then on top of the account's own record. False: they signed out meanwhile. */
 async function changeAccountTheme(shown: ThemePreferences): Promise<boolean> {
 	const session = authSessionGeneration();
 	const own = await fetchThemePreferences();
 	if (authSessionGeneration() !== session) return false;
-	const changed = Object.entries(themeRecord(get(themeStore)))
-		.filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(shown[field as keyof ThemePreferences]));
+	const look = withChanges(own, shown);
 	accountThemeIsHere();
-	themeStore.load({ ...own, ...Object.fromEntries(changed) } as Parameters<typeof themeStore.load>[0]);
+	themeStore.load(look as Parameters<typeof themeStore.load>[0]);
 	loadBackgroundImageSetting(own.background_image ?? null);
 	return true;
 }
