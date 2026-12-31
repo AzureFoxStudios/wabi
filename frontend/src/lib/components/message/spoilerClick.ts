@@ -1,4 +1,7 @@
 import { tick } from 'svelte';
+import { CLOSED, copiedText } from '$lib/copiedText';
+
+export { CLOSED };
 
 /** What takes its own press in words that are open. */
 const PRESSED = 'a, button, [data-ref-kind], .mention-token';
@@ -26,9 +29,6 @@ export async function pressCover(event: KeyboardEvent): Promise<void> {
 	if (!cover.isConnected) words.querySelector<HTMLElement>(`[data-covers="${CSS.escape(id)}"]`)?.focus();
 }
 
-/** Hidden words that nobody has opened here. `tunnelDoor.ts` has it written out. */
-export const CLOSED = '.spoiler[data-spoiler="true"]:not(.revealed)';
-
 /** What a page names, a person, a page, a picture, in words that nobody has opened there, and nowhere in open ones. */
 export function namedUnderCover(page: ParentNode): string[] {
 	const names: { open: string[]; closed: string[] } = { open: [], closed: [] };
@@ -52,9 +52,7 @@ export function markedWords(part: Element): string {
 	if (!marked || !range || !at || !part.contains(at) || (at instanceof Element ? at : at.parentElement)?.closest(CLOSED)) return '';
 	const copy = document.createElement('div');
 	copy.append(range.cloneContents());
-	if (!copy.querySelector(CLOSED)) return marked.toString().trim();
-	for (const line of copy.querySelectorAll('br, p, li, pre, tr, blockquote, h1, h2, h3, h4, h5, h6')) line.after('\n');
-	return readableText(copy).trim();
+	return (copy.querySelector(CLOSED) ? copiedText(copy, '•••') : marked.toString()).trim();
 }
 
 /**

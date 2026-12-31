@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
-import { namedUnderCover, readableText, spoilerKeepsClick } from './spoilerClick';
+import { SmallElement } from '../../../../test/smallPage';
+import { markedWords, namedUnderCover, readableText, spoilerKeepsClick } from './spoilerClick';
 
 const spoiler = (tagName: string, revealed: boolean) =>
 	({ tagName, classList: { contains: (name: string) => revealed && name === 'revealed' } }) as unknown as Element;
@@ -42,6 +43,22 @@ test('a page that is linked in open words too is no secret, and another thing wi
 	const chip = (refKind: string, refId: string, closed: boolean) => ({ dataset: { refKind, refId }, closest: () => (closed ? {} : null) });
 	const chips = [chip('wiki_page', '1', true), chip('wiki_page', '1', false), chip('gallery_work', '2', true), chip('wiki_page', '2', false), chip('forum_post', '3', true)];
 	expect(namedUnderCover({ querySelectorAll: () => chips } as unknown as ParentNode)).toEqual(['gallery_work:2', 'forum_post:3']);
+});
+
+test('what somebody marks to quote it keeps its lines, the blanks of code and the cells of a table', () => {
+	const node = (name: string, inside: (SmallElement | string)[] = [], attributes = {}) => new SmallElement(name, attributes, inside);
+	const cover = (open: boolean) => node('span', ['the butler'], { class: open ? 'spoiler revealed' : 'spoiler', 'data-spoiler': 'true' });
+	const quoted = (...parts: (SmallElement | string)[]) => {
+		const post = { contains: () => true, closest: () => null };
+		Object.assign(globalThis, {
+			Element: SmallElement, document: { createElement: (name: string) => node(name) },
+			getSelection: () => ({ rangeCount: 1, getRangeAt: () => ({ commonAncestorContainer: { parentElement: post }, cloneContents: () => parts }), toString: () => 'what the browser says' })
+		});
+		return markedWords(post as unknown as Element);
+	};
+	const code = 'for one in all:\n\n    row(one)';
+	expect(quoted(node('p', ['it was ', cover(false)]), '\n', node('pre', [node('code', [code])]), '\n', node('table', [node('tr', [node('td', ['who']), node('td', ['key'])])]))).toBe(`it was •••\n${code}\nwho\tkey`);
+	expect(quoted(node('p', ['it was ', cover(true)]))).toBe('what the browser says');
 });
 
 test('hidden words cannot be marked, or they would take the color of a selection', () => {
