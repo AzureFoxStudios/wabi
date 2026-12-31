@@ -237,7 +237,7 @@
 		{#if who}
 			<span class="cstage-stamp" class:cstage-stamp--pic={Boolean(who.avatarUrl)} style={$inkFor(who.color)}>
 				{#if who.avatarUrl}<img class="cstage-stamp__img" src={mediaUrl(who.avatarUrl)} alt="" />
-				{:else}<span class="cstage-stamp__initial" aria-hidden="true">{initial(who.username || who.userId)}</span>{/if}
+				{:else}<span class="cstage-stamp__initial" aria-hidden="true">{stampInitial(who.username || who.userId)}</span>{/if}
 			</span>
 		{/if}
 	</span>
