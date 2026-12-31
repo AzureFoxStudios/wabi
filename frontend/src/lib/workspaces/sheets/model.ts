@@ -59,7 +59,9 @@ export function newSheet(data:Y.Map<unknown>,name:string,origin:unknown):string{
 export function renameSheet(data:Y.Map<unknown>,id:string,name:string,origin:unknown){
     const sheet=activeSheet(data,id),title=name.trim().slice(0,100);if(!title)throw new Told('office.sheets.sheet_needs_name');
     if(orderedSheets(data).some(item=>item.id!==id&&String(item.value.get('name')).toLocaleLowerCase()===title.toLocaleLowerCase()))throw new Told('office.sheets.sheet_name_taken');
-    data.doc!.transact(()=>sheet.set('name',title),origin);
+    // A formula of a file that is only a text here goes on naming the sheet as it was called.
+    const kept=title!==sheet.get('name')&&orderedSheets(data).some(({value})=>[...map<CellVersion>(value,'ops').values()].some(op=>!op.expression&&op.input.startsWith('=')&&op.input.includes('!')));
+    const record=kept?structure(sheet,'rename'):null;data.doc!.transact(()=>{sheet.set('name',title);record?.();},origin);
 }
 export function reorderSheet(data:Y.Map<unknown>,id:string,direction:-1|1,origin:unknown){
     const list=orderedSheets(data),index=list.findIndex(item=>item.id===id),other=list[index+direction];if(index<0||!other)return;

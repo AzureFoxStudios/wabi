@@ -49,6 +49,8 @@ export async function listLocal(scope:Scope,kind:ArtifactKind):Promise<LocalRow[
     if(missed.length&&navigator.onLine)sendSoon();
     return rows;
 }
+/** All that is begun in one file and not sent yet. It has to hold the largest single one, and others beside it. */
+const MAX_DRAFTS=24*1024*1024;
 async function persist(input:LocalArtifact,add:Record<string,Uint8Array>,ack:string[],draftChanges:Record<string,PrivateDraft|null>={}):Promise<LocalArtifact>{
     const database=await db();return new Promise((resolve,reject)=>{
         const tx=database.transaction('artifacts','readwrite'),store=tx.objectStore('artifacts');let output:LocalArtifact;
@@ -61,7 +63,7 @@ async function persist(input:LocalArtifact,add:Record<string,Uint8Array>,ack:str
             const pending={...(old?.pending||{}),...add};for(const id of ack)delete pending[id];
             const drafts={...(old?.drafts||{})};
             for(const [id,draft]of Object.entries(draftChanges)){if(draft===null)delete drafts[id];else drafts[id]=draft;}
-            if(Object.keys(drafts).length>100||JSON.stringify(drafts).length>2*1024*1024)throw new Error('Private recovery buffers are full. Export or resolve older drafts before continuing.');
+            if(Object.keys(drafts).length>100||JSON.stringify(drafts).length>MAX_DRAFTS)throw new Error('Private recovery buffers are full. Export or resolve older drafts before continuing.');
             const newer=old?.meta&&(!input.meta||old.meta.revision>input.meta.revision)?old:input;
             output={...input,update,pending,meta:newer.meta,reviews:newer.reviews,drafts,original:input.original||old?.original,createdAt:input.createdAt??old?.createdAt};store.put(output);
         }catch(error){tx.abort();reject(error);}};

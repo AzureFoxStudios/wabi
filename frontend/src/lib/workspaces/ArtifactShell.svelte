@@ -92,7 +92,7 @@
 	let mode = $state<'snapshot' | 'live'>(initialShare || 'live'), recipient = $state(''), recipientRole = $state<Role>('editor');
 	let grants = $state<Record<string, Role>>({}), channelId = $state(''), channelRole = $state<Role>('viewer'), accessRevision = $state(0);
 	let openedInitial = false, alive = true;
-	let comment = $state(''), proposal = $state(''), suggestion = $state(false), wordingStart = $state<string | null>(null), wordingClash = $state<string | null>(null), reviewAnchor = $state<string | null>(null), replyTo = $state<string | null>(null);
+	let comment = $state(''), proposal = $state(''), suggestion = $state(false), wordingStart = $state<string | null>(null), wordingClash = $state(false), reviewAnchor = $state<string | null>(null), replyTo = $state<string | null>(null);
 	let reviewId: string = crypto.randomUUID();
 	let draftId = $state('review:' + crypto.randomUUID());
 
@@ -233,7 +233,7 @@
 	}
 	function stageReview() {
 		try {
-			session.stageDraft(draftId, { kind: 'review', text: comment, context: { proposal, suggestion, ...(suggestion && wordingStart !== null ? { wordingStart } : {}), reviewId, anchor: reviewAnchor, parentId: replyTo }, updatedAt: Date.now() });
+			session.stageDraft(draftId, { kind: 'review', text: comment, context: { proposal, suggestion, ...(suggestion && wordingStart !== null ? { wordingStart, wordingClash } : {}), reviewId, anchor: reviewAnchor, parentId: replyTo }, updatedAt: Date.now() });
 		} catch (e) { error = say(e); }
 	}
 	function changeComment(value: string) {
@@ -246,55 +246,72 @@
 		replyTo = null;
 		if (suggestion) { proposal = wordingStart = session.body.toString(); reviewAnchor = selectionAnchor; }
 		else { proposal = ''; wordingStart = null; }
-		wordingClash = null;
+		wordingClash = false;
 		stageReview();
 	}
 	function resetComposer() {
 		reviewId = crypto.randomUUID();
 		draftId = 'review:' + crypto.randomUUID();
-		comment = ''; proposal = ''; suggestion = false; wordingStart = null; wordingClash = null; reviewAnchor = null; replyTo = null;
+		comment = ''; proposal = ''; suggestion = false; wordingStart = null; wordingClash = false; reviewAnchor = null; replyTo = null;
 	}
-	/** Somebody wrote in the file since this wording was begun: their changes belong in it. */
-	function catchUp(): boolean {
-		const now = session.body.toString();
-		if (now === wordingStart) return true;
-		const both = wordingStart === null ? null : together(wordingStart, proposal, now);
-		wordingClash = both === null ? now : null;
-		if (both === null) return false;
-		if (both !== proposal) note($_('office.comments.caught_up'));
-		proposal = both;
+	/**
+	 * Somebody wrote in the file since this wording was begun: their changes belong in it. Gives back which state of
+	 * the file it goes with, or null when both changed the same place and the person has to look first.
+	 */
+	function catchUp(): number | null {
+		// Both in one step: the wording and its number belong to the same text.
+		const now = session.body.toString(), sequence = session.record.meta?.sequence ?? 0;
+		if (now === wordingStart) return sequence;
+		const both = wordingStart === null ? { text: proposal, clash: true } : together(wordingStart, proposal, now);
+		if (!both.clash && both.text !== proposal) note($_('office.comments.caught_up'));
+		proposal = both.text;
 		wordingStart = now;
+		wordingClash = both.clash;
 		stageReview();
-		return true;
+		return both.clash ? null : sequence;
 	}
 	async function addReview() {
+		// They have seen what stands there now, and press again.
+		wordingClash = false;
 		for (let left = 3; ; left--) {
+			let sequence: number | null = null;
 			if (suggestion) {
+				await sizeOfWording();
 				await session.sync();
-				if (!alive || !catchUp()) return;
+				if (!alive || (sequence = catchUp()) === null) return;
 			}
-			try { return await sendReview(); }
+			try { return await sendReview(sequence); }
 			// Somebody wrote again in the moment between.
 			catch (e) { if (!suggestion || !left || !alive || !(e instanceof WorkspaceError) || e.status !== 409) throw e; }
 		}
 	}
-	/** They have seen what stands there now and want their own wording. */
-	async function sendAnyway() {
-		wordingStart = wordingClash;
-		wordingClash = null;
-		await addReview();
-	}
-	async function sendReview() {
-		if (suggestion && bytes(proposal) > DOCUMENT_TEXT) {
+	async function sizeOfWording() {
+		if (bytes(proposal) > DOCUMENT_TEXT) {
 			const over = tooMany(proposal, DOCUMENT_TEXT, await askCounts(session.scope));
 			if (over) throw new Said($_('office.limits.wording', { values: { over } }));
 		}
-		if (suggestion && $sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings'));
+		if ($sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings'));
+	}
+	async function sendReview(sequence: number | null) {
+		const sent = { id: reviewId, body: comment, proposal: suggestion ? proposal : null };
 		await session.flush();
-		await session.review({ action: 'add', id: reviewId, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: session.record.meta?.sequence } : {}) });
+		await session.review({ action: 'add', id: sent.id, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: sequence } : {}) });
+		const there = session.record.reviews.find((item) => item.id === sent.id);
+		if (alive && there && (there.body !== sent.body || there.proposal !== sent.proposal)) {
+			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
+			reviewId = crypto.randomUUID();
+			stageReview();
+			await session.flush();
+			throw new Said($_('office.comments.earlier_arrived'));
+		}
 		session.stageDraft(draftId, null);
 		await session.flush();
 		if (alive) resetComposer();
+	}
+	/** A wording is for one text. Once that changed, applying it would take away what was written since. */
+	async function applyWording(id: string) {
+		try { await session.review({ action: 'accept', id }); }
+		catch (e) { throw e instanceof WorkspaceError && e.status === 409 ? new Said($_('office.comments.outdated')) : e; }
 	}
 	function restoreReview(id: string, draft: PrivateDraft) {
 		if (comment || proposal) { error = $_('office.drafts.one_at_a_time'); return; }
@@ -303,7 +320,7 @@
 		proposal = typeof draft.context.proposal === 'string' ? draft.context.proposal : '';
 		suggestion = draft.context.suggestion === true;
 		wordingStart = typeof draft.context.wordingStart === 'string' ? draft.context.wordingStart : null;
-		wordingClash = null;
+		wordingClash = draft.context.wordingClash === true;
 		reviewId = typeof draft.context.reviewId === 'string' ? draft.context.reviewId : crypto.randomUUID();
 		reviewAnchor = typeof draft.context.anchor === 'string' ? draft.context.anchor : null;
 		replyTo = typeof draft.context.parentId === 'string' ? draft.context.parentId : null;
@@ -521,22 +538,22 @@
 						{#if reviewAnchor}
 							<p class="workspace-reviews__context">{$_('office.comments.on', { values: { place: placeName(describeAnchor(session.doc, reviewAnchor)) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!!replyTo} onclick={() => { reviewAnchor = null; stageReview(); }}>{$_('office.comments.whole')}</button></p>
 						{/if}
-						<textarea class="w-field workspace-reviews__field" aria-label={$_('office.comments.field')} value={comment} oninput={(event) => changeComment(event.currentTarget.value)} maxlength="8192" placeholder={$_('office.comments.placeholder')}></textarea>
+						<textarea class="w-field workspace-reviews__field" aria-label={$_('office.comments.field')} value={comment} readonly={busy} oninput={(event) => changeComment(event.currentTarget.value)} maxlength="8192" placeholder={$_('office.comments.placeholder')}></textarea>
 						{#if session.record.kind === 'document'}
 							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={suggestion} onclick={prepareSuggestion}>{suggestion ? $_('office.comments.no_suggestion') : $_('office.comments.suggest')}</button>
 						{/if}
 						{#if suggestion}
 							<p class="workspace-reviews__hint">{$_('office.comments.suggest_hint')}</p>
-							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
+							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={busy} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
-						{#if wordingClash !== null}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_('office.comments.clash')}</p>{/if}
+						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_('office.comments.clash')}</p>{/if}
 						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{$_('office.comments.full', { values: { max: MOST_COMMENTS } })}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(clearComposer)}>{$_('office.comments.discard')}</button>
 							{/if}
-							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || full || (!comment.trim() && !suggestion)} onclick={() => run(wordingClash === null ? addReview : sendAnyway)}>{wordingClash === null ? $_('office.comments.send') : $_('office.comments.send_anyway')}</button>
+							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || full || (!comment.trim() && !suggestion)} onclick={() => run(addReview)}>{wordingClash ? $_('office.comments.send_anyway') : $_('office.comments.send')}</button>
 						</div>
 					</div>
 				{/if}
@@ -553,7 +570,7 @@
 							{#if $sessionState.meta?.role !== 'viewer'}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => reply(item)}>{$_('office.comments.reply')}</button>{/if}
 							{#if editable}
 								{#if item.kind === 'suggestion' && item.state === 'open'}
-									<button type="button" class="w-btn w-btn--sm" disabled={busy || $sessionState.meta?.mode !== 'live'} onclick={() => run(() => session.review({ action: 'accept', id: item.id }))}>{$_('office.comments.apply')}</button>
+									<button type="button" class="w-btn w-btn--sm" disabled={busy || $sessionState.meta?.mode !== 'live'} onclick={() => run(() => applyWording(item.id))}>{$_('office.comments.apply')}</button>
 									<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => session.review({ action: 'reject', id: item.id }))}>{$_('office.comments.reject')}</button>
 								{/if}
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => session.review({ action: item.state === 'resolved' ? 'reopen' : 'resolve', id: item.id }))}>{item.state === 'resolved' ? $_('office.comments.reopen') : $_('office.comments.resolve')}</button>

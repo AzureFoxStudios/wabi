@@ -94,6 +94,13 @@ try {
 	assert.equal(await wording.inputValue(), 'Monday\nBread\nThe end\nPS: bring two bags');
 	await send('Send it like this');
 	assert.equal(await suggested(2), 'Monday\nBread\nThe end\nPS: bring two bags');
+	// The first one was for a text that isn't there any more.
+	await a.getByRole('button', { name: /^(Comments|Review)/ }).first().click();
+	await a.waitForFunction(() => document.querySelectorAll('.workspace-review__proposal pre').length === 2);
+	await a.locator('.workspace-review').first().getByRole('button', { name: 'Apply', exact: true }).click();
+	await a.getByText(/has changed since this wording was suggested/).first().waitFor();
+	await a.locator('.workspace-review').last().getByRole('button', { name: 'Apply', exact: true }).click();
+	await arrives(b, 'bring two bags');
 	// Longer than a page of notes, and still there after closing.
 	const long = 'A long line of words. '.repeat(6000);
 	await suggest('Bread', long);

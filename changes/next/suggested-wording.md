@@ -2,4 +2,4 @@
 kind: fixed
 area: Documents
 ---
-A wording you suggest no longer gets stuck because somebody else typed in the meantime. Their changes go into your wording, and if both of you changed the same place, you decide. A long wording also stays on your device until you send it.
+When somebody else types while you write a suggested wording, their changes now go into yours. If both of you changed the same place, you decide. If the text changed after you sent it, Wabi says so instead of only "try again". And a long wording stays on your device until you send it.

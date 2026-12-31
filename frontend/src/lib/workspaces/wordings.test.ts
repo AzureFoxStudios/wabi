@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { together } from './wordings';
+import { together as joined } from './wordings';
+
+/** The joined text, or null when both changed the same place. */
+const together = (...texts: Parameters<typeof joined>) => { const { text, clash } = joined(...texts); return clash ? null : text; };
 
 const base = 'Plan\n\nWe meet on Monday.\nBring bread.\n\nคน 🙂\nThe end.';
 
@@ -28,7 +31,7 @@ describe('two people change one text', () => {
 		expect(together(base, base.replace('Bring bread.', ''), base.replace('Bring bread.', 'Bring two breads.'))).toBeNull();
 		expect(together(base, `${base}\nMine.`, `${base}\nTheirs.`)).toBeNull();
 	});
-	test('nothing gets lost between two changes, whatever they are', () => {
+	test('every change is in it, old lines stay and removed ones are gone, whatever they are', () => {
 		let seed = 7;
 		const next = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
 		for (let round = 0; round < 400; round++) {
@@ -37,11 +40,23 @@ describe('two people change one text', () => {
 			if (both === null) continue;
 			for (const mark of [...mine.split('\n').filter((line) => line.startsWith('mine')), ...theirs.split('\n').filter((line) => line.startsWith('theirs'))]) expect(both.split('\n')).toContain(mark);
 			expect(together(lines.join('\n'), theirs, mine)).toBe(both);
+			const count = (text: string, line: string) => text.split('\n').filter((one) => one === line).length;
+			for (const line of new Set(lines)) expect(count(both, line)).toBe(count(mine, line) + count(theirs, line) - count(lines.join('\n'), line));
 		}
 	});
-	test('a text as long as a file may be is compared quickly', () => {
-		const long = Array.from({ length: 30_000 }, (_, at) => `Line ${at}`), mine = [...long], theirs = [...long];
-		mine[10] = 'mine'; mine[29_000] = 'mine too'; theirs[29_990] = 'theirs';
+	test('where both changed the same place mine stands, and nothing else of theirs is lost', () => {
+		const theirs = `${base.replace('Plan', 'Their plan').replace('Bring bread.', 'Bring milk.')}\nPS.`, mine = base.replace('Plan', 'My plan');
+		expect(joined(base, mine, theirs)).toEqual({ text: `${base.replace('Plan', 'My plan').replace('Bring bread.', 'Bring milk.')}\nPS.`, clash: true });
+		// Once theirs is the start, the same wording goes out as it is.
+		expect(joined(theirs, joined(base, mine, theirs).text, theirs).clash).toBe(false);
+	});
+	test('a file with the line ends of Windows is no change of every line', () => {
+		const file = base.replaceAll('\n', '\r\n');
+		expect(joined(file, base.replace('Monday', 'Tuesday'), file.replace('The end.', 'The end!'))).toEqual({ text: base.replace('Monday', 'Tuesday').replace('The end.', 'The end!'), clash: false });
+	});
+	test('a text of as many lines as a file can have is joined, and quickly', () => {
+		const long = Array.from({ length: 500_000 }, (_, at) => String(at % 10)), mine = [...long], theirs = [...long];
+		mine[10] = 'mine'; mine[490_000] = 'mine too'; theirs[499_990] = 'theirs';
 		const started = performance.now(), both = together(long.join('\n'), mine.join('\n'), theirs.join('\n'))!;
 		expect(performance.now() - started).toBeLessThan(1000);
 		expect(both.split('\n').filter((line) => /mine|theirs/.test(line))).toEqual(['mine', 'mine too', 'theirs']);

@@ -561,8 +561,8 @@
 	const waysToPresent = $derived.by((): MenuEntry[] => { tick; return [
 		{ id: 'local', label: 'Present locally', icon: 'play', hint: 'On this screen · nothing is shared', onSelect: () => attempt(() => startShow('first'), "Couldn't start presenting") },
 		{ id: 'here', label: 'Present from this slide', icon: 'present', disabled: !current || current.hidden, onSelect: () => attempt(() => startShow('current'), "Couldn't start presenting") },
-		// Whoever may only read a deck can't show it to others.
-		...(active?.record.meta?.role === 'viewer' ? [] : [{ id: 'channel', label: $_('office.present.to_channel'), icon: 'users', hint: $_('office.present.to_channel_hint'), disabled: busy, onSelect: () => attempt(prepareStartRoom, $_('office.present.start_failed')) } satisfies MenuEntry]),
+		// Whoever may only read or comment can't show it to others.
+		...(['viewer', 'commenter'].includes(active?.record.meta?.role ?? '') ? [] : [{ id: 'channel', label: $_('office.present.to_channel'), icon: 'users', hint: $_('office.present.to_channel_hint'), disabled: busy, onSelect: () => attempt(prepareStartRoom, $_('office.present.start_failed')) } satisfies MenuEntry]),
 		...(roomId
 			? [
 					{ id: 'k-room', type: 'kicker', label: 'Room started from this deck' } satisfies MenuEntry,

@@ -69,7 +69,7 @@
 		const state = presentationState;
 		if (!state) return sessionId ? $_('audience_ws.connecting') : '';
 		if (state.ended) return $_('audience_ws.ended');
-		if (state.controllerLost) return $_('audience_ws.lost');
+		if (state.controllerLost) return $_(presenter ? 'audience_ws.paused' : 'audience_ws.lost');
 		if (state.paused) return $_('audience_ws.paused');
 		if (presenter) return $_(follow ? 'audience_ws.presenting' : 'audience_ws.presenting_browsing');
 		return $_(follow ? 'audience_ws.following' : 'audience_ws.browsing');
@@ -160,10 +160,17 @@
 		if (!owner || !state || busy) return;
 		busy = true;
 		try {
-			const result = await request<State>(owner, `/presentations/${id}`, { action, generation: state.generation, sequence: state.sequence, ...extra }, undefined, abort.signal);
+			const send = (sequence: number) => request<State>(owner, `/presentations/${id}`, { action, generation: state.generation, sequence, ...extra }, undefined, abort.signal);
+			const result = await send(state.sequence).catch(async (e) => {
+				if (!(e instanceof WorkspaceError) || e.status !== 409) throw e;
+				// A question came in, and this page didn't know yet. The slides are as this person saw them, so the click counts.
+				const now = await request<State>(owner, `/presentations/${id}?edition=${encodeURIComponent(state.edition)}`, undefined, undefined, abort.signal);
+				if (!now.canControl || (['generation', 'edition', 'slideId', 'blank', 'paused', 'controllerLost'] as const).some((key) => now[key] !== state[key])) throw e;
+				return send(now.sequence);
+			});
 			if (current(own, owner, id)) { apply(result); error = ''; lastBeat = 0; }
 		} catch (e) {
-			if (current(own, owner, id)) { fail(e, $_(action === 'handoff' && e instanceof WorkspaceError && e.status === 400 ? 'audience_ws.cannot_present' : 'audience_ws.command_failed')); if (timer) clearTimeout(timer); void refresh(); }
+			if (current(own, owner, id)) { const status = e instanceof WorkspaceError ? e.status : 0; fail(e, $_(action === 'handoff' && extra.targetUserId !== $currentUser?.dbUserId && (status === 400 || status === 404 || (status === 403 && presentationState?.mayAsk !== false)) ? 'audience_ws.cannot_present' : status === 403 && presentationState?.mayAsk === false ? 'audience_ws.cannot_write' : 'audience_ws.command_failed')); if (timer) clearTimeout(timer); void refresh(); }
 		} finally { if (current(own, owner, id)) busy = false; }
 	}
 	let taking = false;
@@ -180,10 +187,15 @@
 	async function heartbeat() {
 		const owner = scope, state = presentationState, id = sessionId, own = epoch;
 		if (!owner || !state?.canControl || state.ended || state.controllerLost || beatBusy || disposed) return;
-		if (!pointerChanged && Date.now() - lastBeat < 3000) return;
+		if (!pointerChanged && Date.now() - lastBeat < (laser && pointer ? 1500 : 3000)) return;
 		beatBusy = true; pointerChanged = false; lastBeat = Date.now();
 		try { await request(owner, `/presentations/${id}/heartbeat`, { generation: state.generation, pointer: laser && follow && pointer?.slideId === state.slideId ? pointer : null }, undefined, abort.signal); }
-		catch (e) { if (current(own, owner, id)) { fail(e, $_('audience_ws.lost_contact'), true); if (e instanceof WorkspaceError && e.status === 409) void refresh(); } }
+		catch (e) {
+			if (!current(own, owner, id)) return;
+			// Somebody else has the slides now, or this person may not write here any more: the next answer says which.
+			if (e instanceof WorkspaceError && [403, 409].includes(e.status)) { if (timer) clearTimeout(timer); void refresh(); }
+			else fail(e, $_('audience_ws.lost_contact'), true);
+		}
 		finally { if (current(own, owner, id)) beatBusy = false; }
 	}
 	// The mouse rests while the slides go on by key: the dot stays where it is, on the new slide.
@@ -237,7 +249,13 @@
 		try {
 			await draftWrites;
 			const next = await request<State>(owner, `/presentations/${id}/questions`, { action: 'add', id: questionId, slideId: questionSlide || selected?.id, body: questionDraft }, undefined, abort.signal);
-			if (current(own, owner, id)) { apply(next); questionId = crypto.randomUUID(); stageQuestion(''); error = ''; }
+			if (!current(own, owner, id)) return;
+			apply(next);
+			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
+			const earlier = next.questions.find((item) => item.id === questionId);
+			questionId = crypto.randomUUID();
+			if (earlier && earlier.body !== questionDraft) { stageQuestion(questionDraft); fail(null, $_('audience_ws.earlier_arrived')); return; }
+			stageQuestion(''); error = '';
 		} catch (e) { if (current(own, owner, id)) fail(e, $_('audience_ws.question_failed')); }
 		finally { if (current(own, owner, id)) busy = false; }
 	}
@@ -327,6 +345,7 @@
 		</Notice>
 	{/if}
 	{#if privateError}<Notice class="present-notice" title={$_('audience_ws.unsaved')} text={$_('audience_ws.unsaved_text')} error={privateError} />{/if}
+	{#if presenter && presentationState?.mayAsk === false && !presentationState.ended}<Notice class="present-notice" title={$_('audience_ws.cannot_write')} />{/if}
 	{#if starter && presentationState?.controllerLost}<Notice class="present-notice" tone="info" title={$_('audience_ws.gone_title')} text={$_('audience_ws.gone_text')}>
 		{#snippet actions()}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void takeBack()}>{$_('audience_ws.take_back')}</button>{/snippet}
 	</Notice>{/if}
@@ -401,7 +420,7 @@
 								{#if questionDraft}<p class="room-question__body">{questionDraft}</p>{/if}
 							{:else if !presentationState.ended && !presenter}
 								<div class="room-ask">
-									<textarea class="w-field present-area present-area--short" aria-label={$_('audience_ws.question')} value={questionDraft} maxlength="2000" oninput={(event) => stageQuestion(event.currentTarget.value)} placeholder={$_('audience_ws.ask')}></textarea>
+									<textarea class="w-field present-area present-area--short" aria-label={$_('audience_ws.question')} value={questionDraft} readonly={busy} maxlength="2000" oninput={(event) => stageQuestion(event.currentTarget.value)} placeholder={$_('audience_ws.ask')}></textarea>
 									<div class="room-ask__foot">
 										<span class="present-hint">{$_(questionDraft ? 'audience_ws.ask_kept' : 'audience_ws.ask_seen')}</span>
 										<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || !questionDraft.trim()} onclick={() => void ask()}>{$_('audience_ws.post')}</button>

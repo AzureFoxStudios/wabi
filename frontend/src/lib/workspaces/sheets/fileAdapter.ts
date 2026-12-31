@@ -225,8 +225,8 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 		taken.add(safe.toLowerCase());
 		return safe;
 	});
-	// A formula Wabi keeps as text says what was there when it came. It doesn't know about moved cells or other names.
-	const outdated = !!source.moved || source.sheets.some((sheet, i) => sheet.name !== safeNames[i]);
+	// A formula Wabi keeps as text says what was there when it came. It doesn't know about moved cells, and one that names a sheet not about other names.
+	const otherNames = source.sheets.some((sheet, i) => sheet.name !== safeNames[i]), outdated = (version?: CellVersion) => !!source.moved || (otherNames && !!version?.input.includes('!'));
 	const book: FileBook = { ...source, sheets: source.sheets.map((sheet, i) => ({ ...sheet, name: safeNames[i] })) }, looks = new LookSheet(), numbers: Map<string, number>[] = [], rules: string[] = [];
 	const texts: string[] = [], results: string[] = [], formats: string[] = [], hidden = new Marks(), fills = filledBlocks(calculated);
 	let left: Loss[] = [];
@@ -248,7 +248,7 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 				const counts = version && !version.expression ? calculated.counts?.[id] : undefined, read = counts === undefined ? undefined : understand(String(value), wayOf('en-US'), style);
 				const number = read && Number(read.input) === counts ? counts : undefined;
 				if (number !== undefined) style = { ...style, ...read!.style };
-				const made: Made = number !== undefined ? { cell: typed(number), as: 'value' } : officeCell(version, book, sheet.id, calculated.counts?.[id] ?? value, error, format, outdated);
+				const made: Made = number !== undefined ? { cell: typed(number), as: 'value' } : officeCell(version, book, sheet.id, calculated.counts?.[id] ?? value, error, format, outdated(version));
 				cell = made.cell;
 				if (cell.f && format === 'ods') cell.f = hidden.hide(cell.f);
 				if (cell.f && format === 'xlsx') cell.f = uncoded(cell.f);

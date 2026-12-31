@@ -32,20 +32,36 @@ function changes(old: string[], next: string[]): Change[] {
 }
 const same = (a: Change, b: Change) => a.from === b.from && a.to === b.to && a.lines.length === b.lines.length && a.lines.every((line, at) => line === b.lines[at]);
 
-/** `mine` and `theirs`, both made from `base`, as one text. Null: they changed the same place, and only a person can say what counts. */
-export function together(base: string, mine: string, theirs: string): string | null {
-	if (theirs === base || mine === theirs) return mine;
-	if (mine === base) return theirs;
+/**
+ * `mine` and `theirs`, both made from `base`, as one text. `clash`: they changed the same place. Then mine stands
+ * there and theirs is gone, only there, and only a person can say whether that's right.
+ */
+export function together(base: string, mine: string, theirs: string): { text: string; clash: boolean } {
+	// A text box gives back every line end as the same one, whatever the file had.
+	[base, mine, theirs] = [base, mine, theirs].map((text) => text.replace(/\r\n?/g, '\n'));
+	if (theirs === base || mine === theirs) return { text: mine, clash: false };
+	if (mine === base) return { text: theirs, clash: false };
 	const old = base.split('\n'), own = changes(old, mine.split('\n')), others = changes(old, theirs.split('\n')), text: string[] = [];
-	let at = 0;
-	while (own.length || others.length) {
-		const first = !others.length || (own.length && own[0].from <= others[0].from) ? own : others, rest = first === own ? others : own, next = first.shift()!;
-		if (rest.length && rest[0].from <= next.to) {
-			if (!same(next, rest[0])) return null;
-			rest.shift();
+	const starts = (change: Change | undefined) => change?.from ?? Infinity;
+	let at = 0, clash = false, left = 0, right = 0;
+	const keep = (to: number) => { while (at < to) text.push(old[at++]); };
+	while (left < own.length || right < others.length) {
+		// Everything that touches: one change, or several of both that reach into each other.
+		const here: Change[] = [], there: Change[] = [];
+		let end = Math.min(starts(own[left]), starts(others[right]));
+		for (;;) {
+			if (starts(own[left]) <= end) { end = Math.max(end, own[left].to); here.push(own[left++]); }
+			else if (starts(others[right]) <= end) { end = Math.max(end, others[right].to); there.push(others[right++]); }
+			else break;
 		}
-		text.push(...old.slice(at, next.from), ...next.lines);
-		at = next.to;
+		if (here.length && there.length && !(here.length === 1 && there.length === 1 && same(here[0], there[0]))) clash = true;
+		for (const change of here.length ? here : there) {
+			keep(change.from);
+			for (const line of change.lines) text.push(line);
+			at = change.to;
+		}
+		keep(end);
 	}
-	return [...text, ...old.slice(at)].join('\n');
+	keep(old.length);
+	return { text: text.join('\n'), clash };
 }
