@@ -163,8 +163,18 @@ impl IntoResponse for AppError {
             )
                 .into_response();
         }
+        if let Self::Io(error) = &self {
+            if error.kind() == std::io::ErrorKind::StorageFull {
+                tracing::error!(%error, "the disk is full");
+                return crate::upload_limits::NO_ROOM.into_response();
+            }
+        }
         if let Self::TooMuch { status, code, message } = self {
-            let error_type = if status == StatusCode::TOO_MANY_REQUESTS { "TooManyRequests" } else { "BadRequest" };
+            let error_type = match status {
+                StatusCode::TOO_MANY_REQUESTS => "TooManyRequests",
+                StatusCode::INSUFFICIENT_STORAGE => "ServerFull",
+                _ => "BadRequest",
+            };
             return (status, Json(json!({ "error": message, "type": error_type, "code": code }))).into_response();
         }
         let error_type = match &self {
