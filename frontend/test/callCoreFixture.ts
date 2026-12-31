@@ -29,7 +29,7 @@ export class FixtureTrack {
 	stop() { this.readyState = 'ended'; }
 	/** The device is gone: the browser ends the track, and only then says so. */
 	unplug() { this.readyState = 'ended'; for (const run of this.ends) run(); }
-	clone() { return new FixtureTrack(this.kind, this.from); }
+	clone() { return Object.assign(new FixtureTrack(this.kind, this.from), { enabled: this.enabled }); }
 	getSettings() { return this.from ? { deviceId: this.from.deviceId } : {}; }
 	applyConstraints() { return Promise.resolve(); }
 	addEventListener(event: string, run: () => void) { if (event === 'ended') this.ends.add(run); }
