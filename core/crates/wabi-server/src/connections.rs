@@ -17,6 +17,7 @@ use axum::{
     serve::{IncomingStream, Listener},
     Router,
 };
+use crate::rate_limit::TrustedProxyConfig;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
@@ -73,10 +74,10 @@ fn counted(address: IpAddr) -> Option<IpAddr> {
             (!(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || shared)).then_some(IpAddr::V4(ip))
         }
         IpAddr::V6(ip) => {
-            // One line gets a whole /64.
+            // One line gets a /64, and many get a whole /56.
             let [a, b, c, d, ..] = ip.segments();
             let home = ip.is_loopback() || ip.is_unspecified() || a & 0xfe00 == 0xfc00 || a & 0xffc0 == 0xfe80;
-            (!home).then_some(IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0)))
+            (!home).then_some(IpAddr::V6(Ipv6Addr::new(a, b, c, d & 0xff00, 0, 0, 0, 0)))
         }
     }
 }
@@ -87,8 +88,7 @@ struct Place {
 }
 
 impl Open {
-    fn enter(self: &Arc<Self>, address: IpAddr, most: usize, most_of_one: usize) -> Option<Place> {
-        let who = counted(address);
+    fn enter(self: &Arc<Self>, who: Option<IpAddr>, most: usize, most_of_one: usize) -> Option<Place> {
         let mut open = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if open.0 >= most || who.is_some_and(|who| open.1.get(&who).is_some_and(|theirs| *theirs >= most_of_one)) {
             return None;
@@ -119,6 +119,8 @@ impl Drop for Place {
 /// A listener that closes what is too much. Serve it with `peers`.
 pub struct Connections<L> {
     listener: L,
+    /// They stand for everybody behind them.
+    proxies: TrustedProxyConfig,
     open: Arc<Open>,
     most: usize,
     most_of_one: usize,
@@ -129,7 +131,7 @@ impl<L> Connections<L> {
     pub fn new(listener: L) -> Self {
         // The rest is for files, the database and connections to other servers.
         let most = (open_files() / 4 * 3).min(MOST);
-        Self { listener, open: Default::default(), most, most_of_one: (most / 4).min(MOST_OF_ONE), within: ASKS_WITHIN }
+        Self { listener, proxies: TrustedProxyConfig::from_env(), open: Default::default(), most, most_of_one: (most / 4).min(MOST_OF_ONE), within: ASKS_WITHIN }
     }
 }
 
@@ -140,8 +142,9 @@ impl<L: Listener<Io = TcpStream, Addr = SocketAddr>> Listener for Connections<L>
     async fn accept(&mut self) -> (Connection, SocketAddr) {
         loop {
             let (stream, address) = self.listener.accept().await;
-            if let Some(place) = self.open.enter(address.ip(), self.most, self.most_of_one) {
-                let asks = Some((Box::pin(tokio::time::sleep(self.within)), false));
+            let who = counted(address.ip()).filter(|_| !self.proxies.trusts(address.ip()));
+            if let Some(place) = self.open.enter(who, self.most, self.most_of_one) {
+                let asks = Some((Box::pin(tokio::time::sleep(self.within)), None));
                 return (Connection { stream, asks, _place: place }, address);
             }
             tracing::debug!("a connection was closed: too many are open");
@@ -175,19 +178,20 @@ pub fn peers(app: Router) -> axum::extract::connect_info::IntoMakeServiceWithCon
 pub struct Connection {
     stream: TcpStream,
     /// Until the head of the first request has ended with an empty line: when it has to be there,
-    /// and whether the last byte ended a line.
-    asks: Option<(Pin<Box<Sleep>>, bool)>,
+    /// and whether the last byte ended a line of it.
+    asks: Option<(Pin<Box<Sleep>>, Option<bool>)>,
     _place: Place,
 }
 
-/// Whether there is an empty line in what came. `ended` is kept from one part to the next.
-fn empty_line(bytes: &[u8], ended: &mut bool) -> bool {
+/// Whether there is an empty line in what came. `ended` is kept from one part to the next. It is
+/// `None` until the request begins: line ends before that ask for nothing.
+fn empty_line(bytes: &[u8], ended: &mut Option<bool>) -> bool {
     for byte in bytes {
         match byte {
-            b'\n' if *ended => return true,
-            b'\n' => *ended = true,
+            b'\n' if *ended == Some(true) => return true,
+            b'\n' => *ended = ended.map(|_| true),
             b'\r' => {}
-            _ => *ended = false,
+            _ => *ended = Some(false),
         }
     }
     false
@@ -242,11 +246,11 @@ mod tests {
     #[test]
     fn one_address_on_the_internet_has_its_share_and_home_has_none() {
         let open = Arc::new(Open::default());
-        let enter = |address: &str| open.enter(address.parse().unwrap(), 8, 2);
+        let enter = |address: &str| open.enter(counted(address.parse().unwrap()), 8, 2);
         let first = enter("203.0.113.7").unwrap();
         let _second = enter("::ffff:203.0.113.7").unwrap();
         assert!(enter("203.0.113.7").is_none());
-        let _line = [enter("2001:db8::1").unwrap(), enter("2001:db8::2").unwrap()];
+        let _line = [enter("2001:db8::1").unwrap(), enter("2001:db8:0:2::2").unwrap()];
         assert!(enter("2001:db8::3").is_none());
         drop(first);
         let _again = enter("203.0.113.7").unwrap();
@@ -254,10 +258,35 @@ mod tests {
         assert!(enter("192.168.1.2").is_none(), "eight are open");
     }
 
+    #[tokio::test]
+    async fn a_proxy_that_is_trusted_has_no_share_of_its_own() {
+        struct From(IpAddr);
+        impl Listener for From {
+            type Io = TcpStream;
+            type Addr = SocketAddr;
+            async fn accept(&mut self) -> (TcpStream, SocketAddr) {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let stream = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+                (stream, SocketAddr::new(self.0, 4000))
+            }
+            fn local_addr(&self) -> io::Result<SocketAddr> { unimplemented!() }
+        }
+        for (address, trusted) in [("203.0.113.7", true), ("203.0.113.8", false)] {
+            let mut connections = Connections {
+                listener: From(address.parse().unwrap()),
+                proxies: TrustedProxyConfig::from_trusted_proxies(vec!["203.0.113.7/32".parse().unwrap()]),
+                open: Default::default(), most: 10, most_of_one: 1, within: ASKS_WITHIN,
+            };
+            let _first = connections.accept().await;
+            let second = tokio::time::timeout(Duration::from_millis(300), connections.accept()).await;
+            assert_eq!(second.is_ok(), trusted, "{address}");
+        }
+    }
+
     async fn served(most: usize, within: Duration) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let connections = Connections { listener, open: Default::default(), most, most_of_one: 1, within };
+        let connections = Connections { listener, proxies: TrustedProxyConfig::from_trusted_proxies(Vec::new()), open: Default::default(), most, most_of_one: 1, within };
         let app = Router::new().route("/", axum::routing::get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.to_string() }));
         tokio::spawn(async move { axum::serve(connections, peers(app)).await.unwrap() });
         address
@@ -273,11 +302,12 @@ mod tests {
     #[tokio::test]
     async fn a_connection_asks_in_time_and_then_stays() {
         let address = served(10, Duration::from_millis(600)).await;
-        let (mut silent, mut slow, mut asks) = (TcpStream::connect(address).await.unwrap(), TcpStream::connect(address).await.unwrap(), TcpStream::connect(address).await.unwrap());
+        let (mut silent, mut lines, mut slow, mut asks) = (TcpStream::connect(address).await.unwrap(), TcpStream::connect(address).await.unwrap(), TcpStream::connect(address).await.unwrap(), TcpStream::connect(address).await.unwrap());
+        lines.write_all(b"\r\n\r\n\r\n").await.unwrap();
         slow.write_all(b"GET / HTTP/1.1\r\nhost: a\r\n").await.unwrap();
         // The handlers still learn who asks.
         assert!(ask(&mut asks).await.contains(&asks.local_addr().unwrap().to_string()));
-        for line in [&mut silent, &mut slow] {
+        for line in [&mut silent, &mut lines, &mut slow] {
             let mut rest = Vec::new();
             let _ = tokio::time::timeout(Duration::from_secs(10), line.read_to_end(&mut rest)).await.expect("still open");
             assert!(!rest.starts_with(b"HTTP/1.1 200"));
