@@ -93,7 +93,7 @@ let made: unknown[] = [];
 /** One press of send. */
 const press = (more: Record<string, unknown> = {}) => orchestrateUpload({
 	files, channelId: 'garden', channelType: 'text', dmChannelId: undefined, dmOtherDbUserId: null, authToken: 'token', messageInput: '', replyToId: undefined,
-	markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '', albumScopeType: null, albumScopeId: null, targetAlbum: null,
+	markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '', albumNameSuggested: false, albumScopeType: null, albumScopeId: null, targetAlbum: null,
 	onAlbumMade: (one) => made.push(one), getCompressionMetadata: () => undefined, onProgress: () => {}, ...more
 });
 const summer = { createAlbum: true, albumName: 'Summer', albumScopeType: 'channel', albumScopeId: 'garden' };
@@ -220,14 +220,24 @@ describe('the album of pictures that did not get through at once', () => {
 		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Summer', 0], ['Summer', 3], ['Autumn', 3]]);
 	});
 
-	test('its name changed meanwhile: the one that was asked for first is still looked for, under the name it got', async () => {
+	test('its suggested name changed meanwhile: the one that was asked for first is still looked for, under the name it got', async () => {
+		const suggested = (albumName: string) => ({ ...summer, albumName, albumNameSuggested: true });
 		lost = new Set(['make']);
 		dead = new Set(['list']);
-		await expect(press({ ...summer, albumName: 'Garden - at the lake' })).rejects.toThrow('fetch');
+		await expect(press(suggested('Garden - at the lake'))).rejects.toThrow('fetch');
 		dead.clear(); lost.clear();
-		expect((await press({ ...summer, albumName: 'Garden' })).text).toBe('Shared 3 photos in album "Garden - at the lake"');
+		expect((await press(suggested('Garden'))).text).toBe('Shared 3 photos in album "Garden - at the lake"');
 		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Garden - at the lake', 3]]);
 		expect(made).toEqual([{ id: 'alb_1', name: 'Garden - at the lake' }]);
+	});
+
+	test('somebody typed another name meanwhile: the pictures go into an album of that name', async () => {
+		lost = new Set(['make']);
+		dead = new Set(['list']);
+		await expect(press(summer)).rejects.toThrow('fetch');
+		dead.clear(); lost.clear();
+		expect((await press({ ...summer, albumName: 'Autumn' })).text).toBe('Shared 3 photos in album "Autumn"');
+		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Summer', 0], ['Autumn', 3]]);
 	});
 
 	test('another album and back again: each of them has a picture once', async () => {

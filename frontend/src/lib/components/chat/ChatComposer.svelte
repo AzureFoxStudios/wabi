@@ -861,6 +861,8 @@ import type { MediaAlbum } from '$lib/api';
 		// Before anything goes up. "submitted" keeps the words as typed: the field is emptied by comparing with them.
 		const caption = outgoing(expandInputWithChatAlias(submitted.text));
 		if (!caption) return;
+		const suggested = nameForAlbum(submitted.text, submitted.spoiler);
+		const albumName = submitted.albumName.trim() || suggested;
 		isUploading = true;
 		goingUp = submitted.files;
 		goingWords = submitted.text;
@@ -872,7 +874,7 @@ import type { MediaAlbum } from '$lib/api';
 		const uploadCurrent = () => operationCurrent() && !stop.signal.aborted;
 		try {
 			const captionEntities = resolveOutgoingPlaceEntities(caption.text);
-			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: roomType, dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName.trim() || nameForAlbum(submitted.text, submitted.spoiler), albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, onAlbumMade: album => goOnInAlbum(album, submitted.albumName), getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
+			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: roomType, dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName, albumNameSuggested: albumName === suggested, albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, onAlbumMade: album => goOnInAlbum(album, submitted.albumName), getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
 			if (!operationCurrent()) return;
 			if (stop.signal.aborted) throw new Error('Upload stopped');
 			// The files are on the server and the message is being handed off: nothing is left to stop.

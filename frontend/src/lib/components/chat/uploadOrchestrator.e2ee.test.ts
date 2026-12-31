@@ -60,6 +60,7 @@ function context(channelType: string) {
 		captionEntities: [],
 		createAlbum: false,
 		albumName: '',
+		albumNameSuggested: false,
 		albumScopeType: null,
 		albumScopeId: null,
 		targetAlbum: null,

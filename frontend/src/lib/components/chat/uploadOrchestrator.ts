@@ -50,13 +50,14 @@ const sealedAlready = new WeakMap<File, { place: string; sealed: SealedAttachmen
 const intoAlbum = albumUploads();
 
 /** A new album for these files, or the one an earlier try with them has made. */
-async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: string, name: string, up: Up[]): Promise<{ id: number; name: string }> {
+async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: string, name: string, suggested: boolean, up: Up[]): Promise<{ id: number; name: string }> {
 	const me = getStoredDbUserId();
 	const find = async (wanted: Up['album']) => (await listMediaAlbums(token, scopeType, scopeId, 200))
 		.find((album) => wanted.id === undefined ? album.name === wanted.name && album.itemCount === 0 && album.createdBy === me : album.id === wanted.id);
 	const asked = up.find((one) => one.album?.name === name)?.album
-		// Nobody heard whether that one was made. The suggested name follows the words, so it can have another one by now.
-		?? up.find((one) => one.album && one.album.id === undefined)?.album;
+		// Nobody heard whether that one was made. The suggested name follows the words, so it can be another one by now.
+		// A name that somebody typed means an album of that name.
+		?? (suggested ? up.find((one) => one.album && one.album.id === undefined)?.album : undefined);
 	const there = asked && await find(asked);
 	const album: Up['album'] = { name: there?.name ?? name, id: there?.id };
 	// Noted before it is asked for: the answer can get lost after the server made it.
@@ -87,6 +88,8 @@ export interface UploadOrchestratorContext {
 	captionEntities: MessageEntity[];
 	createAlbum: boolean;
 	albumName: string;
+	/** `albumName` comes from the words of the message, and nobody typed another one. */
+	albumNameSuggested: boolean;
 	albumScopeType: MediaAlbumScopeType | null;
 	albumScopeId: string | null;
 	/** When set, files are added to this existing album instead of a new one. */
@@ -121,6 +124,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		captionEntities,
 		createAlbum,
 		albumName,
+		albumNameSuggested,
 		albumScopeType,
 		albumScopeId,
 		targetAlbum,
@@ -240,7 +244,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 	if (createAlbum && authToken && albumScopeType && albumScopeId) {
 		assertCurrent();
 		// Sending can take longer than the sign-in it began with.
-		const album = targetAlbum ?? await newAlbum(getAuthToken() ?? authToken, albumScopeType, albumScopeId, albumName.trim() || 'Upload', up);
+		const album = targetAlbum ?? await newAlbum(getAuthToken() ?? authToken, albumScopeType, albumScopeId, albumName.trim() || 'Upload', albumNameSuggested, up);
 		if (!targetAlbum) ctx.onAlbumMade?.(album);
 		const wish = JSON.stringify([messageInput, markAsSpoiler]);
 		const lies = (one: Up) => one.albums.get(album.id) === wish;

@@ -44,7 +44,7 @@ const { RequestTimeoutError } = await import('$lib/apiRequest');
 /** What the toast says after a photo was sent into such a conversation. */
 const said = (channelType: string) => orchestrateUpload({
 	files: [new File(['photo'], 'photo.png', { type: 'image/png' })], channelId: 'hall', channelType, dmChannelId: undefined, dmOtherDbUserId: null,
-	authToken: null, messageInput: '', replyToId: undefined, markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '',
+	authToken: null, messageInput: '', replyToId: undefined, markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '', albumNameSuggested: false,
 	albumScopeType: null, albumScopeId: null, targetAlbum: null, getCompressionMetadata: () => undefined, onProgress: () => {}
 }).then(() => 'sent', uploadFailureText);
 
