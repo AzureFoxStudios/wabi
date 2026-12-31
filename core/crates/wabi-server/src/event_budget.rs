@@ -402,6 +402,7 @@ mod tests {
             let budget = budget.clone();
             pages.spawn(async move {
                 let _page = page.await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
                 budget.answered(6 * 1024 * 1024);
             });
         }
