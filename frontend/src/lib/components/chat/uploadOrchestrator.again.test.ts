@@ -20,8 +20,8 @@ let lost = new Set<string>();
 /** The key the chat uses now; null for a chat the server can read. */
 let epoch: number | null = null;
 let account = 'mira';
-/** What happens in the chat the moment a file has arrived. */
-let then: Record<string, () => void> = {};
+/** What happens in the chat the moment a file has arrived, or somebody looks for an album. */
+let then: Record<string, (stop?: AbortSignal) => void> = {};
 
 class MediaAlbumApiError extends Error { constructor(words: string, readonly status: number) { super(words); } }
 const server = async <T>(what: string, work: () => T): Promise<T> => {
@@ -73,7 +73,8 @@ mock.module('$lib/api', () => ({
 		return made;
 	}),
 	listMediaAlbums: () => server('list', () => albums.map((one) => ({ ...one, itemCount: one.entries.length }))),
-	listMediaAlbumItems: (_token: string, id: string) => server('look', () => ({ items: [...album(id).entries] })),
+	checkMediaAlbum: (_token: string, id: string, stop?: AbortSignal) => server('look', () => { then.look?.(stop); album(id); }),
+	listMediaAlbumItems: (_token: string, id: string) => server('items', () => ({ items: [...album(id).entries] })),
 	addMediaAlbumItem: (_token: string, id: string, wish: Partial<Entry>) => server(`add ${wish.attachmentName}`, () => {
 		const added = { spoiler: false, caption: null, ...wish, id: `item_${asked.length}`, albumId: id } as Entry;
 		album(id).entries.push(added);
@@ -253,12 +254,21 @@ describe('the album of pictures that did not get through at once', () => {
 		await press(summer);
 		asked = [];
 		const again = { ...summer, targetAlbum: made[0] };
-		await press(again);
+		let heard: AbortSignal | undefined;
+		then = { look: (stop) => { heard = stop; } };
+		const { signal } = new AbortController();
+		await press({ ...again, signal });
 		expect(asked).toEqual(['look']);
-		// Nobody can look: the message still goes, and waits for the connection if it has to.
+		expect(heard).toBe(signal);
+		// Nobody can look, or the answer is about something else: the message still goes, and waits for the connection if it has to.
 		dead = new Set(['look']);
 		expect((await press(again)).options.files).toHaveLength(3);
 		dead.clear();
+		for (const status of [403, 408, 429, 500]) {
+			then = { look: () => { throw new MediaAlbumApiError('Not now', status); } };
+			expect((await press(again)).options.files).toHaveLength(3);
+		}
+		then = {};
 		albums = [];
 		expect(albumIsGone(await press(again).then(() => null, (error) => error))).toBe(true);
 	});

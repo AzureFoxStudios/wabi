@@ -14,7 +14,7 @@ class MediaAlbumApiError extends Error { constructor(words: string, readonly sta
 const unused = async () => { throw new Error('not here'); };
 mock.module('$lib/api', () => ({
 	MediaAlbumApiError, createMediaAlbum: unused, listMediaAlbums: unused, addMediaAlbumItem: unused, deleteMediaAlbumItem: unused,
-	listMediaAlbumItems: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
+	checkMediaAlbum: unused, listMediaAlbumItems: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
 }));
 mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
 let sealing: Error | null = null;

@@ -1,6 +1,6 @@
 import { get } from 'svelte/store';
 import type { MessageEntity } from '$lib/socket';
-import { createMediaAlbum, listMediaAlbumItems, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
+import { checkMediaAlbum, createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
 import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
 import { composerDraftRealm } from '$lib/composerDraftState';
 import { encryptAttachmentForChannel, type E2eeAttachmentMeta, type SealedAttachment } from '$lib/e2ee';
@@ -13,7 +13,7 @@ import {
 	type UploadVideoCompressionMetadata
 } from './uploadResumable';
 import { addSmallCopy } from './smallCopy';
-import { FileNotSealedError, readableFileRefused } from './uploadFailure';
+import { albumIsGone, FileNotSealedError, readableFileRefused } from './uploadFailure';
 import { albumUploads, answered, type Arrived } from '../media-albums/albumUploads';
 import { photoPlaceOut, withoutPlace } from '$lib/privacy/photoPlace';
 import type { SmallCopyMeta } from '../../../../../packages/wabi-protocol/src';
@@ -248,9 +248,9 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		if (!targetAlbum) ctx.onAlbumMade?.(album);
 		const wish = JSON.stringify([messageInput, markAsSpoiler]);
 		const lies = (one: Up) => one.albums.get(album.id) === wish;
-		// When all of them lie there already, no other answer says that the album was deleted meanwhile. Without
-		// an answer the message goes on: it can wait for the connection.
-		if (targetAlbum && up.every(lies)) await listMediaAlbumItems(getAuthToken() ?? authToken, album.id).catch((error) => { if (answered(error)) throw error; });
+		// When all of them lie there already, no other answer says that the album was deleted meanwhile. Only that
+		// keeps the message back: without an answer it goes, and waits for the connection if it has to.
+		if (targetAlbum && up.every(lies)) await checkMediaAlbum(getAuthToken() ?? authToken, album.id, ctx.signal).catch((error) => { if (albumIsGone(error)) throw error; });
 		for (const [i, one] of up.entries()) {
 			assertCurrent();
 			if (lies(one)) continue;

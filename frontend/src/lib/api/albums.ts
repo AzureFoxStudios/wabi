@@ -152,6 +152,19 @@ export async function findAlbumRoom(token: string, albumId: string): Promise<str
 	return album.scopeType === 'channel' && album.scopeId ? album.scopeId : null;
 }
 
+/** A look whether this album is there. Fails with the server's status, or without one when no answer comes within a few seconds. The pictures in it are not asked for. */
+export async function checkMediaAlbum(token: string, albumId: number, signal?: AbortSignal): Promise<void> {
+	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}`, {
+		headers: {
+			Authorization: `Bearer ${token}`
+		},
+		timeoutMs: 5000,
+		signal
+	});
+	void res.body?.cancel().catch(() => {});
+	if (!res.ok) throw new MediaAlbumApiError('Failed to find the media album', res.status);
+}
+
 export async function createMediaAlbum(
 	token: string,
 	payload: { scopeType: MediaAlbumScopeType; scopeId: string; name: string }
