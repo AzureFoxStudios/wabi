@@ -112,7 +112,7 @@ Without Docker, or from source: [Install](docs/deployment/INSTALL.md).
 | Documents, spreadsheets, presentations | Preview. Keep a copy of anything you can't lose |
 | Your own place from the desktop app | New. Tried on Linux, not yet on a real Windows PC or Mac |
 | Android app | Test build |
-| Add-ons that run on the server | Off by default. They can do anything the server can, so only use ones you trust |
+| Add-ons | A few come with Wabi and can be switched on. Installing ones made by others isn't possible yet |
 
 The long list, with what was tested and how: [Project status](docs/PROJECT_STATUS.md).
 
