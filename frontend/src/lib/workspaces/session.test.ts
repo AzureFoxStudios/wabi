@@ -813,6 +813,37 @@ describe('a server that lost something', () => {
 		await session.publish('snapshot');
 		expect(onServer()).toEqual({ a: 'mine', b: 'mine', c: 'not yet', ...theirs });
 	});
+	test('publishing that has to wait its turn takes what stood there when somebody asked', async () => {
+		await shared();
+		server.freeze();
+		await clock.pass(3000);
+		type('b');
+		await clock.pass(500);
+		let answer = () => {};
+		const slow = new Promise<void>((resolve) => { answer = resolve; }), asked = server.asked.length;
+		await over(async (url, init) => { const body = JSON.parse(init.body); if (!body.update && !body.state) await slow; return server.fetch(url, init); }, async () => {
+			// A question of the page is still on its way over a weak line.
+			await clock.pass(30_000);
+			expect(server.asked.length).toBe(asked);
+			const published = session.publish('snapshot');
+			await clock.pass(100);
+			const files = disk.stores.artifacts, row = structuredClone(files.get(session.record.key)) as typeof session.record, other = new Y.Doc();
+			Y.applyUpdate(other, row.update);
+			const before = Y.encodeStateVector(other);
+			other.getMap('data').set('c', 'not yet');
+			row.pending = { ...row.pending, theirs: Y.encodeStateAsUpdate(other, before) };
+			row.update = Y.encodeStateAsUpdate(other);
+			files.set(row.key, row);
+			new Bus().postMessage(row.key);
+			await clock.pass(100);
+			answer();
+			await clock.pass(100);
+			await published;
+		});
+		expect(onServer()).toEqual({ b: 'mine' });
+		expect(session.data.toJSON()).toEqual({ b: 'mine', c: 'not yet' });
+		expect(waiting()).toBe(1);
+	});
 	test('a server that is asked too often gets it a moment later', async () => {
 		await shared();
 		const restore = older(() => {});

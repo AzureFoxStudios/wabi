@@ -461,11 +461,11 @@ fn tell_lost(artifact: &Artifact, bytes: usize) {
 /// Whether an edit can be stored behind the ones before it. Otherwise the file is written anew, and what was
 /// replaced in it makes room: the store takes a file only up to a size, with everything that goes with it.
 fn fits_behind(artifact: &Artifact, update: &str) -> bool {
-    /// Title, rights, protected cells and the like.
+    /// Title, rights and the like.
     const REST: usize = 512 * 1024;
     let updates = artifact.updates.iter().map(String::len).sum::<usize>() + update.len();
-    let reviews = || serde_json::to_vec(&artifact.reviews).map_or(MAX_BYTES, |reviews| reviews.len());
-    artifact.updates.len() < 31 && updates < 12 * 1024 * 1024 && artifact.checkpoint.len() + updates + reviews() < MAX_BYTES - REST
+    let others = || serde_json::to_vec(&(&artifact.reviews, &artifact.protected_ranges)).map_or(MAX_BYTES, |others| others.len());
+    artifact.updates.len() < 31 && updates < 12 * 1024 * 1024 && artifact.checkpoint.len() + updates + others() < MAX_BYTES - REST
 }
 async fn sync_artifact(
     State(state): State<WorkspaceState>,
@@ -888,6 +888,14 @@ mod integration_security_tests {
             let shown = doc.get_or_insert_text("body");
             assert!(shown.get_string(&doc.transact()) == letter.repeat(1_000_000));
         }
+        // Protected cells count too: a hundred ranges of a thousand rows are as large as another text.
+        let mut sheet = saved(&app, id);
+        sheet.reviews.clear();
+        sheet.checkpoint = "A".repeat(MAX_BYTES - 1024 * 1024 - sheet.updates[0].len());
+        assert!(fits_behind(&sheet, "more"));
+        let rows: Vec<String> = (0..1000).map(|row| format!("{row:036}")).collect();
+        sheet.protected_ranges = (0..100).map(|one| ProtectedRange { id: one.to_string(), sheet_id: "one".into(), rows: rows.clone(), columns: vec!["a".into()], label: String::new() }).collect();
+        assert!(!fits_behind(&sheet, "more"));
     }
 
     const SOON: std::time::Duration = std::time::Duration::from_secs(5);
