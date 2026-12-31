@@ -4,10 +4,10 @@
  */
 import { get } from 'svelte/store';
 import type { ThemePreferences } from '../../types/theme';
-import { getAuthToken } from '../authSession';
-import { saveThemePreferences } from './themeApi';
+import { authSessionGeneration, getAuthToken } from '../authSession';
+import { fetchThemePreferences, saveThemePreferences } from './themeApi';
 import { saveThemeToLocalStorage } from './themeManager';
-import { backgroundImageSetting, themeStore, type ThemeState } from './themeStore';
+import { backgroundImageSetting, loadBackgroundImageSetting, themeStore, type ThemeState } from './themeStore';
 
 export function themeRecord(state: ThemeState): ThemePreferences {
 	return {
@@ -22,8 +22,28 @@ export function themeRecord(state: ThemeState): ThemePreferences {
 	};
 }
 
+/** What the page shows while the account's own record is not here: the last look of this device. Else null. */
+let shownMeanwhile: ThemePreferences | null = null;
+
+export function waitForAccountTheme(): void { shownMeanwhile = themeRecord(get(themeStore)); }
+export function accountThemeIsHere(): void { shownMeanwhile = null; }
+
+/** Puts what somebody has changed since then on top of the account's own record. False: they signed out meanwhile. */
+async function changeAccountTheme(shown: ThemePreferences): Promise<boolean> {
+	const session = authSessionGeneration();
+	const own = await fetchThemePreferences();
+	if (authSessionGeneration() !== session) return false;
+	const changed = Object.entries(themeRecord(get(themeStore)))
+		.filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(shown[field as keyof ThemePreferences]));
+	accountThemeIsHere();
+	themeStore.load({ ...own, ...Object.fromEntries(changed) } as Parameters<typeof themeStore.load>[0]);
+	loadBackgroundImageSetting(own.background_image ?? null);
+	return true;
+}
+
 /** Saves what is on screen now: to the account when signed in, else to this browser. */
 export async function saveThemeRecord(): Promise<void> {
+	if (shownMeanwhile && getAuthToken() && !(await changeAccountTheme(shownMeanwhile))) return;
 	const state = get(themeStore);
 	const record = themeRecord(state);
 	saveThemeToLocalStorage(state.themeId, state.customTheme, get(backgroundImageSetting), record);
