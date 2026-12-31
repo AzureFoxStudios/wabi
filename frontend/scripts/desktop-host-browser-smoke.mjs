@@ -20,6 +20,8 @@ const fresh = () => ({ running:false, ready:false, setupRequired:null, localUrl:
 let host = fresh();
 let lastAccount;
 let owned = false;
+/** A start that goes on until somebody stops it, as the first one after an update can. */
+let slowStart = null;
 let refuseOwner = false, wrongPassword = false;
 let firstQr;
 /** Who has an account on this computer's own place, as its server says it. */
@@ -37,13 +39,14 @@ async function native(name, args) {
   if(name === 'host_status') return {...host};
   if(name === 'host_lan_addresses') return [...lanAddresses];
   if(name === 'host_start' || name === 'host_restart') {
+    if(slowStart) { await new Promise(stopped=>{slowStart=stopped;});slowStart=null;throw new Error('Stopped while it was starting. The data is kept.'); }
     if(failStart) { host.error='Port is already in use. Close the other application and retry; your data is preserved.'; throw new Error(host.error); }
     host={...host,running:true,ready:true,hasCommunity:true,localUrl:'http://127.0.0.1:43129',setupRequired:!owned,error:null,serverId:'synthetic-stable-identity'};
   } else if(name === 'host_account') {
     if(wrongPassword) throw new Error('Invalid username or password');
     if(args.register) { lastAccount=args;assert.equal(owned,false); owned=true;host.setupRequired=false;host.communityName=args.communityName; }
     return account;
-  } else if(name === 'host_stop') { host.running=false;host.ready=false;host.setupRequired=null; }
+  } else if(name === 'host_stop') { slowStart?.();host.running=false;host.ready=false;host.setupRequired=null; }
   else if(name === 'host_sharing') { assert.equal(owned,true);assert.equal(args.confirm,true);host.sharing=args.lan?'lan':'local'; }
   else if(name === 'host_invite') { assert.equal(owned,true); if(refuseOwner)throw new Error('Owner access required to manage invitations'); if(invitationGate){invitationGate.started();await invitationGate.wait;} return {token:'ab'.repeat(32),expiresAt:inviteExpiresAtOverride ?? Math.floor(Date.now()/1000)+86400}; }
   else if(name === 'host_backup') { assert.equal(args.confirm,true);host.backupIds=['snapshot-fixture']; }
@@ -250,6 +253,14 @@ try {
     await button('Stop').click();await button('Continue').click();await page.getByText('Closed',{exact:true}).waitFor();assert.equal(calls('host_stop'),1);
     host.sharing='lan';await page.waitForTimeout(3000);await page.getByText('Closed',{exact:true}).waitFor(); // the app remembers the last choice of a server that is off
     await button('Open').click();await title("Your friends can't get in yet");await button('I know, get on with it').click();await opened();assert.equal(calls('host_account'),1);
+  });
+  await check('A start that takes long can be stopped, and that is no failure',async()=>{
+    switchedOff();await loadHost();await title("Your friends can't get in yet");
+    const stops=calls('host_stop');slowStart=()=>{};
+    await button('I know, get on with it').click();await page.getByRole('status').filter({hasText:'can take several minutes'}).waitFor();
+    await button('Stop').click();await page.waitForFunction(()=>!document.querySelector('main button:disabled'));
+    assert.equal(calls('host_stop'),stops+1);assert.equal(await page.getByRole('alert').count(),0);assert.equal(await page.getByText('can take several minutes').count(),0);
+    await title("Your friends can't get in yet");await button('I know, get on with it').click();await opened();
   });
   await check('Restart uses one native operation and keeps community identity',async()=>{
     await settings();const identity=host.serverId;await button('Restart').click();await button('Continue').click();await page.locator('.community-busy').waitFor({state:'hidden'});await page.waitForFunction(()=>!document.querySelector('main button:disabled'));assert.equal(calls('host_restart'),1);assert.equal(host.serverId,identity);

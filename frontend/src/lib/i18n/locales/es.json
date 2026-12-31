@@ -6672,6 +6672,7 @@
     "make_it": "Crear",
     "making": "Creando…",
     "making_takes": "La primera vez tarda hasta un minuto.",
+    "start_takes": "Tras una actualización, el primer arranque puede tardar varios minutos.",
     "make_skips": "Deja lo demás como está y entra directamente. Los amigos pueden venir después.",
     "ready_title": "{name}: ya está listo",
     "ready_text": "De momento solo puedes entrar tú.",
