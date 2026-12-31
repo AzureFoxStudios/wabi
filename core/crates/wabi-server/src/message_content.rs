@@ -85,15 +85,27 @@ pub fn attachments(command: &Value) -> Result<Vec<FileAttachmentRecord>, &'stati
     }
 }
 
-/// What a send has besides its words: the addresses of its files and pictures, and the message it
-/// answers. That makes two messages with the same words different ones. A file that can't be read is
-/// refused later, so here it counts for nothing.
+/// What a send has besides its words: its files and pictures, the message it answers, its marked
+/// places, its kind and whether it's covered. That makes two messages with the same words different
+/// ones. Each part says what it is. A plain one carries nothing, the same as over
+/// `POST /api/messages`. A file that can't be read is refused later, so here it counts for nothing.
 pub fn carried(command: &Value) -> Vec<String> {
-    let pictures = ["gifUrl", "emojiUrl"].into_iter().filter_map(|key| command.get(key)?.as_str()).filter(|url| !url.is_empty());
-    attachments(command).unwrap_or_default().into_iter().map(|file| file.file_url)
-        .chain(pictures.map(str::to_owned))
-        .chain(command.get("replyTo").and_then(Value::as_str).filter(|id| !id.is_empty()).map(|id| format!("answers {id}")))
+    let said = ["gifUrl", "emojiUrl", "emojiName", "replyTo", "type"].into_iter()
+        .filter_map(|key| Some((key, command.get(key)?.as_str()?)))
+        .filter(|(key, value)| !value.is_empty() && (*key, *value) != ("type", "text"))
+        .map(|(key, value)| format!("{key} {value}"));
+    let marked = command.get("entities").and_then(Value::as_array).filter(|list| !list.is_empty());
+    attachments(command).unwrap_or_default().into_iter()
+        .map(|file| json!(["file", file.file_url, file.file_name, file.file_size]).to_string())
+        .chain(said)
+        .chain(marked.map(|list| format!("entities {}", json!(list))))
+        .chain(covered(command.get("isSpoiler").and_then(Value::as_bool).unwrap_or(false)))
         .collect()
+}
+
+/// Of `carried`, for a message covered by its writer.
+pub fn covered(is_spoiler: bool) -> Option<String> {
+    is_spoiler.then(|| "isSpoiler".to_owned())
 }
 
 /// The reply, GIF, emoji and marked references of a send, bounded because they
@@ -262,11 +274,18 @@ mod tests {
 
     #[test]
     fn a_send_carries_its_files_its_picture_and_what_it_answers() {
-        assert!(carried(&json!({"text": "hi", "replyTo": "", "gifUrl": null})).is_empty());
-        assert_eq!(
-            carried(&json!({"files": [{"fileUrl": "/uploads/a.png", "fileName": "a"}], "gifUrl": "https://gif.example/1", "replyTo": "msg_1"})),
-            ["/uploads/a.png", "https://gif.example/1", "answers msg_1"]
-        );
+        assert!(carried(&json!({"text": "hi", "type": "text", "replyTo": "", "gifUrl": null, "isSpoiler": false, "entities": []})).is_empty());
+        let sends = [
+            json!({"files": [{"fileUrl": "/uploads/a.png", "fileName": "a"}]}),
+            json!({"files": [{"fileUrl": "/uploads/a.png", "fileName": "b"}]}),
+            json!({"files": [{"fileUrl": "/uploads/a.png", "fileName": "a", "fileSize": 5}]}),
+            json!({"gifUrl": "/uploads/a.png"}), json!({"emojiUrl": "/uploads/a.png"}), json!({"emojiUrl": "/uploads/a.png", "emojiName": "a"}),
+            json!({"replyTo": "msg_1"}), json!({"replyTo": "msg_2"}), json!({"type": "gif"}), json!({"isSpoiler": true}),
+            json!({"entities": [{"kind": "place"}]}), json!({"entities": [{"kind": "wiki"}]}),
+        ];
+        let all: HashSet<_> = sends.iter().map(carried).collect();
+        assert_eq!(all.len(), sends.len());
+        assert!(sends.iter().all(|send| carried(send) == carried(&send.clone())));
     }
 
     #[test]
