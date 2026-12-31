@@ -515,8 +515,26 @@ fn incomplete_below(data_dir: &Path) -> Result<Option<u64>> {
 
 /// Why something may be missing, although the move can go on. For the operator, and it
 /// keeps the older files. Each of these can be harmless.
-fn doubt(log: &Log, streams: &Streams, gaps: &[Gap], numbers_given: u64, found: u64) -> Option<String> {
+fn doubt(
+    log: &Log,
+    streams: &Streams,
+    gaps: &[Gap],
+    numbers_given: u64,
+    found: u64,
+    only_saved: Option<u64>,
+) -> Option<String> {
     let mut why = Vec::new();
+    if let Some(saved) = only_saved {
+        let ends = log.newest();
+        let without_any = if ends == 0 {
+            " (which is right for files from --write-older-files that no older version was started on)"
+        } else {
+            ""
+        };
+        why.push(format!(
+            "their log ends with change {ends}, and the tables that were saved with change {saved}{without_any}"
+        ));
+    }
     if let Some(what) = &log.incomplete {
         why.push(format!("a part of their index is missing ({what})"));
     }
@@ -583,7 +601,14 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
         ));
     }
     let gaps = log.gaps(&streams, found);
-    let doubt = doubt(&log, &streams, &gaps, manifest.highest, found);
+    // A change is in the log before it is in a table. When the log ends earlier, it is not
+    // the whole one, and nobody knows what came after the tables were saved. A server that
+    // lost its log and went on wrote that down.
+    let saved = header.watermark.max(model_newest);
+    let known = [incomplete_below(data_dir).ok().flatten(), manifest.incomplete_below, header.incomplete_log_below];
+    let is_known = known.into_iter().flatten().any(|below| below > saved);
+    let only_saved = (log.newest() < saved && !is_known).then_some(saved);
+    let doubt = doubt(&log, &streams, &gaps, manifest.highest, found, only_saved);
     if let Some(doubt) = &doubt {
         tracing::warn!("perhaps the older files do not hold everything: {doubt}");
     }

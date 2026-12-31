@@ -132,8 +132,8 @@ so most rows stay as they were:
 ## 5. A folder of an older version
 
 The first start brings it over, once (`core/crates/wabidb/src/import`). It fills
-`wabi.sqlite3.new`, compares every row with the old files, checks the new file, syncs it
-and only then gives it its name. Until that moment the old files are not touched: after
+`wabi.sqlite3.new`, compares every row that was saved in a table with the old files, checks
+the new file, syncs it and only then gives it its name. Until that moment the old files are not touched: after
 a power cut, with a full disk, or when something cannot be read, the version before
 still starts on them (tests in `import::tests`:
 `every_row_arrives_whatever_is_left_of_the_older_files`,
@@ -155,13 +155,21 @@ event and looks for changes that the index does not name.
   a number missing in the names of its files: a part of it is gone. (Or so many changes
   failed one after the other, while the disk was full for example. The two look the same.)
   When the log is needed, the move is refused.
+- The log ends before the saved tables do: whatever came after they were saved is not
+  here. The move goes on and says so, unless that version wrote down itself that it had
+  lost its log.
 - No change at all, in no file: refused. Every server has some before anybody can sign up
   (`auth_revocations` and `recovery_codes` write one each at the first start), so this is
   what a copy left that broke off. An empty server would belong to whoever comes first.
+- No `wabidb`, or an empty one, beside small files that name accounts: refused before
+  anything is made there (`bootstrap_guard::check_beside`).
 
 (tests: `changes_do_not_go_missing_without_a_word`,
 `an_index_that_is_not_complete_is_no_dead_end`, `a_change_that_failed_is_no_reason_for_doubt`,
-`an_older_folder_without_a_change_is_not_taken_for_a_new_server`.)
+`saved_tables_without_their_log_come_over_with_a_word`,
+`an_older_folder_without_a_change_is_not_taken_for_a_new_server`; and in
+`wabi-server/tests/bad_moments_contract.rs`
+`a_data_folder_without_its_database_does_not_become_a_new_server`.)
 
 The old files then go into `before-sqlite/`, with a note that says from which move they
 are. The server deletes them when it has run on ten different days since: a computer that

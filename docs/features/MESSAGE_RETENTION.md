@@ -22,7 +22,7 @@ The Appearance setting controls only the small per-message badge: Static (the de
 
 A delete takes the text out of the database (built 30 December 2026, not in `main` yet). What stays is a row that says that this message was there, who wrote it and when. The older texts of an edited message go with it, and the freed bytes in the file are filled with zeros; old copies that SQLite left somewhere else in the file follow within a few minutes. A timer that runs out, an edit and a cleared channel do the same. Before that, every version of Wabi kept the text for good, encrypted in a log.
 
-What a delete does not reach: backups and copies made before it, the older files that a server keeps until it has run on ten different days since its move into one database, what the disk itself keeps for a while, and what is on other people's devices ([what a delete does](../architecture/PERSISTENCE_MODEL.md#5-what-a-delete-does)).
+What a delete does not reach: backups and copies made before it, the older files that a server keeps until it has run on ten different days since its move into one database (until somebody deletes them, when something may have been missing at the move), what the disk itself keeps for a while, and what is on other people's devices ([what a delete does](../architecture/PERSISTENCE_MODEL.md#5-what-a-delete-does)).
 
 Deleting a DM is a separate choice from its timer. Since 24 December 2026 (`main`) it removes the DM for the person who deletes it; the other person keeps theirs until the messages run out or they delete it too, and then the messages are erased for good, also with Forever. Deleting one message erases it for everyone, as before.
 
