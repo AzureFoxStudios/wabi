@@ -46,7 +46,11 @@ fn encrypted_whole_instance_crosses_inbox_and_restores() {
     std::fs::create_dir_all(&storage).unwrap();
     std::fs::write(data.join("jwt_secret"), b"fixture-jwt").unwrap();
     std::fs::write(data.join("wabidb/root_key"), [42u8; 32]).unwrap();
-    std::fs::write(data.join("wabidb/storage-manifest.json"), b"{}").unwrap();
+    // A database nobody has written to yet: an archive is only made of a store that is whole.
+    let mut store = wabidb::engine::WabiDbConfig::new(data.join("wabidb"), [42; 32]);
+    store.allow_init = true;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    drop(runtime.block_on(wabidb::engine::WabiDbEngine::open(store)).unwrap());
     std::fs::write(data.join("community_roster.json"), b"fixture-sidecar").unwrap();
     let uploaded = vec![73u8; 256 * 1024];
     std::fs::write(uploads.join("attachment.bin"), &uploaded).unwrap();
@@ -189,6 +193,8 @@ fn encrypted_whole_instance_crosses_inbox_and_restores() {
         std::fs::read(restored.join("data/community_roster.json")).unwrap(),
         b"fixture-sidecar"
     );
+    let database = |data: &Path| std::fs::read(data.join("wabidb/wabi.sqlite3")).unwrap();
+    assert!(database(&restored.join("data")) == database(&data), "the database is not the same");
     assert_eq!(
         std::fs::read(restored.join("uploads/attachment.bin")).unwrap(),
         uploaded

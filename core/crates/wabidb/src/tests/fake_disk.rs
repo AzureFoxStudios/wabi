@@ -31,7 +31,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::{c_int, c_long, OsString};
+use std::ffi::{c_int, c_long, c_ulong, OsString};
 use std::fs::File;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -71,6 +71,31 @@ fn recordings() -> MutexGuard<'static, Vec<Recording>> {
 unsafe extern "C" {
     fn syscall(number: c_long, ...) -> c_long;
     fn __errno_location() -> *mut c_int;
+    fn getrlimit(what: c_int, limit: *mut Limit) -> c_int;
+    fn setrlimit(what: c_int, limit: *const Limit) -> c_int;
+}
+
+/// How many of something a program may have now, and how many it may ask for.
+#[repr(C)]
+struct Limit {
+    now: c_ulong,
+    most: c_ulong,
+}
+
+/// `RLIMIT_NOFILE` of the kinds of computer that `FDATASYNC` knows.
+const OPEN_FILES: c_int = 7;
+
+/// All the fake disks together keep more files open than the 1,024 that many systems
+/// give a program at first.
+fn allow_many_open_files() {
+    let mut limit = Limit { now: 0, most: 0 };
+    // SAFETY: both only use the struct, which has the form of the C library's.
+    unsafe {
+        if getrlimit(OPEN_FILES, &mut limit) == 0 {
+            limit.now = limit.now.max(limit.most.min(65_536));
+            setrlimit(OPEN_FILES, &limit);
+        }
+    }
 }
 
 /// The number of the system call `fdatasync`, which the two functions below
@@ -166,6 +191,8 @@ pub(crate) struct FakeDisk {
 
 impl FakeDisk {
     pub(crate) fn new() -> Self {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(allow_many_open_files);
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().canonicalize().unwrap();
         recordings().push(Recording {

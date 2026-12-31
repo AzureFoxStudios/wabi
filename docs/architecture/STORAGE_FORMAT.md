@@ -54,7 +54,7 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 
 | Table | Key | What it holds |
 |---|---|---|
-| `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `imported_unreadable` (how many rows could not be read then), `older_files_put_away`, and after a full disk `tried`. |
+| `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `imported_with_doubt` (what may have been missing then), `older_files_put_away`, `older_files_days` (the days on which the server ran since), and after a full disk `tried`. |
 | `messages` | room and message id | The latest version of each message. |
 | `message_versions` | room, time, number of the change, message id | The same messages in the order they were written. An edit or a delete replaces the row, so no old text stays. |
 | `channels` | room id | The room, as JSON. |
@@ -147,15 +147,21 @@ not say when an entry is missing. The number of entries in the head of an index 
 not tell either: an ordinary end left it as it was. So the move reads the head of every
 event and looks for changes that the index does not name.
 
-- That version wrote at most 32 changes at once. So many can be left by a power cut, and by
-  a write that failed. The move goes on, says what it found at every start, and the old
-  files stay until somebody deletes them.
+- That version wrote at most 32 changes at once, so a power cut leaves no more than that.
+  The move goes on, says what it found at every start, and the old files stay until
+  somebody deletes them. An event that is cut off at the end of its file does not count:
+  it was never confirmed to anybody.
 - More than that between two files of the index, before the first or after the last one, or
-  a number missing in the names of its files: a part of it is gone. When the log is needed,
-  the move is refused.
+  a number missing in the names of its files: a part of it is gone. (Or so many changes
+  failed one after the other, while the disk was full for example. The two look the same.)
+  When the log is needed, the move is refused.
+- No change at all, in no file: refused. Every server has some before anybody can sign up
+  (`auth_revocations` and `recovery_codes` write one each at the first start), so this is
+  what a copy left that broke off. An empty server would belong to whoever comes first.
 
 (tests: `changes_do_not_go_missing_without_a_word`,
-`an_index_that_is_not_complete_is_no_dead_end`, `a_change_that_failed_is_no_reason_for_doubt`.)
+`an_index_that_is_not_complete_is_no_dead_end`, `a_change_that_failed_is_no_reason_for_doubt`,
+`an_older_folder_without_a_change_is_not_taken_for_a_new_server`.)
 
 The old files then go into `before-sqlite/`, with a note that says from which move they
 are. The server deletes them when it has run on ten different days since: a computer that
@@ -171,15 +177,14 @@ in that time is still in them.
 
 When the move is refused, the message says why and names the way out. For most reasons that
 is a complete copy of the folder. For a few it is the version before: start it once more
-(Git tag `before-sqlite`), stop it without force, and start this one again. That is never
-the advice when a part of the files is missing, because that version would go on without it.
+(Git tag `before-sqlite`), stop it without force, and start this one again. When a part of
+the files is missing that is the last resort, because that version goes on without it.
 
 **The way back.** As long as `before-sqlite/` is there, to the state before the move: stop
 the server, move `wabi.sqlite3*` and `projections` away, move the folders out of
 `before-sqlite/` to where they were and `storage-manifest.json` last, and start the version
-before. The order matters: that version starts an empty server on a folder that has only
-the manifest and the root key, and refuses any other that is not whole. What was written
-since is lost. The commands are in
+before. The order matters: on a folder that has the manifest and the root key and not one
+change, that version starts an empty server. What was written since is lost. The commands are in
 [BACKUP_AND_RECOVERY.md](../deployment/BACKUP_AND_RECOVERY.md#the-move-into-one-database).
 
 With everything that was written since: stop the server and run

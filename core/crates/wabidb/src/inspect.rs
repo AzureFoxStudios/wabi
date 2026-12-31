@@ -182,6 +182,9 @@ pub fn older_files_from_database(data_dir: &Path, target: &Path) -> Result<u64> 
     if beside.starts_with(data_dir.canonicalize()?) {
         return Err(refused(format!("choose a place outside of {}. Nothing was written", data_dir.display())));
     }
+    if target.file_name().and_then(std::ffi::OsStr::to_str).is_some_and(import::has_a_meaning) {
+        return Err(refused("choose another name: in the folder of the database this one means something. Nothing was written".into()));
+    }
     let _nobody_else = crate::engine::process_lock::try_take(&data_dir.join(".lock"))?.ok_or(WabiError::AlreadyRunning)?;
     import::back::write(&database, target)
 }

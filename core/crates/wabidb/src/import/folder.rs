@@ -85,6 +85,13 @@ fn remove(path: &Path) -> Result<()> {
     }
 }
 
+/// Whether a name has a meaning in the folder of the database. Whoever goes back puts a
+/// folder of their own in there, under another one.
+pub(crate) fn has_a_meaning(name: &str) -> bool {
+    let ours = [KEPT, crate::engine::COPIES, "root_key", ".lock"];
+    OLD.contains(&name) || ours.contains(&name) || name.starts_with(store::FILE_NAME)
+}
+
 /// Names that are taken already in the folder where the old files go.
 pub(super) fn in_the_way(data_dir: &Path) -> Vec<&'static str> {
     OLD.into_iter().filter(|name| data_dir.join(KEPT).join(name).symlink_metadata().is_ok()).collect()
@@ -144,20 +151,16 @@ pub(super) fn delete_kept(data_dir: &Path) -> Result<()> {
     let logs = store::files_beside(Path::new(store::FILE_NAME));
     let names = OLD.into_iter().chain(logs.iter().filter_map(|name| name.to_str()));
     for name in names {
-        for entry in std::fs::read_dir(&kept)? {
-            let entry = entry?;
-            let found = entry.file_name();
-            // [`free_name`] gives some of them a number.
-            let number = found.to_str().and_then(|found| found.strip_prefix(name));
-            let ours = number.is_some_and(|number| {
-                number.is_empty() || number.strip_prefix('-').is_some_and(|number| number.parse::<u32>().is_ok())
-            });
-            if ours {
-                remove(&entry.path())?;
-            }
+        // [`free_name`] gave some of them a number: 2, 3 and so on. The last one goes first, so
+        // that the next try finds the others. Another number is from somebody else.
+        let numbered = (2..).map(|number| kept.join(format!("{name}-{number}")));
+        let mut ours: Vec<PathBuf> = numbered.take_while(|path| path.symlink_metadata().is_ok()).collect();
+        ours.insert(0, kept.join(name));
+        for path in ours.iter().rev().filter(|path| path.symlink_metadata().is_ok()) {
+            remove(path)?;
+            fsync_dir_sync(&kept)?;
         }
     }
-    fsync_dir_sync(&kept)?;
     remove(&kept.join(NOTE))?;
     match std::fs::remove_dir(&kept) {
         Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => {
