@@ -126,7 +126,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 	const sounds = talk ? await mkdtemp(join(tmpdir(), 'wabi-talking-')) : null;
 	const browser = await chromium.launch({
 		headless: false,
-		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required',
+		// Three cameras: the second one Chromium makes up is a depth camera, whose picture nobody can send.
+		args: ['--use-fake-device-for-media-stream=device-count=3', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required',
 			...(sounds ? [`--use-file-for-fake-audio-capture=${await talking(sounds)}`] : [])],
 		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined,
 		ignoreDefaultArgs: hiding ? NOT_SLOWED : undefined
@@ -242,6 +243,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				if (found.length < 2 || !other.deviceId) throw new Error(`no second ${kind}`);
 				if (kind === 'audioinput') { media.setPreferredMicDeviceId(other.deviceId); await calling.applyCurrentAudioProcessingToLocalTrack(); }
 				else media.setPreferredCameraDeviceId(other.deviceId);
+				return other.deviceId;
 			}, kind),
 			/** In a group the voices come over a direct connection or through the server: what counts is that the app hears somebody. */
 			hearsInGroup: (other, wanted, why) => until(`${name} ${wanted ? 'hears' : 'does not hear'} ${other.name}, ${why}`, () => page.evaluate(async ({ id, wanted }) => {
