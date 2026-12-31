@@ -1,0 +1,113 @@
+import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
+import { get } from 'svelte/store';
+import { FixturePeer, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
+
+const told: string[] = [];
+mock.module('./toast', () => ({ showToast: (message: string) => told.push(message), toast: () => {} }));
+const calling = await import('./calling_impl_core');
+const { disconnectWabidbCall } = await import('./callingWabidb');
+const { currentCallRoute } = await import('./callRoute');
+const { wabidbPictureTrouble } = await import('./pictureTrouble');
+// The first call through the server loads these. Nothing can be loaded while the clock below stands still.
+await Promise.all([import('./wabidbMediaRelay'), import('./wabidbVideoLane')]);
+
+beforeEach(() => { jest.useFakeTimers(); });
+afterEach(async () => {
+	calling.cleanupAllConnections();
+	await disconnectWabidbCall();
+	FixturePeer.all = [];
+	jest.useRealTimers();
+});
+
+const GOOD = { trip: 0.04, room: 3_000_000, madeUp: 0 }, WEAK = { trip: 2, room: 40_000, madeUp: 0 };
+/** What the browser says about this connection from now on. Returns how often it was asked. */
+function line(peer: FixturePeer, { trip, room, madeUp }: typeof GOOD): { asked: number } {
+	const looks = { asked: 0 };
+	let heard = 0, made = 0;
+	peer.getStats = async () => {
+		looks.asked++;
+		heard += 48_000; made += 48_000 * madeUp;
+		return new Map<string, object>([
+			['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
+			['pair', { type: 'candidate-pair', state: 'succeeded', currentRoundTripTime: trip, availableOutgoingBitrate: room }],
+			['voice', { type: 'inbound-rtp', kind: 'audio', totalSamplesReceived: heard, concealedSamples: made, packetsReceived: heard / 960 }]
+		]) as never;
+	};
+	return looks;
+}
+/** A direct call that goes straight from device to device, on a good line. */
+async function straight(socket: FixtureSocket, video = false): Promise<FixturePeer> {
+	calling.incomingCall.set({ userId: 'user-2', username: 'Ann', isVideoCall: video, routes: ['p2p', 'wabidb'] });
+	await calling.answerCall(socket as never, 'user-2', video);
+	await calling.handleCallOffer(socket as never, 'user-2', 'Ann', { type: 'offer', sdp: '' });
+	await settle();
+	const peer = FixturePeer.all.at(-1)!;
+	peer.becomes('connected');
+	line(peer, GOOD);
+	await pass(5);
+	return peer;
+}
+const pictureOf = (peer: FixturePeer) => peer.getSenders().find((sender) => sender.track?.kind === 'video')!;
+const goesOut = (peer: FixturePeer) => pictureOf(peer).getParameters().encodings[0].active !== false;
+
+test('a shared screen that is held back goes on when the call moves to the server', async () => {
+	const socket = connect(), peer = await straight(socket);
+	await calling.startScreenShare(socket as never);
+	await calling.createScreenShareOffer(socket as never, 'user-2');
+	const screen = FixturePeer.all.at(-1)!;
+	line(peer, WEAK);
+	await pass(10);
+	expect(goesOut(screen)).toBe(false);
+	peer.becomes('failed');
+	await pass(2);
+	expect([get(currentCallRoute), goesOut(screen)]).toEqual(['server', true]);
+});
+
+test('whoever hangs up while the camera is being held back reads nothing about it in the next call', async () => {
+	const socket = connect(), peer = await straight(socket, true);
+	let goOn = () => {};
+	pictureOf(peer).setParameters = () => new Promise<void>((resolve) => { goOn = resolve; });
+	line(peer, WEAK);
+	await pass(10);
+	calling.endCall(socket as never);
+	goOn();
+	await settle();
+	expect(get(wabidbPictureTrouble).size).toBe(0);
+});
+
+test('signed out in the middle of it: no word about a picture stays for the next call', async () => {
+	line(await straight(connect(), true), WEAK);
+	await pass(10);
+	expect(get(wabidbPictureTrouble).size).toBe(1);
+	calling.cleanupAllConnections();
+	expect(get(wabidbPictureTrouble).size).toBe(0);
+});
+
+test('a look at the line that the browser never answers is not the last one', async () => {
+	const peer = await straight(connect(), true);
+	pictureOf(peer).setParameters = () => new Promise<void>(() => {});
+	const looks = line(peer, WEAK);
+	await pass(5);
+	const before = looks.asked;
+	await pass(15);
+	expect(looks.asked).toBeGreaterThan(before);
+});
+
+test('while the words of the other one come in pieces for minutes the person is told once that the picture is off', async () => {
+	const peer = await straight(connect(), true);
+	await pass(61); // since the call before this one
+	told.length = 0;
+	line(peer, { ...GOOD, madeUp: 0.8 });
+	await pass(200);
+	expect(told).toHaveLength(1);
+});
+
+test('a direct call taken in a voice room is looked at every second, like any other', async () => {
+	const socket = connect();
+	await calling.joinVoiceChannel(socket as never, 'room');
+	await pass(2);
+	const looks = line(await straight(socket), GOOD);
+	await pass(10);
+	expect(looks.asked).toBeGreaterThan(8);
+	calling.endCall(socket as never);
+});

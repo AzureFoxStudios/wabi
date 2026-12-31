@@ -1,21 +1,19 @@
 import { get } from 'svelte/store';
 import { callConnectionDiagnostics, connectionState } from './callingStateStores';
-import {
-	VIDEO_QUALITY_TIER_PARAMS,
-	type ConnectionLifecycleState,
-	type PeerConnectionState,
-	type VideoQualityTier
-} from './callingTypes';
+import type { ConnectionLifecycleState, PeerConnectionState } from './callingTypes';
+import { lookAtLine, wayOf, type CandidatePair, type LineHandlers } from './directLineWatch';
 
 type CallStateProvider = () => PeerConnectionState[];
-type NoticeHandler = (text: string) => void;
 
-let diagnosticsPollInterval: number | null = null;
+let diagnosticsPollInterval: number | null = null, pollEveryMs = 0;
+/** A straight line that gets weak costs seconds for each second in which nobody notices. */
+const STRAIGHT_EVERY_MS = 1_000, SERVER_EVERY_MS = 2_000;
 let diagnosticsPrevBytesSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
-let activeVideoQualityTier: VideoQualityTier = 'high';
-let lastVideoQualityNoticeAt = 0;
 let getCallStates: CallStateProvider = () => [];
-let pushNotice: NoticeHandler = () => {};
+let line: LineHandlers | null = null;
+/** A look that a browser never answers must not be the last one. */
+const GIVES_UP_AFTER_MS = 10_000;
+let samplingSince = -Infinity;
 
 export function resetCallConnectionDiagnostics(state: ConnectionLifecycleState = 'idle'): void {
 	diagnosticsPrevBytesSample = null;
@@ -41,58 +39,6 @@ function roundMetric(value: number | null, digits = 1): number | null {
 	return Math.round(value * factor) / factor;
 }
 
-function getVideoQualityTierForNetwork(
-	jitterMs: number | null,
-	outboundPacketLossPct: number | null,
-	inboundPacketLossPct: number | null
-): VideoQualityTier {
-	const jitter = jitterMs ?? 0;
-	const worstLoss = Math.max(outboundPacketLossPct ?? 0, inboundPacketLossPct ?? 0);
-
-	if (jitter >= 80 || worstLoss >= 8) return 'audio-priority';
-	if (jitter >= 45 || worstLoss >= 4) return 'low';
-	if (jitter >= 25 || worstLoss >= 2) return 'medium';
-	return 'high';
-}
-
-async function applyAdaptiveVideoQualityTier(nextTier: VideoQualityTier): Promise<void> {
-	if (nextTier === activeVideoQualityTier) return;
-
-	const params = VIDEO_QUALITY_TIER_PARAMS[nextTier];
-	for (const state of getCallStates()) {
-		for (const sender of state.pc.getSenders()) {
-			if (sender.track?.kind !== 'video') continue;
-			try {
-				const current = sender.getParameters();
-				if (!current.encodings || current.encodings.length === 0) {
-					current.encodings = [{}];
-				}
-				for (const encoding of current.encodings) {
-					encoding.maxBitrate = params.maxBitrate;
-					encoding.maxFramerate = params.maxFramerate;
-					encoding.scaleResolutionDownBy = params.scaleResolutionDownBy;
-				}
-				await sender.setParameters(current);
-			} catch (error) {
-				console.warn('[WebRTC] Failed to apply adaptive video tier:', error);
-			}
-		}
-	}
-
-	activeVideoQualityTier = nextTier;
-	const now = Date.now();
-	if (now - lastVideoQualityNoticeAt > 12_000) {
-		if (nextTier === 'audio-priority') {
-			pushNotice('Network unstable: prioritizing audio over video');
-		} else if (nextTier === 'low') {
-			pushNotice('Network adapting: reducing video quality');
-		}
-		lastVideoQualityNoticeAt = now;
-	}
-}
-
-type CandidatePair = RTCStats & { currentRoundTripTime?: number; localCandidateId?: string; remoteCandidateId?: string };
-
 /** The pair of addresses this connection uses now. */
 function selectedPairOf(stats: RTCStatsReport): CandidatePair | null {
 	let selected: CandidatePair | null = null;
@@ -116,6 +62,9 @@ function goesThroughHelper(stats: RTCStatsReport): boolean | null {
 }
 
 async function sampleCallConnectionDiagnostics(): Promise<void> {
+	const since = Date.now();
+	if (since - samplingSince < GIVES_UP_AFTER_MS) return;
+	samplingSince = since;
 	try {
 		const callStates = getCallStates();
 		if (!callStates.length) {
@@ -155,16 +104,16 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 
 		stats.forEach((report) => {
 			if (report.type === 'outbound-rtp') {
-				const outbound = report as RTCOutboundRtpStreamStats & { isRemote?: boolean; packetsLost?: number };
+				const outbound = report as RTCOutboundRtpStreamStats & { isRemote?: boolean };
 				if (outbound.isRemote) return;
 				bytesSent += outbound.bytesSent || 0;
 				if (typeof outbound.packetsSent === 'number') {
 					packetsSent += outbound.packetsSent;
 				}
-				if (typeof outbound.packetsLost === 'number') {
-					packetsLostOutbound += outbound.packetsLost;
-				}
 			}
+
+			// Only the other side knows what did not arrive there.
+			if (report.type === 'remote-inbound-rtp') packetsLostOutbound += (report as { packetsLost?: number }).packetsLost || 0;
 
 			if (report.type === 'inbound-rtp') {
 				const inbound = report as RTCInboundRtpStreamStats & { isRemote?: boolean };
@@ -182,10 +131,7 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			}
 		});
 
-		const outboundPacketTotal = packetsSent + packetsLostOutbound;
-		if (outboundPacketTotal > 0) {
-			outboundPacketLossPct = (packetsLostOutbound / outboundPacketTotal) * 100;
-		}
+		if (packetsSent > 0) outboundPacketLossPct = Math.max(0, packetsLostOutbound / packetsSent) * 100;
 
 		const inboundPacketTotal = packetsReceived + packetsLostInbound;
 		if (inboundPacketTotal > 0) {
@@ -219,10 +165,11 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			throughHelper: helped.includes(true) || (helped.includes(null) ? null : false)
 		});
 
-		const nextTier = getVideoQualityTierForNetwork(jitterMs, outboundPacketLossPct, inboundPacketLossPct);
-		await applyAdaptiveVideoQualityTier(nextTier);
+		for (const [i, state] of connected.entries()) if (line) await lookAtLine(state, wayOf(state.pc, reports[i], selectedPairOf(reports[i]), now), line);
 	} catch (error) {
 		console.warn('[WebRTC] Failed to sample connection diagnostics:', error);
+	} finally {
+		if (samplingSince === since) samplingSince = -Infinity;
 	}
 }
 
@@ -345,14 +292,17 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 	};
 }
 
-export function startCallDiagnosticsPolling(provider: CallStateProvider, noticeHandler: NoticeHandler): void {
+export function startCallDiagnosticsPolling(provider: CallStateProvider, handlers: LineHandlers | null = null): void {
 	getCallStates = provider;
-	pushNotice = noticeHandler;
-	if (typeof window === 'undefined') return;
-	if (diagnosticsPollInterval !== null) return;
-	diagnosticsPollInterval = window.setInterval(() => {
-		void sampleCallConnectionDiagnostics();
-	}, 2000);
+	line = handlers;
+	poll(STRAIGHT_EVERY_MS);
+}
+
+function poll(everyMs: number): void {
+	if (typeof window === 'undefined' || (diagnosticsPollInterval !== null && pollEveryMs === everyMs)) return;
+	if (diagnosticsPollInterval !== null) clearInterval(diagnosticsPollInterval);
+	pollEveryMs = everyMs;
+	diagnosticsPollInterval = window.setInterval(() => { void sampleCallConnectionDiagnostics(); }, everyMs);
 	void sampleCallConnectionDiagnostics();
 }
 
@@ -366,26 +316,20 @@ let relayCallLive = false;
 export function noteRelayCallLive(live: boolean): void {
 	relayCallLive = live;
 	if (typeof window === 'undefined') return;
-	if (live) {
-		if (diagnosticsPollInterval !== null) return;
-		diagnosticsPollInterval = window.setInterval(() => {
-			void sampleCallConnectionDiagnostics();
-		}, 2000);
-		void sampleCallConnectionDiagnostics();
-	} else if (getCallStates().length === 0) {
+	if (live) poll(getCallStates().length ? STRAIGHT_EVERY_MS : SERVER_EVERY_MS);
+	else if (getCallStates().length === 0) {
 		stopCallDiagnosticsPolling('idle');
 	}
 }
 
 export function stopCallDiagnosticsPolling(state: ConnectionLifecycleState = 'idle'): void {
 	// The last peer connection closing must not blind a relay call that is still running.
-	if (relayCallLive) return;
+	if (relayCallLive) return poll(SERVER_EVERY_MS);
 	if (diagnosticsPollInterval !== null) {
 		clearInterval(diagnosticsPollInterval);
 		diagnosticsPollInterval = null;
 	}
 	resetCallConnectionDiagnostics(state);
-	activeVideoQualityTier = 'high';
 	lastWabidbRttMs = null;
 	wabidbPrevSample = null;
 }

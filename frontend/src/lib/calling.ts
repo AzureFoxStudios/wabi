@@ -25,7 +25,6 @@ export type {
 	PeerConnectionState,
 	SenderMediaKind,
 	VideoSource,
-	VideoQualityTier,
 	EffectiveAudioProcessingMode,
 	DspAudioPipeline,
 	LocalAudioCaptureSession,
@@ -61,7 +60,6 @@ export {
 
 export {
 	CAMERA_CONSTRAINTS,
-	VIDEO_QUALITY_TIER_PARAMS,
 	SPEAKING_RMS_THRESHOLD,
 	SPEAKING_POLL_INTERVAL_MS,
 	PERFORMANCE_GUARD_SAMPLE_MS,
