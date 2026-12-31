@@ -8,6 +8,7 @@
 	import { limitName } from '$lib/aiLimits';
 	import type { ChatMessage } from '$lib/computerChats';
 	import { askEarlier, computerData, openComputerChat } from '$lib/computerChatsLive';
+	import { layoutStore } from '$lib/layoutStore';
 	import Icon from './ui/Icon.svelte';
 
 	let { chatKey }: { chatKey: string } = $props();
@@ -34,6 +35,8 @@
 	});
 	/** What the computer says in a word of its own, in the person's language. */
 	const asks = (words: string) => words === '?permission' || words === '?elsewhere' ? $_(`computer_chats.asks_${words.slice(1)}`) : words;
+	/** On a phone the chat has a step of its own in the history. The button takes that step back too. */
+	const back = () => { if ($layoutStore.isMobile && history.state?.wabiMobileSurface === 'computer-chat') history.back(); else openComputerChat(null); };
 	const who = (message: ChatMessage) => message.who === 'person' ? $_('computer_chats.you') : message.who === 'other' ? $_('computer_chats.someone') : limitName(chat?.by ?? '') || 'AI';
 	const at = (millis: number) => {
 		if (!millis) return '';
@@ -45,7 +48,7 @@
 <section class="computer-text" aria-labelledby="computer-text-title">
 	<header>
 		<div class="top">
-			<button type="button" class="w-ibtn back" onclick={() => openComputerChat(null)} aria-label={$_('computer_chats.back_list')}><Icon name="chevLeft" size={18} /></button>
+			<button type="button" class="w-ibtn back" onclick={back} aria-label={$_('computer_chats.back_list')}><Icon name="chevLeft" size={18} /></button>
 			<h2 id="computer-text-title">{chat?.title ?? $_('computer_chats.title')}</h2>
 		</div>
 		{#if chat}
@@ -86,6 +89,7 @@
 					</div>
 				{/if}
 			{/if}
+			{#if text?.loaded && $computerData.state !== 'connected'}<p class="note" role="status">{$_(`computer_chats.${$computerData.state}_title`)}</p>{/if}
 			{#if text?.trouble}<p class="note" role="status">{$_(text.trouble === 'refused' ? 'computer_chats.trouble_refused' : 'computer_chats.trouble_no_answer')}</p>{/if}
 		</div>
 	</div>

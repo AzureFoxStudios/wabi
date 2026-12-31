@@ -11,7 +11,7 @@
 use super::member_ai::{require_member, unreadable};
 use crate::{
     auth_extractor::AuthUser,
-    computer_chats::{Has, Opened},
+    computer_chats::{Has, Opened, LOOKING_SECONDS},
     error::Result,
     member_ai::ComputerPlace,
     state::AppState,
@@ -66,6 +66,14 @@ async fn look(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): J
     if !may_report {
         state.computer_chats.pause(auth.user_id, now);
         return Ok(Json(json!({"state": "paused"})));
+    }
+    if asked.chat.is_some() {
+        // A text goes when its time is over, also when nobody calls any more.
+        let state = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(LOOKING_SECONDS as u64 + 1)).await;
+            state.computer_chats.sweep(crate::ai_connections::now());
+        });
     }
     let mut out = state.computer_chats.look(auth.user_id, &asked.list, asked.chat.as_ref(), now);
     out["limits"] = state.ai_dispatch.limits(auth.user_id, now)["providers"].take();

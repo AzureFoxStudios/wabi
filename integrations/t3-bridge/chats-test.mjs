@@ -95,6 +95,24 @@ test('a question is shown, and a chat that cannot be read says so once', async (
 	broken = new SignedOut('over'); await assert.rejects(it.bring(), SignedOut);
 });
 
+test('a line that breaks off with a big call gets the next one without chats, then smaller ones, and all names in the end', async () => {
+	const it = reader(one(() => Array.from({ length: 250 }, (_, n) => row(`t${n}`, { title: `Chat ${n} ${'x'.repeat(60)}` })))); await it.bring(); it.took(wants());
+	const size = (brought) => Buffer.byteLength(JSON.stringify(brought));
+	assert(size(await it.bring()) > 50_000); it.lost();
+	assert.deepEqual(await it.bring(), { shown: true, names: null, pages: [] }); it.took(wants());
+	assert(size(await it.bring()) < 36_000); it.lost(); await it.bring(); it.took(wants());
+	const seen = new Set(); let calls = 0, brought = await it.bring(); assert(size(brought) < 9000); assert.equal(brought.names.base, null);
+	for (; brought.names; brought = await it.bring()) { for (const { key } of brought.names.chats) seen.add(key); it.took(wants({ list: 'L' })); calls += 1; assert(calls < 40); }
+	assert.equal(seen.size, 250); assert.equal(it.due, false);
+	it.carried = 0; it.part = 1; it.lost(); assert.equal(it.skip, false, 'a small call that got lost was not lost because of its size');
+});
+
+test('a slow chat does not take the turn of another one, nor put its machine to rest', async () => {
+	const it = reader(one(() => [row('a'), row('b')], { t3_thread_read: () => ({ thread: {}, items: [{ position: 1, type: 'assistant_message', text: 'Words' }] }) })); await it.bring();
+	it.turns.set('here|a', 5); it.took(wants({ open: [open(), open({ key: 'here|b' })] }));
+	assert.deepEqual((await it.bring()).pages.map(({ key }) => key), ['here|b', 'here|a']);
+});
+
 test('after a refusal nothing is sent until Wabi says again that somebody looks', async () => {
 	const it = reader(one(() => [row('a')])); await it.bring(); it.took(wants({ open: [open()] })); assert(it.due);
 	it.refused(); assert.equal(it.due, false); assert.equal((await it.bring()).names, null);

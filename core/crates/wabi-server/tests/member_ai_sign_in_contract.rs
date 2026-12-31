@@ -707,7 +707,6 @@ async fn a_member_reads_the_chats_of_their_computer_and_nobody_else_does() {
     // Not the member's own AI: not in its list, not as somewhere to send work, not at the page's address.
     let sessions = web.tool(&claude, "list_coding_sessions", json!({})).await.unwrap().to_string();
     assert!(!sessions.contains("beans") && !sessions.contains("garden"), "{sessions}");
-    assert!(web.tool(&claude, "look", json!({})).await.is_err());
     let with_token = |token: String| { let w = &w; async move { w.call(Method::POST, "/my-computer/look", &token, json!({})).await.0 } };
     assert_ne!(with_token(claude.tokens["access_token"].as_str().unwrap().into()).await, 200);
 

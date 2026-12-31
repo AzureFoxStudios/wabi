@@ -244,9 +244,11 @@ export class Bridge {
 		const { state } = this;
 		const [, command, rest = ''] = text.match(/^!(new|stop|status|limits|effort|model|help|chats|open|back)\b\s*([\s\S]*)$/i) ?? [];
 		const word = command?.toLowerCase();
-		if (state.look && !this.may({ projectId: state.look.project, env: state.look.env })) {
+		if (state.look && !await this.mayStill(state.look, ['model', 'effort', 'status'].includes(word))) {
 			state.look = null; save(state);
-			if (!['chats', 'open', 'back', 'help', 'limits'].includes(word)) return this.say('The chat you were reading is not shown in Wabi any more. You are back in your own chat with me. I sent nothing, so please write it again if it was for me.');
+			const back = 'The chat you were reading is not shown in Wabi any more. You are back in your own chat with me.';
+			if (!['chats', 'open', 'back', 'help', 'limits'].includes(word)) return this.say(`${back} I sent nothing, so please write it again if it was for me.`);
+			if (word !== 'back') this.say(back);
 		}
 		// Nothing meant for another chat may end up in the person's own.
 		if (state.look && (!word || word === 'stop' || word === 'new')) return this.say(`You are reading “${state.look.title}”. I cannot write into other chats yet, so I sent nothing. Do it in T3 Code, or send !back first if it was for your own chat with me.`);
@@ -382,6 +384,13 @@ export class Bridge {
 
 	/** Whether the person chose on this computer that Wabi may show it. */
 	may(thread) { return shows(SHOWN.read().show, thread); }
+	/** The same for the chat that is open. `now`: it may have moved to another project since, so T3 Code is asked. */
+	async mayStill({ id, project, env }, now) {
+		if (!this.may({ projectId: project, env })) return false;
+		if (!now || SHOWN.read().show === 'all') return true;
+		const { thread } = await this.t3.tool('t3_thread_read', { threadId: id, ...(env ? { environmentId: env } : {}), limit: 1 });
+		return this.may({ projectId: thread.projectId, env });
+	}
 	/** Every chat that is not put away and whose project may show, on this computer and on those linked to it in T3 Code. Those that wait for the person come first. */
 	async chats(search) {
 		const { state } = this;
@@ -407,7 +416,7 @@ export class Bridge {
 		const threadId = wanted.id, own = !wanted.env && threadId === state.thread;
 		const place = wanted.env ? { environmentId: wanted.env } : {};
 		const hidden = 'That chat is not shown in Wabi: its project was left out on your computer. You are in your own chat with me.';
-		if (!own && !this.may({ projectId: wanted.project, env: wanted.env })) return this.say(hidden);
+		if (!own && !this.may({ projectId: wanted.project, env: wanted.env })) { state.look = null; save(state); return this.say(hidden); }
 		// Before it is read: what is written next must not go to the person's own chat when this fails.
 		state.look = own ? null : wanted; save(state);
 		const { thread, items } = await this.t3.tool('t3_thread_read', { threadId, ...place, limit: 60, maxCharsPerItem: 20_000 });
@@ -533,9 +542,12 @@ export class Bridge {
 
 	async round() {
 		await this.listen();
-		try { await this.follow(); } catch (error) { if (error.refused) { Object.assign(this.state, { run: null, asked: null, form: null }); this.own(`I lost track of that thread: ${error.message.slice(0, 300)}`); } else throw error; }
+		let lost;
+		try { await this.follow(); } catch (error) { if (error.refused) { Object.assign(this.state, { run: null, asked: null, form: null }); this.own(`I lost track of that thread: ${error.message.slice(0, 300)}`); } else if (error instanceof SignedOut) throw error; else lost = error; }
+		// Also when T3 Code is closed: Wabi hears that, and what is left of the AIs.
 		await this.desk?.round();
 		await this.deliver();
+		if (lost) throw lost;
 	}
 
 	async run(stop = () => false) {
@@ -549,7 +561,7 @@ export class Bridge {
 				}
 				if (!failed++) log('Trying again:', error.message);
 			}
-			await wait(failed ? Math.min(60_000, 3000 * 2 ** Math.min(failed, 5)) : this.pace());
+			await wait(failed ? Math.min(30_000, 3000 * 2 ** Math.min(failed, 5)) : this.pace());
 		}
 	}
 }

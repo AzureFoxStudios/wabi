@@ -9,6 +9,7 @@ const LOOK = 8000; // Between two looks at the list while somebody has it open.
 const MOST = 250;
 // Bytes, not characters: a Thai one takes three. Wabi takes 150,000 of chats, and 262,144 for the whole call.
 const ROOM = 140_000, CALL = 250_000, NAMES = 90_000;
+const LEAST = 8000; // What a call brings along on a line that breaks off with more.
 const PAGE = 30;
 const GRACE = 120_000; // A linked machine that is silent this long is named, and its chats leave the list.
 const READING = 6000; // For all texts of one call together: orders must not wait for a chat.
@@ -83,15 +84,17 @@ export class Shown {
 export class Reader {
 	constructor({ shown, t3, log, SignedOut }) {
 		Object.assign(this, { shown, t3, log, SignedOut, show: null });
-		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.unsure();
+		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.turns = new Map(); this.part = 1; this.carried = 0; this.skip = false; this.unsure();
 	}
 	/** Nobody knows what arrived: the next names are a whole list again. */
-	unsure() { this.base = null; this.sent = new Map(); this.sentAway = null; }
+	unsure() { this.base = null; this.sent = new Map(); this.sentAway = null; this.partly = false; }
 	/** Wabi did not take it: nobody looks, as far as is known, until it says so again. */
 	refused() { this.unsure(); this.wanted = null; this.answered.clear(); }
+	/** The call broke off. The next one goes without chats, so that orders and answers get through, and then with less of them. */
+	lost() { this.unsure(); if (this.carried > LEAST) { this.skip = true; this.part = Math.max(LEAST / ROOM, this.part / 4); } }
 	get active() { return Date.now() >= this.restUntil && (!!this.wanted?.looking || !!this.wanted?.open.length); }
 	/** Somebody looks at an empty page. */
-	get due() { return this.active && !this.blind && !!this.show && (!this.base || this.wanted.open.some((open) => !this.answered.has(open.key) || open.before !== null)); }
+	get due() { return this.active && !this.blind && !!this.show && (!this.base || this.partly || this.wanted.open.some((open) => !this.answered.has(open.key) || (open.before !== null && !open.trouble))); }
 
 	async look() {
 		if (!this.looking && Date.now() - this.lookedAt >= LOOK) {
@@ -123,21 +126,29 @@ export class Reader {
 		if (this.ended) { const { ended } = this; this.ended = null; throw ended; }
 	}
 
-	names() {
+	/** As many as there is room for. The rest comes with the next calls, on top of these. */
+	names(room) {
 		if (!this.read) return null;
 		const whole = !this.base || this.base !== this.wanted.list;
 		const now = new Map([...this.rows].map(([key, { chat }]) => [key, JSON.stringify(chat)]));
-		const chats = [...this.rows].filter(([key]) => whole || this.sent.get(key) !== now.get(key)).map(([, { chat }]) => chat);
-		const gone = whole ? [] : [...this.sent.keys()].filter((key) => !now.has(key));
+		const sent = new Map(whole ? [] : this.sent), chats = [], gone = [];
+		let partly = false;
+		for (const key of sent.keys()) if (!now.has(key)) { if ((room -= bytes(key) + 1) < 0 && gone.length) { partly = true; break; } gone.push(key); }
+		for (const key of gone) sent.delete(key);
+		for (const [key, { chat }] of this.rows) {
+			if (sent.get(key) === now.get(key)) continue;
+			if ((room -= bytes(chat) + 1) < 0 && (chats.length || gone.length)) { partly = true; break; }
+			chats.push(chat); sent.set(key, now.get(key));
+		}
 		const away = this.away.slice(0, 20).map((name) => clip(name, 100)), awayNow = JSON.stringify([away, this.more]);
 		if (!whole && !chats.length && !gone.length && awayNow === this.sentAway) return null;
-		this.sending = { sent: now, away: awayNow };
+		this.sending = { sent, away: awayNow, partly };
 		return { base: whole ? null : this.base, chats, gone, away, more: this.more };
 	}
 
 	/** What a call brings along, beside a report of `spent` bytes. */
 	async bring(spent = 0) {
-		this.sending = null;
+		this.sending = null; this.carried = 0;
 		const { show, told } = this.shown.read();
 		this.telling = null;
 		if (!told) {
@@ -150,11 +161,15 @@ export class Reader {
 		if (this.active) await this.look();
 		const silent = this.blind ? { silent: true } : {};
 		if (!this.active) return { shown: true, ...silent, names: null, pages: [] };
-		let names = this.wanted.looking ? this.names() : null, room = Math.min(ROOM, CALL - spent);
+		if (this.skip) { this.skip = false; return { shown: true, ...silent, names: null, pages: [] }; }
+		let room = Math.min(ROOM * this.part, CALL - spent);
+		this.room = room;
+		const names = this.wanted.looking ? this.names(Math.min(NAMES, room - 3000)) : null;
 		const pages = [], until = Date.now() + READING;
-		if (names && bytes(names) > room) { names = null; this.sending = null; } // With the next call.
 		if (names) room -= bytes(names);
-		for (const open of this.wanted.open.slice(0, 3)) {
+		// Who waited longest is read first: a slow one must not take the time of the others every time.
+		const turn = ({ key }) => this.turns.get(key) ?? 0;
+		for (const open of this.wanted.open.slice(0, 3).sort((a, b) => turn(a) - turn(b))) {
 			const row = this.rows.get(open.key);
 			if (!row) continue; // Not on the list: not read, whoever asks.
 			const machine = row.thread.env ?? 'here', left = until - Date.now();
@@ -163,19 +178,24 @@ export class Reader {
 				// One that was silent a moment ago does not hold up the others.
 				if (this.rests.get(machine) > Date.now()) throw new Error('No answer');
 				if (left < 1000) continue;
+				this.turns.set(open.key, Date.now());
 				page = await within(this.page(open, row.thread, room - 1000, !names && !pages.length), left);
 				this.rests.delete(machine);
 			} catch (error) {
 				if (error instanceof this.SignedOut) throw error;
-				if (!error.refused && !(this.rests.get(machine) > Date.now())) this.rests.set(machine, Date.now() + REST);
+				const rests = this.rests.get(machine) > Date.now();
+				if (!error.refused && !rests && left < READING * 0.75) continue; // The others took the time, that says nothing about this one.
+				if (!error.refused && !rests) this.rests.set(machine, Date.now() + REST);
 				const trouble = error.refused ? 'refused' : 'no_answer'; // The app has the words.
-				page = trouble === open.trouble ? null : { key: open.key, messages: [], earlier: null, question: open.question, trouble };
+				page = trouble === open.trouble && open.before === null ? null : { key: open.key, messages: [], before: open.before, earlier: null, question: open.question, trouble };
 			}
 			if (page === LATER) continue;
 			this.answered.add(open.key);
 			if (page) { pages.push(page); room -= bytes(page); }
 		}
-		return { shown: true, ...silent, names, pages };
+		const brought = { shown: true, ...silent, names, pages };
+		this.carried = bytes(brought);
+		return brought;
 	}
 
 	async page(open, { threadId, env, projectId }, room, alone) {
@@ -207,12 +227,13 @@ export class Reader {
 			if (size > room) {
 				if (kept.length) { if (!forward) earlier = true; break; }
 				if (!alone) return LATER; // A call of its own has room for it.
-				Object.assign(message, { text: clip(message.text, Math.max(0, Math.floor(room / 6) - 100)), cut: true });
+				message.cut = true;
+				while (message.text && bytes(message) + 1 > room) message.text = clip(message.text, Math.floor(message.text.length * Math.min(0.9, room / bytes(message))));
 			}
 			kept.push(message); room -= size;
 		}
 		if (!kept.length && question === open.question && !open.trouble && earlier === null) return null;
-		return { key: open.key, messages: forward ? kept : kept.reverse(), earlier, question, trouble: null };
+		return { key: open.key, messages: forward ? kept : kept.reverse(), before: open.before, earlier, question, trouble: null };
 	}
 	async asks(place) {
 		const { requestIds } = await this.t3.tool('t3_pending_request', { action: 'list', ...place });
@@ -223,6 +244,8 @@ export class Reader {
 
 	/** What Wabi answered to it. An older Wabi says nothing about chats. */
 	took(answer) {
+		// The line took a big one: more again next time.
+		if (this.carried > this.room / 2) this.part = Math.min(1, this.part * 2);
 		if (answer?.error) { if (this.refusal !== answer.error) this.log('Wabi does not take the chats:', answer.error); this.refusal = answer.error; this.refused(); this.restUntil = Date.now() + 60_000; return; }
 		this.refusal = null;
 		if (answer && this.telling) {
@@ -233,7 +256,7 @@ export class Reader {
 		this.wanted = answer ?? null;
 		for (const key of this.answered) if (!answer?.open.some((open) => open.key === key)) this.answered.delete(key);
 		if (!answer?.list) this.unsure();
-		else if (this.sending) { this.base = answer.list; this.sent = this.sending.sent; this.sentAway = this.sending.away; }
+		else if (this.sending) { this.base = answer.list; this.sent = this.sending.sent; this.sentAway = this.sending.away; this.partly = this.sending.partly; }
 		else if (this.base !== answer.list) this.unsure();
 	}
 }

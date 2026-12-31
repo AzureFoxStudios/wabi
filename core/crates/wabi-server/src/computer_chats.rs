@@ -96,6 +96,9 @@ pub struct Page {
     pub key: String,
     /// Whole messages only. What is still being written stays on the computer.
     pub messages: Vec<Message>,
+    /// Set when it is what came before this position.
+    #[serde(default)]
+    pub before: Option<i64>,
     /// `Some` when this page says whether there is anything before its first message.
     pub earlier: Option<bool>,
     /// What it asks, as words.
@@ -165,8 +168,8 @@ impl Open {
     }
     /// Whether anything is different now.
     fn take(&mut self, page: Page) -> bool {
-        if !self.loaded && page.earlier.is_none() && page.trouble.is_none() {
-            return false; // News for an earlier reading of this chat. The first words are still to come.
+        if !self.loaded && (page.before.is_some() || (page.earlier.is_none() && page.trouble.is_none())) {
+            return false; // For an earlier reading of this chat. The first words are still to come.
         }
         let next = self.counter + 1;
         let first_before = self.messages.keys().next().copied();
@@ -186,6 +189,9 @@ impl Open {
             }
         }
         changed |= self.question != page.question || self.trouble != page.trouble;
+        if page.trouble.is_some() && self.wants_earlier {
+            (self.wants_earlier, changed) = (false, true); // Not now. The person can ask again.
+        }
         self.loaded |= page.trouble.is_none();
         self.question = page.question;
         self.trouble = page.trouble;
@@ -419,6 +425,10 @@ impl ComputerChats {
         })
     }
 
+    /// Drops what nobody reads any more.
+    pub fn sweep(&self, now: i64) {
+        for desk in self.desks.lock().unwrap_or_else(|e| e.into_inner()).values_mut() { desk.open.retain(|_, open| open.until > now); }
+    }
     /// The member closed a chat: its text goes at once.
     pub fn close(&self, member: i64, key: &str, now: i64) {
         self.with(member, now, |desk| desk.open.remove(key));
@@ -505,6 +515,10 @@ mod tests {
         desk.look(1, &Has::default(), Some(&open("a")), 10);
         desk.bring(1, page("a", vec![(41, "News")], None), 11).unwrap();
         assert_eq!(desk.look(1, &Has::default(), Some(&open("a")), 11)["chat"]["loaded"], false);
+        let mut old = page("a", vec![(2, "Old")], Some(true));
+        old.pages[0].before = Some(9);
+        desk.bring(1, old, 11).unwrap();
+        assert_eq!(desk.look(1, &Has::default(), Some(&open("a")), 11)["chat"]["loaded"], false, "asked for before it was opened anew");
         // A chat that cannot be read has no words, and is not an empty one.
         let trouble = json!({"shown": true, "names": null, "pages": [{"key": "a", "messages": [], "earlier": null, "question": null, "trouble": "no_answer"}]});
         desk.bring(1, serde_json::from_value(trouble).unwrap(), 11).unwrap();
@@ -513,6 +527,16 @@ mod tests {
         let (wanted, _) = desk.bring(1, page("a", vec![(1, "Seeds"), (41, "News")], Some(false)), 12).unwrap();
         assert_eq!(wanted.open[0].after, Some(41));
         assert_eq!(desk.look(1, &Has::default(), Some(&open("a")), 12)["chat"]["messages"].as_array().unwrap().len(), 2);
+        // Earlier words that cannot be had: the button is there again.
+        let mut short = page("a", vec![(50, "More")], None);
+        desk.with(1, 12, |desk| { let open = desk.open.get_mut("a").unwrap(); (open.earlier, open.wants_earlier) = (true, true); });
+        (short.pages[0].trouble, short.pages[0].before, short.pages[0].messages) = (Some("no_answer".into()), Some(1), vec![]);
+        desk.bring(1, short, 12).unwrap();
+        let out = desk.look(1, &Has::default(), Some(&open("a")), 12);
+        assert_eq!((&out["chat"]["earlier"], &out["chat"]["loadingEarlier"]), (&json!(true), &json!(false)));
+        // Nobody asks any more and nobody calls: gone all the same.
+        desk.sweep(12 + LOOKING_SECONDS);
+        assert!(desk.desks.lock().unwrap()[&1].open.is_empty());
         // Put away meanwhile: its text goes with its name.
         assert!(desk.bring(1, names(None, vec![], vec![]), 13).unwrap().0.open.is_empty());
     }

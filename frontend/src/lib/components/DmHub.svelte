@@ -41,6 +41,7 @@
   import Menu from '$lib/components/ui/Menu.svelte';
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import GroupAvatar from './GroupAvatar.svelte';
+  import { activeServerUrl } from '$lib/serverUrl';
   import { hasComputer as askComputer } from '$lib/computerChatsLive';
 
   export let friendsOpenRequest = 0;
@@ -66,7 +67,7 @@
   /** The person has connected a computer of their own (Settings › My AI). */
   let hasComputer = false;
   let computerOf: unknown = null;
-  $: findComputer($currentUser?.dbUserId ?? null, $connected);
+  $: findComputer($currentUser?.dbUserId ? `${$activeServerUrl}|${$currentUser.dbUserId}` : null, $connected);
   function findComputer(person: unknown, online: boolean) {
     if (person !== computerOf) hasComputer = false;
     computerOf = person;

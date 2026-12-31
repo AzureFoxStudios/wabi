@@ -157,7 +157,17 @@ test('a project that was left out is out of reach: in the list, for reading, and
 			t3.calls.length = 0; bridge.state.look = { id: 'letter', title: 'Letter', project: 'private' };
 			await bridge.take(text); assert.match(all.at(-1), /not shown in Wabi any more[\s\S]*sent nothing/); assert.equal(t3.calls.length, 0); assert.doesNotMatch(all.at(-1), /Letter/);
 		}
-		choice.write(null); await bridge.take('!chats'); assert.match(all.at(-1), /shows none of its chats/); assert.equal(t3.calls.length, 0);
+		// Moved while it is open: T3 Code is asked, and nothing is changed.
+		for (const text of ['!model haiku', '!effort high', '!status']) {
+			t3.calls.length = 0; bridge.state.look = { id: 'moved', title: 'Moved', project: 'garden' };
+			await bridge.take(text); assert.match(all.at(-1), /not shown in Wabi any more/); assert.deepEqual(t3.calls.map(([name]) => name), ['t3_thread_read']); assert.equal(bridge.state.look, null);
+		}
+		// The person always hears in which chat they are.
+		bridge.state.look = { id: 'letter', title: 'Letter', project: 'private' };
+		await bridge.take('!limits'); assert.match(all.at(-2), /back in your own chat/);
+		bridge.state.look = { id: 'beans', title: 'Beans', project: 'garden' };
+		await bridge.take('!open 1'); assert.match(all.at(-1), /in your own chat with me/); assert.equal(bridge.state.look, null);
+		t3.calls.length = 0; choice.write(null); await bridge.take('!chats'); assert.match(all.at(-1), /shows none of its chats/); assert.equal(t3.calls.length, 0);
 	} finally { choice.write('all'); }
 });
 test('a message that is still being written is not shown', async () => {

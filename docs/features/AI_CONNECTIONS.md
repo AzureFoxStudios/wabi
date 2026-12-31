@@ -319,7 +319,8 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 - In the same private chat, `!chats` lists every chat in T3 Code on that computer that is not put away, those that wait for you
   first (`!chats beans` searches the names). `!open 3` shows number 3: what it was told last, its newest words and what it asks.
   This covers all AIs and the projects you chose to show in Wabi (`wabi-t3.mjs show`, see **Your computer** below), not only
-  those approved for orders. A project you left out is out of reach here too. What is shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats: while one is
+  those approved for orders. A project you left out is out of reach here too. Your own chat with the computer stays, whatever its
+  project; when you chose none, `!chats` lists nothing. What is shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats: while one is
   open, nothing you write is sent anywhere, and `!back` returns to your own chat with the computer.
 - If T3 Code on that computer is linked to another machine of yours, `!chats` lists the chats there too and names the machine.
   One that does not answer is named as missing.
