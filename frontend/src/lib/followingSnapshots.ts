@@ -265,6 +265,8 @@ export function recordFollowedMessageActivity(options: {
 			// Every open window hears of the message, and they share the count.
 			const counted = Boolean(current?.lastMessageId)
 				&& (current!.lastMessageId === message.id || message.timestamp < current!.lastActivityAt);
+			// An answer that comes late must not turn the place back either.
+			if (counted) return current;
 
 			return {
 				serverUrl: normalizeServerUrl(serverUrl) || serverUrl,
@@ -273,7 +275,7 @@ export function recordFollowedMessageActivity(options: {
 				channelName: channel.name,
 				channelType: channel.type,
 				lastMessageId: message.id,
-				unreadCount: Math.max(0, (current?.unreadCount || 0) + (incrementUnread && !counted ? 1 : 0)),
+				unreadCount: Math.max(0, (current?.unreadCount || 0) + (incrementUnread ? 1 : 0)),
 				lastActivityAt: message.timestamp,
 				updatedAt: Date.now(),
 				previewMessages: []

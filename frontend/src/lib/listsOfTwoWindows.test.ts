@@ -69,6 +69,12 @@ test('two windows count one message once, and its words do not go to the device'
 	heard('m2', 2);
 	const [snapshot] = get(followedChannelSnapshots);
 	expect(snapshot.unreadCount).toBe(2);
+	// The same answer once more, in the window that asked later, and after somebody has read it all.
+	const { markFollowedChannelRead } = await import('./followingSnapshots');
+	markFollowedChannelRead(HERE, 'one');
+	heard('m1', 1);
+	heard('m2', 2);
+	expect(get(followedChannelSnapshots)[0]).toMatchObject({ unreadCount: 0, lastMessageId: 'm2' });
 	expect(snapshot.previewMessages.map((message) => message.text)).toEqual(['secret words', 'secret words']);
 	expect(values.get('wabi.followingSnapshots.v1')).not.toContain('secret words');
 });
