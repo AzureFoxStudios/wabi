@@ -5400,6 +5400,7 @@ dependencies = [
  "bcrypt",
  "chrono",
  "clap",
+ "engineioxide",
  "fs4",
  "futures",
  "governor",

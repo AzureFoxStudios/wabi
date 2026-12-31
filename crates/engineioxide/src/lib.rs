@@ -33,7 +33,7 @@
 
 pub use engineioxide_core::Str;
 pub use service::{ProtocolVersion, TransportType};
-pub use socket::{DisconnectReason, Socket};
+pub use socket::{may_be_left_out, must_arrive, DisconnectReason, Socket};
 
 #[doc(hidden)]
 #[cfg(feature = "__test_harness")]

@@ -435,6 +435,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::{may_be_left_out, must_arrive};
 
     const LONG: Duration = Duration::from_secs(600);
 
@@ -547,6 +548,38 @@ mod tests {
         timeout(LONG, running).await.expect("still open").unwrap().unwrap();
         assert_eq!(engine.handler.over.load(Ordering::Relaxed), 1);
         drop(client);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_for_which_something_important_is_lost_has_to_come_back() {
+        let engine = engine();
+        let (mut client, running) = connect(&engine, None, 256);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let socket = socket(&engine);
+        let say = |text: &'static str| socket.reserve().map(|permit| permit.emit(text.into()));
+
+        // The client reads nothing. A call gets half of the queue, and what is lost of it is lost.
+        let half = engine.config.max_buffer_size / 2;
+        for _ in 0..half {
+            may_be_left_out(async { say("sound") }).await.unwrap();
+        }
+        assert!(may_be_left_out(async { say("sound") }).await.is_err());
+        for _ in 0..half {
+            must_arrive(async { say("words") }).await.unwrap();
+        }
+        assert!(say("a dot turns green").is_err());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(engine.handler.over.load(Ordering::Relaxed), 0);
+
+        while say("more").is_ok() {}
+        for _ in 0..3 {
+            assert!(must_arrive(async { say("lost") }).await.is_err());
+        }
+        let mut heard = Vec::new();
+        timeout(LONG, client.read_to_end(&mut heard)).await.expect("still open").unwrap();
+        running.await.unwrap().unwrap();
+        assert_eq!(engine.handler.over.load(Ordering::Relaxed), 1);
+        assert_eq!(heard.windows(6).filter(|part| part == b"4words").count(), half, "what was waiting still arrives");
     }
 
     #[tokio::test(start_paused = true)]

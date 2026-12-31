@@ -56,6 +56,30 @@ async fn next(lines: &mut Lines, name: &str) -> Value {
     }
 }
 
+// ── A line that takes nothing ───────────────────────────────────────────────
+
+/// So many things may wait for one connection. An app for which a message is lost would show a
+/// room with a gap and not know it. So it has to connect again, and then it loads the room.
+#[tokio::test]
+async fn an_app_that_misses_a_message_has_to_connect_again() {
+    let s = Server::start().await;
+    let hall = room(&s, "hall", ChannelKind::Text).await;
+    let mut slow = websocket(&s, s.anna).await;
+    let (io, blacklist) = (s.state.socket_io().unwrap(), s.state.get_blacklist().await.unwrap());
+    // More than the queue and what the system takes for a line that nobody reads.
+    let text = "a".repeat(200_000);
+    for n in 0..500 {
+        let message = json!({"id": format!("m{n}"), "text": text});
+        wabi_server::socketio::deliver_message(&s.state, &io, &blacklist, &hall, false, s.ben as i64, "ben", message).await;
+    }
+    let mut messages = 0;
+    while let Some(Ok(line)) = tokio::time::timeout(Duration::from_secs(20), slow.next()).await.expect("messages are missing, and the line is still open") {
+        messages += usize::from(line.to_text().is_ok_and(|text| text.starts_with(r#"42["message""#)));
+    }
+    assert!((1..500).contains(&messages), "{messages}");
+    websocket(&s, s.anna).await;
+}
+
 // ── Reports ─────────────────────────────────────────────────────────────────
 
 const REPORTS: &str = "/server-center/reports";

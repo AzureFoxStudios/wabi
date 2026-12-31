@@ -262,7 +262,7 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
             recipients.push(receiver.id.to_string());
         }
         if !recipients.is_empty() {
-            let _ = io.to(recipients).emit("wabidb-media", &payload).await;
+            let _ = may_be_left_out(io.to(recipients).emit("wabidb-media", &payload)).await;
         }
         return;
     }
@@ -274,11 +274,7 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
             .filter(|receiver| is_media_left_out(receiver, &session_id, part))
             .map(|receiver| receiver.id.to_string()));
     }
-    let _ = io
-        .to(room_id)
-        .except(except)
-        .emit("wabidb-media", &payload)
-        .await;
+    let _ = may_be_left_out(io.to(room_id).except(except).emit("wabidb-media", &payload)).await;
 }
 
 /// `wabidb-pictures`: "no pictures for me right now". Everything for one listener goes

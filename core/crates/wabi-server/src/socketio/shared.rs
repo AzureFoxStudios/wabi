@@ -473,13 +473,14 @@ async fn message_written(state: &SioState, channel_id: &str, message_id: &str) -
 }
 
 /// Tell a room about something made at `written` (microseconds): in a DM that
-/// somebody deleted once, only the people for whom it is there.
+/// somebody deleted once, only the people for whom it is there. An app that has no
+/// place left for it connects again and loads the room (`must_arrive`).
 pub async fn emit_to_who_sees(
     io: &SocketIo, app: &AppState, channel_id: &str, written: i64, event: &'static str, payload: &Value,
 ) {
     let marks = match app.conversation_hidden.marks(channel_id) {
         Ok(marks) if marks.is_empty() => {
-            let _ = io.to(channel_id.to_string()).emit(event, payload).await;
+            let _ = must_arrive(io.to(channel_id.to_string()).emit(event, payload)).await;
             return;
         }
         Ok(marks) => marks,
@@ -502,7 +503,7 @@ pub async fn emit_to_who_sees(
             rooms.push(format!("user-{}", member.user_id));
         }
     }
-    let _ = emit_to_rooms_nonempty(io, rooms, event, payload).await;
+    let _ = must_arrive(emit_to_rooms_nonempty(io, rooms, event, payload)).await;
 }
 
 /// Emit `event` to the given rooms, and to nobody when the list is empty.

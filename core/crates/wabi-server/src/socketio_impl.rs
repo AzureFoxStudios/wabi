@@ -1,3 +1,4 @@
+use engineioxide::{may_be_left_out, must_arrive};
 use wabidb::engine::wabi_store::WabiStore;
 
 include!("socketio/shared.rs");

@@ -129,6 +129,30 @@ fn announced(msg: &str) -> Option<usize> {
     number.bytes().all(|c| c.is_ascii_digit()).then(|| number.parse().ok())?
 }
 
+/// How much it matters that a packet finds a place in the queue of a session.
+#[derive(Clone, Copy, PartialEq)]
+enum Matters {
+    Much,
+    Little,
+}
+
+tokio::task_local! {
+    static MATTERS: Matters;
+}
+
+/// Send something the client cannot do without. When the queue of a session has no place left
+/// for it, that session ends: the client connects again and loads what it missed. It would not
+/// learn that anything is missing otherwise, because a packet without a place is dropped.
+pub async fn must_arrive<F: Future>(sending: F) -> F::Output {
+    MATTERS.scope(Matters::Much, sending).await
+}
+
+/// Send something the client can do without, like the sound and the pictures of a call. It gets
+/// no more than half of the queue. The other half is for everything else.
+pub async fn may_be_left_out<F: Future>(sending: F) -> F::Output {
+    MATTERS.scope(Matters::Little, sending).await
+}
+
 /// A permit to emit a message to the client.
 /// A permit holds a place in the internal channel to send one packet to the client.
 pub struct Permit<'a> {
@@ -238,10 +262,12 @@ where
     heartbeat_handle: Mutex<Option<JoinHandle<()>>>,
 
     /// Function to call when the socket is closed
-    close_fn: Box<dyn Fn(Sid, DisconnectReason) + Send + Sync>,
+    close_fn: Arc<dyn Fn(Sid, DisconnectReason) + Send + Sync>,
 
     /// Cancelled when the session ends, so that its websocket ends too.
     pub(crate) over: CancellationToken,
+    /// Something is missing for the client, and the session is about to end.
+    ending: AtomicBool,
 
     /// Size and number of the binary packets since the last message that announced some.
     binary_bytes: AtomicUsize,
@@ -285,9 +311,10 @@ where
             heartbeat_rx: Mutex::new(heartbeat_rx),
             heartbeat_tx,
             heartbeat_handle: Mutex::new(None),
-            close_fn,
+            close_fn: close_fn.into(),
 
             over: CancellationToken::new(),
+            ending: AtomicBool::new(false),
             binary_bytes: AtomicUsize::new(0),
             binary_pieces: AtomicUsize::new(0),
 
@@ -492,7 +519,8 @@ where
     /// Reserve `n` permits to emit multiple messages and ensure that there is enough
     /// space in the internal chan.
     ///
-    /// If the internal chan is full, the function will return a [`TrySendError::Full`] error.
+    /// If the internal chan is full, the function will return a [`TrySendError::Full`] error. See
+    /// [`must_arrive`] and [`may_be_left_out`] for what else happens then.
     /// If the socket is closed, the function will return a [`TrySendError::Closed`] error.
     #[inline]
     pub fn reserve(&self) -> Result<Permit<'_>, TrySendError<()>> {
@@ -501,8 +529,31 @@ where
         if self.over.is_cancelled() {
             return Err(TrySendError::Closed(()));
         }
-        let permit = self.internal_tx.try_reserve()?;
+        let matters = MATTERS.try_with(|matters| *matters).ok();
+        if matters == Some(Matters::Little) && self.internal_tx.capacity() <= self.internal_tx.max_capacity() / 2 {
+            return Err(TrySendError::Full(()));
+        }
+        let permit = self.internal_tx.try_reserve().inspect_err(|error| {
+            if matters == Some(Matters::Much) && matches!(error, TrySendError::Full(())) {
+                self.end_soon();
+            }
+        })?;
         Ok(Permit { inner: permit })
+    }
+
+    /// End the session, but not here: whoever sends to many holds the list of all of them. And
+    /// not thousands in one moment: they all come back.
+    fn end_soon(&self) {
+        static ONE_BY_ONE: Mutex<()> = Mutex::const_new(());
+        if self.ending.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (end, id) = (self.close_fn.clone(), self.id);
+        tokio::spawn(async move {
+            let _turn = ONE_BY_ONE.lock().await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            end(id, DisconnectReason::TransportError);
+        });
     }
 
     /// Emits a message to the client.
@@ -628,9 +679,10 @@ where
             heartbeat_rx: Mutex::new(heartbeat_rx),
             heartbeat_tx,
             heartbeat_handle: Mutex::new(None),
-            close_fn,
+            close_fn: close_fn.into(),
 
             over: CancellationToken::new(),
+            ending: AtomicBool::new(false),
             binary_bytes: AtomicUsize::new(0),
             binary_pieces: AtomicUsize::new(0),
 

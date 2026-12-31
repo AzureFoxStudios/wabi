@@ -109,7 +109,8 @@ pub fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64,
 
 /// Bring a message that was just kept to the open apps, and wake phones. For both
 /// ways to send one: the live connection and `POST /api/messages`. The caller holds
-/// the channel's publication gate; `message` is what the apps show.
+/// the channel's publication gate; `message` is what the apps show. An app that has
+/// no place left for it connects again and loads the room (`must_arrive`).
 pub async fn deliver_message(
     app: &Arc<AppState>, io: &SocketIo, blacklist: &crate::blacklist::BlacklistManager,
     channel_id: &str, is_dm: bool, sender: i64, sender_name: &str, message: Value,
@@ -161,11 +162,11 @@ pub async fn deliver_message(
                         own[0]["replyTo"] = Value::Null;
                     }
                     let own = json!({ "channelId": channel_id, "message": own[0] });
-                    if let Err(error) = io.to(room).emit("message", &own).await {
+                    if let Err(error) = must_arrive(io.to(room).emit("message", &own)).await {
                         warn!("Failed to broadcast DM {}: {}", channel_id, error);
                     }
                 }
-                if let Err(error) = emit_to_rooms_nonempty(io, rooms, "message", &payload).await {
+                if let Err(error) = must_arrive(emit_to_rooms_nonempty(io, rooms, "message", &payload)).await {
                     warn!("Failed to broadcast DM {}: {}", channel_id, error);
                 }
             }
@@ -179,7 +180,7 @@ pub async fn deliver_message(
         // text. Mentions / followed-channel
         // push remain separate, unwired work.
         spawn_channel_push(app.clone(), channel_id.to_string(), sender, sender_name.to_string());
-        if let Err(error) = io.to(channel_id.to_string()).emit("message", &payload).await {
+        if let Err(error) = must_arrive(io.to(channel_id.to_string()).emit("message", &payload)).await {
             warn!("Failed to broadcast message: {}", error);
         }
     }
