@@ -15,6 +15,8 @@ and change how a connection is set up, so taking them is a step of its own. When
 | A ping that is due while the line changes goes out right after it, not a whole round later, when the client has already given up | only here |
 | Binary packets of one message have a limit, 8 MiB and 1,000 pieces | `socketioxide-parser-common` 0.17.2 |
 | A session that has ended takes nothing in and gives nothing out, and leaves neither a polling request nor the server's shutdown waiting | only here |
+| Only one websocket at a time may take over a session | only here, the JavaScript server does it too |
+| A websocket takes in 100 kB before somebody signs in on it. An account has so many connections, and so many bytes may wait on them (`visitor.rs`, the numbers are in `live_accounts.rs` of `wabi-server`) | only here |
 | A polling request at the end of an upgrade can't stop the websocket's writer | 0.17.9 |
 | A packet that begins with a letter of several bytes is refused, without a panic | 0.17.9 |
 

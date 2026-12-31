@@ -1,0 +1,262 @@
+//! Whose connection this is, and what it takes of the server's memory. Only in Wabi's copy.
+//!
+//! The server puts a [`Visitor`] into the extensions of the request that opens a connection, and
+//! says whose it is after the sign-in. Without one nothing here applies.
+
+use std::{
+    io,
+    pin::Pin,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
+    task::{Context, Poll},
+};
+
+use http::request::Parts;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio_util::sync::CancellationToken;
+
+/// What a websocket takes in before somebody signed in on it. That needs a few kilobytes.
+const BEFORE_SIGN_IN: usize = 100_000;
+
+/// All connections of one account together.
+#[derive(Debug)]
+pub struct Account {
+    connections: AtomicUsize,
+    waiting: AtomicUsize,
+    most_waiting: usize,
+}
+
+impl Account {
+    /// `most_waiting`: so many bytes may wait to be sent. The connection that gets above that ends.
+    pub fn new(most_waiting: usize) -> Self {
+        Self {
+            connections: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
+            most_waiting,
+        }
+    }
+
+    /// How many connections are open.
+    pub fn connections(&self) -> usize {
+        self.connections.load(Ordering::Relaxed)
+    }
+
+    /// How many bytes wait to be sent.
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Relaxed)
+    }
+}
+
+#[derive(Debug, Default)]
+enum Who {
+    #[default]
+    Stranger,
+    SignedIn(Arc<Account>),
+    Gone,
+}
+
+/// Whose connection this is.
+#[derive(Clone, Debug, Default)]
+pub struct Visitor(Arc<Mutex<Who>>);
+
+impl Visitor {
+    pub(crate) fn of(request: &Parts) -> Option<Self> {
+        request.extensions.get().cloned()
+    }
+
+    fn who(&self) -> MutexGuard<'_, Who> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Somebody signed in. `false`: the account has `most` connections already. Whoever signs in
+    /// a second time on one connection counts for the first account.
+    pub fn sign_in(&self, account: &Arc<Account>, most: usize) -> bool {
+        let mut who = self.who();
+        if let Who::Stranger = *who {
+            let entered = account.connections.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |open| {
+                (open < most).then_some(open + 1)
+            });
+            if entered.is_err() {
+                return false;
+            }
+            *who = Who::SignedIn(account.clone());
+        }
+        true
+    }
+
+    pub(crate) fn leave(&self) {
+        if let Who::SignedIn(account) = std::mem::replace(&mut *self.who(), Who::Gone) {
+            account.connections.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    fn is_stranger(&self) -> bool {
+        matches!(*self.who(), Who::Stranger)
+    }
+
+    fn account(&self) -> Option<Arc<Account>> {
+        match &*self.who() {
+            Who::SignedIn(account) => Some(account.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// What waits in one connection to be sent, counted for its account.
+#[derive(Debug, Default)]
+pub(crate) struct Queue {
+    visitor: Option<Visitor>,
+    /// What was counted for the account, and the account: it stays the same when the visitor goes.
+    counted: Mutex<Option<(Arc<Account>, usize)>>,
+    /// Cancelled when the account has too much waiting.
+    pub(crate) over: CancellationToken,
+}
+
+impl Queue {
+    pub(crate) fn new(visitor: Option<Visitor>) -> Self {
+        Self { visitor, ..Default::default() }
+    }
+
+    fn counted(&self) -> MutexGuard<'_, Option<(Arc<Account>, usize)>> {
+        self.counted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Call it before the packets go into the channel, so that they are never taken out first.
+    pub(crate) fn add(&self, bytes: usize) {
+        let Some(visitor) = &self.visitor else { return };
+        let mut counted = self.counted();
+        if counted.is_none() {
+            *counted = visitor.account().map(|account| (account, 0));
+        }
+        if let Some((account, mine)) = &mut *counted {
+            *mine += bytes;
+            let all = account.waiting.fetch_add(bytes, Ordering::Relaxed) + bytes;
+            if all > account.most_waiting {
+                self.over.cancel();
+            }
+        }
+    }
+
+    pub(crate) fn remove(&self, bytes: usize) {
+        if let Some((account, mine)) = &mut *self.counted() {
+            // What came before the sign-in was not counted.
+            let bytes = bytes.min(*mine);
+            *mine -= bytes;
+            account.waiting.fetch_sub(bytes, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        self.remove(usize::MAX);
+    }
+}
+
+/// A websocket's line, which takes in only little until somebody signed in on it.
+pub(crate) struct Line<S> {
+    line: S,
+    /// `None` once somebody is known.
+    stranger: Option<Visitor>,
+    taken: usize,
+}
+
+impl<S> Line<S> {
+    pub(crate) fn new(line: S, visitor: Option<Visitor>) -> Self {
+        Self { line, stranger: visitor, taken: 0 }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Line<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.line).poll_read(cx, buf);
+        if self.stranger.as_ref().is_some_and(|visitor| !visitor.is_stranger()) {
+            self.stranger = None;
+        }
+        if self.stranger.is_some() {
+            self.taken += buf.filled().len() - before;
+            if self.taken > BEFORE_SIGN_IN {
+                return Poll::Ready(Err(io::Error::other("nobody signed in")));
+            }
+        }
+        read
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Line<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.line).poll_write(cx, bytes)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.line).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.line).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    #[test]
+    fn an_account_has_so_many_connections() {
+        let account = Arc::new(Account::new(100));
+        let visitors: Vec<Visitor> = (0..3).map(|_| Visitor::default()).collect();
+        assert!(visitors[0].sign_in(&account, 2) && visitors[1].sign_in(&account, 2));
+        assert!(!visitors[2].sign_in(&account, 2));
+        assert!(visitors[1].sign_in(&account, 2), "once more on the same one");
+        assert_eq!(account.connections(), 2);
+        visitors[0].leave();
+        visitors[0].leave();
+        assert!(visitors[2].sign_in(&account, 2));
+        assert_eq!(account.connections(), 2);
+        assert!(visitors[0].sign_in(&account, 9) && account.connections() == 2, "it is over");
+    }
+
+    #[test]
+    fn what_waits_is_counted_for_all_connections_of_an_account() {
+        let account = Arc::new(Account::new(100));
+        let visitors = [Visitor::default(), Visitor::default()];
+        let queues = visitors.clone().map(|visitor| Queue::new(Some(visitor)));
+        queues[0].add(1_000);
+        assert!(!queues[0].over.is_cancelled() && account.waiting() == 0, "nobody yet");
+        for visitor in &visitors {
+            assert!(visitor.sign_in(&account, 9));
+        }
+        queues[0].add(60);
+        queues[1].add(40);
+        assert!(!queues[1].over.is_cancelled());
+        queues[1].add(1);
+        assert!(queues[1].over.is_cancelled() && !queues[0].over.is_cancelled());
+        queues[0].remove(1_000);
+        assert_eq!(account.waiting(), 41);
+        // Also when the visitor is gone before what waited.
+        visitors[1].leave();
+        queues[1].remove(1);
+        assert_eq!(account.waiting(), 40);
+        drop(queues);
+        assert_eq!(account.waiting(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_stranger_sends_little_and_a_member_anything() {
+        for signed_in in [false, true] {
+            let visitor = Visitor::default();
+            let (mut far, near) = duplex(1_000_000);
+            let mut line = Line::new(near, Some(visitor.clone()));
+            far.write_all(&vec![1; BEFORE_SIGN_IN]).await.unwrap();
+            line.read_exact(&mut vec![0; BEFORE_SIGN_IN]).await.unwrap();
+            if signed_in {
+                visitor.sign_in(&Arc::new(Account::new(0)), 1);
+            }
+            far.write_all(&[1; 10]).await.unwrap();
+            assert_eq!(line.read_exact(&mut [0; 10]).await.is_ok(), signed_in);
+        }
+    }
+}

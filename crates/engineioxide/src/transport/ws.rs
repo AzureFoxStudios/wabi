@@ -35,6 +35,7 @@ use crate::{
     packet::{OpenPacket, Packet},
     service::ProtocolVersion,
     service::TransportType,
+    visitor::{Line, Visitor},
     DisconnectReason, Socket,
 };
 
@@ -122,14 +123,19 @@ where
         .read_buffer_size(engine.config.ws_read_buffer_size)
         .max_message_size(Some(engine.config.ws_max_message_size))
         .max_frame_size(Some(engine.config.ws_max_message_size));
-    let ws_init = move || WebSocketStream::from_raw_socket(conn, Role::Server, Some(ws_config));
+    let ws_init = move |opened: &Parts| {
+        let line = Line::new(conn, Visitor::of(opened));
+        WebSocketStream::from_raw_socket(line, Role::Server, Some(ws_config))
+    };
     let (socket, ws) = if let Some(sid) = sid {
         match engine.get_socket(sid) {
             None => return Err(Error::UnknownSessionID(sid)),
             Some(socket) if socket.is_ws() => return Err(Error::Upgrade),
             Some(socket) => {
-                let mut ws = ws_init().await;
-                let upgrade = upgrade_handshake::<H, S>(&socket, &mut ws);
+                // One at a time, as in the JavaScript server.
+                let Some(_only) = socket.take_over() else { return Err(Error::Upgrade) };
+                let mut ws = ws_init(&socket.req_parts).await;
+                let upgrade = upgrade_handshake::<H, _>(&socket, &mut ws);
                 // As long as the client itself waits for a ping, and not less: on a weak line its
                 // last answer over polling has to arrive first, and a client that is cut off in
                 // between has stopped polling and stays silent until that time is over.
@@ -160,7 +166,7 @@ where
         );
         #[cfg(feature = "tracing")]
         tracing::debug!("[sid={}] new websocket connection", socket.id);
-        let mut ws = ws_init().await;
+        let mut ws = ws_init(&socket.req_parts).await;
         init_handshake(socket.id, &mut ws, &engine.config).await?;
         socket
             .clone()
@@ -168,7 +174,7 @@ where
         (socket, ws)
     };
     let (tx, rx) = ws.split();
-    let rx_handle = forward_to_socket::<H, S>(socket.clone(), tx);
+    let rx_handle = forward_to_socket::<H, _>(socket.clone(), tx);
 
     // When the session is over, what was said last still goes out and the client may answer the
     // goodbye. Then the connection ends, whatever the client does: one that neither reads nor
@@ -675,6 +681,21 @@ mod tests {
             assert!(session.is_http() && !session.is_upgrading());
             assert!(engine.get_socket(session.id).is_some());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_websocket_at_a_time_takes_over_a_session() {
+        let engine = engine();
+        let session = polling_session(&engine);
+        let (mut first, _running) = connect(&engine, Some(session.id), 4096);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let (_second, refused) = connect(&engine, Some(session.id), 4096);
+        let refused = timeout(Duration::from_secs(1), refused).await.expect("still open").unwrap();
+        assert!(matches!(refused, Err(Error::Upgrade)));
+        send(&mut first, TEXT, b"2probe").await;
+        send(&mut first, TEXT, b"5").await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(session.is_ws() && !session.is_upgrading());
     }
 
     #[tokio::test(start_paused = true)]

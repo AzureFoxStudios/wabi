@@ -59,6 +59,7 @@ mod kept_file;
 pub mod latest_messages;
 pub mod lan;
 pub mod listener;
+pub mod live_accounts;
 pub mod login_guard;
 pub(crate) mod lost_renewals;
 pub mod mdns;

@@ -44,6 +44,7 @@ pub mod handler;
 pub mod layer;
 pub mod service;
 pub mod socket;
+pub mod visitor;
 
 /// Socket id type and generator
 pub mod sid {

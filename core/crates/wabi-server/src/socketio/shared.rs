@@ -654,9 +654,10 @@ async fn authorize_socket_connect(
     State(state): State<SioState>,
 ) -> Result<(), String> {
     // "auth-failed" ends the sign-in in the app, and a guest's visit with it. While the
-    // server misses a file nobody's is over: without that word the app comes again.
+    // server misses a file, or an account has enough connections, nobody's is over: without
+    // that word the app comes again.
     authorize_socket_identity(&socket, &auth, &state).await
-        .map_err(|reason| if reason == crate::blacklist::LIST_UNKNOWN { reason.to_owned() } else { format!("auth-failed: {reason}") })
+        .map_err(|reason| if [crate::blacklist::LIST_UNKNOWN, crate::live_accounts::ENOUGH].contains(&reason) { reason.to_owned() } else { format!("auth-failed: {reason}") })
 }
 
 async fn authorize_socket_identity(
@@ -686,6 +687,9 @@ async fn authorize_socket_identity(
         Ok(Some(user)) => user.password_hash.is_empty(),
         _ => return Err("account access unavailable; please sign in again"),
     };
+    if !state.app.live_accounts.sign_in(identity.user_id, socket.req_parts()) {
+        return Err(crate::live_accounts::ENOUGH);
+    }
     if guest {
         socket.extensions.insert(GuestViewer);
     }
