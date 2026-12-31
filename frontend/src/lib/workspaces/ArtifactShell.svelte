@@ -325,7 +325,7 @@
 		catch (e) { throw e instanceof WorkspaceError && e.status === 409 ? new Said($_('office.comments.outdated')) : e; }
 	}
 	function restoreReview(id: string, draft: PrivateDraft) {
-		if (comment || proposal) { stop(new Said($_('office.drafts.one_at_a_time'))); return; }
+		if (sending || comment || proposal) { stop(new Said($_('office.drafts.one_at_a_time'))); return; }
 		draftId = id;
 		comment = draft.text;
 		proposal = typeof draft.context.proposal === 'string' ? draft.context.proposal : '';
@@ -339,16 +339,16 @@
 		recoveryOpen = false;
 	}
 	function reply(item: Review) {
-		if (comment || proposal) { stop(new Said($_('office.drafts.before_reply'))); return; }
+		if (sending || comment || proposal) { stop(new Said($_('office.drafts.before_reply'))); return; }
 		replyTo = item.id;
 		reviewAnchor = item.anchor;
 		reviewOpen = true;
 		stageReview();
 	}
 	async function clearComposer() {
-		session.stageDraft(draftId, null);
-		await session.flush();
-		resetComposer();
+		sending = true;
+		try { session.stageDraft(draftId, null); await session.flush(); resetComposer(); }
+		finally { sending = false; }
 	}
 	function backup() {
 		const value = JSON.parse(session.recovery());
@@ -388,7 +388,7 @@
 	}
 	/** Open Comments on the current selection (the writing page's bubble on a shared document). */
 	export function commentOnSelection() {
-		reviewAnchor = selectionAnchor;
+		if (!sending) reviewAnchor = selectionAnchor;
 		reviewOpen = true;
 	}
 	function openServerSettings() {

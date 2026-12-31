@@ -155,34 +155,43 @@
 			open(id);
 		} catch (e) { fail(e, $_('audience_ws.bad_link')); }
 	}
+	/** The server itself said no. After anything else it may have done it, and only the answer got lost. */
+	const answered = (e: unknown) => e instanceof WorkspaceError && e.status < 500;
 	async function command(action: string, extra: Record<string, unknown> = {}) {
 		const owner = scope, state = presentationState, id = sessionId, own = epoch;
 		if (!owner || !state || busy) return;
 		// The server refuses the rest until somebody goes on, and the notice above the slide says so.
 		if (state.controllerLost && !['resume', 'handoff', 'end'].includes(action)) return;
 		busy = true;
+		// The usual 45 seconds are too long for somebody who stands in front of people.
+		const wait = new AbortController(), leave = () => wait.abort(abort.signal.reason), late = setTimeout(() => wait.abort(new DOMException('No answer in time.', 'TimeoutError')), 20_000);
+		abort.signal.addEventListener('abort', leave, { once: true });
 		try {
 			// Which slides are here already: the answer to a click needn't bring them all again.
 			const address = `/presentations/${id}?edition=${encodeURIComponent(state.edition)}`;
-			const send = (sequence: number) => request<State>(owner, address, { action, generation: state.generation, sequence, ...extra }, undefined, abort.signal);
+			const send = (sequence: number) => request<State>(owner, address, { action, generation: state.generation, sequence, ...extra }, undefined, wait.signal);
 			const result = await send(state.sequence).catch(async (e) => {
 				if (!(e instanceof WorkspaceError) || e.status !== 409) throw e;
 				// A question came in, and this page didn't know yet. The slides are as this person saw them, so the click counts.
-				const now = await request<State>(owner, address, undefined, undefined, abort.signal);
-				if ((['canControl', 'generation', 'edition', 'slideId', 'blank', 'paused', 'controllerLost'] as const).some((key) => now[key] !== state[key])) throw e;
+				const now = await request<State>(owner, address, undefined, undefined, wait.signal);
+				if ((['canControl', 'generation', 'edition', 'slideId', 'blank', 'paused', 'controllerLost'] as const).some((key) => now[key] !== state[key])) {
+					// A click before this one had worked and only its answer got lost, or somebody else has the slides now. What the server says is shown; who gets the slides, and the end, nobody decides on an old picture.
+					if (['handoff', 'end'].includes(action)) throw e;
+					return now;
+				}
 				return send(now.sequence);
 			});
 			if (current(own, owner, id)) { apply(result); error = ''; lastBeat = 0; }
 		} catch (e) {
 			if (!current(own, owner, id)) return;
 			if (timer) clearTimeout(timer);
-			if (!(e instanceof WorkspaceError)) {
-				// No answer came, so nobody knows yet whether the others see it. What the server says next is right, and takes this away.
+			if (!answered(e)) {
+				// No answer came, or only one from a proxy, so nobody knows yet whether the others see it. What the server says next is right, and takes this away.
 				error = '';
 				fail(e, $_('audience_ws.no_answer'), true);
-			} else { const status = e.status; fail(e, $_(action === 'handoff' && extra.targetUserId !== $currentUser?.dbUserId && (status === 400 || status === 404 || (status === 403 && presentationState?.mayAsk !== false)) ? 'audience_ws.cannot_present' : status === 403 && presentationState?.mayAsk === false ? 'audience_ws.cannot_write' : 'audience_ws.command_failed')); }
+			} else { const { status } = e as WorkspaceError; fail(e, $_(action === 'handoff' && extra.targetUserId !== $currentUser?.dbUserId && (status === 400 || status === 404 || (status === 403 && presentationState?.mayAsk !== false)) ? 'audience_ws.cannot_present' : status === 403 && presentationState?.mayAsk === false ? 'audience_ws.cannot_write' : status === 409 ? 'office.trouble.at_once' : 'audience_ws.command_failed')); }
 			void refresh();
-		} finally { if (current(own, owner, id)) busy = false; }
+		} finally { clearTimeout(late); abort.signal.removeEventListener('abort', leave); if (current(own, owner, id)) busy = false; }
 	}
 	let taking = false;
 	/** Whoever got the slides never came, or is gone. They go on where they stopped. */
@@ -269,7 +278,7 @@
 			questionId = crypto.randomUUID();
 			if (earlier && earlier.body !== questionDraft) { stageQuestion(questionDraft); fail(null, $_('audience_ws.earlier_arrived')); return; }
 			stageQuestion(''); error = '';
-		} catch (e) { if (current(own, owner, id)) fail(e, $_('audience_ws.question_failed')); }
+		} catch (e) { if (current(own, owner, id)) fail(e, $_(answered(e) ? 'audience_ws.question_failed' : 'audience_ws.question_unsure')); }
 		finally { if (current(own, owner, id)) busy = false; }
 	}
 	async function resolveQuestion(question: Question) {
@@ -279,7 +288,7 @@
 		try {
 			const next = await request<State>(owner, `/presentations/${id}/questions${known()}`, { action: question.resolved ? 'reopen' : 'resolve', id: question.id }, undefined, abort.signal);
 			if (current(own, owner, id)) { apply(next); error = ''; }
-		} catch (e) { if (current(own, owner, id)) fail(e, $_('audience_ws.question_update_failed')); }
+		} catch (e) { if (current(own, owner, id)) fail(e, $_(answered(e) ? 'audience_ws.question_update_failed' : 'audience_ws.no_answer'), !answered(e)); }
 		finally { if (current(own, owner, id)) busy = false; }
 	}
 	async function copyLink() {

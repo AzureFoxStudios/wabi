@@ -26,10 +26,12 @@ export interface FileSheet extends SheetSnapshot {
 export interface FileBook { sheets: FileSheet[]; moved?: boolean; renamed?: boolean; opened?: boolean }
 
 export function fileBook(data: Y.Map<unknown>): FileBook {
-	let moved = false, renamed = false, opened = false;
+	// Also on a sheet that is gone: another one may have its old name by now.
+	const renamed = [...sheets(data).values()].some((sheet) => [...((sheet.get('structureEdits') as Y.Map<unknown> | undefined)?.values() ?? [])].includes('rename'));
+	let moved = false, opened = false;
 	const list = snapshot(data).sheets.map((sheet): FileSheet => {
 			const source = sheets(data).get(sheet.id)!, places = placesIn(source);
-			for (const what of (source.get('structureEdits') as Y.Map<unknown>).values()) if (what === 'rename') renamed = true; else moved = true;
+			for (const what of (source.get('structureEdits') as Y.Map<unknown>).values()) if (what !== 'rename') moved = true;
 			const rules = cfRules(source).flatMap((rule): PlacedRule[] => {
 				const covers = coveredBy(places, rule), rows = sheet.rows.findIndex((row) => covers('rows', row.id)), columns = sheet.columns.findIndex((column) => covers('columns', column.id));
 				if (rows < 0 || columns < 0) return [];

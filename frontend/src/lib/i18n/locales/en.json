@@ -12194,10 +12194,11 @@
     "reopen": "Reopen",
     "earlier": "A slide from before",
     "no_questions": "No questions yet.",
-    "was_away": "The connection was gone for a moment",
-    "was_away_text": "The slides are paused for everybody. You still have them.",
+    "was_away": "The slides are paused",
+    "was_away_text": "You have them. Go on when you’re ready.",
     "go_on": "Go on",
-    "no_answer": "No answer from the server yet, so nobody knows if the others see it"
+    "no_answer": "No answer from the server yet, so nobody knows if the others see it",
+    "question_unsure": "No answer came. If your question isn’t in the list yet, post it again."
   },
   "image_viewer": {
     "link_copied": "Link copied.",

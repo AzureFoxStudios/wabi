@@ -280,17 +280,26 @@ describe('what the program the file comes from can do and Wabi can’t', () => {
 		renameSheet(other.data, other.id, 'Old', by);
 		addSheet(other.data, 'Data', 3, 3);
 		expect(read((await again()).bytes)).toMatchObject({ names: ['Old', 'Data'], formulas: ['SUM({1,2}*A1)', undefined], value: 3 });
-		// The sheet it names is gone, and a new one is called the same.
-		const { book: gone, saved: third } = await open(cells);
-		const notes = newSheet(gone.data, 'Notes', by);
-		expect(read((await third()).bytes).formulas).toEqual(['SUM({1,2}*A1)', "SUM({1,2}*'Data'!A1)"]);
-		removeSheet(gone.data, notes, by);
-		newSheet(gone.data, 'Notes', by);
-		expect(read((await third()).bytes).formulas).toEqual(['SUM({1,2}*A1)', undefined]);
 		// Nothing in the file names a sheet: the name may change.
 		const { book: plain, saved: last } = await open({ A1: n(1), B1: cells.B1, C1: cells.B1 });
 		renameSheet(plain.data, plain.id, 'Q1/Q2', by);
 		expect(read((await last()).bytes)).toMatchObject({ names: ['Q1 Q2'], formulas: ['SUM({1,2}*A1)', 'SUM({1,2}*A1)'] });
+	});
+	test('the sheet it names is gone, whichever way, and another one has its name', async () => {
+		const file = XLSX.write({ SheetNames: ['Data', 'Notes', 'More'], Sheets: { Data: { '!ref': 'A1:C1', A1: n(1), B1: n(3, 'SUM({1,2}*A1)'), C1: n(3, 'SUM({1,2}*Notes!A1)') }, Notes: { '!ref': 'A1:A1', A1: n(1) }, More: { '!ref': 'A1:A1', A1: n(1) } } } as XLSX.WorkBook, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+		const after = async (steps: (data: Y.Map<unknown>, notes: string) => void) => {
+			const book = opened(await importBook(file, 'x.xlsx'));
+			steps(book.data, orderedSheets(book.data)[1].id);
+			const { Data } = XLSX.read((await save(book, 'xlsx', file)).bytes, { type: 'array', cellFormula: true }).Sheets;
+			return [Data.B1.f, Data.C1.f];
+		};
+		const kept = ['SUM({1,2}*A1)', "SUM({1,2}*'Notes'!A1)"], result = ['SUM({1,2}*A1)', undefined];
+		expect(await after(() => {})).toEqual(kept);
+		expect(await after((data) => { newSheet(data, 'Costs', by); renameSheet(data, orderedSheets(data)[2].id, 'Less', by); })).toEqual(kept);
+		expect(await after((data, notes) => { removeSheet(data, notes, by); newSheet(data, 'notes', by); })).toEqual(result);
+		expect(await after((data, notes) => { renameSheet(data, notes, 'Costs', by); removeSheet(data, notes, by); newSheet(data, 'Notes', by); })).toEqual(result);
+		expect(await after((data, notes) => { renameSheet(data, notes, 'Costs', by); newSheet(data, 'Notes', by); removeSheet(data, notes, by); })).toEqual(result);
+		expect(await after((data, notes) => { removeSheet(data, notes, by); renameSheet(data, orderedSheets(data)[1].id, 'Notes', by); })).toEqual(result);
 	});
 	test('a sum down to row 500 finds its rows', async () => {
 		const { book, left } = await open({ A1: n(1), A2: n(2), B1: n(3, 'SUM(A1:A500)'), B2: n(2, 'COUNTIF($A$1:$AC$200,">0")') });

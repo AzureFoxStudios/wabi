@@ -512,9 +512,9 @@
 			throw new Said($_(e.status === 403 && targetChannel ? 'office.present.not_there' : serverWords(e), { values: { file: $_('office.trouble.present') } }));
 		});
 		if (!valid()) return;
-		asked = { id: '', what: '' };
 		roomId = state.id;
 		await session.rememberPresentation(state.id);
+		asked = { id: '', what: '' };
 		if (!valid()) return;
 		startOpen = false;
 		openWorkspace('audience', { sessionId: state.id });
