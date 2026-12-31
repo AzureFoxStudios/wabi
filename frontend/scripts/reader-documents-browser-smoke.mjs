@@ -124,7 +124,14 @@ try {
     await page.evaluate(()=>window.readerDocTest.openSource('race-message','Race notes','# Race\n\nOriginal race line.'));await page.getByRole('button',{name:'Edit',exact:true}).click();await page.waitForFunction(()=>window.readerDocTest.state().doc?.sourceDocKey==='chat:race-message'&&window.readerDocTest.state().save==='saved');await page.getByRole('button',{name:'Read',exact:true}).click();
     const contender=await context.newPage();contender.on('pageerror',error=>pageErrors.push('contender: '+error.message));await contender.goto(origin);await contender.waitForFunction(()=>!!window.readerDocTest&&window.readerDocTest.state().scope.includes('user:7'));
     await contender.evaluate(()=>window.readerDocTest.openSource('race-message','Race notes','# Race\n\nOriginal race line.'));await contender.getByRole('button',{name:'Edit',exact:true}).click();await contender.getByLabel('Document content').waitFor();await page.getByRole('button',{name:'Edit',exact:true}).click();await page.getByLabel('Document content').waitFor();
-    await Promise.all([page.getByLabel('Document content').fill('# Race\n\nWriter A local edit.'),contender.getByLabel('Document content').fill('# Race\n\nWriter B local edit.')]);await page.waitForTimeout(550);
+    // Neither window saves before both have typed. On a slow machine the second one would otherwise see the first
+    // one's saved text before it types, and then two good saves are right.
+    const holdSaving=()=>{const timer=window.setTimeout,held=[];window.setTimeout=(run,wait,...rest)=>wait>=100?held.push(()=>timer(run,0,...rest)):timer(run,wait,...rest);window.readerSaveNow=()=>{window.setTimeout=timer;held.forEach(run=>run());};};
+    const settled=()=>['saved','error'].includes(window.readerDocTest.state().save);
+    await Promise.all([page.evaluate(holdSaving),contender.evaluate(holdSaving)]);
+    await Promise.all([page.getByLabel('Document content').fill('# Race\n\nWriter A local edit.'),contender.getByLabel('Document content').fill('# Race\n\nWriter B local edit.')]);
+    assert.deepEqual(await Promise.all([page,contender].map(one=>one.evaluate(()=>window.readerDocTest.state().save))),['dirty','dirty']);
+    await Promise.all([page,contender].map(one=>one.evaluate(()=>window.readerSaveNow())));await Promise.all([page.waitForFunction(settled),contender.waitForFunction(settled)]);
     const raceA=await page.evaluate(()=>window.readerDocTest.state()),raceB=await contender.evaluate(()=>window.readerDocTest.state());assert.deepEqual([raceA.save,raceB.save].sort(),['error','saved']);assert.match(raceA.doc.content,/Writer A local edit/);assert.match(raceB.doc.content,/Writer B local edit/);assert.ok((raceA.save==='error'?raceA:raceB).conflict>=1);
     await contender.close();
     // A post out of a chat is there to be read: the bar waits behind the pencil, and a draft of it brings the bar back.

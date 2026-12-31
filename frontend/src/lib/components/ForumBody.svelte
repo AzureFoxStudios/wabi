@@ -17,7 +17,8 @@ import { thing } from '$lib/context-menu/thing';
  import ForumLorePreview from './ForumLorePreview.svelte';
  import { channels } from '$lib/channelStore';
  import { createGalleryWorkspace } from '$lib/galleryStore';
- import { galleryRef } from '$lib/galleryRef';
+ import { listedGalleryRef } from '$lib/galleryRef';
+ import { isCovered, isCoveredForAll } from '$lib/spoilers';
  import { createWikiWorkspace } from '$lib/wikiStore';
  import { createForumWorkspace } from '$lib/forumStore';
  import { registerObjectRef, slugify } from '$lib/objectRefRegistry';
@@ -44,7 +45,11 @@ import { thing } from '$lib/context-menu/thing';
     const workspace=createGalleryWorkspace();
     return {dispose:workspace.dispose,load:async()=>{
      await workspace.loadGallery(channel.id);
-     return get(workspace.galleryItemsStore).map(item=>galleryRef(item,channel.id));
+     const roomToo=channel.forceSpoiler===true;
+     return get(workspace.galleryItemsStore).map(item=>{
+      const forOthers=get(isCoveredForAll)(item.spoiler,roomToo);
+      return listedGalleryRef(item,channel.id,forOthers||get(isCovered)(item.id,item.spoiler,roomToo),forOthers);
+     });
     }};
    }}];
    if(channel.type==='forum')return [{id:channel.id,prefix:'f' as const,create:()=>{

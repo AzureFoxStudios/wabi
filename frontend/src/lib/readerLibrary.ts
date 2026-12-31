@@ -22,6 +22,8 @@ export interface ReaderReadingRecord {
 
 const STORAGE_KEY = 'wabi:reader:library:v1';
 const MAX_ITEMS = 200;
+/** Text, picture books and PDFs, your own copies. A kind that is missing here loses its notes at the next start. */
+const DOCUMENT_KEY = /^(rdoc|rimg|wdoc)-/;
 export const readerStorageNotice = writable('');
 
 export function normalizeReaderAnchor(value: unknown): ReaderAnchor | undefined {
@@ -42,7 +44,7 @@ function readLibrary(): Record<string, ReaderReadingRecord> {
 		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
 		const records: Record<string, ReaderReadingRecord> = {};
 		for (const [key, value] of Object.entries(raw)) {
-			if (!key.startsWith('rdoc-') || !value || typeof value !== 'object') continue;
+			if (!DOCUMENT_KEY.test(key) || !value || typeof value !== 'object') continue;
 			const entry = value as Partial<ReaderReadingRecord>;
 			const bookmarks: ReaderBookmark[] = [];
 			const notes: ReaderNote[] = [];
