@@ -112,18 +112,19 @@ const cameraOf = (one, wanted, why) => until(`${one.name} sees ${wanted}, ${why}
 	const seen = await one.page.evaluate(() => window.__camera);
 	return JSON.stringify(seen) === JSON.stringify(wanted) || seen;
 }, 15_000);
+const turnButton = ({ page }) => page.locator('.call-dock').getByRole('button', { name: 'Turn the camera around' });
 /** The one with the phone turns the camera around and back, and `other` sees one after the other with no hole between them. */
 async function turnsAround(phone, other) {
 	for (const one of [phone, other]) await one.press('openChannelCallPanel');
 	await phone.camera();
 	await other.sees(phone, { camera: 'moving' }, 'before the phone turns its camera around');
 	await watchCamera(other);
-	const turn = phone.page.locator('.call-dock').getByRole('button', { name: 'Turn the camera around' }), own = phone.page.locator('.call-stage video').first();
-	const mirrored = () => own.evaluate((video) => getComputedStyle(video).transform.startsWith('matrix(-1'));
-	assert.equal(await mirrored(), true, 'the own front camera is like a mirror');
+	const turn = turnButton(phone), own = phone.page.locator('.call-stage video').first();
+	const mirrored = (wanted, why) => until(why, async () => (await own.evaluate((video) => getComputedStyle(video).transform.startsWith('matrix(-1'))) === wanted, 5_000);
+	await mirrored(true, 'the own front camera is like a mirror');
 	await turn.click();
 	await cameraOf(other, ['front', 'back'], 'after the first press');
-	assert.equal(await mirrored(), false, 'what the back camera shows is not turned over');
+	await mirrored(false, 'what the back camera shows is not turned over');
 	await turn.click();
 	await cameraOf(other, ['front', 'back', 'front'], 'after the second press');
 	await phone.hangUp(); await lab.ended(phone, other);
@@ -185,6 +186,28 @@ try {
 		await phoneCameras(pia);
 		await lab.connect(pia, ben);
 		await turnsAround(pia, ben);
+	});
+	await step('in a group call, whose pictures come over the server and straight as well: the same, also after the camera was off', async () => {
+		const pia = await person('devices_pia_group', { viewport: { width: 390, height: 780 }, touch: true });
+		await phoneCameras(pia);
+		const { channelId } = await pia.request('create-group', { groupName: 'Phones', userIds: [ben.stable] }, 'group-operation-result');
+		await until('ben has the group', () => ben.page.evaluate(async (id) => (await import('/src/lib/groupAccess.ts')).groupMembership.revision(id) !== null, channelId));
+		await pia.call('startGroupCall', channelId, 'Phones', true, { invitees: [{ stableUserId: ben.stable, username: ben.name }] });
+		await ben.answer();
+		await ben.seesInGroup(pia, 'camera', true, 'when the call begins');
+		await ben.camera(); // off: the only picture on the screen is the one of the phone
+		assert.equal((await ben.state()).videoOff, true);
+		for (const one of [pia, ben]) await one.press('openChannelCallPanel');
+		await watchCamera(ben);
+		await until('ben sees the front camera', async () => { const seen = await ben.page.evaluate(() => window.__camera); return seen.at(-1) === 'front' || seen; });
+		await watchCamera(ben);
+		await turnButton(pia).click();
+		await cameraOf(ben, ['front', 'back'], 'after the press');
+		await pia.camera();
+		await cameraOf(ben, ['front', 'back', 'none'], 'after the camera went off');
+		await pia.camera();
+		await cameraOf(ben, ['front', 'back', 'none', 'back'], 'after it was on again');
+		await pia.hangUp();
 	});
 } finally { await lab.stop(); }
 end();

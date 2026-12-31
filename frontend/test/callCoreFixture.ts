@@ -94,10 +94,10 @@ export class FixturePeer {
 	private lanes: any[] = [];
 	constructor() { FixturePeer.all.push(this); }
 	addTrack(track: FixtureTrack) { return this.addTransceiver(track).sender; }
-	addTransceiver(track: FixtureTrack | string) {
+	addTransceiver(track: FixtureTrack | 'audio' | 'video', { direction = 'sendrecv' } = {}) {
 		const sender = { track: typeof track === 'string' ? null : track, getParameters: () => ({ encodings: [{}] }), setParameters: () => Promise.resolve(),
 			replaceTrack: (next: FixtureTrack | null) => { sender.track = next; return Promise.resolve(); }, setStreams() {} };
-		const lane = { sender, receiver: { track: new FixtureTrack('video') }, direction: 'sendrecv', currentDirection: null, mid: String(this.lanes.length), setCodecPreferences() {} };
+		const lane = { sender, receiver: { track: new FixtureTrack(typeof track === 'string' ? track : track.kind) }, direction, currentDirection: null, mid: String(this.lanes.length), setCodecPreferences() {} };
 		lane.receiver.track.stop();
 		this.lanes.push(lane);
 		return lane;

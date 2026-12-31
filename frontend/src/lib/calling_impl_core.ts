@@ -44,7 +44,7 @@ export {
 } from './callingScreenShare';
 import { initScreenShareDeps, cancelChannelScreenShare, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
 import {
-	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, setPeerCamera, watchClosing, whileOpen, word,
+	acceptAnswer, acceptOffer, carriesCamera, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, setPeerCamera, watchClosing, whileOpen, word,
 	PeerQueue, type CallDescription
 } from './callNegotiation';
 import { connectWithFallback, refuseEmptyChain, COMMUNITY_VOICE_P2P_REFUSAL, type CallSurface } from './callingFallback';
@@ -509,8 +509,17 @@ async function resumeRoomCamera(channelId: string, wanted: () => boolean): Promi
 	if (scope?.channelId === channelId) await resumeRelayCamera(channelId, () => wanted() && scope.current());
 }
 
-/** The camera that somebody asked for in a call. The next call begins with the usual one. */
+/** The camera that somebody asked for in a call. The next call begins with the usual one, and so does the voice room this one was taken from. */
 const cameraWishes = new WeakMap<MediaStream, CameraWish>();
+function forgetCameraWish(): void {
+	const stream = get(localStream);
+	if (stream) cameraWishes.delete(stream);
+}
+/** Whether a video call that begins has to open a camera. One that was asked for in the voice room before goes off first: a phone opens only one at a time. */
+function needsCamera(stream: MediaStream): boolean {
+	if (cameraWishes.has(stream)) stopCallCamera();
+	return !stream.getVideoTracks().length;
+}
 /** The stream of a call does not say by itself that a camera came into it. */
 const cameraCame = () => localStream.update((stream) => stream);
 
@@ -1101,15 +1110,8 @@ async function syncLocalAudioState(): Promise<void> {
 
 }
 
-/** What was asked for before is of the call before, or of the voice room this one is taken from. */
-function usualCamera(): void {
-	const stream = get(localStream);
-	if (stream) cameraWishes.delete(stream);
-}
-
 /** A direct or group call starts with the microphone on. A voice room it is taken from hears nothing of it. */
 function giveMicrophoneToCall(): void {
-	usualCamera();
 	if (activeVoiceChannelId && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
 	setMutedByRoom(false);
 	isMuted.set(false);
@@ -1119,7 +1121,7 @@ function giveMicrophoneToCall(): void {
 
 /** The call is over: the voice room it was taken from has the microphone again, with the mute of before. */
 function giveMicrophoneBack(): void {
-	usualCamera();
+	forgetCameraWish();
 	const kept = keptRoomMute();
 	keepRoomMute(null);
 	if (!activeVoiceChannelId) return;
@@ -1389,6 +1391,7 @@ function endDirectScreens(): void {
 function giveCameraToCall(isVideoCall: boolean): void {
 	wabidbStopVideoSource('camera');
 	if (get(sfuMediaActive)) void getLivekitRoom()?.localParticipant.setCameraEnabled(false).catch(() => undefined);
+	forgetCameraWish();
 	const stream = get(localStream);
 	if (!isVideoCall) for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
 	isVideoOff.set(!isVideoCall);
@@ -2444,7 +2447,7 @@ export async function startCall(
 		});
 		await resolveActiveTransport();
 		const stream = await ensureLocalAudioStream();
-		if (isVideoCall && !stream.getVideoTracks()[0]) {
+		if (isVideoCall && needsCamera(stream)) {
 			const cameraStream = await openCamera();
 			const cameraTrack = cameraStream.getVideoTracks()[0];
 			// Not added when this start is refused below: nobody would switch it off again.
@@ -2709,7 +2712,7 @@ function beginGroupCall(
 			checkGroupRun(run);
 			const stream = await ensureLocalAudioStream();
 			checkGroupRun(run);
-			if (isVideoCall && !stream.getVideoTracks()[0]) {
+			if (isVideoCall && needsCamera(stream)) {
 				const cameraStream = await openCamera();
 				if (!groupRunCurrent(run) || !socket.connected || socket.id !== run.socketId) {
 					cameraStream.getTracks().forEach(track => track.stop());
@@ -2847,7 +2850,7 @@ export async function answerCall(
 			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
 		});
 		const stream = await ensureLocalAudioStream();
-		if (isVideoCall && !stream.getVideoTracks()[0]) {
+		if (isVideoCall && needsCamera(stream)) {
 			const cameraStream = await openCamera();
 			const cameraTrack = cameraStream.getVideoTracks()[0];
 			if (cameraTrack) {
@@ -3445,16 +3448,23 @@ function emitVoiceSelfState(): void {
 	}
 }
 
-/** The camera is just being switched on or off, or another one takes over (`turns`). `promise`: whether the one that was asked for came. */
-let cameraRun: { scope: CallMediaScope; stream: MediaStream | null; turns: boolean; promise: Promise<boolean> } | null = null;
+/**
+ * The camera is just being switched on or off, or another one takes over. `promise`: whether the one that was asked for came.
+ * `hide` is there while another one takes over and "off" still counts: it takes the picture away from everybody at once.
+ */
+type CameraRun = { scope: CallMediaScope; stream: MediaStream | null; promise: Promise<boolean>; hide?: () => void };
+let cameraRun: CameraRun | null = null;
 /** The one of this call. The next call with the same person has another stream: what is left over from the last one is not its own. */
 const cameraRunning = () => (cameraRun?.scope.current() && cameraRun.stream === get(localStream) ? cameraRun : null);
 
 /** Camera on or off. A second click while it is being opened asks for nothing new: it gets the same promise. */
 export function toggleVideo(socket?: Socket): Promise<boolean> {
 	const running = cameraRunning();
-	// "Off" while another one is being opened counts at once, and that one does not come any more.
-	if (running?.turns) isVideoOff.update((off) => !off);
+	// While another one is being opened "off" counts at once. The new one comes when it is "on" again by then.
+	if (running?.hide) {
+		isVideoOff.update((off) => !off);
+		if (get(isVideoOff)) running.hide();
+	}
 	return running?.promise ?? switchCamera(socket);
 }
 
@@ -3468,8 +3478,10 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 	const mine = () => scope.current() && get(localStream) === stream;
 	const unwanted = () => Boolean(wish) && get(isVideoOff);
 	const cameraPeers = () => [...peerConnections].filter(([, state]) => state.type === 'call' &&
-		(scope.channelId ? state.channelId === scope.channelId : state.targetId === scope.peerUserId && !state.channelId)).map(([key]) => key);
-	const promise = (async () => {
+		(scope.channelId ? state.channelId === scope.channelId : state.targetId === scope.peerUserId && !state.channelId));
+	const apply = (camera: MediaStreamTrack | null, peers = cameraPeers()) => Promise.all(peers.map(([key]) => applyCamera(key, socket, mine, camera, stream!)));
+	const run: CameraRun = { scope, stream, promise: Promise.resolve(false), hide: wish && (() => {}) };
+	run.promise = (async () => {
 		let captured: MediaStream | null = null, stopRelay = () => {};
 		/** What the browser opened is let go. Without a camera the button does not say "on", also when the call has lost its connection meanwhile. */
 		const letGo = () => {
@@ -3479,9 +3491,10 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 			isVideoOff.set(true);
 		};
 		const goOff = async () => {
+			run.hide = undefined;
 			for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
 			letGo();
-			if (stream) await Promise.all(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
+			if (stream) await apply(null);
 		};
 		try {
 			const room = getLivekitRoom();
@@ -3504,11 +3517,13 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 				// A phone opens only one camera at a time.
 				wabidbReleaseCamera(destination);
 				for (const track of stream.getVideoTracks()) { stream.removeTrack(track); track.stop(); }
+				run.hide = () => { stopRelay(); void apply(null).catch(() => undefined); };
 			} else if (!get(isVideoOff)) {
 				await goOff();
 				return true;
 			}
 			captured = await openCamera(wish ?? cameraWishes.get(stream), before);
+			if (run.hide) run.hide = () => {}; // looked at below, when everybody has the new one
 			if (!mine()) { letGo(); return false; }
 			if (unwanted()) { await goOff(); return true; }
 			const camera = captured.getVideoTracks()[0];
@@ -3517,13 +3532,16 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 			if (groupOwner && groupCallRun === groupOwner) groupOwner.cameraTracks.add(camera);
 			if (wabidbVideoTransportLive(destination)) {
 				const relayStream = new MediaStream([camera.clone()]);
-				if (!await wabidbStartVideo('camera', relayStream, destination, scope.current)) throw new Error('Camera relay could not start');
+				if (!await wabidbStartVideo('camera', relayStream, destination, scope.current) && !unwanted()) throw new Error('Camera relay could not start');
+				// Some of a group got the camera before over a connection of their own, and look there for it.
+				await apply(camera, cameraPeers().filter(([, state]) => carriesCamera(state)));
 			} else {
 				if (!wish) isVideoOff.set(false); // before the connections change: one that is made anew meanwhile takes the camera along
-				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, mine, camera, stream)));
+				await apply(camera);
 			}
 			if (!mine()) { letGo(); return false; }
 			if (unwanted()) { await goOff(); return true; }
+			run.hide = undefined;
 			isVideoOff.set(false);
 			cameraCame();
 			if (!wish) return true;
@@ -3532,10 +3550,11 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 			if (came) cameraWishes.set(stream, wish); // it stays the one of this call
 			return came;
 		} catch (error) {
+			run.hide = undefined;
 			letGo();
 			if (mine()) {
 				// Some of a group may have got it already: take it back there, and say so.
-				if (stream && get(isVideoOff)) await Promise.allSettled(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
+				if (stream && get(isVideoOff)) await apply(null).catch(() => undefined);
 				console.error('[Calling] Camera toggle failed:', error);
 				// LiveKit opens the camera itself, and its error does not say which device it was.
 				handleMediaError(Object.assign(error as DOMException, { device: 'camera' }), 'starting', true);
@@ -3543,17 +3562,19 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 			return false;
 		}
 	})();
-	cameraRun = { scope, stream, turns: Boolean(wish), promise };
-	void promise.finally(() => { if (cameraRun?.promise === promise) cameraRun = null; });
-	return promise;
+	cameraRun = run;
+	void run.promise.finally(() => { if (cameraRun === run) cameraRun = null; });
+	return run.promise;
 }
 
 /** Another camera for this call: at once when it is on, otherwise when it goes on. False when it did not start and the one before goes on. */
 export async function changeCamera(wish: CameraWish): Promise<boolean> {
+	const stream = get(localStream), scope = captureCallMediaScope();
+	// Then what became of it is no matter for the next call.
+	const over = () => !scope?.current() || get(localStream) !== stream;
 	for (let running; (running = cameraRunning());) await running.promise; // it may just be starting
-	const stream = get(localStream);
-	if (!stream) return true;
-	if (!get(isVideoOff) && stream.getVideoTracks().length) return switchCamera(getSocket() ?? undefined, wish);
+	if (!stream || over()) return true;
+	if (!get(isVideoOff) && stream.getVideoTracks().length) return await switchCamera(getSocket() ?? undefined, wish) || over();
 	cameraWishes.set(stream, wish);
 	return true;
 }

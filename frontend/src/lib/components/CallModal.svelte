@@ -1365,8 +1365,8 @@
 				onToggleMute={handleToggleMute}
 				onToggleDeafen={handleToggleDeafen}
 				onToggleVideo={handleToggleVideo}
-				canTurnCamera={forFingers && $cameraFacing !== null && !$sfuMediaActive}
-				listCameras={!$sfuMediaActive}
+				canTurnCamera={forFingers && $cameraFacing !== null}
+				listCameras={!($sfuMediaActive && $callMode === 'channel')}
 				onTurnCamera={() => void turnCamera()}
 				onToggleScreenShare={handleToggleScreenShare}
 				onTogglePresenterOverlay={togglePresenterOverlay}

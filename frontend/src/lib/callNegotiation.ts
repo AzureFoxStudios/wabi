@@ -135,6 +135,11 @@ function cameraLane(pc: RTCPeerConnection): RTCRtpTransceiver | undefined {
 
 const sends = (direction: string | null | undefined) => direction === 'sendrecv' || direction === 'sendonly';
 
+/** Whether the other side gets this side's camera over this connection, or did before it went off. */
+export function carriesCamera(peer: NegotiatedPeer): boolean {
+	return Boolean(peer.camera) || sends(cameraLane(peer.pc)?.direction);
+}
+
 /** Whether the other side still has to agree to what this side wants to send. */
 export function offerNeeded(peer: NegotiatedPeer): boolean {
 	return Boolean(peer.camera) && !sends(cameraLane(peer.pc)?.currentDirection);

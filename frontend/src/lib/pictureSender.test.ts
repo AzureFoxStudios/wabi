@@ -26,11 +26,19 @@ class Encoder {
 }
 const source = { width: 1280, height: 720, frames: 0 };
 const video = { play: async () => {}, getVideoPlaybackQuality: () => ({ totalVideoFrames: source.frames }), get videoWidth() { return source.width; }, get videoHeight() { return source.height; } };
+/** What a canvas shows: nothing before something is drawn on it, and nothing again when its size changes. A camera that was let go is black. */
+type Drawn = { shows: string };
+const drawn: string[] = [];
+function canvas(): Drawn {
+	const size = { width: 0, height: 0 }, on: Drawn = { shows: 'nothing', ...{ getContext: () => ({ drawImage: (from: any) => { on.shows = from.srcObject.getTracks().some((track: any) => track.readyState === 'ended') ? 'black' : 'the picture'; } }) } };
+	for (const side of ['width', 'height'] as const) Object.defineProperty(on, side, { get: () => size[side], set: (points: number) => { size[side] = points; on.shows = 'nothing'; } });
+	return on;
+}
 const before = { VideoEncoder: (globalThis as any).VideoEncoder, VideoFrame: (globalThis as any).VideoFrame, document: (globalThis as any).document };
 Object.assign(globalThis, {
 	VideoEncoder: Encoder,
-	VideoFrame: class { timestamp: number; constructor(_from: unknown, { timestamp }: { timestamp: number }) { this.timestamp = timestamp; } close() {} },
-	document: { hidden: false, createElement: (name: string) => (name === 'video' ? { ...video, get videoWidth() { return source.width; }, get videoHeight() { return source.height; } } : { getContext: () => ({ drawImage() {} }) }) }
+	VideoFrame: class { timestamp: number; constructor(from: Drawn, { timestamp }: { timestamp: number }) { this.timestamp = timestamp; drawn.push(from.shows); } close() {} },
+	document: { hidden: false, createElement: (name: string) => (name === 'video' ? { ...video, get videoWidth() { return source.width; }, get videoHeight() { return source.height; } } : canvas()) }
 });
 afterAll(() => { time.mockRestore(); Object.assign(globalThis, before); });
 
@@ -42,7 +50,7 @@ beforeEach(() => {
 
 const open: Sender[] = [];
 /** `takes`: the line takes every piece at once. */
-async function sender(kind: PictureKind, { takes = true, full = true } = {}) {
+async function sender(kind: PictureKind, { takes = true, full = true, tracks = [] as { kind: string; readyState: string; stop(): void }[] } = {}) {
 	const sent: WabidbMediaEnvelope[] = [], said: Partial<WabidbMediaEnvelope>[] = [];
 	const line = { takes };
 	const host: PictureSenderHost = {
@@ -52,7 +60,7 @@ async function sender(kind: PictureKind, { takes = true, full = true } = {}) {
 	};
 	const [step] = STEPS[kind], one = new PictureSender(kind, host, { step, kilobits: step.most });
 	open.push(one);
-	await one.start({ getTracks: () => [] } as unknown as MediaStream);
+	await one.start({ getTracks: () => tracks } as unknown as MediaStream);
 	return {
 		one, sent, said, line,
 		/** So many ms go by; `moves`: there is something new to see all the time. */
@@ -162,6 +170,17 @@ test('a picture that has no room is taken away with a word, and comes back whole
 	one.use({ step: STEPS.camera[3], kilobits: 40 });
 	pass(400);
 	expect([sent[count].keyFrame, sent[count].seq]).toEqual([true, count]);
+});
+
+test('a camera was let go because another one is about to come, and the line gets weaker meanwhile: the last picture stays, and nobody sees black', async () => {
+	const camera = { kind: 'video', readyState: 'live', stop() {} }, { one, pass } = await sender('camera', { tracks: [camera] });
+	pass(1000);
+	camera.readyState = 'ended';
+	one.use({ step: STEPS.camera.at(-1)!, kilobits: 40 });
+	const from = drawn.length;
+	pass(5000);
+	expect(drawn.length - from).toBeGreaterThan(3);
+	expect([...new Set(drawn.slice(from))]).toEqual(['the picture']);
 });
 
 test('a phone held upright keeps its shape, and a small picture is not blown up', () => {

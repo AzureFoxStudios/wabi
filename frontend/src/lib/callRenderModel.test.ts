@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Call } from './calling';
-import { buildActiveSpeakerLevels, buildParticipants, buildRenderTiles, mergeScreenShareEntries } from './callRenderModel';
+import { buildActiveSpeakerLevels, buildParticipants, buildRenderTiles, buildWabidbAwareParticipants, mergeScreenShareEntries } from './callRenderModel';
 
 function streamOf(label: string): MediaStream {
 	return { __label: label, getTracks: () => [] } as unknown as MediaStream;
@@ -22,6 +22,22 @@ describe('who has a tile in a call', () => {
 		const marked = (...speaking: string[]) => buildActiveSpeakerLevels(people, [connected], false, false, false, new Set(speaking));
 		expect(marked('user-3')).toEqual({ local: 0, 'user-2': 0, 'user-3': 1 });
 		expect(marked('user-2')).toEqual({ local: 0, 'user-2': 1, 'user-3': 0 });
+	});
+});
+
+describe('the camera of somebody who has two ways to this device', () => {
+	const over = (server: boolean, direct: { camera: boolean; shows: boolean }) => {
+		const stream = { getVideoTracks: () => (direct.camera ? [{}] : []) } as unknown as MediaStream, relayed = streamOf('over the server');
+		const [bob] = buildWabidbAwareParticipants([{ id: 'user-2', label: 'Bob', isLocal: false, stream, hasVideo: direct.camera && direct.shows } as never],
+			new Map(server ? [['user-2:camera', relayed]] : [['user-3:camera', relayed]]), null, null, {});
+		return [bob.hasVideo, bob.stream === relayed ? 'over the server' : 'direct'];
+	};
+
+	test('the direct one is taken while it shows something, otherwise the one over the server', () => {
+		expect(over(true, { camera: true, shows: true })).toEqual([true, 'direct']);
+		expect(over(true, { camera: true, shows: false })).toEqual([true, 'over the server']); // switched off there, but not here
+		expect(over(true, { camera: false, shows: false })).toEqual([true, 'over the server']);
+		expect(over(false, { camera: true, shows: false })).toEqual([false, 'direct']);
 	});
 });
 
