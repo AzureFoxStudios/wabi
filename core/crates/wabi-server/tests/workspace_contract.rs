@@ -358,7 +358,7 @@ async fn workspace_rechecks_original_credentials_after_membership_wait() {
         drop(membership);
         let (status, value) = pending.await.unwrap();
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{value}");
-        assert!(state.wdb.workspace_list("artifact:").unwrap().is_empty());
+        assert!(state.wdb.workspace_walk("artifact:", |bytes| Ok(Some(bytes.len()))).await.unwrap().is_empty());
     }
 }
 

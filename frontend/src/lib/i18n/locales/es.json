@@ -575,7 +575,9 @@
       "video_not_supported": "Tu navegador no admite la etiqueta de video.",
       "enlarged_alt": "Ampliada",
       "previous": "Anterior",
-      "next": "Siguiente"
+      "next": "Siguiente",
+      "zoom": "Zoom",
+      "zoom_whole": "{percent} %, ver entera"
     },
     "new_messages_label": "Mensajes nuevos desde tu última lectura",
     "start_of": "Inicio de #{channel}",
@@ -1388,7 +1390,22 @@
     "empty_title": "No estás en una llamada",
     "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo.",
     "no_mic_http": "Aquí no hay llamadas: un navegador solo da el micrófono a una dirección https, y esta empieza por http. La app de Wabi en un ordenador sí puede llamar.",
-    "no_mic_browser": "Este navegador no le da a Wabi ni micrófono ni cámara. Prueba otro navegador o la app de Wabi en un ordenador."
+    "no_mic_browser": "Este navegador no le da a Wabi ni micrófono ni cámara. Prueba otro navegador o la app de Wabi en un ordenador.",
+    "camera_no_relay": "Tu cámara no se pudo conectar. La llamada sigue sin ella.",
+    "camera_stopped": "Tu cámara se detuvo y ahora está apagada.",
+    "picture_small": "Conexión débil",
+    "picture_still": "Conexión débil: imagen fija",
+    "picture_off": "Conexión débil: sin imagen",
+    "picture_gone": "No llega ninguna imagen",
+    "picture_off_own": "Conexión débil: tu imagen está apagada para que pase la voz. Vuelve sola.",
+    "strip_label": "Imágenes de esta llamada",
+    "strip_open": "Abrir la llamada",
+    "pictures_away": "Tu conexión es débil. No ves las imágenes, para que lleguen las voces.",
+    "cameras_away": "Tu conexión es débil. No ves las cámaras, para que lleguen las voces. La pantalla compartida sigue.",
+    "screen_sound_away": "Tu conexión es débil. Solo te queda la pantalla compartida, sin su sonido, para que lleguen las voces.",
+    "pictures_back": "Mostrarlas otra vez",
+    "all_back": "Recuperarlo todo",
+    "no_signal": "Sin señal ahora mismo"
   },
   "activity": {
     "all": "Todo",
@@ -2345,13 +2362,9 @@
     "place_marker_on_media": "Coloca un marcador de comentario sobre el contenido",
     "feedback_marker": "Marcador de comentario {n}",
     "feedback_count": "Comentarios ({count})",
-    "hint_type_send": "Escribe y envía",
-    "hint_click_marker": "Haz clic en la imagen para colocar un marcador",
     "loading_feedback": "Cargando comentarios...",
-    "empty_type_comment": "Escribe tu comentario y pulsa Enviar.",
-    "empty_click_marker": "Haz clic en la imagen para colocar un marcador numerado y luego añade un comentario.",
     "placeholder_add_comment": "Añade un comentario...",
-    "placeholder_click_then_type": "Haz clic en la imagen para colocar un marcador y luego escribe...",
+    "placeholder_click_then_type": "Pulsa un punto de la imagen y escribe...",
     "feedback_item": "Comentario {n}",
     "user_number": "Usuario #{id}",
     "send_feedback": "Enviar comentario",
@@ -2414,7 +2427,10 @@
     "remove_failed": "No se pudo quitar. Comprueba tu conexión e inténtalo de nuevo.",
     "remove_refused": "No tienes permiso para quitar esta obra.",
     "removed_meanwhile": "Acaban de quitar esa obra de la galería.",
-    "link_gone": "No se encontró esa obra. Seguramente la quitaron."
+    "link_gone": "No se encontró esa obra. Seguramente la quitaron.",
+    "no_feedback": "Aún no hay comentarios.",
+    "photo_coming": "Cargando la imagen completa",
+    "photo_failed": "La imagen completa no se cargó."
   },
   "notebook": {
     "blank_title": "Tu cuaderno personal",
@@ -2784,10 +2800,9 @@
     "saving": "Guardando…"
   },
   "album_viewer": {
-    "open_original": "Abrir original",
-    "close_aria": "Cerrar visor de álbum",
     "prev_aria": "Elemento anterior del álbum",
-    "next_aria": "Elemento siguiente del álbum"
+    "next_aria": "Elemento siguiente del álbum",
+    "removed": "Acaban de quitar ese elemento del álbum."
   },
   "device_sharing": {
     "gps_denied": "No se permitió el acceso a la ubicación, así que las tarjetas de indicaciones solo muestran el destino.",
@@ -2819,29 +2834,22 @@
     "selected": "Seleccionado",
     "ready": "Listo",
     "added_to_album": "Se añadió \"{file}\" a \"{album}\".",
-    "album_fallback": "álbum",
-    "album_label": "Álbum",
-    "err_upload_file": "No se pudo subir el archivo del álbum",
+    "err_upload_file": "«{file}» no se añadió a «{album}».",
     "created_album": "Se creó el álbum \"{name}\".",
     "err_feature_permission": "Solo el propietario del álbum o los moderadores pueden cambiar el estado destacado del álbum.",
     "err_feature": "No se pudo actualizar el estado destacado del álbum",
-    "err_save_order": "No se pudo guardar el orden de los elementos del álbum",
-    "err_reorder_permission": "Solo el propietario del álbum o los moderadores pueden reordenar este álbum.",
-    "err_add_item": "No se pudo añadir el elemento al álbum",
-    "err_delete_permission": "Solo el propietario del álbum o los moderadores pueden eliminar este álbum.",
+    "err_save_order": "El nuevo orden no se guardó.",
+    "err_add_item": "No se añadió.",
     "confirm_delete_album": "¿Eliminar el álbum \"{name}\"? Esto elimina todos los elementos del álbum.",
     "deleted_album": "Se eliminó el álbum \"{name}\".",
-    "err_delete_album": "No se pudo eliminar el álbum",
-    "err_delete_item": "No se pudo eliminar el elemento del álbum",
-    "err_load_albums": "No se pudieron cargar los álbumes multimedia",
-    "err_create_album": "No se pudo crear el álbum",
-    "err_load_items": "No se pudieron cargar los elementos del álbum",
-    "err_item_not_found": "No se encontró el elemento del álbum.",
-    "err_delete_item_permission": "Solo el propietario del elemento, el del álbum o los moderadores pueden eliminar este elemento.",
-    "item_fallback": "elemento #{id}",
+    "err_delete_album": "El álbum no se eliminó. Inténtalo de nuevo.",
+    "err_delete_item": "El archivo no se eliminó. Inténtalo de nuevo.",
+    "err_load_albums": "Los álbumes no se cargaron.",
+    "err_create_album": "El álbum «{name}» no se creó.",
+    "err_load_items": "Este álbum no se cargó.",
     "confirm_delete_item": "¿Eliminar \"{name}\" de este álbum?",
     "removed_from_album": "Se quitó \"{file}\" de \"{album}\".",
-    "scope_hint": "Los anclajes y las subidas se limitan al canal o mensaje directo actual.",
+    "scope_hint": "Lo que añades aquí se queda en este chat.",
     "sign_in": "Inicia sesión para crear y explorar álbumes persistentes.",
     "new_album_name": "Nombre del nuevo álbum",
     "creating": "Creando...",
@@ -2858,7 +2866,6 @@
     "feature_album": "Destacar álbum",
     "delete_album": "Eliminar álbum",
     "album_actions": "Acciones del álbum",
-    "permission_hint": "Solo el propietario del álbum o los moderadores pueden eliminar este álbum.",
     "advanced": "Avanzado: añadir elemento por URL",
     "attachment_url": "URL del adjunto",
     "attachment_name": "Nombre del adjunto",
@@ -2878,7 +2885,12 @@
     "loading_items": "Cargando elementos...",
     "no_items": "Aún no hay elementos en este álbum.",
     "no_items_match": "Ningún elemento coincide con la búsqueda.",
-    "page_of": "Página {current} / {total}"
+    "page_of": "Página {current} / {total}",
+    "too_many_to_arrange": "los álbumes de más de 200 archivos no se pueden ordenar a mano",
+    "kind_image": "Imagen",
+    "kind_video": "Vídeo",
+    "kind_audio": "Audio",
+    "kind_file": "Archivo"
   },
   "profile_settings": {
     "this_community": "esta comunidad",
@@ -5335,15 +5347,12 @@
     "ringing": "Sonando"
   },
   "album_header": {
-    "default_name": "Álbum",
-    "loaded": "{count} cargados",
     "featured": "destacado",
     "add_file": "Añadir archivo al álbum",
     "unpin_featured": "Desfijar álbum destacado",
     "pin_featured": "Fijar como álbum destacado",
     "unfeature": "Quitar destacado del álbum",
     "feature": "Destacar álbum",
-    "delete": "Eliminar este álbum",
     "deleting": "Eliminando...",
     "delete_album": "Eliminar álbum"
   },
@@ -8040,7 +8049,6 @@
     "help": "Estos números solo se guardan: el servidor todavía no limita las subidas con ellos."
   },
   "aup": {
-    "choose_file": "Elegir archivo para este álbum",
     "add_to_album": "Añadir a este álbum",
     "pick_file": "Elige una imagen, un vídeo o un archivo para añadir.",
     "upload": "Subir al álbum",
@@ -11226,7 +11234,11 @@
     "title_too_long": "Un título, una dirección o una etiqueta puede tener como máximo 300 caracteres.",
     "too_many_tags": "Una publicación puede tener como máximo 100 etiquetas.",
     "body_too_long": "Una página o publicación puede tener como máximo 200.000 caracteres. Divídela en varias.",
-    "too_much_written": "Has escrito muchísimo en wikis y foros durante la última hora. Espera un rato y vuelve a guardar."
+    "too_much_written": "Has escrito o dibujado muchísimo durante la última hora. Espera un rato y vuelve a guardar.",
+    "too_many_reviews": "Esta sala ya tiene marcas en 1000 dibujos. No puede guardar más.",
+    "file_name_too_long": "El nombre de un archivo puede tener como máximo 255 caracteres. Ponle uno más corto y vuelve a enviarlo.",
+    "too_many_uploads": "Tienes 1.000 subidas sin terminar. Termina algunas o espera: cada una se borra un día después de recibir sus últimos datos.",
+    "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra."
   },
   "lore_ref": {
     "open": "Abrir {path} en los archivos del proyecto"

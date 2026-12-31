@@ -4,6 +4,7 @@
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { limitRefusalText } from '$lib/limitRefusal';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
 	import type { Todo, TodoStatus } from '$lib/business/types';
@@ -268,6 +269,9 @@
 						? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } })
 						: $_('spb.card_removed'));
 				}
+				const limit = limitRefusalText(await response.json().catch(() => null));
+				if (!currentVisit(owner)) return false;
+				if (limit) throw new Error(limit);
 				throw new Error(response.status === 403 ? $_('spb.no_edit_access') : $_('spb.save_failed_status', { values: { status: response.status } }));
 			}
 			if (!task && owner) {

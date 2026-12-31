@@ -85,12 +85,13 @@ export async function makeSmallCopy(file: File): Promise<MadeCopy | null> {
 
 async function save(fileUrl: string, bytes: Blob, size: string, signal?: AbortSignal): Promise<boolean> {
 	const name = uploadNameOf(fileUrl);
-	const token = getAuthToken();
+	// Both once: a second try after a pause must not go to another server with this one's key.
+	const token = getAuthToken(), server = getServerUrl();
 	if (!name || !token) return false;
 	const inTime = AbortSignal.timeout(TIMEOUT_MS);
 	// A browser from before `any` keeps the member's Stop.
 	const stop = signal && AbortSignal.any ? AbortSignal.any([signal, inTime]) : (signal ?? inTime);
-	const response = await whenServerHasTime(() => fetch(`${getServerUrl()}/api/upload/small/${encodeURIComponent(name)}${size}`, {
+	const response = await whenServerHasTime(() => fetch(`${server}/api/upload/small/${encodeURIComponent(name)}${size}`, {
 		method: 'POST',
 		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
 		body: bytes,

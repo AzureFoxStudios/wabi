@@ -120,8 +120,9 @@ jobs:
           tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest
       - name: Rust tests
         run: cargo nextest run --locked --workspace --no-fail-fast
+      # Without our copy of engineioxide: its examples need crates that the copy doesn't bring along.
       - name: Examples in the Rust documentation (nextest leaves them out)
-        run: cargo test --locked --workspace --doc
+        run: cargo test --locked --workspace --doc --exclude engineioxide
 
       # The tests above have already built this server; building it alone would compile it again.
       - name: Disposable Authority backup and restore

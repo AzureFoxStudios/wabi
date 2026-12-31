@@ -355,6 +355,7 @@ async fn start(
     Json(input): Json<Start>,
 ) -> Result<Json<Value>> {
     let turn = turn(&state, &auth, &input.id).await?;
+    let owned = owned(&state, "session:", auth.user_id).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
@@ -364,10 +365,11 @@ async fn start(
     require_edit_participation(&state,&artifact,&auth).await?;
     if artifact.sequence!=input.source_sequence{return Err(AppError::Conflict("Deck changed; preview the current revision before presenting".into()));}
     if let Some(channel)=&input.channel_id{channel_access::require_contribution(&state.app,auth.user_id,auth.is_bot,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext presentation sharing is unavailable in encrypted/private conversations"));}}
-    if state.app.wdb.workspace_list("session:")?.iter().filter(|row|row.owner_user_id==auth.user_id as u64).count()>=1000{return Err(bad("Presentation record limit reached"));}
+    if owned>=1000{return Err(bad("Presentation record limit reached"));}
     let copy=artifact.clone();let(slides,aspect)=tokio::task::spawn_blocking(move||{let data=crdt::data(&crdt::load(&copy)?)?;Ok::<_,AppError>((rendition(&data)?,data["aspect"].as_f64().unwrap_or(16.0/9.0)))}).await.map_err(|_|bad("Invalid deck"))??;
     let session=Session{id:input.id,artifact_id:artifact.id,owner_user_id:auth.user_id as u64,channel_id:input.channel_id,controller:auth.user_id as u64,controller_generation:1,sequence:1,slide_id:slides[0].id.clone(),edition:uuid::Uuid::new_v4().to_string(),slides,source_sequence:artifact.sequence,blank:false,paused:false,ended:false,instance:state.runtime.instance.clone(),aspect,controller_lost:false,questions:vec![]};
-    state.app.wdb.workspace_put(auth.user_id as u64,&format!("session:{}",session.id),0,session.owner_user_id,serialize(&session)?).await?;renew(&state,&session,None).await;
+    let value=serialize(&session)?;crate::writing_limits::admit_document(&state.app,auth.user_id,value.to_string().len()).await?;
+    state.app.wdb.workspace_put(auth.user_id as u64,&format!("session:{}",session.id),0,session.owner_user_id,value).await?;renew(&state,&session,None).await;
     Ok(Json(response(&state,&session,auth.user_id,None).await))
 
     }).await

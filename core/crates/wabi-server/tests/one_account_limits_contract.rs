@@ -1,5 +1,5 @@
 //! How much one account may ask of the server: open reports, the length of a message, and
-//! what it writes in wikis and forums.
+//! what it writes in wikis, forums and projects, draws on boards, and holds of roles.
 use axum::http::StatusCode;
 use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -40,6 +40,8 @@ async fn websocket(s: &Server, who: u64) -> Lines {
     while !lines.next().await.unwrap().unwrap().to_text().unwrap().starts_with("40") {}
     lines.send(Message::Text(format!("42{}", json!(["join", "name"])).into())).await.unwrap();
     next(&mut lines, "init").await;
+    // The first ping comes at the start.
+    lines.send(Message::Text("3".into())).await.unwrap();
     lines
 }
 
@@ -427,7 +429,7 @@ async fn every_way_to_write_a_message_has_the_same_longest_length() {
 const TITLE: (&str, &str) = ("title_too_long", "A title, address or tag can have at most 300 characters");
 const TAGS: (&str, &str) = ("too_many_tags", "A post can have at most 100 tags");
 const BODY: (&str, &str) = ("body_too_long", "A page or post can have at most 200,000 characters. Divide it into several");
-const HOUR: &str = "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again";
+const HOUR: &str = "You have written or drawn a great deal in the last hour. Wait a while, then save again";
 
 #[tokio::test]
 async fn a_page_and_a_post_have_a_longest_length() {
@@ -520,5 +522,191 @@ async fn one_account_writes_so_much_in_wikis_and_forums_in_an_hour() {
     let whole = "a".repeat(1_900_000);
     for n in 0..11 {
         assert_eq!(s.call("POST", &pages, s.admin, json!({"title": "t", "body": whole})).await.0, StatusCode::OK, "{n}");
+    }
+}
+
+// ── Boards ──────────────────────────────────────────────────────────────────
+
+/// Save a board of so many bytes; the code of the refusal, if any.
+async fn draw(lines: &mut Lines, board: &str, version: u64, bytes: usize) -> Option<String> {
+    let document = json!({"boardId": board, "version": version, "elements": [{"id": "one", "type": "text", "text": "a".repeat(bytes)}]});
+    lines.send(Message::Text(format!("42{}", json!(["whiteboard:snapshot", {"boardId": board, "document": document}])).into())).await.unwrap();
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(20), lines.next()).await.expect("nothing came");
+        let line = line.unwrap_or_else(|| panic!("cut at {board} {version}")).unwrap();
+        if line == Message::Text("2".into()) {
+            lines.send(Message::Text("3".into())).await.unwrap();
+        }
+        let event: Value = line.to_text().ok().and_then(|text| serde_json::from_str(text.strip_prefix("42")?).ok()).unwrap_or_default();
+        match event[0].as_str() {
+            Some("whiteboard:ack") if event[1]["boardId"] == board => return None,
+            Some("whiteboard:error") => return Some(event[1]["code"].as_str().unwrap().into()),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_board_counts_only_what_it_grows_by() {
+    let s = Server::start().await;
+    let hall = room(&s, "hall", ChannelKind::Text).await;
+    let mut anna = websocket(&s, s.anna).await;
+    // An evening on one large board: it saves itself again and again.
+    let own = format!("channel:{hall}");
+    for version in 0..15 {
+        assert_eq!(draw(&mut anna, &own, version, 1_900_000).await, None, "{version}");
+    }
+    // Marks on many drawings add up.
+    let mut kept = 0;
+    let refusal = loop {
+        match draw(&mut anna, &format!("cad-review:{hall}:drawing{kept}"), 0, 1_900_000).await {
+            None => kept += 1,
+            Some(code) => break code,
+        }
+        assert!(kept < 20, "boards without end");
+    };
+    assert_eq!((refusal.as_str(), kept), ("too_much_written", 9));
+    // What is there is still drawn on, and made smaller.
+    assert_eq!(draw(&mut anna, &own, 15, 1_900_000).await, None);
+    assert_eq!(draw(&mut anna, &own, 16, 10).await, None);
+    let mut ben = websocket(&s, s.ben).await;
+    assert_eq!(draw(&mut ben, &format!("cad-review:{hall}:drawing{kept}"), 0, 1_900_000).await, None);
+}
+
+#[tokio::test]
+async fn opening_a_board_costs_what_its_size_says() {
+    let s = Server::start().await;
+    let own = format!("channel:{}", room(&s, "hall", ChannelKind::Text).await);
+    let mut anna = websocket(&s, s.anna).await;
+    let mut opened = async |times: usize| {
+        let began = std::time::Instant::now();
+        for _ in 0..times {
+            anna.send(Message::Text(format!("42{}", json!(["whiteboard:join", {"boardId": own}])).into())).await.unwrap();
+        }
+        let mut came = 0;
+        while came < times {
+            let line = tokio::time::timeout(Duration::from_secs(20), anna.next()).await.expect("nothing came").unwrap().unwrap();
+            if line == Message::Text("2".into()) {
+                anna.send(Message::Text("3".into())).await.unwrap();
+            }
+            came += usize::from(line.to_text().is_ok_and(|text| text.starts_with(r#"42["whiteboard:joined""#)));
+        }
+        began.elapsed()
+    };
+    let small = opened(40).await;
+    let large = json!({"version": 1, "elements": [{"id": "a", "type": "text", "text": "a".repeat(1_900_000)}]});
+    s.state.wdb.put_whiteboard_doc(&own, &large.to_string()).await.unwrap();
+    let large = opened(40).await;
+    assert!(small < Duration::from_secs(3) && large > Duration::from_secs(4), "{small:?} {large:?}");
+}
+
+#[tokio::test]
+async fn a_room_keeps_marks_on_a_thousand_drawings() {
+    let s = Server::start().await;
+    let (hall, office) = (room(&s, "hall", ChannelKind::Text).await, room(&s, "office", ChannelKind::Text).await);
+    for n in 0..1_000 {
+        s.state.wdb.put_whiteboard_doc(&format!("cad-review:{hall}:{n}"), r#"{"version":1,"elements":[]}"#).await.unwrap();
+    }
+    let mut anna = websocket(&s, s.anna).await;
+    assert_eq!(draw(&mut anna, &format!("cad-review:{hall}:new"), 0, 10).await.as_deref(), Some("too_many_reviews"));
+    assert_eq!(draw(&mut anna, &format!("cad-review:{hall}:7"), 1, 10).await, None);
+    assert_eq!(draw(&mut anna, &format!("channel:{hall}"), 0, 10).await, None);
+    assert_eq!(draw(&mut anna, &format!("cad-review:{office}:new"), 0, 10).await, None);
+}
+
+// ── Projects ────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn cards_count_with_what_an_account_writes_in_an_hour() {
+    let s = Server::start().await;
+    let cards = format!("/projects/{}/tasks", room(&s, "project", ChannelKind::Planning).await);
+    let (_, card) = s.call("POST", &cards, s.anna, json!({"operationId": uuid::Uuid::new_v4(), "title": "t", "status": "todo", "priority": "low"})).await;
+    let path = format!("{cards}/{}", card["taskId"].as_str().unwrap());
+    let save = async |who: u64, revision: u64, text: &str| {
+        s.call("PUT", &path, who, json!({"expectedRevision": revision, "title": "t", "status": "todo", "priority": "low", "description": text})).await
+    };
+    // Each save keeps the whole card once more: 64,000 bytes before, and as much after.
+    let long = "🙂".repeat(16_000);
+    let mut revision = card["revision"].as_u64().unwrap();
+    let refusal = loop {
+        let (status, answer) = save(s.anna, revision, &long).await;
+        if status != StatusCode::OK { break (status, answer); }
+        revision = answer["revision"].as_u64().unwrap();
+        assert!(revision < 1_000, "saves without end");
+    };
+    refused(refusal, StatusCode::TOO_MANY_REQUESTS, "too_much_written", HOUR);
+    assert!(revision > 100, "{revision}");
+    // Somebody else was faster: that is what the app has to hear, and it counts for nothing.
+    assert_eq!(save(s.anna, revision - 1, &long).await.0, StatusCode::CONFLICT);
+    // A new card and taking one over count as well.
+    let new = || json!({"operationId": uuid::Uuid::new_v4(), "title": "t", "status": "todo", "priority": "low", "description": long});
+    let mut made = 0;
+    while s.call("POST", &cards, s.anna, new()).await.0 == StatusCode::OK {
+        made += 1;
+        assert!(made < 3, "cards without end");
+    }
+    assert_eq!(s.call("POST", &format!("{path}/claim"), s.anna, json!({"expectedRevision": revision})).await.0, StatusCode::TOO_MANY_REQUESTS);
+
+    // It stays to read, nobody else waits, and an hour later it goes on.
+    assert_eq!(s.get(&cards, s.anna).await.0, StatusCode::OK);
+    let (status, answer) = save(s.ben, revision, "short").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    s.state.writing_budget.pass_an_hour_for_tests();
+    assert_eq!(s.call("POST", &cards, s.anna, new()).await.0, StatusCode::OK);
+}
+
+// ── Roles ───────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn one_person_holds_at_most_64_roles() {
+    let s = Server::start().await;
+    let id = |n: usize| format!("community-role{n}");
+    let roles: Vec<Value> = (0..66).map(|n| json!({"id": id(n), "name": format!("Role {n}"), "selfAssignable": n > 0})).collect();
+    let (status, answer) = s.call("PUT", "/server-center/community-roles", s.owner, json!({"expectedRevision": 0, "roles": roles})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = s.call("PUT", &format!("/server-center/members/{}/roles", s.anna), s.owner, json!({"roleIds": [id(0)]})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let choose = async |held: &[String], chosen: std::ops::Range<usize>| {
+        let chosen: Vec<String> = chosen.map(id).collect();
+        s.call("PUT", "/server-center/reception/roles", s.anna, json!({"expectedRoleIds": held, "roleIds": chosen})).await
+    };
+    // The one staff gave counts with the chosen ones.
+    assert_eq!(choose(&[id(0)], 1..65).await.0, StatusCode::BAD_REQUEST);
+    let (status, answer) = choose(&[id(0)], 1..64).await;
+    assert_eq!((status, answer["myRoleIds"].as_array().map(Vec::len)), (StatusCode::OK, Some(64)), "{answer}");
+    validate_sidecar(s.dir.path().to_str().unwrap()).unwrap();
+}
+
+// ── Shared documents ────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn shared_documents_take_in_so_much_in_an_hour() {
+    use wabi_server::writing_limits::admit_document;
+    let s = Server::start().await;
+    let update = {
+        use base64::Engine;
+        use yrs::{Doc, ReadTxn, StateVector, Text, Transact};
+        let doc = Doc::new();
+        let title = doc.get_or_insert_text("title");
+        title.insert(&mut doc.transact_mut(), 0, "Plan");
+        let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+        base64::engine::general_purpose::STANDARD.encode(state)
+    };
+    let make = async |who: u64, id: uuid::Uuid| {
+        s.call("POST", "/workspace/artifacts", who, json!({"id": id, "kind": "document", "format": "text", "mode": "live", "update": update})).await
+    };
+    let first = uuid::Uuid::new_v4();
+    let (status, answer) = make(s.anna, first).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    // A folder of large files later.
+    admit_document(&s.state, s.anna as i64, 99_999_000).await.unwrap();
+    for _ in 0..200 { let _ = admit_document(&s.state, s.anna as i64, 10).await; }
+    refused(make(s.anna, uuid::Uuid::new_v4()).await, StatusCode::TOO_MANY_REQUESTS, "too_much_written", HOUR);
+    // What is there opens, also when it is sent again, and nobody else waits.
+    assert_eq!(make(s.anna, first).await.0, StatusCode::OK);
+    let (_, list) = s.get("/workspace/artifacts", s.anna).await;
+    assert_eq!((list["artifacts"].as_array().unwrap().len(), &list["artifacts"][0]["title"]), (1, &json!("Plan")));
+    for who in [s.ben, s.admin] {
+        assert_eq!(make(who, uuid::Uuid::new_v4()).await.0, StatusCode::OK);
     }
 }
