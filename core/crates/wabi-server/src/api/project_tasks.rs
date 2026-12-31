@@ -469,7 +469,10 @@ pub(super) async fn update_task(
         }
         admit_write(&state, &auth, &channel_id).await?;
         let before = state.wdb.get_project_task(&channel_id, &task_id)?;
-        admit_card(&state, &auth, before.as_ref(), &payload.fields).await?;
+        // Another revision is refused below, and nothing is written.
+        if before.as_ref().is_some_and(|card| card.revision == payload.expected_revision) {
+            admit_card(&state, &auth, before.as_ref(), &payload.fields).await?;
+        }
         let task = state
             .wdb
             .update_project_task(

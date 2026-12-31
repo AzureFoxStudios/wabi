@@ -263,6 +263,7 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         .unwrap()
         .insert(board_id.clone(), version);
 
+    answered(&socket, std::slice::from_ref(&document));
     let _ = socket.emit("whiteboard:joined", &json!({
         "boardId": board_id,
         "document": document,

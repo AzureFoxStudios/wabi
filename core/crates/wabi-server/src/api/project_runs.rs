@@ -1099,7 +1099,9 @@ async fn tool(state: &AppState, auth: &AuthUser, channel: &str, p: &Step) -> Res
                 let id = string(a, "taskId")?;
                 super::project_tasks::require_card_left_to_people(state, channel, id, revision, &fields, auth.user_id as u64)?;
                 let before = state.wdb.get_project_task(channel, id)?;
-                super::project_tasks::admit_card(state, auth, before.as_ref(), &fields).await?;
+                if before.as_ref().is_some_and(|card| card.revision == revision) {
+                    super::project_tasks::admit_card(state, auth, before.as_ref(), &fields).await?;
+                }
                 state
                     .wdb
                     .update_project_task(

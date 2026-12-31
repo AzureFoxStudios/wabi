@@ -574,6 +574,33 @@ async fn a_board_counts_only_what_it_grows_by() {
 }
 
 #[tokio::test]
+async fn opening_a_board_costs_what_its_size_says() {
+    let s = Server::start().await;
+    let own = format!("channel:{}", room(&s, "hall", ChannelKind::Text).await);
+    let mut anna = websocket(&s, s.anna).await;
+    let mut opened = async |times: usize| {
+        let began = std::time::Instant::now();
+        for _ in 0..times {
+            anna.send(Message::Text(format!("42{}", json!(["whiteboard:join", {"boardId": own}])).into())).await.unwrap();
+        }
+        let mut came = 0;
+        while came < times {
+            let line = tokio::time::timeout(Duration::from_secs(20), anna.next()).await.expect("nothing came").unwrap().unwrap();
+            if line == Message::Text("2".into()) {
+                anna.send(Message::Text("3".into())).await.unwrap();
+            }
+            came += usize::from(line.to_text().is_ok_and(|text| text.starts_with(r#"42["whiteboard:joined""#)));
+        }
+        began.elapsed()
+    };
+    let small = opened(40).await;
+    let large = json!({"version": 1, "elements": [{"id": "a", "type": "text", "text": "a".repeat(1_900_000)}]});
+    s.state.wdb.put_whiteboard_doc(&own, &large.to_string()).await.unwrap();
+    let large = opened(40).await;
+    assert!(small < Duration::from_secs(3) && large > Duration::from_secs(4), "{small:?} {large:?}");
+}
+
+#[tokio::test]
 async fn a_room_keeps_marks_on_a_thousand_drawings() {
     let s = Server::start().await;
     let (hall, office) = (room(&s, "hall", ChannelKind::Text).await, room(&s, "office", ChannelKind::Text).await);
@@ -609,6 +636,8 @@ async fn cards_count_with_what_an_account_writes_in_an_hour() {
     };
     refused(refusal, StatusCode::TOO_MANY_REQUESTS, "too_much_written", HOUR);
     assert!(revision > 100, "{revision}");
+    // Somebody else was faster: that is what the app has to hear, and it counts for nothing.
+    assert_eq!(save(s.anna, revision - 1, &long).await.0, StatusCode::CONFLICT);
     // A new card and taking one over count as well.
     let new = || json!({"operationId": uuid::Uuid::new_v4(), "title": "t", "status": "todo", "priority": "low", "description": long});
     let mut made = 0;

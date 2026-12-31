@@ -43,6 +43,8 @@ const OWN_SHARE: usize = 256 * 1024;
 static BYTES_OF_ALL: AtomicUsize = AtomicUsize::new(0);
 /// So much of an answer costs one point.
 const ANSWER_BYTES_A_POINT: f64 = 64.0 * 1024.0;
+/// One answer costs no more than this: whoever opens a page of long messages can write again soon.
+const MOST_OF_AN_ANSWER: f64 = 400.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
@@ -257,7 +259,7 @@ impl EventBudget {
 
     /// A page of this size was sent. The next work of this account waits for it.
     pub(crate) fn answered(&self, bytes: usize) {
-        *self.owed.lock().unwrap_or_else(PoisonError::into_inner) += bytes as f64 / ANSWER_BYTES_A_POINT;
+        *self.owed.lock().unwrap_or_else(PoisonError::into_inner) += (bytes as f64 / ANSWER_BYTES_A_POINT).min(MOST_OF_AN_ANSWER);
     }
 
     fn at_rest(&self) -> bool {
@@ -382,6 +384,14 @@ mod tests {
             budget.answered(6 * 1024 * 1024);
         }
         assert!(began.elapsed() > Duration::from_secs(20), "{:?}", began.elapsed());
+
+        // One very long page does not keep this person from writing for long.
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        drop(page().await);
+        budget.answered(200 * 1024 * 1024);
+        let began = Instant::now();
+        assert!(take(&budget, Kind::Message).await);
+        assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
     }
 
     #[tokio::test(start_paused = true)]
