@@ -2,7 +2,7 @@
 //! one goes above that, the oldest is cut off: by then its reader has a new line or left long ago.
 //! Nobody has to wait or is refused for it, and somebody on a bad line keeps what is on its way.
 //!
-//! Only JSON is held here. Files go out in pieces anyway.
+//! Files that are read piece by piece while they are sent take no memory and are not held here.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -11,7 +11,7 @@ use std::{
 
 use axum::{
     body::{Body, Bytes, HttpBody},
-    http::{header::{CONTENT_LENGTH, CONTENT_TYPE}, StatusCode},
+    http::{header::CONTENT_LENGTH, StatusCode},
     response::{IntoResponse, Response},
 };
 use http_body_util::BodyExt;
@@ -45,8 +45,8 @@ fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl UnsentAnswers {
     pub async fn hold(&self, account: i64, response: Response) -> Response {
-        let json = response.headers().get(CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
-        if !json || response.body().size_hint().exact().is_none_or(|bytes| bytes < LARGE) {
+        // Only what lies in memory whole knows its size.
+        if response.body().size_hint().exact().is_none_or(|bytes| bytes < LARGE) {
             return response;
         }
         let (mut parts, body) = response.into_parts();
@@ -111,12 +111,13 @@ mod tests {
     async fn an_answer_arrives_whole() {
         let answers = UnsentAnswers::default();
         let text = format!("[{}1]", "1,".repeat(500_000));
-        let answer = answers.hold(1, ([(CONTENT_TYPE, "application/json")], text.clone()).into_response()).await;
+        let answer = answers.hold(1, text.clone().into_response()).await;
         assert_eq!(answer.headers()[CONTENT_LENGTH], text.len().to_string());
         assert_eq!(locked(&answers.0).len(), 1);
         assert_eq!(answer.into_body().collect().await.unwrap().to_bytes(), text);
-        // Pictures and what is short stay as they are.
-        for other in [([(CONTENT_TYPE, "image/png")], text).into_response(), ([(CONTENT_TYPE, "application/json")], "[]").into_response()] {
+        // What is short and what comes from a file piece by piece stay as they are.
+        let pieces = futures::stream::iter([std::io::Result::Ok(text)]);
+        for other in ["[]".into_response(), Body::from_stream(pieces).into_response()] {
             answers.hold(2, other).await;
         }
         assert!(!locked(&answers.0).contains_key(&2));

@@ -35,6 +35,7 @@ use crate::{
     packet::{OpenPacket, Packet},
     service::ProtocolVersion,
     service::TransportType,
+    socket::bytes_of,
     visitor::{Line, Visitor},
     DisconnectReason, Socket,
 };
@@ -123,8 +124,8 @@ where
         .read_buffer_size(engine.config.ws_read_buffer_size)
         .max_message_size(Some(engine.config.ws_max_message_size))
         .max_frame_size(Some(engine.config.ws_max_message_size));
-    let ws_init = move |opened: &Parts| {
-        let line = Line::new(conn, Visitor::of(opened));
+    let ws_init = move |socket: &Socket<H::Data>| {
+        let line = Line::new(conn, Visitor::of(&socket.req_parts), socket.arriving.clone());
         WebSocketStream::from_raw_socket(line, Role::Server, Some(ws_config))
     };
     let (socket, ws) = if let Some(sid) = sid {
@@ -134,7 +135,7 @@ where
             Some(socket) => {
                 // One at a time, as in the JavaScript server.
                 let Some(_only) = socket.take_over() else { return Err(Error::Upgrade) };
-                let mut ws = ws_init(&socket.req_parts).await;
+                let mut ws = ws_init(&socket).await;
                 let upgrade = upgrade_handshake::<H, _>(&socket, &mut ws);
                 // As long as the client itself waits for a ping, and not less: on a weak line its
                 // last answer over polling has to arrive first, and a client that is cut off in
@@ -166,7 +167,7 @@ where
         );
         #[cfg(feature = "tracing")]
         tracing::debug!("[sid={}] new websocket connection", socket.id);
-        let mut ws = ws_init(&socket.req_parts).await;
+        let mut ws = ws_init(&socket).await;
         init_handshake(socket.id, &mut ws, &engine.config).await?;
         socket
             .clone()
@@ -216,6 +217,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     while let Some(msg) = rx.try_next().await? {
+        socket.arriving.remove(usize::MAX);
         // After the end of the session only the client's goodbye counts.
         if socket.over.is_cancelled() && !msg.is_close() {
             continue;
@@ -313,17 +315,22 @@ where
         }
 
         while let Some(items) = internal_rx.recv().await {
+            // They count until they are sent. What came before is, once the next is taken.
+            let mut leaving = socket.queue.leaving(bytes_of(&items));
             for item in items {
                 map_fn!(item);
             }
             // For every available packet we continue to send until the channel is drained
             while let Ok(items) = internal_rx.try_recv() {
+                let next = socket.queue.leaving(bytes_of(&items));
                 for item in items {
                     map_fn!(item);
                 }
+                leaving = next;
             }
 
             tx.flush().await.ok();
+            drop(leaving);
         }
     })
 }

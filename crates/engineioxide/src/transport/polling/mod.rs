@@ -125,7 +125,8 @@ where
 
     #[cfg(feature = "tracing")]
     tracing::debug!("[sid={sid}] sending data: {:?}", data);
-    Ok(http_response(StatusCode::OK, data, has_binary)?)
+    // It waits until it is sent, and the next request may come before that.
+    Ok(http_response(StatusCode::OK, socket.queue.body(data), has_binary)?)
 }
 
 /// Handle http polling post request

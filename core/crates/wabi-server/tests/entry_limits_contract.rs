@@ -241,11 +241,11 @@ async fn a_shared_file_counts_whole_when_it_is_stored_whole() {
         let new = json!({"action": "add", "id": uuid::Uuid::new_v4().to_string(), "kind": "comment", "body": "Good."});
         s.call("POST", &format!("{file}/reviews"), who, new).await
     };
-    fine(share(1, "editor").await);
+    fine(share(1, "viewer").await);
     s.state.whole_document_budget.write_for_tests(s.anna, AN_HOUR - 1_400_000);
     fine(share(2, "commenter").await);
-    fine(comment(s.anna).await);
-    refused(share(3, "viewer").await, "too_much_written");
+    let said = fine(comment(s.anna).await)["reviews"][0]["id"].clone();
+    refused(share(3, "editor").await, "too_much_written");
     refused(comment(s.anna).await, "too_much_written");
     // What is refused changes nothing, a short change to the text still goes in, and nobody else waits.
     let seen = fine(s.call("POST", &format!("{file}/sync"), s.ben, json!({"vector": ""})).await);
@@ -254,8 +254,15 @@ async fn a_shared_file_counts_whole_when_it_is_stored_whole() {
     let sequence = fine(s.call("POST", &format!("{file}/sync"), s.anna, line).await)["meta"]["sequence"].clone();
     assert_ne!(sequence, seen["meta"]["sequence"]);
     fine(comment(s.ben).await);
-    s.state.whole_document_budget.pass_an_hour_for_tests();
+    // Taking something back goes on: a comment is done, somebody may do less.
+    fine(s.call("POST", &format!("{file}/reviews"), s.anna, json!({"action": "resolve", "id": said})).await);
+    refused(s.call("POST", &format!("{file}/reviews"), s.anna, json!({"action": "reopen", "id": said})).await, "too_much_written");
     fine(share(3, "viewer").await);
+    refused(share(4, "commenter").await, "too_much_written");
+    s.state.taking_back_budget.write_for_tests(s.anna, 199_000_000);
+    refused(share(4, "viewer").await, "too_much_written");
+    s.state.whole_document_budget.pass_an_hour_for_tests();
+    fine(share(4, "commenter").await);
 }
 
 #[tokio::test]

@@ -13,6 +13,7 @@ use std::{
     task::{Context, Poll},
 };
 
+use bytes::Bytes;
 use http::request::Parts;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::CancellationToken;
@@ -70,13 +71,14 @@ impl Visitor {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Somebody signed in. `false`: the account has `most` connections already. Whoever signs in
+    /// Somebody signed in. `false`: the account has `most` connections already, or too many bytes
+    /// of connections that ended have not gone out yet. Whoever signs in
     /// a second time on one connection counts for the first account.
     pub fn sign_in(&self, account: &Arc<Account>, most: usize) -> bool {
         let mut who = self.who();
         if let Who::Stranger = *who {
             let entered = account.connections.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |open| {
-                (open < most).then_some(open + 1)
+                (open < most && account.waiting() <= account.most_waiting).then_some(open + 1)
             });
             if entered.is_err() {
                 return false;
@@ -104,7 +106,7 @@ impl Visitor {
     }
 }
 
-/// What waits in one connection to be sent, counted for its account.
+/// What waits in one connection to be sent, or came in and is no whole message yet, counted for its account.
 #[derive(Debug, Default)]
 pub(crate) struct Queue {
     visitor: Option<Visitor>,
@@ -116,7 +118,7 @@ pub(crate) struct Queue {
 
 impl Queue {
     pub(crate) fn new(visitor: Option<Visitor>) -> Self {
-        Self { visitor, ..Default::default() }
+        Self { visitor, counted: Mutex::default(), over: CancellationToken::new() }
     }
 
     fn counted(&self) -> MutexGuard<'_, Option<(Arc<Account>, usize)>> {
@@ -149,23 +151,53 @@ impl Queue {
     }
 }
 
+/// Bytes that were taken out of the queue and are on their way: they count until this is dropped.
+#[derive(Debug)]
+pub(crate) struct Leaving(Arc<Queue>, usize);
+
+impl Queue {
+    pub(crate) fn leaving(self: &Arc<Self>, bytes: usize) -> Leaving {
+        self.add(bytes);
+        Leaving(self.clone(), bytes)
+    }
+    /// The same for the body of an answer: a connection keeps it until all of it is sent.
+    pub(crate) fn body(self: &Arc<Self>, body: Bytes) -> Bytes {
+        struct Counted(Bytes, #[allow(dead_code)] Leaving);
+        impl AsRef<[u8]> for Counted {
+            fn as_ref(&self) -> &[u8] {
+                &self.0
+            }
+        }
+        let leaving = self.leaving(body.len());
+        Bytes::from_owner(Counted(body, leaving))
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.remove(self.1);
+    }
+}
+
 impl Drop for Queue {
     fn drop(&mut self) {
         self.remove(usize::MAX);
     }
 }
 
-/// A websocket's line, which takes in only little until somebody signed in on it.
+/// A websocket's line. It takes in only little until somebody signed in on it, and then what has
+/// not become a whole message counts for the account.
 pub(crate) struct Line<S> {
     line: S,
     /// `None` once somebody is known.
     stranger: Option<Visitor>,
     taken: usize,
+    arriving: Arc<Queue>,
 }
 
 impl<S> Line<S> {
-    pub(crate) fn new(line: S, visitor: Option<Visitor>) -> Self {
-        Self { line, stranger: visitor, taken: 0 }
+    pub(crate) fn new(line: S, visitor: Option<Visitor>, arriving: Arc<Queue>) -> Self {
+        Self { line, stranger: visitor, taken: 0, arriving }
     }
 }
 
@@ -173,13 +205,19 @@ impl<S: AsyncRead + Unpin> AsyncRead for Line<S> {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
         let before = buf.filled().len();
         let read = Pin::new(&mut self.line).poll_read(cx, buf);
+        let came = buf.filled().len() - before;
         if self.stranger.as_ref().is_some_and(|visitor| !visitor.is_stranger()) {
             self.stranger = None;
         }
         if self.stranger.is_some() {
-            self.taken += buf.filled().len() - before;
+            self.taken += came;
             if self.taken > BEFORE_SIGN_IN {
                 return Poll::Ready(Err(io::Error::other("nobody signed in")));
+            }
+        } else if came > 0 {
+            self.arriving.add(came);
+            if self.arriving.over.is_cancelled() {
+                return Poll::Ready(Err(io::Error::other("too much is waiting")));
             }
         }
         read
@@ -245,11 +283,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bytes_count_until_they_are_sent_and_until_a_message_is_whole() {
+        let account = Arc::new(Account::new(100));
+        let visitor = Visitor::default();
+        assert!(visitor.sign_in(&account, 1));
+        let queue = Arc::new(Queue::new(Some(visitor.clone())));
+        let body = queue.body(Bytes::from(vec![1; 90]));
+        let last = body.slice(80..);
+        drop(body);
+        assert_eq!((account.waiting(), last.len()), (90, 10), "a piece of it is still on its way");
+
+        let (mut far, near) = duplex(1_000);
+        let arriving = Arc::new(Queue::new(Some(visitor)));
+        let mut line = Line::new(near, None, arriving.clone());
+        far.write_all(&[1; 30]).await.unwrap();
+        line.read_exact(&mut [0; 10]).await.unwrap();
+        assert_eq!(account.waiting(), 100);
+        arriving.remove(usize::MAX);
+        assert!(line.read_exact(&mut [0; 20]).await.is_err(), "110 are too many");
+        let later = Visitor::default();
+        assert!(!later.sign_in(&account, 9));
+        drop((last, arriving, line));
+        assert_eq!(account.waiting(), 0);
+        assert!(later.sign_in(&account, 9));
+    }
+
+    #[tokio::test]
     async fn a_stranger_sends_little_and_a_member_anything() {
         for signed_in in [false, true] {
             let visitor = Visitor::default();
             let (mut far, near) = duplex(1_000_000);
-            let mut line = Line::new(near, Some(visitor.clone()));
+            let mut line = Line::new(near, Some(visitor.clone()), Arc::default());
             far.write_all(&vec![1; BEFORE_SIGN_IN]).await.unwrap();
             line.read_exact(&mut vec![0; BEFORE_SIGN_IN]).await.unwrap();
             if signed_in {

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{protocol::frame::{coding::{Data, OpCode}, Frame}, Message};
 use wabi_server::{app_router::build_app_router, live_accounts::ENOUGH};
 
 #[path = "fixtures/socket_connect.rs"]
@@ -68,7 +68,8 @@ async fn soon(what: &str, mut is_so: impl FnMut() -> bool) {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_has_so_many_live_connections() {
     let s = Server::start().await;
-    let app = build_app_router(s.state.clone());
+    let here = axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 42000)));
+    let app = build_app_router(s.state.clone()).layer(axum::Extension(here));
     let count = |who: u64| s.state.live_accounts.connections_for_tests(who as i64);
     let open = || {
         let mut request = axum::http::Request::new(()).into_parts().0;
@@ -122,14 +123,18 @@ async fn a_connection_that_reads_nothing_ends_when_too_much_waits() {
 async fn a_websocket_takes_little_before_somebody_signs_in() {
     let s = Server::start().await;
     let at = served(&s).await;
-    let large = || Message::Text(format!("42{}", json!(["nothing", "a".repeat(1_000_000)])).into());
+    let event = format!("42{}", json!(["nothing", "a".repeat(200_000)]));
+    let (begin, rest) = event.split_at(150_000);
+    let part = |text: &str, kind, last| Message::Frame(Frame::message(text.to_owned(), OpCode::Data(kind), last));
 
     let mut nobody = stranger(at).await;
-    // It may end while this is still on its way.
-    let _ = nobody.send(large()).await;
-    assert!(until(&mut nobody, "never").await.is_none());
+    // It may end while this is still on its way, and long before the time to sign in is over.
+    let _ = nobody.send(part(begin, Data::Text, false)).await;
+    let over = tokio::time::timeout(Duration::from_secs(10), until(&mut nobody, "never")).await;
+    assert!(over.expect("it is still open").is_none());
 
     let mut anna = signed_in(&s, at, s.anna).await;
-    anna.send(large()).await.unwrap();
+    anna.send(part(begin, Data::Text, false)).await.unwrap();
+    anna.send(part(rest, Data::Continue, true)).await.unwrap();
     assert!(ask(&mut anna).await);
 }

@@ -15,7 +15,9 @@ pub(crate) const PAGE_BYTES: usize = 2 * 1024 * 1024;
 fn bytes_of(message: &Message) -> usize {
     let extras = &message.extras;
     let files: usize = message.files.iter().map(|file| 100 + file.file_url.len() + file.file_name.len()).sum();
-    300 + message.content.len() + files + [&extras.reply_to, &extras.gif_url, &extras.emoji_url, &extras.entities_json]
+    // A control character is written as six.
+    let control = message.content.bytes().filter(|byte| *byte < b' ').count();
+    300 + message.content.len() + 5 * control + files + [&extras.reply_to, &extras.gif_url, &extras.emoji_url, &extras.entities_json]
         .into_iter().flatten().map(String::len).sum::<usize>()
 }
 

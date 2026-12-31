@@ -35,6 +35,9 @@ const DOCUMENT_BYTES_AN_HOUR: usize = 100_000_000;
 /// Now and then such a file is stored whole again: at every 32nd change, with a comment, or when it
 /// is shared with somebody else. Whoever writes in a very large one for an hour stays below this.
 const WHOLE_DOCUMENT_BYTES_AN_HOUR: usize = 2_000_000_000;
+/// Taking somebody off such a file, locking cells or closing a comment stores it whole too. That goes
+/// on when the hour is used up or the disk is nearly full, up to so much.
+const TAKING_BACK_BYTES_AN_HOUR: usize = 200_000_000;
 /// Layout, theme and profile page of an account are one record, usually a few thousand bytes. The
 /// app stores it again with each change, so it has an hour of its own.
 const MAX_SETTINGS_BYTES: usize = 256 * 1024;
@@ -43,7 +46,7 @@ const SETTINGS_BYTES_AN_HOUR: usize = 50_000_000;
 const PROFILE_BYTES: usize = 5_000;
 /// Messages and changes to them, in all rooms together: a hundred thousand short ones.
 const MESSAGE_BYTES_AN_HOUR: usize = 50_000_000;
-/// A message above this leaves room on the disk for shorter ones.
+/// A message or settings above this leave room on the disk for shorter ones.
 const LARGE_MESSAGE: usize = 128 * 1024;
 /// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
 const LEAST_BYTES: usize = 10_000;
@@ -198,7 +201,10 @@ async fn admit_personal(state: &AppState, account: i64, bytes: usize) -> Result<
     if !state.settings_budget.take(account as u64, bytes, SETTINGS_BYTES_AN_HOUR, Instant::now()) {
         return Err(ENOUGH);
     }
-    Ok(crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await?)
+    if bytes > LARGE_MESSAGE {
+        crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await?;
+    }
+    Ok(())
 }
 
 /// Ask right before a message is edited (`text` is the new one), pinned or its pin is taken off. All
@@ -224,6 +230,10 @@ pub async fn admit_message(state: &AppState, account: i64, bytes: usize) -> Resu
         crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await
             .map_err(|_| crate::upload_limits::NO_ROOM)?;
     }
+    count_message(state, account, bytes).await
+}
+
+async fn count_message(state: &AppState, account: i64, bytes: usize) -> Result<()> {
     if state.is_admin(account).await || state.message_budget.take(account as u64, bytes.max(LEAST_BYTES_OF_AN_ENTRY), MESSAGE_BYTES_AN_HOUR, Instant::now()) {
         Ok(())
     } else {
@@ -242,9 +252,10 @@ pub async fn admit_group_member(state: &AppState, account: i64, members: usize) 
     admit_bytes(state, account, LEAST_BYTES + members * GROUP_MEMBER_BYTES / 5).await
 }
 
-/// New keys for a room, with the messages of an hour. A refusal is always `TooMuch`.
+/// New keys for a room, with the messages of an hour. They take the place of the ones before, so a
+/// full disk is no reason: nobody could write until they are there. A refusal is always `TooMuch`.
 pub async fn admit_keys(state: &AppState, account: i64, bytes: usize) -> Result<()> {
-    admit_message(state, account, bytes.max(LEAST_BYTES)).await
+    count_message(state, account, bytes.max(LEAST_BYTES)).await
 }
 
 /// The bytes the stored keys grow by, for admins too: everybody waits for this file.
@@ -283,6 +294,14 @@ pub async fn admit_document(state: &AppState, account: i64, bytes: usize) -> Res
 /// Ask right before such a file is stored whole again.
 pub async fn admit_whole_document(state: &AppState, account: i64, bytes: usize) -> Result<()> {
     admit_shared_file(state, &state.whole_document_budget, account, bytes, WHOLE_DOCUMENT_BYTES_AN_HOUR).await
+}
+
+/// The same when somebody takes something back: fewer people, fewer rights, a comment that is done.
+pub async fn admit_taking_back(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    match admit_whole_document(state, account, bytes).await {
+        Err(_) if state.taking_back_budget.take(account as u64, bytes, TAKING_BACK_BYTES_AN_HOUR, Instant::now()) => Ok(()),
+        admitted => admitted,
+    }
 }
 
 async fn admit_shared_file(state: &AppState, budget: &WritingBudget, account: i64, bytes: usize, most: usize) -> Result<()> {

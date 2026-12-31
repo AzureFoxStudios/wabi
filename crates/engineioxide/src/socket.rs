@@ -177,8 +177,8 @@ impl Permit<'_> {
     }
 }
 
-/// What the binary packets of one message may come to.
-const MAX_BINARY_BYTES: usize = 8 * 1024 * 1024;
+/// What the binary packets of one message may come to. Wabi's apps send none.
+const MAX_BINARY_BYTES: usize = 256 * 1024;
 const MAX_BINARY_PIECES: usize = 1_000;
 
 /// Buffered packets to send to the client.
@@ -189,7 +189,7 @@ const MAX_BINARY_PIECES: usize = 1_000;
 pub(crate) type PacketBuf = SmallVec<[Packet; 2]>;
 
 /// What packets take while they wait. The short ones that keep a connection going don't count.
-fn bytes_of(packets: &PacketBuf) -> usize {
+pub(crate) fn bytes_of(packets: &PacketBuf) -> usize {
     let bytes = |packet: &Packet| match packet {
         Packet::Message(msg) => msg.len(),
         Packet::Binary(data) | Packet::BinaryV3(data) => data.len(),
@@ -247,7 +247,9 @@ where
     /// Channel to send [PacketBuf] to the internal connection
     internal_tx: mpsc::Sender<PacketBuf>,
     /// How much waits in it.
-    queue: Arc<Queue>,
+    pub(crate) queue: Arc<Queue>,
+    /// What a websocket brought that is no whole message yet.
+    pub(crate) arriving: Arc<Queue>,
 
     /// Internal channel to receive Pong [`Packets`](Packet) (v4 protocol) or Ping (v3 protocol) in the heartbeat job
     /// which is running in a separate task
@@ -294,6 +296,7 @@ where
         let (internal_tx, internal_rx) = mpsc::channel(config.max_buffer_size);
         let (heartbeat_tx, heartbeat_rx) = mpsc::channel(1);
         let queue = Arc::new(Queue::new(Visitor::of(&req_parts)));
+        let arriving = Arc::new(Queue::new(Visitor::of(&req_parts)));
         let taken = queue.clone();
         let internal_rx = PeekableReceiver::telling(internal_rx, move |packets| taken.remove(bytes_of(packets)));
 
@@ -307,6 +310,7 @@ where
             internal_rx: Mutex::new(internal_rx),
             internal_tx,
             queue,
+            arriving,
 
             heartbeat_rx: Mutex::new(heartbeat_rx),
             heartbeat_tx,
@@ -664,6 +668,7 @@ where
             internal_rx: Mutex::new(PeekableReceiver::new(internal_rx)),
             internal_tx,
             queue: Arc::default(),
+            arriving: Arc::default(),
 
             heartbeat_rx: Mutex::new(heartbeat_rx),
             heartbeat_tx,

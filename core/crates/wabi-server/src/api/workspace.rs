@@ -341,6 +341,14 @@ pub(super) async fn save(
     user: u64,
 ) -> Result<WorkspaceRecord> {
     crate::writing_limits::admit_whole_document(&state.app, user as i64, stored_bytes(artifact)).await?;
+    store(state, row, artifact, user).await
+}
+/// `save` for less than there was: fewer people or rights, more locked cells, a comment that is done.
+async fn save_less(state: &WorkspaceState, row: &WorkspaceRecord, artifact: &Artifact, user: u64) -> Result<WorkspaceRecord> {
+    crate::writing_limits::admit_taking_back(&state.app, user as i64, stored_bytes(artifact)).await?;
+    store(state, row, artifact, user).await
+}
+async fn store(state: &WorkspaceState, row: &WorkspaceRecord, artifact: &Artifact, user: u64) -> Result<WorkspaceRecord> {
     state
         .app
         .wdb
@@ -541,8 +549,10 @@ async fn set_access(
     if payload.grants.len()>100||payload.grants.values().any(|role|*role==Role::Owner)||payload.channel_role==Role::Owner||!["live","snapshot"].contains(&payload.mode.as_str()){return Err(bad("Invalid sharing options"));}
     for user in payload.grants.keys(){if !state.app.wdb.get_user(*user).await?.is_some_and(|recipient|recipient.is_active&&!recipient.password_hash.is_empty()){return Err(bad("Recipient must be a registered account"));}}
     if let Some(channel)=&payload.channel_id{channel_access::require_contribution(&state.app,auth.user_id,auth.is_bot,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext artifacts cannot be attached to encrypted/private conversations; use explicit account sharing"));}}
+    let less=payload.mode==artifact.mode&&payload.grants.iter().all(|(user,role)|artifact.grants.get(user).is_some_and(|before|role<=before))
+        &&(payload.channel_id.is_none()||payload.channel_id==artifact.channel_id&&payload.channel_role<=artifact.channel_role);
     if artifact.mode!=payload.mode{artifact.generation+=1;}artifact.mode=payload.mode;artifact.access_revision+=1;artifact.grants=payload.grants;artifact.channel_id=payload.channel_id;artifact.channel_role=payload.channel_role;artifact.updated_at=now();
-    let row=save(&state,&row,&artifact,auth.user_id as u64).await?;Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner)})))
+    let row=if less{save_less(&state,&row,&artifact,auth.user_id as u64).await?}else{save(&state,&row,&artifact,auth.user_id as u64).await?};Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner)})))
 
     }).await
 }
@@ -581,6 +591,7 @@ async fn set_protection(
             }
             let copy = artifact.clone();
             let ranges = payload.ranges;
+            let more_locked = artifact.protected_ranges.iter().all(|range| ranges.contains(range));
             artifact.protected_ranges = tokio::task::spawn_blocking(move || {
                 let document = crdt::load(&copy)?;
                 sheet_rules::validate_ranges(&crdt::data(&document)?, &ranges)?;
@@ -589,7 +600,11 @@ async fn set_protection(
             .await
             .map_err(|_| bad("Invalid protection request"))??;
             artifact.updated_at = now();
-            let row = save(&state, &row, &artifact, auth.user_id as u64).await?;
+            let row = if more_locked {
+                save_less(&state, &row, &artifact, auth.user_id as u64).await?
+            } else {
+                save(&state, &row, &artifact, auth.user_id as u64).await?
+            };
             Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner)})))
         })
         .await
@@ -668,6 +683,7 @@ async fn review(
                 }
             }
             let mut lost = 0;
+            let done = ["resolve", "reject"].contains(&payload.action.as_str());
             if payload.action == "add" {
                 if let Some(previous) = artifact
                     .reviews
@@ -820,7 +836,11 @@ async fn review(
                 }
             }
             artifact.updated_at = now();
-            let row = save(&state, &row, &artifact, auth.user_id as u64).await?;
+            let row = if done {
+                save_less(&state, &row, &artifact, auth.user_id as u64).await?
+            } else {
+                save(&state, &row, &artifact, auth.user_id as u64).await?
+            };
             tell_lost(&artifact, lost);
             Ok(Json(
                 json!({"meta":meta(&row,&artifact,rights),"reviews":artifact.reviews}),
