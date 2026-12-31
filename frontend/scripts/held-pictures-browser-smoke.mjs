@@ -69,7 +69,12 @@ function oneEnd() {
 			return whole(await app.makeAnswer(peer));
 		},
 		take: (answer) => app.acceptAnswer(peer, answer),
-		async hold() { await mayGo(false); await app.holdPictures(pc, true); },
+		/** Says what the connection then thinks about the picture. Without this last step the browser would go on repeating what got lost of it. */
+		async hold() {
+			await mayGo(false);
+			await app.holdPictures(pc, true);
+			return pc.getTransceivers().find(({ receiver }) => receiver.track.kind === 'video').currentDirection;
+		},
 		async letGo() { await app.holdPictures(pc, false); await mayGo(true); },
 		/** Whether the other side has to agree to it. */
 		async camera(on) { await app.setPeerCamera(peer, on ? camera : null, stream); return app.offerNeeded(peer); },
@@ -120,7 +125,11 @@ for (const placing of there) for (const answering of there) for (const who of ['
 			failed++;
 			console.log(`  FAIL  ${what}: ${JSON.stringify(last)}`);
 		};
-		const hold = () => holder.evaluate(() => window.end.hold()), letGo = () => holder.evaluate(() => window.end.letGo());
+		const hold = async () => {
+			const direction = await holder.evaluate(() => window.end.hold());
+			if (direction !== 'recvonly' && direction !== 'inactive') { failed++; console.log(`  FAIL  the picture is held back, but the connection still thinks "${direction}"`); }
+		};
+		const letGo = () => holder.evaluate(() => window.end.letGo());
 		const camera = (on) => holder.evaluate((wanted) => window.end.camera(wanted), on);
 
 		await first.evaluate(() => window.end.begin(true));

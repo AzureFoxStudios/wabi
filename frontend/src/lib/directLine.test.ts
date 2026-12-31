@@ -31,6 +31,8 @@ class End {
 	silentThere = false;
 	/** An answer takes so much longer for a reason that has nothing to do with this end. */
 	answersWait = 0;
+	/** This browser never gives the voice more, whatever it may take. In kilobits a second. */
+	givesVoice = Infinity;
 
 	private at = 0;
 	private waiting = 0;
@@ -49,6 +51,13 @@ class End {
 		this.state = { pc: connection(this.voice, this.pictures.camera) } as unknown as PeerConnectionState;
 	}
 
+	/** The app lets the voice take so many kilobits a second from now on. */
+	async lets(most: number) {
+		const settings = this.voice.getParameters();
+		Object.assign(settings.encodings[0], { maxBitrate: most * 1000 });
+		await this.voice.setParameters(settings);
+	}
+
 	/** What is held back, and the kilobits a second that the voice may take. */
 	private now() { return { held: [...this.state.heldBack ?? []], most: (this.voice.getParameters().encodings[0] as { maxBitrate?: number }).maxBitrate! / 1000 }; }
 
@@ -59,7 +68,7 @@ class End {
 		this.state.camera = wanted.includes('camera') ? {} as MediaStreamTrack : null;
 		for (let gone = 0; gone < seconds; gone++) {
 			const { thinks } = this, { most } = this.now(), going = wanted.filter((one) => goes(this.pictures[one]));
-			const target = this.kind === 'chromium' ? Math.min(most, Math.max(6, thinks.call - COVERS)) : most;
+			const target = Math.min(this.givesVoice, this.kind === 'chromium' ? Math.min(most, Math.max(6, thinks.call - COVERS)) : most);
 			const said = this.quiet ? 4 : target, voice = said + COVERS;
 			const picture = (room: number) => Math.min(900, Math.max(35, room));
 			// Never less than the least of each.
@@ -186,9 +195,11 @@ test('a shared screen goes on when only the connection of the voice does not kno
 	expect(await end.run(300, 'screen')).toMatchObject({ held: [], shown: 300 });
 });
 
-test('a voice that was never meant to be bigger is not one that the line makes small', async () => {
-	const end = new End(3000, 40, 'chromium', 48_000);
+for (const why of ['the app wants it like that from now on', 'this browser never makes it bigger']) test(`a voice of 48 kilobits is not one that the line makes small: ${why}`, async () => {
+	const end = new End(3000);
+	if (why.startsWith('this browser')) end.givesVoice = 48;
 	await end.run(30, 'camera');
+	if (why.startsWith('the app')) await end.lets(48);
 	end.fits = 40;
 	expect((await end.run(20, 'camera')).held).toEqual(['camera']);
 	end.fits = 3000;
