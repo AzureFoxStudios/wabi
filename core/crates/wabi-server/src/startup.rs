@@ -523,6 +523,21 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     // Create staging only after the missing-registry recovery guard inspects
     // uploads; an empty fresh instance must not look like lost upload history.
     std::fs::create_dir_all(format!("{}/.tmp", config.uploads_dir))?;
+    crate::upload_limits::clear_unfinished(&state, crate::upload_limits::KEPT_UNFINISHED, false).await;
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                state
+                    .instance_operations
+                    .run(crate::upload_limits::clear_unfinished(&state, crate::upload_limits::KEPT_UNFINISHED, true))
+                    .await;
+            }
+        });
+    }
     if args.desktop_managed && state.needs_setup().await && !bound_addr.ip().is_loopback() {
         anyhow::bail!("Create the owner with local-only hosting before enabling LAN sharing");
     }

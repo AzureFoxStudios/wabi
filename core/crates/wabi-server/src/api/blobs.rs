@@ -56,6 +56,9 @@ pub struct UploadBlobQuery {
     pub message_id: Option<String>,
 }
 
+/// Many times what an id has.
+const MAX_MESSAGE_ID_BYTES: usize = 256;
+
 fn default_name() -> String {
     "unnamed.bin".to_string()
 }
@@ -101,6 +104,10 @@ async fn upload_blob(
 ) -> Result<Json<UploadBlobResponse>, BlobApiError> {
     if auth.is_guest {
         return Err(BlobApiError::Unauthorized);
+    }
+    crate::upload_limits::check_labels(&q.original_name, &q.mime_type).map_err(BlobApiError::Refused)?;
+    if q.message_id.as_ref().is_some_and(|id| id.len() > MAX_MESSAGE_ID_BYTES) {
+        return Err(BlobApiError::Refused(crate::error::AppError::BadRequest("This is no message".into())));
     }
     let mut incoming = state.blob_registry.receive().await?;
     let mut parts = body.into_data_stream();
@@ -424,6 +431,8 @@ pub enum BlobApiError {
     /// The caller is muted or timed out in the room the upload names, or is an AI account
     /// that reached its write limit.
     Restricted(crate::error::AppError),
+    /// The names are too long.
+    Refused(crate::error::AppError),
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -434,11 +443,14 @@ impl From<BlobRegistryError> for BlobApiError {
 
 impl IntoResponse for BlobApiError {
     fn into_response(self) -> axum::response::Response {
-        if let BlobApiError::Restricted(refusal) = self {
-            return refusal.into_response();
-        }
-        let (status, body) = match &self {
-            BlobApiError::Restricted(_) => (StatusCode::FORBIDDEN, "restricted"),
+        let answer = match self {
+            BlobApiError::Restricted(refusal) | BlobApiError::Refused(refusal) => return refusal.into_response(),
+            BlobApiError::Registry(BlobRegistryError::Full) => return crate::upload_limits::NO_ROOM.into_response(),
+            other => other,
+        };
+        let (status, body) = match &answer {
+            BlobApiError::Restricted(_) | BlobApiError::Refused(_) => (StatusCode::BAD_REQUEST, "refused"),
+            BlobApiError::Registry(BlobRegistryError::Full) => (StatusCode::INSUFFICIENT_STORAGE, "no room"),
             BlobApiError::Registry(BlobRegistryError::NotFound) | BlobApiError::NotFound => {
                 (StatusCode::NOT_FOUND, "blob not found")
             }

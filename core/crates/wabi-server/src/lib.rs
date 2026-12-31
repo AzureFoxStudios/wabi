@@ -81,6 +81,7 @@ pub mod small_files;
 pub mod socketio;
 pub mod startup;
 pub mod state;
+pub mod upload_limits;
 pub mod upload_links;
 pub mod upload_registry;
 pub mod upload_uses;

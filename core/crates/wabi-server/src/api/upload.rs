@@ -34,6 +34,7 @@ use super::incoming_file::FileForm;
 use crate::auth_extractor::AuthUser;
 use crate::error::Result;
 use crate::state::AppState;
+use crate::upload_limits;
 use crate::upload_registry::UploadKind;
 
 pub(super) const MAX_RESUMABLE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
@@ -73,6 +74,8 @@ pub struct UploadSession {
     pub extension: String,
     /// ID of the user who initiated the upload
     pub uploader_id: Option<i64>,
+    /// When bytes came last, or its uploader asked to go on.
+    pub last_used: std::time::Instant,
     /// Serialize chunks and completion for this upload without blocking others.
     pub write_gate: Arc<Mutex<()>>,
 }
@@ -246,6 +249,7 @@ pub(super) async fn start_upload(
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload files".into()));
     }
+    upload_limits::check_labels(&req.file_name, &req.mime_type)?;
     if !req.channel_id.is_empty() {
         let channel = require_upload_room(state, auth, &req.channel_id, prepared_for).await?;
         // Before any session, temp file or log line exists: a conversation that
@@ -264,16 +268,22 @@ pub(super) async fn start_upload(
         if let Some(session) = state
             .upload_state
             .sessions
-            .read()
+            .write()
             .await
-            .get(upload_id)
-            .cloned()
+            .get_mut(upload_id)
+            .map(|session| {
+                if session.uploader_id == Some(auth.user_id) {
+                    session.last_used = std::time::Instant::now();
+                }
+                session.clone()
+            })
         {
             // WS-3a: when resuming, require the caller owns the session.
             // Mismatch ⇒ 404 (do not confirm the session's existence).
             if session.uploader_id != Some(auth.user_id) || session.prepared_for != prepared_for {
                 return Err(anyhow::anyhow!("Upload session not found").into());
             }
+            upload_limits::require_room(&uploads_dir, session.file_size.saturating_sub(session.uploaded_bytes)).await?;
             tracing::info!(
                 "Resume upload: {} ({} bytes so far)",
                 upload_id,
@@ -288,9 +298,10 @@ pub(super) async fn start_upload(
                 attachment_storage: None,
             });
         }
-        tracing::info!("Upload session {} not found, starting fresh", upload_id);
+        tracing::info!("The upload to go on with is not known any more, starting fresh");
     }
 
+    upload_limits::require_room(&uploads_dir, req.file_size).await?;
     // Counted once for each new file, not for its parts or when it goes on.
     crate::bot_surface_limits::admit_write(state, auth, &req.channel_id).await?;
 
@@ -299,19 +310,11 @@ pub(super) async fn start_upload(
     let upload_token = Uuid::new_v4().to_string();
 
     // Determine file extension from mime type
-    let fallback_ext = PathBuf::from(&req.file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| format!(".{}", e))
-        .unwrap_or_else(|| ".bin".to_string());
-    let extension = extension_for_mime(&req.mime_type, &fallback_ext);
+    let extension = extension_for_mime(&req.mime_type, &upload_limits::extension_of(&req.file_name));
 
     // Create temp directory and temp file
     let tmp_dir = state.upload_registry.prepare_staging(&uploads_dir).await?;
     let temp_path = tmp_dir.join(&upload_id);
-    let mut file = File::create(&temp_path).await?;
-    file.write_all(&[]).await?;
-    drop(file);
 
     let session = UploadSession {
         upload_id: upload_id.clone(),
@@ -326,15 +329,20 @@ pub(super) async fn start_upload(
         temp_path: temp_path.clone(),
         extension,
         uploader_id: Some(auth.user_id),
+        last_used: std::time::Instant::now(),
         write_gate: Arc::new(Mutex::new(())),
     };
 
-    state
-        .upload_state
-        .sessions
-        .write()
-        .await
-        .insert(upload_id.clone(), session);
+    {
+        // Counted and added in one step, so many at once cannot share the last place.
+        let mut sessions = state.upload_state.sessions.write().await;
+        upload_limits::check_open(sessions.values().filter(|open| open.uploader_id == Some(auth.user_id)).count())?;
+        sessions.insert(upload_id.clone(), session);
+    }
+    if let Err(error) = File::create(&temp_path).await {
+        state.upload_state.sessions.write().await.remove(&upload_id);
+        return Err(error.into());
+    }
 
     tracing::info!(
         "Init upload: {} ({} bytes, {}), temp at {:?}",
@@ -444,6 +452,7 @@ async fn upload_chunk(
     let end = validated_chunk_end(uploaded_so_far, session.file_size, query.offset, body.len())
         .map_err(anyhow::Error::msg)?;
 
+    upload_limits::require_room(std::path::Path::new(&state.config.uploads_dir), body.len() as u64).await?;
     let mut file = OpenOptions::new()
         .write(true)
         .open(&session.temp_path)
@@ -465,6 +474,7 @@ async fn upload_chunk(
         .get_mut(&query.upload_id)
     {
         s.uploaded_bytes = uploaded_bytes;
+        s.last_used = std::time::Instant::now();
     }
 
     tracing::debug!(
@@ -824,6 +834,7 @@ async fn add_small_copy(
     let copy = SmallCopy::new(kind, size.width, size.height)
         .ok_or_else(|| AppError::BadRequest("A small copy needs its width and height".into()))?;
 
+    upload_limits::require_room(std::path::Path::new(&state.config.uploads_dir), bytes.len() as u64).await?;
     let changing = state.small_copies.changing().await;
     if state.upload_registry.is_revoked(&photo.filename).await {
         return Err(not_yours());

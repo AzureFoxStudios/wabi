@@ -10553,7 +10553,10 @@
     "title_too_long": "A title, address or tag can have at most 300 characters.",
     "too_many_tags": "A post can have at most 100 tags.",
     "body_too_long": "A page or post can have at most 200,000 characters. Divide it into several.",
-    "too_much_written": "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again."
+    "too_much_written": "You have written a great deal in wikis and forums in the last hour. Wait a while, then save again.",
+    "file_name_too_long": "A file name can have at most 255 characters. Give the file a shorter one, then send it again.",
+    "too_many_uploads": "You have 1,000 unfinished uploads. Finish some of them, or wait: each is cleared a day after its last bytes.",
+    "server_full": "This server has no room left for this. Tell whoever runs it."
   },
   "lore_ref": {
     "open": "Open {path} in Project files"
