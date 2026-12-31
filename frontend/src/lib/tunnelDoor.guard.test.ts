@@ -59,6 +59,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/workspaces/present/sceneExport.ts: style by', why: 'Sizes and colours; its pictures are loaded with an img.' },
 	{ where: 'lib/wabidbMediaRelay.ts: worker', why: ownFile },
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
+	{ where: 'lib/pictureClock.ts: worker', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },
 	{ where: 'routes/business/+page.svelte: page', why: ownPage },
 	{ where: 'routes/host/+page.svelte: page', why: 'Only in a browser, which has no tunnel: an invitation opens on the page of its own server.' },

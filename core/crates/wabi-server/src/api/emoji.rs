@@ -53,6 +53,7 @@ pub async fn upload_emoji(
         match field.name().unwrap_or("") {
             "file" => {
                 filename = field.file_name().unwrap_or("emoji.png").to_string();
+                crate::upload_limits::check_name(&filename)?;
                 file_data = field
                     .bytes()
                     .await

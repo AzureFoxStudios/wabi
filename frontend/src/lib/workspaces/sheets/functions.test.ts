@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { calculate, cellKey, columnIndex, literal, parseFormula, FormulaError, FORMULA_FUNCTIONS, type CellVersion, type Scalar, type WorkbookSnapshot } from './formula';
+import { calculate } from './calculate';
+import { cellKey, columnIndex, literal, parseFormula, FormulaError, FORMULA_FUNCTIONS, type CellVersion, type Scalar, type WorkbookSnapshot } from './formula';
 import { FUNCTION_CATALOG } from './functionCatalog';
 import { dateToSerial, serialToDate, formatText, wildcardMatch } from './formulaFunctions';
 import { initialize, orderedSheets, axes, setCell, snapshot } from './model';
@@ -174,6 +175,13 @@ describe('math', () => {
 		expect(f('STDEV(5)')).toBe('#DIV/0!');
 		expect(f('STDEV(A1:A3)', { A1: '1', A2: '3', A3: 'x' })).toBeCloseTo(1.414213562, 8);
 	});
+	test('COUNTIF with a pattern and LARGE in every row of a long list', () => {
+		const rows = 5000, cells: Record<string, string> = {};
+		for (let i = 0; i < rows; i++) Object.assign(cells, { [`A${i + 1}`]: `Name ${i}`, [`B${i + 1}`]: String((i * 7919) % rows), [`C${i + 1}`]: `=COUNTIF(A$1:A$${rows},"name 1*")`, [`D${i + 1}`]: `=LARGE(B$1:B$${rows},${i + 1})` });
+		const { values, errors } = calculate(book(cells, rows));
+		expect(errors).toEqual({});
+		expect([values['s1/r0|c2'], values[`s1/r${rows - 1}|c2`], values['s1/r0|c3'], values[`s1/r${rows - 1}|c3`]]).toEqual([1111, 1111, rows - 1, 0]);
+	}, 30000);
 	test('LARGE and SMALL', () => {
 		const d = { A1: '10', A2: '30', A3: '20', A4: 'x' };
 		expect(f('LARGE(A1:A4,1)', d)).toBe(30);
@@ -201,7 +209,8 @@ describe('conditional aggregation', () => {
 		expect(f('AVERAGEIF(A1:A4,"x",B1:B4)', d)).toBe(20); // the text "n/a" is ignored
 		expect(f('AVERAGEIF(C1:C4,">1")', d)).toBe(2);
 		expect(f('AVERAGEIF(A1:A4,"z",B1:B4)', d)).toBe('#DIV/0!');
-		expect(f('AVERAGEIF(A1:A4,"x",B1:B3)', d)).toBe('#VALUE!');
+		// The second range starts where it says and is as large as the first.
+		expect(f('AVERAGEIF(A1:A4,"x",B1:B3)', d)).toBe(20);
 	});
 	test('SUMIFS and COUNTIFS need every criterion, over two ranges', () => {
 		expect(f('SUMIFS(B1:B4,A1:A4,"x",C1:C4,2)', d)).toBe(30);
@@ -217,10 +226,9 @@ describe('conditional aggregation', () => {
 		expect(f('MINIFS(B1:B4,A1:A4,"x")', d)).toBe(10);
 		expect(f('MAXIFS(B1:B4,A1:A4,"q")', d)).toBe(0);
 	});
-	test('numeric criteria over a text cell stay an explicit error, exactly like COUNTIF', () => {
-		// Known gap against Excel (which skips text): the shared criterion rule raises #VALUE!.
-		expect(f('COUNTIF(B1:B4,">5")', d)).toBe('#VALUE!');
-		expect(f('COUNTIFS(B1:B4,">5")', d)).toBe('#VALUE!');
+	test('a text cell among the numbers is passed over', () => {
+		expect(f('COUNTIF(B1:B4,">5")', d)).toBe(3);
+		expect(f('COUNTIFS(B1:B4,">5")', d)).toBe(3);
 		expect(f('COUNTIFS(B1:B3,">5")', d)).toBe(3);
 	});
 });
@@ -297,7 +305,7 @@ describe('text', () => {
 		expect(f('TEXT(-1,"yyyy-mm-dd")')).toBe('#VALUE!');
 	});
 	test('TEXT with an unknown format code is #VALUE!', () => {
-		expect(f('TEXT(1,"hh:mm")')).toBe('#VALUE!');
+		expect(f('TEXT(1,"# ?/?")')).toBe('#VALUE!');
 		expect(f('TEXT(1,"0.0.0")')).toBe('#VALUE!');
 		expect(f('TEXT(1,"abc")')).toBe('#VALUE!');
 		expect(f('TEXT(1,"")')).toBe('#VALUE!');
@@ -425,9 +433,9 @@ describe('position', () => {
 		expect(get('B2')).toBe(9);
 		expect(get('B3')).toBe(6);
 	});
-	test('ROW and COLUMN of a range give its top-left position and never read its cells', () => {
+	test('ROW and COLUMN give a number for every row or column, and never read a cell', () => {
 		expect(f('ROW(B3:D9)')).toBe(3);
-		expect(f('COLUMN(B3:D9)')).toBe(2);
+		expect(f('SUM(COLUMN(B3:D9))')).toBe(2 + 3 + 4);
 		expect(sheet({ A1: '=ROW(A1)' })('A1')).toBe(1); // not a cycle
 		expect(f('ROW(5)')).toBe('#VALUE!');
 	});
@@ -502,7 +510,8 @@ describe('lookup', () => {
 		expect(f('INDEX(A1:C3,4,1)', table)).toBe('#REF!');
 		expect(f('INDEX(A1:C3,1,9)', table)).toBe('#REF!');
 		expect(f('INDEX(A1:C3,-1,1)', table)).toBe('#VALUE!');
-		expect(f('INDEX(A1:C3,2)', table)).toBe('#VALUE!'); // a whole row cannot sit in one cell
+		expect(f('SUM(INDEX(A1:C3,2))', table)).toBe(f('SUM(A2:C2)', table)); // a whole row
+		expect(f('INDEX(A1:C3,2)', table)).toBe('#SPILL!'); // needs three columns, and Z is the last
 		expect(f('INDEX(A1:C3,MATCH(30,A1:A3,0),2)', table)).toBe('thirty');
 	});
 	test('XLOOKUP exact, not found, and if_not_found', () => {
@@ -543,18 +552,14 @@ describe('existing behavior is unchanged', () => {
 		expect(f('MAX(A1:B2)', d)).toBe(4);
 		expect(f('SUMIF(A1:B2,">1")', d)).toBe(9);
 		expect(f('COUNTIF(A1:B2,">1")', d)).toBe(3);
-		expect(f('A1:B2')).toBe('#VALUE!');
+		expect(f('A1:B2')).toBe('#SPILL!'); // needs two columns, and Z is the last
 	});
-	test('the operation budget still bounds the new functions', () => {
+	test('three thousand look-ups in three thousand rows', () => {
 		const cells: Record<string, string> = {};
 		for (let i = 1; i <= 3000; i++) { cells[`A${i}`] = String(i); cells[`B${i}`] = '=MATCH(A' + i + ',$A$1:$A$3000,0)'; }
 		const result = calculate(book(cells, 3001));
-		expect(Object.values(result.errors)).toContain('#LIMIT!'); // 3000 scans of 3000 cells is over budget
-		expect(Object.values(result.errors).every((code) => code === '#LIMIT!')).toBe(true);
-		const small: Record<string, string> = {};
-		for (let i = 1; i <= 100; i++) { small[`A${i}`] = String(i); small[`B${i}`] = `=MATCH(A${i},$A$1:$A$100,0)`; }
-		const ok = calculate(book(small, 101));
-		expect(ok.errors).toEqual({});
+		expect(result.errors).toEqual({});
+		expect(result.values[`s1/${cellKey('r2999', 'c1')}`]).toBe(3000);
 	});
 });
 
@@ -570,7 +575,7 @@ describe('through the workbook model', () => {
 		put(2, 1, '=ROW()*100+COLUMN()');
 		put(3, 1, '=NOSUCHFUNCTION(1)');
 		put(4, 1, '=SUMIFS(A1:A3,A1:A3,">10")');
-		put(5, 1, '=SQRT(A1:A2)');
+		put(5, 1, '=SQRT(A1:A2)'); put(6, 1, 'in the way');
 		const calc = calculate(snapshot(data));
 		const at = (r: number) => { const key = `${id}/${cellKey(rows[r].id, cols[1].id)}`; return calc.errors[key] ?? calc.values[key]; };
 		expect(at(0)).toBe(20);
@@ -578,7 +583,7 @@ describe('through the workbook model', () => {
 		expect(at(2)).toBe(302);
 		expect(at(3)).toBe('#UNSUPPORTED!');
 		expect(at(4)).toBe(50);
-		expect(at(5)).toBe('#VALUE!');
+		expect(at(5)).toBe('#SPILL!');
 		doc.destroy();
 	});
 });
@@ -587,6 +592,8 @@ describe('helpers', () => {
 	test('formatText and wildcardMatch edge cases', () => {
 		expect(formatText(0, '0.00')).toBe('0.00');
 		expect(formatText(-0.001, '0.00')).toBe('0.00');
+		for (const wrong of ['0 kg', '0-0', '"open', '0.0.0', 'x']) expect(formatText(5, wrong)).toBeNull();
+		expect([formatText(-0.2, '$0'), formatText(-5, '$0'), formatText(-5, '0 "a;b"'), formatText(5, '0;;'), formatText(-5, '0;;')]).toEqual(['$0', '-$5', '-5 a;b', '5', '']);
 		expect(formatText(1e21, '0')).toBeNull(); // too large to print exactly: an explicit error
 		expect(wildcardMatch('a*b*c', 'aXXbYYc')).toBe(true);
 		expect(wildcardMatch('a*b*c', 'aXXbYY')).toBe(false);
