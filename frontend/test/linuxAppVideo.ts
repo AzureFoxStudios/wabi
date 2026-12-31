@@ -1,26 +1,45 @@
 /**
  * The <video> of the Linux app, as WebKitGTK 2.54 and newer make it: its player comes a moment after the stream was
- * set. When the video is muted by then and nobody sees it yet, the player sleeps, and one that plays a stream is never
- * woken up. Measured with 2.54.5; the lines are in `MediaPlayerPrivateGStreamer.cpp` (managePlayerSuspend).
+ * set. When the video is muted by then, or is muted later, while nobody sees it, the player sleeps, and one that plays
+ * a live stream is never woken up. Seen in 2.54.5 (muted by then) and in Playwright's WebKit 26.5 (muted later, too);
+ * the lines are in `MediaPlayerPrivateGStreamer.cpp` (managePlayerSuspend).
  */
-export class LinuxAppVideo extends EventTarget {
-	muted = false;
+export class LinuxAppVideo {
+	nodeName = 'VIDEO';
 	playsInline = false;
-	/** One for each player: whether it shows pictures. */
-	readonly players: { stream: unknown; awake: boolean }[] = [];
-	private stream: unknown = null;
+	/** One for each player: what it plays, and whether it shows pictures. */
+	readonly players: { stream: MadeUpStream; awake: boolean }[] = [];
+	private silent = false;
+	private stream: MadeUpStream | null = null;
 	private due: ReturnType<typeof setTimeout> | undefined;
 
-	get srcObject(): unknown { return this.stream; }
-	set srcObject(stream: unknown) {
+	get muted(): boolean { return this.silent; }
+	set muted(silent: boolean) {
+		this.silent = silent;
+		if (silent) for (const player of this.players) player.awake = false;
+	}
+	get srcObject(): MadeUpStream | null { return this.stream; }
+	set srcObject(stream: MadeUpStream | null) {
 		this.stream = stream;
 		clearTimeout(this.due);
-		if (stream) this.due = setTimeout(() => {
-			this.players.push({ stream, awake: !this.muted });
-			setTimeout(() => this.dispatchEvent(new Event('loadstart')));
-		});
+		if (stream) this.due = setTimeout(() => this.players.push({ stream, awake: !this.silent }));
 	}
+	/** Whoever sits in front of it hears the stream as well. */
+	get heard(): boolean { return !this.silent && !!this.stream?.getAudioTracks().length; }
 	async play(): Promise<void> {}
+}
+
+/** `new MadeUpStream('camera', 'microphone')`: a track for every word, sound where the word is `microphone`. */
+export class MadeUpStream {
+	private tracks: { kind: string; id: string }[];
+	constructor(...tracks: (string | { kind: string; id: string }[])[]) {
+		this.tracks = tracks.flatMap((one) => (typeof one === 'string' ? [{ kind: one === 'microphone' ? 'audio' : 'video', id: one }] : one));
+	}
+	getTracks() { return [...this.tracks]; }
+	getAudioTracks() { return this.tracks.filter(({ kind }) => kind === 'audio'); }
+	getVideoTracks() { return this.tracks.filter(({ kind }) => kind === 'video'); }
+	/** Another camera in the same stream. */
+	swap(id: string) { this.tracks = [...this.getAudioTracks(), { kind: 'video', id }]; }
 }
 
 const LINUX_APP = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15';
@@ -28,11 +47,14 @@ const CHROME = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like 
 
 /** Runs as if in the Linux app, or in Chrome. */
 export async function inBrowser(which: 'the Linux app' | 'Chrome', run: () => Promise<void>): Promise<void> {
-	const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+	const before = (['navigator', 'MediaStream'] as const).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
 	Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: which === 'Chrome' ? CHROME : LINUX_APP } });
+	Object.defineProperty(globalThis, 'MediaStream', { configurable: true, value: MadeUpStream });
 	try { await run(); } finally {
-		if (before) Object.defineProperty(globalThis, 'navigator', before);
-		else delete (globalThis as { navigator?: unknown }).navigator;
+		for (const [name, was] of before) {
+			if (was) Object.defineProperty(globalThis, name, was);
+			else delete (globalThis as Record<string, unknown>)[name];
+		}
 	}
 }
 

@@ -1,5 +1,8 @@
 import { isWebKitGtk } from './mediaCapabilities';
 
+/** Videos of the Linux app that would be muted anywhere else. */
+const withoutSound = new WeakSet<HTMLMediaElement>();
+
 /**
  * Puts a stream into an <audio> or <video> element. Everything that shows or reads a live stream goes through here.
  *
@@ -7,17 +10,21 @@ import { isWebKitGtk } from './mediaCapabilities';
  * surfaces redraw many times a second while people speak. So it is set only when the stream is a
  * different one; tracks added to or removed from the same stream are followed by the player itself.
  *
- * The web engine of the Linux app (WebKitGTK from 2.54 on) puts a player to sleep that is made for a muted video
- * nobody sees yet, and never wakes one that plays a live stream: it stays black for good. So there a video is muted
- * right after its player was made, before anything can be heard.
+ * The web engine of the Linux app (WebKitGTK from 2.54 on) puts the player of a muted video to sleep while nobody
+ * sees it, and never wakes one that plays a live stream: it stays black for good. So no video is muted there.
+ * It gets the pictures of the stream alone, and there is nothing to hear.
  */
 export function putStream(node: HTMLMediaElement, next: MediaStream | null): void {
-	if (node.srcObject === next) return;
-	if (next && node.muted && isWebKitGtk()) {
+	if (next && node.nodeName === 'VIDEO' && (node.muted || withoutSound.has(node)) && isWebKitGtk()) {
+		withoutSound.add(node);
 		node.muted = false;
-		node.addEventListener('loadstart', () => { node.muted = true; }, { once: true });
+		if (next.getAudioTracks().length) {
+			const pictures = next.getVideoTracks(), now = (node.srcObject as MediaStream | null)?.getTracks();
+			if (now?.length === pictures.length && pictures.every((track) => now.includes(track))) return;
+			next = new MediaStream(pictures);
+		}
 	}
-	node.srcObject = next;
+	if (node.srcObject !== next) node.srcObject = next;
 }
 
 /** Svelte action: play a call's MediaStream on an <audio> or <video> element. */

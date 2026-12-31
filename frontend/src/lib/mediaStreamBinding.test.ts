@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { aMoment, inBrowser, LinuxAppVideo } from '../../test/linuxAppVideo';
+import { aMoment, inBrowser, LinuxAppVideo, MadeUpStream } from '../../test/linuxAppVideo';
 import { bindMediaStream } from './mediaStreamBinding';
 
 function player() {
@@ -19,38 +19,46 @@ const stream = (id: string) => ({ id }) as unknown as MediaStream;
 
 describe('a muted video in the Linux app', () => {
 	const muted = () => Object.assign(new LinuxAppVideo(), { muted: true });
+	const bind = (video: LinuxAppVideo, what: MadeUpStream) => {
+		const action = bindMediaStream(video as unknown as HTMLMediaElement, what as unknown as MediaStream);
+		return (next: MadeUpStream) => action.update(next as unknown as MediaStream);
+	};
 
-	test('shows its pictures, and is muted as soon as it plays', () => inBrowser('the Linux app', async () => {
+	test('shows the pictures of a stream, and nobody hears its sound', () => inBrowser('the Linux app', async () => {
 		const video = muted();
-		bindMediaStream(video as unknown as HTMLMediaElement, stream('camera'));
+		bind(video, new MadeUpStream('camera', 'microphone'));
 		await aMoment();
-		expect(video.players.map(({ awake }) => awake)).toEqual([true]);
-		expect(video.muted).toBe(true);
+		expect([video.players.map(({ awake }) => awake), video.heard]).toEqual([[true], false]);
 	}));
 
-	test('shows the next stream too, also when it comes before the first one began', () => inBrowser('the Linux app', async () => {
-		const video = muted(), action = bindMediaStream(video as unknown as HTMLMediaElement, stream('a'));
-		action.update(stream('b'));
+	test('begins anew with another stream or another camera, never with a redraw', () => inBrowser('the Linux app', async () => {
+		const video = muted(), own = new MadeUpStream('front camera', 'microphone'), show = bind(video, own);
 		await aMoment();
-		action.update(stream('c'));
+		show(own);
+		show(own);
 		await aMoment();
-		expect(video.players).toEqual([{ stream: stream('b'), awake: true }, { stream: stream('c'), awake: true }]);
-		expect(video.muted).toBe(true);
+		own.swap('back camera');
+		show(own);
+		await aMoment();
+		show(new MadeUpStream('somebody else'));
+		await aMoment();
+		expect(video.players.map(({ stream, awake }) => [stream.getTracks().map(({ id }) => id), awake])).toEqual([[['front camera'], true], [['back camera'], true], [['somebody else'], true]]);
+		expect(video.heard).toBe(false);
 	}));
 
-	test('one with sound keeps its sound', () => inBrowser('the Linux app', async () => {
-		const video = new LinuxAppVideo();
-		bindMediaStream(video as unknown as HTMLMediaElement, stream('voice'));
+	test('one with sound keeps its sound, and one for sound alone stays as quiet as it was', () => inBrowser('the Linux app', async () => {
+		const video = new LinuxAppVideo(), deafened = Object.assign(muted(), { nodeName: 'AUDIO' });
+		bind(video, new MadeUpStream('film', 'microphone'));
+		bind(deafened as LinuxAppVideo, new MadeUpStream('microphone'));
 		await aMoment();
-		expect(video.muted).toBe(false);
+		expect([video.heard, deafened.muted]).toEqual([true, true]);
 	}));
 
 	test('everywhere else it is muted all along: a browser may refuse to play one with sound', () => inBrowser('Chrome', async () => {
-		const video = muted();
-		bindMediaStream(video as unknown as HTMLMediaElement, stream('camera'));
-		expect(video.muted).toBe(true);
+		const video = muted(), own = new MadeUpStream('camera', 'microphone');
+		bind(video, own);
 		await aMoment();
-		expect(video.muted).toBe(true);
+		expect([video.muted, video.srcObject === own]).toEqual([true, true]);
 	}));
 });
 
