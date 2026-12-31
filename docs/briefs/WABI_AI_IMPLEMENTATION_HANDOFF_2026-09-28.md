@@ -178,4 +178,4 @@ The latest localhost preview was `http://127.0.0.1:47332/personal`. A temporary 
 
 ## Shareable document already delivered
 
-`docs/briefs/WABI_AI_COLLABORATION_OVERVIEW_2026-09-28.md` is the editable overview for PokeeAI developers. `output/pdf/Wabi-AI-Collaboration-Overview.pdf` is the visually checked 11-page handout. Its personal-workspace page now describes the implementation and explicitly lists native release gates. Keep these honest when subsequent work changes maturity.
+`docs/briefs/WABI_AI_COLLABORATION_OVERVIEW_2026-09-28.md` is the editable overview for PokeeAI developers. The [11-page overview handout](https://github.com/AzureFoxStudios/wabi/blob/docs-archive/output/pdf/Wabi-AI-Collaboration-Overview.pdf) is in the archive. Its personal-workspace page now describes the implementation and explicitly lists native release gates. Keep these honest when subsequent work changes maturity.

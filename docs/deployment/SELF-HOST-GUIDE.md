@@ -221,3 +221,27 @@ In chats with experimental encryption your server stores scrambled messages and
 files, but you can still see who writes to whom and when. With photo previews
 you can also tell which files are photos and how large each preview is. The app tells your members so. See
 [what each of these means](../SECURITY-MODEL.md#who-can-open-an-uploaded-file).
+
+## An address of its own
+
+A community normally opens at the first page of its address, `https://wabi.example.org/`. With one line in
+the server's environment (`.env` for Docker) it moves behind a word of your choice:
+
+```bash
+WABI_COMMUNITY_PATH=test
+```
+
+After a restart the community is at `https://wabi.example.org/test`. The first page then belongs to no
+server in particular: it asks where somebody wants to go, lists the places this browser has been to, and
+says how to get a place of one's own. It does not say that there is a community at `/test`, but it does not
+hide it either: the name is in the page's source, and who may come in is decided by your settings as before.
+
+- **Only the page moves.** The API, the live connection, uploads, invitations (`/join`) and copied links
+  keep their addresses. Nobody is signed out, and what a browser keeps for this address stays: keys, drafts,
+  the Planner.
+- **Old links go on working.** `/?invite=…`, links to a message and notifications open the community, which
+  then shows its own address. The installed web app also starts there.
+- **In the apps** type the domain. The desktop app from this version on also takes `wabi.example.org/test`.
+- **The word** may have letters, digits and hyphens, 32 at most. One that Wabi uses itself (`join`, `api`,
+  `privacy` …) is not taken: the community stays at `/`, and the server's log says why.
+- **Back again:** take the line out and restart. `/test` then says that there is no such page.
