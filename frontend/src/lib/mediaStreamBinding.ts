@@ -4,7 +4,8 @@ import { isWebKitGtk } from './mediaCapabilities';
 const withoutSound = new WeakSet<HTMLMediaElement>();
 
 /**
- * Puts a stream into an <audio> or <video> element. Everything that shows or reads a live stream goes through here.
+ * Puts a stream into an <audio> or <video> element. Every live stream of a call goes through here, but for the one
+ * that is recorded (callRecordingVideo.ts).
  *
  * Setting `srcObject` restarts the player even when the value is the same stream, and the call
  * surfaces redraw many times a second while people speak. So it is set only when the stream is a

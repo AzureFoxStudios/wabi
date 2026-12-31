@@ -87,16 +87,19 @@ describe('putting a call stream on a player', () => {
 
 	test('no call surface sets a player without comparing first', () => {
 		const dir = join(import.meta.dir, 'components');
+		const behindItsBack = /\.(srcObject|muted)\s*=[^=]/; // muted by hand it would sleep in the Linux app again
 		for (const name of ['CallModal.svelte', 'CallParticipantTile.svelte', 'VoiceLiveStrip.svelte']) {
 			const source = readFileSync(join(dir, name), 'utf8');
 			expect(source).toContain("import { bindMediaStream } from '$lib/mediaStreamBinding'");
-			expect(source).not.toMatch(/\.srcObject\s*=[^=]/);
+			expect(source).not.toMatch(behindItsBack);
 		}
 		// Every other surface with an update path compares, too.
 		for (const name of readdirSync(dir).filter((file) => file.endsWith('.svelte'))) {
 			const source = readFileSync(join(dir, name), 'utf8');
 			for (const [body] of source.matchAll(/update\([^)]*\)\s*\{[^}]*srcObject[^}]*\}/g)) expect(body).toContain('srcObject !==');
 		}
-		expect(readFileSync(join(dir, 'VideoSink.svelte'), 'utf8')).toContain('putStream(el, stream)');
+		const sink = readFileSync(join(dir, 'VideoSink.svelte'), 'utf8');
+		expect(sink).toContain('putStream(el, stream)');
+		expect(sink).not.toMatch(behindItsBack);
 	});
 });
