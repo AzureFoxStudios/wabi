@@ -26,6 +26,8 @@ try {
 	await runInPage(page, async (id) => (await import('/src/lib/channelNavigation.ts')).openChannel(id), room.id);
 	const box = page.locator('.chat-container .composer__input');
 	await box.waitFor();
+	const knows = await runInPage(page, async () => (await import('/src/lib/messageDelivery.ts')).serverKnowsRepeats((await import('/src/lib/socketConnection.ts')).getSocket()));
+	if (!knows) console.log('SKIPPED: this server does not say yet that it knows repeats (message_repeats.rs, APPS_MAY_SEND_AGAIN), so the app sends nothing again.');
 	const rows = (text) => page.locator('.chat-container .message').filter({ hasText: text });
 	const until = async (what, when) => {
 		for (let n = 0; n < 200; n++) { if (await when()) return; await page.waitForTimeout(100); }
@@ -40,7 +42,7 @@ try {
 			if (text) window.__doubts.push(text);
 		}).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
 	});
-	for (const [text, lost] of [['the answer gets lost', 'answer'], ['the message gets lost', 'message']]) {
+	for (const [text, lost] of knows ? [['the answer gets lost', 'answer'], ['the message gets lost', 'message']] : []) {
 		await runInPage(page, async (lost) => {
 			const { getSocket } = await import('/src/lib/socketConnection.ts');
 			const socket = getSocket(), { emit, onevent } = socket;
