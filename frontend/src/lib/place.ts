@@ -1,5 +1,3 @@
-import { schemeFor } from './serverUrl';
-
 /**
  * The address of a server's community. Mostly `/`. An owner can give it one of its own
  * (`WABI_COMMUNITY_PATH=test`): then it opens at `/test`, and `/` is the opening page, which belongs to
@@ -37,21 +35,4 @@ export const sameAddress = (one: string, other: string): boolean =>
 export function showPlaceInAddress(): void {
 	const { pathname, search, hash } = window.location;
 	if (pathname === '/' && homePath() !== '/') window.history.replaceState(window.history.state, '', homePath() + search + hash);
-}
-
-/**
- * Where to go with what somebody typed on the opening page: an invitation, an address, or only the last
- * word of a place here (`test`). Null when it is none of them, `here` when it is the opening page itself.
- */
-export function readDestination(typed: string): string | 'here' | null {
-	const given = typed.trim();
-	if (placePath() && given.toLowerCase().replace(/^\/|\/$/g, '') === homePath().slice(1)) return homePath();
-	if (!/[.:]/.test(given) && given !== 'localhost') return null;
-	try {
-		const url = new URL(/^https?:\/\//i.test(given) ? given : `${schemeFor(given)}://${given}`);
-		if (url.username || url.password) return null;
-		return url.origin === window.location.origin && pageAt(url) === '/opening' ? 'here' : url.href;
-	} catch {
-		return null;
-	}
 }

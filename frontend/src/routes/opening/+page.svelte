@@ -5,7 +5,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
-	import { homePath, readDestination } from '$lib/place';
+	import { readDestination } from '$lib/destination';
+	import { homePath } from '$lib/place';
 	import ItRuns from '$lib/pwa/ItRuns.svelte';
 	import { openSavedServer, savedServers, type SavedServerView } from '$lib/savedServers';
 	import { serverHostLabel } from '$lib/serverSwitcherLabels';
