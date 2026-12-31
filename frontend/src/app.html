@@ -66,6 +66,31 @@
 			})();
 		</script>
 		<script>
+			// The address of this server's community, like "/test". The server stamps it in (WABI_COMMUNITY_PATH);
+			// null means "/". With one, "/" is the opening page, which belongs to no server in particular.
+			window.__WABI_PLACE__ = /*__WABI_PLACE__*/null;
+			// Which page an address shows, for this page and for the app (src/lib/place.ts).
+			window.__wabiPageAt = (() => {
+				const place = window.__WABI_PLACE__;
+				if (!place) return () => undefined;
+				let stays = false;
+				try {
+					// The installed app always starts at "/". And a tab that has had the community open at "/" since
+					// before it had a place of its own stays in it when it is loaded again.
+					stays = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true || (
+						performance.getEntriesByType('navigation')[0]?.type === 'reload' && !sessionStorage.getItem('wabi.opening') &&
+						[sessionStorage, localStorage].some((storage) => Object.keys(storage).some((key) => /^wabi_(persisted_)?auth_token:/.test(key))));
+				} catch (_) {}
+				return ({ pathname, search, hash }) => {
+					const path = pathname.replace(/\/+$/, '').toLowerCase();
+					if (path === place) return '/';
+					// With something behind it, "/" is a link into the community: an invitation, a message, a share.
+					return path || search || hash || stays ? undefined : '/opening';
+				};
+			})();
+			try { if (window.__wabiPageAt(location) === '/opening') sessionStorage.setItem('wabi.opening', '1'); } catch (_) {}
+		</script>
+		<script>
 			// Asks at once for the files this visit needs. The scripts would name them only one after
 			// another, and each step costs a round trip. scripts/build.mjs fills in the names.
 			(() => {
@@ -143,8 +168,9 @@
 					}
 					return file.here;
 				};
-				// The app itself, or a copied link into it (forumReferences.ts), or an invitation.
-				const page = /^\/(?:c\/.*)?$/.test(location.pathname) ? files.door : /^\/join\/?$/.test(location.pathname) ? files.join : null;
+				// The app itself, or a copied link into it (forumReferences.ts), an invitation, or the opening page.
+				const shown = window.__wabiPageAt(location) || location.pathname;
+				const page = /^\/(?:c\/.*)?$/.test(shown) ? files.door : /^\/join\/?$/.test(shown) ? files.join : shown === '/opening' ? files.opening : null;
 				window.__wabiFetchText = () => Promise.all(words().app.map(bring));
 				// The sign-in page and an invitation call this when somebody starts to type there. `tell` hears
 				// how many of the bytes have arrived.
@@ -157,11 +183,11 @@
 					return Promise.all(wanted.map(bring)).finally(() => listening.delete(hear));
 				};
 				if (!page) return;
-				window.__wabiStartSize = files.size.join; // for the line on the start screen of an invitation
+				window.__wabiStartSize = page === files.opening ? files.size.opening : files.size.join; // for the line on the start screen of these two
 				// The door first: it opens the live connection while the others are still arriving.
 				const styles = [];
 				for (const href of new Set([...page, ...words().door])) {
-					if (page === files.join && href.endsWith('.css')) styles.push(keepAsking(href));
+					if (page !== files.door && href.endsWith('.css')) styles.push(keepAsking(href));
 					else ask(href);
 				}
 				window.__wabiPageStyles = Promise.all(styles);
@@ -578,7 +604,7 @@
 			// Apply saved-server brand BEFORE first paint so boot isn't stuck on "Wabi".
 			(() => {
 				try {
-					if (window.location.pathname.replace(/\/$/, '') === '/personal') {
+					if (window.location.pathname.replace(/\/$/, '') === '/personal' || window.__wabiPageAt(window.location) === '/opening') {
 						window.__WABI_BOOT_BRAND__ = { brandName: 'Wabi', logoUrl: '/wabi-logo.png', accent: '' };
 						return;
 					}
@@ -615,6 +641,12 @@
 					const neutral = entry?.useNeutralBranding === true;
 					if (neutral) {
 						document.documentElement.setAttribute('data-neutral-branding', '');
+					}
+
+					if (injected && window.__WABI_PLACE__ && !neutral) {
+						// The page of "/" comes without a name on it, and the copy on the device is that one.
+						if (injected.brandName) document.title = injected.brandName;
+						if (injected.logoUrl) document.querySelector('link[data-wabi-favicon]').href = injected.logoUrl;
 					}
 
 					if (injected) {
@@ -782,9 +814,9 @@
 				// Somebody with an invitation has no session to check and nothing to work on offline, and neither
 				// has somebody who joined a second ago. They get these words instead of the steps of a start.
 				var calm = {
-					en: { invited: "You're invited. This page is loading.", joined: "You're in. One moment.", slow: 'Still loading. A weak signal makes this slow.', lost: 'Part of this page got lost on the way.' },
-					es: { invited: 'Te han invitado. Esta página se está cargando.', joined: 'Ya estás dentro. Un momento.', slow: 'Sigue cargando. Con poca señal tarda más.', lost: 'Una parte de esta página se ha perdido por el camino.' },
-					th: { invited: 'คุณได้รับคำเชิญ กำลังโหลดหน้านี้', joined: 'คุณเข้ามาแล้ว รอสักครู่', slow: 'ยังโหลดอยู่ สัญญาณอ่อนจึงใช้เวลานาน', lost: 'บางส่วนของหน้านี้หายไประหว่างทาง' }
+					en: { opening: 'One moment.', invited: "You're invited. This page is loading.", joined: "You're in. One moment.", slow: 'Still loading. A weak signal makes this slow.', lost: 'Part of this page got lost on the way.' },
+					es: { opening: 'Un momento.', invited: 'Te han invitado. Esta página se está cargando.', joined: 'Ya estás dentro. Un momento.', slow: 'Sigue cargando. Con poca señal tarda más.', lost: 'Una parte de esta página se ha perdido por el camino.' },
+					th: { opening: 'รอสักครู่', invited: 'คุณได้รับคำเชิญ กำลังโหลดหน้านี้', joined: 'คุณเข้ามาแล้ว รอสักครู่', slow: 'ยังโหลดอยู่ สัญญาณอ่อนจึงใช้เวลานาน', lost: 'บางส่วนของหน้านี้หายไประหว่างทาง' }
 				};
 				var shell = document.getElementById('wabi-boot-shell');
 				// For a moment the start screen waits for the app's letters: a quick start would swap them in plain sight.
@@ -798,7 +830,7 @@
 					var loc = localStorage.getItem('wabi_locale');
 					var set = function (id, text) { var el = document.getElementById(id); if (el) el.textContent = text; };
 					// src/routes/join/+page.svelte leaves the mark.
-					var kind = /^\/join\/?$/.test(location.pathname) ? 'invited' : sessionStorage.getItem('wabi.join.joined') ? 'joined' : '';
+					var kind = /^\/join\/?$/.test(location.pathname) ? 'invited' : window.__wabiPageAt(location) === '/opening' ? 'opening' : sessionStorage.getItem('wabi.join.joined') ? 'joined' : '';
 					if (kind) {
 						shell.dataset.bootCalm = kind;
 						window.__wabiCalm = calm[loc] || calm.en;
@@ -1236,7 +1268,7 @@
 				// step list only after a beat so a fast boot never sees the sequence.
 				if (calm) watchForLoss();
 				watchForStandstill();
-				if (getShell()?.dataset.bootCalm === 'invited') followFiles();
+				if (/^(invited|opening)$/.test(getShell()?.dataset.bootCalm)) followFiles();
 				else paintGate(1);
 				armStall();
 				window.setTimeout(revealStepsSoon, 500);
