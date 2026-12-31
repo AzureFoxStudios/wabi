@@ -13,8 +13,8 @@ pub(super) const MAX_TEXT:usize=1024*1024;
 pub(super) fn longer_than(text:&str,characters:usize)->bool{text.len()>characters&&text.chars().count()>characters}
 fn bytes(text:&str,limit:usize)->Result<Vec<u8>>{if text.len()>limit*4/3+8{return Err(bad("Encoded update exceeds limit"));}let bytes=STANDARD.decode(text).map_err(|_|bad("Invalid update encoding"))?;if bytes.len()>limit{return Err(bad("Update exceeds limit"));}Ok(bytes)}
 fn empty()->Doc{let mut options=Options::default();options.offset_kind=yrs::OffsetKind::Utf16;let doc=Doc::with_options(options);doc.get_or_insert_text("title");doc.get_or_insert_text("body");doc.get_or_insert_map("data");doc}
-/// yrs deletes what stands in something deleted by calling itself, once for every box in a box. An edit may
-/// bring more of them than a normal thread has room for, and running out of room ends the whole server.
+/// yrs deletes what stands in something deleted by calling itself, once for every box in a box, so this work gets
+/// a thread with more room.
 const ROOM:usize=256*1024*1024;
 fn with_room<T:Send>(work:impl FnOnce()->Result<T>+Send)->Result<T>{
     std::thread::scope(|scope|std::thread::Builder::new().name("workspace".into()).stack_size(ROOM).spawn_scoped(scope,work)?.join().map_err(|_|bad("Update cannot be integrated"))?)
@@ -185,8 +185,8 @@ mod tests{
 
         // It is there, nobody gets it, and the file opens.
         let file=stored("document",&base,&[good.clone()]);
-        let read=merge(&file,None,"",false).unwrap();
-        assert!(!read.changed&&read.lost==0);let page=shown(&read.delta);
+        let answer=merge(&file,None,"",false).unwrap();
+        assert!(!answer.changed&&answer.lost==0);let page=shown(&answer.delta);
         assert!(!page.transact().has_missing_updates());assert_eq!(text(&page,"body"),"Words");
         assert_eq!(shown_text(&serde_json::to_value(&file).unwrap()).unwrap(),"Plan\nWords");
         // Another change leaves it alone, also when the file is written anew.
@@ -247,8 +247,8 @@ mod tests{
             // The other one hears of it only sometimes, and sends more than is new.
             if round%3==0{let other=&people[1-round%2];integrate(other,read(&STANDARD.decode(&result.delta).unwrap()).unwrap()).unwrap();assert!(waiting(other,&Deleted::default()).is_none());let again=sent(&file,&snapshot(&load(&file).unwrap())).unwrap();assert_eq!(text(&shown(&again.delta),"body"),text(&load(&file).unwrap(),"body"));}
         }
-        let all=sent(&file,&snapshot(&people[0])).unwrap();let read=shown(&all.delta);integrate(&people[0],read(&snapshot(&read)).unwrap()).unwrap();
-        assert_eq!(text(&people[0],"body"),text(&read,"body"));
+        let all=sent(&file,&snapshot(&people[0])).unwrap();let now=shown(&all.delta);integrate(&people[0],read(&snapshot(&now)).unwrap()).unwrap();
+        assert_eq!(text(&people[0],"body"),text(&now,"body"));
         // What the server has is enough to say what it lacks.
         let lacks=reader::state(&STANDARD.decode(merge(&stored("document",&base,&[]),None,"",false).unwrap().state).unwrap()).unwrap();
         assert!(sent(&stored("document",&base,&[]),&people[0].transact().encode_state_as_update_v1(&lacks)).is_ok());
@@ -273,8 +273,8 @@ mod tests{
         let base=plan();let next=fork(&base);let mut broken=write(&next,"title","MARK");let at=broken.windows(4).position(|part|part==b"MARK").unwrap();broken[at]=0xff;
         let gone=change(&next,"title",|title,turn|title.remove_range(turn,4,4));
         let file=stored("document",&base,&[broken,gone]);
-        let read=merge(&file,None,"",false).unwrap();assert_eq!(text(&shown(&read.delta),"title"),"");
-        let page=shown(&read.delta);assert_eq!(sent(&file,&write(&page,"title","Again")).unwrap().title,"Again");
+        let answer=merge(&file,None,"",false).unwrap();assert_eq!(text(&shown(&answer.delta),"title"),"");
+        let page=shown(&answer.delta);assert_eq!(sent(&file,&write(&page,"title","Again")).unwrap().title,"Again");
     }
     /// Boxes where no page writes any, and no other check looks.
     #[test]fn nothing_hides_beside_what_the_page_shows(){
