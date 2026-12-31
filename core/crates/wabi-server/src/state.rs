@@ -243,6 +243,7 @@ pub struct AppState {
     pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
     /// What each account wrote in wikis and forums in the last hour.
     pub writing_budget: crate::writing_limits::WritingBudget,
+    pub document_budget: crate::writing_limits::WritingBudget,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -901,6 +902,7 @@ impl AppState {
             member_ais,
             bot_write_budget: Default::default(),
             writing_budget: Default::default(),
+            document_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),

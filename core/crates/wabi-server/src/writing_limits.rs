@@ -26,6 +26,8 @@ const MAX_BODY_CHARS: usize = 200_000;
 const HOUR: Duration = Duration::from_secs(3600);
 const MINUTE: Duration = Duration::from_secs(60);
 const BYTES_AN_HOUR: usize = 20_000_000;
+/// Shared documents, sheets and slides have an hour of their own: somebody brings in a whole folder.
+const DOCUMENT_BYTES_AN_HOUR: usize = 100_000_000;
 /// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
 const LEAST_BYTES: usize = 10_000;
 
@@ -57,14 +59,14 @@ pub struct WritingBudget(Mutex<HashMap<u64, VecDeque<(Instant, usize)>>>);
 
 impl WritingBudget {
     /// Check and count in one step, so many requests at once cannot share the rest.
-    fn take(&self, account: u64, bytes: usize, now: Instant) -> bool {
+    fn take(&self, account: u64, bytes: usize, most: usize, now: Instant) -> bool {
         let mut accounts = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         accounts.retain(|_, writes| {
             writes.retain(|(at, _)| now.saturating_duration_since(*at) < HOUR);
             !writes.is_empty()
         });
         let writes = accounts.entry(account).or_default();
-        if writes.iter().map(|(_, bytes)| bytes).sum::<usize>() + bytes > BYTES_AN_HOUR {
+        if writes.iter().map(|(_, bytes)| bytes).sum::<usize>() + bytes > most {
             return false;
         }
         match writes.back_mut() {
@@ -113,7 +115,16 @@ pub async fn admit_card(state: &AppState, account: i64, bytes: usize) -> Result<
 /// The same for a board, where only what it grows by counts: a save replaces the one before, and
 /// an open board saves itself all the time.
 pub async fn admit_growth(state: &AppState, account: i64, bytes: usize) -> Result<()> {
-    if bytes == 0 || state.is_admin(account).await || state.writing_budget.take(account as u64, bytes, Instant::now()) {
+    if bytes == 0 || state.is_admin(account).await || state.writing_budget.take(account as u64, bytes, BYTES_AN_HOUR, Instant::now()) {
+        Ok(())
+    } else {
+        Err(ENOUGH)
+    }
+}
+
+/// What a shared document, sheet or presentation takes in.
+pub async fn admit_document(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    if state.is_admin(account).await || state.document_budget.take(account as u64, bytes, DOCUMENT_BYTES_AN_HOUR, Instant::now()) {
         Ok(())
     } else {
         Err(ENOUGH)
@@ -121,7 +132,7 @@ pub async fn admit_growth(state: &AppState, account: i64, bytes: usize) -> Resul
 }
 
 fn count(state: &AppState, account: i64, bytes: usize) -> Result<()> {
-    if state.writing_budget.take(account as u64, bytes.max(LEAST_BYTES), Instant::now()) { Ok(()) } else { Err(ENOUGH) }
+    if state.writing_budget.take(account as u64, bytes.max(LEAST_BYTES), BYTES_AN_HOUR, Instant::now()) { Ok(()) } else { Err(ENOUGH) }
 }
 
 #[cfg(test)]
@@ -133,12 +144,12 @@ mod tests {
         let budget = WritingBudget::default();
         let start = Instant::now();
         for _ in 0..BYTES_AN_HOUR / LEAST_BYTES {
-            assert!(budget.take(1, LEAST_BYTES, start));
+            assert!(budget.take(1, LEAST_BYTES, BYTES_AN_HOUR, start));
         }
-        assert!(!budget.take(1, 1, start + Duration::from_secs(3599)));
-        assert!(budget.take(2, BYTES_AN_HOUR, start), "another account has its own");
-        assert!(!budget.take(2, 1, start));
-        assert!(budget.take(1, BYTES_AN_HOUR, start + HOUR));
+        assert!(!budget.take(1, 1, BYTES_AN_HOUR, start + Duration::from_secs(3599)));
+        assert!(budget.take(2, BYTES_AN_HOUR, BYTES_AN_HOUR, start), "another account has its own");
+        assert!(!budget.take(2, 1, BYTES_AN_HOUR, start));
+        assert!(budget.take(1, BYTES_AN_HOUR, BYTES_AN_HOUR, start + HOUR));
         assert_eq!(budget.0.lock().unwrap().len(), 1, "what is over is forgotten");
     }
 }

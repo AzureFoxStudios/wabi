@@ -17,7 +17,7 @@ use std::{
 use tokio::sync::{Mutex, MutexGuard};
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::workspace::{WorkspaceDelta, WorkspaceRecord},
+    projections::workspace::{decode, WorkspaceDelta, WorkspaceRecord},
 };
 #[path = "workspace_sheets.rs"]
 pub(super) mod sheet_rules;
@@ -244,17 +244,49 @@ pub(super) async fn reaches_through(state: &WorkspaceState, artifact: &Artifact,
 /// A DM was erased. What its people shared there stays with its owner, and is
 /// no longer shared with a new chat of the same two.
 pub(crate) async fn unlink_channel(app: &AppState, channel: &str) -> Result<()> {
-    for row in app.wdb.workspace_list("artifact:")? {
-        // A damaged document cannot be opened by anybody.
-        let Ok(mut artifact) = deserialize::<Artifact>(row.value.clone()) else { continue };
-        if artifact.channel_id.as_deref() != Some(channel) {
-            continue;
+    let name = channel.to_owned();
+    // Most documents do not name the room, and those are not even parsed.
+    let linked = app.wdb.workspace_walk("artifact:", move |bytes| {
+        if !std::str::from_utf8(bytes).is_ok_and(|text| text.contains(&name)) {
+            return Ok(None);
         }
+        let row = decode(bytes)?;
+        // A damaged document cannot be opened by anybody.
+        let Ok(artifact) = deserialize::<Artifact>(row.value.clone()) else { return Ok(None) };
+        Ok((artifact.channel_id.as_deref() == Some(name.as_str())).then_some(row.key))
+    }).await?;
+    for key in linked {
+        let Some(row) = app.wdb.workspace_get(&key)? else { continue };
+        let mut artifact: Artifact = deserialize(row.value)?;
         artifact.channel_id = None;
         artifact.access_revision += 1;
         app.wdb.workspace_put(artifact.owner_user_id, &row.key, row.revision, artifact.owner_user_id, serialize(&artifact)?).await?;
     }
     Ok(())
+}
+/// One walk through the documents or presentations of everybody at a time. Like `turn`, wait for
+/// it before `admit_mutation`.
+async fn walk<T: Send + 'static>(
+    state: &WorkspaceState, prefix: &str, mut look: impl FnMut(&[u8]) -> Result<Option<T>> + Send + 'static,
+) -> Result<Vec<T>> {
+    static ONE: Mutex<()> = Mutex::const_new(());
+    let one = ONE.lock().await;
+    state.app.wdb.workspace_walk(prefix, move |bytes| {
+        // Kept until the walk is over, also when nobody waits for its answer any more.
+        let _one = &one;
+        look(bytes)
+    }).await
+}
+/// How many documents (`artifact:`) or presentations (`session:`) this account has.
+pub(super) async fn owned(state: &WorkspaceState, prefix: &str, account: i64) -> Result<usize> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Owner { owner_user_id: u64 }
+    let mine = walk(state, prefix, move |bytes| {
+        let row: Owner = serde_json::from_slice(bytes).map_err(|_| AppError::Internal("Stored workspace is damaged; original retained".into()))?;
+        Ok((row.owner_user_id == account as u64).then_some(()))
+    }).await?;
+    Ok(mine.len())
 }
 pub(super) async fn role(state: &WorkspaceState, artifact: &Artifact, user: i64) -> Option<Role> {
     if user as u64 == artifact.owner_user_id {
@@ -335,14 +367,26 @@ async fn list_artifacts(
     State(state): State<WorkspaceState>,
     auth: AuthUser,
 ) -> Result<Json<Value>> {
+    static LISTS: OnceLock<SessionLocks> = OnceLock::new();
+    admit(&state, &auth).await?;
+    // One list of an account at a time, so that nobody has the whole line for themselves.
+    let _list = LISTS.get_or_init(Default::default).lock(&auth.user_id.to_string()).await;
+    // Without the texts, which the list does not show.
+    let rows = walk(&state, "artifact:", |bytes| {
+        let mut row = decode(bytes)?;
+        let mut artifact: Artifact = deserialize(row.value.take())?;
+        artifact.checkpoint = String::new();
+        artifact.updates = Vec::new();
+        artifact.reviews = Vec::new();
+        Ok(Some((row, artifact)))
+    }).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization
         .run(&operation_state, async move {
-            admit(&state, &auth).await?;
+            registered(&state, &auth).await?;
             let mut result = Vec::new();
-            for row in state.app.wdb.workspace_list("artifact:")? {
-                let artifact: Artifact = deserialize(row.value.clone())?;
+            for (row, artifact) in rows {
                 if let Some(rights) = role(&state, &artifact, auth.user_id).await {
                     result.push(meta(&row, &artifact, rights));
                 }
@@ -367,6 +411,8 @@ async fn create_artifact(
     Json(payload): Json<Create>,
 ) -> Result<Json<Value>> {
     let turn = turn(&state, &auth, &payload.id).await?;
+    // The same document sent again needs no count.
+    let owned = if state.app.wdb.workspace_get(&key(&payload.id))?.is_some() { 0 } else { owned(&state, "artifact:", auth.user_id).await? };
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
@@ -379,10 +425,11 @@ async fn create_artifact(
         let copy=artifact.clone();let result=tokio::task::spawn_blocking(move||crdt::merge(&copy,None,"")).await.map_err(|_|bad("Invalid document update"))??;
         return Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner),"delta":result.snapshot,"reviews":artifact.reviews,"accepted":false})));
     }
-    if state.app.wdb.workspace_list("artifact:")?.iter().filter(|row|row.owner_user_id==auth.user_id as u64).count()>=1000{return Err(bad("Account workspace limit reached"));}
+    if owned>=1000{return Err(bad("Account workspace limit reached"));}
     let mut artifact=Artifact{id:payload.id,owner_user_id:auth.user_id as u64,kind:payload.kind,format:payload.format,title:String::new(),mode:payload.mode,generation:1,access_revision:1,sequence:1,grants:BTreeMap::new(),channel_id:None,channel_role:Role::Viewer,checkpoint:String::new(),updates:vec![],reviews:vec![],created_at:now(),updated_at:now(),protected_ranges:vec![]};
     let copy=artifact.clone();let result=tokio::task::spawn_blocking(move||crdt::merge(&copy,Some(&payload.update),"")).await.map_err(|_|bad("Invalid document update"))??;
     artifact.checkpoint=result.snapshot.clone();artifact.title=result.title;
+    crate::writing_limits::admit_document(&state.app,auth.user_id,artifact.checkpoint.len()).await?;
     let row=state.app.wdb.workspace_put(auth.user_id as u64,&key(&artifact.id),0,artifact.owner_user_id,serialize(&artifact)?).await?;
     Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner),"delta":result.snapshot,"reviews":[],"accepted":true})))
 
@@ -426,6 +473,7 @@ async fn sync_artifact(
     if result.changed&&payload.update.is_some(){
         artifact.sequence=artifact.sequence.checked_add(1).ok_or_else(||bad("Sequence exhausted"))?;artifact.updated_at=now();artifact.title=result.title;
         let update=payload.update.unwrap();
+        crate::writing_limits::admit_document(&state.app,auth.user_id,update.len()).await?;
         if artifact.updates.len()<31&&artifact.updates.iter().map(String::len).sum::<usize>()+update.len()<12*1024*1024{
             row=state.app.wdb.workspace_append(auth.user_id as u64,WorkspaceDelta{key:row.key.clone(),expected_revision:row.revision,update:update.clone(),title:artifact.title.clone(),sequence:artifact.sequence,updated_at:artifact.updated_at}).await?;artifact.updates.push(update);
         }else{artifact.checkpoint=result.snapshot;artifact.updates.clear();row=save(&state,&row,&artifact,auth.user_id as u64).await?;}
