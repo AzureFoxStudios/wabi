@@ -79,7 +79,7 @@ describe('putting a call stream on a player', () => {
 
 	test('no call surface sets a player without comparing first', () => {
 		const dir = join(import.meta.dir, 'components');
-		for (const name of ['CallModal.svelte', 'CallParticipantTile.svelte']) {
+		for (const name of ['CallModal.svelte', 'CallParticipantTile.svelte', 'VoiceLiveStrip.svelte']) {
 			const source = readFileSync(join(dir, name), 'utf8');
 			expect(source).toContain("import { bindMediaStream } from '$lib/mediaStreamBinding'");
 			expect(source).not.toMatch(/\.srcObject\s*=[^=]/);
@@ -89,6 +89,6 @@ describe('putting a call stream on a player', () => {
 			const source = readFileSync(join(dir, name), 'utf8');
 			for (const [body] of source.matchAll(/update\([^)]*\)\s*\{[^}]*srcObject[^}]*\}/g)) expect(body).toContain('srcObject !==');
 		}
-		expect(readFileSync(join(dir, 'VideoSink.svelte'), 'utf8')).toContain('el.srcObject !== stream');
+		expect(readFileSync(join(dir, 'VideoSink.svelte'), 'utf8')).toContain('putStream(el, stream)');
 	});
 });

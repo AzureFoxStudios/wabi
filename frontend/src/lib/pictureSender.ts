@@ -7,6 +7,7 @@
 import { splitFrameIntoChunks, type WabidbMediaEnvelope } from './pictureWire';
 import { PER_KILOBIT, PIECE_WORDS, STEPS, type PictureKind, type PictureStep } from './pictureBrake';
 import { startPictureClock, type PictureClock } from './pictureClock';
+import { putStream } from './mediaStreamBinding';
 
 export interface PictureSenderHost {
 	readonly sessionId: string;
@@ -113,9 +114,9 @@ export class PictureSender {
 		this.encoder = this.newEncoder();
 		if (typeof document !== 'undefined') {
 			this.video = document.createElement('video');
-			this.video.srcObject = stream;
 			this.video.muted = true;
 			this.video.playsInline = true;
+			putStream(this.video, stream);
 			void this.video.play().catch(() => undefined); // a source that shows nothing yet holds this up
 			this.canvas = document.createElement('canvas');
 			this.canvas.width = this.canvas.height = 0;
