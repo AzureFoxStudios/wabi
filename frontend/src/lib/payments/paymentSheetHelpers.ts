@@ -17,6 +17,15 @@ export type RoutePreset = {
 	defaultAmountInput?: string;
 };
 
+/**
+ * The amount when the way to pay changes. `suggested` is what the sheet itself put there, and only that
+ * makes room for the suggestion of the new way; an amount somebody typed or brought along stays.
+ */
+export function amountForRoute(current: string, suggested: string, preset: RoutePreset): string {
+	const typed = current.trim();
+	return preset.defaultAmountInput && (!typed || typed === suggested) ? preset.defaultAmountInput : current;
+}
+
 export function normalizeCheckoutMode(value: unknown): PaymentCheckoutMode | null {
 	if (
 		value === 'qr' ||

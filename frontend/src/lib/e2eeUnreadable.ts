@@ -4,9 +4,9 @@
  * Kept free of crypto imports so views and tests can use it directly.
  *
  * Truth rules (root AGENTS.md, rule 13):
- * - "no-key" is the one thing the client knows when it holds no key for the message: this device
- *   cannot show it. It does not know why, and does not know whether another device still has the
- *   key, so the wording names reasons only as possibilities and promises nothing.
+ * - "no-key" is the one thing the client knows when it holds no key for the message, or gets none at
+ *   all: this device cannot show it. It does not know why, and does not know whether another device
+ *   still has the key, so the wording names reasons only as possibilities and promises nothing.
  * - "failed-check" covers everything else, including causes the client cannot tell apart from the
  *   error it has (for example a failed room-status request).
  * - Neither says "end-to-end encrypted" without "experimental", and neither implies the server
@@ -14,6 +14,7 @@
  */
 import { get } from 'svelte/store';
 import { addressIsToBlame, canKeepKeys } from './canKeepKeys';
+import { deviceGetsNoKey } from './e2eeSendFailure';
 import { _ } from './i18n';
 import type { Message } from './socket-types';
 
@@ -28,7 +29,7 @@ export class E2eeNoKeyError extends Error {
 }
 
 export function classifyUnreadable(error: unknown): E2eeUnreadableClass {
-	return error instanceof E2eeNoKeyError ? 'no-key' : 'failed-check';
+	return error instanceof E2eeNoKeyError || deviceGetsNoKey(error) ? 'no-key' : 'failed-check';
 }
 
 // One short line per row; "See more" (MessageContent) opens the explanation below. The row does

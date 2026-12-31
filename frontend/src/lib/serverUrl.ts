@@ -1,6 +1,9 @@
 import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import { brandConfig } from '$lib/branding';
+import { communityServerBefore, hasForeignScheme, type Ask } from './serverAddress';
+
+export { hasForeignScheme };
 
 const PERSISTED_URL_KEY = 'wabi.serverUrl';
 const PERSISTED_REMEMBER_KEY = 'wabi.serverUrlRemember';
@@ -35,7 +38,7 @@ export function schemeFor(typed: string): 'http' | 'https' {
 
 export function normalizeServerUrl(value: string): string | null {
 	const trimmed = value.trim();
-	if (!trimmed) return null;
+	if (!trimmed || hasForeignScheme(trimmed)) return null;
 
 	const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `${schemeFor(trimmed)}://${trimmed}`;
 	try {
@@ -121,12 +124,33 @@ export function setConfiguredServerUrl(value: string, remember: boolean): string
 	return normalized;
 }
 
+/**
+ * A server address typed into a form. A server may show its community at an address of its own
+ * (`/test`): what a browser shows for it then (`wabi.example.org/test`) names that server, not an
+ * address under a path. Only the server's own answer takes the word off; a genuine reverse-proxy
+ * prefix stays. When no server answers, the address is kept as typed and the sign-in shows why.
+ */
+export async function setConfiguredServerUrlFromEntry(value: string, remember: boolean, request: Ask = fetch): Promise<string> {
+	const normalized = normalizeServerUrl(value);
+	if (!normalized) {
+		throw new Error(`Enter a valid domain, for example ${brandConfig.domain} or https://staging.${brandConfig.domain}`);
+	}
+	const before = await communityServerBefore(normalized, request);
+	return setConfiguredServerUrl(before && before !== 'unreachable' ? before : normalized, remember);
+}
+
 /** Use a server in this tab until another one is chosen here, and leave what is remembered for all tabs alone. */
 export function useServerInThisTab(url: string): void {
 	const normalized = normalizeServerUrl(url);
 	if (!browser || !normalized) return;
 	sessionStorage.setItem(TAB_URL_KEY, normalized);
 	activeServerUrl.set(normalized);
+}
+
+/** Choosing a place on this very server chooses this server for this tab too, even when another one is remembered. */
+export function useServerForDestination(to: string): void {
+	if (!browser) return;
+	if (new URL(to, window.location.href).origin === window.location.origin) useServerInThisTab(window.location.origin);
 }
 
 /** The same community at another address: a tab that is on its own server for itself stays that way. */

@@ -60,6 +60,8 @@ pub struct ComposedIndexCache {
     /// Whether the cached body carries an injected brand (fast-path key).
     pub has_custom_brand: bool,
     pub body: Vec<u8>,
+    /// The page of `/` where the community has an address of its own: the same without a name on it.
+    pub opening: Option<Vec<u8>>,
 }
 
 const BOTS_UNKNOWN: u8 = 0;
@@ -297,6 +299,10 @@ pub struct AppState {
     /// mtime — admin rebrands are picked up on the next request without
     /// explicit invalidation.
     pub composed_index: tokio::sync::RwLock<Option<ComposedIndexCache>>,
+    /// `/test` where the community's page has an address of its own. See `community_path`.
+    pub community_path: Option<String>,
+    /// The last renewal of each sign-in, for an answer that got lost. Runtime-only.
+    pub(crate) renewals: crate::lost_renewals::LostRenewals,
     /// Port of the loopback-only operator door (owner's answer 44), set once
     /// by startup when that listener is bound. Runtime-only: never a
     /// ServerConfig field and never persisted.
@@ -917,6 +923,8 @@ impl AppState {
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
+            community_path: crate::community_path::from_env(),
+            renewals: Default::default(),
             operator_port: std::sync::OnceLock::new(),
             downtime: Default::default(),
         };
@@ -1732,6 +1740,18 @@ impl AppState {
         let revocations = self.revocations.read().await;
         revocations.is_revoked(&claims.jti, sub, claims.iat)
             || revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime())
+    }
+
+    /// `is_session_token_refused` for an access token, the other way round: a good one counts as used
+    /// before the lock is gone, so a renewal at the same moment sees it (`lost_renewals`).
+    pub(crate) async fn accepts_access_token(&self, claims: &crate::auth_extractor::JwtClaims, sub: i64) -> bool {
+        let revocations = self.revocations.read().await;
+        let good = !revocations.is_revoked(&claims.jti, sub, claims.iat)
+            && !revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime());
+        if good {
+            self.renewals.used(sub, &claims.jti);
+        }
+        good
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {

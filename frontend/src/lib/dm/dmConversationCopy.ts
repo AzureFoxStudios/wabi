@@ -19,10 +19,12 @@
 import { get } from 'svelte/store';
 import { addressIsToBlame, canKeepKeys } from '../canKeepKeys';
 import type { E2eeRoomStatus } from '../e2ee';
+import { E2eeUnansweredError } from '../e2eeSendFailure';
 import { _ } from '../i18n';
-import { privacyWords } from '../privacy/privacyState';
+import type { Translate } from '../i18n/translate';
+import { privacyWords, retentionFact, retentionLabel } from '../privacy/privacyState';
 import { callRefusedOnPhone } from '../refusedOnPhone';
-import { DEFAULT_DM_RETENTION, MESSAGE_RETENTION_LABELS, MESSAGE_RETENTION_PRESETS } from '../../../../shared/messageRetention.js';
+import { DEFAULT_DM_RETENTION, MESSAGE_RETENTION_PRESETS } from '../../../../shared/messageRetention.js';
 
 // ---------------------------------------------------------------------------- sending paused
 
@@ -173,7 +175,7 @@ const UNCHANGED: Record<DmEncryptionAction, string> = {
 	check: 'Sending stays paused until it can. Nothing was sent.',
 	'server-readable': 'Nothing changed. Try again.',
 	rekey: 'Nothing changed. Check participant devices and try again.',
-	enable: 'Messages stay server-readable. Try again.'
+	enable: 'Nothing changed. Try again.'
 };
 
 const FAILED: Record<DmEncryptionAction, string> = {
@@ -220,6 +222,8 @@ export function dmEncryptionError(action: DmEncryptionAction, error: unknown): D
 	if (message.includes('missing') && message.includes('device')) {
 		return { action, title: 'Some devices aren’t ready yet', text: `Everyone needs an updated Wabi on their device first. ${tail}` };
 	}
+	// The request may have gone through: nobody could say it afterwards.
+	if (action === 'enable' && error instanceof E2eeUnansweredError) return { action, title: "Couldn't check whether encryption is on now", text: 'The server did not answer. Try again.' };
 	return { action, title: FAILED[action], text: tail };
 }
 
@@ -240,35 +244,28 @@ export function dmRetentionChoice(channel: { autoDeleteAfter?: unknown } | null 
 	return typeof value === 'string' && value ? value : DEFAULT_DM_RETENTION;
 }
 
-const FOREVER_CHOICE = 'Until someone deletes them';
-
-function presetLabel(value: string): string {
-	return (MESSAGE_RETENTION_LABELS as Record<string, string>)[value] ?? value;
-}
-
 /**
- * The "Keep new messages for" choices, as menu rows (sentence case): "Until someone deletes
- * them", "5 seconds" … "90 days". The same rows serve the desktop menu and the phone sheet.
+ * The "Keep new messages for" choices, as menu rows: "Until someone deletes them", "5 seconds" …
+ * "90 days". The same rows serve the desktop menu and the phone sheet. All three helpers here use the
+ * words of the retention chip (privacy/privacyState.ts); pass `$_` for the language on screen.
  */
-export function dmRetentionOptions(): DmRetentionOption[] {
-	return [
-		{ value: DM_RETENTION_FOREVER, label: FOREVER_CHOICE },
-		...MESSAGE_RETENTION_PRESETS.map((value: string) => ({ value, label: presetLabel(value) }))
-	];
+export function dmRetentionOptions(t?: Translate): DmRetentionOption[] {
+	return [DM_RETENTION_FOREVER, ...MESSAGE_RETENTION_PRESETS].map((value: string) => ({ value, label: retentionFact(value || 'forever', t) ?? value }));
 }
 
 /**
  * The lifetime said as the retention chip says it (§9.2): "Kept until someone deletes them",
  * "Kept 24 hours". Never a privacy claim.
  */
-export function dmRetentionPhrase(value: string): string {
-	return value === DM_RETENTION_FOREVER ? 'Kept until someone deletes them' : `Kept ${presetLabel(value)}`;
+export function dmRetentionPhrase(value: string, t?: Translate): string {
+	return retentionLabel(value || 'forever', t) ?? value;
 }
 
 /** The control's accessible name. It starts with the visible words ("Kept 24 hours") so voice
  *  control can target what it sees (WCAG 2.5.3), then says what choosing does. */
-export function dmRetentionControlLabel(value: string): string {
-	return `${dmRetentionPhrase(value)}. Change how long new messages are kept`;
+export function dmRetentionControlLabel(value: string, t?: Translate): string {
+	const kept = dmRetentionPhrase(value, t);
+	return t ? t('dmconv.change_kept', { values: { kept } }) : `${kept}. Change how long new messages are kept`;
 }
 
 // ---------------------------------------------------------------------------- calls
