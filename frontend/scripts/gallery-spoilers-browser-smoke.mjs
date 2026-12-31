@@ -174,15 +174,15 @@ try {
 	await other.mouse.move(5, 5);
 	await picture(other, 'album');
 	await hidden.first().locator('button.item-preview').click();
-	const album = other.locator('.album-viewer-modal'), lid = album.getByRole('button', { name: 'Spoiler. Click to show it', exact: true }).first();
+	const album = other.locator('.viewer'), lid = album.getByRole('button', { name: 'Spoiler. Click to show it', exact: true }).first();
 	await loaded(lid.locator('img'));
 	const size = await lid.boundingBox();
 	assert.ok(size.width > 300 && size.height > 300, `a covered picture has the size of an open one: ${JSON.stringify(size)}`);
 	await other.waitForTimeout(400);
 	await picture(other, 'album-viewer');
 	await lid.click();
-	await album.locator('.album-viewer-stage > img').waitFor();
-	const after = await album.locator('.album-viewer-stage > img').boundingBox();
+	await album.locator('.stand > img').waitFor();
+	const after = await album.locator('.stand > img').boundingBox();
 	assert.ok(Math.abs(after.width - size.width) < 2 && Math.abs(after.height - size.height) < 2, 'nothing moves when the cover comes off');
 	await other.keyboard.press('Escape');
 	await album.waitFor({ state: 'hidden' });
