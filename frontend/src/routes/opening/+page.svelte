@@ -112,7 +112,8 @@
 
 <style>
 	.public-header {
-		flex-wrap: nowrap;
+		flex-direction: row;
+		align-items: center;
 	}
 	.language {
 		width: auto;

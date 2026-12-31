@@ -370,11 +370,9 @@ async fn an_unchanged_page_or_worker_is_not_sent_again() {
 /// `WABI_COMMUNITY_PATH`: the community is at `/test`, and `/` names no server in its title, icon or colour.
 #[tokio::test]
 async fn a_community_with_its_own_address_leaves_the_first_page_without_a_name() {
+    let brand = serde_json::json!({ "displayName": "Fort Night", "iconUrl": "/uploads/x.png", "accentColor": "#ff0055" });
     let tmp = tempfile::TempDir::new().unwrap();
-    write_policies(
-        tmp.path(),
-        serde_json::json!({ "displayName": "Fort Night", "iconUrl": "/uploads/x.png", "accentColor": "#ff0055" }),
-    );
+    write_policies(tmp.path(), brand.clone());
     let app = server_with_community_at(tmp.path(), Some("/test")).await;
     // Twice: the second answer comes out of the memory of the first.
     for _ in 0..2 {
@@ -389,8 +387,9 @@ async fn a_community_with_its_own_address_leaves_the_first_page_without_a_name()
             assert_eq!(body.contains(r##"content="#ff0055""##), named, "{path}: colour");
         }
     }
-    let app = fresh_server(tmp.path()).await;
-    let (_, _, body) = get(&app, "/").await;
+    let without = tempfile::TempDir::new().unwrap();
+    write_policies(without.path(), brand);
+    let (_, _, body) = get(&fresh_server(without.path()).await, "/").await;
     assert!(body.contains("window.__WABI_PLACE__ = /*__WABI_PLACE__*/null;"), "without the setting nothing changes");
     assert!(body.contains("<title>Fort Night</title>"));
 }
