@@ -61,6 +61,7 @@ pub mod login_guard;
 pub(crate) mod lost_renewals;
 pub mod mdns;
 pub mod media;
+pub mod meeting_knocks;
 pub mod member_ai;
 pub mod member_ai_use;
 pub mod member_ai_wake;

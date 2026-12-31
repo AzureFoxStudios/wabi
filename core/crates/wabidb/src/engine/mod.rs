@@ -1296,6 +1296,7 @@ fn build_type_registry(
     use crate::projections::owner::OwnerProjection;
     use crate::projections::payments::PaymentsProjection;
     use crate::projections::project_decisions::ProjectDecisionProjection;
+    use crate::projections::meetings::MeetingProjection;
     use crate::projections::project_handovers::ProjectHandoverProjection;
     use crate::projections::project_reviews::ProjectReviewProjection;
     use crate::projections::project_rules::ProjectRuleProjection;
@@ -1487,6 +1488,12 @@ fn build_type_registry(
             handler: Arc::new(ProjectRuleProjection),
             index_name: "project_rules",
             record_type_name: "wabidb::projections::project_rules::ProjectRuleRecord",
+        },
+        ProjectionRegistration {
+            event_types: &["meeting_saved"],
+            handler: Arc::new(MeetingProjection),
+            index_name: "meetings",
+            record_type_name: "wabidb::projections::meetings::MeetingRecord",
         },
         ProjectionRegistration {
             event_types: &[

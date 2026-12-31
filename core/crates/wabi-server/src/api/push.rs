@@ -19,7 +19,8 @@
 //! Message push for server channels is opt-in per channel: an account only
 //! wakes for channels it explicitly switched on (PUT /channels). Direct
 //! messages ride the `direct_messages` account switch (default on) and calls
-//! the `calls` switch; neither consults the channel list. The test endpoint
+//! the `calls` switch, meetings the `meetings` switch; none of them consults the
+//! channel list. The test endpoint
 //! deliberately bypasses every gate so an operator can always tell delivery
 //! apart from configuration.
 //!
@@ -255,6 +256,8 @@ struct PreferencesBody {
     direct_messages: Option<bool>,
     #[serde(default)]
     calls: Option<bool>,
+    #[serde(default)]
+    meetings: Option<bool>,
 }
 
 async fn get_preferences(
@@ -278,6 +281,9 @@ async fn put_preferences(
     }
     if let Some(value) = body.calls {
         preferences.calls = value;
+    }
+    if let Some(value) = body.meetings {
+        preferences.meetings = value;
     }
     state
         .push_store
@@ -580,6 +586,25 @@ pub fn spawn_notify(state: Arc<AppState>, user_id: i64, kind: PushKind, from: St
     tokio::spawn(async move {
         notify_user(&state, user_id, kind, &from, &channel_id).await;
     });
+}
+
+/// About a meeting the account was asked to or comes to. Without the title, which is
+/// text. A later word about the same meeting takes the place of the one before.
+pub async fn notify_about_meeting(state: &AppState, user_id: i64, meeting_id: &str, room: &str, words: &str, channel_id: &str, ttl_secs: u32) {
+    if user_id <= 0 || !state.push_store.preferences_for(user_id).await.meetings {
+        return;
+    }
+    let payload = serde_json::json!({
+        "title": if room.is_empty() { "Wabi".to_owned() } else { format!("#{room}") },
+        "body": words,
+        "icon": "/icon-192.png",
+        "tag": meeting_id,
+        "kind": "channel",
+        "wabiNav": "channel",
+        "channelId": channel_id,
+    });
+    let topic = web_push::topic_for(meeting_id);
+    send_push_to_user(state, user_id, &payload, Urgency::High, ttl_secs, Some(&topic)).await;
 }
 
 pub async fn notify_user(state: &AppState, user_id: i64, kind: PushKind, from: &str, channel_id: &str) {

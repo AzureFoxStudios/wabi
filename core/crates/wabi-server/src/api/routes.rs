@@ -62,6 +62,7 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         // Web Push: VAPID key, subscribe/unsubscribe, preferences, test
         .nest("/push", push::routes(state.clone()))
         .nest("/projects", project_tasks::routes(state.clone()))
+        .nest("/meetings", super::meetings::routes())
         .nest("/workspace", super::workspace::routes(state.clone()))
         // Forum thread & post routes
         .nest("/forum", forum::routes(state.clone()))

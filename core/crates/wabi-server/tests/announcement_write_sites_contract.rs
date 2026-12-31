@@ -23,6 +23,8 @@ enum Class {
     CheckedAfter,
     /// The room is always a Project (Planning or Lore kind).
     KindNeverAnnouncement,
+    /// Says yes, maybe or no, like a reaction: no words of one's own.
+    Answer,
     /// A helper built on `require_participation`.
     Helper,
 }
@@ -99,6 +101,9 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/lore.rs", "unlock_file", Removal, "lets go of a lock; nothing in the repository changes"),
     ("api/lore.rs", "update_repo", Contribution, "adds or changes something others in the room see"),
     ("api/member_ai_rooms.rs", "room_refusal", CheckedAfter, "puts an AI in the member list and publishes nothing; what the AI writes then meets require_contribution or require_bot_poster"),
+    ("api/meetings.rs", "answer_meeting", Answer, "whether one comes to a meeting that staff made here"),
+    ("api/meetings.rs", "create_meeting", Contribution, "adds or changes something others in the room see"),
+    ("api/meetings.rs", "to_change", ContributionHelper, "moving and cancelling, both listed through it"),
     ("api/project_runs.rs", "admission", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_runs.rs", "create", KindNeverAnnouncement, "require_project comes first"),
     ("bot_sponsor.rs", "requester_is_out", KindNeverAnnouncement, "asked for a run of a Project, whose handler has checked that it is one"),

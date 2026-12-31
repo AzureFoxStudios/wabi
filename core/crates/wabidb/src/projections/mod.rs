@@ -25,6 +25,7 @@ pub mod handler;
 pub mod incidents;
 pub mod layouts;
 pub mod lore;
+pub mod meetings;
 pub mod messages;
 pub mod message_lookup;
 pub mod noop;

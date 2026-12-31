@@ -47,6 +47,7 @@ pub mod lore_backup;
 pub mod livekit_removal;
 pub mod media;
 pub mod media_permissions;
+pub mod meetings;
 pub(crate) mod voice_policy;
 pub(crate) mod voice_self_state;
 pub(crate) mod media_node_catalog;

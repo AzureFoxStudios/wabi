@@ -2005,6 +2005,55 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/meetings",
+   "handler": "list_meetings_everywhere",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/meetings/{channel_id}",
+   "handler": "list_meetings",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/meetings/{channel_id}",
+   "handler": "create_meeting",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/meetings/{channel_id}/people",
+   "handler": "list_people_to_ask",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/meetings/{channel_id}/{meeting_id}",
+   "handler": "change_meeting",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/meetings/{channel_id}/{meeting_id}/answer",
+   "handler": "answer_meeting",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/meetings/{channel_id}/{meeting_id}/cancel",
+   "handler": "cancel_meeting",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/messages",
    "handler": "send_message",

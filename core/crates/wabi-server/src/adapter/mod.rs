@@ -38,6 +38,7 @@ pub mod album_items;
 pub mod album_order;
 pub(crate) mod game_profiles;
 mod group_commands;
+pub(crate) mod meetings;
 mod message_writes;
 mod messages_page;
 pub(crate) mod project_decisions;
@@ -62,6 +63,10 @@ pub struct WdbAdapter {
     roster_revision: AtomicU64,
     pub(crate) project_run_write: tokio::sync::Mutex<()>,
     project_task_write: tokio::sync::Mutex<()>,
+    meeting_write: tokio::sync::Mutex<()>,
+    /// Goes up with every saved meeting; `meetings_now` is what was read at one of its values.
+    meetings_saved: AtomicU64,
+    meetings_now: std::sync::Mutex<Option<(u64, Arc<Vec<wabidb::projections::meetings::MeetingRecord>>)>>,
     wiki_write: tokio::sync::Mutex<()>,
     /// Edit, delete and pin each read a message record and write it back
     /// whole; without this one of two at the same moment would undo the other.
@@ -216,6 +221,9 @@ impl WdbAdapter {
             roster_revision: AtomicU64::new(0),
             project_run_write: tokio::sync::Mutex::new(()),
             project_task_write: tokio::sync::Mutex::new(()),
+            meeting_write: tokio::sync::Mutex::new(()),
+            meetings_saved: AtomicU64::new(0),
+            meetings_now: Default::default(),
             wiki_write: tokio::sync::Mutex::new(()),
             message_rewrite: tokio::sync::Mutex::new(()),
             pin_lists: Default::default(),

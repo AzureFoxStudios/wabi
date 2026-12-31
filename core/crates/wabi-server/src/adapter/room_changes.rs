@@ -1,5 +1,5 @@
-//! Tells the realtime layer that a room's forum, wiki, gallery or cards
-//! changed. Every way to write these (a person, a bot, an AI connection, a
+//! Tells the realtime layer that a room's forum, wiki, gallery, cards or
+//! meetings changed. Every way to write these (a person, a bot, an AI connection, a
 //! Project worker) commits through this adapter, so this is the one place that
 //! sees them all, and it sees only what was really saved.
 use tokio::sync::mpsc;
@@ -13,6 +13,7 @@ pub enum RoomChangeKind {
     Wiki,
     Gallery,
     Tasks,
+    Meetings,
 }
 
 impl RoomChangeKind {
@@ -22,6 +23,7 @@ impl RoomChangeKind {
             Self::Wiki => "wiki",
             Self::Gallery => "gallery",
             Self::Tasks => "tasks",
+            Self::Meetings => "meetings",
         }
     }
 
@@ -51,6 +53,7 @@ impl RoomChangeKind {
             | "gallery_feedback_deleted" => Self::Gallery,
             // Agreeing on something can also settle the question on a card.
             "project_task_created" | "project_task_updated" | "project_decision_saved" | "project_review_saved" | "project_handover_saved" | "project_rule_saved" => Self::Tasks,
+            "meeting_saved" => Self::Meetings,
             _ => return None,
         })
     }
