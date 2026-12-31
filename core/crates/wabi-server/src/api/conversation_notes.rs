@@ -11,6 +11,10 @@ use crate::{auth_extractor::AuthUser, error::{AppError, Result}, state::AppState
 
 const MAX_NOTES_PER_ROOM: usize = 100;
 const MAX_CONTENT_BYTES: usize = 64 * 1024;
+/// All notes of an account in all its conversations: the store is one file, read whole.
+const MAX_BYTES_OF_AN_AUTHOR: usize = 10 * 1024 * 1024;
+const NOTES_FULL: AppError = AppError::TooMuch { status: axum::http::StatusCode::BAD_REQUEST, code: "notes_full",
+    message: "Your shared notes take up 10 MB. Delete some of them first" };
 const UNAVAILABLE: &str = "Shared notes could not be read. Changes are paused until the note store is restored.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +56,12 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/{channel_id}", get(list_notes).post(create_note))
         .route("/{channel_id}/{note_id}", axum::routing::put(update_note).delete(delete_note))
         .with_state(state)
+}
+
+/// `before` is what the note takes until now: making one shorter is always fine.
+fn require_room_for(data: &NoteStore, author: i64, bytes: usize, before: usize) -> Result<()> {
+    let theirs: usize = data.notes.iter().filter(|note| note.author_user_id == author).map(|note| note.content.len()).sum();
+    if bytes > before && theirs - before + bytes > MAX_BYTES_OF_AN_AUTHOR { Err(NOTES_FULL) } else { Ok(()) }
 }
 
 fn disk_lock() -> &'static Mutex<()> {
@@ -179,6 +189,7 @@ async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(ch
     let _policy = state.retention_policy_lock.read().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
     crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+    crate::writing_limits::admit_card(&state, auth.user_id, input.content.len()).await?;
     let now = state.wdb.now_in(&channel_id) / 1000;
     let note = ConversationNote {
         id: format!("note-{}", uuid::Uuid::new_v4()), channel_id: channel_id.clone(),
@@ -189,6 +200,7 @@ async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(ch
         if data.notes.iter().filter(|item| item.channel_id == channel_id).count() >= MAX_NOTES_PER_ROOM {
             return Err(AppError::BadRequest("This conversation has reached its shared note limit".into()));
         }
+        require_room_for(data, auth.user_id, note.content.len(), 0)?;
         data.notes.push(note.clone());
         Ok(())
     })?;
@@ -206,11 +218,15 @@ async fn update_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((c
     let _policy = state.retention_policy_lock.read().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
     crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+    crate::writing_limits::admit_card(&state, auth.user_id, input.content.len()).await?;
     let note = mutate_store(&state.config.data_dir, |data| {
+        let before = data.notes.iter().find(|item| item.id == note_id && item.author_user_id == auth.user_id).map_or(0, |note| note.content.len());
+        let room = require_room_for(data, auth.user_id, input.content.len(), before);
         let note = data.notes.iter_mut().find(|item| item.channel_id == channel_id && item.id == note_id && item.created_at >= since)
             .ok_or_else(|| AppError::NotFound("Shared note not found".into()))?;
         if note.author_user_id != auth.user_id { return Err(AppError::Forbidden("Only the author can edit this shared note".into())); }
         if note.revision != expected_revision { return Err(AppError::Conflict("This note changed on another device. Reload it before editing.".into())); }
+        room?;
         note.content = input.content;
         note.encrypted = encrypted;
         note.updated_at = chrono::Utc::now().timestamp_millis();

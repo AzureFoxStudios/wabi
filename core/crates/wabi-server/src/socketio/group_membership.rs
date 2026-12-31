@@ -205,6 +205,12 @@ async fn create_group_admitted(
             if group_revision(state, &id)? != 0 {
                 return Err(("CONFLICT", "This group was already retired"));
             }
+            crate::writing_limits::admit_group(&state.app, actor as i64, members.len())
+                .await
+                .map_err(|error| match error {
+                    crate::error::AppError::TooMuch { code, message, .. } => (code, message),
+                    _ => ("UNAVAILABLE", "Group unavailable"),
+                })?;
             crate::api::e2ee::mark_new_room_pending(&state.app.config.data_dir, &id)
                 .map_err(|_| ("UNAVAILABLE", "Could not prepare private group encryption"))?;
             state

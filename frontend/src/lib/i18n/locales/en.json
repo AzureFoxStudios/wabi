@@ -12212,6 +12212,7 @@
     "settings_too_long": "Your settings take up too much room. Remove a layout or a theme of your own.",
     "too_much_written": "You have written or drawn a great deal in the last hour. Wait a while, then save again.",
     "too_many_reviews": "This room already has marks on 1,000 drawings. It can’t keep more.",
+    "notes_full": "Your shared notes take up 10 MB. Delete some of them first.",
     "file_name_too_long": "A file name can have at most 255 characters. Give the file a shorter one, then send it again.",
     "too_many_uploads": "You have 1,000 unfinished uploads. Finish some of them, or wait: each is cleared a day after its last bytes.",
     "server_full": "This server has no room left for this. Tell whoever runs it."

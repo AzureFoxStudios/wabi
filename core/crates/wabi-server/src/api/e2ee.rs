@@ -25,6 +25,9 @@ pub const MESSAGE_PREFIX: &str = "wabi-e2ee-v1:";
 const MAX_DEVICES_PER_USER: usize = 8;
 const MAX_KEY_FIELD: usize = 4096;
 const MAX_WRAPPED_KEY: usize = 8192;
+/// Everybody who sends a message reads this list, and a removed device stays in it, because its
+/// key still checks old messages.
+const NEW_DEVICES_AN_HOUR: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,16 +149,44 @@ fn store_path(data_dir: &str) -> PathBuf {
 
 const REGISTRY_UNAVAILABLE: &str = "Encryption state could not be read. Sending and key changes are paused; ask the operator to restore the encryption registry.";
 
-fn read_unlocked(data_dir: &str) -> Result<E2eeData> {
-    match std::fs::read(store_path(data_dir)) {
-        Ok(bytes) => crate::sidecar_store::from_object(&bytes)
-            .map_err(|_| AppError::Internal(REGISTRY_UNAVAILABLE.into())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(E2eeData::default()),
-        Err(_) => Err(AppError::Internal(REGISTRY_UNAVAILABLE.into())),
-    }
+/// Which file was read: when it was changed, its length and its number on the disk.
+type Stamp = (std::time::SystemTime, u64, u64);
+
+fn stamp(path: &std::path::Path) -> std::io::Result<Stamp> {
+    let file = std::fs::metadata(path)?;
+    #[cfg(unix)]
+    let number = std::os::unix::fs::MetadataExt::ino(&file);
+    #[cfg(not(unix))]
+    let number = 0;
+    Ok((file.modified()?, file.len(), number))
 }
 
-fn read_data(data_dir: &str) -> Result<E2eeData> {
+/// What the file says, as it was read last. It is asked for with every message and read again
+/// when the file is another one. Only used with `disk_lock` held.
+static LAST_READ: Mutex<Option<(PathBuf, Stamp, Arc<E2eeData>)>> = Mutex::new(None);
+
+fn read_unlocked(data_dir: &str) -> Result<Arc<E2eeData>> {
+    let path = store_path(data_dir);
+    let mut last = LAST_READ.lock().unwrap_or_else(|p| p.into_inner());
+    let now = stamp(&path).ok();
+    if let (Some((read, then, data)), Some(now)) = (&*last, &now) {
+        if *read == path && then == now {
+            return Ok(data.clone());
+        }
+    }
+    let data: Arc<E2eeData> = match std::fs::read(&path) {
+        Ok(bytes) => Arc::new(crate::sidecar_store::from_object(&bytes)
+            .map_err(|_| AppError::Internal(REGISTRY_UNAVAILABLE.into()))?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Arc::default()),
+        Err(_) => return Err(AppError::Internal(REGISTRY_UNAVAILABLE.into())),
+    };
+    if let Some(now) = now {
+        *last = Some((path, now, data.clone()));
+    }
+    Ok(data)
+}
+
+fn read_data(data_dir: &str) -> Result<Arc<E2eeData>> {
     let _guard = disk_lock().lock().unwrap_or_else(|p| p.into_inner());
     read_unlocked(data_dir)
 }
@@ -260,7 +291,7 @@ fn write_unlocked(data_dir: &str, data: &E2eeData) -> anyhow::Result<()> {
 
 fn mutate_data<T>(data_dir: &str, f: impl FnOnce(&mut E2eeData) -> Result<T>) -> Result<T> {
     let _guard = disk_lock().lock().unwrap_or_else(|p| p.into_inner());
-    let mut data = read_unlocked(data_dir)?;
+    let mut data = E2eeData::clone(&*read_unlocked(data_dir)?);
     let out = f(&mut data)?;
     write_unlocked(data_dir, &data)
         .map_err(|e| AppError::Internal(format!("persist E2EE state: {e}")))?;
@@ -360,7 +391,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 async fn list_my_devices(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
     if auth.is_guest { return Err(AppError::Forbidden("Guests cannot register E2EE devices".into())); }
     let data = read_data(&state.config.data_dir)?;
-    let devices: Vec<_> = data.devices.into_iter().filter(|d| d.user_id == auth.user_id).collect();
+    let devices: Vec<_> = data.devices.iter().filter(|d| d.user_id == auth.user_id).collect();
     Ok(Json(json!({ "devices": devices })))
 }
 
@@ -410,6 +441,12 @@ async fn register_device(
         let active_count = data.devices.iter().filter(|d| d.user_id == auth.user_id && d.revoked_at.is_none()).count();
         if active_count >= MAX_DEVICES_PER_USER {
             return Err(AppError::BadRequest(format!("E2EE devices are limited to {MAX_DEVICES_PER_USER} active devices per account")));
+        }
+        let hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
+        let new = data.devices.iter().filter(|d| d.user_id == auth.user_id
+            && chrono::DateTime::parse_from_rfc3339(&d.created_at).is_ok_and(|at| at > hour_ago)).count();
+        if new >= NEW_DEVICES_AN_HOUR {
+            return Err(AppError::BadRequest(format!("An account can add {NEW_DEVICES_AN_HOUR} E2EE devices in an hour. Wait a while, then try again")));
         }
         let bundle = DeviceBundle {
             user_id: auth.user_id,
@@ -692,6 +729,8 @@ async fn set_room(
     if requested_revision != current_revision {
         return Err(AppError::Conflict("Conversation membership changed. Refresh participants and rekey before sending encrypted messages.".into()));
     }
+    let keys: usize = input.envelopes.iter().map(|e| e.ephemeral_public_key.len() + e.salt.len() + e.iv.len() + e.ciphertext.len() + e.signature.len()).sum();
+    crate::writing_limits::admit_message(&state, auth.user_id, keys).await?;
     let now = chrono::Utc::now().to_rfc3339();
     let (people, ai_accounts) = split_ai_accounts(&state, &members).await;
     let room = mutate_data(&state.config.data_dir, |data| {
@@ -1027,6 +1066,23 @@ mod registry_tests {
             assert!(!invoked);
             assert_eq!(std::fs::read(store_path(dir)).unwrap(), invalid);
         }
+    }
+
+    #[test]
+    fn the_registry_is_read_again_only_when_the_file_is_another_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path().to_str().unwrap();
+        mark_new_room_pending(dir, "dm-one").unwrap();
+        // Tests beside this one have registries of their own.
+        assert!((0..1_000).any(|_| Arc::ptr_eq(&read_data(dir).unwrap(), &read_data(dir).unwrap())));
+        let before = std::fs::read(store_path(dir)).unwrap();
+        mark_new_room_pending(dir, "dm-two").unwrap();
+        assert_eq!(read_data(dir).unwrap().new_room_policies.len(), 2);
+        // An operator puts an older file back.
+        std::fs::write(store_path(dir), before).unwrap();
+        assert_eq!(read_data(dir).unwrap().new_room_policies.len(), 1);
+        std::fs::remove_file(store_path(dir)).unwrap();
+        assert!(read_data(dir).unwrap().new_room_policies.is_empty());
     }
 
     #[test]

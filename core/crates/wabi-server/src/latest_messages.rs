@@ -1,6 +1,7 @@
 //! How much memory the latest messages of the rooms take (`AppState::session_messages`): so many
 //! bytes for one room, and so many for all. The oldest go first, as they do when a room has more
-//! of them than it keeps. A stored message is read from the database then.
+//! of them than it keeps. A stored message is read from the database then. One of a live room is
+//! kept nowhere else, so stored ones give way first when all rooms together have too many.
 
 use std::{collections::HashMap, sync::{Mutex, PoisonError}};
 
@@ -41,10 +42,16 @@ impl LatestBytes {
             *bytes > 0
         });
         while held.values().sum::<usize>() > all / 4 * 3 {
-            let Some((room, bytes)) = held.iter_mut().max_by_key(|(_, bytes)| **bytes) else { break };
+            let live = |room: &String| rooms.get(room).and_then(|messages| messages.first()).is_some_and(only_here);
+            let Some((room, bytes)) = held.iter_mut().filter(|(_, bytes)| **bytes > 0).max_by_key(|(room, bytes)| (!live(room), **bytes)) else { break };
             *bytes = rooms.get_mut(room).map_or(0, |messages| keep_newest(messages, *bytes / 2));
         }
     }
+}
+
+/// A message of a room that stores none.
+fn only_here(message: &Value) -> bool {
+    message.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with("live_"))
 }
 
 /// Drop the oldest until the rest takes no more than `most`; what it takes.
@@ -101,6 +108,25 @@ mod tests {
             assert!(weigh(&rooms) <= 300_000);
         }
         assert_eq!(rooms["quiet"].len(), 10);
+    }
+
+    #[test]
+    fn rooms_whose_messages_are_stored_give_first() {
+        let (held, mut rooms) = (LatestBytes::default(), Rooms::new());
+        for n in 0..5_000 {
+            for (room, id) in [("live", format!("live_{n}")), ("stored-a", n.to_string()), ("stored-b", n.to_string())] {
+                if room == "live" && n >= 90 {
+                    continue;
+                }
+                let message = json!({ "id": id, "text": "a".repeat(1_000) });
+                let bytes = message.bytes();
+                rooms.entry(room.into()).or_default().push(message);
+                held.keep_below(&mut rooms, room, bytes, 200_000, 300_000);
+                assert!(weigh(&rooms) <= 300_000);
+            }
+        }
+        assert_eq!(rooms["live"].len(), 90);
+        assert!(rooms["stored-a"].len() + rooms["stored-b"].len() > 20);
     }
 
     #[test]

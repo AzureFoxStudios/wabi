@@ -47,6 +47,10 @@ const LEAST_BYTES: usize = 10_000;
 /// A message, a picture in an album or a signal in a call keeps no old versions, and somebody adds hundreds at once.
 const LEAST_BYTES_OF_AN_ENTRY: usize = 500;
 
+/// So a few hundred new groups an hour.
+const GROUP_BYTES: usize = 40_000;
+const GROUP_MEMBER_BYTES: usize = 1_000;
+
 const LONG_TITLE: AppError = too_long("title_too_long", "A title, address or tag can have at most 300 characters");
 const MANY_TAGS: AppError = too_long("too_many_tags", "A post can have at most 100 tags");
 const LONG_BODY: AppError = too_long("body_too_long", "A page or post can have at most 200,000 characters. Divide it into several");
@@ -218,6 +222,11 @@ pub async fn admit_message(state: &AppState, account: i64, bytes: usize) -> Resu
     } else {
         Err(ENOUGH)
     }
+}
+
+/// A new group stays in memory with everybody in it.
+pub async fn admit_group(state: &AppState, account: i64, members: usize) -> Result<()> {
+    admit_bytes(state, account, GROUP_BYTES + members * GROUP_MEMBER_BYTES).await
 }
 
 /// Count what was only known once it was stored. The next write of this account may be refused for it.
