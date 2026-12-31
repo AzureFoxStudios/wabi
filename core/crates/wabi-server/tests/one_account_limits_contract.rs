@@ -669,7 +669,7 @@ async fn shared_documents_take_in_so_much_in_an_hour() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     // A folder of large files later.
     admit_document(&s.state, s.anna as i64, 99_999_000).await.unwrap();
-    while admit_document(&s.state, s.anna as i64, 10).await.is_ok() {}
+    for _ in 0..200 { let _ = admit_document(&s.state, s.anna as i64, 10).await; }
     refused(make(s.anna, uuid::Uuid::new_v4()).await, StatusCode::TOO_MANY_REQUESTS, "too_much_written", HOUR);
     // What is there opens, also when it is sent again, and nobody else waits.
     assert_eq!(make(s.anna, first).await.0, StatusCode::OK);
