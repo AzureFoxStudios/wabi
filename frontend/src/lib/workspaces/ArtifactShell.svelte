@@ -86,13 +86,13 @@
 	const trouble = $derived($sessionState.trouble);
 	const troubleTitle = $derived(trouble ? $_(`office.trouble.${trouble}.title`, { values: { file } }) : '');
 
-	let shareOpen = $state(false), error = $state(''), busy = $state(false), reviewOpen = $state(false), recoveryOpen = $state(false);
+	let shareOpen = $state(false), error = $state(''), unexplained = $state(false), busy = $state(false), reviewOpen = $state(false), recoveryOpen = $state(false);
 	let moreAnchor = $state<HTMLElement | null>(null), moreOpen = $state(false);
 	let handoff = $state<ArtifactHandoff>();
 	let mode = $state<'snapshot' | 'live'>(initialShare || 'live'), recipient = $state(''), recipientRole = $state<Role>('editor');
 	let grants = $state<Record<string, Role>>({}), channelId = $state(''), channelRole = $state<Role>('viewer'), accessRevision = $state(0);
 	let openedInitial = false, alive = true;
-	let comment = $state(''), proposal = $state(''), suggestion = $state(false), wordingStart = $state<string | null>(null), wordingClash = $state(false), reviewAnchor = $state<string | null>(null), replyTo = $state<string | null>(null);
+	let comment = $state(''), proposal = $state(''), suggestion = $state(false), wordingStart = $state<string | null>(null), wordingClash = $state<false | 'place' | 'unknown'>(false), reviewAnchor = $state<string | null>(null), replyTo = $state<string | null>(null);
 	let reviewId: string = crypto.randomUUID();
 	let draftId = $state('review:' + crypto.randomUUID());
 
@@ -118,9 +118,11 @@
 		if (busy) return;
 		busy = true;
 		error = '';
-		try { await fn(); } catch (e) { if (alive) error = say(e); }
+		try { await fn(); } catch (e) { if (alive) stop(e); }
 		finally { if (alive) busy = false; }
 	}
+	/** A sentence of our own says what to do next. After anything else it helps to hear that nothing is lost. */
+	function stop(e: unknown) { unexplained = !(e instanceof Said); error = say(e); }
 	function say(e: unknown): string {
 		// What the session itself ran into has its own words in the notice.
 		if (e === $sessionState.error) return '';
@@ -234,7 +236,7 @@
 	function stageReview() {
 		try {
 			session.stageDraft(draftId, { kind: 'review', text: comment, context: { proposal, suggestion, ...(suggestion && wordingStart !== null ? { wordingStart, wordingClash } : {}), reviewId, anchor: reviewAnchor, parentId: replyTo }, updatedAt: Date.now() });
-		} catch (e) { error = say(e); }
+		} catch (e) { stop(e); }
 	}
 	function changeComment(value: string) {
 		if (!comment && !proposal && !replyTo) reviewAnchor = selectionAnchor;
@@ -262,13 +264,19 @@
 		// Both in one step: the wording and its number belong to the same text.
 		const now = session.body.toString(), sequence = session.record.meta?.sequence ?? 0;
 		if (now === wordingStart) return sequence;
-		const both = wordingStart === null ? { text: proposal, clash: true } : together(wordingStart, proposal, now);
+		const both = wordingStart === null ? { text: proposal, clash: 'unknown' as const } : together(wordingStart, proposal, now);
 		if (!both.clash && both.text !== proposal) note($_('office.comments.caught_up'));
 		proposal = both.text;
 		wordingStart = now;
 		wordingClash = both.clash;
 		stageReview();
 		return both.clash ? null : sequence;
+	}
+	/** What is on its way must not change under it. Everything else that runs leaves the box alone. */
+	let sending = $state(false);
+	async function sendIt() {
+		sending = true;
+		try { await addReview(); } finally { sending = false; }
 	}
 	async function addReview() {
 		// They have seen what stands there now, and press again.
@@ -297,8 +305,10 @@
 		await session.flush();
 		await session.review({ action: 'add', id: sent.id, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: sequence } : {}) });
 		const there = session.record.reviews.find((item) => item.id === sent.id);
-		if (alive && there && (there.body !== sent.body || there.proposal !== sent.proposal)) {
+		if (there && (there.body !== sent.body || there.proposal !== sent.proposal)) {
 			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
+			// Whoever has left by now finds it in the private drafts.
+			if (!alive) return;
 			reviewId = crypto.randomUUID();
 			stageReview();
 			await session.flush();
@@ -314,13 +324,13 @@
 		catch (e) { throw e instanceof WorkspaceError && e.status === 409 ? new Said($_('office.comments.outdated')) : e; }
 	}
 	function restoreReview(id: string, draft: PrivateDraft) {
-		if (comment || proposal) { error = $_('office.drafts.one_at_a_time'); return; }
+		if (comment || proposal) { stop(new Said($_('office.drafts.one_at_a_time'))); return; }
 		draftId = id;
 		comment = draft.text;
 		proposal = typeof draft.context.proposal === 'string' ? draft.context.proposal : '';
 		suggestion = draft.context.suggestion === true;
 		wordingStart = typeof draft.context.wordingStart === 'string' ? draft.context.wordingStart : null;
-		wordingClash = draft.context.wordingClash === true;
+		wordingClash = draft.context.wordingClash === 'unknown' ? 'unknown' : draft.context.wordingClash ? 'place' : false;
 		reviewId = typeof draft.context.reviewId === 'string' ? draft.context.reviewId : crypto.randomUUID();
 		reviewAnchor = typeof draft.context.anchor === 'string' ? draft.context.anchor : null;
 		replyTo = typeof draft.context.parentId === 'string' ? draft.context.parentId : null;
@@ -328,7 +338,7 @@
 		recoveryOpen = false;
 	}
 	function reply(item: Review) {
-		if (comment || proposal) { error = $_('office.drafts.before_reply'); return; }
+		if (comment || proposal) { stop(new Said($_('office.drafts.before_reply'))); return; }
 		replyTo = item.id;
 		reviewAnchor = item.anchor;
 		reviewOpen = true;
@@ -490,10 +500,13 @@
 <section class="wabi-workspace" aria-label={$_('office.frame.tool_editor', { values: { tool: toolName } })} bind:this={root}>
 	{#if error || trouble}
 		<Notice class="workspace-notice" tone={!error && trouble === 'later' ? 'warn' : 'danger'} title={error || troubleTitle} error={error ? undefined : $sessionState.error}
-			text={error ? $_('office.trouble.kept') : trouble === 'refused' && cause ? cause : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
+			ondismiss={error ? () => (error = '') : undefined} dismissLabel={$_('common.dismiss')}
+			text={error ? (unexplained || trouble ? $_('office.trouble.kept') : undefined) : trouble === 'refused' && cause ? cause : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
 			{#snippet actions()}
-				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>{$_('common.retry')}</button>
-				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>{$_('office.trouble.export')}</button>
+				{#if trouble || unexplained}
+					<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>{$_('common.retry')}</button>
+					<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>{$_('office.trouble.export')}</button>
+				{/if}
 			{/snippet}
 		</Notice>
 	{:else if frozen}
@@ -533,27 +546,27 @@
 				{#if $sessionState.meta?.role !== 'viewer'}
 					<div class="workspace-reviews__composer">
 						{#if replyTo}
-							<p class="workspace-reviews__context">{$_('office.comments.reply_to', { values: { name: recipientName(String($sessionState.reviews.find((item) => item.id === replyTo)?.authorUserId || '')) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => { replyTo = null; stageReview(); }}>{$_('office.comments.new_thread')}</button></p>
+							<p class="workspace-reviews__context">{$_('office.comments.reply_to', { values: { name: recipientName(String($sessionState.reviews.find((item) => item.id === replyTo)?.authorUserId || '')) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={sending} onclick={() => { replyTo = null; stageReview(); }}>{$_('office.comments.new_thread')}</button></p>
 						{/if}
 						{#if reviewAnchor}
-							<p class="workspace-reviews__context">{$_('office.comments.on', { values: { place: placeName(describeAnchor(session.doc, reviewAnchor)) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!!replyTo} onclick={() => { reviewAnchor = null; stageReview(); }}>{$_('office.comments.whole')}</button></p>
+							<p class="workspace-reviews__context">{$_('office.comments.on', { values: { place: placeName(describeAnchor(session.doc, reviewAnchor)) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!!replyTo || sending} onclick={() => { reviewAnchor = null; stageReview(); }}>{$_('office.comments.whole')}</button></p>
 						{/if}
-						<textarea class="w-field workspace-reviews__field" aria-label={$_('office.comments.field')} value={comment} readonly={busy} oninput={(event) => changeComment(event.currentTarget.value)} maxlength="8192" placeholder={$_('office.comments.placeholder')}></textarea>
+						<textarea class="w-field workspace-reviews__field" aria-label={$_('office.comments.field')} value={comment} readonly={sending} oninput={(event) => changeComment(event.currentTarget.value)} maxlength="8192" placeholder={$_('office.comments.placeholder')}></textarea>
 						{#if session.record.kind === 'document'}
-							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={suggestion} onclick={prepareSuggestion}>{suggestion ? $_('office.comments.no_suggestion') : $_('office.comments.suggest')}</button>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={suggestion} disabled={sending} onclick={prepareSuggestion}>{suggestion ? $_('office.comments.no_suggestion') : $_('office.comments.suggest')}</button>
 						{/if}
 						{#if suggestion}
 							<p class="workspace-reviews__hint">{$_('office.comments.suggest_hint')}</p>
-							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={busy} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
+							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={sending} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
-						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_('office.comments.clash')}</p>{/if}
+						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_(wordingClash === 'unknown' ? 'office.comments.clash_unknown' : 'office.comments.clash')}</p>{/if}
 						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{$_('office.comments.full', { values: { max: MOST_COMMENTS } })}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(clearComposer)}>{$_('office.comments.discard')}</button>
 							{/if}
-							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || full || (!comment.trim() && !suggestion)} onclick={() => run(addReview)}>{wordingClash ? $_('office.comments.send_anyway') : $_('office.comments.send')}</button>
+							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || full || (!comment.trim() && !suggestion)} onclick={() => run(sendIt)}>{wordingClash ? $_('office.comments.send_anyway') : $_('office.comments.send')}</button>
 						</div>
 					</div>
 				{/if}

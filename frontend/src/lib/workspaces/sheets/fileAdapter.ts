@@ -226,7 +226,7 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 		return safe;
 	});
 	// A formula Wabi keeps as text says what was there when it came. It doesn't know about moved cells, and one that names a sheet not about other names.
-	const otherNames = source.sheets.some((sheet, i) => sheet.name !== safeNames[i]), outdated = (version?: CellVersion) => !!source.moved || (otherNames && !!version?.input.includes('!'));
+	const otherNames = !!source.renamed || source.sheets.some((sheet, i) => sheet.name !== safeNames[i]), outdated = (version?: CellVersion) => !!source.moved || (otherNames && !!version?.input.includes('!'));
 	const book: FileBook = { ...source, sheets: source.sheets.map((sheet, i) => ({ ...sheet, name: safeNames[i] })) }, looks = new LookSheet(), numbers: Map<string, number>[] = [], rules: string[] = [];
 	const texts: string[] = [], results: string[] = [], formats: string[] = [], hidden = new Marks(), fills = filledBlocks(calculated);
 	let left: Loss[] = [];

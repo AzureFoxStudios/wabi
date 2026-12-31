@@ -52,16 +52,19 @@ export function newSheet(data:Y.Map<unknown>,name:string,origin:unknown):string{
         const spare=sheets(data).size>=20?[...sheets(data)].find(([,sheet])=>sheet.get('removed')===true&&neverUsed(sheet)):undefined;
         if(spare){made={id:spare[0],sheet:spare[1]};made.sheet.set('name',name.trim().slice(0,100)||'Sheet');made.sheet.set('position',Math.max(0,...orderedSheets(data).map(item=>Number(item.value.get('position'))||0))+1);}
         else{made=addSheet(data,name);made.sheet.set('removed',true);}
+        // The name of a sheet that is gone: a formula in a text would mean this one now.
+        const again=[...sheets(data)].some(([id,sheet])=>id!==made.id&&sheet.get('removed')===true&&String(sheet.get('name')).toLocaleLowerCase()===String(made.sheet.get('name')).toLocaleLowerCase());
+        if(again&&namedInText(data))structure(made.sheet,'rename')();
     });
     data.doc!.transact(()=>{keepLast(data);made.sheet.set('removed',false);},origin);
     return made.id;
 }
+/** Formulas of a file that are only a text here go on naming the sheets as they were called. */
+const namedInText=(data:Y.Map<unknown>)=>orderedSheets(data).some(({value})=>[...map<CellVersion>(value,'ops').values()].some(op=>!op.expression&&op.input.startsWith('=')&&op.input.includes('!')));
 export function renameSheet(data:Y.Map<unknown>,id:string,name:string,origin:unknown){
     const sheet=activeSheet(data,id),title=name.trim().slice(0,100);if(!title)throw new Told('office.sheets.sheet_needs_name');
     if(orderedSheets(data).some(item=>item.id!==id&&String(item.value.get('name')).toLocaleLowerCase()===title.toLocaleLowerCase()))throw new Told('office.sheets.sheet_name_taken');
-    // A formula of a file that is only a text here goes on naming the sheet as it was called.
-    const kept=title!==sheet.get('name')&&orderedSheets(data).some(({value})=>[...map<CellVersion>(value,'ops').values()].some(op=>!op.expression&&op.input.startsWith('=')&&op.input.includes('!')));
-    const record=kept?structure(sheet,'rename'):null;data.doc!.transact(()=>{sheet.set('name',title);record?.();},origin);
+    const record=title!==sheet.get('name')&&namedInText(data)?structure(sheet,'rename'):null;data.doc!.transact(()=>{sheet.set('name',title);record?.();},origin);
 }
 export function reorderSheet(data:Y.Map<unknown>,id:string,direction:-1|1,origin:unknown){
     const list=orderedSheets(data),index=list.findIndex(item=>item.id===id),other=list[index+direction];if(index<0||!other)return;

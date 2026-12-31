@@ -97,6 +97,17 @@ try {
 	}
 	await everywhere(b, 'watching', (language) => b.getByText(words[language].audience_ws.post, { exact: true }).first().waitFor());
 	console.log('- two questions one after the other');
+	await everywhere(b, 'arrived', async (language) => {
+		const box = b.getByLabel(words[language].audience_ws.question, { exact: true }), post = b.getByRole('button', { name: words[language].audience_ws.post, exact: true }).first();
+		await b.route(/\/presentations\/[^/]+\/questions$/, async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+		await box.fill(`Who has a sawe? ${language}`); await post.click();
+		await b.getByText(words[language].audience_ws.question_failed).first().waitFor();
+		await box.fill(`Who has a saw? ${language}`); await post.click();
+		await b.getByText(words[language].audience_ws.earlier_arrived).first().waitFor();
+		assert.equal(await box.inputValue(), `Who has a saw? ${language}`, 'the corrected question is still there');
+	});
+	await b.getByLabel(words.en.audience_ws.question, { exact: true }).fill('');
+	console.log('- a question whose answer got lost arrives once, and the corrected one is kept');
 
 	// ---- Whoever has the slides leaves ----
 	await press(o, 'More options');
@@ -106,6 +117,29 @@ try {
 	await o.getByRole('dialog').getByRole('button', { name: 'Pass control', exact: true }).click();
 	await b.getByRole('button', { name: 'End presentation', exact: true }).waitFor();
 	await everywhere(b, 'presenter', (language) => b.getByText(words[language].audience_ws.no_notes, { exact: true }).waitFor());
+	// Somebody takes away the right to write here in the middle of it.
+	const silent = async (route) => { const response = await route.fetch(), body = await response.json(); await route.fulfill({ response, json: body && 'mayAsk' in body ? { ...body, mayAsk: false } : body }); };
+	const itsAddress = new RegExp(`/api/workspace/presentations/${room}`);
+	await b.route(itsAddress, silent);
+	await everywhere(b, 'cannot-write', (language) => b.getByText(words[language].audience_ws.cannot_write, { exact: true }).waitFor({ timeout: 30_000 }));
+	await b.unroute(itsAddress, silent);
+	// The server does it, but the answer gets lost. Nobody may read that the others don't see it.
+	const answers = new RegExp(`/api/workspace/presentations/${room}\\?edition`);
+	await b.route(answers, async (route) => { if (route.request().method() !== 'POST') return route.fallback(); await route.fetch(); await route.abort(); }, { times: 40 });
+	await press(b, 'Previous slide');
+	await heading(b, 'Beds'); await heading(o, 'Beds');
+	await b.unroute(answers);
+	await b.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor({ state: 'detached' });
+	assert.equal(await b.getByText(words.en.audience_ws.command_failed, { exact: true }).count(), 0);
+	await press(b, 'Next slide'); await heading(o, 'Water');
+	console.log('- a click whose answer got lost');
+	// Twenty seconds without a line: the server pauses, and the presenter reads how to go on.
+	await b.context().setOffline(true); await b.waitForTimeout(20_000); await b.context().setOffline(false);
+	await everywhere(b, 'was-away', (language) => b.getByText(words[language].audience_ws.was_away, { exact: true }).waitFor({ timeout: 30_000 }));
+	await b.getByRole('button', { name: words.en.audience_ws.go_on, exact: true }).click();
+	await b.getByText(words.en.audience_ws.was_away, { exact: true }).waitFor({ state: 'detached' });
+	await press(b, 'Previous slide'); await heading(o, 'Beds'); await press(b, 'Next slide'); await heading(o, 'Water');
+	console.log('- the presenter comes back after a lost line and goes on');
 	await b.close();
 	await o.getByText(words.en.audience_ws.gone_title, { exact: true }).waitFor({ timeout: 45_000 });
 	await everywhere(o, 'gone', (language) => o.getByText(words[language].audience_ws.gone_title, { exact: true }).waitFor());

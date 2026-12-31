@@ -2155,10 +2155,11 @@
       "state_rejected": "rechazado",
       "caught_up": "Mientras tanto otra persona cambió el texto. Sus cambios ya están en tu propuesta.",
       "clash": "Mientras tanto otra persona cambió el mismo lugar. Ahí está ahora tu redacción; todo lo demás que cambió ya está dentro. Míralo, añade su cambio si lo quieres y envíalo.",
-      "earlier_arrived": "Tu comentario ya había llegado antes de que lo cambiaras. La primera versión está en la lista. Envía también esta o descártala.",
+      "earlier_arrived": "Una versión anterior ya había llegado y está en la lista. Envía también esta o descártala.",
       "outdated": "El documento ha cambiado desde que se sugirió esta redacción, así que ya no se puede aplicar. Copia de ella lo que quieras conservar o pide una nueva.",
       "send_anyway": "Enviarla así",
-      "full": "Este archivo tiene {max, number} comentarios y no caben más, contando los resueltos. Lo que escribiste aquí se guarda en este dispositivo."
+      "full": "Este archivo tiene {max, number} comentarios y no caben más, contando los resueltos. Lo que escribiste aquí se guarda en este dispositivo.",
+      "clash_unknown": "Wabi no sabe qué han cambiado los demás desde que empezaste. Está tal como lo escribiste: compáralo con el documento antes de enviarlo."
     },
     "reference": {
       "whole": "Todo",
@@ -12113,7 +12114,7 @@
     "untitled": "Diapositiva sin título",
     "bad_link": "Eso no es un enlace de presentación. Pega el enlace completo que compartió el presentador.",
     "other_server": "Este enlace es de otro servidor. Cambia antes a ese servidor.",
-    "no_access": "Todavía no puedes abrir esta presentación. Abre una vez el canal donde se muestra y vuelve a intentarlo.",
+    "no_access": "No puedes abrir esta presentación. Si se muestra en un canal, ábrelo una vez y vuelve a intentarlo.",
     "unreachable": "No se ha podido conectar con la presentación",
     "command_failed": "No ha funcionado. Los demás siguen viendo lo mismo que antes.",
     "cannot_present": "Esta persona no puede presentar en este canal. Elige a otra.",
@@ -12189,7 +12190,11 @@
     "resolve": "Marcar como respondida",
     "reopen": "Reabrir",
     "earlier": "Una diapositiva anterior",
-    "no_questions": "Aún no hay preguntas."
+    "no_questions": "Aún no hay preguntas.",
+    "was_away": "La conexión se ha cortado un momento",
+    "was_away_text": "Las diapositivas están en pausa para todos. Las sigues manejando tú.",
+    "go_on": "Continuar",
+    "no_answer": "El servidor aún no responde, así que no se sabe si los demás lo ven"
   },
   "image_viewer": {
     "link_copied": "Enlace copiado.",

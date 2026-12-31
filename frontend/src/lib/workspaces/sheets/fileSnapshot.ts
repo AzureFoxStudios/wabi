@@ -22,14 +22,14 @@ export interface FileSheet extends SheetSnapshot {
 	/** Joined cells that show one by one, because something stands under them: their first cells. */
 	apart?: string[];
 }
-/** `moved`: rows, columns or cells were added, removed or put somewhere else since the file was opened. `opened`: it came from a file of another program. */
-export interface FileBook { sheets: FileSheet[]; moved?: boolean; opened?: boolean }
+/** `renamed`: a sheet has another name since then. `moved`: rows, columns or cells were added, removed or put somewhere else since the file was opened. `opened`: it came from a file of another program. */
+export interface FileBook { sheets: FileSheet[]; moved?: boolean; renamed?: boolean; opened?: boolean }
 
 export function fileBook(data: Y.Map<unknown>): FileBook {
-	let moved = false, opened = false;
+	let moved = false, renamed = false, opened = false;
 	const list = snapshot(data).sheets.map((sheet): FileSheet => {
 			const source = sheets(data).get(sheet.id)!, places = placesIn(source);
-			moved ||= (source.get('structureEdits') as Y.Map<unknown>).size > 0;
+			for (const what of (source.get('structureEdits') as Y.Map<unknown>).values()) if (what === 'rename') renamed = true; else moved = true;
 			const rules = cfRules(source).flatMap((rule): PlacedRule[] => {
 				const covers = coveredBy(places, rule), rows = sheet.rows.findIndex((row) => covers('rows', row.id)), columns = sheet.columns.findIndex((column) => covers('columns', column.id));
 				if (rows < 0 || columns < 0) return [];
@@ -44,7 +44,7 @@ export function fileBook(data: Y.Map<unknown>): FileBook {
 				styles, widths: Object.fromEntries(sheet.columns.filter((column) => hasWidth(source, column.id)).map((column) => [column.id, columnWidth(source, column.id)]))
 			};
 		});
-	return { sheets: list, moved, opened };
+	return { sheets: list, moved, renamed, opened };
 }
 
 /** Puts what a file held into a new, empty spreadsheet. */
