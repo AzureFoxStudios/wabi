@@ -263,6 +263,7 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         .unwrap()
         .insert(board_id.clone(), version);
 
+    answered(&socket, std::slice::from_ref(&document));
     let _ = socket.emit("whiteboard:joined", &json!({
         "boardId": board_id,
         "document": document,
@@ -377,6 +378,14 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
     doc["version"] = json!(new_version);
 
     let serialized = serde_json::to_string(&doc).unwrap_or_default();
+    if let Err(error) = crate::api::whiteboard_policy::admit_save(&state.app, user_id, &board_id, serialized.len()).await {
+        let (code, message) = match error {
+            crate::error::AppError::TooMuch { code, message, .. } => (code, message),
+            _ => ("PERSIST_ERROR", "The board could not be saved"),
+        };
+        whiteboard_board_error(&socket, &board_id, code, message);
+        return;
+    }
     match state.app.wdb.put_whiteboard_doc(&board_id, &serialized).await {
         Ok(()) => {
             whiteboard_versions()

@@ -88,8 +88,9 @@ function objectSuggestions(query: string, limit: number, kind?: ObjectRefKind): 
 	return searchObjectRefs(query, limit, kind).map((rec) => ({
 		key: `${rec.kind}-${rec.id}`,
 		label: rec.title,
+		sentAs: rec.sentAs,
 		// A title in Thai or another script leaves no slug.
-		value: rec.kind === 'place' ? rec.slug : `${NS_BY_OBJECT_KIND[rec.kind]}/${rec.slug || slugify(rec.id)}`,
+		value: rec.kind === 'place' ? rec.slug : `${NS_BY_OBJECT_KIND[rec.kind]}/${(!rec.covered && rec.slug) || slugify(rec.id)}`,
 		targetId: rec.id,
 		kind: rec.kind,
 		channelId: rec.channelId,
@@ -215,7 +216,7 @@ export function applyMentionToInput(
 		end: tokenStart + mentionText.length - 1,
 		// Prefer place/object id when present; else value/label for users/channels.
 		targetId: suggestion.place?.id ?? suggestion.targetId ?? suggestion.value ?? suggestion.label,
-		label: suggestion.label,
+		label: suggestion.sentAs ?? suggestion.label,
 		displayText: mentionText.trimEnd(),
 		layerId: suggestion.poi?.layerId ?? null,
 		poiId: suggestion.poi?.id ?? null
