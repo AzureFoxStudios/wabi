@@ -371,7 +371,7 @@ type RelayWait = {
 };
 let relayWait: RelayWait | null = null;
 
-/** Whether sound goes from browser to browser now, whatever became of the relay. */
+/** Whether sound and pictures go from browser to browser now, whatever became of the relay. */
 function directWayOpen(peerId: string): boolean {
 	return peerConnections.get(getConnectionKey(peerId, 'call'))?.pc.connectionState === 'connected';
 }
@@ -907,6 +907,7 @@ function createPeerConnection(
 	pc.onconnectionstatechange = () => {
 		if (peerConnections.get(key) !== state) return;
 		console.log(`[WebRTC] Connection state for ${key}: ${pc.connectionState}`);
+		if (type === 'call') showWay(targetId);
 
 		switch (pc.connectionState) {
 			case 'connected':
@@ -1476,6 +1477,12 @@ function showRemoteCamera(userId: string): void {
 		? { ...call, isVideoEnabled: said && call.stream.getVideoTracks().length > 0 } : call));
 }
 
+/** The way to this person's computer came up or broke. In a group their picture comes through the server meanwhile. */
+function showWay(userId: string): void {
+	const isDown = !directWayOpen(userId);
+	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isDown !== isDown ? { ...call, isDown } : call));
+}
+
 function addRemoteCallStream(userId: string, username: string, stream: MediaStream): void {
 	rememberVoiceParticipantLabel(userId, username);
 	activeCalls.update(calls => {
@@ -1488,6 +1495,7 @@ function addRemoteCallStream(userId: string, username: string, stream: MediaStre
 			userId,
 			username: username || 'Unknown',
 			stream,
+			isDown: !directWayOpen(userId),
 			isVideoEnabled: videoTrack ? videoTrack.enabled && !remoteCameraOff(userId) : false,
 			isAudioEnabled: Boolean(audioTrack),
 			isSpeaking: false
