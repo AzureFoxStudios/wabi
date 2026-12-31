@@ -1,6 +1,7 @@
 import type { User } from '$lib/socket';
-import { get } from 'svelte/store';
+import { derived, get } from 'svelte/store';
 import { listOfAllWindows } from './listOfAllWindows';
+import { getServerScopedUserKey, peopleTrackerStore } from './peopleTracker';
 
 export const MAX_LOCAL_NICKNAME_LENGTH = 40;
 
@@ -34,7 +35,30 @@ function sanitizeNicknamesMap(input: unknown): LocalNicknamesMap {
 	return next;
 }
 
-export const localNicknamesStore = listOfAllWindows<LocalNicknamesMap>(LOCAL_NICKNAMES_STORAGE_KEY, sanitizeNicknamesMap, {});
+/** Of every server: the account behind `user-2` is somebody else on the next one. */
+const nicknamesOfAllServers = listOfAllWindows<LocalNicknamesMap>(LOCAL_NICKNAMES_STORAGE_KEY, sanitizeNicknamesMap, {});
+const nicknameKey = (identityKey: string): string => getServerScopedUserKey({ id: identityKey, dbUserId: undefined });
+
+// Older ones do not say which server they are for. They go to the one where this device has met that
+// account. With two such servers nobody can tell, and the nickname is not shown.
+nicknamesOfAllServers.update((all) => {
+	const old = Object.keys(all).filter((key) => !key.includes('::'));
+	if (old.length === 0) return all;
+	const next = { ...all };
+	for (const key of old) {
+		const met = Object.values(get(peopleTrackerStore)).filter((person) => person.stableUserId === key);
+		if (met.length !== 1) continue;
+		next[met[0].key] ??= all[key];
+		delete next[key];
+	}
+	return next;
+});
+
+/** The nicknames on this window's server, by `getUserIdentityKey`. */
+export const localNicknamesStore = derived(nicknamesOfAllServers, (all): LocalNicknamesMap => {
+	const here = nicknameKey('?').slice(0, -encodeURIComponent('?').length);
+	return Object.fromEntries(Object.entries(all).flatMap(([key, nickname]) => (key.startsWith(here) ? [[decodeURIComponent(key.slice(here.length)), nickname]] : [])));
+});
 
 export function getUserIdentityKey(
 	user: Pick<User, 'id' | 'dbUserId'> | null | undefined
@@ -74,12 +98,13 @@ export function setLocalNicknameForUser(
 	const identityKey = getUserIdentityKey(user);
 	if (!identityKey) return '';
 	const nickname = sanitizeNickname(rawNickname);
-	localNicknamesStore.update((current) => {
+	const key = nicknameKey(identityKey);
+	nicknamesOfAllServers.update((current) => {
 		const next = { ...current };
 		if (nickname) {
-			next[identityKey] = nickname;
+			next[key] = nickname;
 		} else {
-			delete next[identityKey];
+			delete next[key];
 		}
 		return sanitizeNicknamesMap(next);
 	});
@@ -91,14 +116,16 @@ export function clearLocalNicknameForUser(
 ): void {
 	const identityKey = getUserIdentityKey(user);
 	if (!identityKey) return;
-	localNicknamesStore.update((current) => {
-		if (!(identityKey in current)) return current;
+	const key = nicknameKey(identityKey);
+	nicknamesOfAllServers.update((current) => {
+		if (!(key in current)) return current;
 		const next = { ...current };
-		delete next[identityKey];
+		delete next[key];
 		return sanitizeNicknamesMap(next);
 	});
 }
 
 export function clearAllLocalNicknames(): void {
-	localNicknamesStore.set({});
+	const here = new Set(Object.keys(get(localNicknamesStore)).map(nicknameKey));
+	nicknamesOfAllServers.update((all) => Object.fromEntries(Object.entries(all).filter(([key]) => !here.has(key))));
 }
