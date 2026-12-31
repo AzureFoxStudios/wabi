@@ -100,11 +100,23 @@ try {
 	await sheet.locator('.w-srow').waitFor();
 	await sheet.getByRole('button', { name: /create|make/i }).click();
 	await sheet.locator('input[readonly]').waitFor();
-	assert.match(await sheet.locator('input[readonly]').inputValue(), new RegExp(`^${HOME.replaceAll('.', '\\.')}/join#.*[0-9a-f]{64}`));
+	const link = await sheet.locator('input[readonly]').inputValue();
+	assert.match(link, new RegExp(`^${HOME.replaceAll('.', '\\.')}/join#.*[0-9a-f]{64}`));
 	await inside(small, sheet.locator('.w-srow'), 'the invitation');
 	assert.ok((await sheet.locator('input[readonly]').boundingBox()).width > 180, 'the link is readable, not three letters of it');
 	await app.picture(small, 'invite-phone');
 	await small.context().close();
+
+	// The friend opens that link on a phone, joins, and stands in the room: at home, not on another page.
+	const friend = await (await app.device({ viewport: phone })).newPage();
+	await friend.goto(link);
+	await friend.locator('#new-name').fill('Mia');
+	await friend.locator('#new-password').fill(app.password);
+	await friend.getByRole('button', { name: 'Join', exact: true }).click();
+	await friend.locator('.composer__input').waitFor({ timeout: 60_000 });
+	assert.equal(friend.url(), `${HOME}/`);
+	await app.picture(friend, 'friend-is-in');
+	await friend.context().close();
 
 	// ---- A member is told nothing, and can't invite ----------------------------------------------------
 	const other = await app.tab(await app.device({ viewport: desktop }), member);

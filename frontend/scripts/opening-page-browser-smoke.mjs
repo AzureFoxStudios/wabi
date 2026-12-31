@@ -102,6 +102,21 @@ try {
 		await context.close();
 	}
 
+	// ---- a friend with an invitation, opened directly or typed on the opening page: it leads into the community
+	for (const typed of [false, true]) {
+		const { body } = await api('/invites', { token: owner.token, body: { expiresInHours: 1 } });
+		const link = `${origin}/join#invite=${body.token}`;
+		const { context, page } = await device({ viewport: PHONE });
+		await page.goto(typed ? origin : link);
+		if (typed) await type(page, link);
+		await page.locator('#new-name').fill(typed ? 'Mia' : 'Noa');
+		await page.locator('#new-password').fill('Made-up-words-2027!');
+		await page.getByRole('button', { name: 'Join', exact: true }).click();
+		await page.locator('.composer__input').waitFor({ timeout: 60_000 });
+		assert.equal(page.url(), place);
+		await context.close();
+	}
+
 	// ---- somebody who is signed in
 	const { context, page } = await device();
 	await context.addInitScript(({ person, scope }) => {
