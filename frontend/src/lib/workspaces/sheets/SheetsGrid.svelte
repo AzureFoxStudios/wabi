@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onScreen } from '$lib/onScreen';
     import SuggestionList from '$lib/suggestions/SuggestionList.svelte';
     let suggestionList = $state<SuggestionList>();
     import {onDestroy,tick} from 'svelte';
@@ -1028,7 +1029,7 @@
     }
     /** Whether Ctrl+P means this sheet: not when the person is in the chat next to it, or in a document. */
     function isMine(){
-        const at=document.activeElement,here=editor?.closest('.wabi-workspace');if(!here)return false;
+        const at=document.activeElement,here=editor?.closest('.wabi-workspace');if(!here||!onScreen(here))return false;
         return!at||at===document.body?!document.querySelector('.document-sheet'):here.contains(at);
     }
     export async function print(){

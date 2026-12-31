@@ -28,19 +28,19 @@ The list is also kept on the device, so it opens without a connection. Signing o
 Official OAuth 2.0 with the scopes `identify` and `guilds`, PKCE (S256), and Discord's own page in a window of its own.
 
 1. `POST /api/discord/link/start` gives the window a **ticket** (the OAuth `state`) and a **proof** that never leaves that window.
-2. The person says yes at Discord. Discord sends that browser to `GET /api/discord/link/callback`. The server exchanges the code, reads the person and their servers once, and gives the key to the account back (`/oauth2/token/revoke`), also when something went wrong on the way.
+2. The person says yes at Discord. Discord sends that browser to `GET /api/discord/link/callback`. The server exchanges the code, reads the person and their servers once, and gives the key to the account back (`/oauth2/token/revoke`), also when an answer was no good or the browser left meanwhile. If Discord itself cannot be reached at that moment, the key is gone from this server all the same and runs out by itself.
 3. The page after Discord shows whose Discord account goes to whose Wabi account and an eight-character **code**. In the same browser Wabi hears it by itself. In the desktop app or on another device it is typed.
 4. `POST /api/discord/link/complete` needs ticket, proof and code, from the account that began. Only now is anything kept.
 
 A return without a waiting ticket is refused with 400 and the words to start again.
 
-A link somebody else sends cannot connect their Discord account to yours or yours to theirs: the ticket belongs to one Wabi account, and without the proof the code is worth nothing. A ticket ends after ten minutes, after one use, and after five wrong codes. No cookie is used, so it works from the apps and from another address too.
+A link somebody else sends cannot connect their Discord account to yours or yours to theirs: the ticket belongs to one Wabi account, and without the proof the code is worth nothing. A ticket ends ten minutes after the start, and after five wrong codes. Only an answer that reached the disk uses it up: when the line drops, the same window can say the code again and gets the same record. Loading the page after Discord again shows the same code again. No cookie is used, so it works from the apps and from another address too.
 
-Refreshing is the same way again, because no key is kept. The channels stay.
+Refreshing is the same way again, because no key is kept. The channels stay. They are changed one by one (`PUT /places` with `add` or `remove`), so two devices do not undo each other.
 
 ## What is kept
 
-`discord_links.json` in the data directory (mode 0600, written whole): for each Wabi account the Discord id, name, display name, picture address, each server's id, name, picture and banner address, owner flag, permission bits and size, the person's own channel links, and when the list was read. No email, no token, no message, no member. Only the account itself can read or remove it. A file that cannot be read is reported and never overwritten.
+`discord_links.json` in the data directory (mode 0600, written whole): for each Wabi account the Discord id, name, display name, picture address, each server's id, name, picture and banner address, owner flag, permission bits and size, the person's own channel links, and when the list was read. No email, no token, no message, no member. Only the account itself can read or remove it. A file that cannot be read is named in **Admin › Rules overview** and never overwritten.
 
 Pictures come straight from Discord's picture host to the browser, without a referrer. Discord sees the visitor's address then, as with any picture on the web.
 
@@ -74,6 +74,7 @@ Guests and AI accounts are refused.
 - **Discord inside the page.** `discord.com` forbids other sites to frame it (`X-Frame-Options: DENY`), and Wabi does not work around that.
 - **A sign-in taken from Discord's app, or an account driven by a program.** Neither exists here.
 - **Messages.** They do not pass through this server, and no AI gets any.
+- **Unread rooms.** A room that lies open under Discord counts as open, as it does under any other page: new messages there get no number. A private chat does keep its number until it is seen.
 
 ## Where it is
 

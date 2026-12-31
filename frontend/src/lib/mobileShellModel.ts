@@ -211,6 +211,7 @@ export type MobileBackSurface =
 	| 'conversation'
 	| 'you'
 	| 'discord'
+	| 'discord-page'
 	| 'browse'
 	| 'overlay'
 	| 'server-switcher'
@@ -223,6 +224,8 @@ export type MobileSurfaceState = {
 	youOpen: boolean;
 	/** Discord's page covers the stage. */
 	discordOpen: boolean;
+	/** In there one server or the account, over the list. */
+	discordPageOpen: boolean;
 	browseOpen: boolean;
 	rightOverlayOpen: boolean;
 	serverSwitcherOpen: boolean;
@@ -234,6 +237,7 @@ const MOBILE_SURFACE_DISCOVERY_ORDER: MobileBackSurface[] = [
 	'conversation',
 	'you',
 	'discord',
+	'discord-page',
 	'browse',
 	'overlay',
 	'server-switcher',
@@ -246,6 +250,7 @@ function surfaceIsActive(surface: MobileBackSurface, state: MobileSurfaceState):
 		case 'conversation': return state.conversationOpen;
 		case 'you': return state.youOpen;
 		case 'discord': return state.discordOpen;
+		case 'discord-page': return state.discordPageOpen;
 		case 'browse': return state.browseOpen;
 		case 'overlay': return state.rightOverlayOpen;
 		case 'server-switcher': return state.serverSwitcherOpen;

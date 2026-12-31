@@ -59,6 +59,10 @@ const MAX_PLACES: usize = 200;
 const MAX_ANSWER: usize = 2 * 1024 * 1024;
 /// How often a code may be mistyped before the connection has to start again.
 const MAX_MISSES: u8 = 5;
+/// How many answers of Discord's one connection takes. Somebody may go there again.
+const MAX_ASKS: u8 = 5;
+/// How long the page after Discord waits. The work itself goes on; a request here ends after 30 seconds.
+const PATIENCE: Duration = Duration::from_secs(20);
 pub const FILE: &str = "discord_links.json";
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -153,15 +157,20 @@ struct Flow {
     proof: [u8; 32],
     /// PKCE: the code Discord sends is worth nothing without it.
     verifier: String,
+    asks: u8,
     stage: Stage,
 }
 
+/// `answer` says which answer of Discord's it came from, so that loading that page again shows the
+/// same page and asks nothing twice.
 enum Stage {
     Waiting,
-    /// Discord has answered and the server is asking for name and list.
-    Asking,
-    /// Read, and held here until the window that started says the code.
-    Read { link: Box<StoredLink>, code: String, misses: u8 },
+    /// Discord sent the browser back and the server is asking for name and list.
+    Asking { answer: [u8; 32] },
+    Missed { answer: [u8; 32], miss: Miss },
+    /// Read, and held here until the window that started says the code. `kept`: it did, and a
+    /// window that never got the answer may ask again.
+    Read { answer: [u8; 32], link: Box<StoredLink>, code: String, misses: u8, kept: bool },
 }
 
 #[derive(Default)]
@@ -418,7 +427,7 @@ async fn start(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<Jso
     pending.flows.retain(|_, flow| flow.owner != uid);
     pending.flows.insert(
         ticket.clone(),
-        Flow { owner: uid, owner_name: auth.username, expires: Instant::now() + FLOW_TTL, proof: digest(&proof), verifier, stage: Stage::Waiting },
+        Flow { owner: uid, owner_name: auth.username, expires: Instant::now() + FLOW_TTL, proof: digest(&proof), verifier, asks: 0, stage: Stage::Waiting },
     );
     Ok(Json(json!({ "ticket": ticket, "proof": proof, "authorizeUrl": url.as_str(), "expiresIn": FLOW_TTL.as_secs() })))
 }
@@ -457,22 +466,53 @@ async fn callback(State(state): State<Arc<AppState>>, headers: HeaderMap, RawQue
     let words = Words::of(&headers);
     let fields = callback_fields(raw.as_deref().unwrap_or("")).unwrap_or_default();
     let ticket = fields.get("state").cloned().unwrap_or_default();
-    let (verifier, owner_name) = {
+    let answer = digest(raw.as_deref().unwrap_or(""));
+    let verifier = {
         let mut pending = state.discord_pending.lock().await;
         pending.prune();
-        match pending.flows.get_mut(&ticket) {
-            // Once only: a second visit to the same address finds it taken.
-            Some(flow) if matches!(flow.stage, Stage::Waiting) => {
-                flow.stage = Stage::Asking;
-                (flow.verifier.clone(), flow.owner_name.clone())
-            }
-            _ => return missed(words, "", Miss::Gone),
+        let Some(flow) = pending.flows.get_mut(&ticket) else { return missed(words, "", Miss::Gone) };
+        let (again, open) = match &flow.stage {
+            Stage::Waiting => (false, true),
+            Stage::Asking { answer: seen } => (*seen == answer, false),
+            Stage::Missed { answer: seen, .. } => (*seen == answer, true),
+            Stage::Read { answer: seen, kept, .. } => (*seen == answer, !kept),
+        };
+        if again {
+            None
+        } else if open && flow.asks < MAX_ASKS {
+            flow.asks += 1;
+            flow.stage = Stage::Asking { answer };
+            Some(flow.verifier.clone())
+        } else {
+            return missed(words, "", Miss::Gone);
         }
     };
+    if let Some(verifier) = verifier {
+        // On its own: a closed tab or a dropped line must not leave the token where it is.
+        let work = tokio::spawn(settle(state.clone(), ticket.clone(), answer, fields, verifier));
+        let _ = tokio::time::timeout(PATIENCE, work).await;
+    }
+    match state.discord_pending.lock().await.flows.get(&ticket) {
+        Some(Flow { stage: Stage::Read { kept: true, .. }, .. }) => page(words, words.done, &format!("<p>{}</p>", words.close), ""),
+        Some(Flow { stage: Stage::Read { link, code, .. }, owner_name, .. }) => {
+            read_page(words, link.global_name.as_deref().unwrap_or(&link.username), owner_name, &ticket, code)
+        }
+        Some(Flow { stage: Stage::Missed { miss, .. }, .. }) => missed(words, &ticket, *miss),
+        Some(Flow { stage: Stage::Asking { .. }, .. }) => {
+            let mut slow = page(words, words.wait, &format!("<p>{}</p>", words.slow), "");
+            slow.headers_mut().insert(header::REFRESH, HeaderValue::from_static("3"));
+            slow
+        }
+        _ => missed(words, "", Miss::Gone),
+    }
+}
+
+/// Asks Discord and writes down in the waiting connection what came of it.
+async fn settle(state: Arc<AppState>, ticket: String, answer: [u8; 32], fields: HashMap<&'static str, String>, verifier: String) {
     let read = if fields.get("iss").is_some_and(|issuer| issuer != DISCORD) {
         Err(Miss::Trouble)
-    } else if fields.contains_key("error") {
-        Err(if fields["error"] == "access_denied" { Miss::Refused } else { Miss::Trouble })
+    } else if let Some(error) = fields.get("error") {
+        Err(if error == "access_denied" { Miss::Refused } else { Miss::Trouble })
     } else {
         match (App::from_env(), fields.get("code").filter(|code| !code.is_empty())) {
             (Some(app), Some(code)) => ask_discord(&app, code, &verifier).await.map_err(|step| {
@@ -483,21 +523,11 @@ async fn callback(State(state): State<Arc<AppState>>, headers: HeaderMap, RawQue
         }
     };
     let mut pending = state.discord_pending.lock().await;
-    match read {
-        Err(miss) => {
-            pending.flows.remove(&ticket);
-            missed(words, &ticket, miss)
-        }
-        Ok(link) => {
-            let Some(flow) = pending.flows.get_mut(&ticket).filter(|flow| flow.expires > Instant::now()) else {
-                return missed(words, "", Miss::Gone);
-            };
-            let code = short_code();
-            let page = read_page(words, link.global_name.as_deref().unwrap_or(&link.username), &owner_name, &ticket, &code);
-            flow.stage = Stage::Read { link: Box::new(link), code, misses: 0 };
-            page
-        }
-    }
+    let Some(flow) = pending.flows.get_mut(&ticket).filter(|flow| matches!(&flow.stage, Stage::Asking { answer: seen } if *seen == answer)) else { return };
+    flow.stage = match read {
+        Ok(link) => Stage::Read { answer, link: Box::new(link), code: short_code(), misses: 0, kept: false },
+        Err(miss) => Stage::Missed { answer, miss },
+    };
 }
 
 /// Code, token, name, list, and the token back again. The error says which step it was.
@@ -558,78 +588,89 @@ struct Complete {
 /// The window that started says the code, and only now is anything written down.
 async fn complete(auth: AuthUser, State(state): State<Arc<AppState>>, Json(body): Json<Complete>) -> Result<Json<Value>> {
     let uid = account(&state, &auth).await?;
-    let link = {
-        let mut pending = state.discord_pending.lock().await;
-        pending.admit(uid, "complete", 20)?;
-        let gone = || AppError::NotFound("This connection has run out; start again".into());
-        let flow = pending.flows.get_mut(&body.ticket).filter(|flow| flow.owner == uid && same(&flow.proof, &digest(&body.proof))).ok_or_else(gone)?;
-        let Stage::Read { link, code, misses } = &mut flow.stage else {
-            return Err(AppError::Conflict("Finish at Discord first".into()));
-        };
-        if !same(&digest(code), &digest(&typed_code(&body.code))) {
-            *misses += 1;
-            if *misses >= MAX_MISSES {
-                pending.flows.remove(&body.ticket);
-                return Err(gone());
-            }
-            return Err(bad("This is not the code"));
-        }
-        let link = std::mem::take(&mut **link);
-        pending.flows.remove(&body.ticket);
-        link
+    let mut pending = state.discord_pending.lock().await;
+    pending.admit(uid, "complete", 20)?;
+    let gone = || AppError::NotFound("This connection has run out; start again".into());
+    let flow = pending.flows.get_mut(&body.ticket).filter(|flow| flow.owner == uid && same(&flow.proof, &digest(&body.proof))).ok_or_else(gone)?;
+    let (link, code, misses, kept) = match &mut flow.stage {
+        Stage::Read { link, code, misses, kept, .. } => (link, code, misses, kept),
+        Stage::Missed { .. } => return Err(gone()),
+        Stage::Waiting | Stage::Asking { .. } => return Err(AppError::Conflict("Finish at Discord first".into())),
     };
-    let kept = state
+    if !same(&digest(code), &digest(&typed_code(&body.code))) {
+        *misses += 1;
+        if *misses >= MAX_MISSES {
+            pending.flows.remove(&body.ticket);
+            return Err(gone());
+        }
+        return Err(bad("This is not the code"));
+    }
+    if *kept {
+        // The first answer got lost on the way, or a second tab holds the same connection.
+        let links = state.discord_links.get().map_err(file_trouble)?;
+        return Ok(Json(answer(links.links.get(&uid.to_string()))));
+    }
+    // Still under the lock, and used up only once it is on the disk: a full one can be tried again.
+    let mut link = (**link).clone();
+    let saved = state
         .discord_links
         .update(|links| {
-            let before = links.links.remove(&uid.to_string());
-            let mut link = link;
             // The same person refreshing their list keeps the channels they put in it.
-            if let Some(before) = before.filter(|before| before.discord_user_id == link.discord_user_id) {
-                link.places = before.places;
+            if let Some(before) = links.links.get(&uid.to_string()).filter(|before| before.discord_user_id == link.discord_user_id) {
+                link.places = before.places.clone();
                 link.places.retain(|place| link.guilds.iter().any(|guild| guild.id == place.guild_id));
             }
             links.links.insert(uid.to_string(), link.clone());
             link
         })
         .map_err(file_trouble)?;
-    Ok(Json(answer(Some(&kept))))
+    *kept = true;
+    Ok(Json(answer(Some(&saved))))
 }
 
+/// One change to the channels a person keeps at hand. Never the whole list: another device may
+/// have changed it meanwhile.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Places {
-    places: Vec<StoredPlace>,
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum PlaceChange {
+    /// Also gives a channel that is there already another name.
+    Add(StoredPlace),
+    /// The channel's id.
+    Remove(String),
 }
 
-/// The channels a person keeps at hand, the whole list at once.
-async fn places(auth: AuthUser, State(state): State<Arc<AppState>>, Json(body): Json<Places>) -> Result<Json<Value>> {
+async fn places(auth: AuthUser, State(state): State<Arc<AppState>>, Json(mut body): Json<PlaceChange>) -> Result<Json<Value>> {
     let uid = account(&state, &auth).await?;
     state.discord_pending.lock().await.admit(uid, "places", 60)?;
-    if body.places.len() > MAX_PLACES {
-        return Err(bad("Too many channels in one list"));
-    }
-    let mut seen = HashSet::new();
-    let mut wanted = Vec::with_capacity(body.places.len());
-    for mut place in body.places {
+    if let PlaceChange::Add(place) = &mut body {
         place.name = clean_text(&place.name, 100).ok_or_else(|| bad("Give the channel a name"))?;
         if !snowflake(&place.guild_id) || !snowflake(&place.channel_id) {
             return Err(bad("That is not a link to a Discord channel"));
         }
-        if seen.insert(place.channel_id.clone()) {
-            wanted.push(place);
-        }
     }
-    let kept = state
+    let link = state
         .discord_links
         .update(|links| {
-            let link = links.links.get_mut(&uid.to_string())?;
-            wanted.retain(|place| link.guilds.iter().any(|guild| guild.id == place.guild_id));
-            link.places = wanted;
-            Some(link.clone())
+            let Some(link) = links.links.get_mut(&uid.to_string()) else {
+                return Err(AppError::NotFound("Connect Discord first".into()));
+            };
+            match body {
+                PlaceChange::Remove(channel) => link.places.retain(|place| place.channel_id != channel),
+                PlaceChange::Add(new) => {
+                    if !link.guilds.iter().any(|guild| guild.id == new.guild_id) {
+                        return Err(bad("That channel is in a server that is not in this list"));
+                    }
+                    match link.places.iter_mut().find(|place| place.channel_id == new.channel_id) {
+                        Some(place) => *place = new,
+                        None if link.places.len() >= MAX_PLACES => return Err(bad("Too many channels in one list")),
+                        None => link.places.push(new),
+                    }
+                }
+            }
+            Ok(link.clone())
         })
-        .map_err(file_trouble)?
-        .ok_or_else(|| AppError::NotFound("Connect Discord first".into()))?;
-    Ok(Json(answer(Some(&kept))))
+        .map_err(file_trouble)??;
+    Ok(Json(answer(Some(&link))))
 }
 
 /// Forget this person's own link, and nobody else's. Works without a Discord application too.
@@ -660,6 +701,8 @@ struct Words {
     gone: &'static str,
     refused: &'static str,
     trouble: &'static str,
+    wait: &'static str,
+    slow: &'static str,
 }
 
 const ENGLISH: Words = Words {
@@ -667,39 +710,45 @@ const ENGLISH: Words = Words {
     title: "Back to Wabi",
     whose: "Discord account <b>{discord}</b> goes to the Wabi account <b>{wabi}</b>.",
     by_itself: "Wabi should pick this up by itself. If it doesn't, type this code into Wabi:",
-    careful: "It works for ten minutes. Don't give it to anyone. If you didn't start this in Wabi, close this page.",
+    careful: "It works for a few minutes. Don't give it to anyone. If you didn't start this in Wabi, close this page.",
     done: "Discord connected",
     close: "You can close this tab.",
     not_connected: "Discord is not connected",
     gone: "This has run out or was used already. Start again in Wabi.",
     refused: "You said no at Discord. Nothing was saved.",
     trouble: "Discord didn't answer the way it should. Nothing was saved. Try again in Wabi.",
+    wait: "One moment",
+    slow: "Discord is slow today. This page looks again by itself.",
 };
 const SPANISH: Words = Words {
     lang: "es",
     title: "De vuelta a Wabi",
     whose: "La cuenta de Discord <b>{discord}</b> se conecta a la cuenta de Wabi <b>{wabi}</b>.",
     by_itself: "Wabi debería notarlo solo. Si no, escribe este código en Wabi:",
-    careful: "Sirve durante diez minutos. No se lo des a nadie. Si no empezaste esto en Wabi, cierra esta página.",
+    careful: "Sirve durante unos minutos. No se lo des a nadie. Si no empezaste esto en Wabi, cierra esta página.",
     done: "Discord conectado",
     close: "Puedes cerrar esta pestaña.",
     not_connected: "Discord no está conectado",
     gone: "Esto ha caducado o ya se usó. Empieza de nuevo en Wabi.",
     refused: "Dijiste que no en Discord. No se guardó nada.",
     trouble: "Discord no respondió como debía. No se guardó nada. Inténtalo otra vez en Wabi.",
+    wait: "Un momento",
+    slow: "Discord va lento hoy. Esta página vuelve a mirar sola.",
 };
 const THAI: Words = Words {
     lang: "th",
     title: "กลับไปที่ Wabi",
     whose: "บัญชี Discord <b>{discord}</b> จะเชื่อมกับบัญชี Wabi <b>{wabi}</b>",
     by_itself: "Wabi ควรรับรู้ได้เอง ถ้าไม่ ให้พิมพ์รหัสนี้ใน Wabi:",
-    careful: "ใช้ได้สิบนาที อย่าให้รหัสนี้กับใคร ถ้าคุณไม่ได้เริ่มจาก Wabi ให้ปิดหน้านี้",
+    careful: "ใช้ได้ไม่กี่นาที อย่าให้รหัสนี้กับใคร ถ้าคุณไม่ได้เริ่มจาก Wabi ให้ปิดหน้านี้",
     done: "เชื่อมต่อ Discord แล้ว",
     close: "ปิดแท็บนี้ได้เลย",
     not_connected: "ยังไม่ได้เชื่อมต่อ Discord",
     gone: "หมดเวลาหรือถูกใช้ไปแล้ว เริ่มใหม่ใน Wabi",
     refused: "คุณกดไม่อนุญาตที่ Discord ไม่มีอะไรถูกบันทึก",
     trouble: "Discord ตอบกลับไม่ถูกต้อง ไม่มีอะไรถูกบันทึก ลองใหม่ใน Wabi",
+    wait: "รอสักครู่",
+    slow: "วันนี้ Discord ตอบช้า หน้านี้จะดูใหม่ให้เอง",
 };
 
 impl Words {
@@ -882,7 +931,7 @@ mod tests {
         }
         assert!(pending.admit(7, "start", 4).is_err());
         pending.admit(8, "start", 4).expect("their own allowance");
-        let flow = |expires| Flow { owner: 7, owner_name: "mira".into(), expires, proof: digest("p"), verifier: "v".into(), stage: Stage::Waiting };
+        let flow = |expires| Flow { owner: 7, owner_name: "mira".into(), expires, proof: digest("p"), verifier: "v".into(), asks: 0, stage: Stage::Waiting };
         pending.flows.insert("old".into(), flow(Instant::now()));
         pending.flows.insert("new".into(), flow(Instant::now() + FLOW_TTL));
         pending.prune();

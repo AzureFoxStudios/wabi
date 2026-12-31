@@ -69,6 +69,8 @@ pub const FILES: &[SmallFile] = &[
         |state| state.conversation_hidden.file_is_damaged()),
     file("conversation_notes.json", "the shared notes of private chats", "",
         |state| !crate::api::conversation_notes::file_reads(&state.config.data_dir)),
+    file("discord_links.json", "which Discord account and which list of servers belongs to whom",
+        "If there is no backup, removing it means everybody connects Discord again; nothing else is lost.", |state| state.discord_links.is_damaged()),
     file("e2ee_state.json", "the devices and rooms of the experimental encryption", "",
         |state| !crate::api::e2ee::file_reads(&state.config.data_dir)),
     file("field_sessions_v1.json", "the sessions of the field pilot", "",

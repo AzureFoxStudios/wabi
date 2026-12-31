@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onScreen } from '$lib/onScreen';
 	import { _ } from '$lib/i18n';
 	import { onMount, onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
@@ -512,6 +513,7 @@
 		} else { boardStore.panBy(e.deltaX / vp.zoom, e.deltaY / vp.zoom); }
 	}
 	function handleKeyDown(e: KeyboardEvent) {
+		if (!onScreen(containerEl)) return;
 		if (textEditing) { if (e.key === 'Escape') commitTextEdit(); return; }
 		const tag = (e.target as HTMLElement)?.tagName;
 		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable || document.querySelector('[role=dialog]')) return;

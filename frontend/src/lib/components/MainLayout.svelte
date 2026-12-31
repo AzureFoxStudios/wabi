@@ -100,7 +100,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { voiceTimeoutText } from '$lib/voiceTimeout';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
-	import { closeDiscord, discordOffered, discordOpen, startDiscord } from '$lib/discord/discordCompanion';
+	import { closeDiscord, discord, discordOffered, discordOpen, discordView, startDiscord } from '$lib/discord/discordCompanion';
 	import { signOutOfShell } from '$lib/signOut';
 
 	// Phase 4 boot optimization: non-first-paint surfaces load on first
@@ -662,6 +662,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			conversationOpen: Boolean($layoutStore.centerDmChannelId),
 			youOpen: youPageShown,
 			discordOpen: discordShown,
+			discordPageOpen: discordShown && $discord.status?.linked === true && $discordView !== 'list',
 			browseOpen: $layoutStore.showMobileChannels,
 			rightOverlayOpen: $layoutStore.rightPanelMode !== 'none',
 			serverSwitcherOpen: showServerSwitcher,
@@ -901,6 +902,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				return;
 			case 'you':
 				closeMobileYou();
+				return;
+			case 'discord-page':
+				discordView.set('list');
 				return;
 			case 'discord':
 				closeDiscord();

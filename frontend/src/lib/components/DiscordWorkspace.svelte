@@ -4,7 +4,7 @@
 	What can't be here is in docs/features/DISCORD_COMPANION.md.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import DiscordConnection from '$lib/discord/DiscordConnection.svelte';
@@ -16,13 +16,26 @@
 	/** `alone`: no column beside it, so the list and the way back are here. On a phone rows open the Discord app. */
 	let { phone = false, alone = phone }: { phone?: boolean; alone?: boolean } = $props();
 	let first = $state<HTMLElement | null>(null);
+	let body = $state<HTMLElement | null>(null);
 
 	const linked = $derived($discord.status?.linked === true);
-	const connection = $derived(!linked || $discord.waiting !== null || $discordView === 'connection');
+	const connection = $derived(!linked || $discordView === 'connection');
 	const list = $derived(alone && !connection && $discordView === 'list');
 
 	// It covers what was pressed, so the reading position goes along; beside the column it stays there.
 	onMount(() => { if (alone) first?.focus({ preventScroll: true }); });
+
+	// What had the keyboard is gone with the part it stood in: go on at the top of the new one.
+	const part = $derived(`${connection} ${list} ${linked} ${$discord.waiting !== null}`);
+	$effect(() => {
+		void part;
+		void tick().then(() => {
+			const top = body?.querySelector<HTMLElement>('h1, h2');
+			if (!top || (document.activeElement && document.activeElement !== document.body)) return;
+			top.tabIndex = -1;
+			top.focus({ preventScroll: true });
+		});
+	});
 
 	function back(): void {
 		if (alone && linked && $discordView !== 'list') discordView.set('list');
@@ -38,7 +51,7 @@
 			{#if list}<button type="button" class="w-ibtn" aria-label={$_('discord.connection')} onclick={() => discordView.set('connection')}><Icon name="gear" size={20} /></button>{/if}
 		</header>
 	{/if}
-	<div class="body" class:flush={list}>
+	<div class="body" class:flush={list} bind:this={body}>
 		{#if connection}
 			<DiscordConnection />
 		{:else if list}
@@ -103,6 +116,9 @@
 		padding: 32px var(--w-gutter, 24px) 48px;
 		overflow-y: auto;
 		container-type: inline-size;
+	}
+	.body :global(:is(h1, h2):focus) {
+		outline: none;
 	}
 	.phone .body {
 		padding: 18px 16px 32px;

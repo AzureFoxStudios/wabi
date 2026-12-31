@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { emptyServer } from './disposable-server.mjs';
 import { discordInBrowser, discordStandIn, GENERAL, JAM, QUIET, RAFT } from './discord-stand-in.mjs';
-import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
+import { openDmConversation, openWorkspace, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
 
 const PASSWORD = 'Disposable-Discord-2027!';
 const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
@@ -225,6 +225,29 @@ try {
 		await elsewhere.close();
 	});
 
+	await step('what is covered hears no keys: Backspace leaves a whiteboard underneath alone', async () => {
+		if (await stage(page).count()) await column(page).getByRole('button', { name: 'Back to Wabi' }).click();
+		await openWorkspace(page, WORKSPACES.whiteboard);
+		const canvas = page.locator('.whiteboard-stage canvas').first(), undo = page.locator('.wb-rail button[aria-label^="Undo"]'), redo = page.locator('.wb-rail button[aria-label^="Redo"]');
+		await canvas.waitFor();
+		await page.getByText('Joining board').waitFor({ state: 'detached' });
+		await page.locator('.wb-rail button[aria-label="Rect"]').click();
+		const box = await canvas.boundingBox();
+		await page.mouse.move(box.x + 300, box.y + 200);
+		await page.mouse.down();
+		await page.mouse.move(box.x + 420, box.y + 280, { steps: 5 });
+		await page.mouse.up();
+		await page.waitForFunction((button) => !button.disabled, await undo.elementHandle());
+		await tile(page).click();
+		await stage(page).waitFor();
+		await page.keyboard.press('Control+z');
+		await column(page).getByRole('button', { name: 'Back to Wabi' }).click();
+		assert.equal(await redo.isDisabled(), true, 'nothing was taken back under Discord');
+		await page.keyboard.press('Control+z');
+		await page.waitForFunction((button) => !button.disabled, await redo.elementHandle());
+		await openWorkspace(page, WORKSPACES.messages);
+	});
+
 	await step('a call in Wabi keeps its bar, and somebody ringing gets through', async () => {
 		const elsewhere = await device('robin');
 		const other = await signedIn(elsewhere, robin);
@@ -259,10 +282,10 @@ try {
 		await elsewhere.close();
 	});
 
-	await step('no line: the list is still there after a reload of the tile, and says it cannot refresh', async () => {
-		if (!(await stage(page).count())) await tile(page).click();
+	await step('no line to Discord’s routes: after a reload the list on this device is there, and says it cannot refresh', async () => {
 		await context.route('**/api/discord/**', (route) => route.abort());
-		await column(page).getByRole('button', { name: 'Back to Wabi' }).click();
+		await page.reload();
+		await waitForAppShell(page, { timeout: 90_000 });
 		await tile(page).click();
 		await column(page).getByRole('button', { name: /The Raft/ }).click();
 		await stage(page).getByRole('heading', { name: 'The Raft' }).waitFor();
@@ -295,9 +318,31 @@ try {
 		await picture(phone, 'phone-server');
 		assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 		await phone.goBack();
+		await row.waitFor();
+		await phone.goBack();
 		await stage(phone).waitFor({ state: 'detached' });
 		await phone.locator('.you-page').waitFor();
 		await pocket.close();
+	});
+
+	await step('a reload in the middle of connecting goes on where it was; signing out leaves nothing on the device', async () => {
+		const shared = await device('robin');
+		const theirs = await signedIn(shared, robin);
+		await tile(theirs).click();
+		await column(theirs).getByRole('button', { name: /Discord account/ }).click();
+		const popup = await connect(theirs);
+		await theirs.reload();
+		await waitForAppShell(theirs, { timeout: 90_000 });
+		await popup.locator('#yes').click();
+		await popup.getByRole('heading', { name: 'Discord connected' }).waitFor();
+		const kept = () => theirs.evaluate(() => [localStorage, sessionStorage].flatMap((store) => Object.keys(store)).filter((key) => key.includes('wabi:discord')));
+		assert.ok((await kept()).length, 'the list is on the device');
+		await theirs.locator('.channel-sidebar').getByRole('button', { name: /settings/i }).last().click();
+		await theirs.getByRole('button', { name: /^(Sign out|Log out)$/ }).first().click();
+		await theirs.getByRole('alertdialog').or(theirs.getByRole('dialog')).getByRole('button', { name: /^(Sign out|Log out)$/ }).click({ timeout: 4000 }).catch(() => {});
+		await theirs.waitForFunction(() => !Object.keys(localStorage).some((key) => key.includes('wabi:discord')));
+		assert.deepEqual(await kept(), []);
+		await shared.close();
 	});
 
 	await step('the application is taken away: the list stays, disconnecting works, then the tile goes', async () => {

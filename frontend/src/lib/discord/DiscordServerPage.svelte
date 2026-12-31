@@ -4,17 +4,20 @@
 	person put here. Every row opens Discord.
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import DiscordStamp from './DiscordStamp.svelte';
 	import DiscordTroubleLine from './DiscordTroubleLine.svelte';
-	import { discord, keepPlaces, showGuild } from './discordCompanion';
+	import { changePlaces, discord, showGuild } from './discordCompanion';
 	import { discordLink, guildRole, MAX_PLACES, readChannelLink, type DiscordGuild } from './discordLinks';
 	import { askWidget, type WidgetAnswer } from './discordWidget';
 
 	let { guild }: { guild: DiscordGuild } = $props();
 
 	const SHOWN_FACES = 5;
+	/** By itself: every answer of the server brings the same guild as a new object. */
+	const id = $derived(guild.id);
 	const role = $derived(guildRole(guild));
 	const places = $derived($discord.status?.places ?? []);
 	const mine = $derived(places.filter((place) => place.guildId === guild.id));
@@ -25,7 +28,7 @@
 		const stop = new AbortController();
 		const late = setTimeout(() => stop.abort(), 20_000);
 		widget = null;
-		void askWidget(guild.id, stop.signal).then((answer) => { if (!stop.signal.aborted) widget = answer; });
+		void askWidget(id, stop.signal).then((answer) => { if (!stop.signal.aborted) widget = answer; });
 		return () => { clearTimeout(late); stop.abort(); };
 	});
 	const around = $derived(widget && widget !== 'off' ? widget : null);
@@ -35,7 +38,22 @@
 	let link = $state('');
 	let name = $state('');
 	let wrong = $state('');
-	$effect(() => { void guild.id; adding = false; });
+	let field = $state<HTMLElement | null>(null);
+	let opener = $state<HTMLElement | null>(null);
+	$effect(() => { void id; adding = false; });
+
+	async function show(form: boolean): Promise<void> {
+		adding = form;
+		wrong = '';
+		await tick();
+		(form ? field : opener)?.focus();
+	}
+
+	async function remove(channelId: string): Promise<void> {
+		if (!(await changePlaces({ remove: channelId }))) return;
+		await tick();
+		opener?.focus();
+	}
 
 	async function add(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
@@ -44,10 +62,9 @@
 		if (!$discord.status?.guilds.some((each) => each.id === found.guildId)) return void (wrong = 'discord.place_other_server');
 		if (places.length >= MAX_PLACES) return void (wrong = 'discord.place_full');
 		wrong = '';
-		const next = [...places.filter((place) => place.channelId !== found.channelId), { ...found, name: name.trim().replace(/^#\s*/, '') }];
-		if (!(await keepPlaces(next))) return;
+		if (!(await changePlaces({ add: { ...found, name: name.trim().replace(/^#\s*/, '') } }))) return;
 		link = name = '';
-		adding = false;
+		await show(false);
 		// The link decides where a channel belongs, not the page that happened to be open.
 		if (found.guildId !== guild.id) showGuild(found.guildId);
 	}
@@ -72,14 +89,14 @@
 
 	<section aria-labelledby="discord-places">
 		<header><h2 id="discord-places">{$_('discord.places_title')}</h2>
-			{#if !adding}<button type="button" class="w-btn w-btn--sm" onclick={() => { adding = true; wrong = ''; }}><Icon name="plus" size={14} /> {$_('discord.place_add')}</button>{/if}
+			{#if !adding}<button type="button" class="w-btn w-btn--sm" bind:this={opener} onclick={() => void show(true)}><Icon name="plus" size={14} /> {$_('discord.place_add')}</button>{/if}
 		</header>
 		{#if mine.length}
 			<ul class="rows">
 				{#each mine as place (place.channelId)}
 					<li>
 						<a href={discordLink(place.guildId, place.channelId)} target="_blank" rel="noopener noreferrer"><Icon name="hash" size={16} /><span class="cut">{place.name}</span></a>
-						<button type="button" class="w-ibtn" disabled={$discord.busy} aria-label={$_('discord.place_remove', { values: { name: place.name } })} onclick={() => void keepPlaces(places.filter((each) => each.channelId !== place.channelId))}><Icon name="x" size={14} /></button>
+						<button type="button" class="w-ibtn" disabled={$discord.busy} aria-label={$_('discord.place_remove', { values: { name: place.name } })} onclick={() => void remove(place.channelId)}><Icon name="x" size={14} /></button>
 					</li>
 				{/each}
 			</ul>
@@ -88,12 +105,12 @@
 		{/if}
 		{#if adding}
 			<form onsubmit={add}>
-				<label>{$_('discord.place_link')}<input class="w-field" bind:value={link} inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://discord.com/channels/…" aria-invalid={wrong ? 'true' : undefined} aria-describedby="discord-place-help" /></label>
+				<label>{$_('discord.place_link')}<input class="w-field" bind:value={link} bind:this={field} inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://discord.com/channels/…" aria-invalid={wrong ? 'true' : undefined} aria-describedby="discord-place-help" /></label>
 				<label>{$_('discord.place_name')}<input class="w-field" bind:value={name} maxlength="100" autocomplete="off" placeholder="general" /></label>
 				<p id="discord-place-help" class:wrong>{wrong ? $_(wrong) : $_('discord.place_how')}</p>
 				<div class="line">
 					<button type="submit" class="w-btn w-btn--sm w-btn--primary" disabled={$discord.busy || !link.trim() || !name.trim()}>{$_('discord.place_keep')}</button>
-					<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => (adding = false)}>{$_('common.cancel')}</button>
+					<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => void show(false)}>{$_('common.cancel')}</button>
 				</div>
 			</form>
 		{/if}

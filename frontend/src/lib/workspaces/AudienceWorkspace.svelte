@@ -17,6 +17,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { captureScope, openWorkspace, request, targets, presentationLink, WorkspaceError, OFFICE_TOOL_VIEW, type AudienceState, type AudienceSlide, type Scope } from './bridge';
 	import AudienceSlideView from './AudienceSlide.svelte';
+	import { onScreen } from '$lib/onScreen';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -181,6 +182,7 @@
 		else { follow = false; independentId = id; }
 	}
 	function key(event: KeyboardEvent) {
+		if (!onScreen(root)) return;
 		// Nothing has the keyboard right after the start or a click on the slide: then the keys are for the show.
 		if (document.activeElement && document.activeElement !== document.body && !root?.contains(document.activeElement) && !document.fullscreenElement) return;
 		if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;

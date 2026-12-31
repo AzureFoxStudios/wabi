@@ -29,6 +29,7 @@
 	import { resolveSlideSelection } from './selection';
 	import { slideAnchor, objectAnchor } from '../anchors';
 	import { onMount, onDestroy, tick as settled } from 'svelte';
+	import { onScreen } from '$lib/onScreen';
 	import { channels } from '$lib/channelStore';
 	import ArtifactShell from '../ArtifactShell.svelte';
 	import ArtifactLibrary from '../ArtifactLibrary.svelte';
@@ -467,6 +468,7 @@
 		slideShortcut(event, current.id);
 	}
 	function windowKeys(event: KeyboardEvent) {
+		if (mode === 'present' && !onScreen(showStage)) return;
 		showKeys(event);
 		editKeys(event);
 	}

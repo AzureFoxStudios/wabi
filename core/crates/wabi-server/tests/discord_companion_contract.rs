@@ -80,6 +80,8 @@ struct Seen {
     /// `code_challenge` of the sign-in address, as the real one remembers it.
     challenge: String,
     exchanged: usize,
+    /// Takes half a second to say who it is.
+    slow: bool,
     revoked: Vec<String>,
 }
 type Shared = Arc<Mutex<Seen>>;
@@ -129,6 +131,8 @@ async fn stand_in() -> (String, Shared) {
         )
         .route("/users/@me", get(|State(seen): State<Shared>, headers: HeaderMap| async move {
             assert!(bearer(&headers));
+            let slow = seen.lock().unwrap().slow;
+            tokio::time::sleep(std::time::Duration::from_millis(if slow { 500 } else { 0 })).await;
             Json(seen.lock().unwrap().person.clone())
         }))
         .route("/users/@me/guilds", get(|State(seen): State<Shared>, headers: HeaderMap| async move {
@@ -210,18 +214,22 @@ impl World {
 
     /// Discord sends the browser back; no sign-in travels with it.
     async fn back(&self, query: &str) -> String {
-        let request = Request::get(format!("/discord/link/callback?{query}")).body(Body::empty()).unwrap();
-        let response = self.app.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        assert!(response.headers()["cache-control"].to_str().unwrap().contains("no-store"));
-        let page = String::from_utf8(to_bytes(response.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        let (status, page) = self.visit(query).await;
         // Only a page about a connection of ours carries its ticket; everybody else is refused.
         assert_eq!(status, if page.contains("ticket:") { StatusCode::OK } else { StatusCode::BAD_REQUEST }, "{page}");
         page
     }
 
+    async fn visit(&self, query: &str) -> (StatusCode, String) {
+        let request = Request::get(format!("/discord/link/callback?{query}")).body(Body::empty()).unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        assert!(response.headers()["cache-control"].to_str().unwrap().contains("no-store"));
+        (status, String::from_utf8(to_bytes(response.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap())
+    }
+
     async fn agreed(&self, started: &Started) -> String {
-        self.back(&format!("code=good-code&state={}&iss=https%3A%2F%2Fdiscord.com", started.ticket)).await
+        self.back(&agreement(started)).await
     }
 
     async fn complete(&self, token: &str, started: &Started, code: &str) -> (StatusCode, Value) {
@@ -235,6 +243,10 @@ impl World {
         assert_eq!(status, StatusCode::OK, "{body}");
         body
     }
+}
+
+fn agreement(started: &Started) -> String {
+    format!("code=good-code&state={}&iss=https%3A%2F%2Fdiscord.com", started.ticket)
 }
 
 fn code_on(page: &str) -> String {
@@ -317,10 +329,18 @@ async fn a_return_nobody_waits_for_connects_nothing() {
         assert!(page.contains("run out") && !page.contains("<code>") && !page.contains("BroadcastChannel"), "{page}");
     }
     assert_eq!(world.seen.lock().unwrap().exchanged, 0);
-    // The right one still works, once.
-    assert!(world.agreed(&started).await.contains("<code>"));
-    assert!(world.agreed(&started).await.contains("run out"));
+    // The right one still works. Loading that page again shows the same code and asks nothing twice.
+    let code = code_on(&world.agreed(&started).await);
+    assert_eq!(code_on(&world.agreed(&started).await), code);
     assert_eq!(world.seen.lock().unwrap().exchanged, 1);
+    // Going to Discord again gives another answer of theirs, and another code; not without end.
+    let again = |n: usize| format!("code=good-code&state={}&session={n}", started.ticket);
+    assert_ne!(code_on(&world.back(&again(0)).await), code);
+    assert_eq!(world.complete(&mira, &started, &code).await.0, StatusCode::BAD_REQUEST);
+    for n in 1..4 {
+        code_on(&world.back(&again(n)).await);
+    }
+    assert!(world.back(&again(9)).await.contains("run out"));
 }
 
 #[tokio::test]
@@ -338,7 +358,15 @@ async fn only_the_window_that_started_can_use_the_code() {
     // A slip is forgiven, guessing is not.
     assert_eq!(world.complete(&mira, &started, "22222222").await.0, StatusCode::BAD_REQUEST);
     assert_eq!(world.complete(&mira, &started, &code).await.0, StatusCode::OK);
-    assert_eq!(world.complete(&mira, &started, &code).await.0, StatusCode::NOT_FOUND, "used up");
+    // The answer may get lost on a bad line: asking again gives the record and changes nothing.
+    let (status, again) = world.complete(&mira, &started, &code).await;
+    assert_eq!((status, &again), (StatusCode::OK, &world.status(&mira).await));
+    assert_eq!(world.complete(&taro, &started, &code).await.0, StatusCode::NOT_FOUND);
+    let page = world.visit(&agreement(&started)).await.1;
+    assert!(page.contains("Discord connected") && !page.contains("<code>"), "{page}");
+    // And it brings nothing back that was disconnected meanwhile.
+    world.call(Method::POST, "/unlink", &mira, Value::Null).await;
+    assert_eq!(world.complete(&mira, &started, &code).await.0, StatusCode::NOT_FOUND);
     let started = world.start(&mira).await;
     let code = code_on(&world.agreed(&started).await);
     for _ in 0..4 {
@@ -346,6 +374,29 @@ async fn only_the_window_that_started_can_use_the_code() {
     }
     assert_eq!(world.complete(&mira, &started, "22222222").await.0, StatusCode::NOT_FOUND);
     assert_eq!(world.complete(&mira, &started, &code).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_browser_that_leaves_halfway_leaves_no_token_behind_and_a_full_disk_can_be_tried_again() {
+    let world = World::new().await;
+    let mira = world.person("mira").await;
+    let started = world.start(&mira).await;
+    world.seen.lock().unwrap().slow = true;
+    let left = tokio::time::timeout(std::time::Duration::from_millis(100), world.visit(&agreement(&started))).await;
+    assert!(left.is_err(), "Discord was asked and has not answered");
+    // The page is loaded again while the server is still asking.
+    let (status, page) = world.visit(&agreement(&started)).await;
+    assert!(status == StatusCode::OK && page.contains("One moment"), "{page}");
+    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+    assert_eq!(world.seen.lock().unwrap().revoked, ["token-1"]);
+    let code = code_on(&world.agreed(&started).await);
+    assert_eq!(world.seen.lock().unwrap().exchanged, 1);
+
+    let file = world.dir.path().join("discord_links.json");
+    std::fs::write(&file, "{ not json").unwrap();
+    assert_eq!(world.complete(&mira, &started, &code).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(world.complete(&mira, &started, &code).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -370,14 +421,19 @@ async fn kept_channels_stay_over_a_refresh_while_their_server_is_there() {
     let world = World::new().await;
     let mira = world.person("mira").await;
     let place = |guild: &str, channel: &str, name: &str| json!({ "guildId": guild, "channelId": channel, "name": name });
-    let wanted = json!({ "places": [place(GAME_JAM, "201", " ai-tools\u{0007} "), place(FRIENDS, "202", "lounge"), place("999", "203", "not my server"), place(GAME_JAM, "201", "twice")] });
-    assert_eq!(world.call(Method::PUT, "/places", &mira, wanted.clone()).await.0, StatusCode::NOT_FOUND, "nothing to keep them with yet");
+    let add = |guild: &str, channel: &str, name: &str| json!({ "add": place(guild, channel, name) });
+    let put = |body: Value| world.call(Method::PUT, "/places", &mira, body);
+    assert_eq!(put(add(GAME_JAM, "201", "ai-tools")).await.0, StatusCode::NOT_FOUND, "nothing to keep them with yet");
     world.connect(&mira).await;
-    let (status, body) = world.call(Method::PUT, "/places", &mira, wanted).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    // Two devices each add one without knowing of the other's; a name can be changed.
+    for (guild, channel, name) in [(GAME_JAM, "201", "first name"), (FRIENDS, "202", "lounge"), (GAME_JAM, "203", "gone soon"), (GAME_JAM, "201", " ai-tools\u{0007} ")] {
+        let (status, body) = put(add(guild, channel, name)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (_, body) = put(json!({ "remove": "203" })).await;
     assert_eq!(body["places"], json!([place(GAME_JAM, "201", "ai-tools"), place(FRIENDS, "202", "lounge")]));
-    for bad in [place(GAME_JAM, "../x", "a"), place("x", "201", "a"), place(GAME_JAM, "201", "  ")] {
-        assert_eq!(world.call(Method::PUT, "/places", &mira, json!({ "places": [bad] })).await.0, StatusCode::BAD_REQUEST);
+    for bad in [add(GAME_JAM, "../x", "a"), add("x", "201", "a"), add(GAME_JAM, "201", "  "), add("999", "204", "not my server")] {
+        assert_eq!(put(bad).await.0, StatusCode::BAD_REQUEST);
     }
     world.seen.lock().unwrap().guilds = Some(json!([{ "id": GAME_JAM, "name": "AI Game Jam 2" }]));
     let body = world.connect(&mira).await;
@@ -397,7 +453,7 @@ async fn guests_strangers_and_a_server_without_an_application_get_nothing() {
         (Method::GET, "/status", Value::Null),
         (Method::POST, "/link/start", Value::Null),
         (Method::POST, "/link/complete", json!({ "ticket": "a", "proof": "b", "code": "c" })),
-        (Method::PUT, "/places", json!({ "places": [] })),
+        (Method::PUT, "/places", json!({ "remove": "1" })),
         (Method::POST, "/unlink", Value::Null),
     ] {
         assert_eq!(world.call(method.clone(), path, "", body.clone()).await.0, StatusCode::UNAUTHORIZED, "{path}");

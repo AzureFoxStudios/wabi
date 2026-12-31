@@ -11,8 +11,8 @@ import { keyOfAccount, onSignedOutHere } from '$lib/authSession';
 import { _ } from '$lib/i18n';
 import { isTauriRuntime } from '$lib/tauri-platform';
 import { toast } from '$lib/toast';
-import { discordApi, DiscordError, safeAuthorizeUrl, type DiscordApi, type DiscordTrouble } from './discordApi';
-import { readStatus, type DiscordPlaceLink, type DiscordStatus } from './discordLinks';
+import { discordApi, DiscordError, safeAuthorizeUrl, type DiscordApi, type DiscordTrouble, type PlaceChange } from './discordApi';
+import { readStatus, type DiscordStatus } from './discordLinks';
 import { awaitDiscord } from './discordReturn';
 
 /** A sign-in under way at Discord. It outlives a reload: a phone may drop the page meanwhile. */
@@ -115,6 +115,8 @@ export function showGuild(id: string): void {
 
 /* ---------------------------------------------------------------- the connection */
 
+let stopListening = () => {};
+let expiry: ReturnType<typeof setTimeout> | undefined;
 let api: DiscordApi = discordApi;
 /** A stand-in for a check; never set by the app. */
 export function useDiscordApi(next: DiscordApi | null): void {
@@ -145,6 +147,7 @@ export function startDiscord(): () => void {
 
 function reset(): void {
 	stopListening();
+	clearTimeout(expiry);
 	round++;
 	discord.set(nothing);
 	wantedGuild.set(null);
@@ -155,6 +158,8 @@ function reset(): void {
 let round = 0;
 
 export async function loadDiscord(): Promise<void> {
+	// What was pressed brings the newest state itself, and must not be taken for the older one.
+	if (get(discord).busy) return;
 	const mine = ++round;
 	change({ loading: true });
 	try {
@@ -187,9 +192,6 @@ async function press(run: () => Promise<DiscordStatus | void>, failed: (trouble:
 		if (mine === round) change({ busy: false });
 	}
 }
-
-let stopListening = () => {};
-let expiry: ReturnType<typeof setTimeout> | undefined;
 
 function wait(waiting: DiscordWaiting | null): void {
 	stopListening();
@@ -224,6 +226,7 @@ export async function connectDiscord(): Promise<void> {
 	let start = null as Awaited<ReturnType<DiscordApi['start']>> | null;
 	await press(async () => { start = await api.start(); });
 	if (!start) return void tab?.close();
+	discordView.set('connection');
 	wait({ ticket: start.ticket, proof: start.proof, authorizeUrl: start.authorizeUrl, until: Date.now() + start.expiresIn * 1000 });
 	if (app) window.open(start.authorizeUrl, '_blank');
 	else tab?.location.replace(start.authorizeUrl);
@@ -248,8 +251,8 @@ export function cancelDiscord(): void {
 	change({ trouble: null });
 }
 
-export async function keepPlaces(places: DiscordPlaceLink[]): Promise<boolean> {
-	return press(() => api.places(places));
+export async function changePlaces(change: PlaceChange): Promise<boolean> {
+	return press(() => api.places(change));
 }
 
 export async function disconnectDiscord(): Promise<void> {

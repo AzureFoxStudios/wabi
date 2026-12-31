@@ -95,6 +95,26 @@ test('a slow answer from before does not bring a disconnected account back', asy
 	expect(get(companion.discord).status?.linked).toBe(false);
 });
 
+test('opening Discord while the server is still answering loses neither the answer nor the buttons', async () => {
+	state({ status: empty, waiting });
+	let answer = (_: typeof linked) => {};
+	api({ complete: () => new Promise((resolve) => (answer = resolve)), status: async () => empty });
+	const done = companion.finishDiscord('AAAABBBB');
+	companion.openDiscord();
+	answer(linked);
+	expect(await done).toBe(true);
+	expect(get(companion.discord)).toMatchObject({ busy: false, waiting: null, status: { linked: true } });
+	companion.closeDiscord();
+});
+
+test('while a refresh waits for Discord, the servers can still be opened', () => {
+	state({ status: linked, waiting });
+	companion.showGuild('11');
+	expect(page()).toContain('>AI Game Jam</h1>');
+	companion.discordView.set('connection');
+	expect(page()).toContain('id="discord-code"');
+});
+
 test('a wrong code leaves the sign-in open, a used up one ends it', async () => {
 	state({ status: empty, waiting });
 	api({ complete: async () => { throw new DiscordError('wrong_code'); } });

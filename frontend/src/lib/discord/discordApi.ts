@@ -13,7 +13,10 @@ export interface DiscordStart {
 }
 
 /** Why a call came to nothing; the last part of a text key, `discord.error_…`. */
-export type DiscordTrouble = 'no_answer' | 'sign_in' | 'not_set_up' | 'busy' | 'gone' | 'refused' | 'trouble' | 'wrong_code' | 'not_yet' | 'server_file';
+export type DiscordTrouble = 'no_answer' | 'sign_in' | 'not_set_up' | 'busy' | 'gone' | 'refused' | 'trouble' | 'wrong_code' | 'not_yet' | 'server_file' | 'place';
+
+/** One change, never the whole list: another device may have changed that meanwhile. `remove` is a channel's id. */
+export type PlaceChange = { add: DiscordPlaceLink } | { remove: string };
 
 export class DiscordError extends Error {
 	constructor(readonly trouble: DiscordTrouble) {
@@ -58,7 +61,7 @@ export const discordApi = {
 	},
 	complete: async (ticket: string, proof: string, code: string): Promise<DiscordStatus> =>
 		readStatus(await call('/link/complete', 'POST', { ticket, proof, code }, { 400: 'wrong_code', 404: 'gone', 409: 'not_yet' })),
-	places: async (places: DiscordPlaceLink[]): Promise<DiscordStatus> => readStatus(await call('/places', 'PUT', { places }, { 404: 'gone' })),
+	places: async (change: PlaceChange): Promise<DiscordStatus> => readStatus(await call('/places', 'PUT', change, { 400: 'place', 404: 'gone' })),
 	unlink: async (): Promise<DiscordStatus> => readStatus(await call('/unlink', 'POST'))
 };
 export type DiscordApi = typeof discordApi;
