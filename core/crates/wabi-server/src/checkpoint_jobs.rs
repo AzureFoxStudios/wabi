@@ -522,10 +522,13 @@ async fn execute(
             "checkpoint storage budget exhausted; retain or remove archives explicitly"
         );
         let (backups, data) = (&budget_policy.directory, engine.data_dir());
+        let (with_the_backups, with_the_data) = (fs4::available_space(backups)?, fs4::available_space(data)?);
         Room {
-            with_the_backups: fs4::available_space(backups)?,
-            with_the_data: fs4::available_space(data)?,
-            different_disks: on_different_disks(backups, data)?,
+            with_the_backups,
+            with_the_data,
+            // Two parts of one btrfs or ZFS have different numbers and the same free room,
+            // apart from what somebody writes between the two looks.
+            different_disks: on_different_disks(backups, data)? && with_the_backups.abs_diff(with_the_data) > 16_000_000,
         }
         .is_enough(reserve, engine.size_of_a_copy()?, budget_policy.min_free_bytes)
     })

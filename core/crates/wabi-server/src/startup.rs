@@ -917,9 +917,11 @@ fn spawn_deleting_of_older_files(state: &Arc<AppState>) {
                     eprintln!("Wabi: {told}");
                     return;
                 }
-                // A full disk, for example. The next hour is another chance.
+                // A file of another user, for example. Each try looks at the whole database
+                // first, so not every hour.
                 Err(error) => {
                     tracing::warn!("The files of the older version (wabidb/before-sqlite) are not deleted yet: {error}");
+                    interval.reset_after(std::time::Duration::from_secs(24 * 60 * 60));
                 }
             }
         }

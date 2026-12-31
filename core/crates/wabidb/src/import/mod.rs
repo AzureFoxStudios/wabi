@@ -30,6 +30,7 @@
 
 pub(crate) mod back;
 mod folder;
+pub(crate) use folder::has_a_meaning;
 mod log;
 pub(crate) mod old_messages;
 mod read_model;
@@ -216,10 +217,10 @@ fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
             refuse(
                 data_dir,
                 format!(
-                    "a part of the folder is missing: {manifest} is from an older version, but its folders global, \
-                     streams and projections are not there. {FROM_A_BACKUP}. If this server never got as far as a \
-                     first member, delete {manifest} and start again",
-                    manifest = folder::MANIFEST
+                    "a part of the folder is missing: {} is from an older version, but its folders global, streams \
+                     and projections are not there. {FROM_A_BACKUP}. {}",
+                    folder::MANIFEST,
+                    begin_again(data_dir)
                 ),
             )
         });
@@ -231,6 +232,12 @@ fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
              from a backup{hint}"
         ),
     ))
+}
+
+/// The other way out for a folder in which no change is known.
+fn begin_again(data_dir: &Path) -> String {
+    let left = folder::old_files(data_dir).join(", ");
+    format!("If this server never got as far as a first member, delete {left} there and start again")
 }
 
 /// What became of the files of a version from before SQLite.
@@ -515,6 +522,9 @@ fn doubt(log: &Log, streams: &Streams, gaps: &[Gap], numbers_given: u64, found: 
     if let Some(what) = &log.incomplete {
         why.push(format!("a part of their index is missing ({what})"));
     }
+    if let Some(file) = &log.emptied {
+        why.push(format!("there is nothing in {file}, a file of their index"));
+    }
     if let (Some(Gap { first, .. }), Some(Gap { last, .. })) = (gaps.first(), gaps.last()) {
         let changes: u64 = gaps.iter().map(|gap| gap.changes).sum();
         why.push(format!("their index does not name {changes} change(s) from {first} to {last}"));
@@ -562,12 +572,16 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
         let why = format!("a file says that the last change has the number {newest}, which cannot be");
         return Err(cannot(why, FROM_A_BACKUP));
     }
-    let empty = newest == 0 && !manifest.is_damaged && log.incomplete.is_none() && size_of(&data_dir.join("streams")) == 0;
-    if found == 0 && !empty {
+    if found == 0 {
+        // A server has changes before anybody can sign up. So this is what a copy left that
+        // broke off, or a first start that did. An empty server would belong to whoever
+        // comes first.
+        let nothing = newest == 0 && !manifest.is_damaged && log.incomplete.is_none() && size_of(&data_dir.join("streams")) == 0;
+        let way = if nothing { format!("{FROM_A_BACKUP}. {}", begin_again(data_dir)) } else { FROM_A_BACKUP.to_owned() };
         return Err(cannot(
-            "a part of the folder is missing. There were changes, but neither the index of the log (global) nor the \
-             saved tables (projections) are there",
-            FROM_A_BACKUP,
+            "a part of the folder is missing: neither the index of the log (global) nor the saved tables \
+             (projections) have a change in them",
+            &way,
         ));
     }
     let gaps = log.gaps(&streams, found);
@@ -595,7 +609,8 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
             new.change(newest, |state| copy_tables(state, &snapshot))?;
             check(tables_differ(&new.writer, &snapshot, comes_over)?)?;
         }
-        new.change(newest, |state| from_the_log(start, state, &mut log, header.watermark))?;
+        let unread = streams.unreadable.as_deref();
+        new.change(newest, |state| from_the_log(start, state, &mut log, header.watermark, unread))?;
         if model == (Found::Usable { newest: log.newest() }) {
             check(new.writer.read(|sql| read_model::difference(sql, data_dir))?)?;
         }
@@ -734,16 +749,25 @@ fn log_is_whole(
             ASK_THE_OLDER_VERSION,
         ));
     }
-    let too_many = gaps.iter().find(|gap| gap.changes > MOST_AT_ONCE);
-    let too_many = too_many.map(|gap| format!("it does not name {} changes from {} to {}", gap.changes, gap.first, gap.last));
-    if let Some(what) = log.incomplete.clone().or(too_many) {
-        // The older version does not notice it, so it is no help here, only a way to go
-        // on without them.
+    // The older version notices nothing of either, so it is no help here, only a way to go
+    // on without these changes.
+    const INDEX: &str = "Put the complete folder global/commit-index here, from the original or from a backup";
+    const WITHOUT: &str = "the older version (Git tag before-sqlite) goes on without these changes. Start it once, stop \
+        it without force, and start this one again";
+    if let Some(what) = &log.incomplete {
         return Err(cannot(
             format!("a part of the index of its log is missing ({what}), and without it messages would be missing"),
-            "Put the complete folder global/commit-index here, from the original or from a backup. Only when there is \
-             none: the older version (Git tag before-sqlite) goes on without these messages. Start it once, stop it \
-             without force, and start this one again",
+            &format!("{INDEX}. Only when there is none: {WITHOUT}"),
+        ));
+    }
+    if let Some(Gap { first, last, changes }) = gaps.iter().find(|gap| gap.changes > MOST_AT_ONCE) {
+        return Err(cannot(
+            format!(
+                "the index of its log does not name {changes} changes from {first} to {last}. Either a part of the \
+                 index is missing, and with it messages, or so many changes failed one after the other, for example \
+                 while the disk was full"
+            ),
+            &format!("{INDEX}. When there is no other one, or when it says the same: {WITHOUT}"),
         ));
     }
     if let (Some(known), Some(first)) = (manifest.first, log.first()) {
@@ -761,8 +785,15 @@ fn log_is_whole(
 }
 
 /// Bring the tables from the snapshot's change to the newest one. Messages,
-/// channels and channel members come from the log alone, from its beginning.
-fn from_the_log(start: &Start, state: &ProjectionState, log: &mut Log, snapshot_at: u64) -> Result<()> {
+/// channels and channel members come from the log alone, from its beginning. `unread` is
+/// what could not be looked at, and may be why an event is missing.
+fn from_the_log(
+    start: &Start,
+    state: &ProjectionState,
+    log: &mut Log,
+    snapshot_at: u64,
+    unread: Option<&str>,
+) -> Result<()> {
     let own: [&dyn Projection; 3] =
         [&old_messages::FromTheLog, &channels::ChannelProjection, &channel_members::ChannelMembersProjection];
     domain_modules::prepare(state, start.modules)?;
@@ -784,7 +815,10 @@ fn from_the_log(start: &Start, state: &ProjectionState, log: &mut Log, snapshot_
         Ok(())
     })
     .map_err(|error| match error {
-        WabiError::Corrupt { location, detail } => cannot(format!("{location}: {detail}"), ASK_THE_OLDER_VERSION),
+        WabiError::Corrupt { location, detail } => {
+            let unread = unread.map_or(String::new(), |what| format!(". Not all of the older files can be read ({what})"));
+            cannot(format!("{location}: {detail}{unread}"), ASK_THE_OLDER_VERSION)
+        }
         other => other,
     })?;
     tracing::info!("{changes} changes came from the log");

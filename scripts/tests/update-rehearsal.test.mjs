@@ -186,7 +186,7 @@ test('the runbook has the commands the rehearsal runs, and they bring the upload
 	assert.match(block(runbook, '### Binary (cargo) example'), /cp -a data\/wabi-server/);
 	// The manifest goes in last: every version takes a folder with the manifest and nothing else for a new server.
 	assert.deepEqual(block(runbook, '**Going back**').match(/(?<=\bmv ).+?(?= \S+ (?:\\|&&))/g), [
-		'wabi.sqlite3* projections', 'before-sqlite/global before-sqlite/projections before-sqlite/streams', 'before-sqlite/storage-manifest.json'
+		'wabi.sqlite3* projections', '$(ls -d before-sqlite/global before-sqlite/projections before-sqlite/streams 2>/dev/null)', 'before-sqlite/storage-manifest.json'
 	]);
 	for (const heading of ['restoring the example backup above into a new, empty directory is', '### Taking back an update on the same machine']) assert.match(block(runbook, heading), /uploads/, heading);
 });
