@@ -89,6 +89,7 @@ Composite keys use length-prefixed components (u64 length + bytes), enabling pre
 | incidents | IncidentProjection | incident_created, incident_updated, incident_resolved |
 | gallery_works | GalleryWorkProjection | gallery_work_uploaded, gallery_work_edited, gallery_work_deleted |
 | gallery_feedback | GalleryFeedbackProjection | gallery_feedback_added, gallery_feedback_deleted |
+| meetings | MeetingProjection | meeting_saved (JSON behind the marker `WMT1\0`) |
 | albums, album_by_id | AlbumProjection | album_created, album_updated, album_deleted |
 | album_items | AlbumItemsProjection | album_item_added, album_item_updated, album_item_removed |
 | dm_messages | DmMessagesProjection | dm_message_created |

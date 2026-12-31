@@ -1,0 +1,180 @@
+// Meetings in a room, with two people on a real, empty server: one asks on a computer, the other answers on a
+// phone, also without a signal; then it is moved, one begins, and one is cancelled. WABI_SMOKE_SCREENSHOTS
+// names a folder for pictures.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { chromium } from 'playwright';
+import { startApp } from './signed-in-page.mjs';
+
+const app = await startApp(chromium);
+const { api } = app;
+const MINUTE = 60_000;
+const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+const ok = (what) => console.log(`ok  ${what}`);
+
+try {
+	const mina = await api.register('Mina');
+	assert.equal((await api('/admin/policies/auth_policy', { token: mina.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } })).status, 200);
+	const theo = await api.register('Theo'), ana = await api.register('Ana');
+	const make = async (name, channel_type) => {
+		const { status, body } = await api('/channels', { token: mina.token, body: { name, channel_type } });
+		assert.equal(status, 200, JSON.stringify(body));
+		return body.channelId ?? body.channel_id ?? body.id;
+	};
+	const room = await make('night-market', 'text'), lounge = await make('Lounge', 'voice');
+	for (const person of [theo, ana]) await api(`/channels/${room}/join`, { token: person.token, body: {} });
+
+	const errors = [];
+	const open = async (context, person) => {
+		const page = await app.tab(context, person);
+		page.on('pageerror', (error) => errors.push(`${person.name}: ${error.message}`));
+		const box = page.locator('.composer-input, .chat-composer textarea, [contenteditable="true"][role="textbox"]').first();
+		for (let tries = 0; tries < 6 && !(await page.locator('.stage-bar').getByText('night-market').first().isVisible().catch(() => false)); tries++) {
+			const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
+			if (await channels.isVisible()) await channels.click();
+			await page.locator('nav.channel-sidebar').getByText('night-market', { exact: true }).filter({ visible: true }).first().click();
+			await page.waitForTimeout(700);
+		}
+		await box.waitFor();
+		return page;
+	};
+	const computer = await app.device({ viewport: { width: 1360, height: 860 }, acceptDownloads: true, timezoneId: 'Asia/Bangkok' });
+	const pocket = await app.device({ ...phone, timezoneId: 'Europe/Madrid' });
+	const desk = await open(computer, mina), hand = await open(pocket, theo);
+	const composer = (page) => page.getByRole('textbox', { name: /message/i }).last();
+	const say = async (page, words) => { await composer(page).fill(words); await composer(page).press('Enter'); await page.locator('.messages').getByText(words).first().waitFor(); };
+	await say(desk, 'The noodle stall said yes. Now we need a plan for Sunday.');
+	const line = (page) => page.getByRole('region', { name: 'Next meeting' });
+	const card = (page, title) => page.locator('.messages').getByRole('article', { name: title });
+	const toast = (page, words) => page.locator('.w-toast').filter({ hasText: words });
+	const answer = (where, name) => where.getByRole('radio', { name, exact: true });
+	const fits = async (page, where) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${where} runs off the side`);
+
+	// One person asks another, from the paperclip.
+	await desk.getByRole('button', { name: 'Attach', exact: false }).first().click();
+	await desk.getByRole('menuitem', { name: 'Make a meeting', exact: true }).click();
+	const form = desk.getByRole('dialog', { name: 'Make a meeting' });
+	await form.getByLabel('What for').fill('Plan the stall');
+	const day = await desk.evaluate(() => { const at = new Date(Date.now() + 2 * 86_400_000); return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`; });
+	await form.getByLabel('Day', { exact: true }).fill(day);
+	await form.getByLabel('Time', { exact: true }).fill('20:00');
+	await form.getByRole('radio', { name: 'Some people' }).click();
+	await form.getByRole('combobox', { name: /Some people/ }).fill('the');
+	await form.getByRole('option', { name: 'Theo' }).click();
+	await form.getByLabel('Note (if you want)').fill('Who cooks, who sells, who drives.');
+	await desk.keyboard.press('Tab');
+	await app.picture(desk, 'meeting-form');
+	await form.getByRole('button', { name: 'Ask Theo', exact: true }).click();
+	await form.waitFor({ state: 'detached' });
+	await card(desk, 'Plan the stall').waitFor();
+	await line(desk).getByText("You're coming").waitFor();
+	const [saved] = (await api(`/meetings/${room}`, { token: mina.token, method: 'GET' })).body.meetings;
+	assert.equal(new Date(saved.startsAtMillis).toISOString().slice(11, 16), '13:00', '20:00 in Bangkok');
+	assert.equal(saved.voiceChannelId, lounge);
+	ok('a meeting made from the paperclip stands between the messages and on top of the room');
+
+	// The other hears of it, in their own clock, and answers.
+	await toast(hand, "Mina asks if you're coming: Plan the stall").waitFor();
+	await line(hand).getByText('Are you coming?').waitFor();
+	await line(hand).getByText(/14:00|2:00\sPM/).waitFor();
+	await say(hand, 'Good. I can bring the van.');
+	await fits(hand, 'the room on a phone');
+	await line(hand).getByRole('button').first().click();
+	const sheet = hand.getByRole('dialog', { name: 'The next meeting' });
+	await answer(sheet, 'Coming').click();
+	await card(desk, 'Plan the stall').locator('dd').filter({ hasText: /you and Theo|Theo and you/ }).waitFor();
+	await fits(hand, 'the meeting on a phone');
+	await app.picture(hand, 'meeting-phone-open');
+	ok('the answer of one shows for the other');
+
+	// Without a signal: shown at once, sent later.
+	await pocket.setOffline(true);
+	await answer(sheet, 'Maybe').click();
+	await sheet.getByText("Kept here, sent when you're connected.").waitFor();
+	assert.equal(await answer(sheet, 'Maybe').getAttribute('aria-checked'), 'true');
+	await pocket.setOffline(false);
+	await card(desk, 'Plan the stall').locator('div').filter({ hasText: /^Maybe\s*Theo$/ }).first().waitFor({ timeout: 60_000 });
+	await sheet.getByText("Kept here, sent when you're connected.").waitFor({ state: 'detached' });
+	await hand.keyboard.press('Escape');
+	await sheet.waitFor({ state: 'detached' });
+	ok('an answer without a signal shows at once and goes out later');
+	await app.picture(desk, 'meeting-room');
+	await app.picture(hand, 'meeting-phone');
+
+	// Into the calendar of the phone, or as a file.
+	const menu = async (title, item) => {
+		await card(desk, title).getByRole('button', { name: 'What to do with this meeting' }).click();
+		await desk.getByRole('menuitem', { name: item, exact: true }).click();
+	};
+	const [file] = await Promise.all([desk.waitForEvent('download'), menu('Plan the stall', "Put it in my phone's calendar")]);
+	assert.equal(file.suggestedFilename(), 'Plan the stall.ics');
+	const text = await readFile(await file.path(), 'utf8');
+	assert.match(text, new RegExp(`DTSTART:${new Date(saved.startsAtMillis).toISOString().replace(/[-:]|\.\d{3}/g, '')}\r\n`));
+	assert.match(text, /LOCATION:Lounge\\, Wabi\r\n/);
+	ok('the calendar file says the right moment');
+
+	// Another time asks again.
+	await menu('Plan the stall', 'Move or change');
+	const change = desk.getByRole('dialog', { name: 'Change the meeting' });
+	assert.equal(await change.getByLabel('Time', { exact: true }).inputValue(), '20:00');
+	await change.getByLabel('Time', { exact: true }).fill('21:30');
+	await change.getByRole('button', { name: 'Move and ask again' }).click();
+	await change.waitFor({ state: 'detached' });
+	await toast(hand, /Plan the stall was moved to/).waitFor();
+	await line(hand).getByText('Are you coming?').waitFor();
+	await card(desk, 'Plan the stall').getByText(/^Moved, it was/).waitFor();
+	ok('a moved meeting asks everybody again');
+
+	// One that begins soon: the knock, the button into the voice room, "I'm late".
+	const soon = await api(`/meetings/${room}`, { token: mina.token, body: { operationId: randomUUID(), title: 'Taste the soup', startsAtMillis: Date.now() + 8 * MINUTE, lengthMinutes: 30, voiceChannelId: lounge } });
+	assert.equal(soon.status, 200, JSON.stringify(soon.body));
+	await line(hand).getByText('Taste the soup').waitFor();
+	await line(hand).getByRole('button', { name: 'Join', exact: true }).waitFor();
+	await answer(card(hand, 'Taste the soup'), 'Coming').click();
+	await toast(hand, /Taste the soup begins in \d minutes/).waitFor({ timeout: 40_000 });
+	await card(hand, 'Taste the soup').getByRole('button', { name: "I'm 5 minutes late" }).click();
+	await card(desk, 'Taste the soup').getByText('Theo (5 minutes late)').waitFor();
+	await card(desk, 'Taste the soup').getByRole('button', { name: 'Join in Lounge' }).waitFor();
+	await app.picture(desk, 'meeting-begins');
+	await app.picture(hand, 'meeting-phone-begins');
+	ok('what begins soon says so and has the way into the voice room');
+
+	// Cancelled: whoever counted on it hears of it and sees it crossed out.
+	await menu('Taste the soup', 'Cancel the meeting');
+	await desk.getByRole('alertdialog').or(desk.getByRole('dialog')).getByRole('button', { name: 'Cancel the meeting' }).click();
+	await toast(hand, /Taste the soup, .*, was cancelled/).waitFor();
+	await card(hand, 'Taste the soup').getByText('Cancelled', { exact: true }).waitFor();
+	assert.equal(await card(hand, 'Taste the soup').getByRole('radio').count(), 0);
+	await line(hand).getByText('Plan the stall').waitFor();
+	ok('a cancelled meeting is told and crossed out');
+
+	// Still there after a reload; the same in Spanish and Thai.
+	await hand.reload();
+	await line(hand).getByText('Plan the stall').waitFor({ timeout: 90_000 });
+	for (const code of ['es', 'th']) {
+		await app.setLanguage(hand, code);
+		await hand.waitForTimeout(300);
+		await fits(hand, `the room in ${code}`);
+		await app.picture(hand, `meeting-phone-${code}`);
+	}
+	ok('it stays over a reload, in every language');
+
+	// An older server knows no meetings: then nothing offers them.
+	const older = await app.device();
+	await older.route('**/api/meetings**', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
+	const old = await open(older, ana);
+	await old.getByRole('button', { name: 'Attach', exact: false }).first().click();
+	await old.getByRole('menuitem').first().waitFor();
+	assert.equal(await old.getByRole('menuitem', { name: 'Make a meeting' }).count(), 0);
+	assert.equal(await line(old).count(), 0);
+	ok('an older server offers none');
+
+	assert.deepEqual(errors, []);
+	console.log('room meetings browser smoke passed');
+} catch (error) {
+	await app.failed();
+	throw error;
+} finally {
+	await app.stop();
+}

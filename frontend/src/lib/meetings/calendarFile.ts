@@ -33,6 +33,6 @@ export function calendarText(meeting: Meeting, place: string, now: number): stri
 }
 
 export function calendarFile(meeting: Meeting, place: string): File {
-	const name = meeting.title.replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').trim().slice(0, 60) || 'meeting';
+	const name = meeting.title.replace(/[\\/:*?"<>|\p{Cc}\s]+/gu, ' ').trim().slice(0, 60) || 'meeting';
 	return new File([calendarText(meeting, place, Date.now())], `${name}.ics`, { type: 'text/calendar' });
 }

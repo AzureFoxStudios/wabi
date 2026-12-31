@@ -1,0 +1,88 @@
+import { expect, test } from 'bun:test';
+import { beginning, DAY, fieldsOf, firstGuess, inStream, isNow, MINUTE, momentOf, newsFor, nextOf, whenOf, withPressed, type Coming, type Meeting } from './meeting';
+
+const NOW = new Date(2027, 0, 1, 12, 0).getTime();
+const HOUR = 60 * MINUTE;
+const [ME, OTHER] = [1, 2];
+const says = (userId: number, coming: Coming) => ({ userId, coming, lateMinutes: 0, atMillis: NOW });
+const meeting = (more: Partial<Meeting> = {}): Meeting => ({
+	meetingId: 'm', channelId: 'room', title: 'Boss fight', note: '', state: 'on', startsAtMillis: NOW + 2 * HOUR, lengthMinutes: 60, voiceChannelId: null,
+	askedUserIds: [], answers: [says(OTHER, 'yes')], movedFromMillis: null, createdByUserId: OTHER, createdAtMicros: (NOW - HOUR) * 1000, revision: 1, mayChange: false, ...more
+});
+const kinds = (before: Meeting[], after: Meeting[]) => newsFor(before, after, ME, NOW).map((news) => news.kind);
+
+test('being asked by name is news; a meeting for everybody is not', () => {
+	expect(kinds([], [meeting({ askedUserIds: [ME] })])).toEqual(['asked']);
+	expect(kinds([], [meeting()])).toEqual([]);
+	expect(kinds([], [meeting({ askedUserIds: [ME], answers: [says(ME, 'no')] })])).toEqual([]);
+	expect(kinds([], [meeting({ askedUserIds: [ME], startsAtMillis: NOW - 2 * HOUR })])).toEqual([]);
+});
+
+test('moved and cancelled reach whoever counts on it, not whoever said no', () => {
+	const coming = meeting({ answers: [says(ME, 'maybe')] });
+	const cannot = meeting({ answers: [says(ME, 'no')] });
+	const moved = meeting({ startsAtMillis: NOW + 5 * HOUR, answers: [] });
+	const cancelled = (old: Meeting) => ({ ...old, state: 'cancelled' as const });
+	expect(kinds([coming], [moved])).toEqual(['moved']);
+	expect(kinds([cannot], [moved])).toEqual([]);
+	expect(kinds([coming], [cancelled(coming)])).toEqual(['cancelled']);
+	expect(kinds([cannot], [cancelled(cannot)])).toEqual([]);
+	// It was cancelled before this device ever heard of it.
+	expect(kinds([], [cancelled(coming)])).toEqual([]);
+});
+
+test('ten minutes before, whoever comes or may come is told', () => {
+	const soon = { startsAtMillis: NOW + 9 * MINUTE };
+	expect(beginning([meeting({ ...soon, answers: [says(ME, 'maybe')] })], ME, NOW)).toHaveLength(1);
+	expect(beginning([meeting({ ...soon, answers: [says(ME, 'no')] }), meeting(soon)], ME, NOW)).toHaveLength(0);
+	expect(isNow(meeting({ startsAtMillis: NOW + 11 * MINUTE }), NOW)).toBe(false);
+	expect(isNow(meeting({ startsAtMillis: NOW - 59 * MINUTE }), NOW)).toBe(true);
+	expect(isNow(meeting({ startsAtMillis: NOW - 60 * MINUTE }), NOW)).toBe(false);
+});
+
+test('an answer that waits for a connection shows, unless the meeting was moved since', () => {
+	const pressed = { channelId: 'room', coming: 'yes' as const, lateMinutes: 5, forStartMillis: NOW + 2 * HOUR, pressedAtMillis: NOW };
+	expect(withPressed(meeting(), pressed, ME).answers.map((answer) => [answer.userId, answer.coming, answer.lateMinutes])).toEqual([[OTHER, 'yes', 0], [ME, 'yes', 5]]);
+	expect(withPressed(meeting({ answers: [says(ME, 'no')] }), pressed, ME).answers.map((answer) => answer.coming)).toEqual(['yes']);
+	expect(withPressed(meeting({ startsAtMillis: NOW + 3 * HOUR }), pressed, ME).answers).toHaveLength(1);
+	expect(withPressed(meeting({ state: 'cancelled' }), pressed, ME).answers).toHaveLength(1);
+});
+
+test('the line shows the next one, and a cancelled one only to whoever counted on it', () => {
+	const later = meeting({ meetingId: 'later', startsAtMillis: NOW + 9 * HOUR });
+	const off = meeting({ meetingId: 'off', state: 'cancelled', answers: [says(ME, 'yes')] });
+	expect(nextOf([later, meeting(), off], ME, NOW)?.meetingId).toBe('m');
+	expect(nextOf([later, off], ME, NOW)?.meetingId).toBe('later');
+	expect(nextOf([off], ME, NOW)?.meetingId).toBe('off');
+	expect(nextOf([{ ...off, answers: [] }], ME, NOW)).toBeNull();
+	expect(nextOf([meeting({ startsAtMillis: NOW - 2 * HOUR })], ME, NOW)).toBeNull();
+});
+
+test('one that is long over goes with the conversation it was made in', () => {
+	const old = meeting({ startsAtMillis: NOW - 3 * DAY, createdAtMicros: (NOW - 4 * DAY) * 1000 });
+	expect(inStream([old], NOW - HOUR, NOW)).toEqual([]);
+	expect(inStream([old], undefined, NOW)).toEqual([]);
+	expect(inStream([old], NOW - 5 * DAY, NOW)).toEqual([old]);
+	const yesterday = meeting({ startsAtMillis: NOW - 20 * HOUR, createdAtMicros: (NOW - 4 * DAY) * 1000 });
+	expect(inStream([yesterday], undefined, NOW)).toEqual([yesterday]);
+});
+
+test('times are written in the clock of the reader', () => {
+	const when = whenOf(meeting(), NOW, 'en-GB');
+	expect(when).toEqual({ day: 'Friday 1 January', time: '14:00 – 15:00', short: '14:00', away: 'in 2 hours' });
+	const next = whenOf({ startsAtMillis: NOW + 2 * DAY, lengthMinutes: 30 }, NOW, 'en-GB');
+	expect([next.short, next.away]).toEqual(['Sun 12:00', 'in 2 days']);
+	expect(whenOf({ startsAtMillis: NOW + 13 * HOUR, lengthMinutes: 30 }, NOW, 'en-GB').away).toBe('tomorrow');
+	expect(whenOf({ startsAtMillis: NOW + 5 * MINUTE - 1000, lengthMinutes: 30 }, NOW, 'en-GB').away).toBe('in 5 minutes');
+	expect(whenOf({ startsAtMillis: NOW + 370 * DAY, lengthMinutes: 30 }, NOW, 'en-GB').day).toContain('2028');
+});
+
+test('the fields of the form and a moment go both ways', () => {
+	expect(fieldsOf(NOW)).toEqual({ date: '2027-01-01', time: '12:00' });
+	expect(momentOf('2027-01-01', '12:00')).toBe(NOW);
+	expect(momentOf('', '12:00')).toBeNull();
+	expect(momentOf('2027-01-01', '')).toBeNull();
+	expect(momentOf('2027-02-31', '12:00')).toBeNull();
+	expect(fieldsOf(firstGuess(NOW)).time).toBe('13:00');
+	expect(fieldsOf(firstGuess(NOW + MINUTE)).time).toBe('14:00');
+});
