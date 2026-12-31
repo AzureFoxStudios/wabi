@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureTrack, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
 
 const told: string[] = [];
 mock.module('./toast', () => ({ showToast: (message: string) => told.push(message), toast: () => {} }));
 const calling = await import('./calling_impl_core');
 const { disconnectWabidbCall } = await import('./callingWabidb');
 const { currentCallRoute } = await import('./callRoute');
+const { groupMembership } = await import('./groupAccess');
 const { wabidbPictureTrouble } = await import('./pictureTrouble');
 // The first call through the server loads these. Nothing can be loaded while the clock below stands still.
 await Promise.all([import('./wabidbMediaRelay'), import('./wabidbVideoLane')]);
@@ -42,6 +43,26 @@ async function straight(socket: FixtureSocket, video = false): Promise<FixturePe
 	await calling.handleCallOffer(socket as never, 'user-2', 'Ann', { type: 'offer', sdp: '' });
 	await settle();
 	const peer = FixturePeer.all.at(-1)!;
+	peer.becomes('connected');
+	line(peer, GOOD);
+	await pass(5);
+	return peer;
+}
+/** A group call with the cameras on, and Ann in it: her picture comes through the server and over a connection of her own. */
+async function inGroupWithAnn(socket: FixtureSocket): Promise<FixturePeer> {
+	groupMembership.beginConnection();
+	const realm = groupMembership.realm()!;
+	groupMembership.apply({ id: 'group', name: 'Group', type: 'group', createdAt: 0, ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' } as never, realm);
+	groupMembership.finishInit(realm);
+	const starting = calling.startGroupCall(socket as never, 'group', 'Group', true);
+	await settle();
+	socket.receive('group-call-started', { ...socket.all('call-initiate').at(-1), established: true });
+	await starting;
+	await calling.handleGroupCallParticipantJoined(socket as never, { channelId: 'group', userId: 'user-2', username: 'Ann', stableUserId: 'user-2' });
+	await settle();
+	const peer = FixturePeer.all.at(-1)!, camera = new FixtureTrack('video') as unknown as MediaStreamTrack;
+	(peer as unknown as RTCPeerConnection).ontrack!({ track: camera, streams: [new MediaStream([camera])] } as unknown as RTCTrackEvent);
+	await calling.handleCallAnswer('user-2', { type: 'answer', sdp: '', keepsConnection: true, camera: true }, 'group');
 	peer.becomes('connected');
 	line(peer, GOOD);
 	await pass(5);
@@ -110,4 +131,20 @@ test('a direct call taken in a voice room is looked at every second, like any ot
 	await pass(10);
 	expect(looks.asked).toBeGreaterThan(8);
 	calling.endCall(socket as never);
+});
+
+test('in a group nobody reads that a picture is off because one of its two ways is too weak: it comes through the server', async () => {
+	const socket = connect(), ann = await inGroupWithAnn(socket);
+	const isDown = () => get(calling.activeCalls).map((call) => call.isDown);
+	const says = (heldBack: ('camera' | 'screen')[]) => calling.handleCallOffer(socket as never, 'user-2', 'Ann',
+		{ type: 'offer', sdp: '', keepsConnection: true, camera: true, heldBack, word: { wantsOffer: false, newPath: false } }, 'group');
+	expect([goesOut(ann), isDown()]).toEqual([true, [false]]);
+	await pass(61); // since the test before this one
+	told.length = 0;
+	line(ann, WEAK);
+	await pass(10);
+	await says(['camera', 'screen']);
+	expect([goesOut(ann), isDown(), get(wabidbPictureTrouble).size, told]).toEqual([false, [true], 0, []]);
+	await says([]);
+	expect(isDown()).toEqual([false]);
 });

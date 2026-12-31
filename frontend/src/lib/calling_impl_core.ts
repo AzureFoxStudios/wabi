@@ -1480,13 +1480,18 @@ function teardownCallSessionOnly(): void {
 
 let toldPictureOffAt = -Infinity;
 
-/** This side's line is too weak for a picture, or carries it again: both people see why. */
+/**
+ * This side's line is too weak for a picture, or carries it again: both people see why. In a group the picture still goes
+ * through the server, and only that way knows how it arrives.
+ */
 function sayWhatIsHeldBack(state: PeerConnectionState, socket: Socket, more: boolean): void {
 	const key = getConnectionKey(state.targetId, 'call'), held = state.heldBack ?? [];
 	if (peerConnections.get(key) !== state) return; // the call ended while the browser was at it
-	tellTrouble(state, 'own:camera', held.includes('camera') ? 'off' : null);
-	tellTrouble(state, 'own:screen', held.includes('screen') ? 'still' : null);
-	if (more && Date.now() - toldPictureOffAt > 60_000) {
+	if (!state.channelId) {
+		tellTrouble(state, 'own:camera', held.includes('camera') ? 'off' : null);
+		tellTrouble(state, 'own:screen', held.includes('screen') ? 'still' : null);
+	}
+	if (more && !state.channelId && Date.now() - toldPictureOffAt > 60_000) {
 		toldPictureOffAt = Date.now();
 		showToast(get(_)('calls.picture_off_own'), 'warning');
 	}
@@ -1498,20 +1503,30 @@ function remoteCameraOff(userId: string): boolean {
 	return peerConnections.get(getConnectionKey(userId, 'call'))?.remoteCamera === false;
 }
 
-/** After a description from the other side: show the picture, or take it away, and say why when its line is too weak for it. */
+/**
+ * After a description from the other side: show the picture, or take it away, and say why when its line is too weak for it.
+ * In a group it comes through the server then, and that way says how it arrives.
+ */
 function showRemoteCamera(userId: string): void {
 	const state = peerConnections.get(getConnectionKey(userId, 'call')), said = state?.remoteCamera;
 	if (!state || said === undefined) return; // an older app does not say
 	const held = (one: PictureKind) => state.remoteHeldBack?.includes(one);
-	tellTrouble(state, `${userId}:camera`, said && held('camera') ? 'off' : null);
-	tellTrouble(state, `${userId}:screen`, held('screen') ? 'still' : null); // its last picture stays
+	if (!state.channelId) {
+		tellTrouble(state, `${userId}:camera`, said && held('camera') ? 'off' : null);
+		tellTrouble(state, `${userId}:screen`, held('screen') ? 'still' : null); // its last picture stays
+	}
 	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isVideoEnabled !== said
 		? { ...call, isVideoEnabled: said && call.stream.getVideoTracks().length > 0 } : call));
+	showWay(userId);
 }
 
-/** The way to this person's computer came up or broke. In a group their picture comes through the server meanwhile. */
+/** Whether nothing of this person's picture comes straight: the way does not stand, or their line is too weak for a picture. */
+const nothingStraight = (userId: string): boolean =>
+	!directWayOpen(userId) || peerConnections.get(getConnectionKey(userId, 'call'))?.remoteHeldBack?.includes('camera') === true;
+
+/** The way to this person's computer came up or broke, or carries no picture. In a group it comes through the server meanwhile. */
 function showWay(userId: string): void {
-	const isDown = !directWayOpen(userId);
+	const isDown = nothingStraight(userId);
 	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isDown !== isDown ? { ...call, isDown } : call));
 }
 
@@ -1527,7 +1542,7 @@ function addRemoteCallStream(userId: string, username: string, stream: MediaStre
 			userId,
 			username: username || 'Unknown',
 			stream,
-			isDown: !directWayOpen(userId),
+			isDown: nothingStraight(userId),
 			isVideoEnabled: videoTrack ? videoTrack.enabled && !remoteCameraOff(userId) : false,
 			isAudioEnabled: Boolean(audioTrack),
 			isSpeaking: false
