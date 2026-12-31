@@ -10,7 +10,7 @@
  import { forumShareNavigation } from '$lib/forumReferences';
  import { getServerUrl } from '$lib/serverUrl';
  import { channels, channelMessages, joinChannel } from '$lib/socket';
- import { onAuthSessionCleared } from '$lib/authSession';
+ import { onSignedOutHere } from '$lib/authSession';
  import { modalFocus } from '$lib/actions/modalFocus';
  import { portal } from '$lib/actions/portal';
  import { groupMembership } from '$lib/groupAccess';
@@ -75,7 +75,7 @@
   } catch { error = $_('glance.err_open'); }
  }
  onMount(() => {
-  const stopAuth = onAuthSessionCleared(closeGlance);
+  const stopAuth = onSignedOutHere(closeGlance);
   const stopRevocation = groupMembership.onRevoked(({channelId}) => { if ($glance && 'ref' in $glance && $glance.channelId === channelId) closeGlance(); });
   let server: string | undefined, account: number | undefined;
   const stopServer = activeServerUrl.subscribe(next => { if (server !== undefined && server !== next) closeGlance(); server = next; });

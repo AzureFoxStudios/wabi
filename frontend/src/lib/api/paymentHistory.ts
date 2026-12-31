@@ -1,4 +1,5 @@
 import type { PaymentAccountLink } from '../../../../shared/adminPolicyContracts';
+import { keyOfAccount, onAuthSessionCleared } from '../authSession';
 import { getApiBase, fetchWithTimeout, safeJsonParse } from './utils';
 import type { PaymentIntent, PaymentEvent } from './paymentCheckout';
 import { mapIntent } from './paymentCheckout';
@@ -12,14 +13,24 @@ export interface PaymentHistoryResponse {
 const ACCOUNT_LINKS_STORAGE_KEY = 'wabi.payment.account-links';
 
 /**
- * Saved payment references live on the server since the Phase 1 payment
- * projection (scoped per user). The localStorage copy is a write-through
- * cache so the sheet keeps working offline / against older servers.
+ * Saved payment references live on the server (scoped per user). The localStorage copy is a
+ * write-through cache so the sheet keeps working offline / against older servers. It belongs to one
+ * account on one server and goes when that server's sign-in ends here.
  */
-function readStoredAccountLinks(): PaymentAccountLink[] {
-	if (typeof localStorage === 'undefined') return [];
+function forgetStoredAccountLinks(isOver: (key: string) => boolean): void {
 	try {
-		const raw = localStorage.getItem(ACCOUNT_LINKS_STORAGE_KEY);
+		for (const key of Object.keys(localStorage)) if (isOver(key)) localStorage.removeItem(key);
+	} catch {
+		// Storage blocked: nothing is kept.
+	}
+}
+forgetStoredAccountLinks((key) => key === ACCOUNT_LINKS_STORAGE_KEY);
+onAuthSessionCleared((server) => forgetStoredAccountLinks((key) => key.startsWith(`${ACCOUNT_LINKS_STORAGE_KEY}:${server}|`)));
+
+function readStoredAccountLinks(storageKey: string | null): PaymentAccountLink[] {
+	if (!storageKey || typeof localStorage === 'undefined') return [];
+	try {
+		const raw = localStorage.getItem(storageKey);
 		const parsed = raw ? JSON.parse(raw) : [];
 		return Array.isArray(parsed) ? (parsed as PaymentAccountLink[]) : [];
 	} catch {
@@ -27,10 +38,11 @@ function readStoredAccountLinks(): PaymentAccountLink[] {
 	}
 }
 
-function writeStoredAccountLinks(links: PaymentAccountLink[]): void {
-	if (typeof localStorage === 'undefined') return;
+function writeStoredAccountLinks(storageKey: string | null, links: PaymentAccountLink[]): void {
+	// Signed out, or somebody else signed in, while the server was answering.
+	if (!storageKey || storageKey !== keyOfAccount(ACCOUNT_LINKS_STORAGE_KEY) || typeof localStorage === 'undefined') return;
 	try {
-		localStorage.setItem(ACCOUNT_LINKS_STORAGE_KEY, JSON.stringify(links));
+		localStorage.setItem(storageKey, JSON.stringify(links));
 	} catch {
 		// Storage full/blocked — the server copy remains authoritative.
 	}
@@ -38,6 +50,7 @@ function writeStoredAccountLinks(links: PaymentAccountLink[]): void {
 
 export async function listPaymentAccountLinks(token: string | null | undefined): Promise<PaymentAccountLink[]> {
 	if (!token) return [];
+	const storageKey = keyOfAccount(ACCOUNT_LINKS_STORAGE_KEY, token);
 	try {
 		const res = await fetchWithTimeout(`${getApiBase()}/api/payments/account-links`, {
 			method: 'GET',
@@ -48,13 +61,13 @@ export async function listPaymentAccountLinks(token: string | null | undefined):
 			const links = (data.links as PaymentAccountLink[]).filter(
 				(link) => Boolean(link.pluginId && link.providerAccountRef)
 			);
-			writeStoredAccountLinks(links);
+			writeStoredAccountLinks(storageKey, links);
 			return links;
 		}
 	} catch {
 		// Offline / old server — fall back to the device cache.
 	}
-	return readStoredAccountLinks().filter((link) => Boolean(link.pluginId && link.providerAccountRef));
+	return readStoredAccountLinks(storageKey).filter((link) => Boolean(link.pluginId && link.providerAccountRef));
 }
 
 export async function listPaymentHistory(
@@ -81,7 +94,9 @@ export async function upsertPaymentAccountLink(
 	payload: { pluginId: string; providerAccountRef: string; displayLabel?: string; metadata?: Record<string, any> }
 ): Promise<PaymentAccountLink> {
 	const now = Date.now();
-	const existing = readStoredAccountLinks().find((link) => link.pluginId === payload.pluginId);
+	const storageKey = keyOfAccount(ACCOUNT_LINKS_STORAGE_KEY, token);
+	const stored = readStoredAccountLinks(storageKey);
+	const existing = stored.find((link) => link.pluginId === payload.pluginId);
 	const link: PaymentAccountLink = {
 		userId: existing?.userId ?? 0,
 		workspaceId: existing?.workspaceId ?? 'default-workspace',
@@ -92,9 +107,9 @@ export async function upsertPaymentAccountLink(
 		linkedAt: existing?.linkedAt ?? now,
 		updatedAt: now
 	};
-	writeStoredAccountLinks([
+	writeStoredAccountLinks(storageKey, [
 		link,
-		...readStoredAccountLinks().filter((item) => item.pluginId !== payload.pluginId)
+		...stored.filter((item) => item.pluginId !== payload.pluginId)
 	]);
 	// Best-effort server mirror (no-op store today; real projection in Phase 1).
 	if (token) {
@@ -115,7 +130,8 @@ export async function upsertPaymentAccountLink(
 }
 
 export async function deletePaymentAccountLink(token: string | null | undefined, pluginId: string): Promise<boolean> {
-	writeStoredAccountLinks(readStoredAccountLinks().filter((link) => link.pluginId !== pluginId));
+	const storageKey = keyOfAccount(ACCOUNT_LINKS_STORAGE_KEY, token);
+	writeStoredAccountLinks(storageKey, readStoredAccountLinks(storageKey).filter((link) => link.pluginId !== pluginId));
 	if (token) {
 		try {
 			await fetchWithTimeout(`${getApiBase()}/api/payments/account-links/${encodeURIComponent(pluginId)}`, {
