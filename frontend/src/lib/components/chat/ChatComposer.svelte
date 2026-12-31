@@ -41,7 +41,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
-	import { albumIsGone, filesNotSealedText, uploadFailureText } from './uploadFailure';
+	import { albumIsGone, uploadFailureText } from './uploadFailure';
 	import { NotSent } from '$lib/privacy/photoPlace';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
@@ -892,7 +892,7 @@ import type { MediaAlbum } from '$lib/api';
 				if (!operationCurrent()) return;
 				if (result.reason) {
 					// The chat was sealed after they went up. They wait in the card, and the next press sends them sealed.
-					showToast(result.reason === 'files_stay' ? filesNotSealedText() : $_('chat_composer.uploaded_not_sent'), 'error');
+					showToast($_(result.reason === 'files_stay' ? 'chat_composer.encrypted_meanwhile' : 'chat_composer.uploaded_not_sent'), 'error');
 					return;
 				}
 				// Files chosen meanwhile are waiting in their card: then there is no room to linger.

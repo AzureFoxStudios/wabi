@@ -136,8 +136,8 @@ describe('the colophon never claims encryption that is not happening', () => {
 		expect(composerChannelType(null, null, false)).toBeNull();
 	});
 
-	test('files that went up before the chat was encrypted stay in the card, and the toast says that nothing was sent', () => {
-		expect(composer).toContain("showToast(result.reason === 'files_stay' ? filesNotSealedText() : $_('chat_composer.uploaded_not_sent'), 'error');");
+	test('files that went up before the chat was encrypted stay in the card, and the toast says what happened', () => {
+		expect(composer).toContain("showToast($_(result.reason === 'files_stay' ? 'chat_composer.encrypted_meanwhile' : 'chat_composer.uploaded_not_sent'), 'error');");
 	});
 
 	test('the composer reads DM status display-only: no enable, rekey or server-readable choice from here', () => {

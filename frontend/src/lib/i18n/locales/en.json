@@ -7052,6 +7052,7 @@
     "message_not_sent": "Message could not be sent or queued. Your draft is unchanged.",
     "gif_not_sent": "GIF could not be sent or queued. Your draft is unchanged.",
     "uploaded_not_sent": "Files uploaded, but the message could not be sent or queued. Your draft is still available.",
+    "encrypted_meanwhile": "This chat was encrypted while your files were going up. Nothing was posted. Send it again and the files go up encrypted.",
     "album_sign_in": "Sign in with a registered account to turn multi-photo uploads into an album.",
     "album_scope": "Cannot determine album scope for this upload.",
     "album_gone": "That album is gone, so nothing was posted. Your files wait here. Pick another album or send them without one.",

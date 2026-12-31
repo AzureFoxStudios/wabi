@@ -37,8 +37,7 @@ const refusal = (error: string, more = {}) => Response.json({ error, type: 'Forb
 
 const { E2eeUnansweredError } = await import('$lib/e2eeSendFailure');
 const { orchestrateUpload } = await import('./uploadOrchestrator');
-const failure = await import('./uploadFailure');
-const { uploadFailureText } = failure;
+const { uploadFailureText } = await import('./uploadFailure');
 const { RequestTimeoutError } = await import('$lib/apiRequest');
 
 /** What the toast says after a photo was sent into such a conversation. */
@@ -88,7 +87,5 @@ describe('a photo that did not get through says why', () => {
 	test('encrypted meanwhile: the server’s advice for old apps is not for this one', async () => {
 		answers = { init: refusal('Plaintext files cannot be attached to this conversation: it uses experimental encryption or is waiting for it. Send the file from an updated Wabi client, which encrypts it first.') };
 		expect(await said('dm')).toBe(CHANGED);
-		// The same when it changed after the last file.
-		expect(failure.filesNotSealedText()).toBe(CHANGED);
 	});
 });

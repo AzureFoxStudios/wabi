@@ -7052,6 +7052,7 @@
     "message_not_sent": "No se pudo enviar ni poner en cola el mensaje. Tu borrador no ha cambiado.",
     "gif_not_sent": "No se pudo enviar ni poner en cola el GIF. Tu borrador no ha cambiado.",
     "uploaded_not_sent": "Los archivos se subieron, pero no se pudo enviar ni poner en cola el mensaje. Tu borrador sigue disponible.",
+    "encrypted_meanwhile": "Este chat se cifró mientras se subían tus archivos. No se publicó nada. Envíalo de nuevo y los archivos se subirán cifrados.",
     "album_sign_in": "Inicia sesión con una cuenta registrada para convertir las subidas de varias fotos en un álbum.",
     "album_scope": "No se puede determinar el ámbito del álbum para esta subida.",
     "album_gone": "Ese álbum ya no existe, así que no se publicó nada. Tus archivos esperan aquí. Elige otro álbum o envíalos sin álbum.",
