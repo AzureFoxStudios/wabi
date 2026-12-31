@@ -700,25 +700,31 @@ impl AppState {
         wdb_config.numbers_in_use = named_accounts.into_iter().collect();
         // Nobody gets an answer until it is done. The log has it too, but on the
         // screen of the server (`docker logs`) is only what is printed.
-        let moves = wabidb::inspect::moves_at_the_next_start(&wdb_data_dir);
-        if moves {
-            // Better now than after the move.
+        use wabidb::inspect::ComesFirst;
+        let comes_first = wabidb::inspect::comes_first(&wdb_data_dir);
+        if let Some(what) = comes_first {
+            // Better now than afterwards: the version before does not start on what is there then.
             crate::api::retention_policy::look_at_old_file(&config.data_dir)?;
             eprintln!(
-                "Wabi: the data of this server was written by an older version. It moves into one database now, once. \
-                 The server answers when that is done; please do not stop it."
+                "Wabi: {} now, once. The server answers when that is done; please do not stop it.",
+                match what {
+                    ComesFirst::TheMove => "the data of this server was written by an older version. It moves into one database",
+                    ComesFirst::NewMessages => "the messages of this server get a new form in the database",
+                }
             );
         }
         let wdb: Arc<WdbAdapter> = Arc::new(
             WdbAdapter::open_with_modules(wdb_config, config.node_id.clone(), engine_modules)
                 .await?,
         );
-        if moves {
+        match comes_first {
             // When something may be missing, the job that deletes them says so at every start.
-            eprintln!(
+            Some(ComesFirst::TheMove) => eprintln!(
                 "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in \
                  wabidb/before-sqlite; a note there says for how long."
-            );
+            ),
+            Some(ComesFirst::NewMessages) => eprintln!("Wabi: the messages have their new form."),
+            None => {}
         }
         wdb.set_clock_floor({
             let hidden = conversation_hidden.clone();
@@ -763,7 +769,7 @@ impl AppState {
             blacklist.nobody_was_banned_yet().await;
         }
         blacklist.hold(seen_files.is_waiting() && has_accounts);
-        if seen_files.wait_is_over { blacklist.note_opening(); }
+        if seen_files.wait_is_over && !seen_files.is_waiting() { blacklist.note_opening(); }
         if !ban_list_was_there && has_accounts {
             tracing::warn!(file = %config.blacklist_file, "there was no list of banned people, although this server has accounts; a new, empty one was made. If somebody was banned, put the file back from a backup and restart the server");
         }

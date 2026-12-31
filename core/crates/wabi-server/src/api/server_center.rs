@@ -2495,6 +2495,18 @@ pub async fn record_safety_flag(
     open_safety_report(state, channel_id, message_id, author_user_id, author_username, rule, comment).await
 }
 
+/// `record_safety_flag` for a message that is stored and that the room was told of. Whoever
+/// wrote it hears nothing when the report cannot be saved: they would only send it again.
+pub async fn report_flagged(
+    state: &AppState, channel_id: &str, message_id: &str,
+    author_user_id: i64, author_username: &str, rule: Option<&SafetyRule>,
+) {
+    let Some(rule) = rule else { return };
+    if let Err(error) = record_safety_flag(state, channel_id, message_id, author_user_id, author_username, rule).await {
+        tracing::error!(message_id, %error, "a safety rule marked this message for the staff, but the report could not be saved");
+    }
+}
+
 /// The same for a post of a bot that a rule refused. There is no message, so the
 /// report names none. A bot may try again and again: one open report for this bot,
 /// room and rule says it.

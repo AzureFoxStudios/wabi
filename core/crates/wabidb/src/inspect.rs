@@ -152,10 +152,23 @@ pub fn root_key_fits(data_dir: &Path, root_key: &[u8; 32]) -> Result<Option<bool
     Ok(known.map(|known| known == crate::fingerprint::root_key_name(root_key)))
 }
 
-/// Whether the next start brings the data of an older version into the database.
-/// That takes a while when there is much of it.
-pub fn moves_at_the_next_start(data_dir: &Path) -> bool {
-    !has_database(data_dir) && import::has_older_files(data_dir)
+/// What the next start does with the data of an older version, once, before anybody gets
+/// an answer. It takes a while when there is much of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComesFirst {
+    /// Its files move into one database.
+    TheMove,
+    /// The messages in the database get another form.
+    NewMessages,
+}
+
+/// `None` also when something is wrong with the database: the start says what.
+pub fn comes_first(data_dir: &Path) -> Option<ComesFirst> {
+    if !has_database(data_dir) {
+        return import::has_older_files(data_dir).then_some(ComesFirst::TheMove);
+    }
+    let layout = store::look_at_rest(&store::path_in(data_dir), schema::layout_of).ok()?;
+    (layout == 1).then_some(ComesFirst::NewMessages)
 }
 
 /// Why a start on this folder is refused before anything else is looked at: it

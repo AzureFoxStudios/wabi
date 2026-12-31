@@ -557,9 +557,17 @@ impl MessagesProjection {
             .collect()
     }
 
-    /// When the newest message of a room was made. `None`: it has none.
+    /// The latest date a message of a room has. `None`: it has none. This reads the
+    /// whole room.
     pub fn newest_made(state: &ProjectionState, room: &str) -> Result<Option<i64>> {
         state.read(|sql| rows::room(sql, room)?.map_or(Ok(None), |span| rows::newest_made(sql, span)))
+    }
+
+    /// When the message was made that was saved last in a room. `None`: the room has no
+    /// message, not even one that nobody can read.
+    pub fn last_made(state: &ProjectionState, room: &str) -> Result<Option<i64>> {
+        let last = state.read(|sql| rows::room(sql, room)?.map_or(Ok(None), |span| rows::last_in(sql, span)))?;
+        Ok(last.map(|(_, made)| made))
     }
 
     /// For each uploaded file in `names`: whether a message other than
@@ -1080,6 +1088,45 @@ mod tests {
         let mut named = Vec::new();
         state.read(|sql| unreadable(sql, |id, _| named.push(id))).unwrap();
         assert_eq!(named, ["m2"]);
+        apply(&state, 5, deleted("room", &["m2".into()], 9, 1)).unwrap();
+        assert!(get(&state, "room", "m2").unwrap().is_deleted);
+    }
+
+    #[test]
+    fn a_room_whose_last_message_cannot_be_read_is_not_empty() {
+        let state = ProjectionState::new();
+        send(&state, 1, &made("room", "m1", 2_000));
+        send(&state, 2, &made("room", "m2", 1_000));
+        for id in ["m1", "m2"] {
+            damage(&state, id, "x");
+        }
+        assert!(MessagesProjection::list_messages_tail(&state, "room", 9).unwrap().is_empty());
+        let last = |room: &str| MessagesProjection::last_made(&state, room).unwrap();
+        assert_eq!([last("room"), last("never")], [Some(1_000), None]);
+        apply(&state, 3, cleared("room", 9)).unwrap();
+        assert_eq!((last("room"), stored_message_count(&state)), (None, 0));
+    }
+
+    /// One byte that the disk spoiled in what somebody wrote costs one character, and not
+    /// the page it is on.
+    #[test]
+    fn a_spoiled_byte_in_a_text_costs_one_character() {
+        let state = ProjectionState::new();
+        for seq in 1..=3 {
+            send(&state, seq, &record("room", &format!("m{seq}")));
+        }
+        let spoil = || {
+            let what = "UPDATE messages SET body = CAST(x'48FF69' AS TEXT) WHERE id = 'm2'";
+            assert_eq!(state.write(|sql| sql.execute(what, []).map_err(crate::store::sql_error)).unwrap(), 1);
+        };
+        let text = || get(&state, "room", "m2").unwrap().encrypted_body_ref;
+        spoil();
+        let all = MessagesProjection::list_messages_tail(&state, "room", 9).unwrap();
+        assert_eq!(ids(&all), ["m1", "m2", "m3"]);
+        assert_eq!(text(), "H\u{fffd}i");
+        apply(&state, 4, edited("room", "m2", "whole again", 9)).unwrap();
+        assert_eq!(text(), "whole again");
+        spoil();
         apply(&state, 5, deleted("room", &["m2".into()], 9, 1)).unwrap();
         assert!(get(&state, "room", "m2").unwrap().is_deleted);
     }

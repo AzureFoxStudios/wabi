@@ -358,6 +358,15 @@ pub fn valid_reaction_emoji_id(id: &str) -> bool {
     id.chars().count() <= 12 && id.chars().all(|c| !c.is_ascii() && !c.is_whitespace() && !c.is_control())
 }
 
+/// Somebody can react to a message that is stored and that the room was not told of yet, and
+/// an app drops a reaction to a message it does not have. What is told with this in hand
+/// comes after every message that is stored by now.
+async fn after_the_messages<'a>(state: &'a SioState, channel_id: &str) -> crate::channel_access::Place<'a> {
+    let mut place = crate::channel_access::message_turn_beside_others(&state.app, channel_id).await.handed_over();
+    place.comes().await;
+    place
+}
+
 #[allow(dead_code)]
 /// Returns the reaction that was stored, so the caller can apply a role
 /// reaction once it has let go of the membership gate.
@@ -425,6 +434,7 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     }
 
     name_author_in_room(&state.app, &io, &channel_id, user_id_num).await;
+    let _place = after_the_messages(&state, &channel_id).await;
     // Broadcast reaction to channel
     emit_about_message(
         &io, &state, &channel_id, &message_id, "emoji-reaction-added",
@@ -471,6 +481,7 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
         return None;
     }
 
+    let _place = after_the_messages(&state, &channel_id).await;
     // Broadcast reaction removal to channel
     emit_about_message(
         &io, &state, &channel_id, &message_id, "emoji-reaction-removed",

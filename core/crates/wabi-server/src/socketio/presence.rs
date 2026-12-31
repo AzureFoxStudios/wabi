@@ -988,7 +988,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
     socket.join(channel_id.clone());
 
     // How many messages a room opens with; the rest comes with `load-history`.
-    const SNAPSHOT: u64 = 50;
+    const SNAPSHOT: usize = 50;
     let mut has_more = false;
     let mut all: Vec<Value> = if is_live {
         let mut msgs = state.app.session_messages.read().await.get(&channel_id).cloned().unwrap_or_default();
@@ -1019,13 +1019,16 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         // Resolve author usernames so the client shows a real name (and a
         // `user-<dbId>` id it can look up in its cache) instead of a bare
         // numeric id + empty username that renders as "Unknown user".
-        let typed_msgs: Vec<_> = match state.app.wdb.list_messages_typed(&channel_id, SNAPSHOT + 1).await {
-            Ok(mut messages) => {
+        use wabidb::projections::messages::MessagePageCursor::Latest;
+        let typed_msgs: Vec<_> = match state.app.wdb.list_messages_page(&channel_id, Latest, SNAPSHOT + 1).await {
+            Ok((mut messages, older)) => {
+                let found = messages.len();
                 messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
-                // One more than is sent tells whether there is anything older.
-                if messages.len() as u64 > SNAPSHOT {
+                // One more than is sent tells whether there is anything older. Of a message
+                // that nobody can read only the page knows.
+                has_more = messages.len() > SNAPSHOT || (older && messages.len() == found);
+                if messages.len() > SNAPSHOT {
                     messages.remove(0);
-                    has_more = true;
                 }
                 messages
             }

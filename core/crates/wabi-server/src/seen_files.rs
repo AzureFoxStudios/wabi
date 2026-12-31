@@ -27,7 +27,8 @@ const BANS: &str = "blacklist.txt";
 const PUT_BACK: &[&str] = &["admin_policies.json", "ai_spaces.json", "upload_links.json", "voice_policies.json", "voice_listen_only_speakers.json"];
 const WAITED_FOR: &[&str] = &["server_center.json"];
 /// Files of older versions that move into the database. Such a one is waited for
-/// too, until that is done (`taken_over`).
+/// too, until that is done (`taken_over`). It stays in the list all the same: an older
+/// version still needs it, and would take a missing one for "nothing was ever set".
 const MOVES: &[&str] = &["channel_retention.json"];
 pub const NOBODY_JOINS: &str = "Nobody can join right now: the server misses a settings file, and its owner has to see to that first";
 const PLACEHOLDER: &str = "This file was missing when the server started. Put it back from a backup and restart the server. See docs/deployment/BACKUP_AND_RECOVERY.md.\n";
@@ -40,6 +41,9 @@ struct List {
     /// this server wrote a new one meanwhile, which is not the old one put back.
     #[serde(default)]
     waiting: BTreeMap<String, bool>,
+    /// Of `MOVES`: what was in it is in the database now, so nobody misses it here.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    moved: BTreeSet<String>,
 }
 
 pub struct SeenFiles {
@@ -94,7 +98,7 @@ impl SeenFiles {
             // Put back while the server was stopped. Of the others nobody can say
             // that: the server makes an empty one itself when there is none.
             list.waiting.retain(|name, ours| *ours || !is_waited_for(name) || !this.is_there(name));
-            for name in list.seen.iter().filter(|name| !this.is_there(name)) {
+            for name in list.seen.iter().filter(|name| !this.is_there(name) && !list.moved.contains(*name)) {
                 let text = if name == BANS { "" } else { PLACEHOLDER };
                 let put_back = (PUT_BACK.contains(&name.as_str()) || name == BANS)
                     && crate::sidecar_store::write_whole(&this.path(name), text.as_bytes()).is_ok();
@@ -105,11 +109,7 @@ impl SeenFiles {
                     list.waiting.insert(name.clone(), false);
                 }
             }
-            for name in list.waiting.keys() {
-                let told = format!("{} was there before and is missing. Only the owner is let in, so that nothing it closed is open. Put it back from a backup and restart the server, or let the owner say in Admin › Rules overview that the server goes on without it", this.path(name).display());
-                tracing::error!("{told}");
-                eprintln!("{told}");
-            }
+            list.waiting.keys().for_each(|name| this.tell_the_operator(name));
         });
         this.wait_is_over = waited && !this.is_waiting();
         let this = Arc::new(this);
@@ -126,6 +126,12 @@ impl SeenFiles {
         std::fs::symlink_metadata(self.path(name)).is_ok()
     }
 
+    fn tell_the_operator(&self, name: &str) {
+        let told = format!("{} was there before and is missing. Only the owner is let in, so that nothing it closed is open. Put it back from a backup and restart the server, or let the owner say in Admin › Rules overview that the server goes on without it", self.path(name).display());
+        tracing::error!("{told}");
+        eprintln!("{told}");
+    }
+
     /// Remember the files that are there now. Now and then while the server runs.
     pub fn note(&self) {
         self.change(|list| for name in PUT_BACK.iter().chain(WAITED_FOR).chain(&[BANS]).filter(|name| self.is_there(name)) {
@@ -133,11 +139,33 @@ impl SeenFiles {
         });
     }
 
-    /// What was in this file is in the database now. It may stay or go.
+    /// What was in this file is in the database now, so this version does not miss it.
     pub fn taken_over(&self, name: &str) {
         self.change(|list| {
-            list.seen.remove(name);
             list.waiting.remove(name);
+            if self.is_there(name) {
+                list.seen.insert(name.into());
+            }
+            if list.seen.contains(name) {
+                list.moved.insert(name.into());
+            }
+        });
+    }
+
+    /// The database does not have it: an older version ran in between, or an older copy
+    /// of the database was put back. When the file is gone by now, it is missed after all.
+    pub fn not_taken_over(&self, name: &str) {
+        self.change(|list| if list.moved.remove(name) && !self.is_there(name) {
+            list.waiting.insert(name.into(), false);
+            self.tell_the_operator(name);
+        });
+    }
+
+    /// The owner's word is saved, and what comes with it is not: they have to say it again.
+    pub(crate) fn wait_again(&self, name: &str) {
+        self.change(|list| {
+            list.seen.insert(name.into());
+            list.waiting.insert(name.into(), self.is_there(name));
         });
     }
 

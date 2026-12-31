@@ -657,6 +657,138 @@ async fn no_message_is_deleted_while_the_list_of_times_is_missing() {
     assert_eq!(s.call("PUT", &format!("/channels/{room}/retention"), s.owner, json!({"retention": "5s"})).await.0, StatusCode::OK);
 }
 
+/// `times_in_the_file` as a version left it that did not have the times in the database,
+/// and waited for its lost file: the new file is its own.
+async fn times_from_an_older_version_that_waits(s: &Server, text: &str) {
+    times_in_the_file(s, text).await;
+    std::fs::write(s.file("seen_files.json"), json!({"seen": [TIMES], "waiting": {TIMES: true}}).to_string()).unwrap();
+}
+
+/// The owner gave the rooms their times again in an older version, updated the server and
+/// then said "Go on without it". What they had said holds, also for the older messages:
+/// that the rooms kept them for a day until then nobody had said.
+#[tokio::test]
+async fn times_given_before_the_update_hold_when_the_server_goes_on() {
+    let s = Server::start().await;
+    let room = async |name: &str| s.state.wdb.create_channel(name, wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
+    let (kept, short, unnamed) = (room("kept").await, room("short").await, room("unnamed").await);
+    times_from_an_older_version_that_waits(&s, "{}").await;
+    let say = async |s: &Server, room: &str| s.state.wdb.send_message(room, s.owner, "keep me", false, &[]).await.unwrap();
+    let old = [say(&s, &kept).await, say(&s, &short).await, say(&s, &unnamed).await];
+    let then = chrono::Utc::now().timestamp_micros();
+    let times = |label: &str| json!([{"fromMicros": 0, "label": "24h"}, {"fromMicros": then, "label": label}]);
+    let file = json!({"channels": {&kept: "forever", &short: "5s"}, "epochs": {&kept: times("forever"), &short: times("5s")}}).to_string();
+    std::fs::write(s.file(TIMES), &file).unwrap();
+    let s = s.after_a_crash().await;
+    let new = say(&s, &kept).await;
+    let sweep = async |s: &Server, hours: i64| {
+        let at = chrono::Utc::now().timestamp_micros() + hours * 3_600_000_000;
+        wabi_server::api::retention_policy::sweep(&s.state, None, at, &mut Default::default()).await.unwrap()
+    };
+    let there = async |s: &Server, id: &str| !s.state.wdb.get_message_typed(id).await.unwrap().unwrap().is_deleted;
+    assert_eq!(sweep(&s, 48).await, 0, "still waiting");
+    assert!(!s.get("/channels", s.anna).await.0.is_success());
+
+    // A file that nobody can read is no word of the owner that there were no times.
+    std::fs::write(s.file(TIMES), &file[..file.len() / 2]).unwrap();
+    let (status, told) = confirmed(&s, AGAIN, json!({"file": TIMES})).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(told["error"].as_str().unwrap().contains("cannot be read"), "{told}");
+    assert_eq!(sweep(&s, 48).await, 0);
+    assert!(!s.get("/channels", s.anna).await.0.is_success(), "still waiting");
+
+    std::fs::write(s.file(TIMES), &file).unwrap();
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": TIMES})).await.0, StatusCode::OK);
+    assert!(s.get("/channels", s.anna).await.0.is_success());
+    assert_eq!(sweep(&s, 1).await, 0, "a day for what was written before the 5 seconds");
+    assert_eq!(sweep(&s, 48).await, 2);
+    for (id, stays) in old.iter().zip([true, false, false]).chain([(&new, true)]) {
+        assert_eq!(there(&s, id).await, stays);
+    }
+    let s = s.after_a_crash().await;
+    assert!(s.get("/channels", s.anna).await.0.is_success(), "said once");
+    assert_eq!(s.state.wdb.keep_times(&kept).unwrap().label(), "forever");
+}
+
+/// What the owner puts back while the server runs is read at the next start, and not
+/// thrown away when they choose "Go on without it" instead.
+#[tokio::test]
+async fn a_list_of_times_put_back_while_the_server_runs_is_read_at_the_next_start() {
+    let s = Server::start().await;
+    let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
+    let file = json!({"channels": {&room: "forever"}}).to_string();
+    times_in_the_file(&s, &file).await;
+    std::fs::remove_file(s.file(TIMES)).unwrap();
+    let s = s.after_a_crash().await;
+    std::fs::write(s.file(TIMES), &file).unwrap();
+    let (status, told) = confirmed(&s, AGAIN, json!({"file": TIMES})).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(told["error"].as_str().unwrap().contains("Restart the server"), "{told}");
+    let s = s.after_a_crash().await;
+    assert!(s.get("/channels", s.anna).await.0.is_success());
+    assert_eq!(s.state.wdb.keep_times(&room).unwrap().label(), "forever");
+}
+
+/// Once the times are in the database nobody misses the file. A database that does not
+/// have them, because somebody went back, still needs it; so does an older version, which
+/// has the same list of files.
+#[tokio::test]
+async fn a_list_of_times_that_was_taken_over_is_only_missed_when_the_database_does_not_have_it() {
+    let s = Server::start().await;
+    let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
+    times_in_the_file(&s, &json!({"channels": {&room: "forever"}}).to_string()).await;
+    let s = s.after_a_crash().await;
+    std::fs::remove_file(s.file(TIMES)).unwrap();
+    let s = s.after_a_crash().await;
+    assert!(s.get("/channels", s.anna).await.0.is_success());
+    assert_eq!(s.state.wdb.keep_times(&room).unwrap().label(), "forever");
+    let names: Value = serde_json::from_slice(&std::fs::read(s.file("seen_files.json")).unwrap()).unwrap();
+    assert!(names["seen"].as_array().unwrap().contains(&json!(TIMES)), "an older version waits for it: {names}");
+
+    s.state.wdb.engine().change_tables(|tables| tables.clear_table("keep_times")).await.unwrap();
+    let s = s.after_a_crash().await;
+    assert!(!s.get("/channels", s.anna).await.0.is_success());
+    assert_eq!(s.get("/admin/server-rules", s.owner).await.1["startAgainFiles"], json!([TIMES]));
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": TIMES})).await.0, StatusCode::OK);
+    assert!(s.after_a_crash().await.get("/channels", s.anna).await.0.is_success(), "said once");
+}
+
+/// The disk spoiled the newest message of two rooms, so that nobody can read it. The rooms
+/// are not empty all the same: older messages are there to load, and who deletes everything
+/// has everything deleted.
+#[tokio::test]
+async fn a_damaged_message_does_not_make_a_room_look_empty() {
+    use wabidb::projections::messages::MessagesProjection;
+    let s = Server::start().await;
+    let hall = s.state.wdb.create_channel("hall", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
+    let dm = s.dm(s.anna, s.ben).await;
+    for n in 0..52 {
+        s.say(&hall, s.owner, &format!("message {n}")).await;
+    }
+    s.say(&dm, s.ben, "one").await;
+    s.say(&dm, s.anna, "two").await;
+    let dir = copy_of(s.dir.path());
+    let database = rusqlite::Connection::open(dir.path().join("wabidb/wabi.sqlite3")).unwrap();
+    let damage = "UPDATE messages SET rest = 'x' WHERE n IN (SELECT max(n) FROM messages GROUP BY n >> 34)";
+    assert_eq!(database.execute(damage, []).unwrap(), 2);
+    drop(database);
+    let s = s.on(dir).await;
+
+    let mut owner = s.socket(s.owner).await;
+    owner.emit("join-channel", json!(hall)).await;
+    let (_, seen) = owner.first(&["channel-messages"]).await;
+    assert_eq!((seen["messages"].as_array().unwrap().len(), &seen["hasMore"]), (50, &json!(true)));
+    let stored = |room: &str| MessagesProjection::last_made(s.state.wdb.engine().projection_state(), room).unwrap();
+    assert!(stored(&hall).is_some() && stored(&dm).is_some());
+    let (said, answer) = owner.ask("clear-channel-messages", json!({"channelId": hall}), &["channel-messages-cleared", "clear-channel-error"]).await;
+    assert_eq!(said, "channel-messages-cleared", "{answer}");
+    for person in [s.anna, s.ben] {
+        let (said, answer) = s.socket(person).await.ask("delete-dm", json!({"channelId": dm}), &["dm-deleted", "dm-error"]).await;
+        assert_eq!(said, "dm-deleted", "{answer}");
+    }
+    assert_eq!([stored(&hall), stored(&dm)], [None, None]);
+}
+
 /// Files that opened only for people who are signed in still do.
 #[tokio::test]
 async fn a_missing_upload_links_file_opens_no_plain_link() {

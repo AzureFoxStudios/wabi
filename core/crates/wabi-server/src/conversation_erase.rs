@@ -134,7 +134,7 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize, looked: Opti
     let there = state.wdb.get_channel(channel_id).await?.is_some();
     {
         let _retention = state.retention_policy_lock.write().await;
-        if !state.wdb.list_messages_typed(channel_id, 1).await?.is_empty() {
+        if state.wdb.last_message_made(channel_id)?.is_some() {
             state.wdb.clear_channel_messages(channel_id, actor).await?;
         }
         state.session_messages.write().await.remove(channel_id);

@@ -461,14 +461,6 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     // take the room's turn before they tell of that.
     drop(retention_guard);
 
-    if let Some(rule) = safety_flag {
-        if let Err(error) = crate::api::server_center::record_safety_flag(&state.app, &channel_id, &message_id, user_id_num, &username, &rule).await {
-            warn!("[safety] message {} saved but flag case could not be recorded: {}", message_id, error);
-            fail("safety_flag_unconfirmed", "unknown", &format!("Message {message_id} may be saved, but its safety flag could not be recorded. Check history before retrying."));
-            return;
-        }
-    }
-
     let _ = socket.emit("message-accepted", &json!({
         "channelId": channel_id, "messageId": message_id, "clientMessageId": client_message_id, "timestamp": timestamp,
     }));
@@ -481,6 +473,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         &state.app, &io, &blacklist, &channel_id, channel_kind.as_deref() == Some("dm"),
         user_id_num, &username, message_view,
     ).await;
+    drop(place);
+    crate::api::server_center::report_flagged(&state.app, &channel_id, &message_id, user_id_num, &username, safety_flag.as_ref()).await;
 }
 
 /// One page of a room's history: the latest, the ones before or after a
@@ -805,18 +799,29 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
         let _ = socket.emit("clear-channel-error", &json!({ "channelId": channel_id, "error": "Only the server owner can clear a channel's history" }));
         return;
     }
-    // Sends use this same boundary. Only clear the live cache and notify
-    // clients after the durable channel tombstone has committed.
-    let _retention_guard = state.app.retention_policy_lock.write().await;
-    if let Err(error) = state.app.wdb.clear_channel_messages(&channel_id, user_id as u64).await {
-        warn!("Failed to confirm channel message clear for {}: {}", channel_id, error);
-        let _ = socket.emit("clear-channel-error", &json!({
-            "channelId": channel_id,
-            "code": "persistence_unconfirmed",
-            "error": "Channel history could not be cleared. Check history before retrying."
-        }));
-        return;
-    }
+    // Sends use this same boundary, in every room. Between two saves they get their
+    // turn; the last save, the live cache and the word to the clients are one turn.
+    let mut some_are_gone = false;
+    let _retention_guard = loop {
+        let guard = state.app.retention_policy_lock.write().await;
+        match state.app.wdb.erase_oldest_messages(&channel_id, user_id as u64).await {
+            Ok(true) => some_are_gone = true,
+            Ok(false) => break guard,
+            Err(error) => {
+                warn!("Failed to confirm channel message clear for {}: {}", channel_id, error);
+                let _ = socket.emit("clear-channel-error", &json!({
+                    "channelId": channel_id,
+                    "code": "persistence_unconfirmed",
+                    "error": if some_are_gone {
+                        "Only the oldest messages were deleted, the others are still there. Load the channel again, then clear it once more."
+                    } else {
+                        "Channel history could not be cleared. Check history before retrying."
+                    }
+                }));
+                return;
+            }
+        }
+    };
     state.app.session_messages.write().await.remove(&channel_id);
     // Whoever sent one of them tells the room about it first.
     let _turn = crate::channel_access::message_turn(&state.app, &channel_id).await;

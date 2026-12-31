@@ -39,7 +39,7 @@ pub const WITHOUT_A_CHOICE: &str = "24h";
 const LONGEST: u64 = 365 * 86_400_000;
 /// So many times a row names at most; twice as many when they come from the file of
 /// an older version and from the time while it was missing.
-const MOST_TIMES: usize = 2_048;
+pub const MOST_TIMES: usize = 2_048;
 
 /// The key of the row that says since when the times are here. No room has an empty
 /// name.

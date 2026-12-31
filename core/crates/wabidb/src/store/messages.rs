@@ -199,6 +199,13 @@ macro_rules! line {
     };
 }
 
+/// What somebody wrote. A byte that the disk spoiled costs one character: the rest is
+/// there to read, and the message can be deleted.
+fn text(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
+    let bytes = row.get_ref(column)?.as_bytes_or_null()?;
+    Ok(bytes.map(|bytes| String::from_utf8_lossy(bytes).into_owned()))
+}
+
 fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
         n: row.get(0)?,
@@ -207,9 +214,9 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
         created: row.get(3)?,
         edited: row.get(4)?,
         flags: row.get(5)?,
-        body: row.get(6)?,
+        body: text(row, 6)?.unwrap_or_default(),
         expires: row.get(7)?,
-        rest: row.get(8)?,
+        rest: text(row, 8)?,
     })
 }
 
@@ -305,7 +312,8 @@ pub(crate) fn add(sql: &Connection, room: &str, message: &Stored) -> Result<i64>
         }
     };
     let span = Span::room(no);
-    let n = if message.n != 0 { message.n } else { span.from + newest_in(sql, span)?.map_or(0, place).max(last) + 1 };
+    let there = last_in(sql, span)?.map_or(0, |(n, _)| place(n));
+    let n = if message.n != 0 { message.n } else { span.from + there.max(last) + 1 };
     if no > LAST_ROOM || n > span.to {
         return Err(WabiError::InternalInvariantViolated {
             invariant: format!("there is no number left for a message of room {no}"),
@@ -330,9 +338,13 @@ pub(crate) fn add(sql: &Connection, room: &str, message: &Stored) -> Result<i64>
     Ok(n)
 }
 
-fn newest_in(sql: &Connection, span: Span) -> Result<Option<i64>> {
-    sql.prepare_cached("SELECT n FROM messages WHERE n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT 1")
-        .and_then(|mut statement| statement.query_row([span.from, span.to], |row| row.get(0)).optional())
+/// The last message of a span: its number, and when it was made. Also one whose content
+/// nobody can read.
+pub(crate) fn last_in(sql: &Connection, span: Span) -> Result<Option<(i64, i64)>> {
+    sql.prepare_cached("SELECT n, created FROM messages WHERE n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT 1")
+        .and_then(|mut statement| {
+            statement.query_row([span.from, span.to], |row| Ok((row.get(0)?, row.get(1)?))).optional()
+        })
         .map_err(sql_error)
 }
 

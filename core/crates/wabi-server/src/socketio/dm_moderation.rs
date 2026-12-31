@@ -282,7 +282,7 @@ async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id
     {
         let _publication = crate::channel_access::publication_gate(app, channel_id).write().await;
         // After everything written so far, also when the clock went back.
-        let newest = app.wdb.list_messages_typed(channel_id, 1).await?.iter().map(|message| message.created_at_micros).max();
+        let newest = wabidb::projections::messages::MessagesProjection::newest_made(app.wdb.engine().projection_state(), channel_id)?;
         let before = chrono::Utc::now().timestamp_micros().max(newest.map_or(0, |micros| micros.saturating_add(1)));
         app.conversation_hidden.delete_for(channel_id, &leaving, before, &boards)
             .map_err(crate::channel_access::marks_unreadable)?;

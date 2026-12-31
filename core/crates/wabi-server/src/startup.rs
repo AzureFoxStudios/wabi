@@ -87,11 +87,19 @@ fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
         WabiError::Corrupt { location, detail } => anyhow::anyhow!("{location}: {detail}"),
         other => other.into(),
     })?;
-    if let Err(error) = write_old_file(&database.join("wabi.sqlite3"), target) {
-        // Half of it is of no use, and everybody who gets at it can read it.
-        std::fs::remove_dir_all(target)?;
-        return Err(error.context(format!("{OLD_FILE} cannot be written")));
-    }
+    let name = target.file_name().unwrap_or(target.as_os_str()).display();
+    let times = match write_old_file(&database.join("wabi.sqlite3"), target) {
+        Ok(true) => format!("Move the file {OLD_FILE} out of the folder {name} into {}. It replaces the one that is there.", data.display()),
+        Ok(false) => format!(
+            "This server still waits for the lost file {OLD_FILE}, so there is none in the folder {name}. The version \
+             before goes on waiting for it. The times that rooms got from this version are lost."
+        ),
+        Err(error) => {
+            // Half of it is of no use, and everybody who gets at it can read it.
+            std::fs::remove_dir_all(target)?;
+            return Err(error.context(format!("{OLD_FILE} cannot be written")));
+        }
+    };
     println!(
         "Written and compared, up to change {newest}: {target}\n\
          To start the version before SQLite (Git tag before-sqlite) with it, do this in this order. Then no version \
@@ -99,7 +107,7 @@ fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
          1. Move the folder {target} into {database}.\n\
          2. In {database}, move every file whose name begins with wabi.sqlite3, the file projections and, if it is \
          there, the folder before-sqlite to another place.\n\
-         3. Move the file {OLD_FILE} out of the folder {name} into {data}. It replaces the one that is there.\n\
+         3. {times}\n\
          4. In {database}, move the folder projections out of the folder {name} to where the file of that name was, \
          and last the file storage-manifest.json. The folder {name} is empty then; delete it.\n\
          The file root_key stays where it is, and so does everything else beside {database}.\n\
@@ -107,8 +115,6 @@ fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
          delete it: a backup takes it along when it is in the data folder.",
         target = target.display(),
         database = database.display(),
-        data = data.display(),
-        name = target.file_name().unwrap_or(target.as_os_str()).display(),
     );
     Ok(())
 }
@@ -593,7 +599,9 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                         });
                         // It keeps its messages now. What was said before is not shown any more.
                         for room in &stored {
-                            state.session_messages.write().await.remove(room);
+                            let mut sessions = state.session_messages.write().await;
+                            // Somebody can have made it Live again since the question.
+                            if matches!(state.wdb.room_is_live(room), Ok(false)) { sessions.remove(room); }
                         }
 
                         for channel in &live_channels {

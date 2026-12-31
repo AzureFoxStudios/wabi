@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, path::Path};
 use serde::{Deserialize, Serialize};
-use wabidb::projections::keep_times::{canonical_label, KeepTime, RoomTimes};
+use wabidb::projections::keep_times::{canonical_label, timed_ms, KeepTime, RoomTimes, MOST_TIMES};
 
 pub const FILE: &str = "channel_retention.json";
 
@@ -52,6 +52,17 @@ pub(super) fn read(data_dir: &str) -> anyhow::Result<BTreeMap<String, RoomTimes>
     Ok(rooms)
 }
 
+/// The older versions read `MOST_TIMES` of a room and no more. When there are more, the
+/// oldest become one, with the longest of their times: nothing goes earlier by that.
+fn as_many_as_it_reads(mut times: Vec<KeepTime>) -> Vec<KeepTime> {
+    if times.len() > MOST_TIMES {
+        let oldest = times.drain(..=times.len() - MOST_TIMES).map(|time| time.label);
+        let longest = oldest.max_by_key(|label| if label == "forever" { u64::MAX } else { timed_ms(label).unwrap_or(0) });
+        times.insert(0, KeepTime { from_micros: 0, label: longest.unwrap_or_default() });
+    }
+    times
+}
+
 /// Write it into this folder.
 pub(super) fn write(folder: &Path, rooms: BTreeMap<String, RoomTimes>) -> std::io::Result<()> {
     let mut file = OldFile::default();
@@ -60,7 +71,7 @@ pub(super) fn write(folder: &Path, rooms: BTreeMap<String, RoomTimes>) -> std::i
             file.channels.insert(room.clone(), now.label.clone());
         }
         if row.times.len() > 1 {
-            file.epochs.insert(room.clone(), row.times);
+            file.epochs.insert(room.clone(), as_many_as_it_reads(row.times));
         }
         if let Some(above) = row.follows {
             file.follows.insert(room, above);
@@ -107,6 +118,18 @@ mod tests {
         // Before there were epochs and breakout rooms.
         assert_eq!(read_text(br#"{"channels":{}}"#).unwrap(), BTreeMap::new());
         assert_eq!(read(tempfile::tempdir().unwrap().path().to_str().unwrap()).unwrap(), BTreeMap::new());
+    }
+
+    #[test]
+    fn an_older_version_gets_no_more_times_than_it_reads() {
+        let time = |from_micros: i64, label: &str| KeepTime { from_micros, label: label.into() };
+        let labels = ["1h", "live", "forever", "7d"];
+        let times: Vec<_> = (0..2 * MOST_TIMES).map(|n| time(n as i64, labels[n % 4])).collect();
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), BTreeMap::from([("room".into(), RoomTimes { times: times.clone(), follows: None })])).unwrap();
+        let written = read(dir.path().to_str().unwrap()).unwrap().remove("room").unwrap().times;
+        assert_eq!(written.len(), MOST_TIMES);
+        assert_eq!((&written[0], &written[1..]), (&time(0, "forever"), &times[MOST_TIMES + 1..]));
     }
 
     #[test]

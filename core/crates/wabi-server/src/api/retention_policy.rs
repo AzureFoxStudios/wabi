@@ -36,6 +36,7 @@ pub fn look_at_old_file(data_dir: &str) -> anyhow::Result<()> {
 /// over: the owner puts it back, or says that the server goes on without it.
 pub async fn take_over(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles) -> anyhow::Result<()> {
     if !keep_times::are_here(wdb.engine().projection_state())? {
+        seen.not_taken_over(OLD_FILE);
         if seen.waits_for(OLD_FILE) {
             return Ok(());
         }
@@ -45,23 +46,47 @@ pub async fn take_over(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles) -> an
     Ok(())
 }
 
-/// The owner's word that the server goes on without the file: a room to which nobody
-/// gave a time since then keeps its messages for a day.
-pub async fn go_on_without_old_file(wdb: &WdbAdapter) -> Result<()> {
-    if !keep_times::are_here(wdb.engine().projection_state())? {
-        wdb.take_over_keep_times(BTreeMap::new()).await?;
+/// The owner's word that the server goes on without the file. When there is one all the
+/// same, it holds: an older version wrote it while it waited for the lost one, or somebody
+/// put a backup in its place after that. A room that it does not name, and to which nobody
+/// gave a time since then, keeps its messages for a day.
+pub async fn go_on_without_old_file(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles) -> anyhow::Result<()> {
+    if keep_times::are_here(wdb.engine().projection_state())? {
+        return seen.go_on_without(OLD_FILE);
     }
+    let mut rooms = old_file::read(data_dir)?;
+    rooms.values_mut().for_each(for_the_older_messages_too);
+    seen.go_on_without(OLD_FILE)?;
+    if let Err(error) = wdb.take_over_keep_times(rooms).await {
+        seen.wait_again(OLD_FILE);
+        return Err(error.into());
+    }
+    seen.taken_over(OLD_FILE);
     Ok(())
 }
 
+/// While an older version waited for the lost file it wrote down a day as the time a room
+/// had before the owner gave it another. Nobody had said that. When the owner wants the
+/// messages of this room for longer, that goes for those from before as well.
+fn for_the_older_messages_too(room: &mut RoomTimes) {
+    let [before, said, ..] = room.times.as_mut_slice() else { return };
+    let a_day = timed_ms(WITHOUT_A_CHOICE);
+    if before.label == WITHOUT_A_CHOICE && (said.label == "forever" || timed_ms(&said.label) > a_day) {
+        before.label = said.label.clone();
+        room.times.dedup_by(|next, before| next.label == before.label);
+    }
+}
+
 /// For a version that had the times in a file (`startup::write_older_files`): write that
-/// file into `folder`. The database is one that nobody has open.
-pub fn write_old_file(database: &Path, folder: &Path) -> anyhow::Result<()> {
+/// file into `folder`. The database is one that nobody has open. False when nothing was
+/// written, because the server still waits for the file that was lost.
+pub fn write_old_file(database: &Path, folder: &Path) -> anyhow::Result<bool> {
     let tables = wabidb::inspect::tables(database)?;
-    if keep_times::are_here(&tables)? {
+    let here = keep_times::are_here(&tables)?;
+    if here {
         old_file::write(folder, keep_times::all(&tables)?)?;
     }
-    Ok(())
+    Ok(here)
 }
 
 /// Delete every message whose time is over, of all rooms or of one, and tell who sees

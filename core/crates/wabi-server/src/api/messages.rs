@@ -321,11 +321,6 @@ async fn send_message(
         }
         drop(retention_guard);
 
-        if let Some(rule) = safety_flag {
-            crate::api::server_center::record_safety_flag(&state, &req.channel_id, &message_id, auth.user_id, &sender_username, &rule)
-                .await.map_err(|error| AppError::Internal(format!("Message {message_id} was saved, but its safety flag could not be recorded: {error}")))?;
-        }
-
         // E2EE means no server-side content fan-out. Webhooks, Steam detection,
         // previews and classifiers cannot receive plaintext that the server never had.
         if !e2ee {
@@ -341,6 +336,7 @@ async fn send_message(
             let is_dm = channel_kind.as_deref() == Some("dm");
             crate::socketio::deliver_message(&state, &io, &blacklist, &req.channel_id, is_dm, auth.user_id, &sender_username, view).await;
         }
+        crate::api::server_center::report_flagged(&state, &req.channel_id, &message_id, auth.user_id, &sender_username, safety_flag.as_ref()).await;
 
         Ok(Json(MessageResponse {
             id: message_id,

@@ -943,13 +943,20 @@ async fn start_file_again(
         if !waits {
             return Ok(());
         }
-        if input.file == crate::api::retention_policy::OLD_FILE && !state.seen_files.is_put_back(&input.file) {
-            crate::api::retention_policy::go_on_without_old_file(&state.wdb).await.map_err(|error| policy_unavailable(&error.into()))?;
-        }
-        state.seen_files.go_on_without(&input.file).map_err(|error| {
-            // Put back while the server runs: the owner is told, not only the log.
+        use crate::api::retention_policy::{go_on_without_old_file, look_at_old_file, OLD_FILE};
+        let moves = input.file == OLD_FILE;
+        let gone_on = if moves {
+            go_on_without_old_file(&state.wdb, &state.config.data_dir, &state.seen_files).await
+        } else {
+            state.seen_files.go_on_without(&input.file)
+        };
+        gone_on.map_err(|error| {
+            // The owner is told what to do, not only the log.
             if state.seen_files.is_put_back(&input.file) {
                 return json_error(StatusCode::SERVICE_UNAVAILABLE, "This file was put back while the server runs. Restart the server so that it is read");
+            }
+            if moves && look_at_old_file(&state.config.data_dir).is_err() {
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "There is a file with this name, but it cannot be read. Put a good one in its place, or take it away, and try again");
             }
             policy_unavailable(&error)
         })?;
