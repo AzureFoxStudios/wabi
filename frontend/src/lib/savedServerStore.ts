@@ -92,7 +92,7 @@ export const savedServersState = listOfAllWindows<SavedServersState>(SAVED_SERVE
 export function withMutableState(
 	mutator: (draft: SavedServersState) => void
 ): void {
-	savedServersState.change((state) => {
+	savedServersState.update((state) => {
 		const draft: SavedServersState = {
 			entries: sortEntries(state.entries).map((entry) => ({ ...entry })),
 			folders: state.folders.map((folder) => ({ ...folder }))

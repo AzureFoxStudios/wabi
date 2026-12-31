@@ -189,7 +189,7 @@ export function rememberLocalWabiAccount(
 	const scopedServerUrl = resolveScopedServerUrl(serverUrl);
 	const key = getLocalWabiAccountKey(user, scopedServerUrl);
 	if (!key) return '';
-	localWabiAccountsStore.change((current) => {
+	localWabiAccountsStore.update((current) => {
 		const existing = current.accounts[key] || null;
 		const nextRecord = buildRecord(user, scopedServerUrl, serverLabel, existing);
 		if (!nextRecord) return current;
@@ -213,7 +213,7 @@ export function rememberLocalWabiAccount(
 
 export function setDefaultLocalWabiAccount(accountKey: string | null | undefined): void {
 	const normalizedKey = sanitizeString(accountKey);
-	localWabiAccountsStore.change((current) => ({
+	localWabiAccountsStore.update((current) => ({
 		...current,
 		defaultAccountKey: normalizedKey && current.accounts[normalizedKey] ? normalizedKey : current.defaultAccountKey
 	}));
@@ -234,7 +234,7 @@ export function hasHandledLocalWabiImportPrompt(targetKey: string | null | undef
 export function markLocalWabiImportPromptHandled(targetKey: string | null | undefined): void {
 	const normalizedKey = sanitizeString(targetKey);
 	if (!normalizedKey) return;
-	localWabiAccountsStore.change((current) => {
+	localWabiAccountsStore.update((current) => {
 		if (current.importPromptHandledTargetKeys.includes(normalizedKey)) return current;
 		return {
 			...current,

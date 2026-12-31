@@ -1,6 +1,6 @@
-import { browser } from '$app/environment';
 import type { User } from '$lib/socket';
-import { get, writable } from 'svelte/store';
+import { get } from 'svelte/store';
+import { listOfAllWindows } from './listOfAllWindows';
 
 export const MAX_LOCAL_NICKNAME_LENGTH = 40;
 
@@ -34,33 +34,7 @@ function sanitizeNicknamesMap(input: unknown): LocalNicknamesMap {
 	return next;
 }
 
-function safeReadLocalNicknames(): LocalNicknamesMap {
-	if (!browser) return {};
-	try {
-		const raw = localStorage.getItem(LOCAL_NICKNAMES_STORAGE_KEY);
-		if (!raw) return {};
-		return sanitizeNicknamesMap(JSON.parse(raw));
-	} catch {
-		return {};
-	}
-}
-
-function safeWriteLocalNicknames(map: LocalNicknamesMap): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(LOCAL_NICKNAMES_STORAGE_KEY, JSON.stringify(map));
-	} catch {
-		// best-effort persistence
-	}
-}
-
-export const localNicknamesStore = writable<LocalNicknamesMap>(safeReadLocalNicknames());
-
-if (browser) {
-	localNicknamesStore.subscribe((map) => {
-		safeWriteLocalNicknames(sanitizeNicknamesMap(map));
-	});
-}
+export const localNicknamesStore = listOfAllWindows<LocalNicknamesMap>(LOCAL_NICKNAMES_STORAGE_KEY, sanitizeNicknamesMap, {});
 
 export function getUserIdentityKey(
 	user: Pick<User, 'id' | 'dbUserId'> | null | undefined

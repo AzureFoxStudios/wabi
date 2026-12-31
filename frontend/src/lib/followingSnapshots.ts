@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { derived, writable, type Readable } from 'svelte/store';
 import type { Channel, Message } from './socket-types';
 import { followingPreferences } from './following';
+import { listOfAllWindows } from './listOfAllWindows';
 import { normalizeServerUrl } from './serverUrl';
 
 const FOLLOW_SNAPSHOTS_STORAGE_KEY = 'wabi.followingSnapshots.v1';
@@ -130,32 +131,6 @@ function sanitizeState(raw: unknown): FollowSnapshotState {
 	return next;
 }
 
-function loadState(): FollowSnapshotState {
-	if (!browser) return DEFAULT_STATE;
-	try {
-		const raw = localStorage.getItem(FOLLOW_SNAPSHOTS_STORAGE_KEY);
-		if (!raw) return DEFAULT_STATE;
-		return sanitizeState(JSON.parse(raw));
-	} catch {
-		return DEFAULT_STATE;
-	}
-}
-
-function persistState(state: FollowSnapshotState): void {
-	if (!browser) return;
-	try {
-		const metadataOnly = Object.fromEntries(Object.entries(state).map(([serverUrl, channels]) => [
-			serverUrl,
-			Object.fromEntries(Object.entries(channels).map(([channelId, snapshot]) => [
-				channelId, { ...snapshot, previewMessages: [] }
-			]))
-		]));
-		localStorage.setItem(FOLLOW_SNAPSHOTS_STORAGE_KEY, JSON.stringify(metadataOnly));
-	} catch {
-		// best effort only
-	}
-}
-
 function pruneStateToPreferences(state: FollowSnapshotState, preferenceState: Record<string, Record<string, unknown>>): FollowSnapshotState {
 	const next: FollowSnapshotState = {};
 	for (const [serverUrl, channels] of Object.entries(state)) {
@@ -205,23 +180,26 @@ function updateSnapshot(
 	return nextState;
 }
 
-export const followSnapshots = writable<FollowSnapshotState>(loadState());
+export const followSnapshots = listOfAllWindows<FollowSnapshotState>(FOLLOW_SNAPSHOTS_STORAGE_KEY, sanitizeState, DEFAULT_STATE);
+
+/** The words themselves never go to the device: only this window knows them, by server and channel. */
+const previews = writable<Record<string, FollowPreviewMessage[]>>({});
+const previewKey = (serverUrl: string, channelId: string): string => `${normalizeServerUrl(serverUrl) || serverUrl}\n${channelId}`;
 
 if (browser) {
-	followSnapshots.subscribe((value) => {
-		persistState(value);
-	});
-
 	followingPreferences.subscribe((value) => {
 		followSnapshots.update((current) => pruneStateToPreferences(current, value));
+		const followed = new Set(Object.entries(value).flatMap(([serverUrl, channels]) => Object.keys(channels).map((id) => previewKey(serverUrl, id))));
+		previews.update((all) => Object.fromEntries(Object.entries(all).filter(([key]) => followed.has(key))));
 	});
 }
 
 export const followedChannelSnapshots: Readable<FollowedChannelSnapshot[]> = derived(
-	followSnapshots,
-	($followSnapshots) =>
+	[followSnapshots, previews],
+	([$followSnapshots, $previews]) =>
 		Object.values($followSnapshots)
 			.flatMap((channels) => Object.values(channels))
+			.map((snapshot) => ({ ...snapshot, previewMessages: $previews[previewKey(snapshot.serverUrl, snapshot.channelId)] ?? [] }))
 			.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
 );
 
@@ -247,6 +225,7 @@ export function syncFollowedChannelSnapshot(
 		.slice(-MAX_PREVIEW_MESSAGES)
 		.map((message) => toPreviewMessage(message));
 	const lastMessage = messages[messages.length - 1];
+	if (previewMessages.length > 0) previews.update((all) => ({ ...all, [previewKey(serverUrl, channel.id)]: previewMessages }));
 
 	followSnapshots.update((state) =>
 		updateSnapshot(state, serverUrl, channel.id, (current) => ({
@@ -259,7 +238,7 @@ export function syncFollowedChannelSnapshot(
 			unreadCount,
 			lastActivityAt: lastMessage?.timestamp || current?.lastActivityAt || Date.now(),
 			updatedAt: Date.now(),
-			previewMessages: previewMessages.length > 0 ? previewMessages : current?.previewMessages || []
+			previewMessages: []
 		}))
 	);
 }
@@ -273,12 +252,19 @@ export function recordFollowedMessageActivity(options: {
 }): void {
 	const { serverUrl, serverName, channel, message, incrementUnread = false } = options;
 	const previewMessage = toPreviewMessage(message);
+	const key = previewKey(serverUrl, channel.id);
+	previews.update((all) => ({
+		...all,
+		[key]: [...(all[key] ?? []).filter((entry) => entry.id !== previewMessage.id), previewMessage]
+			.sort((a, b) => a.timestamp - b.timestamp)
+			.slice(-MAX_PREVIEW_MESSAGES)
+	}));
 
 	followSnapshots.update((state) =>
 		updateSnapshot(state, serverUrl, channel.id, (current) => {
-			const merged = [...(current?.previewMessages || []).filter((entry) => entry.id !== previewMessage.id), previewMessage]
-				.sort((a, b) => a.timestamp - b.timestamp)
-				.slice(-MAX_PREVIEW_MESSAGES);
+			// Every open window hears of the message, and they share the count.
+			const counted = Boolean(current?.lastMessageId)
+				&& (current!.lastMessageId === message.id || message.timestamp < current!.lastActivityAt);
 
 			return {
 				serverUrl: normalizeServerUrl(serverUrl) || serverUrl,
@@ -287,10 +273,10 @@ export function recordFollowedMessageActivity(options: {
 				channelName: channel.name,
 				channelType: channel.type,
 				lastMessageId: message.id,
-				unreadCount: Math.max(0, (current?.unreadCount || 0) + (incrementUnread ? 1 : 0)),
+				unreadCount: Math.max(0, (current?.unreadCount || 0) + (incrementUnread && !counted ? 1 : 0)),
 				lastActivityAt: message.timestamp,
 				updatedAt: Date.now(),
-				previewMessages: merged
+				previewMessages: []
 			};
 		})
 	);

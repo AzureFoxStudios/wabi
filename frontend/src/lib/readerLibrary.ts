@@ -1,5 +1,5 @@
-import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
+import { listOfAllWindows } from './listOfAllWindows';
 import { clampReaderProgress, type ReaderAnchor } from './components/readerDocumentTools';
 
 export interface ReaderBookmark {
@@ -35,46 +35,33 @@ export function normalizeReaderAnchor(value: unknown): ReaderAnchor | undefined 
 	};
 }
 
-function readLibrary(): Record<string, ReaderReadingRecord> {
-	if (!browser) return {};
-	try {
-		const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-		if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-		const records: Record<string, ReaderReadingRecord> = {};
-		for (const [key, value] of Object.entries(raw)) {
-			if (!key.startsWith('rdoc-') || !value || typeof value !== 'object') continue;
-			const entry = value as Partial<ReaderReadingRecord>;
-			const bookmarks: ReaderBookmark[] = [];
-			const notes: ReaderNote[] = [];
-			for (const mark of Array.isArray(entry.bookmarks) ? entry.bookmarks.slice(0, MAX_ITEMS) : []) {
-				const anchor = normalizeReaderAnchor(mark?.anchor);
-				if (anchor && typeof mark.id === 'string' && typeof mark.label === 'string') {
-					bookmarks.push({ id: mark.id, label: mark.label.slice(0, 160), anchor, createdAt: Number(mark.createdAt) || 0 });
-				}
+function cleanLibrary(raw: unknown): Record<string, ReaderReadingRecord> {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+	const records: Record<string, ReaderReadingRecord> = {};
+	for (const [key, value] of Object.entries(raw)) {
+		if (!key.startsWith('rdoc-') || !value || typeof value !== 'object') continue;
+		const entry = value as Partial<ReaderReadingRecord>;
+		const bookmarks: ReaderBookmark[] = [];
+		const notes: ReaderNote[] = [];
+		for (const mark of Array.isArray(entry.bookmarks) ? entry.bookmarks.slice(0, MAX_ITEMS) : []) {
+			const anchor = normalizeReaderAnchor(mark?.anchor);
+			if (anchor && typeof mark.id === 'string' && typeof mark.label === 'string') {
+				bookmarks.push({ id: mark.id, label: mark.label.slice(0, 160), anchor, createdAt: Number(mark.createdAt) || 0 });
 			}
-			for (const note of Array.isArray(entry.notes) ? entry.notes.slice(0, MAX_ITEMS) : []) {
-				const anchor = normalizeReaderAnchor(note?.anchor);
-				if (anchor && typeof note.id === 'string' && typeof note.text === 'string') {
-					notes.push({ id: note.id, text: note.text.slice(0, 10000), anchor, createdAt: Number(note.createdAt) || 0 });
-				}
-			}
-			records[key] = { anchor: normalizeReaderAnchor(entry.anchor), bookmarks, notes };
 		}
-		return records;
-	} catch {
-		return {};
+		for (const note of Array.isArray(entry.notes) ? entry.notes.slice(0, MAX_ITEMS) : []) {
+			const anchor = normalizeReaderAnchor(note?.anchor);
+			if (anchor && typeof note.id === 'string' && typeof note.text === 'string') {
+				notes.push({ id: note.id, text: note.text.slice(0, 10000), anchor, createdAt: Number(note.createdAt) || 0 });
+			}
+		}
+		records[key] = { anchor: normalizeReaderAnchor(entry.anchor), bookmarks, notes };
 	}
+	return records;
 }
 
-export const readerLibrary = writable<Record<string, ReaderReadingRecord>>(readLibrary());
-readerLibrary.subscribe((records) => {
-	if (!browser) return;
-	try {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-		readerStorageNotice.set('');
-	} catch {
-		readerStorageNotice.set('Browser storage is unavailable or full. Reading changes are kept for this session only.');
-	}
+export const readerLibrary = listOfAllWindows<Record<string, ReaderReadingRecord>>(STORAGE_KEY, cleanLibrary, {}, (kept) => {
+	readerStorageNotice.set(kept ? '' : 'Browser storage is unavailable or full. Reading changes are kept for this session only.');
 });
 
 // Bookmark IDs are local record keys, not authentication tokens. The fallback
