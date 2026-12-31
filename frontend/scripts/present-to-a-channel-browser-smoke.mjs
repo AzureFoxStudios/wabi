@@ -99,7 +99,7 @@ try {
 	console.log('- two questions one after the other');
 	await everywhere(b, 'arrived', async (language) => {
 		const box = b.getByLabel(words[language].audience_ws.question, { exact: true }), post = b.getByRole('button', { name: words[language].audience_ws.post, exact: true }).first();
-		await b.route(/\/presentations\/[^/]+\/questions$/, async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+		await b.route(/\/presentations\/[^/]+\/questions(\?|$)/, async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
 		await box.fill(`Who has a sawe? ${language}`); await post.click();
 		await b.getByText(words[language].audience_ws.question_failed).first().waitFor();
 		await box.fill(`Who has a saw? ${language}`); await post.click();
