@@ -459,6 +459,11 @@ jobs:
           node scripts/write-updater-manifest.mjs --artifacts artifacts --output dist \
             --base-url "https://github.com/$GH_REPO/releases/download/dev" \
             --version "$VERSION" --notes "Development build of ${GITHUB_SHA:0:12}"
+          # The same installers under names that never change, so that a page can link straight to the
+          # file for one system. The updater goes on with the names that carry the version.
+          ln dist/Wabi_*_x64-setup.exe dist/Wabi-windows-setup.exe
+          ln dist/Wabi_*_amd64.deb dist/Wabi-linux.deb
+          ln dist/Wabi-*.x86_64.rpm dist/Wabi-linux.rpm
           if ! gh release view dev >/dev/null 2>&1; then
             gh release create dev --prerelease --target "$GITHUB_SHA" --title 'Wabi development builds' \
               --notes 'Rolling build of main for testers. Replaced on every push; not a release.'
