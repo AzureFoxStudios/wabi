@@ -437,6 +437,7 @@ mod tests {
             end_when_nothing_is_taken(&stream, Duration::from_secs(2));
             // More than the system keeps for a connection.
             let gives = async move { stream.write_all(&vec![0; 32 * 1024 * 1024]).await };
+            // It stays open either way.
             let reads = async move {
                 let mut some = vec![0; 1024 * 1024];
                 for _ in 0..12 {
@@ -445,11 +446,16 @@ mod tests {
                         let _ = takes.read(&mut some).await;
                     }
                 }
-                if slow {
-                    while takes.read(&mut some).await.is_ok_and(|bytes| bytes > 0) {}
-                }
+                while slow && takes.read(&mut some).await.is_ok_and(|bytes| bytes > 0) {}
+                std::future::pending::<()>().await;
+                drop(takes);
             };
-            answers.push(tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(gives, reads).0 }));
+            answers.push(tokio::time::timeout(Duration::from_secs(60), async {
+                tokio::select! {
+                    given = gives => given,
+                    _ = reads => unreachable!(),
+                }
+            }));
         }
         let mut answers = futures::future::join_all(answers).await.into_iter();
         assert!(answers.next().unwrap().expect("still waiting").is_err(), "it took nothing");

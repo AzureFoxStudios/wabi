@@ -145,7 +145,8 @@ async fn notes_have_an_hour_and_a_total() {
 
 #[tokio::test]
 async fn a_sign_in_is_short() {
-    let s = Server::start().await;
+    let mut s = Server::start().await;
+    s.app = s.app.layer(axum::extract::connect_info::MockConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 4000))));
     let ask = async |path: &str, bytes: usize| s.call("POST", path, s.anna, json!({"username": "somebody", "password": "a".repeat(bytes)})).await.0;
     for path in ["/auth/register", "/auth/login", "/auth/recover"] {
         assert_eq!(ask(path, 100_000).await, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
