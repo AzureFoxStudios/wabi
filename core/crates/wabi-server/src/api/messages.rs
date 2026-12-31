@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
-use crate::state::AppState;
-use wabidb::engine::wabi_store::WabiStore;
+use crate::{adapter::PAGE_BYTES, state::AppState};
+use wabidb::{engine::wabi_store::WabiStore, projections::messages::MessagePageCursor};
 
 /// Detect every `steam://run/<appid>` deep link in a message's text.
 pub fn find_steam_join_appids(content: &str) -> Vec<u32> {
@@ -142,23 +142,24 @@ pub(super) async fn get_messages(
     // An AI account does not see chat from before the room last opened to it,
     // nor a person what was in a DM before they deleted it.
     let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
-    let (mut wdb_messages, more) = match query.after.as_deref() {
-        None => (state.wdb.list_messages_typed(&channel_id, limit).await?, None),
+    let (mut wdb_messages, mut has_more) = match query.after.as_deref() {
+        None => state.wdb.list_messages_within(&channel_id, MessagePageCursor::Latest, limit as usize, PAGE_BYTES).await?,
         Some(after) => {
             let no_such = || AppError::NotFound(NO_SUCH_MESSAGE.into());
             let known = state.wdb.get_message_typed(after).await?;
             if !known.is_some_and(|known| known.channel_id == channel_id && !crate::ai_spaces::is_hidden(cutoff, known.created_at_micros)) {
                 return Err(no_such());
             }
-            let cursor = wabidb::projections::messages::MessagePageCursor::After(after);
-            let page = state.wdb.list_messages_page(&channel_id, cursor, limit as usize).await.map_err(|error| match error {
+            state.wdb.list_messages_within(&channel_id, MessagePageCursor::After(after), limit as usize, PAGE_BYTES).await.map_err(|error| match error {
                 wabidb::error::WabiError::Validation { .. } => no_such(),
                 error => AppError::Wdb(error),
-            })?;
-            (page.0, Some(page.1))
+            })?
         }
     };
+    let found = wdb_messages.len();
     wdb_messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+    // What is hidden is older than everything else, so nothing more comes before it.
+    has_more &= query.after.is_some() || wdb_messages.len() == found;
     let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
     let distinct_ids: Vec<u64> = {
         let seen: std::collections::HashSet<u64> =
@@ -183,7 +184,6 @@ pub(super) async fn get_messages(
         }
         messages.push(view);
     }
-    let has_more = more.unwrap_or(messages.len() as u64 >= limit);
     Ok(Json(MessageListResponse { messages, has_more }))
 }
 

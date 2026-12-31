@@ -249,6 +249,7 @@ pub struct AppState {
     pub signal_budget: crate::writing_limits::WritingBudget,
     pub message_budget: crate::writing_limits::WritingBudget,
     pub key_budget: crate::writing_limits::WritingBudget,
+    pub unsent_answers: crate::unsent_answers::UnsentAnswers,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -913,6 +914,7 @@ impl AppState {
             signal_budget: Default::default(),
             message_budget: Default::default(),
             key_budget: Default::default(),
+            unsent_answers: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),

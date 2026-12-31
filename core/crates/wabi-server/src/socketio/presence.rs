@@ -513,8 +513,8 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     let status_message = updates.status_message.clone().or(current.status_message);
     let has_user_patch = updates.username.is_some() || updates.color.is_some() || updates.profile_picture.is_some()
         || updates.username_font.is_some() || updates.bio.is_some() || updates.status_message.is_some();
-    let refuse = |error: AppError, otherwise: &str| match error {
-        AppError::TooMuch { code, message, .. } => {
+    let refuse = |error: crate::error::AppError, otherwise: &str| match error {
+        crate::error::AppError::TooMuch { code, message, .. } => {
             let _ = socket.emit("profile-update-failed", &json!({
                 "code": code, "reason": message, "profileRequestId": request_id,
             }));
@@ -1002,7 +1002,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         .get(&channel_id).is_some_and(|label| label == "live");
 
     // How many messages a room opens with; the rest comes with `load-history`.
-    const SNAPSHOT: u64 = 50;
+    const SNAPSHOT: usize = 50;
     let mut has_more = false;
     let mut all: Vec<Value> = if is_live {
         let mut msgs = session_msgs;
@@ -1036,14 +1036,16 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         // Resolve author usernames so the client shows a real name (and a
         // `user-<dbId>` id it can look up in its cache) instead of a bare
         // numeric id + empty username that renders as "Unknown user".
-        let typed_msgs: Vec<_> = match state.app.wdb.list_messages_typed(&channel_id, SNAPSHOT + 1).await {
-            Ok(mut messages) => {
-                messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
-                // One more than is sent tells whether there is anything older.
-                if messages.len() as u64 > SNAPSHOT {
-                    messages.remove(0);
-                    has_more = true;
-                }
+        let page = async {
+            let (mut messages, mut more) = state.app.wdb.list_messages_within(&channel_id, MessagePageCursor::Latest, SNAPSHOT, PAGE_BYTES).await?;
+            let found = messages.len();
+            messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+            more = more && messages.len() == found && older_is_shown(&state, &channel_id, cutoff, &messages).await?;
+            wabidb::error::Result::Ok((messages, more))
+        };
+        let typed_msgs: Vec<_> = match page.await {
+            Ok((messages, more)) => {
+                has_more = more;
                 messages
             }
             Err(error) => {
@@ -1069,6 +1071,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         }
     };
     attach_reactions(&state, &socket, &mut all).await;
+    answered(&socket, &all);
     let payload = json!({ "channelId": channel_id, "messages": all, "hasMore": has_more });
     if let Err(e) = socket.emit("channel-messages", &payload) {
         warn!("[sio] channel-messages failed: {}", e);
@@ -1096,6 +1099,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             .unwrap_or_default();
         drop(session);
         let Ok(msgs) = crate::message_content::views_since(&state.app, cutoff, &channel_id, msgs).await else { return; };
+        answered(&socket, &msgs);
         let snap = json!({ "channelId": channel_id.clone(), "messages": msgs });
         let _ = socket.emit("live-buffer-snapshot", &snap);
     }

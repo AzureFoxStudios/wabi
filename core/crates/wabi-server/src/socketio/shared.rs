@@ -17,8 +17,9 @@ use socketioxide::{
 };
 use tokio::sync::{Mutex as TokioMutex, RwLock};
 use tracing::{info, warn};
+use wabidb::projections::messages::MessagePageCursor;
 
-use crate::state::AppState;
+use crate::{adapter::PAGE_BYTES, state::AppState};
 
 /// Global handle to the socket.io presence map. Populated once at server
 /// startup by `create_socket_layer`; read by non-socket handlers such as the
