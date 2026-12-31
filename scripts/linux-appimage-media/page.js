@@ -11,14 +11,19 @@
 	window.gl = document.createElement('canvas').getContext('webgl'); // WebCodecs end the page without it (mediaCapabilities.ts)
 
 	const sound = new AudioContext({ sampleRate: 48000 });
+	let stream;
+	await check('microphone', async () => {
+		stream = await within(15000, navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } }));
+		return `"${stream.getAudioTracks()[0].label}"`;
+	});
+	// Only now: a page that nobody clicked in may sound while it has a microphone, not before.
 	await check('sound', async () => {
 		await within(8000, sound.resume());
 		const from = sound.currentTime;
 		await wait(1000);
 		return must(sound.currentTime - from > 0.5, `${(sound.currentTime - from).toFixed(2)} s of sound in one second`);
 	});
-	await check('microphone', async () => {
-		const stream = await within(15000, navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } }));
+	await check('what the microphone hears', async () => {
 		const ear = sound.createAnalyser(), wave = new Float32Array(ear.fftSize), tones = new Uint8Array(ear.frequencyBinCount);
 		sound.createMediaStreamSource(stream).connect(ear);
 		let loudest = 0, tone = 0;
@@ -28,7 +33,7 @@
 			const loud = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
 			if (loud > loudest) { loudest = loud; ear.getByteFrequencyData(tones); tone = Math.round((tones.indexOf(Math.max(...tones)) * sound.sampleRate) / ear.fftSize); }
 		}
-		return must(loudest > 0.01 && tone > 400 && tone < 480, `"${stream.getAudioTracks()[0].label}", a tone of ${tone} Hz, loudness ${loudest.toFixed(3)}`);
+		return must(loudest > 0.01 && tone > 400 && tone < 480, `a tone of ${tone} Hz, loudness ${loudest.toFixed(3)}`);
 	});
 	await check('pictures of a call', async () => {
 		let pieces = 0;
@@ -44,7 +49,7 @@
 		const video = Object.assign(document.createElement('video'), { muted: true, src: '/video.webm' });
 		document.body.append(video);
 		await within(8000, video.play());
-		await wait(1500);
+		for (let i = 0; i < 160 && video.currentTime <= 0.5; i += 1) await wait(50); // the first video of an engine takes its time
 		return must(video.videoWidth === 320 && video.currentTime > 0.5, `${video.videoWidth} pixels wide, at ${video.currentTime.toFixed(2)} s`);
 	});
 	tell(`DONE ${missing}`);
