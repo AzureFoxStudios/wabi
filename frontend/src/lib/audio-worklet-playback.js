@@ -29,6 +29,7 @@ const PAUSE_MS = 60; // running dry after so much quiet is one as well (the code
 const LULL_MS = 20; // so much quiet ahead, and nobody hears that playback waits there for a longer reserve
 const CALM_MS = 30000; // this long without a hole gives one step back
 const SPARE_MS = 60000; // what of the backlog was never needed for so long is no reserve, only delay
+const SPARE_MOST = 4; // so many times longer it takes on a line that did need it a little later
 
 class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
   constructor() {
@@ -55,6 +56,8 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
     this.calm = 0; // frames played since the last hole
     this.quietFor = 0; // frames of quiet played just now
     this.grows = false; // the pages got longer: the reserve still has to
+    this.patience = 1; // how many times SPARE_MS
+    this.gaveBack = false; // some of the backlog went, and there was no hole since
     this.watchSpare();
     this.port.onmessage = ({ data }) => {
       if (data?.type === 'reset') {
@@ -181,10 +184,12 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
       // On a steady line one page less than the reserve is in hand just before the next one lands.
       this.least = Math.min(this.least, this.length);
       this.watched += count;
-      if (this.watched >= this.samples(SPARE_MS)) {
-        const { least } = this;
+      const spare = Math.max(0, this.least - this.target + this.samples(this.hold.step));
+      this.spare = Math.min(this.spare, spare); // it was needed since: then it stays
+      if (this.watched >= this.samples(SPARE_MS * this.patience)) {
         this.watchSpare();
-        this.spare = Math.max(0, least - this.target + this.samples(this.hold.step));
+        this.spare = spare;
+        this.gaveBack ||= spare > 0;
       }
       // Running dry after audio had been playing is one gap, however long the silence lasts.
       // Playback then waits for the reserve again instead of stuttering page by page. When a thin
@@ -192,7 +197,11 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
       // not the fault of the link.
       if (this.playing && count < frames) {
         const paused = this.hold === THIN && this.quietFor >= this.samples(PAUSE_MS);
-        if (!paused) this.gaps++;
+        if (!paused) {
+          this.gaps++;
+          if (this.gaveBack) this.patience = Math.min(SPARE_MOST, this.patience * 2);
+          this.gaveBack = false;
+        }
         this.sinceDry = paused || this.grows ? Infinity : 0;
         this.pause();
         ranDry = true;
