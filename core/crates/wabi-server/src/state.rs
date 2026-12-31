@@ -684,14 +684,16 @@ impl AppState {
 
         // Open the WabiDB engine. This is the new source of truth.
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
+        let data_dir = Path::new(&config.data_dir);
+        crate::bootstrap_guard::check_beside(&wdb_data_dir, || crate::named_accounts::beside_the_database(data_dir).len())?;
         wabidb::storage::fsync::create_dir_durable(
-            std::path::Path::new(&config.data_dir),
+            data_dir,
             &wdb_data_dir,
         )
         .await?;
 
         // Accounts that only these files still know keep their numbers.
-        let named_accounts = crate::named_accounts::all(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
+        let named_accounts = crate::named_accounts::all(data_dir, Path::new(&config.blacklist_file));
 
         // Read before the engine opens and writes to this data itself.
         let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);

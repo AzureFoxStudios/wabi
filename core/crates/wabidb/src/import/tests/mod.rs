@@ -432,6 +432,31 @@ async fn a_server_that_was_stopped_needs_no_log() {
     }
 }
 
+/// The saved tables end where they were saved. What came after that is only in the log, and
+/// in a file that SQLite keeps beside them. A copy without all of that looks like a server
+/// that was stopped in the ordinary way.
+#[tokio::test]
+async fn saved_tables_without_their_log_come_over_with_a_word() {
+    let dir = old("stopped");
+    for folder in ["global", "streams"] {
+        std::fs::remove_dir_all(dir.path().join(folder)).unwrap();
+    }
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "without a log");
+    let told = why(forget(&engine).await.unwrap());
+    let says = format!("their log ends with change 0, and the tables that were saved with change {WRITTEN}");
+    assert!(told.contains(&says), "{told}");
+    // The older version lost its log, wrote that down and went on.
+    let dir = old("stopped");
+    std::fs::remove_dir_all(dir.path().join("streams")).unwrap();
+    std::fs::remove_dir_all(dir.path().join("global")).unwrap();
+    std::fs::create_dir(dir.path().join("global")).unwrap();
+    let record = format!(r#"{{"version": 1, "incomplete_below": {}}}"#, WRITTEN + 1);
+    std::fs::write(dir.path().join("global/incomplete-log.json"), record).unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+}
+
 /// The same changes, written by this version: its projections make the same rows
 /// of them.
 #[tokio::test]
@@ -815,7 +840,8 @@ async fn a_new_server_has_no_older_files() {
 
 /// The power goes after any fsync there is, from the first look at the older
 /// files to the first change that the new version saves. A folder that a newer
-/// version wrote for the older one has no log.
+/// version wrote for the older one has no log, and nobody can tell it from a copy that
+/// lost it: its files stay.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
@@ -831,6 +857,7 @@ async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
         copy(&fixture("before_sqlite").join(folder), disk.path());
         change(disk.path());
         let older_files = files(disk.path());
+        let have_a_log = disk.path().join("global").exists();
         disk.save_everything();
         let before = disk.fsyncs();
         drop(open(disk.path()).await);
@@ -852,8 +879,13 @@ async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
             drop(engine);
             let engine = Arc::new(open(left.path()).await);
             assert_eq!(engine.applied_commit_seq(), WRITTEN + 1, "{what}");
-            assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{what}");
-            assert!(!left.path().join(KEPT).exists(), "{what}");
+            let said = forget(&engine).await.unwrap();
+            if have_a_log {
+                assert_eq!(said, OlderFiles::Deleted, "{what}");
+            } else {
+                assert!(why(said).contains("--write-older-files"), "{what}");
+            }
+            assert_eq!(left.path().join(KEPT).exists(), !have_a_log, "{what}");
         }
     }
 }

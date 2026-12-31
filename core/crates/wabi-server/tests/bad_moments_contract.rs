@@ -132,6 +132,23 @@ async fn a_server_with_another_root_key_does_not_start_and_says_what_to_do() {
     assert!(state.wdb.get_user(s.anna).await.unwrap().is_some());
 }
 
+/// A copy that broke off has the small files and not the database. Taken for a new server
+/// it would belong to whoever signs up first.
+#[tokio::test]
+async fn a_data_folder_without_its_database_does_not_become_a_new_server() {
+    let s = Server::start().await;
+    let dir = copy_of(s.dir.path());
+    let database = dir.path().join("wabidb");
+    std::fs::remove_dir_all(&database).unwrap();
+    let told = start(dir.path()).await.err().expect("it does not start");
+    assert!(told.contains("there is no database of a server") && told.contains("account(s)"), "{told}");
+    assert!(!database.exists());
+    // Its folder was made already, or it is where another disk belongs.
+    std::fs::create_dir(&database).unwrap();
+    assert_eq!(start(dir.path()).await.err(), Some(told));
+    assert_eq!(std::fs::read_dir(&database).unwrap().count(), 0, "not even a key was made");
+}
+
 #[tokio::test]
 async fn a_refused_start_names_the_file_what_it_is_for_and_what_to_do() {
     let s = Server::start().await;
