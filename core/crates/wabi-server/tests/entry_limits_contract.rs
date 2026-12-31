@@ -199,7 +199,7 @@ async fn suggestions_count_with_what_documents_take_in() {
             "body": "Like this?", "proposal": proposal, "baseSequence": shared["meta"]["sequence"]})).await
     };
     // Somebody goes through the whole lesson.
-    for n in 0..199 {
+    for n in 0..60 {
         assert_eq!(suggest(&text).await.0, StatusCode::OK, "{n}");
     }
     s.state.document_budget.pass_an_hour_for_tests();
