@@ -4,6 +4,10 @@ import {readDesign,setDesign} from './nativeScene';
 import {publicDesign} from '../scene';
 import {fitting,parts,SLIDE_BODY,SLIDE_TITLE,tooMany,type Counts} from '../textLimits';
 export interface DeckSlide extends AudienceSlide{position:number;hidden:boolean;}
+/** The server takes slides from half as wide as they are high up to three times as wide. A picture beyond that gets bars at its sides. */
+export const fitRatio=(ratio:unknown)=>{const value=Number(ratio);return Number.isFinite(value)&&value>0?Math.max(.5,Math.min(3,value)):16/9;};
+/** So many visible slides can be presented to a channel. */
+export const MOST_PRESENTED=100;
 export function collection(data:Y.Map<unknown>):Y.Map<Y.Map<unknown>>{const slides=data.get('slides');if(!(slides instanceof Y.Map))throw new Error('Unsupported deck data');return slides;}
 export function readSlides(data:Y.Map<unknown>,audienceOnly=false):DeckSlide[]{return Array.from(collection(data),([id,s])=>({id,title:s.get('title') instanceof Y.Text?(s.get('title') as Y.Text).toString():String(s.get('title')||''),body:s.get('body') instanceof Y.Text?(s.get('body') as Y.Text).toString():String(s.get('body')||''),layout:String(s.get('layout')||'text'),image:typeof s.get('image')==='string'?s.get('image') as string:null,...(s.get('layout')==='canvas'?{design:readDesign(data,id)||undefined}:{}),position:Number(s.get('position')||0),hidden:s.get('hidden')===true,removed:s.get('removed')===true})).filter(s=>!s.removed&&(!audienceOnly||!s.hidden)).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id));}
 export function initialize(data:Y.Map<unknown>,title='New presentation'){data.set('schema',1);data.set('aspect',16/9);data.set('slides',new Y.Map());addSlide(data,{title,body:'Start with the idea you want to share.',layout:'title'});}

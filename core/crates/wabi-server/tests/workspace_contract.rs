@@ -985,6 +985,56 @@ async fn admins_end_only_presentations_of_lower_rank() {
     assert_eq!(status, StatusCode::OK, "the presenter ends their own: {value}");
 }
 
+/// Where only staff may post, a member watches: they are told so, and nobody hands them the slides.
+#[tokio::test]
+async fn a_member_only_watches_in_an_announcement_room() {
+    use wabidb::domain::{ChannelKind, MemberRole};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner = state.wdb.create_user("news-owner", None, "hash").await.unwrap();
+    let member = state.wdb.create_user("news-member", None, "hash").await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let (to, tm) = (jwt(&state, owner), jwt(&state, member));
+    let (status, value) = request(&app, Method::PUT, "/workspace/capabilities", &to, json!({"sheets":false,"present":true})).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    for (kind, asks) in [(ChannelKind::Announcement, false), (ChannelKind::Text, true)] {
+        let channel = state.wdb.create_channel(&format!("room-{asks}"), kind, owner, false).await.unwrap();
+        for (user, role) in [(owner, MemberRole::Owner), (member, MemberRole::Member)] {
+            state.wdb.add_channel_member(&channel, user, role).await.unwrap();
+        }
+        let path = format!("/workspace/presentations/{}", present_in(&state, &app, owner, &channel).await);
+        let (_, own) = request(&app, Method::GET, &path, &to, Value::Null).await;
+        assert_eq!(own["mayAsk"], true, "{own}");
+        let (status, seen) = request(&app, Method::GET, &path, &tm, Value::Null).await;
+        assert_eq!((status, &seen["mayAsk"]), (StatusCode::OK, &json!(asks)), "{seen}");
+        let question = json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"slideId":seen["slideId"],"body":"Why?"});
+        let (status, value) = request(&app, Method::POST, &format!("{path}/questions"), &tm, question).await;
+        assert_eq!(status == StatusCode::OK, asks, "what the room says is what the server does: {value}");
+        let (_, now) = request(&app, Method::GET, &path, &to, Value::Null).await;
+        let handoff = json!({"action":"handoff","targetUserId":member,"generation":now["generation"],"sequence":now["sequence"]});
+        let (status, value) = request(&app, Method::POST, &path, &to, handoff).await;
+        assert_eq!(status, if asks { StatusCode::OK } else { StatusCode::BAD_REQUEST }, "{value}");
+    }
+}
+
+/// The mouse rests while the slides go on. That is no reason to count the presenter as gone.
+#[tokio::test]
+async fn a_pointer_on_the_slide_before_keeps_the_presenter() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (presenter, _, _, session, slide) = channel_presentation(&state, &app, "laser").await;
+    let (path, token) = (format!("/workspace/presentations/{session}"), jwt(&state, presenter));
+    for (slide, x, drawn) in [(uuid::Uuid::new_v4().to_string(), 0.5, false), (slide.clone(), 7.0, false), (slide, 0.5, true)] {
+        let beat = json!({"generation":1,"pointer":{"x":x,"y":0.5,"slideId":slide}});
+        let (status, value) = request(&app, Method::POST, &format!("{path}/heartbeat"), &token, beat).await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+        let (_, seen) = request(&app, Method::GET, &path, &token, Value::Null).await;
+        assert_eq!((seen["controllerConnected"].as_bool(), !seen["pointer"].is_null()), (Some(true), drawn), "{seen}");
+    }
+}
+
 /// The server owner `a` enables sheets and presentations, creates a document
 /// and grants `b` "editor" on it directly. Returns (a, b, outsider, id).
 async fn editor_shared_document(state: &Arc<AppState>, app: &Router) -> (u64, u64, u64, String) {

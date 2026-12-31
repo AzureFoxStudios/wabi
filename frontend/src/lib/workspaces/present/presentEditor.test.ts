@@ -59,7 +59,9 @@ describe('presenting (office-present#2, #3, #8, #10, #12, #17)', () => {
 	});
 
 	test('the room: no role=img on the slide, announcements, private notes named, a person picker for handoff', () => {
-		expect(room).toContain('Private notes · this device');
+		// Which device holds the notes stands right above them, in every language.
+		expect(room).toContain("$_('office.present.private_notes')");
+		for (const language of ['en', 'es', 'th']) expect(JSON.parse(read(`../../i18n/locales/${language}.json`)).office.present.private_notes).toBeTruthy();
 	});
 
 	test('every Present dialog is the centred kit dialog', () => {

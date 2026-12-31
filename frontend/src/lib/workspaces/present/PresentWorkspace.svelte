@@ -36,7 +36,8 @@
 	import type { OfficeHeaderModes } from '../OfficeEditorHeader.svelte';
 	import { ArtifactSession, createArtifact, openArtifact, editText, download, readPrivateNotes, savePrivateNote, from64, Y } from '../session';
 	import { captureScope, request, targets, openWorkspace, presentationLink, registerWorkspaceDisposer, WorkspaceError, type Scope, type AudienceState, type AudienceSlide } from '../bridge';
-	import { initialize, readSlides, collection, addSlide, newSlide as addShown, moveSlide, removeSlide, removedSlides, restoreSlide, audienceSlides, validateNative, fromMarkdown, tooLong, type DeckSlide } from './model';
+	import { serverWords } from '../serverWords';
+	import { initialize, readSlides, collection, addSlide, newSlide as addShown, moveSlide, removeSlide, removedSlides, restoreSlide, audienceSlides, validateNative, fromMarkdown, tooLong, fitRatio, MOST_PRESENTED, type DeckSlide } from './model';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -69,7 +70,7 @@
 	let presented = $state<PresentedVersion>();
 	let pendingOffice = $state<File | null>(null);
 	let proposed = $state<Proposal | null>(null), previewOpen = $state(false);
-	let channelId = $state(''), startOpen = $state(false), startPreview = $state<AudienceSlide[]>([]), startAspect = $state(16 / 9);
+	let channelId = $state(''), startOpen = $state(false), uploaded = $state(false), startPreview = $state<AudienceSlide[]>([]), startAspect = $state(16 / 9);
 	let mode = $state<'edit' | 'present'>('edit');
 	let show = $state<{ slides: AudienceSlide[]; index: number; blank: boolean; white: boolean; aspect: number }>({ slides: [], index: 0, blank: false, white: false, aspect: 16 / 9 });
 	/** Digits typed in the show, waiting for Enter to jump to that slide. */
@@ -92,7 +93,7 @@
 	const visibleCount = $derived(slides.filter((s) => !s.hidden).length);
 	const shown = $derived(show.slides[show.index] || null);
 	const RATIOS = [{ value: '16:9', ratio: 16 / 9 }, { value: '4:3', ratio: 4 / 3 }, { value: '1:1', ratio: 1 }];
-	const ratioKey = $derived(RATIOS.find((item) => Math.abs(item.ratio - aspect) < 0.001)?.value || '16:9');
+	const ratioKey = $derived(RATIOS.find((item) => Math.abs(item.ratio - aspect) < 0.001)?.value || 'own');
 
 	$effect(() => { if (current && current.id !== selectedId) select(current.id); });
 
@@ -139,6 +140,9 @@
 		notes = savedNotes;
 		const first = readSlides(session.data)[0];
 		if (first) select(first.id);
+		// A deck made from tall phone pictures before the import knew the limits: no server takes it as it is.
+		const ratio = Number(session.data.get('aspect') || 16 / 9);
+		if (!session.record.meta && fitRatio(ratio) !== ratio) session.data.set('aspect', fitRatio(ratio));
 		roomId = session.record.presentationSession || '';
 	}
 	async function create() { if (scope) await use(await createArtifact(scope, 'present', 'Untitled presentation', (doc) => initialize(doc.getMap('data')))); }
@@ -334,7 +338,7 @@
 				await use(await createArtifact(scope, 'present', source.getText('title').toString(), (doc) => {
 					const target = doc.getMap('data');
 					target.set('schema', 1);
-					target.set('aspect', data.get('aspect') || 16 / 9);
+					target.set('aspect', fitRatio(data.get('aspect')));
 					target.set('slides', collection(data).clone());
 				}, 'native', undefined, { name: file.name, type: file.type, blob: file }));
 				if (value.privateNotes && typeof value.privateNotes === 'object' && active) {
@@ -372,7 +376,7 @@
 		await use(await createArtifact(scope, 'present', value.title, (doc) => {
 			const root = doc.getMap('data');
 			root.set('schema', 1);
-			root.set('aspect', value.aspect);
+			root.set('aspect', fitRatio(value.aspect));
 			root.set('slides', new Y.Map());
 			for (const slide of value.slides) addSlide(root, slide);
 		}, 'native', undefined, value.source ? { name: value.source.name, type: value.source.type, blob: value.source } : undefined));
@@ -473,17 +477,20 @@
 
 	// ---------- Present to channel ----------
 	function prepareStartRoom() {
-		if (!active || !active.scope.isCurrent()) throw new Error('The account or server changed. Nothing was published.');
+		if (!active || !active.scope.isCurrent()) throw new Error($_('office.present.other_account'));
 		startPreview = audienceSlides(active.data);
-		if (!startPreview.length) throw new Error('Unhide at least one slide before presenting.');
+		if (!startPreview.length) throw new Error($_('office.present.none_visible'));
+		// Known here already: nothing has to go to the server to hear it.
+		if (startPreview.length > MOST_PRESENTED) throw new Error($_('office.present.too_many', { values: { count: startPreview.length, max: MOST_PRESENTED } }));
 		startAspect = aspect;
 		channelId = '';
+		uploaded = false;
 		startOpen = true;
 	}
 	async function startRoom() {
 		if (!scope || !active) return;
 		const session = active, targetChannel = channelId, approved = editionFingerprint(startPreview, startAspect);
-		if (approved !== editionFingerprint(audienceSlides(session.data), aspect)) throw new Error('The deck changed after the preview. Cancel and preview it again before starting.');
+		if (approved !== editionFingerprint(audienceSlides(session.data), aspect)) throw new Error($_('office.present.changed'));
 		const valid = () => !disposed && active === session && session.scope.isCurrent();
 		await session.flush();
 		if (!valid()) return;
@@ -492,8 +499,13 @@
 		if (long) throw new Error(long);
 		await session.publish(session.record.meta?.mode || 'snapshot');
 		if (!valid()) return;
-		if (approved !== editionFingerprint(audienceSlides(session.data), Number(session.data.get('aspect') || 16 / 9))) throw new Error('The deck changed while preparing the presentation. Review the new preview and start again.');
-		const state = await request<AudienceState>(session.scope, '/presentations', { id: crypto.randomUUID(), artifactId: session.id, channelId: targetChannel || null, sourceSequence: session.record.meta!.sequence });
+		uploaded = true;
+		if (approved !== editionFingerprint(audienceSlides(session.data), Number(session.data.get('aspect') || 16 / 9))) throw new Error($_('office.present.changed'));
+		const state = await request<AudienceState>(session.scope, '/presentations', { id: crypto.randomUUID(), artifactId: session.id, channelId: targetChannel || null, sourceSequence: session.record.meta!.sequence }).catch((e) => {
+			if (!(e instanceof WorkspaceError)) throw e;
+			console.error('[office] present', e.status, e.message);
+			throw new Error($_(e.status === 403 && targetChannel ? 'office.present.not_there' : serverWords(e), { values: { file: $_('office.trouble.present') } }));
+		});
 		if (!valid()) return;
 		roomId = state.id;
 		await session.rememberPresentation(state.id);
@@ -546,10 +558,11 @@
 		value: mode,
 		onchange: (value: string) => { if (value === 'present') attempt(() => startShow('first'), "Couldn't start presenting"); else void endShow(); }
 	});
-	const waysToPresent = $derived.by((): MenuEntry[] => [
+	const waysToPresent = $derived.by((): MenuEntry[] => { tick; return [
 		{ id: 'local', label: 'Present locally', icon: 'play', hint: 'On this screen · nothing is shared', onSelect: () => attempt(() => startShow('first'), "Couldn't start presenting") },
 		{ id: 'here', label: 'Present from this slide', icon: 'present', disabled: !current || current.hidden, onSelect: () => attempt(() => startShow('current'), "Couldn't start presenting") },
-		{ id: 'channel', label: 'Present to channel…', icon: 'users', hint: 'Publishes the visible slides to this server', disabled: busy, onSelect: () => attempt(prepareStartRoom, "Couldn't prepare the presentation") },
+		// Whoever may only read a deck can't show it to others.
+		...(active?.record.meta?.role === 'viewer' ? [] : [{ id: 'channel', label: $_('office.present.to_channel'), icon: 'users', hint: $_('office.present.to_channel_hint'), disabled: busy, onSelect: () => attempt(prepareStartRoom, $_('office.present.start_failed')) } satisfies MenuEntry]),
 		...(roomId
 			? [
 					{ id: 'k-room', type: 'kicker', label: 'Room started from this deck' } satisfies MenuEntry,
@@ -558,7 +571,7 @@
 					{ id: 'room-update', label: 'Update presented version…', icon: 'upload', hint: 'Review before the audience sees it', disabled: busy, onSelect: () => void presented?.prepare() } satisfies MenuEntry
 				]
 			: [])
-	]);
+	]; });
 	const presentActions = $derived.by((): StageHeaderAction[] => [{
 		id: 'present',
 		label: 'Present',
@@ -684,8 +697,8 @@
 				label="Slide ratio"
 				value={ratioKey}
 				disabled={!editable}
-				options={RATIOS.map((item) => ({ value: item.value, label: item.value === '1:1' ? 'Square' : item.value }))}
-				onchange={(value) => attempt(() => { const session = active!, ratio = RATIOS.find((item) => item.value === value)?.ratio || 16 / 9; session.doc.transact(() => session.data.set('aspect', ratio), session.origin); })}
+				options={[...RATIOS.map((item) => ({ value: item.value, label: item.value === '1:1' ? 'Square' : item.value })), ...(ratioKey === 'own' ? [{ value: 'own', label: $_('office.present.own_ratio') }] : [])]}
+				onchange={(value) => attempt(() => { const session = active!, ratio = RATIOS.find((item) => item.value === value)?.ratio; if (ratio) session.doc.transact(() => session.data.set('aspect', ratio), session.origin); })}
 			/>
 		</section>
 	{/if}
@@ -870,31 +883,31 @@
 	</div>
 </BaseModal>
 
-<BaseModal isOpen={startOpen} onClose={() => { if (!busy) startOpen = false; }} size="lg" padded title="Present to a channel" note={liveTitle}>
+<BaseModal isOpen={startOpen} onClose={() => { if (!busy) startOpen = false; }} size="lg" padded title={$_('office.present.start_title')} note={liveTitle}>
 	<div class="present-dialog">
-		<p class="present-dialog__truth">This uploads the native deck to your Wabi server under its existing access rules, then publishes only the visible slides to the audience. <strong>The server operator can read uploaded slides.</strong> Speaker notes stay on this device.</p>
-		{#if error && startOpen}<Notice title={error} text="Nothing was published." error={errorDetail} />{/if}
+		<p class="present-dialog__truth">{$_('office.present.start_text')} <strong>{$_('office.present.start_operator')}</strong></p>
+		{#if error && startOpen}<Notice title={error} text={$_(uploaded ? 'office.present.only_uploaded' : 'office.present.not_shown')} error={errorDetail} />{/if}
 		<label class="present-field">
-			<span class="w-label">Audience channel</span>
+			<span class="w-label">{$_('office.present.channel')}</span>
 			<span class="w-field">
-				<select aria-label="Audience channel" bind:value={channelId} disabled={busy}>
-					<option value="">Only people who can already read the deck</option>
+				<select aria-label={$_('office.present.channel')} bind:value={channelId} disabled={busy}>
+					<option value="">{$_('office.present.no_channel')}</option>
 					{#each $channels as channel (channel.id)}<option value={channel.id}>{channel.name}</option>{/each}
 				</select>
 			</span>
 		</label>
-		<p class="present-dialog__count">{startPreview.length} visible {startPreview.length === 1 ? 'slide' : 'slides'} will be published. Hidden slides are left out of what the audience receives.</p>
-		<ol class="present-thumbs" aria-label="Slides the audience will see">
+		<p class="present-dialog__count">{$_('office.present.start_count', { values: { count: startPreview.length } })}</p>
+		<ol class="present-thumbs" aria-label={$_('office.present.start_slides')}>
 			{#each startPreview as slide, index (slide.id)}
 				<li class="present-thumbs__item">
 					<span class="present-thumbs__frame" aria-hidden="true"><AudienceSlideView {slide} aspect={startAspect} /></span>
-					<span class="present-thumbs__caption"><span class="present-thumbs__num">{index + 1}</span>{slide.title || 'Untitled slide'}</span>
+					<span class="present-thumbs__caption"><span class="present-thumbs__num">{index + 1}</span>{slide.title || $_('audience_ws.untitled')}</span>
 				</li>
 			{/each}
 		</ol>
 	</div>
 	<div slot="footer" class="w-dialog__foot">
-		<button type="button" class="w-btn w-btn--quiet" disabled={busy} onclick={() => (startOpen = false)}>Cancel</button>
-		<button type="button" class="w-btn w-btn--primary" disabled={busy} onclick={() => void run(startRoom, "Couldn't start the presentation", 'Publishing the approved slides…')}>Start approved presentation</button>
+		<button type="button" class="w-btn w-btn--quiet" disabled={busy} onclick={() => (startOpen = false)}>{$_('common.cancel')}</button>
+		<button type="button" class="w-btn w-btn--primary" disabled={busy} onclick={() => void run(startRoom, $_('office.present.start_failed'), $_('office.present.starting'))}>{$_('office.present.start')}</button>
 	</div>
 </BaseModal>

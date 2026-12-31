@@ -79,8 +79,8 @@ export async function nativeCanvasAcceptance(page, audience, accounts, artifacts
     await page.getByRole('dialog', { name: /^Share / }).waitFor({ state: 'hidden' });
     const starting = page.waitForResponse(response => response.url().endsWith('/api/workspace/presentations') && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Ways to present', exact: true }).click();
-    await page.getByRole('menuitem', { name: /^Present to channel…/ }).click();
-    await page.getByRole('button', { name: 'Start approved presentation', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Present to a channel…/ }).click();
+    await page.getByRole('button', { name: 'Start presentation', exact: true }).click();
     const response = await starting, room = await response.json();
     assert.equal(response.status(), 200, JSON.stringify(room));
     assert.equal(room.slides.length, 1); assert.equal(room.slides[0].layout, 'canvas');
