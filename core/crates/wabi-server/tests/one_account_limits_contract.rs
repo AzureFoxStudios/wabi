@@ -40,6 +40,8 @@ async fn websocket(s: &Server, who: u64) -> Lines {
     while !lines.next().await.unwrap().unwrap().to_text().unwrap().starts_with("40") {}
     lines.send(Message::Text(format!("42{}", json!(["join", "name"])).into())).await.unwrap();
     next(&mut lines, "init").await;
+    // The first ping comes at the start.
+    lines.send(Message::Text("3".into())).await.unwrap();
     lines
 }
 

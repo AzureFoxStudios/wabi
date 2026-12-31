@@ -18,6 +18,7 @@ pub(crate) const MAX_FILES: usize = 500;
 const MAX_ENTITIES: usize = 200;
 const MAX_ENTITIES_JSON: usize = 64 * 1024;
 const MAX_UNKNOWN_ENTITIES_JSON: usize = 16 * 1024;
+const MAX_QUOTE_JSON: usize = 16 * 1024;
 /// What the app says about a file beside its address, name and size (`FileAttachment` in wabi-core).
 const ABOUT_A_FILE: [(&str, &[&str]); 2] = [
     ("attachmentEncryption", &["scheme", "iv", "mimeType", "originalSize", "epoch", "chunkSize", "noncePrefix", "fileId"]),
@@ -156,9 +157,11 @@ pub fn show_sent(view: &mut Value, command: &Value, files: &[FileAttachmentRecor
     let text = |key: &str, limit: usize| command.get(key).and_then(Value::as_str).filter(|value| value.len() <= limit);
     view["type"] = json!(text("type", MAX_NAME).unwrap_or("text"));
     view["encrypted"] = json!(command.get("encrypted").and_then(Value::as_bool));
-    for (key, limit) in [("iv", MAX_NAME), ("replyTo", MAX_NAME), ("gifUrl", MAX_URL), ("emojiUrl", MAX_URL), ("emojiName", MAX_NAME)] {
+    for (key, limit) in [("iv", MAX_NAME), ("gifUrl", MAX_URL), ("emojiUrl", MAX_URL), ("emojiName", MAX_NAME)] {
         view[key] = json!(text(key, limit));
     }
+    // An id, or the quoted message in a few words.
+    view["replyTo"] = json!(command.get("replyTo").filter(|quote| quote.to_string().len() <= MAX_QUOTE_JSON));
     let shown = |file: &FileAttachmentRecord, sent: &Value| {
         let mut shown = file_view(&file.file_url, &file.file_name, file.file_size);
         for (key, known) in ABOUT_A_FILE {

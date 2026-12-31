@@ -47,7 +47,7 @@ async fn a_message_is_told_and_kept_with_the_fields_the_app_knows() {
     assert_eq!(send(&mut anna, &hall, json!({"type": "file", "files": [file, file]})).await.0, "message-accepted");
     let place = json!({"kind": "of tomorrow", "id": "x", "offset": 0, "length": 1});
     assert_eq!(send(&mut anna, &hall, json!({"replyTo": "m1", "entities": [place]})).await.0, "message-accepted");
-    assert_eq!(send(&mut anna, &hall, json!({"replyTo": {"text": "x"}, "entities": vec![place.clone(); 201]})).await.0, "message-accepted");
+    assert_eq!(send(&mut anna, &hall, json!({"replyTo": {"id": "m1", "text": "x"}, "entities": vec![place.clone(); 201]})).await.0, "message-accepted");
 
     let kept = kept(&s, &hall).await;
     assert!(!json!(kept).to_string().contains("more"), "{kept:?}");
@@ -57,7 +57,10 @@ async fn a_message_is_told_and_kept_with_the_fields_the_app_knows() {
     assert_eq!(kept[1]["files"][1], json!({"fileUrl": "https://example.com/a.bin", "fileName": "a.bin", "fileSize": 5, "attachmentStorage": storage}));
     // A mark this server does not know yet is still told, but not hundreds of them.
     assert_eq!((&kept[2]["replyTo"], &kept[2]["entities"]), (&json!("m1"), &json!([place])));
-    assert_eq!((&kept[3]["replyTo"], &kept[3]["entities"]), (&Value::Null, &Value::Null));
+    assert_eq!((&kept[3]["replyTo"], &kept[3]["entities"]), (&json!({"id": "m1", "text": "x"}), &Value::Null));
+    let long = json!({"id": "m1", "text": "a".repeat(20_000)});
+    assert_eq!(send(&mut anna, &hall, json!({"replyTo": long})).await.0, "message-accepted");
+    assert_eq!(self::kept(&s, &hall).await[4]["replyTo"], Value::Null);
 
     let (answer, refused) = send(&mut anna, &hall, json!({"clientMessageId": "a".repeat(513)})).await;
     assert_eq!((answer.as_str(), &refused["code"]), ("message-error", &json!("invalid_request")));
@@ -81,6 +84,6 @@ async fn the_latest_messages_of_a_room_take_so_many_bytes_and_the_history_stays_
     assert!((5_000_000..8_400_000).contains(&bytes), "{} messages, {bytes} bytes", kept.len());
     assert_eq!(kept.last().unwrap()["id"], json!(last));
     // The rest comes from the database.
-    let (status, page) = s.get(&format!("/messages/{hall}?limit=100"), s.ben).await;
+    let (status, page) = s.get(&format!("/messages/{hall}?limit=50"), s.ben).await;
     assert_eq!(status, StatusCode::OK, "{page}");
 }

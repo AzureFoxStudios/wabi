@@ -169,25 +169,27 @@ async fn the_bytes_of_a_part_are_kept_only_for_whoever_may_send_them() {
     let (_, begun) = s.call("POST", "/upload/resumable/init", s.anna,
         json!({"fileName": "a.png", "fileSize": 10_000_000, "mimeType": "image/png", "channelId": ""})).await;
     // A part whose bytes never all arrive: how many of these the server has begun to read.
-    let reading = Arc::new(AtomicUsize::new(0));
+    let (reading, breaks) = (Arc::new(AtomicUsize::new(0)), Arc::new(tokio::sync::Notify::new()));
     let part = |token: &str| {
-        let reading = reading.clone();
+        let (reading, breaks) = (reading.clone(), breaks.clone());
         let bytes = futures::stream::once(async move {
             reading.fetch_add(1, Ordering::SeqCst);
             Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"ab"))
-        }).chain(futures::stream::pending());
+        }).chain(futures::stream::once(async move {
+            breaks.notified().await;
+            Err(std::io::ErrorKind::ConnectionReset.into())
+        }));
         let id = begun["uploadId"].as_str().unwrap();
         let request = axum::http::Request::put(format!("/upload/resumable/chunk?uploadId={id}&offset=0"))
             .header("x-upload-token", token).body(axum::body::Body::from_stream(bytes)).unwrap();
         tower::ServiceExt::oneshot(s.app.clone(), request)
     };
     let token = begun["uploadToken"].as_str().unwrap();
-    let waiting: Vec<_> = (0..40).map(|_| tokio::spawn(part(token))).collect();
+    for _ in 0..40 { drop(tokio::spawn(part(token))); }
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(reading.load(Ordering::SeqCst), 16);
     // One that breaks off makes room for the next.
-    waiting.iter().for_each(|part| part.abort());
-    for _ in 0..16 { drop(tokio::spawn(part(token))); }
+    breaks.notify_waiters();
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(reading.load(Ordering::SeqCst), 32);
 
