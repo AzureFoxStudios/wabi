@@ -26,6 +26,9 @@ async fn on_mark_channel_as_read(socket: SocketRef, data: Value, _state: SioStat
     let _ = socket.emit("channel-read-ack", &json!({"channelId": channel_id}));
 }
 
+/// How many of a room's last messages `sync-newer` answers with.
+const SYNCED: u64 = 100;
+
 #[allow(dead_code)]
 async fn on_sync_newer(socket: SocketRef, data: Value, state: SioState) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
@@ -33,15 +36,18 @@ async fn on_sync_newer(socket: SocketRef, data: Value, state: SioState) {
         None => return,
     };
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "sync-error").await else { return; };
-    let msgs: Vec<Value> = {
-        let session = state.app.session_messages.read().await;
-        session.get(&channel_id).cloned().unwrap_or_default()
+    let read = async {
+        let cutoff = dm_cutoff(&state, identity.user_id, &channel_id).await?;
+        let msgs = if state.app.wdb.room_is_live(&channel_id)? {
+            state.app.session_messages.read().await.get(&channel_id).cloned().unwrap_or_default()
+        } else {
+            let mut stored = state.app.wdb.list_messages_typed(&channel_id, SYNCED).await?;
+            stored.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+            stored_views(&state, stored).await
+        };
+        crate::message_content::views_since(&state.app, cutoff, &channel_id, msgs).await
     };
-    let shown = match dm_cutoff(&state, identity.user_id, &channel_id).await {
-        Ok(cutoff) => crate::message_content::views_since(&state.app, cutoff, &channel_id, msgs).await,
-        Err(error) => Err(error),
-    };
-    let mut msgs = match shown {
+    let mut msgs = match read.await {
         Ok(msgs) => msgs,
         Err(error) => {
             warn!("[sio] sync of {} refused: {}", channel_id, error);
@@ -50,6 +56,7 @@ async fn on_sync_newer(socket: SocketRef, data: Value, state: SioState) {
         }
     };
     attach_reactions(&state, &socket, &mut msgs).await;
+    answered(&socket, &msgs);
     let _ = socket.emit("sync-newer-result", &json!({
         "channelId": channel_id,
         "messages": msgs,

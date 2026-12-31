@@ -46,8 +46,8 @@ pub(crate) fn ensure_authority_not_fenced(data_dir: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// In-memory message cache shared between Socket.IO and HTTP handlers.
-/// channel_id → Vec of message JSON objects (capped at 1000 per channel).
+/// The messages of Live rooms, as the apps get them, by room. They are kept nowhere else,
+/// and only the last thousand of each. What a stored room holds is asked from the database.
 pub type SessionMessages = Arc<RwLock<HashMap<String, Vec<serde_json::Value>>>>;
 
 /// Composed (brand-injected) index.html, cached against the read policy value.
@@ -60,6 +60,8 @@ pub struct ComposedIndexCache {
     /// Whether the cached body carries an injected brand (fast-path key).
     pub has_custom_brand: bool,
     pub body: Vec<u8>,
+    /// The page of `/` where the community has an address of its own: the same without a name on it.
+    pub opening: Option<Vec<u8>>,
 }
 
 const BOTS_UNKNOWN: u8 = 0;
@@ -102,6 +104,8 @@ pub struct AppState {
     #[allow(dead_code)]
     pub channels: RwLock<ChannelManager>,
     pub session_messages: SessionMessages,
+    pub sent_ids: crate::sent_ids::SentIds,
+    pub latest_bytes: crate::latest_messages::LatestBytes,
     /// Orders the rules a room's text is stored under (how long it is kept,
     /// whether it must be encrypted, who may read it) against the text itself.
     /// Whoever stores text takes it with `read`, side by side with everybody
@@ -231,6 +235,7 @@ pub struct AppState {
     pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
     /// What each account wrote in wikis and forums in the last hour.
     pub writing_budget: crate::writing_limits::WritingBudget,
+    pub document_budget: crate::writing_limits::WritingBudget,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -288,6 +293,10 @@ pub struct AppState {
     /// mtime — admin rebrands are picked up on the next request without
     /// explicit invalidation.
     pub composed_index: tokio::sync::RwLock<Option<ComposedIndexCache>>,
+    /// `/test` where the community's page has an address of its own. See `community_path`.
+    pub community_path: Option<String>,
+    /// The last renewal of each sign-in, for an answer that got lost. Runtime-only.
+    pub(crate) renewals: crate::lost_renewals::LostRenewals,
     /// Port of the loopback-only operator door (owner's answer 44), set once
     /// by startup when that listener is bound. Runtime-only: never a
     /// ServerConfig field and never persisted.
@@ -680,14 +689,16 @@ impl AppState {
 
         // Open the WabiDB engine. This is the new source of truth.
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
+        let data_dir = Path::new(&config.data_dir);
+        crate::bootstrap_guard::check_beside(&wdb_data_dir, || crate::named_accounts::beside_the_database(data_dir).len())?;
         wabidb::storage::fsync::create_dir_durable(
-            std::path::Path::new(&config.data_dir),
+            data_dir,
             &wdb_data_dir,
         )
         .await?;
 
         // Accounts that only these files still know keep their numbers.
-        let named_accounts = crate::named_accounts::all(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
+        let named_accounts = crate::named_accounts::all(data_dir, Path::new(&config.blacklist_file));
 
         // Read before the engine opens and writes to this data itself.
         let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
@@ -696,28 +707,32 @@ impl AppState {
         wdb_config.numbers_in_use = named_accounts.into_iter().collect();
         // Nobody gets an answer until it is done. The log has it too, but on the
         // screen of the server (`docker logs`) is only what is printed.
-        let moves = wabidb::inspect::moves_at_the_next_start(&wdb_data_dir);
-        // Better now than after the move.
+        use wabidb::inspect::ComesFirst;
+        let comes_first = wabidb::inspect::comes_first(&wdb_data_dir);
+        // Better now than afterwards: the version before does not start on what is there then.
         crate::moved_files::look(&config.data_dir, &wdb_data_dir.join("wabi.sqlite3"))?;
-        if moves {
+        if let Some(what) = comes_first {
             crate::api::retention_policy::look_at_old_file(&config.data_dir)?;
             eprintln!(
-                "Wabi: the data of this server was written by an older version. It moves into one database now, once. \
-                 The server answers when that is done; please do not stop it."
+                "Wabi: {} now, once. The server answers when that is done; please do not stop it.",
+                match what {
+                    ComesFirst::TheMove => "the data of this server was written by an older version. It moves into one database",
+                    ComesFirst::NewMessages => "the messages of this server get a new form in the database",
+                }
             );
         }
         let wdb: Arc<WdbAdapter> = Arc::new(
             WdbAdapter::open_with_modules(wdb_config, config.node_id.clone(), engine_modules)
                 .await?,
         );
-        if moves {
-            eprintln!(
-                "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in wabidb/before-sqlite \
-                 and are deleted in a week."
-            );
-        }
-        if let Some(perhaps_lost) = wdb.engine().perhaps_lost() {
-            eprintln!("Wabi: {perhaps_lost}. If something is missing, a backup may have it.");
+        match comes_first {
+            // When something may be missing, the job that deletes them says so at every start.
+            Some(ComesFirst::TheMove) => eprintln!(
+                "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in \
+                 wabidb/before-sqlite; a note there says for how long."
+            ),
+            Some(ComesFirst::NewMessages) => eprintln!("Wabi: the messages have their new form."),
+            None => {}
         }
         let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::new(wdb.clone()));
         // Also cover a marker created while the engine was opening.
@@ -760,7 +775,7 @@ impl AppState {
             blacklist.nobody_was_banned_yet().await;
         }
         blacklist.hold(seen_files.is_waiting() && has_accounts);
-        if seen_files.wait_is_over { blacklist.note_opening(); }
+        if seen_files.wait_is_over && !seen_files.is_waiting() { blacklist.note_opening(); }
         if !ban_list_was_there && has_accounts {
             tracing::warn!(file = %config.blacklist_file, "there was no list of banned people, although this server has accounts; a new, empty one was made. If somebody was banned, put the file back from a backup and restart the server");
         }
@@ -832,6 +847,8 @@ impl AppState {
                 channel_broadcasts: std::collections::HashMap::new(),
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
+            sent_ids: Default::default(),
+            latest_bytes: Default::default(),
             retention_policy_lock: tokio::sync::RwLock::new(()),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),
@@ -888,6 +905,7 @@ impl AppState {
             member_ais,
             bot_write_budget: Default::default(),
             writing_budget: Default::default(),
+            document_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Default::default()),
@@ -912,6 +930,8 @@ impl AppState {
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
+            community_path: crate::community_path::from_env(),
+            renewals: Default::default(),
             operator_port: std::sync::OnceLock::new(),
             downtime: Default::default(),
         };
@@ -1097,6 +1117,22 @@ impl AppState {
             _ => 0,
         };
         rank(&current) >= rank(role)
+    }
+
+    /// Keep a message of a Live room. It is kept nowhere else, and when there are too many
+    /// of a room, the oldest go.
+    pub(crate) async fn keep_live_message(&self, room: &str, view: serde_json::Value) {
+        // A delete that is closing a file must see that this message shows it.
+        let _names_upload = self.wdb.upload_writes.begin("live_message", view.to_string().as_bytes()).await;
+        let most = self.live_channel_cap.read().await.get(room).copied().unwrap_or(1000) as usize;
+        let mut session = self.session_messages.write().await;
+        let messages = session.entry(room.to_owned()).or_default();
+        if messages.len() >= most {
+            messages.drain(0..messages.len() - most.saturating_sub(1));
+        }
+        let bytes = crate::event_budget::Weight::bytes(&view);
+        messages.push(view);
+        self.latest_bytes.added(&mut session, room, bytes);
     }
 
     /// Returns true if the user is the server owner, is listed in the
@@ -1730,6 +1766,18 @@ impl AppState {
         let revocations = self.revocations.read().await;
         revocations.is_revoked(&claims.jti, sub, claims.iat)
             || revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime())
+    }
+
+    /// `is_session_token_refused` for an access token, the other way round: a good one counts as used
+    /// before the lock is gone, so a renewal at the same moment sees it (`lost_renewals`).
+    pub(crate) async fn accepts_access_token(&self, claims: &crate::auth_extractor::JwtClaims, sub: i64) -> bool {
+        let revocations = self.revocations.read().await;
+        let good = !revocations.is_revoked(&claims.jti, sub, claims.iat)
+            && !revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime());
+        if good {
+            self.renewals.used(sub, &claims.jti);
+        }
+        good
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {

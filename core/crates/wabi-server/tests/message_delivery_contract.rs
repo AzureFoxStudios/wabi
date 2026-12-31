@@ -504,6 +504,80 @@ async fn a_busy_room_shows_everybody_the_stored_order() {
     late.assert_no_delivery().await;
 }
 
+/// A message is stored a moment before the room is told of it. Who reacts to it in that
+/// moment is told of after it: an app drops a reaction to a message it does not have.
+#[tokio::test]
+async fn a_reaction_is_told_after_its_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    recipient.join_channel(&channel).await;
+
+    // One before it is still on its way to the room.
+    let earlier = wabi_server::channel_access::message_turn_beside_others(&state, &channel).await.handed_over();
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"1","text":"hello"})).await;
+    let id = sender.event("message-accepted").await["messageId"].as_str().unwrap().to_owned();
+    let reaction = json!({"channelId":channel,"messageId":id,"emojiId":"1F44D"});
+    sender.emit("add-emoji-reaction", reaction.clone()).await;
+    socket_connect::within_connect_deadline(async {
+        while state.wdb.list_reactions(&id).await.unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    recipient.assert_no_delivery().await;
+    drop(earlier);
+    let news = ["message", "emoji-reaction-added", "emoji-reaction-removed"];
+    assert_eq!(recipient.event_one_of(&news).await.0, "message");
+    assert_eq!(recipient.event_one_of(&news).await.0, "emoji-reaction-added");
+    sender.emit("remove-emoji-reaction", reaction).await;
+    assert_eq!(recipient.event_one_of(&news).await.0, "emoji-reaction-removed");
+}
+
+/// The list of reports cannot be saved just now. The message is stored, so the room gets it,
+/// and nobody hears that they should send it again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_marked_message_reaches_the_room_when_its_report_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("server_center.json"),
+        json!({"safety": {"enabled": true, "defaultFlagChannelId": null, "rules": [
+            {"id":"flagged","enabled":true,"name":"flagged","pattern":"flagword","match":"contains",
+             "caseSensitive":false,"action":"flag","timeoutMinutes":null,"reason":null}
+        ]}})
+        .to_string(),
+    )
+    .unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    sender.join_channel(&channel).await;
+    recipient.join_channel(&channel).await;
+
+    let nothing_new_in_it = |yes: bool| {
+        let mode = if yes { 0o555 } else { 0o755 };
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    nothing_new_in_it(true);
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"1","text":"a flagword"})).await;
+    let (said, sent) = sender.event_one_of(&["message-accepted", "message-error"]).await;
+    assert_eq!(said, "message-accepted", "{sent}");
+    assert_eq!(recipient.event("message").await["message"]["id"], sent["messageId"]);
+    let edit = json!({"channelId":channel,"messageId":sent["messageId"],"newText":"another flagword"});
+    sender.emit("edit-message", edit).await;
+    let (said, answer) = sender.event_one_of(&["message-edited", "edit-error"]).await;
+    assert_eq!(said, "message-edited", "{answer}");
+    assert_eq!(recipient.event("message-edited").await["newText"], "another flagword");
+    nothing_new_in_it(false);
+}
+
 #[tokio::test]
 async fn live_text_is_accepted_and_broadcast_without_a_durable_write() {
     let dir = tempfile::tempdir().unwrap();

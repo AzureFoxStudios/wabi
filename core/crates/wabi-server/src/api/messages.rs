@@ -317,19 +317,9 @@ async fn send_message(
             "type": &message_type, "isSpoiler": is_spoiler, "encrypted": e2ee, "files": [],
         });
         if is_live {
-            let cap = state.live_channel_cap.read().await.get(&req.channel_id).copied().unwrap_or(1000);
-            let _names_upload = state.wdb.upload_writes.begin("live_message", req.content.as_bytes()).await;
-            let mut session = state.session_messages.write().await;
-            let msgs = session.entry(req.channel_id.clone()).or_default();
-            if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
-            msgs.push(view.clone());
+            state.keep_live_message(&req.channel_id, view.clone()).await;
         }
         drop(retention_guard);
-
-        if let Some(rule) = safety_flag {
-            crate::api::server_center::record_safety_flag(&state, &req.channel_id, &message_id, auth.user_id, &sender_username, &rule)
-                .await.map_err(|error| AppError::Internal(format!("Message {message_id} was saved, but its safety flag could not be recorded: {error}")))?;
-        }
 
         // E2EE means no server-side content fan-out. Webhooks, Steam detection,
         // previews and classifiers cannot receive plaintext that the server never had.
@@ -346,6 +336,7 @@ async fn send_message(
             let is_dm = channel_kind.as_deref() == Some("dm");
             crate::socketio::deliver_message(&state, &io, &blacklist, &req.channel_id, is_dm, auth.user_id, &sender_username, view).await;
         }
+        crate::api::server_center::report_flagged(&state, &req.channel_id, &message_id, auth.user_id, &sender_username, safety_flag.as_ref()).await;
 
         Ok(Json(MessageResponse {
             id: message_id,

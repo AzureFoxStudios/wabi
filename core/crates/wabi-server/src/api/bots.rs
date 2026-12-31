@@ -930,7 +930,7 @@ async fn store_bot_post(
         }
         drop(turn);
         state.bot_policy.record(posted).await;
-        report_flag(&state, flag, &req.channel_id, &message_id, sender_id, &sender_username).await?;
+        super::server_center::report_flagged(&state, &req.channel_id, &message_id, sender_id as i64, &sender_username, flag.as_ref()).await;
         super::push::spawn_notify(state.clone(), member.id, super::push::PushKind::DirectMessage, sender_username.clone(), req.channel_id.clone());
         return Ok(Json(BotSendMessageResponse {
             message_id,
@@ -957,7 +957,7 @@ async fn store_bot_post(
     }
     drop(turn);
     state.bot_policy.record(posted).await;
-    report_flag(&state, flag, &req.channel_id, &message_id, sender_id, &sender_username).await?;
+    super::server_center::report_flagged(&state, &req.channel_id, &message_id, sender_id as i64, &sender_username, flag.as_ref()).await;
 
     // H1b: fire webhook delivery for this message.
     crate::bot_delivery::deliver_unless_human_space(
@@ -1001,14 +1001,6 @@ async fn finish_pictures(
     let held = super::upload::hold_pictures(state, auth, member.id, answer.channel_id, wanted).await?;
     let files = held.finish(state, auth).await?;
     Ok((held, files))
-}
-
-/// The report a flagging word filter opens for a stored bot post. Call it with
-/// every lock given back.
-async fn report_flag(state: &AppState, flag: Option<SafetyRule>, channel_id: &str, message_id: &str, bot: u64, name: &str) -> Result<()> {
-    let Some(rule) = flag else { return Ok(()) };
-    super::server_center::record_safety_flag(state, channel_id, message_id, bot as i64, name, &rule).await
-        .map_err(|error| AppError::Internal(format!("Message {message_id} was saved, but its safety flag could not be recorded: {error}")))
 }
 
 /// A member's AI does not say what the server's word filters stop the member

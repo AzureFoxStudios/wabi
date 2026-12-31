@@ -109,7 +109,8 @@ pub fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64,
 
 /// Bring a message that was just kept to the open apps, and wake phones. For both
 /// ways to send one: the live connection and `POST /api/messages`. The caller holds
-/// the channel's publication gate; `message` is what the apps show.
+/// the channel's publication gate; `message` is what the apps show. An app that has
+/// no place left for it connects again and loads the room (`must_arrive`).
 pub async fn deliver_message(
     app: &Arc<AppState>, io: &SocketIo, blacklist: &crate::blacklist::BlacklistManager,
     channel_id: &str, is_dm: bool, sender: i64, sender_name: &str, message: Value,
@@ -161,11 +162,11 @@ pub async fn deliver_message(
                         own[0]["replyTo"] = Value::Null;
                     }
                     let own = json!({ "channelId": channel_id, "message": own[0] });
-                    if let Err(error) = io.to(room).emit("message", &own).await {
+                    if let Err(error) = must_arrive(io.to(room).emit("message", &own)).await {
                         warn!("Failed to broadcast DM {}: {}", channel_id, error);
                     }
                 }
-                if let Err(error) = emit_to_rooms_nonempty(io, rooms, "message", &payload).await {
+                if let Err(error) = must_arrive(emit_to_rooms_nonempty(io, rooms, "message", &payload)).await {
                     warn!("Failed to broadcast DM {}: {}", channel_id, error);
                 }
             }
@@ -179,7 +180,7 @@ pub async fn deliver_message(
         // text. Mentions / followed-channel
         // push remain separate, unwired work.
         spawn_channel_push(app.clone(), channel_id.to_string(), sender, sender_name.to_string());
-        if let Err(error) = io.to(channel_id.to_string()).emit("message", &payload).await {
+        if let Err(error) = must_arrive(io.to(channel_id.to_string()).emit("message", &payload)).await {
             warn!("Failed to broadcast message: {}", error);
         }
     }
@@ -201,7 +202,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     };
     if cmd.get("text").is_some_and(|value| !value.is_string())
         || cmd.get("type").is_some_and(|value| !value.is_string())
-        || cmd.get("clientMessageId").is_some_and(|value| !value.is_string())
+        // The app's own has the id of the room and some fifty characters more.
+        || cmd.get("clientMessageId").is_some_and(|value| value.as_str().is_none_or(|id| id.len() > 512))
     {
         fail("invalid_request", "rejected", "The message request is invalid.");
         return;
@@ -393,6 +395,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     }
 
     let (message_id, mut place);
+    let marked = extras.entities_json.clone();
     if is_live {
         message_id = format!("live_{}", uuid::Uuid::new_v4());
         if e2ee {
@@ -438,40 +441,24 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
             "files": [],
         })
     } else {
-        json!({
+        let mut view = json!({
             "id": message_id.clone(), "user": username, "userId": stable_id.clone(), "senderStableId": stable_id,
             "color": color, "text": text, "timestamp": timestamp, "bornAt": timestamp,
-            "type": cmd.get("type").and_then(|v| v.as_str()).unwrap_or("text"),
-            "clientMessageId": client_message_id.clone(), "encrypted": cmd.get("encrypted"), "iv": cmd.get("iv"),
-            "isSpoiler": is_spoiler, "replyTo": cmd.get("replyTo"), "gifUrl": cmd.get("gifUrl"),
-            "emojiUrl": cmd.get("emojiUrl"), "emojiName": cmd.get("emojiName"), "fileUrl": cmd.get("fileUrl"),
-            "fileName": cmd.get("fileName"), "fileSize": cmd.get("fileSize"), "files": cmd.get("files"),
-            "attachmentEncryption": cmd.get("attachmentEncryption"), "attachmentStorage": cmd.get("attachmentStorage"),
-            "entities": cmd.get("entities"),
-        })
+            "clientMessageId": client_message_id.clone(), "isSpoiler": is_spoiler,
+        });
+        crate::message_content::show_sent(&mut view, &cmd, &files, marked);
+        view
     };
     state.app.small_copies.mark(&mut message_view);
 
-    {
-        // Kept nowhere else, so a delete that is closing a file must see it here.
-        let _names_upload = if is_live { state.app.wdb.upload_writes.begin("live_message", message_view.to_string().as_bytes()).await } else { None };
-        let mut session = state.app.session_messages.write().await;
-        let msgs = session.entry(channel_id.clone()).or_default();
-        let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
-        if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
-        msgs.push(message_view.clone());
+    if is_live {
+        state.app.keep_live_message(&channel_id, message_view.clone()).await;
+    } else if let Some(sent) = &client_message_id {
+        state.app.sent_ids.remember(&message_id, sent);
     }
     // Somebody may delete it now, although the room was not told of it yet: they
     // take the room's turn before they tell of that.
     drop(retention_guard);
-
-    if let Some(rule) = safety_flag {
-        if let Err(error) = crate::api::server_center::record_safety_flag(&state.app, &channel_id, &message_id, user_id_num, &username, &rule).await {
-            warn!("[safety] message {} saved but flag case could not be recorded: {}", message_id, error);
-            fail("safety_flag_unconfirmed", "unknown", &format!("Message {message_id} may be saved, but its safety flag could not be recorded. Check history before retrying."));
-            return;
-        }
-    }
 
     let _ = socket.emit("message-accepted", &json!({
         "channelId": channel_id, "messageId": message_id, "clientMessageId": client_message_id, "timestamp": timestamp,
@@ -485,6 +472,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         &state.app, &io, &blacklist, &channel_id, channel_kind.as_deref() == Some("dm"),
         user_id_num, &username, message_view,
     ).await;
+    drop(place);
+    crate::api::server_center::report_flagged(&state.app, &channel_id, &message_id, user_id_num, &username, safety_flag.as_ref()).await;
 }
 
 /// One page of a room's history: the latest, the ones before or after a
@@ -524,24 +513,21 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         refuse("failed", "Choose one history cursor");
         return;
     }
-    let session_msgs: Vec<Value> = {
-        let session = state.app.session_messages.read().await;
-        session.get(&channel_id).map(|msgs| msgs.iter().rev().take(limit).rev().cloned().collect()).unwrap_or_default()
-    };
     let is_live = match state.app.wdb.room_is_live(&channel_id) {
         Ok(live) => live,
         Err(error) => { unreadable(&error); return; }
     };
     let mut has_newer = false;
     let (mut messages, has_more): (Vec<Value>, bool) = if is_live {
-        match crate::message_content::views_since(&state.app, cutoff, &channel_id, session_msgs).await {
+        let live: Vec<Value> = {
+            let session = state.app.session_messages.read().await;
+            session.get(&channel_id).map(|msgs| msgs.iter().rev().take(limit).rev().cloned().collect()).unwrap_or_default()
+        };
+        match crate::message_content::views_since(&state.app, cutoff, &channel_id, live).await {
             Ok(messages) => (messages, false),
             Err(error) => { unreadable(&error); return; }
         }
     } else {
-        // For persisted rooms the durable tail is authoritative. A nonempty
-        // session cache can be missing REST sends or older messages, so it
-        // must never replace that tail (especially limit:1 DM previews).
         let history = if let Some(id) = around {
             // Of another room, removed, or hidden from this person: the same answer.
             match state.app.wdb.get_message_typed(id).await {
@@ -591,7 +577,7 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
                 }
             }
         }
-        let mut messages = stored_views(&state, typed_msgs, session_msgs).await;
+        let mut messages = stored_views(&state, typed_msgs).await;
         if let Err(error) = crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await {
             unreadable(&error);
             return;
@@ -599,28 +585,24 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         (messages, has_more)
     };
     attach_reactions(&state, &socket, &mut messages).await;
+    answered(&socket, &messages);
     let _ = socket.emit("history-loaded", &json!({
         "channelId": channel_id, "messages": messages, "hasMore": has_more, "hasNewer": has_newer,
         "direction": req.get("direction").unwrap_or(&json!("before")), "requestId": req.get("requestId"),
     }));
 }
 
-/// Stored messages as the app is sent them, with a name for each author. One
-/// that is still in session memory is taken from there.
-async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>, session: Vec<Value>) -> Vec<Value> {
-    let cache_by_id: std::collections::HashMap<String, Value> = session.into_iter()
-        .filter_map(|message| message.get("id").and_then(Value::as_str)
-            .map(|id| (id.to_string(), message.clone())))
-        .collect();
+/// Stored messages as the app is sent them, with a name for each author.
+async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>) -> Vec<Value> {
     let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
     for id in messages.iter().map(|m| m.author_user_id).collect::<std::collections::HashSet<u64>>() {
         if let Ok(Some(u)) = state.app.wdb.get_user(id).await { name_by_id.insert(id, u.username); }
     }
     messages.into_iter().map(|m| {
-        if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
         let uname = m.author_username.clone().filter(|s| !s.is_empty())
             .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
         let mut view = crate::message_content::stored_message_view(&m, &uname);
+        if let Some(sent) = state.app.sent_ids.of(&m.message_id) { view["clientMessageId"] = json!(sent); }
         state.app.small_copies.mark(&mut view);
         view
     }).collect()
@@ -640,12 +622,15 @@ async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
         let cutoff = dm_cutoff(&state, identity.user_id, &channel_id).await?;
         let mut pinned = state.app.wdb.pinned_messages(&channel_id).await?;
         pinned.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
-        let mut messages = stored_views(&state, pinned, Vec::new()).await;
+        let mut messages = stored_views(&state, pinned).await;
         crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await?;
         crate::error::Result::Ok(messages)
     };
     match read.await {
-        Ok(messages) => { let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": messages })); }
+        Ok(messages) => {
+            answered(&socket, &messages);
+            let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": messages }));
+        }
         Err(error) => {
             warn!("pins of {} not read: {}", channel_id, error);
             let _ = socket.emit("pins-error", &json!({ "channelId": channel_id, "error": "Pinned messages could not be loaded" }));
@@ -817,18 +802,29 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
         let _ = socket.emit("clear-channel-error", &json!({ "channelId": channel_id, "error": "Only the server owner can clear a channel's history" }));
         return;
     }
-    // Sends use this same boundary. Only clear the live cache and notify
-    // clients after the durable channel tombstone has committed.
-    let _retention_guard = state.app.retention_policy_lock.write().await;
-    if let Err(error) = state.app.wdb.clear_channel_messages(&channel_id, user_id as u64).await {
-        warn!("Failed to confirm channel message clear for {}: {}", channel_id, error);
-        let _ = socket.emit("clear-channel-error", &json!({
-            "channelId": channel_id,
-            "code": "persistence_unconfirmed",
-            "error": "Channel history could not be cleared. Check history before retrying."
-        }));
-        return;
-    }
+    // Sends use this same boundary, in every room. Between two saves they get their
+    // turn; the last save, the live cache and the word to the clients are one turn.
+    let mut some_are_gone = false;
+    let _retention_guard = loop {
+        let guard = state.app.retention_policy_lock.write().await;
+        match state.app.wdb.erase_oldest_messages(&channel_id, user_id as u64).await {
+            Ok(true) => some_are_gone = true,
+            Ok(false) => break guard,
+            Err(error) => {
+                warn!("Failed to confirm channel message clear for {}: {}", channel_id, error);
+                let _ = socket.emit("clear-channel-error", &json!({
+                    "channelId": channel_id,
+                    "code": "persistence_unconfirmed",
+                    "error": if some_are_gone {
+                        "Only the oldest messages were deleted, the others are still there. Load the channel again, then clear it once more."
+                    } else {
+                        "Channel history could not be cleared. Check history before retrying."
+                    }
+                }));
+                return;
+            }
+        }
+    };
     state.app.session_messages.write().await.remove(&channel_id);
     // Whoever sent one of them tells the room about it first.
     let _turn = crate::channel_access::message_turn(&state.app, &channel_id).await;

@@ -779,6 +779,57 @@ fn a_live_backup_of_an_older_version_with_another_position_is_refused() {
     assert!(older.fixture.refuse_restore(&archive).contains("position disagrees"));
 }
 
+/// A power cut can leave changes that the index of the log does not name. Those versions
+/// counted the last one it names, and the database goes on after all of them.
+#[test]
+fn a_restored_backup_of_an_older_version_is_checked_with_the_number_it_was_made_with() {
+    for after_a_power_cut in [false, true] {
+        let mut older = Older::new("cut_off");
+        if after_a_power_cut {
+            let source = older.fixture.temp.path().join("after-a-power-cut");
+            copy_folder(&older.source, &source);
+            fs::remove_file(source.join("global/commit-index/00000003.widx")).unwrap();
+            let named = wabidb::inspect::newest_change(&source).unwrap();
+            assert!(named < older.metadata.applied_commit_seq);
+            older.metadata.applied_commit_seq = named;
+            older.source = source;
+        }
+        older.metadata.server_config = serde_json::json!({
+            "host": "127.0.0.1",
+            "port": 3001,
+            "data_dir": "/srv/wabi/data",
+            "uploads_dir": "/srv/wabi/uploads",
+            "blacklist_file": "/srv/wabi/data/blacklist.txt",
+            "jwt_secret": "fixture-active-key",
+            "turn_enabled": false,
+            "node_id": "archive-unit-fixture",
+            "is_primary": true,
+            "server_role": "authority",
+            "admin_user_ids": [],
+            "mesh_peers": []
+        });
+        let (archive, receipt) = older.archive("older.age", &older.metadata);
+        let identity = &older.fixture.identity_path;
+        let target = older.fixture.temp.path().join("restored");
+        restore(&archive, identity, &target, false, false).unwrap();
+        let check = || {
+            let _fork_gate = crate::fork_gate::acquire();
+            verify_inactive_live(&target, &receipt, &archive, identity, VerifyLimits::default())
+        };
+        let checked = check().unwrap();
+        assert!(checked.made_from_a_log && checked.source_receipt_matched);
+        assert_eq!(checked.database.watermark > receipt.applied_commit_seq, after_a_power_cut);
+        // It makes the database somewhere else, and leaves nothing behind.
+        assert!(!target.join("data/wabidb/wabi.sqlite3").exists());
+        let beside = fs::read_dir(older.fixture.temp.path()).unwrap();
+        assert!(!beside.flatten().any(|entry| entry.file_name().to_string_lossy().starts_with(".wabi-verify-")));
+
+        // A folder that lost a change after it was restored is another one.
+        fs::remove_file(target.join("data/wabidb/global/commit-index/00000002.widx")).unwrap();
+        assert!(check().is_err());
+    }
+}
+
 #[test]
 fn only_the_known_lists_of_what_was_left_out_are_read() {
     let older = Older::new("stopped");

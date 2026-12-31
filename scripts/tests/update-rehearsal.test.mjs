@@ -184,6 +184,9 @@ test('a stored message is read as the program that wrote it meant it', async () 
 test('the runbook has the commands the rehearsal runs, and they bring the uploads back', () => {
 	const runbook = readFileSync(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
 	assert.match(block(runbook, '### Binary (cargo) example'), /cp -a data\/wabi-server/);
-	assert.match(block(runbook, '**Going back**'), /mv before-sqlite\/\* \./);
+	// The manifest goes in last: every version takes a folder with the manifest and nothing else for a new server.
+	assert.deepEqual(block(runbook, '**Going back**').match(/(?<=\bmv ).+?(?= \S+ (?:\\|&&))/g), [
+		'wabi.sqlite3* projections', '$(ls -d before-sqlite/global before-sqlite/projections before-sqlite/streams 2>/dev/null)', 'before-sqlite/storage-manifest.json'
+	]);
 	for (const heading of ['restoring the example backup above into a new, empty directory is', '### Taking back an update on the same machine']) assert.match(block(runbook, heading), /uploads/, heading);
 });

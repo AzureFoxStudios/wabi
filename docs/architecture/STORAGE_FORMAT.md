@@ -27,7 +27,7 @@ it was given up.
 | `projections` | A small text file that says there is a database. An older version looks for a folder with this name and does not start (it would begin an empty server). When the database file is missing one day, the start is refused because of it (test: `tests::store_flow::a_folder_that_lost_its_database_does_not_become_a_new_server`). |
 | `root_key` | The server's root key, unless `WABIDB_ROOT_KEY` is set. Written by the server, not by the engine. |
 | `copies/` | A copy of the database while a backup is being made. What a crash leaves in it is deleted at the next start. |
-| `before-sqlite/` | The files of the version before, for a week after the move (§5). |
+| `before-sqlite/` | The files of the version before, until the server has run on ten different days since the move (§5). |
 | `writer-fenced-v1`, `activation-pending-v1`, `live-checkpoint-v1` | Any of these stops all writing: this copy must not live a life of its own (test: `tests::store_flow::a_folder_that_says_it_is_a_copy_is_not_written`). |
 
 The files are readable and writable by their owner only (test:
@@ -54,7 +54,7 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 
 | Table | Key | What it holds |
 |---|---|---|
-| `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `imported_unreadable` (how many rows could not be read then), `older_files_put_away`, and after a full disk `tried`. |
+| `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `imported_with_doubt` (what may have been missing then), `older_files_put_away`, `older_files_days` (the days on which the server ran since), and after a full disk `tried`. |
 | `messages` | row number | Every message, once: its id, who wrote it, when, the text, when it is over (`expires`; empty for one that stays), and in `rest`, as JSON, what only some messages have (files, what it answers, a GIF). An edit replaces the text. |
 | `message_rooms` | number | The rooms that ever had a message, each with its number. |
 | `deleted_messages` | message id | A line for each message that is gone: which, whose, when it was written, when it went and why. Nothing that anybody wrote. Lines of messages whose time was over go after 30 days. |
@@ -158,8 +158,8 @@ so most rows stay as they were:
 ## 5. A folder of an older version
 
 The first start brings it over, once (`core/crates/wabidb/src/import`). It fills
-`wabi.sqlite3.new`, compares every row with the old files, checks the new file, syncs it
-and only then gives it its name. Until that moment the old files are not touched: after
+`wabi.sqlite3.new`, compares every row that was saved in a table with the old files, checks
+the new file, syncs it and only then gives it its name. Until that moment the old files are not touched: after
 a power cut, with a full disk, or when something cannot be read, the version before
 still starts on them (tests in `import::tests`:
 `every_row_arrives_whatever_is_left_of_the_older_files`,
@@ -167,16 +167,59 @@ still starts on them (tests in `import::tests`:
 `a_full_disk_leaves_the_older_files_as_they_were`,
 `what_cannot_come_over_whole_is_refused_and_stays_as_it_was`).
 
-The old files then go into `before-sqlite/`. The server deletes them a week later. Text
-that is deleted in that week is still in them.
+A copy that is not whole is noticed. The version before wrote the events of a change into
+`streams` first and its entry into `global/commit-index` afterwards, and its own start does
+not say when an entry is missing. The number of entries in the head of an index file does
+not tell either: an ordinary end left it as it was. So the move reads the head of every
+event and looks for changes that the index does not name.
 
-When the move is refused, the message says why and names the way out: start the version
-before once more (Git tag `before-sqlite`), stop it without force, and start this one
-again.
+- That version wrote at most 32 changes at once, so a power cut leaves no more than that.
+  The move goes on, says what it found at every start, and the old files stay until
+  somebody deletes them. An event that is cut off at the end of its file does not count:
+  it was never confirmed to anybody.
+- More than that between two files of the index, before the first or after the last one, or
+  a number missing in the names of its files: a part of it is gone. (Or so many changes
+  failed one after the other, while the disk was full for example. The two look the same.)
+  When the log is needed, the move is refused.
+- The log ends before the saved tables do: whatever came after they were saved is not
+  here. The move goes on and says so, unless that version wrote down itself that it had
+  lost its log.
+- No change at all, in no file: refused. Every server has some before anybody can sign up
+  (`auth_revocations` and `recovery_codes` write one each at the first start), so this is
+  what a copy left that broke off. An empty server would belong to whoever comes first.
+- No `wabidb`, or an empty one, beside small files that name accounts: refused before
+  anything is made there (`bootstrap_guard::check_beside`).
 
-**The way back.** Within the week, to the state before the move: stop the server, delete
-`wabi.sqlite3*` and `projections`, move everything out of `before-sqlite/` to where it
-was, and start the version before. What was written since is lost.
+(tests: `changes_do_not_go_missing_without_a_word`,
+`an_index_that_is_not_complete_is_no_dead_end`, `a_change_that_failed_is_no_reason_for_doubt`,
+`saved_tables_without_their_log_come_over_with_a_word`,
+`an_older_folder_without_a_change_is_not_taken_for_a_new_server`; and in
+`wabi-server/tests/bad_moments_contract.rs`
+`a_data_folder_without_its_database_does_not_become_a_new_server`.)
+
+The old files then go into `before-sqlite/`, with a note that says from which move they
+are. The server deletes them when it has run on ten different days since: a computer that
+is off most of the time gets as many chances to notice something as one that always runs,
+and a clock that is wrong for a day costs nothing. Before that it reads every page and
+every row of the database once more. It deletes only what it put there itself, and nothing
+when the note is missing or belongs to another move, when something may have been missing,
+or when the database is damaged or has a row that cannot be read (tests:
+`only_the_files_this_database_was_made_from_are_deleted`,
+`the_older_files_stay_when_a_row_cannot_be_read`,
+`a_power_cut_while_the_older_files_are_deleted_leaves_none_for_good`). Text that is deleted
+in that time is still in them.
+
+When the move is refused, the message says why and names the way out. For most reasons that
+is a complete copy of the folder. For a few it is the version before: start it once more
+(Git tag `before-sqlite`), stop it without force, and start this one again. When a part of
+the files is missing that is the last resort, because that version goes on without it.
+
+**The way back.** As long as `before-sqlite/` is there, to the state before the move: stop
+the server, move `wabi.sqlite3*` and `projections` away, move the folders out of
+`before-sqlite/` to where they were and `storage-manifest.json` last, and start the version
+before. The order matters: on a folder that has the manifest and the root key and not one
+change, that version starts an empty server. What was written since is lost. The commands are in
+[BACKUP_AND_RECOVERY.md](../deployment/BACKUP_AND_RECOVERY.md#the-move-into-one-database).
 
 With everything that was written since: stop the server and run
 
@@ -197,6 +240,10 @@ every answer it gave was compared with what the newer one had said:
   version, and after that one had been killed; then forward again
   (`scripts/update-rehearsal`, part `back`);
 - on a copy of a server that had been in use for months (`own-data.mjs`).
+
+The same part stops both ways back after every single step and starts both programs on what
+is there. Each refuses and changes nothing, or it starts the community; none begins an empty
+server.
 
 Nothing was missing and nothing was different. Do this again before a release that changes
 `import/back.rs`.

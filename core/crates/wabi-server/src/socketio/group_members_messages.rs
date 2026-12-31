@@ -205,21 +205,17 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             m["isEdited"] = json!(true);
             if let Some(message) = m.as_object_mut() { message.remove("entities"); }
             if e2ee { m["encrypted"] = json!(true); }
+            let bytes = crate::event_budget::Weight::bytes(&*m);
+            state.app.latest_bytes.added(&mut session, &channel_id, bytes);
         }
     }
 
     drop(encryption_policy_guard);
-    if let Some(rule) = safety_flag {
-        if let Err(error) = crate::api::server_center::record_safety_flag(&state.app, &channel_id, &message_id, my_user_id, &identity.username, &rule).await {
-            warn!("[safety] message {} edited but flag case could not be recorded: {}", message_id, error);
-            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "safety_flag_unconfirmed", "error": format!("Message {message_id} may be changed, but its safety flag could not be recorded. Check history before retrying.") }));
-            return;
-        }
-    }
     emit_about_message(
         &io, &state, &channel_id, &message_id, "message-edited",
         &json!({ "channelId": channel_id, "messageId": message_id, "newText": new_text, "encrypted": e2ee }),
     ).await;
+    crate::api::server_center::report_flagged(&state.app, &channel_id, &message_id, my_user_id, &identity.username, safety_flag.as_ref()).await;
 }
 
 /// Why this person may not pin this message now, as the app is told, or `None`.

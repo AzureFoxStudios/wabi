@@ -226,27 +226,28 @@ pub(crate) async fn apply_channel_retention(
     actor: u64,
 ) -> Result<String> {
     let label = crate::api::retention_policy::chosen(raw_label)?;
-    let mut breakouts = keep_times::followers(state.wdb.engine().projection_state(), channel_id)?;
-    if !breakouts.is_empty() {
-        // One that was moved out of the voice room does not follow it any more.
-        let inside = state.wdb.voice_descendants(channel_id).await?;
-        breakouts.retain(|room| inside.contains(room));
-    }
     let label_of = |room: &String| state.wdb.keep_times(room).map(|times| times.label().to_owned());
     let mut followed = vec![];
     {
-        // Nobody may be about to store a message by the rule of before.
+        // Nobody may be about to store a message by the rule of before, or to open a
+        // breakout room with it.
         let _policy = state.retention_policy_lock.write().await;
+        let mut breakouts = keep_times::followers(state.wdb.engine().projection_state(), channel_id)?;
+        if !breakouts.is_empty() {
+            // One that was moved out of the voice room does not follow it any more.
+            let inside = state.wdb.voice_descendants(channel_id).await?;
+            breakouts.retain(|room| inside.contains(room));
+        }
         let before = breakouts.iter().map(label_of).collect::<wabidb::error::Result<Vec<_>>>()?;
         state.wdb.set_keep_time(channel_id, &label, &breakouts, actor).await?;
-        for (room, before) in breakouts.iter().zip(before) {
-            if label_of(room)? != before { followed.push(room.as_str()); }
+        for (room, before) in breakouts.into_iter().zip(before) {
+            if label_of(&room)? != before { followed.push(room); }
         }
     }
     if let Some(io) = state.socket_io() {
-        for room in followed {
+        for room in &followed {
             let payload = serde_json::json!({ "channelId": room, "autoDeleteAfter": label });
-            crate::socketio::emit_to_channel_viewers(&io, state, &[room], None, "channel-updated", &payload).await;
+            crate::socketio::emit_to_channel_viewers(&io, state, &[room.as_str()], None, "channel-updated", &payload).await;
         }
     }
     Ok(label)

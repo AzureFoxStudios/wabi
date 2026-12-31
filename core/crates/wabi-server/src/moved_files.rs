@@ -6,7 +6,7 @@
 //! even "there is nothing": whoever asks takes the strict side. It is written again for
 //! somebody who goes back to an older version.
 
-use crate::{adapter::WdbAdapter, error::Result, seen_files::SeenFiles};
+use crate::{adapter::WdbAdapter, seen_files::SeenFiles};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 use wabidb::{projections::server_notes, store::ProjectionState};
@@ -68,6 +68,7 @@ pub async fn take_over(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles) -> an
     for file in FILES {
         let tables = wdb.engine().projection_state();
         if !is_here(tables, file)? {
+            seen.not_taken_over(file.name);
             if seen.waits_for(file.name) {
                 continue;
             }
@@ -85,14 +86,27 @@ pub async fn take_over(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles) -> an
     Ok(())
 }
 
-/// The owner's word that the server goes on without the file: nothing was in it.
-pub async fn go_on_without(wdb: &WdbAdapter, name: &str) -> Result<()> {
-    for file in FILES.iter().filter(|file| file.name == name) {
-        if !is_here(wdb.engine().projection_state(), file)? {
-            bring(wdb, file, Documents::new()).await?;
-        }
+/// The owner's word that the server goes on without the file: nothing was in it. When there
+/// is one all the same, it holds: an older version ran meanwhile, or somebody put a backup
+/// in its place after that. Any other file is only not waited for any more.
+pub async fn go_on_without(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles, name: &str) -> anyhow::Result<()> {
+    let file = match FILES.iter().find(|file| file.name == name) {
+        Some(file) if !is_here(wdb.engine().projection_state(), file)? => file,
+        _ => return seen.go_on_without(name),
+    };
+    let documents = read(data_dir, file)?;
+    seen.go_on_without(name)?;
+    if let Err(error) = bring(wdb, file, documents.unwrap_or_default()).await {
+        seen.wait_again(name);
+        return Err(error.into());
     }
+    seen.taken_over(name);
     Ok(())
+}
+
+/// Whether the file of this name, when it is one of these and there, can be read.
+pub fn can_be_read(data_dir: &str, name: &str) -> bool {
+    FILES.iter().filter(|file| file.name == name).all(|file| read(data_dir, file).is_ok())
 }
 
 async fn bring(wdb: &WdbAdapter, file: &MovedFile, documents: Documents) -> wabidb::error::Result<()> {
@@ -107,16 +121,19 @@ async fn bring(wdb: &WdbAdapter, file: &MovedFile, documents: Documents) -> wabi
 }
 
 /// For a version that had them in files (`startup::write_older_files`): write those files
-/// into `folder`, and say their names. The database is one that nobody has open.
-pub fn write_old_files(database: &Path, folder: &Path) -> anyhow::Result<Vec<&'static str>> {
+/// into `folder`. Says of each whether it was written: not while this server still waits
+/// for it. The database is one that nobody has open.
+pub fn write_old_files(database: &Path, folder: &Path) -> anyhow::Result<Vec<(&'static str, bool)>> {
     let tables = wabidb::inspect::tables(database)?;
-    let mut written = Vec::new();
-    for file in FILES {
-        if is_here(&tables, file)? {
-            let bytes = (file.write)(&tables).map_err(|error| anyhow::anyhow!("{} cannot be written: {error}", file.name))?;
-            crate::sidecar_store::write_whole(&folder.join(file.name), &bytes)?;
-            written.push(file.name);
+    let write = |file: &MovedFile| -> anyhow::Result<bool> {
+        let here = is_here(&tables, file)?;
+        if here {
+            crate::sidecar_store::write_whole(&folder.join(file.name), &(file.write)(&tables)?)?;
         }
-    }
-    Ok(written)
+        Ok(here)
+    };
+    FILES.iter().map(|file| match write(file) {
+        Ok(written) => Ok((file.name, written)),
+        Err(error) => Err(error.context(format!("{} cannot be written", file.name))),
+    }).collect()
 }

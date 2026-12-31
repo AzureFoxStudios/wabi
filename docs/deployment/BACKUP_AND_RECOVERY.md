@@ -93,7 +93,7 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 - The first six are put back as a file that cannot be read (an empty one for `blacklist.txt`), and what is said about a damaged one holds: `upload_links.json`, for example, then opens no plain link. If even that cannot be written, on a full disk for example, only the owner is let in, as below.
 - Without `server_center.json` or one of the last three **only the owner is let in** and nobody can join. Stop the server, put the file back from a backup and start again. Or the owner closes the rooms and sets the times again, and then chooses "Go on without it" in Admin › Rules overview, which asks for the password.
 - Meanwhile everybody else is told "come again later" (503), not that their sign-in is over. Members, their connected AI apps and guests go on with the same sign-in as soon as the wait ends. A sign-in whose own time runs out meanwhile, as a guest's does, is over all the same.
-- While `channel_retention.json` is missing **no message is deleted for its age**, because a room that keeps everything would look like one that keeps a day. Once the owner goes on without the file, every room without a time of its own deletes what is older than a day, and that cannot be undone. **Set the rooms that keep their messages first**: a time that a room gets while the server waits counts for all its messages, also the old ones (test: `core/crates/wabi-server/tests/bad_moments_contract.rs::no_message_is_deleted_while_the_list_of_times_is_missing`).
+- While `channel_retention.json` is missing **no message is deleted for its age**, because a room that keeps everything would look like one that keeps a day. Once the owner goes on without the file, every room without a time of its own deletes what is older than a day, and that cannot be undone. **Set the rooms that keep their messages first**: a time that a room gets while the server waits counts for all its messages, also the old ones. If the server waited already before an update to this version, it goes on waiting and shows a day for every room; what the owner set before the update holds once they go on without the file (tests: `times_given_before_the_update_hold_when_the_server_goes_on` and, for the rest, `core/crates/wabi-server/tests/bad_moments_contract.rs::no_message_is_deleted_while_the_list_of_times_is_missing`).
 
 | What happened | What Wabi does |
 |---|---|
@@ -300,7 +300,7 @@ A damaged file does not stop the start, and Wabi never writes over it. Stop the 
 
 When it cannot be read who deleted a DM, that DM is closed for both and leaves their lists; other rooms work. After an **older** backup is put back, **people see the DMs again that they deleted since, with everything in them**. A DM that both people deleted is erased from the live server only, not from earlier backups.
 
-Versions before kept this in `conversation_hidden.json`. It shows who had a DM with whom, so treat it and its backups as private. The first start of a newer version brings it into the database, and after that it is not read any more; it may go.
+Versions before kept this in `conversation_hidden.json`. It shows who had a DM with whom, so treat it and its backups as private. The first start of a newer version brings it into the database, and after that it is not read any more; it may go. When it names a DM that the database does not know, because an older database was put back, the files and notes of that DM are erased only when both people have it deleted, not when one of them does.
 
 **Going back to a version before 24 December 2026.** It knows none of this and leaves the files in place. While it runs: a deleted DM shows in the list again, with its history, for the person who deleted it; one person's delete removes the DM for both, as it used to; bots may change things in private chats without the switch; everybody may send direct file offers to everybody. An erase that was not finished stays unfinished. After you upgrade again the saved choices hold as before (rehearsed with `f66c6aa`, 23 December 2026).
 
@@ -532,15 +532,22 @@ A newer version can change how things are stored. It can always open the data of
 
 ### The move into one database
 
-*Not in `main` yet (built 30 December 2026).*
+*From the version with one database on (turn of the year 2026/27).*
 
 Until then Wabi kept an encrypted log of every change, with several files beside it. Now everything is in one SQLite file, `wabidb/wabi.sqlite3`. **The first start moves the data over, once.**
 
 - It takes seconds for a small community, and says on the screen when it is done. Do not stop it. If it is cut off all the same, nothing is lost: the next start begins again. With Docker the server counts as "starting" meanwhile, for five minutes at most (`start_period` in `docker-compose.yml`); with many gigabytes make that longer first.
-- Every row is compared with the old files before they are put away. When something does not fit, the server does not start, says why, and has changed nothing: the version before still runs on that folder.
+- Every row that was saved in a table is compared with the old files before they are put away. When something does not fit, the server does not start, says why, and has changed nothing: the version before still runs on that folder.
 - It needs about as much room as the folder `wabidb/projections` has now. Without that room it says how much is missing, and changes nothing.
-- A folder with a part missing is not taken for a new server: when only `storage-manifest.json` is left of the older files, the start is refused. Put the complete folder back from a backup.
-- The old files are in `wabidb/before-sqlite` for a week, then the server deletes them. **What somebody deletes in that week is still in there.** If you do not need them, delete the folder yourself. They stay longer when the database has a row that nobody can read any more and that could be read at the move; the server's screen says so.
+- A folder with a part missing is not taken for a new server: when no change is left in the older files, only `storage-manifest.json` or empty folders for example, the start is refused. Put the complete folder back from a backup. If that server never got as far as a first member, delete what the message names and start again.
+- The same holds from now on when there is no `wabidb`, or an empty one, and the files beside it name accounts: a copy that broke off looks like that, and so does a disk that is not there. To begin a new server, take an empty data folder.
+- Copy the whole folder, not a part of it. The older version kept a list of all changes in `global/commit-index`, in several files. The move looks at every stored change and finds the ones that this list does not name.
+  - A few of them can be from a power cut. The server starts, and says at every start what it found. Look whether something is missing before people write again.
+  - The server also says so when the saved tables are there and the log beside them is not, or ends earlier: what was written after they were saved may be missing.
+  - More than 32 in one place, or a file missing in the middle: most likely a part of the folder is missing. When the older version was stopped in the ordinary way, its saved tables have the messages all the same, and the server starts and says what it found. Otherwise the start is refused. Put the complete folder `global/commit-index` in, from the original or from a backup. **The older version is no help here: it starts without a word, and those messages are gone.** Only when there is no complete copy anywhere, start the older version once, stop it in the ordinary way, and start this one again.
+  - The one other reason for more than 32: so many changes failed one after the other, while the disk was full for example. Then the original says the same, nothing is missing, and starting the older version once is the right way.
+- The old files are in `wabidb/before-sqlite` until the server has run on ten different days, then it deletes them. A note in that folder says so. **What somebody deletes in that time is still in there.** If you do not need them, delete the folder yourself.
+- They stay for good when something may have been missing at the move, when the database is damaged or has a row that nobody can read, and when the note is missing or belongs to another move. The server's screen says so at every start, and then deleting them is up to you.
 - When one of the older folders cannot be moved there (it belongs to another user, for example), the server names it and does not start. The database is complete then: move the folder yourself and start again. A folder with something of its own mounted on it is noticed before anything is moved.
 - The database is not encrypted on the disk. Before, the log was, but the messages were also readable in the files beside it. If the disk can be stolen, encrypt the disk.
 
@@ -552,17 +559,20 @@ Until then Wabi kept an encrypted log of every change, with several files beside
 
 **When the start says that a change does not open with the root key**, the server ran with another root key at the end (a `WABIDB_ROOT_KEY` that was added or changed). Start the version before once with that other key, stop it in the ordinary way, and start this one with the right key.
 
-**Going back**, to the state before the move, within the week:
+**Going back**, to the state before the move, as long as the folder `before-sqlite` is there:
 
 ```bash
 # The server is stopped. Each step runs only if the one before it worked. The newer data
-# goes to data/after-the-move, outside of the folder that is backed up.
-cd data/wabi-server/wabidb && test -d before-sqlite/global && mkdir ../../after-the-move \
-  && mv wabi.sqlite3* projections ../../after-the-move/ \
-  && mv before-sqlite/* . && rmdir before-sqlite && echo "The older files are back."
+# goes to data/after-the-move, outside of the folder that is backed up. The order matters:
+# whatever stops it halfway, no version takes the folder for a new server.
+cd data/wabi-server/wabidb && test -d before-sqlite/global && test -f before-sqlite/storage-manifest.json \
+  && mkdir ../../after-the-move && mv wabi.sqlite3* projections ../../after-the-move/ \
+  && mv $(ls -d before-sqlite/global before-sqlite/projections before-sqlite/streams 2>/dev/null) . \
+  && mv before-sqlite/storage-manifest.json . && echo "The older files are back." \
+  && rm before-sqlite/about-these-files.txt && rmdir before-sqlite
 ```
 
-Then start the version from before the update. Everything written since is lost. **To keep it**, run this instead, with the server stopped, and do what it prints; it also works after the week. What it writes is a copy of everything, not encrypted: delete it when you do not go back after all.
+Then start the version from before the update. Everything written since is lost. **To keep it**, run this instead, with the server stopped, and do what it prints, in that order; it works at any time later too. What it writes is a copy of everything, not encrypted: delete it when you do not go back after all.
 
 ```bash
 wabi-server --data-dir data/wabi-server --write-older-files ../older
@@ -574,7 +584,7 @@ docker compose run --rm wabi-server --data-dir /data --write-older-files /data/o
 
 *Not in `main` yet (built 31 December 2026).*
 
-The version after the one that brought the database stores each message once instead of twice, and knows from the database how long a room keeps its messages. **Its first start writes all messages anew, once.** For a small community that takes a second or two; do not stop it. If it is cut off all the same, nothing is lost: it is one change, and the next start begins again. A message that cannot be read stops the start, which names it and changes nothing. A server that still has a log gets both moves in one start.
+The version after the one that brought the database stores each message once instead of twice, and knows from the database how long a room keeps its messages. **Its first start writes all messages anew, once.** For a small community that takes a second or two; do not stop it. If it is cut off all the same, nothing is lost: it is one change, and the next start begins again. A message whose record is damaged, so that no version can read it, comes over as it is: no list shows it, as before, and `wabidb-cli check` names it. The files of the older version then stay. A server that still has a log gets both moves in one start.
 
 It needs about as much room on the disk again as the messages take. The version before cannot open the database afterwards. **To go back**, write the older files as above (`--write-older-files`). With them starts every version from before the database, and also the first one with it, which moves them in once more.
 
@@ -584,7 +594,7 @@ It needs about as much room on the disk again as the messages take. The version 
 
 The version after that brings two more files into the database at its first start: `e2ee_state.json` (devices, keys and rooms of the experimental encryption) and `conversation_hidden.json` (who deleted which private chat). They stay where they are and are not read again; they may go. A damaged one stops that start and is not touched. One that is missing although it was there before lets in only the owner, as [above](#a-damaged-small-file).
 
-The version before cannot open the database afterwards. **To go back**, write the older files as above (`--write-older-files`): these two are among them, and what it prints says where they belong.
+The version before cannot open the database afterwards. **To go back**, write the older files as above (`--write-older-files`): these two are among them, and what it prints says where they belong. While the server still waits for a lost one, a new `seen_files.json` is among them too: the version before does not wait for these two and would otherwise let nobody in but the owner.
 
 ### What changes by itself with the update of December 2026
 

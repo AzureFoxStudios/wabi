@@ -40,14 +40,22 @@ impl WdbAdapter {
         self.change_messages(actor_user_id, "delete_message", change).await
     }
 
-    /// Delete every message of a room, a part of them in each save. When one
-    /// fails, the oldest are deleted and the others are still there.
-    pub(super) async fn erase_all_messages(&self, channel_id: &str, actor_user_id: u64) -> Result<()> {
+    /// Delete the oldest messages of a room, as many as one save takes. True when it
+    /// has more.
+    pub(crate) async fn erase_oldest_messages(&self, channel_id: &str, actor_user_id: u64) -> Result<bool> {
         self.require_local_room_owner(channel_id, "clear_channel_messages")?;
-        while !self.list_messages_typed(channel_id, 1).await?.is_empty() {
-            let change = messages::cleared(channel_id, now_micros());
-            self.change_messages(actor_user_id, "clear_channel_messages", change).await?;
+        if self.last_message_made(channel_id)?.is_none() {
+            return Ok(false);
         }
+        let change = messages::cleared(channel_id, now_micros());
+        self.change_messages(actor_user_id, "clear_channel_messages", change).await?;
+        Ok(self.last_message_made(channel_id)?.is_some())
+    }
+
+    /// Delete every message of a room. When a save fails, the oldest are deleted and
+    /// the others are still there.
+    pub(super) async fn erase_all_messages(&self, channel_id: &str, actor_user_id: u64) -> Result<()> {
+        while self.erase_oldest_messages(channel_id, actor_user_id).await? {}
         Ok(())
     }
 
@@ -89,8 +97,8 @@ impl WdbAdapter {
         // (`now_in`); there each message still comes after the last.
         let mut created_at_micros = self.now_in(channel_id);
         if created_at_micros > now_micros() {
-            let newest = self.list_messages_typed(channel_id, 1).await?.last().map_or(0, |last| last.created_at_micros);
-            created_at_micros = created_at_micros.max(newest.saturating_add(1000));
+            let last = self.last_message_made(channel_id)?.unwrap_or(0);
+            created_at_micros = created_at_micros.max(last.saturating_add(1000));
         }
         let message = MessageRecord {
             message_id: new_message_id(),

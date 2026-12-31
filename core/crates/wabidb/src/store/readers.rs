@@ -88,11 +88,6 @@ impl Readers {
         drop(close);
         more
     }
-
-    #[cfg(test)]
-    pub(super) fn open_now(&self) -> usize {
-        lock(&self.held).open
-    }
 }
 
 /// One connection, given back when this is dropped, also by a panic.

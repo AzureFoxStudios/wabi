@@ -252,6 +252,7 @@ impl UploadRegistry {
                 "upload filename must be one path component",
             ));
         }
+        crate::upload_limits::require_room(uploads_dir, bytes.len() as u64).await?;
         let staging_dir = self.prepare_staging(uploads_dir).await?;
         let staging_path = registry_staging_path(&staging_dir, filename);
         let result = async {

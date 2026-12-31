@@ -432,6 +432,8 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
     // Their chat is kept as long as that of the voice room, and not at all when
     // it is Live there. Before anybody is let in.
     if prepared {
+        // Not while the voice room gets another time: that one has to reach these too.
+        let _policy = state.app.retention_policy_lock.read().await;
         if let Err(error) = state.app.wdb.follow_keep_time(&children, &parent_channel_id, actor).await {
             warn!("[sio] create-breakout-rooms could not set how long chat is kept: {error}");
             prepared = false;

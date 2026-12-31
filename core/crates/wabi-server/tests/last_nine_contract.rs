@@ -65,6 +65,28 @@ async fn open_breakout_rooms_follow_both_ways_also_after_a_restart() {
     }
 }
 
+/// The voice room gets another time while a message is on its way, and in that moment
+/// somebody opens breakout rooms. They have the same time as the voice room afterwards.
+#[tokio::test]
+async fn breakout_rooms_that_open_during_a_change_get_the_new_time() {
+    let w = world().await;
+    let above = voice(&w, "stage", None).await;
+    keep(&w, &above, "7d").await;
+    let app = with_sockets(&w);
+    let mut admin = socket(&w, &app, w.admin).await;
+    let on_its_way = w.state.retention_policy_lock.read().await;
+    let mut change = std::pin::pin!(keep(&w, &above, "live"));
+    // It waits for the message.
+    assert!(tokio::time::timeout(Duration::from_millis(300), &mut change).await.is_err());
+    admin.emit("create-breakout-rooms", json!({"parentChannelId": above, "roomCount": 2})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(on_its_way);
+    let (_, made) = tokio::join!(change, admin.event("breakout-rooms-created"));
+    for room in made["rooms"].as_array().unwrap() {
+        assert_eq!(keeps(&w, room["id"].as_str().unwrap()).await, "live");
+    }
+}
+
 /// The owner's rule of 27 December 2026: a room that somebody gave its own time always
 /// keeps that time, whatever is chosen for the voice room around it.
 #[tokio::test]

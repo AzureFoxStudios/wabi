@@ -23,9 +23,9 @@ const ACTIVE_KEYS: [&str; 2] = ["data/jwt_secret", "data/wabidb/root_key"];
 /// The first five belong to a process that runs. `wabi.sqlite3-wal` and `-shm`
 /// are the working files of the open database, of which the archive has a copy
 /// that needs neither. `copies` is where that copy is. `before-sqlite` has the
-/// files from which the database was made; the server deletes them a week after
-/// the move, and with them what was deleted since. `wabi.sqlite3.new` is a move
-/// that was cut off.
+/// files from which the database was made; the server deletes them ten days of
+/// use after the move, and with them what was deleted since. `wabi.sqlite3.new`
+/// is a move that was cut off.
 pub(crate) const LIVE_RUNTIME_PATHS: &[&str] = &[
     "data/.lock",
     "data/wabidb/.lock",

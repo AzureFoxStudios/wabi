@@ -57,7 +57,7 @@ async function startApp() {
   const value = await request('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'webkitgtk:browserOptions': { binary }, timeouts: { implicit: 0, pageLoad: 60000, script: 80000 } } } });
   session = value.sessionId;
   await waitFor(() => execute('return Boolean(window.__TAURI_INTERNALS__)'), 'native bridge');
-  await waitFor(() => execute('return document.body.innerText.includes("My communities")'), 'desktop entry');
+  await waitFor(() => execute('return Boolean(document.querySelector(".choice"))'), 'desktop entry');
   await waitFor(() => execute('return !document.getElementById("wabi-boot-shell")'), 'initial boot overlay dismissed');
 }
 async function screenshot(name) {
@@ -104,17 +104,13 @@ try {
     await waitFor(() => execute('return Array.from(document.querySelectorAll("button")).some(button => button.textContent.trim() === arguments[0] && !button.disabled)', [text]), `button ${text}`, timeout);
     await execute('Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === arguments[0] && !button.disabled).click()', [text]);
   }
-  await clickText('Host a community');
-  await waitFor(() => execute('return Boolean(document.querySelector(".mode-choice"))'), 'hosting choice');
-  await execute('document.querySelector(".mode-choice").click()');
+  await execute('document.querySelector(".choice").click()');
   await waitFor(() => execute('return Boolean(document.querySelector("#owner-name"))'), 'owner form');
-  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}`, [{ 'community-name': 'Titlebar test', 'owner-name': 'titlebar_tester', 'owner-password': 'Disposable-Titlebar-2026!', 'owner-confirm': 'Disposable-Titlebar-2026!' }]);
-  await clickText('Host Server');
+  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}`, [{ 'community-name': 'Titlebar test', 'owner-name': 'titlebar_tester', 'owner-password': 'Disposable-Titlebar-2026!' }]);
+  await clickText('Make it');
   await waitFor(() => execute('return document.body.innerText.includes("Invite a friend")'), 'community ready');
-  await clickText('Open community');
-  // The owner of a new community is taken to the first-time set-up. This check is
-  // about something else, so it skips it with the button, as a person would.
-  await clickText('Skip set-up', 30000);
+  // Straight into the first room; the set-up for owners comes with a later start.
+  await clickText('I know, get on with it', 30000);
   await waitFor(() => execute('return Boolean(document.querySelector(".app-container")) && Boolean(document.querySelector(".desktop-titlebar"))'), 'workspace and custom chrome');
   await waitFor(() => execute('return !document.getElementById("wabi-boot-shell")'), 'workspace boot completes');
   await waitFor(async () => !(await invoke('plugin:window|is_decorated', { label: 'main' })), 'workspace custom chrome ready');
@@ -125,9 +121,9 @@ try {
   await waitFor(() => execute('return Boolean(document.querySelector(".server-hub h1"))'), 'current-server hub opens from server name');
   assert.equal(await execute('return document.querySelector(".server-identity").getAttribute("aria-current")'), 'page', 'server identity marks the active hub');
   await screenshot('server-hub');
-  await clickText('Server settings');
-  await waitFor(() => execute('return Boolean(document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]"))'), 'server settings open');
-  assert.match(await execute('return document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]").textContent.trim()'), /Privacy/i, 'server settings lead to the page that holds them');
+  await clickText('Your settings');
+  await waitFor(() => execute('return Boolean(document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]"))'), 'settings open');
+  assert.match(await execute('return document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]").textContent.trim()'), /Privacy/i, 'the button leads to Privacy');
   await execute('document.querySelector(".wabi-settings-modal .settings-close").click()');
   // A room in the list leads back from the server's page.
   await execute('Array.from(document.querySelectorAll("button")).find(button => /general/.test(button.textContent) && button.offsetParent).click()');

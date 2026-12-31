@@ -6,6 +6,8 @@
 	import { watchCameraFrames } from '$lib/cameraFrames';
 	import { inkFor } from '$lib/theme/identity';
 	import type { RenderTile } from '$lib/callRenderModel';
+	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
+	import type { PictureTrouble } from '$lib/pictureTrouble';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -19,6 +21,7 @@
 		isSpeaking: boolean;
 		isMuted: boolean;
 		isAway: boolean;
+		trouble: PictureTrouble | null;
 		onPin: (tileId: string) => void;
 		presenterOverlayVisible: boolean;
 		activePresenterOverlayTileId: string;
@@ -30,7 +33,7 @@
 		onPresenterOverlayActivate: () => void;
 	}
 	let {
-		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, onPin,
+		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, onPin,
 		presenterOverlayVisible, activePresenterOverlayTileId, presenterOverlayTool, presenterOverlayColor,
 		presenterOverlayStrokeWidth, presenterOverlayElements, onPresenterOverlayChange, onPresenterOverlayActivate
 	}: Props = $props();
@@ -45,6 +48,9 @@
 		return watchCameraFrames(video, (next) => (still = next));
 	});
 
+	/** One picture now and then looks as if none came: that one stays. */
+	const blank = $derived(nothingToSee(trouble) || (still && trouble !== 'still'));
+
 	const pinWords = $derived(isPinned ? $_('call_tile.unpin_tile') : $_('call_tile.pin_tile'));
 </script>
 
@@ -58,7 +64,7 @@
 	{#if tile.kind !== 'avatar' && tile.stream}
 		<video
 			bind:this={video}
-			hidden={still}
+			hidden={blank}
 			class="tile-video"
 			class:contain={tile.kind === 'screen'}
 			class:mirror={tile.isLocal && tile.kind === 'video'}
@@ -81,7 +87,7 @@
 			/>
 		{/if}
 	{/if}
-	{#if tile.kind === 'avatar' || !tile.stream || still}
+	{#if tile.kind === 'avatar' || !tile.stream || blank}
 		<span class="stamp" style={$inkFor(person.color)}>
 			{#if person.avatarUrl}<img src={shownUrl(person.avatarUrl)} alt="" />
 			{:else}<span aria-hidden="true">{person.initial}</span>{/if}
@@ -91,7 +97,8 @@
 		{#if tile.kind === 'screen'}<Icon name="monitor" size={12} />{/if}
 		{#if isMuted}<Icon name="micOff" size={12} label={$_('calls.muted')} />{/if}
 		<span>{name}</span>
-		{#if isAway}<span class="away">{$_('call_tile.disconnected')}</span>{/if}
+		{#if trouble}<span class="away">{$_(PICTURE_WORDS[trouble])}</span>
+		{:else if isAway}<span class="away">{$_('call_tile.disconnected')}</span>{/if}
 	</span>
 	<button type="button" class="w-ibtn w-ibtn--sm pin" aria-pressed={isPinned} aria-label={pinWords} title={pinWords} onclick={() => onPin(tile.id)}><Icon name="pin" /></button>
 </article>
@@ -166,8 +173,9 @@
 		bottom: 8px;
 		left: 8px;
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px;
+		gap: 0 6px;
 		overflow: hidden;
 		box-sizing: border-box;
 		max-width: calc(100% - 16px);
@@ -183,9 +191,10 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	/* On a small tile the words stand under the name. */
 	.name > .away {
-		flex: none;
 		color: var(--w-mute);
+		white-space: normal;
 	}
 	.pin {
 		position: absolute;

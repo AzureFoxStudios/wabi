@@ -16,7 +16,8 @@
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
-pub fn all(data_dir: &Path, blacklist: &Path) -> BTreeSet<u64> {
+/// Those in the data folder.
+pub fn beside_the_database(data_dir: &Path) -> BTreeSet<u64> {
     let mut found = BTreeSet::new();
     for file in crate::small_files::FILES.iter().filter(|file| file.name.ends_with(".json")) {
         let value = std::fs::read(data_dir.join(file.name)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
@@ -24,6 +25,12 @@ pub fn all(data_dir: &Path, blacklist: &Path) -> BTreeSet<u64> {
             walk(&value, false, &mut found);
         }
     }
+    found
+}
+
+/// Those, and the ones in the list of banned people, which can lie elsewhere.
+pub fn all(data_dir: &Path, blacklist: &Path) -> BTreeSet<u64> {
+    let mut found = beside_the_database(data_dir);
     for line in std::fs::read_to_string(blacklist).unwrap_or_default().lines() {
         let mut parts = line.trim().split('|').map(str::trim);
         let account = match (parts.next(), parts.next()) {

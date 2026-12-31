@@ -261,6 +261,13 @@ impl ProjectionState {
         Ok(self.in_table(table, |sql, read| rows::value(sql, read, key))?.flatten())
     }
 
+    /// The keys that start with `prefix`, in their order. Cheap when what is
+    /// stored under them is large: it is not read.
+    pub fn keys_with_prefix(&self, table: &str, prefix: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let to = end_of_prefix(prefix);
+        Ok(self.in_table(table, |sql, read| rows::keys(sql, read, prefix, to.as_deref()))?.unwrap_or_default())
+    }
+
     /// The number of rows of a table. SQLite counts them one by one: for a
     /// large table, keep a count instead.
     pub fn index_len(&self, table: &str) -> Result<usize> {
@@ -523,11 +530,6 @@ impl ProjectionState {
     pub(super) fn empty_log(&self, patience: Duration) -> Result<bool> {
         self.write_with(|writing| connection::empty_log(&mut writing.sql, patience))
     }
-
-    #[cfg(test)]
-    pub(crate) fn set_applied_commit_seq(&self, seq: u64) {
-        self.shared.applied.send_if_modified(|applied| seq > *applied && { *applied = seq; true });
-    }
 }
 
 impl Default for ProjectionState {
@@ -594,5 +596,24 @@ impl Drop for Inside {
     fn drop(&mut self) {
         #[cfg(debug_assertions)]
         INSIDE.with(|inside| inside.set(false));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_of_a_prefix_are_found_without_their_rows() {
+        let state = ProjectionState::new();
+        // One table that keeps its rows in the order of the keys, and one for long rows.
+        for table in ["friend_edges", "whiteboard_docs"] {
+            for key in ["room:1:b", "room:1:a", "room:10:a", "room:2:a"] {
+                state.insert(table, key, [7; 10_000]).unwrap();
+            }
+            assert_eq!(state.keys_with_prefix(table, b"room:1:").unwrap(), [b"room:1:a", b"room:1:b"]);
+            assert_eq!(state.keys_with_prefix(table, b"").unwrap().len(), 4);
+        }
+        assert!(state.keys_with_prefix("not_there", b"room:1:").unwrap().is_empty());
     }
 }

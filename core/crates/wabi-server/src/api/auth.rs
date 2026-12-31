@@ -980,7 +980,7 @@ async fn handle_refresh(
     // one starts a new sign-in.
     let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti).map(str::to_owned);
     // Single-use burn and theft response share a durable write boundary.
-    let authenticated_at = state.consume_refresh(user_id, claims.jti, claims.iat, claims.exp).await?;
+    let (authenticated_at, attempt) = state.consume_refresh(user_id, claims.jti.clone(), claims.iat, claims.exp).await?;
 
     // Load user profile for response
     let user_row = state
@@ -1000,6 +1000,7 @@ async fn handle_refresh(
         && crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await
             == crate::guest_departure::GuestStanding::Closed
     {
+        state.renewals.refused(user_id, &claims.jti);
         return Err(AppError::Unauthorized(
             "Guest access is closed on this server".into(),
         ));
@@ -1008,6 +1009,21 @@ async fn handle_refresh(
     // Mint fresh access + refresh pair
     let (access_token, refresh_token) =
         generate_account_jwts(&state, user_id, &username, is_guest, Some(authenticated_at), sign_in.as_deref()).await?;
+    // In case this answer never arrives (see `lost_renewals`).
+    let sent = (
+        decode_token(&access_token, &state.config.jwt_secret).await?,
+        decode_token(&refresh_token, &state.config.jwt_secret).await?,
+    );
+    let pair = crate::lost_renewals::Pair { access: (sent.0.jti, sent.0.exp), refresh: (sent.1.jti, sent.1.exp) };
+    let revocations = state.revocations.read().await;
+    if revocations.sign_in_ended(&claims.jti) {
+        return Err(AppError::Unauthorized("This sign-in was ended".into()));
+    }
+    // The device asked twice at once. The other answer counts, or the next try does.
+    if !state.renewals.sent(user_id, &claims.jti, attempt, pair) {
+        return Err(AppError::ServiceUnavailable("This sign-in was just renewed by another request. Try again.".into()));
+    }
+    drop(revocations);
 
     Ok(Json(AuthResponse::new(
         access_token,
@@ -1897,7 +1913,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn concurrent_refresh_copies_cannot_both_mint_and_reuse_ends_the_sign_in() {
+    async fn of_two_renewals_at_once_one_pair_works_and_its_use_ends_the_second_chance() {
         let (_directory, state) = make_test_state().await;
         let uid = state.wdb.create_user("refresh-race", None, "fixture-password-hash").await.unwrap() as i64;
         let (_, token) = generate_account_jwts(&state, uid, "refresh-race", false, None, None).await.unwrap();
@@ -1921,18 +1937,26 @@ mod tests {
         }).await.expect("both refresh writes must reach the serialization boundary");
         drop(reader);
         let mut successes = Vec::new();
-        let mut denied = 0;
         for task in tasks {
             match task.await.unwrap() {
                 Ok(response) => successes.push(response.0.access_token),
-                Err(AppError::Unauthorized(_)) => denied += 1,
+                // The other one was faster: nobody is signed out for that.
+                Err(AppError::ServiceUnavailable(_)) => {}
                 Err(error) => panic!("unexpected refresh error: {error}"),
             }
         }
-        assert!(successes.len() <= 1, "one refresh credential minted two token pairs");
-        assert!(denied >= 1);
-        // Reuse ends the sign-in the copied token belongs to (owner, 11
-        // December), durably, instead of the whole account.
+        // Whichever came second revoked what the first one sent (`lost_renewals`).
+        let mut working = Vec::new();
+        for access in &successes {
+            if crate::auth_extractor::authenticate_access_token(&state, access).await.is_ok() {
+                working.push(access);
+            }
+        }
+        assert_eq!(working.len(), 1, "of {} answers exactly one pair works", successes.len());
+        // Now it was used, so the spent token is a copy. Reuse ends the sign-in it
+        // belongs to (owner, 11 December), durably, instead of the whole account.
+        assert!(matches!(handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: token })).await,
+            Err(AppError::Unauthorized(_))));
         let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti).expect("a new sign-in carries its id");
         assert!(state.revocations.read().await.jtis.contains_key(
             &crate::state::RevocationStore::sign_in_revocation_key(sign_in)),
@@ -2110,9 +2134,11 @@ mod tests {
         let refresh_req = RefreshRequest {
             refresh_token: refresh_token.clone(),
         };
-        let _resp = handle_refresh(State(state.clone()), Json(refresh_req))
+        let renewed = handle_refresh(State(state.clone()), Json(refresh_req))
             .await
             .unwrap();
+        // Its answer arrived: somebody uses it. (One that got lost is the other case: `lost_renewals`.)
+        crate::auth_extractor::authenticate_access_token(&state, &renewed.0.access_token).await.unwrap();
 
         // Second reuse of SAME refresh token - should fail with family revocation
         let refresh_req = RefreshRequest { refresh_token };
@@ -2279,6 +2305,8 @@ mod tests {
             .unwrap();
         let (access_a2, refresh_a2) = (resp.0.access_token.clone(), resp.0.refresh_token.clone());
         let watermark = state.revocations.read().await.account_watermark(uid);
+        // Somebody uses the new pair, so its answer was not lost.
+        crate::auth_extractor::authenticate_access_token(&state, &access_a2).await.unwrap();
 
         match handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh_a })).await {
             Err(AppError::Unauthorized(msg)) => assert!(msg.contains("reuse detected"), "{msg}"),

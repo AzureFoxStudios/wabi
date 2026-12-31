@@ -15,28 +15,43 @@ revision before building desktop bundles. The staging tool checks Linux ELF,
 Windows PE and macOS Mach-O/universal CPU headers; it does not certify signing,
 ABI compatibility or provenance by inspecting a header.
 
-A fresh desktop app presents Host, Join and My communities. Host offers Simple
-or Configurable setup, collects a community name and owner credentials,
-starts the Authority on loopback, waits for real readiness and creates the
-owner. The ready screen offers invitations and entry to the existing workspace.
-Simple keeps lifecycle/recovery details behind hosting settings. Configurable
-opens those settings after owner creation.
+A fresh desktop app asks one question: make a place, or go into somebody else's.
+`frontend/src/routes/host/+page.svelte` shows one screen at a time; the screens are
+`HostStep` in `frontend/src/lib/hosting/status.ts`. Making a place takes a community
+name, the owner's name and one password, starts the Authority on loopback, waits for
+real readiness and creates the owner (`frontend/src/lib/desktopHostFlow.ts`). The
+permanent handle is made from the name; a line under it shows it and changes it.
+Then come the invitation and the way into the first channel. Lifecycle and recovery
+are behind **Hosting settings** (`frontend/src/lib/hosting/HostSettings.svelte`);
+"I already run servers" goes there right after the owner is made. The
+screens on the way have "I know, get on with it", which takes the default and never
+opens the community to the network. Three have no default to take: signing in as the
+owner, passing on a changed address and "Mia is here".
 Server selection and account persistence use the existing scoped registry and
 authentication modules. No second navigation or account store was introduced.
 The normal shell, channel context, center-stage workspaces and stubs remain.
 
-Hosting settings expose Starting, Ready, Stopped and Failed, together with
+Hosting settings say whether the community is closed, open to this computer
+only, open to the Wi-Fi or did not start, together with
 Stop, Restart, Backup, restore, the data folder, diagnostics and explicit Quit.
 LAN sharing requires completed owner setup and confirmation. Startup defaults
-to loopback; enabling LAN binds all IPv4 interfaces and displays the HTTP and
-firewall boundary. Internet/private access remains a separately configured
-step. Simple's invitation action confirms LAN sharing, enumerates active
-non-point-to-point RFC1918 IPv4 interfaces and uses the owned server port. One
-address produces a one-use 24-hour invitation immediately; several require a
-choice, and none produces an actionable retry state without issuing a token.
-Enumeration uses local OS metadata, not an external discovery service. It is
-not a reachability or firewall test. Configurable accepts a manually supplied
+to loopback; enabling LAN binds all IPv4 interfaces and says that others on the
+network could read what is written. Internet/private access remains a separately configured
+step. The invitation asks for LAN sharing, enumerates active
+non-point-to-point RFC1918 IPv4 interfaces and uses the owned server port. The
+first address makes a one-use 24-hour invitation; the others wait under the code,
+because an invitation does not depend on the address. `src-tauri/src/hosting/lan.rs`
+puts a Wi-Fi's address first, then the one with the route to the outside, and
+interfaces of virtual machines, containers and VPNs last. It goes by the names of
+the interfaces: on a Mac the Wi-Fi is called like a cable, and on Windows a VPN
+can be, so without Wi-Fi such a VPN's address may come first. No address gives a retry state without issuing
+a token. Enumeration uses local OS metadata, not an external discovery service. It
+is not a reachability or firewall test. Hosting settings accept a manually supplied
 reachable private HTTP/public HTTPS address and expiration.
+
+While the code is on screen the page asks its own server every few seconds who has
+an account, and says who came. The address last given to friends is kept in the
+app's own storage, so a later start can tell that it has changed.
 
 ## Process, state and admission contracts
 
@@ -78,8 +93,9 @@ reachable private HTTP/public HTTPS address and expiration.
 
 Close hides the window to the tray and keeps a running server alive. Explicit
 Quit drains the owned Authority. Sleep/power-off interrupts availability; Wabi
-is not a boot-time service. After a quit or reboot, **Start & open** resumes the
-same saved community, initially local-only. Launching another desktop process
+is not a boot-time service. After a quit or reboot the page says that friends can't
+get in. **Let them in again** resumes the same saved community and opens it to the
+LAN; "I know, get on with it" resumes it local-only. Nothing opens it by itself. Launching another desktop process
 can show another client window, but the profile lock blocks a second owned
 Authority. Use the tray to reopen the existing window.
 
@@ -235,6 +251,9 @@ machines, and repeat owner → invite a second device → restart → backup/res
 Validate calling and remote access separately before advertising either.
 
 ## Simple hosting follow-up and Linux release boundary
+
+Written in September 2026. The screens it names (Simple, Configurable, the address
+choice) were replaced on 30 December 2026 by the ones described above.
 
 The Simple/Configurable follow-up adds native local interface enumeration
 (`hosting/lan.rs`, pinned `if-addrs` 0.15.0), the ready invitation screen and

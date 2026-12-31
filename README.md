@@ -1,51 +1,75 @@
 # Wabi
 
-Sabi, the self-hosted work-management and ERP app for small businesses, is now a separate project and is no longer part of this repository.
+**A place of your own for your group.** Chat, calls, whiteboards, projects, maps and more, on a computer you choose instead of somebody else's cloud. Free and open source.
 
-> **A place to talk, create, and work together.**
+![A chat in Wabi: rooms on the left, a drawing between the messages, and who is here on the right](docs/pictures/chat.webp)
 
-Wabi is a free, open-source, self-hosted communication and collaboration workspace for small communities. Bring conversations, calls, shared ideas, and creative review together in one place — for friends, studios, classrooms, and project groups.
+Think Discord, but it runs on your own computer and brings the tools for making things too. It's for groups of friends, game teams, studios, clubs and classes: one of you runs it, on a spare PC or a rented server, and the others join with the app or in a browser. There is no Wabi company in the middle, no central account and no paid tier.
 
-**Each Wabi community owns its own server and data**. A Wabi client can save and switch between multiple independent servers; those servers do **not** federate, share accounts, or silently synchronize state.
+> **Wabi is in alpha.** It changes almost every day. Expect rough edges, and keep [backups](docs/deployment/BACKUP_AND_RECOVERY.md).
 
-Wabi is under active development. See **[Project status](docs/PROJECT_STATUS.md)** for the current shipped/experimental boundary before relying on a feature in production.
+**[Get the app](#get-the-app)** · **[Make your own place](#make-your-own-place)** · **[What works, what's rough](#what-works-whats-still-rough)** · **[Who can read what](#who-can-read-what)** · **[Help](#help)**
 
-## What Wabi includes
+## What's in it
 
-- **Communication** — channels, server-local friends, one-to-one DMs, group conversations, replies, presence, typing indicators, roles, and guest access.
-- **Optional translation** — local-first Translator Assist provides on-demand and viewport-aware automatic translation through user-controlled LibreTranslate endpoints, without making translation a Wabi server dependency or bundling language models.
-- **Calls** — voice, video, and screen sharing with Wabi's current call transports plus optional coturn TURN and LiveKit SFU deployment paths.
-- **Collaborative workspaces** — whiteboards, wiki/content surfaces, Planner/Notes-style workspaces, files/media, Reader, and dockable layouts instead of forcing every task through a chat scrollback.
-- **CAD and model review** — read-only DXF/DWG drawing review, 3MF and STEP/IGES model import, 3D inspection, and collaborative drawing-space markup. Wabi is a **review surface, not a CAD editor**.
-- **Lore project workspace** — file/history/review workflows and local-folder tooling around the optional external Lore backend.
-- **Customization** — themes, theme editing, animated/sprite emotes, pointer effects, and a local visual-effects host that does not require arbitrary JavaScript execution.
-- **Private access** — optional Tailcat-based access for desktop clients when a community should be reachable without opening a public inbound port or running a public domain.
-- **Self-contained core** — one Rust `wabi-server` binary serves the API, realtime layer, embedded SvelteKit frontend, and **WabiDB**, its database: one SQLite file. No external database service is required for the normal single-server deployment.
+- **Talk:** rooms, private chats, groups, replies, reactions, stickers, and a forum with votes.
+- **Calls:** voice rooms you walk into, calls between two people, camera and screen sharing.
+- **Make things:** project boards with a calendar and a timeline, whiteboards, a wiki, notes, documents and spreadsheets.
+- **Show things:** galleries and albums, a viewer for 3D models and CAD drawings, a map, a reader for long posts, EPUB and PDF.
+- **Make it yours:** themes, profile pages, your own emotes and stickers. In English, Spanish and Thai.
+- **Bring your own AI, or don't.** No AI gets in unless the server's owner allows it, and the owner can close rooms to them.
 
-### Current maturity
-
-| Area | Current boundary |
+| | |
 |---|---|
-| Authority server + WabiDB | ✅ Core path |
-| Chat, DMs, groups, roles, presence | ✅ Core path |
-| New DM/group encryption default | 🧪 Experimental Tim rollout: pending until device keys are ready, then encrypted text; explicit server-readable fallback |
-| Server-local friend requests and friendships | ✅ Available on the current Tim release branch; physical phone acceptance pending |
-| Translator Assist | 🔌 Optional, off by default; local/self-hosted LibreTranslate |
-| Voice/video/screen sharing | ✅ Available; transport/device hardening continues |
-| Whiteboards, wiki, Reader, workspace shell | ✅ Available |
-| CAD/model viewing + review markup | ✅ Available |
-| Lore workspace | 🔌 Available with optional external Lore integration |
-| Tauri desktop client | ✅ Source/build path available; release packaging remains a release concern |
-| Tailcat private access | 🔌 Optional, off by default |
-| Runtime plugin framework | 🚧 Opt-in/in progress; do not treat plugins as fully sandboxed untrusted code |
-| Regional Anchor role | 🧪 Experimental HTTP proxy path; native WebSocket forwarding is not complete |
-| Native mobile clients | 🚧 Active development; not a production release claim yet |
+| ![A project board with cards in four columns](docs/pictures/project.webp) | ![A gallery with drawings of two people](docs/pictures/gallery.webp) |
+| ![A 3D model in the viewer](docs/pictures/3d.webp) | ![One Wabi window cut into six strips, each in another theme](docs/pictures/themes.webp) |
 
-## Quick start
+On a phone it runs in the browser:
 
-### Docker / Podman — recommended
+![Three phone screens: a chat, a voice room and the list of rooms](docs/pictures/phone.webp)
 
-A normal Wabi server does not need a separate database container or a hand-written `.env` file. First boot can create and persist its JWT secret and WabiDB root key under `./data/wabi-server`.
+*The people and chats in these pictures are made up.*
+
+## Get the app
+
+**Got an invitation from a friend?** Open the link in your browser, that's all. Or get the app, press **I have an invitation** and paste the link.
+
+**[Download the current build](https://github.com/AzureFoxStudios/wabi/releases/tag/dev)** and pick the file for your computer. The version number in the names changes all the time, so go by the ending:
+
+| You have | Take the file that ends in | How well it's tried |
+|---|---|---|
+| Windows | `_x64-setup.exe` | Nobody has tried it on a real Windows PC yet, only automatic checks have. It isn't signed, so Windows may warn you. |
+| Debian, Ubuntu, Mint | `.deb` | Best tried of all of them. |
+| Fedora and relatives | `.rpm` | Same app as the `.deb`, tried less. On Bazzite or a Steam Deck the browser is easier. |
+| Mac | `.app.tar.gz` | Can be older than the others, and nobody has tried it. |
+| Android | `.apk` | A test build. The browser is the better choice for now. |
+| iPhone, iPad | no file | Open your group's address in Safari and add it to the home screen. |
+
+**Leave the `.AppImage` alone for now:** it has no microphone and no sound, and it crashes when a video plays.
+
+Ignore what GitHub calls "Latest" on the right. That one is from January 2026.
+
+## Make your own place
+
+**Everybody in the same house?** Use the app, it takes a few clicks. **Friends elsewhere?** Then you need Docker and an `https` address, and it helps to have run a server before.
+
+**Messages disappear after 24 hours unless you say otherwise.** With Docker the first screen asks how long to keep them. In the app, set it in each room's settings.
+
+### With the app, for people on your Wi-Fi
+
+1. Open Wabi and press **Make a place for your friends**.
+2. Give it a name, pick your own name and a password, and press **Make it**.
+3. Press **Invite a friend**. Wabi asks before it opens your place to the Wi-Fi, then shows a code to scan and a link to send. Each one is for one person and lasts 24 hours.
+
+Your computer is the server now. Your place is open while Wabi runs: closing the window is fine, quitting Wabi or letting the computer sleep is not. After a restart, **Let them in again** opens it.
+
+Friends who come in with a browser can chat, but not call or use encrypted chats, because browsers only allow that on `https`. For calls they need the Wabi app on a computer.
+
+What goes over your Wi-Fi this way isn't encrypted, so only do it on one you trust. More in the [hosting guide](docs/deployment/SELF-HOST-GUIDE.md).
+
+### With Docker, for a server that stays on
+
+You need [Git](https://git-scm.com/downloads) and [Docker](https://docs.docker.com/get-started/get-docker/).
 
 ```bash
 git clone https://github.com/AzureFoxStudios/wabi.git
@@ -53,155 +77,70 @@ cd wabi
 docker compose up -d --build
 ```
 
-Open **http://localhost:3001** and create the owner account.
+The first build takes ten minutes or more. Then open **http://localhost:3001** and make your account. **The first account owns the server**, so do it right away. The same screens ask who may join. If you leave that open, anybody who can reach the address can sign up. You can change it later in **Settings › Admin › Who can join**.
 
-Useful checks:
+**On a rented server,** a stranger could get there before you. So before you start it, write this line into a file called `.env` in the `wabi` folder:
 
-```bash
-curl http://localhost:3001/livez
-curl http://localhost:3001/readyz
+```dotenv
+WABI_PORT_OUT=127.0.0.1:3001
 ```
 
-`/livez` answers whether the process is alive. `/readyz` is the stronger application-readiness check.
+Start it, run `ssh -L 3001:localhost:3001 you@your-server` on your own PC, and open http://localhost:3001 there.
 
-Compose prepares fresh storage directory ownership before starting the non-root Authority. Podman users can use `podman compose`. If you prefer externally managed secrets, copy `.env.example` to `.env` and configure the relevant values rather than relying on first-boot generation.
+There is no database to set up. Everything your server knows is in the `data` folder. Stop the server before you copy it, and [take all of it](docs/deployment/BACKUP_AND_RECOVERY.md), the key too: the apps of your people know your server by it.
 
-### Bare Cargo
+### So friends outside can get in
 
-Install Node.js 22 with npm and Rust through rustup. The repository selects its
-pinned Rust toolchain; install the system build dependencies for your platform.
+You need an address that starts with `https`. Without one, browsers allow no microphone, no camera and no encrypted chats. For that you need a domain, which costs a yearly fee.
 
-```bash
-git clone https://github.com/AzureFoxStudios/wabi.git
-cd wabi
-cd frontend
-npm ci --no-audit --no-fund
-sh scripts/fetch-openmoji.sh   # emoji pictures; not in Git
-npm run build:static
-cd ..
-cargo build --locked --release -p wabi-server
-mkdir -p data/wabi-server uploads plugins
-./target/release/wabi-server --data-dir ./data/wabi-server --host 0.0.0.0 --port 3000
-```
+- **Domain and an open port:** Wabi's setup gets the certificate by itself. Your router has to pass ports 80 and 443 on to the server. [How](docs/deployment/FRESH_INSTALL.md#public-https)
+- **Your provider won't let anybody in, or you don't want to show your home address:** put a small rented server in front. [How](docs/deployment/RELAY_VPS_WIREGUARD.md)
+- **Only a few of you, without a domain:** a private network such as Tailscale or WireGuard. That gives you no `https` by itself, so take the Wabi app on a computer for calls and encrypted chats. [All the ways, compared](docs/NETWORKING.md)
 
-Open **http://localhost:3000**.
+The first two are new and were only tried on a test machine. If you get stuck, [tell us where](https://github.com/AzureFoxStudios/wabi/issues).
 
-For optional compiled integrations such as Lore, add `--features addons` to the
-Cargo build and configure the integration's external dependencies separately.
+Without Docker, or from source: [Install](docs/deployment/INSTALL.md).
 
-### Local development
+## What works, what's still rough
 
-```bash
-bun run dev        # frontend :5173 + backend :3001
-bun run dev:local  # local stack
-```
-
-See [docs/local-dev.md](docs/local-dev.md).
-
-### Desktop app
-
-```bash
-bun run desktop:dev
-bun run desktop:build
-bun run desktop:check
-```
-
-The native shell lives in [`src-tauri/`](src-tauri/). It provides desktop integration and is also the client surface used by optional private-access features.
-
-## Reaching your server
-
-Start local and add networking only after the Authority is healthy.
-
-- **LAN / private overlay VPN** — simplest trusted-network access.
-- **Domain + HTTPS** — first choice for a public server: Wabi behind its own Caddy with `docker-compose.proxy.yml` ([how](docs/deployment/FRESH_INSTALL.md#public-https)).
-- **Small rented relay** — for a home server behind CGNAT, or to keep the home address out of DNS ([how](docs/deployment/RELAY_VPS_WIREGUARD.md)).
-- **Tailcat private access** — optional private reachability for supported desktop clients without a public inbound port.
-- **Cloudflare Tunnel** — last and optional, not a Wabi requirement.
-
-See [Networking](docs/NETWORKING.md) and [Fresh install](docs/deployment/FRESH_INSTALL.md).
-
-## CAD and 3D import paths
-
-Wabi converges imported content into the same review/workspace experience instead of growing a separate editor for every format.
-
-| Format | Path |
+| | |
 |---|---|
-| DXF | Built-in read-only 2D parser/viewer with Model/Paper Space handling and review markup |
-| DWG | Optional authenticated server conversion through an operator-installed `dwg2dxf`, then the DXF viewer |
-| 3MF | Browser import → temporary GLB → normal Wabi 3D viewer |
-| STEP / STP / IGES / IGS | OpenCascade WASM import → temporary GLB → normal Wabi 3D viewer |
+| Rooms, private chats, groups, roles, forum, wiki, gallery | Works |
+| Project boards, whiteboards, notes, reader, 3D viewer, maps | Works. The whiteboard is still getting a lot of repairs |
+| Calls, camera, screen sharing | Works. Bad connections and big calls still need work |
+| Encryption of private chats | Experimental, [see below](#who-can-read-what) |
+| Documents, spreadsheets, presentations | Preview. Keep a copy of anything you can't lose |
+| Your own place from the desktop app | New. Tried on Linux, not yet on a real Windows PC or Mac |
+| Android app | Test build |
+| Add-ons | A few come with Wabi and can be switched on. Installing ones made by others isn't possible yet |
 
-The DWG helper is intentionally **not bundled** into Wabi's MIT server image. Unsupported solid/editing operations fail visibly rather than pretending a flattened preview is a complete CAD editor.
+The long list, with what was tested and how: [Project status](docs/PROJECT_STATUS.md).
 
-## Architecture in one minute
+Much of the code is written by AI agents and checked by other AI agents. No human security expert has gone over it yet. Keep that in mind before you put a server on the open internet.
 
-The normal deployment is one **Authority** process:
+### What Wabi is not
 
-```text
-client
-  ├─ HTTP / Socket.IO / WebSocket
-  ▼
-wabi-server (Rust)
-  ├─ API + realtime
-  ├─ embedded SvelteKit frontend
-  └─ WabiDB
-       commands → events → projections → live push
-```
+- **Not one big network.** Every place is on its own, with its own accounts. The app can hold several and switch between them, but they don't talk to each other.
+- **Not a CAD program.** You can open 3D models and drawings, look and measure, and mark up 2D drawings. You can't edit them. DWG files need an extra program on the server.
+- **Not fail-safe.** One computer holds your place. When it's down, your place is down until it's back or you restore a backup.
 
-Important directories:
+## Who can read what
 
-| Path | Purpose |
-|---|---|
-| `core/crates/wabi-server/` | Authority server: Axum API, auth, Socket.IO/WebSocket, jobs/helpers |
-| `core/crates/wabidb/` | The database: one SQLite file, and the projections that fill its tables |
-| `frontend/` | SvelteKit/Svelte 5 client and workspace UI |
-| `src-tauri/` | Native desktop shell |
-| `core/addons/` / `addons/` | Curated integrations and compatibility/sample addon material |
-| `plugins/` | Operator-installed runtime plugins when plugin mode is enabled |
-| `relay-node/`, `media-gateway/`, `turn-server/` | Optional networking/media helpers |
+- **Rooms:** whoever runs the server can read them. The app says so under the message box.
+- **New private chats and groups** are encrypted on your devices before they're sent, once everybody in them has a device set up for it. If you don't want to wait, you can choose to write readable for the server instead. The app shows which one it is.
+- **This encryption is experimental.** Nobody independent has checked it, and a dishonest operator could still get around it. Who writes to whom, and when, is always visible to the server.
 
-A single client connecting to many Wabi servers is **not federation**. Inside one deployment, an Authority may use scoped helpers. An Anchor or a helper does **not** make Wabi active-active or automatically highly available. Read [Architecture overview](docs/architecture/overview.md) and [Server topology](docs/architecture/SERVER_MESH_PLAN.md) before attempting multi-node operation.
+So join places run by people you trust. The details are in [Privacy](docs/PRIVACY_STANCE.md) and [Encryption status](docs/ENCRYPTION_STATUS.md).
 
-## Privacy, trust, and backups
+## Help
 
-Self-hosting changes **who you trust**; it does not magically remove trust.
+- **Something broke, or a button is in a stupid place?** [Open an issue](https://github.com/AzureFoxStudios/wabi/issues). Say what you did, what happened, and on which device.
+- **You have a Windows PC, a Mac or an Android phone?** Just trying the app and telling us what happened helps a lot.
+- **You found a security hole?** Don't write the details into a public issue. Open one that only says you found something, and we'll find a private way to talk.
+- **You want to write code?** Start with [how it's built](docs/architecture/overview.md) and [AGENTS.md](AGENTS.md), which holds the rules for people and AIs.
 
-- The server operator controls the instance and its stored data.
-- New DMs and groups in the Tim rollout start **encryption-pending**. Plaintext sends are blocked while pending; once every participant has a device key, the room can use experimental encrypted text. A participant may choose server-readable chat, but each sender must confirm that choice before sending plaintext.
-- Existing DMs/groups retain their earlier policy, including server-readable rooms. The encrypted path has **not** been independently verified as E2EE or operator-blind; attachment and device-recovery behavior still need acceptance work.
-- Ephemeral/no-retention content is not the same thing as operator-blind content.
-- Optional tunnels, media providers, plugins, and external integrations add their own trust boundaries.
-- Translator Assist does not relay message text through the Authority for translation; choosing a remote translator still gives that translator the plaintext being translated.
-- Back up the complete Wabi data directory and preserve the WabiDB root key. Losing that key can make existing encrypted state unrecoverable.
+The server is one Rust program with an SQLite database inside. The app is Svelte, and the desktop app wraps it with Tauri. There's a [terminal client](core/crates/wabi-tui/README.md) too. All documents: [docs](docs/README.md).
 
-Read [Privacy stance](docs/PRIVACY_STANCE.md), [Security model](docs/SECURITY-MODEL.md), and [Backup & recovery](docs/deployment/BACKUP_AND_RECOVERY.md).
+## Licence
 
-## Plugins and addons
-
-Wabi has both curated integrations and a runtime plugin framework. They are not the same maturity boundary. Runtime plugins are disabled by default and should currently be treated as trusted operator-installed code even though checksum/signing/scanning/audit controls exist.
-
-Translator Assist is a curated frontend-only addon: it is disabled by default, lazy-loads its translation runtime, and requires a local or explicitly chosen self-hosted translator. See [Translator Assist](docs/addons/TRANSLATOR_ASSIST.md).
-
-The old `mesh` addon is legacy compatibility material, **not** the production multi-node mechanism. See [Addons & plugins](docs/ADDONS.md) and [`plugins/README.md`](plugins/README.md).
-
-## Made by others
-
-Wabi is MIT licensed. The 3D viewer contains three.js (MIT) and, for STEP and IGES drawings, facilities of the Open CASCADE Technology software (LGPL 2.1). Names, versions, licences and where the source is: [`3d-viewer.txt`](frontend/static/licenses/3d-viewer.txt), which every Wabi server also serves at `/licenses/3d-viewer.txt`.
-
-## Documentation
-
-Start with:
-
-- **[Project status](docs/PROJECT_STATUS.md)** — what is shipped, experimental, or explicitly not claimed
-- **[Documentation index](docs/README.md)** — map of the living docs
-- **[Architecture overview](docs/architecture/overview.md)** — contributor mental model
-- **[Fresh install](docs/deployment/FRESH_INSTALL.md)** — canonical first deployment
-- **[Networking](docs/NETWORKING.md)** — access, ingress, calls, and multi-node boundaries
-- **[Backup & recovery](docs/deployment/BACKUP_AND_RECOVERY.md)** — what must be preserved and how to restore it
-- **[Roadmap](docs/ROADMAP.md)** — current priorities and acceptance gates
-
-Historical documentation lives on the `docs-history` branch. Dated plans under `docs/plans/` record how work evolved; they are evidence/history, not automatically the current product contract.
-
-Payment behavior and limits are documented in [Direct transfer operations](docs/payments/DIRECT_TRANSFER_OPERATIONS.md).
-The current payment candidate records direct bank/wallet requests and manual
-receipt; it does not integrate Stripe/PayPal settlement or provide escrow.
+[MIT](LICENSE). The 3D viewer contains three.js (MIT) and, for STEP and IGES drawings, facilities of the Open CASCADE Technology software (LGPL 2.1). Names, versions, licences and where the source is: [3d-viewer.txt](frontend/static/licenses/3d-viewer.txt), which every Wabi server also serves at `/licenses/3d-viewer.txt`.

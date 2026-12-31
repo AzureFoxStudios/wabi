@@ -44,7 +44,7 @@ async fn used() -> (Server, String, String) {
 /// As a version before leaves it: the files, and nothing of it in the database.
 async fn as_before(s: &Server) {
     let written = write_old_files(&s.file("wabidb/wabi.sqlite3"), s.dir.path()).unwrap();
-    assert_eq!(written.iter().copied().collect::<std::collections::BTreeSet<_>>(), FILES.into());
+    assert_eq!(written.into_iter().collect::<BTreeMap<_, _>>(), FILES.map(|name| (name, true)).into());
     s.state.wdb.engine().change_tables(|tables| tables.clear_table(notes::TABLE)).await.unwrap();
 }
 

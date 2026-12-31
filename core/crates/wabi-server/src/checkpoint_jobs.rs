@@ -5,7 +5,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     net::SocketAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -123,6 +123,9 @@ struct Inner {
     policy: Option<CheckpointPolicy>,
     source_directory: Option<Arc<SourceDirectory>>,
     source_reads: Arc<tokio::sync::Semaphore>,
+    /// Held by the one thread that reads or writes in the folder with the backups
+    /// ([`CheckpointJobs::on_the_disk`]).
+    disk: Arc<tokio::sync::Semaphore>,
     jobs: Mutex<JobState>,
 }
 #[derive(Clone)]
@@ -278,6 +281,7 @@ impl CheckpointJobs {
             policy,
             source_directory,
             source_reads: Arc::new(tokio::sync::Semaphore::new(1)),
+            disk: Arc::new(tokio::sync::Semaphore::new(1)),
             jobs: Mutex::new(jobs),
         })))
     }
@@ -385,33 +389,36 @@ impl CheckpointJobs {
                 execute(worker_manager, state, worker_policy, worker_job).await
             })
             .await;
-            let mut finished = running;
-            finished.finished_at_unix_ms = Some(now_ms());
-            match result {
+            let failure = match result {
                 Ok(Ok(receipt)) => {
-                    finished.phase = CheckpointPhase::Ready;
-                    finished.receipt = Some(receipt);
+                    let mut ready = running.clone();
+                    ready.phase = CheckpointPhase::Ready;
+                    ready.receipt = Some(receipt);
+                    ready.finished_at_unix_ms = Some(now_ms());
+                    // It counts as a backup when the disk has the record too.
+                    match manager.save(&policy, &ready).await {
+                        Ok(()) => return manager.end(ready),
+                        Err(error) => failed("receipt_persistence_failed", error),
+                    }
                 }
-                Ok(Err(code)) => {
-                    finished.phase = CheckpointPhase::Failed;
-                    finished.failure_code = Some(code.into());
-                }
-                Err(_) => {
-                    finished.phase = CheckpointPhase::Failed;
-                    finished.failure_code = Some("worker_interrupted".into());
-                }
-            }
+                Ok(Err(code)) => code,
+                Err(_) => "worker_interrupted",
+            };
+            let mut job = running;
+            job.phase = CheckpointPhase::Failed;
+            job.failure_code = Some(failure.into());
+            job.finished_at_unix_ms = Some(now_ms());
+            // First of all the next one may begin: perhaps it failed because the disk does
+            // not answer, and then its record does not get there either.
+            manager.end(job.clone());
             // No journal was allocated when the initial resource reserve was
             // refused. Persisting those refusals would itself bypass the disk
             // and directory ceilings with an unlimited stream of failed jobs.
-            if finished.failure_code.as_deref() != Some("storage_budget_failed") {
-                if let Err(code) = save(&policy, &finished).await {
-                    finished.phase = CheckpointPhase::Failed;
-                    finished.failure_code = Some(code.into());
+            if failure != "storage_budget_failed" {
+                if let Err(error) = manager.save(&policy, &job).await {
+                    tracing::warn!("The record of a failed backup was not saved: {error:#}");
                 }
             }
-            manager.show(finished);
-            manager.0.jobs.lock().unwrap_or_else(|e| e.into_inner()).active = None;
         });
         Ok(job)
     }
@@ -423,14 +430,39 @@ impl CheckpointJobs {
             *slot = job;
         }
     }
-}
 
-async fn save(policy: &CheckpointPolicy, job: &CheckpointJob) -> std::result::Result<(), &'static str> {
-    let (policy, job) = (policy.clone(), job.clone());
-    match tokio::task::spawn_blocking(move || persist(&policy, &job)).await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(error)) => Err(failed("receipt_persistence_failed", error)),
-        Err(error) => Err(failed("receipt_persistence_failed", error)),
+    /// The job is over, and the next one may begin.
+    fn end(&self, job: CheckpointJob) {
+        self.show(job);
+        self.0.jobs.lock().unwrap_or_else(|e| e.into_inner()).active = None;
+    }
+
+    async fn save(&self, policy: &CheckpointPolicy, job: &CheckpointJob) -> Result<()> {
+        let (folder, job) = (policy.clone(), job.clone());
+        self.on_the_disk(policy, move || persist(&folder, &job)).await
+    }
+
+    /// Run `work`, which reads or writes in the folder with the backups, on a thread for
+    /// slow work, and wait for it as long as a copy may take. A disk that does not answer
+    /// keeps the thread, so there is only one: whoever comes next waits without one.
+    async fn on_the_disk<T: Send + 'static>(
+        &self,
+        policy: &CheckpointPolicy,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let disk = Arc::clone(&self.0.disk);
+        // Nobody else waits for this, so it can always have a second.
+        let at_most = policy.export_limits.copy_timeout.max(Duration::from_secs(1));
+        tokio::time::timeout(at_most, async move {
+            let only_one = disk.acquire_owned().await?;
+            tokio::task::spawn_blocking(move || {
+                let _only_one = only_one;
+                work()
+            })
+            .await?
+        })
+        .await
+        .context("the disk with the backups does not answer")?
     }
 }
 
@@ -450,7 +482,8 @@ async fn execute(
 ) -> std::result::Result<LiveArchiveReceipt, &'static str> {
     let budget_policy = policy.clone();
     let source_enabled = manager.0.source_directory.is_some();
-    tokio::task::spawn_blocking(move || {
+    let engine = state.wdb.engine_handle();
+    manager.on_the_disk(&policy, move || {
         let files = directory_files(&budget_policy)?;
         ensure!(
             files.len() + if source_enabled { 5 } else { 3 } <= MAX_DIRECTORY_ENTRIES,
@@ -488,20 +521,21 @@ async fn execute(
                 .is_some_and(|n| n <= budget_policy.max_stored_bytes),
             "checkpoint storage budget exhausted; retain or remove archives explicitly"
         );
-        ensure!(
-            fs4::available_space(&budget_policy.directory)?
-                >= reserve
-                    .checked_add(budget_policy.min_free_bytes)
-                    .context("checkpoint free-space reserve overflow")?,
-            "checkpoint disk headroom is insufficient"
-        );
-        Ok::<_, anyhow::Error>(())
+        let (backups, data) = (&budget_policy.directory, engine.data_dir());
+        let (with_the_backups, with_the_data) = (fs4::available_space(backups)?, fs4::available_space(data)?);
+        Room {
+            with_the_backups,
+            with_the_data,
+            // Two parts of one btrfs or ZFS have different numbers and the same free room,
+            // apart from what somebody writes between the two looks.
+            different_disks: on_different_disks(backups, data)? && with_the_backups.abs_diff(with_the_data) > 16_000_000,
+        }
+        .is_enough(reserve, engine.size_of_a_copy()?, budget_policy.min_free_bytes)
     })
     .await
-    .map_err(|error| failed("storage_budget_failed", error))?
     .map_err(|error| failed("storage_budget_failed", error))?;
     job.phase = CheckpointPhase::Draining;
-    save(&policy, &job).await?;
+    manager.save(&policy, &job).await.map_err(|error| failed("receipt_persistence_failed", error))?;
     manager.show(job.clone());
     let standing_still = StandingStill::begin_within(state.clone(), policy.drain_timeout)
         .await
@@ -521,9 +555,9 @@ async fn execute(
         .map(|_| boundary.source_identity());
     let receipt = boundary
         .export_encrypted(
-            policy.recipient,
+            policy.recipient.clone(),
             policy.directory.join(format!("{}.age", job.id)),
-            policy.export_limits,
+            policy.export_limits.clone(),
         )
         .await
         .map_err(|error| failed("checkpoint_copy_failed", error))?
@@ -536,12 +570,54 @@ async fn execute(
             .sign_checkpoint_source(&source, &receipt)
             .map_err(|error| failed("source_context_signing_failed", error))?;
         let id = job.id;
-        tokio::task::spawn_blocking(move || directory.publish(&id, &context))
+        manager
+            .on_the_disk(&policy, move || directory.publish(&id, &context))
             .await
-            .map_err(|error| failed("source_context_publication_failed", error))?
             .map_err(|error| failed("source_context_publication_failed", error))?;
     }
     Ok(receipt)
+}
+
+/// How many bytes are free. A backup needs room in two places: for itself, and beside the
+/// data for a copy of the database that it is made from.
+struct Room {
+    with_the_backups: u64,
+    with_the_data: u64,
+    /// For certain. Then the two do not take each other's room.
+    different_disks: bool,
+}
+
+impl Room {
+    fn is_enough(&self, archive: u64, copy: u64, stays_free: u64) -> Result<()> {
+        let together = if self.different_disks { 0 } else { copy };
+        let place = |what: &str, free: u64, needed: [u64; 3]| {
+            let needed = needed.iter().try_fold(0u64, |sum, part| sum.checked_add(*part));
+            let needed = needed.context("checkpoint free-space reserve overflow")?;
+            ensure!(
+                free >= needed,
+                "the disk with {what} has {} MB free, and a backup needs {} MB there with the reserve",
+                free / 1_000_000,
+                needed.div_ceil(1_000_000)
+            );
+            Ok(())
+        };
+        place("the backups", self.with_the_backups, [archive, together, stays_free])?;
+        // Otherwise the server itself would run out of room for what people write.
+        place("the data", self.with_the_data, [copy, 0, stays_free])
+    }
+}
+
+fn on_different_disks(one: &Path, other: &Path) -> Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(fs::metadata(one)?.dev() != fs::metadata(other)?.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (one, other);
+        Ok(false)
+    }
 }
 
 fn directory_files(policy: &CheckpointPolicy) -> Result<Vec<PathBuf>> {
@@ -704,4 +780,116 @@ pub fn routes() -> Router<Arc<AppState>> {
                 response
             },
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backup_needs_room_in_two_places() {
+        const MB: u64 = 1_000_000;
+        let room = |with_the_backups, with_the_data, different_disks| Room {
+            with_the_backups: with_the_backups * MB,
+            with_the_data: with_the_data * MB,
+            different_disks,
+        };
+        // An archive of 100 MB, a copy of the database of 30 MB, and 10 MB stay free.
+        let enough = |room: Room| room.is_enough(100 * MB, 30 * MB, 10 * MB).map_err(|error| error.to_string());
+        enough(room(110, 40, true)).unwrap();
+        enough(room(140, 140, false)).unwrap();
+        assert!(enough(room(109, 40, true)).unwrap_err().contains("the disk with the backups has 109 MB free"));
+        let told = enough(room(5_000, 39, true)).unwrap_err();
+        assert!(told.contains("the disk with the data has 39 MB free, and a backup needs 40 MB there"), "{told}");
+        assert!(enough(room(139, 139, false)).unwrap_err().contains("needs 140 MB"));
+        room(1, 1, true).is_enough(u64::MAX, 0, 1).unwrap_err();
+    }
+
+    /// The disk with the backups stops to answer while a job runs. Whoever has that disk in
+    /// hand keeps it; here that is the test.
+    #[tokio::test]
+    async fn a_disk_that_does_not_answer_keeps_no_job_and_no_other_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let (data, uploads, directory) =
+            (temp.path().join("data"), temp.path().join("uploads"), temp.path().join("backups"));
+        std::fs::create_dir(&uploads).unwrap();
+        std::fs::create_dir(&directory).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut state = AppState::new(ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            data_dir: data.to_string_lossy().into(),
+            uploads_dir: uploads.to_string_lossy().into(),
+            jwt_secret: "a-key-for-tests-of-backups-only".into(),
+            turn_enabled: false,
+            turn_uri: None,
+            turn_secret: None,
+            node_id: "backup-tests".into(),
+            is_primary: true,
+            server_role: crate::config::ServerRole::Authority,
+            authority_url: None,
+            admin_user_ids: vec![],
+            blacklist_file: data.join("blacklist.txt").to_string_lossy().into(),
+            max_body_size: None,
+            mesh_enabled: false,
+            mesh_peers: vec![],
+            lore: Default::default(),
+        })
+        .await
+        .unwrap();
+        let policy = CheckpointPolicy {
+            directory: directory.clone(),
+            recipient: age::x25519::Identity::generate().to_public().to_string(),
+            drain_timeout: Duration::from_millis(300),
+            export_limits: LiveExportLimits {
+                max_entries: 10_000,
+                max_plaintext_bytes: 32 * 1024 * 1024,
+                max_inventory_path_bytes: 1024 * 1024,
+                copy_timeout: Duration::from_secs(2),
+            },
+            max_stored_bytes: 128 * 1024 * 1024,
+            min_free_bytes: 1024 * 1024,
+        };
+        state.checkpoint_jobs = CheckpointJobs::open(Some(policy), &state.config).unwrap();
+        let state = Arc::new(state);
+        let jobs = state.checkpoint_jobs.clone();
+        let until = |done: fn(&CheckpointStatus) -> bool| {
+            let jobs = jobs.clone();
+            async move {
+                let looking = async {
+                    while !done(&jobs.status()) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    jobs.status()
+                };
+                tokio::time::timeout(Duration::from_secs(20), looking).await.expect("the job ends")
+            }
+        };
+        let over = |status: &CheckpointStatus| status.active_job_id.is_none();
+        let failure = |status: CheckpointStatus| status.jobs.last().unwrap().failure_code.clone().unwrap();
+
+        // Somebody is busy, so the job fails after its beginning was saved.
+        let busy = state.instance_operations.quiesce().await.unwrap();
+        jobs.start(state.clone()).unwrap();
+        until(|status| status.jobs.last().unwrap().phase == CheckpointPhase::Draining).await;
+        let in_hand = Arc::clone(&jobs.0.disk).acquire_owned().await.unwrap();
+        assert_eq!(failure(until(over).await), "checkpoint_drain_failed");
+        drop(busy);
+
+        // The next ones are taken, end in time too, and leave no thread behind.
+        for _again in 0..2 {
+            jobs.start(state.clone()).unwrap();
+            assert_eq!(failure(until(over).await), "storage_budget_failed");
+        }
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+
+        drop(in_hand);
+        jobs.start(state.clone()).unwrap();
+        let ready = until(over).await;
+        assert_eq!(ready.jobs.last().unwrap().phase, CheckpointPhase::Ready, "{:?}", ready.jobs.last());
+    }
 }

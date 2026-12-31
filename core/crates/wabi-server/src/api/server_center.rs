@@ -284,6 +284,8 @@ impl ServerCenterStore {
     }
 
     fn persist(&mut self) -> anyhow::Result<()> {
+        // The start asks the same of this file, so nothing else is ever written.
+        validate_server_center_data(&self.data)?;
         // Readers wait for this store until the change is complete.
         crate::room_news::changed();
         crate::seen_files::before_a_save(&self.path)?;
@@ -1905,6 +1907,9 @@ async fn commit_member_roles(
     let mut guard = state.server_center.write().await;
     let held = guard.data.member_community_roles.get(&user_id).cloned().unwrap_or_default();
     let next = decide(&guard.data, &held)?;
+    if next.len() > MAX_ROLES_HELD.max(held.len()) {
+        return Err((StatusCode::BAD_REQUEST, "One person can hold at most 64 roles"));
+    }
     if next == held { return Ok(next); }
     let before = guard.data.clone();
     if next.is_empty() { guard.data.member_community_roles.remove(&user_id); }
@@ -2493,6 +2498,18 @@ pub async fn record_safety_flag(
 ) -> anyhow::Result<()> {
     let comment = format!("Matched safety rule '{}' after the message was accepted. No message snapshot was retained by this flag.", rule.name);
     open_safety_report(state, channel_id, message_id, author_user_id, author_username, rule, comment).await
+}
+
+/// `record_safety_flag` for a message that is stored and that the room was told of. Whoever
+/// wrote it hears nothing when the report cannot be saved: they would only send it again.
+pub async fn report_flagged(
+    state: &AppState, channel_id: &str, message_id: &str,
+    author_user_id: i64, author_username: &str, rule: Option<&SafetyRule>,
+) {
+    let Some(rule) = rule else { return };
+    if let Err(error) = record_safety_flag(state, channel_id, message_id, author_user_id, author_username, rule).await {
+        tracing::error!(message_id, %error, "a safety rule marked this message for the staff, but the report could not be saved");
+    }
 }
 
 /// The same for a post of a bot that a rule refused. There is no message, so the

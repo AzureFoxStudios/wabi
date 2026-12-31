@@ -595,6 +595,8 @@ impl PolicyStore {
         let mut next = self.read()?;
         next.insert(key, value);
         let bytes = serde_json::to_vec_pretty(&next)?;
+        // A setting can hold more levels than a file is read with.
+        serde_json::from_slice::<HashMap<String, Value>>(&bytes)?;
         let parent = self
             .path
             .parent()
@@ -692,6 +694,18 @@ mod policy_storage_tests {
                 .is_err());
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn what_is_written_can_be_read_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = PolicyStore::load(directory.path().join("admin_policies.json"));
+        store.set("payments_access".into(), json!({"enabled":true})).unwrap();
+        let levels = |count: usize| (0..count).fold(json!({}), |inside, _| json!({ "a": inside }));
+        assert!(store.set("runtime_tuning".into(), levels(127)).is_err());
+        assert_eq!(store.get("payments_access").unwrap(), Some(json!({"enabled":true})));
+        store.set("runtime_tuning".into(), levels(100)).unwrap();
+        assert_eq!(store.get("runtime_tuning").unwrap(), Some(levels(100)));
     }
 
     #[test]
@@ -943,16 +957,21 @@ async fn start_file_again(
         if !waits {
             return Ok(());
         }
-        if !state.seen_files.is_put_back(&input.file) {
-            if input.file == crate::api::retention_policy::OLD_FILE {
-                crate::api::retention_policy::go_on_without_old_file(&state.wdb).await.map_err(|error| policy_unavailable(&error.into()))?;
-            }
-            crate::moved_files::go_on_without(&state.wdb, &input.file).await.map_err(|error| policy_unavailable(&error.into()))?;
-        }
-        state.seen_files.go_on_without(&input.file).map_err(|error| {
-            // Put back while the server runs: the owner is told, not only the log.
+        use crate::api::retention_policy::{go_on_without_old_file, look_at_old_file, OLD_FILE};
+        use crate::moved_files;
+        let (data_dir, seen) = (&state.config.data_dir, &state.seen_files);
+        let gone_on = if input.file == OLD_FILE {
+            go_on_without_old_file(&state.wdb, data_dir, seen).await
+        } else {
+            moved_files::go_on_without(&state.wdb, data_dir, seen, &input.file).await
+        };
+        gone_on.map_err(|error| {
+            // The owner is told what to do, not only the log.
             if state.seen_files.is_put_back(&input.file) {
                 return json_error(StatusCode::SERVICE_UNAVAILABLE, "This file was put back while the server runs. Restart the server so that it is read");
+            }
+            if input.file == OLD_FILE && look_at_old_file(data_dir).is_err() || !moved_files::can_be_read(data_dir, &input.file) {
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "There is a file with this name, but it cannot be read. Put a good one in its place, or take it away, and try again");
             }
             policy_unavailable(&error)
         })?;

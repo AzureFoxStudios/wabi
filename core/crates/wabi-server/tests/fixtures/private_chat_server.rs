@@ -108,6 +108,17 @@ impl Server {
         self.on(dir).await
     }
 
+    /// A second server on a copy of all files, with another folder `wabidb` beside them.
+    pub async fn with_database(&self, database: &Path) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        copy(self.dir.path(), dir.path());
+        let to = dir.path().join("wabidb");
+        std::fs::remove_dir_all(&to).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        copy(database, &to);
+        self.on(dir).await
+    }
+
     pub async fn on(&self, dir: tempfile::TempDir) -> Self {
         let state = open_state(dir.path()).await;
         *state.owner_user_id.write().await = Some(self.owner as i64);
