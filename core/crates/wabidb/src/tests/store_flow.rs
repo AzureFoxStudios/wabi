@@ -611,6 +611,26 @@ async fn held_changes_wait_and_are_saved_afterwards() {
     assert!(!engine.local_writer_fenced().await, "it was no fence");
 }
 
+/// A server that was stopped in the middle of a backup leaves a copy of everything. The
+/// next start deletes it, and nothing that somebody else put there.
+#[tokio::test]
+async fn the_next_start_deletes_a_copy_that_a_backup_left() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(open(dir.path()).await);
+    let copies = dir.path().join(crate::engine::COPIES);
+    let left = |end: &str| copies.join(format!("{}.sqlite3{end}", "0123456789abcdef".repeat(2)));
+    for own in [None, Some("my-backup.sqlite3")] {
+        std::fs::create_dir_all(&copies).unwrap();
+        for file in ["", "-wal", "-shm", "-journal"].map(left).into_iter().chain(own.map(|name| copies.join(name))) {
+            std::fs::write(file, "x").unwrap();
+        }
+        drop(open(dir.path()).await);
+        let names = std::fs::read_dir(&copies).into_iter().flatten().map(|entry| entry.unwrap().file_name());
+        assert_eq!(names.collect::<Vec<_>>(), own.map(std::ffi::OsString::from).into_iter().collect::<Vec<_>>());
+        assert_eq!(copies.exists(), own.is_some());
+    }
+}
+
 /// A copy that is made on another machine is fenced from its first file on.
 #[tokio::test]
 async fn a_folder_that_says_it_is_a_copy_is_not_written() {

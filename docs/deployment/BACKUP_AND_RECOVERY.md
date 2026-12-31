@@ -534,9 +534,12 @@ Until then Wabi kept an encrypted log of every change, with several files beside
 - It takes seconds for a small community, and says on the screen when it is done. Do not stop it. If it is cut off all the same, nothing is lost: the next start begins again. With Docker the server counts as "starting" meanwhile, for five minutes at most (`start_period` in `docker-compose.yml`); with many gigabytes make that longer first.
 - Every row is compared with the old files before they are put away. When something does not fit, the server does not start, says why, and has changed nothing: the version before still runs on that folder.
 - It needs about as much room as the folder `wabidb/projections` has now. Without that room it says how much is missing, and changes nothing.
-- A folder with a part missing is not taken for a new server: when only `storage-manifest.json` is left of the older files, the start is refused. Put the complete folder back from a backup.
-- Copy the whole folder, not a part of it. The older version kept a list of all changes in `global/commit-index`, in several files. When one of them is missing or shorter than it was, messages would be missing, and the start is refused with the name of the file. When the last ones are missing altogether, only the messages themselves show that there was more. They can also be from a power cut, so the server starts, and says: "the files of the older version end with change …, but it had begun changes up to …". Look whether something is missing before people write again.
-- The old files are in `wabidb/before-sqlite` for a week, then the server deletes them. **What somebody deletes in that week is still in there.** If you do not need them, delete the folder yourself. They stay longer when something may have been missing at the move, or when the database has a row that nobody can read any more and that could be read at the move. The server's screen says so, and then deleting them is up to you.
+- A folder with a part missing is not taken for a new server: when only `storage-manifest.json` is left of the older files, the start is refused. Put the complete folder back from a backup. If that server never got as far as a first member, delete the file and start again.
+- Copy the whole folder, not a part of it. The older version kept a list of all changes in `global/commit-index`, in several files. The move looks at every stored change and finds the ones that this list does not name.
+  - A few of them can be from a power cut. The server starts, and says at every start what it found. Look whether something is missing before people write again.
+  - More than 32 in one place, or a file missing in the middle: a part of the folder is missing. When the older version was stopped in the ordinary way, its saved tables have the messages all the same, and the server starts and says what it found. Otherwise the start is refused. Put the complete folder `global/commit-index` in, from the original or from a backup. **The older version is no help here: it starts without a word, and those messages are gone.** Only when there is no complete copy anywhere, start the older version once, stop it in the ordinary way, and start this one again.
+- The old files are in `wabidb/before-sqlite` until the server has run on ten different days, then it deletes them. A note in that folder says so. **What somebody deletes in that time is still in there.** If you do not need them, delete the folder yourself.
+- They stay for good when something may have been missing at the move, when the database is damaged or has a row that nobody can read, and when the note is missing or belongs to another move. The server's screen says so at every start, and then deleting them is up to you.
 - When one of the older folders cannot be moved there (it belongs to another user, for example), the server names it and does not start. The database is complete then: move the folder yourself and start again. A folder with something of its own mounted on it is noticed before anything is moved.
 - The database is not encrypted on the disk. Before, the log was, but the messages were also readable in the files beside it. If the disk can be stolen, encrypt the disk.
 
@@ -548,17 +551,20 @@ Until then Wabi kept an encrypted log of every change, with several files beside
 
 **When the start says that a change does not open with the root key**, the server ran with another root key at the end (a `WABIDB_ROOT_KEY` that was added or changed). Start the version before once with that other key, stop it in the ordinary way, and start this one with the right key.
 
-**Going back**, to the state before the move, within the week:
+**Going back**, to the state before the move, as long as the folder `before-sqlite` is there:
 
 ```bash
 # The server is stopped. Each step runs only if the one before it worked. The newer data
-# goes to data/after-the-move, outside of the folder that is backed up.
-cd data/wabi-server/wabidb && test -d before-sqlite/global && mkdir ../../after-the-move \
-  && mv wabi.sqlite3* projections ../../after-the-move/ \
-  && mv before-sqlite/* . && rmdir before-sqlite && echo "The older files are back."
+# goes to data/after-the-move, outside of the folder that is backed up. The order matters:
+# whatever stops it halfway, no version takes the folder for a new server.
+cd data/wabi-server/wabidb && test -d before-sqlite/global && test -f before-sqlite/storage-manifest.json \
+  && mkdir ../../after-the-move && mv wabi.sqlite3* projections ../../after-the-move/ \
+  && mv before-sqlite/global before-sqlite/projections before-sqlite/streams . \
+  && mv before-sqlite/storage-manifest.json . && echo "The older files are back." \
+  && rm before-sqlite/about-these-files.txt && rmdir before-sqlite
 ```
 
-Then start the version from before the update. Everything written since is lost. **To keep it**, run this instead, with the server stopped, and do what it prints; it also works after the week. What it writes is a copy of everything, not encrypted: delete it when you do not go back after all.
+Then start the version from before the update. Everything written since is lost. **To keep it**, run this instead, with the server stopped, and do what it prints, in that order; it works at any time later too. What it writes is a copy of everything, not encrypted: delete it when you do not go back after all.
 
 ```bash
 wabi-server --data-dir data/wabi-server --write-older-files ../older

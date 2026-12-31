@@ -9,7 +9,7 @@ use crate::import;
 use crate::projections::records::record_of;
 use crate::store::{self, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
 use rusqlite::Connection;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// What is in a table.
@@ -88,22 +88,8 @@ pub fn unreadable(data_dir: &Path) -> Result<Vec<String>> {
     Ok(look(data_dir, unreadable_in)?.into_iter().map(line).collect())
 }
 
-/// The rows this version cannot read, each with a short name that it has as long as it is
-/// there.
-pub(crate) fn unreadable_rows(sql: &Connection) -> Result<BTreeSet<String>> {
-    let mut found = BTreeSet::new();
-    store::each_row(sql, |table, key, value| {
-        if let Some(Err(_)) = record_of(table, key, value) {
-            let name = blake3::hash(&[table.as_bytes(), &[0], key].concat());
-            found.insert(name.to_hex()[..16].to_owned());
-        }
-        Ok(())
-    })?;
-    Ok(found)
-}
-
 /// How many of each table, and the first of them.
-fn unreadable_in(sql: &Connection) -> Result<BTreeMap<String, (i64, String)>> {
+pub(crate) fn unreadable_in(sql: &Connection) -> Result<BTreeMap<String, (i64, String)>> {
     let mut found = BTreeMap::new();
     store::each_row(sql, |table, key, value| {
         if let Some(Err(error)) = record_of(table, key, value) {
@@ -186,10 +172,16 @@ pub fn database_from_older_files(data_dir: &Path, root_key: &[u8; 32], target: &
 /// The way back: write what the database holds into `target`, a folder that does
 /// not exist yet, as the files that the last version before SQLite starts from
 /// (Git tag `before-sqlite`). Every row is compared afterwards. The data folder
-/// stays as it is, and no server may run on it. Returns the number of the last
-/// change.
+/// stays as it is, and no server may run on it. `target` must not be in it: a server
+/// deletes some folders there by itself. Returns the number of the last change.
 pub fn older_files_from_database(data_dir: &Path, target: &Path) -> Result<u64> {
     let database = there(data_dir)?;
+    let refused = |why: String| WabiError::Corrupt { location: target.display().to_string(), detail: why };
+    let beside = std::path::absolute(target)?.parent().map(Path::to_owned).unwrap_or_default();
+    let beside = beside.canonicalize().map_err(|error| refused(format!("there is no folder for it: {error}")))?;
+    if beside.starts_with(data_dir.canonicalize()?) {
+        return Err(refused(format!("choose a place outside of {}. Nothing was written", data_dir.display())));
+    }
     let _nobody_else = crate::engine::process_lock::try_take(&data_dir.join(".lock"))?.ok_or(WabiError::AlreadyRunning)?;
     import::back::write(&database, target)
 }

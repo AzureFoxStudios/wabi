@@ -166,13 +166,16 @@ mod tests {
         let told = check(&t.0, false, false).unwrap_err().to_string();
         assert!(told.contains("before-sqlite"), "{told}");
 
-        // An older version kept data here, and its folders are gone.
+        // An older version kept data here, and its folders are gone. The number in its file is
+        // no help: it stays 0 as long as the first run of a server goes on.
         let t = Temp::new();
         t.file("root_key");
-        for (manifest, says) in [(r#"{"highest_commit_seq": 51}"#, "there were changes"), ("{", "cannot be read")] {
+        for manifest in [r#"{"highest_commit_seq": 51}"#, r#"{"highest_commit_seq": 0}"#, "{}", "{"] {
             fs::write(t.0.join("storage-manifest.json"), manifest).unwrap();
             let told = check(&t.0, true, true).unwrap_err().to_string();
-            assert!(told.contains("a part of the folder is missing") && told.contains(says), "{told}");
+            for part in ["a part of the folder is missing", "from a backup", "delete storage-manifest.json"] {
+                assert!(told.contains(part), "{manifest}: {part} is missing in: {told}");
+            }
         }
 
         // Nobody knows where these come from.

@@ -206,26 +206,42 @@ fn beside(path: &Path, end: &str) -> PathBuf {
 /// is a write-ahead log that has to be read; SQLite then writes its index of that
 /// log (`-shm`), and nothing else.
 pub(crate) fn at_rest(path: &Path) -> Result<String> {
-    use std::fmt::Write as _;
     let has_log = std::fs::metadata(log_of(path)).is_ok_and(|log| log.len() > 0);
-    let text = path.to_str().ok_or_else(|| WabiError::Corrupt {
+    // From the root on: a name of this kind says nothing about the folder the program
+    // is in, and Windows would look for ./data at the top of the disk.
+    let whole = std::path::absolute(path)?;
+    let text = whole.to_str().ok_or_else(|| WabiError::Corrupt {
         location: path.display().to_string(),
         detail: "SQLite cannot open a file whose name is not UTF-8".into(),
     })?;
-    let mut uri = String::from("file:");
-    // C:\data becomes file:/C:/data.
-    if cfg!(windows) && !text.starts_with(['/', '\\']) {
-        uri.push('/');
+    Ok(uri_of(text, cfg!(windows)) + if has_log { "?mode=ro" } else { "?immutable=1" })
+}
+
+/// `/srv/wabi` is `file:///srv/wabi`, `C:\wabi` is `file:///C:/wabi`, and `\\nas\wabi` is
+/// `file:////nas/wabi`.
+fn uri_of(path: &str, windows: bool) -> String {
+    use std::fmt::Write as _;
+    let mut path = path.to_owned();
+    if windows {
+        // What `canonicalize` puts in front of every path.
+        path = match (path.strip_prefix(r"\\?\UNC\"), path.strip_prefix(r"\\?\")) {
+            (Some(share), _) => format!(r"\\{share}"),
+            (None, Some(whole)) => whole.to_owned(),
+            (None, None) => path,
+        }
+        .replace('\\', "/");
+        if !path.starts_with('/') {
+            path.insert(0, '/');
+        }
     }
-    for byte in text.bytes() {
+    let mut uri = String::from("file://");
+    for byte in path.bytes() {
         match byte {
-            b'\\' if cfg!(windows) => uri.push('/'),
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => uri.push(byte as char),
             other => write!(uri, "%{other:02X}").expect("a String takes everything"),
         }
     }
-    uri.push_str(if has_log { "?mode=ro" } else { "?immutable=1" });
-    Ok(uri)
+    uri
 }
 
 /// A connection that folds the log into the file, and looks through its pages.
@@ -334,4 +350,25 @@ pub(crate) fn fill_disk_for_tests(sql: &Connection) -> Result<()> {
     sql.query_row("PRAGMA max_page_count = 1", [], |_| Ok(())).map_err(sql_error)?;
     let filler = vec![0u8; 4 << 20];
     super::rows::put_version(sql, b"filler", "ch_filler", "msg_filler", &filler)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_gets_the_whole_name_of_a_file_on_every_system() {
+        for (windows, path, uri) in [
+            (false, "/srv/wabi data/ä?#%.sqlite3", "file:///srv/wabi%20data/%C3%A4%3F%23%25.sqlite3"),
+            (false, r"/srv/a\b", "file:///srv/a%5Cb"),
+            (true, r"C:\wabi data\x", "file:///C:/wabi%20data/x"),
+            (true, r"\\nas\wabi\x", "file:////nas/wabi/x"),
+            (true, r"\\?\C:\wabi\x", "file:///C:/wabi/x"),
+            (true, r"\\?\UNC\nas\wabi\x", "file:////nas/wabi/x"),
+        ] {
+            assert_eq!(uri_of(path, windows), uri, "{path}");
+        }
+        let here = std::env::current_dir().unwrap().join("data/x");
+        assert_eq!(at_rest(Path::new("data/x")).unwrap(), at_rest(&here).unwrap());
+    }
 }

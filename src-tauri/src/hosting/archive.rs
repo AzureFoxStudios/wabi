@@ -60,9 +60,9 @@ fn digest(path: &Path) -> Result<String> {
 }
 /// The locks of a server that runs, and what stands beside the database without
 /// being part of it: copies, a move that was cut off, SQLite's index of its log,
-/// and the files from which the database was made. The server deletes those a
-/// week after the move, and with them what was deleted since; a backup would
-/// keep it.
+/// and the files from which the database was made. The server deletes those ten
+/// days of use after the move, and with them what was deleted since; a backup
+/// would keep it.
 fn not_in_a_backup(path: &Path) -> bool {
     [
         ".lock",

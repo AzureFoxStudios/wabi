@@ -81,7 +81,7 @@
 	async function confirmed() {
 		const action = asked;
 		asked = null;
-		starting = action === 'restart' || action === 'local' || action === 'restore';
+		starting = action !== 'stop';
 		await work('host_page.busy_updating', async () => {
 			if (action === 'backup') host = await hostCommand<HostStatus>('host_backup', { confirm: true });
 			else if (action === 'restore') { host = await restoreHostedSnapshot(hostCommand, snapshot, host.localUrl, clearAuthToken); made = null; fold = 'owner'; }

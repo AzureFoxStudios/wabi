@@ -28,7 +28,7 @@ import { load, save } from './world.mjs';
 
 const usage = 'Usage: node scripts/update-rehearsal/rehearse.mjs --old OLD_SERVER --new NEW_SERVER';
 const [older, newer] = await twoPrograms(usage);
-const PARTS = ['update', 'killed', 'snapshot', 'back', 'restore', 'encrypted', 'files', 'damaged', 'secrets', 'owner'];
+const PARTS = ['update', 'killed', 'snapshot', 'back', 'index', 'restore', 'encrypted', 'files', 'damaged', 'secrets', 'owner'];
 const wanted = (argument('--only') ?? PARTS.join()).split(',');
 for (const part of wanted) assert.ok(PARTS.includes(part), `--only knows ${PARTS.join(', ')}; not ${part}`);
 const messages = Number(argument('--messages') ?? 100_000);
@@ -281,24 +281,76 @@ if (wanted.includes('snapshot')) {
 if (wanted.includes('back')) {
 	const before = await oldPicture('full');
 	// `--ways clean,chat` takes only those, so that several processes can share them.
-	const WAYS = ['week', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
+	const WAYS = ['kept', 'halfway', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
 	for (const way of ways) assert.ok(WAYS.includes(way), `--ways knows ${WAYS.join(', ')}; not ${way}`);
 	const goes = (...names) => names.some(name => ways.includes(name));
+	const runbook = await readFile(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
+	const putBack = block(runbook, '**Going back**').replaceAll('data/wabi-server', 'data');
 	// The old files still stand beside the new one: put back with the commands of the runbook.
-	if (goes('week')) {
-		const title = 'back within the week', home = await copyHome(base('full'), join(root, 'back-week'));
+	if (goes('kept')) {
+		const title = 'back to the kept files', home = await copyHome(base('full'), join(root, 'back-kept'));
 		let server = await start(newer, home);
 		const { owner } = moveTo(world, server).people;
 		await owner.connect(); await owner.enter(world.rooms.lobby); await owner.say(world.rooms.lobby, 'written after the update, and lost'); owner.disconnect();
 		await stop(server);
-		const runbook = await readFile(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
-		const { status, stderr } = spawnSync('bash', ['-ec', block(runbook, '**Going back**').replaceAll('data/wabi-server', 'data')], { cwd: home, encoding: 'utf8' });
+		const { status, stderr } = spawnSync('bash', ['-ec', putBack], { cwd: home, encoding: 'utf8' });
 		expect(`${title}: the commands of the runbook work`, status === 0, stderr);
 		server = await start(older, home);
 		compare(title, world, before, await look(moveTo(world, server), server), announced.back);
 		await stop(server);
 		compareRows(title, await rowsWrittenBy(older, base('full')), await rowsWrittenBy(older, home), {});
 		await throwAway(home);
+	}
+	// Somebody is called away in the middle of the steps, and a server starts: `restart: unless-stopped`, or another
+	// person. Then it is this community or nothing, and never a new, empty server that belongs to whoever comes first.
+	if (goes('halfway')) {
+		const since = await copyHome(base('plain'), join(root, 'halfway'));
+		await stop(await start(newer, since));
+		// `mv` moves its files one after the other. This one stops after so many.
+		const tools = join(root, 'halfway-tools');
+		await mkdir(tools);
+		await writeFile(`${tools}/mv`, `#!/bin/bash
+to="\${@: -1}"
+for from in "\${@:1:$#-1}"; do
+	left=$(cat "$MOVES"); [ "$left" -gt 0 ] || exit 1
+	/bin/mv "$from" "$to" || exit 2
+	echo $((left - 1)) > "$MOVES"
+done
+`, { mode: 0o755 });
+		const steps = {
+			'the commands of the runbook': async (home, most) => {
+				await writeFile(`${home}/moves`, String(most));
+				return spawnSync('bash', ['-ec', putBack], { cwd: home, encoding: 'utf8', env: { PATH: `${tools}:${process.env.PATH}`, MOVES: `${home}/moves` } }).status === 0;
+			},
+			'what --write-older-files prints': async (home, most) => await goBackToTheLog(newer, home, most) <= most
+		};
+		for (const [title, go] of Object.entries(steps)) {
+			for (let most = 0, done = false; !done; most++) {
+				const left = await copyHome(since, join(root, 'halfway-left'));
+				done = await go(left, most);
+				const what = `${title}, ${done ? 'all of it' : `stopped after ${most} moves`}`, seen = [];
+				for (const [which, program] of [['old', older], ['new', newer]]) {
+					const tried = await copyHome(left, join(root, `halfway-${which}`)), files = await fingerprints(`${tried}/data`);
+					const server = await open(program, tried);
+					if (server.refusal) {
+						const touched = Object.entries(await fingerprints(`${tried}/data`)).filter(([name, print]) => files[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
+						expect(`${what}: the ${which} version refuses and changes nothing`, !touched.length, touched.join());
+						seen.push(`${which} refuses`);
+					} else {
+						const { setupRequired } = await (await fetch(`${server.origin}/api/setup/status`)).json();
+						expect(`${what}: what the ${which} version starts is the community`, setupRequired === false, 'a new, empty server');
+						seen.push(`${which} starts`);
+						await stop(server);
+					}
+					await throwAway(tried);
+				}
+				expect(`${what}: the old version starts when everything is done, and not before`, seen.includes('old starts') === done, seen.join());
+				console.log(`    ${what}: ${seen.join(', ')}`);
+				assert.ok(most < 30, 'the steps have an end');
+				await throwAway(left);
+			}
+		}
+		await throwAway(since);
 	}
 	// Started once and taken back at once.
 	if (goes('unused')) {
@@ -464,6 +516,51 @@ if (wanted.includes('damaged')) {
 		console.log(`    ${name} cut in half: ${server.origin ? 'starts' : 'does not start'}: ${told}`);
 		await throwAway(home);
 	}
+}
+
+// ---------------------------------------------------------------- a copy without a part of the index
+if (wanted.includes('index')) {
+	const home = await copyHome(base('plain'), join(root, 'index')), engine = `${home}/data/wabidb`, texts = [];
+	const files = async () => (await readdir(`${engine}/global/commit-index`)).sort();
+	const owner = server => moveTo(plain, server).people.owner;
+	const room = plain.rooms.lobby;
+	const before = await files();
+	for (const turn of ['the first', 'the second', 'the third']) {
+		const server = await start(older, home), person = owner(server), text = `${turn} message around the hole`;
+		await person.connect(); await person.enter(room); await person.say(room, text); person.disconnect();
+		await stop(server);
+		texts.push(text);
+	}
+	const hole = (await files()).filter(name => !before.includes(name))[1];
+	assert.ok(hole, 'every start of the old version begins a file of the index');
+	await rm(`${engine}/global/commit-index/${hole}`);
+	// As in a copy of a running server: the log alone.
+	await rm(`${engine}/projections`, { recursive: true });
+
+	const complete = await fingerprints(`${home}/data`), first = await open(newer, home);
+	expect('without a file of the index the new version does not start', Boolean(first.refusal), 'it starts');
+	expect('it names the file and says what helps', first.refusal?.includes(hole) && first.refusal.includes('Put the complete folder global/commit-index here'), first.refusal);
+	const touched = Object.entries(await fingerprints(`${home}/data`)).filter(([name, print]) => complete[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
+	expect('and changes nothing', !touched.length, touched.join());
+	console.log(`    without ${hole} the new version says: ${short(first.refusal)}`);
+
+	// There is no complete copy anywhere, so the last thing it says is done.
+	await stop(await start(older, home));
+	const server = await start(newer, home), person = owner(server);
+	await person.connect();
+	const there = (await person.enter(room)).map(({ text }) => text);
+	person.disconnect();
+	expect('then it goes on without what is missing', there.includes(texts[0]) && !there.includes(texts[1]) && there.includes(texts[2]), texts.map(text => there.includes(text)).join());
+	let told;
+	for (let tries = 0; !told && tries < 50; tries++) {
+		told = server.output().split('\n').find(line => line.includes('stay until you delete them')) ?? '';
+		if (!told) await pause(100);
+	}
+	expect('and says so at every start', told.includes(hole) && told.includes('does not name'), told || 'nothing');
+	expect('the older files say it too', (await readFile(`${engine}/before-sqlite/about-these-files.txt`, 'utf8')).includes('Wabi does not delete them'), 'they do not');
+	console.log(`    after the old version was started once: ${short(told)}`);
+	await stop(server);
+	await throwAway(home);
 }
 
 // ---------------------------------------------------------------- who owns the server

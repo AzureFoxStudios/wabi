@@ -95,7 +95,7 @@ fn write_into(database: &Path, folder: &Path, newest: u64) -> Result<()> {
     fsync_dir_sync(&projections)?;
     fsync_dir_sync(folder)?;
 
-    let other = match tables_differ(&state, &snapshot)? {
+    let other = match tables_differ(&state, &snapshot, |_| true)? {
         None => store::look_at_rest(database, |sql| read_model::difference(sql, folder))?,
         some => some,
     };

@@ -48,8 +48,8 @@ typing. No telemetry.
   about the server's disk.
 - The sweep for keep times runs every minute (`api/retention_policy.rs`). A room without a choice
   keeps a day.
-- **Not reached**: older backups, `wabidb/before-sqlite/` in the week after the move from an older
-  version, what an SSD or a file system with snapshots keeps, other people's copies.
+- **Not reached**: older backups, `wabidb/before-sqlite/` until the server has run on ten different
+  days since the move from an older version, what an SSD or a file system with snapshots keeps, other people's copies.
 - Other content is often only marked as deleted, and its text stays in the row (wiki pages, forum
   posts, gallery works, incidents). Look at the projection before you promise anything
   (`core/crates/wabidb/src/projections/`).

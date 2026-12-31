@@ -76,6 +76,30 @@ fn files(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     found
 }
 
+/// What is in the folder with the older files. The note is not from them, and is always there.
+#[track_caller]
+fn kept(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = files(&folder.join(KEPT));
+    assert!(found.remove(Path::new(folder::NOTE)).is_some(), "there is no note: {:?}", found.keys());
+    found
+}
+
+/// As if the server had run on enough days.
+async fn forget(engine: &Arc<WabiDbEngine>) -> Result<OlderFiles> {
+    let mut said = OlderFiles::None;
+    for day in 1..=DAYS_KEPT as i64 {
+        said = engine.forget_older_files_on(day).await?;
+    }
+    Ok(said)
+}
+
+/// Why the older files stay.
+#[track_caller]
+fn why(said: OlderFiles) -> String {
+    let OlderFiles::Stay(why) = said else { panic!("they do not stay: {said:?}") };
+    why
+}
+
 /// Every row: its table, then the columns in hex, as in `expected.txt`.
 fn rows(state: &ProjectionState) -> BTreeSet<String> {
     // What the older version wrote for a table with columns of its own.
@@ -190,6 +214,16 @@ fn cut(index: &Path, entries: usize) {
         end += 8 + u32::from_le_bytes(bytes[end..end + 4].try_into().unwrap()) as usize;
     }
     std::fs::write(index, &bytes[..end]).unwrap();
+}
+
+/// Let a file of the index say no more how many entries it had. Until the end of December
+/// 2026 none did, unless the server came to an ordinary end.
+fn forget_count(index: &Path) {
+    let mut bytes = std::fs::read(index).unwrap();
+    bytes[6..12].fill(0);
+    let sum = crc32c::crc32c(&bytes[..12]).to_le_bytes();
+    bytes[12..16].copy_from_slice(&sum);
+    std::fs::write(index, bytes).unwrap();
 }
 
 /// Change one byte in the middle of a file.
@@ -418,7 +452,7 @@ async fn the_older_files_stay_for_a_while() {
         let engine = Arc::new(open(dir.path()).await);
         send(&engine, "later").await.unwrap();
         let before = files(&fixture("before_sqlite").join(folder));
-        assert_eq!(files(&dir.path().join(KEPT)), before, "{folder}: as they were");
+        assert_eq!(kept(dir.path()), before, "{folder}: as they were");
         let mut names: Vec<_> =
             std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
         names.sort();
@@ -431,14 +465,55 @@ async fn the_older_files_stay_for_a_while() {
         drop(engine);
         let engine = Arc::new(open(dir.path()).await);
         assert!(MessagesProjection::get_message(engine.projection_state(), "ch_general", "later").unwrap().is_some());
-        assert!(!engine.forget_older_files(Duration::from_secs(3600)).await.unwrap(), "they are too new");
-        assert_eq!(files(&dir.path().join(KEPT)), before);
-        assert!(engine.forget_older_files(Duration::ZERO).await.unwrap());
+        // It looks every hour. Hours do not count, only days, and the next start knows them.
+        for day in 1..DAYS_KEPT as i64 {
+            for _hour in 0..2 {
+                assert_eq!(engine.forget_older_files_on(day).await.unwrap(), OlderFiles::Later, "day {day}");
+            }
+        }
+        assert_eq!(kept(dir.path()), before);
+        drop(engine);
+        let engine = Arc::new(open(dir.path()).await);
+        assert_eq!(engine.forget_older_files_on(1).await.unwrap(), OlderFiles::Later);
+        // It does not have to be a later one: the clock may have been wrong before.
+        assert_eq!(engine.forget_older_files_on(0).await.unwrap(), OlderFiles::Deleted);
         assert!(!dir.path().join(KEPT).exists());
-        assert!(!engine.forget_older_files(Duration::ZERO).await.unwrap(), "there are none any more");
+        assert_eq!(engine.forget_older_files().await.unwrap(), OlderFiles::None);
         drop(engine);
         assert_eq!(open(dir.path()).await.applied_commit_seq(), WRITTEN + 1);
     }
+}
+
+/// Somebody put a backup there, or something of their own.
+#[tokio::test]
+async fn only_the_files_this_database_was_made_from_are_deleted() {
+    let note = |dir: &tempfile::TempDir| dir.path().join(KEPT).join(folder::NOTE);
+    let changes: [(&str, fn(PathBuf)); 3] = [
+        ("without a note", |note| std::fs::remove_file(note).unwrap()),
+        ("with the note of another move", |note| {
+            let text = std::fs::read_to_string(&note).unwrap();
+            let (rest, _) = text.trim_end().rsplit_once(' ').unwrap();
+            std::fs::write(note, format!("{rest} 1\n")).unwrap();
+        }),
+        ("with an empty note", |note| std::fs::write(note, "").unwrap()),
+    ];
+    for (what, change) in changes {
+        let dir = old("stopped");
+        let engine = Arc::new(open(dir.path()).await);
+        change(note(&dir));
+        let said = why(forget(&engine).await.unwrap());
+        assert!(said.contains("does not say that this database was made from them"), "{what}: {said}");
+        assert!(segment(&dir.path().join(KEPT), "ch_general").is_file(), "{what}");
+    }
+
+    let dir = old("stopped");
+    let engine = Arc::new(open(dir.path()).await);
+    let own = dir.path().join(KEPT).join("my backup/streams");
+    std::fs::create_dir_all(&own).unwrap();
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    assert!(own.is_dir());
+    assert_eq!(std::fs::read_dir(dir.path().join(KEPT)).unwrap().count(), 1);
+    assert_eq!(engine.forget_older_files().await.unwrap(), OlderFiles::None);
 }
 
 /// For a server that has to go back to the older version with what was written
@@ -460,6 +535,11 @@ async fn the_older_version_can_have_everything_back() {
         drop(engine);
 
         let before = files(dir.path());
+        // The server deletes some folders there by itself.
+        for (place, says) in [(KEPT, "choose a place outside of"), ("not/there", "there is no folder for it")] {
+            let refused = older_files_from_database(dir.path(), &dir.path().join(place)).unwrap_err().to_string();
+            assert!(refused.contains(says), "{refused}");
+        }
         assert_eq!(older_files_from_database(dir.path(), &target).unwrap(), WRITTEN + 1);
         assert_eq!(files(dir.path()), before, "{name}: the database stays as it was");
         let written: Vec<_> = files(&target).into_keys().collect();
@@ -477,6 +557,28 @@ async fn the_older_version_can_have_everything_back() {
         assert_same(&rows(engine.projection_state()), &expected, name);
         assert_eq!(send(&engine, "after that").await.unwrap(), WRITTEN + 2);
     }
+}
+
+/// The rows of a module go back too, and they are compared like all others.
+#[tokio::test]
+async fn what_a_module_keeps_goes_back_too() {
+    let dir = old("stopped");
+    let tally = DomainModule { id: "tally", version: 1, event_types: &["tally.added"], projection: Arc::new(Tally) };
+    drop(WabiDbEngine::open_with_modules(config(dir.path()), "node-1".into(), vec![tally]).await.unwrap());
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("older");
+    crate::inspect::older_files_from_database(dir.path(), &target).unwrap();
+
+    let snapshot = target.join(SNAPSHOT);
+    assert_eq!(snapshot::read_header(&snapshot).unwrap().unwrap().domains, [("tally".to_owned(), 1)].into());
+    let state = store::read_only(&store::path_in(dir.path())).unwrap();
+    assert_eq!(tables_differ(&state, &snapshot, |_| true).unwrap(), None);
+    change_snapshot(&target, |json| {
+        let tables = json["indexes"].as_array_mut().unwrap();
+        let of_the_module = |table: &&mut serde_json::Value| table[0].as_str().unwrap().ends_with("totals");
+        tables.iter_mut().find(of_the_module).unwrap()[1][0]["value"] = "00".into();
+    });
+    assert!(tables_differ(&state, &snapshot, |_| true).unwrap().is_some());
 }
 
 /// What a restore asks before the first start on an older folder.
@@ -518,7 +620,7 @@ async fn a_folder_can_be_looked_at_without_moving_it() {
 async fn a_new_server_has_no_older_files() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Arc::new(open(dir.path()).await);
-    assert!(!engine.forget_older_files(Duration::ZERO).await.unwrap());
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::None);
     assert!(!dir.path().join(KEPT).exists());
     assert!(dir.path().join("projections").is_file(), "an older version does not begin beside the database");
 }
@@ -548,6 +650,8 @@ async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
         for cut in before..=disk.fsyncs() {
             let left = disk.after_power_cut(cut);
             let what = format!("{folder}, {}", disk.moment(cut));
+            let some_are_away = !folder::in_the_way(left.path()).is_empty();
+            assert!(!some_are_away || folder::note(left.path()).is_some(), "{what}: nobody knows what these are");
             let engine = match WabiDbEngine::open(config(left.path())).await {
                 Ok(engine) => engine,
                 Err(error) => panic!("{what}: {error}"),
@@ -555,11 +659,37 @@ async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
             assert_same(&rows(engine.projection_state()), &expected, &what);
             assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{what}");
             assert!(!left.path().join("streams").exists() && !left.path().join("global").exists(), "{what}");
-            let kept = files(&left.path().join(KEPT));
+            let kept = kept(left.path());
             assert!(older_files.iter().all(|(path, bytes)| kept.get(path) == Some(bytes)), "{what}: {:?}", kept.keys());
             drop(engine);
-            assert_eq!(open(left.path()).await.applied_commit_seq(), WRITTEN + 1, "{what}");
+            let engine = Arc::new(open(left.path()).await);
+            assert_eq!(engine.applied_commit_seq(), WRITTEN + 1, "{what}");
+            assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{what}");
+            assert!(!left.path().join(KEPT).exists(), "{what}");
         }
+    }
+}
+
+/// The power goes while the older files are deleted. The next start goes on with it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_power_cut_while_the_older_files_are_deleted_leaves_none_for_good() {
+    let disk = FakeDisk::new();
+    copy(&fixture("before_sqlite/stopped"), disk.path());
+    disk.save_everything();
+    let engine = Arc::new(open(disk.path()).await);
+    let before = disk.fsyncs();
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    let after = disk.fsyncs();
+    drop(engine);
+    for cut in before..=after {
+        let left = disk.after_power_cut(cut);
+        let what = disk.moment(cut);
+        let engine = Arc::new(open(left.path()).await);
+        assert_same(&rows(engine.projection_state()), &expected(), &what);
+        let said = forget(&engine).await.unwrap();
+        assert!(matches!(said, OlderFiles::Deleted | OlderFiles::None), "{what}: {said:?}");
+        assert!(!left.path().join(KEPT).exists(), "{what}");
     }
 }
 
@@ -640,10 +770,12 @@ async fn the_log_of_another_database_stays_out_of_the_new_one() {
         assert_same(&rows(engine.projection_state()), &expected(), folder);
         assert_eq!(crate::inspect::problems(dir.path()).unwrap(), Vec::<String>::new(), "{folder}");
         assert!(std::fs::read(dir.path().join(KEPT).join("wabi.sqlite3-wal")).unwrap() == log, "{folder}: it is kept");
+        assert_eq!(forget(&Arc::new(engine)).await.unwrap(), OlderFiles::Deleted, "{folder}");
+        assert!(!dir.path().join(KEPT).exists(), "{folder}: it goes with the older files");
     }
 }
 
-/// A database that turned out to be damaged, a week after the move: the older
+/// A database that turned out to be damaged, some days after the move: the older
 /// files are the only other copy.
 #[tokio::test]
 async fn the_older_files_stay_when_the_database_is_damaged() {
@@ -658,17 +790,17 @@ async fn the_older_files_stay_when_the_database_is_damaged() {
     bytes[(page as usize - 1) * 4096..page as usize * 4096].fill(0xA5);
     std::fs::write(&database, bytes).unwrap();
     let engine = Arc::new(open(dir.path()).await);
-    let error = engine.forget_older_files(Duration::ZERO).await.unwrap_err();
-    assert!(matches!(error, WabiError::Database { fault: DatabaseFault::Damaged, .. }), "{error}");
+    let said = why(forget(&engine).await.unwrap());
+    assert!(said.contains("the database is damaged"), "{said}");
     assert!(!engine.is_healthy());
-    assert!(!engine.forget_older_files(Duration::ZERO).await.unwrap());
-    assert_eq!(files(&dir.path().join(KEPT)), files(&fixture("before_sqlite/stopped")));
+    assert_eq!(engine.forget_older_files().await.unwrap(), OlderFiles::Later);
+    assert_eq!(kept(dir.path()), files(&fixture("before_sqlite/stopped")));
 }
 
-/// Nothing is wrong with the file, but a page of the wiki in it cannot be read.
-/// When it was so before the move already, the older files are no help.
+/// Nothing is wrong with the file, but a page of the wiki in it cannot be read. Also when
+/// it was so before the move already: a later version may read it, there or here.
 #[tokio::test]
-async fn the_older_files_stay_when_a_row_cannot_be_read_any_more() {
+async fn the_older_files_stay_when_a_row_cannot_be_read() {
     const NONSENSE: &str = "UPDATE wiki_pages SET v = x'00' WHERE rowid = (SELECT min(rowid) FROM wiki_pages)";
     let dir = old("stopped");
     drop(open(dir.path()).await);
@@ -676,27 +808,16 @@ async fn the_older_files_stay_when_a_row_cannot_be_read_any_more() {
     assert_eq!(sql.execute(NONSENSE, []).unwrap(), 1);
     drop(sql);
     let engine = Arc::new(open(dir.path()).await);
-    let error = engine.forget_older_files(Duration::ZERO).await.unwrap_err().to_string();
-    assert!(error.contains("1 rows cannot be read any more"), "{error}");
+    let said = why(forget(&engine).await.unwrap());
+    assert!(said.contains("1 row(s) of the database cannot be read, the first ones in wiki_pages"), "{said}");
     assert!(engine.is_healthy());
-    assert_eq!(files(&dir.path().join(KEPT)), files(&fixture("before_sqlite/stopped")));
+    assert_eq!(kept(dir.path()), files(&fixture("before_sqlite/stopped")));
 
     let dir = old("stopped");
     change_snapshot(dir.path(), |json| rows_of(json, "wiki_pages")[0]["value"] = "00".into());
     let engine = Arc::new(open(dir.path()).await);
     assert_eq!(crate::inspect::unreadable(dir.path()).unwrap().len(), 1);
-    assert!(engine.forget_older_files(Duration::ZERO).await.unwrap());
-
-    // As many as before, but not the same one.
-    let dir = old("stopped");
-    change_snapshot(dir.path(), |json| rows_of(json, "wiki_pages")[0]["value"] = "00".into());
-    drop(open(dir.path()).await);
-    let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
-    assert_eq!(sql.execute("DELETE FROM wiki_pages WHERE v = x'00'", []).unwrap(), 1);
-    assert_eq!(sql.execute(NONSENSE, []).unwrap(), 1);
-    drop(sql);
-    let error = Arc::new(open(dir.path()).await).forget_older_files(Duration::ZERO).await.unwrap_err().to_string();
-    assert!(error.contains("1 rows cannot be read any more"), "{error}");
+    assert!(why(forget(&engine).await.unwrap()).contains("cannot be read"));
 }
 
 /// They belong to somebody else, or the disk does not let go of them.
@@ -721,10 +842,14 @@ async fn older_files_that_cannot_be_moved_are_named() {
 
 #[tokio::test]
 async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
-    /// The folder, what is wrong with it, how that is made, and what the
-    /// operator is told.
-    type Case = (&'static str, &'static str, Change, &'static str);
-    let cases: [Case; 20] = [
+    /// The folder, what is wrong with it, how that is made, and what the operator is
+    /// told: what is wrong, and what helps. The older version does not notice when a part
+    /// of the folder is missing. It starts, and the messages are gone.
+    type Case = (&'static str, &'static str, Change, &'static str, &'static str);
+    const A_BACKUP: &str = "Put the complete folder back from a backup";
+    const THE_INDEX: &str = "Put the complete folder global/commit-index here";
+    const THE_OLDER_VERSION: &str = "Start the older version once more";
+    let cases: [Case; 25] = [
         // A copy that broke off, and the tables that would know better are not there.
         (
             "cut_off",
@@ -734,6 +859,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 std::fs::remove_file(index(folder, 1)).unwrap();
             },
             "global/commit-index/00000001.widx is missing, and later files are there",
+            THE_INDEX,
         ),
         (
             "cut_off",
@@ -743,25 +869,69 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 cut(&index(folder, 3), 5);
             },
             "had 11 entries and has 5",
+            THE_INDEX,
+        ),
+        // More than a power cut can have kept from the index.
+        (
+            "cut_off",
+            "the first file of the index is empty",
+            |folder| {
+                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                std::fs::write(index(folder, 0), "").unwrap();
+            },
+            "it does not name 36 changes from 1 to 36",
+            THE_INDEX,
+        ),
+        (
+            "cut_off",
+            "a file of the index was cut off, and did not say how much was in it",
+            |folder| {
+                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                cut(&index(folder, 0), 3);
+                forget_count(&index(folder, 0));
+            },
+            "it does not name 33 changes from 4 to 36",
+            THE_INDEX,
+        ),
+        (
+            "cut_off",
+            "the index ends early",
+            |folder| {
+                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                cut(&index(folder, 0), 20);
+                forget_count(&index(folder, 0));
+                (1..4).for_each(|number| std::fs::remove_file(index(folder, number)).unwrap());
+            },
+            "it does not name 43 changes from 21 to 63",
+            THE_INDEX,
         ),
         (
             "cut_off",
             "an event is missing",
             |folder| std::fs::remove_file(segment(folder, "ch_general")).unwrap(),
             "one of its events is missing",
+            THE_OLDER_VERSION,
         ),
-        ("cut_off", "an event is damaged", |folder| damage(segment(folder, "ch_general")), "one of its events"),
+        (
+            "cut_off",
+            "an event is damaged",
+            |folder| damage(segment(folder, "ch_general")),
+            "one of its events",
+            THE_OLDER_VERSION,
+        ),
         (
             "cut_off",
             "the index is damaged",
             |folder| damage(folder.join("global/commit-index/00000000.widx")),
             "is damaged",
+            A_BACKUP,
         ),
         (
             "cut_off",
             "the log lost its beginning",
             |folder| std::fs::write(folder.join("global/incomplete-log.json"), r#"{"incomplete_below": 9}"#).unwrap(),
             "the changes up to 9 are missing",
+            THE_OLDER_VERSION,
         ),
         (
             "cut_off",
@@ -773,6 +943,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 std::fs::write(path, manifest.to_string()).unwrap();
             },
             "its log began with change 0, and now begins with change 1",
+            A_BACKUP,
         ),
         (
             "cut_off",
@@ -782,12 +953,14 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 change_snapshot(folder, |json| json["watermark"] = (WRITTEN + 5).into());
             },
             "its log ends with change 63, but there were 68",
+            A_BACKUP,
         ),
         (
             "cut_off",
             "the list of changes to leave out cannot be read",
             |folder| std::fs::write(folder.join("global/quarantine.json"), "[4]").unwrap(),
             "quarantine.json",
+            A_BACKUP,
         ),
         (
             "stopped",
@@ -797,18 +970,21 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 std::fs::write(folder.join(SNAPSHOT), &text[..text.len() / 2]).unwrap();
             },
             "snapshot.json: it cannot be read",
+            A_BACKUP,
         ),
         (
             "stopped",
             "the saved tables do not say which change was their last",
             |folder| change_snapshot(folder, |json| drop(json.as_object_mut().unwrap().remove("watermark"))),
             "missing field `watermark`",
+            A_BACKUP,
         ),
         (
             "stopped",
             "records of a module this version does not have",
             |folder| change_snapshot(folder, |json| json["domains"] = serde_json::json!({"tally": 1})),
             "the module \"tally\", which this build does not have",
+            "Start a build that has it",
         ),
         (
             "stopped",
@@ -820,18 +996,21 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 });
             },
             "it holds mutes from a version that did not know them yet",
+            THE_OLDER_VERSION,
         ),
         (
             "stopped",
             "a number that cannot be",
             |folder| std::fs::write(folder.join(folder::MANIFEST), r#"{"highest_commit_seq": 9223372036854775807}"#).unwrap(),
             "which cannot be",
+            A_BACKUP,
         ),
         (
             "stopped",
             "the place for the older files is taken",
             |folder| std::fs::create_dir_all(folder.join(KEPT).join("streams")).unwrap(),
             "still holds files from an earlier move (streams)",
+            "move them somewhere else",
         ),
         (
             "cut_off",
@@ -842,12 +1021,14 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 std::fs::remove_file(folder.join(folder::MANIFEST)).unwrap();
             },
             "a part of the folder is missing",
+            A_BACKUP,
         ),
         (
             "stopped",
             "only the manifest is left",
             only_the_manifest,
             "a part of the folder is missing",
+            A_BACKUP,
         ),
         (
             "stopped",
@@ -857,6 +1038,27 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 std::fs::write(folder.join(folder::MANIFEST), "{").unwrap();
             },
             "a part of the folder is missing",
+            A_BACKUP,
+        ),
+        (
+            "stopped",
+            "only the manifest of a first run is left, which says that there was no change",
+            |folder| {
+                only_the_manifest(folder);
+                std::fs::write(folder.join(folder::MANIFEST), r#"{"highest_commit_seq": 0}"#).unwrap();
+            },
+            "a part of the folder is missing",
+            "delete storage-manifest.json and start again",
+        ),
+        (
+            "stopped",
+            "only a manifest that says nothing is left",
+            |folder| {
+                only_the_manifest(folder);
+                std::fs::write(folder.join(folder::MANIFEST), "{}").unwrap();
+            },
+            "a part of the folder is missing",
+            "delete storage-manifest.json and start again",
         ),
         (
             "stopped",
@@ -867,21 +1069,23 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 std::fs::write(folder.join(folder::MANIFEST), "").unwrap();
             },
             "a part of the folder is missing",
+            A_BACKUP,
         ),
         (
             "stopped",
             "the older files have no place to go",
             |folder| std::fs::write(folder.join(KEPT), "a note").unwrap(),
             "before-sqlite is not a folder",
+            "move it away",
         ),
     ];
-    for (folder, what, change, says) in cases {
+    for (folder, what, change, says, advice) in cases {
         let dir = old(folder);
         change(dir.path());
         let before = files(dir.path());
         let error = WabiDbEngine::open(config(dir.path())).await.expect_err(what).to_string();
         assert!(error.contains(says), "{what}: {error}");
-        assert!(error.contains("Nothing was changed"), "{what}: {error}");
+        assert!(error.contains(advice) && error.contains("Nothing was changed"), "{what}: {error}");
         assert_eq!(files(dir.path()), before, "{what}");
     }
 }
@@ -947,7 +1151,7 @@ async fn the_database_belongs_to_its_key_from_the_first_moment() {
             modules: &[],
             handlers: &handlers,
         };
-        assert_eq!(run(&start).unwrap(), None);
+        run(&start).unwrap();
         let mut other = config(dir.path());
         other.root_key = [7; 32];
         let refused = WabiDbEngine::open(other).await;
@@ -1038,29 +1242,96 @@ async fn a_number_that_was_used_is_not_used_again() {
     std::fs::write(dir.path().join(folder::MANIFEST), r#"{"highest_commit_seq": 500}"#).unwrap();
     let engine = open(dir.path()).await;
     assert_eq!(send(&engine, "the next one").await.unwrap(), 501);
-    let told = engine.perhaps_lost().unwrap().to_owned();
-    assert!(told.contains("end with change 63, but it had begun changes up to 500"), "{told}");
-    drop(engine);
-    assert_eq!(open(dir.path()).await.perhaps_lost(), None, "it is told once");
+    let told = why(Arc::new(engine).forget_older_files().await.unwrap());
+    assert!(told.contains("they end with change 63, but numbers up to 500 were given"), "{told}");
 }
 
-/// The last file of the index is missing, and no table knows how much there was. The
-/// events of these changes are there. They can also be from changes that were never
-/// finished, so the server starts, and says it. The older files stay until somebody
-/// deletes them who knows.
+/// The index does not name some changes, but their events are there. They can be from
+/// changes that a power cut kept from being saved, so the server starts. It says so at every
+/// start, and the older files stay until somebody deletes them who knows.
 #[tokio::test]
-async fn the_end_of_the_index_does_not_go_missing_without_a_word() {
+async fn changes_do_not_go_missing_without_a_word() {
+    let cases: [(&str, Change, &str); 6] = [
+        ("the last file of the index is missing", |folder| std::fs::remove_file(index(folder, 3)).unwrap(), "12 change(s) from 52 to 63"),
+        ("a file in the middle is empty", |folder| std::fs::write(index(folder, 1), "").unwrap(), "12 change(s) from 37 to 48"),
+        ("a file in the middle has half a header", |folder| std::fs::write(index(folder, 1), b"WIDX\x01\0\0\0").unwrap(), "12 change(s) from 37 to 48"),
+        (
+            "a file in the middle was cut off, and did not say how much was in it",
+            |folder| {
+                cut(&index(folder, 0), 30);
+                forget_count(&index(folder, 0));
+            },
+            "6 change(s) from 31 to 36",
+        ),
+        (
+            "the last file was cut off, and an event in front of another one is damaged",
+            |folder| {
+                cut(&index(folder, 3), 5);
+                forget_count(&index(folder, 3));
+                // This file holds the events of the changes 57 and 58.
+                let events = folder.join("streams/other/ch_general/events/00000002.wseg");
+                let mut bytes = std::fs::read(&events).unwrap();
+                bytes[40] ^= 0xff;
+                std::fs::write(events, bytes).unwrap();
+            },
+            "6 change(s) from 58 to 63",
+        ),
+        (
+            "one stream cannot be read",
+            |folder| {
+                std::fs::create_dir(folder.join("streams/channel/ch_2/events/00000009.wseg")).unwrap();
+                std::fs::remove_file(index(folder, 3)).unwrap();
+            },
+            "12 change(s) from 52 to 63, and not all of them can be read",
+        ),
+    ];
+    for (what, change, says) in cases {
+        let dir = old("cut_off");
+        std::fs::remove_dir_all(dir.path().join("projections")).unwrap();
+        change(dir.path());
+        let engine = Arc::new(open(dir.path()).await);
+        let told = why(engine.forget_older_files().await.unwrap());
+        assert!(told.contains(says), "{what}: {told}");
+        let note = std::fs::read_to_string(dir.path().join(KEPT).join(folder::NOTE)).unwrap();
+        assert!(note.contains(told.split_once(": ").unwrap().1), "{what}: {note}");
+        assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{what}: no number is used twice");
+        drop(engine);
+        let engine = Arc::new(open(dir.path()).await);
+        assert_eq!(why(forget(&engine).await.unwrap()), told, "{what}: at every start");
+        assert!(segment(&dir.path().join(KEPT), "ch_general").is_file(), "{what}");
+    }
+}
+
+/// A change that failed before it was saved can have left events. Its number is missing in
+/// the middle of a file, and nothing is wrong.
+#[tokio::test]
+async fn a_change_that_failed_is_no_reason_for_doubt() {
     let dir = old("cut_off");
-    std::fs::remove_dir_all(dir.path().join("projections")).unwrap();
-    std::fs::remove_file(index(dir.path(), 3)).unwrap();
+    let index = index(dir.path(), 0);
+    let bytes = std::fs::read(&index).unwrap();
+    let whole = bytes.len();
+    cut(&index, 9);
+    let from = std::fs::metadata(&index).unwrap().len() as usize;
+    std::fs::write(&index, &bytes).unwrap();
+    cut(&index, 10);
+    let to = std::fs::metadata(&index).unwrap().len() as usize;
+    std::fs::write(&index, [&bytes[..from], &bytes[to..whole]].concat()).unwrap();
+    forget_count(&index);
     let engine = Arc::new(open(dir.path()).await);
-    let told = engine.perhaps_lost().unwrap().to_owned();
-    assert!(told.contains("end with change 51, but it had begun changes up to 63"), "{told}");
-    assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1);
-    let error = engine.forget_older_files(Duration::ZERO).await.unwrap_err().to_string();
-    assert!(error.contains("up to 12 changes may have been missing"), "{error}");
-    assert!(engine.is_healthy());
-    assert!(segment(&dir.path().join(KEPT), "ch_general").is_file());
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+}
+
+/// The older version starts on a folder whose index is not complete, and goes on without
+/// the changes that are missing. Then it says itself that nothing is missing. The one who
+/// was asked to do that ([`log_is_whole`]) gets on, and is reminded of it.
+#[tokio::test]
+async fn an_index_that_is_not_complete_is_no_dead_end() {
+    let dir = old("stopped");
+    std::fs::remove_file(index(dir.path(), 1)).unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "the saved tables have everything");
+    let told = why(engine.forget_older_files().await.unwrap());
+    assert!(told.contains("00000001.widx is missing") && told.contains("does not name 12 change(s) from 37 to 48"), "{told}");
 }
 
 /// A copy that was made to look at it, or as a backup, may not write. Its data

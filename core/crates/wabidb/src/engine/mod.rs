@@ -21,6 +21,7 @@ use crate::command::{CommandCommit, CommandOutcome, EventToWrite};
 use crate::domain_modules::{self, DomainEvent, DomainModule, DomainReader};
 use crate::error::{Result, WabiError};
 use crate::fingerprint::root_key_name;
+pub use crate::import::OlderFiles;
 use crate::import;
 use crate::storage::fsync::fsync_dir;
 use crate::store::writer::{Job, Work};
@@ -99,7 +100,6 @@ pub struct WabiDbEngine {
     /// The fence is also in a file, so the next start sees it too.
     durable_fence: AtomicBool,
     domain_modules: Vec<DomainModule>,
-    perhaps_lost: Option<String>,
     /// Taken as long as there is a [`TemporaryCopy`].
     copies: Arc<Semaphore>,
 }
@@ -154,11 +154,11 @@ impl WabiDbEngine {
 
         // Not on a thread that serves others: this can bring over the data of an
         // older version.
-        let (database, domain_modules, perhaps_lost) = tokio::task::spawn_blocking({
+        let (database, domain_modules) = tokio::task::spawn_blocking({
             let (fence, node_id) = (Arc::clone(&fence), local_node_id.clone());
-            move || -> Result<(Running, Vec<DomainModule>, Option<String>)> {
+            move || -> Result<(Running, Vec<DomainModule>)> {
                 delete_old_copies(&config.data_dir);
-                let perhaps_lost = import::run(&import::Start {
+                import::run(&import::Start {
                     data_dir: &config.data_dir,
                     root_key: &root_key,
                     accept_unmatched_root_key: config.accept_unmatched_root_key,
@@ -173,7 +173,7 @@ impl WabiDbEngine {
                     opened.change(saved, |state| domain_modules::bring_up_to_date(state, &modules))?;
                 }
                 let newest = above_numbers_in_use(saved, &config.numbers_in_use);
-                Ok((opened.run(handlers, node_id, fence, process_lock, newest)?, modules, perhaps_lost))
+                Ok((opened.run(handlers, node_id, fence, process_lock, newest)?, modules))
             }
         })
         .await??;
@@ -187,15 +187,8 @@ impl WabiDbEngine {
             fence,
             durable_fence: AtomicBool::new(durable_fence),
             domain_modules,
-            perhaps_lost,
             copies: Arc::new(Semaphore::new(1)),
         })
-    }
-
-    /// This start brought over the data of an older version, and that version had
-    /// begun changes that are in none of its files. For the operator.
-    pub fn perhaps_lost(&self) -> Option<&str> {
-        self.perhaps_lost.as_deref()
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -450,21 +443,39 @@ impl WabiDbEngine {
         .await?
     }
 
+    /// The most room that a [`TemporaryCopy`] can take on the disk with the data, in bytes.
+    pub fn size_of_a_copy(&self) -> Result<u64> {
+        let database = store::path_in(&self.data_dir);
+        let in_the_log = match std::fs::metadata(store::log_of(&database)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            found => found?.len(),
+        };
+        Ok(std::fs::metadata(&database)?.len() + in_the_log)
+    }
+
     /// Not as long as an earlier [`TemporaryCopy`] is there. One that nobody waits
     /// for any more is made to the end all the same.
     pub fn can_make_a_temporary_copy(&self) -> bool {
         self.copies.available_permits() > 0
     }
 
-    /// Delete the files of a version from before SQLite, when their data moved into
-    /// the database longer ago than `after`. Returns whether that happened now. They
-    /// stay when anything is wrong with the database.
-    pub async fn forget_older_files(self: &Arc<Self>, after: std::time::Duration) -> Result<bool> {
-        if !self.is_healthy() {
-            return Ok(false);
+    /// Delete the files of a version from before SQLite once the server has run on ten
+    /// different days since their data moved into the database. To be called every hour or
+    /// so. They stay when anything is in doubt, and then only the operator can delete them.
+    pub async fn forget_older_files(self: &Arc<Self>) -> Result<OlderFiles> {
+        self.forget_older_files_on(import::today()).await
+    }
+
+    pub(crate) async fn forget_older_files_on(self: &Arc<Self>, day: i64) -> Result<OlderFiles> {
+        if !import::has_kept_files(&self.data_dir) {
+            return Ok(OlderFiles::None);
         }
+        if !self.is_healthy() {
+            return Ok(OlderFiles::Later);
+        }
+        self.change_tables(move |state| state.write(|sql| import::note_day(sql, day))).await?;
         let engine = Arc::clone(self);
-        tokio::task::spawn_blocking(move || import::forget(&engine.data_dir, engine.projection_state(), after)).await?
+        tokio::task::spawn_blocking(move || import::forget(&engine.data_dir, engine.projection_state())).await?
     }
 
     #[cfg(test)]
@@ -529,14 +540,23 @@ impl Drop for TemporaryCopy {
     }
 }
 
-/// Copies that a server left when it was stopped in the middle of a backup.
+/// Copies that a server left when it was stopped in the middle of a backup. Anything
+/// else in that folder is somebody's own, and stays.
 fn delete_old_copies(data_dir: &Path) {
-    match std::fs::remove_dir_all(data_dir.join(COPIES)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            tracing::warn!("copies of the database from an earlier backup could not be deleted: {error}");
+    let folder = data_dir.join(COPIES);
+    let Ok(entries) = std::fs::read_dir(&folder) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let number = name.to_str().and_then(|name| name.split_once(".sqlite3")).map(|(number, _)| number);
+        if !number.is_some_and(|number| number.len() == 32 && number.bytes().all(|digit| digit.is_ascii_hexdigit())) {
+            continue;
         }
-        _ => {}
+        if let Err(error) = std::fs::remove_file(entry.path()) {
+            tracing::warn!("a copy of the database from an earlier backup could not be deleted: {error}");
+        }
     }
+    // It goes when it is empty.
+    let _ = std::fs::remove_dir(folder);
 }
 
 impl Drop for WabiDbEngine {
