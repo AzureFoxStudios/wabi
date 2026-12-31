@@ -508,7 +508,9 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	// a || in code is code.
 	const { text: withoutChips, chips } = takeChips(text, entities);
 	const { text: withoutCode, code } = takeCode(withoutChips);
-	const { text: plain, math } = takeMath(withoutCode);
+	const { text: withoutMath, math } = takeMath(withoutCode);
+	// A ` that begins no code finds no partner in Markdown either.
+	const plain = putBack(code.filter(({ original }) => original === '`').map(({ token }) => ({ token, original: '\\`' })))(withoutMath);
 	const codeBack = putBack(code);
 	const asTyped = putBack([...chips, ...code, ...math]);
 
