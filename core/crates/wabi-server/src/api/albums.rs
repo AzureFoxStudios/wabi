@@ -573,7 +573,7 @@ async fn set_item_words(
             crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
             let words = Words { names: vec![name], body: caption.unwrap_or("") };
             let before = Words { names: vec![&item.name], body: item.caption.as_deref().unwrap_or("") };
-            writing_limits::admit_entry(&state, auth.user_id, words, "", Some(before)).await?;
+            writing_limits::admit_entry(&state, auth.user_id, words, &item.url, Some(before)).await?;
             if !state.wdb.set_album_item_words(&album_id, &item_id, name, caption, auth.user_id as u64).await? {
                 return Err(gone());
             }

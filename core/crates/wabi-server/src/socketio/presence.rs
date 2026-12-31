@@ -513,7 +513,19 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     let status_message = updates.status_message.clone().or(current.status_message);
     let has_user_patch = updates.username.is_some() || updates.color.is_some() || updates.profile_picture.is_some()
         || updates.username_font.is_some() || updates.bio.is_some() || updates.status_message.is_some();
+    let refuse = |error: AppError, otherwise: &str| match error {
+        AppError::TooMuch { code, message, .. } => {
+            let _ = socket.emit("profile-update-failed", &json!({
+                "code": code, "reason": message, "profileRequestId": request_id,
+            }));
+        }
+        _ => fail(otherwise),
+    };
     if has_user_patch {
+        if let Err(error) = crate::writing_limits::admit_profile(&state.app, db_user_id).await {
+            refuse(error, "failed to persist profile");
+            return;
+        }
         if updates.username.is_some() {
             state.app.sync_name_rule().await;
         }
@@ -530,7 +542,7 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     if let Some((_, serialized)) = &media_patch {
         if let Err(error) = crate::api::user::store_settings(&state.app, db_user_id, serialized).await {
             warn!("[sio] profile media save failed: {}", error);
-            fail(if has_user_patch {
+            refuse(error, if has_user_patch {
                 "profile fields were saved, but profile media could not be saved; retry the media change"
             } else { "failed to persist profile media" });
             return;

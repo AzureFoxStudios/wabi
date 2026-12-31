@@ -149,6 +149,21 @@ async fn pictures_works_and_incidents_count_with_what_an_account_writes_in_an_ho
         refused(s.call(method, &path, s.anna, body.clone()).await, "too_much_written");
     }
 
+    // A change stores the link once more, also one that is longer than a new one may be.
+    let link = format!("https://example.com/{}", "a".repeat(60_000));
+    let album_id = album.rsplit('/').next().unwrap();
+    let far = s.state.wdb.add_item(album_id, &link, "far", None, None, None, s.anna).await.unwrap();
+    let far_work = s.state.wdb.upload_gallery_work(&gallery, "far", "", &link, "image/png", "art", false, s.anna).await.unwrap();
+    for (path, body) in [
+        (format!("{items}/{far}/words"), json!({"attachmentName": "near", "caption": ""})),
+        (format!("{works}/{far_work}"), json!({"title": "near", "caption": "", "category": "art", "isWip": false})),
+    ] {
+        s.state.writing_budget.pass_an_hour_for_tests();
+        s.state.writing_budget.write_for_tests(s.anna, HOUR - 100_000);
+        fine(s.call("PUT", &path, s.anna, body.clone()).await);
+        refused(s.call("PUT", &path, s.anna, body).await, "too_much_written");
+    }
+
     // An order is known to be long only once it is stored, so the next one is refused.
     s.state.writing_budget.pass_an_hour_for_tests();
     let small = fine(s.call("POST", "/albums", s.anna, json!({"scopeType": "channel", "scopeId": gallery, "name": "Winter"})).await);
@@ -210,7 +225,7 @@ async fn suggestions_count_with_what_documents_take_in() {
 }
 
 #[tokio::test]
-async fn signals_of_a_call_count_with_what_an_account_writes_in_an_hour() {
+async fn signals_of_a_call_have_an_hour_of_their_own() {
     let s = Server::start().await;
     let voice = room(&s, "voice", ChannelKind::Voice).await;
     let id = format!("channel:{voice}");
@@ -225,7 +240,8 @@ async fn signals_of_a_call_count_with_what_an_account_writes_in_an_hour() {
     for n in 0..500 {
         assert_eq!(signal(s.anna, 3_000).await.0, StatusCode::OK, "{n}");
     }
-    s.state.writing_budget.write_for_tests(s.anna, HOUR - 1_500_000 - 100_000);
+    s.state.writing_budget.write_for_tests(s.anna, HOUR);
+    s.state.signal_budget.write_for_tests(s.anna, HOUR - 1_500_000 - 100_000);
     fine(signal(s.anna, 60_000).await);
     refused(signal(s.anna, 60_000).await, "too_much_written");
     fine(signal(s.ben, 60_000).await);
@@ -258,6 +274,15 @@ async fn settings_have_a_longest_length_and_an_hour_of_their_own() {
     ] {
         refused(s.call(method, path, s.anna, body).await, "too_much_written");
     }
+    // Name, bio and status are a record of their own and count with it.
+    let status = json!({"statusMessage": "back at nine"});
+    s.state.settings_budget.pass_an_hour_for_tests();
+    s.state.settings_budget.write_for_tests(s.anna, 50_000_000 - 8_000);
+    fine(s.call("PUT", "/user/settings", s.anna, status.clone()).await);
+    refused(s.call("PUT", "/user/settings", s.anna, status).await, "too_much_written");
+    let mut anna = s.socket(s.anna).await;
+    let (_, answer) = anna.ask("update-profile", json!({"bio": "hello", "requestId": "one"}), &["profile-update-failed", "profile-updated"]).await;
+    assert_eq!((&answer["code"], &answer["profileRequestId"]), (&json!("too_much_written"), &json!("one")), "{answer}");
     // What an account writes elsewhere has nothing to do with it, and an hour later it goes on.
     s.state.settings_budget.pass_an_hour_for_tests();
     s.state.writing_budget.write_for_tests(s.anna, HOUR);

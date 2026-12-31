@@ -7,7 +7,7 @@ import { _ } from './i18n';
  */
 const LIMITS = new Set([
 	'message_too_long', 'encrypted_message_too_long', 'send_too_large',
-	'title_too_long', 'too_many_tags', 'body_too_long', 'caption_too_long', 'link_too_long', 'too_much_written', 'too_many_reviews',
+	'title_too_long', 'too_many_tags', 'body_too_long', 'caption_too_long', 'link_too_long', 'settings_too_long', 'too_much_written', 'too_many_reviews',
 	'file_name_too_long', 'too_many_uploads', 'server_full'
 ]);
 

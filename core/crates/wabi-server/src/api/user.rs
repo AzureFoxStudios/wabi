@@ -608,6 +608,7 @@ async fn update_settings(
         if patch.username.is_some() {
             state.sync_name_rule().await;
         }
+        crate::writing_limits::admit_profile(&state, auth.user_id).await?;
         let renamed = patch.username.clone();
         state.wdb.update_user(auth.user_id as u64, patch).await?;
         if let Some(name) = renamed {

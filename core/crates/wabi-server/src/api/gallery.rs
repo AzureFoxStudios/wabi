@@ -193,7 +193,7 @@ async fn edit_work(
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let words = Words { names: vec![&payload.title, &payload.category], body: &payload.caption };
             let before = Words { names: vec![&existing.title, &existing.category], body: &existing.caption };
-            writing_limits::admit_entry(&state, auth.user_id, words, "", Some(before)).await?;
+            writing_limits::admit_entry(&state, auth.user_id, words, &existing.attachment_url, Some(before)).await?;
             state
                 .wdb
                 .edit_gallery_work(

@@ -36,6 +36,8 @@ const DOCUMENT_BYTES_AN_HOUR: usize = 100_000_000;
 /// app stores it again with each change, so it has an hour of its own.
 const MAX_SETTINGS_BYTES: usize = 256 * 1024;
 const SETTINGS_BYTES_AN_HOUR: usize = 50_000_000;
+/// Name, picture, bio and status of an account are one record, and each has a longest length.
+const PROFILE_BYTES: usize = 5_000;
 /// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
 const LEAST_BYTES: usize = 10_000;
 /// A picture in an album or a signal in a call keeps no old versions, and somebody adds hundreds at once.
@@ -138,15 +140,26 @@ pub async fn admit_entry(state: &AppState, account: i64, words: Words<'_>, link:
     if words.body.chars().count() > before.as_ref().map_or(0, |before| before.body.chars().count()).max(MAX_CAPTION_CHARS) {
         return Err(LONG_CAPTION);
     }
-    if link.chars().count() > MAX_LINK_CHARS {
+    // An edit leaves the link as it is, and stores it once more.
+    if before.is_none() && link.chars().count() > MAX_LINK_CHARS {
         return Err(LONG_LINK);
     }
     count(state, account, words.bytes() + link.len(), LEAST_BYTES_OF_AN_ENTRY)
 }
 
-/// The same for what has its own longest length already, such as a signal in a call.
+/// The same for what has its own longest length already.
 pub async fn admit_bytes(state: &AppState, account: i64, bytes: usize) -> Result<()> {
     if state.is_admin(account).await { Ok(()) } else { count(state, account, bytes, LEAST_BYTES_OF_AN_ENTRY) }
+}
+
+/// A signal in a call has an hour of its own: who wrote a great deal can still be called.
+pub async fn admit_signal(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    let bytes = bytes.max(LEAST_BYTES_OF_AN_ENTRY);
+    if state.is_admin(account).await || state.signal_budget.take(account as u64, bytes, BYTES_AN_HOUR, Instant::now()) {
+        Ok(())
+    } else {
+        Err(ENOUGH)
+    }
 }
 
 /// Ask right before the settings of an account are stored, for admins too: all of them are read
@@ -158,6 +171,15 @@ pub async fn admit_settings(state: &AppState, account: i64, bytes: usize) -> Res
             return Err(LONG_SETTINGS);
         }
     }
+    admit_personal(state, account, bytes).await
+}
+
+/// The same for name, picture, bio and status, which are a record beside the settings.
+pub async fn admit_profile(state: &AppState, account: i64) -> Result<()> {
+    admit_personal(state, account, PROFILE_BYTES).await
+}
+
+async fn admit_personal(state: &AppState, account: i64, bytes: usize) -> Result<()> {
     if !state.settings_budget.take(account as u64, bytes, SETTINGS_BYTES_AN_HOUR, Instant::now()) {
         return Err(ENOUGH);
     }

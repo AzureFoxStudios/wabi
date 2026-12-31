@@ -12209,6 +12209,7 @@
     "body_too_long": "A page or post can have at most 200,000 characters. Divide it into several.",
     "caption_too_long": "A caption, comment or description can have at most 20,000 characters.",
     "link_too_long": "A link can have at most 4,000 characters. Upload the file itself instead.",
+    "settings_too_long": "Your settings take up too much room. Remove a layout or a theme of your own.",
     "too_much_written": "You have written or drawn a great deal in the last hour. Wait a while, then save again.",
     "too_many_reviews": "This room already has marks on 1,000 drawings. It can’t keep more.",
     "file_name_too_long": "A file name can have at most 255 characters. Give the file a shorter one, then send it again.",
