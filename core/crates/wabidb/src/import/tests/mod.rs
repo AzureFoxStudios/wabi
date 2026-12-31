@@ -177,6 +177,21 @@ fn segment(folder: &Path, stream: &str) -> PathBuf {
     folder.join(found.unwrap())
 }
 
+/// A file of the index of the log. The two folders have four, with 36, 12, 3 and 12 entries.
+fn index(folder: &Path, number: u32) -> PathBuf {
+    folder.join(format!("global/commit-index/{number:08}.widx"))
+}
+
+/// Leave only the first entries in a file of the index.
+fn cut(index: &Path, entries: usize) {
+    let bytes = std::fs::read(index).unwrap();
+    let mut end = 16;
+    for _ in 0..entries {
+        end += 8 + u32::from_le_bytes(bytes[end..end + 4].try_into().unwrap()) as usize;
+    }
+    std::fs::write(index, &bytes[..end]).unwrap();
+}
+
 /// Change one byte in the middle of a file.
 fn damage(file: PathBuf) {
     let mut bytes = std::fs::read(&file).unwrap();
@@ -342,7 +357,9 @@ async fn every_record_that_came_over_can_be_read() {
 /// no reason not to start.
 #[tokio::test]
 async fn a_server_that_was_stopped_needs_no_log() {
-    let changes: [(&str, Change); 3] = [
+    let changes: [(&str, Change); 5] = [
+        ("a file of the index is missing", |folder| std::fs::remove_file(index(folder, 1)).unwrap()),
+        ("a file of the index is shorter than it was", |folder| cut(&index(folder, 0), 5)),
         ("without the events", |folder| std::fs::remove_dir_all(folder.join("streams")).unwrap()),
         ("a damaged event", |folder| damage(segment(folder, "ch_general"))),
         ("a log that lost its beginning", |folder| {
@@ -660,7 +677,7 @@ async fn the_older_files_stay_when_a_row_cannot_be_read_any_more() {
     drop(sql);
     let engine = Arc::new(open(dir.path()).await);
     let error = engine.forget_older_files(Duration::ZERO).await.unwrap_err().to_string();
-    assert!(error.contains("1 rows cannot be read") && error.contains("it was 0"), "{error}");
+    assert!(error.contains("1 rows cannot be read any more"), "{error}");
     assert!(engine.is_healthy());
     assert_eq!(files(&dir.path().join(KEPT)), files(&fixture("before_sqlite/stopped")));
 
@@ -669,6 +686,17 @@ async fn the_older_files_stay_when_a_row_cannot_be_read_any_more() {
     let engine = Arc::new(open(dir.path()).await);
     assert_eq!(crate::inspect::unreadable(dir.path()).unwrap().len(), 1);
     assert!(engine.forget_older_files(Duration::ZERO).await.unwrap());
+
+    // As many as before, but not the same one.
+    let dir = old("stopped");
+    change_snapshot(dir.path(), |json| rows_of(json, "wiki_pages")[0]["value"] = "00".into());
+    drop(open(dir.path()).await);
+    let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+    assert_eq!(sql.execute("DELETE FROM wiki_pages WHERE v = x'00'", []).unwrap(), 1);
+    assert_eq!(sql.execute(NONSENSE, []).unwrap(), 1);
+    drop(sql);
+    let error = Arc::new(open(dir.path()).await).forget_older_files(Duration::ZERO).await.unwrap_err().to_string();
+    assert!(error.contains("1 rows cannot be read any more"), "{error}");
 }
 
 /// They belong to somebody else, or the disk does not let go of them.
@@ -696,7 +724,26 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
     /// The folder, what is wrong with it, how that is made, and what the
     /// operator is told.
     type Case = (&'static str, &'static str, Change, &'static str);
-    let cases: [Case; 18] = [
+    let cases: [Case; 20] = [
+        // A copy that broke off, and the tables that would know better are not there.
+        (
+            "cut_off",
+            "a file of the index is missing",
+            |folder| {
+                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                std::fs::remove_file(index(folder, 1)).unwrap();
+            },
+            "global/commit-index/00000001.widx is missing, and later files are there",
+        ),
+        (
+            "cut_off",
+            "a file of the index is shorter than it was",
+            |folder| {
+                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                cut(&index(folder, 3), 5);
+            },
+            "had 11 entries and has 5",
+        ),
         (
             "cut_off",
             "an event is missing",
@@ -995,6 +1042,25 @@ async fn a_number_that_was_used_is_not_used_again() {
     assert!(told.contains("end with change 63, but it had begun changes up to 500"), "{told}");
     drop(engine);
     assert_eq!(open(dir.path()).await.perhaps_lost(), None, "it is told once");
+}
+
+/// The last file of the index is missing, and no table knows how much there was. The
+/// events of these changes are there. They can also be from changes that were never
+/// finished, so the server starts, and says it. The older files stay until somebody
+/// deletes them who knows.
+#[tokio::test]
+async fn the_end_of_the_index_does_not_go_missing_without_a_word() {
+    let dir = old("cut_off");
+    std::fs::remove_dir_all(dir.path().join("projections")).unwrap();
+    std::fs::remove_file(index(dir.path(), 3)).unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    let told = engine.perhaps_lost().unwrap().to_owned();
+    assert!(told.contains("end with change 51, but it had begun changes up to 63"), "{told}");
+    assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1);
+    let error = engine.forget_older_files(Duration::ZERO).await.unwrap_err().to_string();
+    assert!(error.contains("up to 12 changes may have been missing"), "{error}");
+    assert!(engine.is_healthy());
+    assert!(segment(&dir.path().join(KEPT), "ch_general").is_file());
 }
 
 /// A copy that was made to look at it, or as a backup, may not write. Its data

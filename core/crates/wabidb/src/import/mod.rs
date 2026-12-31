@@ -57,7 +57,9 @@ const UNFINISHED: &str = "wabi.sqlite3.new";
 /// the older files are out of the way.
 const IMPORTED_AT: &str = "imported_at";
 const IMPORTED_LOG: &str = "imported_log";
-const UNREADABLE: &str = "imported_unreadable";
+const UNREADABLE: &str = "imported_unreadable_rows";
+/// How many numbers had been given to changes that are in no file.
+const PERHAPS_LOST: &str = "imported_perhaps_lost";
 const PUT_AWAY: &str = "older_files_put_away";
 
 /// What the start knows.
@@ -211,7 +213,8 @@ fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
 /// Delete the files of the older version when the move was longer ago than
 /// `after`. Returns whether they were there and are gone now. They may be the only
 /// other copy of the data, so first the database is looked at, every page and every
-/// row of it.
+/// row of it. When something may have been missing in the move, they stay until
+/// somebody deletes them who knows.
 pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) -> Result<bool> {
     let kept = data_dir.join(KEPT);
     let Some(moved_at) = state.read(|sql| schema::read_about::<i64>(sql, IMPORTED_AT))? else { return Ok(false) };
@@ -219,17 +222,19 @@ pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) 
     if age < i64::try_from(after.as_micros()).unwrap_or(i64::MAX) || !kept.is_dir() {
         return Ok(false);
     }
+    let stays = |why: String| Err(WabiError::Corrupt { location: KEPT.into(), detail: why });
+    if let Some(changes) = state.read(|sql| schema::read_about::<i64>(sql, PERHAPS_LOST))? {
+        return stays(format!(
+            "up to {changes} changes may have been missing when the data moved. If nothing is missing, delete the folder"
+        ));
+    }
     state.read(store::is_sound)?;
     let (now, before) =
-        state.read(|sql| Ok((inspect::count_unreadable(sql)?, schema::read_about::<i64>(sql, UNREADABLE)?)))?;
-    if now > before.unwrap_or(0) {
-        return Err(WabiError::Corrupt {
-            location: "database".into(),
-            detail: format!(
-                "{now} rows cannot be read, and when they came from the older version it was {}. {KEPT} stays",
-                before.unwrap_or(0)
-            ),
-        });
+        state.read(|sql| Ok((inspect::unreadable_rows(sql)?, schema::read_about::<String>(sql, UNREADABLE)?)))?;
+    let before = before.unwrap_or_default();
+    let new = now.iter().filter(|row| !before.split(' ').any(|known| known == *row)).count();
+    if new > 0 {
+        return stays(format!("{new} rows cannot be read any more that came from the older version"));
     }
     std::fs::remove_dir_all(&kept)?;
     fsync_dir_sync(data_dir)?;
@@ -460,7 +465,11 @@ fn make(start: &Start, unfinished: &Path) -> Result<Made> {
         Found::Usable { newest } | Found::Unusable { newest, .. } => *newest,
     };
     let found = log.newest().max(header.watermark).max(model_newest);
-    let newest = found.max(manifest.highest);
+    let begun = log::begun(data_dir).unwrap_or_else(|error| {
+        tracing::warn!("not all of the older files can be read: {error}");
+        0
+    });
+    let newest = found.max(manifest.highest).max(begun);
     if newest > MAX_COMMIT_SEQ {
         return Err(cannot(format!("a file says that the last change has the number {newest}, which cannot be")));
     }
@@ -470,11 +479,12 @@ fn make(start: &Start, unfinished: &Path) -> Result<Made> {
              saved tables (projections) are there",
         ));
     }
-    // The older version noted a number before it confirmed the change.
+    // The older version gave a change its number before it confirmed the change.
     let perhaps_lost = (found < newest).then(|| {
         format!(
             "the files of the older version end with change {found}, but it had begun changes up to {newest}. Either \
-             they were never finished, or they are missing"
+             they were never finished, or a part of the files is missing. The older files stay in {KEPT} until you \
+             delete them"
         )
     });
     if let Some(perhaps_lost) = &perhaps_lost {
@@ -517,7 +527,10 @@ fn make(start: &Start, unfinished: &Path) -> Result<Made> {
             }
             // A computer without a clock battery may begin years ago.
             let now = now_micros().max(log.latest_time().unwrap_or(0));
-            let unreadable = inspect::count_unreadable(sql)?;
+            let unreadable = inspect::unreadable_rows(sql)?.into_iter().collect::<Vec<_>>().join(" ");
+            if perhaps_lost.is_some() {
+                schema::write_about(sql, PERHAPS_LOST, (newest - found) as i64).map_err(sql_error)?;
+            }
             // With the key here, no start can open this with another one, also when
             // this one is cut off.
             schema::write_about(sql, schema::ROOT_KEY_NAME, root_key_name(start.root_key))
@@ -631,6 +644,12 @@ fn log_is_whole(
             "the server was not stopped in the ordinary way, and the changes up to {below} are missing in its log"
         )));
     }
+    if let Some(what) = &log.incomplete {
+        return Err(cannot(format!(
+            "a part of the index of its log is missing ({what}), and without it messages would be missing. Put the \
+             complete folder global/commit-index here"
+        )));
+    }
     if let (Some(known), Some(first)) = (manifest.first, log.first()) {
         if first > known {
             return Err(cannot(format!("its log began with change {known}, and now begins with change {first}")));
@@ -722,6 +741,7 @@ fn count_votes_again(state: &ProjectionState, log: &mut Log) -> Result<()> {
     if state.index_len(TABLES[0])? == 0 {
         return Ok(());
     }
+    let incomplete = log.incomplete.clone();
     let counted = ProjectionState::new();
     let kinds = forum::ForumProjection.event_types();
     let read = log.each_commit(|_, events| {
@@ -730,9 +750,10 @@ fn count_votes_again(state: &ProjectionState, log: &mut Log) -> Result<()> {
             .filter(|event| kinds.contains(&&*event.event_type))
             .try_for_each(|event| forum::ForumProjection.apply(event, &counted))
     });
-    let why_not = match read {
-        Ok(()) => votes_alone_differ(state, &counted)?.err(),
-        Err(error) => Some(error.to_string()),
+    let why_not = match (incomplete, read) {
+        (Some(missing), _) => Some(missing),
+        (None, Ok(())) => votes_alone_differ(state, &counted)?.err(),
+        (None, Err(error)) => Some(error.to_string()),
     };
     if let Some(why) = why_not {
         tracing::warn!(

@@ -1389,14 +1389,6 @@ mod tests {
 
     // --- Secondary index tests --------------------------------------------
 
-    fn decode_msg_id(record: &MessageRecord, created: bool, commit_seq: u64) -> String {
-        if created {
-            format!("msg_{:x}", commit_seq)
-        } else {
-            record.message_id.clone()
-        }
-    }
-
     #[test]
     fn secondary_index_by_channel_groups_multiple_messages() {
         let state = ProjectionState::new();

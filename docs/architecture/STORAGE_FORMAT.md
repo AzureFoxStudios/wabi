@@ -141,6 +141,13 @@ still starts on them (tests in `import::tests`:
 `a_full_disk_leaves_the_older_files_as_they_were`,
 `what_cannot_come_over_whole_is_refused_and_stays_as_it_was`).
 
+A copy that is not whole is noticed. `global/commit-index` is numbered without a gap, and
+its files say how many entries they have; when one is missing or shorter and the saved
+tables do not hold everything, the move is refused. When its last files are missing, only
+the events in `streams` have higher numbers. A power cut leaves that too, so the move goes
+on, says it, and the old files stay until somebody deletes them (test:
+`the_end_of_the_index_does_not_go_missing_without_a_word`).
+
 The old files then go into `before-sqlite/`. The server deletes them a week later. Text
 that is deleted in that week is still in them.
 

@@ -9,7 +9,7 @@ use crate::import;
 use crate::projections::records::record_of;
 use crate::store::{self, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
 use rusqlite::Connection;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// What is in a table.
@@ -88,9 +88,18 @@ pub fn unreadable(data_dir: &Path) -> Result<Vec<String>> {
     Ok(look(data_dir, unreadable_in)?.into_iter().map(line).collect())
 }
 
-/// How many rows this version cannot read.
-pub(crate) fn count_unreadable(sql: &Connection) -> Result<i64> {
-    Ok(unreadable_in(sql)?.into_values().map(|(rows, _)| rows).sum())
+/// The rows this version cannot read, each with a short name that it has as long as it is
+/// there.
+pub(crate) fn unreadable_rows(sql: &Connection) -> Result<BTreeSet<String>> {
+    let mut found = BTreeSet::new();
+    store::each_row(sql, |table, key, value| {
+        if let Some(Err(_)) = record_of(table, key, value) {
+            let name = blake3::hash(&[table.as_bytes(), &[0], key].concat());
+            found.insert(name.to_hex()[..16].to_owned());
+        }
+        Ok(())
+    })?;
+    Ok(found)
 }
 
 /// How many of each table, and the first of them.

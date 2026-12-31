@@ -733,13 +733,16 @@ impl AppState {
             WdbAdapter::open_with_modules(wdb_config, config.node_id.clone(), engine_modules)
                 .await?,
         );
+        let perhaps_lost = wdb.engine().perhaps_lost();
         if moves {
+            // They stay when something may be missing, and the line about that says so.
+            let until = if perhaps_lost.is_none() { " and are deleted in a week" } else { "" };
             eprintln!(
-                "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in wabidb/before-sqlite \
-                 and are deleted in a week."
+                "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in \
+                 wabidb/before-sqlite{until}."
             );
         }
-        if let Some(perhaps_lost) = wdb.engine().perhaps_lost() {
+        if let Some(perhaps_lost) = perhaps_lost {
             eprintln!("Wabi: {perhaps_lost}. If something is missing, a backup may have it.");
         }
         wdb.set_clock_floor({
