@@ -1,11 +1,13 @@
 // What somebody types into a shared file reaches the others, also when they close it too early, lose the connection
 // or come back after the owner froze it. Nothing has to be opened again for that, and the list says what still waits.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 
 const app = await startApp(chromium, { WABI_RATE_LIMIT_RPS: '200' });
 const LANGUAGES = ['en', 'es', 'th'];
+const words = Object.fromEntries(await Promise.all(LANGUAGES.map(async (language) => [language, JSON.parse(await readFile(new URL(`../src/lib/i18n/locales/${language}.json`, import.meta.url), 'utf8'))])));
 const WAITS = { en: 'Not sent yet', es: 'Aún sin enviar', th: 'ยังไม่ได้ส่ง' };
 const DRAFT = { en: 'Not published yet', es: 'Aún sin publicar', th: 'ยังไม่ได้เผยแพร่' };
 const FROZEN = { en: 'The owner has frozen this document', es: 'El propietario ha congelado este documento', th: 'เจ้าของหยุดการแก้เอกสารนี้ไว้' };
@@ -97,8 +99,10 @@ try {
 	// The first one was for a text that isn't there any more.
 	await a.getByRole('button', { name: /^(Comments|Review)/ }).first().click();
 	await a.waitForFunction(() => document.querySelectorAll('.workspace-review__proposal pre').length === 2);
-	await a.locator('.workspace-review').first().getByRole('button', { name: 'Apply', exact: true }).click();
-	await a.getByText(/has changed since this wording was suggested/).first().waitFor();
+	await everywhere(a, 'outdated', async (language) => {
+		await a.locator('.workspace-review').first().getByRole('button', { name: words[language].office.comments.apply, exact: true }).click();
+		await a.getByText(words[language].office.comments.outdated).first().waitFor();
+	});
 	await a.locator('.workspace-review').last().getByRole('button', { name: 'Apply', exact: true }).click();
 	await arrives(b, 'bring two bags');
 	// Longer than a page of notes, and still there after closing.
@@ -108,8 +112,24 @@ try {
 	await menu(b, /^Private drafts/); await b.getByRole('button', { name: 'Go on with it', exact: true }).click();
 	assert((await wording.inputValue()).includes(long), 'the long wording is kept');
 	await b.getByRole('button', { name: 'Discard draft', exact: true }).click();
-	await open(a, file);
 	console.log('- a suggested wording takes in what the other one wrote, and asks when both changed the same place');
+
+	// ---- A comment arrives, but its answer doesn't, and then it gets corrected ----
+	const comment = b.locator('.workspace-reviews__composer textarea').first(), sendComment = b.locator('.workspace-reviews__actions .w-btn--primary');
+	const bodies = (page) => page.locator('.workspace-review__body').allTextContents();
+	await everywhere(b, 'arrived', async (language) => {
+		await b.route(/\/artifacts\/[^/]+\/reviews$/, async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+		await comment.fill(`Bring bred ${language}`); await sendComment.click();
+		await b.waitForFunction(() => !document.querySelector('.workspace-reviews__actions .w-btn--primary').disabled);
+		await comment.fill(`Bring bread ${language}`); await sendComment.click();
+		await b.getByText(words[language].office.comments.earlier_arrived).first().waitFor();
+		assert.equal(await comment.inputValue(), `Bring bread ${language}`, 'the corrected comment is still there');
+	});
+	await sendComment.click();
+	await a.waitForFunction(() => [...document.querySelectorAll('.workspace-review__body')].some((node) => node.textContent === 'Bring bread th'), undefined, { timeout: 30_000 });
+	assert.deepEqual((await bodies(a)).filter((body) => body.startsWith('Bring')), ['Bring bred en', 'Bring bred es', 'Bring bred th', 'Bring bread th'], 'each arrived once');
+	await open(a, file);
+	console.log('- a comment whose answer got lost arrives once, and the corrected one is kept');
 
 	// ---- Typed without a connection, closed, and never opened again ----
 	await open(b, file); await arrives(b, 'Milk.');
