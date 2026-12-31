@@ -158,6 +158,27 @@ test('the connection goes while it turns: no camera, and the key does not say "o
 	expect([on(), get(calling.isVideoOff)]).toEqual([[], true]);
 });
 
+test('off, and then the connection goes, both before the turning has begun: the camera is off', async () => {
+	await end();
+	await groupCall(true);
+	const turning = calling.turnCamera();
+	void calling.toggleVideo(socket as never);
+	lose(socket);
+	await turning;
+	expect([on(), get(calling.isVideoOff)]).toEqual([[], true]);
+});
+
+test('a camera that is unplugged just as it goes on: the button does not say "on"', async () => {
+	const opens = slowly(FRONT), coming = calling.toggleVideo(socket as never);
+	await settle();
+	opens();
+	while (!on().length) await Promise.resolve();
+	tracks.at(-1)!.unplug();
+	await coming;
+	await settle();
+	expect([on(), shown(), get(calling.isVideoOff)]).toEqual([[], [], true]);
+});
+
 test('a camera that never opens in one call does not hold up the next one', async () => {
 	await camera();
 	slowly(BACK);
@@ -227,6 +248,30 @@ describe('a group call, whose pictures go over the server, and to some over a co
 		expect(both()).toEqual([[], []]);
 		await camera();
 		expect(both()).toEqual([['Back'], ['Back', 'Back']]);
+	});
+
+	const annsCamera = () => FixturePeer.all.at(-1)!.getSenders().find(({ track }) => track?.kind === 'video')!;
+
+	test('one connection that refuses the new camera does not switch it off for the others', async () => {
+		await end();
+		await groupCall(true);
+		await annComes();
+		annsCamera().replaceTrack = () => Promise.reject(new Error('refused'));
+		await calling.turnCamera();
+		await settle();
+		expect([on(), get(calling.isVideoOff), said()]).toEqual([['Back', 'Back'], false, []]);
+	});
+
+	test('the button waits for nobody: the camera is out as soon as the server has it', async () => {
+		await end();
+		await groupCall(true);
+		await annComes();
+		const hers = annsCamera();
+		await camera();
+		hers.replaceTrack = () => new Promise(() => {});
+		void calling.toggleVideo(socket as never);
+		await settle();
+		expect([on(), get(calling.isVideoOff)]).toEqual([['Front', 'Front'], false]);
 	});
 
 	test('who came while the camera was off gets it over the server only', async () => {

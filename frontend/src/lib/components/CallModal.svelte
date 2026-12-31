@@ -34,7 +34,6 @@
 		toggleVideo,
 		turnCamera,
 		cameraFacing,
-		sfuMediaActive,
 		startScreenShare,
 		stopScreenShare,
 		canScreenShare,
@@ -1366,8 +1365,8 @@
 				onToggleMute={handleToggleMute}
 				onToggleDeafen={handleToggleDeafen}
 				onToggleVideo={handleToggleVideo}
-				canTurnCamera={forFingers && $cameraFacing !== null}
-				listCameras={!($sfuMediaActive && $callMode === 'channel')}
+				canTurnCamera={forFingers && $cameraFacing !== null && shownCall?.transport !== 'sfu'}
+				listCameras={shownCall?.transport !== 'sfu'}
 				onTurnCamera={() => void turnCamera()}
 				onToggleScreenShare={handleToggleScreenShare}
 				onTogglePresenterOverlay={togglePresenterOverlay}

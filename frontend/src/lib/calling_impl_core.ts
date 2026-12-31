@@ -501,7 +501,7 @@ export async function resumeRelayCamera(destination: string, current: () => bool
 	const started = wabidbVideoTransportLive(destination) && await wabidbStartVideo(
 		'camera', new MediaStream(camera.map(track => track.clone())), destination, current
 	).catch(() => false);
-	if (started || !current()) return;
+	if (started || !current() || camera.some((track) => !stream?.getVideoTracks().includes(track))) return; // another one took over meanwhile
 	for (const track of camera) { stream?.removeTrack(track); track.stop(); }
 	isVideoOff.set(true);
 	showToast(get(_)('calls.camera_no_relay'), 'warning');
@@ -3529,9 +3529,10 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 			stopRelay();
 			isVideoOff.set(true);
 		};
+		const letGoOfAll = () => { for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); } };
 		const goOff = async () => {
 			run.hide = undefined;
-			for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
+			letGoOfAll();
 			letGo();
 			if (stream) await apply(null);
 		};
@@ -3540,13 +3541,14 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 			if (room && get(sfuMediaActive) && getLivekitChannelId() === scope.channelId) {
 				if (wish) return false; // LiveKit has the camera
 				const off = !get(isVideoOff);
+				if (off) letGoOfAll(); // a video call began with one of our own
 				await room.localParticipant.setCameraEnabled(!off);
 				if (scope.current() && getLivekitRoom() === room) isVideoOff.set(off);
 				return true;
 			}
 			if (!stream) return false;
 			const { wabidbReleaseCamera, wabidbStartVideo, wabidbStopVideoSource, wabidbVideoTransportLive } = await import('./callingWabidb');
-			if (!mine()) return false;
+			if (!mine()) { if (unwanted()) letGoOfAll(); return false; }
 			const destination = scope.channelId ?? scope.peerUserId;
 			stopRelay = () => wabidbStopVideoSource('camera', destination);
 			let before: string | undefined;
@@ -3572,14 +3574,17 @@ function switchCamera(socket?: Socket, wish?: CameraWish): Promise<boolean> {
 			if (wabidbVideoTransportLive(destination)) {
 				const relayStream = new MediaStream([camera.clone()]);
 				if (!await wabidbStartVideo('camera', relayStream, destination, scope.current) && !unwanted()) throw new Error('Camera relay could not start');
-				// Some of a group got the camera before over a connection of their own, and look there for it.
-				await apply(camera, cameraPeers().filter(([, state]) => carriesCamera(state)));
+				// Some of a group got the camera before over a connection of their own, and look there for it. It is out already,
+				// so neither the button nor anybody else waits for one of those, or loses the camera when one refuses it.
+				for (const peer of cameraPeers().filter(([, state]) => carriesCamera(state))) {
+					void apply(camera, [peer]).catch((error) => console.warn('[Calling] A connection of its own did not take the camera:', error));
+				}
 			} else {
 				if (!wish) isVideoOff.set(false); // before the connections change: one that is made anew meanwhile takes the camera along
 				await apply(camera);
 			}
 			if (!mine()) { letGo(); return false; }
-			if (unwanted()) { await goOff(); return true; }
+			if (unwanted() || camera.readyState === 'ended') { await goOff(); return true; }
 			run.hide = undefined;
 			isVideoOff.set(false);
 			cameraCame();
