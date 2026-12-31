@@ -418,6 +418,7 @@ async fn emit_signal(
             _ => not_in_call(),
         })?;
     }
+    crate::writing_limits::admit_bytes(&state, auth.user_id, req.payload.len()).await?;
     // Ordered, persisted IDs survive restart and deterministic-key reuse. The
     // session lock covers allocation, command completion and live publication.
     let last = state.wdb.last_call_signal(&id)?.map_or(0, |s| s.signal_id);

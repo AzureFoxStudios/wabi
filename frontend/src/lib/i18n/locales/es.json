@@ -12207,6 +12207,8 @@
     "title_too_long": "Un título, una dirección o una etiqueta puede tener como máximo 300 caracteres.",
     "too_many_tags": "Una publicación puede tener como máximo 100 etiquetas.",
     "body_too_long": "Una página o publicación puede tener como máximo 200.000 caracteres. Divídela en varias.",
+    "caption_too_long": "Un pie de foto, un comentario o una descripción puede tener como máximo 20.000 caracteres.",
+    "link_too_long": "Un enlace puede tener como máximo 4.000 caracteres. Mejor sube el archivo.",
     "too_much_written": "Has escrito o dibujado muchísimo durante la última hora. Espera un rato y vuelve a guardar.",
     "too_many_reviews": "Esta sala ya tiene marcas en 1000 dibujos. No puede guardar más.",
     "file_name_too_long": "El nombre de un archivo puede tener como máximo 255 caracteres. Ponle uno más corto y vuelve a enviarlo.",

@@ -728,6 +728,8 @@ async fn review(
                 } else {
                     None
                 };
+                let bytes = [Some(&body), anchor.as_ref(), payload.proposal.as_ref()].into_iter().flatten().map(String::len).sum();
+                crate::writing_limits::admit_document(&state.app, auth.user_id, bytes).await?;
                 artifact.reviews.push(Review {
                     id: payload.id,
                     author_user_id: auth.user_id as u64,

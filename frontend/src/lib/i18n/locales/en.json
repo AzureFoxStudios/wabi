@@ -12207,6 +12207,8 @@
     "title_too_long": "A title, address or tag can have at most 300 characters.",
     "too_many_tags": "A post can have at most 100 tags.",
     "body_too_long": "A page or post can have at most 200,000 characters. Divide it into several.",
+    "caption_too_long": "A caption, comment or description can have at most 20,000 characters.",
+    "link_too_long": "A link can have at most 4,000 characters. Upload the file itself instead.",
     "too_much_written": "You have written or drawn a great deal in the last hour. Wait a while, then save again.",
     "too_many_reviews": "This room already has marks on 1,000 drawings. It can’t keep more.",
     "file_name_too_long": "A file name can have at most 255 characters. Give the file a shorter one, then send it again.",

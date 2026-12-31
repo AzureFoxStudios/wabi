@@ -1,4 +1,4 @@
-//! How much one account writes in wikis, forums and projects and draws on boards. All of it is
+//! How much one account writes in wikis, forums, projects, albums and calls and draws on boards. All of it is
 //! kept in memory, and so are the old versions of a page and of a card.
 //!
 //! The owner and admins are never asked: they bring in whole wikis. For everybody else a title
@@ -23,6 +23,9 @@ use crate::{
 const MAX_TITLE_CHARS: usize = 300;
 const MAX_TAGS: usize = 100;
 const MAX_BODY_CHARS: usize = 200_000;
+/// A caption, a comment on a picture, or what an incident is about: as long as a message.
+const MAX_CAPTION_CHARS: usize = 20_000;
+const MAX_LINK_CHARS: usize = 4_000;
 const HOUR: Duration = Duration::from_secs(3600);
 const MINUTE: Duration = Duration::from_secs(60);
 const BYTES_AN_HOUR: usize = 20_000_000;
@@ -30,10 +33,14 @@ const BYTES_AN_HOUR: usize = 20_000_000;
 const DOCUMENT_BYTES_AN_HOUR: usize = 100_000_000;
 /// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
 const LEAST_BYTES: usize = 10_000;
+/// A picture in an album or a signal in a call keeps no old versions, and somebody adds hundreds at once.
+const LEAST_BYTES_OF_AN_ENTRY: usize = 500;
 
 const LONG_TITLE: AppError = too_long("title_too_long", "A title, address or tag can have at most 300 characters");
 const MANY_TAGS: AppError = too_long("too_many_tags", "A post can have at most 100 tags");
 const LONG_BODY: AppError = too_long("body_too_long", "A page or post can have at most 200,000 characters. Divide it into several");
+const LONG_CAPTION: AppError = too_long("caption_too_long", "A caption, comment or description can have at most 20,000 characters");
+const LONG_LINK: AppError = too_long("link_too_long", "A link can have at most 4,000 characters. Upload the file itself instead");
 const ENOUGH: AppError = AppError::TooMuch { status: StatusCode::TOO_MANY_REQUESTS, code: "too_much_written",
     message: "You have written or drawn a great deal in the last hour. Wait a while, then save again" };
 
@@ -82,6 +89,12 @@ impl WritingBudget {
     pub fn pass_an_hour_for_tests(&self) {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
     }
+
+    /// Tests only: this account wrote so much already.
+    #[doc(hidden)]
+    pub fn write_for_tests(&self, account: u64, bytes: usize) {
+        self.take(account, bytes, usize::MAX, Instant::now());
+    }
 }
 
 /// Ask right before a page or post is stored, after the checks of who may write there.
@@ -103,13 +116,44 @@ pub async fn admit(state: &AppState, account: i64, words: Words<'_>, before: Opt
     if words.body.chars().count() > longest {
         return Err(LONG_BODY);
     }
-    count(state, account, words.bytes() + before.as_ref().map_or(0, Words::bytes))
+    count(state, account, words.bytes() + before.as_ref().map_or(0, Words::bytes), LEAST_BYTES)
+}
+
+/// The same for something small that keeps no old versions: an album and its pictures, a work in
+/// a gallery, a comment on it, an incident. The body is its caption, comment or description.
+pub async fn admit_entry(state: &AppState, account: i64, words: Words<'_>, link: &str, before: Option<Words<'_>>) -> Result<()> {
+    if state.is_admin(account).await {
+        return Ok(());
+    }
+    let there = |name: &&str| before.as_ref().is_some_and(|before| before.names.contains(name));
+    if words.names.iter().any(|name| name.chars().count() > MAX_TITLE_CHARS && !there(name)) {
+        return Err(LONG_TITLE);
+    }
+    if words.body.chars().count() > before.as_ref().map_or(0, |before| before.body.chars().count()).max(MAX_CAPTION_CHARS) {
+        return Err(LONG_CAPTION);
+    }
+    if link.chars().count() > MAX_LINK_CHARS {
+        return Err(LONG_LINK);
+    }
+    count(state, account, words.bytes() + link.len(), LEAST_BYTES_OF_AN_ENTRY)
+}
+
+/// The same for what has its own longest length already, such as a signal in a call.
+pub async fn admit_bytes(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    if state.is_admin(account).await { Ok(()) } else { count(state, account, bytes, LEAST_BYTES_OF_AN_ENTRY) }
+}
+
+/// Count what was only known once it was stored. The next write of this account may be refused for it.
+pub async fn was_written(state: &AppState, account: i64, bytes: usize) {
+    if !state.is_admin(account).await {
+        state.writing_budget.take(account as u64, bytes, usize::MAX, Instant::now());
+    }
 }
 
 /// The same for a project card, whose fields have their own longest lengths. `bytes` is the
 /// whole card as it will be: every save keeps one more copy of it.
 pub async fn admit_card(state: &AppState, account: i64, bytes: usize) -> Result<()> {
-    if state.is_admin(account).await { Ok(()) } else { count(state, account, bytes) }
+    if state.is_admin(account).await { Ok(()) } else { count(state, account, bytes, LEAST_BYTES) }
 }
 
 /// The same for a board, where only what it grows by counts: a save replaces the one before, and
@@ -131,8 +175,8 @@ pub async fn admit_document(state: &AppState, account: i64, bytes: usize) -> Res
     }
 }
 
-fn count(state: &AppState, account: i64, bytes: usize) -> Result<()> {
-    if state.writing_budget.take(account as u64, bytes.max(LEAST_BYTES), BYTES_AN_HOUR, Instant::now()) { Ok(()) } else { Err(ENOUGH) }
+fn count(state: &AppState, account: i64, bytes: usize, least: usize) -> Result<()> {
+    if state.writing_budget.take(account as u64, bytes.max(least), BYTES_AN_HOUR, Instant::now()) { Ok(()) } else { Err(ENOUGH) }
 }
 
 #[cfg(test)]
