@@ -20,6 +20,9 @@ fn with_room<T:Send>(work:impl FnOnce()->Result<T>+Send)->Result<T>{
     std::thread::scope(|scope|std::thread::Builder::new().name("workspace".into()).stack_size(ROOM).spawn_scoped(scope,work)?.join().map_err(|_|bad("Update cannot be integrated"))?)
 }
 fn integrate(doc:&Doc,update:Update)->Result<()>{doc.transact_mut().apply_update(update).map_err(|_|bad("Update cannot be integrated"))}
+/// yrs forgets a deletion that came before what it deletes, and leaves out all of one that begins with something
+/// it has cleared away already. This deletes what is still there of it.
+fn finish(doc:&Doc,deletes:&Deleted)->Result<()>{let left=deletes.undone(&doc.transact().snapshot());left.map_or(Ok(()),|update|integrate(doc,update))}
 /// Takes out what waits for something that isn't there. Nobody sees it, and no check does either.
 /// `deletes`: all the file was ever told to delete. yrs forgets half of what it can't do yet.
 fn waiting(doc:&Doc,deletes:&Deleted)->Option<Update>{
@@ -38,7 +41,7 @@ fn open(artifact:&Artifact)->Result<Opened>{
         let raw=bytes(update,MAX_DOCUMENT)?;
         match reader::stored(&raw){Some((update,gone))=>{integrate(&doc,update)?;deletes.add(gone);}None=>unread+=raw.len()}
     }
-    let waits=waiting(&doc,&deletes);Ok(Opened{doc,waits,deletes,unread})
+    finish(&doc,&deletes)?;let waits=waiting(&doc,&deletes);Ok(Opened{doc,waits,deletes,unread})
 }
 fn unreadable()->AppError{bad("Workspace document cannot be read")}
 pub(super) fn load(artifact:&Artifact)->Result<Doc>{with_room(||Ok(open(artifact)?.doc))}
@@ -119,7 +122,7 @@ pub(super) fn merge(artifact:&Artifact,update:Option<&str>,vector:&str,guarded:b
     let seen=if guarded&&protects&&update.is_some(){Some(data(&doc)?)}else{None};
     if let Some(update)=update{
         let(update,deleted)=reader::edit(&bytes(update,MAX_DOCUMENT)?).ok_or_else(||bad("Invalid collaborative update"))?;
-        integrate(&doc,update)?;
+        integrate(&doc,update)?;finish(&doc,&deleted)?;
         if waiting(&doc,&deleted).is_some(){return Err(AppError::Incomplete("This change builds on something this server never got. Your work is retained; send all of it together."));}
     }
     // What is stored is shown as it is. The rules are for what is new.
@@ -133,7 +136,7 @@ pub(super) fn merge(artifact:&Artifact,update:Option<&str>,vector:&str,guarded:b
             let size=update.encode_v1().len();
             let look=||->Result<String>{
                 let shown=if protects{Some(data(&doc)?)}else{None};
-                integrate(&doc,update)?;waits=waiting(&doc,&deletes);let title=validate(&doc,&artifact.kind)?;
+                integrate(&doc,update)?;finish(&doc,&deletes)?;waits=waiting(&doc,&deletes);let title=validate(&doc,&artifact.kind)?;
                 if let Some(shown)=shown{sheet_rules::enforce(&shown,&data(&doc)?,&artifact.protected_ranges)?;}
                 Ok(title)
             };
@@ -271,6 +274,34 @@ mod tests{
             for letter in &letters[first..]{let next=sent(&file,letter).unwrap();assert_eq!(next.lost,0);keep(&mut file,letter,next);}
             assert_eq!(text(&load(&file).unwrap(),"body"),"Wordsa","{first}");
         }
+        // Or it took all of it and never looked.
+        let mut file=stored("document",&base,&[&[gone][..],&letters[..]].concat());
+        assert_eq!(text(&load(&file).unwrap(),"body"),"Wordsa");
+        let more=write(&fork(&base),"body","More ");let next=sent(&file,&more).unwrap();assert_eq!((next.lost,text(&shown(&next.delta),"body")),(0,"More Wordsa".into()));
+        file.checkpoint=next.snapshot;file.updates.clear();assert_eq!(text(&load(&file).unwrap(),"body"),"More Wordsa");
+    }
+    /// A page tells what it deletes as one stretch. The part of it that went with a box somebody else deleted doesn't keep the rest.
+    #[test]fn a_deletion_reaches_past_what_is_cleared_away(){
+        let base=plan();{let data=base.get_or_insert_map("data");data.insert(&mut base.transact_mut(),"box",yrs::MapPrelim::from([("old",1)]));}
+        let mine=fork(&base);
+        {let Out::YMap(place)=mine.get_or_insert_map("data").get(&mine.transact(),"box").unwrap() else{panic!()};let mut turn=mine.transact_mut();place.insert(&mut turn,"a",1);place.insert(&mut turn,"b",2);}
+        write(&mine,"body","Mine ");
+        let theirs=fork(&mine);{let data=theirs.get_or_insert_map("data");data.remove(&mut theirs.transact_mut(),"box").unwrap();}
+        change(&mine,"body",|body,turn|body.remove_range(turn,0,5));
+        {let data=mine.get_or_insert_map("data");data.remove(&mut mine.transact_mut(),"box").unwrap();}
+        assert_eq!(text(&theirs,"body"),"Mine Words");
+        let all=snapshot(&mine);
+        let next=sent(&stored("document",&theirs,&[]),&all).unwrap();assert_eq!(text(&shown(&next.delta),"body"),"Words");
+        // The same out of a file, where the deletion was put behind the rest.
+        assert_eq!(text(&load(&stored("document",&theirs,&[all])).unwrap(),"body"),"Words");
+    }
+    /// Nothing may ride along behind an edit.
+    #[test]fn an_edit_ends_where_it_says(){
+        let base=plan();let mut edit=write(&fork(&base),"body","One ");assert!(sent(&stored("document",&base,&[]),&edit).is_ok());
+        edit.extend(b"more");assert!(sent(&stored("document",&base,&[]),&edit).is_err());
+        // One that was stored that way stays readable.
+        assert_eq!(text(&load(&stored("document",&base,&[edit])).unwrap(),"body"),"One Words");
+        let mut state=base.transact().state_vector().encode_v1();assert!(reader::state(&state).is_some());state.push(0);assert!(reader::state(&state).is_none());
     }
     /// Skipping what can't be read may leave a file no rule would let in. People can open it and put it right.
     #[test]fn a_file_that_lost_its_title_opens_and_takes_a_new_one(){
@@ -280,7 +311,7 @@ mod tests{
         let answer=merge(&file,None,"",false).unwrap();assert_eq!(text(&shown(&answer.delta),"title"),"");
         let page=shown(&answer.delta);assert_eq!(sent(&file,&write(&page,"title","Again")).unwrap().title,"Again");
     }
-    /// No page of ours writes a shared list. A file that has one opens, and nothing new brings one.
+    /// No page of ours writes a shared list. What is stored with one can be read, and nothing new brings one.
     #[test]fn a_stored_list_still_opens(){
         let base=plan();let ahead=fork(&base);
         let list={let data=ahead.get_or_insert_map("data");let mut turn=ahead.transact_mut();data.insert(&mut turn,"list",yrs::ArrayPrelim::from(["a","b"]));turn.encode_update_v1()};

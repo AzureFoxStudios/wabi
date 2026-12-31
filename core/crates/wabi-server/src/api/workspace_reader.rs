@@ -6,7 +6,7 @@ use yrs::encoding::write::Write;
 use yrs::{
     encoding::{read::{Cursor, Error, Read}, varint::VarInt},
     updates::decoder::{Decode, Decoder, DecoderV1},
-    Any, StateVector, Update, ID,
+    Any, Snapshot, StateVector, Update, ID,
 };
 
 /// Boxes in boxes in one value, and in a whole file.
@@ -37,8 +37,43 @@ impl Deleted {
     }
     /// An edit that deletes again what a file in this state doesn't have, or not all of.
     pub(super) fn left(&self, state: &StateVector) -> Option<Update> {
+        Self::again(self.0.iter().filter(|(client, _, end)| state.get(client) < *end))
+    }
+    /// An edit that deletes what a file still shows although it was told to delete it.
+    pub(super) fn undone(&self, file: &Snapshot) -> Option<Update> {
+        let mut wanted = self.0.clone();
+        wanted.sort_unstable();
+        let mut left = Vec::new();
+        // What is gone of this writer, and how far these ranges were looked at.
+        let (mut writer, mut gone, mut seen) = (None, Vec::new(), 0);
+        let mut next = 0;
+        for (client, from, end) in wanted {
+            if writer != Some(client) {
+                writer = Some(client);
+                gone = file.delete_set.range(&client).map(|ranges| ranges.iter().cloned().collect()).unwrap_or_default();
+                (seen, next) = (0, 0);
+            }
+            let end = end.min(file.state_map.get(&client));
+            seen = seen.max(from);
+            while seen < end {
+                while gone.get(next).is_some_and(|range: &std::ops::Range<u32>| range.end <= seen) {
+                    next += 1;
+                }
+                match gone.get(next) {
+                    Some(range) if range.start <= seen => seen = range.end,
+                    range => {
+                        let until = range.map_or(end, |range| range.start.min(end));
+                        left.push((client, seen, until));
+                        seen = until;
+                    }
+                }
+            }
+        }
+        Self::again(left.iter())
+    }
+    fn again<'a>(ranges: impl Iterator<Item = &'a (u64, u32, u32)>) -> Option<Update> {
         let mut writers = std::collections::BTreeMap::<u64, Vec<(u32, u32)>>::new();
-        for (client, from, end) in self.0.iter().filter(|(client, _, end)| state.get(client) < *end) {
+        for (client, from, end) in ranges {
             writers.entry(*client).or_default().push((*from, *end));
         }
         if writers.is_empty() {
@@ -74,13 +109,17 @@ fn read(bytes: &[u8], new: bool, types: usize, values: usize) -> Option<(Update,
     }
     let mut reader = Reader { inner: DecoderV1::from(bytes), all: bytes, before: 0, kind: 0, wrong: false, new, types, values, clock: 0, writer: 0, deleted: Vec::new() };
     let update = Update::decode(&mut reader).ok()?;
-    (!reader.wrong).then_some((update, Deleted(reader.deleted)))
+    // Something behind the end: an old server stored that along with the edit, and nobody ever saw it.
+    let ends = !new || reader.inner.read_to_end().ok()?.is_empty();
+    (!reader.wrong && ends).then_some((update, Deleted(reader.deleted)))
 }
 pub(super) fn state(bytes: &[u8]) -> Option<StateVector> {
     if !fits(bytes, 2) {
         return None;
     }
-    StateVector::decode_v1(bytes).ok()
+    let mut decoder = DecoderV1::from(bytes);
+    let state = StateVector::decode(&mut decoder).ok()?;
+    decoder.read_to_end().ok()?.is_empty().then_some(state)
 }
 /// Whether as many things follow as the first number says, each of them at least `size` bytes long.
 fn fits(bytes: &[u8], size: usize) -> bool {

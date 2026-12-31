@@ -256,7 +256,9 @@ export class ArtifactSession {
             if(this.closed||this.closing||!this.record.meta)return;
             if(!this.scope.isCurrent()){this.stopPolling();return;}
             await this.flush();
-            const ready=()=>Object.keys(this.record.pending).length>0&&this.editable&&(this.record.meta!.mode==='live'||publish);
+            // Publishing means what stood here when somebody asked. What another window writes meanwhile stays a draft, however often it takes.
+            const taken=publish?{update:this.record.update,pending:{...this.record.pending}}:null,file=()=>({...this.record,...taken});
+            const ready=()=>Object.keys(file().pending).length>0&&this.editable&&(this.record.meta!.mode==='live'||publish);
             // `look`: somebody froze the file, opened it up again or published from another device. How it stands now comes first.
             // `together`: a piece was refused, and what makes it right may be in the next one.
             let sending=false,look=false,together=!!this.refusal;
@@ -264,8 +266,8 @@ export class ArtifactSession {
                 const offer=offerOf(this.record);
                 const held=!asked&&!!this.refusal&&Date.now()<(offer===this.refusal.offer?this.refusal.again:this.refusal.next);
                 sending=ready()&&!held&&!look;
-                const next=sending?load(this.record,together||this.record.meta.mode!=='live',await room(this.scope,this.record.pending)):null,more=!!next&&next.ids.length<Object.keys(this.record.pending).length;
-                try{this.accept(await converse(this.scope,this.record,Y.encodeStateVector(this.doc),next&&{publish,update:next.update},this.abort.signal),next?.ids??[]);this.more=more;}
+                const what=file(),next=sending?load(what,together||what.meta!.mode!=='live',await room(this.scope,what.pending)):null,more=!!next&&next.ids.length<Object.keys(what.pending).length;
+                try{this.accept(await converse(this.scope,what,Y.encodeStateVector(this.doc),next&&{publish,update:next.update},this.abort.signal),next?.ids??[]);this.more=more;}
                 catch(error){
                     if(more&&!together&&refused(error)){together=true;continue;}
                     if(sending&&tooLate(error)&&late++<3){look=true;continue;}
