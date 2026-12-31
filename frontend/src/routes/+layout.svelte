@@ -53,7 +53,7 @@
 	import type { Component } from 'svelte';
 	import { get, writable, type Writable } from 'svelte/store';
 	import { closePalette, palette, togglePalette } from '$lib/jumpPalette';
-	import { bufferedPaletteKey, paletteKeyAction, type PendingPaletteKey } from '$lib/jumpIndex';
+	import { bufferedPaletteKey, paletteKeyAction, type PendingPaletteKey } from '$lib/jumpKeys';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 
 	initI18n();
