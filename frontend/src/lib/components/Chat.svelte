@@ -34,7 +34,6 @@
 	import { goInto, goOutOf, visitOver } from '$lib/liveVisit';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
-	import { callMode, isInCall } from '$lib/callingStateStores';
 	import VideoBackground from './VideoBackground.svelte';
 	import { _ } from '$lib/i18n';
 	import { animationPassStore } from '$lib/animationPass';
@@ -195,7 +194,6 @@
 	// ── Composer bindings ───────────────────────────────────────────────────────
 	let chatComposer: ChatComposer;
 	let replyingTo: Message | null = null;
-	let composerVisible = true;
 	let isTextareaFocused = false;
 
 	function handleReply(message: Message) {
@@ -290,9 +288,6 @@
 	function handleConversationScroll(target: HTMLElement): void {
 		followLatestMessages = isNearMessageBottom(target) && !$channelHasNewerHistory[historyKey];
 		if (chatSurface === 'messages' && !searchInput.trim()) historyReader.scrolled(target);
-		// The composer is structural phone UI. Reading/scrolling messages must
-		// never make the user hunt for the input box again.
-		if ($isMobile) composerVisible = true;
 	}
 
 	$: if (viewChannelId && viewChannelId !== scrollChannelId) {
@@ -542,7 +537,7 @@
 		{/if}
 
 		<!-- No field before the rooms have arrived, or where there is none: what was typed there went nowhere and was gone a moment later. -->
-		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !atLiveDoor && chatSurface === 'messages' && !($isMobile && $isInCall && $callMode !== 'channel')}
+		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !atLiveDoor && chatSurface === 'messages'}
 			{#key `${$currentUser?.dbUserId || $currentUser?.id || ''}:${viewChannelId}`}
 			<ChatComposer
 				bind:this={chatComposer}
@@ -552,7 +547,6 @@
 				draftSurface={companion ? 'panel' : 'channel'}
 				{paymentButtonEnabled}
 				bind:replyingTo
-				bind:composerVisible
 				bind:isTextareaFocused
 				onOpenPaymentSheet={(prefill) => void paymentSheet?.show(prefill)}
 			/>

@@ -12,6 +12,7 @@
 	import { isOwnMessage } from '$lib/userLookupStore';
 	import { _ } from '$lib/i18n';
 	import { isMobile } from '$lib/layoutStoreStates';
+	import { channelCallPanelOpen, isInCall } from '$lib/callingStateStores';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { pasteTable } from '$lib/tablePaste';
 	import { appendHandoffText, composerHandoff, dismissComposerHandoff, takeComposerHandoff } from '$lib/composerHandoff';
@@ -85,7 +86,6 @@ import type { MediaAlbum } from '$lib/api';
 		/** The colophon under the field (privacy state, retention chip, newline hint). */
 		showColophon?: boolean;
 		replyingTo?: Message | null;
-		composerVisible?: boolean;
 		isTextareaFocused?: boolean;
 		onOpenPaymentSheet: (prefill?: { amountInput?: string; description?: string; customerRef?: string }) => void;
 	}
@@ -102,7 +102,6 @@ import type { MediaAlbum } from '$lib/api';
 		draftSurface = 'channel',
 		paymentButtonEnabled = false,
 		replyingTo = $bindable(null),
-		composerVisible = $bindable(true),
 		isTextareaFocused = $bindable(false),
 		onOpenPaymentSheet
 	}: Props = $props();
@@ -149,6 +148,11 @@ import type { MediaAlbum } from '$lib/api';
 	let emojiPickerLoadPromise: Promise<void> | null = null;
 	let showMediaMenu = $state(false);
 	let composerRoot: HTMLElement | null = $state(null);
+	/** On a phone an open call lies over the whole stage. The box waits under it: its words, its files and what is
+	 * going up go on. The side sheet lies above the call, so a box in there stays. */
+	const underCall = $derived($isMobile && $isInCall && $channelCallPanelOpen && draftSurface !== 'panel' && draftSurface !== 'dm-right');
+	// Out of sight, the field lets go of the cursor, or the phone's keyboard stays open over the call.
+	$effect(() => { if (underCall && composerRoot?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); });
 	/** The stream scroller's scrollbar width, added to the field's right margin. */
 	let streamScrollbar = $state(0);
 	let suggestions = $state<TextSuggestions>();
@@ -960,23 +964,19 @@ import type { MediaAlbum } from '$lib/api';
 	// that clears it) must also reshape the field; only the input event did before.
 	$effect(() => { void messageInput; void tick().then(() => autoResizeTextarea()); });
 	// The stream this field writes under (composerGeometry): end where its rules end (its
-	// scrollbar included) and keep its newest message in view while the field grows.
+	// scrollbar included) and keep its newest message in view while it gets shorter: the field
+	// grows, or comes back from under a call together with the call's bar.
 	function trackStream(): () => void {
-		const root = composerRoot;
-		const scroller = streamScrollerFor(root);
-		if (!root || !scroller || typeof ResizeObserver === 'undefined') return () => {};
-		let height = root.offsetHeight;
+		const scroller = streamScrollerFor(composerRoot);
+		if (!scroller || typeof ResizeObserver === 'undefined') return () => {};
+		let { clientHeight: height, offsetWidth: width } = scroller;
 		const measure = () => { streamScrollbar = streamScrollbarInset(scroller); };
-		const observer = new ResizeObserver((entries) => {
-			for (const entry of entries) {
-				if (entry.target !== root) continue;
-				const next = root.offsetHeight;
-				followStreamBottom(scroller, next - height);
-				height = next;
-			}
+		const observer = new ResizeObserver(() => {
+			// With another width the words wrap anew, and how much shorter it got says nothing.
+			if (scroller.offsetWidth === width) followStreamBottom(scroller, height - scroller.clientHeight);
+			({ clientHeight: height, offsetWidth: width } = scroller);
 			measure();
 		});
-		observer.observe(root);
 		observer.observe(scroller);
 		measure();
 		return () => observer.disconnect();
@@ -1001,7 +1001,7 @@ import type { MediaAlbum } from '$lib/api';
 <!-- The footer band (§7.20, D20, D21): the field's top edge sits on the footer rule and spans the
      stream's avatar column to its page edge; the colophon says who can read this room. Anything
      the draft needs above the field (reply, files, progress) stacks upward from it. -->
-<div class="composer" class:composer--hidden={$isMobile && !composerVisible} bind:this={composerRoot} style:--composer-scrollbar={streamScrollbar > 0 ? `${streamScrollbar}px` : null}>
+<div class="composer" class:composer--hidden={underCall} bind:this={composerRoot} style:--composer-scrollbar={streamScrollbar > 0 ? `${streamScrollbar}px` : null}>
 	<div class="composer__page">
 		{#if postingBlocked}
 		<p class="composer__notice"><Icon name="info" size={14} /><span>{$_('chat.compose.announcement_staff_only')}</span></p>
@@ -1054,7 +1054,7 @@ import type { MediaAlbum } from '$lib/api';
 		{#if unicodeEmojisEnabled && unicodeComposerPreviewTokens > 0 && unicodeComposerPreview !== messageInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.unicode_preview', { values: { text: unicodeComposerPreview } })}</div>{/if}
 		{#if gifCaptionerEnabled && gifCaptionerDedicatedCaptionFieldEnabled}<div class="gif-caption-draft-row"><input type="text" class="w-field gif-caption-draft-input" bind:value={gifCaptionInput} maxlength={MAX_GIF_CAPTION_LENGTH} placeholder={$_('chat_composer.gif_caption_placeholder')} aria-label={$_('chat_composer.gif_caption_label')} /><span class="gif-caption-draft-count" class:warn={gifCaptionDraftWarn}>{gifCaptionDraftLength} / {MAX_GIF_CAPTION_LENGTH}</span></div>{#if unicodeEmojisEnabled && unicodeGifCaptionPreviewTokens > 0 && unicodeGifCaptionPreview !== gifCaptionInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.gif_caption_preview', { values: { text: unicodeGifCaptionPreview } })}</div>{/if}{/if}
 		<div class="composer__field" data-toast-anchor>
-			<textarea class="composer__input" bind:this={textareaElement} bind:value={messageInput} onpaste={handlePaste} oninput={event => { handleInput(); if (!(event instanceof InputEvent && event.isComposing)) handleInputChange(); }} oncompositionend={handleInputChange} onkeydown={handleKeyDown} onfocus={() => { isTextareaFocused = true; composerVisible = true; recheckRoomPrivacy(); }} onblur={() => { isTextareaFocused = false; }} placeholder={fieldLabel} aria-label={fieldLabel} aria-describedby={showColophon && newlineHintShown ? hintId : undefined} maxlength={composerInputMaxLength} spellcheck={composerSpellcheckEnabled} enterkeyhint="send" rows="1"></textarea>
+			<textarea class="composer__input" bind:this={textareaElement} bind:value={messageInput} onpaste={handlePaste} oninput={event => { handleInput(); if (!(event instanceof InputEvent && event.isComposing)) handleInputChange(); }} oncompositionend={handleInputChange} onkeydown={handleKeyDown} onfocus={() => { isTextareaFocused = true; recheckRoomPrivacy(); }} onblur={() => { isTextareaFocused = false; }} placeholder={fieldLabel} aria-label={fieldLabel} aria-describedby={showColophon && newlineHintShown ? hintId : undefined} maxlength={composerInputMaxLength} spellcheck={composerSpellcheckEnabled} enterkeyhint="send" rows="1"></textarea>
 			{#if composerCharCounterEnabled && composerCharCounterVisible}<span class="composer__counter" class:composer__counter--warn={composerCharCounterWarn}>{composerCharCount} / {composerInputMaxLength}</span>{/if}
 			<div class="composer__tools">
 				{#if attachRows.length > 0}

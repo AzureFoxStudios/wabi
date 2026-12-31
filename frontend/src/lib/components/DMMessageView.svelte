@@ -65,7 +65,6 @@
 	};
 	let messagesContainer: HTMLDivElement;
 	let replyingTo: Message | null = null;
-	let composerVisible = true;
 	let isTextareaFocused = false;
 	let showNotes = false;
 	let notesMounted = false;
@@ -473,7 +472,6 @@
 						encryptSend={Boolean(e2eeStatus?.enabled)}
 						{e2eeStatus}
 						bind:replyingTo
-						bind:composerVisible
 						bind:isTextareaFocused
 						onOpenPaymentSheet={openPaymentSheet}
 					/>

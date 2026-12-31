@@ -26,7 +26,7 @@ describe('a room set to Live', () => {
 	test('behind the door stand the ordinary stream and the ordinary message field', () => {
 		const chat = readFileSync(new URL('../Chat.svelte', import.meta.url), 'utf8');
 		expect(chat).toMatch(/\{#if atLiveDoor && currentChannelData\}\s*<LiveDoor channel=\{currentChannelData\}/);
-		expect(chat).toMatch(/channelUsesChatStream && !atLiveDoor && chatSurface === 'messages' && !\(\$isMobile && \$isInCall[^\n]*\n[^\n]*\n\s*<ChatComposer/);
+		expect(chat).toMatch(/channelUsesChatStream && !atLiveDoor && chatSurface === 'messages'\}\n[^\n]*\n\s*<ChatComposer/);
 		// A visit ends with its view: another room, another page, a closed panel.
 		expect(chat).toContain("$: if (insideOf && insideOf !== viewChannelId) { goOutOf(insideOf); insideOf = ''; }");
 		expect(chat).toContain('onDestroy(() => { if (insideOf) goOutOf(insideOf); });');
