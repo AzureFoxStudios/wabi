@@ -55,9 +55,10 @@ pub(super) fn value(sql: &Connection, read: &ReadSql, key: &[u8]) -> Result<Opti
 /// under them is not read.
 pub(super) fn keys(sql: &Connection, read: &ReadSql, from: &[u8], to: Option<&[u8]>) -> Result<Vec<Vec<u8>>> {
     let mut statement = sql.prepare_cached(if to.is_some() { &read.keys_to } else { &read.keys }).map_err(sql_error)?;
+    let key = |row: &rusqlite::Row<'_>| row.get(0);
     let found = match to {
-        Some(to) => statement.query_map(params![from, to], |row| row.get(0)),
-        None => statement.query_map(params![from], |row| row.get(0)),
+        Some(to) => statement.query_map(params![from, to], key),
+        None => statement.query_map(params![from], key),
     };
     found.and_then(Iterator::collect).map_err(sql_error)
 }
