@@ -125,6 +125,8 @@ async fn messages_and_changes_to_them_have_an_hour_of_their_own() {
     s.state.message_budget.pass_an_hour_for_tests();
     anna.drain().await;
     assert_eq!(send(&mut anna, &hall, json!({})).await.0, "message-accepted");
+    // Only who has the room open is told of a change.
+    anna.ask("join-channel", json!(hall), &["channel-messages"]).await;
     assert_eq!(anna.ask("edit-message", edit, &answers).await.0, "message-edited");
     assert_eq!(s.call("POST", "/messages", s.anna, web).await.0, StatusCode::OK);
 }
