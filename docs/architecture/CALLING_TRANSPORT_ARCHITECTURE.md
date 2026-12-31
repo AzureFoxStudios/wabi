@@ -547,6 +547,11 @@ track in the place of the old one, and on the way through the server
 keeps the last picture until the first one of the new camera is there: a camera that
 was let go gives black, so `PictureSender` repeats what it has until then.
 
+In a group call some people get the picture over a connection of their own and the
+others over the server. Another camera goes both ways, and so does one that was off and
+comes back. Whoever watches sees the picture from the server when their own connection
+shows none.
+
 The own picture is mirrored, but not while the camera looks away from the person.
 The others never see it mirrored. In a LiveKit room LiveKit has the camera, and
 neither the key nor the list changes it.

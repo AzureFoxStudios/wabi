@@ -18,6 +18,7 @@ export const LONG = {
 	'first-visit-browser-smoke.mjs': 90,
 	'older-messages-browser-smoke.mjs': 90,
 	'sign-out-browser-smoke.mjs': 90,
+	'call-devices-browser-smoke.mjs': 80,
 	'owner-setup-browser-smoke.mjs': 70,
 	'whiteboard-paint-browser-smoke.mjs': 70,
 	'call-people-browser-smoke.mjs': 60,
