@@ -214,6 +214,13 @@ export function goToServerOnLoad(url: string, onlyHere = false, remember = getCo
 	if (browser && normalized) plan({ url: normalized, remember: onlyHere ? null : remember });
 }
 
+/** Whoever was asked "Leave this page?" and goes on here has stayed. Then the way to the other server is dropped. */
+export function stayedAfterAll(): boolean {
+	if (!asked) return false;
+	plan(null);
+	return true;
+}
+
 if (browser) {
 	// Staying looks like a slow new page. Only the next attempt to leave shows that they stayed.
 	window.addEventListener?.('beforeunload', (event) => {

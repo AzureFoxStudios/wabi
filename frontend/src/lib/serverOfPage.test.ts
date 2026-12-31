@@ -112,6 +112,21 @@ test('a page the browser shows again after the way back is still on its own serv
 	expect([ofWindow.get('wabi.serverUrlOfTab'), window.resolveServerUrl().url]).toEqual(['https://a.test', 'https://a.test']);
 });
 
+test('whoever was asked and stayed is not on the way any more, whoever was not asked still is', async () => {
+	withEvents();
+	choose('https://a.test');
+	const window = await newWindow();
+	let next: string | null = null;
+	window.leavingFor.subscribe((server) => { next = server; });
+	window.goToServerOnLoad('https://b.test');
+	await ask(false);
+	expect([window.stayedAfterAll(), next]).toEqual([false, 'https://b.test'] as never);
+	window.goToServerOnLoad('https://b.test');
+	await ask(true);
+	expect([window.stayedAfterAll(), next, window.stayedAfterAll()]).toEqual([true, null, false]);
+	expect((await reload()).resolveServerUrl().url).toBe('https://a.test');
+});
+
 test('the server somebody uses every day is not forgotten after 30 days', async () => {
 	choose('https://a.test');
 	const day = 24 * 60 * 60 * 1000;

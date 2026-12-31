@@ -10,7 +10,7 @@ import { getLaunchPageConfigFrom, getPublicFrontendAppMetadata } from './api';
 import { authSessionGeneration, getAuthToken, getGuestSessionId, getStoredDbUserId, getStoredUsername, setAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
 import { canCarrySessionTo, getPinnedCommunityRoster } from './communityRoster';
 import { carryPresence } from './presenceChoice';
-import { goToServerOnLoad, leavingFor, normalizeServerUrl, resolveServerUrl } from './serverUrl';
+import { goToServerOnLoad, leavingFor, normalizeServerUrl, resolveServerUrl, stayedAfterAll } from './serverUrl';
 import { setPendingChannelNavigation } from './pendingServerNavigation';
 import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersState, currentSavedServer, buildStateRailItems } from './savedServerStore';
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
@@ -306,9 +306,9 @@ function enterCommunityApp(): void {
 	else window.location.reload();
 }
 
-/** You are on this server, and not on the way to another one. On the way, a click on it is the way back. */
+/** For a click: you are on this server, and not on the way to another one. On the way, the click is the way back. */
 export function staysOn(server: { url: string; isActive: boolean }): boolean {
-	return server.isActive && (get(leavingFor) ?? server.url) === server.url;
+	return server.isActive && ((get(leavingFor) ?? server.url) === server.url || stayedAfterAll());
 }
 
 /**
