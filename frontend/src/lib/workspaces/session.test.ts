@@ -10,7 +10,7 @@ import type { ArtifactKind, Meta, ProtectedRange, Scope } from './bridge';
 
 mock.module('$lib/notes/scope', () => ({ notebookOwner: writable({ owner: null }), captureNotebookOwner: async () => ({ scopeId: 'account', isCurrent: () => true }) }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://community.test', activeServerUrl: writable('https://community.test') }));
-mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token', onAuthSessionCleared: () => () => {} }));
+mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token', onSignedOutHere: () => () => {} }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 const { createArtifact, from64, listLocal, onCommitted, openArtifact, to64 } = await import('./session');
 const { installOutbox, noteWaiting, waitingFiles } = await import('./waiting');

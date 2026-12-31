@@ -33,7 +33,7 @@ try {
         export const notebookOwner=writable({owner});export const captureNotebookOwner=async()=>owner;
         export const getServerUrl=()=>location.origin;export const activeServerUrl=writable(location.origin);
         export const getAuthToken=()=>account.token;export const getStoredDbUserId=()=>account.id;
-        export const getGuestSessionId=()=>null;export const onAuthSessionCleared=()=>()=>{};
+        export const getGuestSessionId=()=>null;export const onAuthSessionCleared=()=>()=>{};export const onSignedOutHere=()=>()=>{};
         // The add-on loader renews a stale token through $lib/api/authRefresh before it reads an
         // add-on record, and that module links against the names below. The acceptance account
         // holds one unexpired token and no refresh token, so the renewal ends without a request

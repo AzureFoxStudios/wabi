@@ -161,7 +161,7 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 	}).then((off) => { if (stopped) off(); else stop = off; })
 		.catch((error) => console.warn('[panelWindows] Windows of their own are unavailable:', error));
 	const stopEnding = onAuthSessionCleared((server) => {
-		leaving.clear();
+		if (normalizeServerUrl(server) === normalizeServerUrl(getServerUrl())) leaving.clear();
 		for (const entry of get(windows)) {
 			if (normalizeServerUrl(entry.server) !== normalizeServerUrl(server)) continue;
 			entry.reply({ type: 'ended', server });
