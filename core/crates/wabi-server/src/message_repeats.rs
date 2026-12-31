@@ -127,14 +127,9 @@ impl Sent<'_> {
     }
 }
 
-/// Not yet: the app's queue has to know first how long a room kept its messages when one was written.
-/// The branch that brings that queue turns this on.
-const APPS_MAY_SEND_AGAIN: bool = false;
-
 /// Said in `init`: an app sends a message again by itself only to a server that says this. The value
 /// is another one after each start, because what `LiveSent` knew is gone then.
 pub(crate) fn announce(init: &mut Value) {
-    if !APPS_MAY_SEND_AGAIN { return; }
     static THIS_RUN: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
     init["knowsRepeats"] = Value::String(THIS_RUN.clone());
 }
@@ -168,6 +163,15 @@ mod tests {
         assert_eq!(with(&["/uploads/a.png"]), with(&["/uploads/a.png"]));
         let ids = [with(&[]), with(&["/uploads/a.png"]), with(&["/uploads/b.png"]), with(&["/uploads/a.png", "/uploads/b.png"])];
         assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
+    }
+
+    #[test]
+    fn whoever_signs_in_hears_the_name_of_this_run() {
+        let (mut first, mut second) = (serde_json::json!({}), serde_json::json!({"channels": []}));
+        announce(&mut first);
+        announce(&mut second);
+        assert!(first["knowsRepeats"].as_str().is_some_and(|name| !name.is_empty()));
+        assert_eq!(first["knowsRepeats"], second["knowsRepeats"]);
     }
 
     #[test]
