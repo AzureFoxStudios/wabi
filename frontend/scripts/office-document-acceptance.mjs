@@ -51,7 +51,7 @@ export async function documentRecoveryAcceptance(owner, editor, commenter, accou
     await commenter.waitForFunction(() => !!window.workspaceTest);
     await commenter.evaluate(id => window.workspaceTest.open('documents', { id }), id);
     await officeMenu(commenter, /^Private drafts\b/);
-    await commenter.getByRole('button', { name: 'Restore review', exact: true }).click();
+    await commenter.getByRole('button', { name: 'Go on with it', exact: true }).click();
     assert.equal(await commenter.getByLabel('Review comment', { exact: true }).inputValue(), 'RECOVERABLE_COMMENT_DRAFT');
     await commenter.getByRole('button', { name: 'Comment', exact: true }).click();
     await owner.getByRole('button', { name: /^Review\b/ }).click();
@@ -109,7 +109,7 @@ export async function documentRecoveryAcceptance(owner, editor, commenter, accou
 
     await officeMenu(owner, 'Resume collaboration…');
     // Working mode is a segmented radio group: Resume collaboration preselects Collaborative.
-    assert.equal(await owner.getByRole('radiogroup', { name: 'Working mode', exact: true }).getByRole('radio', { name: 'Collaborative', exact: true }).isChecked(), true);
+    assert.equal(await owner.getByRole('radiogroup', { name: 'How you work together', exact: true }).getByRole('radio', { name: 'Collaborative', exact: true }).isChecked(), true);
     await owner.getByRole('button', { name: 'Share', exact: true }).click();
     await owner.getByRole('dialog', { name: /^Share / }).waitFor({ state: 'hidden' });
     const resumed = (await owner.evaluate(id => window.workspaceTest.record(id), id)).meta;

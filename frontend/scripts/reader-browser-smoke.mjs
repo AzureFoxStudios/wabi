@@ -353,6 +353,23 @@ try {
 	assert.match(await page.locator('.reader-pagination').innerText(), /Page 120 of 120/);
 	passed.push('PDF: pages drawn when near, forgotten when far, and the place is kept');
 
+	const sidebar = page.getByRole('button', { name: 'Toggle document sidebar', exact: true });
+	if (await sidebar.getAttribute('aria-expanded') === 'false') await sidebar.click();
+	await page.getByRole('button', { name: 'Bookmark this place', exact: true }).click();
+	await page.getByRole('button', { name: 'Notes', exact: true }).click();
+	await page.getByRole('textbox', { name: 'Note for this passage' }).fill('A thought about the last leaf.');
+	await page.getByRole('button', { name: 'Save note', exact: true }).click();
+	// Twice: the first start reads the device, and what it leaves out is gone for the second.
+	for (let start = 0; start < 2; start += 1) {
+		await page.reload();
+		await page.waitForFunction(() => !!window.readerTest);
+	}
+	await pick('leaves.pdf', pdf(120));
+	await page.locator('.reader-image-page').first().waitFor();
+	const inPdf = await page.evaluate(() => window.readerTest.state().record);
+	assert.deepEqual([inPdf?.notes.map((note) => note.text), inPdf?.bookmarks.length], [['A thought about the last leaf.'], 1]);
+	passed.push('PDF: notes and bookmarks survive a reload and reopening');
+
 	for (const file of (process.env.READER_EXTRA_BOOKS || '').split(':').filter(Boolean)) {
 		await page.locator('.reader-hidden-input').first().setInputFiles(file);
 		await page.locator(file.endsWith('.pdf') ? drawn : '.reader-document-body p').first().waitFor();
