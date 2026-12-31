@@ -6,6 +6,7 @@ import {
 	resolveTranslatorProviderUrl,
 	sanitizeTranslatorProviderUrl,
 	shouldAutoTranslateDetectedLanguage,
+	translationOf,
 	type TranslatorSettings
 } from './messageTranslator';
 
@@ -109,4 +110,11 @@ describe('automatic translation rules', () => {
 		expect(isAutoTranslationCandidateText('พรุ่งนี้เจอกันตอนบ่ายสามนะ')).toBe(true);
 		expect(isAutoTranslationCandidateText('😂 hello there')).toBe(true);
 	});
+});
+
+test('a translation belongs to the words it was made from', () => {
+	const made = { of: 'it was ||the butler||', text: 'fue ||el mayordomo||' };
+	expect(translationOf(made, 'it was ||the butler||')).toBe(made);
+	expect(translationOf(made, 'it was somebody')).toBeUndefined();
+	expect(translationOf(undefined, 'it was somebody')).toBeUndefined();
 });

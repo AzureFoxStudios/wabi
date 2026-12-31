@@ -41,6 +41,13 @@ export type TranslationResult = {
 	detectedLanguage?: string;
 };
 
+/** What the translator said about a message, and the words it was asked about. */
+export type MessageTranslation = { of: string; text?: string; language?: string; error?: string };
+
+/** The translation of a message as it reads now. Once it says something else, the one of its old words is none. */
+export const translationOf = (made: MessageTranslation | undefined, words: string): MessageTranslation | undefined =>
+	(made?.of === words ? made : undefined);
+
 export type TranslatorProbeResult = {
 	ok: boolean;
 	message: string;

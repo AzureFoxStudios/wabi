@@ -44,6 +44,8 @@
 	import {
 		getTranslatorSettingsResolved,
 		requestTranslationDetailed,
+		translationOf,
+		type MessageTranslation,
 		type TranslatorSettings
 	} from './message/messageTranslator';
 	import ZipPreviewPanel from './ZipPreviewPanel.svelte';
@@ -216,10 +218,8 @@
 	let pendingAlbumUploadMeta: AlbumAnnouncementMeta | null = null;
 	let pendingAlbumUploadMessage: Message | null = null;
 	let albumAnnouncementUploadName: string | null = null;
-	let translatedMessages: Record<string, string> = {};
-	// Local view state only: detected source language and manual-translation errors per message.
-	let translationSourceLangs: Record<string, string> = {};
-	let translationErrors: Record<string, string> = {};
+	/** Local view state only: what the translator said when somebody asked, by message. */
+	let translations: Record<string, MessageTranslation> = {};
 	let translatingMessageIds = new Set<string>();
 	// Edit mode state
 	let editingMessageId: string | null = null;
@@ -1216,13 +1216,9 @@
 			return;
 		}
 
-		if (translatedMessages[targetMessage.id] || translationErrors[targetMessage.id]) {
-			const next = { ...translatedMessages };
-			delete next[targetMessage.id];
-			translatedMessages = next;
-			const nextErrors = { ...translationErrors };
-			delete nextErrors[targetMessage.id];
-			translationErrors = nextErrors;
+		if (translationOf(translations[targetMessage.id], targetMessage.text)) {
+			const { [targetMessage.id]: _gone, ...rest } = translations;
+			translations = rest;
 			contextMenuVisible = false;
 			return;
 		}
@@ -1239,13 +1235,13 @@
 		if (!allowed) return;
 
 		translatingMessageIds = new Set([...translatingMessageIds, targetMessage.id]);
+		const of = targetMessage.text;
+		const keep = (made: Omit<MessageTranslation, 'of'>) => { translations = { ...translations, [targetMessage.id]: { of, ...made } }; };
 		try {
-			const translated = await requestTranslationDetailed(targetMessage.text, settings);
-			translatedMessages = { ...translatedMessages, [targetMessage.id]: translated.translatedText };
-			translationSourceLangs = { ...translationSourceLangs, [targetMessage.id]: translated.detectedLanguage ?? '' };
+			const translated = await requestTranslationDetailed(of, settings);
+			keep({ text: translated.translatedText, language: translated.detectedLanguage });
 		} catch (error) {
-			const message = error instanceof Error ? error.message : get(_)('msgl.translation_failed');
-			translationErrors = { ...translationErrors, [targetMessage.id]: message };
+			keep({ error: error instanceof Error ? error.message : get(_)('msgl.translation_failed') });
 		} finally {
 			const next = new Set(translatingMessageIds);
 			next.delete(targetMessage.id);
@@ -2000,10 +1996,8 @@
 	{@const ownMessage = isOwnMessage(message)}
 	{@const deletionLabel = getMessageDeletionLabel(message)}
 	{@const retentionLife = getMessageLife(message, wickNow)}
-	{@const translatedText = translatedMessages[message.id]}
+	{@const translation = translationOf(translations[message.id], message.text)}
 	{@const translationLoading = translatingMessageIds.has(message.id)}
-	{@const translationSourceLang = translationSourceLangs[message.id]}
-	{@const translationError = translationErrors[message.id]}
 		{@const filteredMessage = getFilteredIncomingMessage(message)}
 	{@const hideByFilter = filteredMessage.hidden}
 		<!-- A message still being decrypted has no text to show yet: never the raw envelope. -->
@@ -2046,10 +2040,10 @@
 			{ownMessage}
 			{deletionLabel}
 			{retentionLife}
-			{translatedText}
+			translatedText={translation?.text}
 			{translationLoading}
-			{translationSourceLang}
-			{translationError}
+			translationSourceLang={translation?.language}
+			translationError={translation?.error}
 			{filteredMessage}
 			{shouldAnimateMessage}
 			{quickReactionEmojis}

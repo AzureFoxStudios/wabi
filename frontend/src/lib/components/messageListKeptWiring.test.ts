@@ -86,6 +86,12 @@ describe('MessageList hands nothing kept to a server-readable feature', () => {
 		expect(ask).toBeLessThan(body.indexOf('requestTranslationDetailed('));
 	});
 
+	test('a translation goes once the message says something else', () => {
+		expect(source).toContain('{@const translation = translationOf(translations[message.id], message.text)}');
+		expect(functionSource('handleTranslate')).toContain('translationOf(translations[targetMessage.id], targetMessage.text)');
+		expect(readFileSync(new URL('./MessageItem.svelte', import.meta.url), 'utf8')).toContain("translationOf(autoTranslation, message.text || '')");
+	});
+
 	test('the room answer comes from the shared derivation and reaches the menu', () => {
 		expect(source).toMatch(/\$: roomKeep = roomContentKeepReason\(activeChannelId, activeMessageChannel\?\.type \?\? null, \$e2eeStatusRevision\);/);
 		expect(source).toMatch(/\$: if \(browser && activeChannelIsPrivateConversation && activeChannelId\) ensureE2eeStatus\(activeChannelId\);/);
