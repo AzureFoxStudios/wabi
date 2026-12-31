@@ -369,7 +369,8 @@
 				accessibleName: t('calls.record'),
 				variant: 'default',
 				pressed: recording,
-				disabled: recordBusy || savingRecording || cantRecord !== null,
+				// It stays pressable when it can't record: the press says why, a dead button doesn't.
+				disabled: recordBusy || savingRecording,
 				title: cantRecord ?? undefined,
 				onSelect: () => void handleToggleRecord()
 			},

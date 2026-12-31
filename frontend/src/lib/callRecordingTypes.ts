@@ -19,7 +19,7 @@ export interface CallRecordingPresetConfig {
 }
 
 /** Why there is no recording, or why it ended by itself. The words are `recording.problem_<kind>`. */
-export type CallRecordingProblem = 'no-sign' | 'old-server' | 'failed' | 'call-ended' | 'sign-refused' | 'broke-off' | 'no-room';
+export type CallRecordingProblem = 'no-sign' | 'old-server' | 'failed' | 'call-ended' | 'sign-refused' | 'broke-off' | 'no-room' | 'empty';
 
 export interface CallRecordingState {
 	status: CallRecordingStatus;
