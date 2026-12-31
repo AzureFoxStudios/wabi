@@ -135,7 +135,11 @@ try {
 		await decline(bob); await decline(dan);
 		await cat.answer(); await inCall(cat, 'after answering with a camera');
 		for (const one of [ann, cat]) await one.press('openChannelCallPanel');
-		const both = async (why) => { await shows(ann, { [cat.name]: 'picture' }, why); await shows(cat, { [ann.name]: 'picture' }, why); };
+		const words = (one) => one.page.locator('.call-head').evaluate((head) => head.querySelector('.call-head__status')?.textContent ?? 'none');
+		const both = async (why) => {
+			await shows(ann, { [cat.name]: 'picture' }, why); await shows(cat, { [ann.name]: 'picture' }, why);
+			for (const one of [ann, cat]) assert.equal(await words(one), 'none', `the call of ${one.name} doesn't say it is connecting, ${why}`);
+		};
 		await both('at the beginning');
 		// A tile that waits for the straight way gives up after about four seconds.
 		await later(6);
