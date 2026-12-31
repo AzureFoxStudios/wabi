@@ -27,7 +27,7 @@ import { editRefusalText, refusalReason } from './limitRefusal';
 import { showToast } from './toast';
 import { _ } from './i18n';
 import {
-	channelMessages, isUnsentRow, _plainOutgoing, _sameSession, _shouldAttemptE2ee, _updateOptimisticMessage, _whyNotKept
+	channelMessages, isUnsentRow, _howKept, _plainOutgoing, _sameSession, _shouldAttemptE2ee, _updateOptimisticMessage
 } from './messageStore';
 
 /** On a connection that stands, in milliseconds: when the row says that its edit is on the way, and when the room is asked what became of it. */
@@ -258,7 +258,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			return no(encryptionFailureText(error, 'edit'));
 		}
 	}
-	const notKept = await _whyNotKept(channelId);
+	const { notLater, meanwhile } = await _howKept(channelId);
 	if (!sameSession() || !groupMembership.acceptsContent(channelId)) return no(null);
 	if (byItself && !byItself.still()) return false;
 
@@ -266,10 +266,11 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	const sock = line();
 	if (!sock) {
 		if (!db) return no(null);
-		if (notKept || !groupMembership.realm()) return no(editRefusalText({ code: notKept ?? 'needs_account' }));
+		if (notLater || !groupMembership.realm()) return no(editRefusalText({ code: notLater ?? 'needs_account' }));
 	}
 	const now = begin(edit);
-	const written = notKept ? Promise.resolve() : db?.keepEdit(payloadOf(now), now.was, Boolean(sock)).then(() => { now.kept = groupMembership.realm() !== null; });
+	const keeps = !sock || meanwhile === 'disk';
+	const written = !keeps ? Promise.resolve() : db?.keepEdit(payloadOf(now), now.was, Boolean(sock)).then(() => { now.kept = groupMembership.realm() !== null; });
 	if (sock) {
 		send(now, sock);
 		void written?.catch(warn);
@@ -286,8 +287,8 @@ export async function editMessage(channelId: string, messageId: string, newText:
 		}
 	}
 	// In the queue the new one has taken its place.
-	if (notKept) forgetRefusedEdit(messageId);
-	else drop(messageId);
+	if (keeps) drop(messageId);
+	else forgetRefusedEdit(messageId);
 	return true;
 }
 

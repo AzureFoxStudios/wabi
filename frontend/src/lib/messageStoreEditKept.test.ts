@@ -40,6 +40,8 @@ const { contentStaysOnDevice } = await import('./privacy/contentEgress');
 const { keepE2eeRead, markE2eeObserved, rememberE2eeRead } = await import('./e2eeEnvelope');
 const { currentUser } = await import('./presenceStore');
 const { initI18n } = await import('./i18n');
+// The app does this with the real queue: without it nothing says that sending later is on.
+(await import('./wabidb/scopes/registry')).bootstrapCoreScopes();
 initI18n();
 addMessages('en', en);
 const base = { user: 'me', userId: 'user-1', timestamp: 1, type: 'text' };

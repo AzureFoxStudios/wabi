@@ -72,6 +72,7 @@ const channels = writable<any[]>([]);
 mock.module('../src/lib/channelStore', () => ({ channels }));
 
 const { sendMessage, channelMessages } = await import('../src/lib/messageStore');
+(await import('../src/lib/wabidb/scopes/registry')).bootstrapCoreScopes();
 const { forwardMessage } = await import('../src/lib/forwardMessage');
 const { currentUser } = await import('../src/lib/presenceStore');
 const { markE2eeObserved } = await import('../src/lib/e2eeEnvelope');

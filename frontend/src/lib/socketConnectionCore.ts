@@ -37,8 +37,8 @@ import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefus
 import { messageDeliveries, noteKnowsRepeats, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
-import { isLocalRow, placePage, unsentLast } from './historyWindow';
-import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived } from './unsentMessages';
+import { isLocalRow, isStoredRow, placePage, unsentLast } from './historyWindow';
+import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _wentAgain } from './unsentMessages';
 import { _editRefused, _messageEdited, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
@@ -1210,7 +1210,8 @@ export class SocketManager {
 			};
 			_updateOptimisticMessage(
 				payload.channelId,
-				(message) => message.clientMessageId === payload.clientMessageId && isOwnMessage(message, get(currentUser)),
+				(message) => message.clientMessageId === payload.clientMessageId && isOwnMessage(message, get(currentUser)) &&
+					(!isStoredRow(message) || message.id === payload.messageId),
 				patch
 			);
 			// Sent a second time, it may have come with the room's messages already: then it stands here twice.
@@ -1231,8 +1232,9 @@ export class SocketManager {
 		on('message-error', (raw: unknown) => {
 			const failure = parseMessageFailure(raw);
 			if (!failure) return;
-			// The server does not know either whether it was written. That is found out like an answer that never came.
-			if (failure.outcome === 'unknown') { messageDeliveries.unconfirm(sock, failure); return; }
+			// The server does not know either whether it was written, or refuses one that went a second time.
+			// That is found out like an answer that never came.
+			if (failure.outcome === 'unknown' || _wentAgain(sock, failure.clientMessageId)) { messageDeliveries.unconfirm(sock, failure); return; }
 			failure.error = sendRefusalText(raw) ?? failure.error;
 			messageDeliveries.settle(sock, failure);
 			_messageRefused(failure);

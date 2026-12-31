@@ -73,9 +73,9 @@ class WabiDBImpl implements WabiDB {
 		return this.queue.markFailed(actionId, error, retryable, reason);
 	}
 
-	async claimMessage(actionId: string, sentTo?: string): Promise<boolean> { return this.queue.claimMessage(actionId, sentTo); }
+	async claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean> { return this.queue.claimMessage(actionId, sentTo, kept); }
 	async releaseMessage(actionId: string): Promise<void> { return this.queue.releaseMessage(actionId); }
-	async noteAttempt(payload: MessagePayload, sentTo?: string, unwritten?: boolean): Promise<void> { return this.queue.noteAttempt(payload, sentTo, unwritten); }
+	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean): Promise<void> { return this.queue.noteAttempt(payload, sentTo, kept); }
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> { return this.queue.noteSentTo(clientMessageId, sentTo); }
 	async signedOut(server: string): Promise<void> { return this.queue.signedOut(server); }
 	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean): Promise<void> { return this.queue.keepEdit(payload, was, attempted); }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { currentRetentionFromPrivacy, explicitRetentionUpdate, roomRetention } from './retentionDisplay';
+import { currentRetentionFromPrivacy, explicitRetentionUpdate, keepsMessages, roomRetention } from './retentionDisplay';
 
 test('uses the actual short room policy instead of a missing snapshot fallback', () => {
     expect(currentRetentionFromPrivacy({ channelId: 'room', retention: '30s' }, 'room')).toBe('30s');
@@ -25,4 +25,7 @@ test('a room row says forever with null or the word, and a missing time stays un
     for (const autoDeleteAfter of ['live', '24h', '7d', '2d']) expect(roomRetention({ autoDeleteAfter })).toBe(autoDeleteAfter);
     expect(roomRetention({ autoDeleteAfter: '1d' })).toBe('24h');
     for (const room of [undefined, null, {}, { autoDeleteAfter: undefined }, { autoDeleteAfter: '' }, { autoDeleteAfter: 0 }]) expect(roomRetention(room)).toBeNull();
+    // Where nobody knows, it may be a live room.
+    for (const autoDeleteAfter of [null, 'forever', '24h', '2d']) expect(keepsMessages({ autoDeleteAfter })).toBe(true);
+    for (const room of [{ autoDeleteAfter: 'live' }, {}, undefined]) expect(keepsMessages(room)).toBe(false);
 });

@@ -11,7 +11,7 @@ const { composerHandoff, takeComposerHandoff } = await import('./composerHandoff
 const { editUnsent, unsentActs } = await import('./unsentActions');
 const { patience, takeUnsent, unsentMessages, unsentRow, waitingMessages } = await import('./unsentMessages');
 const { latestStored } = await import('./historyWindow');
-const { disableScope, enableScope } = await import('./wabidb/scopes/registry');
+const { disableScope, enableScope, getScopeState } = await import('./wabidb/scopes/registry');
 patience.ask = patience.late = 0;
 
 type Sent = { channelId: string; clientMessageId: string };
@@ -360,18 +360,39 @@ test('nothing said in a live room is ever written down, with a connection or wit
 	} finally { ROOMS.pop(); }
 });
 
-test('whoever turned sending later off has nothing kept, and is told why a message does not go', async () => {
-	const line = await openPage();
-	disableScope('corechat');
+test('nobody knows how long a room keeps its messages, so it may be a live one: what is on its way there is not written down, what waits for a connection is', async () => {
+	ROOMS.push({ id: 'shed', type: 'text', name: 'shed', autoDeleteAfter: undefined });
 	try {
-		await sendMessage('hall', 'hello');
+		const line = await openPage([mine('m1', 'old words')]);
+		await sendMessage('shed', 'on its way');
 		await settle();
-		expect(line.all('message')).toHaveLength(1);
+		expect([line.all('message').length, kept.size, get(unsentMessages).length]).toEqual([1, 0, 1]);
+		channelMessages.update((all) => ({ ...all, shed: [mine('m2', 'old words')] }));
+		expect(await editMessage('shed', 'm2', 'new words')).toBe(true);
+		await settle();
+		expect([line.all('edit-message').length, kept.size]).toEqual([1, 0]);
 		await lose();
-		expect(await sendMessage('hall', 'and this?')).toEqual({ ok: false, reason: 'no_socket', told: true });
-		expect(kept.size).toBe(0);
-		expect(told()).toEqual([sendRefusalText({ code: 'later_off' })!]);
-	} finally { enableScope('corechat'); }
+		expect(await sendMessage('shed', 'for later')).toMatchObject({ ok: true, queuedOffline: true });
+		expect([...kept.values()].map(({ payload }) => payload.text)).toEqual(['for later']);
+	} finally { ROOMS.pop(); }
+});
+
+test('whoever turned sending later off has nothing kept, and is told why a message does not go. The same when nothing says that it is on', async () => {
+	ROOMS.push({ id: 'campfire', type: 'text', name: 'campfire', autoDeleteAfter: 'live' });
+	try {
+		for (const enabled of [false, undefined]) {
+			const line = await openPage();
+			Object.assign(getScopeState('corechat')!, { enabled });
+			await sendMessage('hall', 'hello');
+			await sendMessage('campfire', 'pass the salt');
+			await settle();
+			expect(line.all('message')).toHaveLength(2);
+			await lose();
+			expect(await sendMessage('hall', 'and this?')).toEqual({ ok: false, reason: 'no_socket', told: true });
+			expect([kept.size, get(unsentMessages).length]).toEqual([0, 0]);
+			expect(told()).toEqual([sendRefusalText({ code: 'later_off' })!]);
+		}
+	} finally { enableScope('corechat'); ROOMS.pop(); }
 });
 
 test('what waits is counted and can be read outside its room; one on its way does not count as waiting', async () => {

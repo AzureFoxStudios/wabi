@@ -16,6 +16,8 @@ describe('message delivery receipts', () => {
 		 expect(isSameMessageIdentity(local, { ...local, id: 'msg_other', userId: 'user-2' })).toBe(false);
 		 expect(isSameMessageIdentity(local, { ...local, id: 'msg_own' })).toBe(true);
 		 expect(isSameMessageIdentity({ clientMessageId: 'a' }, { clientMessageId: 'a' })).toBe(false);
+		 // The server posted both, so they are two.
+		 expect(isSameMessageIdentity({ ...local, id: 'msg_1' }, { ...local, id: 'msg_2' })).toBe(false);
 		 expect(isOwnMessage(local, { id: 'socket', dbUserId: 1 })).toBe(true);
 		 expect(isOwnMessage({ ...local, senderStableId: 'user-2' }, { id: 'user-1' })).toBe(false);
 	 });
@@ -72,15 +74,18 @@ describe('message delivery receipts', () => {
   test('only a server that said so gets a message again, and not for ever', () => {
     const socket = {}, hour = 3_600_000, now = 100 * hour;
     expect(serverKnowsRepeats(socket)).toBeUndefined();
-    const may = (ago: number, live = false, sentTo: string | undefined = 'this run') => mayGoAgain(socket, { attemptedAt: now - ago, sentTo }, live, now);
+    const may = (ago: number, { kept = true, keeps = true, sentTo = 'this run' } = {}) => mayGoAgain(socket, { attemptedAt: now - ago, sentTo, kept }, keeps, now);
     expect(may(0)).toBe(false);
     noteKnowsRepeats(socket, 'this run');
     expect([may(23 * hour), may(25 * hour)]).toEqual([true, false]);
-    expect([may(60_000, true), may(hour, true)]).toEqual([true, false]);
+    // Into a live room, also one that kept its messages when this one was sent.
+    for (const kept of [false, true]) expect([may(60_000, { kept, keeps: false }), may(hour, { kept, keeps: false })]).toEqual([true, false]);
+    // Said where nothing is kept. Now it would be.
+    expect(may(1_000, { kept: false })).toBe(false);
     // After a restart the server still has what it stored, and nothing of a live room.
-    expect([may(60_000, false, 'an earlier run'), may(60_000, true, 'an earlier run')]).toEqual([true, false]);
+    expect([true, false].map((keeps) => may(60_000, { keeps, sentTo: 'an earlier run' }))).toEqual([true, false]);
     // It went to a server that couldn't do this yet. That copy has another id.
-    expect(mayGoAgain(socket, { attemptedAt: now }, false, now)).toBe(false);
+    expect(mayGoAgain(socket, { attemptedAt: now, kept: true }, true, now)).toBe(false);
     for (const older of [undefined, true, '']) { noteKnowsRepeats(socket, older); expect([serverKnowsRepeats(socket), may(0)]).toEqual([false, false]); }
   });
 });

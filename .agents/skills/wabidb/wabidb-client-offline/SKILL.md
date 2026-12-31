@@ -119,7 +119,7 @@ key; old unowned hints remain untouched and are not adopted. Upload work recheck
 its captured editor/realm/group before continuing after awaits.
 
 Records contain `id/type/scopeId/status/createdAt/payload` plus optional
-`retriedAt/error/retryable/authority/attemptedAt/sentTo/deliveryOutcome/reason/was`. These are client IndexedDB
+`retriedAt/error/retryable/authority/attemptedAt/sentTo/kept/unwritten/deliveryOutcome/reason/was`. These are client IndexedDB
 records, not Rust postcard records. `reason` is a code; its words come from `limitRefusal.ts`
 (`delivery.why_*`), so a reason kept here is read in the language of today. Preserve `key: scopeId + ':' + id` on every
 write: passing a separate put argument does not satisfy an inline keyPath.
@@ -143,9 +143,13 @@ unowned legacy chat rows; retain those as non-retryable failures. New chat enque
 requires an account realm.
 
 Nothing said in a live room is ever written to disk, and nothing at all is kept while
-"Send chat messages later" is off: `_whyNotKept` in `messageStore.ts` says which, before
-every write. Without a line such a message is refused at once and stays in its field. One
-that left in a live room is noted in the memory of the page (`unwritten`), until its answer.
+"Send chat messages later" is off, or nothing says that it is on: `_howKept` in
+`messageStore.ts` says which, before every write. Without a line such a message is refused
+at once and stays in its field. One that left in a live room is noted in the memory of the
+page (`unwritten`), until its answer. A room without a known lifetime (`keepsMessages`; an
+older server never says one, and a missing `autoDeleteAfter` is not "forever", which is
+`null`) may be a live one: what is on its way there is held in memory too. What waits for a
+connection there is written down like anywhere else, or it would be gone with the page.
 
 ### An attempt without an answer
 
@@ -155,15 +159,18 @@ that left in a live room is noted in the memory of the page (`unwritten`), until
 message's id from writer, room, `clientMessageId` and text, so it knows one it already has
 (`message_repeats.rs`) and says so in `init` (`knowsRepeats`, another value after each
 start). An attempt goes again by itself only when `mayGoAgain` allows it: the server that
-got it (`sentTo`) and this one both know repeats, it is less than a day old, and in a live
-room it is the same run of the server and less than ten minutes ago. `_goesAgain` adds:
+got it (`sentTo`) and this one both know repeats, and it is less than a day old. A room that
+is live now, or without a known lifetime, gets it only from the same run of the server and
+for ten minutes. `kept` remembers whether the room kept its messages when this one was sent:
+without it, the message never goes again into a room that keeps them now. `_goesAgain` adds:
 once over each line, not into a group whose membership changed, and no open words into a
 conversation that is sealed by now. Signing out takes `sentTo` off what stays
 (`signedOut`), so nothing goes again by itself after that. Every other uncertain attempt
 stays uncertain; an older server's copy has a random id.
 
 **Otherwise its room is asked.** After a reconnect the room comes by itself; a line that
-stands and gives no answer is asked for the room, once.
+stands and gives no answer is asked for the room, once, also when nobody has it open. What
+another tab sent is looked after here once its time for an answer is over (`lookAfterOthers`).
 The message is found by its client ID, or, because a restarted server has forgotten those,
 by the same words from the same account at that time. If it is not there after a short
 wait, the row says that nobody knows, and sending again is its writer's decision. That is
@@ -171,7 +178,8 @@ a new message with a new client ID; the old entry goes once the new one is writt
 
 ### Refused
 
-A correlated refusal means the message is not on the server. The row stays, with the
+A correlated refusal of a first try means the message is not on the server. (Of one that
+went again it says nothing about the first: `_wentAgain`, treated like no answer.) The row stays, with the
 reason and what its writer can do, until they deal with it; what was not sent stands at
 the end of its room (`unsentLast`). Whoever reads "the last message" of a room uses
 `latestStored` or `latestNews` (`historyWindow.ts`). Two refusals the app puts right by

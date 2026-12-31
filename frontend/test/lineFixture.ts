@@ -9,6 +9,14 @@ import { FixtureSocket, ME, SERVER, settle } from './callCoreFixture';
 export { ME, SERVER, settle };
 Object.assign((globalThis as any).document.documentElement, { removeAttribute() {}, style: { setProperty() {}, removeProperty() {} } });
 
+/** The message whose end is drawn on the screen, and whether something lies over it. */
+export const drawn = { id: '', covered: false };
+const drawnRow = { getBoundingClientRect: () => ({ left: 0, right: 100, bottom: 50 }), contains: (there: unknown) => there === drawnRow };
+Object.assign((globalThis as any).document, {
+	querySelectorAll: (which: string) => drawn.id && which === `[data-message-id="${drawn.id}"]` ? [drawnRow] : [],
+	elementFromPoint: () => drawn.covered ? null : drawnRow
+});
+
 /** Every connection the app has opened, the newest last. */
 export const sockets: FixtureSocket[] = [];
 mock.module('socket.io-client', () => ({ io: () => {
@@ -60,7 +68,7 @@ const { startUnsentMessages } = await import('../src/lib/unsentNotice');
 const { _forgetEdits } = await import('../src/lib/messageEdits');
 export const { toasts } = await import('../src/lib/toast');
 
-/** The rooms of this server, and the person's own account in it. */
+/** The rooms of this server, and the person's own account in it. The server says that a room keeps its messages for good, unless its row here says something else. */
 export const ROOMS: any[] = [{ id: 'hall', type: 'text', name: 'hall' }, { id: 'attic', type: 'text', name: 'attic' }];
 const ACCOUNT = { id: `user-${ME}`, dbUserId: ME, username: 'me', isRegistered: false };
 /** A message of this person, as the server keeps it. */
@@ -90,7 +98,7 @@ export async function reach(): Promise<FixtureSocket> {
 }
 /** The server says what it can do, and the app has its rooms. */
 export async function greet(now: FixtureSocket): Promise<FixtureSocket> {
-	now.receive('init', { channels: ROOMS, users: [ACCOUNT], serverMembers: [ACCOUNT], ...(server.run && { knowsRepeats: server.run }) });
+	now.receive('init', { channels: ROOMS.map((room) => ({ autoDeleteAfter: null, ...room })), users: [ACCOUNT], serverMembers: [ACCOUNT], ...(server.run && { knowsRepeats: server.run }) });
 	await settle();
 	return now;
 }

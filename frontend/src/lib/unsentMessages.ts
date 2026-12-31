@@ -28,12 +28,12 @@ import { currentUser } from './presenceStore';
 import { inRuns, roomsInView, runsOf } from './historyRuns';
 import { isLocalRow, isStoredRow } from './historyWindow';
 import {
-	isOwnMessage, mayGoAgain, messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE, type MessageFailure, type MessageReceiptKey, type MessageSettlement
+	isOwnMessage, mayGoAgain, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, UNCONFIRMED_MESSAGE, type MessageFailure, type MessageReceiptKey, type MessageSettlement
 } from './messageDelivery';
 import { forgetReadable, prepareIncomingE2eeMessage, storedE2eeRoomStatus } from './e2ee';
 import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, sealedForGroup, wireTextOf } from './e2eeEnvelope';
 import { isPrivateConversationType } from './privacy/privacyState';
-import { isLiveRetention } from '../../../shared/messageRetention.js';
+import { keepsMessages } from './retentionDisplay';
 import { refusalReason, sendRefusalText } from './limitRefusal';
 import { _editsWait, _editsWithoutRoom, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
@@ -99,6 +99,7 @@ async function read(here: boolean): Promise<void> {
 		const known = before.find((earlier) => earlier.id === action.id);
 		if (action.status === 'failed' && known?.status !== 'failed') tellOf(action);
 	}
+	lookAfterOthers();
 }
 
 /** Follow the queue from now on. Returns the way to stop. */
@@ -182,6 +183,11 @@ function place(action: QueuedAction): void {
 /** What went again over each line. */
 const repeats = new WeakMap<object, Set<string>>();
 export function _noteRepeat(sock: object, clientMessageId: string): void { repeats.set(sock, (repeats.get(sock) ?? new Set()).add(clientMessageId)); }
+/** A refusal says nothing about the first one then: that one may be there. */
+export const _wentAgain = (sock: object, clientMessageId: string): boolean => repeats.get(sock)?.has(clientMessageId) ?? false;
+
+/** How it is now, from the list of rooms. */
+export const _roomKeeps = (channelId: string): boolean => keepsMessages(get(channels).find((channel) => channel.id === channelId));
 
 /**
  * Sent, and no answer came: it goes again by itself, once over each line, to a server that posts it only once
@@ -190,9 +196,9 @@ export function _noteRepeat(sock: object, clientMessageId: string): void { repea
 export function _goesAgain(action: QueuedAction): boolean {
 	const sock = getSocket();
 	const { channelId, clientMessageId, text } = of(action);
-	return sock !== null && action.status === 'pending' && !isUnderWay(of(action)) && !repeats.get(sock)?.has(clientMessageId) &&
+	return sock !== null && action.status === 'pending' && !isUnderWay(of(action)) && !_wentAgain(sock, clientMessageId) &&
 		groupQueueDecision(action, groupMembership) === 'send' && (isE2eeEnvelopeText(text) || !storedE2eeRoomStatus(channelId)?.enabled) &&
-		mayGoAgain(sock, action, action.unwritten || isLiveRetention(get(channels).find((channel) => channel.id === channelId)?.autoDeleteAfter));
+		mayGoAgain(sock, action, _roomKeeps(channelId));
 }
 const goesAgain = ({ channelId, clientMessageId }: MessageReceiptKey): boolean =>
 	keptIn(channelId).some((action) => of(action).clientMessageId === clientMessageId && _goesAgain(action));
@@ -211,10 +217,18 @@ function nobodyAnswered({ channelId, clientMessageId }: MessageReceiptKey, sock:
 	clearTimeout(asking.get(clientMessageId));
 	asking.set(clientMessageId, setTimeout(() => {
 		asking.delete(clientMessageId);
-		if (!stands() || !openRows(channelId).some((row) => row.deliveryState === 'sending')) return;
+		if (!stands() || !unanswered(channelId).includes(clientMessageId)) return;
 		if (atLiveDoor(channelId)) noRoom(channelId);
 		else void joinChannel(channelId);
 	}, patience.ask));
+}
+
+let others: ReturnType<typeof setTimeout> | undefined;
+/** Another tab sent them, and it may be closed by now. Once nobody waits for an answer any more, this one finds out what became of them. */
+function lookAfterOthers(): void {
+	clearTimeout(others);
+	const left = get(kept).filter(isUndecided).map((action) => action.attemptedAt! + PATIENT_RECEIPT_MS - Date.now()).filter((time) => time > 0);
+	if (left.length) others = setTimeout(() => { if (get(connected)) { void drainOutboundQueue(); _askAboutUnanswered(); } }, Math.min(...left));
 }
 
 /** The rows of a room nobody knows the end of: they may stand in it already, or never have arrived. */

@@ -6,7 +6,7 @@ import { groupQueueDecision, queueRejectionCode, queueRejectionReason } from './
 import { groupMembership } from '$lib/groupAccess';
 import { _updateOptimisticMessage, _trackMessageDelivery } from '$lib/messageStore';
 import { messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
-import { _goesAgain, _noteRepeat, _sealFirst } from '$lib/unsentMessages';
+import { _goesAgain, _noteRepeat, _roomKeeps, _sealFirst } from '$lib/unsentMessages';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import type { MessagePayload, QueuedAction } from './types';
@@ -87,7 +87,7 @@ async function drainOnce(): Promise<void> {
 			const sentTo = serverKnowsRepeats(sock);
 			if (sentTo === undefined) continue;
 			if (!again) {
-				if (!await db.claimMessage(action.id, sentTo || undefined)) continue;
+				if (!await db.claimMessage(action.id, sentTo || undefined, _roomKeeps(channelId))) continue;
 				// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
 				// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
 				const still = groupQueueDecision(action, groupMembership);

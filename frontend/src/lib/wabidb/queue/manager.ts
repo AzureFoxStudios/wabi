@@ -101,9 +101,9 @@ export class QueueManager {
 		return expected(held) && this.unwritten.delete(key) ? held : null;
 	}
 
-	/** A message that leaves over a live connection right now. It stays here until the server has it. `sentTo`, `unwritten`: see QueuedAction. */
-	async noteAttempt(payload: MessagePayload, sentTo?: string, unwritten?: boolean): Promise<void> {
-		await this.note({ scopeId: 'corechat', type: 'send-message', payload, sentTo, unwritten });
+	/** A message that leaves over a live connection right now. It stays here until the server has it. `sentTo`, `kept`: see QueuedAction. */
+	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean): Promise<void> {
+		await this.note({ scopeId: 'corechat', type: 'send-message', payload, sentTo, ...(kept ? { kept } : { unwritten: true }) });
 	}
 	/** One that left before the server had said what it can do. */
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> {
@@ -179,9 +179,9 @@ export class QueueManager {
 		this.changed();
 	}
 
-	async claimMessage(actionId: string, sentTo?: string): Promise<boolean> {
+	async claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean> {
 		const key = await this.keyOf(actionId);
-		const claimed = key !== null && await this.update(key, current => isWaiting(current) ? { ...current, attemptedAt: Date.now(), sentTo } : null);
+		const claimed = key !== null && await this.update(key, current => isWaiting(current) ? { ...current, attemptedAt: Date.now(), sentTo, kept } : null);
 		if (claimed) this.changed();
 		return claimed;
 	}
@@ -189,7 +189,7 @@ export class QueueManager {
 	/** The line was gone between the claim and the sending. Nothing has left this device, so it waits again. */
 	async releaseMessage(actionId: string): Promise<void> {
 		const key = await this.keyOf(actionId);
-		if (key && await this.update(key, current => current.status === 'pending' ? { ...current, attemptedAt: undefined, sentTo: undefined } : null)) this.changed();
+		if (key && await this.update(key, current => current.status === 'pending' ? { ...current, attemptedAt: undefined, sentTo: undefined, kept: undefined } : null)) this.changed();
 	}
 
 	/** Its writer takes it back. `onlyWaiting`: not when it may be on its way already. */

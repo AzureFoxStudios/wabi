@@ -16,11 +16,13 @@ export const serverKnowsRepeats = (socket: object): string | false | undefined =
 /**
  * A message may be sent a second time by itself: the server it went to (`sentTo`) and this one both
  * post it once, and it isn't too long ago. What a live room had is forgotten when the server restarts.
+ * `kept`, `keeps`: the room kept what is written there when the message was sent, and it does now
+ * (retentionDisplay.ts). Said where nothing is kept, a message never goes again into a room that keeps it.
  */
-export const mayGoAgain = (socket: object, sent: { attemptedAt?: number; sentTo?: string }, liveRoom: boolean, now = Date.now()): boolean => {
+export const mayGoAgain = (socket: object, sent: { attemptedAt?: number; sentTo?: string; kept?: boolean }, keeps: boolean, now = Date.now()): boolean => {
   const server = knowsRepeats.get(socket);
-  if (!server || !sent.sentTo || sent.attemptedAt === undefined || (liveRoom && sent.sentTo !== server)) return false;
-  return now - sent.attemptedAt < (liveRoom ? RESEND_FOR_IN_LIVE_ROOM_MS : RESEND_FOR_MS);
+  if (!server || !sent.sentTo || sent.attemptedAt === undefined || (keeps ? !sent.kept : sent.sentTo !== server)) return false;
+  return now - sent.attemptedAt < (keeps ? RESEND_FOR_MS : RESEND_FOR_IN_LIVE_ROOM_MS);
 };
 
 export type MessageReceiptKey = { channelId: string; clientMessageId: string };
@@ -38,8 +40,10 @@ export function isOwnMessage(message: CorrelatedMessage, user: { id: string; dbU
   const id = Number.isSafeInteger(user.dbUserId) && (user.dbUserId as number) > 0 ? `user-${user.dbUserId}` : user.id;
   return !!id && sender(message) === id;
 }
-/** Client nonces are sender-scoped; peers cannot claim another sender's intent. */
+const hasServerId = (message: CorrelatedMessage): boolean => !!message.id && !message.id.startsWith('optimistic:');
+/** Client nonces are sender-scoped; peers cannot claim another sender's intent. What the server gave two ids is two messages. */
 export function isSameMessageIdentity(candidate: CorrelatedMessage, incoming: CorrelatedMessage): boolean {
+  if (candidate.id !== incoming.id && hasServerId(candidate) && hasServerId(incoming)) return false;
   if (candidate.clientMessageId && candidate.clientMessageId === incoming.clientMessageId) {
     return !!sender(candidate) && sender(candidate) === sender(incoming);
   }

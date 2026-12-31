@@ -15,9 +15,9 @@ export interface WabiDB {
 	listQueue(filter?: QueueFilter): Promise<QueuedAction[]>;
 	markSynced(actionId: string): Promise<void>;
 	markFailed(actionId: string, error: string, retryable?: boolean, reason?: string): Promise<void>;
-	claimMessage(actionId: string, sentTo?: string): Promise<boolean>;
+	claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean>;
 	releaseMessage(actionId: string): Promise<void>;
-	noteAttempt(payload: MessagePayload, sentTo?: string, unwritten?: boolean): Promise<void>;
+	noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean): Promise<void>;
 	noteSentTo(clientMessageId: string, sentTo: string): Promise<void>;
 	signedOut(server: string): Promise<void>;
 	keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean): Promise<void>;
@@ -85,7 +85,9 @@ export interface QueuedAction {
 	attemptedAt?: number;
 	/** The server it went to, if that one recognises a message it already has. Without it, it never goes again by itself (`mayGoAgain`). */
 	sentTo?: string;
-	/** Said in a live room, where nothing is saved: it stays in the memory of this page. */
+	/** When it was sent, the room was known to keep what is written there (`keepsMessages`). Without it, it goes again only into a room that keeps nothing. */
+	kept?: boolean;
+	/** Sent into a room that keeps nothing, or of which nobody knows: it stays in the memory of this page. */
 	unwritten?: boolean;
 	/** A classified rejection is stronger evidence than a missing reply. */
 	deliveryOutcome?: 'rejected' | 'unknown';

@@ -22,6 +22,7 @@ import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessa
 import { E2EE_OBSERVED, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { isLiveRetention } from '../../../shared/messageRetention.js';
+import { keepsMessages } from './retentionDisplay';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { unsentLast } from './historyWindow';
 import { showToast } from './toast';
@@ -191,11 +192,18 @@ export function _sameSession(): () => boolean {
 		groupMembership.realm() === realm && getGuestSessionId() === guest;
 }
 
-/** Why what is written in this room is not kept on this device, neither for later nor while it is on its way. */
-export async function _whyNotKept(channelId: string): Promise<'live_offline' | 'later_off' | null> {
+/**
+ * What this device keeps of something written in a room. `notLater`: why it cannot wait here for a connection.
+ * `meanwhile`: where it is held while it is on its way. That may be a live room when nobody knows how long the
+ * room keeps things (an older server does not say), so then nothing of it is written down.
+ */
+export async function _howKept(channelId: string): Promise<{ notLater: 'live_offline' | 'later_off' | null; meanwhile: 'disk' | 'memory' | null }> {
 	const channel = await knownChannel(channelId).catch(() => undefined);
-	if (isLiveRetention(channel?.autoDeleteAfter)) return 'live_offline';
-	return getScopeState('corechat')?.enabled === false ? 'later_off' : null;
+	const off = !getScopeState('corechat')?.enabled;
+	return {
+		notLater: isLiveRetention(channel?.autoDeleteAfter) ? 'live_offline' : off ? 'later_off' : null,
+		meanwhile: off ? null : keepsMessages(channel) ? 'disk' : 'memory'
+	};
 }
 
 export function markMessagesAsRead(): void {
@@ -295,16 +303,16 @@ export async function sendMessage(
 			return { ok: false, reason: 'queue_failed', told };
 		}
 	}
-	const notKept = await _whyNotKept(channelId);
+	const { notLater, meanwhile } = await _howKept(channelId);
 	// A stale socket must never receive a message prepared for another account or server.
 	if (!sameSession()) return { ok: false, reason: 'no_socket' };
 	if (!groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
-	const later = notKept ? null : db;
+	const later = notLater ? null : db;
 	const sock = getSocket();
 	const online = Boolean(sock && get(connected) && sock.connected !== false);
 	if (!online && !db) return { ok: false, reason: 'no_socket' };
-	if (!online && notKept) {
-		tell(sendRefusalText({ code: notKept }) ?? 'Not sent.');
+	if (!online && notLater) {
+		tell(sendRefusalText({ code: notLater }) ?? 'Not sent.');
 		return { ok: false, reason: 'no_socket', told };
 	}
 
@@ -391,9 +399,9 @@ export async function sendMessage(
 	_trackMessageDelivery(sock!, channelId, clientMessageId);
 	let left = true;
 	try { sock!.emit('message', payload); } catch { left = false; }
-	// Written down while it is on its way, never before: a slow disk must not hold a message up. What is said in a live room stays in memory.
+	// Written down while it is on its way, never before: a slow disk must not hold a message up.
 	const sentTo = serverKnowsRepeats(sock!) || undefined;
-	const noted = notKept === 'later_off' ? undefined : db?.noteAttempt(payload, sentTo, notKept === 'live_offline');
+	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk') : undefined;
 	noted?.catch((error) => console.warn('[queue] Could not keep what is being sent', error));
 	if (left) return { ok: true, clientMessageId };
 	messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
