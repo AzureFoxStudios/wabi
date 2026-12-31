@@ -17,6 +17,9 @@ export const ALLOWED: { where: string; why: string }[] = [
 	{ where: 'routes/join/+page.svelte markup: face.picture', why: 'The icon of the server, which is public before sign-in.' },
 	{ where: 'lib/components/ProfileArtExamples.svelte', why: 'Pictures that come with the app.' },
 	{ where: 'lib/components/ZipPreviewPanel.svelte markup', why: 'A blob: address of a picture already unpacked here.' },
+	{ where: 'lib/components/DiscordSidebar.svelte markup', why: 'A picture on Discord\'s own servers, not a stored file.' },
+	{ where: 'lib/discord/DiscordServerPage.svelte markup: guild.bannerUrl', why: 'A picture on Discord\'s own servers, not a stored file.' },
+	{ where: 'lib/discord/DiscordConnection.svelte markup', why: 'A picture on Discord\'s own servers, not a stored file.' },
 	{ where: 'lib/payments/PaymentIntentCard.svelte markup', why: 'A QR picture from a payment provider, not a stored file.' },
 	{ where: 'lib/payments/paymentSheetActions.ts load', why: 'A QR picture from a payment provider, not a stored file.' }
 ];
