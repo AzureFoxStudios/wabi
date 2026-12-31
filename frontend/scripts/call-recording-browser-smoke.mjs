@@ -166,6 +166,28 @@ try {
 		} finally { await sharer.call('stopScreenShare'); }
 	}, { fresh: false });
 
+	if (mode === 'wabidb') await step('a picture that a weak line holds up is not in the file as if it moved', async () => {
+		const hold = (trouble) => ann.page.evaluate(async (trouble) => {
+			const { tellTrouble } = await import('/src/lib/pictureTrouble.ts');
+			let session; (await import('/src/lib/callingVideoState.ts')).mediaViewSessionId.subscribe((id) => { session = id; })();
+			let key; (await import('/src/lib/callingVideoState.ts')).selectedRemoteVideo.subscribe((all) => { key = [...all.keys()].find((one) => one.endsWith(':camera')); })();
+			if (!key) throw new Error('no camera comes over the server');
+			window.__held ??= { viewSessionId: session };
+			tellTrouble(window.__held, key, trouble);
+		}, trouble);
+		try {
+			const path = await record(ann, bob, 'held up', 'Record with pictures', async () => {
+				await hold('off'); await pause(5000); await hold(null); await pause(5000);
+			});
+			const green = (await colours(path, [GREEN, WHITE], 1)).rows.map(([green, white]) => green + white > 0.02);
+			console.log(JSON.stringify({ green }));
+			if (pictures) await frame(path, seconds + 3, join(pictures, 'held-up.jpg'));
+			assert.ok(green.slice(2, seconds - 1).every(Boolean), `his camera before: ${green}`);
+			assert.ok(green.slice(seconds + 2, seconds + 4).every((one) => !one), `while it is held up: ${green}`);
+			assert.ok(green.slice(-3, -1).every(Boolean), `and afterwards: ${green}`);
+		} finally { await hold(null); }
+	}, { fresh: false });
+
 	await step('turned down and deafened, the other voice is in the file all the same', async () => {
 		await ann.press('toggleDeafen');
 		try {
@@ -269,6 +291,29 @@ try {
 			assert.equal(downloads, 0); assert.equal((await recording(ann)).status, 'idle');
 			assert.deepEqual(await signs(bob), []);
 		} finally { ann.page.off('download', count); await ann.page.evaluate(() => window.__recorder()); }
+	}, { fresh: false });
+
+	await step('only the single voices have something in them: they are saved, and it says so', async () => {
+		await ann.page.evaluate(() => {
+			const real = window.MediaRecorder;
+			let first = true;
+			window.MediaRecorder = class extends real {
+				empty = first;
+				constructor(...how) { super(...how); first = false; }
+				set ondataavailable(tell) { super.ondataavailable = this.empty ? () => tell({ data: new Blob([]) }) : tell; }
+			};
+			window.__recorder = () => { window.MediaRecorder = real; };
+		});
+		try {
+			await recorder(ann, 'startCallRecording', { mode: 'audio', stemMode: 'mixed-plus-mic' });
+			await pause(2500);
+			const download = ann.page.waitForEvent('download', { timeout: 60_000 });
+			await recorder(ann, 'stopCallRecording');
+			await download;
+			await card(ann).getByText('All there is are the single voices').waitFor();
+			if (pictures) await ann.page.screenshot({ path: join(pictures, 'only-voices.jpg'), type: 'jpeg', quality: 45 });
+			await card(ann).getByRole('button', { name: 'Close' }).click();
+		} finally { await ann.page.evaluate(() => window.__recorder()); }
 	}, { fresh: false });
 
 	await step('the server does not confirm the sign: nothing is recorded, and it says so', async () => {

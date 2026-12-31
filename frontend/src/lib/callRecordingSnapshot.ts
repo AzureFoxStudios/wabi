@@ -7,15 +7,18 @@ import {
 import { callSessions } from './callSessionManager';
 import { currentUser } from './presenceIdentity';
 import { voiceChannelMembers } from './presenceStore';
-import { wabidbLocalPreviewSessions, wabidbRemoteVideoSessions } from './wabidbVideoLane';
-import type { CallRecordingSnapshot } from './callRecordingTypes';
+import { wabidbLocalPreviewSessions, wabidbRemoteVideoSessions } from './pictureStreams';
+import { wabidbPictureTrouble } from './pictureTrouble';
+import { nothingToSee, PICTURE_WORDS } from './callingVideoState';
+import { _ } from './i18n';
+import type { CallRecordingSnapshot, PictureNote } from './callRecordingTypes';
 import type { RecordedCall } from './callRecorder';
 
 /** Everything that changes who or what is in the picture and in the mix. */
 export const recordingSources = [
 	activeCalls, activeCallSessionId, activeGroupCall, activeVoiceChannel, callMode, isInCall, isLocalSpeaking, isMuted, isSharing, isVideoOff,
 	listeningVoiceChannels, localScreenShareSessionId, localScreenStream, localStream, screenShares,
-	callSessions, voiceChannelMembers, wabidbLocalPreviewSessions, wabidbRemoteVideoSessions
+	callSessions, voiceChannelMembers, wabidbLocalPreviewSessions, wabidbRemoteVideoSessions, wabidbPictureTrouble
 ];
 
 /** The call a recording would belong to now. Null while there is none. */
@@ -48,12 +51,15 @@ export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot
 		if (!self.has(userId) && !people.get(userId)?.username) people.set(userId, { userId, username: username ?? '', isMuted });
 	};
 	const remoteVideo = new Map<string, MediaStream>(), localVideo = new Map<'camera' | 'screen', MediaStream>();
+	const pictureNotes = new Map<string, PictureNote>();
 	for (const id of sessionIds) {
 		for (const person of peopleOf(id)) meet(person.userId, person.username, person.isMuted);
 		if (id.startsWith('direct:')) meet(id.slice('direct:'.length), sessions.get(id)?.name);
 		for (const [key, stream] of get(wabidbRemoteVideoSessions).get(id) ?? []) {
 			remoteVideo.set(key, stream);
 			meet(key.replace(/:(camera|screen)$/, ''));
+			const trouble = get(wabidbPictureTrouble).get(id)?.get(key);
+			if (trouble) pictureNotes.set(key, { words: get(_)(PICTURE_WORDS[trouble]), blank: nothingToSee(trouble) }); else pictureNotes.delete(key);
 		}
 		for (const [source, stream] of get(wabidbLocalPreviewSessions).get(id) ?? []) localVideo.set(source, stream);
 	}
@@ -76,6 +82,7 @@ export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot
 		people: [...people.values()],
 		myName: me?.username ?? '',
 		remoteVideo,
+		pictureNotes,
 		localVideo
 	};
 }

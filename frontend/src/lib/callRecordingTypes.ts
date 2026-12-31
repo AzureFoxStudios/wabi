@@ -19,7 +19,7 @@ export interface CallRecordingPresetConfig {
 }
 
 /** Why there is no recording, or why it ended by itself. The words are `recording.problem_<kind>`. */
-export type CallRecordingProblem = 'no-sign' | 'old-server' | 'failed' | 'call-ended' | 'sign-refused' | 'broke-off' | 'no-room' | 'empty';
+export type CallRecordingProblem = 'no-sign' | 'old-server' | 'failed' | 'call-ended' | 'sign-refused' | 'broke-off' | 'no-room' | 'empty' | 'only-voices';
 
 export interface CallRecordingState {
 	status: CallRecordingStatus;
@@ -58,6 +58,8 @@ export interface FinishedRecording {
 	problem: CallRecordingProblem | null;
 }
 
+export interface PictureNote { words: string; blank: boolean }
+
 export interface CallRecordingSnapshot {
 	activeCalls: any[];
 	screenShares: any[];
@@ -77,6 +79,8 @@ export interface CallRecordingSnapshot {
 	myName: string;
 	/** Pictures that come over the server: `user-2:camera`, `user-2:screen`. */
 	remoteVideo: Map<string, MediaStream>;
+	/** What stands at one of those that a weak line holds up, by the same names. `blank`: its last picture would only look as if somebody sat very still. */
+	pictureNotes: Map<string, PictureNote>;
 	/** What this device sends over the server itself. */
 	localVideo: Map<'camera' | 'screen', MediaStream>;
 }

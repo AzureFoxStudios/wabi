@@ -1441,6 +1441,7 @@
     "ended_sign-refused": "Terminó antes: ya no se podía avisar a los demás.",
     "ended_broke-off": "Terminó antes: el navegador dejó de grabar. Lo que había está guardado.",
     "ended_no-room": "Terminó antes: no queda espacio en este dispositivo. Lo que había está guardado.",
+    "ended_only-voices": "El archivo con todos juntos quedó vacío. Solo hay las voces por separado.",
     "where_folder": "En tus documentos, en la carpeta WabiRecordings. Se queda en este dispositivo hasta que la envíes a algún sitio.",
     "where_downloads": "En tus descargas. Se queda en este dispositivo hasta que la envíes a algún sitio.",
     "where_here": "Por ahora solo está en Wabi en este dispositivo. Guárdala o desaparecerá en siete días.",
