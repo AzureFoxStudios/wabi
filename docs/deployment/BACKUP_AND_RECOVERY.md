@@ -576,7 +576,7 @@ docker compose run --rm wabi-server --data-dir /data --write-older-files /data/o
 
 *Not in `main` yet (built 31 December 2026).*
 
-The version after the one that brought the database stores each message once instead of twice, and knows from the database how long a room keeps its messages. **Its first start writes all messages anew, once.** For a small community that takes a second or two; do not stop it. If it is cut off all the same, nothing is lost: it is one change, and the next start begins again. A message that cannot be read stops the start, which names it and changes nothing. A server that still has a log gets both moves in one start.
+The version after the one that brought the database stores each message once instead of twice, and knows from the database how long a room keeps its messages. **Its first start writes all messages anew, once.** For a small community that takes a second or two; do not stop it. If it is cut off all the same, nothing is lost: it is one change, and the next start begins again. A message whose record is damaged, so that no version can read it, comes over as it is: no list shows it, as before, and `wabidb-cli check` names it. The files of the older version then stay. A server that still has a log gets both moves in one start.
 
 It needs about as much room on the disk again as the messages take. The version before cannot open the database afterwards. **To go back**, write the older files as above (`--write-older-files`). With them starts every version from before the database, and also the first one with it, which moves them in once more.
 

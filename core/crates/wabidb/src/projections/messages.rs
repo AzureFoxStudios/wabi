@@ -67,6 +67,16 @@ struct Rest {
     device: String,
 }
 
+impl Rest {
+    fn of(message: &Stored) -> Result<Self> {
+        let Some(rest) = &message.rest else { return Ok(Self::default()) };
+        serde_json::from_str(rest).map_err(|error| WabiError::Corrupt {
+            location: format!("message {}", message.id),
+            detail: error.to_string(),
+        })
+    }
+}
+
 impl MessageRecord {
     /// A message as it is stored. A deleted one comes back without anything that
     /// was written.
@@ -85,14 +95,16 @@ impl MessageRecord {
                 })
             }
         };
-        let rest: Rest = match &message.rest {
-            None => Rest::default(),
-            Some(rest) => serde_json::from_str(rest).map_err(|error| WabiError::Corrupt {
-                location: format!("message {}", message.id),
-                detail: error.to_string(),
-            })?,
-        };
-        Ok(Self {
+        let rest = Rest::of(&message)?;
+        Ok(Self::with(room, message, rest))
+    }
+
+    pub(crate) fn can_be_read(message: &Stored) -> bool {
+        Rest::of(message).is_ok()
+    }
+
+    fn with(room: String, message: Stored, rest: Rest) -> Self {
+        Self {
             message_id: message.id,
             channel_id: room,
             author_user_id: message.author,
@@ -111,7 +123,7 @@ impl MessageRecord {
                 emoji_name: rest.emoji_name,
                 entities_json: rest.entities,
             },
-        })
+        }
     }
 
     /// As it is stored, but without its number.
@@ -339,7 +351,7 @@ fn create(state: &ProjectionState, room: &str, message: MessageRecord) -> Result
     if message.message_id.trim().is_empty() || message.is_deleted {
         return Err(refuse("a new message has an id, and is there"));
     }
-    let expires = keep_times::end_of(state, room, message.created_at_micros)?;
+    let expires = keep_times::end_of_new(state, room, message.created_at_micros)?;
     state.write(|sql| {
         // Also of another room: a message never moves, and an id says which one is
         // meant without its room.
@@ -552,8 +564,8 @@ impl MessagesProjection {
 
     /// For each uploaded file in `names`: whether a message other than
     /// `except_message_id`, in any room, still names it: as a file, or in its text,
-    /// picture or marked references. A message that may name one and cannot be read
-    /// is an error, which the caller must take as "in use".
+    /// picture or marked references. One that cannot be read counts for every name that
+    /// stands in its bytes.
     ///
     /// Text of an encrypted room is unreadable here. The files of an encrypted
     /// message are named outside its envelope, so those are seen.
@@ -579,7 +591,16 @@ impl MessagesProjection {
                 if message.id == except_message_id || except_rooms.contains(&room) {
                     return Ok(true);
                 }
-                let message = MessageRecord::of(room, Found::There(message))?;
+                let message = match Rest::of(&message) {
+                    Ok(rest) => MessageRecord::with(room, message, rest),
+                    Err(_) => {
+                        let bytes = [Some(&message.body), message.rest.as_ref()];
+                        for at in bytes.into_iter().flatten().flat_map(|bytes| names.found_in(bytes.as_bytes())) {
+                            used[at] = true;
+                        }
+                        return Ok(used.contains(&false));
+                    }
+                };
                 for file in &message.files {
                     for at in names.found_in(file.file_url.as_bytes()) {
                         used[at] |= address_ends_in(&file.file_url, &names.all()[at]);
@@ -1025,22 +1046,22 @@ mod tests {
     }
 
     /// Somebody else wrote into the file, or a later version.
-    fn damage(state: &ProjectionState, id: &str) {
-        let what = "UPDATE messages SET rest = '{\"later\":1}' WHERE id = ?1";
-        assert_eq!(state.write(|sql| sql.execute(what, [id]).map_err(crate::store::sql_error)).unwrap(), 1);
+    fn damage(state: &ProjectionState, id: &str, rest: &str) {
+        let what = "UPDATE messages SET rest = ?2 WHERE id = ?1";
+        assert_eq!(state.write(|sql| sql.execute(what, [id, rest]).map_err(crate::store::sql_error)).unwrap(), 1);
     }
 
+    /// One damaged message must not keep every deleted file of the server on the disk.
     #[test]
-    fn a_row_that_names_the_file_and_cannot_be_read_is_an_error() {
+    fn a_message_that_cannot_be_read_uses_the_files_that_stand_in_its_bytes() {
         let state = ProjectionState::new();
-        send(&state, 1, &record("room", "plain"));
-        damage(&state, "plain");
-        let used = |name: &str| MessagesProjection::live_messages_naming_uploads(&state, &names(name), "");
-        assert!(!used("a.png").unwrap()[0], "nothing in this one can name a file");
-        send(&state, 2, &MessageRecord { encrypted_body_ref: "/uploads/a.png".into(), ..record("room", "names it") });
-        damage(&state, "names it");
-        assert!(used("a.png").is_err());
-        assert!(used("b.png").is_err(), "what it names besides cannot be known");
+        send(&state, 1, &MessageRecord { encrypted_body_ref: "/uploads/a.png".into(), ..record("room", "in its text") });
+        damage(&state, "in its text", "{\"later\":1}");
+        let file = FileAttachmentRecord { file_url: "/uploads/b.png".into(), file_name: "b".into(), file_size: 1 };
+        send(&state, 2, &MessageRecord { files: vec![file], ..record("room", "in its list") });
+        damage(&state, "in its list", "{\"later\":[\"/uploads/b.png\"]}");
+        let used = |name: &str| MessagesProjection::live_messages_naming_uploads(&state, &names(name), "").unwrap()[0];
+        assert_eq!([used("a.png"), used("b.png"), used("c.png")], [true, true, false]);
     }
 
     #[test]
@@ -1049,7 +1070,7 @@ mod tests {
         for seq in 1..=3 {
             send(&state, seq, &record("room", &format!("m{seq}")));
         }
-        damage(&state, "m2");
+        damage(&state, "m2", "{\"later\":1}");
         let page = MessagesProjection::list_messages_page(&state, "room", MessagePageCursor::Latest, 2).unwrap();
         assert_eq!((ids(&page.messages), page.has_more), (vec!["m3"], true));
         assert!(MessagesProjection::get_message(&state, "room", "m2").is_err());

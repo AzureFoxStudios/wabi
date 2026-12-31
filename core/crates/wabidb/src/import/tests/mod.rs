@@ -648,12 +648,13 @@ fn go_back_to_layout_1(folder: &Path) {
 /// with a log did.
 #[tokio::test]
 async fn messages_of_the_first_layout_get_the_new_form_at_the_next_start() {
-    let refused = |folder: &Path| crate::inspect::older_files_from_database(folder, &folder.join("older"));
+    let elsewhere = tempfile::tempdir().unwrap();
+    let older_files = |folder: &Path| crate::inspect::older_files_from_database(folder, &elsewhere.path().join("older"));
     let dir = old("stopped");
     drop(open(dir.path()).await);
     go_back_to_layout_1(dir.path());
     assert_eq!(crate::inspect::unreadable(dir.path()).unwrap(), Vec::<String>::new());
-    let told = refused(dir.path()).unwrap_err().to_string();
+    let told = older_files(dir.path()).unwrap_err().to_string();
     assert!(told.contains("Start this version once"), "{told}");
 
     let engine = open(dir.path()).await;
@@ -669,13 +670,43 @@ async fn messages_of_the_first_layout_get_the_new_form_at_the_next_start() {
     })
     .unwrap();
     assert_eq!(left, 0);
-    refused(dir.path()).unwrap();
+    older_files(dir.path()).unwrap();
+}
+
+/// Nobody could read it before either, and no other version of the server would help. So it
+/// is no reason not to start.
+#[tokio::test]
+async fn a_message_that_cannot_be_read_gets_the_new_form_and_goes_back_as_it_was() {
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    go_back_to_layout_1(dir.path());
+    let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+    for table in ["messages", "message_versions"] {
+        let damage = format!("UPDATE {table} SET record = x'ff01' WHERE message_id = 'm-edited'");
+        assert_eq!(sql.execute(&damage, []).unwrap(), 1);
+    }
+    drop(sql);
+    let engine = Arc::new(open(dir.path()).await);
+    let unreadable = crate::inspect::unreadable(dir.path()).unwrap();
+    assert!(matches!(&unreadable[..], [one] if one.starts_with("messages: 1 row(s)") && one.contains("m-edited")), "{unreadable:?}");
+    // Perhaps it can still be read there.
+    assert!(why(forget(&engine).await.unwrap()).contains("cannot be read, the first ones in messages"));
+    assert!(kept(dir.path()).contains_key(Path::new(SNAPSHOT)));
+    drop(engine);
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("older");
+    crate::inspect::older_files_from_database(dir.path(), &target).unwrap();
+    let sql = rusqlite::Connection::open(target.join(MODEL)).unwrap();
+    for table in ["messages", "message_versions"] {
+        let record = format!("SELECT record FROM {table} WHERE message_id = 'm-edited'");
+        assert_eq!(sql.query_row(&record, [], |row| row.get::<_, Vec<u8>>(0)).unwrap(), [0xff, 0x01], "{table}");
+    }
 }
 
 #[tokio::test]
-async fn a_message_that_cannot_be_read_stops_the_new_form_and_changes_nothing() {
+async fn a_message_that_is_only_half_there_stops_the_new_form_and_changes_nothing() {
     for (damage, says) in [
-        ("UPDATE messages SET record = x'ff01' WHERE message_id = 'm-edited'", "messages projection"),
         ("DELETE FROM messages WHERE message_id = 'm-edited'", "only in one of its two tables"),
         ("DELETE FROM message_versions WHERE message_id = 'm-edited'", "message m-edited is not the same"),
     ] {
@@ -687,7 +718,6 @@ async fn a_message_that_cannot_be_read_stops_the_new_form_and_changes_nothing() 
         let told = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
         assert!(told.contains(says) && told.contains("Nothing was changed"), "{damage}: {told}");
         assert_eq!(crate::inspect::fingerprint(&store::path_in(dir.path())).unwrap(), content, "{damage}");
-        assert_eq!(crate::inspect::unreadable(dir.path()).unwrap().len(), usize::from(damage.starts_with("UPDATE")));
     }
 }
 

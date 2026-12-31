@@ -405,13 +405,14 @@ pub(crate) fn forget_deleted_by_timer(sql: &Connection, before: i64, most: usize
 }
 
 /// Say when the messages of a room go that were made in this time and do not say
-/// it yet: so many microseconds after they were made. Returns how many there were.
-pub(crate) fn let_expire(sql: &Connection, span: Span, made: (i64, i64), after: i64) -> Result<usize> {
+/// it yet: so many microseconds after they were made, or after `now` when their date
+/// is later than that. Returns how many there were.
+pub(crate) fn let_expire(sql: &Connection, span: Span, made: (i64, i64), now: i64, after: i64) -> Result<usize> {
     run(
         sql,
-        "UPDATE messages SET expires = created + ?5 \
+        "UPDATE messages SET expires = min(created, ?5) + ?6 \
          WHERE n BETWEEN ?1 AND ?2 AND created BETWEEN ?3 AND ?4 AND expires IS NULL",
-        params![span.from, span.to, made.0, made.1, after],
+        params![span.from, span.to, made.0, made.1, now, after],
     )
 }
 
@@ -471,6 +472,11 @@ pub(crate) fn made_between(sql: &Connection, room: Span, made: (i64, i64), most:
         params![room.from, room.to, made.0, made.1, at_most(most)],
         stored,
     )
+}
+
+/// When the messages of a room were made.
+pub(crate) fn made(sql: &Connection, room: Span) -> Result<Vec<i64>> {
+    all(sql, "SELECT created FROM messages WHERE n BETWEEN ?1 AND ?2", params![room.from, room.to], |row| row.get(0))
 }
 
 /// When the newest message of a room was made. `None`: it has none.

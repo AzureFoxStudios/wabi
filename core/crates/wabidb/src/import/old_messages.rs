@@ -64,15 +64,18 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<OldMessage> {
     )
 }
 
+fn corrupt(detail: impl Into<String>) -> WabiError {
+    WabiError::Corrupt { location: FORMAT.location.into(), detail: detail.into() }
+}
+
 /// A record that lacks one of these numbers of fields at its end.
 fn decode_without(lacks: &[usize], body: &[u8]) -> Result<OldMessage> {
-    let corrupt = |detail: String| WabiError::Corrupt { location: FORMAT.location.into(), detail };
     let filled = [body, &[0; OLDEST_LACKS]].concat();
     let (message, left) = postcard::take_from_bytes(&filled)
         .map_err(|error| corrupt(format!("postcard decode failed: {error}")))?;
     match OLDEST_LACKS.checked_sub(left.len()) {
         Some(lacked) if lacks.contains(&lacked) => Ok(message),
-        _ => Err(corrupt("a message has more or fewer fields than its version".into())),
+        _ => Err(corrupt("a message has more or fewer fields than its version")),
     }
 }
 
@@ -164,10 +167,39 @@ fn version_key(room: &str, created: i64, seq: u64, message_id: &str) -> Vec<u8> 
     [&room_length, room.as_bytes(), &created.to_be_bytes(), &seq.to_be_bytes(), &id_length, message_id.as_bytes()].concat()
 }
 
-/// The number of the change in such a key.
-fn seq_in(version_key: &[u8], room: &str) -> Option<u64> {
-    let (_, rest) = version_key.split_at_checked(8 + room.len() + 8)?;
-    rest.first_chunk().map(|seq| u64::from_be_bytes(*seq))
+/// The time and the number of the change in such a key.
+fn place_in(version_key: &[u8], room: &str) -> Option<(i64, u64)> {
+    let (_, place) = version_key.split_at_checked(8 + room.len())?;
+    let (created, rest) = place.split_first_chunk()?;
+    Some((i64::from_be_bytes(*created), u64::from_be_bytes(*rest.first_chunk()?)))
+}
+
+/// A record that nobody can read, as the `rest` of a row of today. It keeps no server
+/// from its update. The message stays what it was: it has its place, its author and its
+/// time, it goes when that is over, and no list shows it, because
+/// `projections::messages::Rest` does not know this field. Its bytes are there for
+/// whoever goes back, or finds a way to read them, each as the character with its number:
+/// so the name of a file is still found in them.
+#[derive(Serialize, Deserialize)]
+struct Unreadable {
+    unreadable: String,
+}
+
+impl Unreadable {
+    fn rest(record: &[u8]) -> String {
+        let unreadable = record.iter().map(|byte| char::from(*byte)).collect();
+        serde_json::to_string(&Self { unreadable }).expect("a text")
+    }
+
+    /// The record for a message of today that cannot be read: the one that it was made
+    /// from, or else everything that is there, which is no record.
+    fn record(message: &rows::Stored) -> Vec<u8> {
+        let rest = message.rest.as_deref().unwrap_or_default();
+        let record: Option<Vec<u8>> = serde_json::from_str::<Self>(rest)
+            .ok()
+            .and_then(|kept| kept.unreadable.chars().map(|byte| u8::try_from(byte).ok()).collect());
+        record.unwrap_or_else(|| [message.body.as_bytes(), rest.as_bytes()].concat())
+    }
 }
 
 /// Store a message in the tables of today, in place of what there is for it.
@@ -190,14 +222,15 @@ fn store(sql: &Connection, message: OldMessage, seq: u64) -> Result<()> {
     rows::put(sql, &room, found)
 }
 
-/// Every record of a table with the old form.
-fn each(sql: &Connection, table: &str, mut each: impl FnMut(&str, &[u8]) -> Result<bool>) -> Result<()> {
-    let mut statement = sql.prepare(&format!("SELECT message_id, record FROM {table}")).map_err(sql_error)?;
+/// Every record of a table with the old form: its room, its id and its bytes.
+fn each(sql: &Connection, table: &str, mut each: impl FnMut(&str, &str, &[u8]) -> Result<bool>) -> Result<()> {
+    let mut statement =
+        sql.prepare(&format!("SELECT channel_id, message_id, record FROM {table}")).map_err(sql_error)?;
     let mut found = statement.query([]).map_err(sql_error)?;
     while let Some(row) = found.next().map_err(sql_error)? {
-        let record: Vec<u8> = row.get(1).map_err(sql_error)?;
-        let id: String = row.get(0).map_err(sql_error)?;
-        if !each(&id, &record)? {
+        let (room, id): (String, String) = (row.get(0).map_err(sql_error)?, row.get(1).map_err(sql_error)?);
+        let record: Vec<u8> = row.get(2).map_err(sql_error)?;
+        if !each(&room, &id, &record)? {
             break;
         }
     }
@@ -209,17 +242,35 @@ fn each(sql: &Connection, table: &str, mut each: impl FnMut(&str, &[u8]) -> Resu
 pub(super) fn bring_over(sql: &Connection, old: &str) -> Result<()> {
     let mut statement = sql
         .prepare(&format!(
-            "SELECT version.key, latest.record FROM {old}message_versions AS version LEFT JOIN {old}messages AS latest \
+            "SELECT version.key, version.channel_id, version.message_id, latest.author_user_id, latest.record \
+             FROM {old}message_versions AS version LEFT JOIN {old}messages AS latest \
              ON latest.message_id = version.message_id AND latest.channel_id = version.channel_id ORDER BY version.key"
         ))
         .map_err(sql_error)?;
+    let read = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(Vec<u8>, String, String, Option<(i64, Vec<u8>)>)> {
+        let latest = match (row.get(3)?, row.get(4)?) {
+            (Some(author), Some(record)) => Some((author, record)),
+            _ => None,
+        };
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, latest))
+    };
     let mut found = statement.query([]).map_err(sql_error)?;
     while let Some(row) = found.next().map_err(sql_error)? {
-        let key: Vec<u8> = row.get(0).map_err(sql_error)?;
-        let record: Option<Vec<u8>> = row.get(1).map_err(sql_error)?;
-        let message = decode(&record.ok_or_else(|| cannot("a message is only in one of its two tables"))?)?;
-        let seq = seq_in(&key, &message.channel_id).ok_or_else(|| cannot("a message has a key that is too short"))?;
-        store(sql, message, seq)?;
+        let (key, room, id, latest) = read(row).map_err(sql_error)?;
+        let (author, record) =
+            latest.ok_or_else(|| corrupt(format!("message {id} of room {room} is only in one of its two tables")))?;
+        let (created, seq) =
+            place_in(&key, &room).ok_or_else(|| corrupt(format!("message {id} of room {room} has a key that is too short")))?;
+        match decode(&record) {
+            Ok(message) => store(sql, message, seq)?,
+            Err(error) => {
+                tracing::warn!("message {id} of room {room} cannot be read, and could not before; it stays as it is: {error}");
+                let rest = Some(Unreadable::rest(&record));
+                let flags = rows::flag::MAY_NAME_FILES;
+                let message = rows::Stored { id, author: author as u64, created, flags, rest, ..rows::Stored::default() };
+                rows::put(sql, &room, Found::There(message))?;
+            }
+        }
     }
     Ok(())
 }
@@ -228,18 +279,28 @@ pub(super) fn bring_over(sql: &Connection, old: &str) -> Result<()> {
 /// each of them is there with everything that is kept of it, and there is no other.
 pub(super) fn difference(sql: &Connection, old: &str) -> Result<Option<String>> {
     let (mut before, mut other) = (0, None);
-    each(sql, &format!("{old}messages"), |id, record| {
-        let wanted = MessageRecord::from(decode(record)?);
-        let found = match rows::room(sql, &wanted.channel_id)? {
-            Some(room) => rows::find_in(sql, room, &wanted.message_id)?,
-            None => None,
+    let find = |room: &str, id: &str| match rows::room(sql, room)? {
+        Some(room) => rows::find_in(sql, room, id),
+        None => Ok(None),
+    };
+    each(sql, &format!("{old}messages"), |room, id, record| {
+        let is_same = match decode(record) {
+            Ok(message) => {
+                let wanted = MessageRecord::from(message);
+                let found = find(&wanted.channel_id, &wanted.message_id)?;
+                let found = found.map(|found| MessageRecord::of(wanted.channel_id.clone(), found)).transpose()?;
+                found.is_some_and(|found| found == wanted)
+            }
+            Err(_) => match find(room, id)? {
+                Some(Found::There(found)) => Unreadable::record(&found) == record,
+                _ => false,
+            },
         };
-        let found = found.map(|found| MessageRecord::of(wanted.channel_id.clone(), found)).transpose()?;
         before += 1;
-        if found.as_ref() != Some(&wanted) {
+        if !is_same {
             other = Some(format!("message {id} is not the same"));
         }
-        Ok(other.is_none())
+        Ok(is_same)
     })?;
     if other.is_some() {
         return Ok(other);
@@ -265,11 +326,18 @@ pub(super) fn write(here: &Connection, old: &Connection) -> Result<()> {
     rows::each(here, |room, found| {
         // That version puts messages of one moment into this order.
         let place = rows::place(found.n()) as u64;
-        let message = OldMessage::from(MessageRecord::of(room.clone(), found)?);
-        let (id, record) = (&message.message_id, encode(&message));
-        let version = version_key(&room, message.created_at_micros, place, id);
+        let (id, author, created) = match &found {
+            Found::There(message) => (message.id.clone(), message.author, message.created),
+            Found::Deleted(line) => (line.id.clone(), line.author, line.created),
+        };
+        let record = match found {
+            // That version cannot read it either.
+            Found::There(message) if !MessageRecord::can_be_read(&message) => Unreadable::record(&message),
+            found => encode(&MessageRecord::of(room.clone(), found)?.into()),
+        };
+        let version = version_key(&room, created, place, &id);
         messages
-            .execute(params![key(&room, id), room, id, message.author_user_id as i64, record])
+            .execute(params![key(&room, &id), room, id, author as i64, record])
             .and_then(|_| versions.execute(params![version, room, id, record]))
             .map(drop)
             .map_err(sql_error)
@@ -308,7 +376,7 @@ pub(crate) fn upgrade(opened: &Opened) -> Result<()> {
             } else {
                 format!("{error}. The version that ran before starts as it did")
             };
-            Err(cannot(format!("the messages could not get the form of this version: {why}. Nothing was changed")))
+            Err(cannot(format!("the messages could not get the form of this version: {why}"), "Nothing was changed"))
         }
     }
 }
@@ -316,7 +384,7 @@ pub(crate) fn upgrade(opened: &Opened) -> Result<()> {
 /// Look at every message of a database of layout 1, and hand on the ids of those
 /// that cannot be read.
 pub(crate) fn unreadable(sql: &Connection, mut cannot_be_read: impl FnMut(String, WabiError)) -> Result<()> {
-    each(sql, "messages", |id, record| {
+    each(sql, "messages", |_, id, record| {
         if let Err(error) = decode(record) {
             cannot_be_read(id.to_owned(), error);
         }
@@ -362,9 +430,9 @@ fn clear(event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         cleared_at_micros: i64,
     }
     let clear: Cleared = serde_json::from_slice(&event.payload)
-        .map_err(|error| cannot(format!("a change that empties a room cannot be read: {error}")))?;
+        .map_err(|error| corrupt(format!("a change that empties a room cannot be read: {error}")))?;
     if clear.channel_id.is_empty() || clear.channel_id != event.stream_id {
-        return Err(cannot("a change that empties a room is in the stream of another one"));
+        return Err(corrupt("a change that empties a room is in the stream of another one"));
     }
     state.write(|sql| match rows::room(sql, &clear.channel_id)? {
         Some(room) => {
@@ -532,6 +600,47 @@ mod tests {
             here.execute_batch("ROLLBACK TO one; RELEASE one").unwrap();
         }
         assert_eq!(difference(&here, "old.").unwrap(), None);
+    }
+
+    /// It is no reason not to start, and it is not lost: here nobody can read it, and there
+    /// nobody could.
+    #[test]
+    fn a_message_that_nobody_can_read_comes_over_as_it_is_and_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("first"), dir.path().join("second"));
+        let there = [(1, message("room", "a", 10)), (2, message("room", "b", 20)), (3, message("room", "c", 30))];
+        old_file(&first, &there);
+        let old = Connection::open(&first).unwrap();
+        let damaged = b"MESG\0\xff\x01\"\\ no /uploads/a.png".to_vec();
+        for table in ["messages", "message_versions"] {
+            old.execute(&format!("UPDATE {table} SET record = ?1 WHERE message_id = 'b'"), [&damaged]).unwrap();
+        }
+        drop(old);
+        let here = brought_over(&first);
+        assert_eq!(room(&here, "room"), ["a", "b", "c"]);
+        let found = || rows::find(&here, "b").unwrap().remove(0).1;
+        let Found::There(row) = found() else { panic!() };
+        assert_eq!((row.author, row.created, row.body.as_str()), (7, 20, ""));
+        let told = MessageRecord::of("room".into(), found()).unwrap_err().to_string();
+        assert!(told.contains("message b"), "{told}");
+        for (from, to, difference_named) in [("no", "on", Some("message b")), ("on", "no", None)] {
+            here.execute("UPDATE messages SET rest = replace(rest, ?1, ?2) WHERE id = 'b'", [from, to]).unwrap();
+            let told = difference(&here, "old.").unwrap();
+            assert_eq!(told.map(|told| told.contains("message b")), difference_named.map(|_| true));
+        }
+        // This one got damaged here.
+        here.execute("UPDATE messages SET rest = '{' WHERE id = 'c'", []).unwrap();
+
+        let old = Connection::open(&second).unwrap();
+        old.execute_batch(back::TABLES).unwrap();
+        write(&here, &old).unwrap();
+        let record = |id: &str| -> Vec<u8> {
+            old.query_row("SELECT record FROM messages WHERE message_id = ?1", [id], |row| row.get(0)).unwrap()
+        };
+        assert_eq!((record("a"), record("b")), (encode(&there[0].1), damaged));
+        assert!(decode(&record("c")).is_err());
+        here.execute("ATTACH DATABASE ?1 AS back", [second.to_str().unwrap()]).unwrap();
+        assert_eq!(difference(&here, "back.").unwrap(), None);
     }
 
     #[test]

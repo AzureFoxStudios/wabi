@@ -9,7 +9,9 @@
 //! matters, each with the moment from which it held.
 //!
 //! When a message is over is written down with the message (`messages.expires`), by
-//! the writer when it stores it. Deleting it then is up to the server.
+//! the writer when it stores it. It is stored after every change of the time that was
+//! saved before, so it goes by the last one, whatever a clock says that somebody put
+//! back. Deleting it then is up to the server.
 //!
 //! Versions before layout 2 of the database had all this in a file beside it. Until
 //! that is taken over ([`take_over`]) nobody knows how long a room without a row
@@ -19,6 +21,8 @@
 
 use crate::command::EventToWrite;
 use crate::error::{Result, WabiError};
+use crate::import::now_micros;
+use crate::projections::channels::{self, ChannelProjection};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::store::messages as message_rows;
 use crate::store::rows::{self, Table};
@@ -100,17 +104,6 @@ impl RoomTimes {
         self.times.last().map_or(WITHOUT_A_CHOICE, |time| &time.label)
     }
 
-    /// When a message that was made at this moment is over. `None`: when somebody
-    /// deletes it.
-    pub fn end_of(&self, created: i64) -> Option<i64> {
-        let label = match self.times.iter().rev().find(|time| time.from_micros <= created) {
-            Some(time) => &time.label,
-            None if self.times.is_empty() => WITHOUT_A_CHOICE,
-            None => return None,
-        };
-        timed_micros(label).map(|micros| created.saturating_add(micros))
-    }
-
     /// Each time with the first and the last moment at which it held.
     fn spans(&self) -> impl Iterator<Item = (i64, i64, &str)> {
         let none = self.times.is_empty().then_some((0, i64::MAX, WITHOUT_A_CHOICE));
@@ -126,28 +119,32 @@ impl RoomTimes {
             && self.times.len() <= 2 * MOST_TIMES
     }
 
-    /// Give the room another time from this moment on. `has_messages` says whether
-    /// it has one that was made between two moments.
-    fn give(&mut self, label: &str, at: i64, has_messages: impl Fn(i64, i64) -> Result<bool>) -> Result<()> {
+    /// Give the room another time from this moment on. `made` gives the moments at which
+    /// its messages were made; it is only asked when the row is full.
+    fn give(&mut self, label: &str, at: i64, made: impl FnOnce() -> Result<Vec<i64>>) -> Result<()> {
         if self.times.is_empty() {
             self.times.push(KeepTime { from_micros: 0, label: WITHOUT_A_CHOICE.into() });
         }
         if self.label() == label {
             return Ok(());
         }
-        let spans: Vec<(i64, i64, Option<i64>, bool)> =
-            self.spans().map(|(from, to, label)| (from, to, timed_micros(label), label == "live")).collect();
-        let full = self.times.len() >= MOST_TIMES;
-        let last = spans.len() - 1;
-        let mut keep = Vec::with_capacity(spans.len());
-        for (index, (from, to, micros, live)) in spans.into_iter().enumerate() {
-            // Every message from that time is over.
-            let over = micros.is_some_and(|micros| to.saturating_add(micros) <= at);
-            // Messages of a Live room are not stored, so nobody can look for them.
-            keep.push(index == last || !(over || full && !live && !has_messages(from, to)?));
+        let mut used = vec![true; self.times.len()];
+        if self.times.len() >= MOST_TIMES {
+            used.fill(false);
+            for moment in made()? {
+                let later = self.times.partition_point(|time| time.from_micros <= moment);
+                used[later.saturating_sub(1)] = true;
+            }
         }
-        let mut keep = keep.into_iter();
-        self.times.retain(|_| keep.next() == Some(true));
+        let last = self.times.len() - 1;
+        let needed = self.spans().enumerate().map(|(index, (_, to, label))| {
+            // Every message from that time is over.
+            let over = timed_micros(label).is_some_and(|micros| to.saturating_add(micros) <= at);
+            // Messages of a Live room are not stored, so nobody can look for them.
+            index == last || !over && (used[index] || label == "live")
+        });
+        let mut needed = needed.collect::<Vec<_>>().into_iter();
+        self.times.retain(|_| needed.next() == Some(true));
         self.times.dedup_by(|next, before| next.label == before.label);
         self.times[0].from_micros = 0;
         self.add(label, at)
@@ -276,12 +273,15 @@ impl Projection for KeepTimesProjection {
         }
         row.follows = follows;
         if are_here(state)? {
-            row.give(&label, at, |from, to| {
-                state.read(|sql| match message_rows::room(sql, room)? {
-                    Some(room) => Ok(!message_rows::made_between(sql, room, (from, to), 1)?.is_empty()),
-                    None => Ok(false),
-                })
+            row.give(&label, at, || {
+                state.read(|sql| message_rows::room(sql, room)?.map_or(Ok(Vec::new()), |room| message_rows::made(sql, room)))
             })?;
+        } else if let (Some(above), true) = (&row.follows, row.times.is_empty()) {
+            // Nobody said anything for the voice room yet, and nothing is known: also
+            // nothing about a new breakout room of it.
+            if !of(state, above)?.times.is_empty() {
+                row.give_to_all(&label, at)?;
+            }
         } else {
             row.give_to_all(&label, at)?;
         }
@@ -313,6 +313,22 @@ fn bring_over(state: &ProjectionState, mut rooms: BTreeMap<String, RoomTimes>, a
         let from_the_file = rooms.remove(&room);
         rooms.insert(room, said_meanwhile.after(from_the_file));
     }
+    // A breakout room had the time of its voice room from its first moment on, as long as
+    // it stays inside. What was said for one of them while the other was not known counts
+    // for both.
+    let is_inside = |room: &str, above: &str| {
+        let stored = ChannelProjection::stored_record(state, room).ok().flatten();
+        let channel = stored.and_then(|record| channels::decode_stored(&record).ok());
+        channel.is_some_and(|channel| channel.parent_id.as_deref() == Some(above))
+    };
+    let as_above = rooms.iter().filter_map(|(room, row)| {
+        let above = row.follows.as_deref()?;
+        let times = &rooms.get(above)?.times;
+        is_inside(room, above).then(|| (room.clone(), times.clone()))
+    });
+    for (room, times) in as_above.collect::<Vec<_>>() {
+        rooms.entry(room).or_default().times = times;
+    }
     state.write(|sql| {
         for (room, span) in message_rows::rooms(sql)? {
             let nobody_chose = RoomTimes::default();
@@ -323,7 +339,7 @@ fn bring_over(state: &ProjectionState, mut rooms: BTreeMap<String, RoomTimes>, a
             };
             for (from, to, label) in row.spans() {
                 if let Some(micros) = timed_micros(label) {
-                    message_rows::let_expire(sql, span, (from, to), micros)?;
+                    message_rows::let_expire(sql, span, (from, to), at_micros, micros)?;
                 }
             }
         }
@@ -343,13 +359,16 @@ pub(super) fn forget(state: &ProjectionState, room: &str) -> Result<()> {
     Ok(())
 }
 
-/// When a new message of a room is over.
-pub(super) fn end_of(state: &ProjectionState, room: &str, created: i64) -> Result<Option<i64>> {
-    match row(state, room)? {
-        Some(row) => Ok(row.end_of(created)),
-        None if are_here(state)? => Ok(RoomTimes::default().end_of(created)),
-        None => Ok(None),
+/// When a message is over that is stored now. `None`: when somebody deletes it.
+pub(super) fn end_of_new(state: &ProjectionState, room: &str, created: i64) -> Result<Option<i64>> {
+    let row = of(state, room)?;
+    if row.times.is_empty() && !are_here(state)? {
+        return Ok(None);
     }
+    // In a chat that somebody deleted while the clock was ahead, a new message gets a
+    // date after that (`now_in` of the server). Its time begins now all the same.
+    let from = created.min(now_micros());
+    Ok(timed_micros(row.label()).map(|micros| from.saturating_add(micros)))
 }
 
 // ---- Reading ---------------------------------------------------------------
@@ -466,8 +485,8 @@ mod tests {
             .collect()
     }
 
-    /// The same messages go at the same moment as before, those that were there
-    /// before the times came into the database and the ones stored since.
+    /// The messages that were there before the times came into the database go at the same
+    /// moment as before.
     #[test]
     fn a_message_is_over_when_it_was_over_before() {
         const S: i64 = 1_000_000;
@@ -487,22 +506,14 @@ mod tests {
             for (n, &at) in moments.iter().enumerate() {
                 put_message(&state, made("room", &format!("before-{n:02}"), at));
             }
-            change(&state, take_over(BTreeMap::from([("room".to_owned(), row)]), 1));
-            for (n, &at) in moments.iter().enumerate() {
-                change(&state, messages::created(&made("room", &format!("since-{n:02}"), at)));
-            }
+            change(&state, take_over(BTreeMap::from([("room".to_owned(), row)]), 30 * S));
             let mut nows: Vec<i64> = (0..60).map(|half| half * S / 2).collect();
             nows.extend(moments.iter().flat_map(|at| [at + DAY - 1, at + DAY, at + 3_600 * S, at + 1_250_000]));
             for now in nows {
                 let before = ranges_before(&history, now);
                 let gone = |at: i64| before.iter().any(|&(from, to)| (from..=to).contains(&at));
-                let ids: Vec<String> = ["before", "since"]
-                    .into_iter()
-                    .flat_map(|which| {
-                        let gone = moments.iter().enumerate().filter(|(_, at)| gone(**at));
-                        gone.map(move |(n, _)| format!("{which}-{n:02}"))
-                    })
-                    .collect();
+                let gone = moments.iter().enumerate().filter(|(_, at)| gone(**at));
+                let ids: Vec<String> = gone.map(|(n, _)| format!("before-{n:02}")).collect();
                 assert_eq!(over(&state, now), ids, "{history:?} at {now}");
             }
         }
@@ -517,23 +528,40 @@ mod tests {
         send("for ever", 2_000);
         change(&state, set("room", "5s", 3_000));
         send("five seconds", 3_000);
-        // It was made before the change, and stored after it.
-        send("late", 2_999);
+        // Stored after the change, and somebody put the clock back in between.
+        send("clock put back", 2_500);
         assert_eq!(of(&state, "room").unwrap().times, times(&[(0, "24h"), (2_000, "forever"), (3_000, "5s")]));
-        assert_eq!(over(&state, 5_002_999), Vec::<String>::new());
-        assert_eq!(over(&state, 5_003_000), ["five seconds"]);
-        assert_eq!(over(&state, i64::MAX), ["a day", "five seconds"]);
+        assert_eq!(over(&state, 5_002_499), Vec::<String>::new());
+        assert_eq!(over(&state, 5_002_999), ["clock put back"]);
+        assert_eq!(over(&state, 5_003_000), ["clock put back", "five seconds"]);
+        assert_eq!(over(&state, i64::MAX), ["a day", "clock put back", "five seconds"]);
         // The same time again changes nothing, and an edit no end.
         change(&state, set("room", "5s", 9_000));
         assert_eq!(of(&state, "room").unwrap().times.len(), 3);
         change(&state, messages::edited("room", "five seconds", "other words", 9_000));
-        assert_eq!(over(&state, 5_003_000), ["five seconds"]);
+        assert_eq!(over(&state, 5_003_000), ["clock put back", "five seconds"]);
         // Another room is asked for alone.
         change(&state, messages::created(&made("other", "elsewhere", 0)));
         let found = MessagesProjection::over(&state, Some("other"), DAY, 9).unwrap();
         assert_eq!(found, [Over { room: "other".into(), message_id: "elsewhere".into(), created_at_micros: 0 }]);
         assert_eq!(MessagesProjection::over(&state, Some("never seen"), DAY, 9).unwrap(), []);
         assert_eq!(MessagesProjection::over(&state, None, i64::MAX, 1).unwrap().len(), 1, "not more than asked for");
+    }
+
+    /// In a chat that somebody deleted while the clock was ahead, new messages get a date
+    /// after that.
+    #[test]
+    fn a_date_in_the_future_makes_no_time_longer() {
+        let state = ready();
+        change(&state, set("room", "5s", 1));
+        change(&state, messages::created(&made("room", "ahead", now_micros() + DAY)));
+        assert_eq!(over(&state, now_micros() + 5_000_000), ["ahead"]);
+
+        let state = ProjectionState::new();
+        put_message(&state, made("room", "ahead", 2 * DAY));
+        change(&state, take_over([("room".to_owned(), RoomTimes { times: times(&[(0, "5s")]), follows: None })].into(), DAY));
+        assert_eq!(over(&state, DAY + 4_999_999), Vec::<String>::new());
+        assert_eq!(over(&state, DAY + 5_000_000), ["ahead"]);
     }
 
     #[test]
@@ -638,6 +666,40 @@ mod tests {
         assert_eq!(of(&state, "voice").unwrap().times, [times(&since_then), times(&[(11, "1h")])].concat(), "from now on as ever");
     }
 
+    /// Only one of the two is in the file, or was spoken of while it was missing.
+    #[test]
+    fn a_breakout_room_and_its_voice_room_find_each_other_when_the_file_comes_back() {
+        let state = ProjectionState::new();
+        let breakout = |id: &str, above: &str| {
+            let channel = Channel { parent_id: Some(above.into()), ..Channel::new(id, id, 1) };
+            EventToWrite { payload: serde_json::to_vec(&channel).unwrap(), ..room(id) }
+        };
+        for id in ["quiet voice", "voice"] {
+            change(&state, room(id));
+        }
+        for (id, above) in [("in the file", "voice"), ("new", "quiet voice"), ("moved out", "elsewhere")] {
+            change(&state, breakout(id, above));
+        }
+        put_message(&state, made("in the file", "from before", 5));
+        change(&state, set("voice", "5s", 6));
+        change(&state, follow("new", "quiet voice", 6));
+        assert_eq!(of(&state, "new").unwrap(), RoomTimes { times: vec![], follows: Some("quiet voice".into()) });
+        change(&state, messages::created(&made("new", "of nobody's choice", 7)));
+
+        let row = |label: &str, follows: Option<&str>| RoomTimes { times: times(&[(0, label)]), follows: follows.map(String::from) };
+        let file = [
+            ("voice", row("forever", None)),
+            ("quiet voice", row("forever", None)),
+            ("in the file", row("forever", Some("voice"))),
+            ("moved out", row("forever", Some("voice"))),
+        ];
+        change(&state, take_over(file.map(|(room, row)| (room.to_owned(), row)).into(), 10));
+        let label = |room: &str| of(&state, room).unwrap().label().to_owned();
+        assert_eq!(["voice", "in the file", "moved out", "new"].map(label), ["5s", "5s", "forever", "forever"]);
+        assert_eq!(over(&state, i64::MAX), Vec::<String>::new(), "both were written while the room kept everything");
+        assert_eq!(followers(&state, "voice").unwrap(), ["in the file", "moved out"]);
+    }
+
     #[test]
     fn a_time_given_once_before_they_are_here_is_the_only_one_of_the_room() {
         let state = ProjectionState::new();
@@ -658,13 +720,13 @@ mod tests {
         let file = (0..most).map(|at| KeepTime { from_micros: at, label: label(at).into() }).collect();
         let mut both = row.after(Some(RoomTimes { times: file, follows: None }));
         assert!(both.is_valid() && both.times.len() > MOST_TIMES);
-        both.give("3h", 4 * most, |_, _| Ok(false)).unwrap();
+        both.give("3h", 4 * most, || Ok(Vec::new())).unwrap();
         assert_eq!(both.times, times(&[(0, label(most - 1)), (4 * most, "3h")]));
     }
 
     #[test]
     fn times_that_no_message_needs_any_more_go() {
-        let nobody_asks = |_, _| unreachable!("the row is not full");
+        let nobody_asks = || unreachable!("the row is not full");
         let mut row = RoomTimes::default();
         for (label, at) in [("5s", 10), ("live", 20), ("forever", 30), ("1h", 5_000_019)] {
             row.give(label, at, nobody_asks).unwrap();
