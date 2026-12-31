@@ -42,7 +42,7 @@ beforeEach(() => {
 		requests.push(url);
 		if (url.includes('/detect')) return new Response(JSON.stringify([{ language: 'de', confidence: 90 }]));
 		if (url.includes('/translate')) return new Response(JSON.stringify({ translatedText: 'hello' }));
-		if (url.includes('/api/albums')) return new Response(JSON.stringify({ albums: [{ id: 7, name: 'Trip', itemCount: 0 }] }));
+		if (url.includes('/api/albums')) return new Response(JSON.stringify({ albums: [{ id: 7, name: 'Trip', itemCount: 0 }], item: { id: 1 } }));
 		return new Response('{}');
 	}) as typeof fetch;
 	clearAutoTranslationState();

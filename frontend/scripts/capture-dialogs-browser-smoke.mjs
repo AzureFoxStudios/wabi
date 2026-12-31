@@ -67,6 +67,19 @@ try {
 	await vite.listen();
 	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 	const page = await browser.newPage({ viewport: { width: 1000, height: 760 } });
+	// What makes the browser look at the sound system: in the Linux app the window stands still until that answers.
+	await page.addInitScript(() => {
+		window.looks = 0; window.lists = 0;
+		const media = navigator.mediaDevices, { addEventListener: add, removeEventListener: remove, enumerateDevices: list } = media;
+		media.addEventListener = (type, ...rest) => { if (type === 'devicechange') window.looks += 1; return add.call(media, type, ...rest); };
+		media.removeEventListener = (type, ...rest) => { if (type === 'devicechange') window.looks -= 1; return remove.call(media, type, ...rest); };
+		media.enumerateDevices = async () => {
+			window.lists += 1;
+			const { slowList, onlyThis } = window;
+			if (slowList) await new Promise((resolve) => setTimeout(resolve, 500));
+			return onlyThis ? [{ kind: 'audioinput', deviceId: onlyThis, label: onlyThis }] : list.call(media);
+		};
+	});
 	page.setDefaultTimeout(10_000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', (error) => errors.push(error.message));
@@ -77,7 +90,14 @@ try {
 	const button = (name) => page.getByRole('button', { name, exact: true });
 	const settle = () => page.waitForTimeout(500);
 
+	const looks = () => page.evaluate(() => window.looks), lists = () => page.evaluate(() => window.lists);
+
+	await settle();
+	assert.deepEqual([await looks(), await lists()], [0, 0], 'a recorder nobody opened leaves the sound system alone');
 	await show('audio'); await button('Stop').waitFor(); await page.waitForTimeout(1300);
+	assert.equal(await looks(), 1, 'an open one notices a new microphone');
+	const once = await lists();
+	assert.ok(once > 0);
 	assert.equal(await live(), 1, 'one microphone while recording');
 	await button('Stop').click(); await button('Send').waitFor(); await settle();
 	assert.equal(await live(), 0, 'the microphone is off while the take is played back');
@@ -85,7 +105,9 @@ try {
 	assert.equal(await live(), 1, 'recording again opens one microphone, not two');
 	await button('Cancel').click(); await settle();
 	assert.equal(await live(), 0, 'cancelling turns the microphone off');
+	assert.equal(await looks(), 0, 'and it stops listening');
 	await show('audio'); await settle();
+	assert.ok(await lists() > once, 'it looks again for microphones that came meanwhile');
 	assert.equal(await button('Send').count(), 0, 'a cancelled take is gone when the recorder opens again');
 	await button('Stop').click(); await button('Send').focus(); await page.keyboard.press('Enter'); await settle();
 	assert.equal((await page.evaluate(() => window.sent)).length, 1, 'Enter on Send sends');
@@ -97,6 +119,18 @@ try {
 	await show('camera'); await page.waitForTimeout(250); await show(''); await page.waitForTimeout(1200);
 	assert.equal(await live(), 0, 'nor a camera');
 	await page.evaluate(() => { window.slow = false; });
+
+	await page.evaluate(() => { window.slowList = true; }); await show('audio'); await page.waitForTimeout(200); await show('');
+	await page.waitForTimeout(800);
+	const before = await lists();
+	await page.evaluate(() => { window.slowList = false; }); await show('audio'); await settle();
+	assert.ok(await lists() > before, 'closed while it was still looking: the next time it looks again');
+	await show(''); await settle();
+	await page.evaluate(() => { window.onlyThis = 'pulled out'; }); await show('audio'); await settle();
+	assert.equal(await button('Stop').count(), 0, 'a microphone that is not there records nothing');
+	await show(''); await page.evaluate(() => { window.onlyThis = ''; }); await show('audio'); await button('Stop').waitFor();
+	await show(''); await settle();
+	assert.equal(await live(), 0, 'the next time it takes one that is there');
 
 	const shutter = page.getByRole('button', { name: 'Take photo', exact: true, disabled: false });
 	await show('camera'); await shutter.waitFor(); await settle();

@@ -208,7 +208,8 @@ try {
 				const recent = models.locator('li button', { hasText: name });
 				if (await recent.isVisible()) return await recent.click();
 			}
-			await openWorkspace(page, { ...WORKSPACES.chat, channel: 'models-fixture' });
+			// Closed while 23 MB of triangles load, the page is busy for seconds on a slow machine.
+			await openWorkspace(page, { ...WORKSPACES.chat, channel: 'models-fixture', patience: 30_000 });
 			await page.locator('.model-bar', { has: page.getByTitle(name, { exact: true }) }).getByRole('button', { name: /^Open (?:model|CAD) workspace$/ }).click();
 			await models.waitFor();
 		};

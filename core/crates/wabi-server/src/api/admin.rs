@@ -595,6 +595,8 @@ impl PolicyStore {
         let mut next = self.read()?;
         next.insert(key, value);
         let bytes = serde_json::to_vec_pretty(&next)?;
+        // A setting can hold more levels than a file is read with.
+        serde_json::from_slice::<HashMap<String, Value>>(&bytes)?;
         let parent = self
             .path
             .parent()
@@ -692,6 +694,18 @@ mod policy_storage_tests {
                 .is_err());
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn what_is_written_can_be_read_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = PolicyStore::load(directory.path().join("admin_policies.json"));
+        store.set("payments_access".into(), json!({"enabled":true})).unwrap();
+        let levels = |count: usize| (0..count).fold(json!({}), |inside, _| json!({ "a": inside }));
+        assert!(store.set("runtime_tuning".into(), levels(127)).is_err());
+        assert_eq!(store.get("payments_access").unwrap(), Some(json!({"enabled":true})));
+        store.set("runtime_tuning".into(), levels(100)).unwrap();
+        assert_eq!(store.get("runtime_tuning").unwrap(), Some(levels(100)));
     }
 
     #[test]
