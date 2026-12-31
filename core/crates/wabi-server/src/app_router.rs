@@ -1377,6 +1377,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         ))
         // Socket.IO layer (must be added before the router is finalised)
         .layer(crate::socketio::create_socket_layer(state.clone()))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::socketio::live_requests))
         .layer(axum::middleware::from_fn_with_state(
             live_connection_limit(),
             crate::rate_limit::live_connection_middleware,
