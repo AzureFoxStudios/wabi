@@ -30,16 +30,50 @@ export function getCurrencyMinorUnit(currency: string | null | undefined): numbe
 	}
 }
 
-export function parseMajorAmountInput(value: string, currency: string | null | undefined): number {
-	const normalizedInput = String(value || '')
-		.trim()
-		.replace(/,/g, '');
-	if (!normalizedInput || !/^\d+(?:\.\d+)?$/.test(normalizedInput)) {
-		return 0;
-	}
+/** The ways to write an amount: the whole part, then what comes after the cents mark. */
+const AMOUNTS = [
+	/^([1-9]\d{0,2}(?:[\s'’]\d{3})+)(?:[.,](\d+))?$/, // 1 250,50 and 1'250.50
+	/^([1-9]\d{0,2}(?:,\d{2,3})*,\d{3})(?:\.(\d+))?$/, // 1,250.50 and 1,250 and 1,00,000
+	/^([1-9]\d{0,2}(?:\.\d{3})+),(\d+)$/, // 1.250,50
+	/^([1-9]\d{0,2}(?:\.\d{3})+)$/, // 1.250.000 and 1.250
+	/^(\d*)(?:[.,](\d+))?$/ // 1250 and 12,50 and .50
+];
 
+/** One mark and three digits: a thousand and more, or one and a quarter. */
+const ONE_GROUP = /^[1-9]\d{0,2}([.,])\d{3}$/;
+
+/** An amount as people type it: its digits, with a dot before the cents. Null when it could mean two things, because a wrong guess costs money. */
+function readTypedAmount(typed: string, minorUnit: number): string | null {
+	const amount = typed.trim().replace(/[.,]$/, '');
+	// There are never three digits of cents, but a coin has that many places. Wabi and wallets write them behind a dot.
+	const mark = minorUnit > 2 && ONE_GROUP.exec(amount)?.[1];
+	if (mark) return mark === '.' ? amount : null;
+	const [, whole = '', cents = ''] = AMOUNTS.map((form) => form.exec(amount)).find(Boolean) ?? [];
+	return whole || cents ? `${whole.replace(/\D/g, '') || '0'}${cents && '.'}${cents}` : null;
+}
+
+/** The amount without the code or the sign of its own currency. Another currency's sign stays, and then it is no amount. */
+function withoutCurrency(typed: string, currency: string | null | undefined): string {
+	const code = normalizeCurrencyCode(currency);
+	const marks = [code, code === 'BTC' ? '₿' : ''];
+	try {
+		marks.push(new Intl.NumberFormat('en', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find((part) => part.type === 'currency')?.value ?? '');
+	} catch { /* No currency of a country: it has its code. */ }
+	const upper = typed.toUpperCase();
+	for (const mark of marks.map((mark) => mark.toUpperCase()).filter(Boolean)) {
+		if (upper.startsWith(mark)) return typed.slice(mark.length);
+		if (upper.endsWith(mark)) return typed.slice(0, -mark.length);
+	}
+	return typed;
+}
+
+/** The typed amount in the smallest unit of the currency; 0 when it is none. */
+export function parseMajorAmountInput(value: string, currency: string | null | undefined): number {
 	const minorUnit = getCurrencyMinorUnit(currency);
-	const [wholePartRaw, fractionPartRaw = ''] = normalizedInput.split('.');
+	const amount = readTypedAmount(withoutCurrency(String(value || '').trim(), currency), minorUnit);
+	if (!amount) return 0;
+
+	const [wholePartRaw, fractionPartRaw = ''] = amount.split('.');
 	const wholePart = wholePartRaw.replace(/^0+(?=\d)/, '') || '0';
 	const truncatedFraction = fractionPartRaw.slice(0, minorUnit);
 	const paddedFraction = truncatedFraction.padEnd(minorUnit, '0');

@@ -1,0 +1,133 @@
+/** An older private chat turns its encryption on as it opens. What the rest of the app hears of that. */
+import { beforeEach, expect, mock, test } from 'bun:test';
+import type { E2eeRoomStatus } from '$lib/e2ee';
+
+const readable: E2eeRoomStatus = { enabled: false, pendingDefault: false, serverReadableSelected: false, epoch: 0, membershipRevision: '', currentMembershipRevision: '', needsRekey: false, devices: [], missingUserIds: [], keyEnvelopes: [], downgradeAllowed: false };
+const encrypted: E2eeRoomStatus = { ...readable, enabled: true, epoch: 1 };
+let answers: Array<E2eeRoomStatus | Error> = [];
+let turnOn: (how: { byItself?: boolean }) => Promise<E2eeRoomStatus> = async () => encrypted;
+let device: () => Promise<void> = async () => {};
+/** What the real one writes down of every answer, for the next start. */
+let stored: E2eeRoomStatus | null = null;
+
+mock.module('$lib/e2ee', () => ({
+	e2eeClientRealmKey: () => 'https://here.test|1',
+	storedE2eeRoomStatus: () => stored,
+	ensureE2eeDeviceRegistered: () => device(),
+	forgetReadable: () => { if (!stored?.enabled) stored = null; },
+	getE2eeRoomStatus: async () => {
+		const answer = answers.shift() ?? null;
+		if (answer instanceof Error) throw answer;
+		return stored = answer;
+	},
+	enableE2eeRoom: (_channel: string, _ai: number[], how: { byItself?: boolean }) => turnOn(how),
+	rekeyE2eeRoom: async () => encrypted,
+	allowServerReadableRoom: async () => {},
+	setAlbumsAgreement: async () => {}
+}));
+const { cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, prepareNewConversationEncryption, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
+const { dmEncryptionError } = await import('./dmConversationCopy');
+
+let heard: Array<E2eeRoomStatus | null> = [];
+e2eeStatusRevision.subscribe(() => { heard.push(cachedE2eeStatus('dm-1')); });
+beforeEach(() => { stored = null; clearE2eeCache(); heard = []; turnOn = async () => encrypted; device = async () => {}; });
+
+test('nobody hears that it was readable before it is encrypted', async () => {
+	answers = [readable];
+	expect(await prepareNewConversationEncryption('dm-1')).toEqual(encrypted);
+	expect(heard).toEqual([encrypted]);
+});
+
+test('it is left alone while somebody has no device yet, and that is what the others hear', async () => {
+	const waiting = { ...readable, missingUserIds: [7] };
+	answers = [waiting];
+	turnOn = async () => { throw new Error('must not be turned on'); };
+	expect(await prepareNewConversationEncryption('dm-1')).toEqual(waiting);
+	expect(heard).toEqual([waiting]);
+});
+
+test('where somebody else was faster their choice counts; where it fails for good the caller hears why, and how things stand is known', async () => {
+	turnOn = async () => { throw new Error('E2EE request failed (409).'); };
+	answers = [readable, encrypted];
+	expect(await prepareNewConversationEncryption('dm-1')).toEqual(encrypted);
+	expect(heard).toEqual([encrypted]);
+	answers = [readable, readable];
+	await expect(prepareNewConversationEncryption('dm-1')).rejects.toThrow('409');
+	expect(cachedE2eeStatus('dm-1')).toEqual(readable);
+});
+
+test('the button counts as pressed when only the answer to it was lost', async () => {
+	turnOn = async () => { throw new TypeError('Failed to fetch'); };
+	answers = [encrypted];
+	expect(await turnOnE2ee('dm-1', [5])).toEqual(encrypted);
+	answers = [readable];
+	await expect(turnOnE2ee('dm-1', [5])).rejects.toThrow('Failed to fetch');
+});
+
+test('where somebody chose server-readable: the button says when it failed, and what starts by itself gives way', async () => {
+	const chosen = { ...readable, serverReadableSelected: true };
+	turnOn = async () => { throw new Error('E2EE request failed (403).'); };
+	for (const next of [chosen, new Error('Failed to fetch')]) {
+		answers = [next];
+		await expect(turnOnE2ee('dm-1')).rejects.toThrow('403');
+	}
+	answers = [readable, chosen];
+	expect(await prepareNewConversationEncryption('dm-1')).toEqual(chosen);
+	turnOn = async ({ byItself }) => byItself ? chosen : encrypted;
+	answers = [readable];
+	expect(await prepareNewConversationEncryption('dm-1')).toEqual(chosen);
+	expect(await turnOnE2ee('dm-1')).toEqual(encrypted);
+});
+
+test('the button tells "it is not on" apart from "nobody knows"', async () => {
+	turnOn = async () => { throw new TypeError('Failed to fetch'); };
+	const said = async (next: E2eeRoomStatus | Error) => {
+		answers = [next];
+		return dmEncryptionError('enable', await turnOnE2ee('dm-1').catch((error) => error));
+	};
+	expect(await said(readable)).toMatchObject({ title: "Couldn't turn on encryption", text: 'Nothing changed. Try again.' });
+	expect(await said(new TypeError('Failed to fetch'))).toMatchObject({ title: "Couldn't check whether encryption is on now", text: 'The server did not answer. Try again.' });
+});
+
+test('when the server says that it is on, an older "readable" counts no longer, and what knows more stays', async () => {
+	answers = [{ ...readable, missingUserIds: [7] }];
+	await prepareNewConversationEncryption('dm-1');
+	encryptionIsOn('dm-1');
+	expect(cachedE2eeStatus('dm-1')).toBeNull();
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	encryptionIsOn('dm-1');
+	expect(cachedE2eeStatus('dm-1')).toEqual(encrypted);
+});
+
+test('a device that gets no key: what needs none is open, the rest says why, and a dropped line changes neither', async () => {
+	const refusal = new Error('E2EE devices are limited to 8 active devices per account');
+	device = async () => { throw refusal; };
+	turnOn = async () => { throw new Error('must not be turned on'); };
+	for (const status of [readable, encrypted, { ...readable, pendingDefault: true }]) {
+		answers = [status];
+		expect(await prepareNewConversationEncryption('dm-1')).toEqual(status);
+		expect(whyNoKeyHere()).toBe(refusal);
+	}
+	device = async () => { throw new Error('Failed to fetch'); };
+	await expect(prepareNewConversationEncryption('dm-1')).rejects.toThrow('Failed to fetch');
+	expect(whyNoKeyHere()).toBe(refusal);
+	device = async () => {};
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	expect(whyNoKeyHere()).toBeNull();
+});
+
+test('looked at again by itself: what nobody knows yet, and what still waits for somebody', () => {
+	const chosen = { ...readable, serverReadableSelected: true };
+	expect([null, readable, encrypted, chosen].map((status) => worthAnotherLook(status, null))).toEqual([true, true, false, false]);
+	expect([null, readable, encrypted, chosen].map((status) => worthAnotherLook(status, new Error('no key')))).toEqual([true, false, false, false]);
+});
+
+test('the longer nothing changes, the more seldom a view looks, until something happens', () => {
+	const looks = timesToLook();
+	const looked = (from: number, to: number) => Array.from({ length: (to - from) / 5 }, (_, step) => from + step * 5).filter((second) => looks.due(second * 1000));
+	expect(looked(5, 200)).toEqual([5, 10, 20, 40, 75, 135, 195]);
+	looks.again();
+	expect(looked(200, 220)).toEqual([200, 205, 215]);
+});

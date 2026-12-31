@@ -112,15 +112,13 @@ const gone = (handle) => waitFor(async () => !(await handles()).includes(handle)
 try {
   await waitFor(async () => (await request('GET', '/status')).ready, 'WebKit driver');
   session = (await request('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'webkitgtk:browserOptions': { binary }, timeouts: { pageLoad: 60_000, script: 30_000 } } } })).sessionId;
-  await waitFor(() => execute('return document.body.innerText.includes("My communities") && !document.getElementById("wabi-boot-shell")'), 'start page', 60_000);
-  await press('button', '^Host a community$');
-  await waitFor(() => execute('document.querySelector(".mode-choice")?.click(); return Boolean(document.querySelector("#owner-name"))'), 'owner form');
+  await waitFor(() => execute('return Boolean(document.querySelector(".choice")) && !document.getElementById("wabi-boot-shell")'), 'start page', 60_000);
+  await waitFor(() => execute('if (!document.querySelector("#owner-name")) document.querySelector(".choice:not(:disabled)")?.click(); return Boolean(document.querySelector("#owner-name"))'), 'owner form');
   await execute('for (const [id, value] of Object.entries(arguments[0])) { const input = document.getElementById(id); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); }',
-    { 'community-name': 'Panel windows', 'owner-name': 'window_tester', 'owner-password': PASSWORD, 'owner-confirm': PASSWORD });
-  await press('button', '^Host Server$');
+    { 'community-name': 'Panel windows', 'owner-name': 'window_tester', 'owner-password': PASSWORD });
+  await press('button', '^Make it$');
   await textShown('Invite a friend', 60_000);
-  await press('button', '^Open community$');
-  await press('button', '^Skip set-up$');
+  await press('button', '^I know, get on with it$');
   await chatOpen();
   const main = await request('GET', `/session/${session}/window`);
 

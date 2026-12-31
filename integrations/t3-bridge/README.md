@@ -21,5 +21,6 @@ dependencies. Here are its tests:
 
 - Sign-ins are in `~/.config/wabi-t3/state.json`, readable by the member only. The one at T3 Code lasts 30 days.
 - Limits are read from T3 Code's own files (`~/.t3/caches`), so a T3 Code update can end them. They then read as unknown.
-- Who can write as the member in Wabi can give the agent in the private chat orders. New threads are Supervised, and
+- Who can write as the member in Wabi can give the agent in the private chat orders, and read the member's other T3 Code
+  chats there with `!chats` and `!open`. New threads are Supervised, and
   permissions are given in T3 Code only.
