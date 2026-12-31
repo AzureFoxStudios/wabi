@@ -14,13 +14,22 @@ impl WdbAdapter {
             .map_err(AppError::from)
     }
 
-    pub fn workspace_list(&self, prefix: &str) -> ApiResult<Vec<WorkspaceRecord>> {
-        let mut rows = Vec::new();
-        self.engine.projection_state().try_prefix_scan(workspace::INDEX, prefix.as_bytes(), |_, bytes| {
-            rows.push(workspace::decode(bytes)?);
-            Ok(())
-        })?;
-        Ok(rows)
+    /// Go through the records whose key begins with `prefix`, away from the tasks that answer
+    /// people: a record can have many megabytes. A save does not wait for it. `look` gets the
+    /// stored bytes and keeps what it needs.
+    pub async fn workspace_walk<T: Send + 'static>(
+        &self,
+        prefix: &str,
+        mut look: impl FnMut(&[u8]) -> ApiResult<Option<T>> + Send + 'static,
+    ) -> ApiResult<Vec<T>> {
+        let (records, prefix) = (self.engine.projection_state().clone(), prefix.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let mut kept = Vec::new();
+            records.prefix_scan(workspace::INDEX, prefix.as_bytes(), |_, bytes| kept.extend(look(bytes).transpose()))?;
+            kept.into_iter().collect()
+        })
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))?
     }
 
     async fn commit_workspace_event(
@@ -121,6 +130,32 @@ impl WdbAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_save_does_not_wait_for_a_walk() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(directory.path()).await.unwrap();
+        let uid = store.create_user("walker", None, "registered").await.unwrap();
+        let value = serde_json::json!({ "updates": [] });
+        store.workspace_put(uid, "artifact:one", 0, uid, value.clone()).await.unwrap();
+        let (begins, begun) = tokio::sync::oneshot::channel();
+        let (saved, goes_on) = std::sync::mpsc::channel();
+        let mut begins = Some(begins);
+        let walk = store.workspace_walk("artifact:", move |_| {
+            if let Some(begins) = begins.take() {
+                let _ = begins.send(());
+            }
+            Ok(Some(goes_on.recv_timeout(std::time::Duration::from_secs(20)).is_ok()))
+        });
+        let save = async {
+            begun.await.unwrap();
+            store.workspace_put(uid, "artifact:two", 0, uid, value).await.unwrap();
+            saved.send(()).unwrap();
+        };
+        let (seen, ()) = tokio::join!(walk, save);
+        assert_eq!(seen.unwrap(), [true]);
+    }
+
     #[tokio::test]
     async fn workspace_cas_preserves_committed_content() {
         let directory = tempfile::tempdir().unwrap();
@@ -146,7 +181,7 @@ mod tests {
             store.workspace_get("artifact:test").unwrap().unwrap(),
             first
         );
-        assert_eq!(store.workspace_list("artifact:").unwrap().len(), 1);
+        assert_eq!(store.workspace_walk("artifact:", |bytes| Ok(Some(bytes.len()))).await.unwrap().len(), 1);
         // A place on a slide, as the mouse or an imported file gives it: saved is saved, digit for digit.
         let mut place = 0.123_456_789_012_3_f64;
         for number in 0..200 {

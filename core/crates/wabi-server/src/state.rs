@@ -60,6 +60,8 @@ pub struct ComposedIndexCache {
     /// Whether the cached body carries an injected brand (fast-path key).
     pub has_custom_brand: bool,
     pub body: Vec<u8>,
+    /// The page of `/` where the community has an address of its own: the same without a name on it.
+    pub opening: Option<Vec<u8>>,
 }
 
 const BOTS_UNKNOWN: u8 = 0;
@@ -103,6 +105,7 @@ pub struct AppState {
     pub channels: RwLock<ChannelManager>,
     pub session_messages: SessionMessages,
     pub sent_ids: crate::sent_ids::SentIds,
+    pub latest_bytes: crate::latest_messages::LatestBytes,
     /// Orders the rules a room's text is stored under (how long it is kept,
     /// whether it must be encrypted, who may read it) against the text itself.
     /// Whoever stores text takes it with `read`, side by side with everybody
@@ -232,6 +235,7 @@ pub struct AppState {
     pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
     /// What each account wrote in wikis and forums in the last hour.
     pub writing_budget: crate::writing_limits::WritingBudget,
+    pub document_budget: crate::writing_limits::WritingBudget,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -289,6 +293,8 @@ pub struct AppState {
     /// mtime — admin rebrands are picked up on the next request without
     /// explicit invalidation.
     pub composed_index: tokio::sync::RwLock<Option<ComposedIndexCache>>,
+    /// `/test` where the community's page has an address of its own. See `community_path`.
+    pub community_path: Option<String>,
     /// The last renewal of each sign-in, for an answer that got lost. Runtime-only.
     pub(crate) renewals: crate::lost_renewals::LostRenewals,
     /// Port of the loopback-only operator door (owner's answer 44), set once
@@ -844,6 +850,7 @@ impl AppState {
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
             sent_ids: Default::default(),
+            latest_bytes: Default::default(),
             retention_policy_lock: tokio::sync::RwLock::new(()),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),
@@ -900,6 +907,7 @@ impl AppState {
             member_ais,
             bot_write_budget: Default::default(),
             writing_budget: Default::default(),
+            document_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Default::default()),
@@ -924,6 +932,7 @@ impl AppState {
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
+            community_path: crate::community_path::from_env(),
             renewals: Default::default(),
             operator_port: std::sync::OnceLock::new(),
             downtime: Default::default(),
@@ -1123,7 +1132,9 @@ impl AppState {
         if messages.len() >= most {
             messages.drain(0..messages.len() - most.saturating_sub(1));
         }
+        let bytes = crate::event_budget::Weight::bytes(&view);
         messages.push(view);
+        self.latest_bytes.added(&mut session, room, bytes);
     }
 
     /// Returns true if the user is the server owner, is listed in the

@@ -205,6 +205,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             m["isEdited"] = json!(true);
             if let Some(message) = m.as_object_mut() { message.remove("entities"); }
             if e2ee { m["encrypted"] = json!(true); }
+            let bytes = crate::event_budget::Weight::bytes(&*m);
+            state.app.latest_bytes.added(&mut session, &channel_id, bytes);
         }
     }
 

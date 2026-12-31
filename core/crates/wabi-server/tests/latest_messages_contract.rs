@@ -1,0 +1,87 @@
+//! What the server keeps in memory of the messages of a Live room, and what a room is told of a message.
+use serde_json::{json, Value};
+use wabidb::{domain::{ChannelKind, MemberRole}, engine::wabi_store::WabiStore};
+
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+#[path = "fixtures/private_chat_server.rs"]
+mod private_chat_server;
+use private_chat_server::{Server, Socket};
+
+async fn hall(s: &Server) -> String {
+    let hall = s.state.wdb.create_channel("hall", ChannelKind::Text, s.owner, false).await.unwrap();
+    for person in [s.anna, s.ben] {
+        s.state.wdb.add_channel_member(&hall, person, MemberRole::Member).await.unwrap();
+    }
+    // Only a Live room keeps its messages in memory.
+    s.state.wdb.set_keep_time(&hall, "live", &[], s.owner).await.unwrap();
+    hall
+}
+
+async fn send(client: &mut Socket, room: &str, more: Value) -> (String, Value) {
+    let mut message = json!({"channelId": room, "clientMessageId": uuid::Uuid::new_v4(), "text": "hello"});
+    message.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    client.ask("message", message, &["message-accepted", "message-error"]).await
+}
+
+async fn kept(s: &Server, room: &str) -> Vec<Value> {
+    s.state.session_messages.read().await.get(room).cloned().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_message_is_told_and_kept_with_the_fields_the_app_knows() {
+    let s = Server::start().await;
+    let hall = hall(&s).await;
+    let mut anna = s.socket(s.anna).await;
+    let storage = json!({"scheme": "wabi-storage-v1", "compressed": false, "codec": "identity", "originalSize": 5, "storedSize": 5, "atRestEncrypted": false});
+    let mut with_more = storage.clone();
+    with_more["more"] = json!([1, 2, 3]);
+    with_more["codec"] = json!("identity");
+    let file = json!({"fileUrl": "https://example.com/a.bin", "fileName": "a.bin", "fileSize": 5, "attachmentStorage": with_more, "more": [1, 2, 3]});
+
+    // One file at the top, as the app sends one, and several in a list.
+    let mut one = file.clone();
+    one["type"] = json!("file");
+    one["iv"] = json!([1, 2, 3]);
+    one["encrypted"] = json!({"more": 1});
+    assert_eq!(send(&mut anna, &hall, one).await.0, "message-accepted");
+    assert_eq!(send(&mut anna, &hall, json!({"type": "file", "files": [file, file]})).await.0, "message-accepted");
+    let place = json!({"kind": "of tomorrow", "id": "x", "offset": 0, "length": 1});
+    assert_eq!(send(&mut anna, &hall, json!({"replyTo": "m1", "entities": [place]})).await.0, "message-accepted");
+    assert_eq!(send(&mut anna, &hall, json!({"replyTo": {"id": "m1", "text": "x"}, "entities": vec![place.clone(); 201]})).await.0, "message-accepted");
+
+    let kept = kept(&s, &hall).await;
+    assert!(!json!(kept).to_string().contains("more"), "{kept:?}");
+    assert_eq!((&kept[0]["type"], &kept[0]["fileName"], &kept[0]["fileSize"], &kept[0]["attachmentStorage"]), (&json!("file"), &json!("a.bin"), &json!(5), &storage));
+    assert_eq!((&kept[0]["iv"], &kept[0]["encrypted"]), (&Value::Null, &Value::Null));
+    assert_eq!(kept[1]["files"].as_array().unwrap().len(), 2);
+    assert_eq!(kept[1]["files"][1], json!({"fileUrl": "https://example.com/a.bin", "fileName": "a.bin", "fileSize": 5, "attachmentStorage": storage}));
+    // A mark this server does not know yet is still told, but not hundreds of them.
+    assert_eq!((&kept[2]["replyTo"], &kept[2]["entities"]), (&json!("m1"), &json!([place])));
+    assert_eq!((&kept[3]["replyTo"], &kept[3]["entities"]), (&json!({"id": "m1", "text": "x"}), &Value::Null));
+    let long = json!({"id": "m1", "text": "a".repeat(20_000)});
+    assert_eq!(send(&mut anna, &hall, json!({"replyTo": long})).await.0, "message-accepted");
+    assert_eq!(self::kept(&s, &hall).await[4]["replyTo"], Value::Null);
+
+    let (answer, refused) = send(&mut anna, &hall, json!({"clientMessageId": "a".repeat(513)})).await;
+    assert_eq!((answer.as_str(), &refused["code"]), ("message-error", &json!("invalid_request")));
+}
+
+#[tokio::test]
+async fn the_messages_of_a_live_room_take_so_many_bytes_and_the_oldest_go() {
+    let s = Server::start().await;
+    let hall = hall(&s).await;
+    let mut anna = s.socket(s.anna).await;
+    // Sent as the bots send them, one after the other: 60 kB each, 12 MB together.
+    let text = "ภ".repeat(20_000);
+    let mut last = String::new();
+    for _ in 0..200 {
+        let (answer, told) = send(&mut anna, &hall, json!({"text": text})).await;
+        assert_eq!(answer, "message-accepted", "{told}");
+        last = told["messageId"].as_str().unwrap().to_owned();
+    }
+    let kept = kept(&s, &hall).await;
+    let bytes: usize = kept.iter().map(|message| message["text"].as_str().unwrap().len()).sum();
+    assert!((5_000_000..8_400_000).contains(&bytes), "{} messages, {bytes} bytes", kept.len());
+    assert_eq!(kept.last().unwrap()["id"], json!(last));
+}

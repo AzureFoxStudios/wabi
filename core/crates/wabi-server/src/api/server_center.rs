@@ -284,6 +284,8 @@ impl ServerCenterStore {
     }
 
     fn persist(&mut self) -> anyhow::Result<()> {
+        // The start asks the same of this file, so nothing else is ever written.
+        validate_server_center_data(&self.data)?;
         // Readers wait for this store until the change is complete.
         crate::room_news::changed();
         crate::seen_files::before_a_save(&self.path)?;
@@ -1905,6 +1907,9 @@ async fn commit_member_roles(
     let mut guard = state.server_center.write().await;
     let held = guard.data.member_community_roles.get(&user_id).cloned().unwrap_or_default();
     let next = decide(&guard.data, &held)?;
+    if next.len() > MAX_ROLES_HELD.max(held.len()) {
+        return Err((StatusCode::BAD_REQUEST, "One person can hold at most 64 roles"));
+    }
     if next == held { return Ok(next); }
     let before = guard.data.clone();
     if next.is_empty() { guard.data.member_community_roles.remove(&user_id); }

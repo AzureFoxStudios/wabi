@@ -50,6 +50,7 @@
 		consumeWabiNavFromLocation,
 		listenForServiceWorkerNavigation
 	} from '$lib/pwa/deepLink';
+	import { showPlaceInAddress } from '$lib/place';
 	import type { Component } from 'svelte';
 	import { get, writable, type Writable } from 'svelte/store';
 	import { closePalette, palette, togglePalette } from '$lib/jumpPalette';
@@ -71,6 +72,7 @@
 		// A link into the app that was followed inside it. The one it was opened with is read in onMount.
 		const place = type === 'enter' ? null : consumeWabiNavFromLocation();
 		if (place) askForPlace(place);
+		if ($page.route.id === '/') showPlaceInAddress();
 	});
 
 let relayInitTimer: ReturnType<typeof setTimeout> | null = null;

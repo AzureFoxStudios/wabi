@@ -27,7 +27,7 @@
 	import Trouble from '$lib/hosting/Trouble.svelte';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import { savedServers } from '$lib/savedServerStore';
-	import { getConfiguredServerUrl, schemeFor } from '$lib/serverUrl';
+	import { getConfiguredServerUrl, hasForeignScheme, schemeFor } from '$lib/serverUrl';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -317,8 +317,9 @@
 			return isTauriRuntime() ? goto(`/join#ticket=${encodeURIComponent(given)}`) : location.assign(given);
 		}
 		// A single word is no address, and "no https" would be a strange answer to it.
+		if (given && hasForeignScheme(given)) throw new PlainProblem('join_page.problem_link');
 		if (given && given !== 'localhost' && !/[.:]/.test(given)) throw new PlainProblem('join_page.problem_link');
-		const server = parseJoinAddress(!given || /^https?:\/\//i.test(given) ? given : `${schemeFor(given)}://${given}`);
+		const server = await parseJoinAddress(!given || /^https?:\/\//i.test(given) ? given : `${schemeFor(given)}://${given}`);
 		await checkCommunityForJoin(server);
 		await open(server);
 	}

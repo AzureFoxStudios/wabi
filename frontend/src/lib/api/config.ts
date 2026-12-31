@@ -23,6 +23,8 @@ export interface PublicBackendEndpointsResponse {
 
 export interface SetupStatus {
 	setupRequired: boolean;
+	/** `/test` where the community has an address of its own; null or missing means `/`. */
+	communityPath?: string | null;
 }
 
 import { getApiBase } from './utils';

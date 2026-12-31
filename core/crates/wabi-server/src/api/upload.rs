@@ -18,15 +18,17 @@
 //! [`upload_chunk`] for why the account is not checked there.
 
 use axum::{
-    extract::{Query, State},
+    extract::{FromRequest, Query, Request, State},
+    response::{IntoResponse, Response},
     routing::{post, put},
     Json, Router,
 };
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use tower_http::limit::RequestBodyLimitLayer;
 use uuid::Uuid;
 
@@ -34,6 +36,7 @@ use super::incoming_file::FileForm;
 use crate::auth_extractor::AuthUser;
 use crate::error::Result;
 use crate::state::AppState;
+use crate::upload_limits;
 use crate::upload_registry::UploadKind;
 
 pub(super) const MAX_RESUMABLE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
@@ -73,15 +76,31 @@ pub struct UploadSession {
     pub extension: String,
     /// ID of the user who initiated the upload
     pub uploader_id: Option<i64>,
+    /// When bytes came last, or its uploader asked to go on.
+    pub last_used: std::time::Instant,
     /// Serialize chunks and completion for this upload without blocking others.
     pub write_gate: Arc<Mutex<()>>,
 }
 #[derive(Debug, Default)]
 pub struct UploadState {
     pub sessions: RwLock<HashMap<String, UploadSession>>,
+    places: std::sync::Mutex<HashMap<i64, Arc<Semaphore>>>,
 }
 
+/// Chunks of one account that are in memory at a time. The app sends a few, and the next one waits.
+const CHUNKS_AT_ONCE: usize = 16;
+
 impl UploadState {
+    /// A place for one chunk of this account, from before its bytes are read until they are written.
+    async fn place(&self, account: i64) -> Option<OwnedSemaphorePermit> {
+        let places = {
+            let mut all = self.places.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            all.retain(|_, places| Arc::strong_count(places) > 1);
+            all.entry(account).or_insert_with(|| Arc::new(Semaphore::new(CHUNKS_AT_ONCE))).clone()
+        };
+        places.acquire_owned().await.ok()
+    }
+
     /// Forget the unfinished uploads of an erased DM, with their bytes.
     pub async fn drop_channel(&self, channel_id: &str) -> std::io::Result<()> {
         let mut sessions = self.sessions.write().await;
@@ -246,6 +265,7 @@ pub(super) async fn start_upload(
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload files".into()));
     }
+    upload_limits::check_labels(&req.file_name, &req.mime_type)?;
     if !req.channel_id.is_empty() {
         let channel = require_upload_room(state, auth, &req.channel_id, prepared_for).await?;
         // Before any session, temp file or log line exists: a conversation that
@@ -264,16 +284,22 @@ pub(super) async fn start_upload(
         if let Some(session) = state
             .upload_state
             .sessions
-            .read()
+            .write()
             .await
-            .get(upload_id)
-            .cloned()
+            .get_mut(upload_id)
+            .map(|session| {
+                if session.uploader_id == Some(auth.user_id) {
+                    session.last_used = std::time::Instant::now();
+                }
+                session.clone()
+            })
         {
             // WS-3a: when resuming, require the caller owns the session.
             // Mismatch ⇒ 404 (do not confirm the session's existence).
             if session.uploader_id != Some(auth.user_id) || session.prepared_for != prepared_for {
                 return Err(anyhow::anyhow!("Upload session not found").into());
             }
+            upload_limits::require_room(&uploads_dir, session.file_size.saturating_sub(session.uploaded_bytes)).await?;
             tracing::info!(
                 "Resume upload: {} ({} bytes so far)",
                 upload_id,
@@ -288,9 +314,10 @@ pub(super) async fn start_upload(
                 attachment_storage: None,
             });
         }
-        tracing::info!("Upload session {} not found, starting fresh", upload_id);
+        tracing::info!("The upload to go on with is not known any more, starting fresh");
     }
 
+    upload_limits::require_room(&uploads_dir, req.file_size).await?;
     // Counted once for each new file, not for its parts or when it goes on.
     crate::bot_surface_limits::admit_write(state, auth, &req.channel_id).await?;
 
@@ -299,19 +326,11 @@ pub(super) async fn start_upload(
     let upload_token = Uuid::new_v4().to_string();
 
     // Determine file extension from mime type
-    let fallback_ext = PathBuf::from(&req.file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| format!(".{}", e))
-        .unwrap_or_else(|| ".bin".to_string());
-    let extension = extension_for_mime(&req.mime_type, &fallback_ext);
+    let extension = extension_for_mime(&req.mime_type, &upload_limits::extension_of(&req.file_name));
 
     // Create temp directory and temp file
     let tmp_dir = state.upload_registry.prepare_staging(&uploads_dir).await?;
     let temp_path = tmp_dir.join(&upload_id);
-    let mut file = File::create(&temp_path).await?;
-    file.write_all(&[]).await?;
-    drop(file);
 
     let session = UploadSession {
         upload_id: upload_id.clone(),
@@ -326,15 +345,20 @@ pub(super) async fn start_upload(
         temp_path: temp_path.clone(),
         extension,
         uploader_id: Some(auth.user_id),
+        last_used: std::time::Instant::now(),
         write_gate: Arc::new(Mutex::new(())),
     };
 
-    state
-        .upload_state
-        .sessions
-        .write()
-        .await
-        .insert(upload_id.clone(), session);
+    {
+        // Counted and added in one step, so many at once cannot share the last place.
+        let mut sessions = state.upload_state.sessions.write().await;
+        upload_limits::check_open(sessions.values().filter(|open| open.uploader_id == Some(auth.user_id)).count())?;
+        sessions.insert(upload_id.clone(), session);
+    }
+    if let Err(error) = File::create(&temp_path).await {
+        state.upload_state.sessions.write().await.remove(&upload_id);
+        return Err(error.into());
+    }
 
     tracing::info!(
         "Init upload: {} ({} bytes, {}), temp at {:?}",
@@ -395,8 +419,26 @@ async fn upload_chunk(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Query(query): Query<ChunkQuery>,
-    body: axum::body::Bytes,
-) -> Result<Json<InitUploadResponse>> {
+    request: Request,
+) -> Response {
+    let session = match session_of_chunk(&state, &headers, &query).await {
+        Ok(session) => session,
+        Err(error) => {
+            // Read and dropped, so that whoever sends it hears why.
+            let mut rest = request.into_body().into_data_stream();
+            while let Some(Ok(_)) = rest.next().await {}
+            return error.into_response();
+        }
+    };
+    let _place = state.upload_state.place(session.uploader_id.unwrap_or(0)).await;
+    match axum::body::Bytes::from_request(request, &()).await {
+        Ok(body) => append_chunk(&state, &query, session, body).await.into_response(),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+/// The upload this chunk belongs to. Asked before any of its bytes are read.
+async fn session_of_chunk(state: &AppState, headers: &axum::http::HeaderMap, query: &ChunkQuery) -> Result<UploadSession> {
     // The upload token is carried in a header (not the query string) so it is
     // not leaked into access logs / browser history.
     let upload_token = headers
@@ -417,6 +459,15 @@ async fn upload_chunk(
     if session.upload_token != upload_token {
         return Err(anyhow::anyhow!("Invalid upload token").into());
     }
+    Ok(session)
+}
+
+async fn append_chunk(
+    state: &AppState,
+    query: &ChunkQuery,
+    session: UploadSession,
+    body: axum::body::Bytes,
+) -> Result<Json<InitUploadResponse>> {
     // The upload token alone gets this far, so the pause is asked here: a
     // paused bot cannot go on with an upload it opened earlier. Asked again
     // under the gate, which another chunk may hold for a while.
@@ -444,6 +495,7 @@ async fn upload_chunk(
     let end = validated_chunk_end(uploaded_so_far, session.file_size, query.offset, body.len())
         .map_err(anyhow::Error::msg)?;
 
+    upload_limits::require_room(std::path::Path::new(&state.config.uploads_dir), body.len() as u64).await?;
     let mut file = OpenOptions::new()
         .write(true)
         .open(&session.temp_path)
@@ -465,6 +517,7 @@ async fn upload_chunk(
         .get_mut(&query.upload_id)
     {
         s.uploaded_bytes = uploaded_bytes;
+        s.last_used = std::time::Instant::now();
     }
 
     tracing::debug!(
@@ -477,7 +530,7 @@ async fn upload_chunk(
 
     Ok(Json(InitUploadResponse {
         upload_id: query.upload_id.clone(),
-        upload_token: upload_token.to_string(),
+        upload_token: session.upload_token.clone(),
         uploaded_bytes,
         completed: uploaded_bytes >= session.file_size,
         file_url: None,
@@ -829,6 +882,7 @@ async fn add_small_copy(
     let copy = SmallCopy::new(kind, size.width, size.height)
         .ok_or_else(|| AppError::BadRequest("A small copy needs its width and height".into()))?;
 
+    upload_limits::require_room(std::path::Path::new(&state.config.uploads_dir), bytes.len() as u64).await?;
     let changing = state.small_copies.changing().await;
     if state.upload_registry.is_revoked(&photo.filename).await {
         return Err(not_yours());

@@ -61,16 +61,16 @@ impl Inside {
 /// Before `check`: a folder that may become a new server must not lie beside files that
 /// name accounts (`named_accounts`). A copy that broke off looks like that, and so does a
 /// disk that is not there.
-pub fn check_beside(data: &Path, accounts: impl FnOnce() -> usize) -> io::Result<()> {
+pub fn check_beside(data: &Path, count_named: impl FnOnce() -> usize) -> io::Result<()> {
     if !Inside::of(data)?.may_become_a_new_server() {
         return Ok(());
     }
-    let accounts = accounts();
-    if accounts == 0 {
+    let named = count_named();
+    if named == 0 {
         return Ok(());
     }
     Err(incomplete(format!(
-        "there is no database of a server in {}, but the files beside that folder name {accounts} account(s) of one. \
+        "there is no database of a server in {}, but the files beside that folder name {named} account(s) of one. \
          Either a copy broke off before it was complete, or the disk with the database is not there. Put the complete \
          folder back. If you want to begin a new server, take an empty data folder for it. No database was made.",
         data.display(),

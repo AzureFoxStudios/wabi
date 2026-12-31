@@ -106,6 +106,8 @@ pub(crate) struct ReadSql {
     pub up_to: Box<str>,
     pub down: Box<str>,
     pub down_to: Box<str>,
+    pub keys: Box<str>,
+    pub keys_to: Box<str>,
 }
 
 impl ReadSql {
@@ -113,6 +115,7 @@ impl ReadSql {
         let walk = |rest: &str| {
             format!("SELECT {key}, {value} FROM \"{table}\" WHERE {key} >= ?1{rest}").into_boxed_str()
         };
+        let keys = format!("SELECT {key} FROM \"{table}\" WHERE {key} >= ?1");
         Self {
             get: format!("SELECT {value} FROM \"{table}\" WHERE {key} = ?1").into_boxed_str(),
             count: format!("SELECT count(*) FROM \"{table}\"").into_boxed_str(),
@@ -120,6 +123,8 @@ impl ReadSql {
             up_to: walk(&format!(" AND {key} < ?2 ORDER BY {key}")),
             down: walk(&format!(" ORDER BY {key} DESC")),
             down_to: walk(&format!(" AND {key} < ?2 ORDER BY {key} DESC")),
+            keys: format!("{keys} ORDER BY {key}").into_boxed_str(),
+            keys_to: format!("{keys} AND {key} < ?2 ORDER BY {key}").into_boxed_str(),
         }
     }
 }
