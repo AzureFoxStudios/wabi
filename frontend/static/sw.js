@@ -644,14 +644,12 @@ self.addEventListener('message', (event) => {
   if (data.type === 'wabi-started' && data.version === BUILD_ID) event.waitUntil((async () => {
     const cache = await caches.open(SHELL_CACHE);
     const marker = data.opening ? OPENED_OPENING : OPENED;
+    const otherMarker = data.opening ? OPENED : OPENED_OPENING;
     const clientId = event.source?.id;
-    if (!clientId) return cache.delete(marker);
     // At the root, the installed app and older tabs may open the community instead of the opening page.
-    // Only clear a marker for the navigation that this client actually completed.
-    for (const name of [OPENED, OPENED_OPENING]) {
-      const owner = await (await cache.match(name))?.text();
-      if (owner === clientId || (owner === '' && name === marker)) await cache.delete(name);
-    }
+    if (clientId && await (await cache.match(otherMarker))?.text() === clientId) return cache.delete(otherMarker);
+    // A successful retry can recover a copy left marked by an earlier navigation to this page.
+    return cache.delete(marker);
   })());
   if (data.type === 'wabi-which') event.waitUntil(tellWhatWasMissed(event.source, data.version).catch(() => {}));
   if (data.type === 'wabi-clear-media-cache') {

@@ -421,6 +421,23 @@ test('the installed app clears its own root navigation marker when it opens the 
 	expect(shell.has('/.wabi-opened')).toBe(true);
 });
 
+test.each([
+	{ place: null, address: '/', opening: false, marker: '/.wabi-opened' },
+	{ place: '/test', address: '/', opening: true, marker: '/.wabi-opened-opening' },
+	{ place: '/test', address: '/test', opening: false, marker: '/.wabi-opened' },
+])('a successful retry at $address clears the previous navigation marker $marker', async ({ place, address, opening, marker }) => {
+	const here = phone();
+	here.server.place = place;
+	const first = here.worker();
+	await first.install();
+	const shell = here.stores.get('shell-cache-one')!;
+	await first.open(address, 'previous');
+	await first.open(address, 'retry');
+	expect(shell.get(marker)?.body).toBe('previous');
+	await first.started('one', opening, 'retry');
+	expect(shell.has(marker)).toBe(false);
+});
+
 test('choosing a community while the opening page waits on a line does not wait ten seconds', async () => {
 	const here = phone();
 	here.server.place = '/test';
