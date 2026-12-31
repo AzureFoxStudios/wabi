@@ -6,6 +6,8 @@
   import { getSocket } from '$lib/socketConnection';
   import { joinChannel } from '$lib/channelStore';
   import { confirmAction } from '$lib/confirm';
+  import { filterOutgoing } from '$lib/outgoingFilter';
+  import { showToast } from '$lib/toast';
   import { mediaUrl } from '$lib/mediaUrl';
   import { inkFor } from '$lib/theme/identity';
   import ProfileMedia from '../ProfileMedia.svelte';
@@ -165,17 +167,25 @@
     participants = new Map();
   }
 
-  function handleSend() {
-    const text = textInput.trim();
+  async function handleSend() {
+    const typed = textInput;
+    const text = filterOutgoing(typed.trim());
     if (!text) return;
-    sendMessage(channel.id, text, 'text');
     textInput = '';
+    const sent = await sendMessage(channel.id, text, 'text');
+    if (sent.ok) {
+      if (sent.queuedOffline) showToast($_('delivery.queued'), 'info');
+      return;
+    }
+    // What did not leave comes back into the field, before anything typed since.
+    textInput = textInput ? `${typed} ${textInput}` : typed;
+    showToast($_('channel_picker.not_sent'), 'error');
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   }
 
@@ -283,7 +293,7 @@
     </div>
 
     <form class="live-foot" on:submit|preventDefault={handleSend}>
-      <input class="w-field" type="text" placeholder={$_('live.send_placeholder')} aria-label={$_('live.send_placeholder')} bind:value={textInput} on:keydown={handleKeydown} />
+      <input class="w-field" type="text" placeholder={$_('live.send_placeholder')} aria-label={$_('live.send_placeholder')} maxlength="20000" bind:value={textInput} on:keydown={handleKeydown} />
       <button type="submit" class="w-ibtn" disabled={!textInput.trim()} aria-label={$_('camera.send')} title={$_('camera.send')}><Icon name="send" /></button>
     </form>
   </div>

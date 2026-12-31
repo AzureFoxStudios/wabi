@@ -176,8 +176,10 @@ Object.assign(page, {
 	window: page, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, location: new URL(SERVER), document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', cookie: '', documentElement: { setAttribute() {} } },
 	addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, MediaStream: FixtureStream, AudioContext: FixtureAudioContext, WebSocket: FixtureWebSocket, RTCPeerConnection: FixturePeer,
 	fetch: (input: unknown) => {
-		const room = String(input).match(/\/api\/channels\/([^/]+)\/join/)?.[1];
-		return Promise.resolve(new Response(JSON.stringify(room ? { joined: true, channelId: room } : {}), { status: 200, headers: { 'content-type': 'application/json' } }));
+		const path = String(input);
+		const room = path.match(/\/api\/channels\/([^/]+)\/join/)?.[1];
+		const answer = room ? { joined: true, channelId: room } : path.includes('/api/e2ee/channels/') ? { enabled: false, devices: [], missingUserIds: [], keyEnvelopes: [] } : {};
+		return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } }));
 	},
 	localStorage: storage(), sessionStorage: storage()
 });

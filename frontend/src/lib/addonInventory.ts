@@ -1,6 +1,7 @@
 declare const __WABI_WORKSPACE_PACKAGED__: { sheets: boolean; present: boolean };
 import { getAuthToken } from '$lib/authSession';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+import { askTogether } from './askTogether';
 import { parseApiJson } from './api/utils';
 import { getServerUrl } from '$lib/serverUrl';
 import { isEndpointUnsupported, markEndpointUnsupported } from './optionalEndpoints';
@@ -98,6 +99,8 @@ export async function fetchPluginInventory(): Promise<PluginApiRecord[] | null> 
  * and silently swallowed clicks when the check was still pending).
  */
 const capabilityCache = new Map<string, Promise<boolean>>();
+/** Several add-ons looked up at the same moment share one answer. */
+const inventoryOf = askTogether(fetchPluginInventory);
 
 export function hasAddonCapability(addonId: string): Promise<boolean> {
 	const normalizedId = addonId.trim().toLowerCase();
@@ -117,7 +120,7 @@ export function hasAddonCapability(addonId: string): Promise<boolean> {
 				if (builtinIds.has(normalizedId)) {
 					result = true;
 				} else {
-					const plugins = await fetchPluginInventory();
+					const plugins = await inventoryOf(getServerUrl());
 					result = !!plugins && plugins.some(
 						(plugin) =>
 							String(plugin.id || '')

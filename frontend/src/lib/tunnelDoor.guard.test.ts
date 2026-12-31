@@ -39,7 +39,6 @@ const ownPage = 'It goes to a page of the app itself.';
 /** `where` starts the line the test prints. */
 const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/callBackgroundSupport.ts: media session', why: 'It names the call and has no picture.' },
-	{ where: 'lib/components/Chat.svelte: page', why: ownPage },
 	{ where: 'lib/components/GlanceHost.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/LinkPreview.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/map/MapViewportDetails.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },

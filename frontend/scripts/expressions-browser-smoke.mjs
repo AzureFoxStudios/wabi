@@ -94,6 +94,10 @@ async function openStickers(tab) {
 	}
 	await picker(tab).getByRole('tab', { name: /stickers/i }).click();
 	await picker(tab).locator('.emoji-btn').first().waitFor();
+	// It grows to its full size as it opens. Until the very end every button is a hair smaller than it will be.
+	await picker(tab).evaluate((node) => Promise.allSettled(document.getAnimations()
+		.filter((one) => one.effect?.target?.contains(node) && Number.isFinite(one.effect.getComputedTiming().endTime))
+		.map((one) => one.finished)));
 }
 function verifyBounds(box, viewport) {
 	assert(box && box.x >= -1 && box.y >= -1 && box.x + box.width <= viewport.width + 1 &&
@@ -474,15 +478,17 @@ try {
 	await phone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
 	await openStickers(phone);
 	verifyBounds(await mobilePicker.boundingBox(), phone.viewportSize());
-	const checkTouchTargets = () => mobilePicker.locator('.picker-head button:visible').evaluateAll(buttons => buttons.every(button => {
+	/** The buttons in the head that are too small or partly covered, and by what. */
+	const cramped = () => mobilePicker.locator('.picker-head button:visible').evaluateAll(buttons => buttons.flatMap(button => {
 		const rect = button.getBoundingClientRect();
 		const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
 		// Test the middle of all four edges, clear of the rounded corners.
-		return rect.width >= 44 && rect.height >= 44 &&
-			[[x, rect.top + 2], [x, rect.bottom - 2], [rect.left + 2, y], [rect.right - 2, y]].every(
-				([left, top]) => button.contains(document.elementFromPoint(left, top)));
+		const over = [[x, rect.top + 2], [x, rect.bottom - 2], [rect.left + 2, y], [rect.right - 2, y]]
+			.map(([left, top]) => document.elementFromPoint(left, top)).filter(found => !button.contains(found));
+		if (rect.width >= 44 && rect.height >= 44 && !over.length) return [];
+		return [`${button.ariaLabel || button.textContent.trim()}: ${rect.width} x ${rect.height} at ${rect.left}, ${rect.top}, under ${over.map(found => found?.outerHTML.slice(0, 160)).join(' | ') || 'nothing'}`];
 	}));
-	assert(await checkTouchTargets(), 'all tab and playback controls have a full touch target');
+	assert.deepEqual(await cramped(), [], 'all tab and playback controls have a full touch target');
 	await shot(phone, '08-small-pack');
 	const collections = mobilePicker.locator('.compact-collections select').first();
 	await collections.selectOption('recent');
@@ -533,7 +539,7 @@ try {
 	await phone.setViewportSize({ width: 568, height: 320 });
 	await openStickers(phone);
 	verifyBounds(await mobilePicker.boundingBox(), phone.viewportSize());
-	assert(await checkTouchTargets(), 'the landscape header is clear of the application shell');
+	assert.deepEqual(await cramped(), [], 'the landscape header is clear of the application shell');
 	assert((await mobilePicker.locator('.emoji-grid').boundingBox()).height >= 100);
 	await shot(phone, '10-landscape');
 	await mobilePicker.getByRole('button', { name: 'Close', exact: true }).tap();
