@@ -334,6 +334,9 @@ textarea.workspace-reviews__field--tall {
 	color: var(--w-faint);
 	font: var(--w-t-small);
 }
+.workspace-reviews__hint--stop {
+	color: var(--w-text);
+}
 .workspace-reviews__actions {
 	display: flex;
 	flex-wrap: wrap;

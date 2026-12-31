@@ -22,6 +22,7 @@
 	import { describeAnchor, linkAnchor, type Described } from './anchors';
 	import { askCounts, bytes, DOCUMENT_TEXT, SUGGESTED_WORDINGS, tooMany } from './textLimits';
 	import { setWorkspaceAddonEnabled } from './addonState';
+	import { together } from './wordings';
 	import { compactStatus } from './officeStatus';
 	import { officeKeyAction, keyTarget } from './officeKeys';
 	import { shortcutsFor } from './officeShortcuts';
@@ -91,7 +92,7 @@
 	let mode = $state<'snapshot' | 'live'>(initialShare || 'live'), recipient = $state(''), recipientRole = $state<Role>('editor');
 	let grants = $state<Record<string, Role>>({}), channelId = $state(''), channelRole = $state<Role>('viewer'), accessRevision = $state(0);
 	let openedInitial = false, alive = true;
-	let comment = $state(''), proposal = $state(''), suggestion = $state(false), suggestionBase = $state(0), reviewAnchor = $state<string | null>(null), replyTo = $state<string | null>(null);
+	let comment = $state(''), proposal = $state(''), suggestion = $state(false), wordingStart = $state<string | null>(null), wordingClash = $state<string | null>(null), reviewAnchor = $state<string | null>(null), replyTo = $state<string | null>(null);
 	let reviewId: string = crypto.randomUUID();
 	let draftId = $state('review:' + crypto.randomUUID());
 
@@ -103,6 +104,9 @@
 	const stagedReviews = $derived(Object.entries($sessionState.drafts).filter(([, draft]) => draft.kind === 'review'));
 	const draftCount = $derived(Object.keys($sessionState.drafts).length);
 	const openReviews = $derived($sessionState.reviews.filter((item) => item.state === 'open').length);
+	/** The server keeps so many comments with one file, resolved ones included. */
+	const MOST_COMMENTS = 200;
+	const full = $derived($sessionState.reviews.length >= MOST_COMMENTS);
 	const selectedReference = $derived.by(() => { $sessionState.tick; return describeAnchor(session.doc, selectionAnchor); });
 	const isOwner = $derived(!$sessionState.meta || $sessionState.meta.role === 'owner');
 	const isAdmin = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
@@ -229,7 +233,7 @@
 	}
 	function stageReview() {
 		try {
-			session.stageDraft(draftId, { kind: 'review', text: comment, context: { proposal, suggestion, suggestionBase, reviewId, anchor: reviewAnchor, parentId: replyTo }, updatedAt: Date.now() });
+			session.stageDraft(draftId, { kind: 'review', text: comment, context: { proposal, suggestion, ...(suggestion && wordingStart !== null ? { wordingStart } : {}), reviewId, anchor: reviewAnchor, parentId: replyTo }, updatedAt: Date.now() });
 		} catch (e) { error = say(e); }
 	}
 	function changeComment(value: string) {
@@ -240,23 +244,54 @@
 	function prepareSuggestion() {
 		suggestion = !suggestion;
 		replyTo = null;
-		if (suggestion) { proposal = session.body.toString(); suggestionBase = session.record.meta?.sequence || 0; reviewAnchor = selectionAnchor; }
-		else proposal = '';
+		if (suggestion) { proposal = wordingStart = session.body.toString(); reviewAnchor = selectionAnchor; }
+		else { proposal = ''; wordingStart = null; }
+		wordingClash = null;
 		stageReview();
 	}
 	function resetComposer() {
 		reviewId = crypto.randomUUID();
 		draftId = 'review:' + crypto.randomUUID();
-		comment = ''; proposal = ''; suggestion = false; reviewAnchor = null; replyTo = null;
+		comment = ''; proposal = ''; suggestion = false; wordingStart = null; wordingClash = null; reviewAnchor = null; replyTo = null;
+	}
+	/** Somebody wrote in the file since this wording was begun: their changes belong in it. */
+	function catchUp(): boolean {
+		const now = session.body.toString();
+		if (now === wordingStart) return true;
+		const both = wordingStart === null ? null : together(wordingStart, proposal, now);
+		wordingClash = both === null ? now : null;
+		if (both === null) return false;
+		if (both !== proposal) note($_('office.comments.caught_up'));
+		proposal = both;
+		wordingStart = now;
+		stageReview();
+		return true;
 	}
 	async function addReview() {
+		for (let left = 3; ; left--) {
+			if (suggestion) {
+				await session.sync();
+				if (!alive || !catchUp()) return;
+			}
+			try { return await sendReview(); }
+			// Somebody wrote again in the moment between.
+			catch (e) { if (!suggestion || !left || !alive || !(e instanceof WorkspaceError) || e.status !== 409) throw e; }
+		}
+	}
+	/** They have seen what stands there now and want their own wording. */
+	async function sendAnyway() {
+		wordingStart = wordingClash;
+		wordingClash = null;
+		await addReview();
+	}
+	async function sendReview() {
 		if (suggestion && bytes(proposal) > DOCUMENT_TEXT) {
 			const over = tooMany(proposal, DOCUMENT_TEXT, await askCounts(session.scope));
 			if (over) throw new Said($_('office.limits.wording', { values: { over } }));
 		}
 		if (suggestion && $sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings'));
 		await session.flush();
-		await session.review({ action: 'add', id: reviewId, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: suggestionBase } : {}) });
+		await session.review({ action: 'add', id: reviewId, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: session.record.meta?.sequence } : {}) });
 		session.stageDraft(draftId, null);
 		await session.flush();
 		if (alive) resetComposer();
@@ -267,7 +302,8 @@
 		comment = draft.text;
 		proposal = typeof draft.context.proposal === 'string' ? draft.context.proposal : '';
 		suggestion = draft.context.suggestion === true;
-		suggestionBase = Number(draft.context.suggestionBase) || 0;
+		wordingStart = typeof draft.context.wordingStart === 'string' ? draft.context.wordingStart : null;
+		wordingClash = null;
 		reviewId = typeof draft.context.reviewId === 'string' ? draft.context.reviewId : crypto.randomUUID();
 		reviewAnchor = typeof draft.context.anchor === 'string' ? draft.context.anchor : null;
 		replyTo = typeof draft.context.parentId === 'string' ? draft.context.parentId : null;
@@ -288,7 +324,7 @@
 	}
 	function backup() {
 		const value = JSON.parse(session.recovery());
-		if (comment || proposal) value.visibleReviewRecovery = { comment, proposal, suggestion, suggestionBase, reviewId, anchor: reviewAnchor, parentId: replyTo };
+		if (comment || proposal) value.visibleReviewRecovery = { comment, proposal, suggestion, wordingStart, reviewId, anchor: reviewAnchor, parentId: replyTo };
 		download(`${session.title}.wabi.json`, JSON.stringify(value, null, 2));
 	}
 	async function privateCopy() {
@@ -493,12 +529,14 @@
 							<p class="workspace-reviews__hint">{$_('office.comments.suggest_hint')}</p>
 							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
+						{#if wordingClash !== null}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_('office.comments.clash')}</p>{/if}
+						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{$_('office.comments.full', { values: { max: MOST_COMMENTS } })}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(clearComposer)}>{$_('office.comments.discard')}</button>
 							{/if}
-							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || (!comment.trim() && !suggestion)} onclick={() => run(addReview)}>{$_('office.comments.send')}</button>
+							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || full || (!comment.trim() && !suggestion)} onclick={() => run(wordingClash === null ? addReview : sendAnyway)}>{wordingClash === null ? $_('office.comments.send') : $_('office.comments.send_anyway')}</button>
 						</div>
 					</div>
 				{/if}

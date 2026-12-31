@@ -1,0 +1,49 @@
+import { describe, expect, test } from 'bun:test';
+import { together } from './wordings';
+
+const base = 'Plan\n\nWe meet on Monday.\nBring bread.\n\nคน 🙂\nThe end.';
+
+describe('two people change one text', () => {
+	test('different lines: both changes are in it', () => {
+		expect(together(base, base.replace('Monday', 'Tuesday'), base.replace('The end.', 'The end!'))).toBe(base.replace('Monday', 'Tuesday').replace('The end.', 'The end!'));
+		expect(together(base, base.replace('Bring bread.\n', ''), `${base}\nPS: 🙂`)).toBe(`${base.replace('Bring bread.\n', '')}\nPS: 🙂`);
+		expect(together(base, `Title\n${base}`, base.replace('คน 🙂', 'ทุกคน'))).toBe(`Title\n${base.replace('คน 🙂', 'ทุกคน')}`);
+	});
+	test('several places each, in any order', () => {
+		const mine = base.replace('Plan', 'Our plan').replace('The end.', 'Bye.'), theirs = base.replace('Bring bread.', 'Bring bread.\nBring milk.');
+		const both = 'Our plan\n\nWe meet on Monday.\nBring bread.\nBring milk.\n\nคน 🙂\nBye.';
+		expect(together(base, mine, theirs)).toBe(both);
+		expect(together(base, theirs, mine)).toBe(both);
+	});
+	test('the same change twice counts once', () => {
+		const next = base.replace('Monday', 'Friday');
+		expect(together(base, `${next}\nMine.`, next)).toBe(`${next}\nMine.`);
+	});
+	test('only one of them changed anything', () => {
+		expect(together(base, base, `${base}!`)).toBe(`${base}!`);
+		expect(together(base, `${base}!`, base)).toBe(`${base}!`);
+	});
+	test('the same line, or right beside it, is for a person to decide', () => {
+		expect(together(base, base.replace('Monday', 'Tuesday'), base.replace('Monday', 'Friday'))).toBeNull();
+		expect(together(base, base.replace('Bring bread.', ''), base.replace('Bring bread.', 'Bring two breads.'))).toBeNull();
+		expect(together(base, `${base}\nMine.`, `${base}\nTheirs.`)).toBeNull();
+	});
+	test('nothing gets lost between two changes, whatever they are', () => {
+		let seed = 7;
+		const next = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+		for (let round = 0; round < 400; round++) {
+			const lines = Array.from({ length: 3 + next(12) }, () => `line ${next(5)}`), edit = (mark: string) => { const own = [...lines]; for (let i = 0; i <= next(3); i++) own.splice(next(own.length + 1), next(2), `${mark}${round}-${i}`); return own.join('\n'); };
+			const mine = edit('mine'), theirs = edit('theirs'), both = together(lines.join('\n'), mine, theirs);
+			if (both === null) continue;
+			for (const mark of [...mine.split('\n').filter((line) => line.startsWith('mine')), ...theirs.split('\n').filter((line) => line.startsWith('theirs'))]) expect(both.split('\n')).toContain(mark);
+			expect(together(lines.join('\n'), theirs, mine)).toBe(both);
+		}
+	});
+	test('a text as long as a file may be is compared quickly', () => {
+		const long = Array.from({ length: 30_000 }, (_, at) => `Line ${at}`), mine = [...long], theirs = [...long];
+		mine[10] = 'mine'; mine[29_000] = 'mine too'; theirs[29_990] = 'theirs';
+		const started = performance.now(), both = together(long.join('\n'), mine.join('\n'), theirs.join('\n'))!;
+		expect(performance.now() - started).toBeLessThan(1000);
+		expect(both.split('\n').filter((line) => /mine|theirs/.test(line))).toEqual(['mine', 'mine too', 'theirs']);
+	});
+});

@@ -137,6 +137,8 @@ const COMMITTED='wabi-workspace-committed';
 const channel=()=>typeof BroadcastChannel==='undefined'?null:new BroadcastChannel(COMMITTED);
 export function onCommitted(listener:()=>void):()=>void{const bus=channel();if(bus)bus.onmessage=listener;return()=>bus?.close();}
 
+/** Something begun and not sent yet. A suggested wording is a whole document, kept twice: as it was, and as it should be. */
+const MAX_PRIVATE=8*1024*1024;
 export class ArtifactSession {
     readonly doc=new Y.Doc();readonly origin={};
     readonly state=writable<SessionState>({tick:0,status:'Loading',waiting:null,trouble:null,error:null,meta:null,reviews:[],drafts:{}});
@@ -177,7 +179,7 @@ export class ArtifactSession {
     /** Capture raw cell/review input before blur, navigation, disable or reload. */
     stageDraft(id:string,draft:PrivateDraft|null){
         if(this.closed)throw new Error('Workspace is closed');
-        if(draft&&JSON.stringify(draft).length>65536)throw new Error('Private editing buffer exceeds its size limit.');
+        if(draft&&JSON.stringify(draft).length>MAX_PRIVATE)throw new Error('Private editing buffer exceeds its size limit.');
         this.draftChanges[id]=draft;this.localEpoch++;
         this.state.update(value=>({...value,tick:value.tick+1,drafts:this.drafts,status:'Saving on this device…'}));
         this.scheduleSave();
