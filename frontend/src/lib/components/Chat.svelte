@@ -1,21 +1,13 @@
 <script lang="ts">
-	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { onMount, onDestroy, tick, createEventDispatcher } from 'svelte';
 	import { get, readable } from 'svelte/store';
-	import { showToast } from '$lib/toast';
-	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import {
 		channelMessagesStore,
 		channels,
 		currentChannel,
 		typingUsers,
-		sendMessage,
 		currentUser,
 		users,
-		serverMembers,
-		dmPanelSignal,
-		createDM,
-		getDMChannelIdForUser,
 		getDMOtherUser,
 		userLookup,
 		loadOlderHistory,
@@ -25,12 +17,11 @@
 		channelHasMoreHistory,
 		channelHistoryLoading,
 		channelHasNewerHistory,
+		channelMissedMessages,
 		channelHistoryFailed,
 		loadLatestHistory,
 		loadOlderMessages,
 		channelLoadingOlder,
-		pinChannel,
-		unpinChannel,
 		type Message,
 		type User,
 		type Channel
@@ -39,25 +30,22 @@
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
 	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
-	import { todos, projects, calendarEvents, diaryEntries } from '$lib/business/store';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { callMode, isInCall } from '$lib/callingStateStores';
 	import VideoBackground from './VideoBackground.svelte';
-	import { _, currentLocale } from '$lib/i18n';
+	import { _ } from '$lib/i18n';
 	import { animationPassStore } from '$lib/animationPass';
 	import { getAuthToken } from '$lib/authSession';
 	import { paymentAccessStore, refreshPaymentAccess } from '$lib/payments/paymentAccessStore';
+	import ConversationPayment from '$lib/payments/ConversationPayment.svelte';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { getSearchEngineProvider, openExternalSearch } from '$lib/searchEngineJump';
-	import { openFullMapTab } from '$lib/mapWorkspace';
-	import { openModelViewportSurface } from '$lib/modelViewportTab';
-	import { openReaderSurface } from '$lib/readerWorkspace';
-	import { pushLocalDirectionsCard } from '$lib/directionsAssist';
 	import { currentChatSurface } from '$lib/whiteboard/whiteboardSurface';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import { isRoutedChannelType, isTextLikeChannelType } from '$lib/channelTypes';
 	import { isLiveRetention } from '../../../../shared/messageRetention.js';
+	import Icon from './ui/Icon.svelte';
 	import ChannelModePlaceholder from './ChannelModePlaceholder.svelte';
 	import ChatComposer from './chat/ChatComposer.svelte';
 	import FileDropOverlay from './chat/FileDropOverlay.svelte';
@@ -66,7 +54,6 @@
 	// this stream filters by its query and reports the result facts back.
 	import { chatSearch, chatStageInfo, resetChatSearch, setChatSearchQuery } from './chat/ChatHeader.svelte';
 	import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
-	import { executeChatCommand } from './chat/commandExecutor';
 	import { filterMessages, getChannelHistoryFlags, waitForHistoryIdle } from './chat/search';
 	import { formatTypingUsers, getVisibleTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
@@ -91,14 +78,8 @@
 	const instanceId = Math.random().toString(36).slice(2, 8);
 	$: companion = surface === 'companion';
 	$: viewChannelId = channelId ?? $currentChannel;
-	let PaymentSheetCmp: typeof import('$lib/payments/PaymentSheet.svelte').default | null = null;
-	type SendChatMessage = (channelId: string, text: string, type: string, opts?: Record<string, unknown>) => void;
-	const sendChatMessage = sendMessage as unknown as SendChatMessage;
-	const resolveDmChannelId = "" as unknown as (u: User | null, t: User) => string;
-	const openExistingDmSignal = dmPanelSignal as unknown as { set(v: { channelId: string; otherUser: User }): void };
 
 	$: chatSurface = companion ? 'messages' : $currentChatSurface;
-	$: if (paymentSheetOpen && !PaymentSheetCmp) void import('$lib/payments/PaymentSheet.svelte').then((module) => (PaymentSheetCmp = module.default));
 
 	// The Project workspace owns the visible Board / Wiki / Discussion navigation.
 	// Keep this local mode so the ordinary channel stream and composer render only
@@ -135,6 +116,7 @@
 	// the message list / pinned filter chain below.
 	$: messagesForChannel = channelMessagesStore(historyKey);
 	$: messages = $messagesForChannel || [];
+	$: missedMessages = $channelMissedMessages[historyKey] || 0;
 	$: pinnedMessages = pinnedIn(messages, $channelPins[viewChannelId]);
 	$: currentChannelData = $channels.find(ch => ch.id === viewChannelId);
 	$: channelDisplayName = currentChannelData?.name || viewChannelId;
@@ -153,13 +135,11 @@
 	$: projectNews = discussionProjectId ? followProjectNews(discussionProjectId) : noProjectNews;
 	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
-	let paymentTargetKind: 'channel' | 'dm' | 'group' | 'workspace' | null = null;
 	$: paymentTargetLabel = (() => {
-		if (isDMChannel && dmCallTargetUser?.username) return `DM with ${dmCallTargetUser.username}`;
+		if (isDMChannel && dmCallTargetUser?.username) return $_('qrp.conv_with', { values: { name: dmCallTargetUser.username } });
 		if (isGroupChannel) return channelDisplayName;
 		return channelDisplayName ? `#${channelDisplayName}` : viewChannelId;
 	})();
-	$: paymentTargetKind = isDMChannel ? 'dm' : isGroupChannel ? 'group' : 'channel';
 	$: channelPaneAnimation = (() => {
 		const baseDuration = $animationPassStore.level === 'full' ? 340 : 250;
 		const baseDistance = $animationPassStore.level === 'full' ? 34 : 22;
@@ -171,25 +151,10 @@
 		};
 	})();
 
-	// ── Payment modals ──────────────────────────────────────────────────────────
-	let paymentSheetOpen = false;
-	let paymentSheetOpenSeed = 0;
-	let paymentSheetPrefillAmountInput: string | null = null;
-	let paymentSheetPrefillDescription: string | null = '';
-	let paymentSheetPrefillCustomerRef: string | null = '';
+	// ── Payments ────────────────────────────────────────────────────────────────
+	let paymentSheet: ConversationPayment;
 	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && Boolean(getAuthToken()) && $paymentAccessStore.loaded && $paymentAccessStore.canCreate;
 	$: if ($currentUser?.dbUserId) void refreshPaymentAccess();
-
-	type PaymentSheetPrefill = { amountInput?: string | null; description?: string | null; customerRef?: string | null };
-
-	function openPaymentSheet(prefill: PaymentSheetPrefill = {}): void {
-		if (!paymentButtonEnabled) { showToast($_('ask.payments_sign_in'), 'info'); return; }
-		paymentSheetPrefillAmountInput = typeof prefill.amountInput === 'string' && prefill.amountInput.trim().length > 0 ? prefill.amountInput.trim() : null;
-		paymentSheetPrefillDescription = typeof prefill.description === 'string' ? prefill.description.trim() : '';
-		paymentSheetPrefillCustomerRef = typeof prefill.customerRef === 'string' ? prefill.customerRef.trim() : '';
-		paymentSheetOpenSeed += 1;
-		paymentSheetOpen = true;
-	}
 
 	// ── Composer bindings ───────────────────────────────────────────────────────
 	let chatComposer: ChatComposer;
@@ -356,33 +321,6 @@
 	function searchCurrentQueryInBrowser(): void {
 		if (!$displayEnhancementSettingsStore.googleSearchReplaceEnabled) return;
 		openExternalSearch(searchInput, getSearchEngineProvider());
-	}
-
-	// ── Commands (provided as callback to ChatComposer) ─────────────────────────
-	async function executeCommand(commandInput: string) {
-		await executeChatCommand(commandInput, {
-			currentChannel: viewChannelId, currentUser: $currentUser,
-			users: $users as User[], serverMembers: $serverMembers as User[],
-			channels: $channels, todos: $todos, calendarEvents: $calendarEvents,
-			diaryEntries: $diaryEntries, projects: $projects, currentLocale: $currentLocale,
-			paymentButtonEnabled, sendMessage: sendChatMessage, pinChannel, unpinChannel,
-			setSearchInput: setChatSearchQuery,
-			openReaderSurface, openModelViewportSurface, openFullMapTab,
-			openPaymentSheet, dispatchLogout: () => dispatch('logout'),
-			onToggleDeletionMode: async () => {
-				const next = !get(deletionModeStore);
-				if (next) {
-					if (!(await confirmAction({ title: $_('ask.deletion_mode'), body: $_('ask.deletion_mode_body'), confirm: $_('ask.turn_on'), cancel: $_('common.cancel'), danger: true }))) return;
-				}
-				deletionModeStore.set(next);
-				if (next) showToast?.('Deletion mode on — click a message to remove it. Esc exits.', 'info');
-				else showToast?.('Deletion mode off.', 'info');
-			},
-			undefined, "": resolveDmChannelId,
-			openExistingDM: (channelId, otherUser) => openExistingDmSignal.set({ channelId, otherUser }),
-			pushLocalDirectionsCard,
-			navigateTo: path => { window.location.href = path; }
-		});
 	}
 
 	// ── Lifecycle ───────────────────────────────────────────────────────────────
@@ -558,9 +496,9 @@
 					followLatestMessages = true;
 					void scrollToBottom(true);
 				}}
-				aria-label="Jump to newest messages"
+				aria-label={missedMessages ? $_('messages.jump_latest_label', { values: { count: missedMessages } }) : $_('dmconv.jump_latest')}
 			>
-				<span aria-hidden="true">↓</span> Newest
+				{missedMessages ? $_('messages.jump_latest_new', { values: { count: missedMessages } }) : $_('dmconv.latest')}<Icon name="chevDown" size={16} />
 			</button>
 		{/if}
 
@@ -577,29 +515,18 @@
 				bind:replyingTo
 				bind:composerVisible
 				bind:isTextareaFocused
-				onExecuteCommand={executeCommand}
-				onOpenPaymentSheet={openPaymentSheet}
+				onOpenPaymentSheet={(prefill) => void paymentSheet?.show(prefill)}
 			/>
 			{/key}
 		{/if}
 	</div>
 
-		{#if PaymentSheetCmp}
-		<svelte:component this={PaymentSheetCmp}
-			isOpen={paymentSheetOpen}
-			openSeed={paymentSheetOpenSeed}
-			initialAmountInput={paymentSheetPrefillAmountInput}
-			initialDescription={paymentSheetPrefillDescription}
-			initialCustomerRef={paymentSheetPrefillCustomerRef}
-			defaultTargetLabel={paymentTargetLabel}
-			defaultTargetKind={paymentTargetKind}
-			onClose={() => {
-				paymentSheetOpen = false;
-			}}
-			onManageConnections={() => {
-				paymentSheetOpen = false;
-				dispatch('openSettings', { paymentSurface: 'connections' });
-			}}
-			defaultChannelId={viewChannelId}
+		{#key viewChannelId}
+		<ConversationPayment
+			bind:this={paymentSheet}
+			channelId={viewChannelId}
+			label={paymentTargetLabel}
+			kind={isDMChannel ? 'dm' : isGroupChannel ? 'group' : 'channel'}
+			onManageConnections={() => dispatch('openSettings', { paymentSurface: 'connections' })}
 		/>
-		{/if}
+		{/key}
