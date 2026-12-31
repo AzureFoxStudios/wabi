@@ -3,7 +3,7 @@
  * "Late" is what the line itself does not explain. The limits have room above what came out when this was written, and are
  * far below what it was before the picture gave way to the voice: one bar of signal meant words 8 to 12 seconds late.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { callOf, FLORIDA, go, GOOD, hangUp, madeUpTime, ONE_BAR, realTime } from '../../test/madeUpCall';
 
 beforeAll(madeUpTime);
@@ -87,6 +87,19 @@ describe('a call over the server', () => {
 			expect(good.sees(who, whom)).toMatchObject({ wide: 640 });
 			expect(good.sees(who, whom).perSecond).toBeGreaterThan(21);
 			expect(who.word('camera')).toBeNull();
+		}
+	});
+
+	test('another camera comes in place of this one: older apps are told to begin anew when it has another shape, and only then', async () => {
+		const { ann, ben } = callOf({ ann: {}, ben: {} }), came = spyOn(ben.lane, 'handleRemoteEnvelope');
+		const words = () => { const told = came.mock.calls.filter(([{ goesOn }]: any) => goesOn).length; came.mockClear(); return told; };
+		await ann.shows('camera');
+		go(10);
+		words(); // it was small in the beginning
+		for (const [upright, told] of [[false, 0], [true, 1], [true, 0], [false, 1]] as const) {
+			await ann.shows('camera', { upright });
+			expect(go(10).sees(ben, ann).perSecond).toBeGreaterThan(15);
+			expect([upright, words()]).toEqual([upright, told]);
 		}
 	});
 

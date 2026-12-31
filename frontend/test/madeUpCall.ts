@@ -320,12 +320,12 @@ export class Person {
 	}
 
 	/** Their camera is on, or a screen on which something new happens so many times a second. */
-	async shows(kind: WabidbVideoSource, { perSecond = kind === 'camera' ? 30 : 10, sound = false } = {}): Promise<void> {
+	async shows(kind: WabidbVideoSource, { perSecond = kind === 'camera' ? 30 : 10, sound = false, upright = false } = {}): Promise<void> {
 		whose = this;
 		if (sound) { this.sound = 'on'; this.sounded = false; at(now, () => this.playSound()); }
 		if (this.choice.older) this.showsAsBefore(kind);
 		else {
-			const begins = this.lane.startLocalVideo(kind, kind === 'camera' ? source(1280, 720, perSecond) : source(1920, 1080, perSecond));
+			const begins = this.lane.startLocalVideo(kind, kind === 'screen' ? source(1920, 1080, perSecond) : upright ? source(720, 1280, perSecond) : source(1280, 720, perSecond));
 			await begins;
 		}
 		whose = null;

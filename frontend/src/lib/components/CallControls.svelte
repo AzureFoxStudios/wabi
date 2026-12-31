@@ -1,15 +1,16 @@
 <!--
 	The call dock (design contract §7.26, §8.12): one floating pill at the bottom centre of the call.
 	- Desktop bar: Mic, Sound, Camera, Share screen, Record, More, a hairline, then "Leave" (danger,
-	  labelled). Phones (the compact dock): Mic, Sound, More, Leave, and it never clips.
+	  labelled). Phones (the compact dock): Mic, Sound, More, Leave, and it never clips. While the
+	  camera of a phone or tablet is on, there is a key that turns it around.
 	- Toggles keep one name and report their state with aria-pressed; a muted mic shows the
 	  mic-off glyph in --w-danger.
 	- Record opens two rows, with pictures or sound only; while it runs the same key stops it.
 	- More (one menu, a bottom sheet on phones) holds what is not on the bar: Record, Camera and
 	  Share screen on phones, then Draw on shared screen, Capture frame to whiteboard, Open
-	  whiteboard, Microphone and speakers… (dockMoreItems in $lib/callShell).
+	  whiteboard, Camera and sound… (dockMoreItems in $lib/callShell).
 	- Above the dock, in this order: the capture feedback line, the drawing tools while drawing,
-	  and the Microphone and speakers popover.
+	  and the Camera and sound popover.
 -->
 <script module lang="ts">
 	let dockCounter = 0;
@@ -40,6 +41,10 @@
 	export let isVideoOff: boolean = false;
 	export let isSharing: boolean = false;
 	export let canScreenShare: boolean = false;
+	/** The camera of a phone or tablet is on, and says which way it looks. */
+	export let canTurnCamera: boolean = false;
+	/** A media server opens the camera itself: there is none to pick then. */
+	export let listCameras: boolean = true;
 	export let captureAvailable: boolean = false;
 	export let captureBusy: boolean = false;
 
@@ -55,6 +60,7 @@
 	export let onToggleMute: () => void = () => {};
 	export let onToggleDeafen: () => void = () => {};
 	export let onToggleVideo: () => void = () => {};
+	export let onTurnCamera: () => void = () => {};
 	export let onToggleScreenShare: () => void = () => {};
 	export let onTogglePresenterOverlay: () => void = () => {};
 	export let onCaptureToWhiteboard: () => void = () => {};
@@ -69,8 +75,9 @@
 	} | null = null;
 	export let selectedAudioInputId: string | null = null;
 	export let selectedAudioOutputId: string | null = null;
+	export let selectedCameraId: string | null = null;
 	export let onOpenDevicePicker: () => void = () => {};
-	export let onSelectDevice: (kind: 'audioinput' | 'audiooutput', deviceId: string) => void = () => {};
+	export let onSelectDevice: (kind: MediaDeviceKind, deviceId: string) => void = () => {};
 
 	// Presenter overlay events
 	export let onPresenterOverlayToolChange: (tool: PresenterOverlayTool) => void = () => {};
@@ -95,7 +102,9 @@
 	let devicePickerOpen = false;
 	let devicePickerEl: HTMLDivElement | null = null;
 
-	$: barControls = dockBarControls(compact, canScreenShare);
+	$: barControls = dockBarControls(compact, canScreenShare, canTurnCamera);
+	/** Until a camera was allowed once the browser gives neither its name nor its id. */
+	$: cameras = devices?.video.filter((camera) => camera.deviceId) ?? [];
 	$: recordItems = recordMenuItems($_, { ...$callRecordingState, ...$callRecordingAbility }, (mode) => void pressRecord(mode));
 	$: recordOn = $callRecordingState.status === 'recording' || $callRecordingState.starting;
 	$: moreItems = dockMoreItems(
@@ -136,7 +145,7 @@
 		if (restoreFocus) document.getElementById(moreTriggerId)?.focus();
 	}
 
-	function handleDeviceClick(kind: 'audioinput' | 'audiooutput', deviceId: string) {
+	function handleDeviceClick(kind: MediaDeviceKind, deviceId: string) {
 		onSelectDevice(kind, deviceId);
 	}
 
@@ -246,6 +255,28 @@
 			{:else}
 				<!-- Toggle buttons (aria-pressed): choosing a row switches the device, so arrow keys must
 				     not switch it while you browse. -->
+				{#if listCameras}
+					<div class="device-group" role="group" aria-labelledby={`${dockId}-cameras`}>
+						<span class="device-group-title w-kicker" id={`${dockId}-cameras`}>{$_('calls.camera')}</span>
+						{#if cameras.length === 0}
+							<p class="device-picker-empty">{devices.video.length ? $_('call.cameras_later') : $_('call.no_camera')}</p>
+						{:else}
+							{#each cameras as device, index (device.deviceId)}
+								<button
+									type="button"
+									class="device-option"
+									aria-pressed={selectedCameraId === device.deviceId}
+									on:click={() => handleDeviceClick('videoinput', device.deviceId)}
+								>
+									<Icon name={deviceIcon('camera')} size={16} />
+									<span class="device-label">{deviceLabel(device, index)}</span>
+									<span class="device-check" aria-hidden="true"><Icon name="check" size={16} /></span>
+								</button>
+							{/each}
+						{/if}
+					</div>
+				{/if}
+
 				<div class="device-group" role="group" aria-labelledby={`${dockId}-mics`}>
 					<span class="device-group-title w-kicker" id={`${dockId}-mics`}>{$_('audio_settings.microphone')}</span>
 					{#if devices.audioin.length === 0}
@@ -326,6 +357,15 @@
 						aria-pressed={!isVideoOff}
 						on:click={onToggleVideo}
 					><Icon name={isVideoOff ? 'videoOff' : 'video'} /></button>
+				</Tooltip>
+			{:else if control === 'turn'}
+				<Tooltip text={$_('call.turn_camera')} placement="top">
+					<button
+						type="button"
+						class="w-ibtn call-dock__btn"
+						aria-label={$_('call.turn_camera')}
+						on:click={onTurnCamera}
+					><Icon name="cameraTurn" /></button>
 				</Tooltip>
 			{:else if control === 'screen'}
 				<Tooltip text={isSharing ? $_('call.stop_share') : $_('call.share')} placement="top">

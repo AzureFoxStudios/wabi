@@ -95,9 +95,14 @@ export class PictureSender {
 	private sourceShape = '';
 	private firstLogged = false;
 
-	constructor(readonly source: PictureKind, private readonly host: PictureSenderHost, first: { step: PictureStep; kilobits: number } | null) {
+	/** Shape of the last picture that went out, also from another camera, in place of which this one comes. */
+	private shape: number;
+
+	constructor(readonly source: PictureKind, private readonly host: PictureSenderHost, first: { step: PictureStep; kilobits: number } | null, before?: PictureSender) {
 		this.step = first?.step ?? null;
 		this.kilobits = first?.kilobits ?? 0;
+		this.shape = before?.shape ?? 0;
+		this.largest = before?.largest ?? 0;
 	}
 
 	owns(stream: MediaStream): boolean { return this.stream === stream; }
@@ -264,16 +269,18 @@ export class PictureSender {
 	private take(now: number): void {
 		const { video, canvas, ctx, step } = this;
 		if (!video || !canvas || !ctx || !step) return;
+		// A camera that was let go, because another one is about to come, gives black. The last picture stands on the canvas still, but only in the size it has.
+		const gone = this.stream?.getTracks().some(({ kind, readyState }) => kind === 'video' && readyState === 'ended');
 		const width = video.videoWidth, height = video.videoHeight;
-		if (!width || !height) return; // it has not begun yet
+		if (gone ? !canvas.width : !width || !height) return; // it has not begun yet
 		try {
 			const size = sizeFor(step, width, height), shape = `${width}x${height}`, settled = shape === this.sourceShape;
 			this.sourceShape = shape;
-			if (size.width !== canvas.width || size.height !== canvas.height) {
+			if (!gone && (size.width !== canvas.width || size.height !== canvas.height)) {
 				if (this.seq && !settled) return; // a window that is being dragged larger: wait until it rests
 				this.reshape(size);
 			} else if (this.changed) this.configure();
-			ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+			if (!gone) ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 			const full = this.fullWanted, timestamp = Math.round((now - this.startedAt) * 1000);
 			if (this.fresh) this.again = false;
 			else if (full) this.again = this.seq > 0;
@@ -301,9 +308,9 @@ export class PictureSender {
 	}
 
 	private reshape({ width, height }: { width: number; height: number }): void {
-		const canvas = this.canvas!, before = canvas.width / canvas.height, points = width * height;
+		const canvas = this.canvas!, before = this.shape, points = width * height;
 		// Older apps draw everything into the first picture they got, its shape and its size: they begin anew with this one.
-		if (this.seq && (Math.abs(before / (width / height) - 1) > 0.05 || points > this.largest * 1.1)) {
+		if (before && (Math.abs(before / (width / height) - 1) > 0.05 || points > this.largest * 1.1)) {
 			this.drop();
 			this.host.say({ source: this.source, goesOn: true });
 		}
@@ -333,6 +340,7 @@ export class PictureSender {
 				codec: this.codec, width: this.canvas?.width || this.step.width, height: this.canvas?.height || this.step.height,
 				keyFrame: full, source: this.source, weak: this.weak ?? undefined, again
 			}, this.host.pieceSize());
+			if (this.canvas) this.shape = this.canvas.width / this.canvas.height;
 			if (full) this.fullBytes = pieces.reduce((sum, { payload }) => sum + payload.length + PIECE_WORDS, 0);
 			this.waiting.push(...pieces);
 			this.host.goOn();

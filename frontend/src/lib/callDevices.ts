@@ -1,13 +1,13 @@
 /**
- * The microphone and the speaker of a call: what there is, which ones are in use, and another one while the call goes on.
- * The microphone is the one of the settings: one choice, wherever it is made.
+ * The microphone, the speaker and the camera of a call: what there is, which ones are in use, and another one while the call goes on.
+ * Microphone and camera are the ones of the settings: one choice, wherever it is made.
  */
 import { get, writable, type Readable } from 'svelte/store';
 import { getActiveAudioCaptureSession, microphoneSettled, onMicrophoneGone } from './audioCapture';
-import { applyCurrentAudioProcessingToLocalTrack } from './calling';
+import { applyCurrentAudioProcessingToLocalTrack, changeCamera, localStream } from './calling';
 import { callSpeaker, callSpeakersChanged, pickCallSpeaker } from './callSpeaker';
 import { _ } from './i18n';
-import { getPreferredMicDeviceId, setPreferredMicDeviceId } from './mediaRuntime';
+import { getPreferredCameraDeviceId, getPreferredMicDeviceId, setPreferredCameraDeviceId, setPreferredMicDeviceId } from './mediaRuntime';
 import { toast } from './toast';
 
 export interface MediaDeviceGroups {
@@ -22,6 +22,8 @@ export interface CallDevices {
 	/** Ids as they stand in `all`; "default" is the browser's row for whatever the system uses. In Firefox a speaker without an id is that row. */
 	microphone: string;
 	speaker: string;
+	/** The one that is on, or the one that will be. Empty when that is up to the browser. */
+	camera: string;
 }
 
 async function list(): Promise<MediaDeviceGroups> {
@@ -36,7 +38,16 @@ function microphoneInUse(): { id: string; name: string } | null {
 	return track?.readyState === 'live' ? { id: track.getSettings().deviceId ?? '', name: track.label || get(_)('audio_settings.microphone') } : null;
 }
 
-const inUse = () => ({ microphone: microphoneInUse()?.id || getPreferredMicDeviceId() || 'default', speaker: callSpeaker() || 'default' });
+/** The camera that is on. */
+function cameraInUse(): { id: string; name: string } | null {
+	const track = get(localStream)?.getVideoTracks()[0];
+	return track?.readyState === 'live' ? { id: track.getSettings().deviceId ?? '', name: track.label || get(_)('calls.camera') } : null;
+}
+
+const inUse = () => ({
+	microphone: microphoneInUse()?.id || getPreferredMicDeviceId() || 'default', speaker: callSpeaker() || 'default',
+	camera: cameraInUse()?.id || getPreferredCameraDeviceId() || ''
+});
 const devices = writable<CallDevices>({ all: null, ...inUse() });
 export const callDevices: Readable<CallDevices> = { subscribe: devices.subscribe };
 
@@ -50,10 +61,18 @@ let nobodyHearsMe = false;
 let picks = 0;
 /** The microphone that was the choice before somebody began to try others. */
 let choiceBefore: string | null | undefined;
-/** Another microphone or speaker, at once. When it does not start the call goes on with the one before, and that is said. */
-export async function pickCallDevice(kind: 'audioinput' | 'audiooutput', id: string): Promise<void> {
+/** Another one at once; a camera that is off comes with it when it goes on. When it does not start the call goes on with the one before, and that is said. */
+export async function pickCallDevice(kind: MediaDeviceKind, id: string): Promise<void> {
 	if (kind === 'audiooutput') {
 		if (!await pickCallSpeaker(id)) toast(get(_)('call.speaker_not_started'), { tone: 'warning' });
+	} else if (kind === 'videoinput') {
+		const before = getPreferredCameraDeviceId();
+		setPreferredCameraDeviceId(id);
+		if (!await changeCamera({ deviceId: { exact: id } })) {
+			setPreferredCameraDeviceId(before);
+			const now = cameraInUse(); // without one it was said already
+			if (now) toast(get(_)('calls.camera_not_started', { values: { name: now.name } }), { tone: 'warning' });
+		}
 	} else {
 		const mine = ++picks, any = id === 'default', before = getActiveAudioCaptureSession();
 		if (choiceBefore === undefined) choiceBefore = getPreferredMicDeviceId();

@@ -13,6 +13,8 @@ export const ME = 1;
 
 /** The microphones that are plugged in. A browser takes the first one unless it is asked for another; it cannot open a busy one, and a slow one takes a moment. */
 export const microphones: { deviceId: string; label: string; busy?: boolean; slow?: boolean }[] = [{ deviceId: 'default', label: 'Fixture microphone' }];
+/** The cameras. As on a phone only one of them opens at a time. A browser takes the first one unless it is asked for another. One is there once its `opening` is over. */
+export const cameras: { deviceId: string; label: string; facing?: 'user' | 'environment'; busy?: boolean; opening?: Promise<unknown> }[] = [{ deviceId: 'camera', label: 'Fixture camera' }];
 const deviceChanges = new Set<() => void>();
 /** The browser says that something was plugged in or out. */
 export function devicesChanged(): void { for (const run of deviceChanges) run(); }
@@ -24,13 +26,13 @@ export class FixtureTrack {
 	id = crypto.randomUUID();
 	onended: (() => void) | null = null;
 	private ends = new Set<() => void>();
-	constructor(public kind: 'audio' | 'video', private from?: { deviceId: string; label: string }) { tracks.push(this); }
+	constructor(public kind: 'audio' | 'video', readonly from?: { deviceId: string; label: string; facing?: string }) { tracks.push(this); }
 	get label() { return this.from?.label ?? ''; }
 	stop() { this.readyState = 'ended'; }
 	/** The device is gone: the browser ends the track, and only then says so. */
 	unplug() { this.readyState = 'ended'; for (const run of this.ends) run(); }
 	clone() { return new FixtureTrack(this.kind, this.from); }
-	getSettings() { return this.from ? { deviceId: this.from.deviceId } : {}; }
+	getSettings() { return this.from ? { deviceId: this.from.deviceId, ...(this.from.facing ? { facingMode: this.from.facing } : {}) } : {}; }
 	applyConstraints() { return Promise.resolve(); }
 	addEventListener(event: string, run: () => void) { if (event === 'ended') this.ends.add(run); }
 	removeEventListener(_event: string, run: () => void) { this.ends.delete(run); }
@@ -92,11 +94,11 @@ export class FixturePeer {
 	private lanes: any[] = [];
 	constructor() { FixturePeer.all.push(this); }
 	addTrack(track: FixtureTrack) { return this.addTransceiver(track).sender; }
-	addTransceiver(track: FixtureTrack | string) {
+	addTransceiver(track: FixtureTrack | 'audio' | 'video', { direction = 'sendrecv' } = {}) {
 		let settings: { encodings: { active?: boolean; maxBitrate?: number }[] } = { encodings: [{}] };
 		const sender = { track: typeof track === 'string' ? null : track, getParameters: () => structuredClone(settings), setParameters: (next: typeof settings) => { settings = next; return Promise.resolve(); },
 			replaceTrack: (next: FixtureTrack | null) => { sender.track = next; return Promise.resolve(); }, setStreams() {} };
-		const lane = { sender, receiver: { track: new FixtureTrack(typeof track === 'string' ? track as 'audio' | 'video' : track.kind) }, direction: 'sendrecv', currentDirection: null, mid: String(this.lanes.length), setCodecPreferences() {} };
+		const lane = { sender, receiver: { track: new FixtureTrack(typeof track === 'string' ? track : track.kind) }, direction, currentDirection: null, mid: String(this.lanes.length), setCodecPreferences() {} };
 		lane.receiver.track.stop();
 		this.lanes.push(lane);
 		return lane;
@@ -107,8 +109,14 @@ export class FixturePeer {
 	getStats() { return Promise.resolve(new Map()); }
 	createOffer() { return Promise.resolve({ type: 'offer', sdp: '' }); }
 	createAnswer() { return Promise.resolve({ type: 'answer', sdp: '' }); }
-	setLocalDescription(description: { type: string }) { this.localDescription = description; this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable'; return Promise.resolve(); }
-	setRemoteDescription(description: { type: string }) { this.remoteDescription = description; this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable'; return Promise.resolve(); }
+	setLocalDescription(description: { type: string }) { this.localDescription = description; return this.now(description.type === 'offer' ? 'have-local-offer' : 'stable'); }
+	setRemoteDescription(description: { type: string }) { this.remoteDescription = description; return this.now(description.type === 'offer' ? 'have-remote-offer' : 'stable'); }
+	/** With the answer both sides agree on what each lane carries. */
+	private now(state: string) {
+		this.signalingState = state;
+		if (state === 'stable') for (const lane of this.lanes) lane.currentDirection = lane.direction;
+		return Promise.resolve();
+	}
 	addIceCandidate() { return Promise.resolve(); }
 	setConfiguration() {}
 	restartIce() {}
@@ -177,7 +185,7 @@ Object.assign(page, {
 	localStorage: storage(), sessionStorage: storage()
 });
 Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
-	getUserMedia: async (wanted: { audio?: true | { deviceId?: string | { exact: string } }; video?: unknown }) => {
+	getUserMedia: async (wanted: { audio?: true | { deviceId?: string | { exact: string } }; video?: boolean | { deviceId?: { exact: string }; facingMode?: { exact: string } } }) => {
 		// Like Chromium: a mere wish for a device is passed over.
 		const id = typeof wanted.audio === 'object' && typeof wanted.audio.deviceId === 'object' ? wanted.audio.deviceId.exact : undefined;
 		const microphone = id ? microphones.find(({ deviceId }) => deviceId === id) : microphones[0];
@@ -185,10 +193,17 @@ Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
 		if (wanted.audio && !microphone) throw new DOMException('Requested device not found', 'NotFoundError');
 		if (wanted.audio && microphone.busy) throw new DOMException('Could not start audio source', 'NotReadableError');
 		if (wanted.audio && microphone.slow) await new Promise((resolve) => setTimeout(resolve, 5));
-		return new FixtureStream([...(wanted.audio ? [new FixtureTrack('audio', microphone)] : []), ...(wanted.video ? [new FixtureTrack('video')] : [])]);
+		const { deviceId, facingMode } = typeof wanted.video === 'object' ? wanted.video : {};
+		const camera = cameras.find((one) => (!deviceId || one.deviceId === deviceId.exact) && (!facingMode || one.facing === facingMode.exact));
+		if (wanted.video && !camera) throw Object.assign(new Error(''), { name: cameras.length ? 'OverconstrainedError' : 'NotFoundError', constraint: '' });
+		if (wanted.video && (camera!.busy || tracks.some((track) => track.kind === 'video' && track.from && track.from !== camera && track.readyState === 'live'))) {
+			throw new DOMException('Could not start video source', 'NotReadableError');
+		}
+		if (wanted.video && camera!.opening) await camera!.opening;
+		return new FixtureStream([...(wanted.audio ? [new FixtureTrack('audio', microphone)] : []), ...(wanted.video ? [new FixtureTrack('video', camera)] : [])]);
 	},
 	getDisplayMedia: async () => new FixtureStream([new FixtureTrack('video')]),
-	getSupportedConstraints: () => ({}), enumerateDevices: async () => microphones.map(({ deviceId, label }) => ({ deviceId, label, kind: 'audioinput', groupId: '' })),
+	getSupportedConstraints: () => ({}), enumerateDevices: async () => [...microphones.map((one) => ({ ...one, kind: 'audioinput' })), ...cameras.map((one) => ({ ...one, kind: 'videoinput' }))].map(({ deviceId, label, kind }) => ({ deviceId, label, kind, groupId: '' })),
 	addEventListener: (_event: string, run: () => void) => { deviceChanges.add(run); }
 } });
 

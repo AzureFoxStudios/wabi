@@ -1,5 +1,5 @@
 // The devices of a call: another microphone and another speaker from the list in the call, the sound of a shared
-// screen, and a microphone that is unplugged.
+// screen, a microphone that is unplugged, and a phone that turns its camera around.
 // Real browser pages with Chromium's made-up microphones and speakers, and an empty server of its own.
 //   node scripts/call-devices-browser-smoke.mjs
 import assert from 'node:assert/strict';
@@ -9,13 +9,13 @@ import { callWalk, startCallLab, until } from './call-lab.mjs';
 const lab = await startCallLab(chromium, { mode: 'auto' });
 const { step, person, end } = callWalk(lab, 'auto');
 
-/** Picks a row in the call's list, More › "Microphone and speakers…". Returns the device, once the list shows it as the one in use. */
+/** Picks a row in the call's list, More › "Camera and sound…". Returns the device, once the list shows it as the one in use. */
 async function pick({ page }, group, wanted) {
 	await page.locator('.call-dock, .docked-bar').first().waitFor();
 	const small = page.locator('.docked-bar'); // a call that is not open on the screen stands in a corner
 	if (await small.isVisible()) await small.getByRole('button', { name: 'Open' }).click();
 	await page.locator('.call-dock').getByRole('button', { name: 'More' }).click();
-	await page.getByRole('menuitem', { name: 'Microphone and speakers…' }).click();
+	await page.getByRole('menuitem', { name: 'Camera and sound…' }).click();
 	const row = page.getByRole('group', { name: group, exact: true }).getByRole('button', { name: wanted });
 	await row.click();
 	await until(`"${wanted}" is marked in the list`, async () => (await row.getAttribute('aria-pressed')) === 'true');
@@ -76,6 +76,59 @@ const plugIn = ({ page }) => page.evaluate(() => {
 	delete navigator.mediaDevices.getUserMedia; // the browser's own again
 	navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
 });
+/** From now on this person has the cameras of a phone: only one of them opens at a time, and it takes a moment. The front one gives red pictures, the back one blue ones. */
+const phoneCameras = ({ page }) => page.evaluate(() => {
+	const media = navigator.mediaDevices, real = media.getUserMedia.bind(media), open = [];
+	const opened = (track, side) => {
+		const { clone } = track;
+		open.push(track);
+		return Object.assign(track, { getSettings: () => ({ deviceId: side, facingMode: side, width: 640, height: 360 }), clone: () => opened(clone.call(track), side) });
+	};
+	media.getUserMedia = async (wanted) => {
+		if (!wanted.video) return real(wanted);
+		if (open.some(({ readyState }) => readyState === 'live')) throw new DOMException('Could not start video source', 'NotReadableError');
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		const side = wanted.video.facingMode?.exact ?? 'user', canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 }), ink = canvas.getContext('2d');
+		const paint = () => {
+			ink.fillStyle = side === 'user' ? '#c00' : '#00c'; ink.fillRect(0, 0, 640, 360);
+			ink.fillStyle = '#fff'; ink.fillRect((performance.now() / 5) % 600, 310, 40, 40);
+		};
+		paint(); setInterval(paint, 50);
+		return new MediaStream([opened(canvas.captureStream(15).getVideoTracks()[0], side)]);
+	};
+});
+/** Notes from now on which camera is on this person's call screen, one after the other. "none": there is no picture, "black": there is one, of nothing. */
+const watchCamera = ({ page }) => page.evaluate(() => {
+	const seen = window.__camera = [], ink = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+	clearInterval(window.__watch);
+	window.__watch = setInterval(() => {
+		const video = [...document.querySelectorAll('.call-stage video')].find((one) => !one.hidden && one.videoWidth);
+		if (video) ink.drawImage(video, video.videoWidth / 2, video.videoHeight / 2, 1, 1, 0, 0, 1, 1);
+		const [red, , blue] = ink.getImageData(0, 0, 1, 1).data, now = !video ? 'none' : red + blue < 60 ? 'black' : red > blue ? 'front' : 'back';
+		if (seen.at(-1) !== now) seen.push(now);
+	}, 50);
+});
+const cameraOf = (one, wanted, why) => until(`${one.name} sees ${wanted}, ${why}`, async () => {
+	const seen = await one.page.evaluate(() => window.__camera);
+	return JSON.stringify(seen) === JSON.stringify(wanted) || seen;
+}, 15_000);
+const turnButton = ({ page }) => page.locator('.call-dock').getByRole('button', { name: 'Turn the camera around' });
+/** The one with the phone turns the camera around and back, and `other` sees one after the other with no hole between them. */
+async function turnsAround(phone, other) {
+	for (const one of [phone, other]) await one.press('openChannelCallPanel');
+	await phone.camera();
+	await other.sees(phone, { camera: 'moving' }, 'before the phone turns its camera around');
+	await watchCamera(other);
+	const turn = turnButton(phone), own = phone.page.locator('.call-stage video').first();
+	const mirrored = (wanted, why) => until(why, async () => (await own.evaluate((video) => getComputedStyle(video).transform.startsWith('matrix(-1'))) === wanted, 5_000);
+	await mirrored(true, 'the own front camera is like a mirror');
+	await turn.click();
+	await cameraOf(other, ['front', 'back'], 'after the first press');
+	await mirrored(false, 'what the back camera shows is not turned over');
+	await turn.click();
+	await cameraOf(other, ['front', 'back', 'front'], 'after the second press');
+	await phone.hangUp(); await lab.ended(phone, other);
+}
 
 try {
 	const ann = await person('devices_ann'), ben = await person('devices_ben');
@@ -121,6 +174,40 @@ try {
 		const wanted = await pick(ann, 'Speakers', 'Fake Audio Output 1');
 		await playsOn(ann, [], wanted);
 		await ann.hangUp(); await lab.ended(ann, eve);
+	});
+	await step('a phone turns its camera around: the other one sees the front camera, then the back one', async () => {
+		const pia = await person('devices_pia', { viewport: { width: 390, height: 780 }, touch: true });
+		await phoneCameras(pia);
+		await lab.connect(pia, ben);
+		await turnsAround(pia, ben);
+	});
+	await step('the same in a call through the server', async () => {
+		const pia = await person('devices_pia_far', { viewport: { width: 390, height: 780 }, touch: true, route: 'wabidb' });
+		await phoneCameras(pia);
+		await lab.connect(pia, ben);
+		await turnsAround(pia, ben);
+	});
+	await step('in a group call, whose pictures come over the server and straight as well: the same, also after the camera was off', async () => {
+		const pia = await person('devices_pia_group', { viewport: { width: 390, height: 780 }, touch: true });
+		await phoneCameras(pia);
+		const { channelId } = await pia.request('create-group', { groupName: 'Phones', userIds: [ben.stable] }, 'group-operation-result');
+		await until('ben has the group', () => ben.page.evaluate(async (id) => (await import('/src/lib/groupAccess.ts')).groupMembership.revision(id) !== null, channelId));
+		await pia.call('startGroupCall', channelId, 'Phones', true, { invitees: [{ stableUserId: ben.stable, username: ben.name }] });
+		await ben.answer();
+		await ben.seesInGroup(pia, 'camera', true, 'when the call begins');
+		await ben.camera(); // off: the only picture on the screen is the one of the phone
+		assert.equal((await ben.state()).videoOff, true);
+		for (const one of [pia, ben]) await one.press('openChannelCallPanel');
+		await watchCamera(ben);
+		await until('ben sees the front camera', async () => { const seen = await ben.page.evaluate(() => window.__camera); return seen.at(-1) === 'front' || seen; });
+		await watchCamera(ben);
+		await turnButton(pia).click();
+		await cameraOf(ben, ['front', 'back'], 'after the press');
+		await pia.camera();
+		await cameraOf(ben, ['front', 'back', 'none'], 'after the camera went off');
+		await pia.camera();
+		await cameraOf(ben, ['front', 'back', 'none', 'back'], 'after it was on again');
+		await pia.hangUp();
 	});
 } finally { await lab.stop(); }
 end();

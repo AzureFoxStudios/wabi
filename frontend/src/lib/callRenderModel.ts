@@ -270,7 +270,8 @@ export function buildWabidbAwareParticipants(
 			.find((m) => m.userId === participant.id);
 
 		let next: ParticipantMedia = { ...participant };
-		if (cameraStream && !next.stream?.getVideoTracks().length) {
+		// Somebody of a group may have a connection of their own to this device as well: it has the first word while it shows a picture.
+		if (cameraStream && !(next.hasVideo && next.stream?.getVideoTracks().length)) {
 			next.hasVideo = true;
 			next.stream = cameraStream;
 		}

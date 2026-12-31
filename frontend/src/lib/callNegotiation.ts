@@ -229,6 +229,12 @@ function theirPart(theirs: string, mine: string, offer: string, lanes: (string |
 	}).join('');
 }
 
+/** Whether the other side gets this side's camera over this connection, or did before it went off. */
+export function carriesCamera(peer: NegotiatedPeer): boolean {
+	const lane = cameraLane(peer.pc);
+	return Boolean(peer.camera) || sends((lane && heldLanes.get(peer.pc)?.get(lane)) ?? lane?.direction);
+}
+
 /** Whether the other side still has to agree to what this side wants to send. */
 export function offerNeeded(peer: NegotiatedPeer): boolean {
 	return Boolean(peer.camera) && !heldLanes.get(peer.pc)?.size && !sends(cameraLane(peer.pc)?.currentDirection);

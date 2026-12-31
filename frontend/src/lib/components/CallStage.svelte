@@ -15,7 +15,7 @@
 	import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from '$lib/pictureStreams';
 	import { wabidbPictureTrouble, type PictureTrouble } from '$lib/pictureTrouble';
 	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
-	import { localScreenShareSessionId } from '$lib/callingStateStores';
+	import { cameraFacing, localScreenShareSessionId } from '$lib/callingStateStores';
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { applySpatialSeat, applySpatialSeatToAudio, clearSpatialSeat, isLocalSpeaking, isMuted, localScreenStream, screenShares, speakingUsers, voiceTransmitMode } from '$lib/calling';
 	import { computeSpatialPosition, loadSpatialSeats, sortByUserId } from '$lib/callingSpatialRuntime';
@@ -326,7 +326,7 @@
 					{#if localCamera}
 						{@const trouble = troubles?.get('own:camera')}
 						<div class="cstage-tile cstage-tile-local">
-							{#if nothingToSee(trouble)}{@render nobody(personOf('local'))}{:else}<VideoSink stream={localCamera} mirror />{/if}
+							{#if nothingToSee(trouble)}{@render nobody(personOf('local'))}{:else}<VideoSink stream={localCamera} mirror={$cameraFacing !== 'environment'} />{/if}
 							<span class="cstage-tile-label"><span>{$_('call_stage.you')}</span>{@render words(trouble)}</span>
 						</div>
 					{/if}

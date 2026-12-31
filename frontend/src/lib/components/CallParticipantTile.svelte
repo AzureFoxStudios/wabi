@@ -6,6 +6,7 @@
 	import { watchCameraFrames } from '$lib/cameraFrames';
 	import { inkFor } from '$lib/theme/identity';
 	import type { RenderTile } from '$lib/callRenderModel';
+	import { cameraFacing } from '$lib/callingStateStores';
 	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
 	import type { PictureTrouble } from '$lib/pictureTrouble';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
@@ -67,7 +68,7 @@
 			hidden={blank}
 			class="tile-video"
 			class:contain={tile.kind === 'screen'}
-			class:mirror={tile.isLocal && tile.kind === 'video'}
+			class:mirror={tile.isLocal && tile.kind === 'video' && $cameraFacing !== 'environment'}
 			autoplay
 			playsinline
 			muted
