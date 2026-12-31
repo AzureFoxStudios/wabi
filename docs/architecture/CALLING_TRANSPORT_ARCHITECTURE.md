@@ -519,6 +519,9 @@ permission, SDP and decoder callbacks cannot revive retired media or clear a
 replacement lane. Video emission requires the owning relay's admitted room;
 removal must not stop an unrelated microphone/receive relay. Newly negotiated
 background peers cannot inherit a foreground group's camera from localStream.
+A call taken from a voice room has the camera for itself, like the microphone:
+the feed into the room ends when the call begins. In a call without pictures the
+camera goes off, and it is off after the call.
 
 Screen start/stop carry `requestId`, plus `channelId` (group/voice) or
 `targetUserId` (direct). Groups include decimal `membershipRevision`. The client

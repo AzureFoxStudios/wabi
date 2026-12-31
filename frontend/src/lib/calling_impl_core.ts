@@ -1369,11 +1369,17 @@ function endDirectScreens(): void {
 	for (const [key, state] of [...peerConnections]) if (state.type !== 'call' && !state.channelId) cleanupPeerConnection(key);
 }
 
-/** The voice room a call was taken from keeps the microphone, not the camera of the call. */
-function stopCallCamera(): void {
+/** A call begins. It has the camera for itself, as it has the microphone: a voice room it is taken from sees nothing more. Without a picture the camera goes off. */
+function giveCameraToCall(isVideoCall: boolean): void {
+	wabidbStopVideoSource('camera');
+	if (get(sfuMediaActive)) void getLivekitRoom()?.localParticipant.setCameraEnabled(false).catch(() => undefined);
 	const stream = get(localStream);
-	for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
+	if (!isVideoCall) for (const track of stream?.getVideoTracks() ?? []) { stream?.removeTrack(track); track.stop(); }
+	isVideoOff.set(!isVideoCall);
 }
+
+/** The voice room a call was taken from keeps the microphone, not the camera of the call. */
+const stopCallCamera = () => giveCameraToCall(false);
 
 // Tears down only the DM/group call session, preserving an active primary voice
 // channel so listen-only (TeamSpeak-style) voice survives the call. Falls back
@@ -1390,7 +1396,6 @@ function teardownCallSessionOnly(): void {
 	// The voice room keeps the microphone: the way of this call through the server must not.
 	const peerId = directCallPeer();
 	if (peerId) void disconnectWabidbChannel(peerId);
-	wabidbStopVideoSource('camera');
 	stopCallCamera();
 
 	// Phase 2: end only the DM/group sessions — a surviving connected voice
@@ -1447,7 +1452,6 @@ function teardownCallSessionOnly(): void {
 	// alive so listen-only voice keeps working, and transmit re-enables.
 	callMode.set('channel');
 	isInCall.set(true);
-	isVideoOff.set(true);
 	if (reopenForSurvivor) {
 		channelCallPanelOpen.set(true);
 	}
@@ -2218,6 +2222,8 @@ export async function leaveVoiceChannel(socket: Socket | null, channelId: string
 	}
 	listeningVoiceChannels.update(ids => ids.filter(id => id !== channelId));
 	if (!activeVoiceChannelId && !get(listeningVoiceChannels).length) keepRoomMute(null);
+	// Whoever only listens to other rooms from now on shows nobody anything, and has no button for it.
+	if (isPrimary && !get(activeCallSessionId) && !groupCallRun && !answersUnderWay) stopCallCamera();
 	pushVoiceChannelNotice(options.notice ?? `Left voice: ${channelId}`);
 	playCallActionSound('leave', sessionSoundOptionsFor(channelId));
 
@@ -2444,7 +2450,7 @@ export async function startCall(
 		activeGroupCall.set(null);
 		activeCallSessionId.set(directCallSessionKey(targetUserId));
 		giveMicrophoneToCall();
-		isVideoOff.set(!isVideoCall);
+		giveCameraToCall(isVideoCall);
 		connectionState.set('signaling');
 		const requestId = `direct-${Date.now()}-${++nextDirectCallRequest}`;
 		// Route handshake: say which routes this device's Call route setting
@@ -2701,7 +2707,8 @@ function beginGroupCall(
 			activeGroupCall.set({ id: channelId, name: channelName });
 			activeCallSessionId.set(groupCallSessionKey(channelId));
 			groupCallRingingTargets.set(callerId ? [] : options.invitees || []);
-			isVideoOff.set(!isVideoCall);
+			giveCameraToCall(isVideoCall);
+			for (const track of stream.getVideoTracks()) run.cameraTracks.add(track); // the one of a voice room ends with this call too
 			connectionState.set('signaling');
 			run.prepared();
 			if (!callerId && !alreadyEstablished) {
@@ -2856,7 +2863,7 @@ export async function answerCall(
 			});
 			connectionState.set('signaling');
 			giveMicrophoneToCall();
-			isVideoOff.set(!isVideoCall);
+			giveCameraToCall(isVideoCall);
 			startLocalSpeakingMonitor(stream);
 			startPerformanceGuard();
 			syncSpatialAudioGraph();
