@@ -54,6 +54,16 @@ export function isCurrentTailcatProxy(): boolean {
 	}
 }
 
+/** One is this app's tunnel and the other the address used before it: the same community. */
+export function areTunnelAndUsualAddress(one: string, other: string): boolean {
+	try {
+		const [proxy, previous] = [localStorage.getItem(PROXY_URL_KEY), localStorage.getItem(PREVIOUS_URL_KEY)];
+		return !!proxy && !!previous && ((one === proxy && other === previous) || (one === previous && other === proxy));
+	} catch {
+		return false;
+	}
+}
+
 /**
  * The address to hand to the browser. While the tunnel is closed to other programs
  * a page of this community is there at the address used before connecting.

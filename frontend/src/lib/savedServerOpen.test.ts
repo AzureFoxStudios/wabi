@@ -65,6 +65,24 @@ test('on the way to another server, a click on the one you are on brings you bac
 	expect(went).toHaveLength(2);
 });
 
+test('whoever is invisible stays invisible at the other address of the same community, and is signed in only where they were', async () => {
+	pathname = '/';
+	const { getStoredPresence, storePresence } = await import('./presenceChoice');
+	const { getAuthToken, setAuthToken } = await import('./authSession');
+	const [here, tunnel] = ['https://here.example', 'http://127.0.0.1:41001'];
+	storage.set('wabi.tailcat.proxyUrl', tunnel);
+	storage.set('wabi.tailcat.prevServerUrl', here);
+	setAuthToken('of-here', here);
+	storePresence('invisible', here);
+	openSavedServer({ url: 'https://other.example', isActive: false });
+	await settle();
+	expect(getStoredPresence('https://other.example')).toBe('active');
+	openSavedServer({ url: tunnel, isActive: false });
+	await settle();
+	expect([getStoredPresence(tunnel), getAuthToken(tunnel)]).toEqual(['invisible', null]);
+	storage.clear();
+});
+
 test('a server without an icon of its own is not given the black Wabi drawing as one', async () => {
 	const { deriveServerView } = await import('./savedServerUtils');
 	const icon = (logoUrl: string) => deriveServerView({ url: 'https://other.example', frontendMetadata: null, launchPageBranding: { brandName: 'Other', logoUrl } } as never, null).effectiveIconUrl;

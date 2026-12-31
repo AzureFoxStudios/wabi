@@ -24,7 +24,7 @@ Object.defineProperty(globalThis, 'document', { value: {}, configurable: true })
 
 const running = { ...await import('./serverUrl') };
 const { getConfiguredServerUrl, setConfiguredServerUrl } = running;
-const { isCurrentTailcatProxy, rememberTailcatConnection, recoverStoppedTailcatConnection, restoreTailcatConnection } =
+const { areTunnelAndUsualAddress, isCurrentTailcatProxy, rememberTailcatConnection, recoverStoppedTailcatConnection, restoreTailcatConnection } =
 	await import('./tailcatConnection');
 /** The app starts again: a window decides its server once, and the last one's choice for itself is gone. */
 async function restarted() {
@@ -49,6 +49,16 @@ test('a stopped tunnel restores the remembered server before account bootstrap',
 	expect(getConfiguredServerUrl()).toBe('https://site-a.example');
 	expect(localStorage.getItem('wabi.tailcat.proxyUrl')).toBeNull();
 	expect(localStorage.getItem('wabi.nextWindow.remember')).toBe('true');
+});
+
+test('the tunnel and the address before it are the same community, and nothing else is', () => {
+	const [usual, tunnel] = ['https://site-a.example', 'http://127.0.0.1:41001'];
+	expect(areTunnelAndUsualAddress(tunnel, usual)).toBe(false);
+	rememberTailcatConnection(usual, tunnel);
+	expect([areTunnelAndUsualAddress(tunnel, usual), areTunnelAndUsualAddress(usual, tunnel)]).toEqual([true, true]);
+	for (const [one, other] of [[tunnel, 'https://b.example'], ['https://b.example', usual], ['http://127.0.0.1:41002', usual], [usual, usual], [tunnel, tunnel]]) {
+		expect(areTunnelAndUsualAddress(one, other)).toBe(false);
+	}
 });
 
 test('a live matching tunnel keeps its proxy address', async () => {

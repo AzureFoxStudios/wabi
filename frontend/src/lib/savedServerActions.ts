@@ -14,6 +14,7 @@ import { goToServerOnLoad, leavingFor, normalizeServerUrl, resolveServerUrl } fr
 import { setPendingChannelNavigation } from './pendingServerNavigation';
 import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersState, currentSavedServer, buildStateRailItems } from './savedServerStore';
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
+import { areTunnelAndUsualAddress } from './tailcatConnection';
 import { injectNeutralBranding } from './components/loginHelpers';
 
 /** The newest request per server. An older answer may come later and be one for somebody not signed
@@ -276,16 +277,20 @@ export function switchToSavedServer(url: string, onlyHere = false): void {
 				normalizeServerUrl(resolveServerUrl().url) === fromUrl &&
 				getAuthToken(fromUrl) === token && getStoredDbUserId(fromUrl) === accountId &&
 				authSessionGeneration(fromUrl) === generation) {
+				// Whoever is invisible stays invisible in the same community, also with a sign-in of its own there.
+				const accountThere = getStoredDbUserId(normalizedUrl);
+				if (!accountThere || accountThere === accountId) carryPresence(fromUrl, normalizedUrl);
 				const destinationToken = getAuthToken(normalizedUrl);
 				if (!destinationToken || destinationToken === token) {
 					setAuthToken(token, normalizedUrl);
 					setStoredUsername(getStoredUsername(fromUrl), normalizedUrl);
 					setStoredDbUserId(accountId, normalizedUrl);
-					carryPresence(fromUrl, normalizedUrl);
 				}
 			}
 		}
 		if (request !== switchRequest) return;
+		// Only the choice goes along, never a sign-in.
+		if (fromUrl && areTunnelAndUsualAddress(fromUrl, normalizedUrl)) carryPresence(fromUrl, normalizedUrl);
 		goToServerOnLoad(normalizedUrl, onlyHere);
 		recordSuccessfulServerConnection({ url: normalizedUrl });
 		enterCommunityApp();
