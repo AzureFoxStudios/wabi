@@ -66,9 +66,13 @@ async fn add_connect_info(
 }
 
 async fn fresh_server(data_dir: &Path) -> axum::Router {
-    let config = test_config(data_dir);
-    let state = Arc::new(AppState::new(config).await.unwrap());
-    build_app_router(state.clone()).layer(axum::middleware::from_fn(add_connect_info))
+    server_with_community_at(data_dir, None).await
+}
+
+async fn server_with_community_at(data_dir: &Path, path: Option<&str>) -> axum::Router {
+    let mut state = AppState::new(test_config(data_dir)).await.unwrap();
+    state.community_path = path.map(str::to_owned);
+    build_app_router(Arc::new(state)).layer(axum::middleware::from_fn(add_connect_info))
 }
 
 fn write_policies(data_dir: &Path, frontend_app_metadata: serde_json::Value) {
@@ -361,4 +365,32 @@ async fn an_unchanged_page_or_worker_is_not_sent_again() {
     let (status, headers, _) = ask("/", Some(before.to_str().unwrap().into())).await;
     assert_eq!(status, StatusCode::OK, "a new name of the server is a new page");
     assert_ne!(headers["etag"], before);
+}
+
+/// `WABI_COMMUNITY_PATH`: the community is at `/test`, and `/` names no server in its title, icon or colour.
+#[tokio::test]
+async fn a_community_with_its_own_address_leaves_the_first_page_without_a_name() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    write_policies(
+        tmp.path(),
+        serde_json::json!({ "displayName": "Fort Night", "iconUrl": "/uploads/x.png", "accentColor": "#ff0055" }),
+    );
+    let app = server_with_community_at(tmp.path(), Some("/test")).await;
+    // Twice: the second answer comes out of the memory of the first.
+    for _ in 0..2 {
+        for (path, named) in [("/", false), ("/test", true), ("/?invite=abc", true), ("/join", true), ("/c/general", true)] {
+            let (status, _, body) = get(&app, path).await;
+            assert_eq!(status, StatusCode::OK, "GET {path}");
+            assert!(body.contains(r#"window.__WABI_PLACE__ = "/test";"#), "{path}: the page does not know the address");
+            // The copy a device keeps is the one of "/", and the community opens from it as well.
+            assert!(body.contains(r#""brandName":"Fort Night""#), "{path}: the brand for the community's page");
+            assert_eq!(body.contains("<title>Fort Night</title>"), named, "{path}: title");
+            assert_eq!(body.contains(r#"href="/uploads/x.png" data-wabi-favicon"#), named, "{path}: icon");
+            assert_eq!(body.contains(r##"content="#ff0055""##), named, "{path}: colour");
+        }
+    }
+    let app = fresh_server(tmp.path()).await;
+    let (_, _, body) = get(&app, "/").await;
+    assert!(body.contains("window.__WABI_PLACE__ = /*__WABI_PLACE__*/null;"), "without the setting nothing changes");
+    assert!(body.contains("<title>Fort Night</title>"));
 }

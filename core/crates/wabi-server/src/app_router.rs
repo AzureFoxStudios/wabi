@@ -815,7 +815,10 @@ mod theme_color_tests {
 ///
 /// Fail-open by design: a missing token (stale embedded build) or unreadable
 /// policy serves the raw embedded shell with default Wabi branding.
-async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
+///
+/// `at_root`: for `/` itself. Where the community has an address of its own (`community_path`), that is the
+/// opening page, and its title, icon and colour stay Wabi's.
+async fn composed_index_html(state: &Arc<AppState>, at_root: bool) -> Vec<u8> {
     use std::sync::atomic::{AtomicBool, Ordering};
     static TOKEN_WARNED: AtomicBool = AtomicBool::new(false);
 
@@ -828,7 +831,7 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
         let cached = state.composed_index.read().await;
         if let Some(cache) = cached.as_ref() {
             if cache.policy == policy && cache.has_custom_brand == has_custom_brand {
-                return cache.body.clone();
+                return cache.opening.as_ref().filter(|_| at_root).unwrap_or(&cache.body).clone();
             }
         }
     }
@@ -839,6 +842,10 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
     };
 
     let mut html = raw;
+    if let Some(path) = &state.community_path {
+        html = html.replacen("/*__WABI_PLACE__*/null", &format!("\"{path}\""), 1);
+    }
+    let mut opening = None;
     if let Some(brand_json) = brand_json {
         const TOKEN: &str = "/*__WABI_SERVER_BRAND__*/null";
         if html.contains(TOKEN) {
@@ -848,6 +855,8 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
                 "boot-brand token missing from embedded index.html (stale frontend build?) — serving unbranded"
             );
         }
+
+        opening = state.community_path.is_some().then(|| html.clone().into_bytes());
 
         let name = policy
             .get("displayName")
@@ -884,12 +893,14 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
     }
 
     let body = html.into_bytes();
+    let answer = opening.as_ref().filter(|_| at_root).unwrap_or(&body).clone();
     *state.composed_index.write().await = Some(ComposedIndexCache {
         policy,
         has_custom_brand,
-        body: body.clone(),
+        body,
+        opening,
     });
-    body
+    answer
 }
 
 /// Where the build puts files whose name changes with their content.
@@ -1026,7 +1037,8 @@ async fn serve_static(
                     .into_response();
             }
             let body = if path == "index.html" {
-                Bytes::from(composed_index_html(&state).await)
+                // With something behind it (`/?invite=…`), `/` leads into the community.
+                Bytes::from(composed_index_html(&state, uri.0.query().is_none()).await)
             } else {
                 embedded_bytes(content)
             };
@@ -1077,7 +1089,7 @@ async fn serve_static(
             // non-root navigations.
             let mut response = (
                 [(CONTENT_TYPE, "text/html"), (CACHE_CONTROL, "no-cache")],
-                composed_index_html(&state).await,
+                composed_index_html(&state, false).await,
             )
                 .into_response();
             // The Allow page grants access with one press: no other site may

@@ -33,7 +33,9 @@ function phone() {
 		/** Answers instead of the page, like a sign-in page in front of the server. */
 		inFront: null as Page | null,
 		/** The signal ends after this many files. */
-		endsAfter: Infinity
+		endsAfter: Infinity,
+		/** The community has an address of its own (WABI_COMMUNITY_PATH). */
+		place: null as string | null
 	};
 	const disk = { full: false };
 	/** What the page says about the line, and until when. */
@@ -63,7 +65,7 @@ function phone() {
 		if (server.silent) return new Promise(() => {});
 		if (!server.signal || server.endsAfter-- <= 0) throw new Error('no signal');
 		if (wanted === '/' && server.inFront) return server.inFront.clone();
-		if (wanted === '/') return new Page(`<meta name="theme-color" content="#101315" data-wabi-theme-color /><meta name="wabi-breaks-older" content="${server.breaks}" /><meta name="wabi-version" content="${server.version}" />`, { headers: { 'content-type': 'text/html' }, kind: 'basic', url: `${ORIGIN}/` });
+		if (wanted === '/' || wanted === server.place) return new Page(`${server.place ? `window.__WABI_PLACE__ = "${server.place}";` : ''}<meta name="theme-color" content="#101315" data-wabi-theme-color /><meta name="wabi-breaks-older" content="${server.breaks}" /><meta name="wabi-version" content="${server.version}" />`, { headers: { 'content-type': 'text/html' }, kind: 'basic', url: `${ORIGIN}/` });
 		if (wanted.startsWith('/_app/') && !server.assets.includes(wanted.split('/').pop()!)) return new Page('gone', { status: 404, kind: 'basic' });
 		return new Page(`${wanted} of ${server.version}`, { headers: { 'content-type': 'text/javascript' }, kind: 'basic', url: ORIGIN + wanted });
 	};
@@ -343,4 +345,22 @@ test('other pages always come from the server', async () => {
 	asked.length = 0;
 	await first.open('/connect-ai?x=1');
 	expect(asked).toEqual(['/connect-ai']);
+});
+
+test('a community with an address of its own opens from the phone there as well', async () => {
+	const here = phone();
+	here.server.place = '/test';
+	const first = here.worker();
+	await first.install();
+	here.server.signal = false;
+	for (const at of ['/test', '/test/', '/', '/?invite=abc']) expect(await first.start(at)).toBe('one');
+	here.server.signal = true;
+	here.asked.length = 0;
+	await first.open('/tests');
+	await first.open('/privacy');
+	expect(here.asked.filter((path) => path !== '/')).toEqual(['/tests', '/privacy']);
+	// A copy that never says it runs is not opened a second time, under either address.
+	await first.open('/test');
+	here.server.version = 'two';
+	expect(versionOf(await first.open('/test'))).toBe('two');
 });

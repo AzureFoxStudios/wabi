@@ -2,7 +2,8 @@
  * fragments (not server logs/referrers) and are redeemed only on registration. */
 export interface JoinInvitation { server: string; token: string; }
 export function parseJoinAddress(value: string): string {
-    const trimmed = value.trim();
+    // "wabi.example.org/test" is what a browser shows in a place with an address of its own (place.ts). The server is what comes before it.
+    const trimmed = value.trim().replace(/^((?:https?:\/\/)?[^/?#]+)\/[a-z0-9-]{1,32}\/?$/i, '$1');
     if (!trimmed || trimmed.length > 4096) throw new Error('Enter a Wabi invitation or server address.');
     return invitationServer(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
 }

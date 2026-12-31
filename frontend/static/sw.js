@@ -181,9 +181,11 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Every other page — network first, fallback to cached shell or offline page. Some of them need
-  // what the server says with them, like the page that gives an AI access.
+  // what the server says with them, like the page that gives an AI access. The community itself opens
+  // from the device under its own address as well.
   if (request.mode === 'navigate') {
-    event.respondWith(navigationHandler(request, event));
+    event.respondWith(communityAddress().then((home) => (url.origin === self.location.origin && url.pathname.replace(/\/$/, '') === home
+      ? startPageHandler(request, event, true) : navigationHandler(request, event))));
     return;
   }
 
@@ -268,6 +270,14 @@ async function tellWhatWasMissed(page, version) {
   }
 }
 
+/** Where the community opens: `/`, or an address of its own (`/test`), which the start page says (src/lib/place.ts). */
+async function communityAddress() {
+  try {
+    const page = await (await caches.open(SHELL_CACHE)).match('/', ANY_COPY);
+    return /__WABI_PLACE__ = "(\/[a-z0-9-]+)"/.exec(await page.text())[1];
+  } catch { return '/'; }
+}
+
 /** The server's name, colour and icon change, this mark stays. */
 const isWabi = (page) => page.includes('data-wabi-theme-color');
 
@@ -331,7 +341,7 @@ async function navigationHandler(request, event) {
     if (response.status === 429 || response.status >= 502) throw new Error('busy');
     // The server let the start page through again. The page itself is kept only by the worker it
     // belongs to: a page beside another version's files is an app that opens nowhere without a signal.
-    if (isStartPage(response) && new URL(request.url).pathname === '/') {
+    if (isStartPage(response) && ['/', await communityAddress()].includes(new URL(request.url).pathname)) {
       const page = response.clone();
       event.waitUntil((async () => {
         const words = await page.text();
@@ -560,7 +570,6 @@ self.addEventListener('notificationclick', (event) => {
   if (data.messageId) params.set('messageId', String(data.messageId));
   if (data.callId) params.set('callId', String(data.callId));
   if (data.section) params.set('section', String(data.section));
-  const targetUrl = params.toString() ? `/?${params.toString()}` : '/';
   event.waitUntil(
     (async () => {
       const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -573,7 +582,7 @@ self.addEventListener('notificationclick', (event) => {
           return;
         }
       }
-      if (self.clients.openWindow) await self.clients.openWindow(targetUrl);
+      if (self.clients.openWindow) await self.clients.openWindow(params.toString() ? `/?${params.toString()}` : await communityAddress());
     })()
   );
 });
