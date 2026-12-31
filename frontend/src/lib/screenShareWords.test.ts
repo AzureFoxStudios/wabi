@@ -1,99 +1,225 @@
-import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { connect, type FixtureSocket } from '../../test/callCoreFixture';
+import { connect, lose, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import * as serverUrl from './serverUrl';
 import * as toast from './toast';
 
 const calling = await import('./calling_impl_core');
 const { disconnectWabidbCall } = await import('./callingWabidb');
+const { rejectScreenShare } = await import('./callingScreenShare');
+const { setLivekitChannelid, setLivekitRoom } = await import('./callingLivekit');
+const { sfuMediaActive } = await import('./callingStateStores');
+const { groupMembership } = await import('./groupAccess');
 const { clearVoiceAdmissions, updateVoiceRestrictions } = await import('./voiceAdmissionState');
 
+const page = globalThis as any;
 const said = spyOn(toast, 'showToast').mockImplementation(() => {});
 const quiet = spyOn(console, 'error').mockImplementation(() => {});
-const picker = navigator.mediaDevices.getDisplayMedia, browser = navigator.userAgent, secure = Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext');
+const address = spyOn(serverUrl, 'getServerUrl');
+const own = { screen: navigator.mediaDevices.getDisplayMedia, engine: navigator.userAgent, peer: page.RTCPeerConnection, address: serverUrl.getServerUrl(), secure: Object.getOwnPropertyDescriptor(page, 'isSecureContext') };
 const LINUX_APP = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15';
-const pick = (answer: () => Promise<MediaStream>) => { navigator.mediaDevices.getDisplayMedia = answer; };
+let pickers = 0;
+const pick = (answer: () => Promise<MediaStream>) => { navigator.mediaDevices.getDisplayMedia = () => { pickers++; return answer(); }; };
 const refuse = (name: string, message: string) => pick(async () => { throw new DOMException(message, name); });
 const engine = (userAgent: string) => Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent });
+const secure = (value: boolean) => Object.defineProperty(page, 'isSecureContext', { configurable: true, value });
+const muted = { serverMuted: true, mutedIn: [{ channelId: 'room' }] };
 const words = () => said.mock.calls.map(call => call[0]);
 
-/** This server lets nobody share a screen, with these words. */
-function refusing(socket: FixtureSocket, error: string): void {
+/** What this server does with a question from the page. */
+function answers(socket: FixtureSocket, question: string, answer: (data: any) => void): void {
 	const emit = socket.emit.bind(socket);
-	socket.emit = (event: string, data: any) => {
-		if (event !== 'start-screen-share') return emit(event, data);
-		queueMicrotask(() => socket.receive('screen-share-error', { requestId: data.requestId, channelId: data.channelId, error }));
-		return socket;
-	};
+	socket.emit = (event: string, data: any) => { if (event !== question) return emit(event, data); queueMicrotask(() => answer(data)); return socket; };
 }
+const refusing = (socket: FixtureSocket) => answers(socket, 'start-screen-share', ({ requestId, channelId }) => socket.receive('screen-share-error', { requestId, channelId, error: 'No' }));
+const silent = (socket: FixtureSocket) => answers(socket, 'start-screen-share', () => {});
 
-/** Presses "Share screen" in a voice room. */
-async function share(before: (socket: FixtureSocket) => void = () => {}): Promise<FixtureSocket> {
+async function inRoom(): Promise<FixtureSocket> {
 	const socket = connect();
 	await calling.joinVoiceChannel(socket as never, 'room');
+	return socket;
+}
+const press = (socket: FixtureSocket) => { said.mockClear(); return calling.startScreenShare(socket as never); };
+/** Presses "Share screen" in a voice room. */
+async function share(before: (socket: FixtureSocket) => void = () => {}): Promise<FixtureSocket> {
+	const socket = await inRoom();
 	before(socket);
-	said.mockClear();
-	await calling.startScreenShare(socket as never);
+	await press(socket);
 	return socket;
 }
 
-beforeEach(() => { said.mockClear(); });
+beforeEach(() => { pick(own.screen); pickers = 0; });
 afterEach(async () => {
-	pick(picker);
-	engine(browser);
-	if (secure) Object.defineProperty(globalThis, 'isSecureContext', secure);
-	else Reflect.deleteProperty(globalThis, 'isSecureContext');
+	jest.useRealTimers();
+	navigator.mediaDevices.getDisplayMedia = own.screen;
+	engine(own.engine);
+	address.mockReturnValue(own.address);
+	page.RTCPeerConnection = own.peer;
+	for (const name of ['VideoEncoder', 'VideoDecoder', 'VideoFrame']) delete page[name];
+	if (own.secure) Object.defineProperty(page, 'isSecureContext', own.secure);
+	else delete page.isSecureContext;
+	setLivekitRoom(null);
+	setLivekitChannelid(null);
+	sfuMediaActive.set(false);
 	clearVoiceAdmissions();
 	calling.cleanupAllConnections();
 	await disconnectWabidbCall();
 });
-afterAll(() => { said.mockRestore(); quiet.mockRestore(); });
+afterAll(() => { said.mockRestore(); quiet.mockRestore(); address.mockRestore(); });
 
-describe('a screen that is not shared says why', () => {
-	test('the Linux app: the engine says the same for a desktop without a picker and for a closed one, so the words fit both', async () => {
+describe('before the picker: nobody chooses a screen that would go nowhere', () => {
+	const notNow = 'isn’t connected right now', noCall = 'join a call or a voice room first';
+	const linuxApp = () => { engine(LINUX_APP); delete page.RTCPeerConnection; };
+	const cases: Record<string, [(socket: FixtureSocket) => unknown, string]> = {
+		'in no call': [() => {}, noCall],
+		'only listening to a room': [socket => calling.joinVoiceChannel(socket as never, 'room', { listenOnly: true }), noCall],
+		'a call that still rings': [socket => calling.startCall(socket as never, 'user-2', false, { scope: 'dm', displayName: 'Ann' }), notNow],
+		'a call that still rings, from a voice room': [async socket => {
+			await calling.joinVoiceChannel(socket as never, 'room');
+			await calling.startCall(socket as never, 'user-2', false, { scope: 'dm', displayName: 'Ann' });
+		}, notNow],
+		'a group call that is coming up': [socket => {
+			groupMembership.beginConnection();
+			const realm = groupMembership.realm()!;
+			groupMembership.apply({ id: 'group', name: 'Group', type: 'group', createdAt: 0, ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' } as never, realm);
+			groupMembership.finishInit(realm);
+			void calling.startGroupCall(socket as never, 'group', 'Group').catch(() => {});
+			return settle();
+		}, notNow],
+		'a line that is gone': [async socket => { await calling.joinVoiceChannel(socket as never, 'room'); lose(socket); }, notNow],
+		'the Linux app, before the pictures have a way out of the room': [async socket => {
+			linuxApp();
+			for (const name of ['VideoEncoder', 'VideoDecoder', 'VideoFrame']) page[name] = class {};
+			answers(socket, 'join-wabidb-call', () => {});
+			void calling.joinVoiceChannel(socket as never, 'room').catch(() => {});
+			await settle();
+		}, notNow],
+		'an app that can send no pictures at all': [async socket => { linuxApp(); await calling.joinVoiceChannel(socket as never, 'room'); }, 'can’t be sent that way from here'],
+		'a private call that may only go through the server, in a browser that can send no pictures there': [async socket => {
+			calling.incomingCall.set({ userId: 'user-2', username: 'Ann', isVideoCall: false, routes: ['wabidb'] });
+			await calling.answerCall(socket as never, 'user-2', false);
+		}, 'can’t be sent that way from here'],
+		'a phone': [() => { secure(true); navigator.mediaDevices.getDisplayMedia = undefined as never; }, 'in a browser on a computer'],
+		'a page on plain http': [() => { secure(false); navigator.mediaDevices.getDisplayMedia = undefined as never; }, 'starts with http.']
+	};
+	for (const [what, [begin, reason]] of Object.entries(cases)) test(what, async () => {
+		const socket = connect();
+		await begin(socket);
+		await press(socket);
+		expect(words()).toEqual([expect.stringContaining(reason)]);
+		expect(pickers).toBe(0);
+	});
+});
+
+describe('after the picker: a screen that is not shared says why', () => {
+	test('the Linux app: its engine says the same for a desktop without a picker and for a closed one, so the words fit both', async () => {
 		engine(LINUX_APP);
 		refuse('OverconstrainedError', 'Invalid constraint');
-		await share();
-		expect(words()).toEqual([expect.stringMatching(/If nothing asked you which one.*Chrome or Firefox/)]);
-		expect(get(calling.isSharing)).toBe(false);
+		for (const [server, browserCan] of [['https://one.example', true], ['http://127.0.0.1:3001', true], ['http://192.168.1.5:3001', false]] as const) {
+			await share(() => { address.mockReturnValue(server); });
+			expect(words()).toEqual([expect.stringContaining('If you never got to pick one, the Wabi app can’t do it on this computer.')]);
+			expect(words()[0].includes('Open Wabi in Chrome or Firefox'), server).toBe(browserCan);
+			expect(get(calling.isSharing)).toBe(false);
+			address.mockReturnValue(own.address);
+		}
 	});
 
 	test('a browser that gets no picture: not the words of the engine', async () => {
-		for (const [name, message] of [['NotReadableError', 'Could not start video source'], ['AbortError', 'Timeout starting video source']]) {
+		for (const [name, message] of [['NotReadableError', 'Could not start video source'], ['AbortError', 'Timeout starting video source'], ['NotAllowedError', 'Permission denied by system']]) {
 			refuse(name, message);
 			await share();
 			expect(words()).toEqual([expect.stringContaining('gets no picture of your screen')]);
 		}
 	});
 
-	test('a picture that does not get into the call is not blamed on the computer', async () => {
-		pick(async () => new MediaStream());
-		await share();
+	test('a server that does not answer, or a room of LiveKit that takes nothing, is not blamed on the computer', async () => {
+		jest.useFakeTimers();
+		const socket = await inRoom();
+		silent(socket);
+		const sharing = press(socket);
+		await pass(11);
+		expect(await sharing).toBeNull();
+		expect(words()).toEqual([expect.stringContaining('get through to the call')]);
+		await share(() => livekit(new Error('publication timed out')));
 		expect(words()).toEqual([expect.stringContaining('get through to the call')]);
 	});
 
-	test('the server says no: with the rule of the room that is the reason, or at least who said it', async () => {
-		await share(socket => { updateVoiceRestrictions('room', { serverMuted: true, mutedIn: [{ channelId: 'room' }] }); refusing(socket, 'You are muted'); });
-		expect(words()).toEqual([expect.stringMatching(/^The server doesn’t let you share your screen here\. Staff muted you in this room/)]);
+	/** This room runs over LiveKit, which refuses with that. */
+	function livekit(error: Error): void {
+		setLivekitRoom({ localParticipant: { setScreenShareEnabled: async (on: boolean) => { if (on) throw error; } } } as never);
+		setLivekitChannelid('room');
+		sfuMediaActive.set(true);
+	}
+
+	test('the server says no: with the rule that is the reason, and without a rule with the way back in', async () => {
+		const rule = 'The server doesn’t let you share your screen here. Staff muted you in this room. Nobody hears you here until they lift it.';
+		// Being deafened is never why.
+		await share(socket => { updateVoiceRestrictions('room', { ...muted, serverDeafened: true, deafenedIn: [{ channelId: 'room' }] }); refusing(socket); });
+		expect(words()).toEqual([rule]);
+		// LiveKit refuses by itself, before our server is asked.
+		await share(() => { updateVoiceRestrictions('room', muted); livekit(Object.assign(new Error('failed to publish track, insufficient permissions'), { status: 403 })); });
+		expect(words()).toEqual([rule]);
 		clearVoiceAdmissions();
-		await share(socket => refusing(socket, 'Screen share call access denied'));
-		expect(words()).toEqual(['The server doesn’t let you share your screen here.']);
+		setLivekitRoom(null);
+		await share(refusing);
+		expect(words()).toEqual([expect.stringContaining('Leave it and join or call again')]);
 	});
 
-	test('a place without screen sharing: the address is the reason only when it is http', async () => {
-		pick(undefined as never);
-		for (const [https, reason] of [[false, 'starts with http.'], [true, 'in a browser on a computer']] as const) {
-			Object.defineProperty(globalThis, 'isSecureContext', { configurable: true, value: https });
-			await share();
-			expect(words()).toEqual([expect.stringContaining(reason)]);
-		}
+	test('two listeners hear the server say no, in either order, and one message comes of it', async () => {
+		let asked = '';
+		await share(socket => { refusing(socket); socket.on('screen-share-error', ({ requestId }) => { asked = requestId; }); });
+		rejectScreenShare(asked);
+		expect(words()).toHaveLength(1);
+		await share(socket => { refusing(socket); socket.on('screen-share-error', ({ requestId }) => rejectScreenShare(requestId)); });
+		expect(words()).toHaveLength(1);
 	});
 
-	test('somebody who closes the picker hears nothing, and can share after that', async () => {
-		refuse('NotAllowedError', 'Permission denied by user');
-		const socket = await share();
+	test('a line that breaks: while a screen is picked, while the server is asked, and while the others see it', async () => {
+		let picked!: (screen: MediaStream) => void;
+		pick(() => new Promise(resolve => { picked = resolve; }));
+		let socket = await inRoom(), sharing = press(socket);
+		lose(socket);
 		expect(words()).toEqual([]);
-		pick(picker);
-		await calling.startScreenShare(socket as never);
-		expect(get(calling.isSharing)).toBe(true);
+		picked(await own.screen.call(navigator.mediaDevices));
+		await sharing;
+		expect(words()).toEqual([expect.stringContaining('The connection broke')]);
+
+		pick(own.screen);
+		socket = await inRoom();
+		silent(socket);
+		sharing = press(socket);
+		await settle();
+		lose(socket);
+		await sharing;
+		expect(words()).toEqual([expect.stringContaining('The connection broke')]);
+
+		socket = await share();
+		expect([get(calling.isSharing), words()]).toEqual([true, []]);
+		lose(socket);
+		expect([get(calling.isSharing), words()]).toEqual([false, [expect.stringContaining('The connection broke')]]);
+	});
+
+	test('somebody who closes the picker, stops, or hangs up hears nothing', async () => {
+		refuse('NotAllowedError', 'Permission denied by user');
+		let socket = await share();
+		expect(words()).toEqual([]);
+
+		pick(own.screen);
+		silent(socket);
+		let sharing = press(socket);
+		await settle();
+		calling.stopScreenShare(socket as never);
+		await sharing;
+		expect(words()).toEqual([]);
+
+		sharing = press(socket);
+		await settle();
+		await calling.leaveVoiceChannel(socket as never, 'room');
+		await sharing;
+		expect(words()).toEqual([]);
+
+		socket = await share();
+		calling.stopScreenShare(socket as never);
+		expect([get(calling.isSharing), words()]).toEqual([false, []]);
 	});
 });
