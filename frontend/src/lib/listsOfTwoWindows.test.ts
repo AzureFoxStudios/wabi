@@ -3,9 +3,10 @@ import { get } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false }));
 const values = new Map<string, string>();
+const storageListeners = new Set<(event: { key: string }) => void>();
 Object.assign(globalThis, {
 	localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value), removeItem: (key: string) => void values.delete(key) },
-	window: { addEventListener: () => {} }
+	window: { addEventListener: (type: string, listener: (event: { key: string }) => void) => { if (type === 'storage') storageListeners.add(listener); } }
 });
 const HERE = 'https://a.test';
 mock.module('./serverUrl', () => ({ getServerUrl: () => HERE, normalizeServerUrl: (url: string) => url, resolveServerUrl: () => ({ url: HERE }) }));
@@ -77,4 +78,21 @@ test('two windows count one message once, and its words do not go to the device'
 	expect(get(followedChannelSnapshots)[0]).toMatchObject({ unreadCount: 0, lastMessageId: 'm2' });
 	expect(snapshot.previewMessages.map((message) => message.text)).toEqual(['secret words', 'secret words']);
 	expect(values.get('wabi.followingSnapshots.v1')).not.toContain('secret words');
+});
+
+test('what the full storage did not take stays on the screen when another window saves', async () => {
+	const { listOfAllWindows } = await import('./listOfAllWindows');
+	const list = listOfAllWindows<Record<string, string>>('full', (stored) => stored as Record<string, string>, {});
+	const { setItem } = localStorage;
+	const heard = () => { for (const listener of storageListeners) listener({ key: 'full' }); };
+	localStorage.setItem = () => { throw new Error('full'); };
+	list.update((now) => ({ ...now, mine: 'a note' }));
+	localStorage.setItem = setItem;
+	otherWindow('full', () => ({ theirs: 'scrolled' }));
+	heard();
+	expect(get(list)).toEqual({ mine: 'a note' });
+	list.update((now) => ({ ...now, more: 'fits again' }));
+	otherWindow<Record<string, string>>('full', (now) => ({ ...now, theirs: 'scrolled' }));
+	heard();
+	expect(get(list)).toEqual({ mine: 'a note', more: 'fits again', theirs: 'scrolled' });
 });

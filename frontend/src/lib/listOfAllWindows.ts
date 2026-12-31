@@ -25,9 +25,9 @@ export function listOfAllWindows<T>(key: string, clean: (stored: unknown) => T, 
 	/** False after a full or closed storage: from then on only this window knows its list. */
 	let kept = true;
 	if (browser) globalThis.window?.addEventListener?.('storage', (event) => {
-		if (event.key !== key) return;
+		if (event.key !== key || !kept) return;
 		const theirs = stored();
-		if (theirs) { kept = true; list.set(theirs); }
+		if (theirs) list.set(theirs);
 	});
 	function update(next: (now: T) => T): void {
 		list.update((mine) => {
