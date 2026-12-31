@@ -1179,3 +1179,23 @@ async fn a_guest_can_answer_a_member_it_shares_no_room_with() {
     guest.emit("call-answer", json!({"callerId": user(s.anna), "targetUserId": user(s.anna)})).await;
     call.enter(&s, s.anna).await;
 }
+
+#[tokio::test]
+async fn a_deleted_dm_is_erased_when_many_of_its_files_are_named_elsewhere() {
+    let s = Server::start().await;
+    let (dm, other) = (s.dm(s.anna, s.ben).await, s.dm(s.anna, s.outsider).await);
+    let mut files = Vec::new();
+    for _ in 0..45 {
+        files.push(s.upload(&dm, s.anna, b"a file").await);
+    }
+    // 43 of them, more than one turn takes, stand in a note of another chat.
+    let text = json!({"title": "T", "text": files[..43].join(" ")}).to_string();
+    let (status, note) = s.call("POST", &format!("/conversation-notes/{other}"), s.anna, json!({"content": text})).await;
+    assert_eq!(status, StatusCode::OK, "{note}");
+    for person in [s.anna, s.ben] {
+        delete(&mut s.socket(person).await, &dm).await;
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(20), wabi_server::conversation_erase::finish_pending(&s.state)).await.expect("the erase goes on for ever");
+    let there: Vec<bool> = files.iter().map(|name| s.file("uploads").join(name).exists()).collect();
+    assert_eq!(there, (0..45).map(|n| n < 43).collect::<Vec<_>>());
+}

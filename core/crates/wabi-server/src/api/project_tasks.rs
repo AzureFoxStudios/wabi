@@ -396,6 +396,14 @@ pub(super) async fn get_task(
     Ok(Json(card_json(&state, task, auth.is_bot)?))
 }
 
+/// Ask right before a card is stored. What the fields leave out stays as it was `before`.
+pub(super) async fn admit_card(
+    state: &AppState, auth: &AuthUser, before: Option<&ProjectTaskRecord>, fields: &ProjectTaskFields,
+) -> Result<()> {
+    fn bytes(part: &impl serde::Serialize) -> usize { serde_json::to_vec(part).map_or(0, |json| json.len()) }
+    crate::writing_limits::admit_card(state, auth.user_id, before.map_or(0, bytes) + bytes(fields)).await
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CreateTaskPayload {
@@ -423,6 +431,7 @@ pub(super) async fn create_task(
             .map_err(|_| AppError::BadRequest("operationId must be a UUID".into()))?;
         let task_id = format!("task_{}", operation_id.simple());
         admit_write(&state, &auth, &channel_id).await?;
+        admit_card(&state, &auth, None, &payload.fields).await?;
         let task = state
             .wdb
             .create_project_task(&channel_id, &task_id, payload.fields, auth.user_id as u64)
@@ -459,6 +468,11 @@ pub(super) async fn update_task(
             require_card_left_to_people(&state, &channel_id, &task_id, payload.expected_revision, &payload.fields, auth.user_id as u64)?;
         }
         admit_write(&state, &auth, &channel_id).await?;
+        let before = state.wdb.get_project_task(&channel_id, &task_id)?;
+        // Another revision is refused below, and nothing is written.
+        if before.as_ref().is_some_and(|card| card.revision == payload.expected_revision) {
+            admit_card(&state, &auth, before.as_ref(), &payload.fields).await?;
+        }
         let task = state
             .wdb
             .update_project_task(
@@ -533,10 +547,10 @@ pub(crate) async fn claim_task_internal(
         require_unblocked_for_bot(state, &task)?;
     }
     let fields = ProjectTaskFields {
-        title: task.title,
-        description: task.description,
+        title: task.title.clone(),
+        description: task.description.clone(),
         status: "in_progress".into(),
-        priority: task.priority,
+        priority: task.priority.clone(),
         due_date_millis: task.due_date_millis,
         assignee_user_id: Some(auth.user_id as u64),
         notes: None,
@@ -547,6 +561,7 @@ pub(crate) async fn claim_task_internal(
         decision: FieldChange::Keep,
         waits_on_task_ids: None,
     };
+    admit_card(state, auth, Some(&task), &fields).await?;
     state
         .wdb
         .update_project_task(channel, id, expected, fields, auth.user_id as u64)

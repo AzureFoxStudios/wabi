@@ -274,6 +274,35 @@ pub(crate) async fn boards_in_use(state: &AppState, channel: &str) -> Result<std
     Ok(boards)
 }
 
+/// How many drawings of one room can have marks. Each has a board of its own.
+const MAX_REVIEWS_IN_A_ROOM: usize = 1_000;
+const MANY_REVIEWS: AppError = AppError::TooMuch {
+    status: axum::http::StatusCode::BAD_REQUEST,
+    code: "too_many_reviews",
+    message: "This room already has marks on 1,000 drawings. It cannot keep more",
+};
+
+/// Whether a board may be saved with so many bytes. Asked right before the save, behind the
+/// board's write gate and after every other check.
+pub(crate) async fn admit_save(state: &AppState, user_id: i64, board_id: &str, bytes: usize) -> Result<()> {
+    let before = state.wdb.get_whiteboard_doc(board_id).await?.map(|saved| saved.len());
+    if before.is_none() && board_id.starts_with("cad-review:") {
+        let mut reviews = 0;
+        state.wdb.engine().projection_state().prefix_scan(
+            "whiteboard_docs",
+            format!("cad-review:{}:", channel_id(board_id)).as_bytes(),
+            |_, _| reviews += 1,
+        );
+        if reviews >= MAX_REVIEWS_IN_A_ROOM {
+            return Err(MANY_REVIEWS);
+        }
+    }
+    // Every save is written to the disk whole.
+    crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await
+        .map_err(|_| crate::upload_limits::NO_ROOM)?;
+    crate::writing_limits::admit_growth(state, user_id, bytes.saturating_sub(before.unwrap_or(0))).await
+}
+
 /// Accepted writes retain this board's write gate through the whole operation;
 /// early upload preflight checks are repeated behind that gate after parsing.
 pub(crate) async fn require_write(
