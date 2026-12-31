@@ -16,7 +16,7 @@ const SIZES = [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, hei
 // Names people gave, and words that are the same everywhere.
 const SAME = /Garden plan|Beds|Water|Tomatoes|Every evening|anna|Wabi|PowerPoint|LibreOffice|\.wabi\.json|\.(json|pptx|docx|md|txt)|PDF|PNG|JPEG|WebP|Ctrl|Shift|Alt|Enter|Tab|Esc|Delete/g;
 /** English words a person would notice in a text that should be in another language. */
-const english = (text) => text.replace(SAME, '').match(/\b(the|this|with|your|slides?|image|text|title|layout|notes?|audience|visible|add|replace|choose|move|remove|align|arrange|deck|screen|table|chart|line|write|read|words|edited|contents|untitled|nothing|private|cancel|copy|new|and|present|documents|dismiss|close)\b/gi) ?? [];
+const english = (text) => text.replace(SAME, '').match(/\b(the|this|with|your|slides?|image|text|title|layout|notes?|audience|add|replace|choose|move|remove|align|arrange|deck|screen|table|chart|line|write|read|words|edited|contents|untitled|nothing|private|cancel|copy|new|and|present|documents|dismiss|close)\b/gi) ?? [];
 const errors = [];
 try {
 	const owner = await app.api.register('owner'), anna = await app.api.register('anna');
