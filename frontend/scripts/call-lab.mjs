@@ -167,9 +167,10 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 			localStorage.setItem('notificationsEnabled', 'false');
 			const Peer = RTCPeerConnection;
 			window.__peers = [];
+			window.__relayOnly = relayOnly;
 			window.RTCPeerConnection = class extends Peer {
-				constructor(config, ...rest) { super(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config, ...rest); window.__peers.push(this); }
-				setConfiguration(config) { super.setConfiguration(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config); }
+				constructor(config, ...rest) { super(window.__relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config, ...rest); window.__peers.push(this); }
+				setConfiguration(config) { super.setConfiguration(window.__relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config); }
 			};
 			if (through) {
 				// A direct call goes over this person's line, too: neither side is told an address of the other that goes past it.
@@ -218,6 +219,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				const socket = (await import('/src/lib/socketConnection.ts')).getSocket();
 				await (await import('/src/lib/calling.ts'))[action](socket, ...args);
 			}, { action, args }),
+			/** From now on no other computer reaches this one straight, as between two homes without a call helper. */
+			apart: (apart) => page.evaluate((apart) => { window.__relayOnly = apart; }, apart),
 			/** A call function that takes no connection, as a button in the call bar uses it. */
 			press: (action) => page.evaluate(async (action) => { (await import('/src/lib/calling.ts'))[action](); }, action),
 			emit: (event, data) => page.evaluate(async ({ event, data }) => { (await import('/src/lib/socketConnection.ts')).getSocket().emit(event, data); }, { event, data }),
