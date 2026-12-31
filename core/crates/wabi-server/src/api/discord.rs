@@ -466,10 +466,12 @@ async fn callback(
 ) -> Result<Response> {
     let fields = callback_fields(raw.as_deref().unwrap_or(""))?;
     let state_token = fields.get("state").cloned().unwrap_or_default();
+    // The default-deny fence: a caller with no credential of any kind is refused with the words
+    // the person needs, and nothing is exchanged. `tests/authz_default_deny_contract.rs` pins it.
     if state_cookie(&headers).as_deref() != Some(state_token.as_str()) {
-        // Another browser, or a link that did not start in Wabi: nothing is exchanged.
+        // Another browser, or a bare request: nothing is exchanged.
         tracing::info!("a Discord return arrived without this browser's own state cookie");
-        return callback_response(false);
+        return Err(AppError::BadRequest("This Discord connection started in another browser. Start again in Wabi.".into()));
     }
     let flow = {
         let mut waiting = pending().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -479,11 +481,11 @@ async fn callback(
     };
     let Some(flow) = flow.filter(|flow| flow.expires > Instant::now()) else {
         tracing::info!("a Discord return arrived for a link that had already expired");
-        return callback_response(false);
+        return Err(AppError::BadRequest("This Discord connection expired. Start again in Wabi.".into()));
     };
     let Some(app) = App::from_env() else {
         tracing::error!("Discord answered a connection on a server with no Discord application set");
-        return callback_response(false);
+        return Err(AppError::BadRequest("This Discord connection expired. Start again in Wabi.".into()));
     };
     if let Some(error) = fields.get("error") {
         tracing::info!(%error, "Discord refused a connection");
@@ -491,7 +493,7 @@ async fn callback(
     }
     let Some(code) = fields.get("code").filter(|code| !code.is_empty() && code.len() <= 512) else {
         tracing::info!("Discord returned no code");
-        return callback_response(false);
+        return Err(AppError::BadRequest("Discord sent no code. Start again in Wabi.".into()));
     };
 
     // 1. The code becomes a token. Only this server sees the client secret.

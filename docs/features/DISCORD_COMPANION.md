@@ -56,8 +56,11 @@ identify guilds
 The return page is a page of this server, `no-store`, `default-src 'none'`, one nonce'd script. It
 says how it went and calls out on the `wabi-discord` `BroadcastChannel`, which the Wabi tab is
 listening to (`listenForReturn` and `consumeDiscordReturn` in `discordCompanion.ts`); the tab then reads `/status` for
-itself. A failed link shows the page with "Discord was not connected" and the Wabi tab is
-unchanged.
+itself. A link Discord itself refused shows the page with "Discord was not connected", and the
+Wabi tab is unchanged. A return that brings no state of this server's — an expired one, or one
+that began in another browser — is refused with 400 and the words to start again, the same shape
+as Steam's return, and nothing is exchanged. `tests/authz_default_deny_contract.rs` pins that
+refusal: every route refuses a caller with no credential unless the file says, by name, why not.
 
 **Refresh from Discord** runs the same flow again and replaces the list with what Discord sends
 now. **Disconnect Discord** asks once, then deletes that account's record — and only that

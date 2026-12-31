@@ -43,8 +43,17 @@ tag keeps its first line), and the tunnel guard names every way a page is naviga
 sign-in address is now one of the listed, explained ways). Afterwards: first visit 412 kB of 430,
 "app after sign-in, on top" 687 kB of 720, checked locally against the same script CI runs.
 
-Not yet green when this was written: `test` (`cargo test --workspace`, which would run the module's 15
-unit tests for the first time), `scripts` and one browser smoke ("Role reactions"), all re-running.
+Also **pass** on a later push: `scripts` (after the committed authorization table was regenerated
+for the four new routes — the suite checks it against the router source), `build-tauri` on both
+platforms, `container-install`, `hosting`, `pointer-browser` and `power-loss`.
+
+The `features-full` job then failed, on its own account: it runs
+`tests/authz_default_deny_contract.rs`, the default-deny fence, which requires every route to answer
+401 or 403 to a caller with no credential unless the file names why it does not. The return from
+Discord answered its "not connected" page (200) to a bare request. It now refuses an anonymous
+caller with 400 and the words to start again — the same shape as Steam's return — and is listed in
+`NON_ACCOUNT_OR_BODY_FIRST` with its reason. That list is what the fence reads, so the fix is
+pinned, not hidden.
 
 ## The states that were rendered
 
