@@ -92,13 +92,17 @@ pub async fn is_member(state: &AppState, user_id: i64, channel_id: &str) -> Resu
     )
 }
 
-/// The number of a DM names its two people. For anybody else it is refused
-/// before anything is looked up: the time an answer takes would tell whether the
-/// two have one. Only ever a refusal; for the two themselves the stored
-/// membership decides as always.
+/// The number of a DM names its two people.
+pub fn people_in_number(channel_id: &str) -> Option<[i64; 2]> {
+    let (one, other) = channel_id.strip_prefix("dm-user-")?.split_once("-user-")?;
+    Some([one.parse().ok()?, other.parse().ok()?])
+}
+
+/// For anybody else a DM is refused before anything is looked up: the time an answer
+/// takes would tell whether the two have one. Only ever a refusal; for the two
+/// themselves the stored membership decides as always.
 pub fn is_dm_of_others(user_id: i64, channel_id: &str) -> bool {
-    let Some((one, other)) = channel_id.strip_prefix("dm-user-").and_then(|pair| pair.split_once("-user-")) else { return false };
-    matches!((one.parse::<i64>(), other.parse::<i64>()), (Ok(one), Ok(other)) if one != user_id && other != user_id)
+    people_in_number(channel_id).is_some_and(|people| !people.contains(&user_id))
 }
 
 /// True when a DM or group's private content (such as its call) must be left

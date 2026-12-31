@@ -546,6 +546,43 @@ async fn a_crash_between_the_steps_leaves_nothing_half_there() {
     conversation_erase::finish_pending(&gone.state).await;
 }
 
+/// A server whose database is from before the DM, with the newer files beside it: an
+/// older backup put back by half, for example.
+#[tokio::test]
+async fn a_database_that_does_not_know_a_dm_erases_only_what_both_deleted() {
+    let s = Server::start().await;
+    let older = s.after_a_crash().await;
+    let kept = s.dm(s.anna, s.ben).await;
+    let gone = s.dm(s.anna, s.outsider).await;
+    let mut files = Vec::new();
+    for dm in [&kept, &gone] {
+        files.push(s.upload(dm, s.anna, b"canary").await);
+        let note = json!({"content": r#"{"title":"T","text":"canary"}"#});
+        assert_eq!(s.call("POST", &format!("/conversation-notes/{dm}"), s.anna, note).await.0, StatusCode::OK);
+    }
+    let now = chrono::Utc::now().timestamp_micros();
+    s.state.conversation_hidden.delete_for(&kept, &[s.anna], now, &BTreeSet::new()).unwrap();
+    s.state.conversation_hidden.delete_for(&gone, &[s.anna, s.outsider], now, &BTreeSet::new()).unwrap();
+
+    let database = older.file("wabidb");
+    let wrong = s.with_database(&database).await;
+    assert!(wrong.state.wdb.get_channel(&kept).await.unwrap().is_none());
+    conversation_erase::finish_pending(&wrong.state).await;
+    let on_disk = |file: &str| std::path::Path::new(&wrong.state.config.uploads_dir).join(file).exists();
+    assert_eq!([on_disk(&files[0]), on_disk(&files[1])], [true, false]);
+    assert!(!wrong.state.upload_registry.is_revoked(&files[0]).await);
+    let notes = std::fs::read_to_string(wrong.file("conversation_notes.json")).unwrap();
+    assert!(notes.contains(&kept) && !notes.contains(&gone), "{notes}");
+    assert_erased(&wrong, &gone, &[]).await;
+
+    // The right database is there again: he has everything, and for her it is deleted.
+    let right = wrong.with_database(&s.file("wabidb")).await;
+    assert!(listed(&right, s.ben, &kept).await && !listed(&right, s.anna, &kept).await);
+    assert!(std::path::Path::new(&right.state.config.uploads_dir).join(&files[0]).exists());
+    assert!(!right.state.upload_registry.is_revoked(&files[0]).await);
+    assert_eq!(ids(&right.get(&format!("/conversation-notes/{kept}"), s.ben).await.1["notes"]).len(), 1);
+}
+
 #[tokio::test]
 async fn an_erase_that_fails_is_told_as_deleted_and_finished_later() {
     let s = Server::start().await;

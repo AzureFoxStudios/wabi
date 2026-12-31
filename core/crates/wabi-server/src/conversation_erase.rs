@@ -12,7 +12,7 @@ use std::{path::Path, time::{Duration, Instant}};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::forum::ForumProjection};
 
 use crate::{
-    channel_access::marks_unreadable,
+    channel_access::{marks_unreadable, people_in_number},
     conversation_hidden::{all_deleted, unseen_before},
     error::{AppError, Result},
     state::AppState,
@@ -32,8 +32,10 @@ async fn is_due(state: &AppState, channel_id: &str) -> Result<bool> {
     Ok(match state.wdb.get_channel(channel_id).await? {
         Some(channel) if channel.channel_kind != ChannelKind::Dm => false,
         Some(_) => all_deleted(&marks, &people(state, channel_id).await?),
-        // The DM itself went, and the marks did not: only the rest is left.
-        None => true,
+        // The DM itself went, and the marks did not: only the rest is left. Or this is
+        // another database, an older one or an empty one, and in the right one somebody
+        // still has the DM and its files.
+        None => people_in_number(channel_id).is_some_and(|both| all_deleted(&marks, &both.map(|person| person as u64))),
     })
 }
 
