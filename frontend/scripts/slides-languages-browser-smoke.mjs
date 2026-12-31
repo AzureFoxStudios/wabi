@@ -104,7 +104,7 @@ try {
 	// ---- On this screen ----
 	for (const language of LANGUAGES) {
 		await app.setLanguage(page, language);
-		await page.getByRole('radio', { name: s(language, 'present'), exact: true }).click();
+		await press(language, 'ways'); await menu.waitFor(); await menu.getByRole('menuitem').first().click();
 		await page.locator('.present-show__stage').waitFor();
 		await press(language, 'notes');
 		for (const [size, viewport] of SIZES) { await app.resize(page, viewport); await looks('slides-show', editor, language, size); }
