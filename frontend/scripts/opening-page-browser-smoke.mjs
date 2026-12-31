@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { apiOf } from './signed-in-page.mjs';
 import { emptyServer } from './disposable-server.mjs';
+import { waitForState } from './office-state-wait.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
 
 const NAME = 'Fort Night';
@@ -78,7 +79,7 @@ try {
 		await type(page, 'test');
 		await atPlace(page);
 		await signIn(page).waitFor();
-		await page.waitForFunction((name) => document.title.includes(name), NAME);
+		await waitForState(page, (name) => document.title.includes(name), NAME);
 		// Loading it again stays there, and the way back leads to the opening page.
 		await page.reload();
 		await signIn(page).waitFor();
@@ -151,12 +152,12 @@ try {
 	// ---- no signal: both open from the device
 	await page.goto(place);
 	await waitForAppShell(page);
-	await page.waitForFunction(async () => {
+	await waitForState(page, async () => {
 		const list = await fetch('/precache-manifest.json').then((response) => response.json());
 		const name = (await caches.keys()).find((key) => key.startsWith('app-assets-'));
 		const shell = (await caches.keys()).find((key) => key.startsWith('shell-cache-'));
 		return Boolean(navigator.serviceWorker.controller && name && (await (await caches.open(name)).keys()).length === list.assets.length && shell && await (await caches.open(shell)).match('/'));
-	}, null, { timeout: 120_000, polling: 500 });
+	}, null, { timeout: 120_000, interval: 500 });
 	await page.waitForTimeout(2500); // the page has told the worker that it runs
 	await context.setOffline(true);
 	await page.goto(origin);
