@@ -52,7 +52,7 @@ test('a real PPTX writer file: text, shapes, a table and a picture become editab
 	expect(seen).toHaveLength(1);
 	expect(first.title).toBe('Quarterly review');
 	expect(second.title).toBe('Second slide');
-	expect(result.warnings.some((w) => w.includes('masters'))).toBe(true);
+	expect(result.warnings.map(({ key }) => key)).toContain('office.slides.left_master');
 });
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -126,20 +126,20 @@ test('what is not carried over is named: notes, animations, charts and unsupport
 	});
 	const result = await pptxToSlides(zipped, hooks());
 	expect(result.slides[0].design.objects).toEqual([]);
-	expect(result.warnings).toContain('1 picture could not be imported (unsupported format, or too large).');
-	expect(result.warnings).toContain('1 chart were not imported.');
-	expect(result.warnings).toContain('Speaker notes were not imported.');
-	expect(result.warnings).toContain('Animations and transitions were not imported.');
+	expect(result.warnings).toContainEqual({ key: 'office.slides.left_pictures', values: { count: 1 } });
+	expect(result.warnings).toContainEqual({ key: 'office.slides.left_charts', values: { count: 1 } });
+	expect(result.warnings).toContainEqual({ key: 'office.slides.left_notes' });
+	expect(result.warnings).toContainEqual({ key: 'office.slides.left_motion' });
 });
 
 test('limits: at most 64 objects a slide and 200 slides, said out loud', async () => {
 	const many = slideXml(Array.from({ length: 80 }, (_, i) => sp(i + 2, '', xfrm(100000 * (i % 10), 100000 * Math.floor(i / 10), 90000, 90000) + '<a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="AABBCC"/></a:solidFill>', '')).join(''));
 	const limited = await pptxToSlides(await handmade([many]), hooks());
 	expect(limited.slides[0].design.objects).toHaveLength(64);
-	expect(limited.warnings).toContain('Slides with more than 64 objects were cut short.');
+	expect(limited.warnings).toContainEqual({ key: 'office.slides.left_objects', values: { max: 64 } });
 	const lots = await pptxToSlides(await handmade(Array.from({ length: 201 }, () => slideXml(''))), hooks());
 	expect(lots.slides).toHaveLength(200);
-	expect(lots.warnings).toContain('Only the first 200 slides were imported.');
+	expect(lots.warnings).toContainEqual({ key: 'office.slides.left_after', values: { max: 200 } });
 });
 
 test('hostile or broken files fail with a plain sentence, and a cancelled import stops', async () => {

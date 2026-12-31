@@ -55,7 +55,7 @@ describe('presenting (office-present#2, #3, #8, #10, #12, #17)', () => {
 	test('the local show is a stage mode with keys, not a top-left dialog with browser buttons', () => {
 		// Notes are off by default and say where they show.
 		expect(workspace).toContain('let notesOpen = $state(false)');
-		expect(workspace).toContain('Private · this screen');
+		expect(workspace).toContain("$_('office.slides.private_screen')");
 	});
 
 	test('the room: no role=img on the slide, announcements, private notes named, a person picker for handoff', () => {
@@ -72,8 +72,8 @@ describe('presenting (office-present#2, #3, #8, #10, #12, #17)', () => {
 	});
 
 	test('conversion leads with “not set up” and sends nothing for a step that cannot happen', () => {
-		const notConfigured = conversion.indexOf("Conversion isn't set up on this server");
-		const consent = conversion.indexOf('The server operator can read the uploaded original.');
+		const notConfigured = conversion.indexOf('office.slides.convert_off');
+		const consent = conversion.indexOf('office.slides.convert_reads');
 		expect(notConfigured).toBeGreaterThan(-1);
 		expect(consent).toBeGreaterThan(notConfigured);
 		expect(conversion).not.toContain('Keep original file');

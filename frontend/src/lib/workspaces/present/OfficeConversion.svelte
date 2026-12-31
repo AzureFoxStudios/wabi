@@ -3,7 +3,7 @@
 	A centred kit dialog that leads with what this server can do:
 
 	- checking: the 2px line and one sentence; nothing has been sent;
-	- not configured: an info notice first ("Conversion isn't set up on this server") and the way
+	- not configured: an info notice first ($_('office.slides.convert_off')) and the way
 	  forward (export a PDF and open that); no consent text for a step that cannot happen;
 	- configured: the consent facts verbatim in meaning (the whole original is uploaded, it may
 	  hold notes, hidden slides or embedded material, the operator can read it, the result is a
@@ -14,6 +14,8 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { request, type Scope } from '../bridge';
 	import { to64, from64 } from '../session';
+	import { _ } from '$lib/i18n';
+	import { Said, spoken } from '../serverWords';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
@@ -27,12 +29,12 @@
 	let open = $state(true);
 	const abort = new AbortController();
 	let alive = true;
-	const current = () => { abort.signal.throwIfAborted(); if (!alive || !scope.isCurrent()) throw new Error('The account or server changed. The conversion was not imported.'); };
-	const mine = (e: unknown) => e instanceof Error && e.constructor === Error;
+	const current = () => { abort.signal.throwIfAborted(); if (!alive || !scope.isCurrent()) throw new Said($_('office.slides.convert_account')); };
+	const say = (e: unknown, cause: string) => spoken(e, $_, $_('office.trouble.present'), cause);
 	onMount(() => {
 		void request<{ configured: boolean; maxBytes: number }>(scope, '/conversion', undefined, undefined, abort.signal)
 			.then(result => { current(); configured = result.configured === true; if (Number.isSafeInteger(result.maxBytes) && result.maxBytes > 0) maxBytes = Math.min(maxBytes, result.maxBytes); })
-			.catch(e => { if (alive && !abort.signal.aborted) { errorDetail = e; error = mine(e) ? (e as Error).message : "Couldn't ask this server about conversion"; } })
+			.catch(e => { if (alive && !abort.signal.aborted) { errorDetail = e; error = say(e, $_('office.slides.convert_ask_failed')); } })
 			.finally(() => { if (alive) checking = false; });
 	});
 	onDestroy(() => { alive = false; abort.abort(); });
@@ -43,44 +45,44 @@
 		try {
 			current();
 			const extension = file.name.split('.').pop()?.toLowerCase();
-			if (!['pptx', 'odp'].includes(extension || '') || file.size > maxBytes) throw new Error(`Choose a PPTX or ODP under ${(maxBytes / (1024 * 1024)).toFixed(1)} MiB for this server. The original is retained.`);
+			if (!['pptx', 'odp'].includes(extension || '') || file.size > maxBytes) throw new Said($_('office.slides.convert_size', { values: { max: (maxBytes / (1024 * 1024)).toFixed(1) } }));
 			const bytes = new Uint8Array(await file.arrayBuffer()); current();
 			const result = await request<{ pdf: string; warnings: string[] }>(scope, '/conversion', {
 				extension, data: to64(bytes), consent: true
 			}, undefined, abort.signal);
 			current();
 			const pdf = from64(result.pdf);
-			if (pdf.byteLength > 12 * 1024 * 1024 || new TextDecoder().decode(pdf.subarray(0, 5)) !== '%PDF-') throw new Error('The converter returned an invalid PDF.');
+			if (pdf.byteLength > 12 * 1024 * 1024 || new TextDecoder().decode(pdf.subarray(0, 5)) !== '%PDF-') throw new Said($_('office.slides.convert_bad'));
 			const converted = new File([pdf as BlobPart], file.name.replace(/\.(pptx|odp)$/i, '.pdf'), { type: 'application/pdf' });
 			const warnings = Array.isArray(result.warnings) ? result.warnings.filter((text): text is string => typeof text === 'string').map(text => text.slice(0, 2000)).slice(0, 10) : [];
 			await onconverted(converted, warnings, file);
-		} catch (e) { if (alive && !abort.signal.aborted) { errorDetail = e; error = mine(e) ? (e as Error).message : "Couldn't convert this presentation"; } }
+		} catch (e) { if (alive && !abort.signal.aborted) { errorDetail = e; error = say(e, $_('office.slides.convert_failed')); } }
 		finally { if (alive) busy = false; }
 	}
 </script>
 
-<BaseModal isOpen={open} onClose={cancel} size="md" padded title="Convert a PowerPoint or OpenDocument presentation" note={file.name}>
+<BaseModal isOpen={open} onClose={cancel} size="md" padded title={$_('office.slides.convert_title')} note={file.name}>
 	<div class="present-dialog">
 		{#if checking}
-			<LoadLine label="Checking this server" />
-			<p class="present-dialog__truth" role="status">Checking whether this server can convert presentations. Nothing has been uploaded.</p>
+			<LoadLine label={$_('office.slides.convert_checking')} />
+			<p class="present-dialog__truth" role="status">{$_('office.slides.convert_checking_text')}</p>
 		{:else if !configured && !error}
-			<Notice tone="info" title="Conversion isn't set up on this server" text="Export a PDF from PowerPoint, Keynote or LibreOffice and open that in Present instead. Nothing was uploaded, and your file is unchanged." />
+			<Notice tone="info" title={$_('office.slides.convert_off')} text={$_('office.slides.convert_off_text')} />
 		{:else}
-			{#if error}<Notice title={error} text="Your file is unchanged on this device." error={errorDetail} />{/if}
+			{#if error}<Notice title={error} text={$_('office.slides.convert_kept')} error={errorDetail} />{/if}
 			{#if configured}
-				<p class="present-dialog__truth">Conversion uploads the entire original to this Wabi server and its operator-configured converter. It may contain speaker notes, hidden slides, embedded material or other private information. <strong>The server operator can read the uploaded original.</strong></p>
-				<p class="present-dialog__truth">The result is a static preview: no editable PowerPoint objects, animation, audio or video. Hidden slides and speaker-note pages are left out. Nothing is shared with a channel or an audience until you approve it separately.</p>
-				{#if busy}<p class="present-dialog__truth" role="status">Converting and preparing the static preview… Cancel discards the result; it cannot retract bytes already sent to the server.</p>{/if}
+				<p class="present-dialog__truth">{$_('office.slides.convert_goes')} <strong>{$_('office.slides.convert_reads')}</strong></p>
+				<p class="present-dialog__truth">{$_('office.slides.convert_result')}</p>
+				{#if busy}<p class="present-dialog__truth" role="status">{$_('office.slides.convert_busy')}</p>{/if}
 			{/if}
 		{/if}
 	</div>
 	<div slot="footer" class="w-dialog__foot">
 		{#if !checking && !configured}
-			<button type="button" class="w-btn w-btn--primary" onclick={cancel}>Close</button>
+			<button type="button" class="w-btn w-btn--primary" onclick={cancel}>{$_('common.close')}</button>
 		{:else}
-			<button type="button" class="w-btn w-btn--quiet" onclick={cancel}>Cancel conversion</button>
-			<button type="button" class="w-btn w-btn--primary" disabled={checking || busy || !configured} onclick={() => void convert()}>Upload original for static conversion</button>
+			<button type="button" class="w-btn w-btn--quiet" onclick={cancel}>{$_('common.cancel')}</button>
+			<button type="button" class="w-btn w-btn--primary" disabled={checking || busy || !configured} onclick={() => void convert()}>{$_('office.slides.convert_go')}</button>
 		{/if}
 	</div>
 </BaseModal>

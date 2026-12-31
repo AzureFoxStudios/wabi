@@ -1,4 +1,5 @@
 import type { AudienceSlide } from '../bridge';
+import { Told } from '../said';
 import {cleanDesign} from '../scene';
 
 export interface ApprovedEdition {
@@ -16,7 +17,7 @@ export function editionFingerprint(slides: AudienceSlide[], aspect: number): str
 
 export function prepareEdition(slides: AudienceSlide[], aspect: number, currentSlideId: string): ApprovedEdition {
     if (!Number.isFinite(aspect) || aspect < 0.5 || aspect > 3) throw new Error('Unsupported presentation aspect ratio.');
-    if (!slides.length || slides.length > 100) throw new Error('Publish between 1 and 100 visible slides.');
+    if (!slides.length || slides.length > 100) throw new Told('Publish between 1 and 100 visible slides.', 'office.slides.update_number', { max: 100 });
     if (new Set(slides.map(slide => slide.id)).size !== slides.length) throw new Error('Duplicate slide identity.');
     const fingerprint = editionFingerprint(slides, aspect);
     const copy = JSON.parse(fingerprint) as { slides: AudienceSlide[]; aspect: number };
@@ -25,6 +26,6 @@ export function prepareEdition(slides: AudienceSlide[], aspect: number, currentS
 }
 
 export function verifyEdition(approved: ApprovedEdition, slides: AudienceSlide[], aspect: number, destination: string): void {
-    if (approved.fingerprint !== editionFingerprint(slides, aspect)) throw new Error('The deck changed after this preview. Review the new version before updating the audience.');
-    if (!approved.slides.some(slide => slide.id === destination)) throw new Error('Choose a published destination slide. The previous slide was removed or hidden.');
+    if (approved.fingerprint !== editionFingerprint(slides, aspect)) throw new Told('The deck changed after this preview. Review the new version before updating the audience.', 'office.slides.update_changed');
+    if (!approved.slides.some(slide => slide.id === destination)) throw new Told('Choose a published destination slide. The previous slide was removed or hidden.', 'office.slides.update_gone');
 }

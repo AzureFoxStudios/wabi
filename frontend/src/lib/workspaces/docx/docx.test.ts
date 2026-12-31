@@ -152,8 +152,8 @@ test('a Word-style file: localized heading style, inherited style, numbering, fi
 	expect(md).toContain('line one  \nline two');
 	expect(md).toContain('inside a content control');
 	expect(md).toContain('| Head |  |\n| --- | --- |\n| a \\| b | c |');
-	expect(result.warnings).toContain('1 picture was not imported.');
-	expect(result.warnings).toContain('Comments were not imported.');
+	expect(result.warnings).toContainEqual({ key: 'office.words.left_pictures', values: { count: 1 } });
+	expect(result.warnings).toContainEqual({ key: 'office.words.left_comments' });
 });
 
 test('special characters in Word text cannot turn into Markdown or HTML', async () => {
@@ -175,5 +175,5 @@ test('hostile or broken files fail with a plain sentence', async () => {
 test('an empty document says so rather than importing nothing silently', async () => {
 	const result = await docxToMarkdown(await makeDocx({ 'word/document.xml': doc('') }));
 	expect(result.markdown).toBe('');
-	expect(result.warnings).toContain('No text was found in this document.');
+	expect(result.warnings).toContainEqual({ key: 'office.words.no_text' });
 });

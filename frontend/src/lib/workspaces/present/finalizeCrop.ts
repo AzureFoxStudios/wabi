@@ -1,3 +1,4 @@
+import { Told } from '../said';
 import { cleanSceneObject, type SceneObject } from '../scene';
 
 /** Replace the visible crop with new pixel data; CSS clipping alone is not redaction. */
@@ -11,7 +12,7 @@ export async function finalizeCrop(source: SceneObject, aspect: number, signal: 
     const canvas = document.createElement('canvas');
     try {
         image.src = object.image; await image.decode(); signal.throwIfAborted();
-        if (image.naturalWidth * image.naturalHeight > 32_000_000) throw new Error('Image dimensions exceed the crop limit.');
+        if (image.naturalWidth * image.naturalHeight > 32_000_000) throw new Told('Image dimensions exceed the crop limit.', 'office.slides.image_too_big');
         canvas.width = Math.max(1, Math.round(object.w * 1400));
         canvas.height = Math.max(1, Math.round(object.h * 1400 / aspect));
         const context = canvas.getContext('2d');
@@ -22,7 +23,7 @@ export async function finalizeCrop(source: SceneObject, aspect: number, signal: 
         signal.throwIfAborted();
         let result = canvas.toDataURL('image/png');
         if (result.length > 2 * 1024 * 1024) result = canvas.toDataURL('image/jpeg', .85);
-        if (result.length > 2 * 1024 * 1024) throw new Error('The finalized crop exceeds the image size limit. Use a smaller source image.');
+        if (result.length > 2 * 1024 * 1024) throw new Told('The finalized crop exceeds the image size limit. Use a smaller source image.', 'office.slides.image_too_big');
         return result;
     } finally {
         signal.removeEventListener('abort', cancel); image.src = ''; canvas.width = canvas.height = 1;

@@ -12,6 +12,7 @@
 -->
 <script lang="ts">
 	import type { AudienceSlide } from './bridge';
+	import { _ } from '$lib/i18n';
 	import SceneView from './SceneView.svelte';
 	let { slide, aspect = 16 / 9, blank = false }: { slide: AudienceSlide | null; aspect?: number; blank?: boolean } = $props();
 	const safeImage = $derived(slide?.image && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(slide.image) && slide.image.length <= 2 * 1024 * 1024 ? slide.image : null);
@@ -26,7 +27,7 @@
 	class:image-slide={slide?.layout === 'image'}
 	class:quote={slide?.layout === 'quote'}
 	style:aspect-ratio={ratio}
-	aria-label={blank ? 'Screen blanked by presenter' : slide?.title || 'Slide'}
+	aria-label={blank ? $_('office.slides.is_black') : slide?.title || $_('office.slides.slide')}
 >
 	{#if !blank && slide}
 		{#if slide.layout === 'canvas' && slide.design}
@@ -36,7 +37,7 @@
 				<h1>{slide.title}</h1>
 				{#if slide.body}<p>{slide.body}</p>{/if}
 			</div>
-			{#if safeImage}<img src={safeImage} alt={slide.title || 'Presentation image'} draggable="false" />{/if}
+			{#if safeImage}<img src={safeImage} alt={slide.title || $_('office.slides.image')} draggable="false" />{/if}
 		{/if}
 	{/if}
 </section>
