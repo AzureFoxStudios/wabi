@@ -181,8 +181,8 @@ try {
 	await other.waitForTimeout(400);
 	await picture(other, 'album-viewer');
 	await lid.click();
-	await album.locator('.stand > img').waitFor();
-	const after = await album.locator('.stand > img').boundingBox();
+	await album.locator('.stand img').waitFor();
+	const after = await album.locator('.stand img').boundingBox();
 	assert.ok(Math.abs(after.width - size.width) < 2 && Math.abs(after.height - size.height) < 2, 'nothing moves when the cover comes off');
 	await other.keyboard.press('Escape');
 	await album.waitFor({ state: 'hidden' });

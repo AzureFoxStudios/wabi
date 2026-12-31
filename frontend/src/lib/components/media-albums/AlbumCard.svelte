@@ -2,7 +2,7 @@
 	import { _, dateLocale } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
 	import SpoilerCover from '../ui/SpoilerCover.svelte';
-	import { formatTimestamp, isVideoAlbumItem, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
+	import { formatTimestamp, isVideoAlbumItem, listedAlbumPicture, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
 	import type { MediaAlbum, MediaAlbumItem } from '$lib/api';
 
 	export let album: MediaAlbum;
@@ -31,7 +31,7 @@
 					{#if isVideoAlbumItem(item)}
 						<video muted playsinline preload="metadata"><source src={resolveAlbumAssetUrl(item.attachmentUrl)} type={item.attachmentMime || undefined} /></video>
 					{:else}
-						<img src={resolveAlbumAssetUrl(item.attachmentUrl)} alt="" loading="lazy" decoding="async" />
+						<img src={listedAlbumPicture(item)} alt="" loading="lazy" decoding="async" />
 					{/if}
 				</SpoilerCover>
 			</button>

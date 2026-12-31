@@ -5,9 +5,13 @@
 	import ContextMenu, { type MenuAnchor, type MenuEntry } from '../context-menu/ContextMenu.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Menu from '../ui/Menu.svelte';
+	import PhotoInSteps from '../ui/PhotoInSteps.svelte';
+	import PhotoProgress from '../ui/PhotoProgress.svelte';
+	import ZoomButtons from '../ui/ZoomButtons.svelte';
+	import { createPictureZoom } from '$lib/zoom/pictureZoom';
 	import SpoilerCover from '../ui/SpoilerCover.svelte';
 	import type { MediaAlbumItem } from '$lib/api';
-	import { isVideoAlbumItem, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
+	import { isVideoAlbumItem, listedAlbumPicture, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
 
 	export let albumName = '';
 	export let items: MediaAlbumItem[] = [];
@@ -27,6 +31,10 @@
 
 	$: item = items[index];
 	$: hidden = covered(item);
+	const zoom = createPictureZoom();
+	$: canZoom = !hidden && !isVideoAlbumItem(item);
+	/** How far the picture itself is, behind its small copy. */
+	let stage: 'coming' | 'here' | 'failed' = 'coming';
 
 	/** A right-click on the open item: the menu of the three dots, where the pointer is. */
 	let menu: { id: number; x: number; y: number; under: MenuAnchor | null } | null = null;
@@ -46,6 +54,7 @@
 	function handleKeydown(event: KeyboardEvent): void {
 		const at = event.target instanceof HTMLElement && event.target !== document.body ? event.target : null;
 		if (event.defaultPrevented || isConfirmOpen() || (at && (!at.closest('.viewer') || at.closest('video')))) return;
+		if (canZoom && zoom.key(event)) return event.preventDefault();
 		if (event.key === 'ArrowLeft') step(-1);
 		if (event.key === 'ArrowRight') step(1);
 	}
@@ -64,7 +73,7 @@
 	{#if isVideoAlbumItem(one)}
 		<video muted playsinline preload="metadata"><source src={resolveAlbumAssetUrl(one.attachmentUrl)} type={one.attachmentMime || undefined} /></video>
 	{:else}
-		<img src={resolveAlbumAssetUrl(one.attachmentUrl)} alt="" loading="lazy" decoding="async" />
+		<img src={listedAlbumPicture(one)} alt="" loading="lazy" decoding="async" />
 	{/if}
 {/snippet}
 
@@ -74,21 +83,23 @@
 	onclose={onClose}
 >
 	{#snippet actions()}
+		{#if canZoom}<ZoomButtons {zoom} />{/if}
 		{#if onAddMedia}<button type="button" class="w-btn w-btn--quiet" on:click={onAddMedia}>{$_('chat.compose.add_media')}</button>{/if}
 		<Menu label={$_('messages.viewer.more_actions')} triggerLabel={$_('messages.viewer.more_actions')} align="end" items={itemActions(item)}><Icon name="more" /></Menu>
 	{/snippet}
 
 	<div class="album">
-		<div class="stand" role="group" on:contextmenu|preventDefault={openMenu}>
+		<div class="stand" use:zoom.frame role="group" on:contextmenu|preventDefault={openMenu}>
 			{#key item.id}
 				{#if hidden}
 					<button type="button" class="lid" aria-label={$_('gallery.show_spoiler')} on:click={() => onUncover(item)}><SpoilerCover on hug>{@render picture(item)}</SpoilerCover></button>
 				{:else if isVideoAlbumItem(item)}
 					<video controls autoplay playsinline preload="metadata"><source src={resolveAlbumAssetUrl(item.attachmentUrl)} type={item.attachmentMime || undefined} /><track kind="captions" /></video>
 				{:else}
-					<img src={resolveAlbumAssetUrl(item.attachmentUrl)} alt={item.attachmentName} />
+					<div use:zoom.picture={item.id}><PhotoInSteps small={listedAlbumPicture(item)} full={resolveAlbumAssetUrl(item.attachmentUrl)} alt={item.attachmentName} bind:stage /></div>
 				{/if}
 			{/key}
+			{#if canZoom}<PhotoProgress bind:stage />{/if}
 			{#if items.length > 1}
 				<button type="button" class="w-ibtn step step--back" on:click={() => step(-1)} aria-label={$_('album_viewer.prev_aria')} title={$_('album_viewer.prev_aria')}><Icon name="chevLeft" /></button>
 				<button type="button" class="w-ibtn step step--on" on:click={() => step(1)} aria-label={$_('album_viewer.next_aria')} title={$_('album_viewer.next_aria')}><Icon name="chevRight" /></button>
@@ -123,6 +134,8 @@
 	.album { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 12px; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 	.stand { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; container-type: size; }
 	.stand :is(img, video) { display: block; max-width: 100cqw; max-height: 100cqh; object-fit: contain; }
+	/* Closer than the frame is wide: it stays off the words and the strip below. */
+	.stand:global([data-close-up]) { overflow: hidden; cursor: grab; }
 	.lid { max-width: 100%; max-height: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
 	.step { position: absolute; top: 50%; width: 44px; height: 44px; border: var(--w-bw) solid var(--w-line-strong); background: var(--w-bg); translate: 0 -50%; }
 	.step--back { left: 0; }
