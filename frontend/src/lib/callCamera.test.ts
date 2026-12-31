@@ -1,7 +1,7 @@
 /** Another camera in the middle of a call: the other side of a phone, or one from the list. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, cameras, connect, lose, settle, tracks, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureTrack, cameras, connect, lose, settle, tracks, type FixtureSocket } from '../../test/callCoreFixture';
 import { picturesOverTheServer } from '../../test/picturesOverTheServer';
 import en from './i18n/locales/en.json';
 
@@ -272,6 +272,21 @@ describe('a group call, whose pictures go over the server, and to some over a co
 		void calling.toggleVideo(socket as never);
 		await settle();
 		expect([on(), get(calling.isVideoOff)]).toEqual([['Front', 'Front'], false]);
+	});
+
+	test('Ann is shown over her own connection only while it stands: before and after that, her picture comes over the server', async () => {
+		await end();
+		await groupCall();
+		await annComes();
+		const hers = FixturePeer.all.at(-1)!, camera = new FixtureTrack('video');
+		(hers as unknown as RTCPeerConnection).ontrack!({ track: camera, streams: [new MediaStream([camera as never])] } as never);
+		const shown = () => get(calling.activeCalls).map(({ isVideoEnabled }) => isVideoEnabled);
+		expect(shown()).toEqual([false]);
+		hers.becomes('connected');
+		expect(shown()).toEqual([true]);
+		hers.becomes('failed');
+		expect(shown()).toEqual([false]);
+		camera.stop(); // it is Ann's, and must not count as one of this device
 	});
 
 	test('who came while the camera was off gets it over the server only', async () => {

@@ -935,6 +935,7 @@ function createPeerConnection(
 	pc.onconnectionstatechange = () => {
 		if (peerConnections.get(key) !== state) return;
 		console.log(`[WebRTC] Connection state for ${key}: ${pc.connectionState}`);
+		showGroupCamera(state);
 
 		switch (pc.connectionState) {
 			case 'connected':
@@ -1511,9 +1512,22 @@ function sayWhatIsHeldBack(state: PeerConnectionState, socket: Socket, more: boo
 	void workOn(key, state, () => tellPeer(key, state, socket)).catch(error => console.warn('[WebRTC] Could not say why the picture is off:', error));
 }
 
-/** The other side said its camera is off; the lane for its picture stays open. */
+/**
+ * Nothing to see from this connection. The other side said its camera is off, while the lane for its picture stays open.
+ * Or it is one inside a group and does not stand: then the picture that comes over the server is shown, not a black or an old one.
+ */
 function remoteCameraOff(userId: string): boolean {
-	return peerConnections.get(getConnectionKey(userId, 'call'))?.remoteCamera === false;
+	const state = peerConnections.get(getConnectionKey(userId, 'call'));
+	return state?.remoteCamera === false || Boolean(state?.channelId && state.pc.connectionState !== 'connected');
+}
+
+/** A connection inside a group stands now, or no longer does. */
+function showGroupCamera({ type, channelId, targetId }: PeerConnectionState): void {
+	if (type !== 'call' || !channelId) return;
+	activeCalls.update(calls => calls.map(call => {
+		const camera = call.stream.getVideoTracks()[0];
+		return call.userId === targetId ? { ...call, isVideoEnabled: Boolean(camera?.enabled && !camera.muted) && !remoteCameraOff(targetId) } : call;
+	}));
 }
 
 /** After a description from the other side: show the picture, or take it away, and say why when its line is too weak for it. */
@@ -1523,8 +1537,9 @@ function showRemoteCamera(userId: string): void {
 	const held = (one: PictureKind) => state.remoteHeldBack?.includes(one);
 	tellTrouble(state, `${userId}:camera`, said && held('camera') ? 'off' : null);
 	tellTrouble(state, `${userId}:screen`, held('screen') ? 'still' : null); // its last picture stays
-	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isVideoEnabled !== said
-		? { ...call, isVideoEnabled: said && call.stream.getVideoTracks().length > 0 } : call));
+	const shows = !remoteCameraOff(userId);
+	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isVideoEnabled !== shows
+		? { ...call, isVideoEnabled: shows && call.stream.getVideoTracks().length > 0 } : call));
 }
 
 function addRemoteCallStream(userId: string, username: string, stream: MediaStream): void {
