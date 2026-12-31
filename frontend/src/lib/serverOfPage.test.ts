@@ -169,6 +169,54 @@ test('somebody who is asked about unsaved things and stays is not moved by a lat
 	expect((await reload()).resolveServerUrl().url).toBe('https://b.test');
 });
 
+test('a page that is still loading goes without a word, and gets there all the same', async () => {
+	const { document } = globalThis;
+	const loading = (readyState: string) => { Object.assign(globalThis, { document: { readyState } }); };
+	/** A reload as the browser does it then: no `pagehide`. */
+	const breakOff = async () => { await ask(false); listeners.clear(); return load(); };
+	try {
+		withEvents();
+		choose('https://a.test');
+		loading('interactive');
+		const first = await newWindow();
+		first.goToServerOnLoad('https://b.test');
+		expect(first.resolveServerUrl().url).toBe('https://a.test');
+		// Its community moves meanwhile. They still get where they wanted to go.
+		first.moveToServerAddress('https://a-two.test');
+		const second = await breakOff();
+		expect([second.resolveServerUrl().url, kept.get(NEXT)]).toEqual(['https://b.test', 'https://b.test']);
+		// A link brings only this window somewhere.
+		withEvents();
+		second.goToServerOnLoad('https://a.test', true);
+		const third = await breakOff();
+		expect([third.resolveServerUrl().url, kept.get(NEXT)]).toEqual(['https://a.test', 'https://b.test']);
+		// Whoever stays is where they were, and so is a new window.
+		withEvents();
+		const stays = await load();
+		stays.goToServerOnLoad('https://c.test');
+		await ask(true);
+		const still = await breakOff();
+		expect([still.resolveServerUrl().url, kept.get(NEXT)]).toEqual(['https://a.test', 'https://b.test']);
+		// The page has loaded before the next one came: from then on it is written down when it goes.
+		withEvents();
+		const slow = await load();
+		slow.goToServerOnLoad('https://c.test');
+		loading('complete');
+		fire('load');
+		expect([ofWindow.get('wabi.serverUrlOfTab'), kept.get(NEXT)]).toEqual(['https://a.test', 'https://b.test']);
+		expect([(await reload()).resolveServerUrl().url, kept.get(NEXT)]).toEqual(['https://c.test', 'https://c.test']);
+		// Where another window went in the meantime stands.
+		withEvents();
+		loading('interactive');
+		const late = await load();
+		late.goToServerOnLoad('https://d.test');
+		choose('https://e.test');
+		await ask(true);
+		await breakOff();
+		expect(kept.get(NEXT)).toBe('https://e.test');
+	} finally { Object.assign(globalThis, { document }); }
+});
+
 test('without storage a window still stays where it is', async () => {
 	const { sessionStorage } = globalThis;
 	Object.assign(globalThis, { sessionStorage: { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); } } });

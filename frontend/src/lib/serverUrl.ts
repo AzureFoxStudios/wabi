@@ -165,9 +165,43 @@ let nextLoad: { url: string; remember: boolean | null } | null = null;
 let asked = false;
 
 function plan(next: typeof nextLoad): void {
+	takeBack();
 	nextLoad = next;
 	asked = false;
 	leavingFor.set(next?.url ?? null);
+	writeAhead();
+}
+
+function writeDown(next: NonNullable<typeof nextLoad>): void {
+	if (next.remember !== null) startNewWindowsOn(next.url, next.remember);
+	keepForReload(next.url);
+}
+
+/** Undoes `writeAhead`. */
+let takeBack = (): void => {};
+
+/**
+ * A page that is still loading, for example a picture on a bad line, goes without `pagehide`. So the
+ * plan is written down at once, and taken back when the page has loaded after all or somebody stays.
+ */
+function writeAhead(): void {
+	if (!nextLoad || !['loading', 'interactive'].includes(globalThis.document?.readyState)) return;
+	const { url, remember } = nextLoad;
+	const shared = Object.values(NEXT_WINDOW);
+	let before: (string | null)[] = [];
+	try { before = shared.map((key) => localStorage.getItem(key)); } catch { /* nothing kept, nothing to put back */ }
+	writeDown(nextLoad);
+	takeBack = () => {
+		takeBack = () => {};
+		keepForReload(chosenHere);
+		try {
+			// Another window may have gone somewhere since. That stands.
+			if (remember === null || localStorage.getItem(NEXT_WINDOW.url) !== (remember ? url : null)) return;
+			before.forEach((value, index) => { if (value === null) localStorage.removeItem(shared[index]); else localStorage.setItem(shared[index], value); });
+		} catch {
+			// Then new windows start where this one wanted to go.
+		}
+	};
 }
 
 /**
@@ -187,10 +221,10 @@ if (browser) {
 		else if (nextLoad) setTimeout(() => { asked = nextLoad !== null && (event.defaultPrevented || Boolean(event.returnValue)); });
 	});
 	window.addEventListener?.('pagehide', () => {
-		if (!nextLoad) return;
-		if (nextLoad.remember !== null) startNewWindowsOn(nextLoad.url, nextLoad.remember);
-		keepForReload(nextLoad.url);
+		if (nextLoad) writeDown(nextLoad);
 	});
+	// From now on the page says when it goes.
+	window.addEventListener?.('load', () => takeBack());
 	// The way back can show this very page again. It is still on its own server.
 	window.addEventListener?.('pageshow', (event) => {
 		if (!event.persisted) return;
@@ -223,8 +257,10 @@ export function moveToServerAddress(url: string): void {
 	const normalized = normalizeServerUrl(url);
 	if (!browser || !normalized) return;
 	// Somebody who is on the way to another server still gets there: that is written down after this.
+	takeBack();
 	if (serverIsThisWindowsOnly()) useServerInThisTab(normalized);
 	else moveTo(normalized, getConfiguredServerRememberPreference());
+	writeAhead();
 }
 
 function moveTo(url: string, remember: boolean): void {

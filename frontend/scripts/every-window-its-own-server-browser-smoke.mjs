@@ -29,9 +29,8 @@ try {
 	}
 	assert.deepEqual([harbour.roomId, harbour.owner.id], [attic.roomId, attic.owner.id], 'the same numbers on both servers');
 
-	const context = await app.device({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
-	// "Stay signed in" on both, as every window of this browser finds it.
-	await context.addInitScript((places) => {
+	/** "Stay signed in" on both servers, as every window of a browser finds it. New windows start on `start`. */
+	const signedInOn = (context, start) => context.addInitScript(({ places, start }) => {
 		if (location.protocol === 'about:' || localStorage.getItem('fixture-seeded')) return;
 		localStorage.setItem('fixture-seeded', '1');
 		localStorage.setItem('wabi_has_logged_in', 'true');
@@ -43,10 +42,12 @@ try {
 			localStorage.setItem(`wabi_username:${scope}`, owner.name);
 			localStorage.setItem(`wabi_db_user_id:${scope}`, String(owner.id));
 		}
-		localStorage.setItem('wabi.serverUrl', places[0].origin);
+		localStorage.setItem('wabi.serverUrl', start);
 		localStorage.setItem('wabi.serverUrlRemember', 'true');
 		localStorage.setItem('wabi.serverUrlCachedAt', String(Date.now()));
-	}, places.map(({ origin, owner }) => ({ origin, owner })));
+	}, { places: places.map(({ origin, owner }) => ({ origin, owner })), start: start.origin });
+	const context = await app.device({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+	await signedInOn(context, harbour);
 
 	/** What a window sent to the server it is not on, apart from questions it may ask with that server's own key. */
 	const strays = [], foreignKeys = [];
@@ -113,6 +114,17 @@ try {
 			for (const page of [first, second]) await page.unrouteAll({ behavior: 'ignoreErrors' });
 		}
 	};
+
+	const serverOf = (page) => page.evaluate(async () => (await import('/src/lib/serverUrl.ts')).getServerUrl());
+	/** Every page this window opens has a picture that never arrives, so none of them finishes loading. Returns how many it opened. */
+	async function onABadLine(page) {
+		let pages = 0;
+		page.setDefaultTimeout(20_000);
+		page.on('request', (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) pages += 1; });
+		await page.route('**/never-arrives.png', () => {});
+		await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.body.append(Object.assign(new Image(), { src: '/never-arrives.png', width: 1, height: 1 }))));
+		return () => pages;
+	}
 
 	const first = await windowOn(harbour);
 	const second = await windowOn(harbour);
@@ -205,6 +217,40 @@ try {
 		await sees(second, attic);
 		await online(second);
 		assert.equal(await second.evaluate(async () => (await import('/src/lib/serverUrl.ts')).getServerUrl()), attic.origin);
+	});
+
+	await step('a switch counts while a picture of the page never arrives', async () => {
+		const page = await context.newPage();
+		await onABadLine(page);
+		await page.goto(app.address, { waitUntil: 'commit' });
+		await sees(page, attic);
+		for (const place of places) {
+			await page.locator(`.server-pill[aria-label^="${place.name}"]`).click({ noWaitAfter: true });
+			await sees(page, place);
+			assert.equal(await page.evaluate(() => document.readyState), 'interactive', 'the page never finished loading');
+			assert.equal(await serverOf(page), place.origin);
+		}
+		await page.close();
+	});
+
+	await step('a copied link opens on its own server after one more load, also while a picture never arrives', async () => {
+		const { body: forum } = await harbour.api('/channels', { token: harbour.owner.token, body: { name: 'logbook', channel_type: 'forum' } });
+		const { status, body: thread } = await harbour.api(`/forum/${forum.id}/threads`, { token: harbour.owner.token, body: { title: 'Low tide at noon', body: 'Mind the rocks.', tags: [] } });
+		assert.ok(status < 300, `the post was made: ${status}`);
+		const visitor = await app.device({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+		await signedInOn(visitor, attic);
+		// The page as its own server hands it out, with this code.
+		await visitor.route((url) => url.origin === harbour.origin && !/^\/(api|socket\.io|uploads)\//.test(url.pathname) && !url.pathname.endsWith('never-arrives.png'), async (route) => {
+			const url = new URL(route.request().url());
+			await route.fulfill({ response: await route.fetch({ url: app.address + url.pathname + url.search }) }).catch(() => {});
+		});
+		const page = await visitor.newPage();
+		const pages = await onABadLine(page);
+		await page.goto(`${harbour.origin}/c/${forum.id}?ref=${encodeURIComponent(`forum_post:${thread.id}`)}`, { waitUntil: 'commit' });
+		await page.getByText('Mind the rocks.').first().waitFor({ timeout: 90_000 });
+		assert.equal(await page.evaluate(() => document.readyState), 'interactive', 'the page never finished loading');
+		assert.deepEqual([await serverOf(page), pages()], [harbour.origin, 2]);
+		await visitor.close();
 	});
 
 	await step('a setting is saved on the server it was made for', async () => {
