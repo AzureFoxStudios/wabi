@@ -7,13 +7,13 @@
 	import type { Message, MessageEntity } from '$lib/socket';
 	import { parseMessage } from '$lib/markdown';
 	import { quotedWords } from '$lib/messageQuote';
-	import { dressCovers, pieceKey } from '$lib/hiddenWords';
+	import { coverName, dressCovers, pieceKey } from '$lib/hiddenWords';
 	import { activeServerUnspoilAll } from '$lib/serverSettings';
 	import { isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
 	import { currentUser } from '$lib/presenceIdentity';
 	import { openPostInReader, type PostPicture } from '$lib/posts/openPost';
-	import { countEntries, groupEntries, placePictures, readPost, type PostBlock } from '$lib/posts/postParts';
+	import { countEntries, groupEntries, placePictures, readPost, type PostBlock, type PostEntry } from '$lib/posts/postParts';
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
 	import { createLongMessageExcerpt, getLongMessageStats, LONG_MESSAGE_READER_THRESHOLD } from './longMessagePreview';
 
@@ -46,16 +46,29 @@
 	const minutes = $derived(getLongMessageStats(text).readMinutes);
 
 	const reader = $derived($currentUser?.username);
+	/** Where each line with a label begins: two of them may say the same. */
+	const starts = $derived.by(() => {
+		const found = new Map<PostEntry, number>();
+		let from = 0;
+		for (const block of [post.lead, ...post.sections.map((section) => section.blocks)].flat()) {
+			for (const part of block.kind === 'entries' ? block.entries : [block]) {
+				const at = text.indexOf(part.text, from);
+				if (at < 0) continue;
+				if ('label' in part) found.set(part, at);
+				from = at + part.text.length;
+			}
+		}
+		return found;
+	});
 	/** What was picked in the message, for one part of its words: a chip knows its place by counting. */
-	function chipsIn(part: string): MessageEntity[] {
-		const from = text.indexOf(part);
+	function chipsIn(part: string, from = text.indexOf(part)): MessageEntity[] {
 		const chips = from < 0 ? [] : (message.entities ?? []).filter((chip) => chip.start >= from && chip.end <= from + part.length);
 		return chips.map((chip) => ({ ...chip, start: chip.start - from, end: chip.end - from }));
 	}
 	/** One part of the words. `place` tells its hidden words from those of the other parts. */
-	function html(part: string, place: string): string {
-		const key = `${message.id}/${place}`;
-		return dressCovers(parseMessage(part, chipsIn(part), { reader }), key,
+	function html(part: string, place: string, from?: number): string {
+		const key = coverName(`${message.id}/${place}`, part);
+		return dressCovers(parseMessage(part, chipsIn(part, from), { reader }), key,
 			(piece) => ($activeServerUnspoilAll ? 'shown' : $isCovered(pieceKey(key, piece), true) ? 'closed' : 'open'), $_('gallery.show_spoiler'));
 	}
 	const enlarge = (picture: PostPicture) => onEnlarge(picture.url, pictures.length > 1 ? pictures.map((one) => one.url) : undefined);
@@ -80,7 +93,7 @@
 				<li>
 					{#if picture}{@render key(picture, 'tile', quotedWords(entry.label))}{/if}
 					<strong>{quotedWords(entry.label)}</strong>
-					<div class="markdown-content">{@html html(entry.text, `t${index}`)}</div>
+					<div class="markdown-content">{@html html(entry.text, `t${index}`, starts.get(entry))}</div>
 				</li>
 			{/each}
 		</ul>
@@ -88,7 +101,7 @@
 	{#if rows.length}
 		<dl>
 			{#each rows as row, index (index)}
-				<div><dt>{quotedWords(row.label)}</dt><dd>{#each row.entries as entry, at (entry)}<div class="markdown-content">{@html html(entry.text, `r${index}.${at}`)}</div>{/each}</dd></div>
+				<div><dt>{quotedWords(row.label)}</dt><dd>{#each row.entries as entry, at (entry)}<div class="markdown-content">{@html html(entry.text, `r${index}.${at}`, starts.get(entry))}</div>{/each}</dd></div>
 			{/each}
 		</dl>
 	{/if}

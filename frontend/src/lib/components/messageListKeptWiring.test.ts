@@ -111,3 +111,8 @@ describe('the rest of the kept-content plumbing', () => {
 		expect(read('./ReaderTabImpl.svelte')).toContain('{ remoteMedia: $readerSelection.remoteMedia !== false }');
 	});
 });
+
+test('a quote that is copied from a message under a cover keeps one', () => {
+	expect(functionSource('handleCopyQuote')).toContain('text: quoteSource(contextMenuMessage)');
+	expect(source).toMatch(/const quoteSource = [^\n]*staysSpoiler\(message\) \? coverLines\(/);
+});

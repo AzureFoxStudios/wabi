@@ -60,6 +60,7 @@
 	import { authorOf } from './message/streamPeople';
 	import { getUserByUsername, userLookup } from '$lib/userLookupStore';
 	import { coverAgain, uncover } from '$lib/spoilers';
+	import { coverLines } from '$lib/hiddenWords';
 	import { inFewWords } from '$lib/inFewWords';
 	import { longpress } from '$lib/actions/longpress';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
@@ -985,6 +986,9 @@
 		return decryptAttachmentBlob(channelId, new Blob([await blob.arrayBuffer()]), encryption);
 	}
 
+	/** The words of a message for a quote. What the whole message covered keeps a cover where the quote is put. */
+	const quoteSource = (message: Message): string => (staysSpoiler(message) ? coverLines(getQuoteSourceText(message)) : getQuoteSourceText(message));
+
 	function getQuoteSourceText(message: Message): string {
 		if (message.text?.trim()) return message.text.trim();
 		if (message.type === 'gif' && message.gifUrl) return `[GIF] ${message.gifUrl}`;
@@ -1152,7 +1156,7 @@
 		const quoteText = formatCustomQuote(
 			{
 				user: contextMenuMessage.user,
-				text: getQuoteSourceText(contextMenuMessage),
+				text: quoteSource(contextMenuMessage),
 				timestamp: contextMenuMessage.timestamp,
 				channel: activeChannel?.name || activeChannelId,
 				messageId: contextMenuMessage.id

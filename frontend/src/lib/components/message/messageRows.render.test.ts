@@ -56,6 +56,38 @@ describe('a .blend file is a file like any other', () => {
 	});
 });
 
+describe('a covered picture', () => {
+	const sealed = { fileUrl: '/uploads/9.bin', fileName: 'who-did-it.png', fileSize: 1, attachmentEncryption: { scheme: 'dm-e2ee-v1', iv: 'x', epoch: 1 } };
+	const picture = { fileUrl: '/uploads/1.png', fileName: 'who-did-it.png', fileSize: 1 }, other = { fileUrl: '/uploads/2.png', fileName: 'lake.png', fileSize: 1 };
+	const film = { fileUrl: '/uploads/3.mp4', fileName: 'who-did-it.mp4', fileSize: 1 };
+
+	test('says no name anywhere until somebody opens it, and then only its own', async () => {
+		const { uncover } = await import('$lib/spoilers');
+		const messages = [{ ...picture }, { files: [picture, other] }, { ...film }, { files: [film, other] }, { ...sealed }];
+		for (const [at, files] of messages.entries()) {
+			const message = { id: `covered-${at}`, type: 'file', isSpoiler: true, ...files };
+			const closed = row(message);
+			expect({ at, name: /who-did-it|lake/.exec(closed)?.[0] }).toEqual({ at, name: undefined });
+			// An encrypted one is not there yet. What stands in its place says no name either.
+			if (at === 4) continue;
+			if (at < 2) expect(closed).toContain('alt="Spoiler"');
+			uncover(/data-covers="([^"]*)"/.exec(closed)![1]);
+			const open = row(message);
+			expect(open).toContain('spoiler revealed');
+			expect(open.includes('lake')).toBe(false);
+			if (at !== 3) expect(open).toContain('who-did-it');
+			expect(row({ ...message, isSpoiler: false })).toContain(at === 3 ? 'lake' : 'who-did-it');
+		}
+	});
+
+	test('an emoji that is a message waits with its name too', () => {
+		const emoji = { type: 'emoji', emojiName: 'butler', emojiUrl: '/uploads/b.png' };
+		expect(row(emoji)).toContain('alt="butler"');
+		expect(row(emoji, SPOILER_ROOM)).not.toContain('butler');
+		expect(row(emoji, SPOILER_ROOM)).toContain('alt="Spoiler"');
+	});
+});
+
 describe('a spoiler room covers every message', () => {
 	const covered = (tag: string) => tag.includes('data-spoiler="true"') && tag.includes('spoiler');
 

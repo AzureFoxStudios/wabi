@@ -16,8 +16,9 @@ class Node_ { attributes: Record<string, string> = {}; inside: (Node_ | string)[
 	setAttributeNS(_space: string, name: string, value: string) { this.attributes[name] = value; } getAttributeNS(_space: string, name: string) { return this.attributes[name] ?? null; }
 	get innerHTML() { return this.inside.join(''); } set innerHTML(_markup: string) {} get outerHTML() { return ''; }
 	toString() { return `<${this.localName}${Object.entries(this.attributes).map(([name, value]) => ` ${name}="${value}"`).join('')}>${this.inside.join('')}`; }
+	get textContent(): string { return this.inside.map((one) => (typeof one === 'string' ? one : one.textContent)).join(''); } after(text: string) { box.inside.splice(box.inside.indexOf(this) + 1, 0, text); }
 	append(parts: (Node_ | string)[]) { this.inside.push(...parts); } remove() { box.inside = box.inside.filter((one) => one !== this); }
-	querySelectorAll(what: string) { return this.inside.filter((one): one is Node_ => typeof one !== 'string' && (what === '*' || (what === CLOSED && one.attributes['data-spoiler'] === 'true'))); } }
+	querySelectorAll(what: string) { return this.inside.filter((one): one is Node_ => typeof one !== 'string' && (what === '*' || (what === CLOSED && one.attributes['data-spoiler'] === 'true') || what.split(', ').includes(one.localName))); } }
 /** Where a copy is put together, what somebody marked for it, and what the page listens for. */
 let box: Node_, marked: { rangeCount: number; isCollapsed: boolean; getRangeAt: () => { cloneContents: () => (Node_ | string)[] }; toString: () => string };
 const heard: Record<string, (event: object) => void> = {};
@@ -101,14 +102,15 @@ test('every way out of the page adds the key at the door and takes it off elsewh
 });
 
 test('words that nobody opened stay out of a copy that is made here, as they do when the browser makes it', () => {
-	const picture = new Node_('img'), cover = new Node_('span');
+	const picture = new Node_('img'), cover = new Node_('span'), line = new Node_('p');
+	line.append(['the lake']);
 	picture.setAttribute('src', `${DOOR}/a.png`);
 	cover.setAttribute('data-spoiler', 'true');
 	cover.append(['the butler']);
-	marked = { rangeCount: 1, isCollapsed: false, getRangeAt: () => ({ cloneContents: () => [picture, 'it was ', cover, ' in the end'] }), toString: () => 'it was  in the end' };
+	marked = { rangeCount: 1, isCollapsed: false, getRangeAt: () => ({ cloneContents: () => [picture, line, 'it was ', cover, ' in the end'] }), toString: () => 'the lake\nit was the butler in the end' };
 	const copied: Record<string, string> = {};
 	heard.copy({ clipboardData: { setData: (kind: string, words: string) => { copied[kind] = words; } }, preventDefault() {} });
-	expect(copied).toEqual({ 'text/html': `<img src="${DOOR}/a.png">it was  in the end`, 'text/plain': 'it was  in the end' });
+	expect(copied).toEqual({ 'text/html': `<img src="${DOOR}/a.png"><p>the lakeit was  in the end`, 'text/plain': 'the lake\nit was  in the end' });
 });
 
 test('nothing is sent to an old address of a tunnel, until somebody chooses it for a server', async () => {

@@ -38,6 +38,8 @@ function message(text: string, more: Record<string, unknown> = {}) {
 	};
 }
 const cards = (html: string) => html.split('data-link-preview').length - 1;
+/** The name of a cover, as a press on it hands it over. */
+const keyOf = (html: string, piece = 0): string => [...html.matchAll(/data-covers="([^"]*)"/g)][piece][1];
 /** Covers that can be pressed. */
 const buttons = (html: string) => (html.match(/data-covers="[^>]*role="button"/g) ?? []).length;
 
@@ -45,21 +47,22 @@ afterEach(() => { setServerUnspoilAll(false); setServerSpoilAll(false); });
 
 test('a link in hidden words shows its card once they are open, and not before', () => {
 	for (const more of [{}, { type: 'gif', gifUrl: '/uploads/a.gif' }, { type: 'file', fileUrl: '/uploads/a.png', fileName: 'a.png', fileSize: 1 }]) {
-		const { id, draw } = message(`it ends ||like ${LINK} says||`, more);
+		const { draw } = message(`it ends ||like ${LINK} says||`, more);
+		const key = keyOf(draw());
 		expect(cards(draw())).toBe(0);
 		expect(buttons(draw())).toBe(1);
-		uncover(`${id}/0`);
+		uncover(key);
 		expect(cards(draw())).toBe(1);
 		expect(draw()).toContain('class="spoiler revealed"');
-		coverAgain(`${id}/0`);
+		coverAgain(key);
 		expect(cards(draw())).toBe(0);
 	}
 });
 
 test('each piece opens on its own, and a link beside them keeps its card', () => {
-	const { id, draw } = message(`||one ${LINK}/1|| and ${LINK}/2 and ||three ${LINK}/3||`);
+	const { draw } = message(`||one ${LINK}/1|| and ${LINK}/2 and ||three ${LINK}/3||`);
 	expect(cards(draw())).toBe(1);
-	uncover(`${id}/1`);
+	uncover(keyOf(draw(), 1));
 	expect(cards(draw())).toBe(2);
 	expect(draw()).not.toContain(`data-link-preview="${LINK}/1"`);
 });
@@ -68,12 +71,12 @@ test('the card of a linked page and of code waits too', () => {
 	const entities = [{ kind: 'wiki_page', targetId: 'p1', label: 'Who did it', previewTitle: 'Who did it', start: 9, end: 12 }];
 	const page = message('it was ||who|| there', { entities });
 	expect(page.draw()).not.toContain('class="unfurl');
-	uncover(`${page.id}/0`);
+	uncover(keyOf(page.draw()));
 	expect(page.draw()).toContain('class="unfurl');
 	const project = { id: 'pro', type: 'lore', name: 'pro' };
 	const code = message('see ||^c/src/app.ts||');
 	expect(code.draw(project)).not.toContain('class="chat-citation-list');
-	uncover(`${code.id}/0`);
+	uncover(keyOf(code.draw(project)));
 	expect(code.draw(project)).toContain('class="chat-citation-list');
 });
 
@@ -93,10 +96,10 @@ test('a hidden block of code is one cover, wherever it begins, and keeps the car
 	const code = `\`\`\`\nthe butler, see ${LINK}\n\`\`\``;
 	const texts = [`- **Rose**: ||${code}||\n- **Lamp**: walked on`, `> Rose: ||${code}||\n\nwalked on`, `| a | b |\n|---|---|\n| ||${code}|| | walked on |`, `<p>||${code}||</p>\n\nwalked on`, `||${code.slice(0, -4)}||\nwalked on`];
 	for (const text of texts) {
-		const { id, draw } = message(text);
+		const { draw } = message(text);
 		const readable = draw().replace(/<span class="spoiler".*?<\/span>/gs, '');
 		expect({ text, covers: buttons(draw()), cards: cards(draw()), left: /butler|\|\||```|wabi-hidden/.exec(readable)?.[0], rest: readable.includes('walked on') }).toEqual({ text, covers: 1, cards: 0, left: undefined, rest: true });
-		uncover(`${id}/0`);
+		uncover(keyOf(draw()));
 		expect({ text, covers: buttons(draw()), open: draw().includes('class="spoiler revealed"') }).toEqual({ text, covers: 0, open: true });
 	}
 });
@@ -107,7 +110,7 @@ test('somebody who hides everything for themselves still opens hidden words one 
 	uncover(id);
 	expect(buttons(draw())).toBe(1);
 	expect(cards(draw())).toBe(0);
-	uncover(`${id}/0`);
+	uncover(keyOf(draw()));
 	expect(cards(draw())).toBe(1);
 });
 
@@ -121,7 +124,7 @@ test('somebody who shows everything sees hidden words at once', () => {
 test('a translation and the start of a long message keep hidden words to themselves', () => {
 	const text = 'it was ||the butler||';
 	const { draw } = message(text);
-	expect(draw(ROOM, { translatedText: 'fue ||el mayordomo||', translationSourceLang: 'es' })).not.toContain('mayordomo');
+	expect(draw(ROOM, { translatedText: 'fue ||el mayordomo||', translationSourceLang: 'es' }).replace(/<span class="spoiler".*?<\/span>/gs, '')).not.toContain('mayordomo');
 	const long = message(`# ||The butler|| did it\n\n||The butler|| came in.\n\n${'He walked on. '.repeat(200)}`);
 	for (const room of [ROOM, { ...ROOM, type: 'announcement' }]) {
 		const html = long.draw(room).replace(/<span class="spoiler".*?<\/span>/gs, '');
@@ -134,10 +137,10 @@ const NEWS = { id: 'news', type: 'announcement', name: 'news' };
 const soup = { type: 'file', fileUrl: '/uploads/soup.png', fileName: 'soup.png', fileSize: 1 };
 
 test('in a post, hidden words are a cover like any other', () => {
-	const { id, draw } = message('**Soup**\n\nIt is ||pumpkin|| again.\n\n- **Bread**: ||none left||', soup);
+	const { draw } = message('**Soup**\n\nIt is ||pumpkin|| again.\n\n- **Bread**: ||none left||', soup);
 	expect(draw(NEWS)).toContain('<article class="post');
 	expect(buttons(draw(NEWS))).toBe(2);
-	uncover(`${id}/w0/0`);
+	uncover(keyOf(draw(NEWS)));
 	expect(buttons(draw(NEWS))).toBe(1);
 	expect(draw(NEWS)).toContain('class="spoiler revealed"');
 	setServerUnspoilAll(true);
@@ -171,4 +174,53 @@ test('the list of what changed on a wiki page covers hidden words too', () => {
 	const html = render(WikiChanges as any, { props: { before, after, label: 'What changed' } }).body.replace(/<!--.*?-->/g, '');
 	expect(html).toContain('It was <span class="spoiler" data-spoiler="true">||the butler||</span>, `a || b`.');
 	expect(html.replace(/<span class="spoiler".*?<\/span>/gs, '')).not.toMatch(/Rose|butler/);
+});
+
+test('a translation has the covers of the message, and one that lost them waits', () => {
+	const { draw } = message('it was ||the butler|| or ||Rose||');
+	const same = { translatedText: 'fue ||el mayordomo|| o ||Rosa||' };
+	expect(buttons(draw(ROOM, same))).toBe(2);
+	const readable = (html: string) => html.replace(/<span class="spoiler" .*?<\/span>/gs, '');
+	for (const translatedText of ['fue | | el mayordomo | | o ||Rosa||', 'fue el mayordomo o Rosa', '||fue|| ||el mayordomo|| o ||Rosa||']) {
+		const html = draw(ROOM, { translatedText });
+		expect({ translatedText, told: /mayordomo|Rosa/.exec(html)?.[0] }).toEqual({ translatedText, told: undefined });
+		expect(html).toContain('Open the hidden words in the original first');
+	}
+	uncover(keyOf(draw(), 0));
+	expect(readable(draw(ROOM, same))).toContain('mayordomo');
+	expect(readable(draw(ROOM, same))).not.toContain('Rosa');
+	expect(draw(ROOM, { translatedText: 'fue el mayordomo o Rosa' })).not.toContain('mayordomo');
+	uncover(keyOf(draw(), 1));
+	expect(draw(ROOM, { translatedText: 'fue el mayordomo o <Rosa>' })).toContain('fue el mayordomo o &lt;Rosa>');
+});
+
+test('hidden words in the translation of a long message can be opened', () => {
+	for (const translatedText of [`fue ||el mayordomo||. ${'Y siguió. '.repeat(200)}`, `fue el mayordomo. ${'Y siguió. '.repeat(200)}`]) {
+		const { draw } = message(`it was ||the butler||. ${'He walked on. '.repeat(200)}`);
+		const props = { translatedText };
+		expect(buttons(draw(ROOM, props))).toBe(1);
+		expect(draw(ROOM, props).replace(/<span class="spoiler" .*?<\/span>/gs, '')).not.toContain('mayordomo');
+		uncover(keyOf(draw(ROOM, props)));
+		expect(buttons(draw(ROOM, props))).toBe(0);
+		expect(draw(ROOM, props)).toContain('el mayordomo');
+	}
+});
+
+test('an edit covers the hidden words of a message again', () => {
+	const { draw } = message('||a boat|| ||a lamp||');
+	uncover(keyOf(draw()));
+	expect(buttons(draw())).toBe(1);
+	expect(buttons(draw(ROOM, { messageText: '||the butler|| ||a boat||' }))).toBe(2);
+	const post = message('**Soup**\n\nIt is ||pumpkin||.', soup);
+	uncover(keyOf(post.draw(NEWS)));
+	expect(buttons(post.draw(NEWS))).toBe(0);
+	expect(buttons(post.draw(NEWS, { messageText: '**Soup**\n\nIt is ||the butler||.' }))).toBe(1);
+});
+
+test('in a post, two lines that say the same keep the page that was picked in each', () => {
+	const text = '**Soup**\n\n- **Rose**: see the plan\n- **Lamp**: see the plan';
+	const pick = (targetId: string, start: number) => ({ kind: 'user', targetId, label: 'the plan', displayText: 'the plan', start, end: start + 8 });
+	const entities = [pick('first', text.indexOf('the plan')), pick('second', text.lastIndexOf('the plan'))];
+	const html = message(text, { ...soup, entities }).draw(NEWS);
+	expect([...html.matchAll(/data-ref-id="([^"]*)"/g)].map((found) => found[1])).toEqual(['first', 'second']);
 });

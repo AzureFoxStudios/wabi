@@ -28,7 +28,7 @@
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
 	import { isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
-	import { coversIn, dressCovers, pieceKey, shownWords } from '$lib/hiddenWords';
+	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, pieceKey, plainHtml, shownWords } from '$lib/hiddenWords';
 	import {
 		deletedAlbumNames,
 		isAlbumDeletedByNameSet
@@ -139,6 +139,9 @@
 	$: cover = covered
 		? { 'data-spoiler': 'true', 'data-covers': message.id, 'data-word': $_('gallery.spoiler'), role: 'button', tabindex: 0, title: $_('gallery.show_spoiler'), 'aria-label': $_('gallery.show_spoiler') }
 		: {};
+	// A picture that is a message says its name only once it is open.
+	$: emoteCover = `${message.id}/emote`;
+	$: emoteCovered = $isCovered(emoteCover, effectiveSpoiler);
 	// Any other file says its name and a card what it is about, so the cover takes their place.
 	$: coveredWhole = covered && (albumAnnouncement !== null || message.type === 'role_gate'
 		|| (message.type === 'file' && !(message.files?.length ? message.files : [message]).every((file) => hasOwnCover(file, contentOnDevice))));
@@ -146,16 +149,25 @@
 	// Words between ||marks|| open piece by piece (hiddenWords.ts). A message that its writer or its
 	// room covers as a whole opens whole: one press, not two.
 	$: allShown = $activeServerUnspoilAll || (Boolean(message.isSpoiler || currentChannelRecord?.forceSpoiler) && !covered);
-	$: pieceCovered = (piece: number) => $isCovered(pieceKey(message.id, piece), true);
-	$: dress = (html: string) => dressCovers(html, message.id, (piece) =>
-		allShown ? 'shown' : covered ? 'covered' : pieceCovered(piece) ? 'closed' : 'open', $_('gallery.show_spoiler'));
+	$: covers = coverName(message.id, messageText ?? '');
+	$: pieceCovered = (piece: number, name = covers) => $isCovered(pieceKey(name, piece), true);
+	$: dress = (html: string, name = covers) => dressCovers(html, name, (piece) =>
+		allShown ? 'shown' : covered ? 'covered' : pieceCovered(piece, name) ? 'closed' : 'open', $_('gallery.show_spoiler'));
 	// What is still covered has nothing below the message either: no card of a link, a page or a game.
 	$: hides = !allShown && messageText.includes('||');
 	$: drawnCovers = hides && !isLongReaderMessage && !isAnnouncementPost ? coversIn(parseMessage(messageText, message.entities || [], drawing)) : 0;
 	// Where the covers are not the pieces of the words one by one, none counts as open.
 	$: pieceOpen = (piece: number, count: number) => count === drawnCovers && !pieceCovered(piece);
 	$: readable = hides ? shownWords(messageText, message.entities ?? [], pieceOpen) : { text: messageText, entities: message.entities ?? [] };
-	$: translation = hides ? shownWords(translatedText ?? '', [], pieceOpen, '•••').text : translatedText;
+	// A translation has the covers of the message. Where it lost their marks, or has more of them, its words
+	// wait until all of those are open. A long message has no covers to open: there it gets one of its own.
+	$: pieces = hides && showTranslation ? countPieces(messageText, message.entities ?? []) : 0;
+	$: sameCovers = hides && countPieces(translatedText ?? '') === pieces;
+	$: translation = !hides ? plainHtml(translatedText ?? '')
+		: sameCovers ? dress(coveredText(translatedText ?? ''))
+		: !Array.from({ length: pieces }).some((_piece, piece) => pieceCovered(piece)) ? plainHtml(shownWords(translatedText ?? '', [], () => true).text)
+		: isLongReaderMessage ? dress(coveredHtml(plainHtml(shownWords(translatedText ?? '', [], () => true).text)), `${covers}/translation`)
+		: plainHtml($_('messages.translation_waits'));
 
 	const OBJECT_ENTITY_KINDS = new Set(['forum_post', 'wiki_page', 'gallery_work', 'place']);
 
@@ -405,7 +417,7 @@
 					on:click={onHandleMarkdownContentClick}
 					on:keydown={pressCover}
 				>
-			{#if showTranslation}<span class="translated-text">{translation}</span>{:else}{@html dress(parseMessage(messageText, message.entities || [], drawing))}{/if}
+			{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(parseMessage(messageText, message.entities || [], drawing))}{/if}
 		</div>
 			{/if}
 		</div>
@@ -463,13 +475,13 @@
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" class:spoiler={covered} {...cover} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
-				{#if showTranslation}<span class="translated-text">{translation}</span>{:else}{@html dress(parseMessage(messageText, message.entities || [], drawing))}{/if}
+				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(parseMessage(messageText, message.entities || [], drawing))}{/if}
 			</div>
 		{/if}
 	{:else if sentAsEmote && message.emojiUrl}
 		{#if contentOnDevice && !isWabiServerMediaUrl(message.emojiUrl)}
 			<RemoteMediaGate url={message.emojiUrl}>
-				<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
+				<img src={shownUrl(message.emojiUrl)} alt={emoteCovered ? $_('gallery.spoiler') : message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" class:revealed={effectiveSpoiler && !emoteCovered} data-covers={effectiveSpoiler ? emoteCover : undefined} data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 			</RemoteMediaGate>
 		{:else if sticker && isWabiServerMediaUrl(message.emojiUrl)}
 			{#key JSON.stringify([message.clientMessageId || message.id, message.emojiName, message.emojiUrl, effectiveSpoiler])}
@@ -478,7 +490,7 @@
 					timestamp={message.timestamp} />
 			{/key}
 		{:else}
-			<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
+			<img src={shownUrl(message.emojiUrl)} alt={emoteCovered ? $_('gallery.spoiler') : message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" class:revealed={effectiveSpoiler && !emoteCovered} data-covers={effectiveSpoiler ? emoteCover : undefined} data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 		{/if}
 	{:else if isLongReaderMessage && !showTranslation}
 	<!-- A translated long message shows as clamped plain text below; the Reader renders markdown. -->
@@ -494,7 +506,7 @@
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded && !covered} use:measureLongText>
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
-				{#if showTranslation}<span class="translated-text">{translation}</span>{:else}{@html dress(body)}{/if}
+				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(body)}{/if}
 			</div>
 		</div>
 		{#if textCollapsible && !covered}

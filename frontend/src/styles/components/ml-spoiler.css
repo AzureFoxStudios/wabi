@@ -102,11 +102,6 @@
 		min-height: 44px;
 	}
 }
-/* The line under a hidden picture says its name. */
-:is(.image-container, .video-container):has(> .spoiler:not(.revealed)) .media-meta {
-	visibility: hidden;
-}
-
 
 /* The switch for a spoiler channel hides itself like a spoiler once it is on; a click brings back
    the empty box. Only drawn over: the control stays there for the keyboard and screen readers. */

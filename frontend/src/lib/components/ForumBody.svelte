@@ -22,7 +22,7 @@
  import { authSessionGeneration } from '$lib/authSession';
  import { get } from 'svelte/store';
  import { _ } from '$lib/i18n';
- import { CLOSED, opensHidden } from './message/spoilerClick';
+ import { CLOSED, namedUnderCover, opensHidden } from './message/spoilerClick';
  import { createReferenceHydrator, type ReferenceSourceDescriptor } from '$lib/forumReferenceHydration';
  let referenceNotice = $state('');
  let previewUrls = $state<string[]>([]);
@@ -64,10 +64,10 @@
   return ()=>{current=false;};
  });
  // What hangs below a post waits until the hidden words it belongs to are open.
- let pressed = $state(0), hiddenRefs = $state<(string | undefined)[]>([]);
+ let pressed = $state(0), hiddenRefs = $state<string[]>([]);
  $effect(() => {
   html; pressed; if (!container) return;
-  hiddenRefs = [...container.querySelectorAll<HTMLElement>(`${CLOSED} [data-ref-id]`)].map(chip => chip.dataset.refId);
+  hiddenRefs = namedUnderCover(container);
   const links = [...container.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(a => !a.closest(CLOSED));
   lorePreviews = [...new Map(links.map(a=>forumShareNavigation(a.href,getServerUrl() || location.origin)).filter((ref): ref is Extract<NavRef,{kind:'lore_file'}> => ref?.kind === 'lore_file').map(ref=>[`${ref.channelId}:${ref.filePath}:${ref.lines ? ref.lines.start + '-' + ref.lines.end : ''}`,ref])).values()].slice(0,4);
   previewUrls = [...new Set(links.filter(a => !a.closest('code, pre') && !forumShareNavigation(a.href, getServerUrl() || location.origin)).map(a => a.href).filter(href => /^https?:\/\//.test(href)))].slice(0,4);
@@ -129,7 +129,7 @@
 </script>
 <!-- Sanitized by the shared chat renderer; navigation is delegated to Wabi. -->
 <div class="forum-rich-body w-prose" bind:this={container} use:opensHidden={{ label: $_('gallery.show_spoiler'), changed: () => { pressed++; } }}>{@html html}</div>
-{#each objectCards as record (`${record?.kind}:${record?.id}`)}{#if record && !hiddenRefs.includes(record.id)}<button class="object-card" type="button" onclick={(event)=>openObject(event,record)} >{#if record.thumbUrl}<img src={record.thumbUrl} alt="" loading="lazy" />{/if}<span><small>{record.kind==='wiki_page'?'Wiki page':record.kind==='gallery_work'?'Gallery work':record.kind==='forum_post'?'Forum thread':'Map place'}</small><strong>{record.title}</strong>{#if record.subtitle}<span>{record.subtitle}</span>{/if}</span></button>{/if}{/each}
+{#each objectCards as record (`${record?.kind}:${record?.id}`)}{#if record && !hiddenRefs.includes(`${record.kind}:${record.id}`)}<button class="object-card" type="button" onclick={(event)=>openObject(event,record)} >{#if record.thumbUrl}<img src={record.thumbUrl} alt="" loading="lazy" />{/if}<span><small>{record.kind==='wiki_page'?'Wiki page':record.kind==='gallery_work'?'Gallery work':record.kind==='forum_post'?'Forum thread':'Map place'}</small><strong>{record.title}</strong>{#if record.subtitle}<span>{record.subtitle}</span>{/if}</span></button>{/if}{/each}
 {#each lorePreviews as ref (`${ref.channelId}:${ref.filePath}:${ref.lines?.start ?? ''}-${ref.lines?.end ?? ''}`)}<ForumLorePreview channelId={ref.channelId} filePath={ref.filePath} lines={ref.lines} />{/each}
 {#each previewUrls as url (url)}<LinkPreview {url} />{/each}
 <span class="forum-ref-status" role="status">{navigationError || referenceNotice}</span>

@@ -1,10 +1,5 @@
 import { tick } from 'svelte';
 
-/** A spoiled picture or video that has been clicked open. */
-export function isOpenedSpoiler(element: EventTarget | null): boolean {
-	return element instanceof Element && element.classList.contains('revealed');
-}
-
 /** What takes its own press in words that are open. */
 const PRESSED = 'a, button, [data-ref-kind], .mention-token';
 
@@ -33,6 +28,13 @@ export async function pressCover(event: KeyboardEvent): Promise<void> {
 
 /** Hidden words that nobody has opened here. `tunnelDoor.ts` has it written out. */
 export const CLOSED = '.spoiler[data-spoiler="true"]:not(.revealed)';
+
+/** What a page names, a person, a page, a picture, in words that nobody has opened there, and nowhere in open ones. */
+export function namedUnderCover(page: ParentNode): string[] {
+	const names: { open: string[]; closed: string[] } = { open: [], closed: [] };
+	for (const chip of page.querySelectorAll<HTMLElement>('[data-ref-id]')) names[chip.closest(CLOSED) ? 'closed' : 'open'].push(`${chip.dataset.refKind}:${chip.dataset.refId}`);
+	return names.closed.filter((name) => !names.open.includes(name));
+}
 
 /** What stands readable in a part of a page, for a list of headings, a bookmark or the name of a link. */
 export function readableText(part: Element): string {

@@ -278,8 +278,13 @@ function hookCopies(view: Window & typeof globalThis): void {
 		if (!holdsKey(box)) return null;
 		// The browser keeps words that nobody opened out of its own copies. This one is made here.
 		// It is `CLOSED` of spoilerClick.ts, written out because every page loads this file.
-		for (const cover of box.querySelectorAll('.spoiler[data-spoiler="true"]:not(.revealed)')) cover.remove();
-		return { html: drawn.get!.call(box), text: withoutKey(selection.toString()) };
+		const covers = box.querySelectorAll('.spoiler[data-spoiler="true"]:not(.revealed)');
+		for (const cover of covers) cover.remove();
+		const html = drawn.get!.call(box);
+		if (!covers.length) return { html, text: withoutKey(selection.toString()) };
+		// Not every browser leaves those words out of the text of a selection, so it is read from this copy.
+		for (const line of box.querySelectorAll('br, div, p, li, pre, tr, blockquote, h1, h2, h3, h4, h5, h6')) line.after('\n');
+		return { html, text: withoutKey(box.textContent ?? '').replace(/[ \t]*\n\s*/g, '\n').trim() };
 	};
 	const onCopy = (event: ClipboardEvent) => {
 		const copy = event.defaultPrevented || isField(event.target) ? null : selected();

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
-import { readableText, spoilerKeepsClick } from './spoilerClick';
+import { namedUnderCover, readableText, spoilerKeepsClick } from './spoilerClick';
 
 const spoiler = (tagName: string, revealed: boolean) =>
 	({ tagName, classList: { contains: (name: string) => revealed && name === 'revealed' } }) as unknown as Element;
@@ -36,6 +36,12 @@ test('a link is called by what stands readable on it, and the page stays as it i
 	expect(readableText(shut)).toBe('Rose, the •••');
 	expect(shut.textContent).toBe('Rose, the butler');
 	expect(readableText(link(true))).toBe('Rose, the butler');
+});
+
+test('a page that is linked in open words too is no secret, and another thing with its number is another thing', () => {
+	const chip = (refKind: string, refId: string, closed: boolean) => ({ dataset: { refKind, refId }, closest: () => (closed ? {} : null) });
+	const chips = [chip('wiki_page', '1', true), chip('wiki_page', '1', false), chip('gallery_work', '2', true), chip('wiki_page', '2', false), chip('forum_post', '3', true)];
+	expect(namedUnderCover({ querySelectorAll: () => chips } as unknown as ParentNode)).toEqual(['gallery_work:2', 'forum_post:3']);
 });
 
 test('hidden words cannot be marked, or they would take the color of a selection', () => {
