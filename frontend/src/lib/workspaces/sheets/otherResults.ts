@@ -10,6 +10,8 @@ import type { Move } from './moves';
 
 const keyOf = ({ sheet, row, column }: Place) => `${sheet}/${cellKey(row, column)}`;
 const result = (found: Calculation, key: string): unknown => found.errors[key] ?? found.values[key] ?? null;
+/** RAND throws the same dice both times. */
+const luck = () => 0.5;
 const alike = (a: unknown, b: unknown) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)));
 /** These say where a formula stands, so they change when it moves. */
 const placed = (expr: Expr): boolean => expr.type === 'call' ? ['ROW', 'COLUMN'].includes(expr.name) || expr.args.some(placed) : expr.type === 'binary' ? placed(expr.left) || placed(expr.right) : expr.type === 'unary' && placed(expr.value);
@@ -26,7 +28,7 @@ export function otherResults({ before, after, from, to }: Move, now = new Date()
 		return { ...sheet, cells };
 	}) });
 	// Whatever counted a number that is written over shows another one, as one expects. That's no news, and neither is what follows from it.
-	const was = [before, ...(over.length ? [without(false), without(true)] : [])].map((book) => calculate(book, now)), is = calculate(after, now);
+	const was = [before, ...(over.length ? [without(false), without(true)] : [])].map((book) => calculate(book, now, luck)), is = calculate(after, now, luck);
 	for (const sheet of before.sheets) for (const [cell, all] of Object.entries(sheet.cells)) {
 		const versions = heads(all), key = `${sheet.id}/${cell}`, went = moved.get(key), [row, column] = cell.split('|'), expression = versions[0]?.expression;
 		if (versions.length !== 1 || !expression || (targets.has(key) && !went) || (went && placed(expression))) continue;

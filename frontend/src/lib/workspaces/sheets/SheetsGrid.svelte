@@ -4,36 +4,43 @@
     import {onDestroy,tick} from 'svelte';
     import Icon from '$lib/components/ui/Icon.svelte';
     import Menu from '$lib/components/ui/Menu.svelte';
+    import SheetChart from './SheetChart.svelte';
+    import {addChart,changeChart,chartsOf,drawn,placesOf,removeChart,CHART_KINDS,type ChartKind,type SheetChart as Chart} from './charts';
     import Notice from '$lib/components/ui/Notice.svelte';
     import Tooltip from '$lib/components/ui/Tooltip.svelte';
     import type {IconName} from '$lib/components/ui/icons';
     import type {MenuEntry} from '$lib/components/context-menu/ContextMenu.svelte';
     import {toast} from '$lib/toast';
     import {confirmAction} from '$lib/confirm';
-    import {_} from '$lib/i18n';
+    import {_,dateLocale} from '$lib/i18n';
     import './sheets.css';
     import {download,Y,type ArtifactSession,type PrivateDraft} from '../session';
-    import {request,type Meta,type ProtectedRange} from '../bridge';
+    import {request,WorkspaceError,type Meta,type ProtectedRange} from '../bridge';
+    import {serverWords} from '../serverWords';
     import {parseAnchor,rangeAnchor} from '../anchors';
-    import {orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,cornersAfter,reorderRows,columnWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
-    import {CF_OPS,cfResolve,cfStyleAt,cfSummary,type CfOp,type CfRule} from './conditional';
-    import {columnName,literal,type CellVersion,type Scalar,type WorkbookSnapshot} from './formula';
+    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,noteMove,shownLook,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,cornersAfter,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
+    import {CF_OPS,cfResolve,cfStyleAt,type CfOp,type CfRule} from './conditional';
+    import {columnName,literal,parseFormula,shiftFormula,FORMULA_FUNCTIONS,type CellVersion,type Expr,type Scalar,type WorkbookSnapshot} from './formula';
+    import {editInput,isoText,resultFormat,saysMoment,understand,wayOf,wayOfList} from './typing';
     import type {Calculation} from './calculate';
     import {MOST_PIECES,references,sortRows,stretches,takesSeveral} from './viewRows';
     import {SheetWorker} from './workerClient';
-    import {commitDirection,endTarget,homeTarget,jumpTarget,nextInRange,pageTarget,parseAddress,stepTo,type Direction,type Pos} from './gridNav';
+    import {around,commitDirection,edgeOf,endTarget,homeTarget,jumpTarget,nextInRange,pageTarget,parseAddress,stepTo,type Direction,type Pos,type RangeBounds} from './gridNav';
     import {accept as acceptName,callAt,signatureParts,suggest} from './autocomplete';
-    import {FUNCTION_CATALOG,type FunctionInfo} from './functionCatalog';
+    import {FUNCTION_CATALOG,summariesIn,type FunctionInfo} from './functionCatalog';
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
     import {cycleAbsolute,shiftFormulaText} from './refText';
-    import {carried,followMove,followOrder,type Followed,type Place} from './follow';
     import {asOneStep,rehearse} from './rehearsal';
-    import {hasFormulas,stillOther,toldOf,type Move,type Told} from './moves';
+    import {hasFormulas,stillOther,toldOf,type Move,type Told as ToldMove} from './moves';
     import {fillValues} from './fillSeries';
+    import {carried,followMove,followOrder,followRemoval,type Followed,type Place} from './follow';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
-    import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
+    import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,takesCharts,takesTimes,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
     import {askTakes,rememberedTakes} from './serverRules';
+    import {Told} from './told';
+    import {joinCells,joinedCells,splitCells,type Joined} from './merges';
+    import {clearPaper,MOST_PRINTED,putOnPaper,type Paper,type PaperCell} from './print';
     import {MAX_CLIP_CELLS,WABI_CELLS_MIME,fillPlacements,parseClip,parseTsv,placeClip,valuesToTsv,type CellClip,type Placement} from './clipboard';
     let {session,onselection,onactivesheet,focusAnchor}:{session:ArtifactSession;onselection?:(anchor:string|null)=>void;onactivesheet?:(id:string)=>void;focusAnchor?:string|null}=$props();
     const sessionState=session.state;
@@ -41,7 +48,7 @@
     let filter=$state(''),sort=$state<'none'|'asc'|'desc'>('none'),sortColumn=$state(''),scrollTop=$state(0),viewportHeight=$state(600);
     let grid:HTMLDivElement,formulaInput:HTMLInputElement;
     let cellEditor=$state<HTMLTextAreaElement>();
-    let draft=$state(''),editing=$state(false),error=$state(''),chart=$state<'none'|'bar'|'line'|'pie'>('none');
+    let draft=$state(''),editing=$state(false),error=$state('');
     // The cell editor lives in the cell (Excel's Enter/Edit modes); the formula bar is a second view of the same draft.
     let editMode=$state<EditMode>('enter'),editSurface=$state<'cell'|'bar'>('bar'),caret=$state(0),suggestHidden=$state(false);
     let pointSpan:PointSpan|null=null,pointAnchor:Pos|null=null,pointCursor:Pos|null=null,pointDragging=false,dragSelecting=false,pointerHandled=false,dragTop=0;
@@ -94,16 +101,19 @@
     const selectedVersions=$derived(current?heads(current.cells[cellKey(activeRow,activeColumn)]||[]):[]);
     const selection=$derived.by(()=>{
         if(!current)return[];
-        const a=rows.findIndex(row=>row.id===selectedRow),b=rows.findIndex(row=>row.id===(endRow||selectedRow));
-        const c=current.columns.findIndex(column=>column.id===selectedColumn),d=current.columns.findIndex(column=>column.id===(endColumn||selectedColumn));
-        if(Math.min(a,b,c,d)<0)return[];const result:CellTarget[]=[];
-        for(let r=Math.min(a,b);r<=Math.max(a,b);r++)for(let x=Math.min(c,d);x<=Math.max(c,d);x++)result.push({row:rows[r].id,column:current.columns[x].id});return result;
+        if(!bounds)return[];const result:CellTarget[]=[];
+        for(let r=bounds.r0;r<=bounds.r1;r++)for(let c=bounds.c0;c<=bounds.c1;c++)result.push({row:rows[r].id,column:current.columns[c].id});return result;
     });
     const selectedSet=$derived(new Set(selection.map(cell=>cellKey(cell.row,cell.column))));
     const selectionProtected=$derived(selection.some(cell=>isProtected(cell.row,cell.column)));
-    const selectedStyle=$derived.by(()=>{dataEpoch;return ysheet?styleOf(ysheet,activeRow,activeColumn):{} as CellStyle;});
+    /** How a cell looks by itself, with the format its entry brought along. */
+    const styleAt=(row:string,column:string):CellStyle=>ysheet?shownLook(styleOf(ysheet,row,column),current?.cells[cellKey(row,column)]):{};
+    const selectedStyle=$derived.by(()=>{dataEpoch;return styleAt(activeRow,activeColumn);});
     const allowSelected=$derived(editable&&!selectionProtected);
     const suggestions=$derived(editing&&!suggestHidden?suggest(draft,caret,FUNCTION_CATALOG):[]);
+    /** What the functions do, in this person's language. */
+    let summaries=$state<Record<string,string>>({});
+    $effect(()=>{const language=$dateLocale.slice(0,2);let here=true;summariesIn(language).then(found=>{if(here)summaries=found;},()=>undefined);return()=>{here=false;};});
     const callHint=$derived.by(()=>{
         if(!editing)return null;const call=callAt(draft,caret),info=call?FUNCTION_CATALOG.find(item=>item.name===call.name):undefined;
         return call&&info?{info,parts:signatureParts(info.signature,call.argIndex)}:null;
@@ -117,13 +127,13 @@
     // Whatever ends an edit (Enter, Esc, a click elsewhere, the formula bar) also ends point mode.
     $effect(()=>{if(!editing){resetPoint();suggestHidden=false;suggestionList?.reset();}});
     function isProtected(row:string,column:string){return $sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current?.id&&range.rows.includes(row)&&range.columns.includes(column));}
-    function permitted(cells:CellTarget[]){if(!editable)throw new Error('This workbook is read-only.');if(cells.some(cell=>isProtected(cell.row,cell.column)))throw new Error('This selection includes an owner-protected cell. Make a private copy or ask the owner to remove protection.');}
+    function permitted(cells:CellTarget[]){if(!editable)throw new Told('office.sheets.read_only');if(cells.some(cell=>isProtected(cell.row,cell.column)))throw new Told('office.sheets.cells_protected');}
     /** Formulas that change along with what somebody does. All of them or none: a protected one can't stay behind and count something else. */
     function maySend(followed:Followed,open:Parameters<typeof cellAt>[0][]){
-        if(open.length)throw new Error($_('office.sheets.formula_open',{values:{cell:cellAt(open[0])}}));
-        if($sessionState.meta&&$sessionState.meta.role!=='owner'&&[...followed].some(([sheet,cells])=>cells.some(({row,column})=>protections.some(range=>range.sheetId===sheet&&range.rows.includes(row)&&range.columns.includes(column)))))throw new Error($_('office.sheets.protected_formula'));
-        if([...followed.values()].some(cells=>cells.length>20000))throw new Error('Batch exceeds the supported edit-history limit; nothing was changed.');
-        for(const[sheet,cells]of followed)for(const{row,column,input}of cells)if(input.length>8192)throw new Error($_('office.sheets.formula_too_long',{values:{cell:cellAt({sheet,row,column})}}));
+        if(open.length)throw new Told('office.sheets.formula_open',{cell:cellAt(open[0])});
+        if($sessionState.meta&&$sessionState.meta.role!=='owner'&&[...followed].some(([sheet,cells])=>cells.some(({row,column})=>protections.some(range=>range.sheetId===sheet&&range.rows.includes(row)&&range.columns.includes(column)))))throw new Told('office.sheets.protected_formula');
+        if([...followed.values()].some(cells=>cells.length>20000))throw new Told('office.sheets.history_full');
+        for(const[sheet,cells]of followed)for(const{row,column,input}of cells)if(input.length>8192)throw new Told('office.sheets.formula_too_long',{cell:cellAt({sheet,row,column})});
         return followed;
     }
     const sendAlong=(data:typeof session.data,followed:Followed)=>{for(const[sheet,cells]of followed)setCells(data,sheet,cells,session.origin);};
@@ -138,16 +148,18 @@
     $effect(()=>{if(isShared){limitTo(session.data,rememberedTakes(session.scope.server));void askServer();}});
     /** What went wrong, in words. The server may have been updated a minute ago: it is asked again, for the next try. */
     function say(e:unknown):string{
-        if(!(e instanceof NotTaken))return e instanceof Error?e.message:String(e);
+        if(e instanceof Told)return $_(e.key,{values:e.values});
+        if(e instanceof WorkspaceError)return $_(serverWords(e),{values:{file:$_('office.trouble.sheets')}});
+        if(!(e instanceof NotTaken)){console.error('[sheets]',e);return $_('office.sheets.went_wrong');}
         if(e.what==='long')return $_('office.sheets.formula_long');
         if(e.what==='full')return $_('office.sheets.too_large');
         void askServer();const what=e.what==='functions'?e.name:$_(THINGS[e.what]);
         return $_(e.answered?'office.sheets.server_older':'office.sheets.server_silent',{values:{what}});
     }
     $effect(()=>{if(current&&!current.rows.some(row=>row.id===selectedRow)){selectedRow=current.rows[0]?.id||'';endRow='';}if(current&&!current.columns.some(column=>column.id===selectedColumn)){selectedColumn=current.columns[0]?.id||'';endColumn='';}});
-    $effect(()=>{if(!editing&&current)draft=selectedVersions.length===1?inputOf(selectedVersions[0],book,current.id):'';});
+    $effect(()=>{if(!editing&&current)draft=selectedVersions.length===1?asTyped(selectedVersions[0]):'';});
     /** Formulas that show another result because somebody cut and pasted here. It stays until it is read or the move is undone. */
-    let told=$state.raw<Told[]>([]);
+    let told=$state.raw<ToldMove[]>([]);
     const comparing=new Set<SheetWorker>(),othersNow=$derived(stillOther(told,book));
     /** Each move by a worker of its own: the one that calculates the sheet drops what is no longer the newest. */
     function compare(move:Move){
@@ -157,7 +169,7 @@
     }
     $effect(()=>{
         const source=book,id=++calculationId;if(calculationTimer)clearTimeout(calculationTimer);calculating=true;
-        calculationTimer=setTimeout(()=>{void engine.run<Calculation>('calculate',source).then(result=>{if(!disposed&&id===calculationId){calculations=result;calculating=false;}}).catch(e=>{if(!disposed&&id===calculationId){error=e.message;calculating=false;}});},180);
+        calculationTimer=setTimeout(()=>{void engine.run<Calculation>('calculate',source).then(result=>{if(!disposed&&id===calculationId){calculations=result;calculating=false;}}).catch(e=>{if(!disposed&&id===calculationId){console.error('[sheets] calculation',e);error=$_('office.sheets.calculate_failed');calculating=false;}});},180);
     });
     $effect(()=>{
         let anchor:string|null=null;
@@ -169,32 +181,89 @@
         if(!commit())return;filter='';sort='none';sheetId=anchor.sheetId;selectedRow=anchor.rows[0];selectedColumn=anchor.columns[0];endRow=anchor.rows.at(-1)||'';endColumn=anchor.columns.at(-1)||'';
         const target=book.sheets.find(sheet=>sheet.id===anchor.sheetId),index=target?.rows.findIndex(row=>row.id===selectedRow)??-1;if(index>=0&&grid){grid.scrollTop=index*rowHeight;scrollTop=grid.scrollTop;grid.focus();}
     });
-    onDestroy(()=>{disposed=true;session.doc.off('update',changed);calculationId++;if(calculationTimer)clearTimeout(calculationTimer);engine.close();for(const worker of comparing)worker.close();});
+    onDestroy(()=>{disposed=true;session.doc.off('update',changed);calculationId++;if(calculationTimer)clearTimeout(calculationTimer);engine.close();for(const worker of comparing)worker.close();if(onPaper)dropPaper();});
     function value(row:string,column:string):string{
         if(!current||!ysheet)return'';const key=`${current.id}/${cellKey(row,column)}`,versions=heads(current.cells[cellKey(row,column)]||[]);
-        if(versions.length>1)return'#CONFLICT!';if(calculations.errors[key])return versions[0]?.cached!==undefined?`${String(versions[0].cached??'')} ${cachedResultIsStale(session.data)?'STALE':'†'}`:calculations.errors[key];
-        return formatValue(calculations.values[key]??typed(versions[0]),styleOf(ysheet,row,column));
+        if(versions.length>1)return'#CONFLICT!';if(calculations.errors[key])return calculations.errors[key];
+        return formatValue(calculations.values[key]??typed(versions[0]),lookAt(row,column),$dateLocale);
+    }
+    /** Results of an Excel file that Wabi can't work out anew are right until something in here changes. */
+    const oldResults=$derived.by(()=>{dataEpoch;return !!calculations.kept&&cachedResultIsStale(session.data);});
+    const isOld=(row:string,column:string)=>oldResults&&!!calculations.kept?.[`${current?.id}/${cellKey(row,column)}`];
+    /** The cell with the formula that filled this one (UNIQUE and its like). */
+    const filledBy=(row:string,column:string):string=>(current&&calculations.filled?.[`${current.id}/${cellKey(row,column)}`]?.slice(current.id.length+1))||'';
+    /** How a cell looks. One that a formula filled takes the format of that formula, in the same column. */
+    function lookAt(row:string,column:string):CellStyle{
+        const own=styleAt(row,column);if(own.format&&own.format!=='general'||!calculations.filled)return own;
+        const[from,there]=filledBy(row,column).split('|');if(!ysheet||there!==column)return own;
+        const{format,currency,precision}=styleAt(from,column);return{...own,...(format?{format}:{}),...(currency?{currency}:{}),...(precision===undefined?{}:{precision})};
+    }
+    /** How this person writes numbers and days. */
+    const way=$derived(wayOf($dateLocale));
+    const times=()=>takesTimes(session.data);
+    /** What the editor shows for a cell: 30/12/2026, not the number the day is kept as. */
+    function asTyped(version:CellVersion):string{
+        const[row,column]=version.cell.split('|');return editInput(inputOf(version,book,current!.id),typed(version),{...styleAt(row,column),...version.shows},way,times());
+    }
+    /** What somebody typed, as the cell keeps it. A new formula takes the format of what it adds up, unless the cell has one. */
+    function understood(text:string,sheetId:string,row:string,column:string,how=way):{input:string;look?:CellStyle}{
+        const at=sheets(session.data).get(sheetId),stored=at?styleOf(at,row,column):{},style=shownLook(stored,book.sheets.find(sheet=>sheet.id===sheetId)?.cells[cellKey(row,column)]);
+        if(text.startsWith('=')){
+            if(style.format&&style.format!=='general')return{input:text};
+            try{const format=resultFormat(parseFormula(text,book,sheetId),(ref,whole)=>{
+                    const sheet=sheets(session.data).get(ref.sheet);if(!sheet)return{};if(!whole)return styleOf(sheet,ref.row,ref.column);
+                    // A whole column has a title on top: the first cell with a format of its own speaks for it.
+                    const line=whole==='columns'?axes(sheet,'rows').map(({id})=>styleOf(sheet,id,ref.column)):axes(sheet,'columns').map(({id})=>styleOf(sheet,ref.row,id));
+                    return line.find(style=>style.format&&style.format!=='general'&&style.format!=='text')??{};
+                });
+                const{precision:_before,...rest}=style;
+                return format&&(times()||format.format!=='time'&&format.format!=='datetime')?{input:text,look:{...rest,...format}}:{input:text};}catch{return{input:text};}
+        }
+        const read=understand(text,how,style,times());if(!read.style)return style===stored?{input:read.input}:{input:read.input,look:style};
+        // The decimals somebody chose were for the format before.
+        const{precision:_before,...rest}=style;return{input:read.input,look:{...rest,...read.style}};
     }
     /** A typed (non-formula) value shows at once, before the calculator answers or if it cannot. */
     function typed(version:CellVersion|undefined):Scalar{
         if(!version)return null;if(version.literal!==undefined)return version.literal;
         return version.input.startsWith('=')?null:literal(version.input);
     }
-    function beginEdit(){if(!editable||!current||isProtected(activeRow,activeColumn))return;if(!editingTarget){editingTarget={sheet:current.id,row:activeRow,column:activeColumn,parents:selectedVersions.map(version=>version.id)};bufferId='cell:'+crypto.randomUUID();}editing=true;}
-    function stage(value:string){draft=value;if(!editingTarget)beginEdit();if(!editingTarget)return;const target=editingTarget;attempt(()=>session.stageDraft(bufferId,{kind:'cell',text:value,context:{...target},updatedAt:Date.now()}));}
+    /** Whether somebody typed since the cell was opened. */
+    let touched=false;
+    function beginEdit(){if(!editable||!current||isProtected(activeRow,activeColumn))return;if(!editingTarget){editingTarget={sheet:current.id,row:activeRow,column:activeColumn,parents:selectedVersions.map(version=>version.id)};bufferId='cell:'+crypto.randomUUID();touched=false;}editing=true;}
+    function stage(value:string){draft=value;if(!editingTarget)beginEdit();if(!editingTarget)return;touched=true;const target=editingTarget;attempt(()=>session.stageDraft(bufferId,{kind:'cell',text:value,context:{...target},updatedAt:Date.now()}));}
     // The owner froze the file or took the access away in the middle of a cell: what was typed waits under "Recover cell drafts".
     $effect(()=>{if(editing&&!editable){editing=false;editingTarget=null;}});
+    /**
+     * Looking into a cell changes nothing: "3/4/2026" somebody else typed as text must not become a day because of it,
+     * and two entries waiting for a choice must not become an empty cell. Typing 5% again over a 5% that is only a
+     * text does. Once more through the reader without typing goes only what didn't work as a formula here, and a number
+     * in a cell that is for text now. A formula of a file that Wabi can't work out keeps its last result.
+     */
+    function untouched({sheet,row,column,parents}:NonNullable<typeof editingTarget>):boolean{
+        if(parents.length!==1)return draft==='';
+        const version=sheet===current?.id?current.cells[cellKey(row,column)]?.find(version=>version.id===parents[0]):undefined;
+        if(!version)return false;const same=draft===asTyped(version),number=typeof typed(version)==='number';
+        if(version.parseError)return same&&version.cached!==undefined;
+        if(number&&styleAt(row,column).format==='text')return false;
+        return !touched||same&&(number||!!version.expression);
+    }
     function commit():boolean{
         if(!editing)return true;if(!editingTarget)return false;const target=editingTarget;
         try{
-            if(!editable)throw new Error('Editing permission changed. The unsubmitted cell draft is retained privately.');
-            if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===target.sheet&&range.rows.includes(target.row)&&range.columns.includes(target.column)))throw new Error('This cell is now protected. The draft is retained privately.');
-            setCell(session.data,target.sheet,target.row,target.column,draft,session.origin,undefined,target.parents);
+            if(!editable)throw new Told('office.sheets.lost_editing');
+            if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===target.sheet&&range.rows.includes(target.row)&&range.columns.includes(target.column)))throw new Told('office.sheets.now_protected');
+            if(!untouched(target)){
+                const{input,look}=understood(draft,target.sheet,target.row,target.column);
+                setCell(session.data,target.sheet,target.row,target.column,input,session.origin,undefined,target.parents,look);
+            }
             session.stageDraft(bufferId,null);editing=false;editingTarget=null;error='';return true;
         }catch(e){error=say(e);return false;}
     }
-    function cancelEdit(){if(!editingTarget)return;attempt(()=>{session.stageDraft(bufferId,null);editing=false;editingTarget=null;draft=selectedVersions.length===1&&current?inputOf(selectedVersions[0],book,current.id):'';grid?.focus();});}
-    function choose(row:string,column:string,extend=false):boolean{if(!commit())return false;grid?.focus();inner=null;if(extend){endRow=row;endColumn=column;}else{selectedRow=row;selectedColumn=column;endRow='';endColumn='';}return true;}
+    /** The check mark: keeps what was typed and stays on the cell. */
+    function applyEdit(){if(commit())grid?.focus();}
+    function cancelEdit(){if(!editingTarget)return;attempt(()=>{session.stageDraft(bufferId,null);editing=false;editingTarget=null;draft=selectedVersions.length===1&&current?asTyped(selectedVersions[0]):'';grid?.focus();});}
+    function choose(row:string,column:string,extend=false):boolean{if(!commit())return false;grid?.focus();inner=null;if(extend){endRow=row;endColumn=column;}else{const whole=joinedAt(rowIndex.get(row)??-1,colIndex.get(column)??-1);if(whole){row=rows[whole.r0].id;column=current!.columns[whole.c0].id;}selectedRow=row;selectedColumn=column;endRow='';endColumn='';}return true;}
     function startEdit(){void openEditor('edit');}
 
     // ---- the cell editor: Excel's Enter, Edit and Point modes ----
@@ -251,20 +320,27 @@
         inner=row.id===selectedRow&&column.id===selectedColumn?null:{row:row.id,column:column.id};
         ensureVisible(pos.r);void tick().then(()=>grid?.querySelector<HTMLElement>('td.active')?.scrollIntoView({block:'nearest',inline:'nearest'}));
     }
-    function moveWithinRange(key:'Enter'|'Tab',shift:boolean):boolean{if(!bounds||!multiCell())return false;setActiveWithin(nextInRange(bounds,activePos(),key,shift));return true;}
+    /** The next cell inside the selection that can be seen: not one under a joined cell. */
+    function nextWithin(area:RangeBounds,from:Pos,key:'Enter'|'Tab',shift:boolean):Pos{
+        let next=nextInRange(area,from,key,shift);
+        for(let tries=(area.r1-area.r0+1)*(area.c1-area.c0+1);tries>0;tries--){const whole=joinedAt(next.r,next.c);if(!whole||(next.r===whole.r0&&next.c===whole.c0))break;next=nextInRange(area,next,key,shift);}
+        return next;
+    }
+    const step=(from:Pos,direction:Direction)=>stepTo(edgeOf(from,joinedAt(from.r,from.c),direction),direction,rows.length,current!.columns.length);
+    function moveWithinRange(key:'Enter'|'Tab',shift:boolean):boolean{if(!bounds||!multiCell())return false;setActiveWithin(nextWithin(bounds,activePos(),key,shift));return true;}
     function commitAndMoveInRange(key:'Enter'|'Tab',shift:boolean):boolean{
         if(!bounds||!multiCell())return false;
         const from=activePos();if(!commit())return true;
-        setActiveWithin(nextInRange(bounds,from,key,shift));grid?.focus();return true;
+        setActiveWithin(nextWithin(bounds,from,key,shift));grid?.focus();return true;
     }
     function commitAndMove(direction:Direction){
         if(!current)return;const from=activePos();if(!commit())return;
-        selectPos(stepTo(from,direction,rows.length,current.columns.length));grid?.focus();
+        selectPos(step(from,direction));grid?.focus();
     }
     /** Arrow keys while a formula wants a reference move a highlighted cell and write its address. */
     function pointMove(direction:Direction,extend:boolean){
         if(!current)return;
-        const next=stepTo(pointCursor??activePos(),direction,rows.length,current.columns.length);
+        const next=step(pointCursor??activePos(),direction);
         pointCursor=next;if(!extend||!pointAnchor)pointAnchor=next;
         ensureVisible(next.r);writePoint();
     }
@@ -272,7 +348,9 @@
     const sheetRowsOf=(a:number,b:number)=>rows.slice(Math.min(a,b),Math.max(a,b)+1).map(row=>sheetRow.get(row.id)!);
     function writePoint(){
         if(!pointAnchor||!pointCursor)return;
-        const at=editorEl()?.selectionStart??draft.length,picked=sheetRowsOf(pointAnchor.r,pointCursor.r),pieces=stretches(picked).length;
+        // A joined cell goes by the name of its first one.
+        const whole=joinedAt(pointAnchor.r,pointAnchor.c),alone=whole&&whole===joinedAt(pointCursor.r,pointCursor.c)?{r:whole.r0,c:whole.c0}:null,anchor=alone??pointAnchor,cursor=alone??pointCursor;
+        const at=editorEl()?.selectionStart??draft.length,picked=sheetRowsOf(anchor.r,cursor.r),pieces=stretches(picked).length;
         // Rows that lie apart in the sheet are written one by one, where the formula takes several ranges.
         const span=liveSpan(draft,pointSpan);
         if(pieces>1&&(pieces>MOST_PIECES||!takesSeveral(draft,span?.start??at,span?.end??at))){
@@ -281,9 +359,9 @@
             error=$_('office.sheets.rows_apart');return;
         }
         error='';
-        const result=pointInsert(draft,at,references(picked,Math.min(pointAnchor.c,pointCursor.c),Math.max(pointAnchor.c,pointCursor.c)),pointSpan);
+        const result=pointInsert(draft,at,references(picked,Math.min(anchor.c,cursor.c),Math.max(anchor.c,cursor.c)),pointSpan);
         pointSpan=result.span;
-        pointCells={r0:Math.min(pointAnchor.r,pointCursor.r),r1:Math.max(pointAnchor.r,pointCursor.r),c0:Math.min(pointAnchor.c,pointCursor.c),c1:Math.max(pointAnchor.c,pointCursor.c)};
+        pointCells={r0:Math.min(anchor.r,cursor.r),r1:Math.max(anchor.r,cursor.r),c0:Math.min(anchor.c,cursor.c),c1:Math.max(anchor.c,cursor.c)};
         void setDraftAt(result.text,result.caret);
     }
     // ---- the mouse: click and drag to select; while a formula wants a reference, click and drag write it ----
@@ -305,6 +383,18 @@
         }
         dragSelecting=choose(rowId,columnId,event.shiftKey);
         if(dragSelecting)startDragLoop(event);
+    }
+    /** A click on a column's letter or a row's number while a formula wants cells writes A:A or 1:1. */
+    let headHandled=false;
+    /** Puts the whole column or row into the formula that is being written, if it wants one. */
+    function pointHead(label:string):boolean{
+        if(!wantsCell())return false;
+        const at=editorEl()?.selectionStart??draft.length;pointAnchor=null;pointCursor=null;pointCells=null;
+        const result=pointInsert(draft,at,`${label}:${label}`,pointSpan);pointSpan=result.span;void setDraftAt(result.text,result.caret);return true;
+    }
+    /** A mouse button writes it before the editor loses the caret; a finger's tap comes as a click. */
+    function headPointerDown(event:PointerEvent,label:string){
+        headHandled=event.pointerType==='mouse'&&event.button===0&&pointHead(label);if(headHandled)event.preventDefault();
     }
     // One animation-frame loop serves every drag in the grid (selecting, writing a formula's range, the fill handle): it
     // scrolls when the pointer nears an edge, then reads the cell under the pointer, so the range keeps growing while the
@@ -351,7 +441,8 @@
         void bounds;void scrollTop;void dataEpoch;void tableWidth;void liveWidth;void editing;
         void tick().then(()=>{
             const corner=grid?.querySelector<HTMLElement>('td.edge-b.edge-r');
-            if(!corner||!grid||!bounds||editing||!allowSelected){fillHandle=null;return;}
+            // A joined cell has none: what it filled would run into its own cells.
+            if(!corner||!grid||!bounds||editing||!allowSelected||(!multiCell()&&joinedAt(bounds.r0,bounds.c0))){fillHandle=null;return;}
             const box=corner.getBoundingClientRect(),host=grid.getBoundingClientRect();
             fillHandle={left:box.right-host.left+grid.scrollLeft,top:box.bottom-host.top+grid.scrollTop};
         });
@@ -372,20 +463,20 @@
         if(!preview||!b||!current)return;
         attempt(()=>{
             const sheet=current!,limits={rows:sheet.rows.length,columns:sheet.columns.length},placements:Placement[]=[];
-            const input=(r:number,c:number)=>cellInputText(rows[r].id,sheet.columns[c].id);
+            const held=copier(rows.slice(b.r0,b.r1+1).map(row=>row.id),sheet.columns.slice(b.c0,b.c1+1).map(column=>column.id)),input=(r:number,c:number)=>held.input(rows[r].id,sheet.columns[c].id),look=(r:number,c:number)=>held.look(rows[r].id,sheet.columns[c].id);
             if(preview.direction==='down'){
                 for(let c=b.c0;c<=b.c1;c++){
                     const source:string[]=[];for(let r=b.r0;r<=b.r1;r++)source.push(input(r,c));
-                    fillValues(source,preview.r1-b.r1).forEach((filled,index)=>{const r=b.r1+1+index;placements.push({r,c,input:shiftFormulaText(filled.input,filled.shift?rowOf(r)-rowOf(r-filled.shift):0,0,limits)});});
+                    fillValues(source,preview.r1-b.r1,look(b.r0,c).format==='date',text=>saysMoment(text,way)).forEach((filled,index)=>{const r=b.r1+1+index;placements.push({r,c,input:shiftFormulaText(filled.input,filled.shift?rowOf(r)-rowOf(r-filled.shift):0,0,limits),look:look(b.r0+index%source.length,c)});});
                 }
             }else{
                 for(let r=b.r0;r<=b.r1;r++){
                     const source:string[]=[];for(let c=b.c0;c<=b.c1;c++)source.push(input(r,c));
-                    fillValues(source,preview.c1-b.c1).forEach((filled,index)=>placements.push({r,c:b.c1+1+index,input:shiftFormulaText(filled.input,0,filled.shift,limits)}));
+                    fillValues(source,preview.c1-b.c1,look(r,b.c0).format==='date',text=>saysMoment(text,way)).forEach((filled,index)=>placements.push({r,c:b.c1+1+index,input:shiftFormulaText(filled.input,0,filled.shift,limits),look:look(r,b.c0+index%source.length)}));
                 }
             }
-            if(placements.length>MAX_CLIP_CELLS)throw new Error(`Fill up to ${MAX_CLIP_CELLS.toLocaleString()} cells at once.`);
-            const changes=placements.map(place=>({row:rows[place.r].id,column:sheet.columns[place.c].id,input:place.input}));
+            if(placements.length>MAX_CLIP_CELLS)throw new Told('office.sheets.most_cells',{count:MAX_CLIP_CELLS});
+            const changes=placements.map(place=>({row:rows[place.r].id,column:sheet.columns[place.c].id,input:place.input,look:place.look}));
             permitted(changes);setCells(session.data,sheet.id,changes,session.origin);
             // The selection grows to include what was filled; the anchor moves to its top-left so it can grow either way.
             selectedRow=rows[b.r0].id;selectedColumn=sheet.columns[b.c0].id;
@@ -394,13 +485,15 @@
     }
     // ---- find and replace (Ctrl+F, Ctrl+H) ----
     const findOptions=$derived<FindOptions>({query:findQuery,caseSensitive:findCase,wholeCell:findWhole});
+    /** What the editor would show: somebody who looks for 30/12/2026 doesn't know the number the day is kept as. */
+    function findText(row:string,column:string):string{const versions=heads(current?.cells[cellKey(row,column)]||[]);return versions.length===1?asTyped(versions[0]):'';}
     const findHits=$derived.by(()=>{
         if(!findOpen||!findQuery||!current)return[];
         dataEpoch;const cells:FindCell[]=[];
         for(const[key,versions]of Object.entries(current.cells)){
             if(!heads(versions).some(version=>version.input!==''))continue;
-            const[rowId,columnId]=key.split('|'),r=rowIndex.get(rowId),c=colIndex.get(columnId),text=cellInputText(rowId,columnId);
-            if(r!==undefined&&c!==undefined&&text)cells.push({r,c,input:text});
+            const[rowId,columnId]=key.split('|'),r=rowIndex.get(rowId),c=colIndex.get(columnId),text=findText(rowId,columnId);
+            if(r!==undefined&&c!==undefined&&text)cells.push({r,c,input:text,shown:value(rowId,columnId)});
         }
         return findCells(cells,findOptions);
     });
@@ -417,8 +510,8 @@
         findInput?.focus();
     }
     function replaceChanges(hits:Pos[]){
-        const changes:(CellTarget&{input:string})[]=[];
-        for(const hit of hits){const row=rows[hit.r].id,column=current!.columns[hit.c].id,next=replaceInput(cellInputText(row,column),findOptions,findWith);if(next!==null)changes.push({row,column,input:next});}
+        const changes:Change[]=[];
+        for(const hit of hits){const row=rows[hit.r].id,column=current!.columns[hit.c].id,next=replaceInput(findText(row,column),findOptions,findWith);if(next!==null)changes.push({row,column,...understood(next,current!.id,row,column)});}
         return changes;
     }
     function replaceCurrent(){
@@ -434,14 +527,14 @@
         attempt(()=>{
             const changes=replaceChanges(findHits);
             if(!changes.length)return;
-            if(changes.length>MAX_CLIP_CELLS)throw new Error(`Replace up to ${MAX_CLIP_CELLS.toLocaleString()} cells at once.`);
+            if(changes.length>MAX_CLIP_CELLS)throw new Told('office.sheets.most_cells',{count:MAX_CLIP_CELLS});
             permitted(changes);setCells(session.data,current!.id,changes,session.origin);
-            toast(`Replaced in ${changes.length} cell${changes.length===1?'':'s'}.`,{tone:'info'});
+            toast($_('office.sheets.replaced',{values:{count:changes.length}}),{tone:'info'});
         });
     }
-    function findKeydown(event:KeyboardEvent){
+    function findKeydown(event:KeyboardEvent,replacing=false){
         if(event.isComposing)return;
-        if(event.key==='Enter'){event.preventDefault();if((event.currentTarget as HTMLElement).getAttribute('aria-label')==='Replace with')replaceCurrent();else findStepTo(!event.shiftKey);}
+        if(event.key==='Enter'){event.preventDefault();if(replacing)replaceCurrent();else findStepTo(!event.shiftKey);}
         else if(event.key==='Escape'){event.preventDefault();closeFind();}
     }
     function cellClick(event:MouseEvent,rowId:string,columnId:string){
@@ -463,21 +556,24 @@
     }
     function selectAll(){if(!current||!rows.length||!commit())return;grid?.focus();selectedRow=rows[0].id;selectedColumn=current.columns[0].id;endRow=rows.at(-1)!.id;endColumn=current.columns.at(-1)!.id;}
     /** One of several versions of the active cell wins, as it was: with its kind, and with the result an imported formula brought along. */
-    function keepVersion({input,expression,literal,cached,imported}:CellVersion){
+    function keepVersion({input,expression,literal,cached,imported,shows}:CellVersion){
         attempt(()=>{
             if(!current)return;permitted([{row:activeRow,column:activeColumn}]);
             const whole={...(expression?{expression}:{}),...(literal!==undefined?{literal}:{}),...(cached!==undefined?{cached}:{}),...(imported?{imported}:{})};
-            setCell(session.data,current.id,activeRow,activeColumn,input,session.origin,whole);
+            // Its format comes along: 12:30 stays a time where the other entry was in euros, and a plain 7 is no time.
+            const mine=styleAt(activeRow,activeColumn),{format:_format,currency:_currency,precision:_precision,...rest}=mine,theirs=selectedVersions.some(({shows:other})=>other?.format!==undefined&&other.format===mine.format);
+            const look=shows?{...rest,...shows}:theirs?{...rest,format:'general' as const}:undefined;
+            setCell(session.data,current.id,activeRow,activeColumn,input,session.origin,whole,undefined,look);
         });
     }
     // ---- the name box: type a cell or range and press Enter to go there ----
     $effect(()=>{if(!nameFocused)nameText=cellName;});
     function goToName(){
         if(!current)return;const target=parseAddress(nameText,current.rows.length,current.columns.length);
-        if(!target){error=`"${nameText.trim()}" is not a cell or range on this sheet.`;nameText=cellName;return;}
+        if(!target){error=$_('office.sheets.not_a_place',{values:{text:nameText.trim()}});nameText=cellName;return;}
         const inView=(pos:Pos):Pos=>({r:rows.findIndex(row=>row.id===current!.rows[pos.r].id),c:pos.c});
         const from=inView(target.from),to=target.to?inView(target.to):null;
-        if(from.r<0||(to&&to.r<0)){error='That cell is hidden by your filter.';nameText=cellName;return;}
+        if(from.r<0||(to&&to.r<0)){error=$_('office.sheets.hidden_by_filter');nameText=cellName;return;}
         error='';selectPos(from);if(to)selectPos(to,true);grid?.focus();
     }
     function nameKeydown(event:KeyboardEvent){
@@ -485,7 +581,22 @@
         else if(event.key==='Escape'){event.preventDefault();nameText=cellName;grid?.focus();}
     }
     // ---- column width: drag a header's right edge (a live preview, saved once on release); double click fits the text ----
-    const widthOf=(id:string)=>liveWidth?.id===id?liveWidth.width:ysheet?columnWidth(ysheet,id):100;
+    // Half a day or half an amount misleads. So a column nobody gave a width is on every screen as wide as its longest
+    // number there, in the language it is read in; nothing of that is stored.
+    const letters=typeof document==='undefined'?1:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--w-fs'))||1;
+    const roomy=$derived.by(()=>{
+        const widths=new Map<string,number>();if(!current||!ysheet)return widths;
+        const open=new Set(current.columns.filter(({id})=>!hasWidth(ysheet!,id)).map(({id})=>id));let left=5000;
+        const see=(cell:string,number:unknown)=>{
+            const[row,column]=cell.split('|');if(typeof number!=='number'||!open.has(column))return;
+            const look=lookAt(row,column);if((!look.format||look.format==='general')&&String(number).length<10)return;
+            widths.set(column,Math.max(widths.get(column)??0,numberWidth(formatValue(number,look,$dateLocale),letters)));left--;
+        };
+        for(const[cell,versions]of Object.entries(current.cells)){if(left<=0)break;see(cell,calculations.values[`${current.id}/${cell}`]??typed(heads(versions)[0]));}
+        for(const id of Object.keys(calculations.filled??{})){if(left<=0)break;if(id.startsWith(current.id+'/'))see(id.slice(current.id.length+1),calculations.values[id]);}
+        return widths;
+    });
+    const widthOf=(id:string)=>liveWidth?.id===id?liveWidth.width:Math.max(ysheet?columnWidth(ysheet,id):100,roomy.get(id)??0);
     // A fixed-layout table must be told its width, or the browser squeezes every column to fit the window.
     const tableWidth=$derived(52+(current?.columns??[]).reduce((sum,column)=>sum+widthOf(column.id),0));
     function resizeStart(event:PointerEvent,columnId:string){
@@ -505,7 +616,9 @@
         if(!current||!editable)return;const context=document.createElement('canvas').getContext('2d');if(!context)return;
         context.font=getComputedStyle(grid).font||'13px sans-serif';
         let widest=context.measureText(columnName(current.columns.findIndex(column=>column.id===columnId))).width;
-        for(const row of current.rows.slice(0,2000)){const text=value(row.id,columnId);if(text)widest=Math.max(widest,context.measureText(text).width);}
+        for(const[index,row]of current.rows.slice(0,2000).entries()){
+            // A title over several columns needn't fit into one of them.
+            const whole=joined.length?joinedAt(index,colIndex.get(columnId)??-1):undefined;if(whole&&whole.c1>whole.c0)continue;const text=value(row.id,columnId);if(text)widest=Math.max(widest,context.measureText(text).width);}
         const width=Math.max(60,Math.min(600,Math.ceil(widest+24)));
         attempt(()=>setColumnWidth(session.data,current!.id,columnId,width,session.origin));
     }
@@ -519,28 +632,29 @@
     function insertAt(kind:'rows'|'columns',offset:0|1){
         if(!current)return;
         attempt(()=>{
-            if(!commit())throw new Error('Resolve the current cell edit first.');permitted([]);
+            if(!commit())throw new Told('office.sheets.finish_cell');permitted([]);
             const list=kind==='rows'?current!.rows:current!.columns,id=kind==='rows'?selectedRow:selectedColumn;
             insertAxis(session.data,current!.id,kind,list.findIndex(item=>item.id===id)+offset,session.origin);
         });
     }
     const cellMenuItems=$derived.by(():MenuEntry[]=>[
-        {id:'cm-cut',label:'Cut',icon:'copy',shortcut:'Ctrl X',disabled:!allowSelected,onSelect:()=>{grid?.focus();document.execCommand('cut');}},
-        {id:'cm-copy',label:'Copy',icon:'copy',shortcut:'Ctrl C',onSelect:()=>{grid?.focus();document.execCommand('copy');}},
+        {id:'cm-cut',label:$_('office.sheets.cut'),icon:'copy',shortcut:'Ctrl X',disabled:!allowSelected,onSelect:()=>{grid?.focus();document.execCommand('cut');}},
+        {id:'cm-copy',label:$_('office.sheets.copy'),icon:'copy',shortcut:'Ctrl C',onSelect:()=>{grid?.focus();document.execCommand('copy');}},
         {id:'cm-sep-1',type:'separator',label:''},
-        {id:'cm-row-above',label:'Insert row above',icon:'rowAdd',disabled:!editable,onSelect:()=>insertAt('rows',0)},
-        {id:'cm-row-below',label:'Insert row below',icon:'rowAdd',disabled:!editable,onSelect:()=>insertAt('rows',1)},
-        {id:'cm-column-left',label:'Insert column left',icon:'columnAdd',disabled:!editable,onSelect:()=>insertAt('columns',0)},
-        {id:'cm-column-right',label:'Insert column right',icon:'columnAdd',disabled:!editable,onSelect:()=>insertAt('columns',1)},
+        {id:'cm-row-above',label:$_('office.sheets.row_above'),icon:'rowAdd',disabled:!editable,onSelect:()=>insertAt('rows',0)},
+        {id:'cm-row-below',label:$_('office.sheets.row_below'),icon:'rowAdd',disabled:!editable,onSelect:()=>insertAt('rows',1)},
+        {id:'cm-column-left',label:$_('office.sheets.column_left'),icon:'columnAdd',disabled:!editable,onSelect:()=>insertAt('columns',0)},
+        {id:'cm-column-right',label:$_('office.sheets.column_right'),icon:'columnAdd',disabled:!editable,onSelect:()=>insertAt('columns',1)},
         {id:'cm-sep-2',type:'separator',label:''},
-        {id:'cm-delete-row',label:'Delete row',icon:'trash',disabled:!editable,onSelect:()=>axis('rows',true)},
-        {id:'cm-delete-column',label:'Delete column',icon:'trash',disabled:!editable,onSelect:()=>axis('columns',true)},
+        {id:'cm-delete-row',label:$_('office.sheets.delete_row'),icon:'trash',disabled:!editable,onSelect:()=>axis('rows',true)},
+        {id:'cm-delete-column',label:$_('office.sheets.delete_column'),icon:'trash',disabled:!editable,onSelect:()=>axis('columns',true)},
         {id:'cm-sep-3',type:'separator',label:''},
-        {id:'cm-fill-down',label:'Fill down',icon:'arrowRight',shortcut:'Ctrl D',disabled:!allowSelected,onSelect:()=>fillBlock('down')},
-        {id:'cm-clear',label:'Clear contents',icon:'x',shortcut:'Delete',disabled:!allowSelected,onSelect:clearSelection}
+        joinItem('cm-merge'),
+        {id:'cm-fill-down',label:$_('office.sheets.fill_down'),icon:'arrowRight',shortcut:'Ctrl D',disabled:!allowSelected,onSelect:()=>fillBlock('down')},
+        {id:'cm-clear',label:$_('office.sheets.clear_contents'),icon:'x',shortcut:'Delete',disabled:!allowSelected,onSelect:clearSelection}
     ]);
     // ---- Ctrl+; (today's date) and Alt+= (AutoSum), and the plain-language hint on an error cell ----
-    function cellTitle(row:string,column:string):string{const shown=value(row,column),hint=explainError(shown);return hint?`${shown}: ${hint}`:shown;}
+    function cellTitle(row:string,column:string):string{const shown=value(row,column),hint=explainError(shown)??(isOld(row,column)?`office.sheets.${calculations.kept?.[`${current?.id}/${cellKey(row,column)}`]==='own'?'saved_result_old':'counts_old'}_help`:null);return hint?`${shown}: ${$_(hint)}`:shown;}
     function insertToday(){
         if(!current)return;
         attempt(()=>{
@@ -552,7 +666,7 @@
     function autoSum(){
         if(!current||!allowSelected)return;
         const sheet=current,range=autoSumRange(pos=>typeof raw(rows[pos.r]?.id??'',sheet.columns[pos.c]?.id??'')==='number',activePos());
-        if(!range){error='There are no numbers above or to the left to add up.';return;}
+        if(!range){error=$_('office.sheets.nothing_to_sum');return;}
         const picked=sheetRowsOf(range.from.r,range.to.r);if(stretches(picked).length>MOST_PIECES){error=$_('office.sheets.rows_apart');return;}
         error='';void openEditor('enter',`=SUM(${references(picked,range.from.c,range.to.c)})`);
     }
@@ -567,11 +681,11 @@
     }
     function style(patch:CellStyle){if(!current)return;attempt(()=>{permitted(selection);setStyle(session.data,current!.id,selection,patch,session.origin);});}
     function restoreBuffer(id:string,entry:PrivateDraft){
-        if(editing){error='Apply or cancel the current cell edit before restoring another draft.';return;}
-        const target=entry.context;if(typeof target.sheet!=='string'||typeof target.row!=='string'||typeof target.column!=='string'||!Array.isArray(target.parents)||!target.parents.every(parent=>typeof parent==='string')){error='This draft needs recovery export; its cell reference is invalid.';return;}
-        const original=book.sheets.find(sheet=>sheet.id===target.sheet);if(!original||!original.rows.some(row=>row.id===target.row)||!original.columns.some(column=>column.id===target.column)){error='The original cell was removed. The draft remains available in recovery export; it will not be placed in a different cell.';return;}
+        if(editing){error=$_('office.sheets.finish_cell');return;}
+        const target=entry.context;if(typeof target.sheet!=='string'||typeof target.row!=='string'||typeof target.column!=='string'||!Array.isArray(target.parents)||!target.parents.every(parent=>typeof parent==='string')){error=$_('office.sheets.draft_broken');return;}
+        const original=book.sheets.find(sheet=>sheet.id===target.sheet);if(!original||!original.rows.some(row=>row.id===target.row)||!original.columns.some(column=>column.id===target.column)){error=$_('office.sheets.draft_cell_gone');return;}
         sheetId=target.sheet;selectedRow=target.row;selectedColumn=target.column;endRow='';endColumn='';filter='';sort='none';bufferId=id;
-        editingTarget={sheet:target.sheet,row:target.row,column:target.column,parents:target.parents as string[]};draft=entry.text;editing=true;recoveryOpen=false;formulaInput?.focus();
+        editingTarget={sheet:target.sheet,row:target.row,column:target.column,parents:target.parents as string[]};draft=entry.text;touched=true;editing=true;recoveryOpen=false;formulaInput?.focus();
     }
     // ---- clipboard: values for other apps, formulas for Wabi (see clipboard.ts) ----
     let lastClip:{clip:CellClip;tsv:string;sheet:string;cells:CellTarget[]}|null=null;
@@ -580,28 +694,56 @@
         if(!current)return'';const versions=heads(current.cells[cellKey(row,column)]||[]);
         return versions.length===1?inputOf(versions[0],book,current.id):'';
     }
+    /** A day goes to other programs as 2026-12-30, which every one of them reads. */
+    function forOthers(row:string,column:string):string{
+        const number=raw(row,column),format=lookAt(row,column).format;
+        return typeof number==='number'&&(format==='date'||format==='datetime')&&number>60?isoText(number,format==='datetime'):value(row,column);
+    }
+    /**
+     * What goes along when these cells are copied or dragged on. What a formula filled goes as its value and looks as it
+     * does now, unless the formula itself is among them: that fills the cells again.
+     */
+    function copier(rowIds:string[],columnIds:string[]){
+        const own=(row:string,column:string)=>{const[from,at]=filledBy(row,column).split('|');return!at||rowIds.includes(from)&&columnIds.includes(at);};
+        const written=(found:unknown)=>found===null||found===undefined?'':typeof found==='string'&&(found===''||literal(found)!==found||found.startsWith('='))?`'${found}`:String(found).toUpperCase()==='TRUE'||typeof found==='boolean'?String(found).toUpperCase():String(found);
+        return{input:(row:string,column:string)=>own(row,column)?cellInputText(row,column):written(raw(row,column)),look:(row:string,column:string):CellStyle=>own(row,column)?styleAt(row,column):lookAt(row,column)};
+    }
     /** Copy and cut come from the browser's own events, so Ctrl+C, Ctrl+X and the Edit menu all land here. */
     function copyEvent(event:ClipboardEvent,cut=false){
         if(inEditor(event)||!current||!event.clipboardData)return;
         event.preventDefault();
-        if(cut&&!allowSelected){error='This selection is read-only or protected, so it cannot be cut.';return;}
+        if(cut&&!allowSelected){error=$_('office.sheets.cant_cut');return;}
         const rowIds=[...new Set(selection.map(cell=>cell.row))],columnIds=[...new Set(selection.map(cell=>cell.column))];
         // Moved, only one of the two entries would arrive.
         if(cut&&selection.some(cell=>heads(current!.cells[cellKey(cell.row,cell.column)]||[]).length>1)){error=$_('office.sheets.cut_conflict');return;}
-        if(rowIds.length*columnIds.length>MAX_CLIP_CELLS){error=`Copy up to ${MAX_CLIP_CELLS.toLocaleString()} cells at once.`;return;}
+        if(rowIds.length*columnIds.length>MAX_CLIP_CELLS){error=$_('office.sheets.most_cells',{values:{count:MAX_CLIP_CELLS}});return;}
         error='';
-        const tsv=valuesToTsv(rowIds.map(row=>columnIds.map(column=>({text:value(row,column),numeric:typeof raw(row,column)==='number'}))));
-        const clip:CellClip={v:1,rows:rowIds.length,columns:columnIds.length,cells:rowIds.map(row=>columnIds.map(column=>cellInputText(row,column))),origin:{r:sheetRow.get(rowIds[0])??0,c:colIndex.get(columnIds[0])??0},from:rowIds.map(row=>sheetRow.get(row)??0),cut};
+        const tsv=valuesToTsv(rowIds.map(row=>columnIds.map(column=>({text:forOthers(row,column),numeric:typeof raw(row,column)==='number'}))));
+        const held=copier(rowIds,columnIds);
+        const clip:CellClip={v:1,rows:rowIds.length,columns:columnIds.length,cells:rowIds.map(row=>columnIds.map(column=>held.input(row,column))),looks:rowIds.map(row=>columnIds.map(column=>held.look(row,column))),origin:{r:sheetRow.get(rowIds[0])??0,c:colIndex.get(columnIds[0])??0},from:rowIds.map(row=>sheetRow.get(row)??0),cut};
         event.clipboardData.setData('text/plain',tsv);event.clipboardData.setData(WABI_CELLS_MIME,JSON.stringify(clip));
         lastClip={clip,tsv,sheet:current.id,cells:selection.map(cell=>({...cell}))};
         copied=new Set(selection.map(cell=>cellKey(cell.row,cell.column)));
     }
+    const unknownIn=(expr:Expr):boolean=>expr.type==='call'?!FORMULA_FUNCTIONS.has(expr.name)||expr.args.some(unknownIn):expr.type==='binary'?unknownIn(expr.left)||unknownIn(expr.right):expr.type==='unary'&&unknownIn(expr.value);
+    /**
+     * What a copy of a cell has besides its text: a text of a file that looks like a number, or a formula Wabi can't
+     * work out. The copy counts with other cells, so it has no last result.
+     */
+    function alsoIn(i:number,place:Placement):Change['keep']{
+        const last=lastClip!,from=last.cells[last.cells.length===1?0:i],source=book.sheets.find(sheet=>sheet.id===last.sheet),versions=source&&from?heads(source.cells[cellKey(from.row,from.column)]||[]):[],version=versions[0];
+        if(versions.length!==1||inputOf(version,book,last.sheet)!==last.clip.cells.flat()[last.cells.length===1?0:i])return undefined;
+        const{literal,expression}=version;
+        if(literal!==undefined)return{literal};
+        if(!expression||!unknownIn(expression)||last.sheet!==current!.id)return undefined;
+        return{expression:shiftFormula(expression,book,rowOf(place.r)-(sheetRow.get(from.row)??0),place.c-(colIndex.get(from.column)??0))};
+    }
     function paste(event:ClipboardEvent){
         if(!editable||!current||inEditor(event))return;event.preventDefault();
         attempt(()=>{
-            if(!commit())throw new Error('Resolve the current cell edit before pasting.');
+            if(!commit())throw new Told('office.sheets.finish_cell');
             const sheet=current!,columns=sheet.columns,plain=event.clipboardData?.getData('text/plain')||'';
-            if(plain.length>2*1024*1024)throw new Error('Paste exceeds 2 MB; use file import.');
+            if(plain.length>2*1024*1024)throw new Told('office.sheets.paste_large');
             const at={r:Math.max(0,rows.findIndex(row=>row.id===selectedRow)),c:Math.max(0,columns.findIndex(column=>column.id===selectedColumn))};
             let clip=parseClip(event.clipboardData?.getData(WABI_CELLS_MIME));
             // Some browsers drop custom clipboard types: our own last copy is recognised by its text.
@@ -612,13 +754,13 @@
             const asItWas=snapshot(session.data),cutHome=clip?.cut?asItWas.sheets.find(other=>other.id===lastClip!.sheet):undefined,goal=asItWas.sheets.find(other=>other.id===sheet.id)!;
             // Cut here, pasted on another sheet: the cells leave the first one, and their formulas keep pointing there.
             const cutFrom=cutHome&&cutHome!==goal?cutHome:undefined;
-            if(cutFrom&&$sessionState.meta?.role!=='owner'&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Error($_('office.sheets.cut_protected'));
+            if(cutFrom&&$sessionState.meta?.role!=='owner'&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Told('office.sheets.cut_protected');
             let goes:ReturnType<typeof carried>[]=[];
             if(clip&&cutHome){
                 const width=clip.columns,texts=clip.cells;
                 goes=lastClip!.cells.map((cell,i)=>{
                     const now=heads(cutHome.cells[cellKey(cell.row,cell.column)]||[]);
-                    if(now.length>1)throw new Error($_('office.sheets.cut_conflict'));
+                    if(now.length>1)throw new Told('office.sheets.cut_conflict');
                     return now[0]?carried(now[0],asItWas,cutHome,goal):{input:texts[Math.floor(i/width)][i%width]};
                 });
                 clip={...clip,cells:texts.map((line,r)=>line.map((_text,c)=>goes[r*width+c].input))};
@@ -627,8 +769,9 @@
                 // What was cut is there once, however many cells are selected.
                 ?placeClip(clip,at,selection.length>1&&!cutHome?bounds:null,{rows:sheet.rows.length,columns:columns.length},rowOf)
                 :parseTsv(plain).flatMap((cells,r)=>cells.map((input,c)=>({r:at.r+r,c:at.c+c,input})));
-            if(placements.length>MAX_CLIP_CELLS)throw new Error(`Paste up to ${MAX_CLIP_CELLS.toLocaleString()} cells at once.`);
-            if(placements.some(place=>place.r>=rows.length||place.c>=columns.length))throw new Error('Add rows or columns before pasting. Nothing was changed.');
+            const foreign=!clip;
+            if(placements.length>MAX_CLIP_CELLS)throw new Told('office.sheets.most_cells',{count:MAX_CLIP_CELLS});
+            if(placements.some(place=>place.r>=rows.length||place.c>=columns.length))throw new Told('office.sheets.paste_no_room');
             const wentTo=cutHome?placements.slice(0,lastClip!.cells.length).map(place=>({sheet:sheet.id,row:rows[place.r].id,column:columns[place.c].id})):[];
             // Put down where it came from: nothing has moved.
             if(cutHome===goal&&wentTo.length===placements.length&&wentTo.every((to,i)=>to.row===lastClip!.cells[i].row&&to.column===lastClip!.cells[i].column)){lastClip=null;copied=new Set();return;}
@@ -636,8 +779,10 @@
             // A cut moves the cells: clear where they were first, then write over any overlap. Somebody may have removed a row of them since.
             const there=cutHome&&{rows:new Set(cutHome.rows.map(row=>row.id)),columns:new Set(cutHome.columns.map(column=>column.id))};
             const left=there?lastClip!.cells.filter(cell=>there.rows.has(cell.row)&&there.columns.has(cell.column)):[];
-            if(cutHome&&!cutFrom)for(const cell of left)changes.set(cellKey(cell.row,cell.column),{...cell,input:''});
-            placements.forEach((place,i)=>{const row=rows[place.r].id,column=columns[place.c].id,keep=goes[i]?.keep;changes.set(cellKey(row,column),{row,column,input:place.input,...(keep?{keep}:{})});});
+            if(cutHome&&!cutFrom)for(const cell of left)changes.set(cellKey(cell.row,cell.column),{...cell,input:'',look:{}});
+            const ways=new Map<number,typeof way>();if(foreign)for(const c of new Set(placements.map(place=>place.c)))ways.set(c,wayOfList(placements.filter(place=>place.c===c).map(place=>place.input),way));
+            const ours=!!clip&&!!lastClip&&lastClip.tsv===plain;
+            placements.forEach((place,i)=>{const row=rows[place.r].id,column=columns[place.c].id,keep=cutHome?goes[i]?.keep:ours?alsoIn(i,place):undefined;changes.set(cellKey(row,column),{row,column,...(foreign?understood(place.input,sheet.id,row,column,ways.get(place.c)):{input:place.input,look:place.look}),...(keep?{keep}:{})});});
             const list=[...changes.values()];permitted(list);
             const follow=(now:WorkbookSnapshot)=>followMove(now,lastClip!.sheet,lastClip!.cells,wentTo,asItWas);
             let along=0;
@@ -646,8 +791,8 @@
                 const placed=(cell:{sheet:string;row:string;column:string})=>[cell.sheet,cell.row,cell.column].join('|'),gone=new Set(wentTo.map(placed));for(const cell of lastClip!.cells)gone.delete(placed({sheet:lastClip!.sheet,...cell}));
                 const stays=(cell:{sheet:string;row:string;column:string})=>!gone.has(placed(cell)),{formulas,apart,open,twice}=follow(asItWas);
                 const followed=maySend(new Map([...formulas].map(([id,cells])=>[id,cells.filter(cell=>stays({sheet:id,row:cell.row,column:cell.column}))])),open.filter(stays)),again=twice.find(stays);
-                if(again)throw new Error($_('office.sheets.move_twice',{values:{cell:cellAt(again)}}));
-                if(apart.some(stays))throw new Error($_('office.sheets.move_apart'));
+                if(again)throw new Told('office.sheets.move_twice',{cell:cellAt(again)});
+                if(apart.some(stays))throw new Told('office.sheets.move_apart');
                 for(const cells of followed.values())along+=cells.length;
             }
             // Tried out first, it is known already.
@@ -655,7 +800,7 @@
             const write=(data:typeof session.data)=>{
                 setCells(data,sheet.id,list,session.origin);
                 if(cutFrom)setCells(data,cutFrom.id,left.filter(cell=>cutFrom.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);
-                if(wentTo.length)sendAlong(data,then??=follow(snapshot(data)).formulas);
+                if(wentTo.length){noteMove(data,sheet.id,session.origin);sendAlong(data,then??=follow(snapshot(data)).formulas);}
             };
             const tried=!!cutFrom||along>0;if(tried)rehearse(session.data,write);
             asOneStep(session.data,session.undo,session.origin,list.length+left.length+along,write,tried);
@@ -666,7 +811,7 @@
             if(!(clip&&clip.rows===1&&clip.columns===1&&selection.length>1)&&placements.length>1){endRow=rows[Math.max(...placements.map(place=>place.r))].id;endColumn=columns[Math.max(...placements.map(place=>place.c))].id;}
         });
     }
-    function clearSelection(){if(!current)return;attempt(()=>{permitted(selection);if(selection.length>2000)throw new Error('Clear up to 2,000 cells at once.');setCells(session.data,current!.id,selection.map(cell=>({...cell,input:''})),session.origin);});}
+    function clearSelection(){if(!current)return;attempt(()=>{permitted(selection);if(selection.length>2000)throw new Told('office.sheets.most_cells',{count:2000});setCells(session.data,current!.id,selection.map(cell=>({...cell,input:''})),session.origin);});}
     function keydown(event:KeyboardEvent){
         // The cell editor and the formula bar are inputs with their own handler; the grid only hears the grid.
         if(inEditor(event)||event.isComposing)return;
@@ -699,10 +844,10 @@
         if(arrow){
             event.preventDefault();
             const from=event.shiftKey?focusPos():activePos();
-            selectPos(mod?jumpTarget(isFilled,from,arrow,rows.length,columns):stepTo(from,arrow,rows.length,columns),event.shiftKey);return;
+            selectPos(mod?jumpTarget(isFilled,from,arrow,rows.length,columns):step(from,arrow),event.shiftKey);return;
         }
         // Enter and Tab move; they do not edit. F2, double click or typing opens the editor.
-        if(key==='Enter'||key==='Tab'){event.preventDefault();if(moveWithinRange(key,event.shiftKey))return;selectPos(stepTo(activePos(),commitDirection(key,event.shiftKey),rows.length,columns));return;}
+        if(key==='Enter'||key==='Tab'){event.preventDefault();if(moveWithinRange(key,event.shiftKey))return;selectPos(step(activePos(),commitDirection(key,event.shiftKey)));return;}
         if(key==='Home'){event.preventDefault();selectPos(homeTarget(event.shiftKey?focusPos():activePos(),mod),event.shiftKey);return;}
         if(key==='End'&&mod){event.preventDefault();selectPos(endTarget(filledCells()),event.shiftKey);return;}
         if(key==='PageDown'||key==='PageUp'){
@@ -713,46 +858,102 @@
         if(allowSelected&&key.length===1&&!mod&&!event.altKey){event.preventDefault();void openEditor('enter',key);}
     }
     function axis(kind:'rows'|'columns',remove=false){if(!current)return;attempt(()=>{
-        if(!commit())throw new Error('Resolve the current cell edit first.');permitted([]);const id=kind==='rows'?selectedRow:selectedColumn;
-        if(remove&&$sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current!.id&&(kind==='rows'?range.rows:range.columns).includes(id)))throw new Error('This axis contains protected cells.');
-        if(remove)removeAxis(session.data,current!.id,kind,id,session.origin);else insertAxis(session.data,current!.id,kind,(kind==='rows'?current!.rows:current!.columns).findIndex(item=>item.id===id)+1,session.origin);
+        if(!commit())throw new Told('office.sheets.finish_cell');permitted([]);const id=kind==='rows'?selectedRow:selectedColumn;
+        if(remove&&$sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current!.id&&(kind==='rows'?range.rows:range.columns).includes(id)))throw new Told('office.sheets.axis_protected');
+        if(remove){
+            const sheet=current!.id,{formulas,open}=followRemoval(book,sheet,kind,id),followed=maySend(formulas,open),write=(data:typeof session.data)=>{if(axes(sheets(data).get(sheet)!,kind).length>1)sendAlong(data,followed);removeAxis(data,sheet,kind,id,session.origin);};
+            if(followed.size)rehearse(session.data,write);
+            asOneStep(session.data,session.undo,session.origin,[...followed.values()].reduce((sum,cells)=>sum+cells.length,0),write,followed.size>0);
+        }else insertAxis(session.data,current!.id,kind,(kind==='rows'?current!.rows:current!.columns).findIndex(item=>item.id===id)+1,session.origin);
     });}
     /** Ctrl+D and Ctrl+R: copy the top row (or left column) of the selection across the rest; one cell copies from the cell above (or left). */
     function fillBlock(direction:'down'|'right'){
         if(!current||!bounds)return;
         attempt(()=>{
             const b=bounds,sheet=current!,limits={rows:sheet.rows.length,columns:sheet.columns.length},placements:Placement[]=[];
-            const input=(r:number,c:number)=>cellInputText(rows[r].id,sheet.columns[c].id);
+            // The first row or column alone goes on, or the one before a single cell.
+            const down=direction==='down',r0=down&&b.r0===b.r1?b.r0-1:b.r0,c0=!down&&b.c0===b.c1?b.c0-1:b.c0;
+            const held=copier(rows.slice(Math.max(0,r0),(down?r0:b.r1)+1).map(row=>row.id),sheet.columns.slice(Math.max(0,c0),(down?b.c1:c0)+1).map(column=>column.id)),input=(r:number,c:number)=>held.input(rows[r].id,sheet.columns[c].id),look=(r:number,c:number)=>held.look(rows[r].id,sheet.columns[c].id);
             if(direction==='down'){
                 const single=b.r1===b.r0,from=single?b.r0-1:b.r0;
-                if(from<0)throw new Error('There is no row above to fill from.');
-                for(let c=b.c0;c<=b.c1;c++){const targets:Pos[]=[];for(let r=single?b.r0:b.r0+1;r<=b.r1;r++)targets.push({r,c});placements.push(...fillPlacements({r:from,c,input:input(from,c)},targets,limits,rowOf));}
+                if(from<0)throw new Told('office.sheets.nothing_above');
+                for(let c=b.c0;c<=b.c1;c++){const targets:Pos[]=[];for(let r=single?b.r0:b.r0+1;r<=b.r1;r++)targets.push({r,c});placements.push(...fillPlacements({r:from,c,input:input(from,c),look:look(from,c)},targets,limits,rowOf));}
             }else{
                 const single=b.c1===b.c0,from=single?b.c0-1:b.c0;
-                if(from<0)throw new Error('There is no column to the left to fill from.');
-                for(let r=b.r0;r<=b.r1;r++){const targets:Pos[]=[];for(let c=single?b.c0:b.c0+1;c<=b.c1;c++)targets.push({r,c});placements.push(...fillPlacements({r,c:from,input:input(r,from)},targets,limits,rowOf));}
+                if(from<0)throw new Told('office.sheets.nothing_left');
+                for(let r=b.r0;r<=b.r1;r++){const targets:Pos[]=[];for(let c=single?b.c0:b.c0+1;c<=b.c1;c++)targets.push({r,c});placements.push(...fillPlacements({r,c:from,input:input(r,from),look:look(r,from)},targets,limits,rowOf));}
             }
             if(!placements.length)return;
-            const changes=placements.map(place=>({row:rows[place.r].id,column:sheet.columns[place.c].id,input:place.input}));
+            const changes=placements.map(place=>({row:rows[place.r].id,column:sheet.columns[place.c].id,input:place.input,look:place.look}));
             permitted(changes);setCells(session.data,sheet.id,changes,session.origin);
         });
     }
     async function protect(removeId?:string){
         if(!current||!session.record.meta||session.record.meta.role!=='owner'||protectBusy)return;protectBusy=true;error='';
         try{
-            await session.sync();const ranges:ProtectedRange[]=removeId?protections.filter(range=>range.id!==removeId):[...protections,{id:crypto.randomUUID(),sheetId:current.id,rows:[...new Set(selection.map(cell=>cell.row))],columns:[...new Set(selection.map(cell=>cell.column))],label:`${current.name}: protected selection`}];
+            await session.sync();const ranges:ProtectedRange[]=removeId?protections.filter(range=>range.id!==removeId):[...protections,{id:crypto.randomUUID(),sheetId:current.id,rows:[...new Set(selection.map(cell=>cell.row))],columns:[...new Set(selection.map(cell=>cell.column))],label:[...current.name].slice(0,50).join('')}];
             const response=await request<{meta:Meta}>(session.scope,`/artifacts/${session.id}/protection`,{expectedRevision:session.record.meta!.revision,ranges});
-            if(disposed)return;session.record.meta=response.meta;await session.flush();toast('Range protection saved on the server.',{tone:'info'});
+            if(disposed)return;session.record.meta=response.meta;await session.flush();toast($_('office.sheets.protect_saved'),{tone:'info'});
         }catch(e){if(!disposed)error=e===$sessionState.error?'':say(e);}finally{if(!disposed)protectBusy=false;}
     }
-    const chartData=$derived.by(()=>{if(!current)return[];const rs=[...new Set(selection.map(cell=>cell.row))].slice(0,30),cs=[...new Set(selection.map(cell=>cell.column))];if(cs.length<2)return[];return rs.map(row=>({label:value(row,cs[0]),value:raw(row,cs[1])})).filter((item):item is{label:string;value:number}=>typeof item.value==='number'&&Number.isFinite(item.value));});
-    const minimum=$derived(Math.min(0,...chartData.map(item=>item.value))),maximum=$derived(Math.max(1,...chartData.map(item=>item.value)));
-    const chartY=(value:number)=>260-(value-minimum)/(maximum-minimum)*220;
-    function piePath(index:number){const positive=chartData.map(item=>Math.max(0,item.value)),total=positive.reduce((a,b)=>a+b,0);if(!total)return'';const begin=positive.slice(0,index).reduce((a,b)=>a+b,0)/total*Math.PI*2-Math.PI/2,span=positive[index]/total*Math.PI*2,end=begin+Math.min(span,Math.PI*2-.00001);const x=(angle:number)=>200+110*Math.cos(angle),y=(angle:number)=>140+110*Math.sin(angle);return`M200 140 L${x(begin)} ${y(begin)} A110 110 0 ${end-begin>Math.PI?1:0} 1 ${x(end)} ${y(end)} Z`;}
+    // ---- charts: they stay with the sheet and follow its cells ----
+    /** Whoever only reads, or whose server can't keep charts yet, draws one for themselves; it is gone when they leave. */
+    let ownChart=$state<{sheet:string;chart:Chart}|null>(null);
+    const keepsCharts=()=>editable&&takesCharts(session.data);
+    const charts=$derived.by(()=>{dataEpoch;const kept=ysheet?chartsOf(ysheet):[];return ownChart&&ownChart.sheet===current?.id?[...kept,ownChart.chart]:kept;});
+    /** From one selected cell: everything around it that hangs together, as Excel does. */
+    function chartCorners(){
+        if(!current||!bounds)return null;let{r0,r1,c0,c1}=bounds;
+        if(r0===r1&&c0===c1){
+            const filled=(r:number,c:number)=>{const found=raw(rows[r]?.id,current!.columns[c]?.id);return found!==undefined&&found!==null&&found!=='';};
+            const row=(r:number)=>{for(let c=c0;c<=c1;c++)if(filled(r,c))return true;return false;},column=(c:number)=>{for(let r=r0;r<=r1;r++)if(filled(r,c))return true;return false;};
+            for(let grown=true;grown;){grown=false;
+                if(r0>0&&row(r0-1)){r0--;grown=true;}if(r1<rows.length-1&&row(r1+1)){r1++;grown=true;}
+                if(c0>0&&column(c0-1)){c0--;grown=true;}if(c1<current.columns.length-1&&column(c1+1)){c1++;grown=true;}
+            }
+        }
+        // Sorted the other way round, the first row somebody sees is the last one in the sheet.
+        const picked=sheetRowsOf(r0,r1);if(stretches(picked).length>1)throw new Told('office.sheets.chart_rows_apart');
+        return{r0:current.rows[Math.min(...picked)].id,r1:current.rows[Math.max(...picked)].id,c0:current.columns[c0].id,c1:current.columns[c1].id};
+    }
+    function makeChart(kind:ChartKind){
+        attempt(()=>{
+            if(!commit()||!current)return;const corners=chartCorners();if(!corners)throw new Told('office.sheets.select_first');
+            const{series,turned}=drawing(corners),made={kind,...corners,...(series.length?{turned}:{})};
+            if(keepsCharts())addChart(session.data,current.id,made,session.origin);
+            else ownChart={sheet:current.id,chart:{id:'own',...made,order:Infinity}};
+            void tick().then(()=>chartList?.lastElementChild?.scrollIntoView({block:'nearest'}));
+        });
+    }
+    let chartList=$state<HTMLDivElement|null>(null);
+    const mayChange=(chart:Chart)=>chart.id==='own'||editable;
+    function alterChart(chart:Chart,patch:Partial<Pick<Chart,'kind'|'turned'>>){attempt(()=>{if(chart.id==='own')ownChart={sheet:current!.id,chart:{...chart,...patch}};else changeChart(session.data,current!.id,chart.id,patch,session.origin);});}
+    function dropChart(chart:Chart){attempt(()=>{if(chart.id==='own')ownChart=null;else removeChart(session.data,current!.id,chart.id,session.origin);});}
+    /** The rows and columns between the corners in the sheet's own order, whatever somebody sorts or filters. */
+    function charted(corners:Corners){const covers=coveredBy(cfPlaces,corners);return{rs:current!.rows.filter(row=>covers('rows',row.id)),cs:current!.columns.filter(column=>covers('columns',column.id))};}
+    /** A day from a bank's file is a text that counts as a number: 2026-12-30 names a row, it is no amount of 46,386. */
+    const isDay=(row:string,column:string)=>['date','datetime'].includes(lookAt(row,column).format??'')||calculations.counts?.[`${current!.id}/${cellKey(row,column)}`]!==undefined&&/^\s*\d{4}-\d{1,2}-\d{1,2}(?!\d)/.test(value(row,column));
+    function drawing(corners:Corners,turn?:boolean){
+        const{rs,cs}=charted(corners);return drawn(rs.length,cs.length,(r,c)=>raw(rs[r].id,cs[c].id) as Scalar|undefined,(r,c)=>value(rs[r].id,cs[c].id),(r,c)=>isDay(rs[r].id,cs[c].id),turn);
+    }
+    function chartOf(chart:Chart){
+        const{rs,cs}=charted(chart),data=drawing(chart,chart.turned);
+        const lookOf=(r:number,c:number)=>lookAt(rs[r].id,cs[c].id),told=(style:CellStyle)=>style.format&&style.format!=='general'&&style.format!=='text';
+        // Money is money and a share a share, side by side too. The numbers along the side belong to all of them.
+        const looks=data.series.map(({at})=>(data.turned?cs.map((_,c)=>lookOf(at,c)):rs.map((_,r)=>lookOf(r,at))).find(told)??{}),same=looks.every(look=>look.format===looks[0].format&&look.currency===looks[0].currency);
+        const whole=(number:number,look:CellStyle)=>look.format==='currency'&&Number.isInteger(number)?{...look,precision:0}:look;
+        const format=(number:number,which:number)=>formatValue(number,whole(number,looks[which]??{}),$dateLocale);
+        // As many decimals as tell the lines apart, whatever the cells show: 0, 0.5, 1 and not 0, 1, 1.
+        const side=(number:number,step:number)=>{
+            const look=same&&looks[0]||{},places=placesOf(look.format==='percent'?step*100:step);
+            return formatValue(number,!look.format||look.format==='general'?{}:{...look,precision:look.format==='currency'&&places?Math.max(2,places):places},$dateLocale);
+        };
+        return{data,format,side,range:cfRangeLabel(chart)};
+    }
 
     // ---- the editor's chrome (design contract §8.8 Sheets) ----
     let toolbar=$state<HTMLDivElement|null>(null);
-    let formatOpen=$state(false),chartOpen=$state(true);
+    let formatOpen=$state(false);
     let renamingSheet=$state<string|null>(null);
     let tabMenuAnchor=$state<HTMLElement|null>(null),tabMenuOpen=$state(false),tabMenuSheet=$state('');
     const gridId='sheet-grid-'+crypto.randomUUID();
@@ -767,8 +968,95 @@
     const bounds=$derived.by(()=>{
         const a=rowIndex.get(selectedRow),b=rowIndex.get(endRow||selectedRow),c=colIndex.get(selectedColumn),d=colIndex.get(endColumn||selectedColumn);
         if(a===undefined||b===undefined||c===undefined||d===undefined)return null;
-        return{r0:Math.min(a,b),r1:Math.max(a,b),c0:Math.min(c,d),c1:Math.max(c,d)};
+        const area={r0:Math.min(a,b),r1:Math.max(a,b),c0:Math.min(c,d),c1:Math.max(c,d)},whole=joinedAt(area.r0,area.c0);
+        // One joined cell is one cell: its first. Whole rows and columns stay what somebody clicked on.
+        if(whole&&area.r1<=whole.r1&&area.c1<=whole.c1)return{r0:whole.r0,r1:whole.r0,c0:whole.c0,c1:whole.c0};
+        return(area.r0===0&&area.r1===rows.length-1)||(area.c0===0&&area.c1===current!.columns.length-1)?area:around(area,joined);
     });
+    /** Cells joined into one. A sorted or filtered view shows every cell for itself, and so does a formula that fills them. */
+    const joined=$derived.by(():Joined[]=>{
+        dataEpoch;if(!current||!ysheet||sort!=='none'||filter)return[];
+        const sheet=current,all=joinedCells(ysheet,sheet.rows,sheet.columns,sheet.cells);if(!all.length||!calculations.filled)return all;
+        const filled=Object.keys(calculations.filled).filter(id=>id.startsWith(`${sheet.id}/`)).map(id=>{const[row,column]=id.slice(sheet.id.length+1).split('|');return{r:rowIndex.get(row)??-1,c:colIndex.get(column)??-1};});
+        return all.filter(one=>!filled.some(({r,c})=>r>=one.r0&&r<=one.r1&&c>=one.c0&&c<=one.c1));
+    });
+    function joinedAt(r:number,c:number):Joined|undefined{return joined.find(one=>r>=one.r0&&r<=one.r1&&c>=one.c0&&c<=one.c1);}
+    /** Where each column begins, from the left edge of the table; one more for where the last one ends. */
+    const columnEdges=$derived.by(()=>{const edges=[52];for(const column of current?.columns??[])edges.push(edges.at(-1)!+widthOf(column.id));return edges;});
+    const placeOf=(one:RangeBounds)=>({left:columnEdges[one.c0],top:(one.r0+1)*rowHeight,width:columnEdges[one.c1+1]-columnEdges[one.c0],height:(one.r1-one.r0+1)*rowHeight});
+    const activeJoined=$derived(joined.find(one=>rows[one.r0]?.id===activeRow&&current?.columns[one.c0]?.id===activeColumn));
+    const joinedInSight=$derived(joined.filter(one=>one.r1>=first&&one.r0<last));
+    const joinedHere=$derived(bounds?joined.filter(one=>one.r0<=bounds.r1&&one.r1>=bounds.r0&&one.c0<=bounds.c1&&one.c1>=bounds.c0):[]);
+    function toggleJoined(){
+        attempt(()=>{
+            if(!current||!bounds||!commit())return;permitted(selection);
+            if(joinedHere.length){splitCells(session.data,current.id,joinedHere.map(one=>one.id),session.origin);return;}
+            if(sort!=='none'||filter)throw new Told('office.sheets.merge_own_order');
+            if(selection.slice(1).some(cell=>{const found=raw(cell.row,cell.column);return found!==undefined&&found!==null&&found!=='';}))throw new Told('office.sheets.merge_not_empty');
+            joinCells(session.data,current.id,selectionCorners,session.origin);
+            endRow='';endColumn='';
+        });
+    }
+    const joinItem=(id:string):MenuEntry=>({id,label:$_(joinedHere.length?'office.sheets.unmerge':'office.sheets.merge'),icon:'table',disabled:!allowSelected||(!joinedHere.length&&!multiCell()),onSelect:toggleJoined});
+    // ---- on paper, or as a PDF: this sheet as it is seen here, sorted and filtered too ----
+    let editor=$state<HTMLDivElement>();
+    let onPaper=false,windowOpened=false,paperTimer:ReturnType<typeof setTimeout>|undefined;
+    function forPaper():Paper{
+        const sheet=current,look=ysheet;if(!sheet||!look)throw new Told('office.sheets.sheet_gone');
+        let r1=-1,c1=-1;const upTo=(r:number|undefined,c:number|undefined)=>{if(r!==undefined&&c!==undefined){r1=Math.max(r1,r);c1=Math.max(c1,c);}};
+        const place=(key:string)=>{const[row,column]=key.split('|');return{row,column,r:rowIndex.get(row),c:colIndex.get(column)};};
+        for(const key of[...Object.keys(sheet.cells),...Object.keys(calculations.filled??{}).filter(id=>id.startsWith(`${sheet.id}/`)).map(id=>id.slice(sheet.id.length+1))]){const at=place(key);if(value(at.row,at.column)!=='')upTo(at.r,at.c);}
+        for(const one of joined)if(value(rows[one.r0].id,sheet.columns[one.c0].id)!=='')upTo(one.r1,one.c1);
+        // An empty box to fill in by hand belongs to it; a column coloured all the way down doesn't make blank pages.
+        const near={r:r1+20,c:c1+5},styles=look.get('styles');
+        if(r1>=0&&styles instanceof Y.Map)for(const[key,style]of styles as Y.Map<CellStyle>)if(style.fill||style.border){const at=place(key);if(at.r!==undefined&&at.c!==undefined&&at.r<=near.r&&at.c<=near.c)upTo(at.r,at.c);}
+        if((r1+1)*(c1+1)>MOST_PRINTED)throw new Told('office.sheets.print_large',{count:MOST_PRINTED});
+        const columns=sheet.columns.slice(0,c1+1);
+        return{widths:columns.map(({id})=>widthOf(id)),joined:joined.filter(one=>one.r0<=r1&&one.c0<=c1).map(one=>({...one,r1:Math.min(one.r1,r1),c1:Math.min(one.c1,c1)})),
+            rows:rows.slice(0,r1+1).map(row=>columns.map((column):PaperCell|undefined=>{
+                const text=value(row.id,column.id),own=lookAt(row.id,column.id),rule=cfAt(row.id,column.id);
+                if(!text&&!own.fill&&!own.border&&!rule?.fill)return undefined;
+                return{text,number:numeric(row.id,column.id),old:isOld(row.id,column.id),look:rule?{...own,fill:rule.fill||own.fill,color:rule.color||own.color,bold:rule.bold||own.bold}:own};
+            }))};
+    }
+    function dropPaper(){clearTimeout(paperTimer);paperTimer=undefined;onPaper=false;clearPaper();}
+    function fillPaper(){
+        clearTimeout(paperTimer);paperTimer=undefined;
+        const paper=forPaper(),drawings=[...chartList?.children??[]].filter(chart=>chart.querySelector('svg.sheet-chart__drawing'));
+        if(!paper.rows.length&&!drawings.length)throw new Told('office.sheets.print_empty');
+        putOnPaper(paper,drawings);onPaper=true;
+    }
+    /** Whether Ctrl+P means this sheet: not when the person is in the chat next to it, or in a document. */
+    function isMine(){
+        const at=document.activeElement,here=editor?.closest('.wabi-workspace');if(!here)return false;
+        return!at||at===document.body?!document.querySelector('.document-sheet'):here.contains(at);
+    }
+    export async function print(){
+        if(!commit())return;await tick();
+        // Never yesterday's numbers on paper.
+        for(let left=100;calculating&&left;left--)await new Promise(done=>setTimeout(done,100));
+        if(disposed)return;
+        attempt(()=>{
+            if(calculating)throw new Told('office.sheets.print_busy');
+            fillPaper();
+            // The browser suggests the title of the page as the name of the PDF.
+            const before=document.title,name=available.length>1?`${session.title}, ${current!.name}`:session.title;
+            document.title=name;windowOpened=false;
+            try{window.print?.();}finally{setTimeout(()=>{if(document.title===name)document.title=before;},1000);}
+            // An app without a print window does nothing at all, not even an error.
+            setTimeout(()=>{if(!windowOpened&&!disposed){dropPaper();error=$_('office.sheets.print_missing');}},1000);
+        });
+    }
+    /** Also when somebody prints from the menu of the browser. */
+    function beforePrint(){
+        windowOpened=true;if(onPaper&&!paperTimer)return;
+        if(isMine())attempt(fillPaper);else if(onPaper)dropPaper();
+    }
+    /** A phone says it is done while its print window still draws, so the copy stays a while. */
+    function afterPrint(){if(onPaper){clearTimeout(paperTimer);paperTimer=setTimeout(dropPaper,60_000);}}
+    function printKey(event:KeyboardEvent){
+        if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='p'&&!event.defaultPrevented&&isMine()){event.preventDefault();void print();}
+    }
     const selectedColumns=$derived(new Set(selection.map(cell=>cell.column)));
     const selectedRows=$derived(new Set(selection.map(cell=>cell.row)));
     /** The cell's own value (calculated, else its literal) for the footer and number alignment. */
@@ -779,25 +1067,34 @@
     const numeric=(row:string,column:string)=>typeof raw(row,column)==='number';
     // ---- conditional formatting: shared rules, evaluated for display only ----
     let cfOpen=$state(false),cfOp=$state<CfOp>('gt'),cfA=$state(''),cfB=$state(''),cfUseFill=$state(true),cfUseColor=$state(true),cfFill=$state('#ffc7ce'),cfColor=$state('#9c0006'),cfBold=$state(false);
-    const CF_PRESETS=[{label:'Red',fill:'#ffc7ce',color:'#9c0006'},{label:'Yellow',fill:'#ffeb9c',color:'#7a4a00'},{label:'Green',fill:'#c6efce',color:'#006100'},{label:'Blue',fill:'#c9e2f5',color:'#0b3d66'}];
+    const CF_PRESETS=[{key:'office.sheets.red',fill:'#ffc7ce',color:'#9c0006'},{key:'office.sheets.yellow',fill:'#ffeb9c',color:'#7a4a00'},{key:'office.sheets.green',fill:'#c6efce',color:'#006100'},{key:'office.sheets.blue',fill:'#c9e2f5',color:'#0b3d66'}];
     const cfList=$derived.by(():CfRule[]=>{dataEpoch;return ysheet?cfRules(ysheet):[];});
     const cfPlaces=$derived.by(()=>{dataEpoch;return ysheet?placesIn(ysheet):()=>undefined;});
     const cfResolved=$derived(cfResolve(cfList,cfPlaces));
     const cfArgs=$derived(CF_OPS.find(item=>item.op===cfOp)?.args??0);
     function cfAt(row:string,column:string){
         if(!cfResolved.length||!current)return undefined;
-        const key=`${current.id}/${cellKey(row,column)}`,counted=calculations.counts?.[key]!==undefined;
-        return cfStyleAt(cfResolved,row,column,raw(row,column),!!calculations.errors[key],counted?String(calculations.values[key]):undefined);
+        const found=raw(row,column);
+        return cfStyleAt(cfResolved,row,column,found,!!calculations.errors[`${current.id}/${cellKey(row,column)}`],typeof found==='number'?value(row,column):undefined);
     }
     function cfRangeLabel(rule:Corners){
         const covers=coveredBy(cfPlaces,rule),columns=(current?.columns??[]).filter(column=>covers('columns',column.id));
         const inside=(current?.rows??[]).filter(row=>covers('rows',row.id)).map(row=>sheetRow.get(row.id)!);
         return inside.length&&columns.length?references(inside,colIndex.get(columns[0].id)!,colIndex.get(columns.at(-1)!.id)!):$_('office.sheets.removed_range');
     }
+    /** What a rule looks for: “cell is greater than 5”. */
+    function ruleText(rule:CfRule){
+        const spec=CF_OPS.find(item=>item.op===rule.op);if(!spec)return'';
+        const condition=$_(spec.key),covers=coveredBy(cfPlaces,rule),looks=ysheet?(current?.rows??[]).filter(row=>covers('rows',row.id)).slice(0,200).map(row=>styleOf(ysheet!,row.id,rule.c0)):[];
+        // The way the cells show it: a day is a day here too.
+        const look=looks.find(style=>style.format&&style.format!=='general')??{},letters=['contains','notcontains','begins','ends'].includes(rule.op);
+        const shown=(text='')=>!letters&&text.trim()&&Number.isFinite(Number(text))?formatValue(Number(text),look,$dateLocale):text;
+        return spec.args===0?$_('office.sheets.rule_plain',{values:{condition}}):spec.args===1?$_('office.sheets.rule_one',{values:{condition,value:shown(rule.a)}}):$_('office.sheets.rule_two',{values:{condition,from:shown(rule.a),to:shown(rule.b)}});
+    }
     const selectionCorners=$derived.by(()=>{
         // In a sorted view the first row somebody sees need not be the first one in the sheet.
         const picked=bounds?sheetRowsOf(bounds.r0,bounds.r1):[],first=current?.rows[Math.min(...picked)]?.id,last=current?.rows[Math.max(...picked)]?.id;
-        return{r0:first??selectedRow,r1:last??(endRow||selectedRow),c0:selectedColumn,c1:endColumn||selectedColumn};
+        return{r0:first??selectedRow,r1:last??(endRow||selectedRow),c0:bounds?current!.columns[bounds.c0].id:selectedColumn,c1:bounds?current!.columns[bounds.c1].id:selectedColumn};
     });
     /** A colour rule covers a block of the sheet. Rows a sorted or filtered view only shows side by side are none. */
     const selectionApart=$derived(!!bounds&&stretches(sheetRowsOf(bounds.r0,bounds.r1)).length>1);
@@ -824,21 +1121,31 @@
             const before=placesIn(ysheet),after:Places=(kind,id)=>(kind==='rows'?rowIndex.get(id):undefined)??before(kind,id),ids=rows.map(row=>row.id);
             // Only the owner may give a rule over a protected cell other corners, or other cells.
             const changed=(rule:typeof selectionCorners)=>{const then=cornersAfter(ysheet!,ids,rule),was=underRule(rule,before),is=underRule(then,after);return was!==is||(is!==''&&(then.r0!==rule.r0||then.r1!==rule.r1));};
-            if(cfList.some(changed))throw new Error($_('office.sheets.order_protected'));
+            if(cfList.some(changed))throw new Told('office.sheets.order_protected');
+            const goesTo=current.rows.map(row=>rowIndex.get(row.id)??-1);
+            if(joinedCells(ysheet,current.rows,current.columns,current.cells).some(({r0,r1})=>goesTo.slice(r0,r1+1).some((place,i)=>place!==goesTo[r0]+i)))throw new Told('office.sheets.order_joined');
+            // What a formula fills into the rows below it starts again wherever the formula ends up, beside other rows than now.
+            if(Object.entries(calculations.filled??{}).some(([to,from])=>to.startsWith(current!.id+'/')&&to.split('|')[0]!==from.split('|')[0]))throw new Told('office.sheets.order_filled');
             const now=snapshot(session.data),sheet=current.id,{formulas,apart,open}=followOrder(now,sheet,ids),followed=maySend(formulas,open);
             const write=(data:typeof session.data)=>{sendAlong(data,followed);reorderRows(data,sheet,ids,session.origin);},cellsOf=new Map(now.sheets.map(({id,cells})=>[id,cells]));
             rehearse(session.data,write);
             const asked=new Map(apart.map(place=>[[place.sheet,place.row,place.column,heads(cellsOf.get(place.sheet)![cellKey(place.row,place.column)])[0].id].join('|'),place])),named=[...asked.keys()].sort().join();
             if(asked.size&&named!==agreed){void askApart([...asked.values()],ids,named);return;}
+            if(ownChart?.sheet===current.id)ownChart={...ownChart,chart:{...ownChart.chart,...cornersAfter(ysheet,ids,ownChart.chart)}};
             asOneStep(session.data,session.undo,session.origin,[...followed.values()].reduce((sum,cells)=>sum+cells.length,0),write,true);sort='none';
         });
     }
+    /** 30/12/2026, 5 % and 1,5 mean the same in a rule as in a cell. The rules about letters keep what was typed. */
+    function ruleValue(text:string):string{
+        if(['contains','notcontains','begins','ends'].includes(cfOp))return text.trim();
+        const{input}=understand(text,way,{},times());return Number.isFinite(Number(input))?input.trim():text.trim();
+    }
     function addRule(){
         attempt(()=>{
-            if(!current||!bounds)throw new Error('Select the cells to format first.');
-            if(selectionOwnersOnly)throw new Error($_('office.sheets.rule_protected'));
-            if(selectionApart)throw new Error($_('office.sheets.rule_rows_apart'));
-            addCfRule(session.data,current.id,{...selectionCorners,op:cfOp,a:cfArgs>=1?cfA.trim():undefined,b:cfArgs===2?cfB.trim():undefined,fill:cfUseFill?cfFill:undefined,color:cfUseColor?cfColor:undefined,bold:cfBold||undefined},session.origin);
+            if(!current||!bounds)throw new Told('office.sheets.select_first');
+            if(selectionOwnersOnly)throw new Told('office.sheets.rule_protected');
+            if(selectionApart)throw new Told('office.sheets.rule_rows_apart');
+            addCfRule(session.data,current.id,{...selectionCorners,op:cfOp,a:cfArgs>=1?ruleValue(cfA):undefined,b:cfArgs===2?ruleValue(cfB):undefined,fill:cfUseFill?cfFill:undefined,color:cfUseColor?cfColor:undefined,bold:cfBold||undefined},session.origin);
             cfA='';cfB='';
         });
     }
@@ -848,64 +1155,66 @@
         for(const cell of selection){const value=raw(cell.row,cell.column);if(value===undefined||value===null||value==='')continue;count++;if(typeof value==='number'&&Number.isFinite(value)){sum+=value;numbers++;}}
         return{count,numbers,sum,average:numbers?sum/numbers:null};
     });
-    const number=(value:number)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:4}).format(value);
-    /** A cached result from an imported file (Wabi cannot recalculate its formula): say so where it is read. */
+    const number=(value:number)=>new Intl.NumberFormat($dateLocale,{maximumFractionDigits:4,numberingSystem:'latn'}).format(value);
+    /** The address of the formula that fills the selected cell; somebody may wonder why the line above is empty. */
+    const activeFilled=$derived.by(()=>{const[row,column]=filledBy(activeRow,activeColumn).split('|');return column?`${columnName(colIndex.get(column)??0)}${(sheetRow.get(row)??0)+1}`:'';});
+    /** A result from an imported file, or one that counts with it: say so where it is read. */
     const activeCached=$derived.by(()=>{
         if(!current)return null;const key=`${current.id}/${cellKey(activeRow,activeColumn)}`;
-        if(!calculations.errors[key]||selectedVersions[0]?.cached===undefined)return null;
-        return cachedResultIsStale(session.data)?'stale':'cached';
+        const kept=calculations.kept?.[key];if(kept==='own')return oldResults?'saved_result_old':'saved_result';
+        return kept&&oldResults?'counts_old':null;
     });
 
     function switchSheet(id:string){if(id===current?.id)return;if(!commit())return;sheetId=id;scrollTop=0;filter='';sort='none';}
-    function newSheet(){attempt(()=>{if(!commit())return;sheetId=addSheet(session.data,`Sheet ${available.length+1}`,session.origin);});}
+    function newSheet(){attempt(()=>{if(!commit())return;sheetId=addSheet(session.data,$_('office.sheets.sheet_new_name',{values:{number:available.length+1}}),session.origin);});}
     async function startRename(id:string){if(!editable)return;renamingSheet=id;await tick();toolbar?.closest('.sheets-editor')?.querySelector<HTMLInputElement>('.sheet-tab__rename')?.select();}
     function finishRename(id:string,value:string){renamingSheet=null;const name=value.trim();if(name)attempt(()=>renameSheet(session.data,id,name,session.origin));}
-    function removeSheetById(id:string){attempt(()=>{if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===id))throw new Error('This sheet contains protected cells.');if(commit())removeSheet(session.data,id,session.origin);});}
+    function removeSheetById(id:string){attempt(()=>{if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===id))throw new Told('office.sheets.sheet_protected');if(commit())removeSheet(session.data,id,session.origin);});}
     function openTabMenu(event:MouseEvent,id:string){event.preventDefault();tabMenuSheet=id;tabMenuAnchor=event.currentTarget as HTMLElement;tabMenuOpen=true;}
     const tabMenuItems=$derived<MenuEntry[]>([
-        {id:'rename',label:'Rename sheet',icon:'pencil',disabled:!editable,onSelect:()=>void startRename(tabMenuSheet)},
-        {id:'left',label:'Move left',icon:'arrowLeft',disabled:!editable,onSelect:()=>attempt(()=>reorderSheet(session.data,tabMenuSheet,-1,session.origin))},
-        {id:'right',label:'Move right',icon:'arrowRight',disabled:!editable,onSelect:()=>attempt(()=>reorderSheet(session.data,tabMenuSheet,1,session.origin))},
+        {id:'rename',label:$_('office.sheets.sheet_rename'),icon:'pencil',disabled:!editable,onSelect:()=>void startRename(tabMenuSheet)},
+        {id:'left',label:$_('office.sheets.sheet_left'),icon:'arrowLeft',disabled:!editable,onSelect:()=>attempt(()=>reorderSheet(session.data,tabMenuSheet,-1,session.origin))},
+        {id:'right',label:$_('office.sheets.sheet_right'),icon:'arrowRight',disabled:!editable,onSelect:()=>attempt(()=>reorderSheet(session.data,tabMenuSheet,1,session.origin))},
         {id:'sep',type:'separator',label:''},
-        {id:'remove',label:'Remove sheet',icon:'trash',danger:true,disabled:!editable||available.length<2,hint:'Kept for recovery',onSelect:()=>removeSheetById(tabMenuSheet)}
+        {id:'remove',label:$_('office.sheets.sheet_remove'),icon:'trash',danger:true,disabled:!editable||available.length<2,hint:$_('office.sheets.sheet_remove_hint'),onSelect:()=>removeSheetById(tabMenuSheet)}
     ]);
 
-    const FORMATS:{value:NonNullable<CellStyle['format']>;label:string}[]=[{value:'general',label:'General'},{value:'number',label:'Number'},{value:'currency',label:'Currency'},{value:'percent',label:'Percent'},{value:'date',label:'Date'},{value:'text',label:'Text'}];
-    const formatLabel=$derived(FORMATS.find(item=>item.value===(selectedStyle.format||'general'))?.label??'General');
-    const formatItems=$derived<MenuEntry[]>(FORMATS.map(item=>({id:`format-${item.value}`,label:item.label,role:'menuitemradio',checked:(selectedStyle.format||'general')===item.value,disabled:!allowSelected,onSelect:()=>style({format:item.value})})));
+    const FORMATS:{value:NonNullable<CellStyle['format']>;key:string}[]=[{value:'general',key:'office.sheets.format_general'},{value:'number',key:'office.sheets.format_number'},{value:'currency',key:'office.sheets.format_currency'},{value:'percent',key:'office.sheets.format_percent'},{value:'date',key:'office.sheets.format_date'},{value:'time',key:'office.sheets.format_time'},{value:'datetime',key:'office.sheets.format_datetime'},{value:'text',key:'office.sheets.format_text'}];
+    const formatLabel=$derived($_((FORMATS.find(item=>item.value===selectedStyle.format)??FORMATS[0]).key));
+    const formatItems=$derived<MenuEntry[]>(FORMATS.map(item=>({id:`format-${item.value}`,label:$_(item.key),role:'menuitemradio',checked:(selectedStyle.format||'general')===item.value,disabled:!allowSelected,onSelect:()=>style({format:item.value})})));
     const CURRENCIES=['USD','THB','EUR','GBP','JPY'];
-    const currencyItems=$derived<MenuEntry[]>(CURRENCIES.map(code=>({id:`currency-${code}`,label:code,keepCase:true,role:'menuitemradio',checked:(selectedStyle.currency||'USD')===code,disabled:!allowSelected,onSelect:()=>style({currency:code})})));
-    const SORTS:{value:'none'|'asc'|'desc';label:string}[]=[{value:'none',label:'Original row order'},{value:'asc',label:'Selected column: ascending'},{value:'desc',label:'Selected column: descending'}];
-    const sortItems=$derived<MenuEntry[]>(SORTS.map(item=>({id:`sort-${item.value}`,label:item.label,role:'menuitemradio',checked:sort===item.value,hint:item.value==='none'?undefined:'Your view only',onSelect:()=>{sort=item.value;sortColumn=activeColumn;}})));
-    const CHARTS:{value:'none'|'bar'|'line'|'pie';label:string}[]=[{value:'none',label:'No chart'},{value:'bar',label:'Bar chart'},{value:'line',label:'Line chart'},{value:'pie',label:'Pie chart'}];
-    const chartItems=$derived<MenuEntry[]>(CHARTS.map(item=>({id:`chart-${item.value}`,label:item.label,role:'menuitemradio',checked:chart===item.value,onSelect:()=>{chart=item.value;chartOpen=true;}})));
-    const ALIGNS:{value:'left'|'center'|'right';label:string;icon:IconName}[]=[{value:'left',label:'Align left',icon:'alignLeft'},{value:'center',label:'Align center',icon:'alignCenter'},{value:'right',label:'Align right',icon:'alignRight'}];
+    const currencyItems=$derived<MenuEntry[]>([...new Set([...CURRENCIES,...(selectedStyle.currency?[selectedStyle.currency]:[])])].map(code=>({id:`currency-${code}`,label:code,keepCase:true,role:'menuitemradio',checked:(selectedStyle.currency||'USD')===code,disabled:!allowSelected,onSelect:()=>style({currency:code})})));
+    const SORTS:{value:'none'|'asc'|'desc';key:string}[]=[{value:'none',key:'office.sheets.sort_none'},{value:'asc',key:'office.sheets.sort_up'},{value:'desc',key:'office.sheets.sort_down'}];
+    const sortItems=$derived<MenuEntry[]>(SORTS.map(item=>({id:`sort-${item.value}`,label:$_(item.key),role:'menuitemradio',checked:sort===item.value,hint:item.value==='none'?undefined:$_('office.sheets.your_view_only'),onSelect:()=>{sort=item.value;sortColumn=activeColumn;}})));
+    const chartItems=$derived<MenuEntry[]>(CHART_KINDS.map(kind=>({id:`chart-${kind}`,label:$_(`office.sheets.chart_${kind}`),disabled:!current,onSelect:()=>makeChart(kind)})));
+    const ALIGNS:{value:'left'|'center'|'right';key:string;icon:IconName}[]=[{value:'left',key:'office.sheets.align_left',icon:'alignLeft'},{value:'center',key:'office.sheets.align_center',icon:'alignCenter'},{value:'right',key:'office.sheets.align_right',icon:'alignRight'}];
     /** Everything the one toolbar has no room for (design contract §8.8): ⋯ Spreadsheet tools. */
     const moreItems=$derived.by(():MenuEntry[]=>{
         const items:MenuEntry[]=[
-            {id:'k-cells',type:'kicker',label:'Cells'},
-            {id:'wrap',label:'Wrap text',icon:'wrapText',role:'menuitemcheckbox',checked:!!selectedStyle.wrap,disabled:!allowSelected,onSelect:()=>style({wrap:!selectedStyle.wrap})},
-            {id:'plain',label:'Clear formatting',icon:'x',disabled:!allowSelected,onSelect:()=>style({bold:false,italic:false,underline:false,fill:'',color:'',border:false,wrap:false,format:'general'})},
-            {id:'details',label:'Decimals and column width…',icon:'sliders',onSelect:()=>{formatOpen=true;}},
-            {id:'cf',label:cfList.length?`Conditional formatting (${cfList.length})…`:'Conditional formatting…',icon:'fill',onSelect:()=>{cfOpen=true;}},
-            {id:'fill-down',label:'Fill down',icon:'arrowRight',disabled:!editable,shortcut:'Ctrl D',onSelect:()=>fillBlock('down')},
-            {id:'fill-right',label:'Fill right',icon:'arrowRight',disabled:!editable,shortcut:'Ctrl R',onSelect:()=>fillBlock('right')},
-            {id:'copy',label:'Copy range',icon:'copy',shortcut:'Ctrl C',onSelect:()=>{grid?.focus();document.execCommand('copy');}},
-            {id:'cut',label:'Cut range',icon:'copy',shortcut:'Ctrl X',disabled:!allowSelected,onSelect:()=>{grid?.focus();document.execCommand('cut');}},
+            {id:'k-cells',type:'kicker',label:$_('office.sheets.kicker_cells')},
+            {id:'wrap',label:$_('office.sheets.wrap'),icon:'wrapText',role:'menuitemcheckbox',checked:!!selectedStyle.wrap,disabled:!allowSelected,onSelect:()=>style({wrap:!selectedStyle.wrap})},
+            joinItem('merge'),
+            {id:'plain',label:$_('office.sheets.clear_formatting'),icon:'x',disabled:!allowSelected,onSelect:()=>style({bold:false,italic:false,underline:false,fill:'',color:'',border:false,wrap:false,format:'general'})},
+            {id:'details',label:`${$_('office.sheets.decimals_and_width')}…`,icon:'sliders',onSelect:()=>{formatOpen=true;}},
+            {id:'cf',label:`${cfList.length?$_('office.sheets.colors_title_count',{values:{count:cfList.length}}):$_('office.sheets.colors_title')}…`,icon:'fill',onSelect:()=>{cfOpen=true;}},
+            {id:'fill-down',label:$_('office.sheets.fill_down'),icon:'arrowRight',disabled:!editable,shortcut:'Ctrl D',onSelect:()=>fillBlock('down')},
+            {id:'fill-right',label:$_('office.sheets.fill_right'),icon:'arrowRight',disabled:!editable,shortcut:'Ctrl R',onSelect:()=>fillBlock('right')},
+            {id:'copy',label:$_('office.sheets.copy_range'),icon:'copy',shortcut:'Ctrl C',onSelect:()=>{grid?.focus();document.execCommand('copy');}},
+            {id:'cut',label:$_('office.sheets.cut_range'),icon:'copy',shortcut:'Ctrl X',disabled:!allowSelected,onSelect:()=>{grid?.focus();document.execCommand('cut');}},
             {id:'sep-1',type:'separator',label:''},
-            {id:'k-rows',type:'kicker',label:'Rows and columns'},
-            {id:'delete-row',label:'Delete row',icon:'trash',disabled:!editable,onSelect:()=>axis('rows',true)},
-            {id:'delete-column',label:'Delete column',icon:'trash',disabled:!editable,onSelect:()=>axis('columns',true)},
-            {id:'freeze',label:'Freeze headers',icon:'pin',role:'menuitemcheckbox',checked:freeze,onSelect:()=>{freeze=!freeze;}},
+            {id:'k-rows',type:'kicker',label:$_('office.sheets.kicker_axes')},
+            {id:'delete-row',label:$_('office.sheets.delete_row'),icon:'trash',disabled:!editable,onSelect:()=>axis('rows',true)},
+            {id:'delete-column',label:$_('office.sheets.delete_column'),icon:'trash',disabled:!editable,onSelect:()=>axis('columns',true)},
+            {id:'freeze',label:$_('office.sheets.freeze_headers'),icon:'pin',role:'menuitemcheckbox',checked:freeze,onSelect:()=>{freeze=!freeze;}},
             {id:'sep-2',type:'separator',label:''},
-            {id:'k-shared',type:'kicker',label:'For everyone'},
-            {id:'apply-order',label:$_('office.sheets.apply_row_order'),icon:'users',disabled:!editable||!!filter||sort==='none',hint:sort==='none'?'Sort your view first':filter?'Clear the filter first':'Reorders the rows for everyone',onSelect:()=>applyOrder()},
-            {id:'protect',label:protections.length?`Protected ranges (${protections.length})`:'Protected ranges…',icon:'lock',seal:true,onSelect:()=>{protectionOpen=true;}}
+            {id:'k-shared',type:'kicker',label:$_('office.sheets.kicker_everyone')},
+            {id:'apply-order',label:$_('office.sheets.apply_row_order'),icon:'users',disabled:!editable||!!filter||sort==='none',hint:$_(sort==='none'?'office.sheets.order_sort_first':filter?'office.sheets.order_clear_filter':'office.sheets.order_hint'),onSelect:()=>applyOrder()},
+            {id:'protect',label:`${protections.length?$_('office.sheets.protected_ranges_count',{values:{count:protections.length}}):$_('office.sheets.protected_ranges')}…`,icon:'lock',seal:true,onSelect:()=>{protectionOpen=true;}}
         ];
-        if(cellDrafts.length||(ysheet&&recoverRemoved(ysheet).length)||removedSheets.length)items.push({id:'sep-3',type:'separator',label:''},{id:'k-recover',type:'kicker',label:'Recovery'});
-        if(cellDrafts.length)items.push({id:'drafts',label:`Recover cell drafts (${cellDrafts.length})`,icon:'history',onSelect:()=>{recoveryOpen=true;}});
-        if(ysheet&&recoverRemoved(ysheet).length)items.push({id:'removed',label:'Export removed content',icon:'download',hint:'Removed rows and columns',onSelect:()=>download('removed-sheet-content.json',JSON.stringify(recoverRemoved(ysheet!),null,2))});
-        for(const item of removedSheets)items.push({id:`restore-${item.id}`,label:`Restore ${item.name}`,keepCase:true,icon:'undo',disabled:!editable,onSelect:()=>attempt(()=>{if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===item.id))throw new Error($_('office.sheets.restore_protected'));restoreSheet(session.data,item.id,session.origin);})});
+        if(cellDrafts.length||(ysheet&&recoverRemoved(ysheet).length)||removedSheets.length)items.push({id:'sep-3',type:'separator',label:''},{id:'k-recover',type:'kicker',label:$_('office.sheets.kicker_recovery')});
+        if(cellDrafts.length)items.push({id:'drafts',label:$_('office.sheets.drafts_menu',{values:{count:cellDrafts.length}}),icon:'history',onSelect:()=>{recoveryOpen=true;}});
+        if(ysheet&&recoverRemoved(ysheet).length)items.push({id:'removed',label:$_('office.sheets.removed_export'),icon:'download',hint:$_('office.sheets.removed_hint'),onSelect:()=>download('removed-sheet-content.json',JSON.stringify(recoverRemoved(ysheet!),null,2))});
+        for(const item of removedSheets)items.push({id:`restore-${item.id}`,label:$_('office.sheets.sheet_restore',{values:{name:item.name}}),keepCase:true,icon:'undo',disabled:!editable,onSelect:()=>attempt(()=>{if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===item.id))throw new Told('office.sheets.restore_protected');restoreSheet(session.data,item.id,session.origin);})});
         return items;
     });
 
@@ -926,86 +1235,91 @@
     const PIE=['var(--w-accent)','var(--w-seal)','var(--w-online)','var(--w-sig)','color-mix(in srgb, var(--w-accent) 50%, var(--w-bg))','color-mix(in srgb, var(--w-seal) 50%, var(--w-bg))','color-mix(in srgb, var(--w-online) 50%, var(--w-bg))','color-mix(in srgb, var(--w-sig) 50%, var(--w-bg))'];
 </script>
 
-<svelte:window onpointerup={endDrag} onpointercancel={endDrag} onpointermove={dragTrack} />
+<svelte:window onpointerup={endDrag} onpointercancel={endDrag} onpointermove={dragTrack} onkeydown={printKey} onbeforeprint={beforePrint} onafterprint={afterPrint} />
 
-<div class="sheets-editor">
+<div class="sheets-editor" bind:this={editor}>
     <!-- One 44px toolbar (design contract §8.8); the rest is in ⋯ Spreadsheet tools. -->
     <!-- svelte-ignore a11y_interactive_supports_focus -->
-    <div class="sheet-toolbar" role="toolbar" aria-label="Spreadsheet tools" bind:this={toolbar} onkeydown={toolbarKeydown} onfocusin={event=>settleRoving(event.target as HTMLElement)}>
-        <Menu class="w-btn w-btn--quiet sheet-toolbar__format" items={formatItems} label="Number format" heading="Number format" triggerLabel={`Number format: ${formatLabel}`} disabled={!allowSelected} data-rove>
+    <div class="sheet-toolbar" role="toolbar" aria-label={$_('office.sheets.tools')} bind:this={toolbar} onkeydown={toolbarKeydown} onfocusin={event=>settleRoving(event.target as HTMLElement)}>
+        <Menu class="w-btn w-btn--quiet sheet-toolbar__format" items={formatItems} label={$_('office.sheets.number_format')} heading={$_('office.sheets.number_format')} triggerLabel={$_('office.sheets.number_format_now',{values:{format:formatLabel}})} disabled={!allowSelected} data-rove>
             <span class="sheet-toolbar__format-words">{formatLabel}</span><Icon name="chevDown" size={16} />
         </Menu>
         {#if selectedStyle.format==='currency'}
-            <Menu class="w-btn w-btn--quiet" items={currencyItems} label="Currency" heading="Currency" triggerLabel={`Currency: ${selectedStyle.currency||'USD'}`} disabled={!allowSelected} data-rove>
+            <Menu class="w-btn w-btn--quiet" items={currencyItems} label={$_('office.sheets.format_currency')} heading={$_('office.sheets.format_currency')} triggerLabel={$_('office.sheets.format_currency_now',{values:{currency:selectedStyle.currency||'USD'}})} disabled={!allowSelected} data-rove>
                 {selectedStyle.currency||'USD'}<Icon name="chevDown" size={16} />
             </Menu>
         {/if}
         <span class="w-tool__sep" aria-hidden="true"></span>
-        <Tooltip text="Bold" placement="bottom"><button type="button" class="w-ibtn" aria-label="Bold" aria-pressed={!!selectedStyle.bold} disabled={!allowSelected} data-rove onclick={()=>style({bold:!selectedStyle.bold})}><Icon name="bold" /></button></Tooltip>
-        <Tooltip text="Italic" placement="bottom"><button type="button" class="w-ibtn" aria-label="Italic" aria-pressed={!!selectedStyle.italic} disabled={!allowSelected} data-rove onclick={()=>style({italic:!selectedStyle.italic})}><Icon name="italic" /></button></Tooltip>
-        <Tooltip text="Underline" placement="bottom"><button type="button" class="w-ibtn" aria-label="Underline" aria-pressed={!!selectedStyle.underline} disabled={!allowSelected} data-rove onclick={()=>style({underline:!selectedStyle.underline})}><Icon name="underline" /></button></Tooltip>
+        <Tooltip text={$_('office.editor.bold')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('office.editor.bold')} aria-pressed={!!selectedStyle.bold} disabled={!allowSelected} data-rove onclick={()=>style({bold:!selectedStyle.bold})}><Icon name="bold" /></button></Tooltip>
+        <Tooltip text={$_('office.editor.italic')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('office.editor.italic')} aria-pressed={!!selectedStyle.italic} disabled={!allowSelected} data-rove onclick={()=>style({italic:!selectedStyle.italic})}><Icon name="italic" /></button></Tooltip>
+        <Tooltip text={$_('office.sheets.underline')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('office.sheets.underline')} aria-pressed={!!selectedStyle.underline} disabled={!allowSelected} data-rove onclick={()=>style({underline:!selectedStyle.underline})}><Icon name="underline" /></button></Tooltip>
         <span class="w-tool__sep" aria-hidden="true"></span>
-        <span class="sheet-toolbar__group" role="group" aria-label="Alignment">
+        <span class="sheet-toolbar__group" role="group" aria-label={$_('office.sheets.alignment')}>
             {#each ALIGNS as align (align.value)}
-                <Tooltip text={align.label} placement="bottom"><button type="button" class="w-ibtn" aria-label={align.label} aria-pressed={(selectedStyle.align||'left')===align.value} disabled={!allowSelected} data-rove onclick={()=>style({align:align.value})}><Icon name={align.icon} /></button></Tooltip>
+                <Tooltip text={$_(align.key)} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_(align.key)} aria-pressed={(selectedStyle.align||'left')===align.value} disabled={!allowSelected} data-rove onclick={()=>style({align:align.value})}><Icon name={align.icon} /></button></Tooltip>
             {/each}
         </span>
         <span class="w-tool__sep" aria-hidden="true"></span>
-        <Tooltip text="Cell fill" placement="bottom">
+        <Tooltip text={$_('office.sheets.cell_fill')} placement="bottom">
             <label class="w-ibtn sheet-toolbar__fill" class:disabled={!allowSelected}>
                 <Icon name="fill" /><span class="sheet-toolbar__swatch" style:background-color={selectedStyle.fill||'transparent'}></span>
-                <input class="sheet-toolbar__color" aria-label="Cell fill color" type="color" value={selectedStyle.fill||'#fff3b0'} disabled={!allowSelected} data-rove oninput={event=>style({fill:event.currentTarget.value})} />
+                <input class="sheet-toolbar__color" aria-label={$_('office.sheets.cell_fill_color')} type="color" value={selectedStyle.fill||'#fff3b0'} disabled={!allowSelected} data-rove oninput={event=>style({fill:event.currentTarget.value})} />
             </label>
         </Tooltip>
-        <Tooltip text="Text color" placement="bottom">
+        <Tooltip text={$_('office.sheets.text_color')} placement="bottom">
             <label class="w-ibtn sheet-toolbar__fill" class:disabled={!allowSelected}>
                 <span class="sheet-toolbar__textcolor" style:border-bottom-color={selectedStyle.color||'currentColor'} aria-hidden="true">A</span>
-                <input class="sheet-toolbar__color" aria-label="Text color" type="color" value={selectedStyle.color||'#9c0006'} disabled={!allowSelected} data-rove oninput={event=>style({color:event.currentTarget.value})} />
+                <input class="sheet-toolbar__color" aria-label={$_('office.sheets.text_color')} type="color" value={selectedStyle.color||'#9c0006'} disabled={!allowSelected} data-rove oninput={event=>style({color:event.currentTarget.value})} />
             </label>
         </Tooltip>
-        <Tooltip text="Borders" placement="bottom"><button type="button" class="w-ibtn" aria-label="Borders" aria-pressed={!!selectedStyle.border} disabled={!allowSelected} data-rove onclick={()=>style({border:!selectedStyle.border})}><Icon name="borders" /></button></Tooltip>
+        <Tooltip text={$_('office.sheets.borders')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('office.sheets.borders')} aria-pressed={!!selectedStyle.border} disabled={!allowSelected} data-rove onclick={()=>style({border:!selectedStyle.border})}><Icon name="borders" /></button></Tooltip>
         <span class="w-tool__sep" aria-hidden="true"></span>
-        <Tooltip text="Insert row" placement="bottom"><button type="button" class="w-ibtn" aria-label="Insert row" disabled={!editable} data-rove onclick={()=>axis('rows')}><Icon name="rowAdd" /></button></Tooltip>
-        <Tooltip text="Insert column" placement="bottom"><button type="button" class="w-ibtn" aria-label="Insert column" disabled={!editable} data-rove onclick={()=>axis('columns')}><Icon name="columnAdd" /></button></Tooltip>
+        <Tooltip text={$_('office.sheets.insert_row')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('office.sheets.insert_row')} disabled={!editable} data-rove onclick={()=>axis('rows')}><Icon name="rowAdd" /></button></Tooltip>
+        <Tooltip text={$_('office.sheets.insert_column')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('office.sheets.insert_column')} disabled={!editable} data-rove onclick={()=>axis('columns')}><Icon name="columnAdd" /></button></Tooltip>
         <span class="w-tool__sep" aria-hidden="true"></span>
         <label class="w-field sheet-toolbar__filter"><Icon name="filter" /><input aria-label={$_('office.sheets.filter_my_view')} placeholder={`${$_('office.sheets.filter_my_view')}…`} bind:value={filter} /></label>
-        <Menu class="w-ibtn" items={sortItems} label="Sort my view" heading="Sort my view by the selected column" triggerLabel={sort==='none'?'Sort my view':`Sort my view: ${sort==='asc'?'ascending':'descending'}`} aria-pressed={sort!=='none'} data-rove>
+        <Menu class="w-ibtn" items={sortItems} label={$_('office.sheets.sort_view')} heading={$_('office.sheets.sort_view_by')} triggerLabel={$_(sort==='none'?'office.sheets.sort_view':sort==='asc'?'office.sheets.sort_view_up':'office.sheets.sort_view_down')} aria-pressed={sort!=='none'} data-rove>
             <Icon name="chevUpDown" />
         </Menu>
-        <Menu class="w-ibtn" items={chartItems} label="Chart" heading="Chart the selected range" triggerLabel={chart==='none'?'Chart':`Chart: ${chart}`} aria-pressed={chart!=='none'} data-rove>
+        <Menu class="w-ibtn" items={chartItems} label={$_('office.sheets.chart')} heading={$_('office.sheets.chart_of_selection')} triggerLabel={$_('office.sheets.chart')} data-rove>
             <Icon name="chart" />
         </Menu>
         <span class="sheet-toolbar__spacer"></span>
-        <Menu class="w-ibtn" items={moreItems} label="Spreadsheet tools" heading="Spreadsheet tools" triggerLabel="More spreadsheet tools" align="end" data-rove>
+        <Menu class="w-ibtn" items={moreItems} label={$_('office.sheets.tools')} heading={$_('office.sheets.tools')} triggerLabel={$_('office.sheets.more_tools')} align="end" data-rove>
             <Icon name="more" />
         </Menu>
     </div>
 
     <!-- The 40px formula bar: name box, fx, the cell's input. Enter applies, Esc cancels. -->
     {#if findOpen}
-        <div class="sheet-find" role="search" aria-label="Find in sheet">
-            <input class="w-field sheet-find__input" bind:this={findInput} aria-label="Find" placeholder="Find" bind:value={findQuery} oninput={onFindInput} onkeydown={findKeydown} spellcheck="false" autocomplete="off" />
-            <span class="sheet-find__count" aria-live="polite">{!findQuery?'':findHits.length===0?'No matches':`${findPosition<0?'–':findPosition+1} of ${findHits.length}`}</span>
-            <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label="Previous match" onclick={()=>findStepTo(false)}>Previous</button>
-            <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label="Next match" onclick={()=>findStepTo(true)}>Next</button>
-            <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={findCase} onclick={()=>{findCase=!findCase;}}>Match case</button>
-            <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={findWhole} onclick={()=>{findWhole=!findWhole;}}>Entire cell</button>
+        <div class="sheet-find" role="search" aria-label={$_('office.sheets.find_in_sheet')}>
+            <input class="w-field sheet-find__input" bind:this={findInput} aria-label={$_('office.sheets.find')} placeholder={$_('office.sheets.find')} bind:value={findQuery} oninput={onFindInput} onkeydown={findKeydown} spellcheck="false" autocomplete="off" />
+            <span class="sheet-find__count" aria-live="polite">{!findQuery?'':findHits.length===0?$_('office.sheets.find_none'):$_('office.sheets.find_count',{values:{position:findPosition<0?'–':findPosition+1,count:findHits.length}})}</span>
+            <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('office.sheets.find_previous_match')} onclick={()=>findStepTo(false)}>{$_('office.sheets.find_previous')}</button>
+            <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('office.sheets.find_next_match')} onclick={()=>findStepTo(true)}>{$_('office.sheets.find_next')}</button>
+            <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={findCase} onclick={()=>{findCase=!findCase;}}>{$_('office.sheets.find_case')}</button>
+            <button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={findWhole} onclick={()=>{findWhole=!findWhole;}}>{$_('office.sheets.find_whole')}</button>
             {#if findReplace&&editable}
-                <input class="w-field sheet-find__input" aria-label="Replace with" placeholder="Replace with" bind:value={findWith} onkeydown={findKeydown} spellcheck="false" autocomplete="off" />
-                <button type="button" class="w-btn w-btn--sm" onclick={replaceCurrent}>Replace</button>
-                <button type="button" class="w-btn w-btn--sm" onclick={replaceAllHits}>Replace all</button>
+                <input class="w-field sheet-find__input" aria-label={$_('office.sheets.replace_with')} placeholder={$_('office.sheets.replace_with')} bind:value={findWith} onkeydown={event=>findKeydown(event,true)} spellcheck="false" autocomplete="off" />
+                <button type="button" class="w-btn w-btn--sm" onclick={replaceCurrent}>{$_('office.sheets.replace')}</button>
+                <button type="button" class="w-btn w-btn--sm" onclick={replaceAllHits}>{$_('office.sheets.replace_all')}</button>
             {/if}
-            <button type="button" class="w-ibtn w-ibtn--sm" aria-label="Close find" onclick={closeFind}><Icon name="x" size={14} /></button>
+            <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.sheets.find_close')} onclick={closeFind}><Icon name="x" size={14} /></button>
         </div>
     {/if}
 
     <form class="sheet-formula" onsubmit={event=>{event.preventDefault();commitAndMove('down');}}>
-        <input class="sheet-formula__name" aria-label="Name box" title="Type a cell or range, such as B7 or B2:D9, and press Enter" spellcheck="false" autocomplete="off" bind:value={nameText} onfocus={event=>{nameFocused=true;event.currentTarget.select();}} onblur={()=>{nameFocused=false;nameText=cellName;}} onkeydown={nameKeydown} />
+        <input class="sheet-formula__name" aria-label={$_('office.sheets.name_box')} title={$_('office.sheets.name_box_help')} spellcheck="false" autocomplete="off" bind:value={nameText} onfocus={event=>{nameFocused=true;event.currentTarget.select();}} onblur={()=>{nameFocused=false;nameText=cellName;}} onkeydown={nameKeydown} />
         <span class="sheet-formula__fx" aria-hidden="true">fx</span>
-        <input class="sheet-formula__input" aria-label="Cell value or formula" bind:this={formulaInput} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" disabled={!editable||(!editing&&selectionProtected)} onfocus={()=>{editSurface='bar';editMode='edit';beginEdit();syncCaret();}} oninput={event=>{stage(event.currentTarget.value);resetPoint();suggestHidden=false;suggestionList?.reset();syncCaret();}} onblur={()=>commit()} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} />
-        {#if activeCached}<span class="w-tag sheet-formula__tag" title={activeCached==='stale'?'The saved result from the original file. The workbook changed since, and Wabi cannot recalculate this formula.':'The saved result from the original file. Wabi cannot recalculate this formula.'}>{activeCached==='stale'?'Stale':'Cached'}</span>{/if}
+        <input class="sheet-formula__input" aria-label={$_('office.sheets.cell_content')} bind:this={formulaInput} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" disabled={!editable||(!editing&&selectionProtected)} onfocus={()=>{editSurface='bar';editMode='edit';beginEdit();syncCaret();}} oninput={event=>{stage(event.currentTarget.value);resetPoint();suggestHidden=false;suggestionList?.reset();syncCaret();}} onblur={()=>commit()} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} />
+        {#if activeFilled}<span class="w-tag sheet-formula__tag" title={$_('office.sheets.filled_help')}>{$_('office.sheets.filled_by',{values:{cell:activeFilled}})}</span>{/if}
+        {#if activeCached}<span class="w-tag sheet-formula__tag" title={$_(`office.sheets.${activeCached}_help`)}>{$_(`office.sheets.${activeCached}`)}</span>{/if}
         {#if selectionProtected}<span class="w-seal sheet-formula__protected"><Icon name="lock" />{$_('office.sheets.protected')}</span>{/if}
-        {#if editing}<button type="button" class="w-ibtn w-ibtn--sm" aria-label="Cancel cell edit" onpointerdown={event=>event.preventDefault()} onclick={cancelEdit}><Icon name="x" /></button>{/if}
+        {#if editing}
+            <!-- Pressing them must not close the phone's keyboard or save the cell on the way. -->
+            <button type="button" class="w-ibtn sheet-formula__end" aria-label={$_('office.sheets.cancel_edit')} onpointerdown={event=>event.preventDefault()} onclick={cancelEdit}><Icon name="x" /></button>
+            <button type="button" class="w-ibtn sheet-formula__end" aria-label={$_('office.sheets.apply_edit')} onpointerdown={event=>event.preventDefault()} onclick={applyEdit}><Icon name="check" /></button>
+        {/if}
     </form>
 
     {#if error}
@@ -1015,107 +1329,95 @@
     {/if}
     {#if selectedVersions.length>1}
         <div class="sheet-notice">
-            <Notice tone="warn" title="This cell has competing edits" text="Choose one or enter a replacement; the others stay in saved history.">
+            <Notice tone="warn" title={$_('office.sheets.conflict')} text={$_('office.sheets.conflict_help')}>
                 {#snippet actions()}
-                    {#each selectedVersions as version (version.id)}<button type="button" class="w-btn w-btn--sm" disabled={!allowSelected} onclick={()=>keepVersion(version)}>{(current&&inputOf(version,book,current.id))||$_('office.sheets.empty_cell')}</button>{/each}
+                    {#each selectedVersions as version (version.id)}<button type="button" class="w-btn w-btn--sm" disabled={!allowSelected} onclick={()=>keepVersion(version)}>{(current&&asTyped(version))||$_('office.sheets.empty_cell')}</button>{/each}
                 {/snippet}
             </Notice>
         </div>
     {/if}
 
     {#if formatOpen}
-        <section class="sheet-panel" aria-label="Decimals and column width">
-            <label class="sheet-panel__field"><span class="w-label">Decimals</span><input class="w-field" type="number" min="0" max="10" value={selectedStyle.precision??2} disabled={!allowSelected} onchange={event=>style({precision:Number(event.currentTarget.value)})} /></label>
-            {#if ysheet}<label class="sheet-panel__field"><span class="w-label">Column width (px)</span><input class="w-field" type="number" min="60" max="600" value={columnWidth(ysheet,selectedColumn)} disabled={!editable} onchange={event=>attempt(()=>setColumnWidth(session.data,current!.id,selectedColumn,Number(event.currentTarget.value),session.origin))} /></label>{/if}
-            <button type="button" class="w-ibtn w-ibtn--sm sheet-panel__close" aria-label="Close decimals and column width" onclick={()=>(formatOpen=false)}><Icon name="x" /></button>
+        <section class="sheet-panel" aria-label={$_('office.sheets.decimals_and_width')}>
+            <label class="sheet-panel__field"><span class="w-label">{$_('office.sheets.decimals')}</span><input class="w-field" type="number" min="0" max="10" value={selectedStyle.precision??2} disabled={!allowSelected} onchange={event=>style({precision:Number(event.currentTarget.value)})} /></label>
+            {#if ysheet}<label class="sheet-panel__field"><span class="w-label">{$_('office.sheets.column_width')}</span><input class="w-field" type="number" min="60" max="600" value={widthOf(selectedColumn)} disabled={!editable} onchange={event=>attempt(()=>setColumnWidth(session.data,current!.id,selectedColumn,Number(event.currentTarget.value),session.origin))} /></label>{/if}
+            <button type="button" class="w-ibtn w-ibtn--sm sheet-panel__close" aria-label={$_('office.sheets.decimals_and_width_close')} onclick={()=>(formatOpen=false)}><Icon name="x" /></button>
         </section>
     {/if}
     {#if protectionOpen}
-        <section class="sheet-panel sheet-panel--stack" aria-label="Protected ranges">
-            <div class="sheet-panel__head"><h2 class="sheet-panel__title">Protected ranges</h2><button type="button" class="w-ibtn w-ibtn--sm" aria-label="Close protected ranges" onclick={()=>(protectionOpen=false)}><Icon name="x" /></button></div>
-            <p class="sheet-panel__text">Protected cells stay readable. Only the owner can edit their values or remove protection.</p>
-            {#if $sessionState.meta?.role==='owner'}<div><button type="button" class="w-btn w-btn--sm" disabled={protectBusy||!selection.length} onclick={()=>void protect()}>Protect selected range</button></div>{:else if !$sessionState.meta}<p class="sheet-panel__text">Share this workbook before configuring server-enforced range protection.</p>{/if}
-            {#each protections as range (range.id)}<p class="sheet-panel__row"><span class="w-seal"><Icon name="lock" />{$_('office.sheets.protected')}</span><span>{range.label} · {range.rows.length} × {range.columns.length}</span>{#if $sessionState.meta?.role==='owner'}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={protectBusy} onclick={()=>void protect(range.id)}>Remove protection</button>{/if}</p>{/each}
+        <section class="sheet-panel sheet-panel--stack" aria-label={$_('office.sheets.protected_ranges')}>
+            <div class="sheet-panel__head"><h2 class="sheet-panel__title">{$_('office.sheets.protected_ranges')}</h2><button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.sheets.protected_ranges_close')} onclick={()=>(protectionOpen=false)}><Icon name="x" /></button></div>
+            <p class="sheet-panel__text">{$_('office.sheets.protected_help')}</p>
+            {#if $sessionState.meta?.role==='owner'}<div><button type="button" class="w-btn w-btn--sm" disabled={protectBusy||!selection.length} onclick={()=>void protect()}>{$_('office.sheets.protect_selection')}</button></div>{:else if !$sessionState.meta}<p class="sheet-panel__text">{$_('office.sheets.protect_share_first')}</p>{/if}
+            {#each protections as range (range.id)}<p class="sheet-panel__row"><span class="w-seal"><Icon name="lock" />{$_('office.sheets.protected')}</span><span>{range.label.replace(/: protected selection$/,'')} · {range.rows.length} × {range.columns.length}</span>{#if $sessionState.meta?.role==='owner'}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={protectBusy} onclick={()=>void protect(range.id)}>{$_('office.sheets.protect_remove')}</button>{/if}</p>{/each}
         </section>
     {/if}
     {#if cfOpen}
-        <section class="sheet-panel sheet-panel--stack" aria-label="Conditional formatting">
-            <div class="sheet-panel__head"><h2 class="sheet-panel__title">Conditional formatting</h2><button type="button" class="w-ibtn w-ibtn--sm" aria-label="Close conditional formatting" onclick={()=>(cfOpen=false)}><Icon name="x" /></button></div>
-            <p class="sheet-panel__text">Colors cells automatically when their value meets a condition. Rules apply for everyone on this sheet and never change a cell's value.</p>
-            {#each cfList as rule (rule.id)}<p class="sheet-panel__row"><span class="sheet-cf-swatch" style:background-color={rule.fill||'transparent'} style:color={rule.color||'inherit'} style:font-weight={rule.bold?'700':undefined}>Aa</span><span>{cfRangeLabel(rule)} · {cfSummary(rule)}</span>{#if ownersRules.has(rule.id)}<span class="w-seal"><Icon name="lock" />{$_('office.sheets.protected')}</span>{:else}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!editable} onclick={()=>attempt(()=>removeCfRule(session.data,current!.id,rule.id,session.origin))}>Remove</button>{/if}</p>{/each}
-            {#if !cfList.length}<p class="sheet-panel__text">No rules yet.</p>{/if}
-            <p class="sheet-panel__text">New rule for <strong>{selectionLabel||'(select cells first)'}</strong>, your current selection.</p>
+        <section class="sheet-panel sheet-panel--stack" aria-label={$_('office.sheets.colors_title')}>
+            <div class="sheet-panel__head"><h2 class="sheet-panel__title">{$_('office.sheets.colors_title')}</h2><button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.sheets.colors_close')} onclick={()=>(cfOpen=false)}><Icon name="x" /></button></div>
+            <p class="sheet-panel__text">{$_('office.sheets.colors_help')}</p>
+            {#each cfList as rule (rule.id)}<p class="sheet-panel__row"><span class="sheet-cf-swatch" style:background-color={rule.fill||'transparent'} style:color={rule.color||'inherit'} style:font-weight={rule.bold?'700':undefined}>Aa</span><span>{cfRangeLabel(rule)} · {ruleText(rule)}</span>{#if ownersRules.has(rule.id)}<span class="w-seal"><Icon name="lock" />{$_('office.sheets.protected')}</span>{:else}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!editable} onclick={()=>attempt(()=>removeCfRule(session.data,current!.id,rule.id,session.origin))}>{$_('office.sheets.rule_remove')}</button>{/if}</p>{/each}
+            {#if !cfList.length}<p class="sheet-panel__text">{$_('office.sheets.rules_none')}</p>{/if}
+            <p class="sheet-panel__text">{selectionLabel?$_('office.sheets.rule_new_for',{values:{range:selectionLabel}}):$_('office.sheets.rule_new_select')}</p>
             <div class="sheet-cf-form">
-            <label class="sheet-panel__field"><span class="w-label">When the cell</span><select class="w-field" bind:value={cfOp} disabled={!editable}>{#each CF_OPS as item (item.op)}<option value={item.op}>{item.label}</option>{/each}</select></label>
-            {#if cfArgs>=1}<label class="sheet-panel__field"><span class="w-label">{cfArgs===2?'From':'Value'}</span><input class="w-field" bind:value={cfA} disabled={!editable} /></label>{/if}
-            {#if cfArgs===2}<label class="sheet-panel__field"><span class="w-label">To</span><input class="w-field" bind:value={cfB} disabled={!editable} /></label>{/if}
-            <div class="sheet-cf-presets" role="group" aria-label="Color presets">{#each CF_PRESETS as preset (preset.label)}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!editable} onclick={()=>{cfFill=preset.fill;cfColor=preset.color;cfUseFill=true;cfUseColor=true;}}><span class="sheet-cf-swatch" style:background-color={preset.fill} style:color={preset.color}>Aa</span>{preset.label}</button>{/each}</div>
-            <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfUseFill} disabled={!editable} /><span class="w-label">Fill</span><input type="color" aria-label="Rule fill color" bind:value={cfFill} disabled={!editable||!cfUseFill} /></label>
-            <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfUseColor} disabled={!editable} /><span class="w-label">Text</span><input type="color" aria-label="Rule text color" bind:value={cfColor} disabled={!editable||!cfUseColor} /></label>
-            <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfBold} disabled={!editable} /><span class="w-label">Bold</span></label>
+            <label class="sheet-panel__field"><span class="w-label">{$_('office.sheets.rule_when')}</span><select class="w-field" bind:value={cfOp} disabled={!editable}>{#each CF_OPS as item (item.op)}<option value={item.op}>{$_(item.key)}</option>{/each}</select></label>
+            {#if cfArgs>=1}<label class="sheet-panel__field"><span class="w-label">{$_(cfArgs===2?'office.sheets.rule_from':'office.sheets.rule_value')}</span><input class="w-field" bind:value={cfA} disabled={!editable} /></label>{/if}
+            {#if cfArgs===2}<label class="sheet-panel__field"><span class="w-label">{$_('office.sheets.rule_to')}</span><input class="w-field" bind:value={cfB} disabled={!editable} /></label>{/if}
+            <div class="sheet-cf-presets" role="group" aria-label={$_('office.sheets.rule_presets')}>{#each CF_PRESETS as preset (preset.key)}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!editable} onclick={()=>{cfFill=preset.fill;cfColor=preset.color;cfUseFill=true;cfUseColor=true;}}><span class="sheet-cf-swatch" style:background-color={preset.fill} style:color={preset.color}>Aa</span>{$_(preset.key)}</button>{/each}</div>
+            <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfUseFill} disabled={!editable} /><span class="w-label">{$_('office.sheets.rule_fill')}</span><input type="color" aria-label={$_('office.sheets.rule_fill_color')} bind:value={cfFill} disabled={!editable||!cfUseFill} /></label>
+            <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfUseColor} disabled={!editable} /><span class="w-label">{$_('office.sheets.rule_text')}</span><input type="color" aria-label={$_('office.sheets.rule_text_color')} bind:value={cfColor} disabled={!editable||!cfUseColor} /></label>
+            <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfBold} disabled={!editable} /><span class="w-label">{$_('office.editor.bold')}</span></label>
             </div>
-            <p class="sheet-panel__text"><span class="sheet-cf-swatch" style:background-color={cfUseFill?cfFill:'transparent'} style:color={cfUseColor?cfColor:'inherit'} style:font-weight={cfBold?'700':undefined}>Preview 1,234</span></p>
+            <p class="sheet-panel__text"><span class="sheet-cf-swatch" style:background-color={cfUseFill?cfFill:'transparent'} style:color={cfUseColor?cfColor:'inherit'} style:font-weight={cfBold?'700':undefined}>{$_('office.sheets.rule_preview')}</span></p>
             {#if selectionOwnersOnly}<p class="sheet-panel__text">{$_('office.sheets.rule_protected')}</p>{:else if selectionApart&&!dragging}<p class="sheet-panel__text">{$_('office.sheets.rule_rows_apart')}</p>{/if}
-            <div><button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={!editable||!bounds||selectionOwnersOnly||selectionApart} onclick={addRule}>Add rule</button></div>
+            <div><button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={!editable||!bounds||selectionOwnersOnly||selectionApart} onclick={addRule}>{$_('office.sheets.rule_add')}</button></div>
         </section>
     {/if}
     {#if recoveryOpen}
-        <section class="sheet-panel sheet-panel--stack" aria-label="Cell draft recovery">
-            <div class="sheet-panel__head"><h2 class="sheet-panel__title">Unsubmitted cell drafts</h2><button type="button" class="w-ibtn w-ibtn--sm" aria-label="Close cell draft recovery" onclick={()=>(recoveryOpen=false)}><Icon name="x" /></button></div>
-            {#each cellDrafts as [id, entry] (id)}<p class="sheet-panel__row"><span class="sheet-panel__draft">{entry.text.slice(0,120)||'(empty cell draft)'}</span><button type="button" class="w-btn w-btn--sm" onclick={()=>restoreBuffer(id,entry)}>Restore cell draft</button></p>{/each}
-            <div><button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={()=>download('spreadsheet-recovery.wabi.json',session.recovery())}>Export all recovery data</button></div>
+        <section class="sheet-panel sheet-panel--stack" aria-label={$_('office.sheets.drafts_area')}>
+            <div class="sheet-panel__head"><h2 class="sheet-panel__title">{$_('office.sheets.drafts_title')}</h2><button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.sheets.drafts_close')} onclick={()=>(recoveryOpen=false)}><Icon name="x" /></button></div>
+            {#each cellDrafts as [id, entry] (id)}<p class="sheet-panel__row"><span class="sheet-panel__draft">{entry.text.slice(0,120)||$_('office.sheets.draft_empty')}</span><button type="button" class="w-btn w-btn--sm" onclick={()=>restoreBuffer(id,entry)}>{$_('office.sheets.draft_restore')}</button></p>{/each}
+            <div><button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={()=>download('spreadsheet-recovery.wabi.json',session.recovery())}>{$_('office.sheets.drafts_export')}</button></div>
         </section>
     {/if}
 
-    <div class="sheet-grid" class:freeze id={gridId} bind:this={grid} tabindex="0" role="region" aria-label="Spreadsheet grid" aria-busy={calculating} onkeydown={keydown} onpaste={paste} oncopy={copyEvent} oncut={event=>copyEvent(event,true)} onscroll={()=>{scrollTop=grid.scrollTop;viewportHeight=grid.clientHeight;}}>
-        {#if current}<table role="grid" aria-label={current.name} aria-rowcount={rows.length+1} aria-colcount={current.columns.length+1} aria-multiselectable="true" style:--sheet-row={`${rowHeight}px`} style:width={`${tableWidth}px`}><colgroup><col class="sheet-col-label"/>{#each current.columns as column(column.id)}<col style:width={`${widthOf(column.id)}px`}/>{/each}</colgroup><thead><tr><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label corner" scope="col" title="Select all" onclick={selectAll}><span class="sr-only">Row</span></th>{#each current.columns as column,index(column.id)}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th scope="col" class:selected-head={selectedColumns.has(column.id)} style:width={`${widthOf(column.id)}px`} onclick={event=>selectColumn(index,event.shiftKey)}>{columnName(index)}<!-- svelte-ignore a11y_no_static_element_interactions --><span class="col-resize" aria-hidden="true" onpointerdown={event=>resizeStart(event,column.id)} onclick={event=>event.stopPropagation()} ondblclick={event=>{event.stopPropagation();autoFit(column.id);}}></span></th>{/each}</tr></thead><tbody>
+    <div class="sheet-grid" class:freeze id={gridId} bind:this={grid} tabindex="0" role="region" aria-label={$_('office.sheets.grid')} aria-busy={calculating} onkeydown={keydown} onpaste={paste} oncopy={copyEvent} oncut={event=>copyEvent(event,true)} onscroll={()=>{scrollTop=grid.scrollTop;viewportHeight=grid.clientHeight;}}>
+        {#if current}<table role="grid" aria-label={current.name} aria-rowcount={rows.length+1} aria-colcount={current.columns.length+1} aria-multiselectable="true" style:--sheet-row={`${rowHeight}px`} style:width={`${tableWidth}px`}><colgroup><col class="sheet-col-label"/>{#each current.columns as column(column.id)}<col style:width={`${widthOf(column.id)}px`}/>{/each}</colgroup><thead><tr><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label corner" scope="col" title={$_('office.sheets.select_all')} onclick={selectAll}><span class="sr-only">{$_('office.sheets.row')}</span></th>{#each current.columns as column,index(column.id)}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th scope="col" class:selected-head={selectedColumns.has(column.id)} style:width={`${widthOf(column.id)}px`} onmousedown={event=>{if(wantsCell())event.preventDefault();}} onpointerdown={event=>headPointerDown(event,columnName(index))} onclick={event=>{if(!headHandled&&!pointHead(columnName(index)))selectColumn(index,event.shiftKey);headHandled=false;}}>{columnName(index)}<!-- svelte-ignore a11y_no_static_element_interactions --><span class="col-resize" aria-hidden="true" onpointerdown={event=>resizeStart(event,column.id)} onclick={event=>event.stopPropagation()} ondblclick={event=>{event.stopPropagation();autoFit(column.id);}}></span></th>{/each}</tr></thead><tbody>
             {#if first>0}<tr aria-hidden="true"><td colspan={current.columns.length+1} style:height={`${first*rowHeight}px`} class="spacer"></td></tr>{/if}
-            {#each visible as row(row.id)}{@const ri=rowIndex.get(row.id)??-1}<tr aria-rowindex={ri+2} style:height={`${rowHeight}px`}><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label" class:selected-head={selectedRows.has(row.id)} scope="row" onclick={event=>selectRow(ri,event.shiftKey)}>{(sheetRow.get(row.id)??-1)+1}</th>{#each current.columns as column(column.id)}{@const cellStyle=ysheet?styleOf(ysheet,row.id,column.id):{}}{@const isNumber=numeric(row.id,column.id)}{@const ci=colIndex.get(column.id)??-1}{@const cf=cfAt(row.id,column.id)}<td role="gridcell" class:edge-t={bounds?.r0===ri} class:edge-b={bounds?.r1===ri} class:edge-l={bounds?.c0===ci} class:edge-r={bounds?.c1===ci} aria-readonly={!editable||isProtected(row.id,column.id)} aria-selected={selectedSet.has(cellKey(row.id,column.id))} class:selected={selectedSet.has(cellKey(row.id,column.id))} class:active={row.id===activeRow&&column.id===activeColumn} class:protected={isProtected(row.id,column.id)} class:bordered={cellStyle.border} class:num={isNumber} style:font-weight={cf?.bold||cellStyle.bold?'700':undefined} style:font-style={cellStyle.italic?'italic':undefined} style:text-decoration={cellStyle.underline?'underline':undefined} style:text-align={cellStyle.align||(isNumber?'right':undefined)} style:background-color={cf?.fill||cellStyle.fill||undefined} style:color={cf?.color||cellStyle.color||(cf?.fill||cellStyle.fill?'#172326':undefined)} style:white-space={cellStyle.wrap?'normal':undefined} style:width={`${widthOf(column.id)}px`} style:max-width={`${widthOf(column.id)}px`} class:copied={copied.has(cellKey(row.id,column.id))} class:found={findKeys.has(cellKey(row.id,column.id))} class:fillpreview={!!fillPreview&&ri>=fillPreview.r0&&ri<=fillPreview.r1&&ci>=fillPreview.c0&&ci<=fillPreview.c1} class:pointed={!!pointCells&&ri>=pointCells.r0&&ri<=pointCells.r1&&ci>=pointCells.c0&&ci<=pointCells.c1} title={cellTitle(row.id,column.id)} oncontextmenu={event=>openCellMenu(event,row.id,column.id)} onpointerdown={event=>cellPointerDown(event,ri,ci,row.id,column.id)} onmousedown={event=>{if(!inEditor(event)&&wantsCell())event.preventDefault();}} data-row={row.id} data-col={column.id} onclick={event=>cellClick(event,row.id,column.id)} ondblclick={event=>{if(!inEditor(event)&&choose(row.id,column.id))startEdit();}}>{#if editing&&editSurface==='cell'&&row.id===activeRow&&column.id===activeColumn}<textarea class="sheet-cell-editor" rows={Math.min(8,draft.split('\n').length)} wrap="off" bind:this={cellEditor} role="combobox" aria-label={`Editing ${cellName}`} aria-autocomplete="list" aria-expanded={suggestions.length>0} aria-controls={suggestId} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" oninput={cellInput} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} onblur={cellBlur}></textarea>{:else}<span style:max-height={`${rowHeight-8}px`}>{value(row.id,column.id)||' '}</span>{/if}</td>{/each}</tr>{/each}
+            {#each visible as row(row.id)}{@const ri=rowIndex.get(row.id)??-1}<tr aria-rowindex={ri+2} style:height={`${rowHeight}px`}><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label" class:selected-head={selectedRows.has(row.id)} scope="row" onmousedown={event=>{if(wantsCell())event.preventDefault();}} onpointerdown={event=>headPointerDown(event,String((sheetRow.get(row.id)??-1)+1))} onclick={event=>{if(!headHandled&&!pointHead(String((sheetRow.get(row.id)??-1)+1)))selectRow(ri,event.shiftKey);headHandled=false;}}>{(sheetRow.get(row.id)??-1)+1}</th>{#each current.columns as column(column.id)}{@const cellStyle=ysheet?styleOf(ysheet,row.id,column.id):{}}{@const isNumber=numeric(row.id,column.id)}{@const ci=colIndex.get(column.id)??-1}{@const cf=cfAt(row.id,column.id)}<td role="gridcell" class:edge-t={bounds?.r0===ri} class:edge-b={bounds?.r1===ri} class:edge-l={bounds?.c0===ci} class:edge-r={bounds?.c1===ci} aria-readonly={!editable||isProtected(row.id,column.id)} aria-selected={selectedSet.has(cellKey(row.id,column.id))} class:selected={selectedSet.has(cellKey(row.id,column.id))} class:active={row.id===activeRow&&column.id===activeColumn} class:protected={isProtected(row.id,column.id)} class:bordered={cellStyle.border} class:num={isNumber} class:old={isOld(row.id,column.id)} style:font-weight={cf?.bold||cellStyle.bold?'700':undefined} style:font-style={cellStyle.italic?'italic':undefined} style:text-decoration={cellStyle.underline?'underline':undefined} style:text-align={cellStyle.align||(isNumber?'right':undefined)} style:background-color={cf?.fill||cellStyle.fill||undefined} style:color={cf?.color||cellStyle.color||(cf?.fill||cellStyle.fill?'#172326':undefined)} style:white-space={cellStyle.wrap?'normal':undefined} style:width={`${widthOf(column.id)}px`} style:max-width={`${widthOf(column.id)}px`} class:copied={copied.has(cellKey(row.id,column.id))} class:found={findKeys.has(cellKey(row.id,column.id))} class:fillpreview={!!fillPreview&&ri>=fillPreview.r0&&ri<=fillPreview.r1&&ci>=fillPreview.c0&&ci<=fillPreview.c1} class:pointed={!!pointCells&&ri>=pointCells.r0&&ri<=pointCells.r1&&ci>=pointCells.c0&&ci<=pointCells.c1} title={cellTitle(row.id,column.id)} oncontextmenu={event=>openCellMenu(event,row.id,column.id)} onpointerdown={event=>cellPointerDown(event,ri,ci,row.id,column.id)} onmousedown={event=>{if(!inEditor(event)&&wantsCell())event.preventDefault();}} data-row={row.id} data-col={column.id} onclick={event=>cellClick(event,row.id,column.id)} ondblclick={event=>{if(!inEditor(event)&&choose(row.id,column.id))startEdit();}}>{#if editing&&editSurface==='cell'&&row.id===activeRow&&column.id===activeColumn}<textarea class="sheet-cell-editor" rows={Math.min(8,draft.split('\n').length)} wrap="off" bind:this={cellEditor} style:min-width={activeJoined?`${placeOf(activeJoined).width}px`:undefined} style:min-height={activeJoined?`${placeOf(activeJoined).height}px`:undefined} role="combobox" aria-label={$_('office.sheets.editing_cell',{values:{cell:cellName}})} aria-autocomplete="list" aria-expanded={suggestions.length>0} aria-controls={suggestId} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" oninput={cellInput} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} onblur={cellBlur}></textarea>{:else}<span style:max-height={`${rowHeight-8}px`}>{value(row.id,column.id)||' '}</span>{/if}</td>{/each}</tr>{/each}
             {#if last<rows.length}<tr aria-hidden="true"><td colspan={current.columns.length+1} style:height={`${(rows.length-last)*rowHeight}px`} class="spacer"></td></tr>{/if}
         </tbody></table>{/if}
-        {#if fillHandle&&editable&&!editing}<!-- svelte-ignore a11y_no_static_element_interactions --><span class="fill-handle" aria-hidden="true" title="Drag to fill" style:left={`${fillHandle.left}px`} style:top={`${fillHandle.top}px`} onpointerdown={fillStart}></span>{/if}
+        {#each joinedInSight as one (one.id)}{@const row=rows[one.r0].id}{@const column=current!.columns[one.c0].id}{@const place=placeOf(one)}{@const look=lookAt(row,column)}{@const cf=cfAt(row,column)}{@const key=cellKey(row,column)}
+            <!-- Lies over the cells it stands for. They keep the pointer, the keyboard and the screen reader. -->
+            <div class="sheet-joined" aria-hidden="true" class:selected={selectedSet.has(key)} class:active={one===activeJoined} class:edge-t={bounds?.r0===one.r0} class:edge-b={bounds?.r1===one.r1} class:edge-l={bounds?.c0===one.c0} class:edge-r={bounds?.c1===one.c1} class:protected={isProtected(row,column)} class:bordered={look.border} class:num={numeric(row,column)} class:old={isOld(row,column)} class:copied={copied.has(key)} class:found={findKeys.has(key)} class:pointed={!!pointCells&&one.r0<=pointCells.r1&&one.r1>=pointCells.r0&&one.c0<=pointCells.c1&&one.c1>=pointCells.c0} style:left={`${place.left}px`} style:top={`${place.top}px`} style:width={`${place.width}px`} style:height={`${place.height}px`} style:font-weight={cf?.bold||look.bold?'700':undefined} style:font-style={look.italic?'italic':undefined} style:text-decoration={look.underline?'underline':undefined} style:text-align={look.align||(numeric(row,column)?'right':undefined)} style:background-color={cf?.fill||look.fill||undefined} style:color={cf?.color||look.color||(cf?.fill||look.fill?'#172326':undefined)} style:white-space={look.wrap?'normal':undefined}><span style:max-height={`${place.height-8}px`}>{value(row,column)}</span></div>
+        {/each}
+        {#if fillHandle&&editable&&!editing}<!-- svelte-ignore a11y_no_static_element_interactions --><span class="fill-handle" aria-hidden="true" title={$_('office.sheets.drag_to_fill')} style:left={`${fillHandle.left}px`} style:top={`${fillHandle.top}px`} onpointerdown={fillStart}></span>{/if}
     </div>
 
-    {#if chart!=='none'}
-        <!-- The chart: a collapsible card below the grid, in the palette's series colours. -->
-        <section class="sheet-chart" class:collapsed={!chartOpen} aria-label="Selected range chart">
-            <div class="sheet-chart__head">
-                <button type="button" class="w-btn w-btn--quiet w-btn--sm sheet-chart__toggle" aria-expanded={chartOpen} onclick={()=>(chartOpen=!chartOpen)}><Icon name={chartOpen?'chevDown':'chevRight'} size={16} />{CHARTS.find(item=>item.value===chart)?.label}</button>
-                <span class="sheet-chart__note">{chartData.length?`${chartData.length} rows from the selection`:'Select a label column and a numeric column'}</span>
-                <button type="button" class="w-ibtn w-ibtn--sm" aria-label="Remove chart" onclick={()=>(chart='none')}><Icon name="x" /></button>
-            </div>
-            {#if chartOpen}
-                {#if chartData.length}
-                    <div class="sheet-chart__body">
-                        <svg viewBox="0 0 600 300" role="img" aria-label={`${chart} chart of the selected two-column range`}>
-                            {#if chart==='bar'}<line x1="25" y1={chartY(0)} x2="580" y2={chartY(0)} class="sheet-chart__axis"/>{#each chartData as item,index}<rect x={30+index*540/chartData.length} y={Math.min(chartY(0),chartY(item.value))} width={Math.max(2,450/chartData.length)} height={Math.abs(chartY(0)-chartY(item.value))} style:fill={PIE[0]}><title>{item.label}: {item.value}</title></rect>{/each}
-                            {:else if chart==='line'}<line x1="25" y1={chartY(0)} x2="580" y2={chartY(0)} class="sheet-chart__axis"/><polyline points={chartData.map((item,index)=>`${30+index*540/Math.max(1,chartData.length-1)},${chartY(item.value)}`).join(' ')} fill="none" style:stroke={PIE[0]} stroke-width="3"/>
-                            {:else}{#each chartData as item,index}<path d={piePath(index)} style:fill={PIE[index%PIE.length]} style:stroke="var(--w-bg)"><title>{item.label}: {item.value}</title></path>{/each}{/if}
-                        </svg>
-                        <ul class="sheet-chart__legend">{#if chart==='pie'}<li class="sheet-chart__hint">Pie slices use positive values only.</li>{/if}{#each chartData as item,index}<li><span class="sheet-chart__key" style:background-color={chart==='pie'?PIE[index%PIE.length]:PIE[0]}></span>{item.label}<span class="sheet-chart__value">{number(item.value)}</span></li>{/each}</ul>
-                    </div>
-                {:else}
-                    <p class="sheet-chart__empty">Select a label column and a numeric column, then choose a chart.</p>
-                {/if}
-            {/if}
-        </section>
+    {#if current&&charts.length}
+        <!-- The charts: collapsible cards below the grid, in the palette's series colours. -->
+        <div class="sheet-charts" bind:this={chartList}>
+            {#each charts as chart (chart.id)}{@const {data,format,side,range}=chartOf(chart)}
+                <SheetChart kind={chart.kind} {data} {format} {side} {range} colors={PIE} note={chart.id==='own'?$_('office.sheets.chart_own'):''} mine={mayChange(chart)} onkind={kind=>alterChart(chart,{kind})} onturn={()=>alterChart(chart,{turned:!data.turned})} onremove={()=>dropChart(chart)} />
+            {/each}
+        </div>
     {/if}
 
     <!-- 32px footer: sheet tabs (double-click renames, right-click for more) and the readout. -->
     <footer class="sheet-footer">
-        <div class="sheet-tabs" role="tablist" aria-label="Sheets">
+        <div class="sheet-tabs" role="tablist" aria-label={$_('office.sheets.sheets_list')}>
             {#each available as item (item.id)}
                 {#if renamingSheet===item.id}
-                    <input class="sheet-tab__rename" aria-label="Sheet name" value={sheetName(item)} maxlength="100" onkeydown={event=>{if(event.key==='Enter'){event.preventDefault();finishRename(item.id,event.currentTarget.value);grid?.focus();}else if(event.key==='Escape'){event.preventDefault();renamingSheet=null;grid?.focus();}}} onblur={event=>finishRename(item.id,event.currentTarget.value)} />
+                    <input class="sheet-tab__rename" aria-label={$_('office.sheets.sheet_name')} value={sheetName(item)} maxlength="100" onkeydown={event=>{if(event.key==='Enter'){event.preventDefault();finishRename(item.id,event.currentTarget.value);grid?.focus();}else if(event.key==='Escape'){event.preventDefault();renamingSheet=null;grid?.focus();}}} onblur={event=>finishRename(item.id,event.currentTarget.value)} />
                 {:else}
                     <button type="button" role="tab" class="sheet-tab" class:active={item.id===current?.id} aria-selected={item.id===current?.id} aria-controls={gridId} tabindex={item.id===current?.id?0:-1} onclick={()=>switchSheet(item.id)} ondblclick={()=>void startRename(item.id)} oncontextmenu={event=>openTabMenu(event,item.id)} onkeydown={event=>{if(event.key==='F2'){event.preventDefault();void startRename(item.id);}else if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){event.preventDefault();tabMenuSheet=item.id;tabMenuAnchor=event.currentTarget;tabMenuOpen=true;}}}>{sheetName(item)}</button>
                 {/if}
             {/each}
-            <Tooltip text="Add sheet" placement="top"><button type="button" class="w-ibtn w-ibtn--sm" aria-label="Add sheet" disabled={!editable} onclick={newSheet}><Icon name="plus" /></button></Tooltip>
+            <Tooltip text={$_('office.sheets.sheet_add')} placement="top"><button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.sheets.sheet_add')} disabled={!editable} onclick={newSheet}><Icon name="plus" /></button></Tooltip>
         </div>
         <p class="sheet-stats" aria-live="polite">
-            {#if calculating}<span>Calculating…</span>
-            {:else if stats}{#if stats.numbers}<span>Sum {number(stats.sum)}</span><span>Avg {number(stats.average??0)}</span>{/if}<span>Count {stats.count}</span>
+            {#if calculating}<span>{$_('office.sheets.calculating')}</span>
+            {:else if stats}{#if stats.numbers}<span>{$_('office.sheets.stat_sum',{values:{value:number(stats.sum)}})}</span><span>{$_('office.sheets.stat_average',{values:{value:number(stats.average??0)}})}</span>{/if}<span>{$_('office.sheets.stat_count',{values:{value:number(stats.count)}})}</span>
             {:else}<span>{selection.length===1?cellName:''}</span>{/if}
         </p>
     </footer>
@@ -1123,7 +1425,7 @@
 
 {#if suggestions.length && editorEl()}
     <SuggestionList field={editorEl()!} controlsId={suggestId} label={$_('expressions.functions')}
-        items={suggestions.map(item => ({key: item.name, label: item.name, detail: item.summary}))}
+        items={suggestions.map(item => ({key: item.name, label: item.name, detail: summaries[item.name] ?? item.summary}))}
         bind:this={suggestionList} onclose={() => suggestHidden = true} onpick={index => takeSuggestion(suggestions[index])} />
 {:else if popup && callHint}
     <div class="sheet-suggest" style:left={popup.left+'px'} style:top={popup.top+'px'} role="presentation" onpointerdown={event=>event.preventDefault()}>
@@ -1132,9 +1434,9 @@
 {/if}
 
 {#if cellMenuAnchor}
-    <Menu items={cellMenuItems} label="Cell actions" anchor={cellMenuAnchor} bind:open={cellMenuOpen} />
+    <Menu items={cellMenuItems} label={$_('office.sheets.cell_actions')} anchor={cellMenuAnchor} bind:open={cellMenuOpen} />
 {/if}
 
 {#if tabMenuAnchor}
-    <Menu items={tabMenuItems} label="Sheet actions" anchor={tabMenuAnchor} bind:open={tabMenuOpen} heading={available.find(item=>item.id===tabMenuSheet)?sheetName(available.find(item=>item.id===tabMenuSheet)!):'Sheet'} />
+    <Menu items={tabMenuItems} label={$_('office.sheets.sheet_actions')} anchor={tabMenuAnchor} bind:open={tabMenuOpen} heading={available.find(item=>item.id===tabMenuSheet)?sheetName(available.find(item=>item.id===tabMenuSheet)!):''} />
 {/if}

@@ -13,7 +13,7 @@ export function sameNumber(a: number, b: number) {
 }
 
 /** Moves the decimal point without calculating, so 1.005 becomes 100.5 and not 100.49999999999999. */
-function movePoint(x: number, places: number) {
+export function movePoint(x: number, places: number) {
 	const [digits, exponent = '0'] = String(x).split('e');
 	return Number(`${digits}e${Number(exponent) + places}`);
 }
