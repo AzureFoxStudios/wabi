@@ -69,6 +69,7 @@ if (!door.size || !app.size || !groups['a page of its own, on top (the largest)'
 const push = withImports(holding(/\/src\/lib\/pwa\/pushClient\.ts$/));
 if (!push.size || [...push].some((file) => app.has(file))) problems.push('src/lib/pwa/pushClient.ts is one of the app\'s own files (or gone): import it only where it is used.');
 if (holding(/\/src\/lib\/components\/LayoutRouter\.svelte$/).some((file) => door.has(file))) problems.push('The sign-in page loads the app behind it.');
+if (holding(/\/src\/lib\/wabidbVideoLane\.ts$/).some((file) => door.has(file))) problems.push('The sign-in page loads what only a call needs (src/lib/wabidbVideoLane.ts). The screens take their stores from pictureStreams.ts and pictureTrouble.ts.');
 // An invitation and the opening page open on a phone with nothing loaded yet: they ask for all of their files at once.
 for (const [name, files] of [['invitation', visit.join], ['opening page', visit.opening]]) {
 	const needed = withImports(holding(name === 'invitation' ? /\/src\/routes\/join\/\+page\.svelte$/ : /\/src\/routes\/opening\/\+page\.svelte$/)), asked = new Set([...frame, ...files.map(plain)]);
