@@ -6721,6 +6721,22 @@
     "problem_clipboard": "Wabi can't see what you copied. Paste it into the field.",
     "access_title": "Who can get in"
   },
+  "opening_page": {
+    "lede": "Chat, calls, files and boards for a group of people, on a computer one of you owns.",
+    "no_center": "There is no big Wabi in the middle. Every place has its own address and its own people.",
+    "where_to": "Where to?",
+    "your_places": "Your places",
+    "elsewhere": "Somewhere else",
+    "address_label": "Address or invitation link",
+    "go": "Go",
+    "problem_address": "That's no address. One looks like {example}, or like the link a friend sent you.",
+    "problem_here": "That's this page. A place has a word behind the address, like {example}.",
+    "own_title": "Want a place of your own?",
+    "own_text": "The app runs one on your computer, for everybody on your Wi-Fi. For friends anywhere, put it on a server.",
+    "get_app": "Get the app",
+    "on_server": "Put it on a server",
+    "alpha": "Wabi is an alpha. It works, and now and then something breaks."
+  },
   "msg_item": {
     "role_owner": "Owner",
     "role_admin": "Admin",
