@@ -121,7 +121,14 @@ test('the server somebody uses every day is not forgotten after 30 days', async 
 	kept.set('wabi.nextWindow.chosenAt', String(Date.now() - 29 * day));
 	window.stillInUse();
 	expect(Number(kept.get('wabi.nextWindow.chosenAt'))).toBeGreaterThan(Date.now() - day);
+	// The app stayed open for longer than that, without a new connection.
+	kept.set('wabi.nextWindow.chosenAt', String(Date.now() - 31 * day));
+	window.stillInUse();
+	expect(Number(kept.get('wabi.nextWindow.chosenAt'))).toBeGreaterThan(Date.now() - day);
 	// A window on another server does not count.
+	window.useServerInThisTab('https://b.test');
+	kept.set('wabi.nextWindow.chosenAt', String(Date.now() - 31 * day));
+	window.stillInUse();
 	kept.set('wabi.nextWindow.chosenAt', String(Date.now() - 31 * day));
 	expect((await newWindow()).resolveServerUrl().url).toBe('https://wabi.test');
 });

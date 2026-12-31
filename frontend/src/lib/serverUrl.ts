@@ -234,10 +234,11 @@ if (browser) {
 	stillInUse();
 }
 
-/** Somebody uses the server that new windows start on, so it is not forgotten after 30 days. */
+/** Somebody uses the server that new windows start on, so it is not forgotten after 30 days, or is remembered again. */
 export function stillInUse(): void {
 	try {
-		if (chosenHere && serverForNewWindows() === chosenHere) startNewWindowsOn(chosenHere, true);
+		const keys = sharedKeys();
+		if (chosenHere && localStorage.getItem(keys.remember) === 'true' && localStorage.getItem(keys.url) === chosenHere) startNewWindowsOn(chosenHere, true);
 	} catch {
 		// Without storage there is nothing to forget.
 	}
