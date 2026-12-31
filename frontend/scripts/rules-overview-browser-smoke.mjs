@@ -217,7 +217,7 @@ try {
 	const readOnly = asAdmin.locator('[data-setting=report-handling]');
 	await readOnly.getByText('Only the server owner changes this.').waitFor();
 	assert.equal(await readOnly.getByRole('switch').isDisabled(), true);
-	assert.equal(await readOnly.getByRole('switch').getAttribute('aria-checked'), 'true');
+	await readOnly.locator('[role=switch][aria-checked=true]').waitFor(); // off until the server has said how it is
 
 	await adminPage(page, 'moderation');
 	const handling = page.locator('[data-setting=report-handling]');
