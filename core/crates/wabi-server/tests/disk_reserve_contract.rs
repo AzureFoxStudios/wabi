@@ -54,6 +54,8 @@ async fn files_leave_room_on_the_disk() {
     assert_eq!(refusal(begin(&s, 4, Some(&begun["uploadId"])).await), full);
     assert_eq!(refusal(raw("POST", "/blobs/upload", "text/plain", "bytes".into()).await), full);
     assert_eq!(refusal(raw("POST", "/upload-profile-media", form, picture.into()).await), full);
+    // Settings are stored whole with every change.
+    assert_eq!(refusal(s.call("PUT", "/user/layout", s.anna, json!({"layoutJson": "{\"railSide\":\"left\"}"})).await), full);
     // People write on.
     let hall = s.state.wdb.create_channel("hall", ChannelKind::Text, s.owner, false).await.unwrap();
     s.state.wdb.add_channel_member(&hall, s.anna, MemberRole::Member).await.unwrap();

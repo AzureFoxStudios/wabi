@@ -14,6 +14,7 @@ use std::{
 };
 
 use axum::http::StatusCode;
+use wabidb::engine::wabi_store::WabiStore;
 
 use crate::{
     error::{AppError, Result},
@@ -31,6 +32,10 @@ const MINUTE: Duration = Duration::from_secs(60);
 const BYTES_AN_HOUR: usize = 20_000_000;
 /// Shared documents, sheets and slides have an hour of their own: somebody brings in a whole folder.
 const DOCUMENT_BYTES_AN_HOUR: usize = 100_000_000;
+/// Layout, theme and profile page of an account are one record, usually a few thousand bytes. The
+/// app stores it again with each change, so it has an hour of its own.
+const MAX_SETTINGS_BYTES: usize = 256 * 1024;
+const SETTINGS_BYTES_AN_HOUR: usize = 50_000_000;
 /// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
 const LEAST_BYTES: usize = 10_000;
 /// A picture in an album or a signal in a call keeps no old versions, and somebody adds hundreds at once.
@@ -41,6 +46,7 @@ const MANY_TAGS: AppError = too_long("too_many_tags", "A post can have at most 1
 const LONG_BODY: AppError = too_long("body_too_long", "A page or post can have at most 200,000 characters. Divide it into several");
 const LONG_CAPTION: AppError = too_long("caption_too_long", "A caption, comment or description can have at most 20,000 characters");
 const LONG_LINK: AppError = too_long("link_too_long", "A link can have at most 4,000 characters. Upload the file itself instead");
+const LONG_SETTINGS: AppError = too_long("settings_too_long", "Your settings take up too much room. Remove a layout or a theme of your own");
 const ENOUGH: AppError = AppError::TooMuch { status: StatusCode::TOO_MANY_REQUESTS, code: "too_much_written",
     message: "You have written or drawn a great deal in the last hour. Wait a while, then save again" };
 
@@ -141,6 +147,21 @@ pub async fn admit_entry(state: &AppState, account: i64, words: Words<'_>, link:
 /// The same for what has its own longest length already, such as a signal in a call.
 pub async fn admit_bytes(state: &AppState, account: i64, bytes: usize) -> Result<()> {
     if state.is_admin(account).await { Ok(()) } else { count(state, account, bytes, LEAST_BYTES_OF_AN_ENTRY) }
+}
+
+/// Ask right before the settings of an account are stored, for admins too: all of them are read
+/// whole each time.
+pub async fn admit_settings(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    if bytes > MAX_SETTINGS_BYTES {
+        let before = state.wdb.get_user_layout(account as u64).await?.map_or(0, |stored| stored.layout_json.len());
+        if bytes > before {
+            return Err(LONG_SETTINGS);
+        }
+    }
+    if !state.settings_budget.take(account as u64, bytes, SETTINGS_BYTES_AN_HOUR, Instant::now()) {
+        return Err(ENOUGH);
+    }
+    Ok(crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await?)
 }
 
 /// Count what was only known once it was stored. The next write of this account may be refused for it.

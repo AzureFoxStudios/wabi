@@ -232,3 +232,34 @@ async fn signals_of_a_call_count_with_what_an_account_writes_in_an_hour() {
     // Whoever is refused stays in the call and can leave it.
     fine(s.call("POST", &format!("/calls/sessions/{id}/leave"), s.anna, Value::Null).await);
 }
+
+#[tokio::test]
+async fn settings_have_a_longest_length_and_an_hour_of_their_own() {
+    let s = Server::start().await;
+    let layout = |bytes: usize| json!({"layoutJson": json!({"layout": {"panels": "a".repeat(bytes)}}).to_string()});
+    // Somebody tries out layouts and themes for an hour.
+    for n in 0..500 {
+        assert_eq!(s.call("PUT", "/user/layout", s.anna, layout(8_000)).await.0, StatusCode::OK, "{n}");
+    }
+    fine(s.call("PUT", "/user/layout", s.anna, layout(200_000)).await);
+    refused(s.call("PUT", "/user/layout", s.anna, layout(300_000)).await, "settings_too_long");
+    refused(s.call("POST", "/user/theme", s.anna, json!({"custom_theme": {"name": "a".repeat(300_000)}})).await, "settings_too_long");
+    // What was longer before can be changed as long as it does not grow.
+    let long = json!({"layout": {"panels": "a".repeat(400_000)}}).to_string();
+    s.state.wdb.upsert_user_layout(s.ben, &long).await.unwrap();
+    fine(s.call("PUT", "/user/layout", s.ben, layout(390_000)).await);
+    refused(s.call("PUT", "/user/layout", s.ben, layout(395_000)).await, "settings_too_long");
+
+    s.state.settings_budget.pass_an_hour_for_tests();
+    s.state.settings_budget.write_for_tests(s.anna, 50_000_000 - 100_000);
+    for (method, path, body) in [
+        ("PUT", "/user/layout", layout(150_000)), ("POST", "/user/theme", json!({"theme_id": "dark"})),
+        ("POST", "/user/theme/reset", Value::Null), ("POST", "/user/profile-media", json!({"banner_url": "/uploads/a.png"})),
+    ] {
+        refused(s.call(method, path, s.anna, body).await, "too_much_written");
+    }
+    // What an account writes elsewhere has nothing to do with it, and an hour later it goes on.
+    s.state.settings_budget.pass_an_hour_for_tests();
+    s.state.writing_budget.write_for_tests(s.anna, HOUR);
+    fine(s.call("PUT", "/user/layout", s.anna, layout(8_000)).await);
+}

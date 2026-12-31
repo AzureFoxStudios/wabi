@@ -528,7 +528,7 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         }
     }
     if let Some((_, serialized)) = &media_patch {
-        if let Err(error) = state.app.wdb.upsert_user_layout(db_user_id as u64, serialized).await {
+        if let Err(error) = crate::api::user::store_settings(&state.app, db_user_id, serialized).await {
             warn!("[sio] profile media save failed: {}", error);
             fail(if has_user_patch {
                 "profile fields were saved, but profile media could not be saved; retry the media change"

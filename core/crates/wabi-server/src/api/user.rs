@@ -615,10 +615,7 @@ async fn update_settings(
         }
     }
     if let Some(root) = theme_patch {
-        state
-            .wdb
-            .upsert_user_layout(auth.user_id as u64, &root.to_string())
-            .await?;
+        store_settings(&state, auth.user_id, &root.to_string()).await?;
     }
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -654,6 +651,12 @@ async fn get_user_profile(
     } else {
         Err(AppError::NotFound(format!("User {} not found", id)))
     }
+}
+
+/// Store layout, theme and profile page of an account, which are one record.
+pub(crate) async fn store_settings(state: &AppState, user_id: i64, json: &str) -> Result<()> {
+    crate::writing_limits::admit_settings(state, user_id, json.len()).await?;
+    Ok(state.wdb.upsert_user_layout(user_id as u64, json).await?)
 }
 
 // GET /api/user/layout
@@ -717,10 +720,7 @@ async fn save_layout(
         None => body.layout_json,
     };
 
-    let _ = state
-        .wdb
-        .upsert_user_layout(auth.user_id as u64, &layout_json)
-        .await?;
+    store_settings(&state, auth.user_id, &layout_json).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -856,10 +856,7 @@ async fn save_theme(
     }
     let json = serde_json::to_string(&serde_json::Value::Object(combined))
         .map_err(|error| AppError::BadRequest(format!("invalid theme preferences: {error}")))?;
-    state
-        .wdb
-        .upsert_user_layout(auth.user_id as u64, &json)
-        .await?;
+    store_settings(&state, auth.user_id, &json).await?;
     Ok(Json(serde_json::Value::Object(filtered)))
 }
 
@@ -878,14 +875,8 @@ async fn reset_theme(
         "theme",
         serde_json::from_str(DEFAULT_THEME_JSON).expect("valid default theme"),
     );
-    state
-        .wdb
-        .upsert_user_layout(
-            auth.user_id as u64,
-            &serde_json::to_string(&combined)
-                .map_err(|error| AppError::BadRequest(error.to_string()))?,
-        )
-        .await?;
+    let json = serde_json::to_string(&combined).map_err(|error| AppError::BadRequest(error.to_string()))?;
+    store_settings(&state, auth.user_id, &json).await?;
     Ok(Json(
         serde_json::from_str(DEFAULT_THEME_JSON).expect("valid default theme"),
     ))
@@ -939,10 +930,7 @@ async fn save_profile_media(
     );
     let serialized = serde_json::to_string(&combined)
         .map_err(|error| AppError::BadRequest(error.to_string()))?;
-    state
-        .wdb
-        .upsert_user_layout(auth.user_id as u64, &serialized)
-        .await?;
+    store_settings(&state, auth.user_id, &serialized).await?;
     Ok(Json(serde_json::Value::Object(saved_media)))
 }
 
