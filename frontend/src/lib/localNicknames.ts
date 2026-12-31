@@ -5,7 +5,9 @@ import { getServerScopedUserKey, peopleTrackerStore } from './peopleTracker';
 
 export const MAX_LOCAL_NICKNAME_LENGTH = 40;
 
-const LOCAL_NICKNAMES_STORAGE_KEY = 'wabi.localNicknames.v1';
+const LOCAL_NICKNAMES_STORAGE_KEY = 'wabi.localNicknames.v2';
+/** The same until January 2027, without the server. Read once, and left alone: a tab that still runs that version writes it. */
+const BEFORE_KEY = 'wabi.localNicknames.v1';
 
 export type LocalNicknamesMap = Record<string, string>;
 
@@ -39,20 +41,44 @@ function sanitizeNicknamesMap(input: unknown): LocalNicknamesMap {
 const nicknamesOfAllServers = listOfAllWindows<LocalNicknamesMap>(LOCAL_NICKNAMES_STORAGE_KEY, sanitizeNicknamesMap, {});
 const nicknameKey = (identityKey: string): string => getServerScopedUserKey({ id: identityKey, dbUserId: undefined });
 
-// Older ones do not say which server they are for. They go to the one where this device has met that
-// account. With two such servers nobody can tell, and the nickname is not shown.
+function nicknamesFromBefore(): LocalNicknamesMap {
+	try {
+		if (localStorage.getItem(LOCAL_NICKNAMES_STORAGE_KEY) !== null) return {};
+		return sanitizeNicknamesMap(JSON.parse(localStorage.getItem(BEFORE_KEY) || '{}'));
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * Where a nickname from before belongs. With one server there is no question. With several it goes to
+ * the one where this device has met that account, or to all addresses where it has the same name.
+ */
+function placesOf(identityKey: string): string[] {
+	const people = Object.values(get(peopleTrackerStore));
+	const [server, ...others] = new Set(people.map((person) => person.serverUrl));
+	if (server && others.length === 0) return [getServerScopedUserKey({ id: identityKey, dbUserId: undefined }, server)];
+	const met = people.filter((person) => person.stableUserId === identityKey);
+	const [name, ...otherNames] = new Set(met.map((person) => person.handleSnapshot || person.usernameSnapshot));
+	return met.length === 1 || (name && otherNames.length === 0) ? met.map((person) => person.key) : [];
+}
+
+// One that fits nowhere yet stays as it is, and is tried again when the app starts.
 nicknamesOfAllServers.update((all) => {
-	const old = Object.keys(all).filter((key) => !key.includes('::'));
+	const before = nicknamesFromBefore();
+	const old = Object.entries({ ...before, ...all }).filter(([key]) => !key.includes('::'));
 	if (old.length === 0) return all;
-	const next = { ...all };
-	for (const key of old) {
-		const met = Object.values(get(peopleTrackerStore)).filter((person) => person.stableUserId === key);
-		if (met.length !== 1) continue;
-		next[met[0].key] ??= all[key];
-		delete next[key];
+	const next = { ...before, ...all };
+	for (const [key, nickname] of old) {
+		const places = placesOf(key);
+		for (const place of places) next[place] ??= nickname;
+		if (places.length > 0) delete next[key];
 	}
 	return next;
 });
+
+/** How many this device keeps, for all servers. */
+export const localNicknameCount = derived(nicknamesOfAllServers, (all) => Object.keys(all).length);
 
 /** The nicknames on this window's server, by `getUserIdentityKey`. */
 export const localNicknamesStore = derived(nicknamesOfAllServers, (all): LocalNicknamesMap => {
@@ -125,7 +151,8 @@ export function clearLocalNicknameForUser(
 	});
 }
 
+/** All of them, on every server. */
 export function clearAllLocalNicknames(): void {
-	const here = new Set(Object.keys(get(localNicknamesStore)).map(nicknameKey));
-	nicknamesOfAllServers.update((all) => Object.fromEntries(Object.entries(all).filter(([key]) => !here.has(key))));
+	nicknamesOfAllServers.set({});
+	try { localStorage.removeItem(BEFORE_KEY); } catch { /* Then nothing was kept there. */ }
 }
