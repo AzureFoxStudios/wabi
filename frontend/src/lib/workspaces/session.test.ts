@@ -724,6 +724,66 @@ describe('a server that lost something', () => {
 		expect(copy.data.toJSON()).toEqual({ a: 'mine', b: 'mine' });
 		await copy.close(true);
 	});
+	test('also what another window of this browser stored a moment ago', async () => {
+		await shared();
+		const restore = older(() => {});
+		type('a');
+		await clock.pass(3000);
+		restore();
+		browser.online = false;
+		server.answers = -1;
+		// The other window: it kept a change on this device, and this one hears of it.
+		const files = disk.stores.artifacts, row = structuredClone(files.get(session.record.key)) as typeof session.record;
+		const other = new Y.Doc();
+		Y.applyUpdate(other, row.update);
+		const before = Y.encodeStateVector(other);
+		other.getMap('data').set('b', 'other window');
+		row.pending = { ...row.pending, theirs: Y.encodeStateAsUpdate(other, before) };
+		row.update = Y.encodeStateAsUpdate(other);
+		files.set(row.key, row);
+		new Bus().postMessage(row.key);
+		await clock.pass(500);
+		// It doesn't stand on anything by itself, so what this window has decides what goes out.
+		expect(session.data.toJSON()).toEqual({ a: 'mine', b: 'other window' });
+		expect(waiting()).toBe(1);
+		type('a', 'again');
+		await clock.pass(500);
+		server.answers = 0;
+		browser.online = true;
+		await clock.pass(MINUTE);
+		expect(onServer()).toEqual({ a: 'again', b: 'other window' });
+		expect(waiting()).toBe(0);
+	});
+	test('another window’s work is ticked off only when it went out', async () => {
+		await shared();
+		const files = disk.stores.artifacts, row = structuredClone(files.get(session.record.key)) as typeof session.record;
+		const other = new Y.Doc();
+		Y.applyUpdate(other, row.update);
+		const start = Y.encodeStateVector(other);
+		other.getMap('data').set('first', 'lost on the way');
+		const half = Y.encodeStateVector(other);
+		other.getMap('data').set('second', 'other window');
+		// Its first change never reached the server, though the page believes so.
+		row.pending = { theirs: Y.encodeStateAsUpdate(other, half) };
+		row.update = Y.encodeStateAsUpdate(other);
+		expect(start).not.toEqual(half);
+		files.set(row.key, row);
+		new Bus().postMessage(row.key);
+		await clock.pass(5000);
+		expect(onServer()).toEqual({ first: 'lost on the way', second: 'other window' });
+		expect(waiting()).toBe(0);
+	});
+	test('a server that is asked too often gets it a moment later', async () => {
+		await shared();
+		const restore = older(() => {});
+		type('a');
+		await clock.pass(3000);
+		restore();
+		let busy = 12;
+		await over(async (url, init) => busy-- % 2 ? server.fetch(url, init) : { ok: false, status: 429, headers: { get: () => null }, body: null, text: async () => '{"error":"Too many"}' }, async () => { type('b'); await clock.pass(MINUTE); });
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine' });
+		expect(state()).toMatchObject({ trouble: null });
+	});
 	test('says so when even all of it is refused, and does not ask for ever', async () => {
 		await shared();
 		const restore = older(() => {});

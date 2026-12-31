@@ -1576,11 +1576,11 @@ fn number(mut value: u64) -> Vec<u8> {
 fn note(value: &[u8]) -> Vec<u8> {
     [&[1, 1, 9, 0, 0x28, 1, 4][..], b"data", &[4], b"note", &[1], value, &[0]].concat()
 }
-/// Lists in lists, each a shared one of its own. `gone`: and the outermost deleted again.
+/// Maps in maps, each a shared one of its own. `gone`: and the outermost deleted again.
 fn nested(levels: u64, gone: bool) -> Vec<u8> {
-    let mut bytes = [&[1][..], &number(levels), &[9, 0, 0x27, 1, 4], b"data", &[4], b"note", &[0]].concat();
+    let mut bytes = [&[1][..], &number(levels), &[9, 0, 0x27, 1, 4], b"data", &[4], b"note", &[1]].concat();
     for level in 1..levels {
-        bytes.extend([&[7, 0, 9][..], &number(level - 1), &[0]].concat());
+        bytes.extend([&[0x27, 0, 9][..], &number(level - 1), &[1, b'a', 1]].concat());
     }
     bytes.extend(if gone { &[1, 9, 1, 0, 1][..] } else { &[0] });
     bytes
@@ -1610,6 +1610,8 @@ async fn an_edit_announces_no_more_than_it_brings() {
             note(&[&[117][..], &many].concat()),
             [&[0, 1, 9][..], &some].concat(),
             some.clone(),
+            [&[1][..], &some, &[9, 0]].concat(),
+            [&[1, 1, 9, 0, 0x28, 1, 4][..], b"data", &[4], b"note", &number(1 << 30), &[126, 0]].concat(),
         ],
     )
     .await;
@@ -1630,18 +1632,18 @@ async fn an_edit_with_endless_boxes_in_boxes_is_refused() {
     refused_and_still_there("values", vec![note(&[[117, 1].repeat(400_000), vec![126]].concat())]).await;
 }
 #[tokio::test]
-async fn an_edit_with_endless_lists_in_lists_is_refused() {
-    refused_and_still_there("lists", vec![nested(60_000, false)]).await;
+async fn an_edit_with_endless_maps_in_maps_is_refused() {
+    refused_and_still_there("maps", vec![nested(100_000, false), nested(100_001, false)]).await;
 }
 #[tokio::test]
-async fn endless_lists_in_lists_can_be_deleted_again() {
+async fn endless_maps_in_maps_can_be_deleted_again() {
     // What counts is that the server is there afterwards. The file shows nothing of it.
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let app = create_api_router(state.clone()).with_state(state.clone());
     let (owner, _, _, id) = editor_shared_document(&state, &app).await;
     let token = jwt(&state, owner);
-    let (status, answer) = send(&app, &id, &token, &STANDARD.encode(nested(60_000, true))).await;
+    let (status, answer) = send(&app, &id, &token, &STANDARD.encode(nested(100_000, true))).await;
     assert!(matches!(status, StatusCode::OK | StatusCode::BAD_REQUEST), "{answer}");
     assert_eq!(body(&opened(&app, &id, &token).await.1), "Original คน 🙂");
 }

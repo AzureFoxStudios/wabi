@@ -2,46 +2,75 @@
 //! text, and room is made for as many things as they announce.
 use std::collections::HashMap;
 use std::sync::Arc;
+use yrs::encoding::write::Write;
 use yrs::{
-    encoding::read::{Cursor, Error, Read},
+    encoding::{read::{Cursor, Error, Read}, varint::VarInt},
     updates::decoder::{Decode, Decoder, DecoderV1},
     Any, StateVector, Update, ID,
 };
 
 /// Boxes in boxes in one value, and in a whole file.
 pub(super) const MAX_DEPTH: usize = 64;
-/// Shared lists, maps and texts in one edit. A presentation as full as we allow has fewer. A stored file is
+/// Shared maps and texts in one edit. A presentation as full as we allow has fewer. A stored file is
 /// never refused for it: what it holds was looked at and isn't deep.
 const MAX_TYPES: usize = 100_000;
+/// Values in one edit. Each takes many times the room it had on the line. A file shows at most 300,000, and
+/// what somebody can still undo comes on top.
+const MAX_VALUES: usize = 2_000_000;
 /// yrs counts with a sign in places.
 const MAX_CLOCK: u64 = i32::MAX as u64;
 const MAP: u8 = 118;
 const ARRAY: u8 = 117;
+/// A part that holds plain values.
+const VALUES: u8 = 8;
 
 type Reading<T> = Result<T, Error>;
 
-/// Up to where an edit deletes, for each writer.
-pub(super) struct Deleted(HashMap<u64, u32>);
+/// What an edit deletes: whose, from where and up to where.
+#[derive(Default)]
+pub(super) struct Deleted(Vec<(u64, u32, u32)>);
 impl Deleted {
-    /// Whether that is something a file in this state doesn't have. yrs forgets it without a word
-    /// when it doesn't know the writer at all.
-    pub(super) fn beyond(&self, state: &StateVector) -> bool {
-        self.0.iter().any(|(client, end)| state.get(client) < *end)
+    pub(super) fn add(&mut self, more: Deleted) {
+        self.0.extend(more.0);
+    }
+    /// An edit that deletes again what a file in this state doesn't have, or not all of.
+    pub(super) fn left(&self, state: &StateVector) -> Option<Update> {
+        let mut writers = std::collections::BTreeMap::<u64, Vec<(u32, u32)>>::new();
+        for (client, from, end) in self.0.iter().filter(|(client, _, end)| state.get(client) < *end) {
+            writers.entry(*client).or_default().push((*from, *end));
+        }
+        if writers.is_empty() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        bytes.write_var(0u32);
+        bytes.write_var(writers.len() as u32);
+        for (client, mut ranges) in writers {
+            ranges.sort_unstable();
+            ranges.dedup();
+            bytes.write_var(client as u32);
+            bytes.write_var(ranges.len() as u32);
+            for (from, end) in ranges {
+                bytes.write_var(from);
+                bytes.write_var(end - from);
+            }
+        }
+        Update::decode_v1(&bytes).ok()
     }
 }
 /// Something stored.
-pub(super) fn update(bytes: &[u8]) -> Option<Update> {
-    Some(read(bytes, usize::MAX)?.0)
+pub(super) fn stored(bytes: &[u8]) -> Option<(Update, Deleted)> {
+    read(bytes, usize::MAX, usize::MAX)
 }
 /// Something new.
 pub(super) fn edit(bytes: &[u8]) -> Option<(Update, Deleted)> {
-    read(bytes, MAX_TYPES)
+    read(bytes, MAX_TYPES, MAX_VALUES)
 }
-fn read(bytes: &[u8], types: usize) -> Option<(Update, Deleted)> {
+fn read(bytes: &[u8], types: usize, values: usize) -> Option<(Update, Deleted)> {
     if !fits(bytes, 1) {
         return None;
     }
-    let mut reader = Reader { inner: DecoderV1::from(bytes), wrong: false, types, clock: 0, writer: 0, deleted: HashMap::new() };
+    let mut reader = Reader { inner: DecoderV1::from(bytes), all: bytes, before: 0, kind: 0, wrong: false, types, values, clock: 0, writer: 0, deleted: Vec::new() };
     let update = Update::decode(&mut reader).ok()?;
     (!reader.wrong).then_some((update, Deleted(reader.deleted)))
 }
@@ -59,14 +88,20 @@ fn fits(bytes: &[u8], size: usize) -> bool {
 
 struct Reader<'a> {
     inner: DecoderV1<'a>,
+    all: &'a [u8],
+    /// Where the last number began.
+    before: usize,
+    /// What the part being read holds.
+    kind: u8,
     /// Found where no answer is possible. The next read gives it.
     wrong: bool,
-    /// How many shared lists, maps and texts may still come.
+    /// How many shared maps and texts, and how many values, may still come.
     types: usize,
+    values: usize,
     clock: u64,
     /// Whose deleted ranges are being read.
     writer: u64,
-    deleted: HashMap<u64, u32>,
+    deleted: Vec<(u64, u32, u32)>,
 }
 impl Reader<'_> {
     fn counted(&mut self, more: u32) -> Reading<u32> {
@@ -78,9 +113,10 @@ impl Reader<'_> {
     }
     /// Like `Any::decode`, but with an end to the depth, and it makes room for what came, not for what is announced.
     fn value(&mut self, depth: usize) -> Reading<Any> {
-        if depth > MAX_DEPTH {
+        if depth > MAX_DEPTH || self.values == 0 {
             return Err(Error::UnexpectedValue);
         }
+        self.values -= 1;
         match self.inner.read_to_end()?.first() {
             Some(&MAP) => {
                 self.read_u8()?;
@@ -118,6 +154,10 @@ impl Read for Reader<'_> {
         }
         self.inner.read_u8()
     }
+    fn read_var<T: VarInt>(&mut self) -> Reading<T> {
+        self.before = self.all.len() - self.inner.read_to_end()?.len();
+        T::read(self)
+    }
     /// Every text in an edit comes through here: titles, words, names and cells.
     fn read_string(&mut self) -> Reading<&str> {
         std::str::from_utf8(self.read_buf()?).map_err(|_| Error::UnexpectedValue)
@@ -142,8 +182,8 @@ impl Decoder for Reader<'_> {
     fn read_ds_len(&mut self) -> Reading<u32> {
         let len = self.read_var()?;
         self.counted(len)?;
-        let end = self.deleted.entry(self.writer).or_default();
-        *end = (*end).max(self.clock as u32);
+        let end = self.clock as u32;
+        self.deleted.push((self.writer, end - len, end));
         Ok(len)
     }
     fn read_left_id(&mut self) -> Reading<ID> {
@@ -152,8 +192,11 @@ impl Decoder for Reader<'_> {
     fn read_right_id(&mut self) -> Reading<ID> {
         self.inner.read_right_id()
     }
-    /// The clock the writer's first piece has comes right after.
+    /// How many parts of this writer follow came right before, the clock of the first one comes right after.
     fn read_client(&mut self) -> Reading<u64> {
+        if !fits(&self.all[self.before..], 2) {
+            return Err(Error::UnexpectedValue);
+        }
         let client = self.inner.read_client()?;
         let first: u32 = Cursor::new(self.inner.read_to_end()?).read_var()?;
         self.clock = 0;
@@ -163,7 +206,8 @@ impl Decoder for Reader<'_> {
     /// Our pages write no files in files, nothing moved and none of the oldest format.
     fn read_info(&mut self) -> Reading<u8> {
         let info = self.read_u8()?;
-        match info & 0b1111 {
+        self.kind = info & 0b1111;
+        match self.kind {
             2 | 9 | 11 => Err(Error::UnexpectedValue),
             _ => Ok(info),
         }
@@ -171,10 +215,10 @@ impl Decoder for Reader<'_> {
     fn read_parent_info(&mut self) -> Reading<bool> {
         self.inner.read_parent_info()
     }
-    /// Lists, maps and texts. Nothing of ours is written as XML.
+    /// Maps and texts. Our pages write no shared lists and nothing as XML.
     fn read_type_ref(&mut self) -> Reading<u8> {
         let kind = self.read_u8()?;
-        if kind > 2 || self.types == 0 {
+        if !matches!(kind, 1 | 2) || self.types == 0 {
             return Err(Error::UnexpectedValue);
         }
         self.types -= 1;
@@ -182,6 +226,9 @@ impl Decoder for Reader<'_> {
     }
     fn read_len(&mut self) -> Reading<u32> {
         let len = self.read_var()?;
+        if self.kind == VALUES && len as usize > self.inner.read_to_end()?.len() {
+            return Err(Error::UnexpectedValue);
+        }
         self.counted(len)
     }
     fn read_any(&mut self) -> Reading<Any> {
@@ -204,16 +251,16 @@ mod tests {
     /// An edit has a limit to its parts. A file has collected them over years, and it opens.
     #[test]
     fn only_a_new_edit_can_have_too_many_parts() {
-        let lists = |many: usize| {
+        let maps = |many: usize| {
             let mut bytes = vec![1, many as u8 | 128, (many >> 7) as u8 | 128, (many >> 14) as u8, 9, 0];
             for _ in 0..many {
-                bytes.extend(b"\x07\x01\x04data\x00");
+                bytes.extend(b"\x07\x01\x04data\x01");
             }
             bytes.push(0);
             bytes
         };
-        assert!(edit(&lists(MAX_TYPES)).is_some());
-        assert!(edit(&lists(MAX_TYPES + 1)).is_none());
-        assert!(update(&lists(MAX_TYPES + 1)).is_some());
+        assert!(edit(&maps(MAX_TYPES)).is_some());
+        assert!(edit(&maps(MAX_TYPES + 1)).is_none());
+        assert!(stored(&maps(MAX_TYPES + 1)).is_some());
     }
 }

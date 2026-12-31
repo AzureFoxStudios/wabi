@@ -2,10 +2,10 @@
 use base64::{engine::general_purpose::STANDARD,Engine};
 use serde_json::Value;
 use sha2::{Digest,Sha256};
-use yrs::{Array,Doc,GetString,Map,MapRef,Options,Out,ReadTxn,StateVector,Text,Transact,Update,WriteTxn,types::ToJson,updates::encoder::Encode};
+use yrs::{Doc,GetString,Map,MapRef,Options,Out,ReadTxn,StateVector,Text,Transact,Update,WriteTxn,branch::{Branch,BranchPtr},types::{ToJson,text::YChange},updates::encoder::Encode};
 use crate::error::AppError;
 use super::workspace::{Artifact,bad,sheet_rules};
-use super::workspace_reader as reader;
+use super::workspace_reader::{self as reader,Deleted};
 type Result<T>=std::result::Result<T,AppError>;
 pub(super) const MAX_DOCUMENT:usize=12*1024*1024;
 /// The text of a document, in characters: the same number for every script. `MAX_DOCUMENT` stays the ceiling in bytes.
@@ -21,34 +21,50 @@ fn with_room<T:Send>(work:impl FnOnce()->Result<T>+Send)->Result<T>{
 }
 fn integrate(doc:&Doc,update:Update)->Result<()>{doc.transact_mut().apply_update(update).map_err(|_|bad("Update cannot be integrated"))}
 /// Takes out what waits for something that isn't there. Nobody sees it, and no check does either.
-fn waiting(doc:&Doc)->Option<Update>{doc.transact_mut().prune_pending().filter(|update|!update.is_empty())}
+/// `deletes`: all the file was ever told to delete. yrs forgets half of what it can't do yet.
+fn waiting(doc:&Doc,deletes:&Deleted)->Option<Update>{
+    let state=doc.transact().state_vector();let parts=[doc.transact_mut().prune_pending(),deletes.left(&state)];
+    Some(Update::merge_updates(parts.into_iter().flatten())).filter(|update|!update.is_empty())
+}
 /// A stored file. `doc` is what people see; what waits in it was stored by a server that didn't look, and
 /// so was what can't be read: `unread` is its size.
-struct Opened{doc:Doc,waits:Option<Update>,unread:usize}
+struct Opened{doc:Doc,waits:Option<Update>,deletes:Deleted,unread:usize}
 fn open(artifact:&Artifact)->Result<Opened>{
-    let(doc,mut unread)=(empty(),0);
-    if !artifact.checkpoint.is_empty(){integrate(&doc,reader::update(&bytes(&artifact.checkpoint,MAX_DOCUMENT)?).ok_or_else(||bad("Workspace document cannot be read"))?)?;}
+    let(doc,mut deletes,mut unread)=(empty(),Deleted::default(),0);
+    if !artifact.checkpoint.is_empty(){
+        let(update,gone)=reader::stored(&bytes(&artifact.checkpoint,MAX_DOCUMENT)?).ok_or_else(unreadable)?;integrate(&doc,update)?;deletes.add(gone);
+    }
     for update in &artifact.updates{
         let raw=bytes(update,MAX_DOCUMENT)?;
-        match reader::update(&raw){Some(update)=>integrate(&doc,update)?,None=>unread+=raw.len()}
+        match reader::stored(&raw){Some((update,gone))=>{integrate(&doc,update)?;deletes.add(gone);}None=>unread+=raw.len()}
     }
-    let waits=waiting(&doc);Ok(Opened{doc,waits,unread})
+    let waits=waiting(&doc,&deletes);Ok(Opened{doc,waits,deletes,unread})
 }
+fn unreadable()->AppError{bad("Workspace document cannot be read")}
 pub(super) fn load(artifact:&Artifact)->Result<Doc>{with_room(||Ok(open(artifact)?.doc))}
 fn snapshot(doc:&Doc)->Vec<u8>{doc.transact().encode_state_as_update_v1(&StateVector::default())}
-/// Counts the boxes in boxes without going into them one by one: `to_json` calls itself for each.
-fn shallow(map:&MapRef,doc:&Doc)->Result<()>{
-    let transaction=doc.transact();let mut left=vec![(Out::YMap(map.clone()),0)];
+/// Our pages write maps, and in them values, maps and texts. Boxes in boxes are counted here without going into
+/// them one by one: yrs calls itself for each. What stands where no page looks isn't taken: nothing would count it.
+fn plain(doc:&Doc)->Result<()>{
+    let mut left=vec![(Out::YText(doc.get_or_insert_text("title")),0),(Out::YText(doc.get_or_insert_text("body")),0),(Out::YMap(doc.get_or_insert_map("data")),0)];
+    let transaction=doc.transact();let odd=||bad("Workspace holds something no page writes");
     while let Some((item,depth))=left.pop(){
         if depth>reader::MAX_DEPTH{return Err(bad("Workspace complexity limit exceeded"));}
         match item{
-            Out::YMap(map)=>left.extend(map.iter(&transaction).filter(|(_,item)|!matches!(item,Out::Any(_)|Out::YText(_))).map(|(_,item)|(item,depth+1))),
-            Out::YArray(array)=>left.extend(array.iter(&transaction).filter(|item|!matches!(item,Out::Any(_)|Out::YText(_))).map(|item|(item,depth+1))),
-            _=>{}
+            Out::YMap(map)=>{
+                let branch:&Branch=map.as_ref();if branch.len()>0{return Err(odd());}
+                left.extend(map.iter(&transaction).filter(|(_,item)|!matches!(item,Out::Any(_))).map(|(_,item)|(item,depth+1)));
+            }
+            Out::YText(text)=>{
+                let branch:&Branch=text.as_ref();if MapRef::from(BranchPtr::from(branch)).len(&transaction)>0{return Err(odd());}
+                // Only something that is no letter makes the two differ.
+                if text.len(&transaction) as usize!=text.get_string(&transaction).encode_utf16().count()&&text.diff(&transaction,YChange::identity).iter().any(|part|!matches!(part.insert,Out::Any(_))){return Err(odd());}
+            }
+            _=>return Err(odd()),
         }
     }Ok(())
 }
-pub(super) fn data(doc:&Doc)->Result<Value>{let map=doc.get_or_insert_map("data");shallow(&map,doc)?;serde_json::to_value(map.to_json(&doc.transact())).map_err(|_|bad("Invalid workspace data"))}
+pub(super) fn data(doc:&Doc)->Result<Value>{plain(doc)?;let map=doc.get_or_insert_map("data");serde_json::to_value(map.to_json(&doc.transact())).map_err(|_|bad("Invalid workspace data"))}
 /// Everything a stored document shows, as text. An address changed bit by bit
 /// stands in no single piece of what is stored.
 pub(crate) fn shown_text(stored:&Value)->std::result::Result<String,String>{
@@ -93,15 +109,16 @@ pub(super) struct MergeResult{pub snapshot:String,pub delta:String,pub state:Str
 /// `guarded`: whoever writes may not change protected cells.
 pub(super) fn merge(artifact:&Artifact,update:Option<&str>,vector:&str,guarded:bool)->Result<MergeResult>{with_room(||{
     let vector=if vector.is_empty(){StateVector::default()}else{reader::state(&bytes(vector,65536)?).ok_or_else(||bad("Invalid state vector"))?};
-    let Opened{mut doc,mut waits,unread}=open(artifact)?;let before=snapshot(&doc);
+    let Opened{mut doc,mut waits,deletes,unread}=open(artifact)?;let before=snapshot(&doc);
     let protects=artifact.kind=="sheets"&&!artifact.protected_ranges.is_empty();
     let seen=if guarded&&protects&&update.is_some(){Some(data(&doc)?)}else{None};
     if let Some(update)=update{
         let(update,deleted)=reader::edit(&bytes(update,MAX_DOCUMENT)?).ok_or_else(||bad("Invalid collaborative update"))?;
-        integrate(&doc,update)?;let missing=waiting(&doc).is_some()||deleted.beyond(&doc.transact().state_vector());
-        if missing{return Err(AppError::Incomplete("This change builds on something this server never got. Your work is retained; send all of it together."));}
+        integrate(&doc,update)?;
+        if waiting(&doc,&deleted).is_some(){return Err(AppError::Incomplete("This change builds on something this server never got. Your work is retained; send all of it together."));}
     }
-    let mut title=validate(&doc,&artifact.kind)?;
+    // What is stored is shown as it is. The rules are for what is new.
+    let mut title=if update.is_some(){validate(&doc,&artifact.kind)?}else{String::new()};
     if let Some(seen)=seen{sheet_rules::enforce(&seen,&data(&doc)?,&artifact.protected_ranges)?;}
     let mut after=snapshot(&doc);let changed=before!=after;let mut lost=0;
     if changed{
@@ -111,33 +128,33 @@ pub(super) fn merge(artifact:&Artifact,update:Option<&str>,vector:&str,guarded:b
             let size=update.encode_v1().len();
             let look=||->Result<String>{
                 let shown=if protects{Some(data(&doc)?)}else{None};
-                integrate(&doc,update)?;waits=waiting(&doc);let title=validate(&doc,&artifact.kind)?;
+                integrate(&doc,update)?;waits=waiting(&doc,&deletes);let title=validate(&doc,&artifact.kind)?;
                 if let Some(shown)=shown{sheet_rules::enforce(&shown,&data(&doc)?,&artifact.protected_ranges)?;}
                 Ok(title)
             };
             match look(){
                 Ok(new)=>{title=new;after=snapshot(&doc);}
-                Err(_)=>{lost+=size;waits=None;doc=empty();integrate(&doc,reader::update(&after).ok_or_else(||bad("Workspace document cannot be read"))?)?;}
+                Err(_)=>{lost+=size;waits=None;doc=empty();integrate(&doc,reader::stored(&after).ok_or_else(unreadable)?.0)?;}
             }
         }
     }
     let state=doc.transact().state_vector().encode_v1();let delta=doc.transact().encode_state_as_update_v1(&vector);
-    if changed{let(stored,dropped)=with_waiting(&doc,waits,after)?;after=stored;lost+=dropped;}
+    if changed{let(stored,dropped)=with_waiting(waits,after)?;after=stored;lost+=dropped;}
     Ok(MergeResult{changed,lost,snapshot:STANDARD.encode(after),delta:STANDARD.encode(delta),state:STANDARD.encode(state),title})
 })}
 /// What still waits stays with the file as long as there is room. Nobody sees it, and it is looked at before it shows.
-fn with_waiting(doc:&Doc,waits:Option<Update>,shown:Vec<u8>)->Result<(Vec<u8>,usize)>{
+fn with_waiting(waits:Option<Update>,shown:Vec<u8>)->Result<(Vec<u8>,usize)>{
     let Some(update)=waits else{return Ok((shown,0));};
-    let size=update.encode_v1().len();integrate(doc,update)?;let all=snapshot(doc);waiting(doc);
+    let size=update.encode_v1().len();let all=Update::merge_updates([reader::stored(&shown).ok_or_else(unreadable)?.0,update]).encode_v1();
     Ok(if all.len()>MAX_DOCUMENT{(shown,size)}else{(all,0)})
 }
 pub(super) fn body_hash(artifact:&Artifact)->Result<String>{let doc=load(artifact)?;let text=doc.get_or_insert_text("body").get_string(&doc.transact());Ok(Sha256::digest(text.as_bytes()).iter().map(|byte|format!("{byte:02x}")).collect::<String>())}
 /// The new checkpoint, and how many bytes went that nobody could ever see.
 pub(super) fn replace_body(artifact:&Artifact,expected:&str,proposal:&str)->Result<(String,usize)>{with_room(||{
-    let Opened{doc,waits,unread}=open(artifact)?;let body=doc.get_or_insert_text("body");let current=body.get_string(&doc.transact());
+    let Opened{doc,waits,unread,..}=open(artifact)?;let body=doc.get_or_insert_text("body");let current=body.get_string(&doc.transact());
     if Sha256::digest(current.as_bytes()).iter().map(|byte|format!("{byte:02x}")).collect::<String>()!=expected{return Err(AppError::Conflict("Text changed after this suggestion was made. Review it against the current text; nothing was replaced.".into()));}
     {let mut transaction=doc.transact_mut();let length=body.len(&transaction);body.remove_range(&mut transaction,0,length);body.insert(&mut transaction,0,proposal);}
-    validate(&doc,&artifact.kind)?;let shown=snapshot(&doc);let(stored,dropped)=with_waiting(&doc,waits,shown)?;Ok((STANDARD.encode(stored),unread+dropped))
+    validate(&doc,&artifact.kind)?;let shown=snapshot(&doc);let(stored,dropped)=with_waiting(waits,shown)?;Ok((STANDARD.encode(stored),unread+dropped))
 })}
 
 #[cfg(test)]
@@ -145,7 +162,8 @@ mod tests{
     use super::*;
     use super::super::workspace::{Role,sheet_rules::ProtectedRange};
     use yrs::Any;
-    fn fork(doc:&Doc)->Doc{let next=empty();integrate(&next,reader::update(&snapshot(doc)).unwrap()).unwrap();next}
+    fn read(bytes:&[u8])->Option<Update>{Some(reader::stored(bytes)?.0)}
+    fn fork(doc:&Doc)->Doc{let next=empty();integrate(&next,read(&snapshot(doc)).unwrap()).unwrap();next}
     // Each gives back its edit, as the page sends it: what it brings and deletes, and nothing else.
     fn set(doc:&Doc,key:&str,value:Value)->Vec<u8>{let data=doc.get_or_insert_map("data");let mut turn=doc.transact_mut();data.insert(&mut turn,key,Any::from_json(&value.to_string()).unwrap());turn.encode_update_v1()}
     fn change(doc:&Doc,name:&str,edit:impl FnOnce(&yrs::TextRef,&mut yrs::TransactionMut))->Vec<u8>{let text=doc.get_or_insert_text(name);let mut turn=doc.transact_mut();edit(&text,&mut turn);turn.encode_update_v1()}
@@ -154,7 +172,7 @@ mod tests{
         Artifact{id:"file".into(),owner_user_id:1,kind:kind.into(),format:"native".into(),title:String::new(),mode:"live".into(),generation:1,access_revision:1,sequence:1,grants:Default::default(),channel_id:None,channel_role:Role::Viewer,checkpoint:STANDARD.encode(snapshot(checkpoint)),updates:updates.iter().map(|update|STANDARD.encode(update)).collect(),reviews:vec![],created_at:0,updated_at:0,protected_ranges:vec![]}
     }
     fn sent(artifact:&Artifact,update:&[u8])->Result<MergeResult>{merge(artifact,Some(&STANDARD.encode(update)),"",false)}
-    fn shown(encoded:&str)->Doc{let doc=empty();integrate(&doc,reader::update(&STANDARD.decode(encoded).unwrap()).unwrap()).unwrap();doc}
+    fn shown(encoded:&str)->Doc{let doc=empty();integrate(&doc,read(&STANDARD.decode(encoded).unwrap()).unwrap()).unwrap();doc}
     fn text(doc:&Doc,name:&str)->String{doc.get_or_insert_text(name).get_string(&doc.transact())}
     fn plan()->Doc{let doc=empty();write(&doc,"title","Plan");write(&doc,"body","Words");doc}
 
@@ -182,7 +200,7 @@ mod tests{
 
         // What the rules don't allow no longer locks everybody out.
         let file=stored("document",&base,&[bad.clone()]);
-        let both=fork(&base);integrate(&both,reader::update(&first).unwrap()).unwrap();integrate(&both,reader::update(&good).unwrap()).unwrap();
+        let both=fork(&base);integrate(&both,read(&first).unwrap()).unwrap();integrate(&both,read(&good).unwrap()).unwrap();
         let freed=sent(&file,&snapshot(&both)).unwrap();
         assert!(freed.changed&&freed.lost>0,"it has to be written anew without it");assert_eq!(freed.title,"Plan");
         let mut after=file.clone();after.checkpoint=freed.snapshot;after.updates.clear();
@@ -227,12 +245,47 @@ mod tests{
             let result=sent(&file,&edit).unwrap_or_else(|error|panic!("{round}: {error}"));assert_eq!(result.lost,0);
             if round%7==0{file.checkpoint=result.snapshot;file.updates.clear();}else{file.updates.push(STANDARD.encode(edit));}
             // The other one hears of it only sometimes, and sends more than is new.
-            if round%3==0{let other=&people[1-round%2];integrate(other,reader::update(&STANDARD.decode(&result.delta).unwrap()).unwrap()).unwrap();assert!(waiting(other).is_none());let again=sent(&file,&snapshot(&load(&file).unwrap())).unwrap();assert_eq!(text(&shown(&again.delta),"body"),text(&load(&file).unwrap(),"body"));}
+            if round%3==0{let other=&people[1-round%2];integrate(other,read(&STANDARD.decode(&result.delta).unwrap()).unwrap()).unwrap();assert!(waiting(other,&Deleted::default()).is_none());let again=sent(&file,&snapshot(&load(&file).unwrap())).unwrap();assert_eq!(text(&shown(&again.delta),"body"),text(&load(&file).unwrap(),"body"));}
         }
-        let all=sent(&file,&snapshot(&people[0])).unwrap();let read=shown(&all.delta);integrate(&people[0],reader::update(&snapshot(&read)).unwrap()).unwrap();
+        let all=sent(&file,&snapshot(&people[0])).unwrap();let read=shown(&all.delta);integrate(&people[0],read(&snapshot(&read)).unwrap()).unwrap();
         assert_eq!(text(&people[0],"body"),text(&read,"body"));
         // What the server has is enough to say what it lacks.
         let lacks=reader::state(&STANDARD.decode(merge(&stored("document",&base,&[]),None,"",false).unwrap().state).unwrap()).unwrap();
         assert!(sent(&stored("document",&base,&[]),&people[0].transact().encode_state_as_update_v1(&lacks)).is_ok());
+    }
+    /// A deletion that came before what it deletes, and one half of which came: it is done when the rest is there.
+    #[test]fn a_stored_deletion_waits_for_all_it_deletes(){
+        let base=plan();let ahead=fork(&base);
+        let letters=["a","b","c"].map(|letter|change(&ahead,"body",|body,turn|{let end=body.len(turn);body.insert(turn,end,letter);}));
+        let gone=change(&ahead,"body",|body,turn|{let end=body.len(turn);body.remove_range(turn,end-2,2);});
+        for first in [0,1]{
+            // The old server had the first letter, or not even that.
+            let mut file=stored("document",&base,&letters[..first].iter().cloned().chain([gone.clone()]).collect::<Vec<_>>());
+            for letter in &letters[first..]{
+                let next=sent(&file,letter).unwrap();assert_eq!(next.lost,0);
+                file.checkpoint=next.snapshot;file.updates.clear();
+            }
+            assert_eq!(text(&load(&file).unwrap(),"body"),"Wordsa","{first}");
+        }
+    }
+    /// Skipping what can't be read may leave a file no rule would let in. People can open it and put it right.
+    #[test]fn a_file_that_lost_its_title_opens_and_takes_a_new_one(){
+        let base=plan();let next=fork(&base);let mut broken=write(&next,"title","MARK");let at=broken.windows(4).position(|part|part==b"MARK").unwrap();broken[at]=0xff;
+        let gone=change(&next,"title",|title,turn|title.remove_range(turn,4,4));
+        let file=stored("document",&base,&[broken,gone]);
+        let read=merge(&file,None,"",false).unwrap();assert_eq!(text(&shown(&read.delta),"title"),"");
+        let page=shown(&read.delta);assert_eq!(sent(&file,&write(&page,"title","Again")).unwrap().title,"Again");
+    }
+    /// Boxes where no page writes any, and no other check looks.
+    #[test]fn nothing_hides_beside_what_the_page_shows(){
+        use yrs::{Array,ArrayRef,MapPrelim,TextPrelim};
+        let base=plan();let file=stored("document",&base,&[]);
+        let hide:[(&str,fn(&Doc)->Vec<u8>);4]=[
+            ("in the words",|doc|change(doc,"body",|body,turn|{body.insert_embed(turn,2,MapPrelim::default());})),
+            ("in the title",|doc|change(doc,"title",|title,turn|{title.insert_embed(turn,2,TextPrelim::new("x"));})),
+            ("beside the data",|doc|{let data=doc.get_or_insert_map("data");let mut turn=doc.transact_mut();let branch:&Branch=data.as_ref();ArrayRef::from(BranchPtr::from(branch)).insert(&mut turn,0,MapPrelim::default());turn.encode_update_v1()}),
+            ("beside the words",|doc|{let body=doc.get_or_insert_text("body");let mut turn=doc.transact_mut();let branch:&Branch=body.as_ref();MapRef::from(BranchPtr::from(branch)).insert(&mut turn,"x",MapPrelim::default());turn.encode_update_v1()}),
+        ];
+        for(place,change)in hide{let answer=sent(&file,&change(&fork(&base)));assert!(matches!(&answer,Err(AppError::BadRequest(why))if why.contains("no page writes")),"{place}");}
     }
 }

@@ -96,14 +96,19 @@ interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolea
 const mayWrite=(meta:Meta|null)=>!meta||meta.role==='owner'||meta.role==='editor'&&meta.mode==='live';
 /** One question to the server: what is new there? With `send`, changes go along. */
 async function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
-    const meta=record.meta!,ask=(body:Record<string,unknown>)=>request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...body},undefined,signal);
-    let update=send?.update,whole=false;
     // Many pieces on a fast line: "too many requests" only means "in a moment".
-    for(let again=0;;again++)try{return await ask(update?{update:to64(update),generation:meta.generation,publish:send!.publish,baseSequence:meta.sequence}:{});}
+    const ask=async(body:Record<string,unknown>)=>{
+        for(let again=0;;again++)try{return await request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...body},undefined,signal);}
+        catch(error){if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));}
+    };
+    if(!send)return ask({});
+    const meta=record.meta!,offer=(update:Uint8Array)=>ask({update:to64(update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence});
+    try{return await offer(send.update);}
     catch(error){
-        // The change builds on something the server doesn't have, perhaps since it was set back to an older copy. Then everything it lacks goes along.
-        if(update&&!whole&&error instanceof WorkspaceError&&error.status===424){const {state}=await ask({state:true});if(state===undefined)throw error;whole=true;update=settled(record.update,from64(state));continue;}
-        if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));
+        if(!(error instanceof WorkspaceError)||error.status!==424)throw error;
+        // The change builds on something the server doesn't have. Then everything it lacks goes along.
+        const {state}=await ask({state:true});if(state===undefined)throw error;
+        return offer(settled(record.update,from64(state)));
     }
 }
 function sameFile(record:LocalArtifact,response:SyncResponse){if(response.meta.id!==record.id||response.meta.kind!==record.kind)throw new WorkspaceError(502,'Server returned a different workspace.');}
@@ -198,7 +203,8 @@ export class ArtifactSession {
         try {const record=await readLocal(this.scope,this.id);if(!record||!this.scope.isCurrent()||this.closed)return;
             Y.applyUpdate(this.doc,record.update,'storage');
             if(!this.record.meta||(record.meta&&record.meta.revision>=this.record.meta.revision)){this.record.meta=record.meta;this.record.reviews=record.reviews;}
-            this.record.pending=record.pending;this.record.drafts=record.drafts;this.show();
+            // What waits is part of what is stored. One without the other would tick off work that never went out.
+            this.record.update=record.update;this.record.pending=record.pending;this.record.drafts=record.drafts;this.show();
         }catch(error){this.show(error);}
     }
     flush():Promise<void>{
