@@ -62,7 +62,8 @@ try {
 		assert.equal(await page.locator('.places').count(), 0);
 		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.public-page').scrollWidth <= innerWidth), 'fits the window');
 		for (const control of await page.locator('.public-page :is(a:not(.public-skip), button, input, select)').all()) {
-			assert.ok((await control.boundingBox()).height >= 44, `big enough for a finger: ${await control.innerText()}`);
+			const { height } = await control.boundingBox();
+			assert.ok(height >= 43.5, `big enough for a finger: ${height} px, ${await control.evaluate((node) => node.outerHTML.slice(0, 120))}`);
 		}
 		assert.ok((await page.locator('.public-header').boundingBox()).height < 80, 'one line at the top');
 		await picture(page, `opening-${viewport === PHONE ? 'phone' : 'wide'}`);

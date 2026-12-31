@@ -119,7 +119,8 @@
 		width: auto;
 	}
 	.language,
-	.row > * {
+	.row .w-field,
+	.row .w-btn {
 		min-height: 44px;
 	}
 	.places {
