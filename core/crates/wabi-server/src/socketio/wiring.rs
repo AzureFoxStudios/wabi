@@ -736,8 +736,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 }
             });
 
-            // The client awaits the ack with a 4s timeout (old servers never
-            // ack; recording proceeds locally either way).
+            // The page records only after a yes to this.
             socket.on("call-recording-set-active", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>, ack: AckSender| {

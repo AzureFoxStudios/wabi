@@ -66,6 +66,13 @@
    "gate": "feature:wabi-lore"
   },
   {
+   "method": "GET",
+   "path": "/addons/lore/recordings",
+   "handler": "recordings_room",
+   "source": "core/crates/wabi-server/src/api/lore.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
    "method": "POST",
    "path": "/addons/lore/recordings",
    "handler": "upload_recording",

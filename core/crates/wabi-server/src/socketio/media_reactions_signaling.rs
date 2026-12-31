@@ -106,6 +106,7 @@ async fn on_join_wabidb_call(socket: SocketRef, data: Value, state: SioState, _i
 /// mic to everyone remaining) and every media envelope until it fully
 /// disconnected.
 async fn leave_wabidb_channel_room_if_unrostered(
+    io: &SocketIo,
     socket: &SocketRef,
     state: &SioState,
     channel_id: &str,
@@ -118,7 +119,10 @@ async fn leave_wabidb_channel_room_if_unrostered(
             .unwrap_or(false)
         || groups.get(channel_id).is_some_and(|group| group.connected_participants.contains_socket(
             &get_my_stable_id(socket, &state.app.config.jwt_secret), &socket.id.to_string()));
+    drop((voice, groups));
     if !still_member {
+        // Recording ends with the call it is of.
+        withdraw_channel_recording(io, channel_id, &socket.id.to_string(), true).await;
         let room = format!("wabidb-call-channel:{}", channel_id);
         let _ = socket.leave(room.clone());
         wabidb_header_cache_forget_session_socket(&format!("channel:{channel_id}"), &socket.id.to_string());
@@ -729,8 +733,8 @@ async fn scoped_screen_share_audience(socket: &SocketRef, state: &SioState, data
     Some((username, audience))
 }
 
-/// Recording presence's legacy audience: everyone sharing a
-/// voice channel, group call session, or DM call link with them.
+/// Everyone sharing a voice channel, group call session, or DM call link with
+/// them.
 async fn screen_share_audience(
     socket: &SocketRef,
     state: &SioState,
@@ -789,6 +793,7 @@ async fn on_call_recording_set_active(
     io: SocketIo,
     ack: AckSender,
 ) {
+    let _turn = recording_turn(&socket.id.to_string()).await;
     let Some(identity) = resolve_identity(&socket, &state).await else {
         let _ = ack.send(&json!({"ok": false, "error": "authentication required"}));
         return;
@@ -799,13 +804,21 @@ async fn on_call_recording_set_active(
     }
     let active = data.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
     let stable_id = format!("user-{}", identity.user_id);
+    let recording_id: String = data.get("recordingId").and_then(|v| v.as_str()).unwrap_or("").chars().take(64).collect();
 
     if !active {
-        if let Some(entry) = recording_presence_remove(&socket.id.to_string()) {
-            let told = entry.notified_rooms.clone();
+        let socket_id = socket.id.to_string();
+        recording_over(&stable_id, &recording_id);
+        let earlier = recording_presence_take_over(&socket_id, &stable_id, &recording_id);
+        for mut entry in recording_presence_stop(&socket_id, &recording_id).into_iter().chain(earlier) {
+            let told = std::mem::take(&mut entry.told);
             broadcast_recording_presence(&io, &entry, false, told).await;
         }
         let _ = ack.send(&json!({"ok": true}));
+        return;
+    }
+    if recording_is_over(&stable_id, &recording_id) {
+        let _ = ack.send(&json!({"ok": false, "error": "this recording is over"}));
         return;
     }
 
@@ -868,39 +881,289 @@ async fn on_call_recording_set_active(
         }
     };
 
-    // Audience = everyone sharing a call relationship with the recorder
-    // (same consent scan as screen-share notifications) + the recorder's own
-    // stable-id room (their other devices stay in sync).
-    let (_, audience) = screen_share_audience(&socket, &state).await;
-    let extra_rooms: Vec<String> = audience.into_iter().map(|(id, _)| id).collect();
-    let entry = RecordingPresenceEntry {
-        stable_id: stable_id.clone(),
-        username,
-        scope: scope.clone(),
-        channel_ids,
-        notified_rooms: extra_rooms.clone(),
-    };
-    // Scope changes mid-recording first deactivate the previous scope, for
-    // everyone who was told it started, so no stale REC badge survives
-    // (e.g. group → channel). Re-announcing the same recording keeps the
-    // people told earlier among those its stop will reach.
-    if let Some(previous) = recording_presence_upsert(&socket.id.to_string(), entry.clone()) {
-        if previous.scope != entry.scope || previous.channel_ids != entry.channel_ids {
-            let told = previous.notified_rooms.clone();
-            broadcast_recording_presence(&io, &previous, false, told).await;
-        } else {
-            recording_presence_keep_notified(&socket.id.to_string(), &previous.notified_rooms);
-        }
+    // Remembered before the people are looked up: somebody who comes in at this
+    // moment is either among them, or finds this entry (`tell_who_records`).
+    let socket_id = socket.id.to_string();
+    let peer = data.get("peerId").and_then(|v| v.as_str())
+        .map(|id| if id.starts_with("user-") { id.to_string() } else { format!("user-{id}") });
+    let entry = RecordingPresenceEntry { stable_id, username, scope, channel_ids, told: RecordingTold::new(), recording_id, peer };
+    let previous = recording_presence_upsert(&socket_id, entry.clone());
+    // Out of a room, or disconnected, before the entry was there: what clears up
+    // after that has found nothing.
+    for channel_id in &entry.channel_ids {
+        let here = state.voice_channels.read().await.get(channel_id).is_some_and(|members| members.iter().any(|p| p.socket_id == socket_id))
+            || state.group_call_sessions.read().await.get(channel_id).is_some_and(|group| group.connected_participants.contains_socket(&entry.stable_id, &socket_id));
+        if !here { recording_presence_drop_channel(&socket_id, channel_id, true); }
     }
-    broadcast_recording_presence(&io, &entry, true, extra_rooms).await;
-    let _ = ack.send(&json!({"ok": true}));
+    if !socket.connected() { end_recording_later(&io, &socket_id); }
+    let audience = recording_presence_audience(&state, &entry).await;
+    // A recording nobody could be told about is refused. The page takes the
+    // answer as "everybody sees it now" and starts to record. Being alone in a
+    // voice room or a group call is fine: whoever comes in is told then.
+    let refused = match entry.scope.as_str() {
+        "channel" => entry.channel_ids.is_empty(),
+        "direct" => audience.values().all(BTreeSet::is_empty),
+        _ => false,
+    };
+    if refused {
+        // One announced over an earlier connection stays: the page asks again
+        // when it is back in the call.
+        recording_presence_remove(&socket_id);
+        if let Some(mut previous) = previous {
+            let told = std::mem::take(&mut previous.told);
+            broadcast_recording_presence(&io, &previous, false, told).await;
+        }
+        let _ = ack.send(&json!({"ok": false, "error": "not in this call"}));
+        return;
+    }
+    recording_presence_keep_told(&socket_id, audience.clone());
+    let open = broadcast_recording_presence(&io, &entry, true, audience.clone()).await;
+    let open = those_in_the_call(&state, &io, &entry, open).await;
+    let announced = entry.clone();
+    // What an earlier announcement named and this one doesn't (another room,
+    // group → channel) ends for everyone who was told it started, so no stale
+    // REC badge survives. The rest of them stay among those a stop will reach.
+    let earlier = recording_presence_take_over(&socket_id, &entry.stable_id, &entry.recording_id);
+    for mut previous in previous.into_iter().chain(earlier) {
+        let mut told = std::mem::take(&mut previous.told);
+        if previous.scope == entry.scope {
+            told = recording_presence_keep_told(&socket_id, told);
+            previous.channel_ids.retain(|id| !entry.channel_ids.contains(id));
+            if previous.channel_ids.is_empty() { continue; }
+        }
+        broadcast_recording_presence(&io, &previous, false, told).await;
+    }
+    // Taken out of a room at this very moment: that said "stopped" perhaps before
+    // the "started" above went out, so it is said again.
+    let now = recording_presence_get(&socket_id);
+    let mut lost = entry;
+    if let Some(now) = &now { lost.channel_ids.retain(|id| !now.channel_ids.contains(id)); }
+    if now.is_none() || !lost.channel_ids.is_empty() {
+        let told = audience.into_iter().filter(|(channel, _)| channel.is_empty() || lost.channel_ids.contains(channel)).collect();
+        broadcast_recording_presence(&io, &lost, false, told).await;
+    }
+    if now.is_none() {
+        let _ = ack.send(&json!({"ok": false, "error": "not in this call"}));
+        return;
+    }
+    // The page goes by this: a server that doesn't say it takes the sign down as
+    // soon as the connection drops, and tells nobody who comes in later.
+    // The rooms are those whose people see it: the page may know of one more.
+    let yes = |rooms: Vec<String>| json!({"ok": true, "signLastsMs": recording_sign_outlives_connection().as_millis() as u64, "rooms": rooms});
+    if open.is_empty() {
+        let _ = ack.send(&yes(now.map(|now| now.channel_ids).unwrap_or_default()));
+        return;
+    }
+    // The pages of the others say when the sign is up. The answer waits for that,
+    // but not in here, where others wait for this event to be over.
+    tokio::spawn(async move {
+        let until = tokio::time::Instant::now() + SIGN_WAIT;
+        let mut waiting = tokio::task::JoinSet::new();
+        for (device, at, line) in open {
+            let entry = announced.clone();
+            waiting.spawn(async move {
+                let seen = tokio::time::timeout_at(until, sign_is_up(&device, &entry, &at, line)).await.unwrap_or(false);
+                (at.channel, seen)
+            });
+        }
+        let mut missing = Vec::new();
+        while let Some(done) = waiting.join_next().await {
+            if let Ok((channel, false)) = done { missing.push(channel); }
+        }
+        let Some(now) = recording_presence_get(&socket_id).filter(|now| now.recording_id == announced.recording_id) else {
+            let _ = ack.send(&json!({"ok": false, "error": "this recording is over"}));
+            return;
+        };
+        let mut rooms = now.channel_ids;
+        rooms.retain(|room| !missing.contains(room));
+        let answer = if missing.is_empty() || !rooms.is_empty() { yes(rooms) } else { json!({"ok": false, "error": "not everybody could be told"}) };
+        let _ = ack.send(&answer);
+    });
 }
 
-fn recording_presence_payload(entry: &RecordingPresenceEntry, active: bool) -> Value {
+/// How long the answer to a start waits for the pages of the others. The one who
+/// records gives up after ten seconds (`SIGN_ANSWER_MS`).
+const SIGN_WAIT: Duration = Duration::from_secs(4);
+
+/// This device's page answers when it has put up a sign (`showsRecording`, said
+/// when it connects). Older pages show it as well, but don't say so.
+#[derive(Clone)]
+struct ConfirmsSigns;
+
+/// The sign that `recorder` records `channel`, on one device of `person`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SignAt {
+    device: String,
+    person: String,
+    recorder: String,
+    scope: String,
+    channel: String,
+}
+
+impl SignAt {
+    fn new(device: &SocketRef, entry: &RecordingPresenceEntry, channel_id: Option<&str>, person: &str) -> Self {
+        Self {
+            device: device.id.to_string(),
+            person: person.to_string(),
+            recorder: entry.stable_id.clone(),
+            scope: entry.scope.clone(),
+            channel: channel_id.unwrap_or("").to_string(),
+        }
+    }
+
+    fn channel_id(&self) -> Option<&str> { (!self.channel.is_empty()).then_some(self.channel.as_str()) }
+}
+
+/// Signs whose word did not go out: too much waits in the line of the device
+/// already, and the library drops what comes on top. `tell_when_there_is_room`
+/// looks after them.
+fn signs_untold() -> std::sync::MutexGuard<'static, HashSet<SignAt>> {
+    static UNTOLD: std::sync::OnceLock<std::sync::Mutex<HashSet<SignAt>>> = std::sync::OnceLock::new();
+    UNTOLD.get_or_init(Default::default).lock().expect("untold signs lock")
+}
+
+/// Signs that are up, as the page itself said.
+fn signs_seen() -> std::sync::MutexGuard<'static, HashSet<SignAt>> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashSet<SignAt>>> = std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default).lock().expect("seen signs lock")
+}
+
+fn signs_forget_device(device: &str) { signs_seen().retain(|sign| sign.device != device); }
+
+/// What became of a word to a device.
+enum Line {
+    /// Not sent: there is no room.
+    Full,
+    /// Sent. Nothing more will be heard, or the page has said it earlier.
+    Sent,
+    /// Sent. The page says when the sign is up.
+    Asked(AckStream<Value>),
+}
+
+/// Tell one device how it is now: is it recorded, or not. Said under the lock, so
+/// the last word is right also when another device of the recorder starts or stops
+/// at this moment.
+fn tell_sign(device: &SocketRef, entry: &RecordingPresenceEntry, at: &SignAt) -> Line {
+    const EVENT: &str = "call-recording-presence-changed";
+    let mut line = Line::Sent;
+    recording_presence_now(entry, &at.channel, &at.person, |active| {
+        let payload = recording_presence_payload(entry, at.channel_id(), active);
+        let ask = active && device.extensions.get::<ConfirmsSigns>().is_some() && !signs_seen().contains(at);
+        let sent = if ask { device.emit_with_ack::<_, Value>(EVENT, &payload).map(Line::Asked) } else { device.emit(EVENT, &payload).map(|_| Line::Sent) };
+        line = match sent {
+            Ok(line) => line,
+            Err(SendError::Socket(SocketError::InternalChannelFull)) => Line::Full,
+            Err(_) => Line::Sent, // gone
+        };
+        if !active { signs_seen().remove(at); }
+    });
+    line
+}
+
+/// Until the connection of this device is over. The library leaves an open question open then.
+async fn gone(device: &SocketRef) {
+    while device.connected() { tokio::time::sleep(Duration::from_millis(100)).await; }
+}
+
+/// Wait until the page has put up the sign. True as well when it can't say so, or
+/// when the device is gone.
+async fn sign_is_up(device: &SocketRef, entry: &RecordingPresenceEntry, at: &SignAt, mut line: Line) -> bool {
+    loop {
+        match line {
+            Line::Sent => return true,
+            Line::Asked(seen) => return match tokio::select! { said = seen => said, () = gone(device) => return true } {
+                Err(AckError::Timeout) => false,
+                Err(AckError::Socket(_)) => true,
+                _ => {
+                    // Not if it was stopped meanwhile: then the page has taken it down again.
+                    recording_presence_now(entry, &at.channel, &at.person, |active| if active && device.connected() { signs_seen().insert(at.clone()); });
+                    true
+                }
+            },
+            Line::Full => {
+                while signs_untold().contains(at) { tokio::time::sleep(Duration::from_millis(100)).await; }
+                line = tell_sign(device, entry, at);
+            }
+        }
+    }
+}
+
+/// Tries again until the word is out or the device is gone. What it says is how
+/// things are by then, not what was missed.
+fn tell_when_there_is_room(device: SocketRef, entry: &RecordingPresenceEntry, at: &SignAt) {
+    if !signs_untold().insert(at.clone()) { return; }
+    let (entry, at) = (entry.clone(), at.clone());
+    tokio::spawn(async move {
+        while device.connected() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            // Out of the list first: a word that finds no room from here on puts it in again.
+            signs_untold().remove(&at);
+            if !matches!(tell_sign(&device, &entry, &at), Line::Full) { return; }
+            if !signs_untold().insert(at.clone()) { return; } // somebody else looks after it by now
+        }
+        signs_untold().remove(&at);
+    });
+}
+
+/// Those of `open` that are in the recorded call themselves. Another device of the
+/// same person, asleep in a pocket, holds nothing up.
+async fn those_in_the_call(state: &SioState, io: &SocketIo, entry: &RecordingPresenceEntry, open: Vec<(SocketRef, SignAt, Line)>) -> Vec<(SocketRef, SignAt, Line)> {
+    if open.is_empty() { return open; }
+    let voice = state.voice_channels.read().await;
+    let groups = state.group_call_sessions.read().await;
+    open.into_iter().filter(|(device, at, _)| {
+        if at.person == entry.stable_id { return false; }
+        if entry.scope == "direct" {
+            // A device that came back over a new connection has no mark: then it may be any of them.
+            return in_direct_call_with(device, &entry.stable_id)
+                || !io.within(at.person.clone()).sockets().iter().any(|other| in_direct_call_with(other, &entry.stable_id));
+        }
+        voice.get(&at.channel).is_some_and(|members| members.iter().any(|member| member.socket_id == at.device))
+            || groups.get(&at.channel).is_some_and(|group| group.connected_participants.contains_socket(&at.person, &at.device))
+    }).collect()
+}
+
+/// Tell somebody who has just come into a voice room or group call who is
+/// recording there. Call it after they are on its roster. They count from now on
+/// among the people a stop must reach.
+async fn tell_who_records(io: &SocketIo, channel_id: &str, socket_id: &str, stable_id: &str) {
+    let Some(target) = io.sockets().into_iter().find(|socket| socket.id.to_string() == socket_id) else { return; };
+    let mut running = Vec::new();
+    recording_presence_enter(channel_id, stable_id, |entry| running.push(entry.clone()));
+    // They may have been away when an earlier one ended.
+    recording_presence_recorders(channel_id, |recorders| {
+        let _ = target.emit("call-recording-recorders", &json!({"channelId": channel_id, "recorders": recorders}));
+    });
+    for entry in running {
+        let at = SignAt::new(&target, &entry, Some(channel_id), stable_id);
+        if matches!(tell_sign(&target, &entry, &at), Line::Full) { tell_when_there_is_room(target.clone(), &entry, &at); }
+    }
+}
+
+/// The page records on for a while when its connection is lost, so its sign stays
+/// up a little longer than that.
+fn end_recording_later(io: &SocketIo, socket_id: &str) {
+    let (io, socket_id) = (io.clone(), socket_id.to_string());
+    tokio::spawn(async move {
+        tokio::time::sleep(recording_sign_outlives_connection()).await;
+        end_lost_recording(&io, &socket_id).await;
+    });
+}
+
+/// Take down the sign of a recorder whose connection is gone, unless the
+/// recording was taken up over a new one meanwhile.
+async fn end_lost_recording(io: &SocketIo, socket_id: &str) {
+    if let Some(mut entry) = recording_presence_remove(socket_id) {
+        let told = std::mem::take(&mut entry.told);
+        broadcast_recording_presence(io, &entry, false, told).await;
+    }
+}
+
+fn recording_presence_payload(entry: &RecordingPresenceEntry, channel_id: Option<&str>, active: bool) -> Value {
     json!({
         "active": active,
         "scope": entry.scope,
-        "channelIds": entry.channel_ids,
+        "channelIds": channel_id.into_iter().collect::<Vec<_>>(),
         "recorder": {
             "userId": entry.stable_id,
             "username": entry.username,
@@ -908,55 +1171,67 @@ fn recording_presence_payload(entry: &RecordingPresenceEntry, active: bool) -> V
     })
 }
 
-/// Fan out one recording-state change. `extra_rooms` carries the
-/// consent-scoped audience (live handlers have a socket to scan with);
-/// disconnect cleanup passes the departed channels' members instead.
+/// Fan out one recording-state change, for each channel to the people `told` of
+/// it and to the recorder's own devices. The recorder's own room is always in the
+/// list, so this never becomes a namespace-wide emit. Gives back the devices
+/// where the sign is not surely up yet.
 async fn broadcast_recording_presence(
     io: &SocketIo,
     entry: &RecordingPresenceEntry,
     active: bool,
-    extra_rooms: Vec<String>,
-) {
-    let mut rooms = extra_rooms;
-    rooms.push(entry.stable_id.clone());
-    rooms.sort();
-    rooms.dedup();
-    let _ = io
-        .to(rooms)
-        .emit(
-            "call-recording-presence-changed",
-            &recording_presence_payload(entry, active),
-        )
-        .await;
-}
-
-/// Stable-id rooms to notify about `entry` when the recorder's own socket is
-/// already gone (disconnect cleanup): every remaining member of the recorded
-/// channels. Live activation/deactivation uses the consent scan instead.
-async fn recording_presence_departure_rooms(
-    state: &SioState,
-    entry: &RecordingPresenceEntry,
-) -> Vec<String> {
-    let mut rooms: Vec<String> = Vec::new();
-    if entry.scope == "channel" || entry.scope == "group" {
-        let voice = state.voice_channels.read().await;
-        let groups = state.group_call_sessions.read().await;
-        for channel_id in &entry.channel_ids {
-            if let Some(members) = voice.get(channel_id) {
-                for member in members {
-                    rooms.push(member.stable_id.clone());
-                }
+    mut told: RecordingTold,
+) -> Vec<(SocketRef, SignAt, Line)> {
+    let mut open = Vec::new();
+    let channels: Vec<Option<&str>> = if entry.scope == "direct" { vec![None] } else { entry.channel_ids.iter().map(|id| Some(id.as_str())).collect() };
+    for channel_id in channels {
+        let mut rooms = told.remove(channel_id.unwrap_or("")).unwrap_or_default();
+        rooms.insert(entry.stable_id.clone());
+        if !active {
+            // Two devices of one person record: the names on the sign are people,
+            // so it comes down with the second one.
+            if let Some(still) = recording_presence_elsewhere(entry, channel_id.unwrap_or("")) {
+                rooms.remove(&entry.stable_id);
+                rooms.retain(|room| !still.contains(room));
             }
-            if let Some(session) = groups.get(channel_id) {
-                for stable_id in session.connected_participants.iter() {
-                    rooms.push(stable_id.clone());
+        }
+        for person in rooms {
+            for device in io.within(person.clone()).sockets() {
+                let at = SignAt::new(&device, entry, channel_id, &person);
+                match tell_sign(&device, entry, &at) {
+                    Line::Sent => {}
+                    line => {
+                        if matches!(line, Line::Full) { tell_when_there_is_room(device.clone(), entry, &at); }
+                        open.push((device, at, line));
+                    }
                 }
             }
         }
     }
-    rooms.sort();
-    rooms.dedup();
-    rooms
+    open
+}
+
+/// The other people in the recorded call: everybody in each recorded channel, or
+/// the other side of a direct call. Also right when the recorder's own socket is
+/// already gone (disconnect cleanup), except that a direct call may have been
+/// unlinked by then.
+async fn recording_presence_audience(state: &SioState, entry: &RecordingPresenceEntry) -> RecordingTold {
+    let mut audience = RecordingTold::new();
+    if entry.scope == "direct" {
+        let mut peers = dm_link_peers(&entry.stable_id);
+        // There may be a second call, on another device: that one isn't recorded.
+        if let Some(recorded) = &entry.peer { peers.retain(|peer| peer == recorded); }
+        audience.insert(String::new(), peers.into_iter().collect());
+    } else {
+        let voice = state.voice_channels.read().await;
+        let groups = state.group_call_sessions.read().await;
+        for channel_id in &entry.channel_ids {
+            let people = audience.entry(channel_id.clone()).or_default();
+            if let Some(members) = voice.get(channel_id) { people.extend(members.iter().map(|member| member.stable_id.clone())); }
+            if let Some(session) = groups.get(channel_id) { people.extend(session.connected_participants.iter().cloned()); }
+        }
+    }
+    for people in audience.values_mut() { people.remove(&entry.stable_id); }
+    audience
 }
 
 #[allow(dead_code)]

@@ -7,13 +7,45 @@ import {
 	buildActiveSpeakerLevels,
 	buildParticipants,
 	buildRenderTiles,
-	buildShares,
+	buildWabidbAwareParticipants,
 	getInitial,
-	type RenderTile
+	mergeScreenShareEntries,
+	type ParticipantMedia,
+	type RenderTile,
+	type ShareMedia
 } from './callRenderModel';
 import { computeCallLayout, DEFAULT_ACTIVE_SPEAKER_STATE, type ActiveSpeakerState } from './callLayoutManager';
 import type { CallRecordingPresetConfig, CallRecordingSnapshot, TileRect } from './callRecordingTypes';
 import { colorFromLabel } from './callRecordingUtils';
+
+/** Everybody in the call with their camera, and every shared screen, whichever way they come in. */
+export function whoIsInThePicture(snapshot: CallRecordingSnapshot): { participants: ParticipantMedia[]; shares: ShareMedia[] } {
+	const everybody = buildParticipants(snapshot.activeCalls, snapshot.isInCall, snapshot.localStream, snapshot.isVideoOff, snapshot.people);
+	const camera = snapshot.localVideo.get('camera') ?? null, screen = snapshot.localVideo.get('screen') ?? (snapshot.isSharing ? snapshot.localScreenStream : null);
+	const names = Object.fromEntries(everybody.filter((one) => !one.isLocal).map((one) => [one.id, one.label]));
+	const named = (label: string, screenOf = false) => (snapshot.myName ? `${snapshot.myName}${screenOf ? "'s Screen" : ''}` : label);
+	return {
+		participants: buildWabidbAwareParticipants(everybody, snapshot.remoteVideo, camera, screen, {})
+			.map((one) => (one.isLocal ? { ...one, label: named(one.label) } : one)),
+		shares: mergeScreenShareEntries(snapshot.remoteVideo, snapshot.screenShares, screen, names)
+			.map((share) => ({ id: share.key, participantId: share.ownerId, label: share.isLocal ? named(share.label, true) : share.label, isLocal: share.isLocal, stream: share.stream }))
+	};
+}
+
+/** The clock of the picture. A page in the background gets its own timers about once a second; a worker's go on. */
+function everyFrame(ms: number, draw: () => void): () => void {
+	let worker: Worker | null = null, timer: ReturnType<typeof setInterval> | null = null;
+	const alone = () => { worker?.terminate(); worker = null; timer ??= setInterval(draw, ms); };
+	try {
+		worker = new Worker(new URL('./callRecordingClock.worker.ts', import.meta.url), { type: 'module' });
+		worker.onmessage = draw;
+		worker.onerror = alone;
+		worker.postMessage(ms);
+	} catch {
+		alone();
+	}
+	return () => { worker?.terminate(); if (timer) clearInterval(timer); };
+}
 
 export class RecordingVideoComposer {
 	private readonly canvas: HTMLCanvasElement;
@@ -24,7 +56,7 @@ export class RecordingVideoComposer {
 	private readonly height: number;
 	private readonly frameRate: number;
 	private activeSpeakerState: ActiveSpeakerState = { ...DEFAULT_ACTIVE_SPEAKER_STATE };
-	private renderInterval: ReturnType<typeof setInterval> | null = null;
+	private stopClock: (() => void) | null = null;
 	private orderedTiles: RenderTile[] = [];
 	private heroTileIds: string[] = [];
 
@@ -37,28 +69,20 @@ export class RecordingVideoComposer {
 		this.canvas.height = this.height;
 		const context = this.canvas.getContext('2d', { alpha: false });
 		if (!context) {
-			throw new Error('Unable to initialize call recording canvas.');
+			throw new Error('No canvas for the recording.');
 		}
 		this.context = context;
 		this.stream = this.canvas.captureStream(this.frameRate);
 	}
 
 	start(): void {
-		if (this.renderInterval !== null) return;
-		this.renderInterval = setInterval(() => {
-			this.drawFrame();
-		}, Math.max(24, Math.round(1000 / this.frameRate)));
+		if (this.stopClock) return;
+		this.stopClock = everyFrame(Math.max(24, Math.round(1000 / this.frameRate)), () => this.drawFrame());
 		this.drawFrame();
 	}
 
 	sync(snapshot: CallRecordingSnapshot): void {
-		const participants = buildParticipants(
-			snapshot.activeCalls,
-			snapshot.isInCall,
-			snapshot.localStream,
-			snapshot.isVideoOff
-		);
-		const shares = buildShares(snapshot.screenShares, snapshot.isSharing, snapshot.localScreenStream);
+		const { participants, shares } = whoIsInThePicture(snapshot);
 		const renderTiles = buildRenderTiles(participants, shares);
 		const tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
 		const activeSpeakerLevels = buildActiveSpeakerLevels(
@@ -66,7 +90,8 @@ export class RecordingVideoComposer {
 			snapshot.activeCalls,
 			snapshot.isLocalSpeaking,
 			snapshot.isMuted,
-			false
+			false,
+			snapshot.speaking
 		);
 		const layoutResult = computeCallLayout({
 			participants: participants.map((participant) => ({
@@ -129,90 +154,8 @@ export class RecordingVideoComposer {
 	}
 
 	private computeRects(): TileRect[] {
-		const tiles = this.orderedTiles;
-		if (tiles.length === 0) return [];
-		const heroSet = new Set(this.heroTileIds);
-		const heroes = tiles.filter((tile) => heroSet.has(tile.id));
-		const secondary = tiles.filter((tile) => !heroSet.has(tile.id));
-
-		if (heroes.length === 1) {
-			const secondaryHeight = secondary.length > 0 ? Math.min(180, Math.max(104, Math.floor(this.height * 0.22))) : 0;
-			const rects: TileRect[] = [
-				{
-					tile: heroes[0],
-					x: 0,
-					y: 0,
-					width: this.width,
-					height: this.height - secondaryHeight
-				}
-			];
-			if (secondaryHeight > 0) {
-				const gap = 12;
-				const totalGap = gap * Math.max(0, secondary.length - 1);
-				const secondaryWidth = Math.max(160, Math.floor((this.width - totalGap) / secondary.length));
-				secondary.forEach((tile, index) => {
-					rects.push({
-						tile,
-						x: index * (secondaryWidth + gap),
-						y: this.height - secondaryHeight,
-						width: secondaryWidth,
-						height: secondaryHeight
-					});
-				});
-			}
-			return rects;
-		}
-
-		if (heroes.length >= 2) {
-			const heroHeight = secondary.length > 0 ? Math.floor(this.height * 0.72) : this.height;
-			const heroWidth = Math.floor((this.width - 12) / 2);
-			const rects: TileRect[] = heroes.slice(0, 2).map((tile, index) => ({
-				tile,
-				x: index * (heroWidth + 12),
-				y: 0,
-				width: heroWidth,
-				height: heroHeight
-			}));
-			if (secondary.length > 0) {
-				const secondaryY = heroHeight + 12;
-				const secondaryHeight = this.height - secondaryY;
-				const gap = 12;
-				const totalGap = gap * Math.max(0, secondary.length - 1);
-				const secondaryWidth = Math.max(140, Math.floor((this.width - totalGap) / secondary.length));
-				secondary.forEach((tile, index) => {
-					rects.push({
-						tile,
-						x: index * (secondaryWidth + gap),
-						y: secondaryY,
-						width: secondaryWidth,
-						height: secondaryHeight
-					});
-				});
-			}
-			return rects;
-		}
-
-		return this.computeGridRects(tiles);
-	}
-
-	private computeGridRects(tiles: RenderTile[]): TileRect[] {
-		const count = tiles.length;
-		const columns = Math.max(1, Math.ceil(Math.sqrt(count)));
-		const rows = Math.max(1, Math.ceil(count / columns));
-		const gap = 12;
-		const tileWidth = Math.floor((this.width - gap * (columns - 1)) / columns);
-		const tileHeight = Math.floor((this.height - gap * (rows - 1)) / rows);
-		return tiles.map((tile, index) => {
-			const column = index % columns;
-			const row = Math.floor(index / columns);
-			return {
-				tile,
-				x: column * (tileWidth + gap),
-				y: row * (tileHeight + gap),
-				width: tileWidth,
-				height: tileHeight
-			};
-		});
+		const heroes = new Set(this.heroTileIds);
+		return placeTiles(this.orderedTiles.filter((tile) => heroes.has(tile.id)), this.orderedTiles.filter((tile) => !heroes.has(tile.id)), this.width, this.height);
 	}
 
 	private drawFrame(): void {
@@ -348,10 +291,8 @@ export class RecordingVideoComposer {
 	}
 
 	dispose(): void {
-		if (this.renderInterval !== null) {
-			clearInterval(this.renderInterval);
-			this.renderInterval = null;
-		}
+		this.stopClock?.();
+		this.stopClock = null;
 		for (const video of this.videoElements.values()) {
 			video.pause();
 			video.srcObject = null;
@@ -361,4 +302,21 @@ export class RecordingVideoComposer {
 			track.stop();
 		}
 	}
+}
+
+const GAP = 12;
+
+/** One or two big pictures with the others in a strip below, or all of them in a grid. Everybody is in the picture, however many they are. */
+export function placeTiles(heroes: RenderTile[], others: RenderTile[], width: number, height: number): TileRect[] {
+	if (heroes.length === 0 || heroes.length > 2) return grid([...heroes, ...others], Math.ceil(Math.sqrt(heroes.length + others.length)), 0, 0, width, height);
+	if (others.length === 0) return grid(heroes, heroes.length, 0, 0, width, height);
+	const columns = Math.min(others.length, Math.floor((width + GAP) / (160 + GAP))), rows = Math.ceil(others.length / columns);
+	const strip = Math.min(Math.floor(height * 0.5), Math.floor(height * (heroes.length === 1 ? 0.22 : 0.26)) * rows);
+	return [...grid(heroes, heroes.length, 0, 0, width, height - strip - GAP), ...grid(others, columns, 0, height - strip, width, strip)];
+}
+
+function grid(tiles: RenderTile[], columns: number, left: number, top: number, width: number, height: number): TileRect[] {
+	const rows = Math.ceil(tiles.length / columns);
+	const w = Math.floor((width - GAP * (columns - 1)) / columns), h = Math.floor((height - GAP * (rows - 1)) / rows);
+	return tiles.map((tile, i) => ({ tile, x: left + (i % columns) * (w + GAP), y: top + Math.floor(i / columns) * (h + GAP), width: w, height: h }));
 }
