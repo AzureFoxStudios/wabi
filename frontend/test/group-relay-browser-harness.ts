@@ -131,13 +131,16 @@ async function run() {
     try {
       const screen = canvas.captureStream(15);
       assert(await wabidbStartVideo('screen', screen, 'group-relay'), 'group video encoder starts alongside a background relay');
-      await until(() => socket.sent.some(([event, data]) => event === 'wabidb-media' && data.kind === 'video'), 'real encoded video envelopes');
-      assert(socket.sent.filter(([event, data]) => event === 'wabidb-media' && data.kind === 'video').every(([, data]) => data.sessionId === 'channel:group-relay'), 'video uses explicit group lane, not first connected background relay');
+      // Words between the apps go the same way as pictures, with nothing in them, and every lane says some of its own.
+      const pictures = () => socket.sent.filter(([event, data]) => event === 'wabidb-media' && data.kind === 'video' && data.payload);
+      const fromTheGroup = () => socket.sent.filter(([event, data]) => event === 'wabidb-media' && data.kind === 'video' && data.sessionId === 'channel:group-relay').length;
+      await until(() => pictures().length > 0, 'real encoded video envelopes');
+      assert(pictures().every(([, data]) => data.sessionId === 'channel:group-relay'), 'video uses explicit group lane, not first connected background relay');
       remove();
-      const afterRemoval = socket.sent.filter(([event, data]) => event === 'wabidb-media' && data.kind === 'video').length;
+      const afterRemoval = fromTheGroup();
       await new Promise(resolve => setTimeout(resolve, 150));
       assert(screen.getTracks().every(track => track.readyState === 'ended'), 'revocation stops real encoder source');
-      assert(socket.sent.filter(([event, data]) => event === 'wabidb-media' && data.kind === 'video').length === afterRemoval, 'retired lane emits no late video');
+      assert(fromTheGroup() === afterRemoval, 'retired lane emits no late video');
       assert(keys().includes('voice-canary') && destination.stream.getAudioTracks()[0].readyState === 'live', 'video teardown preserves background relay and shared mic');
       grant(); await connectWabidbCall(socket as any, 'group-relay', 'Replacement', location.origin);
       const next = canvas.captureStream(15);

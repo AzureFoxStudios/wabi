@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { compile } from 'svelte/compiler';
+import { addMessages, locale } from 'svelte-i18n';
+import { initI18n } from '$lib/i18n';
+import es from './i18n/locales/es.json';
 import { confirmAction, isConfirmOpen, promptPassword, setConfirmMount, type ConfirmDialogProps } from './confirm';
 import { modalFocus } from './actions/modalFocus';
 
@@ -48,6 +51,17 @@ describe('confirmAction', () => {
 		expect(await answer).toBe(true);
 		expect(shown[0].destroyed).toBe(true);
 		expect(isConfirmOpen()).toBe(false);
+	});
+
+	test('names the two buttons in the language of the app when the caller does not', () => {
+		initI18n();
+		addMessages('es', es);
+		const shown = recordMounts();
+		locale.set('es');
+		void confirmAction({ title: '¿Seguro?' });
+		locale.set('en');
+		expect(shown[0].props).toMatchObject({ confirmText: 'Continuar', cancelText: 'Cancelar' });
+		shown[0].props.onCancel();
 	});
 
 	test('resolves false on Cancel; a non-destructive confirm uses the primary action', async () => {

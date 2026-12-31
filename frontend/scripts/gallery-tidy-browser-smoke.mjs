@@ -536,7 +536,8 @@ try {
 		await page.route('**/api/upload/resumable/init', (route) => (online || !route.request().postData().includes('beach.png') ? route.continue() : route.abort()));
 		await add(page, [['fields.png', paintings[5]], ['sources.zip', Buffer.from('PK')], ['beach.png', paintings[6]], ['song.mp3', Buffer.from('ID3')]]);
 		const left = page.locator('.gallery-skipped'), missed = page.locator('.gallery-missed');
-		await left.getByText('sources.zip, song.mp3', { exact: true }).waitFor();
+		// An upload without an answer keeps trying for about 45 seconds before it is given up.
+		await left.getByText('sources.zip, song.mp3', { exact: true }).waitFor({ timeout: 90_000 });
 		await missed.getByText('beach.png', { exact: true }).waitFor();
 		await page.locator('.gallery-uploaded', { hasText: 'Uploaded 1 of 4 files' }).waitFor();
 		await picture(page, 'files-named');
