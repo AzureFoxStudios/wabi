@@ -190,7 +190,24 @@ async fn admit_personal(state: &AppState, account: i64, bytes: usize) -> Result<
     Ok(crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await?)
 }
 
-/// Ask right before a message or a change to one is stored. A refusal is always `TooMuch`.
+/// Ask right before a message is edited (`text` is the new one), pinned or its pin is taken off. All
+/// of it is stored once more, with its files. A refusal is always `TooMuch`.
+pub async fn admit_message_change(state: &AppState, account: i64, message_id: &str, text: Option<&str>) -> Result<()> {
+    let words = text.map_or(0, str::len);
+    let bytes = match state.wdb.get_message_typed(message_id).await {
+        Ok(Some(mut message)) => {
+            if text.is_some() {
+                message.content.clear();
+            }
+            wabidb::projections::messages::encode_record(&message.into()).len() + words
+        }
+        // A Live message is only in memory. The store itself says when it cannot be read.
+        Ok(None) | Err(_) => words,
+    };
+    admit_message(state, account, bytes).await
+}
+
+/// Ask right before a message is stored. A refusal is always `TooMuch`.
 pub async fn admit_message(state: &AppState, account: i64, bytes: usize) -> Result<()> {
     if bytes > LARGE_MESSAGE {
         crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await

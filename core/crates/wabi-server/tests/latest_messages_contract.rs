@@ -115,6 +115,34 @@ async fn messages_and_changes_to_them_have_an_hour_of_their_own() {
     let web = json!({"channel_id": hall, "content": "over the web"});
     let (status, refused) = s.call("POST", "/messages", s.anna, web.clone()).await;
     assert_eq!((status, &refused["code"]), (StatusCode::TOO_MANY_REQUESTS, &json!("too_much_written")));
+    // Whoever has a chat of two pins there. A pin stores the message once more, like an edit.
+    let chat = s.dm(s.anna, s.ben).await;
+    let files: Vec<_> = (0..500).map(|n| json!({"fileUrl": format!("https://example.com/{}", "a".repeat(200)), "fileName": format!("{n}.png")})).collect();
+    s.state.message_budget.pass_an_hour_for_tests();
+    let (_, album) = send(&mut anna, &hall, json!({"files": files})).await;
+    let edit_album = json!({"channelId": hall, "messageId": album["messageId"], "newText": "the lake"});
+    anna.ask("join-channel", json!(hall), &["channel-messages"]).await;
+    for _ in 0..20 {
+        assert_eq!(anna.ask("edit-message", edit_album.clone(), &answers).await.0, "message-edited");
+    }
+    s.state.message_budget.pass_an_hour_for_tests();
+    s.state.message_budget.write_for_tests(s.anna, HOUR - 150_000);
+    assert_eq!(anna.ask("edit-message", edit_album.clone(), &answers).await.0, "message-edited");
+    let (answer, refused) = anna.ask("edit-message", edit_album, &answers).await;
+    assert_eq!((answer.as_str(), &refused["code"]), ("edit-error", &json!("too_much_written")));
+
+    s.state.message_budget.pass_an_hour_for_tests();
+    let stored: Vec<_> = (0..500).map(|n| wabidb::projections::messages::FileAttachmentRecord { file_url: format!("https://example.com/{}", "a".repeat(200)), file_name: format!("{n}.png"), file_size: 0 }).collect();
+    let album = s.state.wdb.send_message(&chat, s.ben, "", false, &stored).await.unwrap();
+    s.state.message_budget.write_for_tests(s.anna, HOUR - 150_000);
+    let pin = json!({"channelId": chat, "messageId": album});
+    let pins = ["message-pinned", "pin-error"];
+    anna.ask("join-channel", json!(chat), &["channel-messages"]).await;
+    assert_eq!(anna.ask("toggle-pin-message", pin.clone(), &pins).await.1["isPinned"], json!(true));
+    let (answer, refused) = anna.ask("toggle-pin-message", pin, &pins).await;
+    assert_eq!((answer.as_str(), &refused["code"]), ("pin-error", &json!("too_much_written")));
+    assert!(s.state.wdb.get_message_typed(&album).await.unwrap().unwrap().extras.is_pinned);
+
     s.state.message_budget.write_for_tests(s.admin, HOUR);
     s.state.wdb.add_channel_member(&hall, s.admin, MemberRole::Member).await.unwrap();
     let mut admin = s.socket(s.admin).await;

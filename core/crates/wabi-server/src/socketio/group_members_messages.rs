@@ -185,7 +185,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         }
     }
 
-    if let Err(crate::error::AppError::TooMuch { code, message, .. }) = crate::writing_limits::admit_message(&state.app, my_user_id, new_text.len()).await {
+    if let Err(crate::error::AppError::TooMuch { code, message, .. }) = crate::writing_limits::admit_message_change(&state.app, my_user_id, &message_id, Some(&new_text)).await {
         let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": code, "error": message }));
         return;
     }
@@ -320,6 +320,10 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
     if require_socket_channel(&socket, &state, &channel_id, "pin-error").await.is_none() { return; }
     if let Some(refusal) = pin_refusal(&state, user_id, &channel_id, &message_id, peer).await {
         let _ = socket.emit("pin-error", &refusal);
+        return;
+    }
+    if let Err(crate::error::AppError::TooMuch { code, message, .. }) = crate::writing_limits::admit_message_change(&state.app, user_id, &message_id, None).await {
+        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": code, "error": message}));
         return;
     }
     // The stored pin is the truth. Only a Live message, which is never stored,
