@@ -541,6 +541,9 @@ async fn trading_a_refresh_token_removes_nobody_and_using_it_twice_ends_its_sign
     let (status, body) = request(&f.app, "POST", "/auth/refresh", None, refresh.clone()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(f.removals().await.is_empty(), "an ordinary refresh took somebody out of a call");
+    // The new pair is in use. Until then the answer may have got lost, and asking again is no theft.
+    let access = body["accessToken"].as_str().unwrap();
+    wabi_server::auth_extractor::authenticate_access_token(&f.state, access).await.unwrap();
     let (status, _) = request(&f.app, "POST", "/auth/refresh", None, refresh).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let job = f.only_removal().await;

@@ -4,8 +4,11 @@ import {
 	classifyUnreadable, hasNoKeyMessages, unreadableMessageText,
 } from './e2eeUnreadable';
 
-test('only the typed no-key error is classed as no key', () => {
+test('no key is what the client knows: it has none for this message, or this device gets none at all', () => {
 	expect(classifyUnreadable(new E2eeNoKeyError('x'))).toBe('no-key');
+	expect(classifyUnreadable(new Error('E2EE devices are limited to 8 active devices per account'))).toBe('no-key');
+	expect(classifyUnreadable(new Error('This client cannot persist E2EE key material locally.'))).toBe('no-key');
+	expect(classifyUnreadable(new Error('E2EE request failed (503).'))).toBe('failed-check');
 	expect(classifyUnreadable(new Error('This device does not have the historical E2EE key for that message epoch.'))).toBe('failed-check');
 	expect(classifyUnreadable('anything else')).toBe('failed-check');
 });

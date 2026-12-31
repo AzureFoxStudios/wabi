@@ -54,7 +54,8 @@ describe('a conversation with an AI account in it', () => {
 			expect(view).toMatch(/const \[told, words, targetChannelId\] = \[aiToLeaveOut, aiWords, channelId\];/);
 			expect(view).not.toMatch(/(on:click|onSelect)[^\n]*void enableE2ee\(\)/);
 		}
-		expect(source('dm/dmE2eeState.ts')).toContain('await enableE2eeRoom(channelId));\n\t} catch');
+		// What turns on by itself names nobody to leave out: that stays a person's choice.
+		expect(source('dm/dmE2eeState.ts')).toContain('return await turnOnE2ee(channelId, [], { byItself: true });');
 	});
 
 	test('the words claim no more than experimental encryption, in every language', () => {

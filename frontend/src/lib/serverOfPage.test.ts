@@ -7,7 +7,7 @@ const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key
 const page: Record<string, unknown> = { get location() { return address; } };
 Object.assign(globalThis, { localStorage: storage, sessionStorage: { getItem: (key: string) => inTab.get(key) ?? null, setItem: (key: string, value: string) => void inTab.set(key, value), removeItem: (key: string) => void inTab.delete(key) }, window: page });
 // The address is worked out while this loads, so it must not need anything that comes later in the file.
-const { moveToServerAddress, resolveServerUrl, serverIsThisWindowsOnly, serverOfPage, setConfiguredServerUrl, useServerInThisTab } = await import('./serverUrl');
+const { moveToServerAddress, resolveServerUrl, serverIsThisWindowsOnly, serverOfPage, setConfiguredServerUrl, useServerForDestination, useServerInThisTab } = await import('./serverUrl');
 const choose = (url: string) => { kept.set('wabi.serverUrl', url); kept.set('wabi.serverUrlRemember', 'true'); kept.set('wabi.serverUrlCachedAt', String(Date.now())); };
 beforeEach(() => { kept.clear(); inTab.clear(); delete page.__TAURI_INTERNALS__; address = new URL('https://wabi.test/c/art'); });
 
@@ -40,4 +40,14 @@ test('a link brings one tab to its server, and the choice for all tabs stays unt
 	expect([resolveServerUrl().url, kept.get('wabi.serverUrl'), serverIsThisWindowsOnly()]).toEqual(['https://third.test', 'https://third.test', false]);
 	moveToServerAddress('https://two.third.test');
 	expect(kept.get('wabi.serverUrl')).toBe('https://two.third.test');
+});
+
+test('choosing a place on this page chooses this page server for this tab, not another remembered one', () => {
+	choose('https://other.test');
+	useServerForDestination('/test');
+	expect([resolveServerUrl().url, kept.get('wabi.serverUrl'), serverIsThisWindowsOnly()]).toEqual(['https://wabi.test', 'https://other.test', true]);
+	inTab.clear();
+	choose('https://other.test');
+	useServerForDestination('https://friends.test/');
+	expect([resolveServerUrl().url, kept.get('wabi.serverUrl')]).toEqual(['https://other.test', 'https://other.test']);
 });
