@@ -183,17 +183,11 @@ Private-access transport solves reachability. It does not grant Wabi membership 
 
 TURN, LiveKit/SFU, SRT gateway, and other media helpers handle some portion of media transport when enabled. Their deployment/operator becomes part of that transport's trust/metadata boundary.
 
-### Discord companion (opt-in, per account)
+### Discord (opt-in, per account)
 
-A server that adds a Discord application lets each person link **their own** Discord account in
-Wabi's rail, with Discord's own sign-in page and two permissions: `identify` and `guilds`. Wabi keeps,
-for that account only, the Discord name, display name, picture address and the id, name, picture
-address, owner flag and permission bits of each server they are in, plus when it was linked. The
-access token is handed back to Discord before anything is written, so no Discord token is stored and
-no Discord API is called again after that one exchange. No message, channel, member or voice data is
-read; nothing of Discord's content passes through the server or reaches an AI; the connection is
-removable by that person alone. Without the three `WABI_DISCORD_*` lines the companion is off and
-Discord opens in the browser. See [the Discord companion](features/DISCORD_COMPANION.md).
+Where a server has a Discord application, a person can connect **their own** Discord account through Discord's own sign-in page, with the permissions `identify` and `guilds`. Wabi keeps, readable by that account only: their Discord name and picture address, the servers they are in (id, name, picture addresses, size, what they may do there), and channel links they add themselves. The access token is given back to Discord at once. No messages, members or voice data come to the Wabi server, and nothing of it goes to an AI. Disconnecting deletes the record.
+
+Two things go straight from the person's browser to Discord, so Discord sees their address: the pictures, and the public widget of a Discord server whose page they open. See [Discord beside Wabi](features/DISCORD_COMPANION.md).
 
 ### External integrations
 

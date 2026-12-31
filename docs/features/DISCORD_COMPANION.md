@@ -1,79 +1,50 @@
-# The Discord companion
+# Discord beside Wabi
 
-Wabi's rail gets one more place: **Discord**, where a person's own Discord servers are listed
-beside their Wabi projects. Choosing one shows that server's name, picture and the role Discord
-says they have. Channels, messages and voice stay in Discord, and Discord's own pages open in the
-browser. Nothing of Discord's content passes through this server.
+The server rail has a place for Discord. It opens the person's own list of Discord servers in the sidebar's column and one of them on the stage. Going back to Wabi changes nothing there: the project, the tab and every scroll position are where they were.
 
-Built on `arena/e0f99b41-wabi` (branched from `4656514`). Draft pull request, not merged.
+Discord itself stays at Discord. Messages, channels and voice open in Discord's own app or page. This server gets a person's Discord name and the list of their servers, and nothing else.
 
-## What a person sees
+## What people see
 
 | Where | What |
 |---|---|
-| The rail | A pill under Wabi, in Discord's `#5865F2`, with a warn dot while no account is connected. Its name says the state: connected, not connected, not set up here, could not be loaded |
-| The sidebar | The person's Discord servers, the one they own first, then alphabetically. Each row is the server's picture (or its initials) and its name. The foot of the list holds **Manage connection** and the line "Only you · this account" |
-| The stage | The chosen server: its picture large, its name, the role tag from the permissions Discord shared, a way to open it in Discord, and the panel that says what this companion never does |
-| **Back to Wabi** | Puts the project, the tab and the scroll position back exactly as they were |
+| Rail | A tile under the saved servers, where this server has a Discord application or the person has a list already. The rail also appears for it beside a single server |
+| Phone | A row on the You page. The rows of the list are links that open the Discord app |
+| Server switcher | A row, for the desktop app with its rail folded away |
+| Sidebar column | The servers, own ones first; a search from nine on; the account at the foot |
+| Stage, one server | Picture, name, how many people, what the person may do there, **Open in Discord**, **Your channels** and, if that server has its public widget on, who is online and in which voice channel |
+| Stage, account | When the list was read, refresh, disconnect, and what is kept |
 
-The rail is offered when this server has a Discord application, or when this person's account is
-already linked — so a server that drops its credentials does not take somebody's own record away
-from them. A server that never set Discord up shows no tile at all: nobody is handed a door to a
-companion that is not there. A guest is never offered one either, because the status call is
-refused and no answer arrives.
+**Your channels** are links somebody pasted from Discord ("Copy Link"), each with a name they gave it. Discord has no permission that would let Wabi list channels without a bot in that server.
 
-Wabi's own sidebar is *replaced*, never duplicated: the same `.channel-sidebar` shell, the same
-masthead row, the same list, drawn from Discord's answer instead of the room list. The project
-navigation underneath is untouched — the Wabi stage stays mounted but hidden and `inert` while
-Discord owns the window, which is what brings the project, the tab and the scroll position back
-without a reload. On a phone the companion is not offered at all: the phone shell keeps Wabi's own
-navigation.
+**The widget** is Discord's public [server widget](https://docs.discord.com/developers/resources/guild#get-guild-widget). It is off until somebody who runs that Discord server switches it on. The browser asks `discord.com` directly when the page of that server opens. This server does not see it and nothing of it is kept.
 
-## Connecting an account
+While Discord is open, a call in Wabi keeps its bar, an incoming call rings and can be answered, and the panels on the right work. Opening a room, a message or the call leads back to Wabi.
 
-Official OAuth 2.0, authorization code, two scopes and no others:
+The list is also kept on the device, so it opens without a connection. Signing out removes it there.
 
-```
-identify guilds
-```
+## Connecting
 
-1. **Connect Discord** asks `POST /api/discord/link/start`. The server answers with Discord's own
-   `https://discord.com/oauth2/authorize` address for this application, with an unguessable
-   `state` (256 random bits) and `prompt=consent`, and sets an HttpOnly `SameSite=Lax` cookie
-   holding that state. The person is sent to Discord's own page in a window of its own.
-2. Discord returns the browser to `GET /api/discord/link/callback` on this server. The state must
-   match both a pending link **and** this browser's cookie — a return in another browser, or one
-   that did not begin here, does nothing (this is what stops a login-CSRF). The pending link is
-   taken out before anything is asked of Discord, so a replay finds nothing.
-3. The server exchanges the code, reads `GET /users/@me` and `GET /users/@me/guilds` **once**,
-   then hands the token straight back with `/oauth2/token/revoke`. No token is stored: there is
-   nothing to scrape and nothing to replay.
-4. What is kept, in `discord_links.json` in the data directory, one record per Wabi account:
-   Discord's user id, the username, the display name, the picture *address*, and each server's
-   id, name, picture address, `owner` flag and permission bits, plus when it was linked.
-   No email, no locale, no token, no member, no message, no channel.
+Official OAuth 2.0 with the scopes `identify` and `guilds`, PKCE (S256), and Discord's own page in a window of its own.
 
-The return page is a page of this server, `no-store`, `default-src 'none'`, one nonce'd script. It
-says how it went and calls out on the `wabi-discord` `BroadcastChannel`, which the Wabi tab is
-listening to (`listenForReturn` and `consumeDiscordReturn` in `discordCompanion.ts`); the tab then reads `/status` for
-itself. A failed link shows the page with "Discord was not connected" and the Wabi tab is
-unchanged.
+1. `POST /api/discord/link/start` gives the window a **ticket** (the OAuth `state`) and a **proof** that never leaves that window.
+2. The person says yes at Discord. Discord sends that browser to `GET /api/discord/link/callback`. The server exchanges the code, reads the person and their servers once, and gives the key to the account back (`/oauth2/token/revoke`), also when something went wrong on the way.
+3. The page after Discord shows whose Discord account goes to whose Wabi account and an eight-character **code**. In the same browser Wabi hears it by itself. In the desktop app or on another device it is typed.
+4. `POST /api/discord/link/complete` needs ticket, proof and code, from the account that began. Only now is anything kept.
 
-**Refresh from Discord** runs the same flow again and replaces the list with what Discord sends
-now. **Disconnect Discord** asks once, then deletes that account's record — and only that
-account's. Discord itself is not changed.
+A link somebody else sends cannot connect their Discord account to yours or yours to theirs: the ticket belongs to one Wabi account, and without the proof the code is worth nothing. A ticket ends after ten minutes, after one use, and after five wrong codes. No cookie is used, so it works from the apps and from another address too.
 
-### The file
+Refreshing is the same way again, because no key is kept. The channels stay.
 
-`discord_links.json` is written whole and atomically (`sidecar_store::write_whole`, mode 0600) by
-one writer at a time, so two people connecting together cannot lose one another's record. A file
-that cannot be read is reported to the person and logged; it is never quietly overwritten, because
-somebody's record is in there and can be repaired by hand.
+## What is kept
+
+`discord_links.json` in the data directory (mode 0600, written whole): for each Wabi account the Discord id, name, display name, picture address, each server's id, name, picture and banner address, owner flag, permission bits and size, the person's own channel links, and when the list was read. No email, no token, no message, no member. Only the account itself can read or remove it. A file that cannot be read is reported and never overwritten.
+
+Pictures come straight from Discord's picture host to the browser, without a referrer. Discord sees the visitor's address then, as with any picture on the web.
 
 ## For whoever runs the server
 
-Three lines, then a restart. Without all three the routes say "not set up", the rail says so, and
-the browser link is still there.
+Make an application at [discord.com/developers](https://discord.com/developers/applications), add the redirect address under OAuth2, and set three variables:
 
 ```bash
 WABI_DISCORD_CLIENT_ID=...
@@ -81,82 +52,33 @@ WABI_DISCORD_CLIENT_SECRET=...
 WABI_DISCORD_REDIRECT_URI=https://your-domain/api/discord/link/callback
 ```
 
-In the Discord developer portal, the redirect must be added **exactly** as written above. The
-redirect address must be `https`, with no credentials, query or fragment; `http` is accepted only
-for `localhost`, `127.0.0.1` and `[::1]`, which is what a development machine uses. A wrong one
-turns the companion off and writes one line to the log rather than half-working.
+The address has to be the same in both places. It is `https`; plain `http` is accepted for an address at home (`localhost`, `192.168.…`, `*.local`). Anything else switches Discord off and writes one line to the log. Without the three there is no tile. People who connected before keep their list and can disconnect.
 
-### Routes
+`WABI_DISCORD_STAND_IN` is for checks: the server then asks a small stand-in instead of Discord. It only takes an address on the same computer (`http://127.0.0.1:port`), and people are still sent to `https://discord.com`.
 
-| Route | Who | What |
-|---|---|---|
-| `GET /api/discord/status` | the signed-in person | `{configured, redirectUri, scopes}` and, if linked, `{linked, account, guilds, scopes, linkedAt}`. Guests are refused |
-| `POST /api/discord/link/start` | the signed-in person | `{authorizeUrl, expiresIn}`, plus the state cookie. Four tries a minute, one pending link per account |
-| `GET /api/discord/link/callback` | anonymous, by necessity | Discord's return. Strictly `code`, `state`, `error`, `error_description`, once each |
-| `POST /api/discord/unlink` | the signed-in person | Forgets that account's record. Eight tries a minute |
-
-These are the only routes, and the module fetches nothing else from Discord: no messages, no
-channels, no members, no voice. Requests to Discord go through one client that refuses plain http,
-follows no redirect, gives up after five seconds to connect and fifteen overall.
-
-## Why Discord does not open inside Wabi
-
-Investigated, answered, and written into the app's own words ("Why Discord does not open inside
-Wabi"):
-
-- **Discord's own pages refuse to be framed.** `discord.com` sends `X-Frame-Options: DENY` and a
-  frame policy that allows no ancestor; embedding the signed-in web app in a Tauri webview would
-  mean going around that.
-- **Wabi's own desktop shell refuses it too.** `src-tauri/tauri.conf.json` sets
-  `default-src 'self'` with no `frame-src`, so a Discord frame could not load even if Discord
-  allowed it. Widening the CSP for `discord.com` would weaken every other page of the app.
-- **A second browser surface would still be a browser Wabi does not control.** It would not be
-  able to sign in with the trust Discord gives its own browser, and a webview that is not the
-  person's browser is exactly what "no self-bot, no scraping" forbids us from pretending about.
-
-So the desktop app opens Discord's own address with the sanctioned opener (`open_external_url`),
-which hands the person to the browser or the Discord app they actually trust. Deep links only, no
-wrapping:
-
-- `https://discord.com/channels/@me` for Discord itself
-- `https://discord.com/channels/<server id>` for a server, built only from a snowflake the server
-  checked
-
-Every address the page can open is `https://discord.com/…`; the render checks assert it.
-
-## What this companion never does
-
-- No self-bot, and no sign-in token taken from a browser.
-- No message, channel, member or voice data is fetched, at any point, by anything here.
-- Nothing of Discord's content is carried through Wabi's server, and no Discord message is given
-  to an AI.
-- One record per account, readable by that account only, removable by that account only.
-- No Discord token is kept after the exchange.
-
-## When things are missing
-
-| State | What the person gets |
+| Route | Who |
 |---|---|
-| Credentials removed after a link | The account is still `linked`: its servers, and **Manage connection**, so the record can be taken away. The rail stays until it is |
-| A server that never added Discord | No tile in the rail; nothing changes for anybody |
-| No credentials behind an opened companion | "Discord is not set up on this server", the three lines an owner has to set, the redirect address, and **Open Discord in a new tab** |
-| Signed in, not connected | "Connect your Discord account", what will be read, and the button |
-| Closing the Discord window | "Finishing in Discord" with **I finished in Discord**, which asks the server again |
-| The server cannot be reached | "This server did not answer. Try again in a moment." and **Try again** |
-| Guest | No rail tile at all: the status call is refused, so nothing is offered |
-| Phone | No rail tile; Wabi's own navigation stays |
-| Linked, no servers | "No servers yet", with how to refresh after joining one |
-| Saved server no longer in the list | The list falls back to the first server rather than opening a missing one |
+| `GET /api/discord/status` | signed in |
+| `POST /api/discord/link/start` | signed in |
+| `GET /api/discord/link/callback` | anybody; Discord sends the browser here |
+| `POST /api/discord/link/complete` | signed in |
+| `PUT /api/discord/places` | signed in |
+| `POST /api/discord/unlink` | signed in |
 
-## Files
+Guests and AI accounts are refused.
 
-| Path | What |
+## What cannot be here
+
+- **Discord inside the page.** `discord.com` forbids other sites to frame it (`X-Frame-Options: DENY`), and Wabi does not work around that.
+- **A sign-in taken from Discord's app, or an account driven by a program.** Neither exists here.
+- **Messages.** They do not pass through this server, and no AI gets any.
+
+## Where it is
+
+| | |
 |---|---|
-| `frontend/src/lib/components/DiscordSidebar.svelte` | The replaced sidebar: session row, every state, the server rows |
-| `frontend/src/lib/components/DiscordWorkspace.svelte` | The stage: masthead, every state, the server card, the two "never" panels |
-| `frontend/src/lib/discord/discordCompanion.ts` | The stores and the five actions; the return channel |
-| `frontend/src/lib/discord/discordApi.ts` | The three calls, and the fixture that answers the same shape with no server |
-| `frontend/src/lib/discord/discordLinks.ts` | Snowflakes, picture addresses, permission bits, the order, the normaliser |
-| `frontend/src/styles/components/discord-companion.css` | Rail, list, stage, phone rules, all from Wabi's own variables |
-| `core/crates/wabi-server/src/api/discord.rs` | The four routes, the exchange, the file |
-| `docs/testing/DISCORD_COMPANION_2026-12-31.md` | What was run, what passed, and what could not be checked here |
+| `core/crates/wabi-server/src/api/discord.rs` | The routes, the exchange, the page after Discord, the file |
+| `core/crates/wabi-server/tests/discord_companion_contract.rs` | The whole way against a stand-in |
+| `frontend/src/lib/discord/` | The connection, the list, a server's page |
+| `frontend/src/lib/components/DiscordSidebar.svelte`, `DiscordWorkspace.svelte` | The column and the stage |
+| `frontend/scripts/discord-browser-smoke.mjs` | The whole way in a browser |
