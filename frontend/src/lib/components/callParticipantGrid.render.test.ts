@@ -1,11 +1,14 @@
 /** Somebody in the call whose media is not there is told apart from somebody who is just quiet. */
 import { expect, mock, test } from 'bun:test';
-import { readable } from 'svelte/store';
+import { readable, writable } from 'svelte/store';
 import { registerSvelteServerPlugin } from '../../../test/svelteServerPlugin';
 
 registerSvelteServerPlugin();
 // The whole call engine, for one flag.
 mock.module('$lib/calling', () => ({ isMuted: readable(false) }));
+const troubles = writable(new Map<string, string>());
+const state = { ...await import('$lib/callingVideoState') };
+mock.module('$lib/callingVideoState', () => ({ ...state, selectedPictureTrouble: troubles }));
 (await import('$lib/i18n')).initI18n();
 const { render } = await import('svelte/server');
 const { default: Grid } = await import('./CallParticipantGrid.svelte');
@@ -30,3 +33,23 @@ for (const [name, template, heroes] of [['the room', 'floating-bubbles', []], ['
 		expect(count(stage([tile('theo'), tile('nora', { stream: null, listed: true })], template, [...heroes]))).toBe(0);
 	});
 }
+
+test('a picture that a weak line made small, still or took away says so, one\'s own too', () => {
+	const people = [
+		tile('user-2', { id: 'video:user-2', kind: 'video' }), tile('3', { id: 'video:3', kind: 'video' }),
+		tile('user-4'), tile('user-5', { id: 'share:user-5', kind: 'screen' }), tile('local', { id: 'video:local', kind: 'video', isLocal: true })
+	];
+	expect(stage(people, 'grid')).not.toContain('Weak connection');
+	troubles.set(new Map([['user-2:camera', 'still'], ['user-3:camera', 'gone'], ['user-4:camera', 'off'], ['user-5:screen', 'small'], ['own:camera', 'small']]));
+	const html = stage(people, 'grid').split('<article').slice(1);
+	troubles.set(new Map());
+	const [two, three, four, screen, own] = html;
+	expect(two).toContain('Weak connection: still picture');
+	expect(two).not.toMatch(/<video[^>]* hidden/);
+	expect(three).toContain('No picture is coming');
+	expect(three).toMatch(/<video[^>]* hidden/); // not the last picture
+	expect(three).toContain('class="stamp');
+	expect(four).toContain('Weak connection: no picture');
+	expect(screen).toContain('Weak connection<');
+	expect(own).toContain('Weak connection<');
+});

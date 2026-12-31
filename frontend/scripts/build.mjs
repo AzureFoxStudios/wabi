@@ -69,9 +69,9 @@ if (env.STATIC_BUILD) {
 	const visit = JSON.parse(await readFile(visitPath, 'utf8'));
 	const named = files.filter((file) => page.includes(file)); // the page asks for these itself
 	const bytes = async (list) => (await Promise.all(list.map((file) => stat(join(output, file))))).reduce((sum, { size }) => sum + size, 0);
-	for (const part of ['door', 'join']) visit[part] = visit[part].filter((file) => !named.includes(file));
+	for (const part of ['door', 'join', 'opening']) visit[part] = visit[part].filter((file) => !named.includes(file));
 	// For the lines that show how much is still missing.
-	visit.size = { door: await bytes(visit.door), join: await bytes([...named, ...visit.join]), app: await bytes(visit.app) };
+	visit.size = { door: await bytes(visit.door), join: await bytes([...named, ...visit.join]), opening: await bytes([...named, ...visit.opening]), app: await bytes(visit.app) };
 	for (const words of Object.values(visit.languages)) words.size = await bytes(words.app);
 	if (!page.includes(visitMarker)) throw new Error('[build] index.html has no place for the files of the first visit');
 	// The start screen shows before the app's stylesheets are here (the script in src/app.html).

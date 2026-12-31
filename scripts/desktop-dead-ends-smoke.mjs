@@ -372,6 +372,8 @@ try {
   await button('Make it');
   await waitFor(() => execute('return document.body.innerText.includes("Invite a friend")'), 'community ready', 60_000);
   await button('I know, get on with it');
+  // That loads the page anew: watch the one that stays, from its beginning.
+  await waitFor(() => execute('return location.pathname === "/"'), 'the way into the room');
   await watch();
   await openRoom();
   ({ token, origin } = await execute('for (const store of [sessionStorage, localStorage]) for (const key of Object.keys(store)) if (key.startsWith("wabi_auth_token:")) return { token: store.getItem(key), origin: decodeURIComponent(key.slice(16)) }'));

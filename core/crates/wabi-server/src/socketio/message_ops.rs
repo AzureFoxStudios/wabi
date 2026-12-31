@@ -50,6 +50,7 @@ async fn on_sync_newer(socket: SocketRef, data: Value, state: SioState) {
         }
     };
     attach_reactions(&state, &socket, &mut msgs).await;
+    answered(&socket, &msgs);
     let _ = socket.emit("sync-newer-result", &json!({
         "channelId": channel_id,
         "messages": msgs,

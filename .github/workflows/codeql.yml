@@ -74,6 +74,7 @@ jobs:
           leave-out: >-
             core/addons
             core/crates
+            crates/engineioxide
             crates/wabi-core
             crates/wabi-sync
             helpers/wabi-project

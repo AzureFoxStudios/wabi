@@ -5,10 +5,12 @@
  */
 export const LONG = {
 	'direct-call-walk-browser-smoke.mjs': 310,
+	'weak-line-browser-smoke.mjs': 360,
 	'private-history-browser-smoke.mjs': 190,
 	'model-engine-browser-smoke.mjs': 150,
 	'app-tour-browser-smoke.mjs': 150,
 	'signed-file-links-browser-smoke.mjs': 130,
+	'direct-line-browser-smoke.mjs': 100,
 	'model-engine-trouble-browser-smoke.mjs': 120,
 	'workspace-browser-smoke.mjs': 110,
 	'dm-call-camera-browser-smoke.mjs': 100,
