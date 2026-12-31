@@ -220,6 +220,35 @@ describe('the album of pictures that did not get through at once', () => {
 		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Summer', 0], ['Summer', 3], ['Autumn', 3]]);
 	});
 
+	test('its name changed meanwhile: the one that was asked for first is still looked for, under the name it got', async () => {
+		lost = new Set(['make']);
+		dead = new Set(['list']);
+		await expect(press({ ...summer, albumName: 'Garden - at the lake' })).rejects.toThrow('fetch');
+		dead.clear(); lost.clear();
+		expect((await press({ ...summer, albumName: 'Garden' })).text).toBe('Shared 3 photos in album "Garden - at the lake"');
+		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Garden - at the lake', 3]]);
+		expect(made).toEqual([{ id: 'alb_1', name: 'Garden - at the lake' }]);
+	});
+
+	test('another album and back again: each of them has a picture once', async () => {
+		albums = ['alb_a', 'alb_b'].map((id) => ({ id, name: id, createdBy: 2, entries: [] }));
+		dead = new Set(['add boat.png']);
+		for (const id of ['alb_a', 'alb_b']) await expect(press({ ...summer, targetAlbum: { id, name: id } })).rejects.toThrow('fetch');
+		dead.clear();
+		await press({ ...summer, targetAlbum: { id: 'alb_a', name: 'alb_a' } });
+		expect(albums.map(pictures)).toEqual([['/uploads/1-lake.png', '/uploads/2-boat.png', '/uploads/3-pier.png'], ['/uploads/1-lake.png']]);
+	});
+
+	test('all pictures are in and only the message is missing: one look says whether the album is still there', async () => {
+		await press(summer);
+		asked = [];
+		const again = { ...summer, targetAlbum: made[0] };
+		await press(again);
+		expect(asked).toEqual(['look']);
+		albums = [];
+		expect(albumIsGone(await press(again).then(() => null, (error) => error))).toBe(true);
+	});
+
 	test('a caption or a cover that came with the second try reaches the album too', async () => {
 		await press(summer);
 		await press({ ...summer, messageInput: 'By the lake', markAsSpoiler: true });

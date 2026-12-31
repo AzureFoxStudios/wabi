@@ -1,6 +1,6 @@
 import { get } from 'svelte/store';
 import type { MessageEntity } from '$lib/socket';
-import { createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
+import { createMediaAlbum, listMediaAlbumItems, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
 import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
 import { composerDraftRealm } from '$lib/composerDraftState';
 import { encryptAttachmentForChannel, type E2eeAttachmentMeta, type SealedAttachment } from '$lib/e2ee';
@@ -38,8 +38,8 @@ interface Up extends Arrived {
 	place: string;
 	/** With its small copy, if it gets one. */
 	whole: boolean;
-	/** Album, caption and cover it lies in the album with. */
-	lies?: string;
+	/** The albums that were asked to take it in, each with the caption and the cover it lies there with. Null: nobody heard whether it does. */
+	albums: Map<number, string | null>;
 	/** The new album that was asked for. Without an `id` nobody heard whether it was made. */
 	album?: { name: string; id?: number };
 }
@@ -52,22 +52,25 @@ const intoAlbum = albumUploads();
 /** A new album for these files, or the one an earlier try with them has made. */
 async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: string, name: string, up: Up[]): Promise<{ id: number; name: string }> {
 	const me = getStoredDbUserId();
-	const find = async (id?: number) => (await listMediaAlbums(token, scopeType, scopeId, 200))
-		.find((album) => id === undefined ? album.name === name && album.itemCount === 0 && album.createdBy === me : album.id === id)?.id;
-	const asked = up.find((one) => one.album?.name === name)?.album;
-	const album: Up['album'] = { name, id: asked && await find(asked.id) };
+	const find = async (wanted: Up['album']) => (await listMediaAlbums(token, scopeType, scopeId, 200))
+		.find((album) => wanted.id === undefined ? album.name === wanted.name && album.itemCount === 0 && album.createdBy === me : album.id === wanted.id);
+	const asked = up.find((one) => one.album?.name === name)?.album
+		// Nobody heard whether that one was made. The suggested name follows the words, so it can have another one by now.
+		?? up.find((one) => one.album && one.album.id === undefined)?.album;
+	const there = asked && await find(asked);
+	const album: Up['album'] = { name: there?.name ?? name, id: there?.id };
 	// Noted before it is asked for: the answer can get lost after the server made it.
 	for (const one of up) one.album = album;
 	if (album.id === undefined) {
 		try {
 			album.id = (await createMediaAlbum(token, { scopeType, scopeId, name })).id;
 		} catch (error) {
-			if (!answered(error)) album.id = await find().catch(() => undefined);
+			if (!answered(error)) album.id = (await find(album).catch(() => undefined))?.id;
 			else for (const one of up) delete one.album;
 			if (album.id === undefined) throw error;
 		}
 	}
-	return { id: album.id, name };
+	return { id: album.id, name: album.name };
 }
 
 export interface UploadOrchestratorContext {
@@ -197,7 +200,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			// Original filename/MIME/size live only inside the encrypted message
 			// payload when E2EE is active. The upload endpoint already saw only the
 			// opaque encrypted File above.
-			up = { place, whole: false, askedIn: null, upload: {
+			up = { place, whole: false, askedIn: null, albums: new Map(), upload: {
 				fileUrl: result.fileUrl,
 				fileName: file.name,
 				fileSize: file.size,
@@ -239,14 +242,17 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		// Sending can take longer than the sign-in it began with.
 		const album = targetAlbum ?? await newAlbum(getAuthToken() ?? authToken, albumScopeType, albumScopeId, albumName.trim() || 'Upload', up);
 		if (!targetAlbum) ctx.onAlbumMade?.(album);
-		const wish = JSON.stringify([album.id, messageInput, markAsSpoiler]);
+		const wish = JSON.stringify([messageInput, markAsSpoiler]);
+		const lies = (one: Up) => one.albums.get(album.id) === wish;
+		// When all of them lie there already, no other answer says that the album was deleted meanwhile.
+		if (targetAlbum && up.every(lies)) await listMediaAlbumItems(getAuthToken() ?? authToken, album.id);
 		for (const [i, one] of up.entries()) {
 			assertCurrent();
-			if (one.lies === wish) continue;
-			delete one.lies;
-			if (one.askedIn !== album.id) one.askedIn = null;
+			if (lies(one)) continue;
+			one.askedIn = one.albums.has(album.id) ? album.id : null;
+			one.albums.set(album.id, null);
 			await intoAlbum.put(channelId, album.id, files[i], { arrived: one, caption: messageInput, spoiler: markAsSpoiler, isCurrent: ctx.isCurrent, signal: ctx.signal });
-			one.lies = wish;
+			one.albums.set(album.id, wish);
 		}
 		sharedAlbumName = album.name;
 	}
