@@ -54,8 +54,8 @@ pub(crate) enum Kind {
     Told,
     /// A message: as `Told`, and one after the other.
     Message,
-    /// Reads old messages, one page after the other. How long the answer is counts too
-    /// (`EventBudget::answered`). Nobody needs it once the connection is gone.
+    /// Reads old messages or a whole board, one after the other. How long the answer is
+    /// counts too (`EventBudget::answered`). Nobody needs it once the connection is gone.
     History,
     /// Everything the app shows at the start.
     Start,
@@ -163,7 +163,7 @@ pub(crate) struct EventBudget {
     /// What answers cost since the last turn.
     owed: Mutex<f64>,
     /// The last one in line for a turn, and the last message and the last page of old
-    /// ones that is being done.
+    /// ones or board that is being done.
     turns: Line,
     messages: Line,
     pages: Line,
@@ -201,6 +201,7 @@ pub(crate) struct Ticket {
     turn: (Option<oneshot::Receiver<()>>, oneshot::Sender<()>),
     /// Its place among the messages or the pages.
     alone: Option<(Option<oneshot::Receiver<()>>, oneshot::Sender<()>)>,
+    page: bool,
 }
 
 impl EventBudget {
@@ -254,12 +255,25 @@ impl EventBudget {
                 Kind::History => Some(step_in_line(&self.pages)),
                 _ => None,
             },
+            page: event.kind == Kind::History,
         }))
     }
 
     /// A page of this size was sent. The next work of this account waits for it.
     pub(crate) fn answered(&self, bytes: usize) {
         *self.owed.lock().unwrap_or_else(PoisonError::into_inner) += (bytes as f64 / ANSWER_BYTES_A_POINT).min(MOST_OF_AN_ANSWER);
+    }
+
+    /// Wait until there are points for this and for the answers that were sent.
+    async fn pay(&self, cost: f64) {
+        let mut work = self.work.lock().await;
+        let owed = std::mem::take(&mut *self.owed.lock().unwrap_or_else(PoisonError::into_inner));
+        let points = refilled(*work, WORK) - owed;
+        *work = (points, Instant::now());
+        if points < cost {
+            tokio::time::sleep(Duration::from_secs_f64((cost - points) / WORK.0)).await;
+        }
+        *work = (refilled(*work, WORK).max(cost) - cost, Instant::now());
     }
 
     fn at_rest(&self) -> bool {
@@ -273,26 +287,21 @@ impl Ticket {
     /// Wait for the turn. Keep what comes back until the event is done: the next
     /// message of this account starts after it.
     pub(crate) async fn turn(self) -> impl Send {
-        let Self { place, cost, turn: (before, next), alone } = self;
+        let Self { place, cost, turn: (before, next), alone, page } = self;
         // An error means that whoever stood before is gone.
         if let Some(before) = before {
             let _ = before.await;
         }
-        {
-            let mut work = place.0.work.lock().await;
-            let owed = std::mem::take(&mut *place.0.owed.lock().unwrap_or_else(PoisonError::into_inner));
-            let points = refilled(*work, WORK) - owed;
-            *work = (points, Instant::now());
-            if points < cost {
-                tokio::time::sleep(Duration::from_secs_f64((cost - points) / WORK.0)).await;
-            }
-            *work = (refilled(*work, WORK).max(cost) - cost, Instant::now());
-        }
+        place.0.pay(cost).await;
         drop(next);
         let done = match alone {
             Some((before, done)) => {
                 if let Some(before) = before {
                     let _ = before.await;
+                }
+                if page {
+                    // The one before was answered after this one had its turn.
+                    place.0.pay(0.0).await;
                 }
                 Some(done)
             }
@@ -383,6 +392,20 @@ mod tests {
             drop(page().await);
             budget.answered(6 * 1024 * 1024);
         }
+        assert!(began.elapsed() > Duration::from_secs(20), "{:?}", began.elapsed());
+
+        // Asked for all at once they cost the same.
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let began = Instant::now();
+        let mut pages = tokio::task::JoinSet::new();
+        for page in (0..30).map(|_| page()) {
+            let budget = budget.clone();
+            pages.spawn(async move {
+                let _page = page.await;
+                budget.answered(6 * 1024 * 1024);
+            });
+        }
+        pages.join_all().await;
         assert!(began.elapsed() > Duration::from_secs(20), "{:?}", began.elapsed());
 
         // One very long page does not keep this person from writing for long.

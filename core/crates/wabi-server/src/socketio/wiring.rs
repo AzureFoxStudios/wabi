@@ -900,7 +900,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "whiteboard:join", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_whiteboard_join(socket, data, s).await })
+                    scoped_socket_event(Event::new(Kind::History, "whiteboard:join", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_whiteboard_join(socket, data, s).await })
                 }
             });
 
