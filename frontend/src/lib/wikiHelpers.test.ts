@@ -169,6 +169,7 @@ describe('finding the way through a wiki', () => {
 			`<a href="https://a.example" title="1 > 0, the •••">${COVER}see the ${COVER}key</span></span></a> <a href="#Lamp">the ${COVER}key</span></a>`);
 		// Somebody who writes such a word in a page keeps it.
 		expect(drawWikiLinks('wabiwikilinkx7x', (staged) => `<p title="${staged}">${staged}</p>`, link)).toBe('<p title="wabiwikilinkx7x">wabiwikilinkx7x</p>');
+		expect(drawWikiLinks('[[Lamp]] wabiwikilinkx0x', (staged) => staged, link)).toBe('<a href="#Lamp">Lamp</a> wabiwikilinkx0x');
 	});
 
 	test('a link finds its page by title, slug or words, and never a page in another script', () => {

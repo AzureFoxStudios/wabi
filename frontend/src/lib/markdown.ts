@@ -16,7 +16,7 @@ import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
 import { readTable } from './messageTables';
-import { holdsPlace, mapPieces, placeOf, placeOfBlock, putBack, putPieces, tagsInPiece, takeChips, takeCode, takeMath, type Chip, type Formula, type TakenOut } from './hiddenWords';
+import { BLOCK, holdsPlace, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip, type Formula } from './hiddenWords';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -130,9 +130,8 @@ const renderer = {
     const href = token?.href || '';
     const title = token?.title ? ` title="${escapeHtml(String(token.title))}"` : '';
     const text = unknownTagsAsText(token?.text || href);
-    if (!isSafeUrl(href)) {
-      return escapeHtml(text);
-    }
+    // The words alone, as a link would show them.
+    if (!isSafeUrl(href)) return text;
     return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"${title}>${text}</a>`;
   }
 };
@@ -327,25 +326,29 @@ function selfMention(name: string, reader?: string): string {
 	return reader && (mentionsEverybody(name) || name.toLowerCase() === reader.toLowerCase()) ? ' mention-token-self' : '';
 }
 
-function renderMath(html: string, math: Formula[]): string {
-	let out = html;
-	for (const { token, tex, displayMode } of math) {
+/** Each formula drawn where its word stands. `typed` is the way back to what somebody typed. */
+function renderMath(html: string, math: Formula[], typed: (part: string) => string): string {
+	const drawn = new Map(math.map(({ token, tex, displayMode }) => {
+		const source = typed(tex);
 		let rendered: string;
 		try {
-			rendered = katex.renderToString(tex, {
+			rendered = katex.renderToString(source, {
 				throwOnError: false,
 				displayMode,
 				output: 'html',
 				strict: 'ignore'
 			});
 		} catch {
-			rendered = `<code class="katex-error">${escapeHtml(tex)}</code>`;
+			rendered = `<code class="katex-error">${escapeHtml(source)}</code>`;
 		}
-		// KaTeX injects AFTER DOMPurify so inline styles/spans are not stripped
-		out = out.split(token).join(rendered);
-	}
-	return out;
+		return [token, rendered] as const;
+	}));
+	// KaTeX injects AFTER DOMPurify so inline styles/spans are not stripped
+	return html.replace(STAND_IN, (token) => drawn.get(token) ?? token);
 }
+
+/** A tag, also one that somebody typed. No tag holds another one, so that very many `<` are looked at once each. */
+const TAG = /<\/?[a-z][^<>"]*(?:"[^"]*"[^<>"]*)*>/gi;
 
 const OBJECT_LABELS: Record<string, string> = { gallery_work: 'Gallery', forum_post: 'Forum', wiki_page: 'Wiki', place: 'Map' };
 
@@ -368,12 +371,6 @@ function chipHtml({ entity, original }: Chip, reader?: string): string {
 
 /** What a quote or a list puts in front of a line. */
 const LINE_SIGNS = /^(?:[ \t]*(?:>|(?:[*+-]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/;
-
-/** The block that `token` stands for, or none where somebody typed what only looks like one. */
-function blockOf(token: string, code: readonly TakenOut[]): string | undefined {
-	const block = code[Number(/^WABI_CODE_(\d+)\n_X$/.exec(token)?.[1])];
-	return block?.token === token ? putBack(block.original, code) : undefined;
-}
 
 /**
  * The lines of a block of code, from ```js to ```, without the signs of the quote or list it stands in:
@@ -407,12 +404,11 @@ function blockLines(block: string, signs: string): string[] {
  * a block gets the signs of the quote or list it stands in: a line without them would end that, and all that
  * follows would be code. Of a hidden block only its place goes there: `hide` keeps the block and says which.
  */
-function putBlocksBack(text: string, code: readonly TakenOut[], chat: boolean, hide: (token: string, block: string) => number | undefined): string {
+function putBlocksBack(text: string, typed: (part: string) => string, chat: boolean, hide: (token: string, block: string) => number | undefined): string {
 	let out = '';
 	let next = '';
-	for (const part of text.split(/(WABI_CODE_\d+\n_X)/)) {
-		const block = blockOf(part, code);
-		if (block === undefined) {
+	for (const [at, part] of text.split(new RegExp(`(${BLOCK})`)).entries()) {
+		if (at % 2 === 0) {
 			// marked loses the line right below a quote in a quote that ends with a block.
 			if (/>.*>/.test(next) && /^\r?\n[ \t]*[^\s>]/.test(part)) out += '\n';
 			out += (/^.*\S/.test(part) ? next : '') + part;
@@ -420,17 +416,17 @@ function putBlocksBack(text: string, code: readonly TakenOut[], chat: boolean, h
 			continue;
 		}
 		const line = out.slice(out.lastIndexOf('\n') + 1);
-		const [typed] = LINE_SIGNS.exec(line)!;
+		const [own] = LINE_SIGNS.exec(line)!;
 		// The same place in the next line. In a message `>>> ` stands once for all of them.
-		const signs = (chat ? typed.replace(/>>>[ \t]+/, '') : typed).replace(/\t/g, (_tab, at: number) => ' '.repeat(4 - (at % 4))).replace(/[^\s>]/g, ' ');
+		const signs = (chat ? own.replace(/>>>[ \t]+/, '') : own).replace(/\t/g, (_tab, at: number) => ' '.repeat(4 - (at % 4))).replace(/[^\s>]/g, ' ');
 		next = `\n${signs}`;
-		const lines = blockLines(block, signs);
+		const lines = blockLines(typed(part), signs);
 		const piece = hide(part, lines.join('\n'));
 		if (piece !== undefined && line.includes('|')) {
 			// A row of a table is one line.
 			out += placeOf(piece);
 			next = '';
-		} else out += (line === typed ? '' : next) + (piece === undefined ? lines : placeOfBlock(piece)).join(next);
+		} else out += (line === own ? '' : next) + (piece === undefined ? lines : placeOfBlock(piece)).join(next);
 	}
 	return out;
 }
@@ -513,20 +509,23 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	const { text: withoutChips, chips } = takeChips(text, entities);
 	const { text: withoutCode, code } = takeCode(withoutChips);
 	const { text: plain, math } = takeMath(withoutCode);
+	const codeBack = putBack(code);
+	const asTyped = putBack([...chips, ...code, ...math]);
 
 	// Clickable @name and #channel (no space after #, so not a markdown header). A name may stand right
-	// after a star or a bar, as in *@mira waves*: the server reads it as a mention there too.
+	// after a star or a bar that has a second one behind it, as in *@mira waves*: the server reads it as a
+	// mention there too. In "*@example.com" there is no name.
 	// MessageList routes data-ref-kind=channel → navigateToRef; name→id resolve stays there.
 	const linked = (part: string) =>
 		// The path as words: no sign in it is an emphasis, a mention or a room.
 		readableCodeReferences(part, (path) => `<span class="code-reference">${path.replace(/[^\p{L}\p{N} ./-]/gu, (sign) => `&#${sign.codePointAt(0)};`)}</span>`)
 			.replace(
-				/(^|[\s(*|])@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,
+				/(^|[\s(]|\*(?=[^*\n]*[^\s*]\*)|\|(?=[^|\n]*\|))@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,
 				(_match, prefix: string, mention: string) =>
 					`${prefix}<span class="mention-token${selfMention(mention, options.reader)}">@${mention}</span>`
 			)
 			.replace(
-				/(^|[\s(*|])#([a-zA-Z][a-zA-Z0-9._-]{0,31})\b/g,
+				/(^|[\s(]|\*(?=[^*\n]*[^\s*]\*)|\|(?=[^|\n]*\|))#([a-zA-Z][a-zA-Z0-9._-]{0,31})\b/g,
 				(_match, prefix: string, name: string) =>
 					`${prefix}<span class="mention-token mention-token-channel" ` +
 					`data-ref-kind="channel" ` +
@@ -538,20 +537,19 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	const pieces: string[] = [];
 	/** Which of them are blocks of code, by what stands in for the block. */
 	const hiddenBlocks = new Map<string, number>();
-	text = mapPieces(plain, ({ words, index, block, typed }) => {
+	text = mapPieces(plain, ({ words, index, block }) => {
 		if (block) {
-			if (blockOf(words, code) === undefined) return typed;
 			hiddenBlocks.set(words, index);
 			return words;
 		}
-		pieces[index] = putBack(linked(words), code);
+		pieces[index] = codeBack(linked(words));
 		return placeOf(index);
 	}, linked);
-	text = putBack(putBlocksBack(text, code, !options.allowTables, (token, block) => {
+	text = codeBack(putBlocksBack(text, codeBack, !options.allowTables, (token, block) => {
 		const piece = hiddenBlocks.get(token);
 		if (piece !== undefined) pieces[piece] = block;
 		return piece;
-	}), code);
+	}));
 
 	const parser = options.allowTables ? documentMarked : messageMarked;
 	/** Markdown to HTML that is safe to show: the message, or one hidden piece of it with fewer tags allowed. */
@@ -563,6 +561,8 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 			console.error('Markdown parse error:', e);
 			html = words; // Fallback to plain text
 		}
+		// In a tag, as the address of a link, a name or a formula is what was typed. Drawn, it would end the tag.
+		if (chips.length > 0 || math.length > 0) html = html.replace(TAG, (tag) => tag.replace(STAND_IN, (token) => escapeHtml(asTyped(token))));
 		for (const chip of chips) html = html.split(chip.token).join(chipHtml(chip, options.reader));
 		// Sanitize HTML to prevent XSS (math still opaque tokens — safe plain text)
 		return DOMPurify.sanitize(html, pieceTags ? { ...MESSAGE_HTML, ALLOWED_TAGS: pieceTags } : MESSAGE_HTML);
@@ -578,7 +578,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	const kept = remoteImages ? clean : neutralizeRemoteMediaHtml(clean, { noAudioVideo: true });
 
 	// 4) Inject trusted KaTeX HTML AFTER sanitize (keeps styles; no FORBID_ATTR widen)
-	const withMath = renderMath(kept, math);
+	const withMath = math.length > 0 ? renderMath(kept, math, asTyped) : kept;
 
 	// "5 minutes ago" goes stale, so it is worked out again each time.
 	if (!/<t:-?\d+:R>/.test(cacheKey)) {

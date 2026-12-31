@@ -5,7 +5,7 @@ import { expect, mock, test } from 'bun:test';
 mock.module('dompurify', () => ({ default: { sanitize: (html: string, { ALLOWED_TAGS }: { ALLOWED_TAGS: string[] }) =>
 	html.replace(/<\/?([a-z]\w*)(?:"[^"]*"|[^">])*>/gi, (tag, name) => (ALLOWED_TAGS.includes(name.toLowerCase()) ? tag : '')) } }));
 const { parseMessage } = await import('./markdown');
-const { COVER, coversIn, dressCovers, pieceLines, putPieces, shownWords } = await import('./hiddenWords');
+const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPieces, pieceLines, putPieces, shownWords, takePieces, veiled } = await import('./hiddenWords');
 
 const words = (html: string) => html.replace(/<[^>]+>/g, '');
 
@@ -15,6 +15,9 @@ test('a name or a room right after a star or a bar counts, as the server reads i
 	expect(named('||@mira did it, ask in #general||')).toEqual(['@mira', '#general']);
 	expect(named('|@mira|*#general*')).toEqual(['@mira', '#general']);
 	expect(named('mira@home.example, 5@mira, _@mira')).toEqual([]);
+	// An address for everybody of a place, and a star that nobody closed.
+	expect(named('*@example.com, a|@x.org, *#topic\n2*@mira')).toEqual([]);
+	expect(named('**@mira**, *so @kai and *@mira*')).toEqual(['@mira', '@kai', '@mira']);
 	expect(parseMessage('*@mira waves*')).toContain('<em><span class="mention-token">@mira</span> waves</em>');
 });
 
@@ -58,7 +61,7 @@ test('a block of code holds its own lines and nothing that stands beside it', ()
 test('words that look like the place of a block of code stay words', () => {
 	const typed = 'WABI_CODE_99\n_X and ||WABI_CODE_7\n_X||, WABI_CODE_0\n_X `a`';
 	expect(words(parseMessage(typed)).trim()).toBe('WABI_CODE_99_X and ||WABI_CODE_7_X||, WABI_CODE_0_X a');
-	expect(shownWords(typed, [], () => true).text).toContain('WABI_CODE_99\n_X and WABI_CODE_7\n_X, ');
+	expect(shownWords(typed, [], () => false).text).toBe(typed);
 });
 
 test('the words and the drawn message mean the same piece', () => {
@@ -243,10 +246,10 @@ test('a message of very many hidden words or blocks of code holds nobody up', ()
 
 test('a place knows which paragraph and which link it stands in, behind a table that has some of its own too', () => {
 	// As a browser writes it down once it has put typed tags right.
-	const page = (around: string, inside: string) => `<${around}>x <table><tbody><tr><td><${inside}></${inside[0]}></td></tr></tbody></table>&lt;wabi-hidden 0&gt;</${around[0]}>`;
+	const page = (around: string, inside: string) => `<${around}>x <table><tbody><tr><td><${inside}></${inside[0]}></td></tr></tbody></table>${drawnPlace(0)}</${around[0]}>`;
 	expect(putPieces(page('p', 'p'), () => '<pre>y</pre>')).toEndWith(`</table></p>${COVER}<pre>y</pre></span><p></p>`);
 	expect(putPieces(page('a href="/x"', 'a href="/y"'), (_piece, inLink) => String(inLink))).toEndWith(`</table>${COVER}true</span></a>`);
-	expect(putPieces('<p>x</p>&lt;wabi-hidden 0&gt;', () => '<pre>y</pre>')).toBe(`<p>x</p>${COVER}<pre>y</pre></span>`);
+	expect(putPieces(`<p>x</p>${drawnPlace(0)}`, () => '<pre>y</pre>')).toBe(`<p>x</p>${COVER}<pre>y</pre></span>`);
 });
 
 test('a cover says which one it is, and only what can be pressed is a button', () => {
@@ -263,4 +266,81 @@ test('a list of what changed knows in every line what is hidden', () => {
 		['It was ', '||Rose||', ' and ', '||Lamp||', ''], ['`a || b || c`'], ['', '||```', ''], ['', 'the key', ''], ['', '```||', ' x'], [''], ['end']
 	]);
 	expect(pieceLines('a\nb')).toEqual([['a'], ['b']]);
+});
+
+test('a dollar sign beside hidden words does not open them, and a formula keeps its own ||', () => {
+	const hidden: Array<[text: string, left: string]> = [
+		['||He paid 5$|| and she paid 6$', '••• and she paid 6$'],
+		['I gave $5 ||to Rose|| and 6$ to the lake', 'I gave $5 ••• and 6$ to the lake'],
+		['it was $5 ||for Rose 6$ in all||', 'it was $5 •••'],
+		['$5 ||to Rose 6$ and $7 to|| 8$', '$5 ••• 8$'],
+		['||it cost 5$$|| and that is $$', '••• and that is $$'],
+		['$$ ||a gift|| $$', '$$ ••• $$'],
+		['||so \\(x|| \\) y', '••• \\) y'],
+		// A ` for an apostrophe, twice.
+		['||It`s Rose|| and that`s fine', '••• and that`s fine'],
+		['||so $a || b$ is|| x', '••• x'], ['||$a||b$ and $c||d$||', '•••'], ['||use `a || b` here||', '•••']
+	];
+	for (const [text, left] of hidden) {
+		expect(veiled(text)).toBe(left);
+		expect({ text, covers: coversIn(parseMessage(text)) }).toEqual({ text, covers: 1 });
+	}
+	for (const text of ['$a || b$', '$a||b$ or $c||d$', '\\[ ||x|| \\]', '$$\n||x||_2\n$$', 'it is || so `a || b`']) {
+		expect(veiled(text)).toBe(text);
+		expect({ text, covers: coversIn(parseMessage(text)) }).toEqual({ text, covers: 0 });
+	}
+	expect(veiled('$a || b$ and ||two||')).toBe('$a || b$ and •••');
+	expect(veiled('||```\nboat\n```|| so $a || b$')).toBe('••• so $a || b$');
+});
+
+test('words that look like what stands in for code, a formula or hidden words stay words, however many there are', () => {
+	const many = (word: string) => Array(10).fill(word).join(' ');
+	const code = ['`boat`', ...[0, 1, 2, 3].map((n) => `\`${many(`WABI_CODE_${n}_X`)}\``)].join(' ') + ' ||a||';
+	const math = ['$a$', ...[0, 1, 2, 3].map((n) => `$\\text{${many(`WABIMATH${n}X`)}}$`)].join(' ') + ' ||a||';
+	for (const text of [code, math]) {
+		for (const said of [shownWords(text, [], () => true).text, takePieces(text).text, holdPieces(text).held, pieceLines(text).flat().join('')]) expect(said.length).toBeLessThan(text.length + 40);
+		expect(words(parseMessage(text)).split('boat').length).toBeLessThan(3);
+		expect(parseMessage(text).length).toBeLessThan(text.length * 60);
+	}
+	for (const place of ['<wabi-hidden 0>', '&lt;wabi-hidden 0&gt;']) {
+		const html = parseMessage(`${place} ||Rose|| ${place}`);
+		expect(coversIn(html)).toBe(1);
+		expect(words(html).trim()).toBe('&lt;wabi-hidden 0&gt; Rose &lt;wabi-hidden 0&gt;');
+	}
+	const picked = [{ kind: 'user', targetId: 'mira', label: 'mira', displayText: '@mira', start: 0, end: 5 }] as never[];
+	expect(parseMessage('@mira WABI_ENTITY_0_MIRA', picked).match(/data-ref-id/g)).toHaveLength(1);
+	// What stands in a formula is what was typed.
+	expect(words(parseMessage('$x `a` y$'))).not.toContain('WABI');
+});
+
+test('very many signs of a formula that nobody closed hold up no preview', () => {
+	const texts = ['\\('.repeat(10000), `\\)${'\\('.repeat(10000)}`, '\\['.repeat(10000), '\\begin{a}'.repeat(2200), '$||$ '.repeat(4000), '`||` '.repeat(4000)].map((text) => `||x|| ${text}`);
+	const start = performance.now();
+	for (const text of texts) for (let i = 0; i < 6; i++) veiled(text);
+	for (let i = 0; i < 40; i++) veiled('\\('.repeat(10000));
+	expect(performance.now() - start).toBeLessThan(1500);
+});
+
+test('a link to an address that does not open leaves its words as they are, hidden ones under their cover', () => {
+	expect(words(parseMessage('[List<String>](docs/a.md)')).trim()).toBe('List&lt;String&gt;');
+	expect(parseMessage('[||the butler||](www.example.com)')).toContain(`${COVER}the butler</span>`);
+	expect(words(parseMessage('[ask @mira](docs/a.md)')).trim()).toBe('ask @mira');
+	expect(parseMessage('[x](docs/a.md)')).not.toContain('<a');
+});
+
+test('a formula or a name in the address of a link stays what was typed', () => {
+	const href = (html: string) => /href="([^"]*)"/.exec(html)?.[1];
+	expect(href(parseMessage('https://example.com/$abc$/page'))).toBe('https://example.com/$abc$/page');
+	expect(href(parseMessage('see [the plan](https://example.com/$a&b$)'))).toBe('https://example.com/$a&amp;b$');
+	expect(parseMessage('![a $x$ b](https://example.com/a.png)')).toContain('alt="a $x$ b"');
+	const picked = [{ kind: 'user', targetId: 'mira', label: 'mira', displayText: '@mira', start: 20, end: 25 }] as never[];
+	expect(href(parseMessage('https://example.com/@mira/page', picked))).toBe('https://example.com/@mira/page');
+	expect(parseMessage('it is $abc$')).toContain('class="katex"');
+});
+
+test('words copied out of a covered message keep a cover on every line, and a block of code stays whole', () => {
+	expect(coverLines('one ||two||\n\nthree')).toBe('||one two||\n\n||three||');
+	const block = '```js\na || b\n\nc\n```';
+	expect(coverLines(`look: ${block} so\n\`a || b\` ok`)).toBe(`||look:||\n||${block}||\n||so||\n||\`a || b\` ok||`);
+	for (const text of ['one\ntwo ||three||', `look: ${block}\n- so`, '$a || b$ and $c || d$', `||${block}||`]) expect(veiled(`> ${coverLines(text)}\n- Rose`)).not.toMatch(/[a-d]\b|one|two|three|so|look/);
 });

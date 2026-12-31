@@ -5,6 +5,12 @@
  */
 import type { MessageEntity } from './socket-types';
 
+/**
+ * In the name of everything that stands in for something here. It is another one each time the page is
+ * loaded, so nobody who writes a message can know it: what they type is never taken for one of ours.
+ */
+export const OURS = Array.from(crypto.getRandomValues(new Uint8Array(8)), (one) => String.fromCharCode(65 + (one % 26))).join('');
+
 /** Something whose || is no mark, with a word standing in for it until the marks are read. */
 export interface TakenOut { token: string; original: string }
 export interface Chip extends TakenOut { entity: MessageEntity }
@@ -18,13 +24,20 @@ export function takeChips(text: string, entities: MessageEntity[] = []): { text:
 	const sorted = [...entities].sort((a, b) => a.start - b.start || a.end - b.end);
 	sorted.forEach((entity, index) => {
 		if (entity.start < cursor || entity.start < 0 || entity.end <= entity.start || entity.end > text.length) return;
-		const token = `WABI_ENTITY_${index}_${entity.targetId.toUpperCase()}`;
+		const token = `WABI_ENTITY_${index}_${OURS}`;
 		out += text.slice(cursor, entity.start) + token;
 		chips.push({ token, original: text.slice(entity.start, entity.end), entity });
 		cursor = entity.end;
 	});
 	return { text: out + text.slice(cursor), chips };
 }
+
+/** How the word for a block of code ends: in a line of its own, so that what ends with its line does not reach over it. */
+const BLOCK_END = `\n_${OURS}`;
+/** A word that stands for a block of code. */
+export const BLOCK = `WABI_CODE_\\d+${BLOCK_END}`;
+/** The marks and the word where a hidden block of code begins. */
+const HIDDEN_BLOCK = `\\|\\|[\\s>]*${BLOCK}`;
 
 /** A command that hides a message puts marks around every line, those of a block of code too. */
 const withoutLineMarks = (code: string): string =>
@@ -42,8 +55,8 @@ function beginsHidden(front: string): boolean {
 	const marks = beforeBlanks(front, front.length) - 2;
 	if (!front.startsWith('||', marks)) return false;
 	// Marks count in their line, and from behind a hidden block that ends there.
-	const end = front.lastIndexOf('\n_X', marks - 3) + 3;
-	const hidden = end > 2 && front.startsWith('||', beforeBlanks(front, front.lastIndexOf('WABI_CODE_', end)) - 2);
+	const block = front.lastIndexOf(BLOCK_END, marks - BLOCK_END.length), end = block + BLOCK_END.length;
+	const hidden = block >= 0 && front.startsWith('||', beforeBlanks(front, front.lastIndexOf('WABI_CODE_', block)) - 2);
 	const from = Math.max(front.lastIndexOf('\n', marks - 1) + 1, hidden ? end + (/^[\s>]*\|\|/.exec(front.slice(end))?.[0].length ?? 0) : 0);
 	return from <= marks && front.slice(from, marks).replace(/`[^`\n]+`/g, '').split('||').length % 2 === 1;
 }
@@ -64,7 +77,7 @@ const CLOSING = /\|\|(?:(?<=[^\s([{,=&|]\|\|)(?=[\s.,;:?)]|\|\||$)|(?<=^[ \t>]*\
  */
 function endOfHidden(block: string, behind: string): number {
 	const first = block.search(CLOSING);
-	const next = first > 0 && behind.includes('||') && !/[^\s>|]\|\|[ \t>]*\n[\s>]*$/.test(block) && beginsHidden(`||WABI_CODE_\n_X${block.slice(first)}`);
+	const next = first > 0 && behind.includes('||') && !/[^\s>|]\|\|[ \t>]*\n[\s>]*$/.test(block) && beginsHidden(`||WABI_CODE_${BLOCK_END}${block.slice(first)}`);
 	return (next ? block.slice(0, beforeBlanks(block, block.length) - 2) : block).lastIndexOf('||');
 }
 
@@ -81,12 +94,15 @@ function inTurn(text: string, what: RegExp, instead: (found: string, front: stri
 	return front + text.slice(from);
 }
 
+/** A block of ```` or more, and one of ```: neither reaches over a hidden block. */
+const LONG_BLOCKS = new RegExp(`(?<!\`)(\`{4,})(?!\`)(?:(?!${HIDDEN_BLOCK})[\\s\\S])*?\\1\`*`, 'g');
+const BLOCKS = new RegExp(`\`{3,}(?:(?!${HIDDEN_BLOCK})[\\s\\S])*?\`{3,}`, 'g');
+
 /** Blocks of code (``` ... ```) first, then `code` in a line, as they are drawn. */
 export function takeCode(text: string): { text: string; code: TakenOut[] } {
 	const code: TakenOut[] = [];
 	const take = (original: string): string => {
-		// A block of several lines keeps a line end, so that what ends with its line does not reach over it.
-		const token = `WABI_CODE_${code.length}${original.includes('\n') ? '\n' : ''}_X`;
+		const token = `WABI_CODE_${code.length}${original.includes('\n') ? BLOCK_END : `_${OURS}`}`;
 		code.push({ token, original: withoutLineMarks(original) });
 		return token;
 	};
@@ -97,7 +113,7 @@ export function takeCode(text: string): { text: string; code: TakenOut[] } {
 	// end would end where they begin, and leave them there to read.
 	out = inTurn(out, /(?=````)(?<=\|\|[\s>]*)(`{4,})(?!`|[\s>]*\|\|)(?:(?:(?!\1)[\s\S])+\1`*|(?:(?!\1)[\s\S])+?`{3,})(?:(?=[ \t>]*\|\|)|(?<!\|\|[ \t>]*`{4,})(?=[\s>]*\|\|))/g,
 		(block, front) => [beginsHidden(front) ? take(block) : block]);
-	out = inTurn(out, /(?<!`)(`{4,})(?!`)(?:(?!\|\|[\s>]*WABI_CODE_\d+\n)[\s\S])*?\1`*/g, (block, front) => [beginsHidden(front) ? block : take(block)]);
+	out = inTurn(out, LONG_BLOCKS, (block, front) => [beginsHidden(front) ? block : take(block)]);
 	// The same with ```, and here the last marks may stand in front of the closing signs, or these are missing.
 	out = inTurn(out, /(?=```)(?<=\|\|[\s>]*)`{3,}(?!`|[\s>]*\|\|)(?:(?!```)[\s\S])+/g, (block, front, behind) => {
 		if (!beginsHidden(front)) return [block];
@@ -108,8 +124,87 @@ export function takeCode(text: string): { text: string; code: TakenOut[] } {
 		if (end < 0) return [block];
 		return before && signs && end === block.lastIndexOf('||') ? [`${take(block.slice(0, end) + signs)}||`, signs.length] : [take(block.slice(0, end)) + block.slice(end)];
 	});
-	out = out.replace(/`{3,}(?:(?!\|\|[\s>]*WABI_CODE_\d+\n)[\s\S])*?`{3,}/g, take).replace(/`[^`\n]+`/g, take);
-	return { text: out, code };
+	out = out.replace(BLOCKS, take);
+	const spans = [...out.matchAll(/`[^`\n]+`/g)].map((one) => ({ start: one.index!, end: one.index! + one[0].length }));
+	// A ` typed for an apostrophe, twice in a line, would take the marks between them for code, and what they hide would stand there to read.
+	return { text: takeAll(out, spans, (one, around) => !around.closesBegun(one), ({ start, end }) => take(out.slice(start, end))), code };
+}
+
+/** A part of a text that is code or a formula. */
+interface Found { start: number; end: number }
+
+/** The || of a text that stand in none of the parts `found` in it: how many are in front of a place, and how many behind it, in its line. */
+function marksAround(text: string, found: readonly Found[]) {
+	const blank = (part: string) => part.replace(/\|/g, ' ');
+	let outside = '', from = 0;
+	for (const { start, end } of found) { outside += text.slice(from, start) + blank(text.slice(start, end)); from = end; }
+	outside = (outside + text.slice(from)).replace(new RegExp(`${HIDDEN_BLOCK}[\\s>]*\\|\\|`, 'g'), blank);
+	const count = new Uint32Array(text.length + 1);
+	/** Whether words follow right behind the last marks in front of a place, as in "||so". */
+	const begun = new Uint8Array(text.length + 1);
+	for (let at = 0, marks = 0, leans = 0; at <= text.length; at++) {
+		count[at] = marks;
+		begun[at] = leans;
+		if (outside[at] === '\n') marks = 0;
+		else if (outside.startsWith('||', at)) {
+			count[++at] = marks++;
+			leans = Number(/\S/.test(outside.charAt(at + 1)));
+		}
+	}
+	const before = ({ start }: Found) => count[start];
+	const behind = ({ end }: Found) => { const line = text.indexOf('\n', end); return count[line < 0 ? text.length : line] - count[end]; };
+	return {
+		before, behind,
+		/** Whether the marks in this part end what "||so" began in front of it, and nothing behind it does. */
+		closesBegun: (one: Found) => before(one) % 2 === 1 && begun[one.start] === 1 && behind(one) === 0
+	};
+}
+
+/** `text` with a word for each part `found` in it. Of a part with || in it `fits` says first whether those are its own. */
+function takeAll<T extends Found>(text: string, found: readonly T[], fits: (one: T, around: ReturnType<typeof marksAround>) => boolean, take: (one: T) => string): string {
+	let around: ReturnType<typeof marksAround> | undefined;
+	let out = '', from = 0;
+	for (const one of found) {
+		if (text.slice(one.start, one.end).includes('||') && !fits(one, around ??= marksAround(text, found))) continue;
+		out += text.slice(from, one.start) + take(one);
+		from = one.end;
+	}
+	return out + text.slice(from);
+}
+
+type Tex = Found & { tex: string };
+
+/** What stands between two signs. The second one is looked for once if it never comes, however often the first one is there. */
+function between(text: string, opening: RegExp, closing: (opened: RegExpExecArray) => string, whole = false): Tex[] {
+	const found: Tex[] = [];
+	const missing = new Set<string>();
+	for (let opened: RegExpExecArray | null; (opened = opening.exec(text)); ) {
+		const sign = closing(opened), inside = opened.index + opened[0].length;
+		const at = missing.has(sign) ? -1 : text.indexOf(sign, whole ? inside : inside + 1);
+		if (at < 0) { missing.add(sign); continue; }
+		const end = opening.lastIndex = at + sign.length;
+		found.push({ start: opened.index, end, tex: whole ? text.slice(opened.index, end) : text.slice(inside, at) });
+	}
+	return found;
+}
+
+const inLine = (text: string, formula: RegExp): Tex[] => [...text.matchAll(formula)].map((one) => ({ start: one.index!, end: one.index! + one[0].length, tex: one[1] }));
+
+/** Marks as they stand around hidden words, "||so" or "so||", and not between two sides, as in "a || b". */
+const LEANS = /(?:^|\s)\|\|(?!\s)|\S\|\|(?=\s|$)/;
+
+/**
+ * Whether the || in a formula are its own. Marks that hide something never are, or "||it cost 5$|| and
+ * this one 6$" would show what it cost. `money`: its signs may stand for dollars, so that a hidden piece
+ * between two of them is no formula either.
+ */
+function ownMarks(formula: Tex, around: ReturnType<typeof marksAround>, money: boolean): boolean {
+	const before = around.before(formula) % 2 === 1, behind = around.behind(formula);
+	const marks = formula.tex.split('\n').map((line) => line.split('||').length - 1);
+	if (marks.length > 1) return !(before && marks[0]) && !(behind % 2 && marks[marks.length - 1]) && (!money || marks.every((count) => count < 2));
+	// Hidden together with what stands around it.
+	if (before) return behind > 0;
+	return behind % 2 === 0 && (!money || (marks[0] === 1 && !LEANS.test(formula.tex)));
 }
 
 /**
@@ -118,29 +213,40 @@ export function takeCode(text: string): { text: string; code: TakenOut[] } {
  */
 export function takeMath(text: string): { text: string; math: Formula[] } {
 	const math: Formula[] = [];
-	const take = (displayMode: boolean) => (original: string, tex: string): string => {
-		const token = `WABIMATH${math.length}X`;
-		math.push({ token, original, tex, displayMode });
-		return token;
+	const take = (displayMode: boolean, found: Tex[], money = false) => {
+		text = takeAll(text, found, (one, around) => ownMarks(one, around, money && !/^[ \t]*\n[^]*\n[ \t]*$/.test(one.tex)), ({ start, end, tex }) => {
+			const token = `WABIMATH${math.length}${OURS}`;
+			math.push({ token, original: text.slice(start, end), tex, displayMode });
+			return token;
+		});
 	};
-	const out = text
-		// $$...$$ over several lines, not greedy
-		.replace(/\$\$([\s\S]+?)\$\$/g, take(true))
-		.replace(/\\\[([\s\S]+?)\\\]/g, take(true))
-		.replace(/\\begin\{([a-zA-Z*]+)\}([\s\S]*?)\\end\{\1\}/g, (whole) => take(true)(whole, whole))
-		.replace(/\\\(([\s\S]+?)\\\)/g, take(false))
+	if (text.includes('$$')) take(true, between(text, /\$\$/g, () => '$$'), true);
+	if (text.includes('\\')) {
+		take(true, between(text, /\\\[/g, () => '\\]'));
+		take(true, between(text, /\\begin\{([a-zA-Z*]+)\}/g, ([, name]) => `\\end{${name}}`, true));
+		take(false, between(text, /\\\(/g, () => '\\)'));
+	}
+	if (text.includes('$')) {
 		// $...$ in one line, with no blank inside its signs, so that $5 and $6 stay prices
-		.replace(/(?<![\\$])\$([^\s$][^$\n]*?[^\s$])\$(?!\$)/g, take(false))
-		.replace(/(?<![\\$])\$([^\s$])\$(?!\$)/g, take(false));
-	return { text: out, math };
+		take(false, inLine(text, /(?<![\\$])\$([^\s$][^$\n]*?[^\s$])\$(?!\$)/g), true);
+		take(false, inLine(text, /(?<![\\$])\$([^\s$])\$(?!\$)/g));
+	}
+	return { text, math };
 }
 
-/** The last one first, so that a token inside another one is found. */
-export const putBack = (text: string, taken: readonly TakenOut[]): string =>
-	(text.includes('WABI') ? taken.reduceRight((out, { token, original }) => out.split(token).join(original), text) : text);
+/** Any of the words that stand in for something. */
+export const STAND_IN = new RegExp(`WABI(?:MATH\\d+|_(?:ENTITY|CODE)_\\d+\\n?_)${OURS}`, 'g');
+
+/** The way back from the words that stand in for something to what was typed, also for one inside another. */
+export function putBack(taken: readonly TakenOut[]): (text: string) => string {
+	const typed = new Map(taken.map(({ token, original }) => [token, original]));
+	const back = (text: string): string => (typed.size > 0 && text.includes(OURS)
+		? text.replace(STAND_IN, (token) => { const original = typed.get(token); return original === undefined ? token : back(original); }) : text);
+	return back;
+}
 
 /** One line of words, or a block of code alone between the marks. In a quote its > may stand between them. */
-const PIECE = /\|\|[\s>]*(WABI_CODE_\d+\n_X)[\s>]*\|\||\|\|(.+?)\|\|/g;
+const PIECE = new RegExp(`\\|\\|[\\s>]*(${BLOCK})[\\s>]*\\|\\||\\|\\|(.+?)\\|\\|`, 'g');
 
 /** `text` with code and formulas already taken out: each hidden piece through `hidden`, what stands around them through `shown`. `typed` is the piece with its marks. */
 export function mapPieces(
@@ -158,6 +264,23 @@ export function mapPieces(
 	return out + shown(text.slice(from));
 }
 
+/** `text` without what was picked, its code and its formulas, and the way back. */
+function takeSigns(text: string, entities: MessageEntity[] = []): { plain: string; chips: Chip[]; asTyped: (part: string) => string } {
+	const { text: withoutChips, chips } = takeChips(text, entities);
+	// Without marks nothing is hidden, and most words have none: a list asks for them again and again.
+	if (!withoutChips.includes('||')) return { plain: withoutChips, chips, asTyped: putBack(chips) };
+	const { text: withoutCode, code } = takeCode(withoutChips);
+	const { text: plain, math } = takeMath(withoutCode);
+	return { plain, chips, asTyped: putBack([...chips, ...code, ...math]) };
+}
+
+/** How many hidden pieces a text has. */
+export function countPieces(text: string, entities: MessageEntity[] = []): number {
+	let count = 0;
+	mapPieces(takeSigns(text, entities).plain, () => { count++; return ''; });
+	return count;
+}
+
 /**
  * The words of a message that somebody can read now: `isOpen(piece, count)` says which of its `count`
  * pieces they opened, and `instead` stands where the others are.
@@ -168,14 +291,12 @@ export function shownWords(
 	isOpen: (piece: number, count: number) => boolean,
 	instead = ' '
 ): { text: string; entities: MessageEntity[] } {
-	const { text: withoutChips, chips } = takeChips(text, entities);
-	const { text: withoutCode, code } = takeCode(withoutChips);
-	const { text: plain, math } = takeMath(withoutCode);
+	const { plain, chips, asTyped } = takeSigns(text, entities);
 	let count = 0;
 	mapPieces(plain, () => { count++; return ''; });
 	const shown = mapPieces(plain, ({ words, index }) => (isOpen(index, count) ? words : instead));
 	return {
-		text: putBack(putBack(putBack(shown, math), code), chips),
+		text: asTyped(shown),
 		entities: chips.filter(({ token }) => shown.includes(token)).map(({ entity }) => entity)
 	};
 }
@@ -183,11 +304,15 @@ export function shownWords(
 /** A text for a quote, a list or a search, with ••• for what it hides. */
 export const veiled = (text: string): string => shownWords(text, [], () => false, '•••').text;
 
-/** `text` without its code and formulas, and the way back. */
-function takeSigns(text: string): { plain: string; asTyped: (part: string) => string } {
+/**
+ * Words that are copied out of a message that was covered as a whole: every line keeps a cover, as when
+ * a command hides them, and so does a block of code.
+ */
+export function coverLines(text: string): string {
 	const { text: withoutCode, code } = takeCode(text);
 	const { text: plain, math } = takeMath(withoutCode);
-	return { plain, asTyped: (part) => putBack(putBack(part, math), code) };
+	const lines = plain.replaceAll('||', '').replace(new RegExp(`[ \\t>]*\\n?[ \\t>]*(${BLOCK})[ \\t]*\\n?`, 'g'), '\n$1\n');
+	return putBack([...code, ...math])(lines.replace(new RegExp(`${BLOCK}|[^\\n]+`, 'g'), (line) => (line.trim() ? `||${line.trim()}||` : '')).trim());
 }
 
 /**
@@ -203,7 +328,7 @@ export function holdPieces(text: string): { held: string; whole: (part: string) 
 	});
 	if (pieces.length === 0) return { held: text, whole: (part) => part };
 	const put = (part: string, instead: (piece: string) => string) =>
-		part.replace(/<wabi-hidden (\d+)>/g, (place, piece) => (pieces[piece] === undefined ? place : instead(pieces[piece])));
+		part.replace(new RegExp(placeOf('(\\d+)'), 'g'), (place, piece) => (pieces[piece] === undefined ? place : instead(pieces[piece])));
 	return { held: asTyped(held), whole: (part) => {
 		const typed = put(part, (piece) => piece);
 		const covered = put(part, () => '•••');
@@ -248,8 +373,10 @@ export function takePieces(text: string): { text: string; pieces: { words: strin
 export const COVER = '<span class="spoiler" data-spoiler="true">';
 
 /** Where a hidden piece goes once what stands around it is drawn. A link ends in front of it, and no star reaches over it. */
-export const placeOf = (piece: number): string => `<wabi-hidden ${piece}>`;
-export const holdsPlace = (text: string): boolean => text.includes('<wabi-hidden ');
+export const placeOf = (piece: number | string): string => `<wabi-${OURS} ${piece}>`;
+/** The same in HTML. `piece` may be the sign for any number. */
+export const drawnPlace = (piece: number | string): string => `&lt;wabi-${OURS} ${piece}&gt;`;
+export const holdsPlace = (text: string): boolean => text.includes(`<wabi-${OURS} `);
 /** The place of a block of code, as the lines of a block that says nothing else: it stands where the block would, and ends the same lines above it. */
 export const placeOfBlock = (piece: number): string[] => [`\`\`\`${placeOf(piece)}`, '```'];
 /**
@@ -259,7 +386,8 @@ export const placeOfBlock = (piece: number): string[] => [`\`\`\`${placeOf(piece
 export const tagsInPiece = (inLink: boolean): string[] =>
 	['br', 'strong', 'em', 'u', 's', 'del', 'code', 'img', 'span', 'small', ...(inLink ? [] : ['a'])];
 /** A tag as a cleaned page writes it, or a place, with the ``` of `placeOfBlock` where Markdown took them for words. */
-const TAG_OR_PLACE = /<\/?([a-z][^\s>]*)(?: [^\s=>]+="[^"]*")*>|(```)?&lt;wabi-hidden (\d+)&gt;(\s*```)?/gi;
+const TAG_OR_PLACE = new RegExp(`</?([a-z][^\\s>]*)(?: [^\\s=>]+="[^"]*")*>|(\`\`\`)?${drawnPlace('(\\d+)')}(\\s*\`\`\`)?`, 'gi');
+const PLACE_IN_TAG = new RegExp(`(?:<|&lt;)wabi-${OURS} \\d+(?:>|&gt;)`, 'g');
 
 /**
  * Puts each piece under its cover. `html` is drawn and cleaned, and `draw` draws and cleans a piece on
@@ -274,7 +402,7 @@ export function putPieces(html: string, draw: (piece: number, inLink: boolean) =
 		if (tag) {
 			const name = tag.toLowerCase();
 			if (name === 'a' || name === 'p') open[name] = Math.max(0, open[name] + (found.startsWith('</') ? -1 : 1));
-			return found.replace(/(?:<|&lt;)wabi-hidden \d+(?:>|&gt;)/g, '•••');
+			return found.replace(PLACE_IN_TAG, '•••');
 		}
 		const words = draw(Number(piece), open.a > 0);
 		if (words === undefined) return found;
@@ -287,6 +415,22 @@ export function putPieces(html: string, draw: (piece: number, inLink: boolean) =
 
 /** How many covers a drawn message has. */
 export const coversIn = (html: string): number => html.split(COVER).length - 1;
+
+/** Plain words as HTML, with a cover over each hidden piece. */
+export function coveredText(text: string): string {
+	const { plain, asTyped } = takeSigns(text);
+	const html = (words: string) => plainHtml(asTyped(words));
+	return mapPieces(plain, ({ words }) => coveredHtml(html(words)), html);
+}
+export const plainHtml = (words: string): string => words.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+export const coveredHtml = (html: string): string => `${COVER}${html}</span>`;
+
+/** The name of a message for its covers. Its words are part of it, so that an edit covers all of them again. */
+export function coverName(messageId: string, words: string): string {
+	let sum = 0;
+	for (let at = 0; at < words.length; at++) sum = (Math.imul(sum, 31) + words.charCodeAt(at)) | 0;
+	return `${messageId}/${(sum >>> 0).toString(36)}`;
+}
 
 /** Under which name spoilers.ts remembers that a piece is open. */
 export const pieceKey = (messageId: string, piece: number): string => `${messageId}/${piece}`;

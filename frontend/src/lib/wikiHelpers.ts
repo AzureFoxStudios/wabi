@@ -1,6 +1,6 @@
 import type { WikiPage } from './wikiStore';
 import { clip, plainWords } from './forumPreview';
-import { COVER, mapPieces, veiled } from './hiddenWords';
+import { COVER, mapPieces, OURS, veiled } from './hiddenWords';
 import { voiceModeratorOutranks } from './voiceModerationRank';
 
 export interface WikiTreeNode {
@@ -177,7 +177,8 @@ export function escapeWikiText(value: string): string {
 }
 
 /** A tag as a cleaned page writes it, or the word that stands for a link. */
-const TAG_OR_LINK = /<\/?([a-z][^\s>]*)(?: [^\s=>]+="[^"]*")*>|wabiwikilinkx(\d+)x/gi;
+const TAG_OR_LINK = new RegExp(`</?([a-z][^\\s>]*)(?: [^\\s=>]+="[^"]*")*>|wabiwikilink${OURS}(\\d+)x`, 'gi');
+const LINK_IN_TAG = new RegExp(`wabiwikilink${OURS}(\\d+)x`, 'g');
 
 /**
  * Draws a page and its [[links]]: `draw` makes safe HTML of the Markdown, and after that `link` puts the
@@ -190,13 +191,13 @@ export function drawWikiLinks(markdown: string, draw: (staged: string) => string
 	const staged = mapWikiLinks(markdown, (title, label) => {
 		const said = label || title;
 		links.push({ title, words: mapPieces(said, ({ words }) => `${COVER}${escapeWikiText(words)}</span>`, escapeWikiText), plain: escapeWikiText(veiled(said)) });
-		return `wabiwikilinkx${links.length - 1}x`;
+		return `wabiwikilink${OURS}${links.length - 1}x`;
 	});
 	let inLink = false;
 	return draw(staged).replace(TAG_OR_LINK, (found: string, tag?: string, index?: string) => {
 		if (tag) {
 			if (tag.toLowerCase() === 'a') inLink = !found.startsWith('</');
-			return found.replace(/wabiwikilinkx(\d+)x/g, (typed, at) => links[at]?.plain ?? typed);
+			return found.replace(LINK_IN_TAG, (typed, at) => links[at]?.plain ?? typed);
 		}
 		const at = links[Number(index)];
 		return !at ? found : inLink ? at.words : link(at.title, at.words);
