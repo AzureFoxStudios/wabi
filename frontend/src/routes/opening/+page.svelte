@@ -81,7 +81,7 @@
 		<form novalidate onsubmit={go} class:first={!$savedServers.length}>
 			<label class="w-label" for="address">{$_('opening_page.address_label')}</label>
 			<div class="row">
-				<input class="w-field" id="address" bind:this={field} bind:value={typed} oninput={() => (problem = null)} inputmode="url" enterkeyhint="go" autocomplete="url" autocapitalize="none" spellcheck="false" aria-invalid={!!problem || undefined} aria-describedby="address-foot" />
+				<input class="w-field" id="address" bind:this={field} bind:value={typed} oninput={() => (problem = null)} placeholder="wabi.example.org" inputmode="url" enterkeyhint="go" autocomplete="url" autocapitalize="none" spellcheck="false" aria-invalid={!!problem || undefined} aria-describedby="address-foot" />
 				<button class="w-btn w-btn--primary">{$_('opening_page.go')}</button>
 			</div>
 			<p class="w-field-foot" id="address-foot">
@@ -111,8 +111,15 @@
 <ItRuns />
 
 <style>
+	.public-header {
+		flex-wrap: nowrap;
+	}
 	.language {
 		width: auto;
+	}
+	.language,
+	.row > * {
+		min-height: 44px;
 	}
 	.places {
 		margin: 0;

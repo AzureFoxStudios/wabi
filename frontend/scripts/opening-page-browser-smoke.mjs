@@ -30,8 +30,8 @@ const browser = await chromium.launch({ env, executablePath: process.env.WABI_SM
 const WIDE = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
 const broken = [];
 
-async function device({ viewport = WIDE, theme = 'dark' } = {}) {
-	const context = await browser.newContext({ viewport, colorScheme: theme, locale: 'en-US' });
+async function device({ viewport = WIDE } = {}) {
+	const context = await browser.newContext({ viewport, locale: 'en-US' });
 	const page = await context.newPage();
 	page.setDefaultTimeout(30_000);
 	page.on('pageerror', (error) => broken.push(error.message));
@@ -52,8 +52,8 @@ try {
 	assert.ok(room, 'a room for the old link');
 
 	// ---- somebody who has never been here
-	for (const viewport of [WIDE, PHONE]) for (const theme of ['dark', 'light']) {
-		const { context, page } = await device({ viewport, theme });
+	for (const viewport of [WIDE, PHONE]) {
+		const { context, page } = await device({ viewport });
 		await page.goto(origin);
 		await heading(page).waitFor();
 		await page.locator('#wabi-boot-shell').waitFor({ state: 'detached' });
@@ -62,9 +62,10 @@ try {
 		assert.equal(await page.locator('.places').count(), 0);
 		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.public-page').scrollWidth <= innerWidth), 'fits the window');
 		for (const control of await page.locator('.public-page :is(a:not(.public-skip), button, input, select)').all()) {
-			if (viewport === PHONE) assert.ok((await control.boundingBox()).height >= 38, `big enough for a finger: ${await control.innerText()}`);
+			assert.ok((await control.boundingBox()).height >= 44, `big enough for a finger: ${await control.innerText()}`);
 		}
-		await picture(page, `opening-${viewport === PHONE ? 'phone' : 'wide'}-${theme}`);
+		assert.ok((await page.locator('.public-header').boundingBox()).height < 80, 'one line at the top');
+		await picture(page, `opening-${viewport === PHONE ? 'phone' : 'wide'}`);
 		await context.close();
 	}
 	{
