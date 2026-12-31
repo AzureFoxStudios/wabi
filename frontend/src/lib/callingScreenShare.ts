@@ -101,35 +101,42 @@ function wireScope(scope: CallMediaScope) {
 /** Whole sentences that say what to do: they stay longer than a short word would. */
 const say = (text: string) => showToast(text, 'warning', 12_000);
 
-/** What stands in the way before anybody has picked a screen: the key of the words, '' when nothing does. */
-function inTheWay(socket: Socket, scope: CallMediaScope | null, room: ShareOwner['room']): string {
-	if (!canScreenShare()) return globalThis.isSecureContext ? 'calls.share_not_here' : 'calls.share_not_on_http';
-	// Somebody who only listens to a room has no call to show a screen in either.
-	if (!scope?.current()) return get(outgoingCall) || get(activeGroupCall) ? 'calls.share_not_yet' : 'calls.share_no_call';
-	// The server knows of a call only when somebody has answered it.
-	if (!socket.connected || get(outgoingCall)) return 'calls.share_not_yet';
-	if (room || wabidbVideoTransportLive(scope.channelId ?? scope.peerUserId)) return '';
-	// Not through the server, so it has to go straight: some engines cannot, and some direct calls may not.
-	if (hasPeerConnection() && (scope.channelId || requireDeps().directAllowed(scope.peerUserId!))) return '';
-	return hasWebCodecs() ? 'calls.share_not_yet' : 'calls.share_not_this_way';
-}
-
-/** The server says no: for a rule of the room, or because it does not count this person in the call (any more). */
-function refusedWords(channelId: string | undefined): string {
+/** The rule of a voice room that keeps this person from showing anything there; '' without one. */
+function ruleAgainst(channelId: string | undefined): string {
 	const t = get(_), admission = channelId ? getVoiceAdmission(channelId) : null;
 	// Somebody who was deafened may share, so that is never the reason.
 	const rule = channelId && admission ? voiceRestrictionText(channelId, { ...admission, serverDeafened: false }, t) : '';
-	return rule ? `${t('calls.share_refused')} ${rule}` : t('calls.share_lost');
+	return rule && `${t('calls.share_refused')} ${rule}`;
+}
+
+/** The server says no: for a rule of the room, or because it does not count this person in the call right now. */
+const refusedWords = (channelId: string | undefined) => ruleAgainst(channelId) || get(_)('calls.share_lost');
+
+/** What stands in the way before anybody has picked a screen; '' when nothing does. */
+function inTheWay(socket: Socket | null, scope: CallMediaScope | null, room: ShareOwner['room']): string {
+	const t = get(_);
+	if (!canScreenShare()) return t(globalThis.isSecureContext ? 'calls.share_not_here' : 'calls.share_not_on_http');
+	// Somebody who only listens to a room has no call to show a screen in either.
+	if (!scope?.current()) return t(get(outgoingCall) || get(activeGroupCall) ? 'calls.share_not_yet' : 'calls.share_no_call');
+	// The server knows of a call only when somebody has answered it.
+	if (!socket?.connected || get(outgoingCall)) return t('calls.share_not_yet');
+	const rule = ruleAgainst(scope.channelId);
+	if (rule || room || wabidbVideoTransportLive(scope.channelId ?? scope.peerUserId)) return rule;
+	// Not through the server, so it has to go straight: some engines cannot, and some direct calls may not.
+	if (hasPeerConnection() && (scope.channelId || requireDeps().directAllowed(scope.peerUserId!))) return '';
+	return t(hasWebCodecs() ? 'calls.share_not_yet' : 'calls.share_not_this_way');
 }
 
 /** Why no screen is shared, for the person who wanted to; '' when nobody needs to be told. */
-function whyNotShared(owner: ShareOwner, sending: boolean, error: unknown): string {
+function whyNotShared(owner: ShareOwner, givenUp: boolean, sending: boolean, error: unknown): string {
 	const t = get(_), { name, message, status } = error as Partial<Error & { status: number }>;
-	if (!owner.scope.current()) return '';
-	if (lineBroke(owner)) return t('calls.share_line_broke');
-	if (shareOwner !== owner || (sending && name === 'AbortError')) return ''; // given up on this side
 	// Closing the picker is an answer. A Mac that lets no browser see its screen gives the same name.
 	if (name === 'NotAllowedError' && !message?.includes('denied by system')) return '';
+	// While its line is down, a group call is not `current`, but the person is still in it.
+	const inGroup = !!owner.scope.channelId && get(activeGroupCall)?.id === owner.scope.channelId;
+	if (!owner.scope.current() && !inGroup) return '';
+	if (lineBroke(owner)) return t('calls.share_line_broke');
+	if (givenUp) return '';
 	// LiveKit says 403 before our server is asked.
 	if (error instanceof ScreenShareRefused || status === 403) return refusedWords(owner.scope.channelId);
 	if (sending || owner.room) return t('calls.share_failed'); // LiveKit picks and sends in one step: it may be either
@@ -141,20 +148,20 @@ function whyNotShared(owner: ShareOwner, sending: boolean, error: unknown): stri
 	return browserCan ? `${t('calls.share_linux_app')} ${t('calls.share_linux_browser')}` : t('calls.share_linux_app');
 }
 
-export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
+export function startScreenShare(socket: Socket | null): Promise<MediaStream | null> {
 	if (shareOwner && ownerCurrent(shareOwner)) return shareOwner.promise;
 	const scope = requireDeps().captureScope(), livekit = getLivekitRoom();
 	const room = livekit && scope && get(sfuMediaActive) && getLivekitChannelId() === scope.channelId ? livekit : null;
 	// Before the picker: nobody should choose a screen that then goes nowhere.
 	const obstacle = inTheWay(socket, scope, room);
-	if (!scope || obstacle) {
-		say(get(_)(obstacle));
+	if (!socket || !scope || obstacle) {
+		say(obstacle);
 		return Promise.resolve(null);
 	}
 	if (shareOwner) stopOwnedShare(shareOwner, true);
 	const owner: ShareOwner = {
 		id: crypto.randomUUID(), socket, socketId: socket.id, scope, stream: null, room,
-		controller: new AbortController(), disconnected: () => stopOwnedShare(owner, false),
+		controller: new AbortController(), disconnected: () => stopOwnedShare(owner, false, true),
 		relay: wabidbVideoTransportLive(scope.channelId ?? scope.peerUserId),
 		promise: null as unknown as Promise<MediaStream | null>
 	};
@@ -183,6 +190,7 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 			}
 			const video = stream.getVideoTracks().find(track => track.readyState === 'live');
 			if (!video) throw new Error('Screen share did not produce a live video track');
+			video.onended = () => stopOwnedShare(owner, true);
 			sending = true;
 			await requestScreenShareAdmission(socket, { ...wireScope(scope), requestId: owner.id, targetUserId: scope.peerUserId }, owner.controller.signal);
 			goOn();
@@ -192,12 +200,12 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 			goOn();
 			localScreenShareSessionId.set(scope.channelId ?? `direct:${scope.peerUserId}`);
 			localScreenStream.set(stream); isSharing.set(true);
-			video.onended = () => { if (shareOwner === owner) stopOwnedShare(owner, true); };
 			return stream;
 		} catch (error) {
-			const why = whyNotShared(owner, sending, error);
+			const givenUp = shareOwner !== owner; // on this side
 			stream?.getTracks().forEach(track => track.stop());
-			if (shareOwner === owner) stopOwnedShare(owner, false);
+			stopOwnedShare(owner, false);
+			const why = whyNotShared(owner, givenUp, sending, error);
 			if (why) { console.error('[screenshare] Could not start:', error); say(why); }
 			return null;
 		}
@@ -205,7 +213,8 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 	return owner.promise;
 }
 
-function stopOwnedShare(owner: ShareOwner, notify: boolean): void {
+/** `lineGone`: a lost connection may have ended it. That is worth saying; nobody needs to be told of their own Stop. */
+function stopOwnedShare(owner: ShareOwner, notify: boolean, lineGone = false): void {
 	if (shareOwner !== owner) return;
 	const stillAdmitted = ownerCurrent(owner);
 	shareOwner = null; // onended/late permission cannot stop a replacement
@@ -226,11 +235,11 @@ function stopOwnedShare(owner: ShareOwner, notify: boolean): void {
 	if (notify && stillAdmitted) owner.socket.emit('stop-screen-share', {
 		...wireScope(owner.scope), requestId: owner.id, targetUserId: owner.scope.peerUserId
 	});
-	else if (shown && lineBroke(owner)) say(get(_)('calls.share_line_broke'));
+	else if (lineGone && shown && lineBroke(owner)) say(get(_)('calls.share_line_broke'));
 	syncSpatialAudioGraph();
 }
 
-export function stopScreenShare(_socket: Socket): void {
+export function stopScreenShare(_socket: Socket | null): void {
 	if (shareOwner) stopOwnedShare(shareOwner, true);
 }
 
@@ -240,7 +249,7 @@ export function stopEndedScreenShare(): void {
 }
 
 export function cancelChannelScreenShare(channelId: string): void {
-	if (shareOwner?.scope.channelId === channelId) stopOwnedShare(shareOwner, false);
+	if (shareOwner?.scope.channelId === channelId) stopOwnedShare(shareOwner, false, true);
 }
 
 export function screenShareTargetsCurrent(requestId?: string): boolean {

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { connect, lose, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import { connect, liveTracks, lose, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
 import * as serverUrl from './serverUrl';
 import * as toast from './toast';
 
@@ -11,6 +11,7 @@ const { setLivekitChannelid, setLivekitRoom } = await import('./callingLivekit')
 const { sfuMediaActive } = await import('./callingStateStores');
 const { groupMembership } = await import('./groupAccess');
 const { clearVoiceAdmissions, updateVoiceRestrictions } = await import('./voiceAdmissionState');
+const { callSocketDisconnected } = await import('./callSocketLifecycle');
 
 const page = globalThis as any;
 const said = spyOn(toast, 'showToast').mockImplementation(() => {});
@@ -39,7 +40,33 @@ async function inRoom(): Promise<FixtureSocket> {
 	await calling.joinVoiceChannel(socket as never, 'room');
 	return socket;
 }
-const press = (socket: FixtureSocket) => { said.mockClear(); return calling.startScreenShare(socket as never); };
+/** The app knows the group and calls it; until the server says it runs, it is coming up. */
+function callGroup(socket: FixtureSocket): Promise<unknown> {
+	groupMembership.beginConnection();
+	const realm = groupMembership.realm()!;
+	groupMembership.apply({ id: 'group', name: 'Group', type: 'group', createdAt: 0, ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' } as never, realm);
+	groupMembership.finishInit(realm);
+	return calling.startGroupCall(socket as never, 'group', 'Group');
+}
+async function inGroupCall(): Promise<FixtureSocket> {
+	const socket = connect(), starting = callGroup(socket);
+	await settle();
+	socket.receive('group-call-started', { ...socket.all('call-initiate').at(-1), established: true });
+	await starting;
+	return socket;
+}
+async function inPrivateCall(socket = connect()): Promise<FixtureSocket> {
+	calling.incomingCall.set({ userId: 'user-2', username: 'Ann', isVideoCall: false, routes: ['p2p'] });
+	await calling.answerCall(socket as never, 'user-2', false);
+	return socket;
+}
+/** The app itself lets go of a connection that has been silent for too long. */
+function replace(socket: FixtureSocket): void {
+	callSocketDisconnected(socket as never);
+	socket.removeAllListeners();
+	socket.disconnect();
+}
+const press = (socket: FixtureSocket | null) => { said.mockClear(); return calling.startScreenShare(socket as never); };
 /** Presses "Share screen" in a voice room. */
 async function share(before: (socket: FixtureSocket) => void = () => {}): Promise<FixtureSocket> {
 	const socket = await inRoom();
@@ -78,15 +105,13 @@ describe('before the picker: nobody chooses a screen that would go nowhere', () 
 			await calling.joinVoiceChannel(socket as never, 'room');
 			await calling.startCall(socket as never, 'user-2', false, { scope: 'dm', displayName: 'Ann' });
 		}, notNow],
-		'a group call that is coming up': [socket => {
-			groupMembership.beginConnection();
-			const realm = groupMembership.realm()!;
-			groupMembership.apply({ id: 'group', name: 'Group', type: 'group', createdAt: 0, ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' } as never, realm);
-			groupMembership.finishInit(realm);
-			void calling.startGroupCall(socket as never, 'group', 'Group').catch(() => {});
-			return settle();
-		}, notNow],
+		'a group call that is coming up': [socket => { void callGroup(socket).catch(() => {}); return settle(); }, notNow],
 		'a line that is gone': [async socket => { await calling.joinVoiceChannel(socket as never, 'room'); lose(socket); }, notNow],
+		'a line that is gone, in a group call': [async () => lose(await inGroupCall()), notNow],
+		'a room where staff muted this person': [async socket => {
+			await calling.joinVoiceChannel(socket as never, 'room');
+			updateVoiceRestrictions('room', muted);
+		}, 'Staff muted you in this room.'],
 		'the Linux app, before the pictures have a way out of the room': [async socket => {
 			linuxApp();
 			for (const name of ['VideoEncoder', 'VideoDecoder', 'VideoFrame']) page[name] = class {};
@@ -108,6 +133,12 @@ describe('before the picker: nobody chooses a screen that would go nowhere', () 
 		await press(socket);
 		expect(words()).toEqual([expect.stringContaining(reason)]);
 		expect(pickers).toBe(0);
+	});
+
+	test('no connection at all, while the app makes a new one', async () => {
+		replace(await inRoom());
+		await press(null);
+		expect([words(), pickers]).toEqual([[expect.stringContaining(notNow)], 0]);
 	});
 });
 
@@ -145,8 +176,8 @@ describe('after the picker: a screen that is not shared says why', () => {
 	});
 
 	/** This room runs over LiveKit, which refuses with that. */
-	function livekit(error: Error): void {
-		setLivekitRoom({ localParticipant: { setScreenShareEnabled: async (on: boolean) => { if (on) throw error; } } } as never);
+	function livekit(error: Error, meanwhile = () => {}): void {
+		setLivekitRoom({ localParticipant: { setScreenShareEnabled: async (on: boolean) => { if (on) { meanwhile(); throw error; } } } } as never);
 		setLivekitChannelid('room');
 		sfuMediaActive.set(true);
 	}
@@ -154,15 +185,20 @@ describe('after the picker: a screen that is not shared says why', () => {
 	test('the server says no: with the rule that is the reason, and without a rule with the way back in', async () => {
 		const rule = 'The server doesn’t let you share your screen here. Staff muted you in this room. Nobody hears you here until they lift it.';
 		// Being deafened is never why.
-		await share(socket => { updateVoiceRestrictions('room', { ...muted, serverDeafened: true, deafenedIn: [{ channelId: 'room' }] }); refusing(socket); });
-		expect(words()).toEqual([rule]);
+		const meanwhile = (restrictions: object) => pick(() => { updateVoiceRestrictions('room', { ...restrictions }); return own.screen.call(navigator.mediaDevices); });
+		meanwhile({ ...muted, serverDeafened: true, deafenedIn: [{ channelId: 'room' }] });
+		await share(refusing);
+		expect([words(), pickers, liveTracks('video')]).toEqual([[rule], 1, 0]);
+		clearVoiceAdmissions();
 		// LiveKit refuses by itself, before our server is asked.
-		await share(() => { updateVoiceRestrictions('room', muted); livekit(Object.assign(new Error('failed to publish track, insufficient permissions'), { status: 403 })); });
+		await share(() => livekit(Object.assign(new Error('failed to publish track, insufficient permissions'), { status: 403 }), () => updateVoiceRestrictions('room', muted)));
 		expect(words()).toEqual([rule]);
 		clearVoiceAdmissions();
 		setLivekitRoom(null);
+		pick(own.screen);
 		await share(refusing);
-		expect(words()).toEqual([expect.stringContaining('Leave it and join or call again')]);
+		expect(words()).toEqual([expect.stringContaining('doesn’t see you in this call right now')]);
+		expect(liveTracks('video')).toBe(0);
 	});
 
 	test('two listeners hear the server say no, in either order, and one message comes of it', async () => {
@@ -174,29 +210,72 @@ describe('after the picker: a screen that is not shared says why', () => {
 		expect(words()).toHaveLength(1);
 	});
 
-	test('a line that breaks: while a screen is picked, while the server is asked, and while the others see it', async () => {
-		let picked!: (screen: MediaStream) => void;
-		pick(() => new Promise(resolve => { picked = resolve; }));
-		let socket = await inRoom(), sharing = press(socket);
-		lose(socket);
-		expect(words()).toEqual([]);
-		picked(await own.screen.call(navigator.mediaDevices));
-		await sharing;
-		expect(words()).toEqual([expect.stringContaining('The connection broke')]);
+	for (const [where, begin] of Object.entries({ 'a voice room': inRoom, 'a group call': inGroupCall, 'a private call': inPrivateCall })) {
+		const broke = [expect.stringContaining('The connection broke')];
 
-		pick(own.screen);
-		socket = await inRoom();
+		test(`a line that breaks in ${where}: while a screen is picked, while the server is asked, and while the others see it`, async () => {
+			let picked!: (screen: MediaStream) => void;
+			pick(() => new Promise(resolve => { picked = resolve; }));
+			let socket = await begin(), sharing = press(socket);
+			lose(socket);
+			expect(words()).toEqual([]);
+			picked(await own.screen.call(navigator.mediaDevices));
+			await sharing;
+			expect([words(), liveTracks('video')]).toEqual([broke, 0]);
+			calling.cleanupAllConnections();
+
+			pick(own.screen);
+			socket = await begin();
+			silent(socket);
+			sharing = press(socket);
+			await settle();
+			lose(socket);
+			await sharing;
+			expect([words(), liveTracks('video')]).toEqual([broke, 0]);
+			calling.cleanupAllConnections();
+
+			socket = await begin();
+			await press(socket);
+			expect([get(calling.isSharing), words()]).toEqual([true, []]);
+			lose(socket);
+			expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([false, broke, 0]);
+		});
+
+		test(`closing the picker in ${where} is an answer, also when the line broke meanwhile`, async () => {
+			let close!: () => void;
+			pick(() => new Promise((_, reject) => { close = () => reject(new DOMException('Permission denied by user', 'NotAllowedError')); }));
+			const socket = await begin(), sharing = press(socket);
+			lose(socket);
+			close();
+			await sharing;
+			expect(words()).toEqual([]);
+		});
+	}
+
+	test('somebody who stops or hangs up hears nothing of the line, also when the app has just replaced its connection', async () => {
+		for (const end of [calling.stopScreenShare, calling.endCall]) {
+			// Taken from a voice room, so that hanging up leaves something behind.
+			const socket = await inPrivateCall(await inRoom());
+			await press(socket);
+			expect(get(calling.isSharing)).toBe(true);
+			replace(socket);
+			end(socket as never);
+			expect([get(calling.isSharing), words()]).toEqual([false, []]);
+			calling.cleanupAllConnections();
+		}
+	});
+
+	test('a screen that is taken back in the bar of the browser while the server is asked is not shared', async () => {
+		const socket = await inRoom();
 		silent(socket);
-		sharing = press(socket);
+		let screen!: MediaStream;
+		pick(async () => (screen = await own.screen.call(navigator.mediaDevices)));
+		const sharing = press(socket);
 		await settle();
-		lose(socket);
-		await sharing;
-		expect(words()).toEqual([expect.stringContaining('The connection broke')]);
-
-		socket = await share();
-		expect([get(calling.isSharing), words()]).toEqual([true, []]);
-		lose(socket);
-		expect([get(calling.isSharing), words()]).toEqual([false, [expect.stringContaining('The connection broke')]]);
+		screen.getVideoTracks()[0].stop();
+		screen.getVideoTracks()[0].onended?.({} as Event);
+		expect(await sharing).toBeNull();
+		expect([get(calling.isSharing), words()]).toEqual([false, []]);
 	});
 
 	test('somebody who closes the picker, stops, or hangs up hears nothing', async () => {

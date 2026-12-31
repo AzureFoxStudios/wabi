@@ -636,7 +636,6 @@
 	}
 
 	async function handleToggleScreenShare() {
-		if (!$socket) return;
 		if ($isSharing) {
 			stopScreenShare($socket);
 		} else {

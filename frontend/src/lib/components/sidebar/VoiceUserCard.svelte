@@ -110,7 +110,6 @@
 
 	async function handleToggleScreenShare() {
 		const sock = getSocket();
-		if (!sock) return;
 		if ($isSharing) {
 			stopScreenShare(sock);
 		} else {
