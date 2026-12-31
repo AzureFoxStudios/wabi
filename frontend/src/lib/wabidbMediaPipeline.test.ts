@@ -49,7 +49,7 @@ async function fixture(suspended = false) {
 	await relay.setRoomReady(true);
 	const page = (socketId = 'remote', screen = false, bos = true, userId = '2') => socket.emit('wabidb-media', {
 		sessionId: 'channel:one', userId, senderSocket: socketId, kind: 'audio',
-		...(screen ? { source: 'screen' } : {}), seq: bos ? 0 : 2,
+		...(screen ? { source: 'screen' } : {}), seq: bos ? 0 : 900, // without a header it is somebody who has been talking for a while
 		payload: btoa(String.fromCharCode(79, 103, 103, 83, 0, bos ? 2 : 0))
 	});
 	return { relay, socket, workers, worklets, errors, page, rendered: () => rendered.length, readyUsers: rendered, unavailable };
@@ -136,6 +136,78 @@ describe('relay streaming media integration', () => {
 		await tick();
 		expect(f.worklets).toHaveLength(0);
 		expect(f.socket.listenerCount('wabidb-media')).toBe(0);
+	});
+	test('a voice that goes on in another shape keeps its decoder and what is still to be heard', async () => {
+		const f = await fixture();
+		const piece = (seq: number, words = {}) => f.socket.emit('wabidb-media', { sessionId: 'channel:one', userId: '2', senderSocket: 'remote', kind: 'audio', seq,
+			payload: btoa(String.fromCharCode(79, 103, 103, 83, 0, seq ? 0 : 2)), ...words });
+		piece(0); piece(1);
+		f.workers[0].onmessage({ data: [new Float32Array(960)] });
+		await tick();
+		piece(0, { goesOn: true, pieceMs: 120 }); piece(1);
+		expect([f.workers.length, f.workers[0].terminated]).toEqual([1, false]);
+		expect(f.workers[0].messages.filter((m: any) => m.command === 'decode')).toHaveLength(4);
+		expect(f.worklets[0].messages.slice(1)).toEqual([{ type: 'pieces', ms: 120 }]);
+		piece(0); // somebody who begins anew: another microphone, or a new connection
+		expect([f.workers.length, f.workers[0].terminated]).toEqual([2, true]);
+		expect(f.worklets[0].messages.slice(2)).toEqual([{ type: 'reset' }, { type: 'pieces', ms: 40 }]);
+
+		// Somebody whose voice is thin from the beginning: the player is there only when there is something to play.
+		piece(0, { senderSocket: 'another', pieceMs: 120 });
+		f.workers[2].onmessage({ data: [new Float32Array(960)] });
+		await tick();
+		expect(f.worklets[1].messages[0]).toEqual({ type: 'pieces', ms: 120 });
+	});
+	test('pieces that the server swapped reach the decoder in their order, and a thin voice is gone only after four seconds', async () => {
+		const f = await fixture();
+		for (const seq of [0, 1, 2, 4, 3, 5]) f.socket.emit('wabidb-media', { sessionId: 'channel:one', userId: '2', senderSocket: 'remote', kind: 'audio', seq,
+			payload: btoa(String.fromCharCode(79, 103, 103, 83, 0, seq ? 0 : 2, seq)), ...(!seq && { pieceMs: 120 }) });
+		expect(f.workers[0].messages.filter((m: any) => m.command === 'decode').map((m: any) => m.pages[6])).toEqual([0, 1, 2, 3, 4, 5]);
+		f.workers[0].onmessage({ data: [new Float32Array(960)] });
+		await tick();
+		f.worklets[0].port.onmessage({ data: { type: 'rendered', samples: 24000 } });
+		for (const [ago, gone] of [[3_900, 0], [4_100, 1]]) {
+			(f.relay as any).lastRenderedAt.set('2', Date.now() - ago);
+			(f.relay as any).checkPlaybackHealth();
+			expect(f.unavailable).toHaveLength(gone);
+		}
+	});
+	test('the own voice says when it goes on in another shape; what cannot get out is dropped, but never a header', async () => {
+		const f = await fixture(), captures: { emit: (page: Uint8Array, seq: number, goesOn?: boolean) => void; shape?: string; inAPause?: boolean }[] = [], sent: any[] = [];
+		const live = { getAudioTracks: () => [{ readyState: 'live', enabled: true }] };
+		Object.assign(f.relay as any, { localStream: live,
+			micCapture: { start: async (_context: any, _track: any, emit: any, shape: any, inAPause: any) => { captures.push({ emit, shape, inAPause }); }, stop() {} },
+			screenCapture: { start: async (_context: any, _track: any, emit: any) => { captures.push({ emit }); }, stop() {} } });
+		f.socket.on('wabidb-media', ({ seq, goesOn, pieceMs, source }: any) => sent.push([seq, goesOn, pieceMs, source]));
+		const pieces = ({ emit }: (typeof captures)[number], goesOn = false) => { sent.length = 0; for (const seq of [0, 1, 2]) emit(new Uint8Array(1), seq, goesOn && !seq); return sent; };
+		await f.relay.setCapture(true);
+		expect(pieces(captures[0])).toEqual([[0, undefined, undefined, undefined], [1, undefined, undefined, undefined], [2, undefined, undefined, undefined]]);
+		f.relay.useVoice('thin', true);
+		await tick();
+		expect([captures[1].shape, captures[1].inAPause]).toEqual(['thin', true]);
+		expect(pieces(captures[1], true)[0]).toEqual([0, true, 120, undefined]);
+		f.relay.holdVoice(true);
+		f.relay.pauseScreenAudio(true);
+		await f.relay.startScreenAudioCapture(live as any);
+		expect(pieces(captures[1]).map(([seq]) => seq)).toEqual([0, 1]);
+		expect(pieces(captures[2]).map(([seq, , , source]) => [seq, source])).toEqual([[0, 'screen'], [1, 'screen']]);
+		f.relay.holdVoice(false);
+		expect(pieces(captures[1])).toHaveLength(3);
+	});
+	test('another shape that fails is tried again after a while, and not after the call', async () => {
+		const f = await fixture(), asked: string[] = [], later: (() => void)[] = [], wait = globalThis.setTimeout;
+		Object.assign(f.relay as any, { captureEnabled: true, localStream: { getAudioTracks: () => [{ readyState: 'live', enabled: true }] },
+			micCapture: { start: async (_context: any, _track: any, _emit: any, shape: any) => { asked.push(shape); if (asked.length < 3) throw new Error('no encoder'); }, stop() {} } });
+		globalThis.setTimeout = ((run: () => void) => later.push(run)) as any;
+		try {
+			f.relay.useVoice('thin');
+			await tick();
+			later.shift()!();
+			await tick();
+			later.shift()!();
+			await tick();
+			expect([asked, later, f.errors.length]).toEqual([['thin', 'thin', 'thin'], [], 2]);
+		} finally { globalThis.setTimeout = wait; }
 	});
 	test('headerless pages are rejected; socket loss immediately closes the emission gate', async () => {
 		const f = await fixture();
