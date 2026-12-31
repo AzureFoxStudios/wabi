@@ -248,3 +248,19 @@ test('without storage a window still stays where it is', async () => {
 	expect(resolveServerUrl().url).toBe('https://a.test');
 	Object.assign(globalThis, { sessionStorage });
 });
+
+test('choosing a place on this page brings this window to the server of the page, not to another remembered one', async () => {
+	withEvents();
+	choose('https://other.test');
+	const window = await newWindow();
+	// Another place was pressed first, and its page is slow. The last choice counts.
+	window.goToServerOnLoad('https://third.test');
+	window.useServerForDestination('/test');
+	const second = await reload();
+	expect([second.resolveServerUrl().url, kept.get(NEXT), second.serverIsThisWindowsOnly()]).toEqual(['https://wabi.test', 'https://other.test', true]);
+	withEvents();
+	const third = await newWindow();
+	third.goToServerOnLoad('https://third.test');
+	third.useServerForDestination('https://friends.test/');
+	expect([(await reload()).resolveServerUrl().url, kept.get(NEXT)]).toEqual(['https://other.test', 'https://other.test']);
+});

@@ -1,3 +1,5 @@
+import { isOpeningPage } from './place';
+
 export interface BrandConfig {
 	name: string;
 	shortName: string;
@@ -138,7 +140,8 @@ declare global {
 
 /** Push brand into the pre-app boot shell (if still mounted). */
 export function applyBootShellBrand(snapshot: BootBrandSnapshot): void {
-	if (typeof window === 'undefined') return;
+	// The opening page belongs to no server, and its start screen says Wabi.
+	if (typeof window === 'undefined' || isOpeningPage()) return;
 	// Keep the last committed snapshot for late readers, but the shell lock
 	// inside __applyWabiBootBrand is the real anti-flicker guard.
 	if (snapshot.force || !window.__WABI_BOOT_BRAND__) {
