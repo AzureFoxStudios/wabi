@@ -7,6 +7,7 @@
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import { readDestination } from '$lib/destination';
 	import { homePath } from '$lib/place';
+	import { listenForServiceWorkerNavigation } from '$lib/pwa/deepLink';
 	import ItRuns from '$lib/pwa/ItRuns.svelte';
 	import { openSavedServer, savedServers, type SavedServerView } from '$lib/savedServers';
 	import { serverHostLabel } from '$lib/serverSwitcherLabels';
@@ -17,7 +18,15 @@
 	const APP = 'https://github.com/AzureFoxStudios/wabi/releases/tag/dev';
 	const GUIDE = 'https://github.com/AzureFoxStudios/wabi/blob/main/docs/deployment/SELF-HOST-GUIDE.md';
 
-	onMount(() => void initializeTheme(false));
+	onMount(() => {
+		void initializeTheme(false);
+		// A pressed notification brings the tab to the front that was used last. When it is this one, what
+		// the notification is about opens in the community.
+		return listenForServiceWorkerNavigation(({ kind, ...about }) => {
+			const words = Object.entries({ wabiNav: kind, ...about }).filter((entry): entry is [string, string] => typeof entry[1] === 'string');
+			location.assign(`/?${new URLSearchParams(words)}`);
+		});
+	});
 
 	const languages = getAvailableLocales();
 	let typed = $state('');
@@ -114,6 +123,7 @@
 	.public-header {
 		flex-direction: row;
 		align-items: center;
+		padding-block: 8px;
 	}
 	.language {
 		width: auto;

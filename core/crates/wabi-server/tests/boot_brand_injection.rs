@@ -377,8 +377,12 @@ async fn a_community_with_its_own_address_leaves_the_first_page_without_a_name()
     // Twice: the second answer comes out of the memory of the first.
     for _ in 0..2 {
         for (path, named) in [("/", false), ("/test", true), ("/?invite=abc", true), ("/join", true), ("/c/general", true)] {
-            let (status, _, body) = get(&app, path).await;
+            let (status, headers, body) = get(&app, path).await;
             assert_eq!(status, StatusCode::OK, "GET {path}");
+            if ["/", "/test"].contains(&path) {
+                assert!(headers.contains_key("etag"), "{path}: a browser that has it gets a line, not the page");
+                assert_eq!(headers["referrer-policy"], "no-referrer", "{path}");
+            }
             assert!(body.contains(r#"window.__WABI_PLACE__ = "/test";"#), "{path}: the page does not know the address");
             // The copy a device keeps is the one of "/", and the community opens from it as well.
             assert!(body.contains(r#""brandName":"Fort Night""#), "{path}: the brand for the community's page");

@@ -114,9 +114,22 @@ try {
 	assert.equal(await known.count(), 1);
 	assert.equal(await known.getAttribute('href'), place, 'a new tab opens the community, too');
 	assert.ok((await known.innerText()).includes(`wabi.test:${port}/test`));
+	await page.locator('#wabi-boot-shell').waitFor({ state: 'detached' });
 	await picture(page, 'opening-known');
+	// It was the opening page, and stays it. Its start screen names nobody, either.
+	await page.addInitScript(() => {
+		const watch = () => { const title = document.getElementById('wabi-boot-title'); if (title && location.pathname === '/') (window.startSaid ??= new Set()).add(title.textContent); requestAnimationFrame(watch); };
+		requestAnimationFrame(watch);
+	});
 	await page.reload();
-	await heading(page).waitFor(); // it was the opening page, and stays it
+	await heading(page).waitFor();
+	await page.locator('#wabi-boot-shell').waitFor({ state: 'detached' });
+	assert.deepEqual(await page.evaluate(() => [...(window.startSaid ?? [])]), ['Wabi']);
+	// A notification that was pressed comes to this tab when it was used last.
+	await page.evaluate((channelId) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'wabi-navigate', payload: { kind: 'channel', channelId } } })), room);
+	await atPlace(page);
+	await waitForAppShell(page);
+	await page.goto(origin);
 	await known.click();
 	await atPlace(page);
 	await waitForAppShell(page);
@@ -132,10 +145,9 @@ try {
 	await waitForAppShell(page);
 	await atPlace(page);
 
-	// The installed app starts at "/".
+	// The installed app starts at "/". An iPhone says so with this word.
 	const installed = await context.newPage();
-	const line = await context.newCDPSession(installed);
-	await line.send('Emulation.setEmulatedMedia', { features: [{ name: 'display-mode', value: 'standalone' }] });
+	await installed.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
 	await installed.goto(origin);
 	await waitForAppShell(installed);
 	await installed.waitForURL(place);

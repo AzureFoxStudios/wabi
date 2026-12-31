@@ -994,11 +994,13 @@ async fn serve_static(
     request_headers: HeaderMap,
 ) -> axum::response::Response {
     let path = uri.0.path().trim_start_matches('/');
-    let path = if path.is_empty() || path == "/" {
-        "index.html"
-    } else {
-        path
-    };
+    // The community's own address is as much its first page as "/": asked for at every start, and mostly
+    // the one the browser has.
+    let community = state
+        .community_path
+        .as_deref()
+        .is_some_and(|home| uri.0.path().trim_end_matches('/').eq_ignore_ascii_case(home));
+    let path = if path.is_empty() || community { "index.html" } else { path };
 
     // Cache policy: the SPA entry (index.html) must be revalidated on every
     // load so rapid redeploys never strand a client on a stale chunk graph.
@@ -1038,7 +1040,7 @@ async fn serve_static(
             }
             let body = if path == "index.html" {
                 // With something behind it (`/?invite=…`), `/` leads into the community.
-                Bytes::from(composed_index_html(&state, uri.0.query().is_none()).await)
+                Bytes::from(composed_index_html(&state, !community && uri.0.query().is_none()).await)
             } else {
                 embedded_bytes(content)
             };
