@@ -221,8 +221,10 @@
 		font: var(--w-t-label);
 		text-decoration: none;
 	}
-	.rows a:hover {
-		background: color-mix(in srgb, var(--w-raise) 70%, transparent);
+	@media (hover: hover) {
+		.rows a:hover {
+			background: color-mix(in srgb, var(--w-raise) 70%, transparent);
+		}
 	}
 	.rows a:focus-visible {
 		outline: 2px solid var(--w-accent);

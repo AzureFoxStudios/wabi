@@ -55,7 +55,7 @@
 			<DiscordStamp name={account?.globalName || account?.username || '?'} src={account?.avatarUrl ?? null} size={56} round />
 			<div>
 				<h2>{account?.globalName || account?.username}</h2>
-				<p>@{account?.username}{#if when} · {$_('discord.list_from', { values: { when } })}{/if}</p>
+				<p>@{account?.username}{#if when}{' · '}{$_('discord.list_from', { values: { when } })}{/if}</p>
 			</div>
 		</div>
 		<DiscordTroubleLine />
@@ -128,7 +128,9 @@
 		line-height: 1.55;
 	}
 	.facts {
-		padding-left: 1.1em;
+		display: grid;
+		gap: 6px;
+		padding-left: 1.2em;
 	}
 	.small {
 		font: var(--w-t-small);
@@ -146,8 +148,9 @@
 		gap: 8px;
 	}
 	.code {
-		width: 13ch;
+		width: 9.5em;
 		font: var(--w-t-mono);
+		font-size: 16px;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 	}

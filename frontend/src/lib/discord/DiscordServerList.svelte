@@ -58,6 +58,8 @@
 <style>
 	.search {
 		flex: none;
+		box-sizing: border-box;
+		width: calc(100% - 16px);
 		margin: 0 8px 8px;
 	}
 	.servers {
@@ -91,8 +93,11 @@
 		text-decoration: none;
 		cursor: pointer;
 	}
-	.row:hover {
-		background: color-mix(in srgb, var(--w-raise) 70%, transparent);
+	/* A finger leaves its hover behind on the row it pressed. */
+	@media (hover: hover) {
+		.row:hover {
+			background: color-mix(in srgb, var(--w-raise) 70%, transparent);
+		}
 	}
 	.row.here {
 		background: var(--w-raise);
