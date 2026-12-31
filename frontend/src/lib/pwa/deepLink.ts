@@ -5,6 +5,7 @@ import { galleryNavigation, loreLineRange, readShareLink, wikiNavigation } from 
 import { channels, currentChannel } from '$lib/channelStore';
 import { get } from 'svelte/store';
 import { getServerUrl, serverOfPage } from '$lib/serverUrl';
+import { homePath } from '$lib/place';
 import { navigateToRef } from '$lib/navigateToRef';
 import type { OwnKind } from '$lib/pendingNav';
 import { browser } from '$app/environment';
@@ -262,7 +263,7 @@ export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	try {
 		const url = new URL(window.location.href);
 		if (shared) {
-			url.pathname = '/';
+			url.pathname = homePath();
 			url.searchParams.delete('ref');
 		}
 		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId', 'workId'].forEach((k) =>
