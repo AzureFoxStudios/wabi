@@ -15,7 +15,7 @@ export interface WabiDB {
 	listQueue(filter?: QueueFilter): Promise<QueuedAction[]>;
 	markSynced(actionId: string): Promise<void>;
 	markFailed(actionId: string, error: string, retryable?: boolean): Promise<void>;
-	claimMessage(actionId: string, sentTo?: string): Promise<boolean>;
+	claimMessage(actionId: string): Promise<boolean>;
 	retryFailed(): Promise<void>;
 	getUsage(): Promise<StorageReport>;
 	estimateDownload(scopeId: string, items: string[]): Promise<number>;
@@ -72,10 +72,8 @@ export interface QueuedAction {
 	retryable?: boolean;
 	/** Local cancellation scope, never proof of server authorization. */
 	authority?: { realm: string; membershipRevision?: string };
-	/** When it was first sent. */
+	/** A durable send attempt is never automatically repeated without server idempotency. */
 	attemptedAt?: number;
-	/** The server it went to, if that one recognises a message it already has. Without it, it is never sent again (`mayGoAgain`). */
-	sentTo?: string;
 	/** A classified rejection is stronger evidence than a missing reply. */
 	deliveryOutcome?: 'rejected' | 'unknown';
 }

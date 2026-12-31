@@ -42,8 +42,6 @@ mock.module('../src/lib/serverUrl', () => ({
 mock.module('../src/lib/messageDelivery', () => ({
 	UNCONFIRMED_MESSAGE: 'unconfirmed',
 	isOwnMessage: () => false,
-	PATIENT_RECEIPT_MS: 1,
-	serverKnowsRepeats: () => false,
 	messageDeliveries: {
 		start: () => () => {},
 		has: () => false,

@@ -618,10 +618,8 @@ impl WabiStore for WdbAdapter {
         is_spoiler: bool,
         files: &[wabidb::projections::messages::FileAttachmentRecord],
     ) -> Result<String> {
-        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        self.send_message_with_extras(channel_id, user_id, content, is_spoiler, files, Default::default(), message_id)
+        self.send_message_with_extras(channel_id, user_id, content, is_spoiler, files, Default::default())
             .await
-            .map(|(message_id, _)| message_id)
     }
 
     async fn create_user(

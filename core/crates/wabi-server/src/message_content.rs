@@ -85,17 +85,6 @@ pub fn attachments(command: &Value) -> Result<Vec<FileAttachmentRecord>, &'stati
     }
 }
 
-/// What a send has besides its words: the addresses of its files and pictures, and the message it
-/// answers. That makes two messages with the same words different ones. A file that can't be read is
-/// refused later, so here it counts for nothing.
-pub fn carried(command: &Value) -> Vec<String> {
-    let pictures = ["gifUrl", "emojiUrl"].into_iter().filter_map(|key| command.get(key)?.as_str()).filter(|url| !url.is_empty());
-    attachments(command).unwrap_or_default().into_iter().map(|file| file.file_url)
-        .chain(pictures.map(str::to_owned))
-        .chain(command.get("replyTo").and_then(Value::as_str).filter(|id| !id.is_empty()).map(|id| format!("answers {id}")))
-        .collect()
-}
-
 /// The reply, GIF, emoji and marked references of a send, bounded because they
 /// are stored.
 pub fn extras(command: &Value) -> Result<MessageExtras, &'static str> {
@@ -259,15 +248,6 @@ pub async fn hide_quotes(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_send_carries_its_files_its_picture_and_what_it_answers() {
-        assert!(carried(&json!({"text": "hi", "replyTo": "", "gifUrl": null})).is_empty());
-        assert_eq!(
-            carried(&json!({"files": [{"fileUrl": "/uploads/a.png", "fileName": "a"}], "gifUrl": "https://gif.example/1", "replyTo": "msg_1"})),
-            ["/uploads/a.png", "https://gif.example/1", "answers msg_1"]
-        );
-    }
 
     #[test]
     fn files_are_read_by_the_names_the_app_sends() {

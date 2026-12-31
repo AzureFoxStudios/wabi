@@ -182,8 +182,6 @@ pub struct AppState {
     pub upload_registry: UploadRegistry,
     pub small_copies: crate::small_copies::SmallCopies,
     pub live_encrypted_files: crate::upload_uses::LiveEncryptedFiles,
-    pub live_sent: crate::message_repeats::LiveSent,
-    pub message_turns: crate::message_repeats::MessageTurns,
     pub upload_links: crate::upload_links::UploadLinkSettings,
     pub pending_closings: Arc<crate::upload_uses::PendingClosings>,
     /// Media room routing registry (voice/video assignment to helper nodes)
@@ -871,8 +869,6 @@ impl AppState {
             upload_registry,
             small_copies,
             live_encrypted_files: Default::default(),
-            live_sent: Default::default(),
-            message_turns: Default::default(),
             upload_links,
             pending_closings,
             seen_files,

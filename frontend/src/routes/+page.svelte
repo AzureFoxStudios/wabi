@@ -9,7 +9,6 @@
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
-	import { messageDeliveries } from '$lib/messageDelivery';
 	import { requestNotificationPermission } from '$lib/notifications';
 	import Login from '$lib/components/Login.svelte';
 	import AppLoading from '$lib/components/AppLoading.svelte';
@@ -626,7 +625,6 @@
 			else loginNoticeKey = warning;
 		});
 
-		if ($socket) messageDeliveries.forget($socket);
 		leaveApp();
 		clearAuthSession();
 		clearStoredIdentity();

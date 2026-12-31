@@ -34,7 +34,7 @@ import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
 import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
-import { messageDeliveries, noteKnowsRepeats, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
+import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow, placePage } from './historyWindow';
@@ -46,7 +46,7 @@ import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, _tellIfNoRow, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
+import { channelMessages, openEnvelopes, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
 import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
@@ -799,9 +799,7 @@ export class SocketManager {
 			voiceState?: Record<string, unknown>;
 			ringing?: Ring[];
 			downtime?: unknown;
-			knowsRepeats?: string;
 		}) => {
-			noteKnowsRepeats(sock, payload?.knowsRepeats);
 			setDowntime(payload?.downtime);
 			_restartHistoryRequests();
 			_resetPendingReorders();
@@ -1209,15 +1207,6 @@ export class SocketManager {
 				(message) => message.clientMessageId === payload.clientMessageId && isOwnMessage(message, get(currentUser)),
 				patch
 			);
-			// Sent a second time, it may have come with the room's messages already: then it stands here twice.
-			// The server's row has its place among the others and everything that happened to it since.
-			channelMessages.update((state) => inRuns(state, runsOf(payload.channelId), (rows) => {
-				const [first, ...more] = rows.filter((row) => row.id === payload.messageId);
-				if (!more.length) return rows;
-				const kept = [first, ...more].find((row) => row.clientMessageId !== payload.clientMessageId) ?? first;
-				return rows.filter((row) => row === kept || row.id !== payload.messageId)
-					.map((row) => (row === kept ? { ...row, clientMessageId: payload.clientMessageId } : row));
-			}));
 			const db = getWabiDB();
 			void db?.settleMessageReceipt(payload.channelId, payload.clientMessageId, realm, { status: 'synced' })
 				.catch(error => console.warn('[queue] Could not record message acceptance', error));
@@ -1231,7 +1220,6 @@ export class SocketManager {
 				message => message.clientMessageId === failure.clientMessageId && isOwnMessage(message, get(currentUser)) &&
 					Boolean(message.deliveryState) && (message.deliveryOutcome !== 'rejected' || failure.outcome === 'rejected'),
 				{ deliveryState: 'failed', deliveryError: failure.error, deliveryOutcome: failure.outcome });
-			_tellIfNoRow(failure.channelId, failure.clientMessageId, failure.error);
 			void getWabiDB()?.settleMessageReceipt(failure.channelId, failure.clientMessageId, realm,
 				{ status: 'failed', error: failure.error, outcome: failure.outcome }).catch(error => console.warn('[queue] Could not record message rejection', error));
 		});
