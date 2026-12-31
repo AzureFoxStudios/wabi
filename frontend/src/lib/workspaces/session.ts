@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { writable, get } from 'svelte/store';
 import { request, WorkspaceError, registerWorkspaceDisposer, type Scope, type ArtifactKind, type Meta, type Review } from './bridge';
-import { inPieces, load, room } from './pieces';
+import { inPieces, load, room, settled } from './pieces';
 import { noteWaiting, OFFICE_DATABASE, sendSoon, waitingFiles } from './waiting';
 
 export interface PrivateDraft {kind:'cell'|'review';text:string;context:Record<string,unknown>;updatedAt:number;}
@@ -91,15 +91,26 @@ export type Trouble='refused'|'protected'|'readonly'|'later'|'signin'|'gone'|'ch
 /** `error` is what the server or the browser said: for the log, not for the screen. */
 interface Problem {trouble:Trouble;error:unknown;}
 export interface SessionState {tick:number;status:string;waiting:Waiting|null;trouble:Trouble|null;error:unknown;meta:Meta|null;reviews:Review[];drafts:Record<string,PrivateDraft>;}
-interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolean;}
+interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolean;/** What the server has, if asked for it. */state?:string;}
 /** Only the owner writes in a frozen file, and they decide when the others see it. */
 const mayWrite=(meta:Meta|null)=>!meta||meta.role==='owner'||meta.role==='editor'&&meta.mode==='live';
 /** One question to the server: what is new there? With `send`, changes go along. */
 async function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
-    const meta=record.meta!;
     // Many pieces on a fast line: "too many requests" only means "in a moment".
-    for(let again=0;;again++)try{return await request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...(send?{update:to64(send.update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence}:{})},undefined,signal);}
-    catch(error){if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));}
+    const ask=async(body:Record<string,unknown>)=>{
+        for(let again=0;;again++)try{return await request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...body},undefined,signal);}
+        catch(error){if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));}
+    };
+    if(!send)return ask({});
+    // Another window may store more meanwhile. That isn't part of what goes out here.
+    const meta=record.meta!,whole=record.update,offer=(update:Uint8Array)=>ask({update:to64(update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence});
+    try{return await offer(send.update);}
+    catch(error){
+        if(!(error instanceof WorkspaceError)||error.status!==424)throw error;
+        // The change builds on something the server doesn't have. Then everything it lacks goes along.
+        const {state}=await ask({state:true});if(state===undefined)throw error;
+        return offer(settled(whole,from64(state)));
+    }
 }
 function sameFile(record:LocalArtifact,response:SyncResponse){if(response.meta.id!==record.id||response.meta.kind!==record.kind)throw new WorkspaceError(502,'Server returned a different workspace.');}
 /** What would go out, and under which rules. */
@@ -193,7 +204,8 @@ export class ArtifactSession {
         try {const record=await readLocal(this.scope,this.id);if(!record||!this.scope.isCurrent()||this.closed)return;
             Y.applyUpdate(this.doc,record.update,'storage');
             if(!this.record.meta||(record.meta&&record.meta.revision>=this.record.meta.revision)){this.record.meta=record.meta;this.record.reviews=record.reviews;}
-            this.record.pending=record.pending;this.record.drafts=record.drafts;this.show();
+            // What waits is part of what is stored. One without the other would tick off work that never went out.
+            this.record.update=record.update;this.record.pending=record.pending;this.record.drafts=record.drafts;this.show();
         }catch(error){this.show(error);}
     }
     flush():Promise<void>{
@@ -229,7 +241,7 @@ export class ArtifactSession {
     async publish(mode:'snapshot'|'live'){
         if(this.record.meta){await this.sync(true);return;}
         await this.flush();const ids=Object.keys(this.record.pending);
-        const response=await request<SyncResponse>(this.scope,'/artifacts',{id:this.id,kind:this.record.kind,format:this.record.format,mode,update:to64(Y.encodeStateAsUpdate(this.doc))},undefined,this.abort.signal);
+        const response=await request<SyncResponse>(this.scope,'/artifacts',{id:this.id,kind:this.record.kind,format:this.record.format,mode,update:to64(settled(Y.encodeStateAsUpdate(this.doc)))},undefined,this.abort.signal);
         this.accept(response,response.accepted?ids:[]);await this.flush();this.startPolling();
     }
     /** Somebody asked for it: everything waiting goes out, also what was refused before. */
@@ -244,7 +256,9 @@ export class ArtifactSession {
             if(this.closed||this.closing||!this.record.meta)return;
             if(!this.scope.isCurrent()){this.stopPolling();return;}
             await this.flush();
-            const ready=()=>Object.keys(this.record.pending).length>0&&this.editable&&(this.record.meta!.mode==='live'||publish);
+            // Publishing means what stood here when somebody asked. What another window writes meanwhile stays a draft, however often it takes.
+            const taken=publish?{update:this.record.update,pending:{...this.record.pending}}:null,file=()=>({...this.record,...taken});
+            const ready=()=>Object.keys(file().pending).length>0&&this.editable&&(this.record.meta!.mode==='live'||publish);
             // `look`: somebody froze the file, opened it up again or published from another device. How it stands now comes first.
             // `together`: a piece was refused, and what makes it right may be in the next one.
             let sending=false,look=false,together=!!this.refusal;
@@ -252,8 +266,8 @@ export class ArtifactSession {
                 const offer=offerOf(this.record);
                 const held=!asked&&!!this.refusal&&Date.now()<(offer===this.refusal.offer?this.refusal.again:this.refusal.next);
                 sending=ready()&&!held&&!look;
-                const next=sending?load(this.record,together||this.record.meta.mode!=='live',await room(this.scope,this.record.pending)):null,more=!!next&&next.ids.length<Object.keys(this.record.pending).length;
-                try{this.accept(await converse(this.scope,this.record,Y.encodeStateVector(this.doc),next&&{publish,update:next.update},this.abort.signal),next?.ids??[]);this.more=more;}
+                const what=file(),next=sending?load(what,together||what.meta!.mode!=='live',await room(this.scope,what.pending)):null,more=!!next&&next.ids.length<Object.keys(what.pending).length;
+                try{this.accept(await converse(this.scope,what,Y.encodeStateVector(this.doc),next&&{publish,update:next.update},this.abort.signal),next?.ids??[]);this.more=more;}
                 catch(error){
                     if(more&&!together&&refused(error)){together=true;continue;}
                     if(sending&&tooLate(error)&&late++<3){look=true;continue;}
@@ -418,7 +432,7 @@ export async function allWaiting():Promise<Pick<LocalArtifact,'scopeId'|'id'>[]>
     });
 }
 export async function makePrivateCopy(session:ArtifactSession):Promise<ArtifactSession>{
-    await session.flush();const update=Y.encodeStateAsUpdate(session.doc),title=`${session.title.slice(0,185)} — copy`;
+    await session.flush();const update=settled(Y.encodeStateAsUpdate(session.doc)),title=`${session.title.slice(0,185)} — copy`;
     const copy=await createArtifact(session.scope,session.record.kind,title,doc=>{Y.applyUpdate(doc,update);editText(doc.getText('title'),title,'initial');},session.record.format,undefined,session.record.original);
     // Private notes stay on this device and retain their own permission boundary.
     if(session.record.kind==='present'){
