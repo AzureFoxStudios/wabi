@@ -834,7 +834,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			([sidebar, workspace]) => (DiscordCmp = { Sidebar: sidebar.default, Workspace: workspace.default }),
 			() => {
 				closeDiscord();
-				toast($_('discord.error_no_answer'), { variant: 'danger' });
+				toast($_('discord.error_no_answer'), { tone: 'error' });
 			}
 		);
 	}
