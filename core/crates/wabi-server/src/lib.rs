@@ -53,6 +53,7 @@ pub mod game_rooms;
 pub mod instance_archive;
 pub(crate) mod helper_client;
 pub mod jobs;
+pub mod latest_messages;
 pub mod lan;
 pub mod listener;
 pub mod login_guard;

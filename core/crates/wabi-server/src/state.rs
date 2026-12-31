@@ -104,6 +104,7 @@ pub struct AppState {
     #[allow(dead_code)]
     pub channels: RwLock<ChannelManager>,
     pub session_messages: SessionMessages,
+    pub latest_bytes: crate::latest_messages::LatestBytes,
     /// channel_id -> auto-delete duration in milliseconds (None/0 = off).
     /// In-memory for full preset support (5s..90d); also mirrored to WDB days when >= 1d.
     pub channel_auto_delete_ms: Arc<RwLock<HashMap<String, u64>>>,
@@ -840,6 +841,7 @@ impl AppState {
                 channel_broadcasts: std::collections::HashMap::new(),
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
+            latest_bytes: Default::default(),
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::RwLock::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),

@@ -1,0 +1,117 @@
+//! How much memory the latest messages of the rooms take (`AppState::session_messages`): so many
+//! bytes for one room, and so many for all. The oldest go first, as they do when a room has more
+//! of them than it keeps. A stored message is read from the database then.
+
+use std::{collections::HashMap, sync::{Mutex, PoisonError}};
+
+use serde_json::Value;
+
+use crate::event_budget::Weight;
+
+/// 1,000 usual messages take about a third of it.
+const ONE_ROOM: usize = 8 * 1024 * 1024;
+const ALL_ROOMS: usize = 128 * 1024 * 1024;
+
+type Rooms = HashMap<String, Vec<Value>>;
+
+/// What each room takes at most. Only additions are counted. What was deleted meanwhile comes off
+/// when a limit is reached and the messages are weighed anew.
+#[derive(Default)]
+pub struct LatestBytes(Mutex<HashMap<String, usize>>);
+
+impl LatestBytes {
+    /// Ask with the rooms still locked, right after a message was added or made longer.
+    pub(crate) fn added(&self, rooms: &mut Rooms, room: &str, message_bytes: usize) {
+        self.keep_below(rooms, room, message_bytes, ONE_ROOM, ALL_ROOMS);
+    }
+
+    fn keep_below(&self, rooms: &mut Rooms, room: &str, message_bytes: usize, one: usize, all: usize) {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let bytes = held.entry(room.to_owned()).or_default();
+        *bytes += message_bytes;
+        // A quarter less than the limit, so that not every message is followed by a weighing.
+        if *bytes > one {
+            *bytes = rooms.get_mut(room).map_or(0, |messages| keep_newest(messages, one / 4 * 3));
+        }
+        if held.values().sum::<usize>() <= all {
+            return;
+        }
+        held.retain(|room, bytes| {
+            *bytes = rooms.get(room).map_or(0, |messages| messages.iter().map(Weight::bytes).sum());
+            *bytes > 0
+        });
+        while held.values().sum::<usize>() > all / 4 * 3 {
+            let Some((room, bytes)) = held.iter_mut().max_by_key(|(_, bytes)| **bytes) else { break };
+            *bytes = rooms.get_mut(room).map_or(0, |messages| keep_newest(messages, *bytes / 2));
+        }
+    }
+}
+
+/// Drop the oldest until the rest takes no more than `most`; what it takes.
+fn keep_newest(messages: &mut Vec<Value>, most: usize) -> usize {
+    let mut bytes = 0;
+    let mut kept = 0;
+    for message in messages.iter().rev() {
+        let next = bytes + message.bytes();
+        if next > most {
+            break;
+        }
+        bytes = next;
+        kept += 1;
+    }
+    messages.drain(..messages.len() - kept);
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn add(held: &LatestBytes, rooms: &mut Rooms, room: &str, n: usize) {
+        let message = json!({ "id": n, "text": "a".repeat(1_000) });
+        let bytes = message.bytes();
+        rooms.entry(room.into()).or_default().push(message);
+        held.keep_below(rooms, room, bytes, 100_000, 300_000);
+    }
+    fn weigh(rooms: &Rooms) -> usize {
+        rooms.values().flatten().map(Weight::bytes).sum()
+    }
+
+    #[test]
+    fn a_room_keeps_its_newest_messages_within_its_bytes() {
+        let (held, mut rooms) = (LatestBytes::default(), Rooms::new());
+        for n in 0..1_000 {
+            add(&held, &mut rooms, "a", n);
+            assert!(weigh(&rooms) <= 100_000);
+        }
+        let ids: Vec<u64> = rooms["a"].iter().map(|message| message["id"].as_u64().unwrap()).collect();
+        assert_eq!(ids, (1_000 - ids.len() as u64..1_000).collect::<Vec<_>>());
+        assert!(ids.len() > 60);
+    }
+
+    #[test]
+    fn all_rooms_together_stay_within_theirs_and_the_fullest_gives_first() {
+        let (held, mut rooms) = (LatestBytes::default(), Rooms::new());
+        for n in 0..10 {
+            add(&held, &mut rooms, "quiet", n);
+        }
+        for n in 0..5_000 {
+            add(&held, &mut rooms, &format!("busy-{}", n % 7), n);
+            assert!(weigh(&rooms) <= 300_000);
+        }
+        assert_eq!(rooms["quiet"].len(), 10);
+    }
+
+    #[test]
+    fn what_was_deleted_is_not_counted_for_ever() {
+        let (held, mut rooms) = (LatestBytes::default(), Rooms::new());
+        for n in 0..5_000 {
+            add(&held, &mut rooms, &format!("room-{n}"), n);
+            rooms.remove(&format!("room-{n}"));
+        }
+        add(&held, &mut rooms, "a", 0);
+        assert_eq!(rooms["a"].len(), 1);
+        assert!(held.0.lock().unwrap().len() < 1_000);
+    }
+}
