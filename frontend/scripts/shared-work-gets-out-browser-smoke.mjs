@@ -72,6 +72,38 @@ try {
 	await arrives(a, 'Milk.');
 	console.log('- what somebody types right before closing reaches the others');
 
+	// ---- A suggested wording, while the other one writes ----
+	const plan = await create(a, 'Plan');
+	await open(a, plan); await write(a, 'Monday\nBread\nThe end'); await share(a, ben);
+	await open(b, plan); await arrives(b, 'The end');
+	const wording = b.getByLabel('Proposed document text', { exact: true });
+	const suggest = async (from, to) => { await b.getByRole('button', { name: 'Suggest wording', exact: true }).click(); await wording.fill((await wording.inputValue()).replace(from, to)); };
+	const send = (name) => b.locator('.workspace-reviews__composer').getByRole('button', { name, exact: true }).click();
+	const suggested = async (number) => { await b.waitForFunction((number) => document.querySelectorAll('.workspace-review__proposal pre').length === number, number); return (await b.locator('.workspace-review__proposal pre').allTextContents()).at(-1); };
+	await b.getByRole('button', { name: /^(Comments|Review)/ }).first().click();
+	await suggest('Monday', 'Tuesday');
+	await write(a, '\nPS: bring a bag'); await arrives(b, 'PS: bring a bag');
+	await send('Comment');
+	assert.equal(await suggested(1), 'Tuesday\nBread\nThe end\nPS: bring a bag');
+	await suggest('bring a bag', 'bring two bags');
+	await write(a, ' and a box'); await arrives(b, 'and a box');
+	await send('Comment');
+	const clash = b.locator('.workspace-reviews__hint--stop');
+	await everywhere(b, 'wording', () => clash.waitFor());
+	assert.equal(await suggested(1), 'Tuesday\nBread\nThe end\nPS: bring a bag', 'nothing went out yet');
+	assert.equal(await wording.inputValue(), 'Monday\nBread\nThe end\nPS: bring two bags');
+	await send('Send it like this');
+	assert.equal(await suggested(2), 'Monday\nBread\nThe end\nPS: bring two bags');
+	// Longer than a page of notes, and still there after closing.
+	const long = 'A long line of words. '.repeat(6000);
+	await suggest('Bread', long);
+	await b.waitForTimeout(1500); await library(b); await open(b, plan);
+	await menu(b, /^Private drafts/); await b.getByRole('button', { name: 'Go on with it', exact: true }).click();
+	assert((await wording.inputValue()).includes(long), 'the long wording is kept');
+	await b.getByRole('button', { name: 'Discard draft', exact: true }).click();
+	await open(a, file);
+	console.log('- a suggested wording takes in what the other one wrote, and asks when both changed the same place');
+
 	// ---- Typed without a connection, closed, and never opened again ----
 	await open(b, file); await arrives(b, 'Milk.');
 	for (const language of [...LANGUAGES, 'en']) await app.setLanguage(b, language); // each is loaded once, before the connection goes
