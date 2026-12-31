@@ -32,9 +32,7 @@ impl LiveSent {
     pub(crate) fn remember(&self, message_id: &str, timestamp: i64) {
         let mut kept = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (times, order) = &mut *kept;
-        while order.front().is_some_and(|(at, _)| at.elapsed() > REMEMBER_LIVE_FOR) {
-            if let Some((_, old)) = order.pop_front() { times.remove(&old); }
-        }
+        forget_old(times, order);
         times.insert(message_id.to_owned(), (timestamp, false));
         order.push_back((Instant::now(), message_id.to_owned()));
     }
@@ -49,7 +47,16 @@ impl LiveSent {
     }
 
     fn time_of(&self, message_id: &str) -> Option<(i64, bool)> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).0.get(message_id).copied()
+        let mut kept = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (times, order) = &mut *kept;
+        forget_old(times, order);
+        times.get(message_id).copied()
+    }
+}
+
+fn forget_old(times: &mut HashMap<String, (i64, bool)>, order: &mut VecDeque<(Instant, String)>) {
+    while order.front().is_some_and(|(at, _)| at.elapsed() > REMEMBER_LIVE_FOR) {
+        if let Some((_, old)) = order.pop_front() { times.remove(&old); }
     }
 }
 
@@ -120,9 +127,14 @@ impl Sent<'_> {
     }
 }
 
+/// Not yet: the app's queue has to know first how long a room kept its messages when one was written.
+/// The branch that brings that queue turns this on.
+const APPS_MAY_SEND_AGAIN: bool = false;
+
 /// Said in `init`: an app sends a message again by itself only to a server that says this. The value
 /// is another one after each start, because what `LiveSent` knew is gone then.
 pub(crate) fn announce(init: &mut Value) {
+    if !APPS_MAY_SEND_AGAIN { return; }
     static THIS_RUN: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
     init["knowsRepeats"] = Value::String(THIS_RUN.clone());
 }
@@ -156,6 +168,17 @@ mod tests {
         assert_eq!(with(&["/uploads/a.png"]), with(&["/uploads/a.png"]));
         let ids = [with(&[]), with(&["/uploads/a.png"]), with(&["/uploads/b.png"]), with(&["/uploads/a.png", "/uploads/b.png"])];
         assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
+    }
+
+    #[test]
+    fn a_live_message_is_forgotten_after_its_time_also_in_a_quiet_house() {
+        let sent = LiveSent::default();
+        sent.remember("live_1", 5);
+        assert_eq!(sent.time_of("live_1"), Some((5, false)));
+        let Some(long_ago) = Instant::now().checked_sub(REMEMBER_LIVE_FOR + Duration::from_secs(1)) else { return };
+        sent.0.lock().unwrap().1[0].0 = long_ago;
+        assert_eq!(sent.time_of("live_1"), None);
+        assert!(sent.0.lock().unwrap().0.is_empty());
     }
 
     #[test]
