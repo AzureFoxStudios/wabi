@@ -40,7 +40,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
-	import { albumIsGone, uploadFailureText } from './uploadFailure';
+	import { albumIsGone, filesNotSealedText, uploadFailureText } from './uploadFailure';
 	import { NotSent } from '$lib/privacy/photoPlace';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
@@ -868,7 +868,7 @@ import type { MediaAlbum } from '$lib/api';
 		const uploadCurrent = () => operationCurrent() && !stop.signal.aborted;
 		try {
 			const captionEntities = resolveOutgoingPlaceEntities(caption.text);
-			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: activeChannel?.type || 'channel', dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName.trim() || nameForAlbum(submitted.text, submitted.spoiler), albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, onAlbumMade: album => goOnInAlbum(album, submitted.albumName), getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
+			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: roomType, dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName.trim() || nameForAlbum(submitted.text, submitted.spoiler), albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, onAlbumMade: album => goOnInAlbum(album, submitted.albumName), getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
 			if (!operationCurrent()) return;
 			if (stop.signal.aborted) throw new Error('Upload stopped');
 			// The files are on the server and the message is being handed off: nothing is left to stop.
@@ -885,7 +885,8 @@ import type { MediaAlbum } from '$lib/api';
 					accepted: () => transaction.settle(draft => settleComposerUpload(draft, { ...submitted, text: goingWords ?? '' }, !channelForceSpoiler)) });
 				if (!operationCurrent()) return;
 				if (result.reason) {
-					showToast($_('chat_composer.uploaded_not_sent'), 'error');
+					// The chat was sealed after they went up. They wait in the card, and the next press sends them sealed.
+					showToast(result.reason === 'files_stay' ? filesNotSealedText() : $_('chat_composer.uploaded_not_sent'), 'error');
 					return;
 				}
 				// Files chosen meanwhile are waiting in their card: then there is no room to linger.

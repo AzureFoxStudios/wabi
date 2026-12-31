@@ -144,6 +144,24 @@ describe('message E2EE boundary', () => {
 		expect(queued[0].payload.text).toBe('phone message');
 	});
 
+	test('a sealed chat takes no file that lies open, whoever hands it over, and a GIF or an emoji as before', async () => {
+		channels.set([{ id: 'private', type: 'dm' }]);
+		sealed = { wireText: 'wabi-e2ee-v1:opaque', wireType: 'text', wireOptions: { encrypted: true }, epoch: 1 };
+		const open = { fileUrl: '/uploads/lake.png', fileName: 'lake.png', fileSize: 9 };
+		const closed = { ...open, fileUrl: '/uploads/boat.wabi', attachmentEncryption: { epoch: 1, fileId: 'boat' } };
+		for (const options of [open, { files: [open] }, { files: [closed, open] }]) {
+			expect(await sendMessage('private', 'By the lake', 'file', options)).toEqual({ ok: false, reason: 'files_stay' });
+		}
+		expect(emitted).toEqual([]);
+		expect(get(channelMessages).private).toBeUndefined();
+		for (const options of [closed, { files: [closed, closed] }]) expect(await sendMessage('private', 'By the lake', 'file', options)).toMatchObject({ ok: true });
+		expect(await sendMessage('private', '', 'gif', { gifUrl: 'https://gifs.example/wave.gif' })).toMatchObject({ ok: true });
+		expect(await sendMessage('private', ':wave:', 'emoji', { emojiUrl: '/uploads/wave.webp', emojiName: 'wave' })).toMatchObject({ ok: true });
+		// The server can read along there, and the file with it.
+		sealed = null;
+		expect(await sendMessage('private', 'By the lake', 'file', open)).toMatchObject({ ok: true });
+	});
+
 	describe('forwarding', () => {
 		const soup = { id: 'm1', user: 'a', text: 'soup at seven', type: 'text', timestamp: 1 } as any;
 		const recipe = { ...soup, type: 'file', fileUrl: '/uploads/recipe.pdf', fileName: 'recipe.pdf', fileSize: 9 };

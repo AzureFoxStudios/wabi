@@ -23,6 +23,9 @@ export function readableFileRefused(error: unknown): unknown {
 		: error;
 }
 
+/** Files that went up readable for a conversation that is encrypted by now: none of them was sent. */
+export const filesNotSealedText = (): string => encryptionFailureText(new E2eeUnansweredError(null), 'message');
+
 /** The album they were meant for was deleted meanwhile. */
 export const albumIsGone = (error: unknown): boolean => error instanceof MediaAlbumApiError && error.status === 404;
 

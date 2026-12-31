@@ -128,6 +128,18 @@ describe('the colophon never claims encryption that is not happening', () => {
 		expect(encrypt).toContain('if (status.pendingDefault) throw');
 	});
 
+	test('files go up for the kind of room the field is open for, and a kind nobody knows is never taken for a shared channel', () => {
+		const upload = composer.split('\n').find((line) => line.includes('await orchestrateUpload('))!;
+		expect(upload).toContain('channelType: roomType,');
+		// A private chat that is missing in the list of rooms is still one, and an unknown room is asked about.
+		expect([undefined, null].map((stored) => composerChannelType(undefined, stored, true))).toEqual(['dm', 'dm']);
+		expect(composerChannelType(null, null, false)).toBeNull();
+	});
+
+	test('files that went up before the chat was encrypted stay in the card, and the toast says that nothing was sent', () => {
+		expect(composer).toContain("showToast(result.reason === 'files_stay' ? filesNotSealedText() : $_('chat_composer.uploaded_not_sent'), 'error');");
+	});
+
 	test('the composer reads DM status display-only: no enable, rekey or server-readable choice from here', () => {
 		expect(composer).toContain("import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';");
 		expect(composer).not.toMatch(/prepareNewConversationEncryption|turnOnE2ee|rekeyE2ee|chooseServerReadable|enableE2eeRoom|allowServerReadableRoom/);

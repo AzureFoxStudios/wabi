@@ -261,8 +261,9 @@ export async function sendMessage(
 		try {
 			const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options);
 			if (encrypted) {
-				// A sealed chat takes only files that were sealed for it, and these lie open.
-				if (filesFromElsewhere && (options.fileUrl || (options.files as unknown[] | undefined)?.length)) return { ok: false, reason: 'files_stay' };
+				// A sealed chat takes only files that were sealed for it. One that lies open can have gone up a moment before the chat was sealed.
+				const files = [...(options.fileUrl ? [options] : []), ...((options.files as Record<string, unknown>[] | undefined) ?? [])];
+				if (files.some((file) => filesFromElsewhere || !file.attachmentEncryption)) return { ok: false, reason: 'files_stay' };
 				wireText = encrypted.wireText;
 				wireType = encrypted.wireType as MessageType;
 				wireOptions = encrypted.wireOptions;

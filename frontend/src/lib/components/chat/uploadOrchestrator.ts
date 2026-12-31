@@ -4,6 +4,7 @@ import { createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$li
 import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
 import { composerDraftRealm } from '$lib/composerDraftState';
 import { encryptAttachmentForChannel, type E2eeAttachmentMeta } from '$lib/e2ee';
+import { E2eeUnansweredError } from '$lib/e2eeSendFailure';
 import { shouldAttemptE2eeForChannelType } from '$lib/e2eeChannelPolicy';
 import {
 	uploadFileResumable,
@@ -69,7 +70,8 @@ async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: 
 export interface UploadOrchestratorContext {
 	files: File[];
 	channelId: string;
-	channelType: string;
+	/** Null while nobody knows what kind of room it is. Then the server is asked whether files have to be encrypted. */
+	channelType: string | null;
 	dmChannelId: string | undefined;
 	dmOtherDbUserId: number | null;
 	authToken: string | null;
@@ -122,6 +124,9 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 
 	const totalFiles = files.length;
 	let completedFiles = 0;
+	/** The key the last file went up with. Encryption can begin, or its key change, while files are going up. */
+	let keyNow = 0;
+	const older = ({ upload }: Up) => (upload.attachmentEncryption?.epoch ?? 0) < keyNow;
 	const e2eeEligible = shouldAttemptE2eeForChannelType(channelType);
 	const place = JSON.stringify([composerDraftRealm(), channelId, get(photoPlaceOut)]);
 	const progress = (filePct: number) => {
@@ -160,6 +165,9 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				// Video transcode/thumbnail helpers require plaintext and therefore do
 				// not run on operator-blind attachments.
 				videoCompression = undefined;
+			} else if (keyNow) {
+				// It was encrypted a moment ago, so this answer opens no file.
+				throw new FileNotSealedError(new E2eeUnansweredError(null));
 			}
 		}
 		// Up already, but readable or for the keys of before: this message needs it as the chat is now.
@@ -200,12 +208,16 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 	};
 
 	const up: Up[] = [];
-	for (const chosen of files) {
+	const bring = async (at: number) => {
 		assertCurrent();
-		up.push(await bringUp(chosen));
-		completedFiles++;
+		up[at] = await bringUp(files[at]);
+		keyNow = up[at].upload.attachmentEncryption?.epoch ?? 0;
+		completedFiles = up.filter((one) => !older(one)).length;
 		progress(0);
-	}
+	};
+	for (let at = 0; at < files.length; at++) await bring(at);
+	// What went up before that goes up once more: the message takes all of them as the chat is now.
+	for (let at: number; (at = up.findIndex(older)) !== -1;) await bring(at);
 	const tooManyCopies = totalFiles > MOST_SEALED_COPIES && up.some(({ upload }) => upload.attachmentEncryption);
 	const uploadedFiles: UploadedFileRecord[] = up.map(({ upload }) => tooManyCopies ? { ...upload, smallCopy: undefined } : { ...upload });
 

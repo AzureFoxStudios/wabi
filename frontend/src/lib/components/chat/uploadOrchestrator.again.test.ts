@@ -17,6 +17,8 @@ let lost = new Set<string>();
 /** The key the chat uses now; null for a chat the server can read. */
 let epoch: number | null = null;
 let account = 'mira';
+/** What happens in the chat the moment a file has arrived. */
+let then: Record<string, () => void> = {};
 
 class MediaAlbumApiError extends Error { constructor(words: string, readonly status: number) { super(words); } }
 const server = async <T>(what: string, work: () => T): Promise<T> => {
@@ -48,6 +50,7 @@ mock.module('./uploadResumable', () => ({
 	uploadFileResumable: async (file: File) => {
 		if (dead.has(file.name)) throw new TypeError('Failed to fetch');
 		sent.push(file.name);
+		then[file.name]?.();
 		return { fileUrl: `/uploads/${sent.length}-${file.name}`, fileName: file.name, fileSize: file.size };
 	}
 }));
@@ -88,7 +91,7 @@ type Sent = { fileUrl: string; attachmentEncryption?: { epoch: number; fileId: s
 
 beforeEach(() => {
 	files = ['lake.png', 'boat.png', 'pier.png'].map((name) => new File([name], name, { type: 'image/png' }));
-	albums = []; given = 0; sent = []; asked = []; made = []; dead = new Set(); lost = new Set(); epoch = null; account = 'mira';
+	albums = []; given = 0; sent = []; asked = []; made = []; dead = new Set(); lost = new Set(); epoch = null; account = 'mira'; then = {};
 	photoPlaceOut.set(true);
 });
 
@@ -129,6 +132,30 @@ describe('send pressed again after the line broke off', () => {
 		expect(again).toEqual(first);
 		epoch = 2;
 		expect((await press(chat)).options).toMatchObject({ fileUrl: '/uploads/3-lake.png.2', attachmentEncryption: { epoch: 2 } });
+	});
+});
+
+describe('encryption that begins, or gets a new key, while files are going up', () => {
+	const chat = { channelType: 'dm' };
+	const keys = ({ options }: { options: Record<string, unknown> }) => (options.files as Sent[]).map(({ attachmentEncryption }) => attachmentEncryption?.epoch);
+
+	test('the message takes every file as the chat is by then, and only the older ones go up once more', async () => {
+		then = { 'boat.png': () => { epoch = 1; } };
+		const shown: number[] = [];
+		expect(keys(await press({ ...chat, onProgress: (pct: number) => shown.push(pct) }))).toEqual([1, 1, 1]);
+		expect(sent).toEqual(['lake.png', 'boat.png', 'pier.png.1', 'lake.png.1', 'boat.png.1']);
+		expect(Math.max(...shown)).toBe(100);
+		then = { 'boat.png.2': () => { epoch = 3; } };
+		epoch = 2; sent = [];
+		expect(keys(await press(chat))).toEqual([3, 3, 3]);
+		expect(sent).toEqual(['lake.png.2', 'boat.png.2', 'pier.png.3', 'lake.png.3', 'boat.png.3']);
+	});
+
+	test('a chat that was encrypted a moment ago gets no readable file, whatever the server says now', async () => {
+		epoch = 1;
+		then = { 'lake.png.1': () => { epoch = null; } };
+		await expect(press(chat)).rejects.toThrow('not encrypted');
+		expect(sent).toEqual(['lake.png.1']);
 	});
 });
 
