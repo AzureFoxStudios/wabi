@@ -1769,8 +1769,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			hidden (`inert`, `visibility: hidden`), so the project, the open tab and every scroll
 			position are exactly where they were when the person comes back (§8.1).
 		-->
-		<div
-			class="chat-stack"
+		<div class="chat-stack"
 			class:discord-hidden={discordShown}
 			inert={discordShown}
 			aria-hidden={discordShown ? 'true' : undefined}
