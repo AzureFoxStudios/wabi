@@ -293,6 +293,7 @@ async fn send_message(
         let _turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
+        crate::writing_limits::admit_message(&state, auth.user_id, req.content.len()).await?;
         let sender_id = auth.user_id as u64;
         let sender_username = auth.username;
         let message_type = if e2ee { "text".to_string() } else { req.message_type.unwrap_or_else(|| "text".into()) };

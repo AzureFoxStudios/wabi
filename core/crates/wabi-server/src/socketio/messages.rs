@@ -390,6 +390,12 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         }
     }
 
+    let bytes = crate::event_budget::Weight::bytes(&cmd);
+    if let Err(crate::error::AppError::TooMuch { code, message, .. }) = crate::writing_limits::admit_message(&state.app, user_id_num, bytes).await {
+        fail(code, "rejected", message);
+        return;
+    }
+
     let marked = extras.entities_json.clone();
     if is_live {
         message_id = format!("live_{}", uuid::Uuid::new_v4());

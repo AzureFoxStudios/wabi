@@ -854,6 +854,7 @@ async fn store_bot_post(
         // does: a DM deleted at this moment is deleted after they were, not between.
         let turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         require_still_welcome(&state, &auth, &req.channel_id, member).await?;
+        crate::writing_limits::admit_message(&state, auth.user_id, req.content.len()).await?;
         Ok::<_, AppError>((admitted, turn, pictures))
     };
     let (Admitted { credential, retention: retention_guard, place, flag }, turn, (held_pictures, files)) = match admitted.await {

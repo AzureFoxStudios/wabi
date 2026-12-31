@@ -87,3 +87,44 @@ async fn the_latest_messages_of_a_room_take_so_many_bytes_and_the_history_stays_
     let (status, page) = s.get(&format!("/messages/{hall}?limit=50"), s.ben).await;
     assert_eq!(status, StatusCode::OK, "{page}");
 }
+
+#[tokio::test]
+async fn messages_and_changes_to_them_have_an_hour_of_their_own() {
+    const HOUR: usize = 50_000_000;
+    let s = Server::start().await;
+    let hall = hall(&s).await;
+    let mut anna = s.socket(s.anna).await;
+    let mut ben = s.socket(s.ben).await;
+    let (_, first) = send(&mut anna, &hall, json!({})).await;
+    let edit = json!({"channelId": hall, "messageId": first["messageId"], "newText": "changed"});
+    let answers = ["message-edited", "edit-error"];
+    // Whoever writes a great deal: ten thousand messages, and pages of text.
+    s.state.message_budget.write_for_tests(s.anna, 10_000 * 500 + 200 * 60_000);
+    for _ in 0..100 {
+        assert_eq!(send(&mut anna, &hall, json!({"text": "ภ".repeat(20_000)})).await.0, "message-accepted");
+    }
+    // The hour of pages and cards is another one.
+    s.state.writing_budget.write_for_tests(s.anna, HOUR);
+    assert_eq!(send(&mut anna, &hall, json!({})).await.0, "message-accepted");
+
+    s.state.message_budget.write_for_tests(s.anna, HOUR);
+    let (answer, refused) = send(&mut anna, &hall, json!({})).await;
+    assert_eq!((answer.as_str(), &refused["code"], &refused["outcome"]), ("message-error", &json!("too_much_written"), &json!("rejected")));
+    let (answer, refused) = anna.ask("edit-message", edit.clone(), &answers).await;
+    assert_eq!((answer.as_str(), &refused["code"]), ("edit-error", &json!("too_much_written")));
+    let web = json!({"channel_id": hall, "content": "over the web"});
+    let (status, refused) = s.call("POST", "/messages", s.anna, web.clone()).await;
+    assert_eq!((status, &refused["code"]), (StatusCode::TOO_MANY_REQUESTS, &json!("too_much_written")));
+    s.state.message_budget.write_for_tests(s.admin, HOUR);
+    s.state.wdb.add_channel_member(&hall, s.admin, MemberRole::Member).await.unwrap();
+    let mut admin = s.socket(s.admin).await;
+
+    // Nobody else waits, nor do admins, and an hour later it goes on.
+    assert_eq!(send(&mut ben, &hall, json!({})).await.0, "message-accepted");
+    assert_eq!(send(&mut admin, &hall, json!({})).await.0, "message-accepted");
+    s.state.message_budget.pass_an_hour_for_tests();
+    anna.drain().await;
+    assert_eq!(send(&mut anna, &hall, json!({})).await.0, "message-accepted");
+    assert_eq!(anna.ask("edit-message", edit, &answers).await.0, "message-edited");
+    assert_eq!(s.call("POST", "/messages", s.anna, web).await.0, StatusCode::OK);
+}

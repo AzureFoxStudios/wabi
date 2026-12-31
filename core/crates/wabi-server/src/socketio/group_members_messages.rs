@@ -185,6 +185,10 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         }
     }
 
+    if let Err(crate::error::AppError::TooMuch { code, message, .. }) = crate::writing_limits::admit_message(&state.app, my_user_id, new_text.len()).await {
+        let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": code, "error": message }));
+        return;
+    }
     // Saved first: the copy in memory and what the room is told follow what is
     // stored. A Live message is only in memory, and the store lets it pass.
     if let Err(error) = state.app.wdb.edit_message(&message_id, my_user_id as u64, &new_text).await {

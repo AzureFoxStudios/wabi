@@ -59,7 +59,16 @@ async fn files_leave_room_on_the_disk() {
     // People write on.
     let hall = s.state.wdb.create_channel("hall", ChannelKind::Text, s.owner, false).await.unwrap();
     s.state.wdb.add_channel_member(&hall, s.anna, MemberRole::Member).await.unwrap();
-    s.say(&hall, s.anna, "hello").await;
+    let mut anna = s.socket(s.anna).await;
+    let mut send = async |more: Value| {
+        let mut message = json!({"channelId": hall, "clientMessageId": uuid::Uuid::new_v4(), "text": "ภ".repeat(5_000)});
+        message.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let (answer, told) = anna.ask("message", message, &["message-accepted", "message-error"]).await;
+        (answer, told["code"].clone())
+    };
+    assert_eq!(send(json!({})).await.0, "message-accepted");
+    let files = vec![json!({"fileUrl": format!("https://example.com/{}", "a".repeat(80)), "fileName": "a"}); 500];
+    assert_eq!(send(json!({"files": files})).await, ("message-error".into(), json!("server_full")));
 
     // Somebody makes room: the upload goes on where it was.
     reserve_for_tests(0);

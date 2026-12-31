@@ -38,9 +38,13 @@ const MAX_SETTINGS_BYTES: usize = 256 * 1024;
 const SETTINGS_BYTES_AN_HOUR: usize = 50_000_000;
 /// Name, picture, bio and status of an account are one record, and each has a longest length.
 const PROFILE_BYTES: usize = 5_000;
+/// Messages and changes to them, in all rooms together: a hundred thousand short ones.
+const MESSAGE_BYTES_AN_HOUR: usize = 50_000_000;
+/// A message above this leaves room on the disk for shorter ones.
+const LARGE_MESSAGE: usize = 128 * 1024;
 /// What a save counts at least: a record is more than its words. So 2,000 saves an hour.
 const LEAST_BYTES: usize = 10_000;
-/// A picture in an album or a signal in a call keeps no old versions, and somebody adds hundreds at once.
+/// A message, a picture in an album or a signal in a call keeps no old versions, and somebody adds hundreds at once.
 const LEAST_BYTES_OF_AN_ENTRY: usize = 500;
 
 const LONG_TITLE: AppError = too_long("title_too_long", "A title, address or tag can have at most 300 characters");
@@ -184,6 +188,19 @@ async fn admit_personal(state: &AppState, account: i64, bytes: usize) -> Result<
         return Err(ENOUGH);
     }
     Ok(crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await?)
+}
+
+/// Ask right before a message or a change to one is stored. A refusal is always `TooMuch`.
+pub async fn admit_message(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    if bytes > LARGE_MESSAGE {
+        crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await
+            .map_err(|_| crate::upload_limits::NO_ROOM)?;
+    }
+    if state.is_admin(account).await || state.message_budget.take(account as u64, bytes.max(LEAST_BYTES_OF_AN_ENTRY), MESSAGE_BYTES_AN_HOUR, Instant::now()) {
+        Ok(())
+    } else {
+        Err(ENOUGH)
+    }
 }
 
 /// Count what was only known once it was stored. The next write of this account may be refused for it.
