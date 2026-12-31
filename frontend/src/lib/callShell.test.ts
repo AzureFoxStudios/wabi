@@ -11,6 +11,7 @@ import {
 	peopleCountLabel,
 	recordingReadout,
 	sessionConnectionState,
+	shownConnectionState,
 	stampColumns,
 	visibleStamps,
 	voiceStateWord,
@@ -70,6 +71,27 @@ describe('call header words', () => {
 		expect(connectionWords(sessionConnectionState('failed'))).toBe('Connection failed');
 		expect(connectionWords(sessionConnectionState('connected'))).toBeNull();
 		expect(connectionWords(sessionConnectionState(null))).toBeNull();
+	});
+
+	test('a group over the server says how that goes, whatever becomes of the direct connections in it', () => {
+		const group = (lifecycle: 'joining' | 'connected' | 'reconnecting', transport: 'wabidb' | 'sfu' | 'p2p' | null) =>
+			({ kind: 'group', lifecycle, transport }) as const;
+		for (const direct of ['signaling', 'connecting', 'failed', 'disconnected'] as const) {
+			expect(shownConnectionState(group('connected', 'wabidb'), direct, true)).toBe('connected');
+			expect(shownConnectionState(group('connected', 'sfu'), direct, true)).toBe('connected');
+			// Direct connections only, or no way yet: then theirs is the state of the call.
+			expect(shownConnectionState(group('connected', 'p2p'), direct, true)).toBe(direct);
+			expect(shownConnectionState(group('joining', null), direct, true)).toBe(direct);
+		}
+		// One that stands doesn't hide that the way through the server is gone.
+		expect(shownConnectionState(group('reconnecting', 'wabidb'), 'connected', true)).toBe('reconnecting');
+	});
+
+	test('a private call, and a room one speaks in, go by the shared state; a room one only hears by its own', () => {
+		expect(shownConnectionState({ kind: 'direct', lifecycle: 'connected', transport: 'wabidb' }, 'reconnecting', true)).toBe('reconnecting');
+		expect(shownConnectionState({ kind: 'channel', lifecycle: 'connected', transport: 'wabidb' }, 'reconnecting', true)).toBe('reconnecting');
+		expect(shownConnectionState({ kind: 'channel', lifecycle: 'joining', transport: null }, 'idle', false)).toBe('connecting');
+		expect(shownConnectionState(null, 'connecting', true)).toBe('connecting');
 	});
 
 	test('recording readout is the same words for everyone, with the time for the recorder', () => {
