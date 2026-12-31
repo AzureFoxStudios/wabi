@@ -22,10 +22,11 @@ import { getScreenShareQualityProfile } from './mediaRuntime';
 import { prefetchTurnCredentials } from './turnConfig';
 // Keep transport selection before the display picker, within user activation.
 import { wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource } from './callingWabidb';
+import { hasWebCodecs } from './wabidbVideoLane';
+import { isWebKitGtk } from './mediaCapabilities';
 import { groupMembership } from './groupAccess';
-import { isTauriRuntime } from './tauri-platform';
 import { showToast } from './toast';
-import { requestScreenShareAdmission } from './screenShareAdmission';
+import { requestScreenShareAdmission, ScreenShareRefused } from './screenShareAdmission';
 import {
 	getConnectionKey,
 	queueIceCandidate as queuePendingIceCandidate,
@@ -93,12 +94,27 @@ function wireScope(scope: CallMediaScope) {
 	return { channelId: scope.channelId, membershipRevision: scope.channelId ? groupMembership.revision(scope.channelId) : undefined };
 }
 
+/** The server says no. When a rule of the room is the reason, it comes along. */
+function refusedWords(channelId: string | undefined): string {
+	const t = get(_), rule = channelId ? voiceRestrictionText(channelId, getVoiceAdmission(channelId), t) : '';
+	return rule ? `${t('calls.share_refused')} ${rule}` : t('calls.share_refused');
+}
+
+/** Why no screen is shared, for the person who wanted to. */
+function whyNotShared({ room, scope }: ShareOwner, stream: MediaStream | null, error: unknown): string {
+	if (error instanceof ScreenShareRefused) return refusedWords(scope.channelId);
+	if (stream || room) return get(_)('calls.share_failed'); // LiveKit picks and sends in one step: it may be either
+	// The Linux app's engine says "Invalid constraint" on a desktop where apps cannot share a screen (Mint), and the very
+	// same when somebody closes the picker of a desktop where they can. So the words fit both.
+	return get(_)(isWebKitGtk() ? 'calls.share_linux_app' : 'calls.share_no_picture');
+}
+
 export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 	if (shareOwner && ownerCurrent(shareOwner)) return shareOwner.promise;
 	const { captureScope } = requireDeps();
 	const scope = captureScope();
 	if (!canScreenShare()) {
-		showToast(get(_)('calls.share_not_here'), 'warning');
+		showToast(get(_)(globalThis.isSecureContext ? 'calls.share_not_here' : 'calls.share_not_on_http'), 'warning');
 		return Promise.resolve(null);
 	}
 	if (!socket.connected || !scope?.current()) return Promise.resolve(null);
@@ -106,7 +122,7 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 	// all. Refuse before the picker instead of opening a direct connection.
 	if (!scope.channelId && scope.peerUserId && !wabidbVideoTransportLive(scope.peerUserId) &&
 		!requireDeps().directAllowed(scope.peerUserId)) {
-		showToast(get(_)('calls.share_not_this_way'), 'warning');
+		showToast(get(_)(hasWebCodecs() ? 'calls.share_not_yet' : 'calls.share_not_this_way'), 'warning');
 		return Promise.resolve(null);
 	}
 	if (shareOwner) stopOwnedShare(shareOwner, true);
@@ -164,12 +180,10 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 			const report = shareOwner === owner && owner.scope.current();
 			stream?.getTracks().forEach(track => track.stop());
 			if (shareOwner === owner) stopOwnedShare(owner, false);
-			// Closing the picker is an answer and needs no words. Any other error before there was a picture means that the
-			// computer did not let us: on a desktop where apps cannot share a screen the Linux app hears "Invalid constraint".
-			if (!(error instanceof DOMException && ['AbortError', 'NotAllowedError'].includes(error.name))) {
+			// Closing the picker is an answer and needs no words, nor does a share that we gave up ourselves.
+			if (!(error instanceof DOMException && (error.name === 'NotAllowedError' || (stream && error.name === 'AbortError')))) {
 				console.error('[screenshare] Could not start:', error);
-				const why = stream ? 'share_failed' : isTauriRuntime() ? 'share_app_refused' : 'share_no_picture';
-				if (report) showToast(get(_)(`calls.${why}`), 'warning');
+				if (report) showToast(whyNotShared(owner, stream, error), 'warning');
 			}
 			return null;
 		}
@@ -222,8 +236,7 @@ export function rejectScreenShare(requestId: string): void {
 	if (shareOwner?.id === requestId) {
 		const channelId = shareOwner.scope.channelId;
 		stopOwnedShare(shareOwner, false);
-		const why = channelId ? voiceRestrictionText(channelId, getVoiceAdmission(channelId), get(_)) : '';
-		showToast(why || get(_)('calls.share_call_gone'), 'warning');
+		showToast(refusedWords(channelId), 'warning');
 	}
 }
 

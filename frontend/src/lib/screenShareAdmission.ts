@@ -3,6 +3,9 @@ import type { Socket } from 'socket.io-client';
 type ShareSocket = Pick<Socket, 'id' | 'connected' | 'on' | 'off' | 'emit'>;
 type Request = { requestId: string; channelId?: string; targetUserId?: string; membershipRevision?: string };
 
+/** The server said no, as opposed to no answer. */
+export class ScreenShareRefused extends Error {}
+
 /** Capture is local until the server confirms the exact call audience. */
 export function requestScreenShareAdmission(socket: ShareSocket, data: Request, signal: AbortSignal, timeoutMs = 10_000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -22,7 +25,7 @@ export function requestScreenShareAdmission(socket: ShareSocket, data: Request, 
       finish((reply.channelId ?? undefined) === data.channelId && Array.isArray(reply.targets)
         ? undefined : new Error('Invalid screen share admission reply'));
     };
-    const denied = (reply: any) => { if (matches(reply)) finish(new Error(reply.error || 'Screen share denied')); };
+    const denied = (reply: any) => { if (matches(reply)) finish(new ScreenShareRefused(reply.error || 'Screen share denied')); };
     const disconnected = () => finish(new Error('Disconnected during screen share admission'));
     const aborted = () => finish(new DOMException('Screen share cancelled', 'AbortError'));
     const timer = setTimeout(() => finish(new Error('Screen share admission timed out')), timeoutMs);
