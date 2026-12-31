@@ -83,6 +83,7 @@ const server = {
 	/** Somebody else's change. */
 	write(key: string, value: string) { server.doc.getMap('data').set(key, value); server.meta.revision++; },
 	async fetch(url: string, init: { body: string; keepalive?: boolean }) {
+		if (url.endsWith('/capabilities')) return { ok: true, status: 200, headers: { get: () => null }, body: null, text: async () => '{"textCounts":"characters"}' };
 		const { id, kind, mode, vector, update, generation, publish, baseSequence } = JSON.parse(init.body), { meta } = server;
 		const answer = (status: number, value: unknown) => ({ ok: status < 400, status, headers: { get: () => null }, body: null, text: async () => JSON.stringify(value) });
 		if (url.endsWith('/artifacts')) Object.assign(meta, { id, kind, mode });
@@ -414,6 +415,27 @@ describe('a line that comes and goes', () => {
 		expect(onServer()).toEqual({ rest: 'mine' });
 		expect(state()).toMatchObject({ trouble: null, waiting: null });
 		expect(sizes.at(-1)).toBeLessThan(20_000);
+	});
+	test('a server that takes a whole file at once gets a refused pile at once', async () => {
+		await shared();
+		const sizes: number[] = [];
+		await over(async (url, init) => {
+			if (!init.body) return server.fetch(url, init);
+			const { update } = JSON.parse(init.body), after = new Y.Doc();
+			if (update) { sizes.push(init.body.length); Y.applyUpdate(after, Y.encodeStateAsUpdate(server.doc)); Y.applyUpdate(after, from64(update)); }
+			// Only the last one makes it right.
+			server.refuses = update && !after.getMap('data').has('k29') ? 400 : 0;
+			return server.fetch(url, init);
+		}, async () => {
+			server.answers = -1;
+			for (let index = 0; index < 30; index++) type(`k${index}`, 'x'.repeat(90_000));
+			await clock.pass(1000);
+			server.answers = 0;
+			await clock.pass(6000);
+		});
+		expect(Object.keys(onServer())).toHaveLength(30);
+		expect(state()).toMatchObject({ trouble: null, waiting: null });
+		expect(sizes.at(-1)).toBeGreaterThan(3_000_000);
 	});
 	test('"Redo" of a large paste, and sharing again, go out in pieces too', async () => {
 		await shared();

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { calculate, cellKey, columnIndex, literal, parseFormula, FormulaError, FORMULA_FUNCTIONS, type CellVersion, type Scalar, type WorkbookSnapshot } from './formula';
+import { calculate } from './calculate';
+import { cellKey, columnIndex, literal, parseFormula, FormulaError, FORMULA_FUNCTIONS, type CellVersion, type Scalar, type WorkbookSnapshot } from './formula';
 import { FUNCTION_CATALOG } from './functionCatalog';
 import { dateToSerial, serialToDate, formatText, wildcardMatch } from './formulaFunctions';
 import { initialize, orderedSheets, axes, setCell, snapshot } from './model';
@@ -174,6 +175,13 @@ describe('math', () => {
 		expect(f('STDEV(5)')).toBe('#DIV/0!');
 		expect(f('STDEV(A1:A3)', { A1: '1', A2: '3', A3: 'x' })).toBeCloseTo(1.414213562, 8);
 	});
+	test('COUNTIF with a pattern and LARGE in every row of a long list', () => {
+		const rows = 5000, cells: Record<string, string> = {};
+		for (let i = 0; i < rows; i++) Object.assign(cells, { [`A${i + 1}`]: `Name ${i}`, [`B${i + 1}`]: String((i * 7919) % rows), [`C${i + 1}`]: `=COUNTIF(A$1:A$${rows},"name 1*")`, [`D${i + 1}`]: `=LARGE(B$1:B$${rows},${i + 1})` });
+		const { values, errors } = calculate(book(cells, rows));
+		expect(errors).toEqual({});
+		expect([values['s1/r0|c2'], values[`s1/r${rows - 1}|c2`], values['s1/r0|c3'], values[`s1/r${rows - 1}|c3`]]).toEqual([1111, 1111, rows - 1, 0]);
+	}, 30000);
 	test('LARGE and SMALL', () => {
 		const d = { A1: '10', A2: '30', A3: '20', A4: 'x' };
 		expect(f('LARGE(A1:A4,1)', d)).toBe(30);
@@ -201,7 +209,8 @@ describe('conditional aggregation', () => {
 		expect(f('AVERAGEIF(A1:A4,"x",B1:B4)', d)).toBe(20); // the text "n/a" is ignored
 		expect(f('AVERAGEIF(C1:C4,">1")', d)).toBe(2);
 		expect(f('AVERAGEIF(A1:A4,"z",B1:B4)', d)).toBe('#DIV/0!');
-		expect(f('AVERAGEIF(A1:A4,"x",B1:B3)', d)).toBe('#VALUE!');
+		// The second range starts where it says and is as large as the first.
+		expect(f('AVERAGEIF(A1:A4,"x",B1:B3)', d)).toBe(20);
 	});
 	test('SUMIFS and COUNTIFS need every criterion, over two ranges', () => {
 		expect(f('SUMIFS(B1:B4,A1:A4,"x",C1:C4,2)', d)).toBe(30);
@@ -217,10 +226,9 @@ describe('conditional aggregation', () => {
 		expect(f('MINIFS(B1:B4,A1:A4,"x")', d)).toBe(10);
 		expect(f('MAXIFS(B1:B4,A1:A4,"q")', d)).toBe(0);
 	});
-	test('numeric criteria over a text cell stay an explicit error, exactly like COUNTIF', () => {
-		// Known gap against Excel (which skips text): the shared criterion rule raises #VALUE!.
-		expect(f('COUNTIF(B1:B4,">5")', d)).toBe('#VALUE!');
-		expect(f('COUNTIFS(B1:B4,">5")', d)).toBe('#VALUE!');
+	test('a text cell among the numbers is passed over', () => {
+		expect(f('COUNTIF(B1:B4,">5")', d)).toBe(3);
+		expect(f('COUNTIFS(B1:B4,">5")', d)).toBe(3);
 		expect(f('COUNTIFS(B1:B3,">5")', d)).toBe(3);
 	});
 });
@@ -545,16 +553,12 @@ describe('existing behavior is unchanged', () => {
 		expect(f('COUNTIF(A1:B2,">1")', d)).toBe(3);
 		expect(f('A1:B2')).toBe('#VALUE!');
 	});
-	test('the operation budget still bounds the new functions', () => {
+	test('three thousand look-ups in three thousand rows', () => {
 		const cells: Record<string, string> = {};
 		for (let i = 1; i <= 3000; i++) { cells[`A${i}`] = String(i); cells[`B${i}`] = '=MATCH(A' + i + ',$A$1:$A$3000,0)'; }
 		const result = calculate(book(cells, 3001));
-		expect(Object.values(result.errors)).toContain('#LIMIT!'); // 3000 scans of 3000 cells is over budget
-		expect(Object.values(result.errors).every((code) => code === '#LIMIT!')).toBe(true);
-		const small: Record<string, string> = {};
-		for (let i = 1; i <= 100; i++) { small[`A${i}`] = String(i); small[`B${i}`] = `=MATCH(A${i},$A$1:$A$100,0)`; }
-		const ok = calculate(book(small, 101));
-		expect(ok.errors).toEqual({});
+		expect(result.errors).toEqual({});
+		expect(result.values[`s1/${cellKey('r2999', 'c1')}`]).toBe(3000);
 	});
 });
 

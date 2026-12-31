@@ -19,7 +19,7 @@ export type Takes = ReadonlySet<string> | null;
 /** Thrown before anything is changed. SheetsGrid and SheetsWorkspace say it in words. */
 export class NotTaken extends Error {
     /** `answered`: the server has said what it takes, so asking again won't help. `name`: the function, or where a long formula is. */
-    constructor(readonly what: SheetRule | 'long', readonly answered: boolean, readonly name = '') { super(`Not for this shared spreadsheet: ${what} ${name}`.trim()); }
+    constructor(readonly what: SheetRule | 'long' | 'full', readonly answered: boolean, readonly name = '') { super(`Not for this shared spreadsheet: ${what} ${name}`.trim()); }
 }
 /** What isn't a function goes by a name from the language files. */
 export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
@@ -29,6 +29,31 @@ export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
 const shared = new WeakMap<Y.Map<unknown>, Takes>();
 /** From now on only what the server takes goes into this workbook. */
 export function limitTo(data: Y.Map<unknown>, takes: Takes): void { shared.set(data, takes); }
+export function limitLike(data: Y.Map<unknown>, other: Y.Map<unknown>): void { if (shared.has(other)) shared.set(data, shared.get(other)!); }
+/** The server takes 12 MB and 300,000 values, the history included (`walk` in workspace_crdt.rs). Some room is left to go on writing. */
+const MOST_VALUES = 295_000, MOST_BYTES = 11 * 1024 * 1024;
+const roomy = new WeakSet<Y.Map<unknown>>();
+/**
+ * For a change that was tried out on a copy. The copy weighs what the server gets. The workbook on this device weighs
+ * more, with everything Undo and Redo hold on to, and asking it again could stop the change halfway.
+ */
+export function withRoom(data: Y.Map<unknown>, change: () => void): void { roomy.add(data); try { change(); } finally { roomy.delete(data); } }
+/** Asked before anything is written into a shared spreadsheet; `more`: what is about to go in. */
+export function admitRoom(data: Y.Map<unknown>, more: unknown = null): void {
+    if (!shared.has(data) || roomy.has(data)) return;
+    let count = 0, letters = 0, traces = 0;
+    const walk = (value: unknown): void => {
+        count++;
+        if (typeof value === 'string') letters += value.length;
+        else if (typeof value === 'object' && value !== null) for (const inner of Object.values(value)) walk(inner);
+    };
+    walk(more);
+    walk(data.toJSON());
+    // What was changed or taken back leaves a trace each time, and an order kept for everybody one for every row.
+    for (const pieces of data.doc!.store.clients.values()) traces += pieces.length;
+    // A letter takes up to three bytes, and every value its name. Only near the end is it worth writing the file to weigh it.
+    if (count > MOST_VALUES || (letters * 3 + count * 24 + traces * 16 > MOST_BYTES && Y.encodeStateAsUpdate(data.doc!).byteLength + JSON.stringify(more).length > MOST_BYTES)) throw new NotTaken('full', true);
+}
 
 function need(data: Y.Map<unknown>, rule: SheetRule, name = ''): void {
     if (!shared.has(data)) return;
@@ -109,7 +134,18 @@ export function dropIdleStyles(data: Y.Map<unknown>, takes: Takes, origin: unkno
 /** Where a row or column lies in the sheet's own order; a removed one keeps its place. */
 export type Places = (kind: 'rows' | 'columns', id: string) => number | undefined;
 export const placesIn = (sheet: Y.Map<unknown>): Places => (kind, id) => (sheet.get(kind) as Y.Map<Axis>).get(id)?.position;
-type Corners = Pick<CfRule, 'r0' | 'r1' | 'c0' | 'c1'>;
+export type Corners = Pick<CfRule, 'r0' | 'r1' | 'c0' | 'c1'>;
+/** Which rows and columns lie between a rule's corners, also after one of the corners was removed. */
+export function coveredBy(places: Places, rule: Corners): (kind: 'rows' | 'columns', id: string) => boolean {
+    const between = (kind: 'rows' | 'columns', from: string, to: string) => {
+        const before = (a: string, b: string) => { const x = places(kind, a)!, y = places(kind, b)!; return x < y || (x === y && a <= b); };
+        if (places(kind, from) === undefined || places(kind, to) === undefined) return () => false;
+        const [first, last] = before(from, to) ? [from, to] : [to, from];
+        return (id: string) => places(kind, id) !== undefined && before(first, id) && before(id, last);
+    };
+    const inside = { rows: between('rows', rule.r0, rule.r1), columns: between('columns', rule.c0, rule.c1) };
+    return (kind, id) => inside[kind](id);
+}
 type Cells = Pick<ProtectedRange, 'rows' | 'columns'>;
 /** What is left of a protected range: a removed row or column has nothing to hide any more. */
 export function whatIsLeft(sheet: Y.Map<unknown>, range: Cells): Cells {
@@ -123,12 +159,6 @@ export function whatIsLeft(sheet: Y.Map<unknown>, range: Cells): Cells {
  * in somebody's sorted view, and every range for itself.
  */
 export function protectedUnder(places: Places, rule: Corners, range: Cells): string {
-    const covered = (kind: 'rows' | 'columns', from: string, to: string, ids: string[]) => {
-        const before = (a: string, b: string) => { const x = places(kind, a)!, y = places(kind, b)!; return x < y || (x === y && a <= b); };
-        if (places(kind, from) === undefined || places(kind, to) === undefined) return '';
-        const [first, last] = before(from, to) ? [from, to] : [to, from];
-        return ids.filter((id) => places(kind, id) !== undefined && before(first, id) && before(id, last)).join();
-    };
-    const rows = covered('rows', rule.r0, rule.r1, range.rows), columns = covered('columns', rule.c0, rule.c1, range.columns);
+    const covers = coveredBy(places, rule), rows = range.rows.filter((id) => covers('rows', id)).join(), columns = range.columns.filter((id) => covers('columns', id)).join();
     return rows && columns && `${rows}|${columns}`;
 }

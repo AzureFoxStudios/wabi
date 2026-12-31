@@ -1550,11 +1550,30 @@
       "share_long": "A formula in {cell} is or was too long for a shared spreadsheet. Shorten it, download the spreadsheet as XLSX, open that file here and share that one.",
       "rule_protected": "Part of this range is protected. Only the owner can color it.",
       "order_protected": "This order would move protected cells into or out of a colored range. Only the owner can apply it.",
-      "restore_protected": "This sheet has protected cells. Only the owner can bring it back."
+      "restore_protected": "This sheet has protected cells. Only the owner can bring it back.",
+      "rows_apart": "In the sheet’s own order these rows lie too far apart for one formula. Show the sheet in its own order, then pick them.",
+      "removed_range": "removed rows or columns",
+      "empty_cell": "Empty",
+      "rule_rows_apart": "With this sorting or filter, the selected rows lie apart in the sheet, and rows you didn’t pick would be colored too. Show the sheet in its own order first.",
+      "cut_protected": "These cells come from a protected range. Only the owner can move them.",
+      "protected_formula": "A protected formula would change with this. Only the owner can do it.",
+      "move_apart": "A formula uses these cells as one block. In a sorted or filtered view they would land in another arrangement. Show the sheet in its own order first.",
+      "cut_conflict": "Two people wrote in one of these cells at once. Choose which entry stays, then cut it.",
+      "too_large": "This shared spreadsheet is full: with everything ever changed in it, it would get too large for its server. Nothing was changed. Save it as an Excel file and open that to go on.",
+      "formula_too_long": "The formula in {cell} would get too long with this. Nothing was changed.",
+      "formula_open": "Two people wrote different formulas in {cell} at once. Choose which one stays there first.",
+      "order_apart_title": "Apply this order to everyone?",
+      "order_apart": "{count, plural, one {The formula in {cells} covers rows that will lie apart. It will then count other rows.} other {# formulas cover rows that will lie apart: {cells}. They will then count other rows.}}",
+      "order_apart_yes": "Apply the order",
+      "move_twice": "The formula in {cell} uses the cells you cut and also the place you are pasting into, so it could count them twice. Copy the cells instead, then delete the old ones.",
+      "other_results": "{count, plural, one {{cells} shows another result now, because you moved cells.} other {{cells} show other results now, because you moved cells.}}",
+      "other_results_text": "{count, plural, one {It counts} other {They count}} more or less than before. If you didn’t mean that, undo the move."
     },
     "present": {
       "private_notes": "Private notes · this device",
-      "only_you_marks": "Only you see these marks"
+      "only_you_marks": "Only you see these marks",
+      "removed": "Removed slides",
+      "bring_back": "Bring back “{title}”"
     },
     "share": {
       "add_people": "Add people by name",
@@ -1616,6 +1635,16 @@
       "unpublished": "Saved on this device. The others see it when you press “{button}”.",
       "unsent": "Saved on this device. It hasn’t reached the server yet.",
       "publish": "Publish revision"
+    },
+    "limits": {
+      "full": "No more fits here. The limit is {max, number} characters.",
+      "here": "{over, plural, one {# character} other {# characters}} too many for this server. Until this is shorter, nobody else sees your changes.",
+      "slide": "The {part, select, title {title} other {text}} of slide {number} is {over, plural, one {# character} other {# characters}} too long for this server. Shorten it, and everything goes out.",
+      "slide_import": "This presentation can’t be opened. The {part, select, title {title} other {text}} of slide {number} is {over, plural, one {# character} other {# characters}} too long.",
+      "document": "This document is {over, plural, one {# character} other {# characters}} too long for this server. Shorten it, and everything goes out.",
+      "document_import": "This text is too long for one document: it has {count, number} characters, and {max, number} fit. Split it into smaller files.",
+      "wording": "The wording you suggest is {over, plural, one {# character} other {# characters}} too long.",
+      "wordings": "This document holds as many suggested wordings as fit. Write a comment instead, or make a private copy and change that."
     }
   },
   "rail": {

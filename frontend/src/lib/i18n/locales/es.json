@@ -1550,11 +1550,30 @@
       "share_long": "Una fórmula de {cell} es o fue demasiado larga para una hoja de cálculo compartida. Acórtala, descarga la hoja de cálculo como XLSX, abre ese archivo aquí y comparte esa.",
       "rule_protected": "Parte de este rango está protegida. Solo el propietario puede darle color.",
       "order_protected": "Este orden metería celdas protegidas en un rango con color o las sacaría de él. Solo el propietario puede aplicarlo.",
-      "restore_protected": "Esta hoja tiene celdas protegidas. Solo el propietario puede recuperarla."
+      "restore_protected": "Esta hoja tiene celdas protegidas. Solo el propietario puede recuperarla.",
+      "rows_apart": "En el orden propio de la hoja, estas filas están demasiado separadas para una sola fórmula. Muestra la hoja en su propio orden y vuelve a elegirlas.",
+      "removed_range": "filas o columnas eliminadas",
+      "empty_cell": "Vacía",
+      "rule_rows_apart": "Con este orden o filtro, las filas elegidas están separadas en la hoja y también se colorearían filas que no elegiste. Muestra primero la hoja en su propio orden.",
+      "cut_protected": "Estas celdas vienen de un rango protegido. Solo el propietario puede moverlas.",
+      "protected_formula": "Con esto cambiaría una fórmula protegida. Solo el propietario puede hacerlo.",
+      "move_apart": "Una fórmula usa estas celdas como un solo bloque. Con este orden o filtro quedarían colocadas de otra manera. Muestra primero la hoja en su propio orden.",
+      "cut_conflict": "Dos personas escribieron a la vez en una de estas celdas. Elige qué entrada se queda y luego córtala.",
+      "too_large": "Esta hoja de cálculo compartida está llena: con todo su historial de cambios sería demasiado grande para su servidor. No se cambió nada. Guárdala como archivo de Excel y ábrelo para seguir.",
+      "formula_too_long": "Con esto la fórmula de {cell} sería demasiado larga. No se cambió nada.",
+      "formula_open": "Dos personas escribieron a la vez fórmulas distintas en {cell}. Elige primero cuál se queda.",
+      "order_apart_title": "¿Aplicar este orden para todos?",
+      "order_apart": "{count, plural, one {La fórmula de {cells} abarca filas que quedarán separadas. Después contará otras filas.} other {# fórmulas abarcan filas que quedarán separadas: {cells}. Después contarán otras filas.}}",
+      "order_apart_yes": "Aplicar el orden",
+      "move_twice": "La fórmula de {cell} usa las celdas que cortaste y también el lugar donde las pegas, así que podría contarlas dos veces. Mejor copia las celdas y luego borra las antiguas.",
+      "other_results": "{count, plural, one {{cells} muestra ahora otro resultado porque moviste celdas.} other {{cells} muestran ahora otros resultados porque moviste celdas.}}",
+      "other_results_text": "{count, plural, one {Cuenta} other {Cuentan}} más o menos que antes. Si no era tu intención, deshaz el movimiento."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",
-      "only_you_marks": "Solo tú ves estas marcas"
+      "only_you_marks": "Solo tú ves estas marcas",
+      "removed": "Diapositivas eliminadas",
+      "bring_back": "Recuperar «{title}»"
     },
     "share": {
       "add_people": "Agregar personas por nombre",
@@ -1616,6 +1635,16 @@
       "unpublished": "Guardado en este dispositivo. Los demás lo verán cuando pulses «{button}».",
       "unsent": "Guardado en este dispositivo. Aún no ha llegado al servidor.",
       "publish": "Publicar revisión"
+    },
+    "limits": {
+      "full": "Aquí no cabe más. El límite es de {max, number} caracteres.",
+      "here": "{over, plural, one {Sobra # carácter} other {Sobran # caracteres}} para este servidor. Hasta que lo acortes, nadie más ve tus cambios.",
+      "slide": "{part, select, title {Al título} other {Al texto}} de la diapositiva {number} {over, plural, one {le sobra # carácter} other {le sobran # caracteres}} para este servidor. Acórtalo y saldrá todo.",
+      "slide_import": "No se puede abrir esta presentación. {part, select, title {Al título} other {Al texto}} de la diapositiva {number} {over, plural, one {le sobra # carácter} other {le sobran # caracteres}}.",
+      "document": "A este documento {over, plural, one {le sobra # carácter} other {le sobran # caracteres}} para este servidor. Acórtalo y saldrá todo.",
+      "document_import": "Este texto es demasiado largo para un solo documento: tiene {count, number} caracteres y caben {max, number}. Divídelo en archivos más pequeños.",
+      "wording": "Al texto que propones {over, plural, one {le sobra # carácter} other {le sobran # caracteres}}.",
+      "wordings": "En este documento ya no caben más propuestas de texto. Escribe un comentario o haz una copia privada y cámbiala."
     }
   },
   "rail": {

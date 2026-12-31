@@ -19,6 +19,7 @@
 	import { workspaceLink, openWorkspace, WorkspaceError, type Role, type Review } from './bridge';
 	import { ArtifactSession, download, editText, makePrivateCopy, type PrivateDraft } from './session';
 	import { describeAnchor, linkAnchor } from './anchors';
+	import { askCounts, bytes, DOCUMENT_TEXT, SUGGESTED_WORDINGS, tooMany } from './textLimits';
 	import { setWorkspaceAddonEnabled } from './addonState';
 	import { compactStatus } from './officeStatus';
 	import { officeKeyAction, keyTarget } from './officeKeys';
@@ -46,6 +47,7 @@
 		onanchor,
 		oncopy,
 		beforeshare,
+		cause = null,
 		modes = null,
 		exports = [],
 		actions = [],
@@ -60,6 +62,8 @@
 		oncopy?: (copy: ArtifactSession) => void | Promise<void>;
 		/** Why this file can't be shared yet, in one sentence; null when nothing stands in the way. */
 		beforeshare?: () => Promise<string | null>;
+		/** What in this file its server refuses, when the tool knows it: one sentence that names the place. */
+		cause?: string | null;
 		/** The tool's mode segment for row A (Documents: Write | Read). */
 		modes?: OfficeHeaderModes | null;
 		/** Tool exports for the ⋯ Export group, each with its format truth as the hint. */
@@ -236,6 +240,11 @@
 		comment = ''; proposal = ''; suggestion = false; reviewAnchor = null; replyTo = null;
 	}
 	async function addReview() {
+		if (suggestion && bytes(proposal) > DOCUMENT_TEXT) {
+			const over = tooMany(proposal, DOCUMENT_TEXT, await askCounts(session.scope));
+			if (over) throw new Error($_('office.limits.wording', { values: { over } }));
+		}
+		if (suggestion && $sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Error($_('office.limits.wordings'));
 		await session.flush();
 		await session.review({ action: 'add', id: reviewId, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: suggestionBase } : {}) });
 		session.stageDraft(draftId, null);
@@ -416,7 +425,7 @@
 <section class="wabi-workspace" aria-label={`${toolName} editor`} bind:this={root}>
 	{#if error || trouble}
 		<Notice class="workspace-notice" tone={!error && trouble === 'later' ? 'warn' : 'danger'} title={error || troubleTitle} error={error ? undefined : $sessionState.error}
-			text={error ? $_('office.trouble.kept') : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
+			text={error ? $_('office.trouble.kept') : trouble === 'refused' && cause ? cause : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
 			{#snippet actions()}
 				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>{$_('common.retry')}</button>
 				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>{$_('office.trouble.export')}</button>

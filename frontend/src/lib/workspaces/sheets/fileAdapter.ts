@@ -1,6 +1,8 @@
 import type { CellObject, WorkSheet } from 'xlsx';
 import { zipLimits } from '../zipLimits';
-import { calculate, columnName, cellKey, heads, renderFormula, literal, FORMULA_FUNCTIONS, type Expr, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
+import { calculate } from './calculate';
+import { text } from './values';
+import { columnName, cellKey, heads, renderFormula, literal, FORMULA_FUNCTIONS, type Expr, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
 
 export interface ImportedStyle { fill?: string; format?: 'number' | 'percent' | 'currency' | 'text' | 'date'; precision?: number; currency?: string; }
 export interface ImportedCell { r: number; c: number; input: string; literal?: Scalar; cached?: Scalar; style?: ImportedStyle; }
@@ -67,9 +69,7 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 }
 
 export function safeText(value: Scalar): string {
-    if (value === null) return '';
-    const text = String(value);
-    return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(text) ? "'" + text : text;
+    return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(value) ? "'" + value : text(value);
 }
 
 const OPERATORS = new Set(['=', '<>', '<', '>', '<=', '>=', '&', '+', '-', '*', '/', '^']);
@@ -88,14 +88,27 @@ function ownFormula(expr: Expr): boolean {
         default: return false;
     }
 }
+/** How a number was typed, as Excel writes it down: 1,200 and $5 and 50% and 2024-06-05 look the same there. */
+function typedFormat(shown: string): { z?: string } {
+    const typed = shown.trim(), decimals = typed.match(/\.(\d+)/)?.[1].length ?? 0, places = decimals ? '.' + '0'.repeat(decimals) : '';
+    if (/^\d{4}-/.test(typed)) return { z: 'yyyy-mm-dd' };
+    if (/e/i.test(typed)) return {};
+    if (typed.endsWith('%')) return { z: `0${places}%` };
+    if (typed.includes('$')) return { z: `"$"#,##0${places}` };
+    return typed.includes(',') ? { z: `#,##0${places}` } : {};
+}
 /** Only a parsed, supported native expression may become an executable Office formula. */
-export function officeCell(version: CellVersion, book: WorkbookSnapshot, sheetId: string, value: Scalar, error?: string): CellObject {
+export function officeCell(version: CellVersion, book: WorkbookSnapshot, sheetId: string, value: Scalar, error?: string, counts?: number): CellObject {
+    // Text to look at, a number to calculate with: as text, the sums of the file would leave it out.
+    const number = counts !== undefined && !error && typeof value === 'string' ? { v: counts, ...typedFormat(value) } : undefined;
+    if (number && !version.expression) return { t: 'n', ...number };
     if (version.literal !== undefined) {
         const val = version.literal;
         return { t: typeof val === 'number' ? 'n' : typeof val === 'boolean' ? 'b' : 's', v: val ?? '' };
     }
     if (version.expression) {
         if (!ownFormula(version.expression)) return { t: 's', v: renderFormula(version.expression, book, sheetId) };
+        if (number) return { t: 'n', f: renderFormula(version.expression, book, sheetId).slice(1), ...number };
         return { t: typeof value === 'string' ? 's' : typeof value === 'boolean' ? 'b' : 'n', f: renderFormula(version.expression, book, sheetId).slice(1), ...(!error && value !== null ? { v: value } : {}) };
     }
     // Unknown/external formulas stay recoverable strings, never executable code in a recipient's app.
@@ -114,8 +127,8 @@ export async function exportBook(book: WorkbookSnapshot, format: string, activeI
             const id = cellKey(sheet.rows[r].id, sheet.columns[c].id), versions = heads(sheet.cells[id] || []);
             if (!versions.length) continue;
             if (versions.length > 1) throw new Error('Resolve conflicting cells before exporting a workbook.');
-            const version = versions[0], calcId = `${sheet.id}/${id}`, error = calculated.errors[calcId], value = calculated.values[calcId] ?? null, address = columnName(c) + (r + 1);
-            ws[address] = format === 'csv' || format === 'tsv' ? { t: 's', v: safeText(error || value) } : officeCell(version, book, sheet.id, value, error);
+            const version = versions[0], calcId = `${sheet.id}/${id}`, error = calculated.errors[calcId], value = calculated.values[calcId] ?? null, counts = calculated.counts?.[calcId], address = columnName(c) + (r + 1);
+            ws[address] = format === 'csv' || format === 'tsv' ? { t: 's', v: counts !== undefined && !error ? text(value) : safeText(error || value) } : officeCell(version, book, sheet.id, value, error, counts);
         }
         ws['!ref'] = `A1:${columnName(sheet.columns.length - 1)}${sheet.rows.length}`;
         const name = sheet.name.replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31) || 'Sheet';

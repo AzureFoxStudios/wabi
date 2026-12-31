@@ -23,7 +23,7 @@ describe('spreadsheet file safety and declared round trip', () => {
         for (const value of ['=1+1', '+cmd', '-cmd', '@SUM(A1)', ' \t=1', '\u0000=1']) expect(safeText(value)).toBe("'" + value);
         expect(safeText(-23)).toBe('-23');
         expect(safeText('00123')).toBe('00123');
-        expect(safeText(false)).toBe('false');
+        expect(safeText(false)).toBe('FALSE');
     });
     for (const format of ['xlsx', 'ods']) {
         test(`${format} retains literal cells as non-formula typed values`, async () => {
@@ -69,6 +69,21 @@ describe('spreadsheet file safety and declared round trip', () => {
         const formulas = Object.entries(sheet).filter(([address]) => !address.startsWith('!')).map(([address, cell]) => [address, (cell as XLSX.CellObject).f]).filter(([, f]) => f);
         expect(formulas).toEqual([[XLSX.utils.encode_cell({ r: 0, c: planted.length }), 'SUM(1,-(2/100))']]);
         expect(sheet.A1).toMatchObject({ t: 's', v: '=WEBSERVICE("https://example.invalid/")' });
+    });
+    for (const format of ['xlsx', 'ods']) test(`${format}: what was typed as 1,200 or 50% is a number in the file too, and looks the same`, async () => {
+        const typed = ['1,200', '-1,234.50', '$5', '50%', '2024-06-05', 'word'], book = fixture([...typed, null, null]), row = book.sheets[0].cells;
+        typed.forEach((input, i) => { row[`row|col${i}`] = [{ id: `t${i}`, cell: `row|col${i}`, parents: [], input }]; });
+        ['=SUM(A1:F1)', '=A1'].forEach((input, i) => { const cell = `row|col${typed.length + i}`; row[cell] = [{ id: cell, cell, parents: [], input, expression: parseFormula(input, book, 'sheet') }]; });
+        const result = (await exportBook(book, format, 'sheet')).bytes, output = XLSX.read(result, { type: 'array', cellNF: true }), sheet = output.Sheets[output.SheetNames[0]];
+        expect(['A1', 'B1', 'C1', 'D1', 'E1', 'F1'].map((at) => sheet[at].v)).toEqual([1200, -1234.5, 5, 0.5, 45448, 'word']);
+        expect(sheet.G1.v).toBeCloseTo(1200 - 1234.5 + 5 + 0.5 + 45448, 6);
+        expect(sheet.H1).toMatchObject({ t: 'n', v: 1200, f: 'A1' });
+        if (format === 'xlsx') expect(['A1', 'B1', 'C1', 'D1', 'E1'].map((at) => sheet[at].w)).toEqual(['1,200', '-1,234.50', '$5', '50%', '2024-06-05']);
+        const back = await importBook(result, `back.${format}`);
+        expect(back.sheets[0].cells.slice(0, 5).map(({ literal }) => literal)).toEqual([1200, -1234.5, 5, 0.5, 45448]);
+        const lines = new TextDecoder().decode((await exportBook(book, 'csv', 'sheet')).bytes);
+        expect(lines).toContain('"-1,234.50"');
+        expect(lines).not.toContain("'-1");
     });
     test('CSV export contains only selected sheet values and neutralizes literal formulas', async () => {
         const book = fixture(['=1+1', '00123', -23]);
