@@ -80,6 +80,19 @@ function link(seed: number, jitterMs: number, stallChance = 0, stallMs = 0, rate
 	};
 }
 
+/** Somebody talks, with a pause after every two seconds. While the line stands still nothing lands, and then all of it at once. */
+function talk(stands: (second: number) => boolean) {
+	const p = processor(), output = new Float32Array(QUANTUM);
+	let now = 0, landed = 0;
+	return (seconds: number) => {
+		for (const end = now + seconds * RATE; now < end; now += QUANTUM) {
+			if (!stands(now / RATE)) for (; landed + PAGE <= now; landed += PAGE) p.push(new Float32Array(PAGE).fill((landed / RATE) % 3 < 2 ? 0.5 : 0));
+			p.play(output);
+		}
+		return p.messages.at(-1);
+	};
+}
+
 describe('actual relay playback processor', () => {
 	test('holds a reserve before playing, then plays in order and silences underflow', () => {
 		const p = processor();
@@ -148,6 +161,18 @@ describe('actual relay playback processor', () => {
 		expect(p.messages.at(-1).trimmedSamples).toBeGreaterThan(0);
 		expect(p.messages.at(-1).cutSamples).toBe(0);
 		expect(silence).toBeGreaterThan(0);
+	});
+
+	test('a stall makes playback later, and a minute later it is on time again when that was of no use', () => {
+		const run = talk((second) => second > 10 && second < 10.4);
+		expect(run(10).buffered).toBeLessThanOrEqual(ms(120));
+		expect(run(20).buffered).toBeGreaterThan(ms(300));
+		expect(run(100)).toMatchObject({ gaps: 1, cutSamples: 0 });
+		expect(run(1).buffered).toBeLessThanOrEqual(ms(120));
+	});
+
+	test('a line that stalls every half a minute: playback stays later, and that saves the words from being torn', () => {
+		expect(talk((second) => second > 5 && second % 30 < 0.3)(600).gaps).toBeLessThan(4);
 	});
 
 	test('a sender clock running fast is absorbed by rare skips, not constant slivers', () => {

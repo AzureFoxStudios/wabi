@@ -15,7 +15,7 @@
 //  max: the most delay a rough link may earn
 //  step: one page more reserve after each hole
 //  headroom: backlog allowed above the reserve before skipping ahead
-//  slack: backlog above the reserve that is left alone: a stall's burst is free reserve
+//  slack: backlog above the reserve that is left alone: a stall's burst is free reserve, while it is of use
 //  resume: running dry and resuming this fast is the link, not a pause in talk
 const USUAL = { start: 120, max: 320, step: 40, headroom: 400, slack: 240, resume: 500 };
 // A thin voice comes in pages of 120 ms, because somebody's line is weak. Such a line stalls for a
@@ -28,6 +28,7 @@ const QUIET = 0.01; // below this peak a block is a pause between words
 const PAUSE_MS = 60; // running dry after so much quiet is one as well (the codec makes it a little louder)
 const LULL_MS = 20; // so much quiet ahead, and nobody hears that playback waits there for a longer reserve
 const CALM_MS = 30000; // this long without a hole gives one step back
+const SPARE_MS = 60000; // what of the backlog was never needed for so long is no reserve, only delay
 
 class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
   constructor() {
@@ -54,6 +55,7 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
     this.calm = 0; // frames played since the last hole
     this.quietFor = 0; // frames of quiet played just now
     this.grows = false; // the pages got longer: the reserve still has to
+    this.watchSpare();
     this.port.onmessage = ({ data }) => {
       if (data?.type === 'reset') {
         this.length = 0;
@@ -64,6 +66,7 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
         this.waited = 0;
         this.sinceDry = Infinity;
         this.grows = false;
+        this.watchSpare();
         return;
       }
       if (data?.type === 'pieces') {
@@ -107,6 +110,14 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
     this.playing = false;
     this.waited = 0;
     this.grows = false;
+    this.watchSpare();
+  }
+
+  /** From now on: the least that was in hand, in how many frames, and what of it goes in the next pauses. */
+  watchSpare() {
+    this.least = Infinity;
+    this.watched = 0;
+    this.spare = 0;
   }
 
   /** True when the next `frames` samples are a pause: no peak worth hearing. */
@@ -144,10 +155,11 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
     if (this.playing) {
       // Behind after a late burst: catch up by dropping pauses between words, which nobody
       // hears, before it ever comes to skipping speech.
-      if (this.length > this.target + this.samples(this.hold.slack) + frames && this.quietAhead(frames)) {
+      if ((this.spare >= frames || this.length > this.target + this.samples(this.hold.slack) + frames) && this.quietAhead(frames)) {
         this.readIndex = (this.readIndex + frames) % this.buffer.length;
         this.length -= frames;
         this.trimmedSamples += frames;
+        this.spare = Math.max(0, this.spare - frames);
       }
       // A longer reserve begins where nobody speaks, or with the next hole.
       const lull = this.samples(LULL_MS);
@@ -165,6 +177,14 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
       if (this.calm >= this.samples(CALM_MS)) {
         this.calm = 0;
         this.target = Math.max(this.samples(this.hold.start), this.target - this.samples(this.hold.step));
+      }
+      // On a steady line one page less than the reserve is in hand just before the next one lands.
+      this.least = Math.min(this.least, this.length);
+      this.watched += count;
+      if (this.watched >= this.samples(SPARE_MS)) {
+        const { least } = this;
+        this.watchSpare();
+        this.spare = Math.max(0, least - this.target + this.samples(this.hold.step));
       }
       // Running dry after audio had been playing is one gap, however long the silence lasts.
       // Playback then waits for the reserve again instead of stuttering page by page. When a thin
