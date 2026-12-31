@@ -262,7 +262,7 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         if saved { going.push(file.filename) } else if revoked { unsaved.push(file.filename) } else { open.push(file.filename) }
     }
     // Closed in memory only, by a closing that could not be saved. A start that finds a
-    // file neither closed nor on the disk refuses to go on, so that is saved first.
+    // file neither closed nor on the disk calls it lost, so that is saved first.
     if !unsaved.is_empty() {
         state.upload_registry.revoke_all(&unsaved, state.wdb.engine(), actor).await?;
         going.extend(unsaved);

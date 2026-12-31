@@ -208,13 +208,14 @@ async fn authority_rebuilds_stale_upload_metadata_only_from_matching_bytes() {
     );
     drop(reopened);
 
+    // One file with other bytes does not keep the server from starting. Nobody gets them.
     std::fs::write(&registry_path, br#"{"files":{},"revoked":[]}"#).unwrap();
     std::fs::write(tmp.path().join("uploads/recover.bin"), b"wrong").unwrap();
-    let error = match writer_drain::app_state(&config).await {
-        Ok(_) => panic!("Authority must reject restored upload bytes with the wrong digest"),
-        Err(error) => error,
-    };
-    assert!(error.to_string().contains("upload digest differs"));
+    let state = writer_drain::app_state(&config).await.unwrap();
+    assert!(state.upload_registry.is_lost("recover.bin").await);
+    let link = Request::get("/uploads/recover.bin").body(Body::empty()).unwrap();
+    let answer = build_app_router(Arc::new(state)).oneshot(link).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -284,7 +285,7 @@ async fn authority_finishes_verified_uploads_staged_at_publication_crash() {
 }
 
 #[tokio::test]
-async fn authority_refuses_mismatched_staged_upload_after_publication_crash() {
+async fn authority_never_publishes_a_mismatched_staged_upload_after_publication_crash() {
     let tmp = tempfile::TempDir::new().unwrap();
     let config = test_config(tmp.path());
     let state = AppState::new(config.clone()).await.unwrap();
@@ -313,11 +314,8 @@ async fn authority_refuses_mismatched_staged_upload_after_publication_crash() {
     std::fs::write(&stage, b"wrong").unwrap();
     drop(state);
 
-    let error = match writer_drain::app_state(&config).await {
-        Ok(_) => panic!("Authority must reject changed staged upload bytes"),
-        Err(error) => error,
-    };
-    assert!(error.to_string().contains("staged upload bytes differ"));
+    let state = writer_drain::app_state(&config).await.unwrap();
+    assert!(state.upload_registry.is_lost(filename).await);
     assert!(!uploads.join(filename).exists());
 }
 
@@ -355,7 +353,7 @@ async fn authority_does_not_publish_uncommitted_private_upload() {
 }
 
 #[tokio::test]
-async fn authority_refuses_changed_published_bytes_with_current_registry() {
+async fn authority_notices_changed_published_bytes_with_current_registry() {
     let tmp = tempfile::TempDir::new().unwrap();
     let config = test_config(tmp.path());
     let state = AppState::new(config.clone()).await.unwrap();
@@ -377,11 +375,8 @@ async fn authority_refuses_changed_published_bytes_with_current_registry() {
     drop(state);
 
     std::fs::write(Path::new(&config.uploads_dir).join("changed.bin"), b"wrong").unwrap();
-    let error = match writer_drain::app_state(&config).await {
-        Ok(_) => panic!("Authority must reject changed canonical bytes with a current registry"),
-        Err(error) => error,
-    };
-    assert!(error.to_string().contains("upload digest differs"));
+    let state = writer_drain::app_state(&config).await.unwrap();
+    assert!(state.upload_registry.is_lost("changed.bin").await);
 }
 
 #[tokio::test]

@@ -695,6 +695,12 @@ async fn serve_whiteboard_file(
             .body(Body::from("File has been revoked"))
             .unwrap());
     }
+    if state.upload_registry.is_lost(&file_id).await {
+        return Ok(Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Body::from("This file is not on the server any more"))
+            .unwrap());
+    }
 
     // Serve the file
     let file_path = resolve_upload_path(&state.config.uploads_dir, &file_id);

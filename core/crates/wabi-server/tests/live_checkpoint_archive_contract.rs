@@ -159,7 +159,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
         .await
         .unwrap();
     state.wdb.delete_message(&deleted, user).await.unwrap();
-    for name in ["kept.bin", "denied.bin"] {
+    for name in ["kept.bin", "denied.bin", "lost.bin"] {
         state
             .upload_registry
             .publish_bytes(
@@ -185,7 +185,10 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
         .revoke_canonical("denied.bin", state.wdb.engine(), user)
         .await
         .unwrap();
-    std::fs::remove_file(uploads.join("denied.bin")).unwrap();
+    // An antivirus takes this one. A backup of everything else is still one.
+    for name in ["denied.bin", "lost.bin"] {
+        std::fs::remove_file(uploads.join(name)).unwrap();
+    }
     std::fs::create_dir_all(data.join("unknown/empty")).unwrap();
     std::fs::write(
         data.join("unknown/new-component.json"),
@@ -274,7 +277,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     assert_eq!(offline.database.watermark, seq);
     assert!(offline.active_bundle_keys_match && offline.inactive_guards_preserved);
     assert!(offline.source_receipt_matched);
-    assert_eq!(offline.published_uploads_checked, 1);
+    assert_eq!((offline.published_uploads_checked, offline.published_uploads_lost), (1, 1));
     assert_eq!(offline.upload_denials_checked, 1);
     assert!(!offline.full_instance_ready && !offline.external_state_verified);
     let public = serde_json::to_string(&offline).unwrap();

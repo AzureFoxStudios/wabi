@@ -3277,10 +3277,11 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
         }
         let revoked = state.upload_registry.is_revoked(&upload.filename).await;
         let on_disk = FsPath::new(&state.config.uploads_dir).join(&upload.filename).is_file();
+        let lost = state.upload_registry.is_lost(&upload.filename).await;
         files.push(json!({
             "filename": upload.filename, "originalName": upload.original_name, "channelId": upload.channel_id,
             "uploaderId": upload.uploader_id, "kind": kind, "size": upload.size, "createdAt": upload.created_at,
-            "revoked": revoked, "onDisk": on_disk,
+            "revoked": revoked, "onDisk": on_disk, "lost": lost,
         }));
     }
     let summary: Vec<_> = by_kind.into_iter().map(|(kind, (count, bytes))| json!({ "kind": kind, "count": count, "bytes": bytes })).collect();

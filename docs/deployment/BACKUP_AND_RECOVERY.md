@@ -307,7 +307,11 @@ Include this sidecar in the **stopped** full data-directory backup. A WabiDB-onl
 
 ## Upload registry and revocations
 
-At a start every uploaded file must be there with the size the database says. The server reads a file from end to end, and compares it with its fingerprint, only when the file is new to the registry or was written to since: the registry notes that moment for each file (`unchangedSince`). Without the notes every file is read once more, which takes a second for every gigabyte or two, and far longer on a hard disk. That is so at the first start with this version, and after a restore that gave the files another date. A file that went bad on the disk by itself, with the same size and date, is not noticed at a start; checking a restored backup with [`verify-inactive`](LIVE_CHECKPOINT_ARCHIVE.md) reads everything.
+At a start the server looks for every uploaded file. **One that is missing, cannot be read or has other bytes than the uploaded ones does not stop it** (not in `main` yet, built 1 January 2027; before, the server refused to start). Nobody can open such a file, everything else works, the server prints its name at every start, and Admin › Storage lists it. An antivirus may have taken it, which happens to game mods and small programs, or somebody who made room on the disk. Put it back into the uploads folder and restart the server. A backup is made without it.
+
+When more than 20 files **and** more than half of all are missing at once, the server does not start: then it is another folder, or half of a backup. It names the folder and changes nothing. If the files are gone for good, start once with `WABI_ACCEPT_LOST_UPLOADS=yes`.
+
+The server reads a file from end to end, and compares it with its fingerprint, only when the file is new to the registry or was written to since: the registry notes that moment for each file (`unchangedSince`). Without the notes every file is read once more, which takes a second for every gigabyte or two, and far longer on a hard disk. That is so at the first start with this version, and after a restore that gave the files another date. A file that went bad on the disk by itself, with the same size and date, is not noticed at a start; checking a restored backup with [`verify-inactive`](LIVE_CHECKPOINT_ARCHIVE.md) reads everything.
 
 Include `upload_registry.json` in the stopped data-directory backup with the matching configured uploads directory. It contains upload ownership and revoked filenames. New revocations are also in the database and are merged into the registry at a start; upload metadata and bytes still need their matching stopped copy. A malformed registry blocks Authority startup. A missing registry also blocks startup when the uploads directory is nonempty, because the server cannot tell whether old upload URLs were revoked. An absent or empty uploads directory can start without a registry on a fresh installation. The registry is saved before the first upload writes a byte, so a new server that is stopped during that upload starts again (in `main` since 24 December 2026; before, it refused).
 
@@ -335,7 +339,7 @@ If the server had the file before and it is gone at a start, that counts as "can
 In `main` since 24 December 2026 (built 23 December 2026). `admin_policies.json` can hold `erase_deleted_message_files` (`eraseFromDisk`, `changedBy`, `changedAt`): whether the files of deleted messages are also erased from the uploads folder. Off while the file or the setting is missing; nothing is erased while either cannot be read. An older version ignores it and erases nothing.
 
 - **A backup keeps what is erased later.** To be rid of a file altogether, also remove the backups that hold it. How long those are kept is up to you.
-- **Restore the database and the uploads folder from the same backup.** An older database with a newer uploads folder misses files that were erased since, and the server then refuses to start ("published upload bytes are missing or changed"). That already held for "Delete bytes" in Admin › Storage.
+- **Restore the database and the uploads folder from the same backup.** An older database with a newer uploads folder misses files that were erased since: messages show them, and nobody can open them ([below](#upload-registry-and-revocations)). That holds for "Delete bytes" in Admin › Storage too.
 - **A backup from before a delete brings the message and its file back**, open as they were.
 - A live backup waits until an erase that has begun is done, and new ones wait for the backup, so it never holds half of one. When you copy the folders yourself, stop the server first.
 - `erased_message_files.jsonl` in the data directory says who caused each erase. It names accounts and files; keep it with the rest, or remove it when you no longer need it.
@@ -495,7 +499,7 @@ cd /srv/wabi-restored
 curl -f http://127.0.0.1:3000/livez && curl -f http://127.0.0.1:3000/readyz
 ```
 
-If you set `WABI_UPLOADS_DIR`, set it to the restored folder (here `/srv/wabi-restored/uploads`) before you start the server. Without its files the server does not start and says "published upload bytes are missing" (seen in the rehearsal of 23 December 2026, when this example still left the uploads out).
+If you set `WABI_UPLOADS_DIR`, set it to the restored folder (here `/srv/wabi-restored/uploads`) before you start the server. Without its files nobody can open them, and when more than 20 and more than half of all are missing, the server does not start and names the folder it looked in (seen in the rehearsal of 23 December 2026, when this example still left the uploads out).
 
 Then sign in and check representative content (step 10). `core/crates/wabi-server/tests/install_from_nothing_contract.rs` runs this sequence in CI: stop, `cp -a` of the data directory, `cp -a` into an empty directory, `rotate-signing-key` on the copy, start, check that an access token from before the copy is refused, sign in with a password, read the channel and DM messages back.
 

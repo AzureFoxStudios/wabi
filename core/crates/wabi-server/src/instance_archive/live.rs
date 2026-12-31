@@ -403,14 +403,16 @@ fn file_digest(
     {
         bail!("live checkpoint source changed before reading");
     }
-    let mut file = File::open(&entry.source_path)?;
+    // One bad spot on the disk is enough, and then the host has to know which file it is.
+    let unreadable = || format!("{} cannot be read", entry.archive_path);
+    let mut file = File::open(&entry.source_path).with_context(unreadable)?;
     let mut remaining = entry.size;
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     while remaining > 0 {
         budget.check()?;
         let want = remaining.min(buffer.len() as u64) as usize;
-        let count = file.read(&mut buffer[..want])?;
+        let count = file.read(&mut buffer[..want]).with_context(unreadable)?;
         if count == 0 {
             bail!("live checkpoint source ended early");
         }

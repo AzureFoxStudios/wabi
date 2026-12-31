@@ -128,8 +128,11 @@ active keys. This catches changed header/configuration, omitted components and
 changed bytes. The separately authenticated receipt establishes which source
 archive to check; knowledge of the public age recipient alone does not do so.
 
-Every canonical nonrevoked published upload must match its recorded metadata,
-size and SHA-256. Canonical upload denials must match the registry. An older
+Every canonical nonrevoked published upload is compared with its recorded metadata,
+size and SHA-256. One that is missing or has other bytes was lost on the server before
+the backup was made, because the inventory above says that the archive holds what was
+there. It is counted (`publishedUploadsLost`) and does not keep the rest from coming
+back. Canonical upload denials must match the registry. An older
 nonrevoked registered upload without a canonical publication record refuses
 verification until the stopped source has a documented canonical backfill.
 Revoked historical bytes are not certified as physically erased. The whole

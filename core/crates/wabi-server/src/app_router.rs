@@ -83,6 +83,9 @@ async fn upload_response(
     if state.upload_registry.is_revoked(&filename).await {
         return (StatusCode::GONE, "File has been revoked").into_response();
     }
+    if state.upload_registry.is_lost(&filename).await {
+        return (StatusCode::NOT_FOUND, "This file is not on the server any more").into_response();
+    }
     let uploads_dir = PathBuf::from(&state.config.uploads_dir);
     let file_path = uploads_dir.join(&filename);
     let (canonical, file_canonical) = tokio::join!(

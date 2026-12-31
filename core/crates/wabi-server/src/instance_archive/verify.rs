@@ -36,6 +36,8 @@ pub struct InactiveVerificationReceipt {
     pub active_bundle_keys_match: bool,
     pub inactive_guards_preserved: bool,
     pub published_uploads_checked: u64,
+    /// The server had lost these before the backup was made: missing, or other bytes.
+    pub published_uploads_lost: u64,
     pub upload_denials_checked: u64,
     pub external_state_verified: bool,
     pub full_instance_ready: bool,
@@ -188,13 +190,21 @@ fn unique_registry_files<'de, D: serde::Deserializer<'de>>(
     deserializer.deserialize_map(Visitor)
 }
 
+struct Uploads {
+    checked: u64,
+    lost: u64,
+    denials: u64,
+}
+
+/// A file that the server had lost already is counted and no reason to keep everything else
+/// from coming back. That the archive holds what was there, the inventory says.
 fn verify_uploads(
     data: &Path,
     uploads: &Path,
     state: &wabidb::store::ProjectionState,
     limits: &VerifyLimits,
     deadline: Instant,
-) -> Result<(u64, u64)> {
+) -> Result<Uploads> {
     use wabidb::projections::{upload_assets as assets, upload_revocations as denials};
     let path = data.join("upload_registry.json");
     let registry: RegistryView = match fs::symlink_metadata(&path) {
@@ -238,7 +248,7 @@ fn verify_uploads(
             bail!("unverified legacy upload needs stopped canonical backfill");
         }
     }
-    let mut checked = 0u64;
+    let (mut checked, mut lost) = (0u64, 0u64);
     let mut buffer = [0u8; 65536];
     for record in published.values() {
         if Instant::now() >= deadline {
@@ -262,10 +272,13 @@ fn verify_uploads(
             continue;
         }
         let path = uploads.join(&record.filename);
-        let metadata = fs::symlink_metadata(&path)?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() != record.size
-        {
-            bail!("published upload is missing or has wrong size");
+        match fs::symlink_metadata(&path) {
+            Ok(found) if found.is_file() && !found.file_type().is_symlink() && found.len() == record.size => {}
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {
+                lost += 1;
+                continue;
+            }
         }
         let mut file = File::open(path)?;
         let mut hash = Sha256::new();
@@ -284,14 +297,13 @@ fn verify_uploads(
             }
             hash.update(&buffer[..count]);
         }
-        if bytes != record.size
-            || !hex::encode(hash.finalize()).eq_ignore_ascii_case(&record.sha256)
-        {
-            bail!("published upload differs from canonical digest");
+        if hex::encode(hash.finalize()).eq_ignore_ascii_case(&record.sha256) {
+            checked += 1;
+        } else {
+            lost += 1;
         }
-        checked += 1;
     }
-    Ok((checked, revoked.len() as u64))
+    Ok(Uploads { checked, lost, denials: revoked.len() as u64 })
 }
 
 fn whole_tree(root: &Path, limits: &VerifyLimits, deadline: Instant) -> Result<WholeTree> {
@@ -549,13 +561,7 @@ pub fn verify_inactive_live(
     } else {
         canonical_directory(&root.join("uploads"))?
     };
-    let (published_uploads_checked, upload_denials_checked) = verify_uploads(
-        &data,
-        &uploads,
-        &tables,
-        &limits,
-        deadline,
-    )?;
+    let found = verify_uploads(&data, &uploads, &tables, &limits, deadline)?;
     live::verify_source_inventory(
         &data,
         &uploads,
@@ -586,8 +592,9 @@ pub fn verify_inactive_live(
         tree_sha256: before.digest,
         active_bundle_keys_match: true,
         inactive_guards_preserved: true,
-        published_uploads_checked,
-        upload_denials_checked,
+        published_uploads_checked: found.checked,
+        published_uploads_lost: found.lost,
+        upload_denials_checked: found.denials,
         external_state_verified: false,
         full_instance_ready: false,
     })
