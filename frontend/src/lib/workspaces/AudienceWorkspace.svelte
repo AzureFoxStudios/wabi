@@ -84,10 +84,14 @@
 	 * stay until something works, or until somebody closes them.
 	 */
 	function fail(e: unknown, cause: string, reading = false) {
-		if (reading && error && !unreached) return;
+		if (reading && error && (!unreached || unsure)) return;
+		unsure = false;
 		unreached = reading; errorDetail = e;
 		error = !(e instanceof WorkspaceError) ? cause : e.status === 401 ? $_('office.trouble.signin.title') : reading && (e.status === 403 || e.status === 404) ? $_('audience_ws.no_access') : cause;
 	}
+	/** Whether a click still waits to be told what became of it. That says more than that the server can't be reached. */
+	let unsure = false;
+	function noAnswer(e: unknown) { error = ''; fail(e, $_('audience_ws.no_answer'), true); unsure = true; }
 	function apply(next: State) {
 		if (next.id !== sessionId) throw new Error('Server returned a different presentation.');
 		if (presentationState && next.sequence < presentationState.sequence) return;
@@ -187,8 +191,7 @@
 			if (timer) clearTimeout(timer);
 			if (!answered(e)) {
 				// No answer came, or only one from a proxy, so nobody knows yet whether the others see it. What the server says next is right, and takes this away.
-				error = '';
-				fail(e, $_('audience_ws.no_answer'), true);
+				noAnswer(e);
 			} else { const { status } = e as WorkspaceError; fail(e, $_(action === 'handoff' && extra.targetUserId !== $currentUser?.dbUserId && (status === 400 || status === 404 || (status === 403 && presentationState?.mayAsk !== false)) ? 'audience_ws.cannot_present' : status === 403 && presentationState?.mayAsk === false ? 'audience_ws.cannot_write' : status === 409 ? 'office.trouble.at_once' : 'audience_ws.command_failed')); }
 			void refresh();
 		} finally { clearTimeout(late); abort.signal.removeEventListener('abort', leave); if (current(own, owner, id)) busy = false; }
@@ -288,7 +291,7 @@
 		try {
 			const next = await request<State>(owner, `/presentations/${id}/questions${known()}`, { action: question.resolved ? 'reopen' : 'resolve', id: question.id }, undefined, abort.signal);
 			if (current(own, owner, id)) { apply(next); error = ''; }
-		} catch (e) { if (current(own, owner, id)) fail(e, $_(answered(e) ? 'audience_ws.question_update_failed' : 'audience_ws.no_answer'), !answered(e)); }
+		} catch (e) { if (current(own, owner, id)) { if (answered(e)) fail(e, $_('audience_ws.question_update_failed')); else noAnswer(e); } }
 		finally { if (current(own, owner, id)) busy = false; }
 	}
 	async function copyLink() {
