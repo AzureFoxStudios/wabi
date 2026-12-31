@@ -73,6 +73,8 @@ try {
 	}
 	{
 		const { context, page } = await device();
+		await page.goto(`${origin}/opening`);
+		await page.locator('.public-status').filter({ hasText: /^404$/ }).waitFor();
 		await page.goto(origin);
 		await type(page, 'friends');
 		await page.getByRole('alert').filter({ hasText: "That's no address" }).waitFor();
@@ -80,9 +82,16 @@ try {
 		await page.getByRole('alert').filter({ hasText: "That's this page" }).waitFor();
 		await picture(page, 'opening-here');
 		assert.equal(new URL(page.url()).pathname, '/');
+		const remembered = 'https://other-community.invalid';
+		await page.evaluate((server) => {
+			localStorage.setItem('wabi.serverUrl', server);
+			localStorage.setItem('wabi.serverUrlRemember', 'true');
+		}, remembered);
 		await type(page, 'test');
 		await atPlace(page);
 		await signIn(page).waitFor();
+		assert.equal(await page.evaluate(() => sessionStorage.getItem('wabi.serverUrlOfTab')), origin);
+		assert.equal(await page.evaluate(() => localStorage.getItem('wabi.serverUrl')), remembered);
 		await waitForState(page, (name) => document.title.includes(name), NAME);
 		// Loading it again stays there, and the way back leads to the opening page.
 		await page.reload();
@@ -137,6 +146,11 @@ try {
 	await waitForAppShell(page);
 
 	// An old link to a message, and one that a notification opens.
+	await page.goto(origin);
+	await heading(page).waitFor();
+	await type(page, `${origin}/#channel/${encodeURIComponent(room)}/message/gone`);
+	await atPlace(page);
+	await waitForAppShell(page);
 	await page.goto(`${origin}/#channel/${encodeURIComponent(room)}/message/gone`);
 	await waitForAppShell(page);
 	await atPlace(page);

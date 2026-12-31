@@ -391,9 +391,16 @@ async fn a_community_with_its_own_address_leaves_the_first_page_without_a_name()
             assert_eq!(body.contains(r##"content="#ff0055""##), named, "{path}: colour");
         }
     }
+    let (status, _, setup) = get(&app, "/api/setup/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(setup.contains(r#""communityPath":"/test""#), "the server tells where its community is: {setup}");
     let without = tempfile::TempDir::new().unwrap();
     write_policies(without.path(), brand);
-    let (_, _, body) = get(&fresh_server(without.path()).await, "/").await;
+    let without_app = fresh_server(without.path()).await;
+    let (status, _, setup) = get(&without_app, "/api/setup/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(setup.contains(r#""communityPath":null"#), "without the setting there is no community path: {setup}");
+    let (_, _, body) = get(&without_app, "/").await;
     assert!(body.contains("window.__WABI_PLACE__ = /*__WABI_PLACE__*/null;"), "without the setting nothing changes");
     assert!(body.contains("<title>Fort Night</title>"));
 }

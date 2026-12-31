@@ -1,11 +1,20 @@
+import { PlainProblem } from './hosting/plainProblem';
+import { communityServerBefore, hasForeignScheme, type Ask } from './serverAddress';
+
 /** No auth credentials are accepted in an address. Invitation secrets stay in
  * fragments (not server logs/referrers) and are redeemed only on registration. */
 export interface JoinInvitation { server: string; token: string; }
-export function parseJoinAddress(value: string): string {
-    // "wabi.example.org/test" is what a browser shows in a place with an address of its own (place.ts). The server is what comes before it.
-    const trimmed = value.trim().replace(/^((?:https?:\/\/)?[^/?#]+)\/[a-z0-9-]{1,32}\/?$/i, '$1');
+export async function parseJoinAddress(value: string, request: Ask = fetch): Promise<string> {
+    const trimmed = value.trim();
     if (!trimmed || trimmed.length > 4096) throw new Error('Enter a Wabi invitation or server address.');
-    return invitationServer(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    if (hasForeignScheme(trimmed)) throw new Error('Enter a Wabi invitation or server address.');
+    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    // "wabi.example.org/test" is what a browser shows in a place with an address of its own (place.ts). The server is what comes before it, once that server says so.
+    const confirmed = await communityServerBefore(withScheme, request);
+    if (confirmed === 'unreachable') {
+        throw new PlainProblem(/^http:\/\//i.test(withScheme) ? 'join_page.problem_unreachable_home' : 'join_page.problem_unreachable');
+    }
+    return invitationServer(confirmed ?? withScheme);
 }
 export function invitationServer(value: string): string {
     const url = new URL(value);

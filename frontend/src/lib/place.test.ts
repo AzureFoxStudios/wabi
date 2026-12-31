@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { readDestination } from './destination';
 import { homePath, pageAt, sameAddress, showPlaceInAddress } from './place';
+import { load as loadOpening } from '../routes/opening/+page';
 
 /** The rule itself is in the page: it has to know what it shows before the first file of the app is here. */
 const script = /<script>\s*(\/\/ The address of this server's community[\s\S]*?)<\/script>/.exec(readFileSync(new URL('../app.html', import.meta.url), 'utf8'))![1];
@@ -78,7 +79,19 @@ test('the opening page takes an address, an invitation or the last word of a pla
 	for (const [typed, to] of [
 		['test', '/test'], ['/Test/', '/test'], ['wabi.example.org/test', 'https://wabi.example.org/test'],
 		[' friends.example.org ', 'https://friends.example.org/'], ['192.168.1.20:3001', 'http://192.168.1.20:3001/'], ['localhost:3001', 'http://localhost:3001/'],
+		['https://wabi.example.org/#channel/a/message/b', 'https://wabi.example.org/test#channel/a/message/b'],
+		['https://wabi.example.org/?invite=abc', 'https://wabi.example.org/test?invite=abc'],
 		[invitation, invitation], ['wabi.example.org', 'here'], ['https://wabi.example.org/', 'here'],
-		['', null], ['friends', null], ['my friends.example.org', null], ['javascript:alert(1)', null], ['mailto:me@example.org', null], ['https://me:word@example.org', null]
+		['', null], ['friends', null], ['my friends.example.org', null], ['javascript:alert(1)', null], ['mailto:me@example.org', null], ['https://me:word@example.org', null],
+		['ftp://files.example.org', null], ['ftp://wabi.example.org/test', null]
 	] as const) expect([typed, readDestination(typed)]).toEqual([typed, to]);
+});
+
+test('the opening page is only shown through the root of a server with a community address', () => {
+	open('/');
+	expect(() => loadOpening()).not.toThrow();
+	open('/opening');
+	expect(() => loadOpening()).toThrow();
+	open('/', { place: null });
+	expect(() => loadOpening()).toThrow();
 });

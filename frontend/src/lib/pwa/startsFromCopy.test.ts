@@ -59,13 +59,15 @@ function phone() {
 		open, keys: async () => [...stores.keys()], has: async (name: string) => stores.has(name), delete: async (name: string) => stores.delete(name),
 		match: async (key: string) => { for (const store of stores.values()) { const kept = store.get(path(key)); if (kept) return kept.clone(); } }
 	};
+	const placePath = (at: string) => at.replace(/\/+$/, '').toLowerCase() || '/';
+	const isStartPage = (wanted: string) => placePath(wanted) === '/' || (server.place !== null && placePath(wanted) === placePath(server.place));
 	const fetch = async (request: { url: string }): Promise<Page> => {
 		const wanted = path(request);
 		asked.push(wanted);
 		if (server.silent) return new Promise(() => {});
 		if (!server.signal || server.endsAfter-- <= 0) throw new Error('no signal');
-		if (wanted === '/' && server.inFront) return server.inFront.clone();
-		if (wanted === '/' || wanted === server.place) return new Page(`${server.place ? `window.__WABI_PLACE__ = "${server.place}";` : ''}<meta name="theme-color" content="#101315" data-wabi-theme-color /><meta name="wabi-breaks-older" content="${server.breaks}" /><meta name="wabi-version" content="${server.version}" />`, { headers: { 'content-type': 'text/html' }, kind: 'basic', url: `${ORIGIN}/` });
+		if (isStartPage(wanted) && server.inFront) return server.inFront.clone();
+		if (isStartPage(wanted)) return new Page(`${server.place ? `window.__WABI_PLACE__ = "${server.place}";` : ''}<meta name="theme-color" content="#101315" data-wabi-theme-color /><meta name="wabi-breaks-older" content="${server.breaks}" /><meta name="wabi-version" content="${server.version}" />`, { headers: { 'content-type': 'text/html' }, kind: 'basic', url: `${ORIGIN}/` });
 		if (wanted.startsWith('/_app/') && !server.assets.includes(wanted.split('/').pop()!)) return new Page('gone', { status: 404, kind: 'basic' });
 		return new Page(`${wanted} of ${server.version}`, { headers: { 'content-type': 'text/javascript' }, kind: 'basic', url: ORIGIN + wanted });
 	};
@@ -109,7 +111,7 @@ function phone() {
 		};
 		return {
 			install: async () => { await send('install'); await send('activate'); },
-			open: (at = '/') => send('fetch', { request: { url: ORIGIN + at, method: 'GET', mode: 'navigate' } }),
+			open: (at = '/', resultingClientId?: string) => send('fetch', { resultingClientId, request: { url: ORIGIN + at, method: 'GET', mode: 'navigate' } }),
 			file: (name: string) => send('fetch', { request: { url: `${ORIGIN}/_app/immutable/${name}`, method: 'GET', mode: 'cors' } }),
 			/** What a page of this version hears when it asks what it missed. */
 			async news(which: string) {
@@ -117,8 +119,8 @@ function phone() {
 				await send('message', { data: { type: 'wabi-which', version: which }, source: { postMessage: (message: { type: string }) => heard.push(message) } });
 				return heard;
 			},
-			started: (which = version) => send('message', { data: { type: 'wabi-started', version: which } }),
-			async start(at = '/') { const page = await this.open(at); await this.started(); return versionOf(page); }
+			started: (which = version, opening = false, id?: string) => send('message', { data: { type: 'wabi-started', version: which, opening }, source: id ? { id } : undefined }),
+			async start(at = '/', opening = false) { const page = await this.open(at); await this.started(version, opening); return versionOf(page); }
 		};
 	}
 	return { server, worker, told, asked, stores, disk, line, waits, clock: () => now, later: (ms: number) => { now += ms; } };
@@ -363,4 +365,105 @@ test('a community with an address of its own opens from the phone there as well'
 	await first.open('/test');
 	here.server.version = 'two';
 	expect(versionOf(await first.open('/test'))).toBe('two');
+});
+
+test('a place enabled or renamed after the copy was made is learned when the community answers', async () => {
+	const here = phone();
+	const first = here.worker();
+	await first.install(); // the copy was made while the community was at "/"
+	here.server.place = '/test';
+	here.asked.length = 0;
+	expect(versionOf(await first.open('/Test'))).toBe('one');
+	expect(here.asked).toContain('/Test');
+	expect(here.asked).toContain('/');
+	const copy = () => here.stores.get('shell-cache-one')!.get('/')!;
+	expect(copy().body).toContain('window.__WABI_PLACE__ = "/test";');
+	// Without a signal, the community opens from that copy now.
+	here.server.signal = false;
+	expect(await first.start('/test/')).toBe('one');
+	// The server gives the community another address; visiting it online updates the copy again.
+	here.server.signal = true;
+	here.server.place = '/other';
+	expect(versionOf(await first.open('/Other/'))).toBe('one');
+	expect(copy().body).toContain('window.__WABI_PLACE__ = "/other";');
+	here.server.signal = false;
+	expect(await first.start('/other')).toBe('one');
+});
+
+test('an opening page that runs does not make a broken community copy eligible again', async () => {
+	const here = phone();
+	here.server.place = '/test';
+	const first = here.worker();
+	await first.install();
+	// The community was opened from the copy and never said that it runs.
+	expect(versionOf(await first.open('/test'))).toBe('one');
+	expect(here.stores.get('shell-cache-one')!.has('/.wabi-opened')).toBe(true);
+	// The opening page opens and runs.
+	expect(versionOf(await first.open('/'))).toBe('one');
+	await first.started('one', true);
+	expect(here.stores.get('shell-cache-one')!.has('/.wabi-opened-opening')).toBe(false);
+	expect(here.stores.get('shell-cache-one')!.has('/.wabi-opened')).toBe(true);
+	// So the broken community copy is still not opened a second time without asking the server.
+	here.server.version = 'two';
+	expect(versionOf(await first.open('/test'))).toBe('two');
+});
+
+test('the installed app clears its own root navigation marker when it opens the community', async () => {
+	const here = phone();
+	here.server.place = '/test';
+	const first = here.worker();
+	await first.install();
+	const shell = here.stores.get('shell-cache-one')!;
+	await first.open('/test', 'community-tab');
+	await first.open('/', 'installed-app');
+	await first.started('one', false, 'installed-app');
+	expect(shell.has('/.wabi-opened-opening')).toBe(false);
+	expect(shell.has('/.wabi-opened')).toBe(true);
+});
+
+test('choosing a community while the opening page waits on a line does not wait ten seconds', async () => {
+	const here = phone();
+	here.server.place = '/test';
+	const first = here.worker();
+	await first.install();
+	here.server.silent = true;
+	expect(versionOf(await first.open('/'))).toBe('one');
+	expect(here.stores.get('shell-cache-one')!.has('/.wabi-opened-opening')).toBe(true);
+	expect(here.stores.get('shell-cache-one')!.has('/.wabi-opened')).toBe(false);
+	// A community that runs says so for the community copy, not for the opening page.
+	await first.started('one', false);
+	expect(here.stores.get('shell-cache-one')!.has('/.wabi-opened-opening')).toBe(true);
+	const quick = await Promise.race([
+		first.open('/test'),
+		new Promise<never>((_, reject) => setTimeout(() => reject(new Error('waited for the line')), 100))
+	]);
+	expect(versionOf(quick)).toBe('one');
+	expect(here.waits).not.toContain(10_000);
+});
+
+test('the case and trailing slash of the community address are the same place', async () => {
+	const here = phone();
+	here.server.place = '/test';
+	const first = here.worker();
+	await first.install();
+	for (const at of ['/Test', '/test/']) {
+		here.server.silent = true;
+		const quick = await Promise.race([
+			first.open(at),
+			new Promise<never>((_, reject) => setTimeout(() => reject(new Error('waited for the line')), 100))
+		]);
+		expect(versionOf(quick)).toBe('one');
+		expect(here.stores.get('shell-cache-one')!.has('/.wabi-opened')).toBe(true);
+		expect(here.stores.get('shell-cache-one')!.has('/.wabi-opened-opening')).toBe(false);
+		await first.started('one', false);
+	}
+	// Online visits refresh the two-week mark under either spelling too.
+	for (const at of ['/Test', '/test/']) {
+		here.server.silent = false;
+		here.server.signal = true;
+		here.later(LATE + 1);
+		expect(versionOf(await first.open(at))).toBe('one');
+		const seen = Number(await here.stores.get('shell-cache-one')!.get('/.wabi-seen')!.text());
+		expect(seen).toBe(here.clock());
+	}
 });

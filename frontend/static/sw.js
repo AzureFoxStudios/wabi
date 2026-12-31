@@ -59,8 +59,9 @@ const SHELL_PRECACHE_URLS = [
  */
 /** When the server last handed out this same version, in ms. */
 const SEEN = '/.wabi-seen';
-/** The copy was opened and the app has not said yet that it runs. */
+/** The copy was opened and the app has not said yet that it runs. One mark for each page. */
 const OPENED = '/.wabi-opened';
+const OPENED_OPENING = '/.wabi-opened-opening';
 /** Why the server comes first: `wabi-too-old` or `wabi-sign-in-first`, which is also what the pages are told. */
 const ASK_FIRST = '/.wabi-ask-first';
 /** After two weeks away the old version may no longer fit the server. */
@@ -136,7 +137,7 @@ self.addEventListener('install', (event) => {
       await shell.put('/', page);
       await note(shell, SEEN);
       // Left there when the server went back to a version this device had before.
-      await Promise.all([shell.delete(ASK_FIRST), shell.delete(OPENED)]);
+      await Promise.all([shell.delete(ASK_FIRST), shell.delete(OPENED), shell.delete(OPENED_OPENING)]);
       await self.skipWaiting();
     })()
   );
@@ -184,7 +185,7 @@ self.addEventListener('fetch', (event) => {
   // what the server says with them, like the page that gives an AI access. The community itself opens
   // from the device under its own address as well.
   if (request.mode === 'navigate') {
-    event.respondWith(communityAddress().then((home) => (url.origin === self.location.origin && url.pathname.replace(/\/$/, '') === home
+    event.respondWith(communityAddress().then((home) => (url.origin === self.location.origin && placeOf(url.pathname) === placeOf(home)
       ? startPageHandler(request, event, true) : navigationHandler(request, event))));
     return;
   }
@@ -270,11 +271,22 @@ async function tellWhatWasMissed(page, version) {
   }
 }
 
+/** `/Test/` and `/test` name the same place; `/` stays `/`. */
+function placeOf(path) {
+  return path.replace(/\/+$/, '').toLowerCase() || '/';
+}
+
+/** The community's own address, stamped into a page by the server (src/app.html); `/` when it has none. */
+function placeIn(page) {
+  const found = /__WABI_PLACE__ = "(\/[a-z0-9-]+)"/i.exec(page);
+  return found ? placeOf(found[1]) : '/';
+}
+
 /** Where the community opens: `/`, or an address of its own (`/test`), which the start page says (src/lib/place.ts). */
 async function communityAddress() {
   try {
     const page = await (await caches.open(SHELL_CACHE)).match('/', ANY_COPY);
-    return /__WABI_PLACE__ = "(\/[a-z0-9-]+)"/.exec(await page.text())[1];
+    return placeIn(await page.text());
   } catch { return '/'; }
 }
 
@@ -289,10 +301,10 @@ async function askServerFirst(why) {
 
 const note = (cache, name) => cache.put(name, new Response(String(Date.now())));
 
-async function mayOpenCopy(cache, answersBack) {
+async function mayOpenCopy(cache, answersBack, marker = OPENED) {
   if (await cache.match(ASK_FIRST)) return false;
   // A version that breaks while it starts must not come back again and again.
-  if (answersBack && await cache.match(OPENED)) return false;
+  if (answersBack && await cache.match(marker)) return false;
   return Date.now() - Number(await (await cache.match(SEEN))?.text()) < COPY_GOOD_FOR_MS;
 }
 
@@ -302,11 +314,16 @@ async function startPageHandler(request, event, answersBack) {
   try {
     cache = await caches.open(SHELL_CACHE);
     copy = await cache.match('/', ANY_COPY);
-    if (copy && await mayOpenCopy(cache, answersBack)) {
-      // Before the page goes out. Where not even this can be written, nobody would notice a broken copy.
-      if (answersBack) await note(cache, OPENED);
-      event.waitUntil(askForNewerPage(cache).catch(() => {}));
-      return copy;
+    if (copy) {
+      const address = new URL(request.url);
+      const opening = placeOf(address.pathname) === '/' && !address.search && !address.hash && placeIn(await copy.clone().text()) !== '/';
+      const marker = opening ? OPENED_OPENING : OPENED;
+      if (await mayOpenCopy(cache, answersBack, marker)) {
+        // Before the page goes out. Where not even this can be written, nobody would notice a broken copy.
+        if (answersBack) await cache.put(marker, new Response(event.resultingClientId || ''));
+        event.waitUntil(askForNewerPage(cache).catch(() => {}));
+        return copy;
+      }
     }
   } catch { /* No storage, or a full one: the server it is. */ }
   if (!copy) return navigationHandler(request, event);
@@ -333,22 +350,54 @@ async function askForNewerPage(cache) {
   if (breaksThisVersion(words)) await askServerFirst('wabi-too-old');
 }
 
+/** A fresh first page of the same build at `/`, beside a community that answered at its own address (e.g. `/test`). */
+async function refreshCanonicalCopy(cache, stamped) {
+  try {
+    const response = await fetch(new Request('/', { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual' }));
+    if (!isStartPage(response)) return;
+    const words = await response.clone().text();
+    if (!isWabi(words) || breaksThisVersion(words) || !words.includes(BUILD_ID) || placeIn(words) !== stamped) return;
+    await cache.put('/', response);
+    await note(cache, SEEN);
+  } catch { /* The copy already here will do until the server answers. */ }
+}
+
 async function navigationHandler(request, event) {
   try {
     const response = await fetch(request);
     // Too many requests for a moment, or the server is away and something in front of it answers. The
     // copy opens Wabi; the answer itself would be a line of code on a white page.
     if (response.status === 429 || response.status >= 502) throw new Error('busy');
+    const address = new URL(request.url);
     // The server let the start page through again. The page itself is kept only by the worker it
     // belongs to: a page beside another version's files is an app that opens nowhere without a signal.
-    if (isStartPage(response) && ['/', await communityAddress()].includes(new URL(request.url).pathname)) {
+    if (isStartPage(response) && address.origin === self.location.origin) {
       const page = response.clone();
       event.waitUntil((async () => {
-        const words = await page.text();
+        const words = await page.clone().text();
+        if (!isWabi(words)) return;
+        const stamped = placeIn(words);
+        const path = placeOf(address.pathname);
+        if (path !== '/' && path !== stamped) return;
         const cache = await caches.open(SHELL_CACHE);
-        if (isWabi(words) && !breaksThisVersion(words)) await cache.delete(ASK_FIRST);
+        const breaks = breaksThisVersion(words);
+        if (!breaks) await cache.delete(ASK_FIRST);
+        if (breaks || !words.includes(BUILD_ID)) return;
+        const copy = await cache.match('/', ANY_COPY);
         // Still the same version after a long time away: its copy is good again.
-        if (isWabi(words) && words.includes(BUILD_ID) && await cache.match('/')) await note(cache, SEEN);
+        if (copy) await note(cache, SEEN);
+        if (path === '/') {
+          // The first page now names another place (the setting was turned on, off or renamed): keep
+          // the server's own first page under the one address of the app's copy.
+          if (!copy || placeIn(await copy.clone().text()) !== stamped) {
+            await cache.put('/', page);
+            await note(cache, SEEN);
+          }
+        } else {
+          // The community answered at its own address, but this copy was made before it had one.
+          const known = copy ? placeIn(await copy.clone().text()) : '/';
+          if (known !== stamped) await refreshCanonicalCopy(cache, stamped);
+        }
       })().catch(() => {}));
     }
     return response;
@@ -592,7 +641,18 @@ self.addEventListener('message', (event) => {
   if (!data || typeof data !== 'object') return;
   if (data.type === 'wabi-skip-waiting') self.skipWaiting();
   // Only this version's own page: that another one runs says nothing about the copy here.
-  if (data.type === 'wabi-started' && data.version === BUILD_ID) event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.delete(OPENED)));
+  if (data.type === 'wabi-started' && data.version === BUILD_ID) event.waitUntil((async () => {
+    const cache = await caches.open(SHELL_CACHE);
+    const marker = data.opening ? OPENED_OPENING : OPENED;
+    const clientId = event.source?.id;
+    if (!clientId) return cache.delete(marker);
+    // At the root, the installed app and older tabs may open the community instead of the opening page.
+    // Only clear a marker for the navigation that this client actually completed.
+    for (const name of [OPENED, OPENED_OPENING]) {
+      const owner = await (await cache.match(name))?.text();
+      if (owner === clientId || (owner === '' && name === marker)) await cache.delete(name);
+    }
+  })());
   if (data.type === 'wabi-which') event.waitUntil(tellWhatWasMissed(event.source, data.version).catch(() => {}));
   if (data.type === 'wabi-clear-media-cache') {
     event.waitUntil(forgetMedia(data.paths));

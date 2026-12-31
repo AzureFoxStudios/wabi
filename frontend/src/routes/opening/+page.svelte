@@ -10,6 +10,7 @@
 	import { listenForServiceWorkerNavigation } from '$lib/pwa/deepLink';
 	import ItRuns from '$lib/pwa/ItRuns.svelte';
 	import { openSavedServer, savedServers, type SavedServerView } from '$lib/savedServers';
+	import { useServerForDestination } from '$lib/serverUrl';
 	import { serverHostLabel } from '$lib/serverSwitcherLabels';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { initializeTheme } from '$lib/theme/initTheme';
@@ -24,6 +25,7 @@
 		// the notification is about opens in the community.
 		return listenForServiceWorkerNavigation(({ kind, ...about }) => {
 			const words = Object.entries({ wabiNav: kind, ...about }).filter((entry): entry is [string, string] => typeof entry[1] === 'string');
+			useServerForDestination('/');
 			location.assign(`/?${new URLSearchParams(words)}`);
 		});
 	});
@@ -42,7 +44,10 @@
 		const to = readDestination(typed);
 		problem = to === 'here' ? 'here' : to ? null : 'address';
 		if (problem) field.focus();
-		else location.assign(to!);
+		else {
+			useServerForDestination(to!);
+			location.assign(to!);
+		}
 	}
 	/** It opens here, where this browser is signed in. In a new tab it opens at its own address. */
 	function open(event: MouseEvent, server: SavedServerView) {
