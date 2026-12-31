@@ -66,5 +66,5 @@ export function together(base: string, mine: string, theirs: string): { text: st
 	}
 	if (clash && (first.rough || second.rough)) return { text: mine, clash: 'unknown' };
 	keep(old.length);
-	return { text: text.join('\n'), clash: clash && 'place' };
+	return { text: text.join('\n'), clash: clash ? 'place' : false };
 }
