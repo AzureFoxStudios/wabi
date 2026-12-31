@@ -14,18 +14,25 @@ that installers have passed clean-machine acceptance. See
 A desktop package built from this source includes the server. Its users do not
 need Git, Rust, Node, Docker or a separate database.
 
-1. Open Wabi and choose **Host a community**.
-2. Choose **Simple** for recommended settings or **Configurable** to open the
-   full hosting settings after setup. Enter a community name, owner username
-   and password. This computer stores and runs your community.
-3. Create the community. Wabi starts its local server, checks that it is ready,
-   creates the first owner and offers **Create invitation** and **Open community**.
-   Simple invitations ask you to enable LAN sharing, detect this computer's
-   private network address, and create a one-use link valid for 24 hours. If
-   several addresses are found, choose the network your friend can reach.
-4. Use **Open hosting settings** to stop or restart hosting and make a backup.
-   After quitting and reopening Wabi, start the saved
-   community from this screen; it reuses the same folder, identity and address.
+1. Open Wabi and press **Make a place for your friends**.
+2. Say what it should be called, your name and a password. Under **More** you can
+   choose the starting channels. This computer stores and runs your community.
+3. Press **Make it**. Wabi starts its local server, checks that it is ready and
+   creates the first owner. The first time takes up to a minute.
+4. Press **Invite a friend**. Wabi asks whether to open the community to your
+   Wi-Fi, then shows a code for a phone's camera and the same link to send. It is
+   for one person and lasts 24 hours. When your friend has joined, the page says so
+   and leads you into the room.
+5. **Hosting settings** stop or restart hosting and make a backup.
+
+After quitting and reopening Wabi, the page says that your friends can't get in
+yet. **Let them in again** starts the saved community with the same folder,
+identity and port, and opens it to the Wi-Fi. If your home network gave this
+computer another address in the meantime, the page shows the new one to pass on.
+
+**I know, get on with it** takes the usual answer wherever there is one. It never opens
+the community to the Wi-Fi. If you run servers already, **I already run servers**
+leads to the full hosting settings and to this guide.
 
 Creating an owner is a local operation. Desktop communities require an
 invitation for additional accounts. Hosting controls only work inside the
@@ -35,8 +42,8 @@ local desktop app; joining a server never starts another server.
 
 | Mode | Who can connect | What to do |
 | --- | --- | --- |
-| Local only | This computer | The default. Complete owner setup here. |
-| LAN sharing | Devices that can reach this computer's network interfaces | Simple detects private IPv4 addresses after explicit sharing confirmation. Several interfaces require a choice. Detection does not test reachability or open a firewall. |
+| Local only | This computer | The default, and how every start begins. |
+| LAN sharing | Devices that can reach this computer's network interfaces | Wabi asks first, then finds this computer's private IPv4 addresses and puts a Wi-Fi's on top, then the one its traffic goes out through; addresses of virtual machines and VPNs come last. It does not test reachability or open a firewall. |
 | Internet hosting | People outside the LAN, after separate network setup | Configure a suitable HTTPS reverse proxy/tunnel and test from another network. The desktop app does not provision this automatically. |
 | Private access | Enrolled clients on a separately configured private transport | Configure the transport and enrollment separately. An invitation alone does not establish a private connection. |
 
@@ -48,14 +55,14 @@ Do not forward this HTTP port to the public internet. Sharing stays off until
 an owner exists and returns to local-only when you quit and relaunch Wabi.
 Changing sharing restarts the server and interrupts current connections.
 
-To invite someone on your trusted network, choose **Create invitation** in
-Simple mode and confirm sharing. Show the resulting one-use QR to the intended
-person's system camera or copy the matching link; no IP entry is
-needed for a single detected address. If none is found, connect to Wi-Fi or
-Ethernet and retry. Configurable mode also accepts a reachable private HTTP
-or public HTTPS address and lets you choose the invitation lifetime.
-The recipient can scan the QR or choose **Join a community** and paste
-the link. The page shows the name and picture of your community, asks for a
+To invite someone on your trusted network, press **Invite a friend**. Show the
+one-use code to the person's camera or send the link next to it; nobody has to type
+an address. If the phone can't open it, **It doesn't open?** under the code offers
+this computer's other addresses. If none is found, connect to Wi-Fi or Ethernet and
+try again. **Hosting settings** also accept a reachable private HTTP or public HTTPS
+address and let you choose the invitation lifetime.
+The recipient can scan the code or press **I have an invitation** in the app and
+paste the link. The page shows the name and picture of your community, asks for a
 name and one password, and leads into the first text channel; a Welcome page
 you have filled in comes before that. Existing members can sign in
 using the server address. A loopback address such as `127.0.0.1` points to each
@@ -115,7 +122,7 @@ portable Linux download.
 
 Hosting lasts while Wabi and this computer are running. Always-on headless
 Linux hosting uses the standalone Authority and an operator-managed service;
-Simple desktop hosting does not install a system service or autostart at boot.
+desktop hosting does not install a system service or autostart at boot.
 
 ## Closing, quitting, sleeping and restarting
 
@@ -213,3 +220,27 @@ In chats with experimental encryption your server stores scrambled messages and
 files, but you can still see who writes to whom and when. With photo previews
 you can also tell which files are photos and how large each preview is. The app tells your members so. See
 [what each of these means](../SECURITY-MODEL.md#who-can-open-an-uploaded-file).
+
+## An address of its own
+
+A community normally opens at the first page of its address, `https://wabi.example.org/`. With one line in
+the server's environment (`.env` for Docker) it moves behind a word of your choice:
+
+```bash
+WABI_COMMUNITY_PATH=test
+```
+
+After a restart the community is at `https://wabi.example.org/test`. The first page then belongs to no
+server in particular: it asks where somebody wants to go, lists the places this browser has been to, and
+says how to get a place of one's own. It does not say that there is a community at `/test`, but it does not
+hide it either: the name is in the page's source, and who may come in is decided by your settings as before.
+
+- **Only the page moves.** The API, the live connection, uploads, invitations (`/join`) and copied links
+  keep their addresses. Nobody is signed out, and what a browser keeps for this address stays: keys, drafts,
+  the Planner.
+- **Old links go on working.** `/?invite=…`, links to a message and notifications open the community, which
+  then shows its own address. The installed web app also starts there.
+- **In the apps** type the domain. The desktop app from this version on also takes `wabi.example.org/test`.
+- **The word** may have letters, digits and hyphens, 32 at most. One that Wabi uses itself (`join`, `api`,
+  `privacy` …) is not taken: the community stays at `/`, and the server's log says why.
+- **Back again:** take the line out and restart. `/test` then says that there is no such page.

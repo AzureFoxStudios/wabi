@@ -505,6 +505,12 @@
 	align-self: center;
 }
 
+/* This person's own line has no room for pictures: why, and a button (WeakLineNote.svelte). */
+.call-weak-line {
+	flex: none;
+	padding-inline: var(--w-gutter);
+}
+
 /* Who is recording, said once under the header (the readout itself is in the header). */
 .call-recording-note {
 	flex: none;
@@ -549,6 +555,21 @@
 		display: none;
 	}
 
+	/* What is wrong with the connection stands under the name. Beside it, it would cut the name off. */
+	.call-head__lead:has(.call-head__status) {
+		flex-wrap: wrap;
+		gap: 0 10px;
+	}
+
+	.call-head__lead:has(.call-head__status) .call-head__meta {
+		display: none;
+	}
+
+	.call-head__status {
+		flex-basis: 100%;
+		order: 1;
+	}
+
 	.call-head__actions {
 		gap: 0;
 	}
@@ -564,7 +585,8 @@
 		padding: 0 8px 0 16px;
 	}
 
-	.call-recording-note {
+	.call-recording-note,
+	.call-weak-line {
 		padding-inline: 16px;
 	}
 

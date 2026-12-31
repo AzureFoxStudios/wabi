@@ -29,7 +29,7 @@ export class FixtureTrack {
 	stop() { this.readyState = 'ended'; }
 	/** The device is gone: the browser ends the track, and only then says so. */
 	unplug() { this.readyState = 'ended'; for (const run of this.ends) run(); }
-	clone() { return new FixtureTrack(this.kind, this.from); }
+	clone() { return Object.assign(new FixtureTrack(this.kind, this.from), { enabled: this.enabled }); }
 	getSettings() { return this.from ? { deviceId: this.from.deviceId } : {}; }
 	applyConstraints() { return Promise.resolve(); }
 	addEventListener(event: string, run: () => void) { if (event === 'ended') this.ends.add(run); }
@@ -168,8 +168,10 @@ Object.assign(page, {
 	window: page, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, location: new URL(SERVER), document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', cookie: '', documentElement: { setAttribute() {} } },
 	addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, MediaStream: FixtureStream, AudioContext: FixtureAudioContext, WebSocket: FixtureWebSocket, RTCPeerConnection: FixturePeer,
 	fetch: (input: unknown) => {
-		const room = String(input).match(/\/api\/channels\/([^/]+)\/join/)?.[1];
-		return Promise.resolve(new Response(JSON.stringify(room ? { joined: true, channelId: room } : {}), { status: 200, headers: { 'content-type': 'application/json' } }));
+		const path = String(input);
+		const room = path.match(/\/api\/channels\/([^/]+)\/join/)?.[1];
+		const answer = room ? { joined: true, channelId: room } : path.includes('/api/e2ee/channels/') ? { enabled: false, devices: [], missingUserIds: [], keyEnvelopes: [] } : {};
+		return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } }));
 	},
 	localStorage: storage(), sessionStorage: storage()
 });

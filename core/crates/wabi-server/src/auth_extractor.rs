@@ -523,7 +523,7 @@ pub async fn authenticate_access_token(
         ));
     }
     let uid = claims.sub.parse::<i64>().unwrap_or(0);
-    if uid <= 0 || claims.iat < 0 || state.is_session_token_refused(&claims, uid).await {
+    if uid <= 0 || claims.iat < 0 || !state.accepts_access_token(&claims, uid).await {
         return Err(AppError::Unauthorized(
             "Invalid or revoked account token".into(),
         ));

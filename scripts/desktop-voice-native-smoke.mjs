@@ -192,36 +192,27 @@ try {
   const created = await request('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'webkitgtk:browserOptions': { binary }, timeouts: { implicit: 0, pageLoad: 60000, script: 80000 } } } });
   session = created.sessionId;
   await waitFor(() => execute('return Boolean(window.__TAURI_INTERNALS__)'), 'native bridge');
-  await waitFor(() => execute('return document.body.innerText.includes("My communities")'), 'desktop entry');
+  await waitFor(() => execute('return Boolean(document.querySelector(".choice"))'), 'desktop entry');
   await waitFor(() => execute('return !document.getElementById("wabi-boot-shell")'), 'boot overlay dismissed');
 
   await checkpoint('entry');
 
   // Host a community (same steps as desktop-host-native-smoke.mjs).
-  await click('Host a community');
-  await waitFor(() => execute('return Boolean(document.querySelector(".mode-choice"))'), 'setup choice');
-  await execute('document.querySelector(".mode-choice").click()');
+  await execute('document.querySelector(".choice").click()');
   await waitFor(() => execute('return Boolean(document.querySelector("#owner-name"))'), 'owner form');
   const owner = { username: 'voice_smoke_owner', password: 'Disposable-Voice-Host-2026!' };
   await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}`,
-    [{ 'community-name': 'Voice smoke community', 'owner-name': owner.username, 'owner-password': owner.password, 'owner-confirm': owner.password }]);
-  await click('Host Server');
+    [{ 'community-name': 'Voice smoke community', 'owner-name': owner.username, 'owner-password': owner.password }]);
+  await click('Make it');
   await waitFor(() => execute('return document.body.innerText.includes("Invite a friend")'), 'community ready');
 
   // Invitation over the machine's private address.
   const privateAddress = Object.values(networkInterfaces()).flat().find(address => address && !address.internal && address.family === 'IPv4'
     && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address.address))?.address;
   assert.ok(privateAddress, 'This check needs a private IPv4 address for the second client');
-  const detected = await invoke('host_lan_addresses');
-  await click('Create invitation');
-  await waitFor(() => execute('return Boolean(document.querySelector("[role=dialog]"))'), 'LAN confirmation');
-  await execute('Array.from(document.querySelectorAll("[role=dialog] button")).find(button=>button.textContent.trim()==="Enable LAN sharing").click()');
+  await click('Invite a friend');
+  await click('Let friends in');
   await waitFor(async () => (await invoke('host_status')).sharing === 'lan', 'LAN listener');
-  if (detected.length > 1) {
-    await waitFor(() => execute('return Boolean(document.getElementById("lan-address"))'), 'network choice');
-    await execute('const field=document.getElementById("lan-address");field.value=arguments[0];field.dispatchEvent(new Event("change",{bubbles:true}));', [detected[0]]);
-    await click('Create invitation');
-  }
   await waitFor(() => execute('return Boolean(document.getElementById("invite-result"))'), 'invitation');
   const invitation = await execute('return document.getElementById("invite-result").value');
 
@@ -237,7 +228,7 @@ try {
   })().then(value=>done({value}),error=>done({error:String(error)}));`, [micLabel]);
   assert.ok(picked.found, `Tone microphone not offered to the app. Inputs: ${JSON.stringify(picked.labels)}`);
 
-  await click('Open community');
+  await click('I know, get on with it');
   await waitFor(() => execute('return Boolean(document.querySelector(".app-container"))'), 'owner workspace');
 
   await checkpoint('workspace');

@@ -56,6 +56,7 @@
 		selectedLocalScreenStream as localScreenStream,
 		mediaViewSessionId
 	} from '$lib/callingVideoState';
+	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/context-menu/types';
 	import {
@@ -100,6 +101,7 @@
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
 	import CallParticipantGrid from './CallParticipantGrid.svelte';
 	import { followStreamBottom, streamScrollerFor } from './chat/composerGeometry';
+	import WeakLineNote from './WeakLineNote.svelte';
 	import CallStage from './CallStage.svelte';
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
 	import { CALL_ROUTE_LABELS, callRoute } from '$lib/callRoute';
@@ -223,7 +225,7 @@
 	$: dockedRegionLabel = minimizedCallLabel(callTitle);
 	$: callStatusWords = connectionWords(
 		stageChannelId && stageSession && !$isInCall ? sessionConnectionState(stageSession.lifecycle) : $connectionState
-	);
+	) ?? ($wabidbPictureTrouble.get(stageChannelId ?? $mediaViewSessionId ?? '')?.has('own:voice') ? $_('calls.no_signal') : null);
 	$: compactDock = $layoutStore.isMobile;
 	// The camera store defaults to "on" outside a call; a listen-only room has no camera to show.
 	$: cameraOn = $isInCall && !$isVideoOff;
@@ -1272,6 +1274,8 @@
 					</div>
 				</div>
 			{/if}
+
+			<div class="call-weak-line"><WeakLineNote callId={stageSession?.id ?? $mediaViewSessionId ?? ''} /></div>
 
 			<div class="call-stage" class:call-stage--grid={!hasChannelStage} bind:this={callStageElement}>
 				{#if hasChannelStage && stageSession}
