@@ -105,4 +105,5 @@ pub mod service_access;
 pub mod whiteboard_policy;
 pub mod workspace;
 pub(crate) mod workspace_crdt;
+mod workspace_reader;
 mod workspace_present;

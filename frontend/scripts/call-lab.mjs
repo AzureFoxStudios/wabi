@@ -10,7 +10,9 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
+import { TONES, hearTones, playTones } from './call-sound.mjs';
 import { apiOf } from './signed-in-page.mjs';
+import { slowLine } from './slow-line.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
@@ -51,6 +53,44 @@ async function serveOld(root) {
 	return { address, stop: async () => { child.kill(); await rm(cache, { recursive: true, force: true }); } };
 }
 
+/** What Playwright switches off, so that a tab behind another one is slowed down as in everybody's browser. */
+const NOT_SLOWED = ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
+
+/** Runs in the page: `kind` (camera or screen) shows a made-up picture from now on, a white square on green.
+ *  A still one never changes; another one has a bar that runs over it. Call it again to turn or change it. */
+function paintIn({ kind, width, height, still }) {
+	const all = window.__paints ??= {};
+	const paint = all[kind] ??= { canvas: document.createElement('canvas') };
+	const { canvas } = paint, side = Math.round(Math.min(width, height) / 2);
+	Object.assign(canvas, { width, height });
+	const draw = (bar) => {
+		const ctx = canvas.getContext('2d');
+		ctx.fillStyle = '#00a000'; ctx.fillRect(0, 0, width, height);
+		ctx.fillStyle = '#ffffff'; ctx.fillRect((width - side) / 2, (height - side) / 2, side, side);
+		if (!still) { ctx.fillStyle = '#0000c0'; ctx.fillRect(0, bar % height, width, 4); }
+	};
+	clearInterval(paint.timer);
+	draw(0);
+	let bar = 0;
+	if (!still) paint.timer = setInterval(() => draw(bar += 4), 50);
+	const media = navigator.mediaDevices;
+	if (kind === 'screen') media.getDisplayMedia = async () => {
+		const stream = canvas.captureStream(15);
+		// A real screen gives its first picture at once; a canvas gives one when something is painted.
+		if (still) for (const ms of [50, 150, 300]) setTimeout(() => draw(0), ms);
+		return stream;
+	};
+	else {
+		const real = all.getUserMedia ??= media.getUserMedia.bind(media);
+		media.getUserMedia = async (want) => {
+			if (!want?.video) return real(want);
+			const stream = canvas.captureStream(24);
+			if (want.audio) for (const track of (await real({ audio: want.audio })).getAudioTracks()) stream.addTrack(track);
+			return stream;
+		};
+	}
+}
+
 /** A sound file with somebody who talks: words of three syllables with a breath between them, over and over. */
 async function talking(folder) {
 	const rate = 48_000, file = join(folder, 'talking.wav'), sound = Buffer.alloc(44 + rate * 22 / 10);
@@ -71,22 +111,25 @@ async function talking(folder) {
 
 /**
  * `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import.
+ * `hiding`: for a check in which somebody looks at another tab.
  * `talk`: everybody's microphone hears somebody who talks. The browser's own only ticks, twice a second for 20 ms.
  */
-export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk = false } = {}) {
+export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hiding = false, talk = false } = {}) {
 	const server = await emptyServer({ env });
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;
 	process.env.VITE_WABI_LOCAL_MOCK = '0';
 	const app = await serve();
 	const oldRoot = process.env.WABI_CALL_TEST_OLD_APP;
+	const lines = [];
 	let oldApp, registering = Promise.resolve();
 	const sounds = talk ? await mkdtemp(join(tmpdir(), 'wabi-talking-')) : null;
 	const browser = await chromium.launch({
 		headless: false,
 		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required',
 			...(sounds ? [`--use-file-for-fake-audio-capture=${await talking(sounds)}`] : [])],
-		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined
+		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined,
+		ignoreDefaultArgs: hiding ? NOT_SLOWED : undefined
 	});
 
 	async function visitor(name) {
@@ -95,17 +138,24 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 		return { id: body.user.id, name: body.user.username, token: body.accessToken, refresh: body.refreshToken, origin: server.origin };
 	}
 
-	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app. */
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true } = {}) {
+	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app.
+	 *  `line`: this person's own line, see slow-line.mjs; `me.line.change` makes it worse or better.
+	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, viewport = { width: 1280, height: 800 } } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
 		}
 		// One after another: a new server refuses two first accounts at the same moment.
 		account ??= await (registering = registering.catch(() => undefined).then(() => guest ? visitor(name) : api.register(name)));
-		const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['microphone', 'camera'] });
-		await context.addInitScript(({ account, route, guest, relayOnly, direct }) => {
+		const own = line && await slowLine(server.origin, line);
+		if (own) { lines.push(own); account = { ...account, origin: own.origin }; }
+		const context = await browser.newContext({ viewport, permissions: ['microphone', 'camera'] });
+		if (own) await context.exposeFunction('__door', own.candidate);
+		if (tones) await context.addInitScript(playTones, TONES);
+		await context.addInitScript(({ account, route, guest, relayOnly, direct, through }) => {
 			const scope = encodeURIComponent(account.origin);
+			if (through) sessionStorage.setItem('wabi.serverUrlSession', through);
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
 			if (account.refresh) sessionStorage.setItem(`wabi_refresh_token:${scope}`, account.refresh);
 			if (guest) sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
@@ -120,8 +170,31 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 				constructor(config, ...rest) { super(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config, ...rest); window.__peers.push(this); }
 				setConfiguration(config) { super.setConfiguration(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config); }
 			};
+			if (through) {
+				// A direct call goes over this person's line, too: neither side is told an address of the other that goes past it.
+				const bare = (description) => description && { type: description.type, sdp: description.sdp?.replace(/^a=(candidate|end-of-candidates).*\r\n/gm, '') };
+				const door = async (whose, one) => {
+					const candidate = await window.__door(whose, one.candidate);
+					return candidate && { candidate, sdpMid: one.sdpMid, sdpMLineIndex: one.sdpMLineIndex, usernameFragment: one.usernameFragment };
+				};
+				window.RTCPeerConnection = class extends window.RTCPeerConnection {
+					set onicecandidate(tell) {
+						super.onicecandidate = tell && (async (event) => {
+							const candidate = event.candidate && await door('mine', event.candidate);
+							if (candidate || !event.candidate) tell.call(this, { candidate });
+						});
+					}
+					async createOffer(...how) { return bare(await super.createOffer(...how)); }
+					async createAnswer(...how) { return bare(await super.createAnswer(...how)); }
+					setRemoteDescription(description) { return super.setRemoteDescription(bare(description)); }
+					async addIceCandidate(one) {
+						const candidate = one?.candidate ? await door('theirs', one) : one;
+						if (candidate !== '') await super.addIceCandidate(candidate);
+					}
+				};
+			}
 			if (!direct) delete window.RTCPeerConnection;
-		}, { account, route, guest, relayOnly, direct });
+		}, { account, route, guest, relayOnly, direct, through: own?.origin });
 		const page = await context.newPage();
 		page.setDefaultTimeout(30_000);
 		page.setDefaultNavigationTimeout(90_000);
@@ -129,8 +202,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 		page.on('console', (message) => console.push(`${message.type()}: ${message.text()}`));
 		page.on('pageerror', (error) => console.push(`pageerror: ${error.message}`));
 		const stable = `user-${account.id}`;
+		let front;
 		const me = {
-			name, account, stable, page, context, console,
+			name, account, stable, page, context, console, line: own,
 			async open() {
 				await page.goto(old ? oldApp.address : app.address, { waitUntil: 'domcontentloaded' });
 				await waitForAppShell(page, { timeout: 90_000 });
@@ -203,6 +277,68 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 			}, channelId),
 			enter: (room) => me.call('joinVoiceChannel', room),
 			leave: (room) => me.call('leaveVoiceChannel', room),
+			/** A made-up picture for the camera or the screen: see paintIn. */
+			paint: (kind, { width = 640, height = 360, still = false } = {}) => page.evaluate(paintIn, { kind, width, height, still }),
+			/** This person looks at another tab. Playwright lets every page believe it is looked at; that ends here. */
+			async hide() {
+				front = await context.newPage();
+				for (const one of [page, front]) await one._connection.toImpl(one).delegate._mainFrameSession._client.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+				await front.bringToFront();
+				await until(`the tab of ${name} is hidden`, () => page.evaluate(() => document.hidden), 10_000);
+			},
+			async show() {
+				await page.bringToFront();
+				await front.close();
+				await until(`the tab of ${name} is in front again`, () => page.evaluate(() => !document.hidden), 10_000);
+			},
+			/** The picture that comes from somebody through the server, looked at for `ms`: new pictures in a second, its size, and
+			 *  how much wider than high the white square of paintIn is in it. Null when there is none. */
+			picture: (other, kind = 'camera', ms = 1500) => page.evaluate(async ({ key, ms }) => {
+				const { wabidbRemoteVideoStreams } = await import('/src/lib/wabidbVideoLane.ts');
+				let stream; wabidbRemoteVideoStreams.subscribe((all) => { stream = all.get(key); })();
+				if (!stream?.getVideoTracks().length) return null;
+				const video = Object.assign(document.createElement('video'), { muted: true, srcObject: stream });
+				void video.play().catch(() => undefined);
+				await new Promise((resolve) => setTimeout(resolve, ms));
+				const { videoWidth: width, videoHeight: height } = video, seen = video.getVideoPlaybackQuality().totalVideoFrames;
+				let square = null, green = false;
+				if (width) {
+					const ctx = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d', { willReadFrequently: true });
+					ctx.drawImage(video, 0, 0);
+					const { data } = ctx.getImageData(0, 0, width, height), white = (x, y) => data[(y * width + x) * 4] > 160 && data[(y * width + x) * 4 + 2] > 160;
+					let across = 0, down = 0;
+					for (let x = 0; x < width; x++) if (white(x, height >> 1)) across++;
+					for (let y = 0; y < height; y++) if (white(width >> 1, y)) down++;
+					const corner = (Math.round(height * 0.05) * width + Math.round(width * 0.05)) * 4;
+					green = data[corner + 1] > 90 && data[corner] < 90;
+					square = down ? across / down : null;
+				}
+				video.srcObject = null;
+				return { perSecond: seen * 1000 / ms, width, height, square, green };
+			}, { key: `${other.stable}:${kind}`, ms }),
+			moves: (other, kind, why, least = 5) => until(`${name} sees the ${kind} of ${other.name} move, ${why}`, async () => {
+				const seen = await me.picture(other, kind);
+				return (seen?.perSecond ?? 0) >= least || seen;
+			}, 20_000),
+			/** From now on every piece of voice says when it was sent. Again after a new connection. */
+			stampVoice: () => page.evaluate(async () => {
+				const socket = (await import('/src/lib/socketConnection.ts')).getSocket(), emit = socket.emit;
+				socket.emit = function (event, data, ...rest) { return emit.call(this, event, event === 'wabidb-media' && data.kind !== 'video' ? { ...data, sentAt: Date.now() } : data, ...rest); };
+			}),
+			/** How late the voice of the others comes in, in ms, while this goes on for `ms`; `gap` is the longest silence between two pieces. */
+			voiceLate: (ms) => page.evaluate(async (ms) => {
+				const socket = (await import('/src/lib/socketConnection.ts')).getSocket(), late = [], came = [performance.now()];
+				const heard = (data) => { if (data?.sentAt) { late.push(Date.now() - data.sentAt); came.push(performance.now()); } };
+				socket.on('wabidb-media', heard);
+				await new Promise((resolve) => setTimeout(resolve, ms));
+				socket.off('wabidb-media', heard);
+				came.push(performance.now());
+				late.sort((a, b) => a - b);
+				const at = (part) => late[Math.min(late.length - 1, Math.floor(late.length * part))] ?? null;
+				return { pieces: late.length, middle: at(0.5), worst5: at(0.95), worst: at(1), gap: Math.round(Math.max(...came.slice(1).map((time, i) => time - came[i]))) };
+			}, ms),
+			/** What comes out of this person's speakers for `ms`, when the other one was opened with `tones`: see hearTones. */
+			listens: (ms) => page.evaluate(hearTones, { ...TONES, ms }),
 			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
 			 *  a picture of them moves and whether they are marked as speaking or muted. */
 			screen: () => page.evaluate(async () => {
@@ -312,7 +448,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 	}
 
 	return { server, api, browser, person, room, connect, ended,
-		stop: async () => { await browser.close(); await app.stop(); await oldApp?.stop(); await server.stop(); if (sounds) await rm(sounds, { recursive: true, force: true }); } };
+		stop: async () => { await browser.close(); for (const line of lines) await line.stop(); await app.stop(); await oldApp?.stop(); await server.stop(); if (sounds) await rm(sounds, { recursive: true, force: true }); } };
 }
 
 /**
@@ -361,13 +497,19 @@ export function callWalk(lab, mode) {
 			await lab.ended(one);
 			assert.ok(await one.page.evaluate(() => window.__peers.every((pc) => pc.connectionState === 'closed')), `${one.name} still has a connection`);
 		},
-		async step(what, act, { fresh = true } = {}) {
-			try { await act(); passed.push(what); console.log(`  ok    ${what}`); }
+		async step(what, act, { fresh = true, limit = 150 } = {}) {
+			const began = Date.now(), took = () => `(${Math.round((Date.now() - began) / 1000)} s)`;
+			let timer;
+			// Something in a page that never answers would hold up the whole walk without a word.
+			const tooLong = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Nothing more happened, stopped after ${limit} s`)), limit * 1000); });
+			const acting = act();
+			acting.catch(() => {}); // when it was stopped, nobody waits for its end any more
+			try { await Promise.race([acting, tooLong]); passed.push(what); console.log(`  ok    ${what} ${took()}`); }
 			catch (error) {
 				failed.push(what);
-				console.log(`  FAIL  ${what}\n        ${error.message}`);
+				console.log(`  FAIL  ${what} ${took()}\n        ${error.message}`);
 				if (fresh) for (const one of everybody) if (!one.page.isClosed()) { await one.page.reload().catch(() => {}); await one.ready().catch(() => {}); }
-			}
+			} finally { clearTimeout(timer); }
 		},
 		end() {
 			if (failed.length) { console.error(`FAILED: ${failed.join('; ')}`); process.exitCode = 1; }

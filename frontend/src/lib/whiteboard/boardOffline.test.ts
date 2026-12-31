@@ -344,4 +344,19 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(seen).toEqual(['READ_ONLY']);
 		expect(ids()).toEqual(['mine', 'old']);
 	});
+
+	test('what is too much for now is saved later by itself', async () => {
+		connect();
+		await open('later', [rect('old')]);
+		server.refuses = 'too_much_written';
+		boardStore.addElement(rect('mine'));
+		await wait(110_000);
+		expect(saves()).toBe(1);
+		await wait(130_000);
+		expect(saves()).toBe(2);
+		server.refuses = '';
+		await wait(130_000);
+		expect(ids(kept('later').elements)).toEqual(['mine', 'old']);
+		expect(dirty()).toBe(false);
+	});
 });

@@ -22,18 +22,23 @@ import { tryRefresh } from './api/authRefresh';
 import { transportWatchdog } from './callingWatchdog';
 import { getStoredCallTransportMode } from './mediaRuntime';
 import { bindCallSessionAudio, callSessionManager } from './callSessionManager';
+import { voiceChannelMembers } from './presenceStore';
+import { voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
 import {
 	setSessionVolume as graphSetSessionVolume,
 	detachSession as graphDetachSession,
 	resumeCallAudioGraph
 } from './callAudioGraph';
 import type { WabidbVideoLaneDiagnostics } from './wabidbVideoLane';
-import { hasWebCodecs } from './wabidbVideoLane';
+import { hasWebCodecs } from './mediaCapabilities';
 import { joinRelayRoom } from './relayRoom';
+import { voiceRoom } from './thinVoice';
 import { selectRelayAudio } from './peerAudioPlayback';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { noteRelayCallLive } from './callingDiagnostics';
 import { untilAborted } from './apiRequest';
+import { _ } from './i18n';
+import { toast } from './toast';
 
 // WO-1/WO-2 smoke remediation: diagnostics for CallModal's Diag overlay.
 // The relay Map is double-indexed (channel key AND graph id) — dedupe by
@@ -110,6 +115,7 @@ import { WabidbVideoLane } from './wabidbVideoLane';
 // ============================================================================
 
 let wabidbCallState: WabiDbCallState | null = null;
+let toldPictureOffAt = -Infinity;
 // Lazily loaded media relays, indexed by legacy channel key and graph id.
 const wabidbMediaRelays = new Map<string, any>();
 // Direct calls have no voice-channel routing target. Their legacy map key
@@ -242,10 +248,26 @@ export function wabidbStopVideoSource(source: 'camera' | 'screen', channelId?: s
 	if (source === 'screen') void owner?.session.relay.stopScreenAudioCapture().catch(() => {});
 }
 
+/** Whether this camera or screen goes out in this call. */
+export function wabidbSendsVideo(source: 'camera' | 'screen', channelId: string): boolean {
+	const session = videoSessions.get(channelId);
+	return Boolean(session) && (videoOwners.get(source)?.session === session || videoStarts.get(source)?.session === session);
+}
+
+/** Somebody joined: they need a full picture before they can show anything. */
+export function wabidbSomebodyCame(channelId?: string): void {
+	for (const session of videoSessions.values()) if (!channelId || session.channelId === channelId) session.lane.somebodyCame();
+}
+
 export function wabidbStopRemoteVideo(userId: string, channelId?: string): void {
 	for (const session of videoSessions.values()) {
 		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId);
 	}
+}
+
+/** The person wants to see the pictures of this call that their line has no room for. `callId` as in callSessionManager. */
+export function showPicturesAgain(callId: string): void {
+	for (const { lane } of videoSessions.values()) if (lane.viewSessionId === callId) lane.showAgain();
 }
 
 function teardownWabidbVideoLane(channelId?: string): void {
@@ -656,8 +678,12 @@ async function doConnectWabidbCall(
 		}
 		relay = wabidbMediaRelays.get(targetChannelId);
 		sessionIds.set(targetChannelId, newSessionId);
+		const asked = performance.now();
 		await joinRelayRoom(socket, newSessionId, targetChannelId, signal);
 		check();
+		// On a weak line the first words go out thin already.
+		voiceRoom.begin(performance.now(), performance.now() - asked);
+		relay.useVoice(voiceRoom.thin ? 'thin' : 'full');
 		// Read CURRENT intent after all async setup, not the mute/routing
 		// snapshot from before permissions/HTTP/room authorization completed.
 		const { shouldSendAudioToChannel } = await import('./calling_impl_core');
@@ -678,6 +704,18 @@ async function doConnectWabidbCall(
 			lane: new Lane({
 				sessionId: newSessionId, userId: String(userId), socket,
 				viewSessionId: audioSessionId,
+				// A room has its people from the server, a group knows the others it has met.
+				shared: () => !isDirectCall && (get(voiceChannelMembers)[targetChannelId]?.length ?? 1 + (callSessionManager.get(audioSessionId)?.participants.length ?? 2)) > 2,
+				listens: () => listenOnly || voiceAdmissionBlocksMicrophone(targetChannelId),
+				onVoice: (shape, inAPause) => relay.useVoice(shape, inAPause),
+				onVoiceStuck: stuck => relay.holdVoice(stuck),
+				onScreenSound: paused => relay.pauseScreenAudio(paused),
+				onPaused: (_source, paused) => {
+					if (paused && Date.now() - toldPictureOffAt > 60_000) {
+						toldPictureOffAt = Date.now();
+						toast(get(_)('calls.picture_off_own'), { tone: 'warning' });
+					}
+				},
 				canSend: () => !signal?.aborted && access() &&
 					videoSessions.get(targetChannelId) === videoSession &&
 					socket.connected && relay.isRoomReady(),
@@ -696,6 +734,7 @@ async function doConnectWabidbCall(
 		};
 		videoSessions.set(targetChannelId, videoSession);
 		relay.attachVideoLane(videoSession.lane);
+		videoSession.lane.begin();
 
 		// Phase 1 hardening: on denial, onWabidbCallDenied feeds the transport
 		// watchdog (relay retry, then a visible reason) instead of leaving the
@@ -724,6 +763,8 @@ async function doConnectWabidbCall(
 				if (!access() || !socket.connected) throw new DOMException('Call recovery superseded', 'AbortError');
 				if (transport === 'wabidb') {
 					await connectWabidbCall(socket, targetChannelId, localDisplayName, serverUrl, peerUserId, listenOnly);
+					const { resumeRelayCamera } = await import('./calling_impl_core');
+					if (currentVideoChannel() === targetChannelId) await resumeRelayCamera(targetChannelId, () => access() && socket.connected && currentVideoChannel() === targetChannelId);
 					return;
 				}
 				// No P2P branch: the watchdog never demotes into direct RTP here

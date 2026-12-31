@@ -4,7 +4,7 @@
 	No bands above the tool: turning Sheets or Present off lives in the editor's ⋯ (with a confirm)
 	and in Settings › Add-ons; the server's sharing policy lives in Settings › Admin. While a tool
 	loads, the 2px line sits under the masthead with a library skeleton. When Sheets or Present is
-	off on this device, a centered card explains the add-on with its consent facts verbatim.
+	off on this device, a centered card explains the add-on with its facts.
 -->
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
@@ -28,13 +28,10 @@
 	const enabled = $derived(tool === 'sheets' || tool === 'present' ? $workspaceAddonEnabled[tool] : true);
 	const scopeKey = $derived($notebookOwner.owner?.scopeId || 'waiting-for-account');
 
-	const TOOLS: Record<Tool, { name: string; icon: IconName; does: string }> = {
-		documents: { name: 'Documents', icon: 'file', does: 'Write and share documents with the people on this server.' },
-		sheets: { name: 'Sheets', icon: 'sheet', does: 'Spreadsheets with formulas, filters and charts, private until you share them.' },
-		present: { name: 'Present', icon: 'present', does: 'Build slide decks and present them to a channel or a call.' },
-		audience: { name: 'Presentation', icon: 'present', does: 'Follow a presentation shared with you.' }
-	};
-	const info = $derived(TOOLS[tool] ?? TOOLS.documents);
+	const ICON: Record<Tool, IconName> = { documents: 'file', sheets: 'sheet', present: 'present', audience: 'present' };
+	const place = $derived(tool in ICON ? tool : 'documents'), icon = $derived(ICON[place]);
+	const name = $derived($_(place === 'audience' ? 'office.gate.audience' : `places.${place}`));
+	const values = $derived({ tool: name });
 
 	async function load(selected: Tool, generation: number, identity: string) {
 		WorkspaceComponent = null; loadedTool = null; loadedScope = null; loading = true; error = ''; available = true;
@@ -84,30 +81,30 @@
 
 <section class="workspace-host" data-workspace-tool={tool}>
 	<FileExportNotice />
-	<LoadLine active={opening} label={`Opening ${info.name}…`} class="workspace-host__line" />
+	<LoadLine active={opening} label={$_('office.gate.opening', { values })} class="workspace-host__line" />
 	{#if error}
 		<div class="workspace-host__notice">
-			<Notice title={`${info.name} couldn't open`} text="Your files on this device are unchanged." onretry={retry} {error} />
+			<Notice title={$_('office.gate.failed', { values })} text={$_('office.gate.failed_text')} onretry={retry} {error} />
 		</div>
 	{/if}
 	{#if !available}
 		<div class="workspace-gate">
 			<div class="workspace-gate__card">
-				<span class="workspace-gate__disc" aria-hidden="true"><Icon name={info.icon} size={20} /></span>
-				<p class="w-kicker workspace-gate__kicker">Optional add-on · {$_('maturity.preview')}</p>
-				<h2 class="workspace-gate__title">{info.name} isn't in this build</h2>
-				<p class="workspace-gate__text">This minimal build excludes the authoring engine. Use the separately built workspace edition to enable it. Your existing files are retained; no automatic download or remote code import takes place.</p>
+				<span class="workspace-gate__disc" aria-hidden="true"><Icon name={icon} size={20} /></span>
+				<p class="w-kicker workspace-gate__kicker">{$_('office.gate.optional')} · {$_('maturity.preview')}</p>
+				<h2 class="workspace-gate__title">{$_('office.gate.missing_title', { values })}</h2>
+				<p class="workspace-gate__text">{$_('office.gate.missing_text')}</p>
 			</div>
 		</div>
 	{:else if !enabled}
 		<div class="workspace-gate">
 			<div class="workspace-gate__card">
-				<span class="workspace-gate__disc" aria-hidden="true"><Icon name={info.icon} size={20} /></span>
-				<p class="w-kicker workspace-gate__kicker">Optional add-on · {$_('maturity.preview')}</p>
-				<h2 class="workspace-gate__title">{info.name}</h2>
-				<p class="workspace-gate__does">{info.does}</p>
-				<p class="workspace-gate__text">This addon is off on this device. Enabling it does not share files or enable the other office addon. Its editor loads only while you open the workspace.</p>
-				<button type="button" class="w-btn w-btn--primary workspace-gate__action" disabled={enabling} onclick={() => void enable()}>{enabling ? `Turning on ${info.name}…` : `Turn on ${info.name}`}</button>
+				<span class="workspace-gate__disc" aria-hidden="true"><Icon name={icon} size={20} /></span>
+				<p class="w-kicker workspace-gate__kicker">{$_('office.gate.optional')} · {$_('maturity.preview')}</p>
+				<h2 class="workspace-gate__title">{name}</h2>
+				<p class="workspace-gate__does">{$_(`office.gate.does_${place}`)}</p>
+				<p class="workspace-gate__text">{$_('office.gate.off')}</p>
+				<button type="button" class="w-btn w-btn--primary workspace-gate__action" disabled={enabling} onclick={() => void enable()}>{enabling ? $_('office.gate.turning_on', { values }) : $_('office.gate.turn_on', { values })}</button>
 			</div>
 		</div>
 	{:else if WorkspaceComponent && loadedTool === tool && loadedScope === scopeKey}
@@ -115,8 +112,8 @@
 	{:else if opening}
 		<div class="workspace-library workspace-library--loading">
 			<div class="workspace-library__column">
-				<header class="workspace-library__head"><h1 class="workspace-library__title">{info.name}</h1></header>
-				<Skeleton variant="card" rows={4} label={`Opening ${info.name}…`} class="workspace-library__skeleton" />
+				<header class="workspace-library__head"><h1 class="workspace-library__title">{name}</h1></header>
+				<Skeleton variant="card" rows={4} label={$_('office.gate.opening', { values })} class="workspace-library__skeleton" />
 			</div>
 		</div>
 	{/if}

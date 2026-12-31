@@ -93,7 +93,7 @@ impl TrustedProxyConfig {
 
     /// An IPv4 address may arrive as IPv6 (`::ffff:127.0.0.1`) where one
     /// socket serves both.
-    fn trusts(&self, ip: IpAddr) -> bool {
+    pub(crate) fn trusts(&self, ip: IpAddr) -> bool {
         let same = ip.to_canonical();
         self.proxies.iter().any(|net| net.contains(&ip) || net.contains(&same))
     }
@@ -391,11 +391,11 @@ pub async fn rate_limit_middleware(
     next.run(request).await
 }
 
-/// Whether the library will look for an open connection. A `sid` it cannot read it
-/// passes over, and opens a new one.
+/// Whether a request names a connection the way this server does. Whether there is one is
+/// looked up later (`live_requests`); only one that names none opens another.
 fn names_a_connection(query: &str) -> bool {
     query.split('&').find_map(|part| part.strip_prefix("sid="))
-        .is_some_and(|sid| sid.len() == 16 && sid.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+        .is_some_and(|name| name.len() == crate::socketio::LIVE_NAME_CHARS && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
 }
 
 /// The live connection answers before the limit above is asked. Opening one costs a
@@ -818,7 +818,7 @@ mod tests {
             assert_eq!(ask(open, "192.0.2.1:1").await, StatusCode::OK);
         }
         assert_eq!(ask(open, "192.0.2.1:2").await, StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(ask("/socket.io/?EIO=4&transport=polling&sid=AAAAAAAAAAAAAAHs", "192.0.2.1:2").await, StatusCode::OK);
+        assert_eq!(ask("/socket.io/?EIO=4&transport=polling&sid=AAAAAAAAAAAAAAHs00000000000000000000000000000000", "192.0.2.1:2").await, StatusCode::OK);
         assert_eq!(ask("/socket.io/?EIO=4&transport=polling&sid=abc", "192.0.2.1:2").await, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(ask("/other", "192.0.2.1:2").await, StatusCode::OK);
         assert_eq!(ask(open, "192.0.2.2:1").await, StatusCode::OK);
