@@ -101,7 +101,7 @@ try {
 		const box = b.getByLabel(words[language].audience_ws.question, { exact: true }), post = b.getByRole('button', { name: words[language].audience_ws.post, exact: true }).first();
 		await b.route(/\/presentations\/[^/]+\/questions(\?|$)/, async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
 		await box.fill(`Who has a sawe? ${language}`); await post.click();
-		await b.getByText(words[language].audience_ws.question_failed).first().waitFor();
+		await b.getByText(words[language].audience_ws.question_unsure).first().waitFor();
 		await box.fill(`Who has a saw? ${language}`); await post.click();
 		await b.getByText(words[language].audience_ws.earlier_arrived).first().waitFor();
 		assert.equal(await box.inputValue(), `Who has a saw? ${language}`, 'the corrected question is still there');
@@ -125,10 +125,12 @@ try {
 	await b.unroute(itsAddress, silent);
 	// The server does it, but the answer gets lost. Nobody may read that the others don't see it.
 	const answers = new RegExp(`/api/workspace/presentations/${room}\\?edition`);
-	await b.route(answers, async (route) => { if (route.request().method() !== 'POST') return route.fallback(); await route.fetch(); await route.abort(); }, { times: 40 });
+	await b.route(answers, async (route) => { if (route.request().method() === 'POST') await route.fetch(); await route.abort(); });
 	await press(b, 'Previous slide');
-	await heading(b, 'Beds'); await heading(o, 'Beds');
+	await heading(o, 'Beds');
+	await b.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor(); await app.picture(b, 'was-away-no-answer');
 	await b.unroute(answers);
+	await heading(b, 'Beds');
 	await b.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor({ state: 'detached' });
 	assert.equal(await b.getByText(words.en.audience_ws.command_failed, { exact: true }).count(), 0);
 	await press(b, 'Next slide'); await heading(o, 'Water');

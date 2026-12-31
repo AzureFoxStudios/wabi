@@ -1349,6 +1349,11 @@ async fn viewer_cannot_control_slides() {
     let (status, value) = request(&app, Method::POST, &known, &jwt(&state, presenter), blank).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!((&value["blank"], &value["slides"]), (&json!(true), &Value::Null), "{value}");
+    // One that has other slides gets these.
+    let blank = json!({"action":"blank","generation":value["generation"],"sequence":value["sequence"]});
+    let (status, value) = request(&app, Method::POST, &format!("{path}?edition=another"), &jwt(&state, presenter), blank).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert!(value["slides"].is_array(), "{value}");
     let question = json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"slideId":value["slideId"],"body":"How much?"});
     let (status, value) = request(&app, Method::POST, &format!("{path}/questions?edition={}", value["edition"].as_str().unwrap()), &jwt(&state, viewer), question.clone()).await;
     assert_eq!(status, StatusCode::OK, "{value}");
