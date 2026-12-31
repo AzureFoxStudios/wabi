@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy, tick, createEventDispatcher } from 'svelte';
+	import { onMount, onDestroy, setContext, tick, createEventDispatcher } from 'svelte';
 	import { get, readable } from 'svelte/store';
 	import {
 		channelMessagesStore,
@@ -36,7 +36,7 @@
 	import VideoBackground from './VideoBackground.svelte';
 	import { _ } from '$lib/i18n';
 	import { animationPassStore } from '$lib/animationPass';
-	import { getAuthToken } from '$lib/authSession';
+	import { getAuthToken, isTemporaryGuestSession } from '$lib/authSession';
 	import { paymentAccessStore, refreshPaymentAccess } from '$lib/payments/paymentAccessStore';
 	import ConversationPayment from '$lib/payments/ConversationPayment.svelte';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
@@ -63,6 +63,9 @@
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { followProjectCards, NO_CARDS } from '$lib/projectCards';
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
+	import { lookBack, meetingBook, meetingsIn } from '$lib/meetings/book';
+	import { DAY, inStream, type Meeting } from '$lib/meetings/meeting';
+	import MeetingLine from '$lib/meetings/MeetingLine.svelte';
 
 	const dispatch = createEventDispatcher();
 
@@ -133,6 +136,18 @@
 	$: discussionProjectId = projectChannelMode === 'chat' ? viewChannelId : '';
 	$: projectCards = discussionProjectId ? followProjectCards(discussionProjectId) : noProjectCards;
 	$: projectNews = discussionProjectId ? followProjectNews(discussionProjectId) : noProjectNews;
+	// Meetings of this room. The server cannot read a private chat, so there are none in it.
+	$: hasMeetings = channelUsesChatStream && !isLiveChannel && !isDMChannel && !isGroupChannel && $meetingBook.available !== false;
+	$: roomMeetings = hasMeetings ? meetingsIn($meetingBook, viewChannelId) : [];
+	$: streamMeetings = inStream(roomMeetings, messages.length ? Number(messages[0].timestamp) : undefined, Date.now());
+	// Whoever reads back past yesterday also sees the meetings of that time.
+	$: if (hasMeetings && $meetingBook.available && messages.length && Number(messages[0].timestamp) < Date.now() - DAY) void lookBack(viewChannelId);
+	$: mayMakeMeeting = hasMeetings && $meetingBook.available === true && !isTemporaryGuestSession();
+	/** A form: null for a new meeting. Undefined: no form. */
+	let meetingForm: Meeting | null | undefined;
+	let showMeetings = false;
+	$: if (viewChannelId) { meetingForm = undefined; showMeetings = false; }
+	setContext('change-meeting', (meeting: Meeting) => { showMeetings = false; meetingForm = meeting; });
 	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
 	$: paymentTargetLabel = (() => {
@@ -272,7 +287,7 @@
 			if (sameRoom && newest && newest.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
 		}
 	}
-	$: if (messages.length || pinnedMessages.length || $projectCards.cards.length || $projectNews !== NO_NEWS) void scrollToBottom();
+	$: if (messages.length || pinnedMessages.length || streamMeetings.length || $projectCards.cards.length || $projectNews !== NO_NEWS) void scrollToBottom();
 	// A post that gets an answer moves down. Whoever reads further up stays where they are.
 	$: if ($projectNews !== NO_NEWS || $projectCards !== NO_CARDS) void holdPlace();
 	async function holdPlace(): Promise<void> {
@@ -422,6 +437,10 @@
 		</div>
 	{/if}
 
+	{#if roomMeetings.length && chatSurface === 'messages'}
+		<MeetingLine meetings={roomMeetings} me={$meetingBook.me} onopen={() => (showMeetings = true)} />
+	{/if}
+
 	<!-- TEMPORARY: DMs now render in center like channels -->
 	<div
 		class="messages"
@@ -465,6 +484,7 @@
 				{pinnedMessages}
 				projectCards={$projectCards}
 				projectNews={$projectNews}
+				meetings={streamMeetings}
 				firstUnreadMessageId={companion ? null : ($channelFirstUnread[viewChannelId] ?? null)}
 				{channelPaneAnimation}
 				{searchBackfillBusy}
@@ -516,10 +536,23 @@
 				bind:composerVisible
 				bind:isTextareaFocused
 				onOpenPaymentSheet={(prefill) => void paymentSheet?.show(prefill)}
+				onMakeMeeting={mayMakeMeeting ? () => (meetingForm = null) : null}
 			/>
 			{/key}
 		{/if}
 	</div>
+
+	<!-- Loaded when somebody asks for it. -->
+	{#if showMeetings}
+		{#await import('$lib/meetings/MeetingsDialog.svelte') then module}
+			<svelte:component this={module.default} meetings={roomMeetings} me={$meetingBook.me} onclose={() => (showMeetings = false)} onchange={(meeting) => { showMeetings = false; meetingForm = meeting; }} />
+		{/await}
+	{/if}
+	{#if meetingForm !== undefined}
+		{#await import('$lib/meetings/MeetingForm.svelte') then module}
+			<svelte:component this={module.default} channelId={viewChannelId} meeting={meetingForm} onclose={() => (meetingForm = undefined)} />
+		{/await}
+	{/if}
 
 		{#key viewChannelId}
 		<ConversationPayment

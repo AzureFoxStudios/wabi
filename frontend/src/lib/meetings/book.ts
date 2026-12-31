@@ -7,7 +7,7 @@
  */
 import { get, readable, type Readable } from 'svelte/store';
 import { fetchWithTimeout } from '$lib/api/utils';
-import { getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
+import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 import { ROOM_CHANGED } from '$lib/roomChanges';
 import { getServerUrl } from '$lib/serverUrl';
 import { connected, socket } from '$lib/socketConnectionState';
@@ -40,7 +40,10 @@ export class MeetingError extends Error {
 const final = (status: number) => status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
 
 async function ask<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-	const response = await fetchWithTimeout(`/api/meetings${path}`, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+	const server = getServerUrl();
+	const headers: Record<string, string> = { Authorization: `Bearer ${getAuthToken(server) ?? ''}` };
+	if (body !== undefined) headers['Content-Type'] = 'application/json';
+	const response = await fetchWithTimeout(`${server}/api/meetings${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
 	const answer = await response.json().catch(() => null);
 	if (!response.ok) throw new MeetingError(response.status, String(answer?.error ?? ''));
 	return answer as T;
@@ -90,7 +93,7 @@ function settle(): boolean {
 	return key !== null;
 }
 
-/** `rooms`: only what is said about this room is new, the others stay. */
+/** With a `room`, only what is said about that one is new; the others stay. */
 function take(rows: Meeting[], room: string | null, now: number): void {
 	const before = book.meetings;
 	const meetings = [...(room ? before.filter((meeting) => meeting.channelId !== room) : []), ...rows].sort((a, b) => a.startsAtMillis - b.startsAtMillis);
@@ -140,16 +143,21 @@ export async function lookBack(room: string): Promise<void> {
 }
 
 /** The answer to something done here is newer than what was read before. */
-function put(meeting: Meeting): Meeting {
+function put(meeting: Meeting): void {
 	show({ meetings: [...book.meetings.filter((old) => old.meetingId !== meeting.meetingId), meeting].sort((a, b) => a.startsAtMillis - b.startsAtMillis) });
 	keep();
+}
+async function write(path: string, method: string, body: unknown): Promise<Meeting> {
+	const started = epoch;
+	const meeting = await ask<Meeting>(path, method, body);
+	if (started === epoch) put(meeting);
 	return meeting;
 }
 
 export interface MeetingWords { title: string; note: string; startsAtMillis: number; lengthMinutes: number; voiceChannelId: string | null; askedUserIds: number[] }
-export const createMeeting = async (room: string, operationId: string, words: MeetingWords) => put(await ask<Meeting>(at(room), 'POST', { operationId, ...words }));
-export const changeMeeting = async (meeting: Meeting, words: MeetingWords) => put(await ask<Meeting>(at(meeting.channelId, meeting.meetingId), 'PUT', { expectedRevision: meeting.revision, ...words }));
-export const cancelMeeting = async (meeting: Meeting) => put(await ask<Meeting>(`${at(meeting.channelId, meeting.meetingId)}/cancel`, 'POST', { expectedRevision: meeting.revision }));
+export const createMeeting = (room: string, operationId: string, words: MeetingWords) => write(at(room), 'POST', { operationId, ...words });
+export const changeMeeting = (meeting: Meeting, words: MeetingWords) => write(at(meeting.channelId, meeting.meetingId), 'PUT', { expectedRevision: meeting.revision, ...words });
+export const cancelMeeting = (meeting: Meeting) => write(`${at(meeting.channelId, meeting.meetingId)}/cancel`, 'POST', { expectedRevision: meeting.revision });
 export const peopleToAsk = async (room: string) => (await ask<{ people: { id: number; name: string }[] }>(`${at(room)}/people`)).people;
 /** After "somebody changed this meanwhile": what it is now. */
 export const lookAgain = lookInto;

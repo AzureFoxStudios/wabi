@@ -284,24 +284,27 @@ export async function getPushSubscriptionState(): Promise<{
 export type PushPreferences = {
 	directMessages: boolean;
 	calls: boolean;
+	/** False also for a server that has no meetings. */
+	meetings: boolean;
 };
 
 export async function getPushPreferences(): Promise<PushPreferences> {
 	const token = getAuthToken();
-	if (!token) return { directMessages: true, calls: true };
+	if (!token) return { directMessages: true, calls: true, meetings: false };
 	try {
 		const res = await fetch(`${getApiBase()}/api/push/preferences`, {
 			credentials: 'same-origin',
 			headers: { Authorization: `Bearer ${token}` }
 		});
-		if (!res.ok) return { directMessages: true, calls: true };
+		if (!res.ok) return { directMessages: true, calls: true, meetings: false };
 		const data = await res.json();
 		return {
 			directMessages: data.directMessages !== false,
-			calls: data.calls !== false
+			calls: data.calls !== false,
+			meetings: data.meetings === true
 		};
 	} catch {
-		return { directMessages: true, calls: true };
+		return { directMessages: true, calls: true, meetings: false };
 	}
 }
 

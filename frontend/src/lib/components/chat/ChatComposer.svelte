@@ -85,6 +85,8 @@ import type { MediaAlbum } from '$lib/api';
 		composerVisible?: boolean;
 		isTextareaFocused?: boolean;
 		onOpenPaymentSheet: (prefill?: { amountInput?: string; description?: string; customerRef?: string }) => void;
+		/** Null where a room has no meetings: a private chat, or an older server. */
+		onMakeMeeting?: (() => void) | null;
 	}
 
 	let {
@@ -101,7 +103,8 @@ import type { MediaAlbum } from '$lib/api';
 		replyingTo = $bindable(null),
 		composerVisible = $bindable(true),
 		isTextareaFocused = $bindable(false),
-		onOpenPaymentSheet
+		onOpenPaymentSheet,
+		onMakeMeeting = null
 	}: Props = $props();
 
 	const dispatch = createEventDispatcher();
@@ -301,6 +304,7 @@ import type { MediaAlbum } from '$lib/api';
 			items.push({ id: 'photo', label: $_('chat.compose.take_photo'), icon: 'image', onSelect: () => { showCameraCapture = true; } });
 			items.push({ id: 'audio', label: $_('chat.compose.record_audio'), icon: 'mic', onSelect: () => { showAudioRecorder = true; } });
 		}
+		if (onMakeMeeting) items.push({ id: 'meeting', label: $_('meet.make'), icon: 'calendar', onSelect: () => onMakeMeeting() });
 		// Phones have no emoji key in the field (the keyboard has emoji); the picker's GIFs stay here.
 		// Opened after the click that chose it, so the outside-click close does not catch that click.
 		if ($isMobile) items.push({ id: 'emoji', label: $_('chat.compose.add_emoji'), icon: 'smile', onSelect: () => { setTimeout(openEmojiPicker, 0); } });

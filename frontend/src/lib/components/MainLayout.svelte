@@ -32,6 +32,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import ServerHub from '$lib/components/ServerHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
 	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
+	import MeetingNews from '$lib/meetings/MeetingNews.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
 	import { accountTokenSubject } from '$lib/apiRequest';
@@ -1853,6 +1854,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->
 	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
+	<MeetingNews />
 	<GuestClosingNotice onregister={signOutFromYou} />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}

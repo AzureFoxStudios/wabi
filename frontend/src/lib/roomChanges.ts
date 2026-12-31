@@ -5,7 +5,7 @@
  */
 import { connected, socket } from './socketConnectionState';
 
-export type RoomChangeKind = 'forum' | 'wiki' | 'gallery' | 'tasks';
+export type RoomChangeKind = 'forum' | 'wiki' | 'gallery' | 'tasks' | 'meetings';
 export const ROOM_CHANGED = 'room-content-changed';
 
 /** Changes this close together lead to one look. */

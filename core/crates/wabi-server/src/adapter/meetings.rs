@@ -148,7 +148,7 @@ impl WdbAdapter {
         record.updated_by_user_id = actor;
         record.updated_at_micros = micros;
         record.revision += 1;
-        self.save_meeting("cancel_meeting", actor, record).await
+        Ok(self.save_meeting("cancel_meeting", actor, record).await?)
     }
 
     /// `for_start` is the start the person saw. An answer that was pressed without a
@@ -174,7 +174,7 @@ impl WdbAdapter {
             None => record.answers.push(answer.clone()),
         }
         record.updated_at_micros = micros;
-        self.save_meeting("answer_meeting", answer.user_id, record).await
+        Ok(self.save_meeting("answer_meeting", answer.user_id, record).await?)
     }
 
     /// Notes that whoever comes is told now, before anybody is: better one knock lost in

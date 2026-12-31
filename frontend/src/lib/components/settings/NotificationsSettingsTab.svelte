@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { meetingBook } from '$lib/meetings/book';
 	import { _ } from '$lib/i18n';
 	import { pushFailureMessage } from '$lib/pwa/pushDiagnostics';
 	import { backgroundPushView } from '$lib/pwa/pushSwitch';
@@ -70,7 +71,7 @@
 	let notificationsEnabled = true;
 	// True when the app is running as an installed PWA (standalone display mode).
 	let isPwaStandalone = false;
-	let pushPreferences: PushPreferences = { directMessages: true, calls: true };
+	let pushPreferences: PushPreferences = { directMessages: true, calls: true, meetings: false };
 	let suppressEveryoneHereMentions = false;
 	let suppressRoleMentions = false;
 	let notificationPreviewEnabled = false;
@@ -605,6 +606,17 @@
 					<button type="button" class="w-switch" role="switch" aria-labelledby="notif-push-calls-label" aria-checked={pushPreferences.calls} disabled={pushBusy} on:click={() => togglePushPreference('calls')}></button>
 				</div>
 			</div>
+			{#if $meetingBook.available}
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="notif-push-meetings-label">{$_('meet.push_label')}</p>
+					<p class="w-srow__hint">{$_('meet.push_hint')}</p>
+				</div>
+				<div class="w-srow__control">
+					<button type="button" class="w-switch" role="switch" aria-labelledby="notif-push-meetings-label" aria-checked={pushPreferences.meetings} disabled={pushBusy} on:click={() => togglePushPreference('meetings')}></button>
+				</div>
+			</div>
+			{/if}
 		{/if}
 	</div>
 
