@@ -11,19 +11,29 @@ mock.module('../src/lib/callSounds', () => ({ playCallActionSound: () => {} }));
 export const SERVER = 'https://one.example';
 export const ME = 1;
 
+/** The microphones that are plugged in. A browser takes the first one unless it is asked for another; it cannot open a busy one, and a slow one takes a moment. */
+export const microphones: { deviceId: string; label: string; busy?: boolean; slow?: boolean }[] = [{ deviceId: 'default', label: 'Fixture microphone' }];
+const deviceChanges = new Set<() => void>();
+/** The browser says that something was plugged in or out. */
+export function devicesChanged(): void { for (const run of deviceChanges) run(); }
+
 export class FixtureTrack {
 	readyState: 'live' | 'ended' = 'live';
 	enabled = true;
 	contentHint = '';
 	id = crypto.randomUUID();
 	onended: (() => void) | null = null;
-	constructor(public kind: 'audio' | 'video') { tracks.push(this); }
+	private ends = new Set<() => void>();
+	constructor(public kind: 'audio' | 'video', private from?: { deviceId: string; label: string }) { tracks.push(this); }
+	get label() { return this.from?.label ?? ''; }
 	stop() { this.readyState = 'ended'; }
-	clone() { return new FixtureTrack(this.kind); }
-	getSettings() { return {}; }
+	/** The device is gone: the browser ends the track, and only then says so. */
+	unplug() { this.readyState = 'ended'; for (const run of this.ends) run(); }
+	clone() { return new FixtureTrack(this.kind, this.from); }
+	getSettings() { return this.from ? { deviceId: this.from.deviceId } : {}; }
 	applyConstraints() { return Promise.resolve(); }
-	addEventListener() {}
-	removeEventListener() {}
+	addEventListener(event: string, run: () => void) { if (event === 'ended') this.ends.add(run); }
+	removeEventListener(_event: string, run: () => void) { this.ends.delete(run); }
 }
 /** Every track that was ever opened, a copy included. */
 export const tracks: FixtureTrack[] = [];
@@ -166,9 +176,19 @@ Object.assign(page, {
 	localStorage: storage(), sessionStorage: storage()
 });
 Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
-	getUserMedia: async (wanted: { audio?: unknown; video?: unknown }) => new FixtureStream([...(wanted.audio ? [new FixtureTrack('audio')] : []), ...(wanted.video ? [new FixtureTrack('video')] : [])]),
+	getUserMedia: async (wanted: { audio?: true | { deviceId?: string | { exact: string } }; video?: unknown }) => {
+		// Like Chromium: a mere wish for a device is passed over.
+		const id = typeof wanted.audio === 'object' && typeof wanted.audio.deviceId === 'object' ? wanted.audio.deviceId.exact : undefined;
+		const microphone = id ? microphones.find(({ deviceId }) => deviceId === id) : microphones[0];
+		if (id && !microphone) throw Object.assign(new Error(''), { name: 'OverconstrainedError', constraint: 'deviceId' });
+		if (wanted.audio && !microphone) throw new DOMException('Requested device not found', 'NotFoundError');
+		if (wanted.audio && microphone.busy) throw new DOMException('Could not start audio source', 'NotReadableError');
+		if (wanted.audio && microphone.slow) await new Promise((resolve) => setTimeout(resolve, 5));
+		return new FixtureStream([...(wanted.audio ? [new FixtureTrack('audio', microphone)] : []), ...(wanted.video ? [new FixtureTrack('video')] : [])]);
+	},
 	getDisplayMedia: async () => new FixtureStream([new FixtureTrack('video')]),
-	getSupportedConstraints: () => ({}), enumerateDevices: async () => []
+	getSupportedConstraints: () => ({}), enumerateDevices: async () => microphones.map(({ deviceId, label }) => ({ deviceId, label, kind: 'audioinput', groupId: '' })),
+	addEventListener: (_event: string, run: () => void) => { deviceChanges.add(run); }
 } });
 
 let socketNow: FixtureSocket | null = null;
