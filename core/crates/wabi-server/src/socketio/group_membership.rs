@@ -207,10 +207,7 @@ async fn create_group_admitted(
             }
             crate::writing_limits::admit_group(&state.app, actor as i64, members.len())
                 .await
-                .map_err(|error| match error {
-                    crate::error::AppError::TooMuch { code, message, .. } => (code, message),
-                    _ => ("UNAVAILABLE", "Group unavailable"),
-                })?;
+                .map_err(group_refusal)?;
             crate::api::e2ee::mark_new_room_pending(&state.app.config.data_dir, &id)
                 .map_err(|_| ("UNAVAILABLE", "Could not prepare private group encryption"))?;
             state
@@ -252,6 +249,13 @@ async fn on_group_membership(
     let _membership = state.app.membership_gate.write().await;
     let result = change_group_admitted(&socket, &data, &state, &io, operation).await;
     group_ack(&socket, &data, operation, result);
+}
+
+fn group_refusal(error: crate::error::AppError) -> (&'static str, &'static str) {
+    match error {
+        crate::error::AppError::TooMuch { code, message, .. } => (code, message),
+        _ => ("UNAVAILABLE", "Group unavailable"),
+    }
 }
 
 async fn change_group_admitted(
@@ -319,6 +323,7 @@ async fn change_group_admitted(
         if members.len() >= 256 {
             return Err(("GROUP_FULL", "Groups support at most 256 members"));
         }
+        crate::writing_limits::admit_group_member(&state.app, actor as i64, members.len()).await.map_err(group_refusal)?;
         (Some(target), None)
     } else {
         if operation == "kick" && target == actor {

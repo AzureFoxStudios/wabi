@@ -3,7 +3,7 @@
 //! of them than it keeps. A stored message is read from the database then. One of a live room is
 //! kept nowhere else, so stored ones give way first when all rooms together have too many.
 
-use std::{collections::HashMap, sync::{Mutex, PoisonError}};
+use std::{collections::{BinaryHeap, HashMap}, sync::{Mutex, PoisonError}};
 
 use serde_json::Value;
 
@@ -41,10 +41,20 @@ impl LatestBytes {
             *bytes = rooms.get(room).map_or(0, |messages| messages.iter().map(Weight::bytes).sum());
             *bytes > 0
         });
-        while held.values().sum::<usize>() > all / 4 * 3 {
-            let live = |room: &String| rooms.get(room).and_then(|messages| messages.first()).is_some_and(only_here);
-            let Some((room, bytes)) = held.iter_mut().filter(|(_, bytes)| **bytes > 0).max_by_key(|(room, bytes)| (!live(room), **bytes)) else { break };
-            *bytes = rooms.get_mut(room).map_or(0, |messages| keep_newest(messages, *bytes / 2));
+        let mut sum: usize = held.values().sum();
+        let mut fullest: BinaryHeap<(bool, usize, String)> = held.iter()
+            .map(|(room, bytes)| (!rooms.get(room).and_then(|messages| messages.first()).is_some_and(only_here), *bytes, room.clone()))
+            .collect();
+        while sum > all / 4 * 3 {
+            let Some((stored, bytes, room)) = fullest.pop() else { break };
+            let left = rooms.get_mut(&room).map_or(0, |messages| keep_newest(messages, bytes / 2));
+            sum -= bytes - left;
+            if left > 0 {
+                held.insert(room.clone(), left);
+                fullest.push((stored, left, room));
+            } else {
+                held.remove(&room);
+            }
         }
     }
 }

@@ -15,21 +15,23 @@ use serde_json::json;
 use std::{
     collections::{BTreeSet, HashMap},
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::Arc,
 };
 
-use crate::{auth_extractor::AuthUser, error::{AppError, Result}, state::AppState};
+use crate::{auth_extractor::AuthUser, error::{AppError, Result}, kept_file::KeptFile, state::AppState};
 use wabidb::engine::wabi_store::WabiStore;
 
 pub const MESSAGE_PREFIX: &str = "wabi-e2ee-v1:";
 const MAX_DEVICES_PER_USER: usize = 8;
-const MAX_KEY_FIELD: usize = 4096;
-const MAX_WRAPPED_KEY: usize = 8192;
+/// Every field has the length of its kind of key (`frontend/src/lib/e2ee.ts`): 88 characters the
+/// longest. This leaves room for another kind. What is stored already is never measured.
+const MAX_KEY_FIELD: usize = 256;
+const MAX_SALT: usize = 128;
 /// Everybody who sends a message reads this list, and a removed device stays in it, because its
 /// key still checks old messages.
 const NEW_DEVICES_AN_HOUR: usize = 20;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceBundle {
     pub user_id: i64,
@@ -42,7 +44,7 @@ pub struct DeviceBundle {
     pub revoked_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WrappedRoomKey {
     pub recipient_user_id: i64,
@@ -55,7 +57,7 @@ pub struct WrappedRoomKey {
     pub signature: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomState {
     pub channel_id: String,
@@ -75,7 +77,7 @@ enum NewRoomMode {
     ServerReadable,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NewRoomPolicy {
     mode: NewRoomMode,
@@ -85,7 +87,7 @@ struct NewRoomPolicy {
     consenting_user_ids: BTreeSet<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct E2eeData {
     devices: Vec<DeviceBundle>,
@@ -138,57 +140,17 @@ pub struct MessageEnvelope {
     pub signature: String,
 }
 
-fn disk_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
 fn store_path(data_dir: &str) -> PathBuf {
     PathBuf::from(data_dir).join("e2ee_state.json")
 }
 
 const REGISTRY_UNAVAILABLE: &str = "Encryption state could not be read. Sending and key changes are paused; ask the operator to restore the encryption registry.";
 
-/// Which file was read: when it was changed, its length and its number on the disk.
-type Stamp = (std::time::SystemTime, u64, u64);
-
-fn stamp(path: &std::path::Path) -> std::io::Result<Stamp> {
-    let file = std::fs::metadata(path)?;
-    #[cfg(unix)]
-    let number = std::os::unix::fs::MetadataExt::ino(&file);
-    #[cfg(not(unix))]
-    let number = 0;
-    Ok((file.modified()?, file.len(), number))
-}
-
-/// What the file says, as it was read last. It is asked for with every message and read again
-/// when the file is another one. Only used with `disk_lock` held.
-static LAST_READ: Mutex<Option<(PathBuf, Stamp, Arc<E2eeData>)>> = Mutex::new(None);
-
-fn read_unlocked(data_dir: &str) -> Result<Arc<E2eeData>> {
-    let path = store_path(data_dir);
-    let mut last = LAST_READ.lock().unwrap_or_else(|p| p.into_inner());
-    let now = stamp(&path).ok();
-    if let (Some((read, then, data)), Some(now)) = (&*last, &now) {
-        if *read == path && then == now {
-            return Ok(data.clone());
-        }
-    }
-    let data: Arc<E2eeData> = match std::fs::read(&path) {
-        Ok(bytes) => Arc::new(crate::sidecar_store::from_object(&bytes)
-            .map_err(|_| AppError::Internal(REGISTRY_UNAVAILABLE.into()))?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Arc::default()),
-        Err(_) => return Err(AppError::Internal(REGISTRY_UNAVAILABLE.into())),
-    };
-    if let Some(now) = now {
-        *last = Some((path, now, data.clone()));
-    }
-    Ok(data)
-}
+/// Everybody who sends a message asks it.
+static REGISTRY: KeptFile<E2eeData> = KeptFile::new(REGISTRY_UNAVAILABLE);
 
 fn read_data(data_dir: &str) -> Result<Arc<E2eeData>> {
-    let _guard = disk_lock().lock().unwrap_or_else(|p| p.into_inner());
-    read_unlocked(data_dir)
+    REGISTRY.read(&store_path(data_dir))
 }
 
 /// For Admin › Rules overview.
@@ -258,44 +220,8 @@ pub(super) fn forget_new_room(data_dir: &str, channel_id: &str) -> Result<()> {
     })
 }
 
-fn write_unlocked(data_dir: &str, data: &E2eeData) -> anyhow::Result<()> {
-    use std::io::Write;
-    let path = store_path(data_dir);
-    let parent = path.parent().ok_or_else(|| anyhow::anyhow!("E2EE state path has no parent"))?;
-    std::fs::create_dir_all(parent)?;
-    let bytes = serde_json::to_vec_pretty(data)?;
-    let temporary = parent.join(format!(".e2ee-state-{}.tmp", uuid::Uuid::new_v4()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temporary)?;
-    let result = (|| -> anyhow::Result<()> {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temporary, &path)?;
-        // The pending-room policy is written before WabiDB exposes a new
-        // channel. Sync the rename too, or power loss could leave a durable
-        // channel without its fail-closed privacy boundary.
-        #[cfg(unix)]
-        std::fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() { let _ = std::fs::remove_file(&temporary); }
-    result
-}
-
 fn mutate_data<T>(data_dir: &str, f: impl FnOnce(&mut E2eeData) -> Result<T>) -> Result<T> {
-    let _guard = disk_lock().lock().unwrap_or_else(|p| p.into_inner());
-    let mut data = E2eeData::clone(&*read_unlocked(data_dir)?);
-    let out = f(&mut data)?;
-    write_unlocked(data_dir, &data)
-        .map_err(|e| AppError::Internal(format!("persist E2EE state: {e}")))?;
-    Ok(out)
+    REGISTRY.change(&store_path(data_dir), f)
 }
 
 /// The agreement to readable albums ends with an erased DM.
@@ -426,6 +352,7 @@ async fn register_device(
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
     let now = chrono::Utc::now().to_rfc3339();
+    let hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
     let device = mutate_data(&state.config.data_dir, |data| {
         if let Some(existing) = data.devices.iter_mut().find(|d| d.user_id == auth.user_id && d.device_id == input.device_id) {
             if existing.encryption_public_key != input.encryption_public_key || existing.signing_public_key != input.signing_public_key {
@@ -435,14 +362,16 @@ async fn register_device(
                 return Err(AppError::Conflict("This device identity was revoked and cannot be silently restored. Create a new device identity.".into()));
             }
             existing.label = clean_label(input.label.clone());
-            existing.last_seen_at = now.clone();
+            // To the hour is enough: an app says this at every start, and each change is saved.
+            if chrono::DateTime::parse_from_rfc3339(&existing.last_seen_at).map_or(true, |at| at < hour_ago) {
+                existing.last_seen_at = now.clone();
+            }
             return Ok(existing.clone());
         }
         let active_count = data.devices.iter().filter(|d| d.user_id == auth.user_id && d.revoked_at.is_none()).count();
         if active_count >= MAX_DEVICES_PER_USER {
             return Err(AppError::BadRequest(format!("E2EE devices are limited to {MAX_DEVICES_PER_USER} active devices per account")));
         }
-        let hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
         let new = data.devices.iter().filter(|d| d.user_id == auth.user_id
             && chrono::DateTime::parse_from_rfc3339(&d.created_at).is_ok_and(|at| at > hour_ago)).count();
         if new >= NEW_DEVICES_AN_HOUR {
@@ -699,10 +628,16 @@ fn validate_wrapped_key(envelope: &WrappedRoomKey, sender_device_id: &str) -> bo
         && valid_device_id(&envelope.recipient_device_id)
         && valid_device_id(&envelope.sender_device_id)
         && valid_key(&envelope.ephemeral_public_key)
-        && !envelope.salt.is_empty() && envelope.salt.len() <= MAX_KEY_FIELD
-        && !envelope.iv.is_empty() && envelope.iv.len() <= MAX_KEY_FIELD
-        && !envelope.ciphertext.is_empty() && envelope.ciphertext.len() <= MAX_WRAPPED_KEY
+        && !envelope.salt.is_empty() && envelope.salt.len() <= MAX_SALT
+        && !envelope.iv.is_empty() && envelope.iv.len() <= MAX_SALT
+        && !envelope.ciphertext.is_empty() && envelope.ciphertext.len() <= MAX_KEY_FIELD
         && !envelope.signature.is_empty() && envelope.signature.len() <= MAX_KEY_FIELD
+}
+
+/// What the keys take in the registry.
+fn stored_bytes(envelopes: &[WrappedRoomKey]) -> usize {
+    envelopes.iter().map(|envelope| 300 + envelope.recipient_device_id.len() + envelope.ephemeral_public_key.len() + envelope.salt.len()
+        + envelope.iv.len() + envelope.ciphertext.len() + envelope.sender_device_id.len() + envelope.signature.len()).sum()
 }
 
 async fn set_room(
@@ -729,8 +664,7 @@ async fn set_room(
     if requested_revision != current_revision {
         return Err(AppError::Conflict("Conversation membership changed. Refresh participants and rekey before sending encrypted messages.".into()));
     }
-    let keys: usize = input.envelopes.iter().map(|e| e.ephemeral_public_key.len() + e.salt.len() + e.iv.len() + e.ciphertext.len() + e.signature.len()).sum();
-    crate::writing_limits::admit_message(&state, auth.user_id, keys).await?;
+    crate::writing_limits::admit_keys(&state, auth.user_id, stored_bytes(&input.envelopes)).await?;
     let now = chrono::Utc::now().to_rfc3339();
     let (people, ai_accounts) = split_ai_accounts(&state, &members).await;
     let room = mutate_data(&state.config.data_dir, |data| {
@@ -766,6 +700,8 @@ async fn set_room(
             None if !rekey && input.epoch != 1 => return Err(AppError::BadRequest("The first E2EE epoch must be 1".into())),
             _ => {}
         }
+        let before = data.rooms.get(&channel_id).map_or(0, |room| stored_bytes(&room.envelopes));
+        crate::writing_limits::admit_more_keys(&state, auth.user_id, stored_bytes(&input.envelopes).saturating_sub(before))?;
         let enabled_at = data.rooms.get(&channel_id).map(|r| r.enabled_at.clone()).unwrap_or_else(|| now.clone());
         let next = RoomState {
             channel_id: channel_id.to_string(),
@@ -1066,23 +1002,6 @@ mod registry_tests {
             assert!(!invoked);
             assert_eq!(std::fs::read(store_path(dir)).unwrap(), invalid);
         }
-    }
-
-    #[test]
-    fn the_registry_is_read_again_only_when_the_file_is_another_one() {
-        let directory = tempfile::tempdir().unwrap();
-        let dir = directory.path().to_str().unwrap();
-        mark_new_room_pending(dir, "dm-one").unwrap();
-        // Tests beside this one have registries of their own.
-        assert!((0..1_000).any(|_| Arc::ptr_eq(&read_data(dir).unwrap(), &read_data(dir).unwrap())));
-        let before = std::fs::read(store_path(dir)).unwrap();
-        mark_new_room_pending(dir, "dm-two").unwrap();
-        assert_eq!(read_data(dir).unwrap().new_room_policies.len(), 2);
-        // An operator puts an older file back.
-        std::fs::write(store_path(dir), before).unwrap();
-        assert_eq!(read_data(dir).unwrap().new_room_policies.len(), 1);
-        std::fs::remove_file(store_path(dir)).unwrap();
-        assert!(read_data(dir).unwrap().new_room_policies.is_empty());
     }
 
     #[test]

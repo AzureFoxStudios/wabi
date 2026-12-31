@@ -5,9 +5,9 @@
 use axum::{extract::{Path, State}, routing::get, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{path::PathBuf, sync::{Arc, Mutex, OnceLock}};
+use std::{path::PathBuf, sync::Arc};
 
-use crate::{auth_extractor::AuthUser, error::{AppError, Result}, state::AppState};
+use crate::{auth_extractor::AuthUser, error::{AppError, Result}, kept_file::KeptFile, state::AppState};
 
 const MAX_NOTES_PER_ROOM: usize = 100;
 const MAX_CONTENT_BYTES: usize = 64 * 1024;
@@ -17,7 +17,7 @@ const NOTES_FULL: AppError = AppError::TooMuch { status: axum::http::StatusCode:
     message: "Your shared notes take up 10 MB. Delete some of them first" };
 const UNAVAILABLE: &str = "Shared notes could not be read. Changes are paused until the note store is restored.";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationNote {
     pub id: String,
@@ -30,7 +30,7 @@ pub struct ConversationNote {
     pub revision: u64,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NoteStore {
     #[serde(default)]
@@ -64,60 +64,21 @@ fn require_room_for(data: &NoteStore, author: i64, bytes: usize, before: usize) 
     if bytes > before && theirs - before + bytes > MAX_BYTES_OF_AN_AUTHOR { Err(NOTES_FULL) } else { Ok(()) }
 }
 
-fn disk_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
 fn store_path(data_dir: &str) -> PathBuf { PathBuf::from(data_dir).join("conversation_notes.json") }
 
-fn read_unlocked(data_dir: &str) -> Result<NoteStore> {
-    match std::fs::read(store_path(data_dir)) {
-        Ok(bytes) => crate::sidecar_store::from_object(&bytes).map_err(|_| AppError::Internal(UNAVAILABLE.into())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(NoteStore::default()),
-        Err(_) => Err(AppError::Internal(UNAVAILABLE.into())),
-    }
+static NOTES: KeptFile<NoteStore> = KeptFile::new(UNAVAILABLE);
+
+fn read_store(data_dir: &str) -> Result<Arc<NoteStore>> {
+    NOTES.read(&store_path(data_dir))
+}
+
+fn mutate_store<T>(data_dir: &str, action: impl FnOnce(&mut NoteStore) -> Result<T>) -> Result<T> {
+    NOTES.change(&store_path(data_dir), action)
 }
 
 /// For Admin › Rules overview.
 pub(crate) fn file_reads(data_dir: &str) -> bool {
     read_store(data_dir).is_ok()
-}
-
-fn write_unlocked(data_dir: &str, data: &NoteStore) -> Result<()> {
-    use std::io::Write;
-    let path = store_path(data_dir);
-    let parent = path.parent().ok_or_else(|| AppError::Internal(UNAVAILABLE.into()))?;
-    std::fs::create_dir_all(parent).map_err(|_| AppError::Internal(UNAVAILABLE.into()))?;
-    let bytes = serde_json::to_vec(data).map_err(|_| AppError::Internal(UNAVAILABLE.into()))?;
-    let temporary = parent.join(format!(".conversation-notes-{}.tmp", uuid::Uuid::new_v4()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
-    let mut file = options.open(&temporary).map_err(|_| AppError::Internal(UNAVAILABLE.into()))?;
-    let result = (|| -> std::io::Result<()> {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temporary, &path)?;
-        #[cfg(unix)] std::fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() { let _ = std::fs::remove_file(&temporary); }
-    result.map_err(|_| AppError::Internal(UNAVAILABLE.into()))
-}
-
-fn read_store(data_dir: &str) -> Result<NoteStore> {
-    let _guard = disk_lock().lock().unwrap_or_else(|poison| poison.into_inner());
-    read_unlocked(data_dir)
-}
-
-fn mutate_store<T>(data_dir: &str, action: impl FnOnce(&mut NoteStore) -> Result<T>) -> Result<T> {
-    let _guard = disk_lock().lock().unwrap_or_else(|poison| poison.into_inner());
-    let mut data = read_unlocked(data_dir)?;
-    let result = action(&mut data)?;
-    write_unlocked(data_dir, &data)?;
-    Ok(result)
 }
 
 async fn require_conversation(state: &AppState, user_id: i64, channel_id: &str) -> Result<()> {
@@ -176,8 +137,8 @@ async fn list_notes(State(state): State<Arc<AppState>>, auth: AuthUser, Path(cha
     let _membership = state.membership_gate.read().await;
     require_conversation(&state, auth.user_id, &channel_id).await?;
     let since = notes_since(&state, auth.user_id, &channel_id).await?;
-    let mut notes: Vec<_> = read_store(&state.config.data_dir)?.notes.into_iter()
-        .filter(|note| note.channel_id == channel_id && note.created_at >= since).collect();
+    let mut notes: Vec<_> = read_store(&state.config.data_dir)?.notes.iter()
+        .filter(|note| note.channel_id == channel_id && note.created_at >= since).cloned().collect();
     notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| b.id.cmp(&a.id)));
     Ok(Json(NoteList { notes }))
 }

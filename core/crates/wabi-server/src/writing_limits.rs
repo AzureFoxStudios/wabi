@@ -47,6 +47,10 @@ const LEAST_BYTES: usize = 10_000;
 /// A message, a picture in an album or a signal in a call keeps no old versions, and somebody adds hundreds at once.
 const LEAST_BYTES_OF_AN_ENTRY: usize = 500;
 
+/// What the keys of all rooms of an account grow by: keys for about 3,000 devices. They are one file,
+/// which stays in memory and is saved whole with each change.
+const KEY_BYTES_AN_HOUR: usize = 2_000_000;
+
 /// So a few hundred new groups an hour.
 const GROUP_BYTES: usize = 40_000;
 const GROUP_MEMBER_BYTES: usize = 1_000;
@@ -227,6 +231,22 @@ pub async fn admit_message(state: &AppState, account: i64, bytes: usize) -> Resu
 /// A new group stays in memory with everybody in it.
 pub async fn admit_group(state: &AppState, account: i64, members: usize) -> Result<()> {
     admit_bytes(state, account, GROUP_BYTES + members * GROUP_MEMBER_BYTES).await
+}
+
+/// Ask right before somebody is added: everybody in the group is told who is in it now. Leaving and
+/// removing are never refused.
+pub async fn admit_group_member(state: &AppState, account: i64, members: usize) -> Result<()> {
+    admit_bytes(state, account, LEAST_BYTES + members * GROUP_MEMBER_BYTES / 5).await
+}
+
+/// New keys for a room, with the messages of an hour. A refusal is always `TooMuch`.
+pub async fn admit_keys(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    admit_message(state, account, bytes.max(LEAST_BYTES)).await
+}
+
+/// The bytes the stored keys grow by, for admins too: everybody waits for this file.
+pub fn admit_more_keys(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    if bytes == 0 || state.key_budget.take(account as u64, bytes, KEY_BYTES_AN_HOUR, Instant::now()) { Ok(()) } else { Err(ENOUGH) }
 }
 
 /// Count what was only known once it was stored. The next write of this account may be refused for it.

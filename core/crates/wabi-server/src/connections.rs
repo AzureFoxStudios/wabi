@@ -462,6 +462,22 @@ mod tests {
         answers.next().unwrap().expect("still waiting").unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn every_connection_has_that_limit() {
+        use std::os::fd::AsRawFd;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut connections = Connections::new(listener);
+        let (_line, (connection, _)) = tokio::join!(TcpStream::connect(address), connections.accept());
+        let (mut limit, mut size) = (0 as libc::c_uint, size_of::<libc::c_uint>() as libc::socklen_t);
+        // SAFETY: both pointers are valid during the call, and `size` is the length of `limit`.
+        let answer = unsafe {
+            libc::getsockopt(connection.stream.as_raw_fd(), libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, (&raw mut limit).cast(), &mut size)
+        };
+        assert_eq!((answer, limit), (0, 900_000));
+    }
+
     #[tokio::test]
     async fn a_place_is_free_again_when_a_connection_ends() {
         let address = served(1, Duration::from_secs(60)).await;

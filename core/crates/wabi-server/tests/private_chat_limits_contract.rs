@@ -1,7 +1,7 @@
 //! Groups, their keys, notes and devices for encryption: how much of them one account makes.
 use axum::http::StatusCode;
 use serde_json::{json, Value};
-use wabidb::engine::wabi_store::WabiStore;
+use wabidb::{engine::wabi_store::WabiStore, projections::channel_members::ChannelMembersProjection};
 
 #[path = "fixtures/socket_connect.rs"]
 mod socket_connect;
@@ -60,6 +60,30 @@ async fn new_groups_count_with_what_an_account_writes_in_an_hour() {
 }
 
 #[tokio::test]
+async fn somebody_added_to_a_group_counts_and_leaving_is_never_refused() {
+    let s = Server::start().await;
+    let mut anna = s.socket(s.anna).await;
+    let id = group(&s, &mut anna, s.ben).await["channelId"].clone();
+    let change = async |socket: &mut Socket, event: &str, who: u64| {
+        let revision = ChannelMembersProjection::revision(&s.state.wdb.engine().projection_state(), id.as_str().unwrap()).unwrap().to_string();
+        let ask = json!({"requestId": uuid::Uuid::new_v4(), "channelId": id, "expectedRevision": revision, "userId": format!("user-{who}"), "targetUserId": format!("user-{who}")});
+        socket.emit(event, ask).await;
+        let answer = socket.first(&["group-operation-result"]).await.1;
+        socket.events.clear();
+        answer
+    };
+    for _ in 0..30 {
+        assert_eq!(change(&mut anna, "add-group-member", s.outsider).await["ok"], true);
+        assert_eq!(change(&mut anna, "kick-group-member", s.outsider).await["ok"], true);
+    }
+    s.state.writing_budget.write_for_tests(s.anna, HOUR);
+    let answer = change(&mut anna, "add-group-member", s.outsider).await;
+    assert_eq!((&answer["ok"], &answer["code"]), (&json!(false), &json!("too_much_written")), "{answer}");
+    assert_eq!(change(&mut anna, "kick-group-member", s.ben).await["ok"], true);
+    assert_eq!(change(&mut anna, "leave-group", s.anna).await["ok"], true);
+}
+
+#[tokio::test]
 async fn an_account_adds_so_many_devices_in_an_hour() {
     let s = Server::start().await;
     for n in 0..20 {
@@ -78,9 +102,20 @@ async fn an_account_adds_so_many_devices_in_an_hour() {
     std::fs::write(&file, stored.to_string()).unwrap();
     let (encryption, signing) = (key(), key());
     let same = json!({"deviceId": "device-21", "encryptionPublicKey": encryption, "signingPublicKey": signing});
+    fine(s.call("POST", "/e2ee/devices", s.anna, same.clone()).await);
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
     for _ in 0..30 {
         fine(s.call("POST", "/e2ee/devices", s.anna, same.clone()).await);
+        fine(s.call("DELETE", "/e2ee/devices/device-0", s.anna, Value::Null).await);
     }
+    // Neither says anything new, so nothing is saved for it. An hour later the device is seen again.
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), written);
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let last = stored["devices"].as_array_mut().unwrap().last_mut().unwrap();
+    last["lastSeenAt"] = json!("2026-01-01T00:00:00+00:00");
+    std::fs::write(&file, stored.to_string()).unwrap();
+    let seen = fine(s.call("POST", "/e2ee/devices", s.anna, same).await);
+    assert!(!seen["device"]["lastSeenAt"].as_str().unwrap().starts_with("2026-01-01"), "{seen}");
 }
 
 #[tokio::test]
@@ -91,17 +126,26 @@ async fn keys_of_a_room_count_with_the_messages_of_an_account() {
     for who in [s.anna, s.ben] {
         fine(device(&s, who, &format!("device-{who}")).await);
     }
-    let set = async |who: u64, epoch: u64| {
+    let set_with = async |who: u64, epoch: u64, wrapped: usize| {
         let status = fine(s.get(&format!("/e2ee/channels/{room}"), who).await);
         let keys: Vec<_> = [s.anna, s.ben].iter().map(|to| json!({
             "recipientUserId": to, "recipientDeviceId": format!("device-{to}"), "ephemeralPublicKey": key(), "salt": "c2FsdA", "iv": "aXY",
-            "ciphertext": "a".repeat(400), "senderDeviceId": format!("device-{who}"), "signature": "c2ln",
+            "ciphertext": "a".repeat(wrapped), "senderDeviceId": format!("device-{who}"), "signature": "c2ln",
         })).collect();
         s.call("POST", &format!("/e2ee/channels/{room}/{}", if epoch == 1 { "enable" } else { "rekey" }), who,
             json!({"senderDeviceId": format!("device-{who}"), "epoch": epoch, "membershipRevision": status["currentMembershipRevision"], "envelopes": keys})).await
     };
+    let set = async |who: u64, epoch: u64| set_with(who, epoch, 64).await;
+    // Longer than any key.
+    assert_eq!(set_with(s.anna, 1, 257).await.0, StatusCode::BAD_REQUEST);
+    // Keys are there for good, so an hour adds only so many. New ones in place of old ones always go.
+    s.state.key_budget.write_for_tests(s.anna, 2_000_000);
+    refused(set(s.anna, 1).await, "too_much_written");
+    s.state.key_budget.pass_an_hour_for_tests();
+    fine(set(s.anna, 1).await);
+    s.state.key_budget.write_for_tests(s.anna, 2_000_000);
     // People come and go all evening.
-    for epoch in 1..=100 {
+    for epoch in 2..=100 {
         fine(set(s.anna, epoch).await);
     }
     s.state.message_budget.write_for_tests(s.anna, 50_000_000);
