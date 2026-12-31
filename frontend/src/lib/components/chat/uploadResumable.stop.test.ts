@@ -10,6 +10,8 @@ mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'realm
 mock.module('$lib/groupAccess', () => ({ captureGroupAccess: () => () => true }));
 
 const MIB = 1024 * 1024;
+/** An upload begins with a small piece. */
+const FIRST = 64 * 1024;
 const stored = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
 	getItem: (key: string) => stored.get(key) ?? null,
@@ -75,8 +77,8 @@ describe('stopping a resumable upload', () => {
 		const { outcome, stop } = await uploadAndStopDuringSecondChunk();
 		expect(outcome).toBeInstanceOf(Error);
 		// One chunk landed; the second was cancelled and is not sent again (a failed chunk would be retried).
-		expect(chunkOffsets).toEqual([0, MIB]);
-		expect(serverBytes).toBe(MIB);
+		expect(chunkOffsets).toEqual([0, FIRST]);
+		expect(serverBytes).toBe(FIRST);
 		// Every request carried the signal, so Stop reaches whichever one is in flight.
 		expect(signals.length).toBe(3);
 		expect(signals.every((signal) => signal === stop.signal)).toBe(true);
@@ -84,13 +86,16 @@ describe('stopping a resumable upload', () => {
 
 	test('uploading the same file again continues from the bytes the server holds', async () => {
 		await uploadAndStopDuringSecondChunk();
+		const held = serverBytes;
+		expect(held).toBeGreaterThan(0);
 		expect([...stored.values()]).toEqual(['upload-1']);
 		chunkOffsets = [];
 		signals = [];
 
 		const result = await uploadFileResumable(file, 'general', () => {});
 		expect(inits.map((init) => init.uploadId)).toEqual([undefined, 'upload-1']);
-		expect(chunkOffsets).toEqual([MIB, 2 * MIB]);
+		expect(chunkOffsets[0]).toBe(held);
+		expect(serverBytes).toBe(3 * MIB);
 		expect(result.fileUrl).toBe('/uploads/done');
 		expect(stored.size).toBe(0);
 		// An upload started without a Stop sends no signal: its requests are as they were before.

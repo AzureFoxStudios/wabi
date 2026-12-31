@@ -1,6 +1,6 @@
 // REAL BUG. An account made on the hosting or the invitation page was remembered without its refresh
 // token: whoever closed the browser or the app for longer than 15 minutes had to sign in again.
-import { beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false }));
 let inApp = false;
@@ -27,9 +27,9 @@ Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage(), conf
 Object.defineProperty(globalThis, 'sessionStorage', { value: memoryStorage(), configurable: true });
 Object.defineProperty(globalThis, 'window', { value: { location }, configurable: true });
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
-const { leaveCommunityAccount, openCommunity, useCommunityAccount } = await import('./desktopHosting');
+const { leaveCommunityAccount, openCommunity, readStoredSignIn, useCommunityAccount } = await import('./desktopHosting');
 const { getRefreshToken } = await import('./api/authRefresh');
-const { getAuthToken, getStoredUsername, isTemporaryGuestSession, setAuthToken, setTemporaryGuestSession } = await import('./authSession');
+const { clearAuthToken, getAuthToken, getStoredUsername, isTemporaryGuestSession, setAuthToken, setTemporaryGuestSession } = await import('./authSession');
 
 const server = 'http://192.168.1.23:3001';
 const account = { accessToken: 'access', refreshToken: 'refresh', user: { id: 7, username: 'Mia' } };
@@ -85,4 +85,31 @@ test('the app leaves the page when the system has stored the new sign-in, not be
 	stored(); await opened;
 	expect(gone).toEqual(['/']);
 	Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+});
+
+describe('while the system\'s store waits for its password', () => {
+	let asked: string[] = []; let unlock = () => {};
+	beforeEach(() => {
+		inApp = true; Object.assign(window, { __TAURI_INTERNALS__: {} });
+		asked = []; const locked = new Promise<void>((resolve) => { unlock = resolve; });
+		nativeCall = async (command) => { asked.push(command); await locked; return null; };
+	});
+	afterEach(() => { nativeCall = async () => null; Reflect.deleteProperty(window, '__TAURI_INTERNALS__'); });
+	const moment = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+	test('reading the sign-in again does not drop its deletion', async () => {
+		const first = readStoredSignIn(server); await moment();
+		clearAuthToken(server); // a copy was restored
+		const second = readStoredSignIn(server); await moment();
+		unlock(); await Promise.all([first, second]);
+		expect(asked).toEqual(['secure_auth_get', 'secure_auth_delete', 'secure_auth_get']);
+	});
+
+	test('"Sign in" ends the stored sign-in that could not be read', async () => {
+		const read = readStoredSignIn(server); await moment();
+		leaveCommunityAccount(server);
+		unlock(); await read; await moment();
+		expect(asked).toEqual(['secure_auth_get', 'secure_auth_delete']);
+		expect(ended).toEqual([]);
+	});
 });

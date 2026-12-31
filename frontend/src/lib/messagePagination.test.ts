@@ -15,6 +15,7 @@ mock.module('./socketConnection', () => ({ connected: { subscribe: (told: (yes: 
 
 const { deleteMessage, rejectPendingDelete, addOwnRow, channelMessages, _removeOptimisticMessage, _updateOptimisticMessage } = await import('./messageStore');
 const pages = await import('./messagePagination');
+const { markNotOpened, roomsNotOpened } = await import('./roomsNotOpened');
 const { cutWindow, replaceWindow } = await import('./historyWindow');
 const { historyRun, inRuns, runsOf } = await import('./historyRuns');
 type View = import('./messagePagination').HistoryView;
@@ -112,6 +113,26 @@ describe('reading back', () => {
 		expect(ids().at(-1)).toBe(449);
 		expect(get(pages.channelHasNewerHistory)[RUN]).toBe(true);
 		expect(get(pages.channelHistoryFailed)[RUN]).toBe('after');
+	});
+});
+
+describe('a room whose messages are not known', () => {
+	const answered = () => get(pages.channelHasMoreHistory)[RUN] !== undefined;
+	test('an empty room is asked again after the connection was gone, somebody may have written there', () => {
+		snapshot([], false);
+		expect(answered()).toBe(true);
+		pages._restartHistoryRequests();
+		expect(answered()).toBe(false);
+	});
+	test('a room with messages keeps what is known of it', () => {
+		snapshot(run(0, 3), false);
+		pages._restartHistoryRequests();
+		expect(answered()).toBe(true);
+	});
+	test('a new connection starts without the refusals of the one before', () => {
+		markNotOpened(ROOM);
+		pages._restartHistoryRequests();
+		expect(get(roomsNotOpened)).toEqual({});
 	});
 });
 

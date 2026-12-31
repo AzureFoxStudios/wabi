@@ -23,6 +23,7 @@
 		onClose = () => {},
 		overlayZIndex = null,
 		defaultTargetLabel = null,
+		privateTarget = false,
 		channelId = $bindable(''),
 		loadingProviders = false,
 		providersLoaded = false,
@@ -76,6 +77,8 @@
 		onClose?: () => void;
 		overlayZIndex?: number | string | null;
 		defaultTargetLabel?: string | null;
+		/** Opened from a private chat or a group, where people may take the request for a message like the others. */
+		privateTarget?: boolean;
 		channelId?: string;
 		loadingProviders?: boolean;
 		providersLoaded?: boolean;
@@ -262,6 +265,9 @@
 				<span>{$_('payment_sheet.note_label')}</span>
 				<input class="w-field" type="text" bind:value={description} maxlength="200" placeholder={$_('payment_sheet.optional')} />
 			</label>
+		{/if}
+		{#if privateTarget}
+			<p class="hint privacy-note">{$_('payment_sheet.operator_reads')}</p>
 		{/if}
 
 		{#if missingRequiredThaiPromptPayReference}

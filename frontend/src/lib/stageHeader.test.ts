@@ -1,6 +1,7 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 import type { WorkspaceViewKey } from './components/chat/types';
+import { projectHidesBar } from './projectChrome';
 
 // The real navigation state pulls in sockets and storage; the header only needs the active view.
 const activeWorkspaceView = writable<WorkspaceViewKey>('messages');
@@ -136,4 +137,12 @@ test('the shared store follows the active workspace view', () => {
 	activeWorkspaceView.set('notes');
 	clearStageHeader('notes');
 	expect(get(stageHeader)).toBeNull();
+});
+
+test('a project is its own header, but the bar comes back while its talk is searched: the search field lives there', () => {
+	const project = { phone: false, view: 'messages', kind: 'lore', barWanted: false, searching: false };
+	expect([projectHidesBar(project), projectHidesBar({ ...project, kind: 'planning' })]).toEqual([true, true]);
+	for (const change of [{ searching: true }, { barWanted: true }, { phone: true }, { kind: 'text' }, { view: 'planner' }]) {
+		expect([change, projectHidesBar({ ...project, ...change })]).toEqual([change, false]);
+	}
 });

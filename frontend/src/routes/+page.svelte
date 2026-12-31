@@ -2,7 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
-	import { shouldOpenHosting } from '$lib/desktopHostFlow';
+	import { shouldOpenHosting } from '$lib/hosting/status';
 	import { getConfiguredServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
 	import { doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';

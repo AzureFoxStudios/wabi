@@ -578,10 +578,11 @@ Authority alongside the client; mobile remains client-only. See the
 [hosting guide](deployment/SELF-HOST-GUIDE.md) and
 [implementation and validation record](deployment/DESKTOP_HOSTING.md).
 
-Host now offers Simple or Configurable setup. Simple ends at a ready community
-with an invitation action, discovers active private IPv4 addresses after LAN
-opt-in, and asks the user to choose when several networks are present. It does
-not infer internet reachability. Tailcat first-time invitation enrollment is
+The app opens with "Make a place for your friends" and "I have an invitation".
+Making one takes a name for the place, a name and one password; the invitation
+asks before it opens the place to the Wi-Fi, finds this computer's address in the home network by itself
+and says when the friend has joined. After a restart the place stays shut until the
+owner lets friends in again. Hosting does not infer internet reachability. Tailcat first-time invitation enrollment is
 still separate unfinished integration work; existing member transport is not
 an automatic remote join flow.
 
@@ -593,8 +594,8 @@ first time, after the fsync and stream-directory fixes in PRs 287 and 293. Befor
 those the Authority could not start on Windows at all. This is one smoke test on
 a hosted CI runner, not acceptance on a real Windows machine.
 The app does not automatically provision internet/private access or a system
-service. A saved local community is started from Server status after reopening
-the app. Server-readable content remains server-readable.
+service. A saved local community is started from the app's first page after reopening
+it. Server-readable content remains server-readable.
 
 ## Local field pilot — in `main`, off by default, not field validated
 

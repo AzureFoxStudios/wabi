@@ -14,6 +14,7 @@ import { setPendingChannelNavigation } from './pendingServerNavigation';
 import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersState, currentSavedServer, buildStateRailItems } from './savedServerStore';
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
 import { injectNeutralBranding } from './components/loginHelpers';
+import { homePath, isOpeningPage } from './place';
 
 /** The newest request per server. An older answer may come later and be one for somebody not signed
  *  in, without the Reference Desk: it must not replace the newer one. */
@@ -291,21 +292,21 @@ export function switchToSavedServer(url: string, onlyHere = false): void {
 }
 
 /** Pages that are not the community app: a reload there would land back on the same page. */
-const OUTSIDE_APP = /^\/(?:host|join|personal)(?:\/|$)/;
+const isOutsideApp = (): boolean => /^\/(?:host|join|personal|opening)(?:\/|$)/.test(window.location.pathname) || isOpeningPage();
 
 /** Load the community app for the configured server, from wherever the choice was made. */
 function enterCommunityApp(): void {
-	if (OUTSIDE_APP.test(window.location.pathname)) window.location.assign('/');
+	if (isOutsideApp()) window.location.assign(homePath());
 	else window.location.reload();
 }
 
 /**
  * Choose a server from a list of saved ones. The server you are already in needs no switch, but
- * from a page outside the app (/host, /join) choosing it still has to take you there.
+ * from a page outside the app (/host, /join, the opening page) choosing it still has to take you there.
  */
 export function openSavedServer(server: { url: string; isActive: boolean }): void {
 	if (!server.isActive) switchToSavedServer(server.url);
-	else if (browser && OUTSIDE_APP.test(window.location.pathname)) enterCommunityApp();
+	else if (browser && isOutsideApp()) enterCommunityApp();
 }
 
 export function switchToSavedServerChannel(url: string, channelId: string): void {
