@@ -23,7 +23,7 @@ const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 async function ping(): Promise<number | null> { look(); await settled(); look(); await settled(); return get(callConnectionDiagnostics).pingMs; }
 
 test('the ping of a call over the server is the one of the connection there is now', async () => {
-	startCallDiagnosticsPolling(() => [], () => {});
+	startCallDiagnosticsPolling(() => []);
 	await settled();
 	expect(await ping()).toBe(40);
 	socket = line(200); // the app makes a new one each time the line was gone
