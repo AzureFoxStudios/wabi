@@ -111,7 +111,7 @@ describe('delete DM refusal', () => {
 	test('no answer is a failure, not a delete', async () => {
 		const sock = fakeSocket();
 		const result = await awaitDmDeletion(sock, 'dm-user-1-user-2', 5);
-		expect(result.ok).toBe(false);
+		expect(result).toMatchObject({ ok: false, unanswered: true });
 		expect(sock.listeners()).toBe(0);
 	});
 });

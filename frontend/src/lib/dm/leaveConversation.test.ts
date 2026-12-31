@@ -2,6 +2,7 @@ import { afterEach, expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 import { addMessages } from 'svelte-i18n';
 import { setConfirmMount, type ConfirmDialogProps } from '$lib/confirm';
+import { GroupOperationError } from '$lib/groupOperation';
 import { initI18n } from '$lib/i18n';
 import en from '$lib/i18n/locales/en.json';
 import { centerDmChannelId, selectedDmChannelId } from '$lib/layoutStoreStates';
@@ -9,13 +10,13 @@ import type { Channel } from '$lib/socket-types';
 import { toasts } from '$lib/toast';
 
 const sent: string[] = [];
-let answer: { ok: true; queued?: boolean } | { ok: false; error: string } = { ok: true };
+let answer: { ok: true; queued?: boolean } | { ok: false; error: string; unanswered?: boolean } | Error = { ok: true };
 mock.module('$lib/pinDms', () => ({ setPinnedDm: (id: string, pinned: boolean) => sent.push(`${pinned ? 'pin' : 'unpin'} ${id}`) }));
 mock.module('$lib/layoutStore', () => ({ layoutStore: { closeRightDm: () => selectedDmChannelId.set(null), closeCenterDm: () => centerDmChannelId.set(null) } }));
 mock.module('$lib/socket', () => ({
 	users: writable([{ id: 'x', dbUserId: 9, username: 'soup-bot', isBot: true }]), serverMembers: writable([]),
-	deleteDM: async (id: string) => { sent.push(`delete ${id}`); return answer; },
-	leaveGroup: async (id: string) => { sent.push(`leave ${id}`); if (answer.ok === false) throw new Error(answer.error); }
+	deleteDM: async (id: string) => { sent.push(`delete ${id}`); if (answer instanceof Error) throw answer; return answer; },
+	leaveGroup: async (id: string) => { sent.push(`leave ${id}`); if (answer instanceof Error) throw answer; if (answer.ok === false) throw new Error(answer.error); }
 }));
 const { leaveConversation, leaveRow } = await import('./leaveConversation');
 initI18n(); addMessages('en', en);
@@ -55,6 +56,28 @@ test('a refused one stays where it is and says why', async () => {
 	expect(toasts.snapshot().current?.message).toBe('Could not leave the group. You are still a member.');
 	// Neither of them lost its pin.
 	expect(sent).toEqual(['delete dm-kai', 'leave club']);
+});
+
+test('no answer came: nobody is told that it failed, or that they are still in the group', async () => {
+	say(true);
+	centerDmChannelId.set('dm-kai');
+	answer = { ok: false, error: 'Timed out deleting DM', unanswered: true };
+	await leaveConversation(kai);
+	expect(toasts.snapshot().current?.message).toBe(en.member_ai.unsure);
+	toasts.clear();
+	answer = new GroupOperationError('OUTCOME_UNKNOWN', 'No server confirmation.');
+	await leaveConversation(club);
+	expect(toasts.snapshot().current?.message).toBe(en.member_ai.unsure);
+	expect([sent, get(centerDmChannelId)]).toEqual([['delete dm-kai', 'leave club'], 'dm-kai']);
+});
+
+test('without a connection, on a device that can keep nothing for later, it stays and says that nothing was changed', async () => {
+	say(true);
+	centerDmChannelId.set('dm-kai');
+	answer = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+	await leaveConversation(kai);
+	expect(toasts.snapshot().current?.message).toBe(en.bot_keys.not_sent);
+	expect([sent, get(centerDmChannelId)]).toEqual([['delete dm-kai'], 'dm-kai']);
 });
 
 test('one that went takes its pin along. The views of it wait for the word of the server', async () => {

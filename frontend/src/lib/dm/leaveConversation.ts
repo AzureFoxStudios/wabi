@@ -26,7 +26,9 @@ export async function leaveConversation(channel: Channel): Promise<void> {
 			await leaveGroup(channel.id);
 		} catch (error) {
 			console.error('[DMs] leaving the group failed', error);
-			return showToast(words('dm.leave_group_failed'), 'error');
+			// Without an answer they can be out all the same.
+			const unknown = (error as { code?: string } | null)?.code === 'OUTCOME_UNKNOWN';
+			return showToast(words(unknown ? 'member_ai.unsure' : 'dm.leave_group_failed'), 'error');
 		}
 	} else {
 		const withBot = hasBotMember(channel.members ?? [], [...get(serverMembers), ...get(users)]);
@@ -36,8 +38,12 @@ export async function leaveConversation(channel: Channel): Promise<void> {
 			confirm: words('dm.delete_confirm'),
 			danger: true
 		}))) return;
-		const result = await deleteDM(channel.id);
-		if (result.ok === false) return showToast(result.error, 'error');
+		const result = await deleteDM(channel.id).catch((error) => {
+			console.error('[DMs] deleting the chat could not be sent or kept for later', error);
+			return null;
+		});
+		if (!result) return showToast(words('bot_keys.not_sent'), 'error');
+		if (result.ok === false) return showToast(result.unanswered ? words('member_ai.unsure') : result.error, 'error');
 		// Without a connection it goes with the next one, and nobody else closes it here.
 		if (result.queued) {
 			if (get(selectedDmChannelId) === channel.id) layoutStore.closeRightDm();
