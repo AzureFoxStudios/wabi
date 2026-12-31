@@ -41,3 +41,9 @@ export function settleComposerUpload(
     createAlbum: albumUnchanged ? false : draft.createAlbum,
     albumName: albumUnchanged ? '' : draft.albumName };
 }
+
+/** The edit was saved: its field is empty again, also in an editor that was opened anew meanwhile. Words changed since stay. */
+export function settleComposerEdit(draft: ComposerDraft, submitted: ComposerDraft): ComposerDraft {
+  return draft.editing?.id === submitted.editing?.id && draft.text === submitted.text
+    ? { ...draft, editing: null, text: '', entities: [] } : draft;
+}

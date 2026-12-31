@@ -669,6 +669,8 @@ async fn authorize_socket_identity(
     if socket_token_revoked_by(&token, &state.app.config.jwt_secret, &revocations) {
         return Err("session revoked; please sign in again");
     }
+    // Still under the lock: a renewal at the same moment has to see it (`lost_renewals`).
+    state.app.renewals.used(identity.user_id, &identity.token_id);
     // A live connection is a person's. The account of a bot is refused also with a
     // token that is good in itself, as over HTTP.
     crate::auth_extractor::ensure_human_principal(&state.app, identity.user_id)
@@ -707,6 +709,7 @@ pub(crate) struct SioIdentity {
     pub is_guest: bool,
     /// The sign-in this socket's token belongs to; `None` for older tokens.
     pub sign_in: Option<String>,
+    pub token_id: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -768,6 +771,7 @@ pub(crate) fn validate_token_sync(token: &str, secret: &str) -> Result<SioIdenti
         username: data.claims.username,
         is_guest: data.claims.is_guest,
         sign_in: crate::state::RevocationStore::sign_in_of(&data.claims.jti).map(str::to_owned),
+        token_id: data.claims.jti,
     })
 }
 
@@ -1528,6 +1532,13 @@ fn enter_event(socket: &SocketRef, event: &crate::event_budget::Event) -> crate:
     let budget = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>().map(|budget| Arc::clone(&budget));
     // Bare test fixtures have none.
     budget.map_or(crate::event_budget::Entry::Goes(None), |budget| budget.enter(event))
+}
+
+/// Count how long an answer to this account was.
+fn answered(socket: &SocketRef, messages: &[Value]) {
+    if let Some(budget) = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>() {
+        budget.answered(messages.iter().map(crate::event_budget::Weight::bytes).sum());
+    }
 }
 
 async fn run_scoped_event<F>(

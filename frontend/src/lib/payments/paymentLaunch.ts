@@ -45,3 +45,22 @@ export function doesConversationPaymentLaunchMatch(
 		launch.targetDbUserId === user.dbUserId
 	);
 }
+
+/** A request that waited longer than this opens nothing: the person has gone on to something else. */
+const LAUNCH_LASTS_MS = 60_000;
+
+/**
+ * "Request payment" from the People list, taken up once by the private chat with that person. True where
+ * the form should open now. A request that is too old is dropped, whichever chat finds it.
+ */
+export function takeConversationPaymentLaunch(
+	launch: PendingConversationPaymentLaunch | null,
+	user: { id: string; dbUserId?: number | null } | null | undefined,
+	now = Date.now()
+): boolean {
+	if (!launch) return false;
+	const tooOld = now - launch.requestedAt > LAUNCH_LASTS_MS;
+	if (!tooOld && !doesConversationPaymentLaunchMatch(launch, user)) return false;
+	clearConversationPaymentLaunch();
+	return !tooOld;
+}
