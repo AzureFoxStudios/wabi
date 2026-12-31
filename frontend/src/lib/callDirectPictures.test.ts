@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, cameras, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
 
 const told: string[] = [];
 mock.module('./toast', () => ({ showToast: (message: string) => told.push(message), toast: () => {} }));
@@ -61,6 +61,22 @@ test('a shared screen that is held back goes on when the call moves to the serve
 	peer.becomes('failed');
 	await pass(2);
 	expect([get(currentCallRoute), goesOut(screen)]).toEqual(['server', true]);
+});
+
+test('a camera that is held back stays held back when the phone turns it around, and the other one comes when the line is good', async () => {
+	const usual = cameras.splice(0, cameras.length, { deviceId: 'front', label: 'Front', facing: 'user' }, { deviceId: 'back', label: 'Back', facing: 'environment' });
+	const peer = await straight(connect(), true);
+	line(peer, WEAK);
+	await pass(10);
+	const now = () => [pictureOf(peer).track.label, goesOut(peer)];
+	expect(now()).toEqual(['Front', false]);
+	await calling.turnCamera();
+	await pass(5);
+	expect(now()).toEqual(['Back', false]);
+	line(peer, GOOD);
+	await pass(100);
+	expect(now()).toEqual(['Back', true]);
+	cameras.splice(0, cameras.length, ...usual);
 });
 
 test('whoever hangs up while the camera is being held back reads nothing about it in the next call', async () => {
