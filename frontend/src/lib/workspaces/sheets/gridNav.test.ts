@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { commitDirection, endTarget, homeTarget, jumpTarget, nextInRange, pageTarget, parseAddress, stepTo, type Pos } from './gridNav';
+import { around, commitDirection, edgeOf, endTarget, homeTarget, jumpTarget, nextInRange, pageTarget, parseAddress, stepTo, type Pos } from './gridNav';
 
 /** A column of data at C: rows 2-4 filled, a gap, then rows 7-8 filled. */
 const data = new Set(['1,2', '2,2', '3,2', '6,2', '7,2']);
@@ -99,4 +99,18 @@ test('visiting every cell once, Enter covers the whole selection', () => {
 	for (let i = 0; i < 6; i++) { seen.add(`${at.r},${at.c}`); at = nextInRange(box, at, 'Enter', false); }
 	expect(seen.size).toBe(6);
 	expect(at).toEqual({ r: 1, c: 1 });
+});
+
+test('a selection takes joined cells whole, also when one leads to the next', () => {
+	const joined = [{ r0: 0, r1: 0, c0: 0, c1: 3 }, { r0: 2, r1: 5, c0: 4, c1: 4 }, { r0: 5, r1: 5, c0: 4, c1: 6 }];
+	expect(around({ r0: 0, r1: 1, c0: 2, c1: 2 }, joined)).toEqual({ r0: 0, r1: 1, c0: 0, c1: 3 });
+	expect(around({ r0: 2, r1: 2, c0: 3, c1: 4 }, joined)).toEqual({ r0: 2, r1: 5, c0: 3, c1: 6 });
+	expect(around({ r0: 8, r1: 9, c0: 0, c1: 1 }, joined)).toEqual({ r0: 8, r1: 9, c0: 0, c1: 1 });
+});
+test('an arrow key leaves a joined cell on its far side', () => {
+	const joined = { r0: 1, r1: 3, c0: 1, c1: 4 }, from = { r: 1, c: 1 };
+	expect(stepTo(edgeOf(from, joined, 'right'), 'right', ROWS, COLUMNS)).toEqual({ r: 1, c: 5 });
+	expect(stepTo(edgeOf(from, joined, 'down'), 'down', ROWS, COLUMNS)).toEqual({ r: 4, c: 1 });
+	expect(stepTo(edgeOf(from, joined, 'left'), 'left', ROWS, COLUMNS)).toEqual({ r: 1, c: 0 });
+	expect(stepTo(edgeOf(from, undefined, 'up'), 'up', ROWS, COLUMNS)).toEqual({ r: 0, c: 1 });
 });

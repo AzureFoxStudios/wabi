@@ -1,8 +1,10 @@
 <script lang="ts">
 	/** Settings › Admin › Who can join, while it is Invite only: the owner makes a one-use link here. */
+	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { getAuthToken } from '$lib/authSession';
 	import { activeServerUrl } from '$lib/serverUrl';
+	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
 	import { canCreateInvites, canShareServerAddress, createInviteLink } from '$lib/inviteLink';
 
 	let { role }: { role: string | null | undefined } = $props();
@@ -15,6 +17,14 @@
 	let field = $state<HTMLInputElement | null>(null);
 	const allowed = $derived(canCreateInvites(role));
 	const shareable = $derived(canShareServerAddress($activeServerUrl));
+	/** The place this app runs itself: its own address leads nobody here, the hosting page finds one that does. */
+	let ownUrl = $state<string | null>(null);
+	const own = $derived(!!ownUrl && ownUrl === $activeServerUrl);
+	onMount(() => {
+		void (async () => {
+			if (await canUseDesktopHosting()) ownUrl = (await hostCommand<HostStatus>('host_status')).localUrl;
+		})().catch(() => { /* then the row says which addresses work */ });
+	});
 
 	async function create(): Promise<void> {
 		const server = $activeServerUrl;
@@ -53,6 +63,7 @@
 		<p class="w-srow__label" id="admin-invite-link">{$_('ast.invite_link')}</p>
 		<p class="w-srow__hint">
 			{#if !allowed}{$_('ast.invite_link_owner_only')}
+			{:else if own}{$_('ast.invite_link_own')}
 			{:else if !shareable}{$_('ast.invite_link_address', { values: { address: $activeServerUrl } })}
 			{:else}{$_('ast.invite_link_hint')}{/if}
 		</p>
@@ -65,7 +76,9 @@
 		{/if}
 		{#if error}<p class="invite-error" role="alert">{error}</p>{/if}
 	</div>
-	{#if allowed && shareable}
+	{#if allowed && own}
+		<div class="w-srow__control"><a class="w-btn" href="/host#invite">{$_('host_page.invite_friend')}</a></div>
+	{:else if allowed && shareable}
 		<div class="w-srow__control">
 			<button type="button" class="w-btn" disabled={busy} aria-busy={busy} onclick={create}>{link ? $_('ast.invite_link_another') : $_('ast.invite_link_create')}</button>
 		</div>

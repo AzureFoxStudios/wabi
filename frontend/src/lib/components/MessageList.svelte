@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { plainUploadUrl, smallUrl } from '$lib/fileLinks/uploadLinks';
 	import { watchStickerSound } from '$lib/stickers/preferences';
 	import { afterUpdate, beforeUpdate, onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
@@ -8,7 +8,7 @@
 	import { NO_ROOM_YET } from '$lib/channelStore';
 	import { isUnsentRow } from '$lib/messageStore';
 	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderHistory, loadLatestHistory, retryHistory, showMessage, channelHasNewerHistory, channelHistoryFailed, channelMissedMessages, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
-	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
+	import { deletionModeChannel, userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { canReactToMessages } from '$lib/messagePermissions';
@@ -88,6 +88,7 @@
 		formatCustomQuote,
 		type ChatFilterResult
 	} from '$lib/chatEnhancements';
+	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { gifCaptionerSettingsStore } from '$lib/gifCaptionerSettings';
 	import { quickReactionSettingsStore } from '$lib/quickReactions';
 	import { recordQuickReactionTelemetry } from '$lib/quickReactionTelemetry';
@@ -209,8 +210,7 @@
 	let contextMenuX = 0;
 	let contextMenuY = 0;
 	let contextMenuMessage: Message | null = null;
-	let deletionModeEnabled = $deletionModeStore;
-	$: $deletionModeStore = deletionModeEnabled;
+	let deletionModeEnabled = false;
 	let deletionModeDeletingIds = new Set<string>();
 	type AlbumAnnouncementMeta = { name: string; kind: 'opened' | 'shared' };
 	let albumAnnouncementUploadInput: HTMLInputElement | null = null;
@@ -808,13 +808,12 @@
 		editText = contextMenuMessage.text;
 		contextMenuVisible = false;
 	}
-	function saveEdit(messageId: string, text?: string) {
-		const next = (text ?? editText).trim();
-		if (next) {
-			editMessage(activeChannelId, messageId, next);
-		}
-		editingMessageId = null;
-		editText = '';
+	/** False while the edit has to stay open: the chat filter or the encryption kept it back, and said so. */
+	async function saveEdit(messageId: string, text?: string): Promise<boolean> {
+		const next = filterOutgoing((text ?? editText).trim());
+		if (next === null || (next && !(await editMessage(activeChannelId, messageId, next)))) return false;
+		if (editingMessageId === messageId) cancelEdit();
+		return true;
 	}
 	function cancelEdit() {
 		editingMessageId = null;
@@ -1443,24 +1442,13 @@
 		return ownIdentityIds.has(message.userId);
 	}
 
-	function normalizeRoleName(role: string | null | undefined): string {
-		const normalized = String(role || '').trim().toLowerCase();
-		return normalized === 'moderator' ? 'mod' : normalized;
-	}
-
-	function userHasModeratorTools(user: User | null | undefined): boolean {
-		if (!user) return false;
-		const roles = new Set<string>();
-		roles.add(normalizeRoleName(user.highestRole));
-		for (const role of user.roles || []) roles.add(normalizeRoleName(role));
-		return roles.has('owner') || roles.has('admin') || roles.has('mod');
-	}
-
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
 	// Guests see reactions but the server refuses theirs.
 	$: canReact = canReactToMessages($currentUser);
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
-	$: if (!canUseDeletionMode && deletionModeEnabled) deletionModeEnabled = false;
+	$: deletionModeEnabled = canUseDeletionMode && Boolean(activeChannelId) && $deletionModeChannel === activeChannelId;
+	// Leaving the channel ends it: one click there deletes for everyone.
+	onDestroy(() => { if (get(deletionModeChannel) === activeChannelId) endDeletionMode(); });
 
 	// Someone else's message needs a higher rank than its author's, as the server checks; with the
 	// owner's "Admins can act on other admins" switch on, an admin also reaches another admin's
@@ -1476,24 +1464,12 @@
 		deletionModeDeletingIds = next;
 	}
 
-	async function toggleDeletionMode(): Promise<void> {
-		if (!canUseDeletionMode) return;
-		if (!deletionModeEnabled) {
-			const confirmed = await confirmAction({
-				title: get(_)('msgl.deletion_on_title'),
-				body: get(_)('msgl.deletion_on_body'),
-				confirm: get(_)('msgl.deletion_on_btn'),
-				danger: true
-			});
-			if (!confirmed) return;
-		}
-		deletionModeEnabled = !deletionModeEnabled;
+	function endDeletionMode(): void {
+		deletionModeChannel.set(null);
 	}
 
 	function handleDeletionModeKeydown(event: KeyboardEvent): void {
-		if (event.key === 'Escape' && deletionModeEnabled) {
-			deletionModeEnabled = false;
-		}
+		if (event.key === 'Escape' && deletionModeEnabled) endDeletionMode();
 	}
 
 	async function deleteFromDeletionMode(message: Message): Promise<void> {
@@ -1760,6 +1736,8 @@
 	}
 
 	function getFilteredIncomingMessage(message: Message): ChatFilterResult {
+		// Your own message is not one you receive: you see what the others see.
+		if (isOwnMessage(message)) return { hidden: false, text: message.text || '', matchedTerms: [] };
 		const cacheKey = `${message.id}:${message.text || ''}`;
 		const cached = incomingFilterCache.get(cacheKey);
 		if (cached) {
@@ -1929,10 +1907,19 @@
 	}
 	/** The name a file was shared under, for the viewer's title. */
 	function sharedFileName(url: string): string | null {
+		return sharedFile(url)?.fileName ?? null;
+	}
+	const sharedFileSize = (url: string): number | null => sharedFile(url)?.fileSize ?? null;
+	/** Its small copy, if it has one: the list has loaded that already. */
+	function sharedSmallCopy(url: string): string | null {
+		const file = sharedFile(url);
+		return file?.smallCopy && !file.attachmentEncryption ? smallUrl(url) : null;
+	}
+	function sharedFile(url: string) {
 		for (const message of messages) {
-			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message.fileName ?? null;
+			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message;
 			const file = message.files?.find((entry) => entry.fileUrl && getFileUrl(entry.fileUrl) === url);
-			if (file) return file.fileName;
+			if (file) return file;
 		}
 		return null;
 	}
@@ -2246,7 +2233,7 @@
 	<div class="moderation-delete-toolbar" role="region" aria-label={$_('msgl.deletion_active')}>
 		<span class="w-dot w-dot--danger" aria-hidden="true"></span>
 		<span class="moderation-delete-hint">{$_('msgl.deletion_hint')}</span>
-		<button type="button" class="w-btn w-btn--sm" on:click={toggleDeletionMode}>{$_('msgl.exit_deletion')}</button>
+		<button type="button" class="w-btn w-btn--sm" on:click={endDeletionMode}>{$_('msgl.exit_deletion')}</button>
 	</div>
 {/if}
 
@@ -2489,6 +2476,8 @@
 	{blendImportSubmitting}
 	{currentImageGallery}
 	{sharedFileName}
+	{sharedSmallCopy}
+	{sharedFileSize}
 	quickMentionEnabled={$displayEnhancementSettingsStore.quickMentionEnabled}
 	personalPinsEnabled={$displayEnhancementSettingsStore.personalPinsEnabled}
 	{isOwnMessage}
@@ -2551,7 +2540,11 @@
 />
 
 <style>
+	/* It stays in sight: every click on a message deletes while it is there. */
 	.moderation-delete-toolbar {
+		position: sticky;
+		top: 8px;
+		z-index: 5;
 		display: flex;
 		align-items: center;
 		gap: 10px;
