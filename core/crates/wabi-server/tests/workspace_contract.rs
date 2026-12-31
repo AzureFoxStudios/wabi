@@ -1147,7 +1147,7 @@ async fn shared_spreadsheet_takes_what_the_app_stores_and_keeps_colors_off_prote
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(
         value["sheetRules"],
-        json!(["functions", "underline", "color", "colorRules"]),
+        json!(["functions", "underline", "color", "colorRules", "times", "whole", "charts", "merges", "codes"]),
         "the page leaves out of a shared spreadsheet what is not named here"
     );
 

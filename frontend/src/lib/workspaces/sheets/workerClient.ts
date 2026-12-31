@@ -1,3 +1,5 @@
+import { Told } from './told';
+
 type Operation = 'calculate' | 'compare' | 'import' | 'export';
 interface Job {
     id: number;
@@ -54,7 +56,7 @@ export class SheetWorker {
             }
             this.active = null;
             if (job.timer !== undefined) clearTimeout(job.timer);
-            if ('error' in data) job.reject(new Error(String(data.error)));
+            if ('error' in data) job.reject('key' in data && typeof data.key === 'string' ? new Told(data.key, 'values' in data ? data.values as Told['values'] : {}) : new Error(String(data.error)));
             else job.resolve(data.result);
             this.pump();
         };

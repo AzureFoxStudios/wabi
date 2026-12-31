@@ -1,6 +1,7 @@
 /**
- * Formulas follow the cells they count with: when cells are cut and pasted somewhere else, as in Excel, and when
- * somebody keeps a sort order for everybody. Otherwise the sum would go on without them and nobody would notice.
+ * Formulas follow the cells they count with: when cells are cut and pasted somewhere else or the first or last row of
+ * what a sum covers is deleted, as in Excel, and when somebody keeps a sort order for everybody. Otherwise the sum would
+ * go on without them and nobody would notice, or show #REF!.
  */
 import { cellKey, heads, onlyText, renderFormula, type CellVersion, type Expr, type Ref, type SheetSnapshot, type WorkbookSnapshot } from './formula';
 import type { Change } from './model';
@@ -33,6 +34,8 @@ export function* named(expr: Expr): Iterable<Ref | Range> {
 }
 /** To these it's all the same how many empty cells there are, and in which order the others stand. */
 const ANY_ORDER = new Set(['SUM', 'AVERAGE', 'COUNT', 'COUNTA', 'MIN', 'MAX', 'PRODUCT', 'MEDIAN', 'STDEV', 'STDEV.S', 'STDEV.P', 'STDEVP', 'VAR', 'VAR.S', 'VAR.P', 'VARP', 'SUMSQ', 'LARGE', 'SMALL', 'SUBTOTAL']);
+/** To these it's all the same where in its column a list begins (`rows`: the other way round). */
+const anywhere = (whole: 'columns' | 'rows', name = '') => ANY_ORDER.has(name) || name === 'COUNTIF' || name === (whole === 'columns' ? 'VLOOKUP' : 'HLOOKUP');
 /** These read the first row of one range with the first of the other. Rows that are empty altogether add nothing. */
 const PAIRED_SUMS = new Set(['SUMIF', 'SUMIFS', 'AVERAGEIF', 'AVERAGEIFS']);
 const PAIRS = new Set([...PAIRED_SUMS, 'COUNTIFS', 'MAXIFS', 'MINIFS', 'SUMPRODUCT', 'INDEX', 'LOOKUP', 'XLOOKUP', 'FILTER', 'SORTBY', 'IF']);
@@ -69,9 +72,9 @@ function through(book: WorkbookSnapshot, follow: Follow, then = book): Pick<Foll
 	/** From the first cell of `start`, as large as `like`. */
 	const sized = (start: Ref | Range, like: Range): Range => {
 		const [a, b] = start.type === 'range' ? [start.from, start.to] : [start, start], one = axes.get(like.from.sheet), own = axes.get(a.sheet), same: Range = start.type === 'range' ? start : { type: 'range', from: start, to: start };
-		if (!one || !own || a.sheet !== b.sheet) return same;
+		if (!one || !own || a.sheet !== b.sheet || (start.type === 'range' && start.whole)) return same;
 		const reach = (kind: 'rows' | 'columns', key: 'row' | 'column') => {
-			const first = Math.min(own[kind].get(a[key]) ?? NaN, own[kind].get(b[key]) ?? NaN), last = first + Math.abs((one[kind].get(like.to[key]) ?? NaN) - (one[kind].get(like.from[key]) ?? NaN));
+			const first = Math.min(own[kind].get(a[key]) ?? NaN, own[kind].get(b[key]) ?? NaN), tall = like.whole && like.whole !== kind ? own.sheet[kind].length - 1 - first : Math.abs((one[kind].get(like.to[key]) ?? NaN) - (one[kind].get(like.from[key]) ?? NaN)), last = first + tall;
 			return [own.sheet[kind][first]?.id, own.sheet[kind][last]?.id];
 		};
 		const [r0, r1] = reach('rows', 'row'), [c0, c1] = reach('columns', 'column');
@@ -97,7 +100,7 @@ function through(book: WorkbookSnapshot, follow: Follow, then = book): Pick<Foll
 				if (versions.length > 1) { open.push(home); break; }
 				const input = renderFormula(expression, then, sheet.id);
 				// `imported` with a power in it would be read from its text once more.
-				list.push({ row, column, input, keep: { expression, ...(version.cached === undefined ? {} : { cached: version.cached }), ...(version.imported && !input.includes('^') ? { imported: true } : {}) } });
+				list.push({ row, column, input, keep: { expression, ...(version.cached === undefined ? {} : { cached: version.cached }), ...(version.imported && !input.includes('^') ? { imported: true } : {}), ...(version.shows ? { shows: version.shows } : {}) } });
 			}
 		}
 		if (list.length) formulas.set(sheet.id, list);
@@ -110,15 +113,17 @@ function through(book: WorkbookSnapshot, follow: Follow, then = book): Pick<Foll
  */
 export function carried(version: CellVersion, book: WorkbookSnapshot, from: SheetSnapshot, to: SheetSnapshot): Pick<Change, 'input' | 'keep'> {
 	// `imported` on a formula makes a sheet one of an Excel file: the number-like texts of a CSV file would stop counting there.
-	const { input, expression, literal, cached } = version, same = from.id === to.id, texts = () => Object.values(to.cells).some((all) => all.some((one) => typeof one.literal === 'string'));
-	const imported = version.imported && (same || (expression && (!onlyText(to) || !texts()))) ? { imported: true } : {};
+	const { input, expression, literal, cached, parseError, shows } = version, looks = shows ? { shows } : {}, same = from.id === to.id, texts = () => Object.values(to.cells).some((all) => all.some((one) => typeof one.literal === 'string'));
+	const imported = version.imported && (same || ((expression || parseError) && (!onlyText(to) || !texts()))) ? { imported: true } : {};
 	if (expression) {
 		const text = renderFormula(expression, book, to.id);
-		return { input: text, keep: { expression, ...(cached === undefined ? {} : { cached }), ...(text.includes('^') ? {} : imported) } };
+		return { input: text, keep: { expression, ...(cached === undefined ? {} : { cached }), ...(text.includes('^') ? {} : imported), ...looks } };
 	}
+	// What Wabi can't read goes on showing the last result of its file.
+	if (parseError && cached !== undefined) return { input: same ? input : fromSheet(input, from.name), keep: { parseError, cached, ...imported } };
 	if (literal === undefined) return { input: same ? input : fromSheet(input, from.name) };
 	if (!same && typeof literal === 'string' && typedNumber(literal) !== null && onlyText(from) !== onlyText(to)) return { input: onlyText(from) ? literal : `'${literal}` };
-	return { input, keep: { literal, ...imported } };
+	return { input, keep: { literal, ...imported, ...looks } };
 }
 /** The cells of a sheet somebody filled, also where two people wrote at once. */
 const filledIn = (sheet: SheetSnapshot | undefined) => new Set(Object.entries(sheet?.cells ?? {}).filter(([, all]) => heads(all).some(({ input }) => input !== '')).map(([cell]) => cell));
@@ -158,11 +163,15 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 	const reach = cells.reduce((box, { r, c }) => ({ r0: Math.min(box.r0, r), r1: Math.max(box.r1, r), c0: Math.min(box.c0, c), c1: Math.max(box.c1, c) }), { r0: Infinity, r1: -1, c0: Infinity, c1: -1 });
 	const target = (ref: Ref) => (ref.sheet === sheetId ? moved.get(cellKey(ref.row, ref.column)) : undefined);
 	const ref = (cell: Ref): Ref => { const place = target(cell); return !place || (place.sheet === cell.sheet && place.row === cell.row && place.column === cell.column) ? cell : { ...cell, ...place }; };
-	const boxOn = (id: string, where: typeof places, { from, to }: { from: Ref; to: Ref }): Box | null => {
-		const a = where.rows.get(from.row), b = where.rows.get(to.row), c = where.columns.get(from.column), d = where.columns.get(to.column);
+	/** The corners of A:A are those of the day it was written. It covers the column as it is now. */
+	const full = (range: Range): Range => (!range.whole || range.from.sheet !== sheetId ? range : range.whole === 'columns'
+		? { ...range, from: { ...range.from, row: sheet.rows[0].id }, to: { ...range.to, row: sheet.rows.at(-1)!.id } }
+		: { ...range, from: { ...range.from, column: sheet.columns[0].id }, to: { ...range.to, column: sheet.columns.at(-1)!.id } });
+	const boxOn = (id: string, where: typeof places, { from, to, whole }: { from: Ref; to: Ref; whole?: 'columns' | 'rows' }): Box | null => {
+		const [a, b] = whole === 'columns' ? [0, where.rows.size - 1] : [where.rows.get(from.row), where.rows.get(to.row)], [c, d] = whole === 'rows' ? [0, where.columns.size - 1] : [where.columns.get(from.column), where.columns.get(to.column)];
 		return from.sheet !== id || to.sheet !== id || a === undefined || b === undefined || c === undefined || d === undefined ? null : { r0: Math.min(a, b), r1: Math.max(a, b), c0: Math.min(c, d), c1: Math.max(c, d) };
 	};
-	const boxOf = (range: { from: Ref; to: Ref }) => boxOn(sheetId, places, range);
+	const boxOf = (range: { from: Ref; to: Ref; whole?: 'columns' | 'rows' }) => boxOn(sheetId, places, range);
 	/** Where all of it lands. */
 	const landed = cells.reduce((box, { tr, tc }) => ({ r0: Math.min(box.r0, tr), r1: Math.max(box.r1, tr), c0: Math.min(box.c0, tc), c1: Math.max(box.c1, tc) }), { r0: Infinity, r1: -1, c0: Infinity, c1: -1 });
 	const meets = (box: Box, other = landed) => box.r0 <= other.r1 && box.r1 >= other.r0 && box.c0 <= other.c1 && box.c1 >= other.c0;
@@ -186,14 +195,15 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 		}
 		return stay === both && foreign === both;
 	};
-	/** `slid`: only one edge went along. `went`: all of it. `lost`: it stays, though all or some of its filled cells have gone away. `stuck`: all of it wants to go and has no room there. */
-	const follow = (range: Range, { within, paired, many, others }: Around): { range: Range; slid?: true; went?: true; lost?: 'all' | 'some'; stuck?: true } => {
-		const box = boxOf(range);
-		if (!box || box.r0 > reach.r1 || box.r1 < reach.r0 || box.c0 > reach.c1 || box.c1 < reach.c0) return { range };
+	/** `slid`: only one edge went along. `went`: all of it. `lost`: it stays, though all or some of its filled cells have gone away. `stuck`: all of it wants to go and has no room there. `along`: how far a list has moved within its whole column. */
+	const follow = (given: Range, { within, paired, many, others }: Around): { range: Range; slid?: true; went?: true; lost?: 'all' | 'some'; stuck?: true; along?: number } => {
+		const kept = { range: given }, range = full(given), line = range.whole, box = boxOf(range);
+		if (!box || box.r0 > reach.r1 || box.r1 < reach.r0 || box.c0 > reach.c1 || box.c1 < reach.c0) return kept;
 		const first = target(range.from), last = target(range.to), whole = !!first && !!last;
 		// Nothing in it yet, and what it belongs to goes: its rows go with the others.
 		const waiting = !!paired && !!many && !!first && !filled(box);
-		if (!whole && !waiting && holdsTheSame(box, box)) return { range };
+		// On another sheet nothing stays in its place, also where the address is the same.
+		if (!whole && !waiting && (same ? holdsTheSame(box, box) : !leaving(box))) return kept;
 		if (!first !== !last) {
 			// One whole edge moved in its own direction: the range grows or shrinks with it.
 			const slide = (corner: Ref, other: Ref, upright: boolean): Ref | null => {
@@ -208,7 +218,7 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 				// It must not jump over the other edge.
 				return here === rest || Math.sign(next - rest) !== Math.sign(here - rest) ? null : { ...corner, [own]: end };
 			};
-			const edge = last ? slide(range.to, range.from, true) ?? slide(range.to, range.from, false) : slide(range.from, range.to, true) ?? slide(range.from, range.to, false);
+			const [corner, other] = last ? [range.to, range.from] : [range.from, range.to], edge = (line === 'columns' ? null : slide(corner, other, true)) ?? (line === 'rows' ? null : slide(corner, other, false));
 			const next = edge && (last ? { ...range, to: edge } : { ...range, from: edge });
 			// Excel lets it grow and shrink whatever lies in between. Here nothing falls out of a sum unseen, nothing foreign
 			// gets in, and nothing counts twice because the formula also names the place it goes to.
@@ -226,25 +236,28 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 			if (down === null) { down = tr - r; right = tc - c; } else if (down !== tr - r || right !== tc - c) even = false;
 		}
 		// A list went away from its beginning, and what's left of the range is the room below it: the room goes along.
-		const list = !!first && (gone > 1 || !!many) && gone === filled(box), stays = { range, ...(gone > 0 ? { lost: gone === filled(box) ? 'all' as const : 'some' as const } : {}) };
+		const list = (!!first || !!line) && (gone > 1 || !!many) && gone === filled(box), stays = { range: given, ...(gone > 0 ? { lost: gone === filled(box) ? 'all' as const : 'some' as const } : {}) };
 		if (down === null || !(whole || list)) return stays;
+		/** Along a whole column there is no beginning and no end. */
+		const wide = (next: Box): Box => (line === 'columns' ? { ...next, r0: 0, r1: goal.rows.length - 1 } : line === 'rows' ? { ...next, c0: 0, c1: goal.columns.length - 1 } : next);
+		const along = line === 'columns' ? down : line === 'rows' ? right : 0;
 		// In a sorted or filtered view the cells may land in another arrangement. That's all the same only to a plain sum.
 		const next = [
-			...(even ? [{ r0: box.r0 + down, r1: box.r1 + down, c0: box.c0 + right, c1: box.c1 + right }] : []), ...(!paired && ANY_ORDER.has(within ?? '') ? [goes] : [])
+			...(even && (!along || paired || anywhere(line!, within)) ? [wide({ r0: box.r0 + down, r1: box.r1 + down, c0: box.c0 + right, c1: box.c1 + right })] : []), ...(!paired && ANY_ORDER.has(within ?? '') ? [wide(goes)] : [])
 		].find((next) => next.r0 >= 0 && next.c0 >= 0 && next.r1 < goal.rows.length && next.c1 < goal.columns.length && holdsTheSame(box, next));
 		if (next) {
 			const turned = { rows: places.rows.get(range.from.row)! > places.rows.get(range.to.row)!, columns: places.columns.get(range.from.column)! > places.columns.get(range.to.column)! };
 			const corner = (cell: Ref, end: boolean): Ref => ({ ...cell, sheet: goal.id, row: goal.rows[end !== turned.rows ? next.r1 : next.r0].id, column: goal.columns[end !== turned.columns ? next.c1 : next.c0].id });
 			const from = corner(range.from, false), to = corner(range.to, true);
-			return { range: same && from.row === range.from.row && from.column === range.from.column && to.row === range.to.row && to.column === range.to.column ? range : { ...range, from, to }, went: true };
+			return { range: goal === sheet && from.row === range.from.row && from.column === range.from.column && to.row === range.to.row && to.column === range.to.column ? given : { ...range, from, to }, went: true, along };
 		}
-		return whole && gone > 0 && gone === filled(box) ? { ...stays, stuck: true } : stays;
+		return (whole || (list && line)) && gone > 0 && gone === filled(box) ? { ...stays, stuck: true } : stays;
 	};
 	const rowsOf = new Map([[goal.id, there.rows], [sheet.id, places.rows]]), rowsOn = (id: string) => {
 		if (!rowsOf.has(id)) rowsOf.set(id, at(book.sheets.find((one) => one.id === id) ?? { ...sheet, rows: [], columns: [] }).rows);
 		return rowsOf.get(id)!;
 	};
-	const high = ({ from, to }: Range) => { const rows = rowsOn(from.sheet); return Math.abs((rows.get(to.row) ?? 0) - (rows.get(from.row) ?? 0)); };
+	const high = ({ from, to, whole }: Range) => { if (whole === 'columns') return -1; const rows = rowsOn(from.sheet); return Math.abs((rows.get(to.row) ?? 0) - (rows.get(from.row) ?? 0)); };
 	const leaving = (box: Box | null) => (box ? cells.reduce((sum, { r, c, filled: full }) => sum + Number(full && holds(box, r, c)), 0) : 0);
 	const { formulas, open } = through(book, {
 		ref,
@@ -254,6 +267,8 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 			// One could go and the other can't, though some of it went too: their rows would no longer go with each other. A row
 			// that was taken out of a list leaves both where they are. A whole list that has no room there is not put down.
 			if (found.some(({ stuck }) => stuck) || (found.some(({ went }) => went) && found.some(({ lost }) => lost))) { if (!found.some(({ lost }) => lost === 'some')) apart.push(around.home); return ranges; }
+			// Down by two rows in one column and not in the other: the rows of whole columns would no longer go with each other.
+			if (found.some(({ along }) => along && along !== found[0].along) || (found[0].along && !found.every(({ along }) => along === found[0].along))) { apart.push(around.home); return ranges; }
 			// Longer or shorter only together: the first row still has to go with the first one.
 			const even = !found.some(({ slid }) => slid) || new Set(ranges.map(high)).size === new Set(found.map(({ range }) => high(range))).size;
 			return found.map(({ range, slid }, i) => (slid && !even ? ranges[i] : range));
@@ -275,6 +290,21 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 		}
 	});
 	return { formulas, apart, open, twice };
+}
+/** This row or column is about to go: a range that begins or ends there gets one shorter. */
+export function followRemoval(book: WorkbookSnapshot, sheetId: string, kind: 'rows' | 'columns', id: string): Pick<Follows, 'formulas' | 'open'> {
+	const sheet = book.sheets.find((one) => one.id === sheetId), own = kind === 'rows' ? 'row' : 'column';
+	if (!sheet) return { formulas: new Map(), open: [] };
+	const places = at(sheet)[kind];
+	return through(book, {
+		range(range) {
+			if (range.from.sheet !== sheetId || range.to.sheet !== sheetId || (range.whole && range.whole !== kind) || (range.from[own] === id) === (range.to[own] === id)) return range;
+			const [gone, stays] = range.from[own] === id ? [range.from, range.to] : [range.to, range.from], here = places.get(gone[own]), rest = places.get(stays[own]);
+			if (here === undefined || rest === undefined) return range;
+			const next = { ...gone, [own]: sheet[kind][here + Math.sign(rest - here)].id };
+			return gone === range.from ? { ...range, from: next } : { ...range, to: next };
+		}
+	});
 }
 /**
  * The rows are about to lie in the order `ids`. A sum over several rows goes on covering the same ones, as long as
@@ -328,17 +358,19 @@ export function followOrder(book: WorkbookSnapshot, sheetId: string, ids: string
 		const start = Math.min(to, Math.max(from, first - lead));
 		return { rows: [start, start + tall - 1] as [number, number], exact: true };
 	};
-	const here = (range: Range) => range.from.sheet === sheetId && range.to.sheet === sheetId && before.has(range.from.row) && before.has(range.to.row);
-	const span = (range: Range): [number, number] => { const a = before.get(range.from.row)!, b = before.get(range.to.row)!; return [Math.min(a, b), Math.max(a, b)]; };
-	const onto = (range: Range, first: string, last: string): Range => (first === range.from.row && last === range.to.row ? range : { ...range, from: { ...range.from, row: first }, to: { ...range.to, row: last } });
+	/** A:A stays A:A in every order. */
+	const all = (range: Range) => range.whole === 'columns' && range.from.sheet === sheetId;
+	const here = (range: Range) => all(range) || range.from.sheet === sheetId && range.to.sheet === sheetId && before.has(range.from.row) && before.has(range.to.row);
+	const span = (range: Range): [number, number] => { if (all(range)) return [0, count - 1]; const a = before.get(range.from.row)!, b = before.get(range.to.row)!; return [Math.min(a, b), Math.max(a, b)]; };
+	const onto = (range: Range, first: string, last: string): Range => (all(range) || (first === range.from.row && last === range.to.row) ? range : { ...range, from: { ...range.from, row: first }, to: { ...range.to, row: last } });
 	/** Over these places from now on. */
-	const over = (range: Range, [low, high]: [number, number]) => (before.get(range.from.row)! <= before.get(range.to.row)! ? onto(range, ids[low], ids[high]) : onto(range, ids[high], ids[low]));
+	const over = (range: Range, [low, high]: [number, number]) => (all(range) ? range : before.get(range.from.row)! <= before.get(range.to.row)! ? onto(range, ids[low], ids[high]) : onto(range, ids[high], ids[low]));
 	const running = (range: Range, home: Place): 'from' | 'to' | null => {
-		const own = (corner: Ref, other: Ref) => home.sheet === sheetId && corner.row === home.row && !corner.absoluteRow && other.absoluteRow;
+		const own = (corner: Ref, other: Ref) => home.sheet === sheetId && !range.whole && corner.row === home.row && !corner.absoluteRow && other.absoluteRow;
 		return own(range.to, range.from) ? 'to' : own(range.from, range.to) ? 'from' : null;
 	};
 	const range = (range: Range, { home, within }: Around): Range => {
-		if (!here(range)) return range;
+		if (!here(range) || all(range)) return range;
 		const { from, to } = range, end = running(range, home);
 		if (end) {
 			// It begins at a place, not at a row. A heading that goes below that place, or another row that comes in from above, and it adds up something else.
@@ -358,7 +390,7 @@ export function followOrder(book: WorkbookSnapshot, sheetId: string, ids: string
 	const { formulas, open } = through(book, {
 		range,
 		together(ranges, around) {
-			const tall = ranges.filter((range) => here(range) && range.from.row !== range.to.row && !running(range, around.home)), spans = tall.map(span);
+			const tall = ranges.filter((range) => here(range) && (all(range) || range.from.row !== range.to.row) && !running(range, around.home)), spans = tall.map(span);
 			const crooked = tall.length > 0 && (tall.length < ranges.length || spans.some(([low, high]) => low !== spans[0][0] || high !== spans[0][1]));
 			if (!crooked) return ranges.map((one) => range(one, around));
 			// Rows that belong together without standing beside each other: no order leaves them so, unless it leaves them alone.

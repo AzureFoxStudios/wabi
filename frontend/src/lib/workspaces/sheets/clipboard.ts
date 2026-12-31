@@ -8,6 +8,8 @@
  * validated before use, and anything that is not exactly this shape falls back to the plain text.
  */
 import { shiftFormulaText, type Limits } from './refText';
+import { Told } from './told';
+import type { CellStyle } from './model';
 
 export const WABI_CELLS_MIME = 'application/x-wabi-cells+json';
 /** The most cells one copy, paste or clear touches. */
@@ -25,6 +27,8 @@ export interface CellClip {
 	/** The sheet row of each copied row, when a sorted or filtered view had them side by side. */
 	from?: number[];
 	cut: boolean;
+	/** How the copied cells look, so a day stays a day. */
+	looks?: CellStyle[][];
 }
 
 export interface DisplayCell { text: string; numeric: boolean }
@@ -59,10 +63,23 @@ export function parseTsv(text: string): string[][] {
 	result.at(-1)!.push(field.replace(/\r$/, ''));
 	// Every spreadsheet ends its text with a newline; that is not another row.
 	if (result.length > 1 && result.at(-1)!.length === 1 && result.at(-1)![0] === '') result.pop();
-	if (quoted) throw new Error('Pasted table has an unclosed quote.');
+	if (quoted) throw new Told('office.sheets.quote_open');
 	return result;
 }
 
+const FLAGS = ['bold', 'italic', 'underline', 'wrap', 'border'] as const, FORMATS = ['general', 'number', 'percent', 'currency', 'text', 'date', 'time', 'datetime'], COLOR = /^#[0-9a-f]{6}$/i;
+/** Only what a cell can really look like; anything else in the clipboard is left out. */
+function lookOf(value: unknown): CellStyle {
+	const from = (value && typeof value === 'object' ? value : {}) as CellStyle, look: CellStyle = {};
+	for (const flag of FLAGS) if (from[flag] === true) look[flag] = true;
+	if (FORMATS.includes(from.format!)) look.format = from.format;
+	if (['left', 'center', 'right'].includes(from.align!)) look.align = from.align;
+	for (const color of ['fill', 'color'] as const) if (typeof from[color] === 'string' && COLOR.test(from[color]!)) look[color] = from[color];
+	if (isIndex(from.precision) && from.precision <= 10) look.precision = from.precision;
+	if (typeof from.currency === 'string' && /^[A-Z]{3}$/.test(from.currency)) look.currency = from.currency;
+	if (typeof from.code === 'string' && from.code && [...from.code].length <= 100 && !/[\u0000-\u001f\u007f-\u009f]/.test(from.code)) look.code = from.code;
+	return look;
+}
 const isIndex = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
 
 /** The Wabi payload, or null when it is missing, malformed, oversized or not ours. */
@@ -82,10 +99,11 @@ export function parseClip(json: string | undefined | null): CellClip | null {
 		for (const cell of row) if (typeof cell !== 'string' || cell.length > MAX_CELL_LENGTH) return null;
 	}
 	const from = Array.isArray(clip.from) && clip.from.length === clip.rows && clip.from.every(isIndex) ? clip.from : undefined;
-	return { v: 1, rows: clip.rows, columns: clip.columns, cells: clip.cells, origin: { r: clip.origin.r, c: clip.origin.c }, ...(from ? { from } : {}), cut: clip.cut };
+	const looks = Array.isArray(clip.looks) && clip.looks.length === clip.rows ? clip.looks.map((row) => Array.from({ length: clip.columns! }, (_, c) => lookOf(Array.isArray(row) ? row[c] : null))) : undefined;
+	return { v: 1, rows: clip.rows, columns: clip.columns, cells: clip.cells, origin: { r: clip.origin.r, c: clip.origin.c }, ...(from ? { from } : {}), cut: clip.cut, ...(looks ? { looks } : {}) };
 }
 
-export interface Placement { r: number; c: number; input: string }
+export interface Placement { r: number; c: number; input: string; look?: CellStyle }
 export interface Bounds { r0: number; r1: number; c0: number; c1: number }
 
 /**
@@ -97,6 +115,7 @@ export interface Bounds { r0: number; r1: number; c0: number; c1: number }
  */
 export function placeClip(clip: CellClip, anchor: { r: number; c: number }, selection: Bounds | null, limits?: Limits, rowOf: (seen: number) => number = (seen) => seen): Placement[] {
 	const moved = (i: number, j: number, r: number, c: number): Placement => ({
+		...(clip.looks ? { look: clip.looks[i][j] } : {}),
 		r, c, input: clip.cut ? clip.cells[i][j] : shiftFormulaText(clip.cells[i][j], rowOf(r) - (clip.from?.[i] ?? clip.origin.r + i), c - clip.origin.c - j, limits)
 	});
 	const placements: Placement[] = [];
@@ -114,6 +133,6 @@ export function placeClip(clip: CellClip, anchor: { r: number; c: number }, sele
 }
 
 /** What a fill (Ctrl+D, Ctrl+R) writes: `source` copied into each target, references shifted by the distance in the sheet. */
-export function fillPlacements(source: { r: number; c: number; input: string }, targets: { r: number; c: number }[], limits?: Limits, rowOf: (seen: number) => number = (seen) => seen): Placement[] {
-	return targets.map((target) => ({ ...target, input: shiftFormulaText(source.input, rowOf(target.r) - rowOf(source.r), target.c - source.c, limits) }));
+export function fillPlacements(source: { r: number; c: number; input: string; look?: CellStyle }, targets: { r: number; c: number }[], limits?: Limits, rowOf: (seen: number) => number = (seen) => seen): Placement[] {
+	return targets.map((target) => ({ ...target, ...(source.look ? { look: source.look } : {}), input: shiftFormulaText(source.input, rowOf(target.r) - rowOf(source.r), target.c - source.c, limits) }));
 }

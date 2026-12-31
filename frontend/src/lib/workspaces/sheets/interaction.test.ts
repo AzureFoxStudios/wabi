@@ -1,6 +1,6 @@
 import {test,expect} from 'bun:test';
 import * as Y from 'yjs';
-import {initialize,orderedSheets,axes,setCell,setCells,versions,reorderRows,removeSheet,restoreSheet,addSheet,setStyle,styleOf,setColumnWidth,columnWidth,formatValue} from './model';
+import {initialize,orderedSheets,axes,setCell,setCells,versions,reorderRows,removeSheet,restoreSheet,addSheet,setStyle,styleOf,setColumnWidth,columnWidth,hasWidth,numberWidth,formatValue} from './model';
 function fixture(){const doc=new Y.Doc();initialize(doc.getMap('data'));const data=doc.getMap('data'),first=orderedSheets(data)[0];return{doc,data,id:first.id,sheet:first.value};}
 test('invalid bulk edits do not partially mutate a workbook',()=>{
     const {doc,data,id,sheet}=fixture(),rows=axes(sheet,'rows'),columns=axes(sheet,'columns');
@@ -18,7 +18,8 @@ test('removed sheets remain restorable and at least one stays visible',()=>{
 test('number formatting, wraps and column widths retain supported values',()=>{
     const {doc,data,id,sheet}=fixture(),row=axes(sheet,'rows')[0].id,column=axes(sheet,'columns')[0].id;
     setStyle(data,id,[{row,column}],{wrap:true,border:true,precision:1,currency:'THB',fill:'#aabbcc'},{});
-    expect(styleOf(sheet,row,column).wrap).toBe(true);setColumnWidth(data,id,column,220,{});expect(columnWidth(sheet,column)).toBe(220);
+    expect(styleOf(sheet,row,column).wrap).toBe(true);expect(hasWidth(sheet,column)).toBe(false);setColumnWidth(data,id,column,220,{});expect(columnWidth(sheet,column)).toBe(220);expect(hasWidth(sheet,column)).toBe(true);
+    expect(numberWidth('Dec 30, 2026')).toBeGreaterThan(110);expect(numberWidth('9'.repeat(90))).toBeLessThan(300);
     expect(()=>setColumnWidth(data,id,column,Infinity,{})).toThrow();expect(formatValue(.125,{format:'percent',precision:1})).toBe('12.5%');expect(formatValue(1.25,{format:'number',precision:3})).toBe('1.250');doc.destroy();
 });
 test('a big paste travels in steps a weak line can carry, and one undo takes all of it back',()=>{

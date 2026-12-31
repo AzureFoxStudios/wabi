@@ -12,18 +12,18 @@ import type { ProtectedRange } from '../bridge';
 import type { CfRule } from './conditional';
 
 /** The names the server uses (RULES in workspace_sheets.rs). */
-export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules';
+export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules' | 'times' | 'whole' | 'charts' | 'merges' | 'codes';
 /** The server's answer; null while it has never answered this device. */
 export type Takes = ReadonlySet<string> | null;
 
 /** Thrown before anything is changed. SheetsGrid and SheetsWorkspace say it in words. */
 export class NotTaken extends Error {
     /** `answered`: the server has said what it takes, so asking again won't help. `name`: the function, or where a long formula is. */
-    constructor(readonly what: SheetRule | 'long' | 'full', readonly answered: boolean, readonly name = '') { super(`Not for this shared spreadsheet: ${what} ${name}`.trim()); }
+    constructor(readonly what: Exclude<SheetRule, 'codes'> | 'long' | 'full', readonly answered: boolean, readonly name = '') { super(`Not for this shared spreadsheet: ${what} ${name}`.trim()); }
 }
-/** What isn't a function goes by a name from the language files. */
-export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
-    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules'
+/** What isn't a function goes by a name from the language files. Nobody misses a number code (`codes`), so it is left out without a word. */
+export const THINGS: Record<Exclude<SheetRule, 'functions' | 'codes'>, string> = {
+    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules', times: 'office.sheets.thing_times', whole: 'office.sheets.thing_whole', charts: 'office.sheets.thing_charts', merges: 'office.sheets.thing_merges'
 };
 
 const shared = new WeakMap<Y.Map<unknown>, Takes>();
@@ -55,7 +55,7 @@ export function admitRoom(data: Y.Map<unknown>, more: unknown = null): void {
     if (count > MOST_VALUES || (letters * 3 + count * 24 + traces * 16 > MOST_BYTES && Y.encodeStateAsUpdate(data.doc!).byteLength + JSON.stringify(more).length > MOST_BYTES)) throw new NotTaken('full', true);
 }
 
-function need(data: Y.Map<unknown>, rule: SheetRule, name = ''): void {
+function need(data: Y.Map<unknown>, rule: Exclude<SheetRule, 'codes'>, name = ''): void {
     if (!shared.has(data)) return;
     const takes = shared.get(data) ?? null;
     if (!takes?.has(rule)) throw new NotTaken(rule, !!takes, name);
@@ -65,6 +65,7 @@ function* functionsIn(expr: Expr): Iterable<string> {
     if (expr.type === 'call') yield expr.name;
     for (const part of parts(expr)) yield* functionsIn(part);
 }
+const hasWhole = (expr: Expr): boolean => expr.type === 'range' ? !!expr.whole : parts(expr).some(hasWhole);
 /** Every server's limit on one formula: 48 steps deep, 512 parts, and 64 levels as stored (it lies on the fifth). */
 export function fitsShared(expr: Expr): boolean {
     let count = 0;
@@ -76,20 +77,33 @@ export function fitsShared(expr: Expr): boolean {
 export function admitFormula(data: Y.Map<unknown>, expr: Expr | undefined): void {
     if (!expr || !shared.has(data)) return;
     if (!fitsShared(expr)) throw new NotTaken('long', true);
+    if (hasWhole(expr)) need(data, 'whole');
     for (const name of functionsIn(expr)) if (!FIRST_FUNCTIONS.includes(name)) need(data, 'functions', name);
 }
+const isTime = (style: CellStyle) => style.format === 'time' || style.format === 'datetime';
+/** Whether a time can be kept as one here; otherwise 12:30 stays text. */
+export const takesTimes = (data: Y.Map<unknown>): boolean => !shared.has(data) || !!shared.get(data)?.has('times');
 const NEWER_STYLES = ['underline', 'color'] as const;
-/** The change as this server takes it: taking an underline or a colour off again needs nothing new. */
-export function admitStyle(data: Y.Map<unknown>, patch: CellStyle): CellStyle {
+/**
+ * The change as this server takes it: taking an underline or a colour off again needs nothing new. `along`: the look
+ * comes with pasted or filled cells, which must not stay out because of a colour.
+ */
+export function admitStyle(data: Y.Map<unknown>, patch: CellStyle, along = false): CellStyle {
     const admitted = { ...patch };
+    if (shared.has(data) && !shared.get(data)?.has('codes')) delete admitted.code;
+    if (isTime(admitted)) need(data, 'times');
     for (const rule of NEWER_STYLES) {
         if (!(rule in admitted) || !shared.has(data) || shared.get(data)?.has(rule)) continue;
-        if (admitted[rule]) need(data, rule);
+        if (admitted[rule] && !along) need(data, rule);
         delete admitted[rule];
     }
     return admitted;
 }
 export function admitColorRule(data: Y.Map<unknown>): void { need(data, 'colorRules'); }
+export function admitChart(data: Y.Map<unknown>): void { need(data, 'charts'); }
+export function admitMerge(data: Y.Map<unknown>): void { need(data, 'merges'); }
+/** Whether a chart can stay in the file here; otherwise only the person who made it sees it, until they leave. */
+export const takesCharts = (data: Y.Map<unknown>): boolean => !shared.has(data) || !!shared.get(data)?.has('charts');
 
 /** "Sheet 1, B7", or the sheet alone when the cell's row or column was removed. */
 function placeOf(sheet: Y.Map<unknown>, cell: string): string {
@@ -109,23 +123,29 @@ export function refusedIn(data: Y.Map<unknown>, takes: Takes): NotTaken[] {
         const ops = sheet.get('ops') as Y.Map<CellVersion>, styles = sheet.get('styles') as Y.Map<CellStyle>;
         for (const { cell, expression } of ops.values()) {
             if (!expression) continue;
-            if (!fitsShared(expression)) { if (!long) refuse('long', placeOf(sheet, cell)); long = true; }
-            else if (!takes?.has('functions')) for (const name of functionsIn(expression)) if (!FIRST_FUNCTIONS.includes(name)) refuse('functions', name);
+            if (!fitsShared(expression)) { if (!long) refuse('long', placeOf(sheet, cell)); long = true; continue; }
+            if (!takes?.has('whole') && hasWhole(expression)) refuse('whole');
+            if (!takes?.has('functions')) for (const name of functionsIn(expression)) if (!FIRST_FUNCTIONS.includes(name)) refuse('functions', name);
         }
         for (const style of styles.values()) for (const rule of NEWER_STYLES) if (style[rule] && !takes?.has(rule)) refuse(rule);
+        if (!takes?.has('times') && [...styles.values()].some(isTime)) refuse('times');
         if (!takes?.has('colorRules') && [...sheet.keys()].some((key) => key.startsWith('cf:'))) refuse('colorRules');
+        if (!takes?.has('charts') && [...sheet.keys()].some((key) => key.startsWith('chart:'))) refuse('charts');
+        if (!takes?.has('merges') && [...sheet.keys()].some((key) => key.startsWith('merge:'))) refuse('merges');
     }
     return [...found.values()];
 }
 
-/** "Not underlined" says nothing, but an older server stumbles over the word itself: it is left out before sharing. */
+/** "Not underlined" says nothing, but an older server stumbles over the word itself: it is left out before sharing. So are the number code of a file and the format kept with an entry. */
 export function dropIdleStyles(data: Y.Map<unknown>, takes: Takes, origin: unknown): void {
     data.doc!.transact(() => {
         for (const sheet of (data.get('sheets') as Y.Map<Y.Map<unknown>>).values()) {
-            const styles = sheet.get('styles') as Y.Map<CellStyle>;
+            const styles = sheet.get('styles') as Y.Map<CellStyle>, ops = sheet.get('ops') as Y.Map<CellVersion>;
+            if (!takes?.has('times')) for (const [id, { shows, ...op }] of [...ops]) if (shows) ops.set(id, op);
             for (const [cell, style] of [...styles]) {
-                const idle = NEWER_STYLES.filter((rule) => rule in style && !style[rule] && !takes?.has(rule));
-                if (idle.length) styles.set(cell, Object.fromEntries(Object.entries(style).filter(([key]) => !(idle as string[]).includes(key))));
+                const idle: string[] = NEWER_STYLES.filter((rule) => rule in style && !style[rule] && !takes?.has(rule));
+                if ('code' in style && !takes?.has('codes')) idle.push('code');
+                if (idle.length) styles.set(cell, Object.fromEntries(Object.entries(style).filter(([key]) => !idle.includes(key))));
             }
         }
     }, origin);

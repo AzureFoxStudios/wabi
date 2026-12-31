@@ -15,16 +15,16 @@ import { typedNumber } from '../src/lib/workspaces/sheets/values';
 import { ANSWERS, type Answer } from '../src/lib/workspaces/sheets/answerTable';
 
 /** Functions that are younger than the file format carry a prefix in it. */
-const YOUNG = /\b(IFS|SWITCH|MAXIFS|MINIFS|TEXTJOIN|CONCAT|XLOOKUP|XOR|IFNA)\(/g;
+const YOUNG = /(?<![A-Z.])(IFS|SWITCH|MAXIFS|MINIFS|TEXTJOIN|CONCAT|XLOOKUP|XOR|IFNA|STDEV\.[SP]|VAR\.[SP]|RANK\.EQ|MODE\.SNGL|PERCENTILE\.INC|QUARTILE\.INC|DAYS|ISOWEEKNUM|UNICHAR|UNIQUE|SORTBY|SEQUENCE)\(/g, YOUNGEST = /(?<![A-Z.])(FILTER|SORT)\(/g;
 
-export function work(sheets: { cells: Record<string, string>; formulas: string[] }[]): (Answer | null)[][] {
+export function work(sheets: { cells: Record<string, string>; formulas: string[]; several?: boolean }[]): (Answer | null)[][] {
 	const folder = mkdtempSync(join(tmpdir(), 'sheet-answers-'));
 	try {
 		const book = XLSX.utils.book_new();
-		sheets.forEach(({ cells, formulas }, index) => {
+		sheets.forEach(({ cells, formulas, several }, index) => {
 			const sheet: XLSX.WorkSheet = { '!ref': 'A1:Z' + Math.max(60, formulas.length) };
 			const put = (address: string, input: string) => {
-				if (input.startsWith('=')) sheet[address] = { t: 'n', f: input.slice(1).replace(YOUNG, '_xlfn.$1(') };
+				if (input.startsWith('=')) sheet[address] = { t: 'n', f: input.slice(1).replace(YOUNG, '_xlfn.$1(').replace(YOUNGEST, '_xlfn._xlws.$1('), ...(several && address.startsWith('Z') ? { F: `${address}:${address}` } : {}) };
 				else {
 					// Excel makes a number of "1,200" while somebody types it.
 					const kept = literal(input), value = typeof kept === 'string' && !input.startsWith("'") ? (typedNumber(kept) ?? kept) : kept;
@@ -49,7 +49,7 @@ export function work(sheets: { cells: Record<string, string>; formulas: string[]
 }
 
 if (import.meta.main) {
-	const found = work(ANSWERS.map(({ cells = {}, rows }) => ({ cells, formulas: rows.map((row) => row.formula) })));
+	const found = work(ANSWERS.map(({ cells = {}, rows, several }) => ({ cells, several, formulas: rows.map((row) => row.formula) })));
 	// These came with LibreOffice 24.8; an older one says #NAME?.
 	const young = /\b(XLOOKUP|FILTER|SORT|SORTBY|UNIQUE|SEQUENCE)\(/, knows = work([{ cells: {}, formulas: ['=XLOOKUP(1,1,2)'] }])[0][0] === 2;
 	let other = 0, left = 0;

@@ -1,7 +1,9 @@
 export const MAX_NATIVE_EXPORT_BYTES = 32 * 1024 * 1024;
 export interface NativeExportInput { protocol: 1; suggestedName: string; bytesBase64: string; byteLength: number; }
 export type NativeExportReply = { status:'cancelled' } | { status:'saved'; bytesWritten:number; directorySynced:boolean; sha256:string };
-export type ExportState = { phase:'idle'|'saving'|'saved'|'cancelled'|'download-requested'|'error'|'uncertain'; message:string };
+/** The sentences in the language files: office.exported.* */
+export type Exported = 'downloading'|'too_big'|'asking'|'cancelled'|'saved'|'saved_loosely'|'unsure'|'failed';
+export type ExportState = { phase:'idle'|'saving'|'saved'|'cancelled'|'download-requested'|'error'|'uncertain'; message:Exported|'' };
 export interface ExportPorts {
     desktop:()=>boolean;
     native:(input:NativeExportInput)=>Promise<unknown>;
@@ -26,34 +28,31 @@ export function createFileExporter(ports:ExportPorts) {
         async save(name:string,source:string|Blob,type='application/json'):Promise<ExportState> {
             if(busy) throw new Error('Another export is already in progress. Finish or cancel its dialog first.');
             busy=true;
-            const finish=(phase:ExportState['phase'],message:string)=>{const result={phase,message};ports.state(result);return result;};
+            const finish=(phase:ExportState['phase'],message:Exported)=>{const result={phase,message};ports.state(result);return result;};
             let invoked=false;
             try {
                 const blob=typeof source==='string'?new Blob([source],{type}):source;
                 const filename=exportFileName(name);
                 if(!ports.desktop()) {
                     ports.browser(filename,blob);
-                    return finish('download-requested','Download requested. Check your browser downloads; Wabi cannot confirm that the file reached disk.');
+                    return finish('download-requested','downloading');
                 }
-                if(blob.size>MAX_NATIVE_EXPORT_BYTES) throw new Error('This native export exceeds 32 MiB. Your document and original file are unchanged.');
-                finish('saving','Preparing local export and waiting for the native Save As dialog…');
+                if(blob.size>MAX_NATIVE_EXPORT_BYTES) return finish('error','too_big');
+                finish('saving','asking');
                 const buffer=await blob.arrayBuffer();
                 const expectedDigest=await ports.digest(buffer);
                 const input:NativeExportInput={protocol:1,suggestedName:filename,bytesBase64:encode(new Uint8Array(buffer)),byteLength:blob.size};
                 invoked=true;
                 const result=await ports.native(input) as NativeExportReply;
-                if(result?.status==='cancelled')return finish('cancelled','Export cancelled. No download or upload was started.');
+                if(result?.status==='cancelled')return finish('cancelled','cancelled');
                 if(result?.status!=='saved'||result.bytesWritten!==blob.size||result.sha256!==expectedDigest||typeof result.directorySynced!=='boolean') {
-                    return finish('uncertain','The native save acknowledgement could not be verified. Check the selected file before retrying; your workspace is retained.');
+                    return finish('uncertain','unsure');
                 }
-                return finish('saved',result.directorySynced
-                    ?'Export saved to the selected local file. Its byte count and checksum were verified.'
-                    :'Export saved and its byte count and checksum were verified. Directory power-loss durability could not be confirmed on this filesystem.');
+                return finish('saved',result.directorySynced?'saved':'saved_loosely');
             } catch(error) {
-                // Do not echo native error strings or paths into shared views.
-                return finish(invoked?'uncertain':'error',invoked
-                    ?'Native export could not be confirmed. Check the selected destination before retrying. No automatic fallback download was started; your workspace is retained.'
-                    :error instanceof Error?error.message:'Export could not start. Your workspace is retained.');
+                // Native error strings may hold paths; they stay out of shared views.
+                console.error('[office] export',error);
+                return finish(invoked?'uncertain':'error',invoked?'unsure':'failed');
             } finally {busy=false;}
         }
     };

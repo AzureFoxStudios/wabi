@@ -18,7 +18,7 @@ test('tab-separated text parses, including quoted tabs, quotes and newlines', ()
 	expect(parseTsv('a\tb\nc\td\n')).toEqual([['a', 'b'], ['c', 'd']]);
 	expect(parseTsv('"a\tb"\t"say ""hi"""\n"line1\nline2"\tz')).toEqual([['a\tb', 'say "hi"'], ['line1\nline2', 'z']]);
 	expect(parseTsv('x\r\ny\r\n')).toEqual([['x'], ['y']]);
-	expect(() => parseTsv('"open')).toThrow('unclosed quote');
+	expect(() => parseTsv('"open')).toThrow('office.sheets.quote_open');
 });
 
 test('a well-formed Wabi payload is accepted', () => {
@@ -83,4 +83,16 @@ test('fill copies the source down or across, shifting relative references', () =
 	const across = fillPlacements({ r: 0, c: 0, input: '=A$1+1' }, [{ r: 0, c: 1 }]);
 	expect(across[0].input).toBe('=B$1+1');
 	expect(fillPlacements({ r: 0, c: 0, input: 'text' }, [{ r: 1, c: 0 }])[0].input).toBe('text');
+});
+
+test('cells bring their looks along, and only what a cell can really look like', () => {
+	const copied = { ...clip([['46386', '=A1']]), looks: [[{ format: 'number', code: '00000', bold: true }, { format: 'currency', currency: 'EUR', precision: 0 }]] };
+	const parsed = parseClip(JSON.stringify(copied))!;
+	expect(parsed.looks).toEqual(copied.looks as never);
+	expect(placeClip(parsed, { r: 1, c: 0 }, null).map((p) => [p.input, p.look])).toEqual([['46386', { format: 'number', code: '00000', bold: true }], ['=A2', { format: 'currency', currency: 'EUR', precision: 0 }]]);
+	const odd = parseClip(JSON.stringify({ ...clip([['1', '2']]), looks: [[{ format: 'blink', fill: 'url(x)', currency: 'euro', precision: 99, bold: 1, onclick: 'x', color: '#aabbcc' }, null]] }))!;
+	expect(odd.looks).toEqual([[{ color: '#aabbcc' }, {}]]);
+	// A page from before didn't say how its cells look.
+	expect(placeClip(parseClip(JSON.stringify(clip([['1']])))!, { r: 0, c: 0 }, null)).toEqual([{ r: 0, c: 0, input: '1' }]);
+	expect(fillPlacements({ r: 0, c: 0, input: '5', look: { format: 'percent' } }, [{ r: 1, c: 0 }])).toEqual([{ r: 1, c: 0, input: '5', look: { format: 'percent' } }]);
 });
