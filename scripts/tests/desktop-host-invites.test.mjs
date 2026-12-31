@@ -34,8 +34,10 @@ test('invitations reject every loopback form and unspecified listener addresses'
 test('direct localhost access remains available without creating a guest invitation',()=>{
   assert.equal(invitationServer('http://localhost:3000'),'http://localhost:3000');
 });
-test('join address defaults to HTTPS without accepting credentials or hidden invitation state',()=>{
-  assert.equal(parseJoinAddress(' community.example '),'https://community.example');
-  assert.equal(parseJoinAddress('http://10.0.1.2:3001'),'http://10.0.1.2:3001');
-  for(const value of ['', 'https://owner:secret@community.example', 'https://community.example/#invite=secret', 'http://public.example']) assert.throws(()=>parseJoinAddress(value));
+test('join address defaults to HTTPS without accepting credentials or hidden invitation state', async () => {
+  assert.equal(await parseJoinAddress(' community.example '), 'https://community.example');
+  assert.equal(await parseJoinAddress('http://10.0.1.2:3001'), 'http://10.0.1.2:3001');
+  for (const value of ['', 'https://owner:secret@community.example', 'https://community.example/#invite=secret', 'http://public.example']) {
+    await assert.rejects(parseJoinAddress(value));
+  }
 });

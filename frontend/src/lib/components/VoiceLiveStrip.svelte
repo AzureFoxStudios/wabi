@@ -17,6 +17,7 @@
 	import { _ } from '$lib/i18n';
 	import { isInCall, callMode, openChannelCallPanel } from '$lib/calling';
 	import { voiceChannelMembers } from '$lib/presenceStore';
+	import { bindMediaStream } from '$lib/mediaStreamBinding';
 
 	interface StripTile {
 		/** As in `selectedPictureTrouble`. */
@@ -83,19 +84,6 @@
 	function openCallView(): void {
 		openChannelCallPanel();
 	}
-
-	/** Svelte action attaching a MediaStream to a <video> element. */
-	function bindStream(node: HTMLVideoElement, stream: MediaStream) {
-		node.srcObject = stream;
-		return {
-			update(next: MediaStream) {
-				if (node.srcObject !== next) node.srcObject = next;
-			},
-			destroy() {
-				node.srcObject = null;
-			}
-		};
-	}
 </script>
 
 {#if stripTiles.length > 0}
@@ -117,7 +105,7 @@
 						muted
 						autoplay
 						playsinline
-						use:bindStream={tile.stream}
+						use:bindMediaStream={tile.stream}
 					></video>
 				{/if}
 				<span class="voice-live-label"><span>{tile.label}</span>{#if why}<span class="voice-live-why">{why}</span>{/if}</span>
