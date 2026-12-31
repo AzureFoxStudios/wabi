@@ -66,6 +66,15 @@ function gltf(where) {
 	const words = (...values) => Buffer.from(new Uint32Array(values).buffer);
 	return Buffer.concat([words(0x46546c67, 2, 28 + text.length + all.length, text.length, 0x4e4f534a), Buffer.from(text), words(all.length, 0x004e4942), all]);
 }
+/** The same box, going up and down once a second. */
+function moving() {
+	const json = JSON.parse(gltf({}).toString()), bin = Buffer.from(new Float32Array([0, 0.5, 1, 0, 0, 0, 0, 0.4, 0, 0, 0, 0]).buffer);
+	json.buffers.push({ byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString('base64')}` });
+	json.bufferViews.push({ buffer: 1, byteOffset: 0, byteLength: 12 }, { buffer: 1, byteOffset: 12, byteLength: 36 });
+	json.accessors.push({ bufferView: 4, componentType: 5126, count: 3, type: 'SCALAR', min: [0], max: [1] }, { bufferView: 5, componentType: 5126, count: 3, type: 'VEC3' });
+	json.animations = [{ name: 'Up and down', channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }], samplers: [{ input: 4, output: 5, interpolation: 'LINEAR' }] }];
+	return Buffer.from(JSON.stringify(json));
+}
 /** `copies` boxes in a grid, 12 triangles of 50 bytes each. */
 function stl(copies) {
 	const out = Buffer.alloc(84 + copies * 600), wide = Math.ceil(Math.sqrt(copies));
@@ -184,6 +193,15 @@ try {
 			localStorage.setItem(`wabi_username:${scope}`, account.user.username);
 			localStorage.setItem(`wabi_db_user_id:${scope}`, String(account.user.id));
 			localStorage.setItem('notificationsEnabled', 'false');
+			// How often a model was drawn.
+			window.__drawn = 0;
+			for (const name of ['drawElements', 'drawArrays']) {
+				const own = WebGL2RenderingContext.prototype[name];
+				WebGL2RenderingContext.prototype[name] = function (...given) {
+					if (this.canvas.closest?.('.models')) window.__drawn++;
+					return own.apply(this, given);
+				};
+			}
 		}, { origin, account });
 		await page.goto(origin);
 		await waitForAppShell(page);
@@ -248,6 +266,37 @@ try {
 			assert.fail(`${label}: gone after the panel was open ${JSON.stringify({ seen, after })}`);
 		};
 		const quiet = (label) => { assert.deepEqual({ elsewhere, refused, errors }, { elsewhere: [], refused: [], errors: [] }, label); };
+		const drawn = () => page.evaluate(() => window.__drawn);
+		/** Nothing is drawn for half a second, once the view has come to a stop. */
+		const rests = async (label) => {
+			for (const end = Date.now() + 30_000; Date.now() < end;) {
+				const before = await drawn();
+				await page.waitForTimeout(500);
+				if (await drawn() === before) return;
+			}
+			assert.fail(`${label}: drawn over and over although nothing moves`);
+		};
+		const goesOn = async (label) => {
+			for (let i = 0; i < 3; i++) {
+				await waitForState(page, (before) => window.__drawn > before, await drawn()).catch(() => assert.fail(`${label}: it stands still`));
+				await page.waitForTimeout(300);
+			}
+		};
+		/** The change is seen, and then the viewer rests again. */
+		const shown = async (label, change) => {
+			const look = async () => {
+				// The buttons on the drawing look the same in both pictures.
+				await page.mouse.move(1, 1);
+				await page.evaluate(() => document.activeElement?.blur());
+				return await models.locator('canvas').screenshot({ animations: 'disabled' });
+			};
+			await rests(`before ${label}`);
+			const [old, before] = [await look(), await drawn()];
+			await change();
+			await rests(label);
+			assert.ok(await drawn() > before, `${label}: not drawn`);
+			assert.notEqual(Buffer.compare(old, await look()), 0, `${label}: the picture is the one from before`);
+		};
 
 		if (part !== 'trouble') {
 		for (const [name, , meshes, triangles, colour] of GOOD) {
@@ -277,6 +326,40 @@ try {
 		await shot('sample');
 		quiet('a model from this device and the sample');
 		done(`${width}: a model from this device, the sample`);
+
+		// A model nobody touches is not drawn: that would empty a phone, and a large one holds up the page.
+		await close();
+		await models.locator('input[type=file]').setInputFiles({ name: 'moving.gltf', mimeType: 'model/gltf+json', buffer: moving() });
+		await shows(1, 12, 'red', 'a model with a clip');
+		const press = (name) => models.getByRole('button', { name, exact: true }).click();
+		const turn = (name) => models.getByRole('switch', { name, exact: true }).click();
+		await goesOn('a clip that plays');
+		await press('Pause animation');
+		await rests('a clip that is stopped');
+		await shown('from above', () => press('Top'));
+		await shown('from the front', () => press('Front'));
+		await shown('lines only', () => press('Wireframe'));
+		await shown('shaded again', () => press('Shaded'));
+		await shown('another time of the clip', () => models.locator('.mv-transport input[type=range]').fill('0.5'));
+		await shown('a turn of the wheel', async () => { await models.locator('canvas').hover(); await page.mouse.wheel(0, 400); });
+		await shown('a pull with the mouse', async () => {
+			const { x, y, width, height } = await models.locator('canvas').boundingBox();
+			await page.mouse.move(x + width / 2, y + height / 2); await page.mouse.down();
+			await page.mouse.move(x + width / 2 + 70, y + height / 2 + 20, { steps: 4 }); await page.mouse.up();
+		});
+		await press('Display');
+		await shown('without the grid', () => turn('Ground grid'));
+		await shown('with the grid', () => turn('Ground grid'));
+		await shown('other colours', () => page.evaluate(() => { for (const role of ['--w-line-strong', '--w-line']) document.documentElement.style.setProperty(role, 'red'); }));
+		await turn('Auto-rotate');
+		await goesOn('a model that turns by itself');
+		await turn('Auto-rotate');
+		await rests('a model that no longer turns');
+		await press('Display');
+		await press('Play animation');
+		await goesOn('a clip that goes on');
+		quiet('a model nobody touches');
+		done(`${width}: a model nobody touches is not drawn again, every change is`);
 
 		await openFile('spy.gltf');
 		await shows(1, 12, undefined, 'spy.gltf');
