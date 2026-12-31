@@ -40,6 +40,8 @@ function fencedUrl(url: string, fence?: CallWriteFence): string {
 
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
+/** On one bar of signal the answer stands in line behind everything else that loads just then. */
+const AUTH_TIMEOUT_MS = 20_000;
 
 export class WabiDbCallState {
   private cfg: WabiDbCallConfig;
@@ -56,8 +58,8 @@ export class WabiDbCallState {
   private generation = 0;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  /** There was one, or a try failed, and the next tries come by themselves. */
-  private retrying = false;
+  /** There was a connection, and it is being made again. */
+  private lost = false;
   private explicitlyClosed = false;
 
   // Last-seen row caches (per session id) for state restoration after reconnect.
@@ -89,7 +91,7 @@ export class WabiDbCallState {
 
   disconnect(): void {
     this.explicitlyClosed = true;
-    this.retrying = false;
+    this.lost = false;
     this.generation++;
     this.clearAuthTimers();
     this.settleConnectWaiters(false, new Error('Call-state connection closed'));
@@ -317,17 +319,17 @@ export class WabiDbCallState {
     }
   }
 
-  /** One try failed. While others follow, whoever waits goes on waiting until their own time is up. */
+  /** One try failed. When there was a connection, whoever waits goes on waiting for the next try, until their own time is up. */
   private tryFailed(err: Error): void {
-    if (!this.retrying) this.settleConnectWaiters(false, err);
+    if (!this.lost) this.settleConnectWaiters(false, err);
   }
 
   /**
    * Resolve after server authentication acknowledgment, not TCP open.
-   * Rejects after timeoutMs. On the first connection it rejects on WS error/close as well,
-   * so that the call takes another way at once. A lost one is tried again at once, and then
-   * soon, however long the next try by itself would have been away. Safe under overlap: every
-   * caller gets its own waiter instead of fighting over one callback slot.
+   * Rejects after timeoutMs. As long as there was no connection it rejects on WS error/close as
+   * well, so that the call takes another way at once. Tried again at once and then soon, however
+   * long the next try by itself would have been away. Safe under overlap: every caller gets its
+   * own waiter instead of fighting over one callback slot.
    */
   requestConnect(timeoutMs = 10000): Promise<void> {
     if (this._isConnected) return Promise.resolve();
@@ -346,8 +348,8 @@ export class WabiDbCallState {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
         this.reconnectAttempts = 0;
-      }
-      this.connect();
+        this.openWebSocket(); // as the timer would have, also while the sign-in is being renewed
+      } else this.connect();
     });
   }
   onSessionChange(cb: (rows: StateCallSessionRow[]) => void): void { this._onSessionChange = cb; }
@@ -399,7 +401,7 @@ export class WabiDbCallState {
       this.sentToken = this.liveToken();
       ws.send(JSON.stringify({ type: 'authenticate', token: this.sentToken }));
       if (this.authTimer) clearTimeout(this.authTimer);
-      this.authTimer = setTimeout(() => { if (this.ws === ws) this.fail(new Error('Call authentication timeout')); }, 5000);
+      this.authTimer = setTimeout(() => { if (this.ws === ws) this.fail(new Error('Call authentication timeout')); }, AUTH_TIMEOUT_MS);
     } catch (err) { this.fail(err as Error); }
   }
 
@@ -435,6 +437,7 @@ export class WabiDbCallState {
         if (this.ws !== ws) return;
         this.ws = null;
         this.clearAuthTimers();
+        if (this._isConnected) this.lost = true;
         this._isConnected = false;
         this._onDisconnect?.();
         if (event.code === 4401) {
@@ -469,7 +472,7 @@ export class WabiDbCallState {
             this._isConnected = true;
             this.authRetried = false;
             this.reconnectAttempts = 0;
-            this.retrying = false;
+            this.lost = false;
             this.settleConnectWaiters(true);
             if (!wasConnected) {
               this._onConnect?.();
@@ -555,7 +558,6 @@ export class WabiDbCallState {
 
   private scheduleReconnect(): void {
     if (this.explicitlyClosed || this.reconnectTimer || this.ws) return;
-    this.retrying = true;
     this.reconnectAttempts++;
     const delay = Math.min(
       RECONNECT_BASE_MS * Math.pow(2, this.reconnectAttempts - 1),

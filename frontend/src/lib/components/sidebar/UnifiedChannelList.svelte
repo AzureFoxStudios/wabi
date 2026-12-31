@@ -3,6 +3,7 @@
 	import ScreenSharePreview from './ScreenSharePreview.svelte';
 	import VoiceStaffMenu from './VoiceStaffMenu.svelte';
 	import VoiceRestrictionLine from '$lib/components/VoiceRestrictionLine.svelte';
+	import { stampInitial } from '$lib/components/userPopoutModel';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { channelGlyph } from '$lib/channelGlyph';
@@ -241,7 +242,7 @@
 				key: `self:${ctx.currentUserId ?? 'me'}`,
 				userId: ctx.currentUserId ?? '',
 				name,
-				initial: (name.charAt(0) || '?').toUpperCase(),
+				initial: stampInitial(name),
 				picture: ctx.self.profilePicture,
 				inkStyle: ctx.ink(ctx.self.color),
 				self: true,
@@ -266,7 +267,7 @@
 				key: member.userId,
 				userId: member.userId,
 				name,
-				initial: (name.charAt(0) || '?').toUpperCase(),
+				initial: stampInitial(name),
 				picture: member.profilePicture || null,
 				inkStyle: ctx.ink(ctx.colors.get(member.userId)),
 				self: false,

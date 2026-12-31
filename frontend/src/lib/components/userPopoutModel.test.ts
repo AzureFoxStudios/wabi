@@ -50,6 +50,9 @@ describe('profile popout words', () => {
 		expect(stampInitial('nora ellis')).toBe('N');
 		expect(stampInitial('  ')).toBe('?');
 		expect(stampInitial('🌿 garden')).toBe('🌿');
+		expect(stampInitial('🇹🇭 nid')).toBe('🇹🇭');
+		expect(stampInitial('👩🏽‍💻 ada')).toBe('👩🏽‍💻');
+		expect(stampInitial('นิด')).toBe('น');
 	});
 
 	test('the note notice promises a draft only when one exists', () => {

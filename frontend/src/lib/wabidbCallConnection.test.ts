@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 import { WabiDbCallState } from './wabidbCallConnection';
 
 class FakeWs {
@@ -138,6 +138,42 @@ describe('authenticated call-state lifecycle', () => {
     sockets[0].closed();
     expect(await asked).toBe('WebSocket closed during handshake');
     client.disconnect();
+  });
+  test('where this way is blocked every call hears it at once, not only the first one', async () => {
+    const { client, sockets } = setup();
+    for (const call of [0, 1, 2]) {
+      const said = client.requestConnect().then(() => 'connected', () => 'no');
+      sockets[call].closed();
+      expect(await Promise.race([said, tick().then(() => 'nothing yet')])).toBe('no');
+    }
+    client.disconnect();
+  });
+  test('a lost connection is tried again at once also while the sign-in is being renewed', async () => {
+    const fixture = setup(); const { client, sockets } = fixture;
+    client.connect(); sockets[0].open(); sockets[0].acknowledge();
+    fixture.setRefresh(() => new Promise(() => {})); // it hangs, on the line that breaks now
+    fixture.setResponse(async () => new Response('{}', { status: 401 }));
+    void client.createSession('channel:one', 'one', 'audio-call', 1).catch(() => undefined); await tick();
+    expect(fixture.refreshes).toBe(1);
+    sockets[0].closed();
+    const asked = client.requestConnect();
+    expect(sockets).toHaveLength(2);
+    sockets[1].open(); sockets[1].acknowledge(); await asked;
+    client.disconnect();
+  });
+  test('the answer to the sign-in may take its time on a weak line, but not for ever', async () => {
+    jest.useFakeTimers();
+    try {
+      const { client, sockets } = setup();
+      client.connect(); sockets[0].open();
+      jest.advanceTimersByTime(15_000);
+      sockets[0].acknowledge();
+      expect(client.isConnected).toBe(true);
+      sockets[0].closed(); jest.advanceTimersByTime(1_000);
+      sockets[1].open(); jest.advanceTimersByTime(30_000);
+      expect(sockets[1].readyState).toBe(3);
+      client.disconnect();
+    } finally { jest.useRealTimers(); }
   });
   test('HTTP retry uses the live token; logout and account switches never revive captured credentials', async () => {
     const fixture = setup(); let n = 0;

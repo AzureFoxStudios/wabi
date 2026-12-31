@@ -29,9 +29,12 @@ export function presenceLabelKey(presence: Presence): string {
 	return presence === 'online' ? 'user.status.online' : `user.status.${presence}`;
 }
 
+/** What people see as one character: a flag, or a face with everything that belongs to it, is made of several. */
+const FIRST_CHARACTER = /^(?:\p{RI}{2}|\p{ExtPict}(?:\uFE0F|\p{EMod}|\u200D\p{ExtPict})*|.)/su;
+
 /** One initial for the stamp (§7.12), from the first character of the shown name. */
 export function stampInitial(name: string | null | undefined): string {
-	const first = Array.from((name ?? '').trim())[0];
+	const first = FIRST_CHARACTER.exec((name ?? '').trim())?.[0];
 	return first ? first.toLocaleUpperCase() : '?';
 }
 
