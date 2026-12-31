@@ -202,6 +202,8 @@ export function recordingNoteWords(
  * there; the badge stays clear of the highest one (ConnectionBadge.svelte).
  */
 export const CORNER_BADGE_ZONE = { width: 340, height: 44 } as const;
+/** A message box stands higher: on a phone's navigation, or in the side panel above the tray. The badge says what waits here, so it must not lie on it. */
+export const MESSAGE_BOX_ZONE = { width: 340, height: 480 } as const;
 
 type Box = { left: number; top: number; right: number; bottom: number };
 
@@ -219,7 +221,7 @@ export function cornerClearance(
 
 const cornerBars = writable<ReadonlyMap<symbol, number>>(new Map());
 
-/** The highest call bar in the badge's corner, in px from the window bottom (0: none). */
+/** The highest call bar or message box in the badge's corner, in px from the window bottom (0: none). */
 export const callCornerClearance: Readable<number> = derived(cornerBars, (bars) => Math.max(0, ...bars.values()));
 
 /** Publish one bar's corner clearance (0 withdraws it). */
@@ -239,13 +241,13 @@ export function reportCornerBar(key: symbol, clearance: number): void {
  * changes size (the stage, the call room going full window), so those few ancestors are watched
  * as well as the bar itself and the window.
  */
-export function cornerBar(node: HTMLElement) {
+export function cornerBar(node: HTMLElement, zone: { width: number; height: number } = CORNER_BADGE_ZONE) {
 	const key = Symbol('call-corner-bar');
 	let frame = 0;
 	const measure = () => {
 		frame = 0;
 		const box = node.getBoundingClientRect();
-		reportCornerBar(key, cornerClearance(box, { width: window.innerWidth, height: window.innerHeight }));
+		reportCornerBar(key, cornerClearance(box, { width: window.innerWidth, height: window.innerHeight }, zone));
 	};
 	const schedule = () => {
 		if (!frame) frame = requestAnimationFrame(measure);

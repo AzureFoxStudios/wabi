@@ -10,6 +10,7 @@
 	import { expandInputWithChatAlias } from '$lib/chatEnhancements';
 	import { readRoomLine } from '$lib/commands/roomCommands';
 	import { readSettingsCommand } from '$lib/commands/settingsCommands';
+	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
 	import { channels } from '$lib/channelStore';
 	import { composerDrafts, draftOf } from '$lib/composerDraftState';
 	import { composerEnhancementSettingsStore } from '$lib/composerEnhancements';
@@ -125,40 +126,42 @@
 			<p class="micro-dm-empty">{$_('qrp.no_messages')}</p>
 		{/each}
 	</div>
-	{#if canSend}
-		<div class="micro-dm-compose">
-			<label class="w-field w-field--chrome micro-dm-field">
-				<input
-					type="text"
-					bind:this={field}
-					bind:value={text}
-					maxlength={maxLength}
-					placeholder={$_('chat.compose.placeholder_dm', { values: { name: other.username } })}
-					aria-label={$_('chat.compose.placeholder_dm', { values: { name: other.username } })}
-					aria-describedby={notSent ? `${uid}-error` : undefined}
-					onkeydown={handleKeydown}
-				/>
-			</label>
-			<button
-				type="button"
-				class="w-ibtn w-ibtn--sm w-ibtn--edge micro-dm-send"
-				aria-label={$_('camera.send')}
-				aria-disabled={sending || !text.trim()}
-				aria-busy={sending}
-				onclick={() => void send()}
-			>
-				<Icon name="send" size={16} />
-			</button>
+	<div class="micro-dm-foot" use:cornerBar={MESSAGE_BOX_ZONE}>
+		{#if canSend}
+			<div class="micro-dm-compose">
+				<label class="w-field w-field--chrome micro-dm-field">
+					<input
+						type="text"
+						bind:this={field}
+						bind:value={text}
+						maxlength={maxLength}
+						placeholder={$_('chat.compose.placeholder_dm', { values: { name: other.username } })}
+						aria-label={$_('chat.compose.placeholder_dm', { values: { name: other.username } })}
+						aria-describedby={notSent ? `${uid}-error` : undefined}
+						onkeydown={handleKeydown}
+					/>
+				</label>
+				<button
+					type="button"
+					class="w-ibtn w-ibtn--sm w-ibtn--edge micro-dm-send"
+					aria-label={$_('camera.send')}
+					aria-disabled={sending || !text.trim()}
+					aria-busy={sending}
+					onclick={() => void send()}
+				>
+					<Icon name="send" size={16} />
+				</button>
+			</div>
+			{#if notSent}<p class="micro-dm-error" id={`${uid}-error`} role="alert">{$_('qrp.not_sent')}</p>{/if}
+		{:else}
+			<div class="micro-dm-paused" role="status">
+				<p class="micro-dm-paused-text">{$_('qrp.paused')}</p>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={onopen}>{$_('qrp.open_in_dms')}</button>
+			</div>
+		{/if}
+		<div class="micro-dm-colophon">
+			<PrivacyBadge variant="colophon" input={{ channelType, policy }} room={other.username} />
 		</div>
-		{#if notSent}<p class="micro-dm-error" id={`${uid}-error`} role="alert">{$_('qrp.not_sent')}</p>{/if}
-	{:else}
-		<div class="micro-dm-paused" role="status">
-			<p class="micro-dm-paused-text">{$_('qrp.paused')}</p>
-			<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={onopen}>{$_('qrp.open_in_dms')}</button>
-		</div>
-	{/if}
-	<div class="micro-dm-colophon">
-		<PrivacyBadge variant="colophon" input={{ channelType, policy }} room={other.username} />
 	</div>
 </section>
 
@@ -176,7 +179,7 @@
 		gap: 6px;
 		min-height: 0;
 		overflow-y: auto;
-		padding: 8px 16px;
+		padding: 6px 16px 4px;
 	}
 	.micro-dm-empty {
 		margin: 0;
@@ -195,6 +198,11 @@
 		align-self: flex-end;
 		text-align: end;
 	}
+	/* The tray is low: the words, what became of them and what can be done fit under each other. */
+	.micro-dm-row :global(.message-delivery-row),
+	.micro-dm-row :global(.message-delivery-acts) {
+		margin-block: 0;
+	}
 	.micro-dm-row.own :global(.message-delivery-acts) {
 		justify-content: flex-end;
 	}
@@ -208,9 +216,11 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
+	.micro-dm-foot {
+		flex: none;
+	}
 	.micro-dm-compose {
 		display: flex;
-		flex: none;
 		align-items: center;
 		gap: 8px;
 		padding: 6px 12px 10px 16px;
@@ -242,7 +252,6 @@
 	}
 	.micro-dm-paused {
 		display: flex;
-		flex: none;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
@@ -261,7 +270,6 @@
 	}
 	/* Who can read this conversation: the composer's colophon (§7.20), under the field. */
 	.micro-dm-colophon {
-		flex: none;
 		min-width: 0;
 		padding: 0 12px 8px 16px;
 	}

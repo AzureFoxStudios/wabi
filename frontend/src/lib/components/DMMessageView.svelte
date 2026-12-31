@@ -30,6 +30,7 @@
 	import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
 	import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
 	import { createRetentionPick } from '$lib/dm/retentionPick';
+	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
 	import { dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -448,7 +449,7 @@
 					{missedMessages ? $_('messages.jump_latest_new', { values: { count: missedMessages } }) : $_('dmconv.latest')}<Icon name="chevDown" size={16} />
 				</button>
 			{/if}
-			<div class="dm-conversation-composer" class:gated={Boolean(sendGate)}>
+			<div class="dm-conversation-composer" class:gated={Boolean(sendGate)} use:cornerBar={MESSAGE_BOX_ZONE}>
 				<!-- One notice at a time: a failed action comes before the albums request, as in the middle. -->
 				{#if e2eeError && !checkFailed}
 					<div class="w-notice dm-notice" role="alert">

@@ -39,6 +39,7 @@
   import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
   import { createRetentionPick } from '$lib/dm/retentionPick';
   import { leaveRow } from '$lib/dm/leaveConversation';
+  import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
   import { dmCallStartError, dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
@@ -829,7 +830,7 @@
     <div class="dm-shared-notes" class:hidden={!showNotes} aria-label={$_('shared_notes.aria_section')}><SharedConversationNotes {channelId} surface="center" /></div>
   {/if}
 
-  <div class="dm-composer" class:hidden={showGroupSettings || showNotes} class:gated={Boolean(sendGate)}>
+  <div class="dm-composer" class:hidden={showGroupSettings || showNotes} class:gated={Boolean(sendGate)} use:cornerBar={MESSAGE_BOX_ZONE}>
     {#if dmNotice === 'error' && e2eeError}
       <div class="w-notice dm-notice" role="alert" data-dm-notice="error">
         <Icon name="alert" size={16} />

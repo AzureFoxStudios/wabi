@@ -67,6 +67,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { getSocket } from '$lib/socket';
 	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerNoFiles, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon, rowsWithoutFiles } from './composerPrivacy';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
+	import { cornerBar, MESSAGE_BOX_ZONE } from '$lib/callShell';
 	import { followStreamBottom, streamScrollerFor, streamScrollbarInset } from './composerGeometry';
 
 	interface Props {
@@ -993,7 +994,7 @@ import type { MediaAlbum } from '$lib/api';
 <!-- The footer band (§7.20, D20, D21): the field's top edge sits on the footer rule and spans the
      stream's avatar column to its page edge; the colophon says who can read this room. Anything
      the draft needs above the field (reply, files, progress) stacks upward from it. -->
-<div class="composer" class:composer--hidden={$isMobile && !composerVisible} bind:this={composerRoot} style:--composer-scrollbar={streamScrollbar > 0 ? `${streamScrollbar}px` : null}>
+<div class="composer" class:composer--hidden={$isMobile && !composerVisible} bind:this={composerRoot} use:cornerBar={MESSAGE_BOX_ZONE} style:--composer-scrollbar={streamScrollbar > 0 ? `${streamScrollbar}px` : null}>
 	<div class="composer__page">
 		{#if postingBlocked}
 		<p class="composer__notice"><Icon name="info" size={14} /><span>{$_('chat.compose.announcement_staff_only')}</span></p>

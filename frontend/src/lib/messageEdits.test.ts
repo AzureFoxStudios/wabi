@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { arrive, back, channelMessages, hangUp, kept, device, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, silence, SERVER, toasts, told, waiting } from '../../test/lineFixture';
+import { arrive, back, channelMessages, drawn, hangUp, kept, device, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, silence, SERVER, toasts, told, waiting } from '../../test/lineFixture';
 import type { Message } from './socket-types';
 
 /** Private chats seal here with a paper envelope: what is inside can be read in the test, never by the app. */
@@ -185,6 +185,18 @@ test('a room nobody has open is fetched for the edit that waits there', async ()
 	await back();
 	await settle();
 	expect(left('c1')).toMatchObject({ words: 'after', reason: "You can't write in this room." });
+});
+
+test('a refusal that stands under a message on the screen is not said again over it', async () => {
+	for (const [id, covered, said] of [['m1', false, 0], ['m1', true, 1], ['', false, 1]] as const) {
+		Object.assign(drawn, { id, covered });
+		const line = await openPage([mine('m1', 'before')]);
+		await editMessage('hall', 'm1', 'after');
+		refuses(line);
+		await settle();
+		expect([left()?.words, told().length]).toEqual(['after', said]);
+	}
+	Object.assign(drawn, { id: '', covered: false });
 });
 
 test('refused: the message is as it was, and the edit stays beside it until its writer has dealt with it', async () => {

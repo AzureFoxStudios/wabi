@@ -69,7 +69,8 @@
 	$: says = !trouble ? [] : updating && $downtime ? [$_('downtime.badge', { values: { time: clockTime($downtime.backBy) } })] : loud && trouble !== 'offline' ? [labels.offline, labels[trouble]] : [labels[trouble]];
 	$: words = ($waitingMessages ? [...says.slice(0, 1), $_('connection_badge.waiting', { values: { count: $waitingMessages } })] : says).join(' · ');
 	// The corner is shared with the call foot and the call dock (phones, and a stage that reaches
-	// the window edge): the badge rises above them, so it never paints over Leave.
+	// the window edge) and with a message box: the badge rises above them, so it never paints over
+	// Leave, nor over what somebody types and the line that says who can read it.
 	$: callBarRise = $callCornerClearance;
 
 	onMount(() => {

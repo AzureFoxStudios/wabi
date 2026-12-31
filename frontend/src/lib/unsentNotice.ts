@@ -41,8 +41,16 @@ export function sayNotSent(action: QueuedAction, reason: string | null): void {
 	toast(words, { tone: 'error', timeout: 10_000, action: get(_)('panels.show'), onAction: room?.show ?? wayTo({ kind: 'settings', section: 'storage' }) });
 }
 
-/** Always said, also with the room open: an edited message can stand far above what is on the screen. */
+/** The end of a message is on the screen and nothing lies over it: there it says itself what became of its edit. */
+const inSight = (messageId: string): boolean => typeof document !== 'undefined' &&
+	[...document.querySelectorAll(`[data-message-id="${CSS.escape(messageId)}"]`)].some((row) => {
+		const { left, right, bottom } = row.getBoundingClientRect();
+		return row.contains(document.elementFromPoint((left + right) / 2, bottom - 2));
+	});
+
+/** Also said with the room open: an edited message can stand far above what is on the screen. */
 export function sayEditNotSaved({ channelId, messageId, words, reason, gone }: RefusedEdit): void {
+	if (!gone && inSight(messageId)) return;
 	const room = roomOfUnsent(channelId, messageId);
 	const text = get(_)(room && !roomsInView().includes(channelId) ? 'delivery.edit_not_saved_in' : 'delivery.edit_not_saved', { values: { room: room?.name ?? '', reason } });
 	const act = room && !gone ? { action: get(_)('panels.show'), onAction: room.show }
