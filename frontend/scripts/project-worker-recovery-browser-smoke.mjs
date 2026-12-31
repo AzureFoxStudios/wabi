@@ -15,7 +15,7 @@ const out=process.env.WABI_UPDATE_SCREENSHOT_EVIDENCE==='1'?evidence:(await mkdt
 console.log(`Screenshots: ${out}`);
 const ids=['aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb','cccccccc-cccc-4ccc-cccc-cccccccccccc'];
 // $lib/api/authRefresh links against the names below as well. Nothing here renews a sign-in.
-const renewalAuth='export const authSessionGeneration=()=>0;export const getPersistedRefreshToken=()=>null;export const getRememberedWebAuthPair=()=>null;export const setAuthToken=()=>{};export const clearAuthToken=()=>{};export const persistRememberedAuthAfterRefresh=()=>{};';
+const renewalAuth='export const authSessionGeneration=()=>0;export const keyOfAccount=()=>null;export const getPersistedRefreshToken=()=>null;export const getRememberedWebAuthPair=()=>null;export const setAuthToken=()=>{};export const clearAuthToken=()=>{};export const persistRememberedAuthAfterRefresh=()=>{};';
 const renewalServer='export const getConfiguredServerUrl=()=>null;export const setConfiguredServerUrl=()=>{};export const getConfiguredServerRememberPreference=()=>false;export const normalizeServerUrl=value=>{const text=String(value||"").trim();if(!text)return null;try{const url=new URL(/^https?:[/][/]/i.test(text)?text:"https://"+text);if(url.protocol!=="http:"&&url.protocol!=="https:")return null;return url.origin+(url.pathname==="/"?"":url.pathname.replace(/[/]+$/,""));}catch{return null;}};';
 const server=await createServer({root,configFile:false,resolve:{alias:{$lib:root+'src/lib'}},server:{host:'127.0.0.1',port:0,fs:{allow:[root]}},plugins:[svelte({configFile:false}),{
  name:'recovery-fixtures',enforce:'pre',resolveId(id,importer){
