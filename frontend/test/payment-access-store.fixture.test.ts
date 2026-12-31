@@ -36,7 +36,7 @@ mock.module('$lib/authSession', () => ({
 	transferServerScopeSession: () => {}
 }));
 
-const { canConfirmDisable, resolvePaymentAccessSnapshot, DISABLE_CONFIRM_PHRASE, refreshPaymentAccess, paymentAccessStore } = await import(
+const { askPaymentAccess, canConfirmDisable, paymentRefusalKey, resolvePaymentAccessSnapshot, DISABLE_CONFIRM_PHRASE, refreshPaymentAccess, paymentAccessStore } = await import(
 	'../src/lib/payments/paymentAccessStore'
 );
 
@@ -138,6 +138,34 @@ describe('payment access refresh ownership', () => {
 		finish({ policy: { enabled: true, allowGuest: false, allowedRoleNames: [] }, actor: { authenticated: true, blocked: false, canCreate: true } });
 		await pending;
 		expect(get(paymentAccessStore).canCreate).toBe(false);
+	});
+});
+
+describe('asking when a person goes for a payment', () => {
+	const answer = (canCreate: boolean) => ({ policy: { enabled: true, allowGuest: false, allowedRoleNames: ['member'] }, actor: { authenticated: true, blocked: false, canCreate } });
+
+	test('the server is asked once per account, and its no is told as a no', async () => {
+		sessionGeneration += 1; clearSession(server); accessCalls = 0;
+		loadAccess = async () => answer(false);
+		// A menu under the pointer and a command at the same moment are one question.
+		const [first, second] = await Promise.all([askPaymentAccess(), askPaymentAccess()]);
+		expect([first.canCreate, second.canCreate, accessCalls]).toEqual([false, false, 1]);
+		expect(paymentRefusalKey(await askPaymentAccess())).toBe('payment_sheet.cannot_create');
+		expect(accessCalls).toBe(1);
+		activeToken = 'somebody-else';
+		loadAccess = async () => answer(true);
+		expect(paymentRefusalKey(await askPaymentAccess())).toBeNull();
+		expect(accessCalls).toBe(2);
+	});
+
+	test('no answer is no "no": payments stay hidden, and the next try asks again', async () => {
+		sessionGeneration += 1; clearSession(server); accessCalls = 0;
+		loadAccess = async () => { throw new TypeError('Failed to fetch'); };
+		const silent = await askPaymentAccess();
+		expect([silent.canCreate, silent.canViewPaymentUi, paymentRefusalKey(silent)]).toEqual([false, false, 'payment_sheet.access_unknown']);
+		loadAccess = async () => answer(true);
+		expect((await askPaymentAccess()).canCreate).toBe(true);
+		expect(accessCalls).toBe(2);
 	});
 });
 

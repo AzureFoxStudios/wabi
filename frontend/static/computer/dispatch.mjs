@@ -57,23 +57,24 @@ export function limitsText(limits) {
 const spent = (limits, provider) => limits.find((l) => l.provider === provider)?.windows.filter((w) => /^(primary|secondary)$/.test(w.id) && live(w) && w.usedPercent >= 100).sort((a, b) => (b.resetsAtMillis ?? 0) - (a.resetsAtMillis ?? 0))[0];
 
 // ── Effort ──────────────────────────────────────────────────────────────────
+/** The option of a model that is about effort. */
+export const effortIn = (model) => model?.options?.find((option) => ['low', 'medium', 'high'].every((level) => option.values?.includes(level))) ?? null;
 /** How hard this model can be told to think: the name its provider has for that, and the levels. */
-export async function effortOf(t3, { instanceId, model }) {
-	const { providers } = await t3.tool('orchestrator_capabilities', { search: model });
-	const options = providers.find((p) => p.providerInstanceId === instanceId)?.models?.find((m) => m.id === model)?.options;
-	return options?.find((option) => ['low', 'medium', 'high'].every((level) => option.values?.includes(level))) ?? null;
+export async function effortOf(t3, { instanceId, model }, place = {}) {
+	const { providers } = await t3.tool('orchestrator_capabilities', { search: model, ...place });
+	return effortIn(providers.find((p) => p.providerInstanceId === instanceId)?.models?.find((m) => m.id === model));
 }
 /** T3 Code lists the options of a model as pairs, and takes them as one object that replaces all of them. */
-const asObject = (options) => Array.isArray(options) ? Object.fromEntries(options.map((option) => [option.id, option.value])) : options ?? {};
+export const asObject = (options) => Array.isArray(options) ? Object.fromEntries(options.map((option) => [option.id, option.value])) : options ?? {};
 export const withEffort = (selection, option, level) => ({ instanceId: selection.instanceId, model: selection.model, options: { ...asObject(selection.options), [option.id]: level } });
 /** The effort a selection asks for, or the model's own. */
 export const effortNow = (selection, option) => option && (asObject(selection.options)[option.id] ?? option.default ?? null);
 /** Changes it for a thread, from its next turn on. */
-export async function setEffort(t3, threadId, level) {
-	const { modelSelection } = await t3.tool('t3_thread_configure', { threadId });
-	const option = await effortOf(t3, modelSelection);
+export async function setEffort(t3, threadId, level, place = {}) {
+	const { modelSelection } = await t3.tool('t3_thread_configure', { threadId, ...place });
+	const option = await effortOf(t3, modelSelection, place);
 	if (!option?.values.includes(level)) return { option };
-	if (effortNow(modelSelection, option) !== level) await t3.tool('t3_thread_configure', { threadId, modelSelection: withEffort(modelSelection, option, level) });
+	if (effortNow(modelSelection, option) !== level) await t3.tool('t3_thread_configure', { threadId, ...place, modelSelection: withEffort(modelSelection, option, level) });
 	return { option, set: true };
 }
 

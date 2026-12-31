@@ -4,6 +4,8 @@
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { channelHasMoreHistory, channelHasNewerHistory, channelHistoryLoading, channels, currentUser, serverMembers, users, type Message, type User } from '$lib/socket';
 	import { connected } from '$lib/socketConnectionState';
+	import { joinChannel } from '$lib/channelStore';
+	import { markNotOpened, roomsNotOpened } from '$lib/roomsNotOpened';
 	import { inkFor } from '$lib/theme/identity';
 	import { isPrivateConversationType } from '$lib/privacy/privacyState';
 	import { composerPostingBlocked } from './composerPrivacy';
@@ -42,8 +44,9 @@
 	/** '#' for a channel; DM hosts pass another mark. Only read to tell a conversation from a
 	 *  channel: the empty room is named in words, never by a glyph (§2.6). */
 	export let emptyStateIcon = '#';
-	export let emptyStateSubtitle = 'No messages yet. The first one you send starts the conversation here.';
-	export let emptyStateActionLabel = 'Write the first message';
+	/** What an empty room says; without words of its own it says what an empty channel says. */
+	export let emptyStateSubtitle: string | null = null;
+	export let emptyStateActionLabel: string | null = null;
 	/** Whether there is a message box to go to. */
 	export let canWrite = true;
 	export let channelPaneInTransition: PaneTransition;
@@ -88,6 +91,17 @@
 	}
 	$: watchSignal(roomEmpty && !$connected);
 	onDestroy(() => clearTimeout(noSignalTimer));
+	// With a connection it takes the server's answer: on a weak signal a full room was called empty for seconds.
+	// The server answers for an empty room too. When it refuses or says nothing, there is a button to try again.
+	let answerTimer: ReturnType<typeof setTimeout> | undefined;
+	function watchAnswer(room: string, waiting: boolean): void {
+		clearTimeout(answerTimer);
+		if (waiting) answerTimer = setTimeout(() => markNotOpened(room), 30_000);
+	}
+	$: unanswered = $channelHasMoreHistory[historyKey || currentChannel] === undefined;
+	$: notOpened = unanswered && Boolean($roomsNotOpened[currentChannel]);
+	$: watchAnswer(currentChannel, roomEmpty && $connected && unanswered && !notOpened);
+	onDestroy(() => clearTimeout(answerTimer));
 
 	// ---- typing row (§7.17): a 20px stamp, "Iris is writing", three dots; one polite
 	// announcement per 10 seconds, read from words the row does not repeat to assistive tech.
@@ -158,9 +172,17 @@
 				<h2 class="stream-start__title">{roomName}</h2>
 				<p class="stream-start__desc stream-start__next" role="status">{$_('messages.not_here_yet')}</p>
 			</div>
-		{:else if roomEmpty && (historyLoading || !$connected)}
+		{:else if roomEmpty && (historyLoading || !$connected || (unanswered && !notOpened))}
 			<div class="stream-older stream-older--first">
 				<Skeleton variant="message" rows={3} label={$_('messages.pagination.loading')} />
+			</div>
+		{:else if roomEmpty && notOpened}
+			<div class="stream-start stream-start--empty">
+				<h2 class="stream-start__title">{roomName}</h2>
+				<p class="stream-start__desc stream-start__next" role="status">{$_('messages.did_not_open')}</p>
+				<div class="stream-start__actions">
+					<button class="w-btn w-btn--sm" type="button" on:click={() => joinChannel(currentChannel)}>{$_('messages.pagination.try_again')}</button>
+				</div>
 			</div>
 		{:else if roomEmpty}
 			<!-- The start-of-channel block MessageList draws above the first message, for a room
@@ -175,11 +197,11 @@
 					{#if roomTopic}<p class="stream-start__desc">{roomTopic}</p>{/if}
 				{/if}
 				{#if !postingBlocked}
-				<p class="stream-start__desc stream-start__next">{emptyStateSubtitle}</p>
+				<p class="stream-start__desc stream-start__next">{emptyStateSubtitle ?? $_('messages.empty_channel')}</p>
 				{#if canWrite}<div class="stream-start__actions">
 					<button class="w-btn w-btn--primary w-btn--sm" type="button" on:click={focusComposer}>
 						<Icon name="pencil" />
-						{emptyStateActionLabel}
+						{emptyStateActionLabel ?? $_('messages.write_first')}
 					</button>
 				</div>{/if}
 				{/if}
@@ -188,7 +210,7 @@
 			<!-- The count is said (and announced) once, by the search toolbar or the masthead's
 			     search; this block says what to try next. -->
 			<div class="stream-start stream-start--empty stream-start--search">
-				<h2 class="stream-start__title stream-start__title--quiet">No messages match “{searchInput}”</h2>
+				<h2 class="stream-start__title stream-start__title--quiet">{$_('messages.no_match', { values: { query: searchInput } })}</h2>
 				<p class="stream-start__desc">{$_('stage.search_help')}</p>
 			</div>
 		{/if}

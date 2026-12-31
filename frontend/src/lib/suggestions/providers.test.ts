@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chatProviders, complete, proseProviders, searchCompletions, type CompletionContext } from './providers';
+import { chatProviders, complete, privateChatProviders, proseProviders, searchCompletions, type CompletionContext } from './providers';
 import { parseSearchQuery } from '../components/chat/searchFilter';
 import { pickerPlacement } from './placement';
 import { popupPlacement, revealOption, suggestionKey } from './navigation';
@@ -7,6 +7,9 @@ import { bundledStickers } from '../stickers/catalog';
 import { detectMessageKind } from '../components/chat/messageSend';
 import { gridKey, gridWindow, gridSections, visibleGrid, verticalCell, gridRow } from './grid';
 import { ranked, matchRank, valueMatches } from './matching';
+import { initI18n } from '../i18n';
+
+initI18n();
 
 const request = (before: string): CompletionContext => ({
 	before, catalog: [], hint: () => '',
@@ -21,6 +24,19 @@ describe('shared prose adapters', () => {
 		expect(complete(request('/help'), chatProviders)?.items[0].insert).toBe('/help ');
 		for (const input of ['say /he', '/help arg', 'https://example.com/']) expect(complete(request(input), chatProviders)).toBeNull();
 		expect(complete(request('/h'), proseProviders)).toBeNull();
+	});
+
+	test('a picked command runs by itself only when nothing stands behind the caret', () => {
+		const map = (atEnd: boolean) => complete({ ...request('/map'), atEnd }, chatProviders)?.items.find((row) => row.key === 'map');
+		expect(map(true)).toMatchObject({ insert: '/map', runs: true });
+		expect(map(false)).toMatchObject({ insert: '/map ', runs: false });
+	});
+
+	test('a private chat has no search of its own, so its list does not offer one', () => {
+		const names = (providers: typeof chatProviders) => complete({ ...request('/'), atEnd: true }, providers)?.items.map((row) => row.key) ?? [];
+		expect(names(chatProviders)).toContain('search');
+		expect(names(privateChatProviders)).toEqual(names(chatProviders).filter((name) => name !== 'search'));
+		expect(complete(request('hi :sob'), privateChatProviders)?.items[0].insert).toBe('😭 ');
 	});
 
 	test('providers preserve the UTF-16 replacement interval and caller metadata', () => {
