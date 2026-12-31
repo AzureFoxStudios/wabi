@@ -4,7 +4,7 @@
 
 ![A chat in Wabi: rooms on the left, a drawing between the messages, and who is here on the right](docs/pictures/chat.webp)
 
-Wabi is for groups of friends, game teams, studios, clubs and classes. One of you runs it, on a spare PC or a rented server, and the others join with the app or in a browser. There is no Wabi company in the middle, no central account and no paid tier.
+Think Discord, but it runs on your own computer and brings the tools for making things too. It's for groups of friends, game teams, studios, clubs and classes: one of you runs it, on a spare PC or a rented server, and the others join with the app or in a browser. There is no Wabi company in the middle, no central account and no paid tier.
 
 > **Wabi is in alpha.** It changes almost every day. Expect rough edges, and keep [backups](docs/deployment/BACKUP_AND_RECOVERY.md).
 
@@ -15,9 +15,9 @@ Wabi is for groups of friends, game teams, studios, clubs and classes. One of yo
 - **Talk:** rooms, private chats, groups, replies, reactions, stickers, and a forum with votes.
 - **Calls:** voice rooms you walk into, calls between two people, camera and screen sharing.
 - **Make things:** project boards with a calendar and a timeline, whiteboards, a wiki, notes, documents and spreadsheets.
-- **Show things:** galleries and albums, a viewer for 3D models and CAD drawings, a reader for long posts, EPUB and PDF.
+- **Show things:** galleries and albums, a viewer for 3D models and CAD drawings, a map, a reader for long posts, EPUB and PDF.
 - **Make it yours:** themes, profile pages, your own emotes and stickers. In English, Spanish and Thai.
-- **Bring your own AI, or don't.** No AI gets in unless the server's owner allows it, and you can close any room to them.
+- **Bring your own AI, or don't.** No AI gets in unless the server's owner allows it, and the owner can close rooms to them.
 
 | | |
 |---|---|
@@ -32,13 +32,15 @@ On a phone it runs in the browser:
 
 ## Get the app
 
+**Got an invitation from a friend?** Open the link in your browser, that's all. Or get the app, press **I have an invitation** and paste the link.
+
 **[Download the current build](https://github.com/AzureFoxStudios/wabi/releases/tag/dev)** and pick the file for your computer. The version number in the names changes all the time, so go by the ending:
 
 | You have | Take the file that ends in | How well it's tried |
 |---|---|---|
 | Windows | `_x64-setup.exe` | Nobody has tried it on a real Windows PC yet, only automatic checks have. It isn't signed, so Windows may warn you. |
 | Debian, Ubuntu, Mint | `.deb` | Best tried of all of them. |
-| Fedora and relatives | `.rpm` | Same app as the `.deb`, tried less. |
+| Fedora and relatives | `.rpm` | Same app as the `.deb`, tried less. On Bazzite or a Steam Deck the browser is easier. |
 | Mac | `.app.tar.gz` | Can be older than the others, and nobody has tried it. |
 | Android | `.apk` | A test build. The browser is the better choice for now. |
 | iPhone, iPad | no file | Open your group's address in Safari and add it to the home screen. |
@@ -47,9 +49,11 @@ On a phone it runs in the browser:
 
 Ignore what GitHub calls "Latest" on the right. That one is from January 2026.
 
-You don't need the app to join a group. If it has an `https` address, a current browser will do.
-
 ## Make your own place
+
+**Everybody in the same house?** Use the app, it takes a few clicks. **Friends elsewhere?** Then you need Docker and an `https` address, and it helps to have run a server before.
+
+**Messages disappear after 24 hours unless you say otherwise.** With Docker the first screen asks how long to keep them. In the app, set it in each room's settings.
 
 ### With the app, for people on your Wi-Fi
 
@@ -57,13 +61,15 @@ You don't need the app to join a group. If it has an `https` address, a current 
 2. Give it a name, pick your own name and a password, and press **Make it**.
 3. Press **Invite a friend**. Wabi asks before it opens your place to the Wi-Fi, then shows a code to scan and a link to send. Each one is for one person and lasts 24 hours.
 
-Your computer is the server now. When it's off, your place is closed. After a restart, **Let them in again** opens it.
+Your computer is the server now. Your place is open while Wabi runs: closing the window is fine, quitting Wabi or letting the computer sleep is not. After a restart, **Let them in again** opens it.
 
-This works inside your home network, and that traffic isn't encrypted, so only do it on a Wi-Fi you trust. Friends elsewhere need one of the ways below. More in the [hosting guide](docs/deployment/SELF-HOST-GUIDE.md).
+Friends who come in with a browser can chat, but not call or use encrypted chats, because browsers only allow that on `https`. For calls they need the Wabi app on a computer.
+
+What goes over your Wi-Fi this way isn't encrypted, so only do it on one you trust. More in the [hosting guide](docs/deployment/SELF-HOST-GUIDE.md).
 
 ### With Docker, for a server that stays on
 
-You need Git and Docker with Compose (Podman works too).
+You need [Git](https://git-scm.com/downloads) and [Docker](https://docs.docker.com/get-started/get-docker/).
 
 ```bash
 git clone https://github.com/AzureFoxStudios/wabi.git
@@ -71,19 +77,27 @@ cd wabi
 docker compose up -d --build
 ```
 
-The first build takes ten minutes or more. Then open **http://localhost:3001** and make your account. **The first account owns the server, so make yours before you give anybody the address.**
+The first build takes ten minutes or more. Then open **http://localhost:3001** and make your account. **The first account owns the server**, so do it right away. The same screens ask who may join. If you leave that open, anybody who can reach the address can sign up. You can change it later in **Settings › Admin › Who can join**.
 
-After that, anybody who can reach the address can sign up. You change that in **Settings › Admin › Who can join**.
+**On a rented server,** a stranger could get there before you. So before you start it, write this line into a file called `.env` in the `wabi` folder:
 
-There is no database to set up and no config file to write. Everything your server knows is in the `data` folder: [back it up](docs/deployment/BACKUP_AND_RECOVERY.md), keys included. Without the keys a backup is worthless.
+```dotenv
+WABI_PORT_OUT=127.0.0.1:3001
+```
+
+Start it, run `ssh -L 3001:localhost:3001 you@your-server` on your own PC, and open http://localhost:3001 there.
+
+There is no database to set up. Everything your server knows is in the `data` folder. Stop the server before you copy it, and [keep the keys with it](docs/deployment/BACKUP_AND_RECOVERY.md): without them a backup is worthless.
 
 ### So friends outside can get in
 
-You need an `https` address. Browsers don't allow a microphone, a camera or encrypted chats without one.
+You need an address that starts with `https`. Without one, browsers allow no microphone, no camera and no encrypted chats. For that you need a domain, which costs a yearly fee.
 
-- **Your own domain:** Wabi comes with a setup that gets the certificate by itself. [How](docs/deployment/FRESH_INSTALL.md#public-https)
-- **Your provider gives you no public address, or you don't want to show yours:** put a small rented server in front. [How](docs/deployment/RELAY_VPS_WIREGUARD.md)
-- **Nobody but you few:** a private network such as Tailscale or WireGuard. [All the ways, compared](docs/NETWORKING.md)
+- **Domain and an open port:** Wabi's setup gets the certificate by itself. Your router has to pass ports 80 and 443 on to the server. [How](docs/deployment/FRESH_INSTALL.md#public-https)
+- **Your provider won't let anybody in, or you don't want to show your home address:** put a small rented server in front. [How](docs/deployment/RELAY_VPS_WIREGUARD.md)
+- **Only a few of you, without a domain:** a private network such as Tailscale or WireGuard. That gives you no `https` by itself, so take the Wabi app on a computer for calls and encrypted chats. [All the ways, compared](docs/NETWORKING.md)
+
+The first two are new and were only tried on a test machine. If you get stuck, [tell us where](https://github.com/AzureFoxStudios/wabi/issues).
 
 Without Docker, or from source: [Install](docs/deployment/INSTALL.md).
 
@@ -107,7 +121,7 @@ Much of the code is written by AI agents and checked by other AI agents. No huma
 ### What Wabi is not
 
 - **Not one big network.** Every place is on its own, with its own accounts. The app can hold several and switch between them, but they don't talk to each other.
-- **Not a CAD program.** You can open drawings and models, look, measure and comment. You can't edit them.
+- **Not a CAD program.** You can open 3D models and drawings, look and measure, and mark up 2D drawings. You can't edit them. DWG files need an extra program on the server.
 - **Not fail-safe.** One computer holds your place. When it's down, your place is down until it's back or you restore a backup.
 
 ## Who can read what
