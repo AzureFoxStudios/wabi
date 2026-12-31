@@ -32,6 +32,8 @@ Official OAuth 2.0 with the scopes `identify` and `guilds`, PKCE (S256), and Dis
 3. The page after Discord shows whose Discord account goes to whose Wabi account and an eight-character **code**. In the same browser Wabi hears it by itself. In the desktop app or on another device it is typed.
 4. `POST /api/discord/link/complete` needs ticket, proof and code, from the account that began. Only now is anything kept.
 
+A return without a waiting ticket is refused with 400 and the words to start again.
+
 A link somebody else sends cannot connect their Discord account to yours or yours to theirs: the ticket belongs to one Wabi account, and without the proof the code is worth nothing. A ticket ends after ten minutes, after one use, and after five wrong codes. No cookie is used, so it works from the apps and from another address too.
 
 Refreshing is the same way again, because no key is kept. The channels stay.

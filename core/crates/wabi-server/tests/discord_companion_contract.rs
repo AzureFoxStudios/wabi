@@ -212,9 +212,12 @@ impl World {
     async fn back(&self, query: &str) -> String {
         let request = Request::get(format!("/discord/link/callback?{query}")).body(Body::empty()).unwrap();
         let response = self.app.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        let status = response.status();
         assert!(response.headers()["cache-control"].to_str().unwrap().contains("no-store"));
-        String::from_utf8(to_bytes(response.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap()
+        let page = String::from_utf8(to_bytes(response.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        // Only a page about a connection of ours carries its ticket; everybody else is refused.
+        assert_eq!(status, if page.contains("ticket:") { StatusCode::OK } else { StatusCode::BAD_REQUEST }, "{page}");
+        page
     }
 
     async fn agreed(&self, started: &Started) -> String {

@@ -21,7 +21,7 @@
 
 use axum::{
     extract::{DefaultBodyLimit, RawQuery, State},
-    http::{header, HeaderMap, HeaderValue},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post, put},
     Json, Router,
@@ -744,7 +744,12 @@ fn missed(words: &Words, ticket: &str, miss: Miss) -> Response {
         Miss::Trouble => (words.trouble, "trouble"),
     };
     let script = if ticket.is_empty() { String::new() } else { format!("new BroadcastChannel('wabi-discord').postMessage({{ticket:'{ticket}',missed:'{why}'}});") };
-    page(words, words.not_connected, &format!("<p>{line}</p>"), &script)
+    let mut response = page(words, words.not_connected, &format!("<p>{line}</p>"), &script);
+    if miss == Miss::Gone {
+        // Nobody let this caller in (`tests/authz_default_deny_contract.rs`), and the page says so too.
+        *response.status_mut() = StatusCode::BAD_REQUEST;
+    }
+    response
 }
 
 fn page(words: &Words, title: &str, body: &str, script: &str) -> Response {
