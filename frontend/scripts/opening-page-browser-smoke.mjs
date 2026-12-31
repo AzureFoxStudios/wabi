@@ -23,10 +23,12 @@ const server = await emptyServer({
 });
 const { port } = new URL(server.origin), api = apiOf(server.origin);
 // On 127.0.0.1 the app keeps no offline copy, so it gets a made-up name that the browser treats as secure.
-const origin = `http://wabi.test:${port}`, place = `${origin}/test`;
+const host = 'wabi.example.org', origin = `http://${host}`, place = `${origin}/test`;
 // Nothing here may leave this machine, so a proxy for the outside world is not handed on.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/proxy/i.test(name)));
-const browser = await chromium.launch({ env, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined, args: ['--no-proxy-server', '--host-resolver-rules=MAP wabi.test 127.0.0.1', `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
+// The whole browser, not the slim one Playwright takes by itself: only this one keeps a service worker here.
+const own = process.env.WABI_SMOKE_CHROMIUM_PATH;
+const browser = await chromium.launch({ env, ...(own ? { executablePath: own } : { channel: 'chromium' }), args: ['--no-proxy-server', `--host-resolver-rules=MAP ${host} 127.0.0.1:${port}`, `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
 const WIDE = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
 const broken = [];
 
@@ -74,7 +76,7 @@ try {
 		await page.goto(origin);
 		await type(page, 'friends');
 		await page.getByRole('alert').filter({ hasText: "That's no address" }).waitFor();
-		await type(page, `wabi.test:${port}`.replace(/^/, 'http://'));
+		await type(page, origin);
 		await page.getByRole('alert').filter({ hasText: "That's this page" }).waitFor();
 		await picture(page, 'opening-here');
 		assert.equal(new URL(page.url()).pathname, '/');
@@ -113,7 +115,7 @@ try {
 	await known.filter({ hasText: NAME }).waitFor();
 	assert.equal(await known.count(), 1);
 	assert.equal(await known.getAttribute('href'), place, 'a new tab opens the community, too');
-	assert.ok((await known.innerText()).includes(`wabi.test:${port}/test`));
+	assert.ok((await known.innerText()).includes(`${host}/test`));
 	await page.locator('#wabi-boot-shell').waitFor({ state: 'detached' });
 	await picture(page, 'opening-known');
 	// It was the opening page, and stays it. Its start screen names nobody, either.
