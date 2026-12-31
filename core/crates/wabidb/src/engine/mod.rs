@@ -497,6 +497,15 @@ impl WabiDbEngine {
         tokio::task::spawn_blocking(move || import::forget(&engine.data_dir, engine.projection_state())).await?
     }
 
+    /// For small files whose content came into the database with an update: whether the
+    /// server has run on ten different days with exactly these `things` (one line) beside it.
+    /// `day` is the number of today's date. To be called every hour or so.
+    pub async fn ran_ten_days_with(&self, things: String, day: i64) -> Result<bool> {
+        let beside = things.clone();
+        self.change_tables(move |state| state.write(|sql| import::note_day_with(sql, &beside, day))).await?;
+        self.projection_state().read(|sql| import::ran_long_enough_with(sql, &things))
+    }
+
     #[cfg(test)]
     pub(crate) fn look_at_pages_now(&self) {
         self.database.look_at_pages_now();

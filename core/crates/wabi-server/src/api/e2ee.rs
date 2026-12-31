@@ -23,11 +23,15 @@ use std::{
 };
 
 use crate::{
-    auth_extractor::AuthUser, error::{AppError, Result}, moved_files::{Documents, MovedFile}, state::AppState,
+    auth_extractor::AuthUser, error::{AppError, Result}, moved_files::{Documents, Found, MovedFile}, state::AppState,
 };
 use wabidb::{
+    domain::Channel,
     engine::wabi_store::WabiStore,
-    projections::server_notes::{self, ALBUM_AGREEMENTS, ENCRYPTED_ROOMS, ENCRYPTION_DEVICES, NEW_ROOM_MODES},
+    projections::{
+        channels::ChannelProjection, messages::MessagesProjection, query::{ChannelsFilter, QueryableProjection},
+        server_notes::{self, ALBUM_AGREEMENTS, ENCRYPTED_ROOMS, ENCRYPTION_DEVICES, NEW_ROOM_MODES},
+    },
     store::ProjectionState,
 };
 
@@ -92,6 +96,17 @@ struct NewRoomPolicy {
     consenting_user_ids: BTreeSet<i64>,
 }
 
+impl NewRoomPolicy {
+    fn pending() -> Self {
+        Self {
+            mode: NewRoomMode::PendingEncryption,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            chosen_by_user_id: None,
+            consenting_user_ids: BTreeSet::new(),
+        }
+    }
+}
+
 /// What is known about some rooms and the devices of some accounts. Versions before
 /// layout 3 of the database had all of it in one file of this form.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -148,8 +163,9 @@ pub struct MessageEnvelope {
 
 const REGISTRY_UNAVAILABLE: &str = "Encryption state could not be read. Sending and key changes are paused; ask the operator to restore the encryption registry.";
 
-fn unavailable(error: wabidb::error::WabiError) -> AppError {
-    tracing::error!(%error, "the encryption registry cannot be read");
+fn unavailable(_: wabidb::error::WabiError) -> AppError {
+    // The error can quote a value.
+    tracing::error!("the encryption registry cannot be read");
     AppError::Internal(REGISTRY_UNAVAILABLE.into())
 }
 
@@ -207,8 +223,58 @@ pub(crate) const OLD_FILE: MovedFile = MovedFile {
         Ok(serde_json::to_vec_pretty(&data).expect("JSON"))
     },
     // Without the file the rooms would take readable text again.
-    is_missed: |tables| wabidb::projections::messages::MessagesProjection::is_there_text_beginning_with(tables, MESSAGE_PREFIX),
+    is_missed: |tables| {
+        for room in conversations(tables)? {
+            if has_ciphertext(tables, &room)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    },
+    right_when: "no private chat was ever encrypted here",
+    complete: close_doubtful_rooms,
 };
+
+/// The DMs and groups.
+fn conversations(tables: &ProjectionState) -> wabidb::error::Result<Vec<Channel>> {
+    let mut rooms = ChannelProjection.query(tables, &ChannelsFilter::default())?;
+    rooms.retain(|room| room.is_active && crate::channel_access::is_conversation(room.channel_kind));
+    Ok(rooms)
+}
+
+/// An encrypted message is stored there, so the room was encrypted.
+fn has_ciphertext(tables: &ProjectionState, room: &Channel) -> wabidb::error::Result<bool> {
+    MessagesProjection::has_text_beginning_with(tables, &room.channel_id, MESSAGE_PREFIX)
+}
+
+/// Since 26 September 2026 every new DM and group has a mode from its first moment on.
+const MODES_SINCE_MICROS: i64 = 1_790_380_800_000_000;
+
+/// A file that was lost says nothing about any room, and neither does the one that the next
+/// app made older versions write in its place. Rooms that it does not name would take
+/// readable text. So a room that it should name waits for encryption again, as a new one
+/// does, and people choose there once more.
+fn close_doubtful_rooms(tables: &ProjectionState, documents: &mut Documents, found: Found) -> wabidb::error::Result<Option<String>> {
+    let mut closed = 0;
+    for room in conversations(tables)? {
+        let of = |list| (list, room.channel_id.clone());
+        if documents.contains_key(&of(ENCRYPTED_ROOMS)) {
+            continue;
+        }
+        let should_be_named = match found {
+            Found::There => room.created_at_micros >= MODES_SINCE_MICROS,
+            Found::Lost => true,
+            Found::Never => false,
+        };
+        if should_be_named && !documents.contains_key(&of(NEW_ROOM_MODES)) || has_ciphertext(tables, &room)? {
+            documents.insert(of(NEW_ROOM_MODES), json!(NewRoomPolicy::pending()));
+            closed += 1;
+        }
+    }
+    Ok((closed > 0).then(|| format!(
+        "e2ee_state.json does not say how messages are sent in {closed} private chats. They wait for encryption again, as a new chat does, and people choose there once"
+    )))
+}
 
 pub(super) fn room_is_enabled(state: &AppState, channel_id: &str) -> Result<bool> {
     Ok(read_room(state, channel_id)?.rooms.get(channel_id).is_some_and(|room| room.enabled))
@@ -226,12 +292,7 @@ pub(super) fn room_blocks_server_content(state: &AppState, channel_id: &str) -> 
 pub(crate) async fn mark_new_room_pending(state: &AppState, channel_id: &str, by: i64) -> Result<()> {
     change_room(state, "new_private_room", by, channel_id, |data| {
         if !data.rooms.contains_key(channel_id) {
-            data.new_room_policies.insert(channel_id.to_string(), NewRoomPolicy {
-                mode: NewRoomMode::PendingEncryption,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                chosen_by_user_id: None,
-                consenting_user_ids: BTreeSet::new(),
-            });
+            data.new_room_policies.insert(channel_id.to_string(), NewRoomPolicy::pending());
         }
         Ok(())
     }).await

@@ -114,7 +114,14 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
 
 pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, text: &Value) -> Result<Value> {
     let chat = chat_id(member.id, bot.user_id);
-    open(&state, &bot, member, &chat).await?;
+    // As a task of its own, like the post: a request that runs out of time in between must
+    // not leave a mode without its chat. That looks as if the member had deleted the chat.
+    let opening = {
+        let (state, bot, chat) = (state.clone(), bot.clone(), chat.clone());
+        async move { open(&state, &bot, member, &chat).await }
+    };
+    state.instance_operations.spawn(opening).await
+        .map_err(|error| AppError::Internal(format!("opening the private chat failed: {error}")))??;
     if e2ee::room_blocks_server_content(&state, &chat)? {
         return Err(AppError::BadRequest(ENCRYPTED.into()));
     }

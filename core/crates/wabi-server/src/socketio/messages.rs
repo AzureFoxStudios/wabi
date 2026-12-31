@@ -125,18 +125,22 @@ pub async fn deliver_message(
                 // A channel ban keeps the member row; the banned account must
                 // not keep receiving new messages on its account room.
                 let mut members = Vec::with_capacity(all_members.len());
-                // Nor does one who deleted the DM: it does not come back to them.
+                // Nor does one who deleted the DM: it does not come back to them. With each
+                // member goes from when on they see it, if they deleted it once.
                 for member in all_members {
-                    if blacklist.is_channel_banned(channel_id, member.user_id as i64).await.is_none()
-                        && matches!(app.conversation_hidden.is_deleted(channel_id, member.user_id as i64), Ok(false))
-                    {
-                        members.push(member);
+                    if blacklist.is_channel_banned(channel_id, member.user_id as i64).await.is_some() {
+                        continue;
+                    }
+                    match app.conversation_hidden.mark(channel_id, member.user_id as i64) {
+                        Ok(Some(mark)) if mark.deleted => {}
+                        Ok(mark) => members.push((member, mark.map(|mark| mark.hidden_before_micros))),
+                        Err(error) => warn!("Who deleted {} cannot be read: {}", channel_id, error),
                     }
                 }
                 // Wake the other members' devices (browser push / UnifiedPush).
                 // Payload carries only the sender and conversation, never the
                 // text, and honours each account's push preferences.
-                for member in &members {
+                for (member, _) in &members {
                     let recipient = member.user_id as i64;
                     if recipient != sender {
                         crate::api::push::spawn_notify(
@@ -149,10 +153,8 @@ pub async fn deliver_message(
                 // Who deleted this DM once gets the message without a quote of
                 // what they no longer see.
                 let mut rooms = Vec::new();
-                for member in members {
+                for (member, cutoff) in members {
                     let room = format!("user-{}", member.user_id);
-                    let cutoff = app.conversation_hidden.mark(channel_id, member.user_id as i64).ok().flatten()
-                        .map(|mark| mark.hidden_before_micros);
                     if cutoff.is_none() || payload["message"]["replyTo"].is_null() {
                         rooms.push(room);
                         continue;

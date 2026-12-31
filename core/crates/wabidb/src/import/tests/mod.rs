@@ -559,6 +559,24 @@ async fn the_older_files_stay_for_a_while() {
     }
 }
 
+#[tokio::test]
+async fn ten_days_with_the_same_things_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = open(dir.path()).await;
+    for day in 1..DAYS_KEPT as i64 {
+        assert!(!engine.ran_ten_days_with("one 5".into(), day).await.unwrap(), "day {day}");
+        assert!(!engine.ran_ten_days_with("one 5".into(), day).await.unwrap(), "day {day} again");
+    }
+    drop(engine);
+    engine = open(dir.path()).await;
+    assert!(engine.ran_ten_days_with("one 5".into(), 0).await.unwrap(), "any other day, and a start in between");
+    // Something is not the same any more.
+    for day in 11..10 + DAYS_KEPT as i64 {
+        assert!(!engine.ran_ten_days_with("one 6".into(), day).await.unwrap(), "day {day}");
+    }
+    assert!(engine.ran_ten_days_with("one 6".into(), 30).await.unwrap());
+}
+
 /// Somebody put a backup there, or something of their own.
 #[tokio::test]
 async fn only_the_files_this_database_was_made_from_are_deleted() {

@@ -50,6 +50,8 @@ pub(crate) const OLD_FILE: MovedFile = MovedFile {
     },
     write: |tables| Ok(serde_json::to_vec_pretty(&Hidden { channels: server_notes::all(tables, DELETED_CHATS)? }).expect("JSON")),
     is_missed: |_| Ok(false),
+    right_when: "nobody ever deleted a private chat for themselves",
+    complete: |_, _, _| Ok(None),
 };
 
 pub struct ConversationHidden {

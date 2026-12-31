@@ -66,6 +66,9 @@ const IMPORTED_LOG: &str = "imported_log";
 const DOUBT: &str = "imported_with_doubt";
 const PUT_AWAY: &str = "older_files_put_away";
 const DAYS: &str = "older_files_days";
+/// What else is beside the database since an update, and the days on which the server ran
+/// with it.
+const BESIDE: &str = "small_files_days";
 /// On how many different days a server runs before it deletes the older files. They
 /// are a week at least, also when one of them comes from a clock that was wrong: a
 /// computer without a battery for its clock begins somewhere in the past.
@@ -264,14 +267,44 @@ pub(crate) fn has_kept_files(data_dir: &Path) -> bool {
     folder::note(data_dir).is_some() || !folder::in_the_way(data_dir).is_empty()
 }
 
+/// `days` with this one in it.
+fn with_day(days: &str, day: i64) -> String {
+    let day = day.to_string();
+    if days.split(' ').any(|noted| noted == day) {
+        return days.to_owned();
+    }
+    format!("{days} {day}").trim_start().to_owned()
+}
+
 /// Note that the server ran on this day.
 pub(crate) fn note_day(sql: &Connection, day: i64) -> Result<()> {
     let days = schema::read_about::<String>(sql, DAYS)?.unwrap_or_default();
-    let day = day.to_string();
-    if days.split(' ').any(|noted| noted == day) {
+    let now = with_day(&days, day);
+    if now == days {
         return Ok(());
     }
-    schema::write_about(sql, DAYS, format!("{days} {day}").trim()).map_err(sql_error)
+    schema::write_about(sql, DAYS, now).map_err(sql_error)
+}
+
+/// Note that the server ran on this day with `things` beside the database. When they are not
+/// the same as before, the days begin anew.
+pub(crate) fn note_day_with(sql: &Connection, things: &str, day: i64) -> Result<()> {
+    let noted = schema::read_about::<String>(sql, BESIDE)?.unwrap_or_default();
+    let now = format!("{things}\n{}", with_day(days_with(&noted, things), day));
+    if now == noted {
+        return Ok(());
+    }
+    schema::write_about(sql, BESIDE, now).map_err(sql_error)
+}
+
+fn days_with<'a>(noted: &'a str, things: &str) -> &'a str {
+    noted.split_once('\n').filter(|(noted, _)| *noted == things).map_or("", |(_, days)| days)
+}
+
+/// Whether those were enough days to delete them.
+pub(crate) fn ran_long_enough_with(sql: &Connection, things: &str) -> Result<bool> {
+    let noted = schema::read_about::<String>(sql, BESIDE)?.unwrap_or_default();
+    Ok(days_with(&noted, things).split_whitespace().count() >= DAYS_KEPT)
 }
 
 /// Delete the files of the older version when the server has run on enough days

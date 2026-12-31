@@ -486,15 +486,12 @@ pub(crate) fn made_between(sql: &Connection, room: Span, made: (i64, i64), most:
     )
 }
 
-/// Whether the text of any message begins like this. There is no index for it: this reads
-/// all of them when there is none.
-pub(crate) fn begins_with(sql: &Connection, beginning: &str) -> Result<bool> {
-    sql.query_row(
-        "SELECT EXISTS (SELECT 1 FROM messages WHERE substr(body, 1, length(?1)) = ?1)",
-        [beginning],
-        |row| row.get(0),
-    )
-    .map_err(sql_error)
+/// Whether the text of any message of a room begins like this. There is no index for it:
+/// this reads all of them when there is none.
+pub(crate) fn begins_with(sql: &Connection, room: Span, beginning: &str) -> Result<bool> {
+    sql.prepare_cached("SELECT EXISTS (SELECT 1 FROM messages WHERE n BETWEEN ?1 AND ?2 AND substr(body, 1, length(?3)) = ?3)")
+        .and_then(|mut statement| statement.query_row(params![room.from, room.to, beginning], |row| row.get(0)))
+        .map_err(sql_error)
 }
 
 /// When the messages of a room were made.

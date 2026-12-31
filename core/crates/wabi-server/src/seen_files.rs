@@ -63,6 +63,8 @@ pub struct SeenFiles {
     list: Mutex<List>,
     /// The start before this one waited for a file, and this one does not.
     pub(crate) wait_is_over: bool,
+    /// There was a list before this start: a version of December 2026 or newer ran here.
+    pub(crate) is_from_before: bool,
 }
 
 pub fn can_be_missed(name: &str) -> bool {
@@ -117,7 +119,10 @@ impl SeenFiles {
             List::default()
         });
         let waited = !list.waiting.is_empty();
-        let mut this = Self { data_dir: data_dir.to_owned(), blacklist: blacklist.to_owned(), list: Mutex::new(list), wait_is_over: false };
+        let mut this = Self {
+            data_dir: data_dir.to_owned(), blacklist: blacklist.to_owned(), list: Mutex::new(list),
+            wait_is_over: false, is_from_before: data_dir.join(FILE).is_file(),
+        };
         this.change(|list| {
             // Put back while the server was stopped. Of the others nobody can say
             // that: the server makes an empty one itself when there is none.
@@ -200,6 +205,12 @@ impl SeenFiles {
             list.note(name);
             list.waiting.insert(name.into(), self.is_there(name));
         });
+    }
+
+    /// The files whose content is in the database now and that are still there.
+    pub(crate) fn moved_and_still_there(&self) -> Vec<PathBuf> {
+        let list = self.list.lock().unwrap_or_else(PoisonError::into_inner);
+        list.moved.iter().map(|name| self.path(name)).filter(|path| path.is_file()).collect()
     }
 
     pub fn waits_for(&self, name: &str) -> bool {

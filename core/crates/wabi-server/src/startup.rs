@@ -942,41 +942,52 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     Ok(())
 }
 
-/// The files of the version before `wabi.sqlite3` stay until the server has run on ten
-/// different days since the data moved, in case somebody wants to go back. They hold text
-/// that people delete in that time, so not longer.
+/// The files of the version before `wabi.sqlite3`, and the small ones whose content is in
+/// the database now, stay until the server has run on ten different days since, in case
+/// somebody wants to go back. They hold text that people delete in that time, so not longer.
 fn spawn_deleting_of_older_files(state: &Arc<AppState>) {
-    use wabidb::engine::OlderFiles;
     let state = state.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            match state.instance_operations.run(state.wdb.engine().forget_older_files()).await {
-                Ok(OlderFiles::Later) => {}
-                Ok(OlderFiles::None) => return,
-                Ok(OlderFiles::Deleted) => {
-                    info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)");
-                    return;
-                }
-                Ok(OlderFiles::Stay(why)) => {
-                    let told = format!(
-                        "The files of the older version (wabidb/before-sqlite) stay until you delete them: {why}"
-                    );
-                    tracing::warn!("{told}");
-                    eprintln!("Wabi: {told}");
-                    return;
-                }
+            match state.instance_operations.run(delete_older_files(&state)).await {
+                Ok(true) => return,
+                Ok(false) => {}
                 // A file of another user, for example. Each try looks at the whole database
                 // first, so not every hour.
                 Err(error) => {
-                    tracing::warn!("The files of the older version (wabidb/before-sqlite) are not deleted yet: {error}");
+                    tracing::warn!("Files of the older version are not deleted yet: {error:#}");
                     interval.reset_after(std::time::Duration::from_secs(24 * 60 * 60));
                 }
             }
         }
     });
+}
+
+/// Whether there is nothing to do any more.
+async fn delete_older_files(state: &AppState) -> anyhow::Result<bool> {
+    use wabidb::engine::OlderFiles;
+    let older = state.wdb.engine().forget_older_files().await.map_err(|error| anyhow::anyhow!("wabidb/before-sqlite: {error}"))?;
+    let may_go = match older {
+        OlderFiles::None => true,
+        OlderFiles::Later => false,
+        OlderFiles::Deleted => {
+            info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)");
+            true
+        }
+        OlderFiles::Stay(why) => {
+            let told = format!("The files of the older version (wabidb/before-sqlite) stay until you delete them: {why}");
+            tracing::warn!("{told}");
+            eprintln!("Wabi: {told}");
+            return Ok(true);
+        }
+    };
+    // Whoever goes back by hand needs the small ones as well.
+    let today = chrono::Utc::now().timestamp() / 86_400;
+    let none_is_left = crate::moved_files::forget(&state.wdb, &state.seen_files, today, may_go).await?;
+    Ok(may_go && none_is_left)
 }
 
 /// How long a stop waits for requests under way.
