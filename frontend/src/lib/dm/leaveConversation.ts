@@ -2,6 +2,7 @@
 import { get } from 'svelte/store';
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 import { confirmAction } from '$lib/confirm';
+import { groupMembership } from '$lib/groupAccess';
 import { _ } from '$lib/i18n';
 import type { Translate } from '$lib/i18n/translate';
 import { layoutStore } from '$lib/layoutStore';
@@ -11,6 +12,9 @@ import { deleteDM, leaveGroup, serverMembers, users } from '$lib/socket';
 import type { Channel } from '$lib/socket-types';
 import { showToast } from '$lib/toast';
 import { hasBotMember } from './botSwitch';
+
+/** Why somebody is still in the group, where that is known. After any other answer, and after none, they can be out all the same. */
+const NOT_LEFT: Record<string, string> = { OFFLINE: 'bot_keys.not_sent', UNAUTHORIZED: 'member_ai.signed_out', CONFLICT: 'dm.leave_group_failed' };
 
 /** The server's answer closes every view of it. One it refuses, for example of somebody who is timed out, stays open and says why. */
 export async function leaveConversation(channel: Channel): Promise<void> {
@@ -26,9 +30,11 @@ export async function leaveConversation(channel: Channel): Promise<void> {
 			await leaveGroup(channel.id);
 		} catch (error) {
 			console.error('[DMs] leaving the group failed', error);
-			// Without an answer they can be out all the same.
-			const unknown = (error as { code?: string } | null)?.code === 'OUTCOME_UNKNOWN';
-			return showToast(words(unknown ? 'member_ai.unsure' : 'dm.leave_group_failed'), 'error');
+			const code = (error as { code?: string } | null)?.code ?? '';
+			if (code !== 'UNAVAILABLE') return showToast(words(NOT_LEFT[code] ?? 'member_ai.unsure'), 'error');
+			// They left on another device meanwhile, or somebody took them out. It closes here as after leaving.
+			groupMembership.revoke(channel.id, null, groupMembership.realm()!);
+			showToast(words('dm.leave_group_gone'), 'info');
 		}
 	} else {
 		const withBot = hasBotMember(channel.members ?? [], [...get(serverMembers), ...get(users)]);

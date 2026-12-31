@@ -16,8 +16,9 @@ mock.module('$lib/layoutStore', () => ({ layoutStore: { closeRightDm: () => sele
 mock.module('$lib/socket', () => ({
 	users: writable([{ id: 'x', dbUserId: 9, username: 'soup-bot', isBot: true }]), serverMembers: writable([]),
 	deleteDM: async (id: string) => { sent.push(`delete ${id}`); if (answer instanceof Error) throw answer; return answer; },
-	leaveGroup: async (id: string) => { sent.push(`leave ${id}`); if (answer instanceof Error) throw answer; if (answer.ok === false) throw new Error(answer.error); }
+	leaveGroup: async (id: string) => { sent.push(`leave ${id}`); if (answer instanceof Error) throw answer; }
 }));
+mock.module('$lib/groupAccess', () => ({ groupMembership: { realm: () => 'home', revoke: (id: string, _revision: null, realm: string) => sent.push(`close ${id} ${realm}`) } }));
 const { leaveConversation, leaveRow } = await import('./leaveConversation');
 initI18n(); addMessages('en', en);
 
@@ -52,6 +53,7 @@ test('a refused one stays where it is and says why', async () => {
 	expect(toasts.snapshot().current?.message).toBe('You are timed out in this conversation.');
 	expect(get(centerDmChannelId)).toBe('dm-kai');
 	toasts.clear();
+	answer = new GroupOperationError('CONFLICT', 'Group membership changed.');
 	await leaveConversation(club);
 	expect(toasts.snapshot().current?.message).toBe('Could not leave the group. You are still a member.');
 	// Neither of them lost its pin.
@@ -64,11 +66,32 @@ test('no answer came: nobody is told that it failed, or that they are still in t
 	answer = { ok: false, error: 'Timed out deleting DM', unanswered: true };
 	await leaveConversation(kai);
 	expect(toasts.snapshot().current?.message).toBe(en.member_ai.unsure);
-	toasts.clear();
-	answer = new GroupOperationError('OUTCOME_UNKNOWN', 'No server confirmation.');
+	for (const code of ['OUTCOME_UNKNOWN', 'PERSISTENCE_ERROR']) {
+		toasts.clear();
+		answer = new GroupOperationError(code, 'No server confirmation.');
+		await leaveConversation(club);
+		expect(toasts.snapshot().current?.message).toBe(en.member_ai.unsure);
+	}
+	expect([sent, get(centerDmChannelId)]).toEqual([['delete dm-kai', 'leave club', 'leave club'], 'dm-kai']);
+});
+
+test('a group that was not asked, or not by somebody signed in: nothing was changed', async () => {
+	say(true);
+	for (const [code, words] of [['OFFLINE', en.bot_keys.not_sent], ['UNAUTHORIZED', en.member_ai.signed_out]]) {
+		toasts.clear();
+		answer = new GroupOperationError(code, 'Not now.');
+		await leaveConversation(club);
+		expect(toasts.snapshot().current?.message).toBe(words);
+	}
+	expect(sent).toEqual(['leave club', 'leave club']);
+});
+
+test('somebody who is out of the group already reads that, and it closes here', async () => {
+	say(true);
+	answer = new GroupOperationError('UNAVAILABLE', 'You no longer have access to this group');
 	await leaveConversation(club);
-	expect(toasts.snapshot().current?.message).toBe(en.member_ai.unsure);
-	expect([sent, get(centerDmChannelId)]).toEqual([['delete dm-kai', 'leave club'], 'dm-kai']);
+	expect(toasts.snapshot().current?.message).toBe('You are no longer in this group.');
+	expect(sent).toEqual(['leave club', 'close club home', 'unpin club']);
 });
 
 test('without a connection, on a device that can keep nothing for later, it stays and says that nothing was changed', async () => {

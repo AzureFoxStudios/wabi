@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { requestGroupOperation } from './groupOperation';
 
 class FakeSocket {
@@ -58,6 +58,24 @@ describe('confirmed group commands', () => {
     const controller = new AbortController(); controller.abort();
     await expect(requestGroupOperation(socket as any, 'add', data, () => true, controller.signal)).rejects.toThrow();
     expect(socket.sent).toEqual([]); expect(socket.listenerCount).toBe(0);
+  });
+  test('offline: nothing was changed, unless an earlier try for the same group got no answer', async () => {
+    const socket = new FakeSocket();
+    mock.module('./socketConnection', () => ({ getSocket: () => socket }));
+    mock.module('./groupAccess', () => ({ groupMembership: { realm: () => 'home', ready: () => socket.connected, revision: () => '1' } }));
+    const { performGroupOperation } = await import('./groupOperations');
+    const leave = async (channelId = 'group-test') => (await performGroupOperation('leave', { channelId }).catch(error => error)).code;
+    const drop = () => { socket.connected = false; socket.receive('disconnect'); };
+    drop(); expect(await leave()).toBe('OFFLINE');
+    socket.connected = true;
+    const first = leave(); drop(); expect(await first).toBe('OUTCOME_UNKNOWN');
+    expect([await leave(), await leave('group-other')]).toEqual(['OUTCOME_UNKNOWN', 'OFFLINE']);
+    socket.connected = true;
+    const second = leave();
+    socket.receive('group-operation-result', { ...socket.sent.at(-1)![1], operation: 'leave', ok: false, code: 'CONFLICT' });
+    expect(await second).toBe('CONFLICT');
+    drop(); expect(await leave()).toBe('OFFLINE');
+    expect(socket.sent.map(([event]) => event)).toEqual(['leave-group', 'leave-group']);
   });
   test('own removal before a leave receipt is valid, including retirement', async () => {
     const socket = new FakeSocket();

@@ -3914,6 +3914,7 @@
     "leave_group_body": "Dejarás de recibir mensajes de {name}. Alguien del grupo puede volver a añadirte.",
     "leave_group_confirm": "Salir del grupo",
     "leave_group_failed": "No se pudo salir del grupo. Sigues siendo miembro.",
+    "leave_group_gone": "Ya no estás en este grupo.",
     "delete_title": "¿Eliminar esta conversación?",
     "delete_body": "Se quita para ti, en todos tus dispositivos, y lo que contenía no vuelve. La otra persona la conserva hasta que también la elimine. Si vuelve a escribir, seguirá fuera de tu lista hasta que tú le escribas.",
     "delete_body_bot": "Se elimina definitivamente, con todo su contenido: un bot no guarda copia. Esta acción no se puede deshacer.",

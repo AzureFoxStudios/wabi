@@ -3914,6 +3914,7 @@
     "leave_group_body": "You stop receiving messages from {name}. Someone in it can add you again.",
     "leave_group_confirm": "Leave group",
     "leave_group_failed": "Could not leave the group. You are still a member.",
+    "leave_group_gone": "You are no longer in this group.",
     "delete_title": "Delete this conversation?",
     "delete_body": "It is removed for you, on all your devices, and what was in it does not come back. The other person keeps it until they delete it too. If they write again, it stays out of your list until you message them.",
     "delete_body_bot": "It is deleted for good, with everything in it: a bot keeps no copy. This cannot be undone.",
