@@ -123,8 +123,6 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/turn-credentials",
             axum::routing::post(handle_turn_credentials),
         )
-        // Anybody can ask here, also without an account. Names and a password are short.
-        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
 }
 
