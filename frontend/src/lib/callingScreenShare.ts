@@ -23,6 +23,7 @@ import { prefetchTurnCredentials } from './turnConfig';
 // Keep transport selection before the display picker, within user activation.
 import { wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource } from './callingWabidb';
 import { groupMembership } from './groupAccess';
+import { isTauriRuntime } from './tauri-platform';
 import { showToast } from './toast';
 import { requestScreenShareAdmission } from './screenShareAdmission';
 import {
@@ -97,7 +98,7 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 	const { captureScope } = requireDeps();
 	const scope = captureScope();
 	if (!canScreenShare()) {
-		showToast('Screen sharing is not supported by this browser. Try the desktop app or a supported desktop browser.', 'warning');
+		showToast(get(_)('calls.share_not_here'), 'warning');
 		return Promise.resolve(null);
 	}
 	if (!socket.connected || !scope?.current()) return Promise.resolve(null);
@@ -105,7 +106,7 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 	// all. Refuse before the picker instead of opening a direct connection.
 	if (!scope.channelId && scope.peerUserId && !wabidbVideoTransportLive(scope.peerUserId) &&
 		!requireDeps().directAllowed(scope.peerUserId)) {
-		showToast('Screen sharing is unavailable here: this call goes through the server only, and the server relay cannot carry this screen share.', 'warning');
+		showToast(get(_)('calls.share_not_this_way'), 'warning');
 		return Promise.resolve(null);
 	}
 	if (shareOwner) stopOwnedShare(shareOwner, true);
@@ -163,9 +164,12 @@ export function startScreenShare(socket: Socket): Promise<MediaStream | null> {
 			const report = shareOwner === owner && owner.scope.current();
 			stream?.getTracks().forEach(track => track.stop());
 			if (shareOwner === owner) stopOwnedShare(owner, false);
-			if (!(error instanceof DOMException && ['AbortError', 'NotAllowedError', 'NotSupportedError'].includes(error.name))) {
+			// Closing the picker is an answer and needs no words. Any other error before there was a picture means that the
+			// computer did not let us: on a desktop where apps cannot share a screen the Linux app hears "Invalid constraint".
+			if (!(error instanceof DOMException && ['AbortError', 'NotAllowedError'].includes(error.name))) {
 				console.error('[screenshare] Could not start:', error);
-				if (report) showToast(error instanceof Error ? error.message : 'Screen sharing could not start.', 'warning');
+				const why = stream ? 'share_failed' : isTauriRuntime() ? 'share_app_refused' : 'share_no_picture';
+				if (report) showToast(get(_)(`calls.${why}`), 'warning');
 			}
 			return null;
 		}
@@ -219,7 +223,7 @@ export function rejectScreenShare(requestId: string): void {
 		const channelId = shareOwner.scope.channelId;
 		stopOwnedShare(shareOwner, false);
 		const why = channelId ? voiceRestrictionText(channelId, getVoiceAdmission(channelId), get(_)) : '';
-		showToast(why || 'Screen sharing was refused because this call is no longer available.', 'warning');
+		showToast(why || get(_)('calls.share_call_gone'), 'warning');
 	}
 }
 
