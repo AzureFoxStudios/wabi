@@ -418,6 +418,14 @@
 .messages-pane .message .edit-save:hover {
 	background: color-mix(in srgb, var(--w-text) 86%, var(--w-bg));
 }
+.messages-pane .message .edit-cancel:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.messages-pane .message .edit-mode:has(.edit-save[aria-busy='true']) :is(.edit-textarea, .edit-save) {
+	opacity: 0.6;
+	cursor: progress;
+}
 .messages-pane .message :is(.edit-cancel, .edit-save):focus-visible {
 	outline: 2px solid var(--w-accent);
 	outline-offset: 2px;

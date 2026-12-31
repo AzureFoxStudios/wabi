@@ -7,6 +7,8 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => 'test-token', getGu
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://wabi.test' }));
 mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'realm' }));
 mock.module('$lib/groupAccess', () => ({ captureGroupAccess: () => () => true }));
+// The sign-in itself is fine, so there is nothing to renew.
+mock.module('$lib/api/authRefresh', () => ({ getRefreshToken: () => 'kept', tryRefresh: async () => false }));
 
 let asked: string[] = [];
 let renewals: Array<() => Response> = [];
@@ -27,9 +29,9 @@ test('a refused renewal ends the upload at once, in the words of the server', as
 	expect(asked).toEqual(['init', 'chunk', 'init']);
 });
 
-test('a renewal that only failed is tried again', async () => {
+test('a renewal that only failed is asked for again, without the piece', async () => {
 	asked = [];
 	renewals = [() => new Response(null, { status: 502 }), () => Response.json({ error: 'You cannot post here' }, { status: 403 })];
 	expect(await send()).toMatchObject({ status: 403 });
-	expect(asked).toEqual(['init', 'chunk', 'init', 'chunk', 'init']);
+	expect(asked).toEqual(['init', 'chunk', 'init', 'init']);
 });

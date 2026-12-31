@@ -30,17 +30,19 @@ export interface CompletionContext {
 }
 export type SuggestionProvider = (request: CompletionContext) => CompletionBatch | null;
 
-export const commandProvider: SuggestionProvider = ({ before }) => {
+export const commandProvider: SuggestionProvider = ({ before, atEnd }) => {
 	// After the name, only the settings commands have choices to list.
 	if (!/^\/[^\s]*$/.test(before) && !(before.startsWith('/') && settingsCommandChoices(before))) return null;
 	return {
 		kind: 'command', start: 0,
 		items: getMatchingCommands(before).map(command => {
-			const insert = '/' + command.name + (command.runs ? '' : ' ');
+			// With words behind the caret the line is more than the command: it is filled in and not run.
+			const runs = Boolean(command.runs && atEnd);
+			const insert = '/' + command.name + (runs ? '' : ' ');
 			return {
 				key: command.name, label: command.choice ?? '/' + command.name, detail: command.description,
 				hint: command.usage.slice(command.name.length + 1).trim(), insert,
-				runs: command.runs, again: !command.runs && Boolean(settingsCommandChoices(insert))
+				runs, again: !command.runs && Boolean(settingsCommandChoices(insert))
 			};
 		})
 	};
@@ -130,8 +132,15 @@ export const chatExpressionProvider: SuggestionProvider = context => {
 	return { kind: 'emoji', start: 0, items: (pinned ? [...stickers, ...items] : [...items, ...stickers]).slice(0, 12) };
 };
 
+/** A private chat has no search of its own, so "/search" is not offered there. */
+const privateCommandProvider: SuggestionProvider = context => {
+	const batch = commandProvider(context);
+	return batch && { ...batch, items: batch.items.filter(({ key }) => key !== 'search') };
+};
+
 export const proseProviders = [emoteProvider, mentionProvider];
 export const chatProviders = [commandProvider, chatExpressionProvider, mentionProvider];
+export const privateChatProviders = [privateCommandProvider, chatExpressionProvider, mentionProvider];
 
 export function complete(context: CompletionContext, providers: readonly SuggestionProvider[]): CompletionBatch | null {
 	if (context.before.includes('`') || context.before.includes('~~~')) {
