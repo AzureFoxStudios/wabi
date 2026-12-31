@@ -270,7 +270,7 @@ describe('what the program the file comes from can do and Wabi can’t', () => {
 		const read = (bytes: ArrayBuffer) => { const { SheetNames, Sheets } = XLSX.read(bytes, { type: 'array', cellFormula: true }), first = Sheets[SheetNames[0]]; return { names: SheetNames, formulas: [first.B1.f, first.C1.f], value: first.C1.v }; };
 		// A name no file takes, given while saving.
 		const { book, saved } = await open(cells);
-		expect(read((await saved()).bytes).formulas).toEqual(['SUM({1,2}*A1)', 'SUM({1,2}*Data!A1)']);
+		expect(read((await saved()).bytes).formulas).toEqual(['SUM({1,2}*A1)', "SUM({1,2}*'Data'!A1)"]);
 		addSheet(book.data, 'Q1/Q2', 3, 3);
 		const { bytes, left } = await saved();
 		expect(read(bytes)).toEqual({ names: ['Data', 'Q1 Q2'], formulas: ['SUM({1,2}*A1)', undefined], value: 3 });
@@ -283,7 +283,7 @@ describe('what the program the file comes from can do and Wabi can’t', () => {
 		// The sheet it names is gone, and a new one is called the same.
 		const { book: gone, saved: third } = await open(cells);
 		const notes = newSheet(gone.data, 'Notes', by);
-		expect(read((await third()).bytes).formulas).toEqual(['SUM({1,2}*A1)', 'SUM({1,2}*Data!A1)']);
+		expect(read((await third()).bytes).formulas).toEqual(['SUM({1,2}*A1)', "SUM({1,2}*'Data'!A1)"]);
 		removeSheet(gone.data, notes, by);
 		newSheet(gone.data, 'Notes', by);
 		expect(read((await third()).bytes).formulas).toEqual(['SUM({1,2}*A1)', undefined]);
