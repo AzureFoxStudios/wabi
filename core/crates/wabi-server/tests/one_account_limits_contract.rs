@@ -65,6 +65,8 @@ async fn an_app_that_misses_a_message_has_to_connect_again() {
     let s = Server::start().await;
     let hall = room(&s, "hall", ChannelKind::Text).await;
     let mut slow = websocket(&s, s.anna).await;
+    slow.send(Message::Text(format!("42{}", json!(["join-channel", hall])).into())).await.unwrap();
+    next(&mut slow, "channel-messages").await;
     let (io, blacklist) = (s.state.socket_io().unwrap(), s.state.get_blacklist().await.unwrap());
     // More than the queue and what the system takes for a line that nobody reads.
     let text = "a".repeat(200_000);
