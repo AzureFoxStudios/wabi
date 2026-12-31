@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { aMoment, inBrowser, LinuxAppVideo, MadeUpStream } from '../../test/linuxAppVideo';
 import type { PictureSender as Sender, PictureSenderHost } from './pictureSender';
 import type { WabidbMediaEnvelope } from './pictureWire';
 import { STEPS, type PictureKind } from './pictureBrake';
@@ -50,7 +51,7 @@ beforeEach(() => {
 
 const open: Sender[] = [];
 /** `takes`: the line takes every piece at once. */
-async function sender(kind: PictureKind, { takes = true, full = true, tracks = [] as { kind: string; readyState: string; stop(): void }[] } = {}) {
+async function sender(kind: PictureKind, { takes = true, full = true, tracks = [] as { kind: string; readyState: string; stop(): void }[], stream = { getTracks: () => tracks } as unknown } = {}) {
 	const sent: WabidbMediaEnvelope[] = [], said: Partial<WabidbMediaEnvelope>[] = [];
 	const line = { takes };
 	const host: PictureSenderHost = {
@@ -60,7 +61,7 @@ async function sender(kind: PictureKind, { takes = true, full = true, tracks = [
 	};
 	const [step] = STEPS[kind], one = new PictureSender(kind, host, { step, kilobits: step.most });
 	open.push(one);
-	await one.start({ getTracks: () => tracks } as unknown as MediaStream);
+	await one.start(stream as MediaStream);
 	return {
 		one, sent, said, line,
 		/** So many ms go by; `moves`: there is something new to see all the time. */
@@ -190,3 +191,11 @@ test('a phone held upright keeps its shape, and a small picture is not blown up'
 	expect(upright.width * upright.height).toBeLessThanOrEqual(step.width * step.height * 1.02);
 	expect(sizeFor(step, 320, 240)).toEqual({ width: 320, height: 240 });
 });
+
+test('the hidden video that reads a screen gets its pictures in the Linux app too, and nobody hears the sound of that screen', () => inBrowser('the Linux app', async () => {
+	const video = new LinuxAppVideo(), create = document.createElement;
+	document.createElement = ((name: string) => (name === 'video' ? video : create.call(document, name))) as typeof create;
+	try { await sender('screen', { stream: new MadeUpStream('screen', 'microphone') }); } finally { document.createElement = create; }
+	await aMoment();
+	expect([video.players.map(({ awake }) => awake), video.heard]).toEqual([[true], false]);
+}));
