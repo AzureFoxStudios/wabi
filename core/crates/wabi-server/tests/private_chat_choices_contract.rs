@@ -244,7 +244,8 @@ async fn a_reopened_dm_holds_nothing_from_before_the_delete_on_any_way_in() {
         json!({"id": "no-time", "userId": user(s.ben), "text": "canary-old"}),
     ]);
     let (_, sync) = anna.ask("sync-newer", json!({"channelId": dm}), &["sync-newer-result", "sync-error"]).await;
-    assert_eq!(sync["messages"], json!([]), "{sync}");
+    assert_eq!(ids(&sync["messages"]), fresh, "{sync}");
+    clean("sync-newer", &sync);
     s.state.session_messages.write().await.clear();
 
     // REST lists.
@@ -545,6 +546,45 @@ async fn a_crash_between_the_steps_leaves_nothing_half_there() {
     assert_erased(&gone, &dm, &[old.message.clone()]).await;
     // Again: nothing to do, nothing breaks.
     conversation_erase::finish_pending(&gone.state).await;
+}
+
+/// A server whose database is from before the DM, with the newer files beside it: an
+/// older backup put back by half, for example.
+#[tokio::test]
+async fn a_database_that_does_not_know_a_dm_erases_only_what_both_deleted() {
+    let s = Server::start().await;
+    let older = s.after_a_crash().await;
+    let kept = s.dm(s.anna, s.ben).await;
+    let gone = s.dm(s.anna, s.outsider).await;
+    let mut files = Vec::new();
+    for dm in [&kept, &gone] {
+        files.push(s.upload(dm, s.anna, b"canary").await);
+        let note = json!({"content": r#"{"title":"T","text":"canary"}"#});
+        assert_eq!(s.call("POST", &format!("/conversation-notes/{dm}"), s.anna, note).await.0, StatusCode::OK);
+    }
+    let now = chrono::Utc::now().timestamp_micros();
+    s.state.conversation_hidden.delete_for(&kept, &[s.anna], now, &BTreeSet::new()).await.unwrap();
+    s.state.conversation_hidden.delete_for(&gone, &[s.anna, s.outsider], now, &BTreeSet::new()).await.unwrap();
+
+    // A version before had this in a file, and its database did not know of these two.
+    wabi_server::moved_files::write_old_files(&s.file("wabidb/wabi.sqlite3"), s.dir.path()).unwrap();
+    older.state.wdb.engine().change_tables(|tables| tables.clear_table("server_notes")).await.unwrap();
+    let wrong = s.with_database(&older.file("wabidb")).await;
+    assert!(wrong.state.wdb.get_channel(&kept).await.unwrap().is_none());
+    conversation_erase::finish_pending(&wrong.state).await;
+    let on_disk = |file: &str| std::path::Path::new(&wrong.state.config.uploads_dir).join(file).exists();
+    assert_eq!([on_disk(&files[0]), on_disk(&files[1])], [true, false]);
+    assert!(!wrong.state.upload_registry.is_revoked(&files[0]).await);
+    let notes = std::fs::read_to_string(wrong.file("conversation_notes.json")).unwrap();
+    assert!(notes.contains(&kept) && !notes.contains(&gone), "{notes}");
+    assert_erased(&wrong, &gone, &[]).await;
+
+    // The right database is there again: he has everything, and for her it is deleted.
+    let right = wrong.with_database(&s.file("wabidb")).await;
+    assert!(listed(&right, s.ben, &kept).await && !listed(&right, s.anna, &kept).await);
+    assert!(std::path::Path::new(&right.state.config.uploads_dir).join(&files[0]).exists());
+    assert!(!right.state.upload_registry.is_revoked(&files[0]).await);
+    assert_eq!(ids(&right.get(&format!("/conversation-notes/{kept}"), s.ben).await.1["notes"]).len(), 1);
 }
 
 #[tokio::test]
@@ -1136,4 +1176,24 @@ async fn a_guest_can_answer_a_member_it_shares_no_room_with() {
     call.enter(&s, s.guest).await;
     guest.emit("call-answer", json!({"callerId": user(s.anna), "targetUserId": user(s.anna)})).await;
     call.enter(&s, s.anna).await;
+}
+
+#[tokio::test]
+async fn a_deleted_dm_is_erased_when_many_of_its_files_are_named_elsewhere() {
+    let s = Server::start().await;
+    let (dm, other) = (s.dm(s.anna, s.ben).await, s.dm(s.anna, s.outsider).await);
+    let mut files = Vec::new();
+    for _ in 0..45 {
+        files.push(s.upload(&dm, s.anna, b"a file").await);
+    }
+    // 43 of them, more than one turn takes, stand in a note of another chat.
+    let text = json!({"title": "T", "text": files[..43].join(" ")}).to_string();
+    let (status, note) = s.call("POST", &format!("/conversation-notes/{other}"), s.anna, json!({"content": text})).await;
+    assert_eq!(status, StatusCode::OK, "{note}");
+    for person in [s.anna, s.ben] {
+        delete(&mut s.socket(person).await, &dm).await;
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(20), wabi_server::conversation_erase::finish_pending(&s.state)).await.expect("the erase goes on for ever");
+    let there: Vec<bool> = files.iter().map(|name| s.file("uploads").join(name).exists()).collect();
+    assert_eq!(there, (0..45).map(|n| n < 43).collect::<Vec<_>>());
 }

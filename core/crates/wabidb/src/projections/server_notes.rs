@@ -134,9 +134,12 @@ pub fn are_here(state: &ProjectionState, list: &str) -> Result<bool> {
 
 /// One document. `None`: there is none.
 pub fn get<T: DeserializeOwned>(state: &ProjectionState, list: &str, key: &str) -> Result<Option<T>> {
+    // First: a list that comes in between two looks would read as "there is none".
+    if !are_here(state, list)? {
+        return Err(not_here(list));
+    }
     match state.get(TABLE, &row_key(list, key))? {
         Some(note) if !key.is_empty() => serde_json::from_slice(&note).map(Some).map_err(|error| corrupt(list, error)),
-        None if !are_here(state, list)? => Err(not_here(list)),
         _ => Ok(None),
     }
 }

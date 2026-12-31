@@ -103,6 +103,9 @@ async fn a_refused_page_changes_nothing_else_of_the_profile() {
 #[tokio::test]
 async fn guests_have_no_page_and_read_only_those_of_people_they_share_a_room_with() {
     let s = Server::start().await;
+    // A new server takes no guests, and its first sweep would sign this one out.
+    let open = json!({ "auth_policy": { "mode": "open", "allowGuest": true } });
+    std::fs::write(s.dir.path().join("admin_policies.json"), open.to_string()).unwrap();
     let app = live(&s);
     let guest = s.state.wdb.create_user("Guest_visitor", None, "").await.unwrap();
     let room = s.room("lobby", ChannelKind::Text).await;

@@ -23,6 +23,12 @@ impl WdbAdapter {
         Ok((page.messages.into_iter().map(Message::from).collect(), page.has_more))
     }
 
+    /// When the last message of a room was made. `None`: the room is empty. A message that
+    /// nobody can read is on no page, and it is there all the same.
+    pub fn last_message_made(&self, channel_id: &str) -> Result<Option<i64>> {
+        MessagesProjection::last_made(self.engine.projection_state(), channel_id)
+    }
+
     /// The pinned messages of a room, oldest first, the newest hundred of them.
     pub async fn pinned_messages(&self, channel_id: &str) -> Result<Vec<Message>> {
         let found = MessagesProjection::pinned_messages(self.engine.projection_state(), channel_id, 100)?;
@@ -145,8 +151,11 @@ mod tests {
             .await
             .unwrap();
         let elsewhere = store.send_message(&other, user, "elsewhere", false, &[]).await.unwrap();
+        assert!(store.erase_oldest_messages(&room, user).await.unwrap(), "one is left");
+        assert_eq!(store.list_messages_typed(&room, 9).await.unwrap().len(), 1);
         store.clear_channel_messages(&room, user).await.unwrap();
         assert!(store.list_messages_typed(&room, 9).await.unwrap().is_empty());
+        assert!(!store.erase_oldest_messages(&room, user).await.unwrap());
         assert!(store.get_message_typed(&first).await.unwrap().unwrap().is_deleted);
         assert_eq!(store.list_messages_typed(&other, 9).await.unwrap()[0].message_id, elsewhere);
     }

@@ -124,7 +124,7 @@ A room that is deleted takes everything in it along, in the same way, in steps
 What a delete does not reach:
 
 - backups and copies that were made before,
-- `before-sqlite/`, for a week after the move from an older version,
+- `before-sqlite/`, until the server has run on ten different days since the move from an older version,
 - what the disk itself keeps: an SSD writes to new places and clears old ones later, and
   a file system with snapshots keeps the old state,
 - what other people have on their own devices.

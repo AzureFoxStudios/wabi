@@ -17,18 +17,20 @@
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { canFriendUser } from '$lib/friendshipRelation';
 	import { workspaceLink, openWorkspace, WorkspaceError, type Role, type Review } from './bridge';
+	import { Said, serverWords } from './serverWords';
 	import { ArtifactSession, download, editText, makePrivateCopy, type PrivateDraft } from './session';
-	import { describeAnchor, linkAnchor } from './anchors';
+	import { describeAnchor, linkAnchor, type Described } from './anchors';
+	import { askCounts, bytes, DOCUMENT_TEXT, SUGGESTED_WORDINGS, tooMany } from './textLimits';
 	import { setWorkspaceAddonEnabled } from './addonState';
 	import { compactStatus } from './officeStatus';
 	import { officeKeyAction, keyTarget } from './officeKeys';
 	import { shortcutsFor } from './officeShortcuts';
-	import { requestPersistence, savedPrivatelyMessage } from './persistentStorage';
+	import { requestPersistence } from './persistentStorage';
 	import { clearStageHeader, setStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { confirmAction } from '$lib/confirm';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { toast } from '$lib/toast';
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -46,6 +48,7 @@
 		onanchor,
 		oncopy,
 		beforeshare,
+		cause = null,
 		modes = null,
 		exports = [],
 		actions = [],
@@ -60,6 +63,8 @@
 		oncopy?: (copy: ArtifactSession) => void | Promise<void>;
 		/** Why this file can't be shared yet, in one sentence; null when nothing stands in the way. */
 		beforeshare?: () => Promise<string | null>;
+		/** What in this file its server refuses, when the tool knows it: one sentence that names the place. */
+		cause?: string | null;
 		/** The tool's mode segment for row A (Documents: Write | Read). */
 		modes?: OfficeHeaderModes | null;
 		/** Tool exports for the ⋯ Export group, each with its format truth as the hint. */
@@ -72,9 +77,9 @@
 
 	const sessionState = session.state;
 	const HEADER_OWNER = 'office-editor';
+	const KNOWN = new Set(['comment', 'suggestion', 'reply', 'open', 'resolved', 'accepted', 'rejected']);
 	const tool = $derived(session.record.kind === 'document' ? 'documents' : session.record.kind);
-	const toolName = $derived(tool === 'documents' ? 'Documents' : tool === 'sheets' ? 'Sheets' : 'Present');
-	const noun = $derived(tool === 'documents' ? 'document' : tool === 'sheets' ? 'spreadsheet' : 'presentation');
+	const toolName = $derived($_(`places.${tool}`));
 	/** "this spreadsheet", for the sentences about syncing. */
 	const file = $derived($_(`office.trouble.${session.record.kind}`));
 	const trouble = $derived($sessionState.trouble);
@@ -117,8 +122,16 @@
 		if (e === $sessionState.error) return '';
 		// What the browser throws when no answer comes.
 		if (e instanceof TypeError || e instanceof DOMException) { console.error('[office]', e); return $_('office.trouble.later.title'); }
-		return e instanceof Error ? e.message : String(e);
+		if (e instanceof WorkspaceError) return $_(serverWords(e), { values: { file } });
+		if (e instanceof Said) return e.message;
+		console.error('[office]', e);
+		return $_('office.trouble.failed');
 	}
+	/** What a comment or a link is about. The name somebody's selection had, or a word for its kind. */
+	const placeName = (place?: Described) => place?.label || $_(`office.reference.${place?.kind ?? 'old'}`);
+	const roleWord = (role: Role) => $_(role === 'owner' ? 'server_policy.role_owner' : `office.share.${role}`);
+	/** The server's word for what a comment is and how it stands; one this page doesn't know stays as it is. */
+	const word = (value: string, of: 'kind' | 'state') => (KNOWN.has(value) ? $_(`office.comments.${of}_${value}`) : value);
 	/** A passing confirmation: a toast, never a band that moves the editor. */
 	function note(message: string) {
 		toast(message, { tone: 'info', timeout: 7000 });
@@ -131,7 +144,7 @@
 	let root = $state<HTMLElement | null>(null);
 	let helpOpen = $state(false);
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-	const shortcutGroups = $derived(shortcutsFor(tool, isMac));
+	const shortcutGroups = $derived(shortcutsFor(tool, isMac, (key) => $_(key)));
 	async function saveNow() {
 		await run(async () => {
 			await session.flush();
@@ -142,7 +155,7 @@
 			} else {
 				// Saving is a deliberate action, so it is the moment to ask the browser to keep the file, and to say how that went.
 				const persistence = await requestPersistence();
-				if (alive) note(savedPrivatelyMessage(persistence));
+				if (alive) note($_(`office.state.${persistence}`));
 			}
 		});
 	}
@@ -177,33 +190,34 @@
 	async function share() {
 		if (!session.record.meta) {
 			const obstacle = await beforeshare?.();
-			if (obstacle) throw new Error(obstacle);
+			if (obstacle) throw new Said(obstacle);
 		}
 		try { await session.publish(mode); }
 		catch (e) {
 			if (session.record.meta || !(e instanceof WorkspaceError) || ![400, 413, 422].includes(e.status)) throw e;
 			console.error('[office] sharing refused', e);
-			throw new Error($_('office.trouble.refused.title', { values: { file } }));
+			throw new Said($_('office.trouble.refused.title', { values: { file } }));
 		}
 		await session.access(grants, channelId || null, channelRole, mode, accessRevision || session.record.meta!.accessRevision);
 		if (alive) shareOpen = false;
 	}
 	async function freezeLiveEditing() {
-		if (session.record.meta?.role !== 'owner' || session.record.meta.mode !== 'live') throw new Error('Only the owner can freeze a collaborative document.');
+		if (session.record.meta?.role !== 'owner' || session.record.meta.mode !== 'live') throw new Said($_('office.freeze.only_owner'));
 		const freeze = await confirmAction({
-			title: 'Freeze live editing?',
-			body: 'Existing shared content and access will remain. Later edits stay private until you explicitly publish or resume collaboration.',
-			confirm: 'Freeze live editing'
+			title: $_('office.freeze.title'),
+			body: $_('office.freeze.body'),
+			confirm: $_('office.menu.freeze'),
+			cancel: $_('common.cancel')
 		});
 		if (!freeze) return;
 		await session.sync();
 		if (!alive || !session.scope.isCurrent()) return;
 		const meta = session.record.meta;
-		if (!meta || meta.role !== 'owner' || meta.mode !== 'live') throw new Error('Sharing changed. Review the current document before freezing.');
+		if (!meta || meta.role !== 'owner' || meta.mode !== 'live') throw new Said($_('office.freeze.changed'));
 		// Preserve the current grants and compare the ACL revision. The server increments the
 		// mode generation, rejecting late old-generation writes.
 		await session.access(meta.grants || {}, meta.channelId || null, meta.channelRole, 'snapshot', meta.accessRevision);
-		if (alive) note('Live editing is frozen. Shared content and access are retained; subsequent edits remain private until explicitly published.');
+		if (alive) note($_('office.freeze.done'));
 	}
 	function addRecipient() {
 		if (!/^[1-9]\d*$/.test(recipient)) return;
@@ -211,12 +225,12 @@
 		recipient = '';
 	}
 	function recipientName(id: string) {
-		return $serverMembers.find((user) => String(user.dbUserId) === id)?.username || 'Someone no longer on this server';
+		return $serverMembers.find((user) => String(user.dbUserId) === id)?.username || $_('office.frame.no_longer_here');
 	}
 	function stageReview() {
 		try {
 			session.stageDraft(draftId, { kind: 'review', text: comment, context: { proposal, suggestion, suggestionBase, reviewId, anchor: reviewAnchor, parentId: replyTo }, updatedAt: Date.now() });
-		} catch (e) { error = e instanceof Error ? e.message : String(e); }
+		} catch (e) { error = say(e); }
 	}
 	function changeComment(value: string) {
 		if (!comment && !proposal && !replyTo) reviewAnchor = selectionAnchor;
@@ -236,6 +250,11 @@
 		comment = ''; proposal = ''; suggestion = false; reviewAnchor = null; replyTo = null;
 	}
 	async function addReview() {
+		if (suggestion && bytes(proposal) > DOCUMENT_TEXT) {
+			const over = tooMany(proposal, DOCUMENT_TEXT, await askCounts(session.scope));
+			if (over) throw new Said($_('office.limits.wording', { values: { over } }));
+		}
+		if (suggestion && $sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings'));
 		await session.flush();
 		await session.review({ action: 'add', id: reviewId, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: suggestionBase } : {}) });
 		session.stageDraft(draftId, null);
@@ -243,7 +262,7 @@
 		if (alive) resetComposer();
 	}
 	function restoreReview(id: string, draft: PrivateDraft) {
-		if (comment || proposal) { error = 'Submit or clear the current composer first. Both saved drafts are retained.'; return; }
+		if (comment || proposal) { error = $_('office.drafts.one_at_a_time'); return; }
 		draftId = id;
 		comment = draft.text;
 		proposal = typeof draft.context.proposal === 'string' ? draft.context.proposal : '';
@@ -256,7 +275,7 @@
 		recoveryOpen = false;
 	}
 	function reply(item: Review) {
-		if (comment || proposal) { error = 'Submit or clear the current draft before replying.'; return; }
+		if (comment || proposal) { error = $_('office.drafts.before_reply'); return; }
 		replyTo = item.id;
 		reviewAnchor = item.anchor;
 		reviewOpen = true;
@@ -280,12 +299,12 @@
 	}
 	async function copyLink() {
 		await navigator.clipboard.writeText(workspaceLink(session.scope.server, session.id, session.record.kind));
-		if (alive) note('Link copied. It opens only for people who already have access.');
+		if (alive) note($_('office.menu.link_copied'));
 	}
 	async function copyReference() {
-		if (!session.record.meta) throw new Error('Share the document before copying an access-controlled reference.');
+		if (!session.record.meta) throw new Said($_('office.share.before_link'));
 		await navigator.clipboard.writeText(workspaceLink(session.scope.server, session.id, session.record.kind, linkAnchor(selectionAnchor)));
-		if (alive) note('Reference copied. It grants no additional access and contains no selected text.');
+		if (alive) note($_('office.menu.selection_copied'));
 	}
 	function exportOriginal() {
 		const original = session.record.original;
@@ -294,9 +313,10 @@
 	async function turnOffTool() {
 		if (tool !== 'sheets' && tool !== 'present') return;
 		const off = await confirmAction({
-			title: `Turn off ${toolName} on this device?`,
-			body: `Your ${noun === 'spreadsheet' ? 'spreadsheets' : 'presentations'} stay on this device and nothing is shared or deleted. Its editor stops loading until you turn it on again.`,
-			confirm: `Turn off ${toolName}`
+			title: $_('office.off.title', { values: { tool: toolName } }),
+			body: $_('office.off.body', { values: { tool: toolName } }),
+			confirm: $_('office.off.confirm', { values: { tool: toolName } }),
+			cancel: $_('common.cancel')
 		});
 		if (!off) return;
 		await session.flush();
@@ -315,9 +335,9 @@
 		const meta = $sessionState.meta;
 		const items: MenuEntry[] = [
 			// On a phone Share… steps out of row A too (the title keeps its room): it is the first row here.
-			...($isMobile && isOwner ? [{ id: 'share', label: 'Share…', icon: 'share', disabled: busy, onSelect: showSharing } satisfies MenuEntry] : []),
+			...($isMobile && isOwner ? [{ id: 'share', label: $_('office.editor.share'), icon: 'share', disabled: busy, onSelect: showSharing } satisfies MenuEntry] : []),
 			// On a phone the crumb steps out of row A for the title; the library is reachable here.
-			...($isMobile ? [{ id: 'library', label: `${toolName} library`, icon: 'arrowLeft', onSelect: () => void run(async () => { await session.flush(); if (alive) await onlibrary(); }) } satisfies MenuEntry] : []),
+			...($isMobile ? [{ id: 'library', label: $_('office.frame.tool_library', { values: { tool: toolName } }), icon: 'arrowLeft', onSelect: () => void run(async () => { await session.flush(); if (alive) await onlibrary(); }) } satisfies MenuEntry] : []),
 			// …and so do the tool's modes (Write | Read), as radio rows.
 			...($isMobile && modes
 				? [
@@ -326,60 +346,61 @@
 					]
 				: []),
 			...tools,
-			{ id: 'k-export', type: 'kicker', label: 'Export' },
+			{ id: 'k-export', type: 'kicker', label: $_('office.editor.export') },
 			...exports,
-			{ id: 'backup', label: 'Backup (.wabi.json)', icon: 'download', hint: 'Everything here, private drafts included', onSelect: backup },
-			...(session.record.original ? [{ id: 'original', label: 'Original file', icon: 'file', hint: session.record.original.name, keepCase: true, onSelect: exportOriginal } satisfies MenuEntry] : []),
+			{ id: 'backup', label: $_('office.menu.backup'), icon: 'download', hint: $_('office.menu.backup_hint'), onSelect: backup },
+			...(session.record.original ? [{ id: 'original', label: $_('office.editor.original_file'), icon: 'file', hint: session.record.original.name, keepCase: true, onSelect: exportOriginal } satisfies MenuEntry] : []),
 			{ id: 'sep-1', type: 'separator', label: '' },
-			{ id: 'copy', label: 'Make private copy', icon: 'copy', disabled: busy, onSelect: () => void run(privateCopy) }
+			{ id: 'copy', label: $_('office.editor.make_private_copy'), icon: 'copy', disabled: busy, onSelect: () => void run(privateCopy) }
 		];
 		if (meta) {
-			items.push({ id: 'link', label: 'Copy link', icon: 'link', hint: 'Opens only with access', onSelect: () => void run(copyLink) });
+			items.push({ id: 'link', label: $_('office.menu.copy_link'), icon: 'link', hint: $_('office.menu.copy_link_hint'), onSelect: () => void run(copyLink) });
 			if (selectionAnchor) {
 				items.push(
-					{ id: 'comment-sel', label: 'Comment on selection', icon: 'chat', hint: selectedReference.label, onSelect: commentOnSelection },
-					{ id: 'link-sel', label: 'Copy selection link', icon: 'link', onSelect: () => void run(copyReference) }
+					{ id: 'comment-sel', label: $_('office.menu.comment_selection'), icon: 'chat', hint: placeName(selectedReference), onSelect: commentOnSelection },
+					{ id: 'link-sel', label: $_('office.menu.copy_selection_link'), icon: 'link', onSelect: () => void run(copyReference) }
 				);
 			}
 			if (meta.role === 'owner') {
-				if (meta.mode === 'live') items.push({ id: 'freeze', label: 'Freeze live editing', icon: 'lock', disabled: busy, onSelect: () => void run(freezeLiveEditing) });
-				else items.push({ id: 'resume', label: 'Resume collaboration…', icon: 'users', disabled: busy, onSelect: () => { showSharing(); mode = 'live'; } });
+				if (meta.mode === 'live') items.push({ id: 'freeze', label: $_('office.menu.freeze'), icon: 'lock', disabled: busy, onSelect: () => void run(freezeLiveEditing) });
+				else items.push({ id: 'resume', label: $_('office.menu.resume'), icon: 'users', disabled: busy, onSelect: () => { showSharing(); mode = 'live'; } });
 			}
 		}
-		if (draftCount) items.push({ id: 'drafts', label: `Private drafts (${draftCount})`, icon: 'history', onSelect: () => { recoveryOpen = !recoveryOpen; } });
+		if (draftCount) items.push({ id: 'drafts', label: $_('office.editor.private_drafts', { values: { count: draftCount } }), icon: 'history', onSelect: () => { recoveryOpen = !recoveryOpen; } });
 		items.push(
-			{ id: 'discuss', label: 'Discuss in chat…', icon: 'chat', disabled: busy || !meta, hint: meta ? undefined : 'Share it first', onSelect: () => handoff?.showDiscussion() },
-			{ id: 'task', label: 'Create private task', icon: 'calendarCheck', disabled: busy || !meta, hint: meta ? undefined : 'Share it first', onSelect: () => void handoff?.createTask() },
+			{ id: 'discuss', label: $_('office.editor.discuss_in_chat'), icon: 'chat', disabled: busy || !meta, hint: meta ? undefined : $_('office.menu.share_first'), onSelect: () => handoff?.showDiscussion() },
+			{ id: 'task', label: $_('office.editor.create_private_task'), icon: 'calendarCheck', disabled: busy || !meta, hint: meta ? undefined : $_('office.menu.share_first'), onSelect: () => void handoff?.createTask() },
 			{ id: 'sep-2', type: 'separator', label: '' },
-			{ id: 'undo', label: 'Undo', icon: 'undo', shortcut: 'Ctrl Z', disabled: !editable || busy, onSelect: () => { session.undo.undo(); } },
-			{ id: 'redo', label: 'Redo', icon: 'redo', shortcut: 'Ctrl Shift Z', disabled: !editable || busy, onSelect: () => { session.undo.redo(); } },
-			{ id: 'shortcuts', label: 'Keyboard shortcuts', icon: 'info', shortcut: 'Ctrl /', onSelect: () => { helpOpen = true; } }
+			{ id: 'undo', label: $_('office.menu.undo'), icon: 'undo', shortcut: 'Ctrl Z', disabled: !editable || busy, onSelect: () => { session.undo.undo(); } },
+			{ id: 'redo', label: $_('office.menu.redo'), icon: 'redo', shortcut: 'Ctrl Shift Z', disabled: !editable || busy, onSelect: () => { session.undo.redo(); } },
+			{ id: 'shortcuts', label: $_('office.menu.shortcuts'), icon: 'info', shortcut: 'Ctrl /', onSelect: () => { helpOpen = true; } }
 		);
 		if (tool === 'sheets' || tool === 'present' || isAdmin) items.push({ id: 'sep-3', type: 'separator', label: '' });
-		if (tool === 'sheets' || tool === 'present') items.push({ id: 'off', label: `Turn off ${toolName} on this device…`, icon: 'eyeOff', onSelect: () => void run(turnOffTool) });
-		if (isAdmin) items.push({ id: 'server', label: 'Server sharing settings', icon: 'gear', hint: 'Admins', onSelect: openServerSettings });
+		if (tool === 'sheets' || tool === 'present') items.push({ id: 'off', label: $_('office.editor.turn_off', { values: { tool: toolName } }), icon: 'eyeOff', onSelect: () => void run(turnOffTool) });
+		if (isAdmin) items.push({ id: 'server', label: $_('office.editor.server_sharing_settings'), icon: 'gear', hint: $_('office.menu.admins'), onSelect: openServerSettings });
 		return items;
 	});
 
 	const headerActions = $derived.by((): StageHeaderAction[] => {
 		const meta = $sessionState.meta;
 		const list: StageHeaderAction[] = [];
-		if (meta) list.push({ id: 'review', label: openReviews ? `Review, ${openReviews} open` : 'Review', icon: 'chat', iconOnly: true, pressed: reviewOpen, onSelect: () => { reviewOpen = !reviewOpen; } });
+		if (meta) list.push({ id: 'review', label: openReviews ? $_('office.menu.review_open', { values: { count: openReviews } }) : $_('office.menu.review'), icon: 'chat', iconOnly: true, pressed: reviewOpen, onSelect: () => { reviewOpen = !reviewOpen; } });
 		if (meta?.mode === 'snapshot' && meta.role === 'owner') list.push({ id: 'publish', label: $_('office.saved.publish'), icon: 'upload', variant: 'default', disabled: busy, onSelect: () => void run(() => session.sync(true)) });
 		list.push(...actions);
 		// Taking a copy away is one click, not a trip into ⋯: the tool's first export is its headline format
 		// (XLSX, Markdown, PPTX). On a phone it stays in ⋯ > Export, so the title keeps its room.
 		const headline = exports.find((entry) => !entry.disabled && typeof entry.onSelect === 'function' && entry.type !== 'separator' && entry.type !== 'kicker');
-		if (headline && !$isMobile) list.push({ id: 'download', label: `Download a copy (${headline.label})`, icon: 'download', iconOnly: true, disabled: busy, onSelect: () => { headline.onSelect?.(); } });
+		if (headline && !$isMobile) list.push({ id: 'download', label: $_('office.menu.download_copy', { values: { kind: headline.label } }), icon: 'download', iconOnly: true, disabled: busy, onSelect: () => { headline.onSelect?.(); } });
 		// On a phone Share… is the first row of ⋯ instead, so the title keeps its room.
-		if (isOwner && !$isMobile) list.push({ id: 'share', label: 'Share…', icon: 'share', variant: 'default', folds: true, disabled: busy, onSelect: showSharing });
-		list.push({ id: 'more', label: `${toolName} options`, icon: 'more', iconOnly: true, onSelect: (anchor) => { moreAnchor = anchor; moreOpen = !moreOpen; } });
+		if (isOwner && !$isMobile) list.push({ id: 'share', label: $_('office.editor.share'), icon: 'share', variant: 'default', folds: true, disabled: busy, onSelect: showSharing });
+		list.push({ id: 'more', label: $_('office.frame.tool_options', { values: { tool: toolName } }), icon: 'more', iconOnly: true, onSelect: (anchor) => { moreAnchor = anchor; moreOpen = !moreOpen; } });
 		return list;
 	});
 
 	// When the session's words last changed: "Saved 09:41" names the save, not the render.
 	let statusAt = $state(new Date());
 	let lastStatus = '';
+	const status = (where?: 'device' | 'server') => { const { key, time } = compactStatus($sessionState.status, statusAt, where, $dateLocale); return key ? $_(key, { values: { time } }) : $sessionState.status; };
 	$effect(() => {
 		const status = $sessionState.status;
 		if (status !== lastStatus) { lastStatus = status; statusAt = new Date(); }
@@ -398,8 +419,8 @@
 				ontitle: (value: string) => editText(session.doc.getText('title'), value, session.origin),
 				onlibrary: () => void run(async () => { await session.flush(); if (alive) await onlibrary(); }),
 				shared: meta ? { role: meta.role, mode: meta.mode } : null,
-				status: compactStatus($sessionState.status, statusAt, meta ? 'server' : 'device'),
-				selection: selectionAnchor ? selectedReference.label : null,
+				status: status(meta ? 'server' : 'device'),
+				selection: selectionAnchor ? placeName(selectedReference) : null,
 				modes
 			},
 			actions: headerActions
@@ -413,10 +434,10 @@
 </script>
 
 <svelte:window onkeydown={onOfficeKey} />
-<section class="wabi-workspace" aria-label={`${toolName} editor`} bind:this={root}>
+<section class="wabi-workspace" aria-label={$_('office.frame.tool_editor', { values: { tool: toolName } })} bind:this={root}>
 	{#if error || trouble}
 		<Notice class="workspace-notice" tone={!error && trouble === 'later' ? 'warn' : 'danger'} title={error || troubleTitle} error={error ? undefined : $sessionState.error}
-			text={error ? $_('office.trouble.kept') : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
+			text={error ? $_('office.trouble.kept') : trouble === 'refused' && cause ? cause : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
 			{#snippet actions()}
 				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>{$_('common.retry')}</button>
 				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>{$_('office.trouble.export')}</button>
@@ -430,79 +451,79 @@
 		</Notice>
 	{/if}
 	{#if recoveryOpen}
-		<section class="workspace-recovery" aria-label="Private draft recovery">
+		<section class="workspace-recovery" aria-label={$_('office.drafts.region')}>
 			<div class="workspace-recovery__head">
-				<h2 class="workspace-recovery__title">Unsubmitted work on this device</h2>
-				<button type="button" class="w-ibtn w-ibtn--sm" aria-label="Close recovery" onclick={() => (recoveryOpen = false)}><Icon name="x" /></button>
+				<h2 class="workspace-recovery__title">{$_('office.drafts.title')}</h2>
+				<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.drafts.close')} onclick={() => (recoveryOpen = false)}><Icon name="x" /></button>
 			</div>
-			<p class="workspace-recovery__text">These buffers are private. Restoring one does not publish it.</p>
+			<p class="workspace-recovery__text">{$_('office.drafts.text')}</p>
 			{#each stagedReviews as [id, draft] (id)}
 				<div class="workspace-recovery__row">
-					<span class="workspace-recovery__draft">{draft.text.slice(0, 140) || 'Unsubmitted suggestion'}</span>
-					<button type="button" class="w-btn w-btn--sm" onclick={() => restoreReview(id, draft)}>Restore review</button>
+					<span class="workspace-recovery__draft">{draft.text.slice(0, 140) || $_('office.drafts.wording')}</span>
+					<button type="button" class="w-btn w-btn--sm" onclick={() => restoreReview(id, draft)}>{$_('office.drafts.restore')}</button>
 				</div>
 			{/each}
 			{#if Object.values($sessionState.drafts).some((draft) => draft.kind === 'cell')}
-				<p class="workspace-recovery__text">Cell drafts can be restored from the spreadsheet’s recovery controls. Export backup retains every buffer.</p>
+				<p class="workspace-recovery__text">{$_('office.drafts.cells')}</p>
 			{/if}
-			<div class="workspace-recovery__foot"><button type="button" class="w-btn w-btn--sm" onclick={backup}>Export all recovery data</button></div>
+			<div class="workspace-recovery__foot"><button type="button" class="w-btn w-btn--sm" onclick={backup}>{$_('office.drafts.export')}</button></div>
 		</section>
 	{/if}
 	<div class="workspace-body">
 		<main class="workspace-content">{@render children()}</main>
 		{#if reviewOpen}
-			<aside class="workspace-reviews" aria-label="Comments">
+			<aside class="workspace-reviews" aria-label={$_('office.comments.title')}>
 				<div class="workspace-reviews__head">
-					<h2 class="workspace-reviews__title">Comments</h2>
-					<button type="button" class="w-ibtn w-ibtn--sm" aria-label="Close comments" onclick={() => (reviewOpen = false)}><Icon name="x" /></button>
+					<h2 class="workspace-reviews__title">{$_('office.comments.title')}</h2>
+					<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.comments.close')} onclick={() => (reviewOpen = false)}><Icon name="x" /></button>
 				</div>
 				{#if $sessionState.meta?.role !== 'viewer'}
 					<div class="workspace-reviews__composer">
 						{#if replyTo}
-							<p class="workspace-reviews__context">Reply to {recipientName(String($sessionState.reviews.find((item) => item.id === replyTo)?.authorUserId || ''))}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => { replyTo = null; stageReview(); }}>New thread instead</button></p>
+							<p class="workspace-reviews__context">{$_('office.comments.reply_to', { values: { name: recipientName(String($sessionState.reviews.find((item) => item.id === replyTo)?.authorUserId || '')) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => { replyTo = null; stageReview(); }}>{$_('office.comments.new_thread')}</button></p>
 						{/if}
 						{#if reviewAnchor}
-							<p class="workspace-reviews__context">On {describeAnchor(session.doc, reviewAnchor).label}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!!replyTo} onclick={() => { reviewAnchor = null; stageReview(); }}>Use whole {noun}</button></p>
+							<p class="workspace-reviews__context">{$_('office.comments.on', { values: { place: placeName(describeAnchor(session.doc, reviewAnchor)) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!!replyTo} onclick={() => { reviewAnchor = null; stageReview(); }}>{$_('office.comments.whole')}</button></p>
 						{/if}
-						<textarea class="w-field workspace-reviews__field" aria-label="Review comment" value={comment} oninput={(event) => changeComment(event.currentTarget.value)} maxlength="8192" placeholder={`Discuss this ${noun}…`}></textarea>
+						<textarea class="w-field workspace-reviews__field" aria-label={$_('office.comments.field')} value={comment} oninput={(event) => changeComment(event.currentTarget.value)} maxlength="8192" placeholder={$_('office.comments.placeholder')}></textarea>
 						{#if session.record.kind === 'document'}
-							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={suggestion} onclick={prepareSuggestion}>{suggestion ? 'Cancel suggestion' : 'Suggest wording'}</button>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={suggestion} onclick={prepareSuggestion}>{suggestion ? $_('office.comments.no_suggestion') : $_('office.comments.suggest')}</button>
 						{/if}
 						{#if suggestion}
-							<p class="workspace-reviews__hint">The proposed text stays separate. Applying it requires an unchanged source or a new review.</p>
-							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label="Proposed document text" value={proposal} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
+							<p class="workspace-reviews__hint">{$_('office.comments.suggest_hint')}</p>
+							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
-								<span class="workspace-reviews__hint">Saved privately until submitted.</span>
-								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(clearComposer)}>Discard draft</button>
+								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
+								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(clearComposer)}>{$_('office.comments.discard')}</button>
 							{/if}
-							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || (!comment.trim() && !suggestion)} onclick={() => run(addReview)}>Comment</button>
+							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || (!comment.trim() && !suggestion)} onclick={() => run(addReview)}>{$_('office.comments.send')}</button>
 						</div>
 					</div>
 				{/if}
 				{#each $sessionState.reviews as item (item.id)}
 					<article class="workspace-review">
-						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta"> · {item.kind} · {item.state}{item.parentId ? ' · reply' : ''}</span></p>
+						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta"> · {word(item.parentId ? 'reply' : item.kind, 'kind')} · {word(item.state, 'state')}</span></p>
 						{#if item.anchor}
-							<button type="button" class="workspace-review__anchor" disabled={!onanchor || references[item.id]?.missing} onclick={() => onanchor?.(item.anchor!)}>{references[item.id]?.label || 'Reference'}{references[item.id]?.missing ? ' — content removed' : ''}</button>
+							<button type="button" class="workspace-review__anchor" disabled={!onanchor || references[item.id]?.missing} onclick={() => onanchor?.(item.anchor!)}>{references[item.id]?.missing ? $_('office.comments.removed', { values: { place: placeName(references[item.id]) } }) : placeName(references[item.id])}</button>
 							{#if references[item.id]?.quote}<blockquote class="workspace-review__quote">{references[item.id].quote}</blockquote>{/if}
 						{/if}
 						<p class="workspace-review__body">{item.body}</p>
-						{#if item.proposal !== null}<details class="workspace-review__proposal"><summary>Proposed wording</summary><pre>{item.proposal}</pre></details>{/if}
+						{#if item.proposal !== null}<details class="workspace-review__proposal"><summary>{$_('office.comments.proposed')}</summary><pre>{item.proposal}</pre></details>{/if}
 						<div class="workspace-review__actions">
-							{#if $sessionState.meta?.role !== 'viewer'}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => reply(item)}>Reply</button>{/if}
+							{#if $sessionState.meta?.role !== 'viewer'}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => reply(item)}>{$_('office.comments.reply')}</button>{/if}
 							{#if editable}
 								{#if item.kind === 'suggestion' && item.state === 'open'}
-									<button type="button" class="w-btn w-btn--sm" disabled={busy || $sessionState.meta?.mode !== 'live'} onclick={() => run(() => session.review({ action: 'accept', id: item.id }))}>Apply</button>
-									<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => session.review({ action: 'reject', id: item.id }))}>Reject</button>
+									<button type="button" class="w-btn w-btn--sm" disabled={busy || $sessionState.meta?.mode !== 'live'} onclick={() => run(() => session.review({ action: 'accept', id: item.id }))}>{$_('office.comments.apply')}</button>
+									<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => session.review({ action: 'reject', id: item.id }))}>{$_('office.comments.reject')}</button>
 								{/if}
-								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => session.review({ action: item.state === 'resolved' ? 'reopen' : 'resolve', id: item.id }))}>{item.state === 'resolved' ? 'Reopen' : 'Resolve'}</button>
+								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => session.review({ action: item.state === 'resolved' ? 'reopen' : 'resolve', id: item.id }))}>{item.state === 'resolved' ? $_('office.comments.reopen') : $_('office.comments.resolve')}</button>
 							{/if}
 						</div>
 					</article>
 				{:else}
-					<p class="workspace-reviews__empty">No comments yet.</p>
+					<p class="workspace-reviews__empty">{$_('office.comments.empty')}</p>
 				{/each}
 			</aside>
 		{/if}
@@ -512,10 +533,10 @@
 <ArtifactHandoff bind:this={handoff} {session} anchor={selectionAnchor} />
 
 {#if moreAnchor}
-	<Menu items={menuItems} label={`${toolName} options`} anchor={moreAnchor} bind:open={moreOpen} align="end" heading={title} subheading={`${$sessionState.meta ? `Shared · ${$sessionState.meta.role}. Server-readable.` : 'Private · this device.'} ${compactStatus($sessionState.status, statusAt)}`} />
+	<Menu items={menuItems} label={$_('office.frame.tool_options', { values: { tool: toolName } })} anchor={moreAnchor} bind:open={moreOpen} align="end" heading={title} subheading={[...($isMobile && $sessionState.meta ? [$_('maturity.preview')] : []), $sessionState.meta ? $_('office.frame.shared_as', { values: { role: roleWord($sessionState.meta.role) } }) : $_('office.frame.private_here'), ...($sessionState.meta ? [$_('privacy.state.server_readable')] : []), status()].join(' · ')} />
 {/if}
 
-<BaseModal isOpen={helpOpen} onClose={() => { helpOpen = false; }} size="md" padded title="Keyboard shortcuts" ariaLabel="Keyboard shortcuts">
+<BaseModal isOpen={helpOpen} onClose={() => { helpOpen = false; }} size="md" padded title={$_('office.menu.shortcuts')} ariaLabel={$_('office.menu.shortcuts')}>
 	<div class="workspace-keys">
 		{#each shortcutGroups as group (group.title)}
 			<section>
@@ -525,54 +546,54 @@
 				</dl>
 			</section>
 		{/each}
-		<p class="workspace-keys__more"><button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={openKeyboardSettings}>Every Wabi shortcut, in Settings…</button></p>
+		<p class="workspace-keys__more"><button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={openKeyboardSettings}>{$_('office.menu.every_shortcut')}</button></p>
 	</div>
 </BaseModal>
 
-<BaseModal isOpen={shareOpen} onClose={() => { if (!busy) shareOpen = false; }} size="md" padded title={`Share ${title}`} ariaLabel="Document sharing">
+<BaseModal isOpen={shareOpen} onClose={() => { if (!busy) shareOpen = false; }} size="md" padded title={$_('office.share.title', { values: { name: title } })} ariaLabel={$_('office.share.dialog')}>
 	<form class="workspace-share" id="workspace-share-form" onsubmit={(event) => { event.preventDefault(); void run(share); }}>
-		<p class="workspace-share__truth"><Icon name="lockOpen" size={16} /><span>Publishes to <strong>{serverHost}</strong>. The server operator can read this document. No public link is created.</span></p>
+		<p class="workspace-share__truth"><Icon name="lockOpen" size={16} /><span>{$_('office.share.truth', { values: { host: serverHost } })}</span></p>
 
 		<div class="workspace-share__field">
-			<span class="w-label" id="share-mode-label">Working mode</span>
-			<Segmented class="workspace-share__modes" labelledby="share-mode-label" options={[{ value: 'live', label: 'Collaborative' }, { value: 'snapshot', label: 'Snapshot' }]} bind:value={mode} />
-			<p class="workspace-share__hint">{mode === 'live' ? 'Edits sync for everyone with access.' : 'Revisions publish only when you choose.'}</p>
+			<span class="w-label" id="share-mode-label">{$_('office.share.mode')}</span>
+			<Segmented class="workspace-share__modes" labelledby="share-mode-label" options={[{ value: 'live', label: $_('office.library.live') }, { value: 'snapshot', label: $_('office.library.snapshot') }]} bind:value={mode} />
+			<p class="workspace-share__hint">{$_(`office.frame.${mode}_hint`)}</p>
 		</div>
 
 		<div class="workspace-share__field">
-			<span class="w-label">Add people by name</span>
+			<span class="w-label">{$_('office.share.add_people')}</span>
 			<div class="workspace-share__add">
-				<label class="w-field workspace-share__person"><select aria-label="Person" bind:value={recipient}><option value="">Choose a person</option>{#each people as user (user.dbUserId)}<option value={String(user.dbUserId)}>{user.username}</option>{/each}</select><Icon name="chevDown" /></label>
-				<label class="w-field workspace-share__role"><select aria-label="Recipient permission" bind:value={recipientRole}><option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="editor">Editor</option></select><Icon name="chevDown" /></label>
-				<button type="button" class="w-btn" disabled={!recipient} onclick={addRecipient}>Add person</button>
+				<label class="w-field workspace-share__person"><select aria-label={$_('office.share.person')} bind:value={recipient}><option value="">{$_('office.share.choose_person')}</option>{#each people as user (user.dbUserId)}<option value={String(user.dbUserId)}>{user.username}</option>{/each}</select><Icon name="chevDown" /></label>
+				<label class="w-field workspace-share__role"><select aria-label={$_('office.share.person_may')} bind:value={recipientRole}>{#each ['viewer', 'commenter', 'editor'] as const as one (one)}<option value={one}>{roleWord(one)}</option>{/each}</select><Icon name="chevDown" /></label>
+				<button type="button" class="w-btn" disabled={!recipient} onclick={addRecipient}>{$_('office.share.add_person')}</button>
 			</div>
 		</div>
 
 		{#if Object.keys(grants).length}
-			<ul class="workspace-share__people" aria-label="People with access">
+			<ul class="workspace-share__people" aria-label={$_('office.share.with_access')}>
 				{#each Object.entries(grants) as [id, role] (id)}
 					<li class="workspace-share__grant">
 						<span class="workspace-share__name">{recipientName(id)}</span>
-						<label class="w-field workspace-share__role"><select aria-label={`Permission for ${recipientName(id)}`} value={role} onchange={(event) => (grants = { ...grants, [id]: event.currentTarget.value as Role })}><option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="editor">Editor</option></select><Icon name="chevDown" /></label>
-						<button type="button" class="w-ibtn w-ibtn--sm" aria-label={`Remove access for ${recipientName(id)}`} onclick={() => { const next = { ...grants }; delete next[id]; grants = next; }}><Icon name="x" /></button>
+						<label class="w-field workspace-share__role"><select aria-label={$_('office.share.may', { values: { name: recipientName(id) } })} value={role} onchange={(event) => (grants = { ...grants, [id]: event.currentTarget.value as Role })}>{#each ['viewer', 'commenter', 'editor'] as const as one (one)}<option value={one}>{roleWord(one)}</option>{/each}</select><Icon name="chevDown" /></label>
+						<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.share.remove', { values: { name: recipientName(id) } })} onclick={() => { const next = { ...grants }; delete next[id]; grants = next; }}><Icon name="x" /></button>
 					</li>
 				{/each}
 			</ul>
 		{/if}
 
 		<div class="workspace-share__field">
-			<span class="w-label">Or share with a channel</span>
+			<span class="w-label">{$_('office.share.or_channel')}</span>
 			<div class="workspace-share__add">
-				<label class="w-field workspace-share__person"><select aria-label="Sharing channel" bind:value={channelId}><option value="">No channel</option>{#each $channels as channel (channel.id)}<option value={channel.id}>{channel.name}</option>{/each}</select><Icon name="chevDown" /></label>
-				{#if channelId}<label class="w-field workspace-share__role"><select aria-label="Channel permission" bind:value={channelRole}><option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="editor">Editor</option></select><Icon name="chevDown" /></label>{/if}
+				<label class="w-field workspace-share__person"><select aria-label={$_('office.share.channel')} bind:value={channelId}><option value="">{$_('office.share.no_channel')}</option>{#each $channels as channel (channel.id)}<option value={channel.id}>{channel.name}</option>{/each}</select><Icon name="chevDown" /></label>
+				{#if channelId}<label class="w-field workspace-share__role"><select aria-label={$_('office.share.channel_may')} bind:value={channelRole}>{#each ['viewer', 'commenter', 'editor'] as const as one (one)}<option value={one}>{roleWord(one)}</option>{/each}</select><Icon name="chevDown" /></label>{/if}
 			</div>
-			{#if channelId}<p class="workspace-share__hint">Private conversation channels are not supported for server-readable files.</p>{/if}
+			{#if channelId}<p class="workspace-share__hint">{$_('office.share.private_channels')}</p>{/if}
 		</div>
 
 		{#if error || trouble}<p class="workspace-share__error" role="alert"><Icon name="alert" size={16} />{error || troubleTitle}</p>{/if}
 	</form>
 	<div slot="footer" class="w-dialog__foot">
-		<button type="button" class="w-btn w-btn--quiet" disabled={busy} onclick={() => (shareOpen = false)}>Cancel</button>
-		<button type="submit" form="workspace-share-form" class="w-btn w-btn--primary" disabled={busy}>{busy ? 'Sharing…' : 'Share'}</button>
+		<button type="button" class="w-btn w-btn--quiet" disabled={busy} onclick={() => (shareOpen = false)}>{$_('common.cancel')}</button>
+		<button type="submit" form="workspace-share-form" class="w-btn w-btn--primary" disabled={busy}>{busy ? $_('office.share.sharing') : $_('office.share.share')}</button>
 	</div>
 </BaseModal>

@@ -56,6 +56,9 @@ pub struct UploadBlobQuery {
     pub message_id: Option<String>,
 }
 
+/// Many times what an id has.
+const MAX_MESSAGE_ID_BYTES: usize = 256;
+
 fn default_name() -> String {
     "unnamed.bin".to_string()
 }
@@ -101,6 +104,10 @@ async fn upload_blob(
 ) -> Result<Json<UploadBlobResponse>, BlobApiError> {
     if auth.is_guest {
         return Err(BlobApiError::Unauthorized);
+    }
+    crate::upload_limits::check_labels(&q.original_name, &q.mime_type).map_err(BlobApiError::Refused)?;
+    if q.message_id.as_ref().is_some_and(|id| id.len() > MAX_MESSAGE_ID_BYTES) {
+        return Err(BlobApiError::Refused(crate::error::AppError::BadRequest("This is no message".into())));
     }
     let mut incoming = state.blob_registry.receive().await?;
     let mut parts = body.into_data_stream();
@@ -266,11 +273,15 @@ async fn download_blob(
     let meta = readable_meta(&state, &auth, &hash).await?;
 
     let path = state.blob_registry.blob_path(&hash);
-    let bytes = tokio::fs::read(&path)
+    let file = tokio::fs::File::open(&path)
         .await
         .map_err(|e| BlobApiError::Io(e.to_string()))?;
-
-    Ok((blob_download_headers(&meta), bytes))
+    let length = file.metadata().await.map_err(|e| BlobApiError::Io(e.to_string()))?.len();
+    let mut headers = blob_download_headers(&meta);
+    headers.insert(header::CONTENT_LENGTH, length.into());
+    // Piece by piece: a file may be larger than the memory.
+    let pieces = tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024);
+    Ok((headers, axum::body::Body::from_stream(pieces)))
 }
 
 /// Blob metadata, including the declared MIME and original name, comes from
@@ -424,6 +435,8 @@ pub enum BlobApiError {
     /// The caller is muted or timed out in the room the upload names, or is an AI account
     /// that reached its write limit.
     Restricted(crate::error::AppError),
+    /// The names are too long.
+    Refused(crate::error::AppError),
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -434,11 +447,14 @@ impl From<BlobRegistryError> for BlobApiError {
 
 impl IntoResponse for BlobApiError {
     fn into_response(self) -> axum::response::Response {
-        if let BlobApiError::Restricted(refusal) = self {
-            return refusal.into_response();
-        }
-        let (status, body) = match &self {
-            BlobApiError::Restricted(_) => (StatusCode::FORBIDDEN, "restricted"),
+        let answer = match self {
+            BlobApiError::Restricted(refusal) | BlobApiError::Refused(refusal) => return refusal.into_response(),
+            BlobApiError::Registry(BlobRegistryError::Full) => return crate::upload_limits::NO_ROOM.into_response(),
+            other => other,
+        };
+        let (status, body) = match &answer {
+            BlobApiError::Restricted(_) | BlobApiError::Refused(_) => (StatusCode::BAD_REQUEST, "refused"),
+            BlobApiError::Registry(BlobRegistryError::Full) => (StatusCode::INSUFFICIENT_STORAGE, "no room"),
             BlobApiError::Registry(BlobRegistryError::NotFound) | BlobApiError::NotFound => {
                 (StatusCode::NOT_FOUND, "blob not found")
             }
@@ -672,6 +688,29 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(forged.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_sent_in_pieces_and_says_how_long_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = blob_test_state(&dir).await;
+        let app = routes(Arc::clone(&state)).with_state(Arc::clone(&state));
+        let bytes: Vec<u8> = (0..3_000_000u32).map(|n| n as u8).collect();
+        let meta = state.blob_registry
+            .store_blob(&bytes, "film.mp4".into(), "video/mp4".into(), None, None, None, None)
+            .await.unwrap();
+        let bearer = account_bearer(&state, "film-reader").await;
+        let request = Request::get(format!("/{}", meta.hash)).header(header::AUTHORIZATION, bearer).body(Body::empty()).unwrap();
+        let answer = app.oneshot(request).await.unwrap();
+        assert_eq!(answer.headers()[header::CONTENT_LENGTH], "3000000");
+        let mut pieces = answer.into_body().into_data_stream();
+        let mut arrived = Vec::new();
+        while let Some(piece) = pieces.next().await {
+            let piece = piece.unwrap();
+            assert!(piece.len() <= 64 * 1024, "{} bytes at once", piece.len());
+            arrived.extend_from_slice(&piece);
+        }
+        assert!(arrived == bytes);
     }
 
     #[tokio::test]

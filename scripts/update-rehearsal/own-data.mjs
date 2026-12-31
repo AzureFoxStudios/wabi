@@ -166,7 +166,7 @@ async function compareFiles(title, before, after) {
 async function toldBy(home) {
 	const logs = await readdir(`${home}/logs`).catch(() => []);
 	const lines = (await Promise.all(logs.map(name => readFile(`${home}/logs/${name}`, 'utf8')))).join('\n').split('\n');
-	return lines.filter(line => /one database now|the data is in wabi\.sqlite3|came from the log|were left out|cannot be used|cannot be read|were counted again|stay as an older/.test(line)).map(line => line.replace(/^\S+\s+/, '').trim().slice(0, 400));
+	return lines.filter(line => /one database now|the data is in wabi\.sqlite3|came from the log|were left out|cannot be used|cannot be read|were counted again|do not hold everything|stay until you delete them/.test(line)).map(line => line.replace(/^\S+\s+/, '').trim().slice(0, 400));
 }
 
 // ---------------------------------------------------------------- before the update
@@ -191,7 +191,10 @@ const oldRows = await storedRows(oldHome);
 // ---------------------------------------------------------------- the update
 const home = await copyOf(`${base}/data`, 'new');
 const moved = await visit('the new version, first start with the move', newer, home, everybody);
-for (const line of await toldBy(home)) console.log(`    it said: ${line}`);
+for (const line of await toldBy(home)) {
+	console.log(`    it said: ${line}`);
+	if (/do not hold everything/.test(line)) finding('the server says that something may be missing in the older files');
+}
 comparePictures('after the move', world, second, moved, anyway);
 const rows = await storedRows(home);
 await compareRows('after the move', oldRows, rows, home);

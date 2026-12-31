@@ -2822,10 +2822,6 @@ async fn socket_discovery_sync_and_message_mutations_obey_private_membership() {
         .send_message(&dm, member, "private canary", false, &[])
         .await
         .unwrap();
-    state.session_messages.write().await.insert(
-        dm.clone(),
-        vec![json!({"id":"live-canary","text":"private live body"})],
-    );
     let app = create_api_router(state.clone())
         .with_state(state.clone())
         .layer(wabi_server::socketio::create_socket_layer(state.clone()));
@@ -2885,7 +2881,7 @@ async fn socket_discovery_sync_and_message_mutations_obey_private_membership() {
         .await;
     assert_eq!(
         participant.event("sync-newer-result").await["messages"][0]["text"],
-        "private live body"
+        "private canary"
     );
     state.wdb.remove_channel_member(&dm, member).await.unwrap();
     participant

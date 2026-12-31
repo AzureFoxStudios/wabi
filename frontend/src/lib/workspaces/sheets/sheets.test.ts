@@ -1,7 +1,8 @@
 import { describe, test, expect } from 'bun:test';
 import * as Y from 'yjs';
 import { initialize, snapshot, orderedSheets, axes, setCell, insertAxis, removeAxis, recoverRemoved, versions, fill } from './model';
-import { calculate, columnIndex, columnName, cellKey, literal, parseFormula, renderFormula } from './formula';
+import { calculate } from './calculate';
+import { columnIndex, columnName, cellKey, literal, parseFormula, renderFormula } from './formula';
 function base(){const doc=new Y.Doc();initialize(doc.getMap('data'));return doc;}
 function clone(doc:Y.Doc){const copy=new Y.Doc();Y.applyUpdate(copy,Y.encodeStateAsUpdate(doc));return copy;}
 function first(doc:Y.Doc){const data=doc.getMap('data'),{id,value}=orderedSheets(data)[0];return{data,id,value,rows:axes(value,'rows'),columns:axes(value,'columns')};}

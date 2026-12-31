@@ -525,7 +525,13 @@ pub fn verify_inactive_live(
         .transpose()?;
     let file = made.as_ref().map_or_else(|| folder.join("wabi.sqlite3"), MadeFromALog::file);
     let database = wabidb::inspect::fingerprint(&file)?;
-    if database.watermark != metadata.applied_commit_seq
+    let newest_change = match &made {
+        // The database goes on after the highest number that was ever given. A change that a
+        // power cut kept from being saved had one too, and the backup does not count it.
+        Some(_) => wabidb::inspect::newest_change(&folder)?,
+        None => database.watermark,
+    };
+    if newest_change != metadata.applied_commit_seq
         || (made.is_none() && database.blake3 != metadata.content_fingerprint)
     {
         bail!("the database is not the one of the authenticated checkpoint");

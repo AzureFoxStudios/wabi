@@ -473,13 +473,14 @@ async fn message_written(state: &SioState, channel_id: &str, message_id: &str) -
 }
 
 /// Tell a room about something made at `written` (microseconds): in a DM that
-/// somebody deleted once, only the people for whom it is there.
+/// somebody deleted once, only the people for whom it is there. An app that has no
+/// place left for it connects again and loads the room (`must_arrive`).
 pub async fn emit_to_who_sees(
     io: &SocketIo, app: &AppState, channel_id: &str, written: i64, event: &'static str, payload: &Value,
 ) {
     let marks = match app.conversation_hidden.marks(channel_id) {
         Ok(marks) if marks.is_empty() => {
-            let _ = io.to(channel_id.to_string()).emit(event, payload).await;
+            let _ = must_arrive(io.to(channel_id.to_string()).emit(event, payload)).await;
             return;
         }
         Ok(marks) => marks,
@@ -502,7 +503,7 @@ pub async fn emit_to_who_sees(
             rooms.push(format!("user-{}", member.user_id));
         }
     }
-    let _ = emit_to_rooms_nonempty(io, rooms, event, payload).await;
+    let _ = must_arrive(emit_to_rooms_nonempty(io, rooms, event, payload)).await;
 }
 
 /// Emit `event` to the given rooms, and to nobody when the list is empty.
@@ -672,6 +673,8 @@ async fn authorize_socket_identity(
     if socket_token_revoked_by(&token, &state.app.config.jwt_secret, &revocations) {
         return Err("session revoked; please sign in again");
     }
+    // Still under the lock: a renewal at the same moment has to see it (`lost_renewals`).
+    state.app.renewals.used(identity.user_id, &identity.token_id);
     // A live connection is a person's. The account of a bot is refused also with a
     // token that is good in itself, as over HTTP.
     crate::auth_extractor::ensure_human_principal(&state.app, identity.user_id)
@@ -707,6 +710,7 @@ pub(crate) struct SioIdentity {
     pub is_guest: bool,
     /// The sign-in this socket's token belongs to; `None` for older tokens.
     pub sign_in: Option<String>,
+    pub token_id: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -768,6 +772,7 @@ pub(crate) fn validate_token_sync(token: &str, secret: &str) -> Result<SioIdenti
         username: data.claims.username,
         is_guest: data.claims.is_guest,
         sign_in: crate::state::RevocationStore::sign_in_of(&data.claims.jti).map(str::to_owned),
+        token_id: data.claims.jti,
     })
 }
 
@@ -1528,6 +1533,13 @@ fn enter_event(socket: &SocketRef, event: &crate::event_budget::Event) -> crate:
     let budget = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>().map(|budget| Arc::clone(&budget));
     // Bare test fixtures have none.
     budget.map_or(crate::event_budget::Entry::Goes(None), |budget| budget.enter(event))
+}
+
+/// Count how long an answer to this account was.
+fn answered(socket: &SocketRef, messages: &[Value]) {
+    if let Some(budget) = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>() {
+        budget.answered(messages.iter().map(crate::event_budget::Weight::bytes).sum());
+    }
 }
 
 async fn run_scoped_event<F>(
@@ -2785,7 +2797,7 @@ mod socket_event_admission_tests {
         app.wdb.engine().fence_local_writer().await.unwrap();
         event(on_edit_message(socket, edit("third"), state, io)).await;
         assert_eq!(app.wdb.get_message_typed(&id).await.unwrap().unwrap().content, "second");
-        assert_eq!(app.session_messages.read().await[&channel][0]["text"], "second");
+        assert!(app.session_messages.read().await.is_empty(), "the memory holds nothing of a stored room");
     }
 
     #[tokio::test]
@@ -2887,14 +2899,6 @@ mod socket_event_admission_tests {
         let messages = app.wdb.list_messages_typed(&channel, 100).await.unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "owned-credential-canary");
-        assert!(app
-            .session_messages
-            .read()
-            .await
-            .get(&channel)
-            .unwrap()
-            .iter()
-            .any(|message| message["text"] == "owned-credential-canary"));
         let checkpoint =
             tokio::time::timeout(Duration::from_secs(5), app.instance_operations.quiesce())
                 .await

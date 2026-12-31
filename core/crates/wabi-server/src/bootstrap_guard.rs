@@ -19,35 +19,73 @@ pub(crate) fn is_first_boot_coordination_file(name: &OsStr, kind: &fs::FileType)
     }
 }
 
+/// What is in the folder, without what a first start leaves when it is cut off.
+#[derive(Default)]
+struct Inside {
+    key: bool,
+    manifest: bool,
+    others: Vec<String>,
+}
+
+impl Inside {
+    fn of(data: &Path) -> io::Result<Self> {
+        let entries = match fs::read_dir(data) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(error),
+        };
+        let mut inside = Self::default();
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let kind = entry.file_type()?;
+            if is_first_boot_coordination_file(&name, &kind) {
+                continue;
+            }
+            match name.to_str() {
+                // A first start that was cut off leaves an empty one.
+                Some("wabi.sqlite3") if kind.is_file() && entry.metadata()?.len() == 0 => {}
+                Some("root_key") if kind.is_file() => inside.key = true,
+                Some("storage-manifest.json") if kind.is_file() => inside.manifest = true,
+                _ => inside.others.push(name.to_string_lossy().into_owned()),
+            }
+        }
+        Ok(inside)
+    }
+
+    fn may_become_a_new_server(&self) -> bool {
+        !self.manifest && self.others.is_empty()
+    }
+}
+
+/// Before `check`: a folder that may become a new server must not lie beside files that
+/// name accounts (`named_accounts`). A copy that broke off looks like that, and so does a
+/// disk that is not there.
+pub fn check_beside(data: &Path, count_named: impl FnOnce() -> usize) -> io::Result<()> {
+    if !Inside::of(data)?.may_become_a_new_server() {
+        return Ok(());
+    }
+    let named = count_named();
+    if named == 0 {
+        return Ok(());
+    }
+    Err(incomplete(format!(
+        "there is no database of a server in {}, but the files beside that folder name {named} account(s) of one. \
+         Either a copy broke off before it was complete, or the disk with the database is not there. Put the complete \
+         folder back. If you want to begin a new server, take an empty data folder for it. No database was made.",
+        data.display(),
+    )))
+}
+
 /// `external_key`: the root key comes from the settings. `accept_lost_key`: the
 /// operator said that it is lost for good, so a new one may be made.
 pub fn check(data: &Path, external_key: bool, accept_lost_key: bool) -> io::Result<()> {
-    let entries = match fs::read_dir(data) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let mut key = external_key;
-    let mut manifest = false;
-    let mut others = Vec::new();
-    for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name();
-        let kind = entry.file_type()?;
-        if is_first_boot_coordination_file(&name, &kind) {
-            continue;
-        }
-        match name.to_str() {
-            // A first start that was cut off leaves an empty one.
-            Some("wabi.sqlite3") if kind.is_file() && entry.metadata()?.len() == 0 => {}
-            Some("root_key") if kind.is_file() => key = true,
-            Some("storage-manifest.json") if kind.is_file() => manifest = true,
-            _ => others.push(name.to_string_lossy().into_owned()),
-        }
-    }
-    if !manifest && others.is_empty() {
+    let inside = Inside::of(data)?;
+    if inside.may_become_a_new_server() {
         return Ok(());
     }
+    let Inside { key, manifest, mut others } = inside;
+    let key = key || external_key;
     if let Some(gone) = wabidb::inspect::database_gone(data) {
         return Err(incomplete(gone.to_string()));
     }
@@ -121,6 +159,24 @@ mod tests {
         check(&t.0, false, false).unwrap();
     }
     #[test]
+    fn a_folder_beside_files_that_name_accounts_does_not_become_a_new_server() {
+        let t = Temp::new();
+        for data in [t.0.join("missing"), t.0.clone()] {
+            check_beside(&data, || 0).unwrap();
+            let told = check_beside(&data, || 3).unwrap_err().to_string();
+            for part in ["name 3 account(s)", "Put the complete folder back", "take an empty data folder"] {
+                assert!(told.contains(part), "{part} is missing in: {told}");
+            }
+        }
+        // Another process, or a first start that was cut off.
+        t.file("root_key");
+        t.file(".lock");
+        check_beside(&t.0, || 3).unwrap_err();
+        // What `check` looks at.
+        t.file("wabi.sqlite3");
+        check_beside(&t.0, || unreachable!()).unwrap();
+    }
+    #[test]
     fn missing_key_in_existing_database_never_creates_one() {
         for file in ["wabi.sqlite3", "storage-manifest.json"] {
             let t = Temp::new();
@@ -166,13 +222,16 @@ mod tests {
         let told = check(&t.0, false, false).unwrap_err().to_string();
         assert!(told.contains("before-sqlite"), "{told}");
 
-        // An older version kept data here, and its folders are gone.
+        // An older version kept data here, and its folders are gone. The number in its file is
+        // no help: it stays 0 as long as the first run of a server goes on.
         let t = Temp::new();
         t.file("root_key");
-        for (manifest, says) in [(r#"{"highest_commit_seq": 51}"#, "there were changes"), ("{", "cannot be read")] {
+        for manifest in [r#"{"highest_commit_seq": 51}"#, r#"{"highest_commit_seq": 0}"#, "{}", "{"] {
             fs::write(t.0.join("storage-manifest.json"), manifest).unwrap();
             let told = check(&t.0, true, true).unwrap_err().to_string();
-            assert!(told.contains("a part of the folder is missing") && told.contains(says), "{told}");
+            for part in ["a part of the folder is missing", "from a backup", "delete storage-manifest.json"] {
+                assert!(told.contains(part), "{manifest}: {part} is missing in: {told}");
+            }
         }
 
         // Nobody knows where these come from.

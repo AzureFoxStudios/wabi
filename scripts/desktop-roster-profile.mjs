@@ -33,10 +33,11 @@ async function input(selector,value){await execute('const e=document.querySelect
 try {
  let launched=false;for(let n=0;n<30;n++){try{const value=await request('POST','/session',{capabilities:{alwaysMatch:{browserName:'wry','webkitgtk:browserOptions':{binary},timeouts:{implicit:0,pageLoad:60000,script:30000}}}});session=value.sessionId;launched=true;break;}catch(error){if(n===29)throw error;await sleep(500);}}
  if(!launched)throw new Error('Driver launch failed');
- await waitFor('return document.body.innerText.includes("My communities")','entry');
- await clickText('Join a community');
+ await waitFor('return Boolean(document.querySelector(".choice"))','entry');
+ await execute('document.querySelector(".choice:last-of-type").click()');
+ await waitFor('return Boolean(document.querySelector("#join-address"))','address field');
  await input('#join-address',serverUrl);
- await clickText('Continue to community');
+ await clickText('Go on');
  await waitFor('return Boolean(document.querySelector(".auth-form"))','login form');
  await input('input[autocomplete="username"]',username);
  await input('input[autocomplete="current-password"]',password);

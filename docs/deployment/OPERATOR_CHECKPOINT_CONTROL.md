@@ -49,12 +49,12 @@ limits or decryption keys.
 | Setting | Default | Meaning |
 |---|---|---|
 | `WABI_CHECKPOINT_DRAIN_SECONDS` | 15 | Deadline to drain admitted work |
-| `WABI_CHECKPOINT_COPY_SECONDS` | 30 | Deadline for copying and checking the database, and once more, counted anew, for encryption, source verification and publication |
+| `WABI_CHECKPOINT_COPY_SECONDS` | 30 | Deadline for copying and checking the database, and once more, counted anew, for encryption, source verification and publication. Also how long the server waits for any other read or write in the checkpoint directory |
 | `WABI_CHECKPOINT_MAX_ENTRIES` | 100000 | Archived directory/file count ceiling |
 | `WABI_CHECKPOINT_MAX_BYTES` | 1073741824 | Cumulative plaintext file byte ceiling |
 | `WABI_CHECKPOINT_MAX_PATH_BYTES` | 16777216 | Cumulative inventory path byte ceiling |
 | `WABI_CHECKPOINT_STORAGE_BYTES` | 4294967296 | Stored directory budget including a conservative next-export reserve |
-| `WABI_CHECKPOINT_MIN_FREE_BYTES` | 1073741824 | Additional filesystem headroom after reserving the export |
+| `WABI_CHECKPOINT_MIN_FREE_BYTES` | 1073741824 | What stays free on the disk with the backups after reserving the export, and on the disk with the data after reserving a copy of the database, from which the backup is made. When both are one disk, it needs room for the two together |
 | `WABI_CHECKPOINT_SOURCE_CONTEXT` | 0 | Separate experimental signed-source sidecar; set exactly 1 to enable on Linux |
 
 The checkpoint directory accepts at most 512 regular files. The current
@@ -94,8 +94,11 @@ owns the task after returning 202; disconnecting the requester does not cancel
 it or release its guards. The server stands still until the copy is done, but never
 longer than the limits above plus two seconds, whatever a disk does. Failure codes
 contain no source configuration, keys or exception text; the reason is in the server's
-log and on its screen (`docker logs`). A failed drain/copy releases this job. When the
-copy of the database is still being written after its limit, the next request fails with
+log and on its screen (`docker logs`). A failed job is over at once, and the next one may
+begin, also when the disk with the backups does not answer. Then its record cannot be
+written either: it is only in the memory of the running server, and later requests fail
+with `storage_budget_failed` until that disk answers again. When the copy of the database
+is still being written after its limit, the next request fails with
 `checkpoint_drain_failed` until that copy has ended. An interrupted admitted
 application operation still vetoes further checkpoints until restart/recovery.
 

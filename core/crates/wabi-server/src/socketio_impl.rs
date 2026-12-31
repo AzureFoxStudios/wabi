@@ -1,3 +1,4 @@
+use engineioxide::{may_be_left_out, must_arrive};
 use wabidb::engine::wabi_store::WabiStore;
 
 include!("socketio/shared.rs");
@@ -26,4 +27,5 @@ include!("socketio/message_ops.rs");
 include!("socketio/breakout_ops.rs");
 include!("socketio/whiteboard_ops.rs");
 include!("socketio/game_ops.rs");
+include!("socketio/live_requests.rs");
 include!("socketio/wiring.rs");

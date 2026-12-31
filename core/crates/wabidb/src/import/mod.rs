@@ -15,8 +15,13 @@
 //! **The old files are not changed** until the new one is finished, checked and
 //! on the disk. A start that is cut off, a full disk or something that cannot be
 //! read leaves them as they were, and the version before starts on them again.
-//! Then they go into `before-sqlite/`, and the server deletes them a week later
-//! ([`forget`]).
+//! Then they go into `before-sqlite/`, and the server deletes them when it has run
+//! on ten different days since ([`forget`]). It never does when something may have
+//! been missing in them, or in the database.
+//!
+//! **Nothing goes missing without a word.** When it is certain that the log is not
+//! complete, and it is needed, the move is refused. When it may be so, it goes on, and
+//! says it at every start as long as the older files are there ([`doubt`]).
 //!
 //! **And back.** Until then the version before can start on the old files again,
 //! without what was written since. With it: [`back`].
@@ -25,6 +30,7 @@
 
 pub(crate) mod back;
 mod folder;
+pub(crate) use folder::has_a_meaning;
 mod log;
 pub(crate) mod old_messages;
 mod read_model;
@@ -42,27 +48,39 @@ use crate::projections::{
 };
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, schema, sql_error, Opened, ProjectionState, MAX_COMMIT_SEQ};
-use log::{KeyFits, Log};
+use log::{Gap, KeyFits, Log, Streams, MOST_AT_ONCE};
 use read_model::Found;
 use snapshot::Header;
+use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
 /// Where the files of the older version go.
 pub(crate) const KEPT: &str = "before-sqlite";
-/// The last version that writes a log, as a Git tag. Every message that asks for
-/// the older version names it.
-pub(crate) const VERSION_BEFORE: &str = "before-sqlite";
 /// The database while it is being filled.
 const UNFINISHED: &str = "wabi.sqlite3.new";
 /// Rows of `about`: when the data came over (microseconds since 1970), the last
-/// change in the log it came from, how many rows could not be read then, and that
-/// the older files are out of the way.
+/// change in the log it came from, why something may be missing, that the older
+/// files are out of the way, and the days on which the server ran since.
 const IMPORTED_AT: &str = "imported_at";
 const IMPORTED_LOG: &str = "imported_log";
-const UNREADABLE: &str = "imported_unreadable";
+const DOUBT: &str = "imported_with_doubt";
 const PUT_AWAY: &str = "older_files_put_away";
+const DAYS: &str = "older_files_days";
+/// What else is beside the database since an update, and the days on which the server ran
+/// with it.
+const BESIDE: &str = "small_files_days";
+/// On how many different days a server runs before it deletes the older files. They
+/// are a week at least, also when one of them comes from a clock that was wrong: a
+/// computer without a battery for its clock begins somewhere in the past.
+pub(crate) const DAYS_KEPT: usize = 10;
+
+/// What an operator can do about older files that did not come over.
+const FROM_A_BACKUP: &str = "Put the complete folder back from a backup";
+/// It only needs the changes since its saved tables.
+const ASK_THE_OLDER_VERSION: &str = "Start the older version once more (Git tag before-sqlite), stop it without \
+    force, and then start this one again. If that version does not start either, the data has to come back from a backup";
 
 /// What the start knows.
 pub(crate) struct Start<'a> {
@@ -74,9 +92,8 @@ pub(crate) struct Start<'a> {
 }
 
 /// Before the database is opened: make it from the files of an older version,
-/// when there are any. The caller holds the folder's lock. Returns what an operator
-/// should know about them.
-pub(crate) fn run(start: &Start) -> Result<Option<String>> {
+/// when there are any. The caller holds the folder's lock.
+pub(crate) fn run(start: &Start) -> Result<()> {
     let data_dir = start.data_dir;
     let (database, unfinished) = (store::path_in(data_dir), data_dir.join(UNFINISHED));
     // From a start that was cut off.
@@ -90,13 +107,13 @@ pub(crate) fn run(start: &Start) -> Result<Option<String>> {
             // was data ([`had_one`]).
             folder::forget_manifest(data_dir)?;
         }
-        return Ok(None);
+        return Ok(());
     }
     if let Some(gone) = database_gone(data_dir) {
         return Err(gone);
     }
     if old.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
     let kept = folder::in_the_way(data_dir);
     if !kept.is_empty() {
@@ -128,14 +145,14 @@ pub(crate) fn run(start: &Start) -> Result<Option<String>> {
         "this data was written by an older version of Wabi. It moves into one database now, once. The server \
          answers when that is done; do not stop it"
     );
-    let made = make(start, &unfinished).and_then(|made| {
+    let made = make(start, &unfinished).and_then(|holds| {
         std::fs::File::options().write(true).open(&unfinished)?.sync_all()?;
         folder::put_log_away(data_dir)?;
         std::fs::rename(&unfinished, &database)?;
-        Ok(made)
+        Ok(holds)
     });
-    let made = match made {
-        Ok(made) => made,
+    let holds = match made {
+        Ok(holds) => holds,
         Err(error) => {
             if let Err(error) = remove_database(&unfinished) {
                 tracing::warn!("{UNFINISHED} could not be deleted: {error}");
@@ -145,13 +162,21 @@ pub(crate) fn run(start: &Start) -> Result<Option<String>> {
     };
     // From here on the database is the data of this server, whatever goes wrong.
     fsync_dir_sync(data_dir)?;
-    folder::put_away(data_dir)?;
+    put_away(data_dir, &database)?;
     tracing::warn!(
-        "the data is in wabi.sqlite3 now: {}, in {:.1} s. The older files are in {KEPT}",
-        made.holds,
+        "the data is in wabi.sqlite3 now: {holds}, in {:.1} s. The older files are in {KEPT}",
         began.elapsed().as_secs_f64()
     );
-    Ok(made.perhaps_lost)
+    Ok(())
+}
+
+/// The older files go into their own folder, with a note that says from which move
+/// they are.
+fn put_away(data_dir: &Path, database: &Path) -> Result<()> {
+    let (moved_at, doubt) = store::look_at_rest(database, |sql| {
+        Ok((schema::read_about::<i64>(sql, IMPORTED_AT)?, schema::read_about::<String>(sql, DOUBT)?))
+    })?;
+    folder::put_away(data_dir, moved_at.unwrap_or(0), doubt.as_deref())
 }
 
 /// Whether there is a database, or something else that is in its place. A file of
@@ -185,20 +210,22 @@ fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
     let hint = if !folder::in_the_way(data_dir).is_empty() {
         format!(
             ". To begin again from the older files it was made from, and lose what was written since, delete the file \
-             projections and move everything that is in {KEPT} to where it was"
+             projections and move what is in {KEPT} to where it was, {} last",
+            folder::MANIFEST
         )
     } else if folder::is_signed(data_dir) || its_log_is_there {
         String::new()
     } else {
-        let manifest = Manifest::read(data_dir);
-        let says = if manifest.is_damaged { "cannot be read" } else { "says that there were changes" };
-        return (manifest.is_damaged || manifest.highest > 0).then(|| {
+        // What it says about changes is no help: it says 0 as long as the first run
+        // of a server goes on.
+        return data_dir.join(folder::MANIFEST).is_file().then(|| {
             refuse(
                 data_dir,
                 format!(
-                    "a part of the folder is missing: {} is from an older version and {says}, but its folders global, \
-                     streams and projections are not there. Put the complete folder back from a backup",
-                    folder::MANIFEST
+                    "a part of the folder is missing: {} is from an older version, but its folders global, streams \
+                     and projections are not there. {FROM_A_BACKUP}. {}",
+                    folder::MANIFEST,
+                    begin_again(data_dir)
                 ),
             )
         });
@@ -212,39 +239,126 @@ fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
     ))
 }
 
-/// Delete the files of the older version when the move was longer ago than
-/// `after`. Returns whether they were there and are gone now. They may be the only
-/// other copy of the data, so first the database is looked at, every page and every
-/// row of it.
-pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) -> Result<bool> {
-    let kept = data_dir.join(KEPT);
-    let Some(moved_at) = state.read(|sql| schema::read_about::<i64>(sql, IMPORTED_AT))? else { return Ok(false) };
-    let age = now_micros().saturating_sub(moved_at);
-    if age < i64::try_from(after.as_micros()).unwrap_or(i64::MAX) || !kept.is_dir() {
-        return Ok(false);
+/// The other way out for a folder in which no change is known.
+fn begin_again(data_dir: &Path) -> String {
+    let left = folder::old_files(data_dir).join(", ");
+    format!("If this server never got as far as a first member, delete {left} there and start again")
+}
+
+/// What became of the files of a version from before SQLite.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OlderFiles {
+    /// There are none.
+    None,
+    /// They go when the server has run on more days.
+    Later,
+    /// They are deleted now.
+    Deleted,
+    /// Only the operator may delete them, and this is why.
+    Stay(String),
+}
+
+/// The number of today's date. Different numbers are different days, whatever the
+/// clock says.
+pub(crate) fn today() -> i64 {
+    now_micros() / 86_400_000_000
+}
+
+/// Whether there is something to forget. Costs next to nothing.
+pub(crate) fn has_kept_files(data_dir: &Path) -> bool {
+    folder::note(data_dir).is_some() || !folder::in_the_way(data_dir).is_empty()
+}
+
+/// `days` with this one in it.
+fn with_day(days: &str, day: i64) -> String {
+    let day = day.to_string();
+    if days.split(' ').any(|noted| noted == day) {
+        return days.to_owned();
     }
-    state.read(store::is_sound)?;
-    let (now, before) =
-        state.read(|sql| Ok((inspect::count_unreadable(sql)?, schema::read_about::<i64>(sql, UNREADABLE)?)))?;
-    if now > before.unwrap_or(0) {
-        return Err(WabiError::Corrupt {
-            location: "database".into(),
-            detail: format!(
-                "{now} rows cannot be read, and when they came from the older version it was {}. {KEPT} stays",
-                before.unwrap_or(0)
-            ),
-        });
+    format!("{days} {day}").trim_start().to_owned()
+}
+
+/// Note that the server ran on this day.
+pub(crate) fn note_day(sql: &Connection, day: i64) -> Result<()> {
+    let days = schema::read_about::<String>(sql, DAYS)?.unwrap_or_default();
+    let now = with_day(&days, day);
+    if now == days {
+        return Ok(());
     }
-    std::fs::remove_dir_all(&kept)?;
-    fsync_dir_sync(data_dir)?;
-    Ok(true)
+    schema::write_about(sql, DAYS, now).map_err(sql_error)
+}
+
+/// Note that the server ran on this day with `things` beside the database. When they are not
+/// the same as before, the days begin anew.
+pub(crate) fn note_day_with(sql: &Connection, things: &str, day: i64) -> Result<()> {
+    let noted = schema::read_about::<String>(sql, BESIDE)?.unwrap_or_default();
+    let now = format!("{things}\n{}", with_day(days_with(&noted, things), day));
+    if now == noted {
+        return Ok(());
+    }
+    schema::write_about(sql, BESIDE, now).map_err(sql_error)
+}
+
+fn days_with<'a>(noted: &'a str, things: &str) -> &'a str {
+    noted.split_once('\n').filter(|(noted, _)| *noted == things).map_or("", |(_, days)| days)
+}
+
+/// Whether those were enough days to delete them.
+pub(crate) fn ran_long_enough_with(sql: &Connection, things: &str) -> Result<bool> {
+    let noted = schema::read_about::<String>(sql, BESIDE)?.unwrap_or_default();
+    Ok(days_with(&noted, things).split_whitespace().count() >= DAYS_KEPT)
+}
+
+/// Delete the files of the older version when the server has run on enough days
+/// since the move. They may be the only other copy of the data, so first the database
+/// is looked at, every page and every row of it. They stay when there is any doubt, and
+/// when they are not the ones that this database was made from: somebody may have put a
+/// backup there.
+pub(crate) fn forget(data_dir: &Path, state: &ProjectionState) -> Result<OlderFiles> {
+    if !has_kept_files(data_dir) {
+        return Ok(OlderFiles::None);
+    }
+    let (moved_at, doubt, days) = state.read(|sql| {
+        Ok((
+            schema::read_about::<i64>(sql, IMPORTED_AT)?,
+            schema::read_about::<String>(sql, DOUBT)?,
+            schema::read_about::<String>(sql, DAYS)?,
+        ))
+    })?;
+    if moved_at.is_none() || moved_at != folder::note(data_dir) {
+        return Ok(OlderFiles::Stay(format!("{} does not say that this database was made from them", folder::NOTE)));
+    }
+    if let Some(doubt) = doubt {
+        return Ok(OlderFiles::Stay(format!("perhaps not everything arrived from them: {doubt}")));
+    }
+    if days.unwrap_or_default().split_whitespace().count() < DAYS_KEPT {
+        return Ok(OlderFiles::Later);
+    }
+    let looked = state.read(|sql| {
+        store::is_sound(sql)?;
+        inspect::unreadable_in(sql)
+    });
+    let unreadable = match looked {
+        Err(WabiError::Database { fault: DatabaseFault::Damaged, detail }) => {
+            return Ok(OlderFiles::Stay(format!("the database is damaged ({detail})")));
+        }
+        looked => looked?,
+    };
+    if let Some(table) = unreadable.keys().next() {
+        let rows: i64 = unreadable.values().map(|(rows, _)| rows).sum();
+        return Ok(OlderFiles::Stay(format!(
+            "{rows} row(s) of the database cannot be read, the first ones in {table}. Perhaps they still can be there"
+        )));
+    }
+    folder::delete_kept(data_dir)?;
+    Ok(OlderFiles::Deleted)
 }
 
 /// The database is there, and so are files of an older version. When it was made
 /// from them, a start was cut off while it put them away.
 fn finish(start: &Start, database: &Path) -> Result<()> {
     let newest = Log::open(start.data_dir, start.root_key)?.newest();
-    let (made_from, put_away) = store::look_at_rest(database, |sql| {
+    let (made_from, are_away) = store::look_at_rest(database, |sql| {
         Ok((schema::read_about::<i64>(sql, IMPORTED_LOG)?, schema::read_about::<i64>(sql, PUT_AWAY)?))
     })?;
     let not_these = match made_from {
@@ -252,8 +366,8 @@ fn finish(start: &Start, database: &Path) -> Result<()> {
         Some(made_from) if made_from != newest as i64 => {
             format!("The database was made from files that ended with change {made_from}, these end with change {newest}")
         }
-        Some(_) if put_away.is_some() => "They were put here after the database was made".to_owned(),
-        Some(_) => return folder::put_away(start.data_dir),
+        Some(_) if are_away.is_some() => "They were put here after the database was made".to_owned(),
+        Some(_) => return put_away(start.data_dir, database),
     };
     Err(refuse(
         start.data_dir,
@@ -345,17 +459,12 @@ fn explain(start: &Start, error: WabiError) -> WabiError {
     }
     let why = match error {
         WabiError::WrongRootKey { .. } => return error,
-        WabiError::Corrupt { location, detail } => format!("{location}: {detail}"),
-        other => other.to_string(),
+        // It says itself what to do.
+        WabiError::Corrupt { location, detail } if location == THEIRS => detail,
+        WabiError::Corrupt { location, detail } => format!("{location}: {detail}. {FROM_A_BACKUP}"),
+        other => format!("{other}. The older version still runs on this folder"),
     };
-    refuse(
-        start.data_dir,
-        format!(
-            "the data of an older version could not be moved into the database: {why}. Start the older version \
-             once more (Git tag {VERSION_BEFORE}), stop it without force, and then start this one again. If that \
-             version does not start either, the data has to come back from a backup"
-        ),
-    )
+    refuse(start.data_dir, format!("the data of an older version could not be moved into the database: {why}"))
 }
 
 /// Of everything in a folder.
@@ -387,9 +496,11 @@ pub(crate) fn now_micros() -> i64 {
         .map_or(0, |now| i64::try_from(now.as_micros()).unwrap_or(i64::MAX))
 }
 
-fn cannot(why: impl Into<String>) -> WabiError {
-    WabiError::Corrupt { location: "the older files".into(), detail: why.into() }
+/// What is wrong, and what an operator can do about it.
+fn cannot(why: impl std::fmt::Display, way: &str) -> WabiError {
+    WabiError::Corrupt { location: THEIRS.into(), detail: format!("{why}. {way}") }
 }
+const THEIRS: &str = "the older files";
 
 // ---- Filling the new database -------------------------------------------
 
@@ -402,7 +513,7 @@ struct Manifest {
     first: Option<u64>,
     /// The log has lost what is below this change.
     incomplete_below: Option<u64>,
-    /// It is there, but it says nothing.
+    /// It is there, and it does not say what every version wrote into it.
     is_damaged: bool,
 }
 
@@ -413,11 +524,12 @@ impl Manifest {
         let is_there = !matches!(&file, Err(error) if error.kind() == std::io::ErrorKind::NotFound);
         let value: serde_json::Value = serde_json::from_slice(&file.unwrap_or_default()).unwrap_or_default();
         let number = |name: &str| value.get(name).and_then(serde_json::Value::as_u64);
+        let highest = number("highest_commit_seq");
         Self {
-            highest: number("highest_commit_seq").unwrap_or(0),
+            highest: highest.unwrap_or(0),
             first: number("log_head_commit"),
             incomplete_below: number("incomplete_log_below"),
-            is_damaged: is_there && !value.is_object(),
+            is_damaged: is_there && highest.is_none(),
         }
     }
 }
@@ -432,21 +544,61 @@ fn incomplete_below(data_dir: &Path) -> Result<Option<u64>> {
     match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(|Record { incomplete_below }| Some(incomplete_below))
-            .map_err(|error| cannot(format!("{} cannot be read: {error}", path.display()))),
+            .map_err(|error| cannot(format!("{} cannot be read: {error}", path.display()), FROM_A_BACKUP)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
 
-/// A database that was filled and checked. Both are for the operator.
-struct Made {
-    /// What is in it.
-    holds: String,
-    /// Numbers were given to changes that are in no file.
-    perhaps_lost: Option<String>,
+/// Why something may be missing, although the move can go on. For the operator, and it
+/// keeps the older files. Each of these can be harmless.
+fn doubt(
+    log: &Log,
+    streams: &Streams,
+    gaps: &[Gap],
+    numbers_given: u64,
+    found: u64,
+    only_saved: Option<u64>,
+) -> Option<String> {
+    let mut why = Vec::new();
+    if let Some(saved) = only_saved {
+        let ends = log.newest();
+        let without_any = if ends == 0 {
+            " (which is right for files from --write-older-files that no older version was started on)"
+        } else {
+            ""
+        };
+        why.push(format!(
+            "their log ends with change {ends}, and the tables that were saved with change {saved}{without_any}"
+        ));
+    }
+    if let Some(what) = &log.incomplete {
+        why.push(format!("a part of their index is missing ({what})"));
+    }
+    if let Some(file) = &log.emptied {
+        why.push(format!("there is nothing in {file}, a file of their index"));
+    }
+    if let (Some(Gap { first, .. }), Some(Gap { last, .. })) = (gaps.first(), gaps.last()) {
+        let changes: u64 = gaps.iter().map(|gap| gap.changes).sum();
+        why.push(format!("their index does not name {changes} change(s) from {first} to {last}"));
+    }
+    if numbers_given > found.max(streams.highest) {
+        why.push(format!("they end with change {found}, but numbers up to {numbers_given} were given"));
+    }
+    if let Some(what) = &streams.unreadable {
+        why.push(format!("not all of them can be read ({what})"));
+    }
+    (!why.is_empty()).then(|| {
+        format!(
+            "{}. Either a power cut stopped the older version before it was done, or a part of its files was \
+             missing. Look whether messages are missing; a backup may have them",
+            why.join(", and ")
+        )
+    })
 }
 
-fn make(start: &Start, unfinished: &Path) -> Result<Made> {
+/// Fill a new database and check it. Returns what is in it, for the operator.
+fn make(start: &Start, unfinished: &Path) -> Result<String> {
     let data_dir = start.data_dir;
     let snapshot = data_dir.join("projections").join("snapshot.json");
     let header = snapshot::read_header(&snapshot)?;
@@ -455,7 +607,10 @@ fn make(start: &Start, unfinished: &Path) -> Result<Made> {
     let mut log = Log::open(data_dir, start.root_key)?;
     check_root_key(start, &mut log)?;
     if let Some(unknown) = header.domains.keys().find(|id| start.modules.iter().all(|module| module.id != **id)) {
-        return Err(cannot(format!("it holds records of the module {unknown:?}, which this build does not have")));
+        return Err(cannot(
+            format!("it holds records of the module {unknown:?}, which this build does not have"),
+            "Start a build that has it",
+        ));
     }
     let manifest = Manifest::read(data_dir);
     let model = read_model::look(data_dir)?;
@@ -463,26 +618,36 @@ fn make(start: &Start, unfinished: &Path) -> Result<Made> {
         Found::Nothing => 0,
         Found::Usable { newest } | Found::Unusable { newest, .. } => *newest,
     };
+    let streams = log.look_at_streams(data_dir);
     let found = log.newest().max(header.watermark).max(model_newest);
-    let newest = found.max(manifest.highest);
+    let newest = found.max(manifest.highest).max(streams.highest);
     if newest > MAX_COMMIT_SEQ {
-        return Err(cannot(format!("a file says that the last change has the number {newest}, which cannot be")));
+        let why = format!("a file says that the last change has the number {newest}, which cannot be");
+        return Err(cannot(why, FROM_A_BACKUP));
     }
-    if found == 0 && (newest > 0 || manifest.is_damaged || size_of(&data_dir.join("streams")) > 0) {
+    if found == 0 {
+        // A server has changes before anybody can sign up. So this is what a copy left that
+        // broke off, or a first start that did. An empty server would belong to whoever
+        // comes first.
+        let nothing = newest == 0 && !manifest.is_damaged && log.incomplete.is_none() && size_of(&data_dir.join("streams")) == 0;
+        let way = if nothing { format!("{FROM_A_BACKUP}. {}", begin_again(data_dir)) } else { FROM_A_BACKUP.to_owned() };
         return Err(cannot(
-            "a part of the folder is missing. There were changes, but neither the index of the log (global) nor the \
-             saved tables (projections) are there",
+            "a part of the folder is missing: neither the index of the log (global) nor the saved tables \
+             (projections) have a change in them",
+            &way,
         ));
     }
-    // The older version noted a number before it confirmed the change.
-    let perhaps_lost = (found < newest).then(|| {
-        format!(
-            "the files of the older version end with change {found}, but it had begun changes up to {newest}. Either \
-             they were never finished, or they are missing"
-        )
-    });
-    if let Some(perhaps_lost) = &perhaps_lost {
-        tracing::warn!("{perhaps_lost}");
+    let gaps = log.gaps(&streams, found);
+    // A change is in the log before it is in a table. When the log ends earlier, it is not
+    // the whole one, and nobody knows what came after the tables were saved. A server that
+    // lost its log and went on wrote that down.
+    let saved = header.watermark.max(model_newest);
+    let known = [incomplete_below(data_dir).ok().flatten(), manifest.incomplete_below, header.incomplete_log_below];
+    let is_known = known.into_iter().flatten().any(|below| below > saved);
+    let only_saved = (log.newest() < saved && !is_known).then_some(saved);
+    let doubt = doubt(&log, &streams, &gaps, manifest.highest, found, only_saved);
+    if let Some(doubt) = &doubt {
+        tracing::warn!("perhaps the older files do not hold everything: {doubt}");
     }
 
     let new = store::make(unfinished)?;
@@ -492,19 +657,20 @@ fn make(start: &Start, unfinished: &Path) -> Result<Made> {
         new.writer.read(|sql| read_model::bring_over(sql, data_dir))?;
         if has_snapshot {
             new.change(newest, |state| copy_tables(state, &snapshot))?;
-            check(tables_differ(&new.writer, &snapshot)?)?;
+            check(tables_differ(&new.writer, &snapshot, comes_over)?)?;
         }
         check(new.writer.read(|sql| read_model::difference(sql, data_dir))?)?;
     } else {
-        log_is_whole(&log, &header, model_newest, &manifest, incomplete_below(data_dir)?)?;
+        log_is_whole(&log, &gaps, &header, model_newest, &manifest, incomplete_below(data_dir)?)?;
         if let Found::Unusable { why, .. } = &model {
             tracing::warn!("the older file with the messages cannot be used ({why}); they come from the log");
         }
         if has_snapshot {
             new.change(newest, |state| copy_tables(state, &snapshot))?;
-            check(tables_differ(&new.writer, &snapshot)?)?;
+            check(tables_differ(&new.writer, &snapshot, comes_over)?)?;
         }
-        new.change(newest, |state| from_the_log(start, state, &mut log, header.watermark))?;
+        let unread = streams.unreadable.as_deref();
+        new.change(newest, |state| from_the_log(start, state, &mut log, header.watermark, unread))?;
         if model == (Found::Usable { newest: log.newest() }) {
             check(new.writer.read(|sql| read_model::difference(sql, data_dir))?)?;
         }
@@ -513,21 +679,20 @@ fn make(start: &Start, unfinished: &Path) -> Result<Made> {
     new.change(newest, |state| {
         albums::AlbumProjection::rebuild_id_index(state)?;
         if has_snapshot && header.forum_version != Some(FORUM_VERSION) {
-            count_votes_again(state, &mut log)?;
+            count_votes_again(state, &mut log, doubt.as_deref())?;
         }
         state.write(|sql| {
             if let Some(time) = log.latest_time() {
                 schema::write_about(sql, schema::LATEST_TIME, time).map_err(sql_error)?;
             }
-            // A computer without a clock battery may begin years ago.
-            let now = now_micros().max(log.latest_time().unwrap_or(0));
-            let unreadable = inspect::count_unreadable(sql)?;
+            if let Some(doubt) = &doubt {
+                schema::write_about(sql, DOUBT, doubt).map_err(sql_error)?;
+            }
             // With the key here, no start can open this with another one, also when
             // this one is cut off.
             schema::write_about(sql, schema::ROOT_KEY_NAME, root_key_name(start.root_key))
-                .and_then(|()| schema::write_about(sql, IMPORTED_AT, now))
+                .and_then(|()| schema::write_about(sql, IMPORTED_AT, now_micros()))
                 .and_then(|()| schema::write_about(sql, IMPORTED_LOG, log.newest() as i64))
-                .and_then(|()| schema::write_about(sql, UNREADABLE, unreadable))
                 .map_err(sql_error)
         })
     })?;
@@ -537,13 +702,15 @@ fn make(start: &Start, unfinished: &Path) -> Result<Made> {
         new.writer.read(|sql| sql.query_row(&count, [], |row| row.get(0)).map_err(sql_error))
     };
     let accounts = new.writer.index_len("users")?;
-    let holds = format!("{} messages, {} rooms, {accounts} accounts", rows("messages")?, rows("channels")?);
-    Ok(Made { holds, perhaps_lost })
+    Ok(format!("{} messages, {} rooms, {accounts} accounts", rows("messages")?, rows("channels")?))
 }
 
 fn check(difference: Option<String>) -> Result<()> {
     match difference {
-        Some(difference) => Err(cannot(format!("what arrived is not what was there: {difference}"))),
+        Some(difference) => Err(cannot(
+            format!("what arrived is not what was there: {difference}"),
+            "Start again. If it says the same, the older version still runs on this folder",
+        )),
         None => Ok(()),
     }
 }
@@ -598,18 +765,18 @@ fn copy_tables(state: &ProjectionState, snapshot: &Path) -> Result<()> {
         // Versions before September 2026 did not know these events and kept only
         // the last one. What they did is not in any table.
         if table == "events" && voice_restrictions::EVENTS.iter().any(|event| event.as_bytes() == key) {
-            return Err(cannot("it holds mutes from a version that did not know them yet"));
+            return Err(cannot("it holds mutes from a version that did not know them yet", ASK_THE_OLDER_VERSION));
         }
         if comes_over(table) { state.insert(table, key, value) } else { Ok(()) }
     })
 }
 
-/// How the tables differ from the ones in the snapshot. `None`: every row is
-/// there, is the same to the last byte, and there is no other.
-fn tables_differ(state: &ProjectionState, snapshot: &Path) -> Result<Option<String>> {
+/// How the tables that `wanted` picks differ from the ones in the snapshot. `None`:
+/// every row is there, is the same to the last byte, and there is no other.
+fn tables_differ(state: &ProjectionState, snapshot: &Path, wanted: fn(&str) -> bool) -> Result<Option<String>> {
     let (mut rows, mut other) = (HashMap::<String, usize>::new(), None);
     snapshot::each_row(snapshot, |table, key, value| {
-        if comes_over(table) {
+        if wanted(table) {
             *rows.entry(table.to_owned()).or_default() += 1;
             if other.is_none() && state.get(table, key)?.as_deref() != Some(value) {
                 other = Some(format!("a row of {table} is not the same"));
@@ -620,8 +787,8 @@ fn tables_differ(state: &ProjectionState, snapshot: &Path) -> Result<Option<Stri
     if other.is_some() {
         return Ok(other);
     }
-    for table in state.table_names().iter().filter(|table| !ONLY_HERE.contains(&&***table)) {
-        let (before, now) = (rows.remove(&**table).unwrap_or(0), state.index_len(table)?);
+    for table in state.table_names().into_iter().filter(|table| wanted(table) && !ONLY_HERE.contains(&&**table)) {
+        let (before, now) = (rows.remove(&*table).unwrap_or(0), state.index_len(&table)?);
         if before != now {
             return Ok(Some(format!("{table} had {before} rows and has {now}")));
         }
@@ -630,9 +797,11 @@ fn tables_differ(state: &ProjectionState, snapshot: &Path) -> Result<Option<Stri
 }
 
 /// The log is needed: it must hold every change, from the first one to the last
-/// one that any file knows.
+/// one that any file knows. Refused is what is certainly not whole; the rest is
+/// [`doubt`].
 fn log_is_whole(
     log: &Log,
+    gaps: &[Gap],
     header: &Header,
     model_newest: u64,
     manifest: &Manifest,
@@ -640,25 +809,58 @@ fn log_is_whole(
 ) -> Result<()> {
     let lost = [recorded, manifest.incomplete_below, header.incomplete_log_below].into_iter().flatten().max();
     if let Some(below) = lost {
-        return Err(cannot(format!(
-            "the server was not stopped in the ordinary way, and the changes up to {below} are missing in its log"
-        )));
+        return Err(cannot(
+            format!(
+                "the server was not stopped in the ordinary way, and the changes up to {below} are missing in its log"
+            ),
+            ASK_THE_OLDER_VERSION,
+        ));
+    }
+    // The older version notices nothing of either, so it is no help here, only a way to go
+    // on without these changes.
+    const INDEX: &str = "Put the complete folder global/commit-index here, from the original or from a backup";
+    const WITHOUT: &str = "the older version (Git tag before-sqlite) goes on without these changes. Start it once, stop \
+        it without force, and start this one again";
+    if let Some(what) = &log.incomplete {
+        return Err(cannot(
+            format!("a part of the index of its log is missing ({what}), and without it messages would be missing"),
+            &format!("{INDEX}. Only when there is none: {WITHOUT}"),
+        ));
+    }
+    if let Some(Gap { first, last, changes }) = gaps.iter().find(|gap| gap.changes > MOST_AT_ONCE) {
+        return Err(cannot(
+            format!(
+                "the index of its log does not name {changes} changes from {first} to {last}. Either a part of the \
+                 index is missing, and with it messages, or so many changes failed one after the other, for example \
+                 while the disk was full"
+            ),
+            &format!("{INDEX}. When there is no other one, or when it says the same: {WITHOUT}"),
+        ));
     }
     if let (Some(known), Some(first)) = (manifest.first, log.first()) {
         if first > known {
-            return Err(cannot(format!("its log began with change {known}, and now begins with change {first}")));
+            let why = format!("its log began with change {known}, and now begins with change {first}");
+            return Err(cannot(why, FROM_A_BACKUP));
         }
     }
     let known = header.watermark.max(model_newest);
     if log.newest() < known {
-        return Err(cannot(format!("its log ends with change {}, but there were {known}", log.newest())));
+        let why = format!("its log ends with change {}, but there were {known}", log.newest());
+        return Err(cannot(why, FROM_A_BACKUP));
     }
     Ok(())
 }
 
 /// Bring the tables from the snapshot's change to the newest one. Messages,
-/// channels and channel members come from the log alone, from its beginning.
-fn from_the_log(start: &Start, state: &ProjectionState, log: &mut Log, snapshot_at: u64) -> Result<()> {
+/// channels and channel members come from the log alone, from its beginning. `unread` is
+/// what could not be looked at, and may be why an event is missing.
+fn from_the_log(
+    start: &Start,
+    state: &ProjectionState,
+    log: &mut Log,
+    snapshot_at: u64,
+    unread: Option<&str>,
+) -> Result<()> {
     let own: [&dyn Projection; 3] =
         [&old_messages::FromTheLog, &channels::ChannelProjection, &channel_members::ChannelMembersProjection];
     domain_modules::prepare(state, start.modules)?;
@@ -678,6 +880,13 @@ fn from_the_log(start: &Start, state: &ProjectionState, log: &mut Log, snapshot_
             tracing::info!("change {seq} of {newest}");
         }
         Ok(())
+    })
+    .map_err(|error| match error {
+        WabiError::Corrupt { location, detail } => {
+            let unread = unread.map_or(String::new(), |what| format!(". Not all of the older files can be read ({what})"));
+            cannot(format!("{location}: {detail}{unread}"), ASK_THE_OLDER_VERSION)
+        }
+        other => other,
     })?;
     tracing::info!("{changes} changes came from the log");
     if !unknown.is_empty() {
@@ -730,7 +939,7 @@ const FORUM_VERSION: u32 = 2;
 /// Count the votes of the forum again, from the log, one for each account. When
 /// that is not possible, or anything but the votes would change, the posts stay
 /// as they are, with a warning: votes are no reason not to start.
-fn count_votes_again(state: &ProjectionState, log: &mut Log) -> Result<()> {
+fn count_votes_again(state: &ProjectionState, log: &mut Log, doubt: Option<&str>) -> Result<()> {
     const TABLES: [&str; 2] = ["forum_posts", "forum_votes"];
     if state.index_len(TABLES[0])? == 0 {
         return Ok(());
@@ -743,9 +952,10 @@ fn count_votes_again(state: &ProjectionState, log: &mut Log) -> Result<()> {
             .filter(|event| kinds.contains(&&*event.event_type))
             .try_for_each(|event| forum::ForumProjection.apply(event, &counted))
     });
-    let why_not = match read {
-        Ok(()) => votes_alone_differ(state, &counted)?.err(),
-        Err(error) => Some(error.to_string()),
+    let why_not = match (doubt, read) {
+        (Some(doubt), _) => Some(doubt.to_owned()),
+        (None, Ok(())) => votes_alone_differ(state, &counted)?.err(),
+        (None, Err(error)) => Some(error.to_string()),
     };
     if let Some(why) = why_not {
         tracing::warn!(

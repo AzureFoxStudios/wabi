@@ -76,7 +76,10 @@ Do not measure how long a start takes that way, and never the speed.
    once with the old files that still stand beside the new one (the commands are read
    out of the runbook), and with `--write-older-files` at once, after use, and after a
    hard kill. OLD has to leave the one file alone. Then people use OLD for a while, and
-   only what they wrote may be new.
+   only what they wrote may be new. Both ways are also **stopped after each single
+   move**, and both programs are started on what is there then: that is this community
+   or a refusal, never an empty server. And a copy **without a file of the index** has to
+   be refused with the advice that works.
 5. **Restores** the backup with the commands of the runbook, read out of the runbook. Then
    the **encrypted backups**, stopped and live, and a planned move: made by one version,
    unpacked and started by the other. OLD has to refuse what NEW made.
@@ -117,8 +120,8 @@ nothing may look different.
 For the next update: put the use of new things and settings into `use-new.mjs` (and when OLD
 cannot do them, take `used` out of the part `update`), empty the rules `update` and `back` in
 `announced.mjs`, run, and write a rule only for what a document announces. Between two
-versions with the one file, OLD opens what NEW left: take `goBackToTheLog` and the way
-`week` out of the part `back`, and the part `snapshot` as well.
+versions with the one file, OLD opens what NEW left: take `goBackToTheLog` and the ways
+`kept` and `halfway` out of the part `back`, and the parts `snapshot` and `index` as well.
 
 ## What it cannot tell
 

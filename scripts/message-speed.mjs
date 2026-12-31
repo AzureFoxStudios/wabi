@@ -23,8 +23,8 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-/** What one message may cost at most, in KB written to the disk. On ext4 it is 44 to 49. */
-const LIMITS = { quiet: 70, busy: 75, rooms: 70, big: 75 };
+/** What one message may cost at most, in KB written to the disk. On ext4 it is 22, 3, 7 and 46: the more are waiting, the more share a save. */
+const LIMITS = { quiet: 40, busy: 15, rooms: 25, big: 75 };
 /** btrfs counts its own notes too: about 80 KB more for each save. */
 const MORE_ON_BTRFS = 90;
 
