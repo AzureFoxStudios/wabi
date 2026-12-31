@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { connected } from '../socketConnectionState';
 import type { Meeting } from './meeting';
@@ -6,45 +6,63 @@ import type { Meeting } from './meeting';
 const START = Date.now() + 5 * 3_600_000;
 const SERVER = 'https://one.test';
 let account: number | null = 1;
+let server = SERVER;
+/** Sign-ins as the server writes them: the account is in there. */
+const tokenOf = (id: number) => `x.${btoa(JSON.stringify({ sub: String(id) }))}.x`;
+let stored: number | null = null;
 const clearers = new Set<(server: string) => void>();
 const realAuth = { ...(await import('../authSession')) };
 mock.module('../authSession', () => ({ ...realAuth,
-	getAuthToken: () => 'key', getStoredDbUserId: () => account,
+	getAuthToken: () => (account === null ? null : tokenOf(account)), getStoredDbUserId: () => stored,
 	onAuthSessionCleared: (fn: (server: string) => void) => { clearers.add(fn); return () => clearers.delete(fn); }
 }));
 const realServerUrl = { ...(await import('../serverUrl')) };
-mock.module('../serverUrl', () => ({ ...realServerUrl, getServerUrl: () => SERVER }));
-const { meetingBook, meetingsIn, onRefused, press, tell } = await import('./book');
+mock.module('../serverUrl', () => ({ ...realServerUrl, getServerUrl: () => server }));
+const { claim, createMeeting, meetingBook, meetingsIn, onRefused, press, tell } = await import('./book');
+const noWait = spyOn(Math, 'random').mockReturnValue(-0.25);
+afterAll(() => { noWait.mockRestore(); });
 
 const meeting = (more: Partial<Meeting> = {}): Meeting => ({
 	meetingId: 'm', channelId: 'room', title: 'Boss fight', note: '', state: 'on', startsAtMillis: START, lengthMinutes: 60, voiceChannelId: null,
-	askedUserIds: [], answers: [], movedFromMillis: null, createdByUserId: 2, createdAtMicros: 1, revision: 1, mayChange: false, ...more
+	askedUserIds: [], answers: [], movedFromMillis: null, createdByUserId: 2, updatedByUserId: 2, createdAtMicros: 1, revision: 1, mayChange: false, ...more
 });
 type Reply = { status?: number; body: unknown } | 'offline';
-let reply: (path: string, body: any) => Reply;
-const sent: { path: string; body: any }[] = [];
+let reply: (path: string, body: any) => Reply | Promise<Reply>;
+const sent: { path: string; body: any; as: string }[] = [];
 const kept = new Map<string, string>();
 const realFetch = globalThis.fetch;
 const realStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 const settled = async () => { for (let turn = 0; turn < 20; turn++) await new Promise((done) => setTimeout(done, 0)); };
 let stop = () => {};
+let full = false;
 
 beforeEach(() => {
 	kept.clear();
 	sent.length = 0;
 	account = 1;
-	Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) } });
+	stored = null;
+	server = SERVER;
+	full = false;
+	Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: new Proxy({}, {
+		ownKeys: () => [...kept.keys()],
+		getOwnPropertyDescriptor: (_, key) => (kept.has(String(key)) ? { configurable: true, enumerable: true, value: kept.get(String(key)) } : undefined),
+		get: (_, name) => ({
+			getItem: (key: string) => kept.get(key) ?? null,
+			setItem: (key: string, value: string) => { if (full) throw new Error('full'); kept.set(key, value); },
+			removeItem: (key: string) => void kept.delete(key)
+		} as Record<string, unknown>)[String(name)]
+	}) });
 	globalThis.fetch = (async (url: string, init?: RequestInit) => {
-		const path = String(url).replace(`${SERVER}/api/meetings`, '');
+		const path = String(url).replace(`${server}/api/meetings`, '');
 		const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-		sent.push({ path, body });
-		const answer = reply(path, body);
+		sent.push({ path, body, as: new Headers(init?.headers).get('Authorization') ?? '' });
+		const answer = await reply(path, body);
 		if (answer === 'offline') throw new TypeError('no way there');
 		return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
 	}) as typeof fetch;
 });
 afterEach(() => {
-	for (const clear of clearers) clear(SERVER);
+	for (const clear of clearers) clear(server);
 	stop();
 	connected.set(false);
 	globalThis.fetch = realFetch;
@@ -54,7 +72,7 @@ const open = async () => { stop = meetingBook.subscribe(() => {}); await settled
 const list = (...meetings: Meeting[]) => ({ body: { meetings, nowMillis: Date.now() } });
 const mine = () => meetingsIn(get(meetingBook), 'room')[0]?.answers.find((answer) => answer.userId === 1)?.coming;
 
-test('an answer without a signal shows at once, stays over a reload and goes out later', async () => {
+test('an answer without a signal shows at once, is kept and goes out later', async () => {
 	reply = () => list(meeting());
 	connected.set(true);
 	await open();
@@ -72,6 +90,7 @@ test('an answer without a signal shows at once, stays over a reload and goes out
 	connected.set(true);
 	await settled();
 	expect(sent.find((one) => one.path === '/room/m/answer')?.body).toMatchObject({ coming: 'yes', lateMinutes: 5, forStartMillis: START });
+	expect(sent.find((one) => one.path === '/room/m/answer')?.body.pressedAgoMillis).toBeWithin(0, 10_000);
 	expect(get(meetingBook).pressed).toEqual({});
 	expect(mine()).toBe('yes');
 });
@@ -91,7 +110,7 @@ test('an answer the server will never take goes away, and it is said', async () 
 	quiet();
 });
 
-test('news is told once, also after a reload', async () => {
+test('news is told once, also when everything is read again', async () => {
 	reply = () => list(meeting({ askedUserIds: [1] }));
 	connected.set(true);
 	await open();
@@ -128,4 +147,84 @@ test('signing out leaves nothing behind, and the next account sees nothing of it
 	await settled();
 	expect(get(meetingBook).me).toBe(7);
 	expect(get(meetingBook).meetings).toEqual([]);
+});
+
+test('a guest has meetings too, and the sign-in says whose they are, not what another tab stored', async () => {
+	account = 9;
+	stored = 1;
+	reply = () => list(meeting());
+	connected.set(true);
+	await open();
+	expect(get(meetingBook)).toMatchObject({ available: true, me: 9 });
+	expect([...kept.keys()]).toEqual([`wabi:meetings:${SERVER}|9`]);
+});
+
+test('an answer another tab left behind is neither lost nor overwritten', async () => {
+	const key = `wabi:meetings:${SERVER}|1`;
+	reply = () => list(meeting());
+	connected.set(true);
+	await open();
+	const left = { channelId: 'room', coming: 'no', lateMinutes: 0, forStartMillis: START, pressedAtMillis: Date.now() - 1000 };
+	kept.set(key, JSON.stringify({ meetings: [], pressed: { m: left }, told: ['x'] }));
+	claim('y');
+	expect(JSON.parse(kept.get(key)!)).toMatchObject({ pressed: { m: { coming: 'no' } }, told: ['x', 'y'] });
+	reply = (path) => (path.endsWith('/answer') ? { body: meeting({ answers: [{ userId: 1, coming: 'no', lateMinutes: 0, atMillis: 1 }] }) } : list(meeting()));
+	connected.set(false);
+	connected.set(true);
+	await settled();
+	expect(sent.filter((one) => one.path === '/room/m/answer').map((one) => one.body.coming)).toEqual(['no']);
+	expect(JSON.parse(kept.get(key)!).pressed).toEqual({});
+});
+
+test('what waits goes along when the same community is reached under another address', async () => {
+	reply = () => list(meeting());
+	connected.set(true);
+	await open();
+	reply = () => 'offline';
+	press(meetingsIn(get(meetingBook), 'room')[0], 'maybe');
+	await settled();
+	server = 'https://two.test';
+	reply = (path) => (path.endsWith('/answer') ? { body: meeting({ answers: [{ userId: 1, coming: 'maybe', lateMinutes: 0, atMillis: 1 }] }) } : list(meeting()));
+	connected.set(false);
+	connected.set(true);
+	await settled();
+	expect(sent.some((one) => one.path === '/room/m/answer' && one.body.coming === 'maybe')).toBe(true);
+	expect([...kept.keys()]).toEqual(['wabi:meetings:https://two.test|1']);
+});
+
+test('an older look that comes in last does not undo what was done here', async () => {
+	reply = () => list(meeting());
+	connected.set(true);
+	await open();
+	let arrive = (_: Reply) => {};
+	let looks = 0;
+	const made = meeting({ meetingId: 'new', title: 'Made here', createdByUserId: 1, updatedByUserId: 1 });
+	reply = (_, body) => (body ? { body: made } : ++looks === 1 ? new Promise<Reply>((done) => { arrive = done; }) : list(meeting(), made));
+	connected.set(false);
+	connected.set(true);
+	await settled();
+	expect(looks).toBe(1);
+	await createMeeting('room', 'id', { title: 'Made here', note: '', startsAtMillis: START, lengthMinutes: 60, voiceChannelId: null, askedUserIds: [] });
+	arrive(list(meeting()));
+	await settled();
+	expect(meetingsIn(get(meetingBook), 'room').map((one) => one.meetingId).sort()).toEqual(['m', 'new']);
+});
+
+test('with a full storage nothing is told twice either', async () => {
+	full = true;
+	reply = () => list(meeting({ meetingId: 'full', askedUserIds: [1] }));
+	connected.set(true);
+	await open();
+	expect(tell(get(meetingBook).news[0])).toBe(true);
+	connected.set(false);
+	connected.set(true);
+	await settled();
+	expect(get(meetingBook).news).toEqual([]);
+});
+
+test('signing out clears a server nobody is looking at as well', () => {
+	kept.set('wabi:meetings:https://two.test|4', '{}');
+	kept.set('wabi:meetings:https://three.test|4', '{}');
+	for (const clear of clearers) clear('https://two.test');
+	expect([...kept.keys()]).toEqual(['wabi:meetings:https://three.test|4']);
 });

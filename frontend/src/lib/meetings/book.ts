@@ -1,16 +1,18 @@
 /**
  * Every meeting that lies ahead in the rooms this account can open, kept on the device. It is read
- * once when Wabi connects; after that only a room where something changed is read again, so opening
- * a room asks for nothing, and without a signal everything is still there.
+ * once when Wabi connects; after that only a room where something changed is read again, so without
+ * a signal everything is still there.
  *
  * Coming or not is written down here first and sent when there is a connection. The last press counts.
  */
 import { get, readable, type Readable } from 'svelte/store';
 import { fetchWithTimeout } from '$lib/api/utils';
-import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
+import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { callAccountId } from '$lib/callIdentity';
 import { ROOM_CHANGED } from '$lib/roomChanges';
 import { getServerUrl } from '$lib/serverUrl';
 import { connected, socket } from '$lib/socketConnectionState';
+import { dropKept, isKeptOf, keptUnder, readKept, writeKept } from './keep';
 import { DAY, endOf, newsFor, newsKey, withPressed, type Coming, type Meeting, type MeetingNews, type Pressed } from './meeting';
 
 export interface Book {
@@ -25,13 +27,15 @@ export interface Book {
 }
 const EMPTY: Book = { available: null, me: null, meetings: [], past: {}, pressed: {}, news: [] };
 
-/** Everybody hears of a change in the same moment; asked for in the same moment it would be a rush. */
-const GATHER_MS = 250;
-const SPREAD_MS = 1000;
+/** Everybody hears of a change in the same moment; asked for in the same moment it would be a rush. [at least, and up to so much more] */
+const SOON_MS = [250, 1000];
+/** A room that nobody has open here can wait, and several answers in it become one look. */
+const LATER_MS = [3000, 5000];
 const LOOK_AGAIN_MS = 10 * 60_000;
 const TRY_AGAIN_MS = 20_000;
 /** So many pieces of news are remembered as told. */
 const MOST_TOLD = 200;
+const spread = ([least, more]: number[]) => least + Math.random() * more;
 
 export class MeetingError extends Error {
 	constructor(readonly status: number, message: string) { super(message); }
@@ -50,107 +54,160 @@ async function ask<T>(path: string, method = 'GET', body?: unknown): Promise<T> 
 }
 const at = (...parts: string[]) => parts.map((part) => `/${encodeURIComponent(part)}`).join('');
 
-interface Kept { meetings: Meeting[]; pressed: Record<string, Pressed>; told: string[] }
-const keptUnder = (server: string, account: number) => `wabi:meetings:${server}|${account}`;
-function readKept(key: string): Kept {
-	try {
-		const kept = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<Kept> | null;
-		return { meetings: Array.isArray(kept?.meetings) ? kept.meetings : [], pressed: kept?.pressed ?? {}, told: Array.isArray(kept?.told) ? kept.told : [] };
-	} catch {
-		return { meetings: [], pressed: {}, told: [] };
-	}
-}
-
 let book = EMPTY;
 let key: string | null = null;
 let publish: (next: Book) => void = () => {};
 /** Goes up when another account or server takes over: an answer from before belongs to nobody here. */
 let epoch = 0;
+/** How far this device's clock is off. A second or two is only the way there and back. */
+let clockIsOff = 0;
+export const serverNow = () => Date.now() + (Math.abs(clockIsOff) > TRY_AGAIN_MS ? clockIsOff : 0);
+
+/** Counts what is asked for and written, to tell which of two answers is the newer one. */
+let turn = 0;
+/** The turn that what is shown of a room is from, and the same for all rooms together. */
+let fresh = new Map<string, number>();
+let allFresh = 0;
+const freshOf = (room: string) => Math.max(fresh.get(room) ?? 0, allFresh);
+/** One look at a time for a room, or for everything (`''`); what comes in meanwhile makes it look once more. */
+let looks = new Map<string, { again: boolean; done: Promise<void> }>();
 
 function show(next: Partial<Book>): void {
 	book = { ...book, ...next };
 	publish(book);
 }
-function keep(change: Partial<Kept> = {}): void {
+/** Of two presses for one meeting the later one. */
+function later(one: Record<string, Pressed>, other: Record<string, Pressed>): Record<string, Pressed> {
+	const all = { ...one };
+	for (const [id, press] of Object.entries(other)) if (!all[id] || all[id].pressedAtMillis <= press.pressedAtMillis) all[id] = press;
+	return all;
+}
+/** Another tab may have told something or taken an answer meanwhile: that stays. `sent` is no longer waiting. */
+function keep(sent: Record<string, Pressed> = {}): void {
 	if (!key) return;
-	try {
-		// Another tab may have told something or taken an answer meanwhile.
-		localStorage.setItem(key, JSON.stringify({ meetings: book.meetings, pressed: book.pressed, told: readKept(key).told, ...change }));
-	} catch { /* A full or closed storage: it lasts as long as the page. */ }
+	const kept = readKept(key);
+	const pressed = Object.fromEntries(Object.entries(later(kept.pressed, book.pressed)).filter(([id, one]) => !(sent[id] && one.pressedAtMillis <= sent[id].pressedAtMillis)));
+	writeKept(key, { meetings: book.meetings, pressed, told: kept.told });
 }
 
-/** Whose meetings these are now. */
+function startOver(): void {
+	epoch++;
+	fresh = new Map();
+	allFresh = 0;
+	looks = new Map();
+}
+/** Whose meetings these are now. The sign-in says it: a guest has no number stored, and two tabs can have two accounts. */
 function settle(): boolean {
 	const server = getServerUrl();
-	const account = getStoredDbUserId(server);
+	const account = callAccountId(server);
 	const now = account === null ? null : keptUnder(server, account);
 	if (now !== key) {
-		epoch++;
+		const before = key;
+		const moved = before !== null && now !== null && account === book.me;
+		startOver();
 		key = now;
 		const kept = now ? readKept(now) : null;
-		show({ ...EMPTY, me: account, meetings: kept?.meetings ?? [], pressed: kept?.pressed ?? {} });
+		if (moved && kept && now) {
+			// The same community under another address, without a reload: what waits goes along.
+			const old = readKept(before);
+			show({ pressed: later(later(kept.pressed, old.pressed), book.pressed) });
+			writeKept(now, { meetings: book.meetings, pressed: book.pressed, told: [...new Set([...kept.told, ...old.told])].slice(-MOST_TOLD) });
+			dropKept(before);
+		} else show({ ...EMPTY, me: account, meetings: kept?.meetings ?? [], pressed: kept?.pressed ?? {} });
 	}
 	return key !== null;
 }
 
-/** With a `room`, only what is said about that one is new; the others stay. */
-function take(rows: Meeting[], room: string | null, now: number): void {
-	const before = book.meetings;
-	const meetings = [...(room ? before.filter((meeting) => meeting.channelId !== room) : []), ...rows].sort((a, b) => a.startsAtMillis - b.startsAtMillis);
-	const told = new Set(key ? readKept(key).told : []);
-	const news = book.me === null ? [] : newsFor(before.map(mine), rows.map(mine), book.me, now).filter((one) => !told.has(newsKey(one)));
-	show({ available: true, meetings, news: [...book.news, ...news] });
-	keep();
-}
 const mine = (meeting: Meeting) => withPressed(meeting, book.pressed[meeting.meetingId], book.me);
+const byStart = (a: Meeting, b: Meeting) => a.startsAtMillis - b.startsAtMillis;
 
-async function lookEverywhere(): Promise<void> {
-	if (!settle()) return;
-	const started = epoch;
-	try {
-		const { meetings, nowMillis } = await ask<{ meetings: Meeting[]; nowMillis: number }>('');
-		if (started === epoch) take(meetings, null, nowMillis);
-	} catch (error) {
-		// An older server has no meetings; nothing of them is shown then.
-		if (started === epoch && error instanceof MeetingError && error.status === 404) show({ available: false });
-	}
-}
-async function lookInto(room: string): Promise<void> {
-	if (!settle()) return;
-	const started = epoch;
-	try {
-		const { meetings, nowMillis } = await ask<{ meetings: Meeting[]; nowMillis: number }>(at(room));
-		if (started === epoch) take(meetings, room, nowMillis);
-	} catch (error) {
-		// Closed to this account since, or gone.
-		if (started === epoch && error instanceof MeetingError && (error.status === 403 || error.status === 404)) take([], room, Date.now());
-	}
+/** What was read about one room, or about every room. False: something newer is there already. */
+function take(rows: Meeting[], room: string | null, now: number, started: number): boolean {
+	if (room !== null && freshOf(room) > started) return false;
+	const before = book.meetings;
+	const isNews = (id: string) => (room === null ? (fresh.get(id) ?? 0) <= started : id === room);
+	const taken = rows.filter((meeting) => isNews(meeting.channelId));
+	const meetings = [...before.filter((meeting) => !isNews(meeting.channelId)), ...taken].sort(byStart);
+	if (room === null) allFresh = Math.max(allFresh, started); else fresh.set(room, started);
+	const past = { ...book.past };
+	// It was over a day ago while the page stayed open: it goes to the others of its room.
+	for (const old of before) if (past[old.channelId] && endOf(old) + DAY <= now && !meetings.some((meeting) => meeting.meetingId === old.meetingId)) past[old.channelId] = [...past[old.channelId], old];
+	const news = book.me === null ? [] : newsFor(before.map(mine), taken.map(mine), book.me, now).filter((one) => !isTold(newsKey(one)) && !book.news.some((other) => newsKey(other) === newsKey(one)));
+	show({ available: true, meetings, past, news: [...book.news, ...news] });
+	keep();
+	return true;
 }
 
-/** Reads what is over in a room, once, when somebody has read back that far. */
+const failed = new Set<string>();
+let tryAgain: ReturnType<typeof setTimeout> | undefined;
+/** Reads one room, or everything (`''`). */
+function look(room: string): Promise<void> {
+	if (!settle()) return Promise.resolve();
+	const running = looks.get(room);
+	if (running) { running.again = true; return running.done; }
+	const one = { again: false, done: Promise.resolve() };
+	looks.set(room, one);
+	one.done = (async () => {
+		const mineToTell = epoch;
+		do {
+			one.again = false;
+			const started = ++turn;
+			try {
+				const { meetings, nowMillis } = await ask<{ meetings: Meeting[]; nowMillis: number }>(room ? at(room) : '');
+				if (mineToTell !== epoch) return;
+				clockIsOff = nowMillis - Date.now();
+				failed.delete(room);
+				if (!take(meetings, room || null, nowMillis, started)) one.again = true;
+			} catch (error) {
+				if (mineToTell !== epoch) return;
+				const status = error instanceof MeetingError ? error.status : 0;
+				if (!room && status === 404) show({ available: false }); // An older server has no meetings; nothing of them is shown then.
+				else if (room && (status === 403 || status === 404)) take([], room, serverNow(), started); // Closed to this account since, or gone.
+				else if (!final(status)) {
+					failed.add(room);
+					tryAgain ??= setTimeout(() => {
+						tryAgain = undefined;
+						const rooms = [...failed];
+						failed.clear();
+						// Without a connection there is nothing to try; coming back reads everything.
+						if (get(connected)) for (const missed of rooms) void look(missed);
+					}, spread([TRY_AGAIN_MS, TRY_AGAIN_MS / 2]));
+				}
+			}
+		} while (one.again);
+	})().finally(() => { if (looks.get(room) === one) looks.delete(room); });
+	return one.done;
+}
+/** After "somebody changed this meanwhile": what it is now. */
+export async function lookAgain(room: string, id: string): Promise<Meeting | undefined> {
+	await look(room);
+	return book.meetings.find((meeting) => meeting.meetingId === id);
+}
+
+/** Reads what is over in a room, once, when what is on screen goes back that far. */
 const pastRead = new Set<string>();
 export async function lookBack(room: string): Promise<void> {
-	if (!settle() || !book.available || pastRead.has(`${epoch}|${room}`)) return;
+	const mark = `${epoch}|${room}`;
+	if (!settle() || !book.available || pastRead.has(mark)) return;
 	const started = epoch;
-	pastRead.add(`${started}|${room}`);
+	pastRead.add(mark);
 	try {
 		const { meetings, nowMillis } = await ask<{ meetings: Meeting[]; nowMillis: number }>(`${at(room)}?past=true`);
-		if (started !== epoch) return;
-		show({ past: { ...book.past, [room]: meetings.filter((meeting) => endOf(meeting) + DAY <= nowMillis) } });
+		if (started === epoch) show({ past: { ...book.past, [room]: meetings.filter((meeting) => endOf(meeting) + DAY <= nowMillis) } });
 	} catch {
-		pastRead.delete(`${started}|${room}`);
+		setTimeout(() => pastRead.delete(mark), TRY_AGAIN_MS);
 	}
 }
 
-/** The answer to something done here is newer than what was read before. */
+/** The answer to something done here is newer than what was asked for before it came. */
 function put(meeting: Meeting): void {
-	show({ meetings: [...book.meetings.filter((old) => old.meetingId !== meeting.meetingId), meeting].sort((a, b) => a.startsAtMillis - b.startsAtMillis) });
-	keep();
+	fresh.set(meeting.channelId, ++turn);
+	show({ meetings: [...book.meetings.filter((old) => old.meetingId !== meeting.meetingId), meeting].sort(byStart) });
 }
 async function write(path: string, method: string, body: unknown): Promise<Meeting> {
 	const started = epoch;
 	const meeting = await ask<Meeting>(path, method, body);
-	if (started === epoch) put(meeting);
+	if (started === epoch) { put(meeting); keep(); }
 	return meeting;
 }
 
@@ -159,8 +216,6 @@ export const createMeeting = (room: string, operationId: string, words: MeetingW
 export const changeMeeting = (meeting: Meeting, words: MeetingWords) => write(at(meeting.channelId, meeting.meetingId), 'PUT', { expectedRevision: meeting.revision, ...words });
 export const cancelMeeting = (meeting: Meeting) => write(`${at(meeting.channelId, meeting.meetingId)}/cancel`, 'POST', { expectedRevision: meeting.revision });
 export const peopleToAsk = async (room: string) => (await ask<{ people: { id: number; name: string }[] }>(`${at(room)}/people`)).people;
-/** After "somebody changed this meanwhile": what it is now. */
-export const lookAgain = lookInto;
 
 /** Coming or not. Shown at once, also without a signal. */
 export function press(meeting: Meeting, coming: Coming, lateMinutes = 0): void {
@@ -172,72 +227,97 @@ export function press(meeting: Meeting, coming: Coming, lateMinutes = 0): void {
 }
 
 let sending = false;
-let later: ReturnType<typeof setTimeout> | undefined;
+let sendLater: ReturnType<typeof setTimeout> | undefined;
 /** Whoever has to be told that an answer did not count. */
 let refused: (meeting: Meeting | undefined, error: MeetingError) => void = () => {};
 export function onRefused(tell: typeof refused): () => void {
 	refused = tell;
-	return () => { refused = () => {}; };
+	return () => { if (refused === tell) refused = () => {}; };
 }
 async function send(): Promise<void> {
 	if (sending || !settle()) return;
 	sending = true;
-	clearTimeout(later);
+	clearTimeout(sendLater);
 	const started = epoch;
 	let left = false;
-	for (const [id, one] of Object.entries(book.pressed)) {
+	// Another tab that was closed may have left one.
+	const pressed = later(readKept(key!).pressed, book.pressed);
+	if (Object.keys(pressed).length !== Object.keys(book.pressed).length) show({ pressed });
+	for (const [id, one] of Object.entries(pressed)) {
 		let done: Meeting | null = null;
 		let error: unknown = null;
 		try {
-			const { channelId, ...answer } = one;
-			done = await ask<Meeting>(`${at(channelId, id)}/answer`, 'POST', answer);
+			const { channelId, pressedAtMillis, ...answer } = one;
+			done = await ask<Meeting>(`${at(channelId, id)}/answer`, 'POST', { ...answer, pressedAgoMillis: Math.max(0, Date.now() - pressedAtMillis) });
 		} catch (cause) { error = cause; }
 		if (started !== epoch) break;
 		if (!done && !(error instanceof MeetingError && final(error.status))) { left = true; continue; }
+		if (done) put(done);
 		// Pressed again while this one was on its way: that one still has to go.
 		if (book.pressed[id]?.pressedAtMillis === one.pressedAtMillis) {
 			const { [id]: _sent, ...rest } = book.pressed;
 			show({ pressed: rest });
-		} else left = true;
-		if (done) put(done);
-		else {
-			keep();
+		} else if (book.pressed[id]) left = true;
+		keep({ [id]: one });
+		if (!done) {
 			refused(book.meetings.find((meeting) => meeting.meetingId === id), error as MeetingError);
-			void lookInto(one.channelId);
+			void look(one.channelId);
 		}
 	}
 	sending = false;
 	if (started !== epoch) return void send();
-	if (left) later = setTimeout(() => void send(), TRY_AGAIN_MS);
+	if (left) sendLater = setTimeout(() => void send(), TRY_AGAIN_MS);
 }
 
-/** Takes the news that was told off the list, for every tab and after a reload. False: another tab was first. */
-export function tell(news: MeetingNews): boolean {
-	const id = newsKey(news);
-	show({ news: book.news.filter((one) => newsKey(one) !== id) });
-	if (!key) return false;
-	const { told } = readKept(key);
-	if (told.includes(id)) return false;
-	keep({ told: [...told, id].slice(-MOST_TOLD) });
+/** Also on the page itself: a device whose storage is full would say everything again and again. */
+const toldHere = new Set<string>();
+const isTold = (id: string) => toldHere.has(`${key} ${id}`) || (key !== null && readKept(key).told.includes(id));
+/** For one tab of this device, once. */
+export function claim(id: string): boolean {
+	if (!key || isTold(id)) return false;
+	toldHere.add(`${key} ${id}`);
+	const kept = readKept(key);
+	writeKept(key, { ...kept, told: [...kept.told, id].slice(-MOST_TOLD) });
 	return true;
 }
+/** Takes the news off the list. False: it was told already, before a reload or in another tab. */
+export function tell(news: MeetingNews): boolean {
+	const id = newsKey(news);
+	const first = claim(id);
+	if (book.news.some((one) => newsKey(one) === id)) show({ news: book.news.filter((one) => newsKey(one) !== id) });
+	return first;
+}
+
+const waiting = new Map<string, ReturnType<typeof setTimeout>>();
+const seenNow = new Map<string, number>();
+function lookIn(room: string, wait: number[]): void {
+	clearTimeout(waiting.get(room));
+	waiting.set(room, setTimeout(() => { waiting.delete(room); void look(room); }, spread(wait)));
+}
+/** Somebody has this room before them until they give it back. */
+export function onScreen(room: string): () => void {
+	seenNow.set(room, (seenNow.get(room) ?? 0) + 1);
+	if (waiting.has(room)) lookIn(room, [0, 0]);
+	return () => {
+		const left = (seenNow.get(room) ?? 1) - 1;
+		if (left) seenNow.set(room, left); else seenNow.delete(room);
+	};
+}
+
+onAuthSessionCleared((server) => {
+	if (!isKeptOf(key, server)) return;
+	startOver();
+	key = null;
+	show(EMPTY);
+});
 
 /** Runs while anybody looks: the shell does as long as somebody is signed in. */
 export const meetingBook: Readable<Book> = readable(EMPTY, (set) => {
 	publish = set;
-	let stopped = false;
-	const waiting = new Set<string>();
-	let gathering: ReturnType<typeof setTimeout> | undefined;
 	const onChange = (payload?: unknown) => {
 		const change = payload as { channelId?: unknown; kind?: unknown } | null | undefined;
 		if (change?.kind !== 'meetings' || typeof change.channelId !== 'string') return;
-		waiting.add(change.channelId);
-		gathering ??= setTimeout(() => {
-			gathering = undefined;
-			const rooms = [...waiting];
-			waiting.clear();
-			for (const room of rooms) void lookInto(room);
-		}, GATHER_MS + Math.random() * SPREAD_MS);
+		if (!waiting.has(change.channelId)) lookIn(change.channelId, seenNow.has(change.channelId) ? SOON_MS : LATER_MS);
 	};
 	type RoomSocket = { on: (event: string, fn: (payload?: unknown) => void) => void; off: (event: string, fn: (payload?: unknown) => void) => void };
 	let bound: RoomSocket | null = null;
@@ -250,26 +330,26 @@ export const meetingBook: Readable<Book> = readable(EMPTY, (set) => {
 	settle();
 	set(book);
 	// What happened while the connection was away was not announced to this page.
-	const refresh = () => { if (!stopped) { void send(); void lookEverywhere(); } };
-	const stopConnected = connected.subscribe((now) => { if (now) refresh(); });
-	const again = setInterval(() => { if (get(connected) && document.visibilityState === 'visible') refresh(); }, LOOK_AGAIN_MS);
-	const stopAuth = onAuthSessionCleared((server) => {
-		// Signed out: nothing of it stays behind for whoever uses this device next.
-		if (!key?.startsWith(`wabi:meetings:${server}|`)) return;
-		try { localStorage.removeItem(key); } catch { /* Nothing was kept. */ }
-		epoch++;
-		key = null;
-		show(EMPTY);
+	let back: ReturnType<typeof setTimeout> | undefined;
+	const refresh = () => { void send(); void look(''); };
+	const stopConnected = connected.subscribe((now) => {
+		clearTimeout(back);
+		if (!now) return;
+		// After a restart of the server everybody comes back in the same second.
+		if (book.available === null) refresh(); else back = setTimeout(refresh, spread(SOON_MS));
 	});
+	const again = setInterval(() => { if (get(connected) && document.visibilityState === 'visible') refresh(); }, LOOK_AGAIN_MS);
 	return () => {
-		stopped = true;
 		publish = () => {};
-		clearTimeout(gathering);
+		clearTimeout(back);
 		clearInterval(again);
-		clearTimeout(later);
+		clearTimeout(sendLater);
+		clearTimeout(tryAgain);
+		tryAgain = undefined;
+		for (const timer of waiting.values()) clearTimeout(timer);
+		waiting.clear();
 		stopSocket();
 		stopConnected();
-		stopAuth();
 		bound?.off(ROOM_CHANGED, onChange);
 	};
 });

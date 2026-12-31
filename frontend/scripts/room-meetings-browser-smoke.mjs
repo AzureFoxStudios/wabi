@@ -78,7 +78,9 @@ try {
 	// The other hears of it, in their own clock, and answers.
 	await toast(hand, "Mina asks if you're coming: Plan the stall").waitFor();
 	await line(hand).getByText('Are you coming?').waitFor();
-	await line(hand).getByText(/14:00|2:00\sPM/).waitFor();
+	// The same moment in the clock of a phone in Madrid, in summer as in winter.
+	const inMadrid = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'Europe/Madrid' }).format(saved.startsAtMillis);
+	await line(hand).getByText(new RegExp(inMadrid.replace(/\s/, '\\s'))).waitFor();
 	await say(hand, 'Good. I can bring the van.');
 	await fits(hand, 'the room on a phone');
 	await line(hand).getByRole('button').first().click();
@@ -122,9 +124,14 @@ try {
 	await change.getByLabel('Time', { exact: true }).fill('21:30');
 	await change.getByRole('button', { name: 'Move and ask again' }).click();
 	await change.waitFor({ state: 'detached' });
-	await toast(hand, /Plan the stall was moved to/).waitFor();
+	await toast(hand, /Plan the stall has a new time/).waitFor();
 	await line(hand).getByText('Are you coming?').waitFor();
 	await card(desk, 'Plan the stall').getByText(/^Moved, it was/).waitFor();
+	// Everybody is told once: whoever reads the room again later is not asked a second time.
+	await toast(hand, /Plan the stall has a new time/).waitFor({ state: 'detached', timeout: 30_000 });
+	await api(`/meetings/${room}/${saved.meetingId}/answer`, { token: ana.token, body: { coming: 'maybe', forStartMillis: saved.startsAtMillis + 90 * MINUTE } });
+	await card(hand, 'Plan the stall').getByText('Ana').waitFor({ timeout: 20_000 });
+	assert.equal(await toast(hand, /Plan the stall/).count(), 0, 'told twice');
 	ok('a moved meeting asks everybody again');
 
 	// One that begins soon: the knock, the button into the voice room, "I'm late".
@@ -164,7 +171,9 @@ try {
 	// An older server knows no meetings: then nothing offers them.
 	const older = await app.device();
 	await older.route('**/api/meetings**', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
+	const asked = older.waitForEvent('response', (response) => response.url().endsWith('/api/meetings') && response.status() === 404);
 	const old = await open(older, ana);
+	await asked;
 	await old.getByRole('button', { name: 'Attach a file' }).first().click();
 	await old.getByRole('menuitem').first().waitFor();
 	assert.equal(await old.getByRole('menuitem', { name: 'Make a meeting' }).count(), 0);

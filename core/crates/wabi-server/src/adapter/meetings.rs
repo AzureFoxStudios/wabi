@@ -10,10 +10,9 @@ use super::{now_micros, WdbAdapter};
 
 /// So long before the start whoever comes is told.
 pub const KNOCK_BEFORE_MILLIS: i64 = 10 * 60_000;
-/// So long a meeting that is over still counts as one of now.
-pub const DAY_MILLIS: i64 = 24 * 60 * 60_000;
-/// One person fills no room with more than this many meetings that lie ahead.
-const MOST_AHEAD: usize = 20;
+/// One person fills no room with more than this many meetings of now. Cancelled ones
+/// count: making and cancelling in turn would otherwise have no end.
+const MOST_OF_NOW: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingFields {
@@ -31,6 +30,7 @@ pub enum MeetingWriteError {
     NotFound,
     Changed(&'static str),
     Invalid(&'static str),
+    TooMany(&'static str),
 }
 
 impl From<WabiError> for MeetingWriteError {
@@ -68,7 +68,7 @@ impl WdbAdapter {
         if let Some((_, rows)) = kept.as_ref().filter(|(read, _)| *read == as_of) {
             return rows.clone();
         }
-        let mut rows = MeetingProjection::all_since(&self.engine.projection_state(), now_millis - DAY_MILLIS);
+        let mut rows = MeetingProjection::all_of_now(&self.engine.projection_state(), now_millis);
         rows.sort_by_key(|row| row.starts_at_millis);
         let rows = Arc::new(rows);
         *kept = Some((as_of, rows.clone()));
@@ -84,9 +84,9 @@ impl WdbAdapter {
             // It may have been moved or renamed since: who made it is what tells a repeat.
             return if stored.created_by_user_id == actor { Ok((stored, false)) } else { Err(MeetingWriteError::Changed("This operationId was used for another meeting")) };
         }
-        let ahead = self.list_meetings(channel_id)?.iter().filter(|row| row.created_by_user_id == actor && row.state == MeetingState::On && !row.is_over(now)).count();
-        if ahead >= MOST_AHEAD {
-            return Err(MeetingWriteError::Invalid("You have 20 meetings ahead in this room already; cancel one first"));
+        let mine = self.list_meetings(channel_id)?.iter().filter(|row| row.created_by_user_id == actor && !row.is_over(now) && row.is_of_now(now)).count();
+        if mine >= MOST_OF_NOW {
+            return Err(MeetingWriteError::TooMany("You have 20 meetings in this room already"));
         }
         let record = MeetingRecord {
             meeting_id: meeting_id.to_owned(),
@@ -166,10 +166,10 @@ impl WdbAdapter {
         if record.is_over(now) {
             return Err(MeetingWriteError::Invalid(OVER));
         }
-        // A device whose clock runs ahead would otherwise have the last word for good.
         answer.at_millis = answer.at_millis.min(now);
         match record.answers.iter_mut().find(|old| old.user_id == answer.user_id) {
-            Some(old) if old.at_millis > answer.at_millis || (old.coming == answer.coming && old.late_minutes == answer.late_minutes) => return Ok(record),
+            // The same once more is saved too: a "no" from in between that comes in late must not win.
+            Some(old) if old.at_millis >= answer.at_millis => return Ok(record),
             Some(old) => *old = answer.clone(),
             None => record.answers.push(answer.clone()),
         }

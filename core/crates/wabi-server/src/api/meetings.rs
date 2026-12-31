@@ -13,16 +13,16 @@ use serde_json::{json, Value};
 use wabidb::{
     domain::{Channel, ChannelKind},
     engine::wabi_store::WabiStore,
-    projections::meetings::{Coming, MeetingAnswer, MeetingRecord, MeetingState},
+    projections::meetings::{Coming, MeetingAnswer, MeetingRecord, MeetingState, DAY_MILLIS as DAY},
 };
 
 use super::project_decisions::{linked, text};
 use crate::{
-    adapter::meetings::{MeetingFields, MeetingWriteError, DAY_MILLIS as DAY},
+    adapter::meetings::{MeetingFields, MeetingWriteError},
     auth_extractor::AuthUser,
     channel_access,
     error::{AppError, Result},
-    meeting_knocks::{tell, News},
+    meeting_knocks::tell_what_changed,
     state::AppState,
 };
 
@@ -49,6 +49,7 @@ fn write_error(error: MeetingWriteError) -> AppError {
         MeetingWriteError::NotFound => AppError::NotFound("Meeting not found in this room".into()),
         MeetingWriteError::Changed(why) => AppError::Conflict(why.into()),
         MeetingWriteError::Invalid(why) => AppError::BadRequest(why.into()),
+        MeetingWriteError::TooMany(why) => AppError::TooManyRequests(why.into()),
     }
 }
 
@@ -132,7 +133,7 @@ async fn list_meetings(State(state): State<Arc<AppState>>, auth: AuthUser, Path(
     let room = channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     has_meetings(&room)?;
     let now = now_millis();
-    let (past, mut rows): (Vec<_>, Vec<_>) = state.wdb.list_meetings(&channel_id)?.into_iter().partition(|row| row.is_over(now - DAY));
+    let (past, mut rows): (Vec<_>, Vec<_>) = state.wdb.list_meetings(&channel_id)?.into_iter().partition(|row| !row.is_of_now(now));
     if query.past {
         let skip = past.len().saturating_sub(MOST_PAST);
         rows.extend(past.into_iter().skip(skip).filter(|row| READABLE_AFTER_DAYS.is_none_or(|days| row.ends_at_millis() + days * DAY > now)));
@@ -150,7 +151,7 @@ async fn list_meetings_everywhere(State(state): State<Arc<AppState>>, auth: Auth
     let now = now_millis();
     let mut open: HashMap<String, bool> = HashMap::new();
     let mut rows = vec![];
-    for row in state.wdb.meetings_now(now).iter().filter(|row| !row.is_over(now - DAY)) {
+    for row in state.wdb.meetings_now(now).iter().filter(|row| row.is_of_now(now)) {
         if !open.contains_key(&row.channel_id) {
             open.insert(row.channel_id.clone(), channel_access::require_access(&state, auth.user_id, &row.channel_id).await.is_ok());
         }
@@ -171,7 +172,7 @@ async fn list_people_to_ask(State(state): State<Arc<AppState>>, auth: AuthUser, 
     has_meetings(&room)?;
     let mut people = vec![];
     for member in state.wdb.list_channel_members(&channel_id).await? {
-        if member.user_id as i64 == auth.user_id || !can_be_asked(&state, member.user_id).await? {
+        if member.user_id as i64 == auth.user_id || !can_be_asked(&state, member.user_id, &channel_id).await? {
             continue;
         }
         if let Some(user) = state.wdb.get_user(member.user_id).await? {
@@ -183,9 +184,13 @@ async fn list_people_to_ask(State(state): State<Arc<AppState>>, auth: AuthUser, 
 }
 
 /// A guest has nothing that a push could reach, and is gone when they close the page.
-async fn can_be_asked(state: &AppState, id: u64) -> Result<bool> {
+/// Somebody can still be on the list of a room that their roles no longer open.
+async fn can_be_asked(state: &AppState, id: u64, channel_id: &str) -> Result<bool> {
     let there = state.wdb.get_user(id).await?.is_some_and(|user| user.is_active && !crate::guest_departure::is_guest_row(&user));
-    Ok(there && !state.is_bot_user(id).await)
+    Ok(there
+        && !state.is_bot_user(id).await
+        && channel_access::is_member(state, id as i64, channel_id).await?
+        && channel_access::require_access(state, id as i64, channel_id).await.is_ok())
 }
 
 #[derive(Deserialize)]
@@ -224,27 +229,33 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
             return Err(AppError::BadRequest("At most two years ahead".into()));
         }
     }
-    let voice = body.voice_channel_id.filter(|id| !id.is_empty());
+    let mut voice = body.voice_channel_id.filter(|id| !id.is_empty());
+    // Whoever may not see the voice room was not shown it, and cannot mean to take it away.
+    if let (None, Some(kept)) = (&voice, before.and_then(|before| before.voice_channel_id.as_ref())) {
+        if channel_access::require_access(state, auth.user_id, kept).await.is_err() {
+            voice = Some(kept.clone());
+        }
+    }
     if let Some(voice) = voice.as_ref().filter(|voice| before.is_none_or(|before| before.voice_channel_id.as_ref() != Some(*voice))) {
         let room = channel_access::require_access(state, auth.user_id, voice).await?;
         if room.channel_kind != ChannelKind::Voice {
             return Err(AppError::BadRequest("Pick a voice room for it".into()));
         }
     }
+    // Whoever made it comes anyway. A moderator who changes it may well be one of those asked.
+    let maker = before.map_or(auth.user_id as u64, |before| before.created_by_user_id);
     let mut asked: Vec<u64> = vec![];
     for id in body.asked_user_ids {
-        if id == auth.user_id as u64 || asked.contains(&id) {
+        if id == maker || asked.contains(&id) {
             continue;
         }
-        if before.is_none_or(|before| !before.asked_user_ids.contains(&id))
-            && (!channel_access::is_member(state, id as i64, channel_id).await? || !can_be_asked(state, id).await?)
-        {
+        if before.is_none_or(|before| !before.asked_user_ids.contains(&id)) && !can_be_asked(state, id, channel_id).await? {
             return Err(AppError::BadRequest("You can only ask people who are in this room".into()));
         }
         asked.push(id);
-    }
-    if asked.len() > MOST_ASKED {
-        return Err(AppError::BadRequest("At most 50 people by name; leave it empty to ask the whole room".into()));
+        if asked.len() > MOST_ASKED {
+            return Err(AppError::BadRequest("At most 50 people by name; leave it empty to ask the whole room".into()));
+        }
     }
     Ok(MeetingFields { title, note, starts_at_millis: body.starts_at_millis, length_minutes: body.length_minutes, voice_channel_id: voice, asked_user_ids: asked })
 }
@@ -267,10 +278,14 @@ async fn create_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
             if let Some(stored) = work.wdb.get_meeting(&channel_id, &id)?.filter(|row| row.created_by_user_id == auth.user_id as u64) {
                 return Ok(one(&work, &auth, stored).await);
             }
+            // Nothing stays in such a room, and nobody who comes later would find it.
+            if super::channels::retention_label(&work, &channel_id).await? == "live" {
+                return Err(AppError::BadRequest("This room keeps nothing, so it has no meetings".into()));
+            }
             let new = fields(&work, &auth, &channel_id, body, None).await?;
             let (saved, is_new) = work.wdb.create_meeting(&channel_id, &id, new, auth.user_id as u64).await.map_err(write_error)?;
             if is_new {
-                tell(&work, News::Asked, &saved, saved.asked_user_ids.clone(), auth.user_id);
+                tell_what_changed(&work, None, &saved, auth.user_id);
             }
             Ok(one(&work, &auth, saved).await)
         })
@@ -296,24 +311,10 @@ async fn change_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
             let expected = body.expected_revision;
             let new = fields(&work, &auth, &channel_id, body, Some(&stored)).await?;
             let (before, saved) = work.wdb.change_meeting(&channel_id, &meeting_id, expected, new, auth.user_id as u64).await.map_err(write_error)?;
-            if before.starts_at_millis != saved.starts_at_millis {
-                tell(&work, News::Moved, &saved, concerned(&before, &saved), auth.user_id);
-            } else {
-                let added = saved.asked_user_ids.iter().copied().filter(|id| !before.asked_user_ids.contains(id) && !before.answers.iter().any(|answer| answer.user_id == *id));
-                tell(&work, News::Asked, &saved, added.collect(), auth.user_id);
-            }
+            tell_what_changed(&work, Some(&before), &saved, auth.user_id);
             Ok(one(&work, &auth, saved).await)
         })
         .await
-}
-
-/// Whoever was asked or comes. Who said no has nothing to change in their day.
-fn concerned(before: &MeetingRecord, now: &MeetingRecord) -> Vec<u64> {
-    let no = |id: &u64| before.answers.iter().any(|answer| answer.user_id == *id && answer.coming == Coming::No);
-    let mut people: Vec<u64> = now.asked_user_ids.iter().copied().chain(before.answers.iter().map(|answer| answer.user_id)).filter(|id| !no(id)).collect();
-    people.sort_unstable();
-    people.dedup();
-    people
 }
 
 #[derive(Deserialize)]
@@ -332,7 +333,7 @@ async fn cancel_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
                 return Ok(one(&work, &auth, stored).await);
             }
             let saved = work.wdb.cancel_meeting(&channel_id, &meeting_id, body.expected_revision, auth.user_id as u64).await.map_err(write_error)?;
-            tell(&work, News::Cancelled, &saved, concerned(&saved, &saved), auth.user_id);
+            tell_what_changed(&work, Some(&stored), &saved, auth.user_id);
             Ok(one(&work, &auth, saved).await)
         })
         .await
@@ -346,9 +347,10 @@ struct AnswerBody {
     late_minutes: u32,
     /// The start the person had before their eyes.
     for_start_millis: i64,
-    /// When they pressed it; an answer given without a signal is sent later.
+    /// How long ago they pressed it; an answer given without a signal is sent later. Not
+    /// the time of day: the clock of a device can be wrong by minutes.
     #[serde(default)]
-    pressed_at_millis: Option<i64>,
+    pressed_ago_millis: i64,
 }
 
 /// Also in an announcement room: like a reaction, it adds no words of one's own.
@@ -363,7 +365,7 @@ async fn answer_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
                 user_id: auth.user_id as u64,
                 coming: body.coming,
                 late_minutes: if body.coming == Coming::No { 0 } else { body.late_minutes.min(120) },
-                at_millis: body.pressed_at_millis.unwrap_or_else(now_millis),
+                at_millis: now_millis().saturating_sub(body.pressed_ago_millis.max(0)),
             };
             let saved = work.wdb.answer_meeting(&channel_id, &meeting_id, body.for_start_millis, answer).await.map_err(write_error)?;
             Ok(one(&work, &auth, saved).await)

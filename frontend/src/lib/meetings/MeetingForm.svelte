@@ -1,15 +1,20 @@
 <!-- Makes a meeting, or moves and changes one. -->
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import { channels } from '$lib/socket';
+	import { getAuthToken } from '$lib/authSession';
+	import { currentRetentionFromPrivacy } from '$lib/retentionDisplay';
+	import { getServerUrl } from '$lib/serverUrl';
+	import { showToast } from '$lib/toast';
+	import { fetchWithTimeout } from '$lib/api/utils';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import PickList from '$lib/components/ui/PickList.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import { whyNot } from './actions';
-	import { changeMeeting, createMeeting, lookAgain, MeetingError, peopleToAsk } from './book';
+	import { changeMeeting, createMeeting, lookAgain, MeetingError, peopleToAsk, type MeetingWords } from './book';
 	import { fieldsOf, firstGuess, MINUTE, momentOf, whenOf, type Meeting } from './meeting';
 	import { nameOfPerson } from './names';
 	import { now } from './now';
@@ -19,33 +24,54 @@
 	/** The same for every try, so that an answer that got lost makes no second meeting. */
 	const operationId = crypto.randomUUID?.() ?? uuid();
 	const old = untrack(() => meeting);
+	/** What a change starts from. After somebody else's change it is theirs, and what was typed here stays. */
+	let from = $state.raw(old);
 	const LENGTHS = [30, 60, 120];
+	const YEARS = 2;
 
 	let title = $state(old?.title ?? '');
 	let note = $state(old?.note ?? '');
 	let { date, time } = $state(fieldsOf(old?.startsAtMillis ?? firstGuess(Date.now())));
 	let length = $state(old?.lengthMinutes ?? 60);
 	const voiceRooms = $derived($channels.filter((channel) => channel.type === 'voice' && !channel.isBreakout));
-	/** The voice room of the same name, or the only one there is. */
-	let voice = $state(untrack(() => old ? old.voiceChannelId ?? '' : (voiceRooms.find((room) => room.name === $channels.find((channel) => channel.id === channelId)?.name) ?? voiceRooms[0])?.id ?? ''));
+	/** The voice room of the same name, or the only one there is. Otherwise nobody guesses. */
+	let voice = $state(untrack(() => old ? old.voiceChannelId ?? '' : (voiceRooms.find((room) => room.name === $channels.find((channel) => channel.id === channelId)?.name) ?? (voiceRooms.length === 1 ? voiceRooms[0] : undefined))?.id ?? ''));
 	let everybody = $state(!old?.askedUserIds.length);
 	let asked = $state<number[]>([...(old?.askedUserIds ?? [])]);
 	let people = $state<{ id: number; name: string }[] | null>(null);
+	let noPeople = $state(false);
+	let retention = $state<string | null>(null);
 	let saving = $state(false);
 	let error = $state('');
 
+	let open = true;
+	onDestroy(() => { open = false; });
+	async function readPeople(): Promise<void> {
+		noPeople = false;
+		try { people = await peopleToAsk(channelId); } catch { noPeople = true; }
+	}
 	onMount(async () => {
-		try { people = await peopleToAsk(channelId); } catch { people = []; }
+		void readPeople();
+		const server = getServerUrl();
+		try {
+			const answer = await fetchWithTimeout(`${server}/api/privacy/channels/${encodeURIComponent(channelId)}`, { headers: { Authorization: `Bearer ${getAuthToken(server) ?? ''}` } });
+			if (answer.ok) retention = currentRetentionFromPrivacy(await answer.json(), channelId);
+		} catch { /* Then the form does not say how long this room keeps things. */ }
 	});
 	const nameOf = (one: number) => people?.find((person) => person.id === one)?.name ?? $nameOfPerson(one, false);
 	const find = (query: string) => (people ?? []).filter((person) => !asked.includes(person.id) && person.name.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 50).map((person) => ({ id: String(person.id), label: person.name }));
 
-	const start = $derived(momentOf(date, time));
+	/** Not touched, it stays the very same moment, also in the hour that comes twice in autumn. */
+	const start = $derived.by(() => {
+		const was = old && fieldsOf(old.startsAtMillis);
+		return was?.date === date && was.time === time ? old!.startsAtMillis : momentOf(date, time);
+	});
+	const lastDay = fieldsOf(new Date(new Date().getFullYear() + YEARS, new Date().getMonth(), new Date().getDate()).getTime()).date;
 	const when = $derived(start === null ? null : whenOf({ startsAtMillis: start, lengthMinutes: length }, $now, $currentLocale ?? undefined));
 	const passed = $derived(start !== null && start !== old?.startsAtMillis && start < $now - 5 * MINUTE);
 	const moved = $derived(!!old && start !== null && start !== old.startsAtMillis);
-	const names = $derived(new Intl.ListFormat($currentLocale ?? undefined, { type: 'conjunction' }).format(asked.map(nameOf)));
-	const forgets = $derived(Boolean($channels.find((channel) => channel.id === channelId)?.autoDeleteAfter));
+	const names = $derived(asked.length > 3 ? $_('meet.n_people', { values: { n: asked.length } }) : new Intl.ListFormat($currentLocale ?? undefined, { type: 'conjunction' }).format(asked.map(nameOf)));
+	const forgets = $derived(!!retention && retention !== 'forever');
 	const ready = $derived(!!title.trim() && start !== null && !passed && (everybody || asked.length > 0) && !saving);
 	const lengths = $derived((LENGTHS.includes(length) ? LENGTHS : [...LENGTHS, length]).map((minutes) => ({
 		value: minutes,
@@ -58,12 +84,29 @@
 		error = '';
 		const words = { title: title.trim(), note: note.trim(), startsAtMillis: start, lengthMinutes: length, voiceChannelId: voice || null, askedUserIds: everybody ? [] : asked };
 		try {
-			if (old) await changeMeeting(old, words); else await createMeeting(channelId, operationId, words);
-			onclose();
+			if (from) await changeMeeting(from, words);
+			else {
+				const made = await createMeeting(channelId, operationId, words);
+				// It was there from the first try, whose answer got lost, and something was changed here since.
+				if (tried && !says(made, words)) await changeMeeting(made, words);
+			}
+			if (open) onclose();
 		} catch (cause) {
-			error = whyNot(cause);
-			if (cause instanceof MeetingError && cause.status === 409) void lookAgain(channelId);
+			tried = true;
+			const why = await whatNow(cause);
+			if (open) error = why; else showToast(why, 'error');
 		} finally { saving = false; }
+	}
+	let tried = false;
+	const says = (made: Meeting, words: MeetingWords) => (['title', 'note', 'startsAtMillis', 'lengthMinutes', 'voiceChannelId'] as const).every((one) => made[one] === words[one])
+		&& made.askedUserIds.toSorted().join() === words.askedUserIds.toSorted().join();
+	/** Somebody was faster: the next press goes on from theirs. */
+	async function whatNow(cause: unknown): Promise<string> {
+		if (!(cause instanceof MeetingError && cause.status === 409 && from)) return whyNot(cause);
+		const theirs = await lookAgain(channelId, from.meetingId);
+		if (theirs?.state !== 'on' || theirs.revision === from.revision) return whyNot(cause);
+		from = theirs;
+		return $_('meet.changed_press_again');
 	}
 	/** Browsers have `randomUUID` only on https; a home network runs on plain http. */
 	function uuid(): string {
@@ -78,7 +121,7 @@
 	<form onsubmit={(event) => { event.preventDefault(); void save(); }}>
 		<div><label class="w-label" for="{id}-title">{$_('meet.what_for')}</label><input id="{id}-title" class="w-field" maxlength="120" required bind:value={title} /></div>
 		<div class="row">
-			<div><label class="w-label" for="{id}-date">{$_('meet.day')}</label><input id="{id}-date" class="w-field" type="date" required bind:value={date} /></div>
+			<div><label class="w-label" for="{id}-date">{$_('meet.day')}</label><input id="{id}-date" class="w-field" type="date" max={lastDay} required bind:value={date} /></div>
 			<div><label class="w-label" for="{id}-time">{$_('meet.time')}</label><input id="{id}-time" class="w-field" type="time" required bind:value={time} /></div>
 			<div><span class="w-label" id="{id}-long">{$_('meet.how_long')}</span><Segmented labelledby="{id}-long" options={lengths} bind:value={length} /></div>
 		</div>
@@ -90,12 +133,13 @@
 			<span class="w-label" id="{id}-who">{$_('meet.who')}</span>
 			<Segmented labelledby="{id}-who" value={everybody ? 'all' : 'some'} options={[{ value: 'all', label: $_('meet.everybody') }, { value: 'some', label: $_('meet.some') }]} onchange={(value) => (everybody = value === 'all')} />
 			{#if !everybody}
-				<PickList label={$_('meet.some')} picked={asked.map((one) => ({ id: String(one), label: nameOf(one) }))} {find} placeholder={$_('meet.find_people')} emptyText={$_(people === null ? 'common.loading' : 'meet.nobody_yet')} noneText={() => $_('meet.not_here')}
+				<PickList label={$_('meet.some')} picked={asked.map((one) => ({ id: String(one), label: nameOf(one) }))} {find} placeholder={$_('meet.find_people')} emptyText={$_(people === null && !noPeople ? 'common.loading' : 'meet.nobody_yet')} noneText={() => $_(people ? 'meet.not_here' : noPeople ? 'meet.no_people' : 'common.loading')}
 					onpick={(one) => { if (asked.length < 50) asked = [...asked, Number(one)]; }} ondrop={(one) => (asked = asked.filter((other) => String(other) !== one))} />
+				{#if noPeople}<Notice tone="warn" title={$_('meet.no_people')} onretry={() => void readPeople()} />{/if}
 			{/if}
 		</div>
 		<div><label class="w-label" for="{id}-note">{$_('meet.note')}</label><textarea id="{id}-note" class="w-field" rows="2" maxlength="2000" bind:value={note}></textarea></div>
-		<p class="hint">{$_('meet.own_clock')}{#if moved} {$_('meet.asks_again')}{/if}{#if forgets && !old} {$_('meet.stays')}{/if}</p>
+		<p class="hint">{$_('meet.own_clock')}{#if everybody || !asked.length} {$_('meet.rings_nobody')}{/if}{#if moved} {$_('meet.asks_again')}{/if}{#if forgets && !old} {$_('meet.stays')}{/if}</p>
 		{#if error}<Notice title={error} />{/if}
 		<footer>
 			<button type="submit" class="w-btn w-btn--primary" disabled={!ready} aria-busy={saving}>{old ? $_(moved ? 'meet.move' : 'meet.save') : everybody || !asked.length ? $_('meet.ask_all') : $_('meet.ask_names', { values: { names } })}</button>

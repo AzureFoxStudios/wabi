@@ -20,7 +20,7 @@ function fold(line: string): string {
 
 export function calendarText(meeting: Meeting, place: string, now: number): string {
 	return [
-		'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Wabi//Meetings//EN', 'METHOD:PUBLISH',
+		'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Wabi//Meetings//EN',
 		'BEGIN:VEVENT',
 		// The same each time: taken once more after it was moved, it changes the entry instead of adding one.
 		`UID:${meeting.meetingId}@wabi`, `SEQUENCE:${meeting.revision}`, `DTSTAMP:${stamp(now)}`,

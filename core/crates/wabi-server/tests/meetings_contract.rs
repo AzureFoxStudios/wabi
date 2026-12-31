@@ -6,11 +6,16 @@ mod guardrail_world;
 use axum::http::Method;
 use guardrail_world::{world, World};
 use serde_json::{json, Value};
-use wabi_server::meeting_knocks::look;
+use wabi_server::{meeting_knocks, state::AppState};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
+
+/// The ids of what is knocked for at this time.
+async fn look(state: &AppState, now: i64) -> Vec<String> {
+    meeting_knocks::look(state, now).await.into_iter().map(|meeting| meeting.meeting_id).collect()
+}
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -125,17 +130,36 @@ async fn moving_asks_again_and_an_answer_for_the_old_time_does_not_count() {
     assert_eq!(answer(&w, &milo, &moved, "yes", json!({})).await.0, 200);
 
     // Pressed first, sent last: the later press stays.
-    let (_, now) = answer(&w, &milo, &moved, "no", json!({"pressedAtMillis": now() - HOUR})).await;
+    let (_, now) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": HOUR})).await;
     assert_eq!(who_comes(&now)[1], (w.milo, "yes"));
-    // A clock that runs ahead does not get the last word for good.
-    answer(&w, &milo, &moved, "maybe", json!({"pressedAtMillis": now_plus_a_day()})).await;
+    // Yes, then a no without a signal, then yes again on the computer: the no comes in last and does not win.
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    answer(&w, &milo, &moved, "yes", json!({})).await;
+    let (_, now) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": 30})).await;
+    assert_eq!(who_comes(&now)[1], (w.milo, "yes"));
+    // From the future, as if that device's clock ran backwards: it counts as pressed now.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let (_, now) = answer(&w, &milo, &moved, "no", json!({})).await;
+    let (_, now) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": -HOUR})).await;
     assert_eq!(who_comes(&now)[1], (w.milo, "no"));
 }
 
-fn now_plus_a_day() -> i64 {
-    now() + 24 * HOUR
+#[tokio::test]
+async fn a_moderator_who_repairs_a_word_changes_nothing_else() {
+    let w = world().await;
+    let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo, w.moderator]).await;
+    let shed = w.state.wdb.create_channel("Shed", ChannelKind::Voice, w.hana, true).await.unwrap();
+    w.join(&shed, w.hana).await;
+    let (hana, moderator) = (w.person(w.hana), w.person(w.moderator));
+    asked(&w, &room, &hana, json!({"voiceChannelId": shed, "askedUserIds": [w.moderator]})).await;
+    let row = seen(&w, &room, &moderator).await.remove(0);
+    assert_eq!(row["voiceChannelId"], Value::Null, "closed to them");
+    let (status, saved) = change(&w, &moderator, &row, json!({"title": "Plan the field"})).await;
+    assert_eq!((status, &saved["askedUserIds"]), (200, &json!([w.moderator])), "still for one person, not for everybody");
+    let row = seen(&w, &room, &hana).await.remove(0);
+    assert_eq!(row["voiceChannelId"], json!(shed));
+    // Whoever sees it can take it away.
+    let (_, saved) = change(&w, &hana, &row, json!({"voiceChannelId": null})).await;
+    assert_eq!(saved["voiceChannelId"], Value::Null);
 }
 
 #[tokio::test]
@@ -172,6 +196,8 @@ async fn only_people_of_the_room_and_not_in_private_chats() {
         (Method::POST, format!("/meetings/{secret}"), json!({"operationId": uuid::Uuid::new_v4(), "title": "Hi", "startsAtMillis": now() + HOUR, "lengthMinutes": 30})),
         (Method::POST, format!("{}/answer", at(&row)), json!({"coming": "yes", "forStartMillis": row["startsAtMillis"]})),
         (Method::POST, format!("{}/cancel", at(&row)), json!({"expectedRevision": 1})),
+        (Method::PUT, at(&row), json!({"expectedRevision": 1, "title": "Hi", "startsAtMillis": now() + HOUR, "lengthMinutes": 30})),
+        (Method::GET, format!("/meetings/{secret}/people"), Value::Null),
     ] {
         let status = w.call(method, &path, &milo, body).await.0;
         assert!(status == 403 || status == 404, "{path}: {status}");
@@ -223,9 +249,15 @@ async fn times_lengths_and_places_that_make_no_sense_are_refused() {
     let milo = w.person(w.milo);
     assert_eq!(seen(&w, &room, &milo).await[0]["voiceChannelId"], Value::Null, "a room that is closed to them");
     for _ in 1..20 {
-        asked(&w, &room, &hana, json!({})).await;
+        let row = asked(&w, &room, &hana, json!({})).await;
+        cancel(&w, &hana, &row).await;
     }
-    assert_eq!(ask(&w, &room, &hana, json!({})).await.0, 400, "enough");
+    assert_eq!(ask(&w, &room, &hana, json!({})).await.0, 429, "cancelling makes no room for more");
+
+    // A room that keeps nothing has none.
+    let live = w.room("Now", ChannelKind::Text, &[w.hana]).await;
+    w.state.channel_auto_delete_label.write().await.insert(live.clone(), "live".into());
+    assert_eq!(ask(&w, &live, &hana, json!({})).await.0, 400);
 }
 
 #[tokio::test]
@@ -247,7 +279,8 @@ async fn it_knocks_once_ten_minutes_before_and_late_after_a_pause() {
     assert!(look(&w.state, start).await.is_empty());
     let w = w.restart().await;
     assert_eq!(look(&w.state, start + HOUR + 4 * MINUTE).await, [id]);
-    assert!(look(&w.state, start + HOUR + 5 * MINUTE).await.is_empty(), "also not after another restart");
+    let w = w.restart().await;
+    assert!(look(&w.state, start + HOUR + 5 * MINUTE).await.is_empty(), "not once more after another restart");
     assert_eq!(moved["knockedForMillis"], Value::Null);
 
     // Over: nobody needs to hear of it. Made right before: whoever made it knows.

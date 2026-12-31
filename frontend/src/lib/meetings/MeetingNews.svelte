@@ -7,13 +7,13 @@
 	import { isNotificationPreviewEnabled } from '$lib/notificationSettings';
 	import { showNotification } from '$lib/notificationDisplay';
 	import { toast } from '$lib/toast';
-	import { roomName, whyNot } from './actions';
-	import { meetingBook, onRefused, tell } from './book';
-	import { beginning, KNOCK_BEFORE, MINUTE, whenOf, withPressed, type MeetingNews } from './meeting';
+	import { roomName, sayRefusals } from './actions';
+	import { claim, meetingBook, serverNow, tell } from './book';
+	import { answerOf, beginning, KNOCK_BEFORE, MINUTE, newsKey, whenOf, withPressed, type MeetingNews } from './meeting';
 	import { nameOfPerson } from './names';
 
 	const wordsOf = ({ kind, meeting }: MeetingNews): string => {
-		const now = Date.now();
+		const now = serverNow();
 		const { short } = whenOf(meeting, now, get(currentLocale) ?? undefined);
 		const values = { title: meeting.title, when: short, name: get(nameOfPerson)(meeting.createdByUserId, false) };
 		if (kind !== 'begins') return get(_)(`meet.news_${kind}`, { values });
@@ -28,39 +28,42 @@
 		try { return Boolean(await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription()); } catch { return false; }
 	}
 
-	async function say(news: MeetingNews): Promise<void> {
-		if (!tell(news)) return;
-		const { meeting } = news;
-		const words = wordsOf(news);
-		if (document.hidden && (await pushReaches())) return;
-		// Made or answered this late, whoever comes knows that it is about to begin.
-		if (document.hidden) showNotification({ title: `#${roomName(meeting.channelId)}`, body: isNotificationPreviewEnabled() ? words : get(_)('meet.news_hidden') }, false, undefined, { onClick: () => { window.focus(); openChannel(meeting.channelId); } });
-		toast(words, { action: get(_)('meet.open'), onAction: () => openChannel(meeting.channelId), timeout: news.kind === 'begins' ? 20_000 : 12_000 });
+	/** What is still so by the time somebody can read it. */
+	function stillSo({ kind, meeting }: MeetingNews): boolean {
+		const now = all().find((one) => one.meetingId === meeting.meetingId);
+		if (!now || now.startsAtMillis !== meeting.startsAtMillis) return false;
+		if (kind === 'cancelled') return now.state === 'cancelled';
+		return now.state === 'on' && (kind === 'begins' || !answerOf(now, book.me));
 	}
 
+	async function say(news: MeetingNews): Promise<void> {
+		if (!stillSo(news)) return void tell(news);
+		const { meeting } = news;
+		const open = { action: get(_)('meet.open'), onAction: () => openChannel(meeting.channelId) };
+		if (document.hidden) {
+			// It stays on the list until somebody looks: a push or a notice of the system can be off or go unseen.
+			if (await pushReaches() || !document.hidden || !claim(`away:${newsKey(news)}`)) return;
+			const body = isNotificationPreviewEnabled() ? wordsOf(news) : get(_)('meet.news_hidden');
+			showNotification({ title: `#${roomName(meeting.channelId)}`, body }, false, undefined, { onClick: () => { window.focus(); openChannel(meeting.channelId); } });
+		} else if (tell(news)) toast(wordsOf(news), { ...open, timeout: news.kind === 'begins' ? 20_000 : 12_000 });
+	}
+
+	let book = get(meetingBook);
+	const all = () => book.meetings.map((meeting) => withPressed(meeting, book.pressed[meeting.meetingId], book.me));
 	onMount(() => {
-		/** Known on this page for less than the ten minutes: nobody has to be told what they just did. */
-		const seen = new Map<string, number>();
-		let book = get(meetingBook);
 		const look = () => {
 			if (book.me === null) return;
 			for (const news of book.news) void say(news);
-			const now = Date.now();
-			const meetings = book.meetings.map((meeting) => withPressed(meeting, book.pressed[meeting.meetingId], book.me));
-			for (const news of beginning(meetings, book.me, now)) {
-				const key = `${news.meeting.meetingId}:${news.meeting.startsAtMillis}`;
+			for (const news of beginning(all(), book.me, serverNow())) {
+				// Made this late, whoever made it knows that it is about to begin.
 				const own = news.meeting.createdAtMicros / 1000 > news.meeting.startsAtMillis - KNOCK_BEFORE && news.meeting.createdByUserId === book.me;
-				if (seen.has(key)) continue;
-				seen.set(key, now);
 				if (own) tell(news); else void say(news);
 			}
 		};
 		const stop = meetingBook.subscribe((next) => { book = next; look(); });
 		const timer = setInterval(look, 15_000);
-		const stopRefused = onRefused((meeting, error) => {
-			if (error.status === 409 && meeting) toast(get(_)('meet.answer_too_late', { values: { title: meeting.title } }), { action: get(_)('meet.open'), onAction: () => openChannel(meeting.channelId), timeout: 12_000 });
-			else toast(whyNot(error), { tone: 'error' });
-		});
-		return () => { stop(); clearInterval(timer); stopRefused(); };
+		document.addEventListener('visibilitychange', look);
+		const stopRefused = sayRefusals(true);
+		return () => { stop(); clearInterval(timer); document.removeEventListener('visibilitychange', look); stopRefused(); };
 	});
 </script>

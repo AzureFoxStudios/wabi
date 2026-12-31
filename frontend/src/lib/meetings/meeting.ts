@@ -16,6 +16,7 @@ export interface Meeting {
 	answers: MeetingAnswer[];
 	movedFromMillis: number | null;
 	createdByUserId: number;
+	updatedByUserId: number;
 	createdAtMicros: number;
 	revision: number;
 	/** Whether the reader may move or cancel it. */
@@ -43,8 +44,12 @@ export function withPressed(meeting: Meeting, pressed: Pressed | undefined, me: 
 }
 
 export type MeetingNews = { kind: 'asked' | 'moved' | 'cancelled' | 'begins'; meeting: Meeting };
-/** One piece of news is told once on a device, also after a reload and with two tabs open. */
-export const newsKey = ({ kind, meeting }: MeetingNews) => `${kind}:${meeting.meetingId}:${meeting.startsAtMillis}`;
+/**
+ * One piece of news is told once on a device, also after a reload and with two tabs open. Being asked
+ * for a time and hearing that it was moved to that time are one: whoever heard the one needs no other.
+ */
+export const newsKey = ({ kind, meeting }: MeetingNews) =>
+	`${kind === 'asked' || kind === 'moved' ? `start:${meeting.movedFromMillis ?? ''}` : kind}:${meeting.meetingId}:${meeting.startsAtMillis}`;
 
 /** Whether somebody counts on me, or I on it. */
 const concerns = (meeting: Meeting, me: number) => {
@@ -52,18 +57,21 @@ const concerns = (meeting: Meeting, me: number) => {
 	return answer ? answer.coming !== 'no' : meeting.askedUserIds.includes(me);
 };
 
-/** What I should hear of, going by what this device knew before. My own doing is no news. */
+/** What I should hear of, going by what this device knew before. What I did myself is no news, also not on my other devices. */
 export function newsFor(before: readonly Meeting[], after: readonly Meeting[], me: number, now: number): MeetingNews[] {
 	const known = new Map(before.map((meeting) => [meeting.meetingId, meeting]));
 	const news: MeetingNews[] = [];
 	for (const meeting of after) {
-		if (isOver(meeting, now)) continue;
+		if (isOver(meeting, now) || meeting.updatedByUserId === me) continue;
 		const old = known.get(meeting.meetingId);
 		if (meeting.state === 'cancelled') {
-			if (old?.state === 'on' && concerns(old, me) && !meeting.mayChange) news.push({ kind: 'cancelled', meeting });
-		} else if (old && old.startsAtMillis !== meeting.startsAtMillis) {
-			if (concerns(old, me) && !answerOf(meeting, me)) news.push({ kind: 'moved', meeting });
-		} else if (meeting.askedUserIds.includes(me) && !answerOf(meeting, me)) news.push({ kind: 'asked', meeting });
+			if (old?.state === 'on' && concerns(old, me)) news.push({ kind: 'cancelled', meeting });
+		} else if (!answerOf(meeting, me)) {
+			const moved = !!old && old.startsAtMillis !== meeting.startsAtMillis;
+			// Also who could not come to the old time: the new one may suit them.
+			if (moved && (answerOf(old, me) || old.askedUserIds.includes(me))) news.push({ kind: 'moved', meeting });
+			else if (meeting.askedUserIds.includes(me)) news.push({ kind: 'asked', meeting });
+		}
 	}
 	return news;
 }

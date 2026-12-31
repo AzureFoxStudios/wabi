@@ -63,7 +63,7 @@
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { followProjectCards, NO_CARDS } from '$lib/projectCards';
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
-	import { lookBack, meetingBook, meetingsIn } from '$lib/meetings/book';
+	import { lookBack, meetingBook, meetingsIn, onScreen } from '$lib/meetings/book';
 	import { DAY, inStream, type Meeting } from '$lib/meetings/meeting';
 	import MeetingLine from '$lib/meetings/MeetingLine.svelte';
 
@@ -147,6 +147,9 @@
 	let meetingForm: Meeting | null | undefined;
 	let showMeetings = false;
 	$: if (viewChannelId) { meetingForm = undefined; showMeetings = false; }
+	let leaveMeetings = () => {};
+	$: { leaveMeetings(); leaveMeetings = hasMeetings ? onScreen(viewChannelId) : () => {}; }
+	onDestroy(() => leaveMeetings());
 	setContext('change-meeting', (meeting: Meeting) => { showMeetings = false; meetingForm = meeting; });
 	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
@@ -289,7 +292,7 @@
 	}
 	$: if (messages.length || pinnedMessages.length || streamMeetings.length || $projectCards.cards.length || $projectNews !== NO_NEWS) void scrollToBottom();
 	// A post that gets an answer moves down. Whoever reads further up stays where they are.
-	$: if ($projectNews !== NO_NEWS || $projectCards !== NO_CARDS) void holdPlace();
+	$: if ($projectNews !== NO_NEWS || $projectCards !== NO_CARDS || streamMeetings.length) void holdPlace();
 	async function holdPlace(): Promise<void> {
 		const putBack = historyReader.hold();
 		await tick();

@@ -6,10 +6,11 @@ import { confirmAction } from '$lib/confirm';
 import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
 import { isMobile } from '$lib/layoutStoreStates';
 import { triggerBrowserDownload } from '$lib/callRecordingUtils';
-import { showToast } from '$lib/toast';
+import { showToast, toast } from '$lib/toast';
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 import { calendarFile } from './calendarFile';
-import { cancelMeeting, lookAgain, MeetingError } from './book';
+import { cancelMeeting, lookAgain, MeetingError, onRefused } from './book';
+import { openChannel } from '$lib/channelNavigation';
 import { isOver, type Meeting } from './meeting';
 
 export const roomName = (id: string | null) => get(channels).find((channel) => channel.id === id)?.name ?? '';
@@ -39,9 +40,17 @@ export function whyNot(error: unknown): string {
 	const status = error instanceof MeetingError ? error.status : 0;
 	if (status === 409) return words('meet.changed_meanwhile');
 	if (status === 403) return words('meet.not_allowed');
+	if (status === 429) return words('meet.too_many');
 	if (status === 400 || status === 404) return words('meet.not_possible');
 	return words('meet.no_answer');
 }
+
+/** Says when an answer that waited here did not count. `opens`: this window can go to the room. */
+export const sayRefusals = (opens: boolean) => onRefused((meeting, error) => {
+	const go = opens && meeting ? { action: get(_)('meet.open'), onAction: () => openChannel(meeting.channelId) } : {};
+	if (error.status === 409 && meeting) toast(get(_)('meet.answer_too_late', { values: { title: meeting.title } }), { ...go, timeout: 12_000 });
+	else toast(whyNot(error), { tone: 'error' });
+});
 
 export async function askAndCancel(meeting: Meeting): Promise<void> {
 	const words = get(_);
@@ -50,7 +59,7 @@ export async function askAndCancel(meeting: Meeting): Promise<void> {
 	try {
 		await cancelMeeting(meeting);
 	} catch (error) {
-		if (error instanceof MeetingError && error.status === 409) void lookAgain(meeting.channelId);
+		if (error instanceof MeetingError && error.status === 409) void lookAgain(meeting.channelId, meeting.meetingId);
 		showToast(whyNot(error), 'error');
 	}
 }

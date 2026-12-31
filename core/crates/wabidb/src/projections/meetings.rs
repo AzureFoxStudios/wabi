@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub const INDEX_NAME: &str = "meetings";
 pub const EVENT: &str = "meeting_saved";
+pub const DAY_MILLIS: i64 = 24 * 60 * 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,6 +80,16 @@ impl MeetingRecord {
 
     pub fn is_over(&self, now_millis: i64) -> bool {
         self.ends_at_millis() <= now_millis
+    }
+
+    /// Whether it still stands among those of now: until a day after its end. One that
+    /// was cancelled goes after a week, or one for next year would stand there till then.
+    pub fn is_of_now(&self, now_millis: i64) -> bool {
+        let end = match self.state {
+            MeetingState::On => self.ends_at_millis(),
+            MeetingState::Cancelled => self.ends_at_millis().min(self.updated_at_micros / 1000 + 6 * DAY_MILLIS),
+        };
+        now_millis < end.saturating_add(DAY_MILLIS)
     }
 }
 
@@ -156,12 +167,12 @@ impl MeetingProjection {
         Ok(rows)
     }
 
-    /// The meetings of every room that end after `since_millis`. One that cannot be read
+    /// Those of now of every room, see `is_of_now`. One that cannot be read
     /// is left out, so that it does not stop the others.
-    pub fn all_since(state: &ProjectionState, since_millis: i64) -> Vec<MeetingRecord> {
+    pub fn all_of_now(state: &ProjectionState, now_millis: i64) -> Vec<MeetingRecord> {
         let mut rows = Vec::new();
         state.for_each(INDEX_NAME, |_key, value| {
-            rows.extend(decode_record(value).ok().filter(|row| !row.is_over(since_millis)));
+            rows.extend(decode_record(value).ok().filter(|row| row.is_of_now(now_millis)));
         });
         rows
     }
@@ -228,5 +239,17 @@ pub(crate) mod tests {
         let row = saved("c").meeting;
         assert!(!row.is_over(row.starts_at_millis + 3_599_999));
         assert!(row.is_over(row.starts_at_millis + 3_600_000));
+    }
+
+    #[test]
+    fn it_stands_there_a_day_longer_and_a_cancelled_one_a_week_at_most() {
+        let mut row = saved("c").meeting;
+        let end = row.ends_at_millis();
+        assert!(row.is_of_now(end + DAY_MILLIS - 1) && !row.is_of_now(end + DAY_MILLIS));
+        row.state = MeetingState::Cancelled;
+        row.updated_at_micros = (end - 300 * DAY_MILLIS) * 1000;
+        assert!(row.is_of_now(end - 293 * DAY_MILLIS - 1) && !row.is_of_now(end - 293 * DAY_MILLIS));
+        row.updated_at_micros = (end - DAY_MILLIS) * 1000;
+        assert!(row.is_of_now(end + DAY_MILLIS - 1) && !row.is_of_now(end + DAY_MILLIS));
     }
 }

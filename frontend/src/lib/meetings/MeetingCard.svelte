@@ -7,6 +7,7 @@
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import { joinMeeting, menuOf } from './actions';
+	import { connected } from '$lib/socketConnectionState';
 	import { meetingBook, press } from './book';
 	import { answerOf, isNow, isOver, whenOf, MINUTE, type Coming, type Meeting } from './meeting';
 	import { nameOfPerson } from './names';
@@ -14,8 +15,9 @@
 
 	let { meeting, me, onchange }: { meeting: Meeting; me: number | null; onchange: () => void } = $props();
 	const id = $props.id();
-	/** More names than this end in "and 9 more". */
+	/** More names than this end in "and 9 more", and a press shows them. */
 	const NAMES = 12;
+	let everyName = $state(false);
 
 	const when = $derived(whenOf(meeting, $now, $currentLocale ?? undefined));
 	const over = $derived(isOver(meeting, $now));
@@ -25,14 +27,23 @@
 	const begins = $derived(isNow(meeting, $now));
 	/** Half an hour before is early enough to know that one is late. */
 	const mayBeLate = $derived(mine?.coming === 'yes' && meeting.startsAtMillis - $now <= 30 * MINUTE);
-	const waits = $derived(Boolean($meetingBook.pressed[meeting.meetingId]));
+	const pressed = $derived($meetingBook.pressed[meeting.meetingId]);
+	/** With a connection it is there in a moment; nobody has to read about that. */
+	let slow = $state(false);
+	$effect(() => {
+		slow = false;
+		if (!pressed) return;
+		const timer = setTimeout(() => (slow = true), 2500);
+		return () => clearTimeout(timer);
+	});
+	const waits = $derived(!!pressed && (slow || !$connected));
 	const items = $derived(menuOf(meeting, $now, onchange));
 	let menuAt = $state<{ x: number; y: number } | null>(null);
 
 	const groups = $derived.by(() => {
 		const name = $nameOfPerson;
 		const list = (people: string[]) => new Intl.ListFormat($currentLocale ?? undefined, { type: 'conjunction' })
-			.format(people.length > NAMES ? [...people.slice(0, NAMES), $_('meet.more', { values: { n: people.length - NAMES } })] : people);
+			.format(people.length > NAMES && !everyName ? [...people.slice(0, NAMES), $_('meet.more_people', { values: { n: people.length - NAMES } })] : people);
 		const said = (coming: Coming) => meeting.answers.filter((answer) => answer.coming === coming)
 			.map((answer) => (answer.lateMinutes && !over ? $_('meet.name_late', { values: { name: name(answer.userId), n: answer.lateMinutes } }) : name(answer.userId)));
 		const open = over || cancelled ? [] : meeting.askedUserIds.filter((one) => !answerOf(meeting, one)).map((one) => name(one));
@@ -41,7 +52,7 @@
 			{ label: $_('meet.maybe'), people: said('maybe') },
 			{ label: $_('meet.cant'), people: said('no') },
 			{ label: $_('meet.no_answer_yet'), people: open }
-		].filter((group) => group.people.length).map((group) => ({ label: group.label, names: list(group.people) }));
+		].filter((group) => group.people.length).map((group) => ({ label: group.label, names: list(group.people), cut: group.people.length > NAMES && !everyName }));
 	});
 
 	function openMenu(event: MouseEvent): void {
@@ -75,7 +86,7 @@
 		<p class="waits" role="status">{waits ? $_('meet.waits') : ''}</p>
 	{/if}
 	{#if groups.length}
-		<dl>{#each groups as group (group.label)}<div><dt>{group.label}</dt><dd>{group.names}</dd></div>{/each}</dl>
+		<dl>{#each groups as group (group.label)}<div><dt>{group.label}</dt><dd>{#if group.cut}<button type="button" class="names" onclick={() => (everyName = true)}>{group.names}</button>{:else}{group.names}{/if}</dd></div>{/each}</dl>
 	{/if}
 </article>
 {#if menuAt}<ContextMenu open x={menuAt.x} y={menuAt.y} {items} ariaLabel={$_('meet.menu')} headerLabel={meeting.title} onClose={() => (menuAt = null)} />{/if}
@@ -92,7 +103,9 @@
 	.when span { margin-inline-start:8px; color:var(--w-mute); }
 	.quiet .when time { font-weight:400; color:var(--w-mute); }
 	.state, .where, .waits { color:var(--w-mute); font:var(--w-t-small); }
-	.waits:empty { display:none; }
+	/* Stays in the page while empty, or a screen reader would not hear the words come in. */
+	.waits:empty { margin-top:-8px; }
+	.names { padding:0; border:0; background:none; color:inherit; font:inherit; text-align:start; text-decoration:underline; text-decoration-color:var(--w-line-strong); text-underline-offset:3px; cursor:pointer; }
 	.where { display:flex; align-items:center; gap:6px; }
 	.note { color:var(--w-mute); white-space:pre-line; }
 	.answer { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { beginning, DAY, fieldsOf, firstGuess, inStream, isNow, MINUTE, momentOf, newsFor, nextOf, whenOf, withPressed, type Coming, type Meeting } from './meeting';
+import { beginning, DAY, fieldsOf, firstGuess, inStream, isNow, MINUTE, momentOf, newsFor, newsKey, nextOf, whenOf, withPressed, type Coming, type Meeting } from './meeting';
 
 const NOW = new Date(2027, 0, 1, 12, 0).getTime();
 const HOUR = 60 * MINUTE;
@@ -7,7 +7,7 @@ const [ME, OTHER] = [1, 2];
 const says = (userId: number, coming: Coming) => ({ userId, coming, lateMinutes: 0, atMillis: NOW });
 const meeting = (more: Partial<Meeting> = {}): Meeting => ({
 	meetingId: 'm', channelId: 'room', title: 'Boss fight', note: '', state: 'on', startsAtMillis: NOW + 2 * HOUR, lengthMinutes: 60, voiceChannelId: null,
-	askedUserIds: [], answers: [says(OTHER, 'yes')], movedFromMillis: null, createdByUserId: OTHER, createdAtMicros: (NOW - HOUR) * 1000, revision: 1, mayChange: false, ...more
+	askedUserIds: [], answers: [says(OTHER, 'yes')], movedFromMillis: null, createdByUserId: OTHER, updatedByUserId: OTHER, createdAtMicros: (NOW - HOUR) * 1000, revision: 1, mayChange: false, ...more
 });
 const kinds = (before: Meeting[], after: Meeting[]) => newsFor(before, after, ME, NOW).map((news) => news.kind);
 
@@ -18,17 +18,30 @@ test('being asked by name is news; a meeting for everybody is not', () => {
 	expect(kinds([], [meeting({ askedUserIds: [ME], startsAtMillis: NOW - 2 * HOUR })])).toEqual([]);
 });
 
-test('moved and cancelled reach whoever counts on it, not whoever said no', () => {
+test('moved reaches whoever was asked or answered, also with a no; cancelled only whoever counted on it', () => {
 	const coming = meeting({ answers: [says(ME, 'maybe')] });
 	const cannot = meeting({ answers: [says(ME, 'no')] });
-	const moved = meeting({ startsAtMillis: NOW + 5 * HOUR, answers: [] });
+	const moved = meeting({ startsAtMillis: NOW + 5 * HOUR, movedFromMillis: NOW + 2 * HOUR, answers: [] });
 	const cancelled = (old: Meeting) => ({ ...old, state: 'cancelled' as const });
 	expect(kinds([coming], [moved])).toEqual(['moved']);
-	expect(kinds([cannot], [moved])).toEqual([]);
+	expect(kinds([cannot], [moved])).toEqual(['moved']);
+	expect(kinds([meeting()], [moved])).toEqual([]);
+	expect(kinds([meeting()], [{ ...moved, askedUserIds: [ME] }])).toEqual(['asked']);
 	expect(kinds([coming], [cancelled(coming)])).toEqual(['cancelled']);
 	expect(kinds([cannot], [cancelled(cannot)])).toEqual([]);
 	// It was cancelled before this device ever heard of it.
 	expect(kinds([], [cancelled(coming)])).toEqual([]);
+	// My own doing, on this device or another one.
+	for (const mine of [cancelled(coming), moved, { ...moved, askedUserIds: [ME] }]) expect(kinds([coming], [{ ...mine, updatedByUserId: ME }])).toEqual([]);
+});
+
+test('whoever heard that it was moved is not asked once more for the same time', () => {
+	const old = meeting({ askedUserIds: [ME] });
+	const moved = meeting({ askedUserIds: [ME], startsAtMillis: NOW + 5 * HOUR, movedFromMillis: NOW + 2 * HOUR });
+	const [first] = newsFor([old], [moved], ME, NOW), [then] = newsFor([moved], [moved], ME, NOW);
+	expect([first.kind, then.kind]).toEqual(['moved', 'asked']);
+	expect(newsKey(then)).toBe(newsKey(first));
+	expect(newsKey(first)).not.toBe(newsKey({ kind: 'asked', meeting: old }));
 });
 
 test('ten minutes before, whoever comes or may come is told', () => {
