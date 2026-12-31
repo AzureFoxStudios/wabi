@@ -37,11 +37,14 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
-const { E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
+const { askStanding, E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, knownReadable, prepareIncomingE2eeMessage, standing, storedE2eeRoomStatus } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
 const { E2eeUnansweredError } = await import('./e2eeSendFailure');
-const { connected } = await import('./socketConnectionState');
+const { connected, socket } = await import('./socketConnectionState');
+const { noteKnowsRepeats } = await import('./messageDelivery');
 connected.set(true);
+/** A new connection, and this account is signed in over it. */
+function newLine(): void { const sock = {}; noteKnowsRepeats(sock, undefined); socket.set(sock as never); }
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -64,6 +67,7 @@ beforeEach(() => {
 	token = jwt(ME);
 	channel = `dm-user-2-user-3-${counter += 1}`;
 	setStatus({});
+	socket.set(null);
 });
 
 // The client registers this device once and caches the identity in memory, so register it up
@@ -332,26 +336,79 @@ test('an answer that stops halfway is no answer: nobody takes it for "not encryp
 	expect([...store.keys()].filter((key) => key.includes('room-status'))).toEqual([]);
 });
 
-test('an older "not encrypted" counts without a line, but not beside an answer that is of no use', async () => {
+test('an older "not encrypted" counts without a line, but not beside an answer that is of no use, and never while a connection stands', async () => {
 	readable();
 	expect([await send(), await attach()]).toEqual([null, null]);
-	roomStatus = noAnswer;
-	expect([await send(), await attach()]).toEqual([null, null]);
-	for (const answer of OF_NO_USE) {
+	/** A proxy says that Wabi is not there. That is no answer from Wabi. */
+	const nobodyThere = [502, 503, 504, 530].map((status) => () => new Response('<h1>Bad gateway</h1>', { status }));
+	connected.set(false);
+	try {
+		for (const answer of [noAnswer, ...nobodyThere]) {
+			roomStatus = answer;
+			expect([await send(), await attach()]).toEqual([null, null]);
+		}
+		for (const answer of OF_NO_USE) {
+			roomStatus = answer;
+			await expect(send()).rejects.toThrow();
+			await expect(attach()).rejects.toThrow();
+		}
+	} finally { connected.set(true); }
+	// What is written now would leave at once, and somebody can have turned encryption on.
+	for (const answer of [noAnswer, ...nobodyThere, ...OF_NO_USE]) {
 		roomStatus = answer;
-		await expect(send()).rejects.toThrow();
-		await expect(attach()).rejects.toThrow();
-	}
-	// A proxy says that Wabi is not there. That is no answer from Wabi.
-	for (const status of [502, 503, 504, 530]) {
-		roomStatus = () => new Response('<h1>Bad gateway</h1>', { status });
-		expect([await send(), await attach()]).toEqual([null, null]);
+		await expect(send()).rejects.toThrow(E2eeUnansweredError);
+		await expect(attach()).rejects.toThrow(E2eeUnansweredError);
 	}
 	// An older Wabi wrote such answers down.
 	store.set(statusKey(), '{}');
 	roomStatus = noAnswer;
 	expect(storedE2eeRoomStatus(channel)).toBeNull();
 	await expect(send()).rejects.toThrow('Failed to fetch');
+});
+
+test('open words that waited go by what the server has said over the connection that stands, and by nothing older', async () => {
+	const now = () => [standing(channel), knownReadable(channel)];
+	newLine();
+	readable();
+	expect(now()).toEqual(['unknown', false]);
+	await getE2eeRoomStatus(channel);
+	expect(now()).toEqual(['readable', true]);
+	forgetReadable(channel);
+	expect(now()).toEqual(['unknown', false]);
+	await getE2eeRoomStatus(channel);
+	// Between two connections nobody here hears of anything, and before this account is signed in over the new one neither.
+	for (const next of [newLine, () => { newLine(); connected.set(false); }, () => { connected.set(true); socket.set({} as never); }]) {
+		next();
+		expect(now()).toEqual(['unknown', true]);
+	}
+	await getE2eeRoomStatus(channel);
+	expect(now()).toEqual(['unknown', true]);
+	newLine();
+	for (const more of [{ pendingDefault: true }, { serverReadableSelected: true }]) {
+		setStatus({ enabled: false, epoch: 0, ...more });
+		await getE2eeRoomStatus(channel);
+		expect(now()).toEqual(['sealed', false]);
+	}
+	// Encrypted stays encrypted.
+	setStatus({});
+	await getE2eeRoomStatus(channel);
+	newLine();
+	expect(now()).toEqual(['sealed', false]);
+	token = null;
+	expect(now()).toEqual(['unknown', false]);
+});
+
+test('what is being asked over the same connection is not asked twice', async () => {
+	const answer = roomStatus;
+	let questions = 0;
+	roomStatus = () => { questions += 1; return answer(); };
+	newLine();
+	await Promise.all([getE2eeRoomStatus(channel), askStanding(channel)]);
+	expect(questions).toBe(1);
+	const before = getE2eeRoomStatus(channel);
+	newLine();
+	await Promise.all([before, askStanding(channel)]);
+	expect([questions, standing(channel)]).toEqual([3, 'sealed']);
 });
 
 test('a private chat where everybody is ready but nobody has been says so, and one that waits for people says that', async () => {
@@ -416,6 +473,33 @@ test('an old "not encrypted" that comes late is not written down again', async (
 	await expect(late).rejects.toThrow('Failed to fetch');
 	expect(storedE2eeRoomStatus(channel)).toBeNull();
 	await expect(send()).rejects.toThrow('Failed to fetch');
+});
+
+test('an answer that comes late does not replace a later one, unless it is the first to say that the chat is encrypted', async () => {
+	let late!: ReturnType<typeof getE2eeRoomStatus>;
+	const askFirst = () => holdBack(() => { late = getE2eeRoomStatus(channel, false); });
+	let letGo = await askFirst();
+	setStatus({ epoch: 2, membershipRevision: 'r2' });
+	await getE2eeRoomStatus(channel, false);
+	letGo();
+	expect([(await late).epoch, storedE2eeRoomStatus(channel)?.epoch]).toEqual([2, 2]);
+
+	channel = `${channel}-next`;
+	setStatus({});
+	letGo = await askFirst();
+	readable();
+	await getE2eeRoomStatus(channel, false);
+	letGo();
+	expect([(await late).enabled, storedE2eeRoomStatus(channel)?.enabled]).toEqual([true, true]);
+});
+
+test('an answer for one account is not written down for the next one', async () => {
+	let late!: Promise<unknown>;
+	const letGo = await holdBack(() => { late = getE2eeRoomStatus(channel); });
+	token = jwt(7);
+	letGo();
+	await expect(late).rejects.toThrow(E2eeUnansweredError);
+	expect([...store.keys()].filter((key) => key.includes('room-status'))).toEqual([]);
 });
 
 test('somebody else turns it on while an old "not encrypted" is under way: what waits for that goes out sealed', async () => {
@@ -624,6 +708,9 @@ test('a line that stands but gives no answer: an encrypted conversation waits a 
 		letGo();
 		await moment();
 		expect(sent).toBeNull();
+		// Words that can wait on this device do not hold up whoever wrote them.
+		roomStatus = (() => new Promise(() => {})) as never;
+		await expect(encryptMessageForChannel(channel, 'hello', 'text', {}, true)).rejects.toThrow(E2eeUnansweredError);
 	} finally { sealing.patience = patience; }
 });
 

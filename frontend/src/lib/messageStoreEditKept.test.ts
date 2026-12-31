@@ -29,7 +29,10 @@ mock.module('./e2ee', () => ({
 	},
 	prepareIncomingE2eeMessage: async (_channelId: string, message: any) => message,
 	forgetReadable: () => {},
-	storedE2eeRoomStatus: () => null
+	knownReadable: () => false,
+	standing: () => 'readable',
+	askStanding: async () => {},
+	whenTold: () => {}
 }));
 const channels = writable<any[]>([]);
 mock.module('./channelStore', () => ({ channels, joinChannel: () => {} }));

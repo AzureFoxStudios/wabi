@@ -2,9 +2,12 @@ import { get } from 'svelte/store';
 import { addressIsToBlame } from './canKeepKeys';
 import { _ } from './i18n';
 
-/** Nobody said how a conversation stands. The words are those of whatever got in the way, the server's own among them. */
+/**
+ * Nobody said how a conversation stands. The words are those of whatever got in the way, the server's own among them.
+ * `status`: how the request ended, 0 when nothing came back.
+ */
 export class E2eeUnansweredError extends Error {
-	constructor(cause: unknown) {
+	constructor(cause: unknown, readonly status = 0) {
 		super(cause instanceof Error ? cause.message : 'The server did not answer.');
 		this.name = 'E2eeUnansweredError';
 	}

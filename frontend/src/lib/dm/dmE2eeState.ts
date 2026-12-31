@@ -12,6 +12,7 @@
  */
 import { allowServerReadableRoom, setAlbumsAgreement, e2eeClientRealmKey, enableE2eeRoom, ensureE2eeDeviceRegistered, forgetReadable, getE2eeRoomStatus, rekeyE2eeRoom, storedE2eeRoomStatus, type E2eeRoomStatus } from '$lib/e2ee';
 import { canKeepKeys } from '$lib/canKeepKeys';
+import { looksLikePrivateConversationId } from '$lib/e2eeChannelPolicy';
 import { deviceGetsNoKey, E2eeUnansweredError } from '$lib/e2eeSendFailure';
 import { roomKeepReason, type KeepReason } from '$lib/privacy/contentEgress';
 import { getServerUrl } from '$lib/serverUrl';
@@ -56,11 +57,6 @@ export function cachedE2eeStatus(channelId: string): E2eeRoomStatus | null {
 	const stored = channelId ? storedE2eeRoomStatus(channelId) : null;
 	if (stored) statusCache.set(key, stored);
 	return stored;
-}
-
-/** DM and group ids the server mints ('dm-…', 'dm_…', 'group-…'). */
-export function looksLikePrivateConversationId(channelId: string): boolean {
-	return channelId.startsWith('dm-') || channelId.startsWith('dm_') || channelId.startsWith('group-');
 }
 
 /**

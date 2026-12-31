@@ -15,7 +15,7 @@ let forgotten: string[] = [];
 const inside = (text: string) => JSON.parse(text.slice(PAPER.length));
 mock.module('./e2ee', () => ({
 	...realE2ee,
-	storedE2eeRoomStatus: (channelId: string) => seals[channelId]?.known ? { enabled: true } : null,
+	standing: (channelId: string) => seals[channelId]?.known ? 'sealed' : 'readable',
 	forgetReadable: (channelId: string) => { forgotten.push(channelId); },
 	encryptMessageForChannel: async (channelId: string, text: string, type: string, options: Record<string, unknown> = {}) => {
 		await null;
@@ -181,7 +181,7 @@ test('readable words for a chat that has been encrypted since: where this device
 	expect(rows(DM.id)).toMatchObject([{ text: readable, encrypted: true, deliveryState: 'sending' }]);
 	expect(kept.size).toBe(1);
 
-	// Where it does not, the refusal tells. After that an older "not encrypted" counts no longer.
+	// It was turned on only a moment ago: then the refusal tells. After that an older "not encrypted" counts no longer.
 	seals = {};
 	line = await waited(DM.id, readable);
 	expect(sent(line)[0].text).toBe(readable);

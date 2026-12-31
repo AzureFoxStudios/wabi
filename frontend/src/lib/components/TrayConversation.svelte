@@ -17,6 +17,7 @@
 	import { settleComposerText } from '$lib/composerSendSettlement';
 	import { dmSendGate } from '$lib/dm/dmConversationCopy';
 	import { cachedE2eeStatus, e2eeStatusRevision, ensureE2eeStatus, refreshE2eeStatus, whyNoKeyHere } from '$lib/dm/dmE2eeState';
+	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { channelMessages, isUnsentRow, sendMessage } from '$lib/messageStore';
 	import { userHasModeratorTools } from '$lib/moderationDeleteMode';
@@ -119,7 +120,7 @@
 			{@const own = row.senderStableId === $currentUser?.id || isOwnMessage(row, $currentUser)}
 			<div class="micro-dm-row" class:own>
 				<span class="micro-dm-meta">{time(row.timestamp)}</span>
-				<span class="micro-dm-text">{row.text}</span>
+				<span class="micro-dm-text">{isE2eeEnvelopeText(row.text) ? $_('messages.opening_encrypted') : row.text}</span>
 				<MessageDeliveryRow ownMessage={own} deliveryState={row.deliveryState} deliveryOutcome={row.deliveryOutcome} deliveryError={row.deliveryError} acts={actsOf(row)} />
 			</div>
 		{:else}

@@ -18,6 +18,7 @@ const sealing = { key: 1, membershipRevision: undefined as string | undefined, m
 let forgotten: string[] = [];
 mock.module('./e2ee', () => ({
 	...realE2ee,
+	standing: () => 'readable',
 	forgetReadable: (channelId: string) => { forgotten.push(channelId); },
 	encryptMessageForChannel: async (channelId: string, text: string, type: string, options: Record<string, unknown> = {}) => {
 		const { key, membershipRevision, meanwhile } = sealing;

@@ -6,7 +6,8 @@ import { groupQueueDecision, queueRejectionCode, queueRejectionReason } from './
 import { groupMembership } from '$lib/groupAccess';
 import { _updateOptimisticMessage, _trackMessageDelivery } from '$lib/messageStore';
 import { messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
-import { _goesAgain, _noteRepeat, _roomKeeps, _sealFirst } from '$lib/unsentMessages';
+import { _goesAgain, _noteRepeat, _putRightIn, _roomKeeps, _sealFirst } from '$lib/unsentMessages';
+import { askAbout, wayOf } from '$lib/openWords';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import type { MessagePayload, QueuedAction } from './types';
@@ -61,6 +62,15 @@ async function drainOnce(): Promise<void> {
 		authSessionGeneration(server) === generation;
 
 	const pending = (await db.listQueue({ status: 'pending' })).sort((a, b) => writtenAt(a) - writtenAt(b));
+	/** Rooms where a message stays here for the moment. What was written there after it stays behind it. */
+	const held = new Set<string>();
+	/** Open words wait until the server has said how the conversation stands now (openWords.ts). That starts the queue once more. */
+	const mustAsk = ({ channelId, text }: MessagePayload): boolean => {
+		if (wayOf(channelId, text) !== 'ask') return false;
+		held.add(channelId);
+		void askAbout(channelId);
+		return true;
+	};
 
 	for (const action of pending) {
 		if (!current()) return;
@@ -77,7 +87,7 @@ async function drainOnce(): Promise<void> {
 		}
 		if (!eventName) continue;
 		if (eventName === 'message') {
-			const payload = action.payload as Partial<MessagePayload> | null;
+			const payload = action.payload as MessagePayload;
 			const { channelId, clientMessageId } = payload ?? {};
 			if (!channelId || !clientMessageId) {
 				await db.markFailed(action.id, UNCONFIRMED_MESSAGE, false);
@@ -85,7 +95,7 @@ async function drainOnce(): Promise<void> {
 			}
 			// `init` says what this server can do, and starts the queue once more.
 			const sentTo = serverKnowsRepeats(sock);
-			if (sentTo === undefined) continue;
+			if (sentTo === undefined || held.has(channelId) || _putRightIn(channelId) || mustAsk(payload)) continue;
 			if (!again) {
 				if (!await db.claimMessage(action.id, sentTo || undefined, _roomKeeps(channelId))) continue;
 				// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
@@ -99,7 +109,7 @@ async function drainOnce(): Promise<void> {
 					await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
 					continue;
 				}
-				if (still === 'defer' || !current()) {
+				if (still === 'defer' || !current() || mustAsk(payload)) {
 					await db.releaseMessage(action.id);
 					continue;
 				}
@@ -107,7 +117,8 @@ async function drainOnce(): Promise<void> {
 			_updateOptimisticMessage(channelId, message => message.clientMessageId === clientMessageId,
 				{ deliveryState: 'sending', deliveryError: undefined, deliveryOutcome: undefined });
 			if (again) _noteRepeat(sock, clientMessageId);
-			else if (_sealFirst(action.payload as MessagePayload)) continue;
+			// The server would refuse them, but it would have seen them.
+			else if (wayOf(channelId, payload.text) === 'seal') { _sealFirst(payload); continue; }
 			_trackMessageDelivery(sock, channelId, clientMessageId);
 			// It stays in the queue until message-accepted: that socket.io took it is no answer from the server.
 			try { sock.emit(eventName, payload); }

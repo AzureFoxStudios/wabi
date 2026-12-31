@@ -2,7 +2,7 @@
  * Admin controls the server refuses by rank, mirrored so the panels do not offer them. The
  * server stays the authority (api/admin.rs revoke_upload, api/service_access.rs admin_save).
  */
-import { looksLikePrivateConversationId } from './dm/dmE2eeState';
+import { looksLikePrivateConversationId } from './e2eeChannelPolicy';
 import { voiceModeratorOutranks } from './voiceModerationRank';
 
 type UploadRef = { uploaderId: number | null; channelId: string | null };

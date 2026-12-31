@@ -18,7 +18,7 @@ import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import { messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, type MessageReceiptKey } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { sendRefusalText } from './limitRefusal';
-import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
+import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, knownReadable, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { isLiveRetention } from '../../../shared/messageRetention.js';
@@ -26,7 +26,7 @@ import { keepsMessages } from './retentionDisplay';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { unsentLast } from './historyWindow';
 import { showToast } from './toast';
-import { encryptionFailureText } from './e2eeSendFailure';
+import { E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
 
 export const channelMessages = writable<Record<string, Message[]>>({ general: [] });
 export const unreadCount = writable(0);
@@ -260,11 +260,12 @@ export async function sendMessage(
 	type: MessageType = 'text',
 	options: Record<string, unknown> = {},
 	/**
-	 * `filesFromElsewhere`: its files lie open, or were sealed for another room. `byItself`: nobody pressed
-	 * a key for it just now, so no toast says why it cannot go, and it goes only to the people it was written
-	 * for (`group`: the membership revision of that moment).
+	 * `filesFromElsewhere`: its files lie open, or were sealed for another room. `sealed`: it was sealed
+	 * before, so it never goes open. `byItself`: nobody pressed a key for it just now, so no toast says why
+	 * it cannot go, and it goes only to the people it was written for (`group`: the membership revision of
+	 * that moment).
 	 */
-	{ filesFromElsewhere = false, byItself }: { filesFromElsewhere?: boolean; byItself?: { group?: string } } = {}
+	{ filesFromElsewhere = false, sealed = false, byItself }: { filesFromElsewhere?: boolean; sealed?: boolean; byItself?: { group?: string } } = {}
 ): Promise<SendMessageResult> {
 	if (!channelId || !groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
 	// The secret part of a file link never leaves this device inside a message.
@@ -273,6 +274,8 @@ export async function sendMessage(
 	if (!trimmed && type === 'text') return { ok: false, reason: 'empty' };
 
 	const sameSession = _sameSession();
+	/** The people it is written for, as they are now. Until it leaves, somebody can have joined. */
+	const group = byItself?.group ?? (groupMembership.tracks(channelId) ? groupMembership.revision(channelId) ?? undefined : undefined);
 	const told = !byItself;
 	const tell = (text: string) => { if (told) showToast(text, 'error'); };
 	const db = getWabiDB();
@@ -285,9 +288,13 @@ export async function sendMessage(
 	let wireType: MessageType = type;
 	let wireOptions: Record<string, unknown> = options;
 	let e2eeEpoch: number | null = null;
+	/** Nobody said in time how the conversation stands. So it stays here until somebody does (openWords.ts), as it would without a connection. */
+	let waits = false;
 	if (await _shouldAttemptE2ee(channelId)) {
+		const canWait = Boolean(db) && !byItself && !sealed && !(await _howKept(channelId)).notLater;
 		try {
-			const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options);
+			const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options, canWait);
+			if (!encrypted && sealed) throw new Error('A sealed message never goes out readable.');
 			if (encrypted) {
 				// A sealed chat takes only files that were sealed for it, and these lie open.
 				if (filesFromElsewhere && (options.fileUrl || (options.files as unknown[] | undefined)?.length)) return { ok: false, reason: 'files_stay' };
@@ -298,9 +305,12 @@ export async function sendMessage(
 				e2eeEpoch = encrypted.epoch;
 			}
 		} catch (error) {
-			console.warn('[e2ee] send not encrypted:', error);
-			tell(encryptionFailureText(error, 'message'));
-			return { ok: false, reason: 'queue_failed', told };
+			waits = canWait && error instanceof E2eeUnansweredError && knownReadable(channelId);
+			if (!waits) {
+				console.warn('[e2ee] send not encrypted:', error);
+				tell(encryptionFailureText(error, 'message'));
+				return { ok: false, reason: 'queue_failed', told };
+			}
 		}
 	}
 	const { notLater, meanwhile } = await _howKept(channelId);
@@ -309,7 +319,7 @@ export async function sendMessage(
 	if (!groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
 	const later = notLater ? null : db;
 	const sock = getSocket();
-	const online = Boolean(sock && get(connected) && sock.connected !== false);
+	const online = !waits && Boolean(sock && get(connected) && sock.connected !== false);
 	if (!online && !db) return { ok: false, reason: 'no_socket' };
 	if (!online && notLater) {
 		tell(sendRefusalText({ code: notLater }) ?? 'Not sent.');
@@ -372,7 +382,7 @@ export async function sendMessage(
 		});
 		const canUpdate = () => sessionCurrent && sameSession() && (!lease || groupMembership.current(lease));
 		try {
-			await later.enqueue({ scopeId: 'corechat', type: 'send-message', payload });
+			await later.enqueue({ scopeId: 'corechat', type: 'send-message', payload }, group);
 			if (canUpdate()) updateOptimisticMessage(
 				channelId,
 				(m) => m.clientMessageId === clientMessageId && m.deliveryState === 'sending' &&
@@ -401,7 +411,7 @@ export async function sendMessage(
 	try { sock!.emit('message', payload); } catch { left = false; }
 	// Written down while it is on its way, never before: a slow disk must not hold a message up.
 	const sentTo = serverKnowsRepeats(sock!) || undefined;
-	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk') : undefined;
+	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk', group) : undefined;
 	noted?.catch((error) => console.warn('[queue] Could not keep what is being sent', error));
 	if (left) return { ok: true, clientMessageId };
 	messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });

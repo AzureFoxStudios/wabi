@@ -6,7 +6,7 @@ import { arrive, back, channelMessages, greet, kept, load, lose, ME, mine, momen
 /** Conversations that are encrypted by now. */
 let sealed: string[] = [];
 const realE2ee = await import('../e2ee');
-mock.module('../e2ee', () => ({ ...realE2ee, storedE2eeRoomStatus: (channelId: string) => sealed.includes(channelId) ? { enabled: true } : null, encryptMessageForChannel: async () => null }));
+mock.module('../e2ee', () => ({ ...realE2ee, standing: (channelId: string) => sealed.includes(channelId) ? 'sealed' : 'readable', encryptMessageForChannel: async () => null }));
 
 const { clearAuthSession, setAuthToken, setStoredDbUserId } = await import('../authSession');
 const { askingAgain } = await import('../channelStore');

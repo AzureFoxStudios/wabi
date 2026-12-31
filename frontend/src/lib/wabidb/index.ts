@@ -57,8 +57,8 @@ class WabiDBImpl implements WabiDB {
 		return [];
 	}
 
-	async enqueue(action: Omit<QueuedAction, 'id' | 'status' | 'createdAt'>): Promise<string> {
-		return this.queue.enqueue(action as any);
+	async enqueue(action: Omit<QueuedAction, 'id' | 'status' | 'createdAt'>, group?: string): Promise<string> {
+		return this.queue.enqueue(action as any, group);
 	}
 
 	async listQueue(filter?: QueueFilter): Promise<QueuedAction[]> {
@@ -75,10 +75,10 @@ class WabiDBImpl implements WabiDB {
 
 	async claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean> { return this.queue.claimMessage(actionId, sentTo, kept); }
 	async releaseMessage(actionId: string): Promise<void> { return this.queue.releaseMessage(actionId); }
-	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean): Promise<void> { return this.queue.noteAttempt(payload, sentTo, kept); }
+	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string): Promise<void> { return this.queue.noteAttempt(payload, sentTo, kept, group); }
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> { return this.queue.noteSentTo(clientMessageId, sentTo); }
 	async signedOut(server: string): Promise<void> { return this.queue.signedOut(server); }
-	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean): Promise<void> { return this.queue.keepEdit(payload, was, attempted); }
+	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string): Promise<void> { return this.queue.keepEdit(payload, was, attempted, group); }
 	async settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void> { return this.queue.settleEdit(payload, refused); }
 	async takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null> {
 		return this.queue.takeMessage(channelId, clientMessageId, options);

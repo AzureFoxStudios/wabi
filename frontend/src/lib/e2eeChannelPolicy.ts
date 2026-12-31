@@ -8,3 +8,8 @@ export function shouldAttemptE2eeForChannelType(channelType: string | null | und
 	if (!channelType) return true;
 	return channelType === 'dm' || channelType === 'group';
 }
+
+/** DM and group ids the server mints ('dm-…', 'dm_…', 'group-…'). */
+export function looksLikePrivateConversationId(channelId: string): boolean {
+	return channelId.startsWith('dm-') || channelId.startsWith('dm_') || channelId.startsWith('group-');
+}

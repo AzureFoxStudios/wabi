@@ -47,7 +47,8 @@ export class QueueManager {
 		this.otherTabs?.postMessage(null);
 	}
 
-	async enqueue(action: NewAction): Promise<string> {
+	/** `group`: the membership number it was written for, where that was taken down before now. */
+	async enqueue(action: NewAction, group?: string): Promise<string> {
 		if (action.type === 'ban-user') throw new Error(BAN_QUEUE_ERROR);
 		if (action.type === 'clear-channel-messages') throw new Error(CHANNEL_CLEAR_QUEUE_ERROR);
 		if (GROUP_QUEUE_ACTIONS.has(action.type)) throw new Error('Group membership changes require a live server confirmation');
@@ -55,7 +56,7 @@ export class QueueManager {
 		if (ADMIN_ROLE_QUEUE_ACTIONS.has(action.type)) throw new Error(ADMIN_ROLE_QUEUE_ERROR);
 		if (isWriting(action.type) && !groupMembership.realm()) throw new Error(MESSAGE_QUEUE_OWNERSHIP_ERROR);
 		const id = nameOf(action) || crypto.randomUUID();
-		const record = this._serialize(this.owned(action), id);
+		const record = this._serialize(this.owned(action, group), id);
 
 		let size = await this.db.getSize();
 		if (size >= MAX_QUEUE_SIZE) {
@@ -73,13 +74,13 @@ export class QueueManager {
 
 	/** Whose it is, captured BEFORE any IndexedDB await. A later re-add is not permission
 	 * to replay something composed in the previous membership lifecycle. */
-	private owned(action: NewAction): NewAction {
+	private owned(action: NewAction, group?: string): NewAction {
 		const realm = groupMembership.realm();
 		const channelId = (action.payload as { channelId?: unknown } | null)?.channelId;
 		const revision = typeof channelId === 'string' && groupMembership.tracks(channelId)
 			? groupMembership.revision(channelId) : undefined;
 		if (revision === null) throw new Error('You no longer have access to this group');
-		return { ...action, authority: realm ? { realm, membershipRevision: revision } : undefined };
+		return { ...action, authority: realm ? { realm, membershipRevision: revision && (group ?? revision) } : undefined };
 	}
 
 	/** On the disk, or in the memory of this page alone. */
@@ -102,8 +103,8 @@ export class QueueManager {
 	}
 
 	/** A message that leaves over a live connection right now. It stays here until the server has it. `sentTo`, `kept`: see QueuedAction. */
-	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean): Promise<void> {
-		await this.note({ scopeId: 'corechat', type: 'send-message', payload, sentTo, ...(kept ? { kept } : { unwritten: true }) });
+	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string): Promise<void> {
+		await this.note({ scopeId: 'corechat', type: 'send-message', payload, sentTo, ...(kept ? { kept } : { unwritten: true }) }, group);
 	}
 	/** One that left before the server had said what it can do. */
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> {
@@ -111,8 +112,8 @@ export class QueueManager {
 		const key = await this.keyOf(clientMessageId);
 		if (key && await this.update(key, current => current.attemptedAt === undefined || current.sentTo ? null : { ...current, sentTo })) this.changed();
 	}
-	private async note(action: NewAction): Promise<void> {
-		const owned = this.owned({ ...action, attemptedAt: Date.now() });
+	private async note(action: NewAction, group?: string): Promise<void> {
+		const owned = this.owned({ ...action, attemptedAt: Date.now() }, group);
 		const id = nameOf(action);
 		if (!owned.authority || !id) return;
 		const noted = this.put(this._serialize(owned, id));
@@ -122,9 +123,9 @@ export class QueueManager {
 	}
 
 	/** An edit, until the server has it. `attempted`: it leaves over a live connection right now. */
-	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean): Promise<void> {
+	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string): Promise<void> {
 		const action: NewAction = { scopeId: 'corechat', type: 'edit-message', payload, was };
-		await (attempted ? this.note(action) : this.enqueue(action));
+		await (attempted ? this.note(action, group) : this.enqueue(action, group));
 	}
 
 	/** The server has an edit, or its writer gave it up. `refused`: it stays, with the reason. Only the one with these words. */

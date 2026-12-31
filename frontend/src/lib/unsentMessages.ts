@@ -30,12 +30,13 @@ import { isLocalRow, isStoredRow } from './historyWindow';
 import {
 	isOwnMessage, mayGoAgain, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, UNCONFIRMED_MESSAGE, type MessageFailure, type MessageReceiptKey, type MessageSettlement
 } from './messageDelivery';
-import { forgetReadable, prepareIncomingE2eeMessage, storedE2eeRoomStatus } from './e2ee';
+import { forgetReadable, prepareIncomingE2eeMessage } from './e2ee';
+import { wayOf, whenOpenWordsWait } from './openWords';
 import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, sealedForGroup, wireTextOf } from './e2eeEnvelope';
 import { isPrivateConversationType } from './privacy/privacyState';
 import { keepsMessages } from './retentionDisplay';
 import { refusalReason, sendRefusalText } from './limitRefusal';
-import { _editsWait, _editsWithoutRoom, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
+import { _editsGoOn, _editsWait, _editsWithoutRoom, _openEditsWait, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
 	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenUnanswered, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
@@ -107,10 +108,11 @@ export function followUnsentMessages(): () => void {
 	whenUnanswered(nobodyAnswered);
 	whenDeleting(_withoutItsEdit);
 	whenWordsWait({ wait: (channelId) => unanswered(channelId).length > 0 || _editsWait(channelId), noWay: noRoom });
+	whenOpenWordsWait({ wait: (channelId) => openWordsWait(channelId) || _openEditsWait(channelId), goOn, noWay: notInside });
 	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
 	/** Signed in just now, or the page is new: the rooms can be here before the queue has been read. */
 	const readAll = (here: boolean) => Promise.all([read(here), _readEdits(here)]);
-	const start = () => void readAll(false).then(_askAboutUnanswered).catch(failed);
+	const start = () => void readAll(false).then(() => _askAboutUnanswered()).catch(failed);
 	let over = false;
 	let stop: Array<() => void> = [];
 	void openWabiDB().then((db) => {
@@ -197,8 +199,7 @@ export function _goesAgain(action: QueuedAction): boolean {
 	const sock = getSocket();
 	const { channelId, clientMessageId, text } = of(action);
 	return sock !== null && action.status === 'pending' && !isUnderWay(of(action)) && !_wentAgain(sock, clientMessageId) &&
-		groupQueueDecision(action, groupMembership) === 'send' && (isE2eeEnvelopeText(text) || !storedE2eeRoomStatus(channelId)?.enabled) &&
-		mayGoAgain(sock, action, _roomKeeps(channelId));
+		groupQueueDecision(action, groupMembership) === 'send' && wayOf(channelId, text) !== 'seal' && mayGoAgain(sock, action, _roomKeeps(channelId));
 }
 const goesAgain = ({ channelId, clientMessageId }: MessageReceiptKey): boolean =>
 	keptIn(channelId).some((action) => of(action).clientMessageId === clientMessageId && _goesAgain(action));
@@ -299,6 +300,9 @@ export function _roomArrived(channelId: string, stored: Message[], before: Messa
 function notConfirmed(channelId: string, clientMessageId: string | null | undefined): void {
 	if (!clientMessageId || isUnderWay({ channelId, clientMessageId })) return;
 	if (goesAgain({ channelId, clientMessageId })) { void drainOutboundQueue(); return; }
+	staysUnconfirmed(channelId, clientMessageId);
+}
+function staysUnconfirmed(channelId: string, clientMessageId: string): void {
 	_updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isLocalRow(message) && message.deliveryState === 'sending',
 		{ deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined });
 	settle(channelId, clientMessageId, { status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown', reason: 'unconfirmed' });
@@ -316,18 +320,44 @@ function noRoom(channelId: string): void {
 	_editsWithoutRoom(channelId);
 }
 
-/** Signed in, and the list of rooms is here: find out about every message without an answer, and about every edit. */
-export function _askAboutUnanswered(): void {
+/** Signed in, and the list of rooms is here: find out about every message without an answer, and about every edit. Or only about those of one room. */
+export function _askAboutUnanswered(only?: string): void {
 	if (!groupMembership.ready()) return;
 	const open = new Set(roomsOnScreen());
 	const edited = new Set(_roomsWithEdits());
 	for (const channelId of new Set([...get(kept).filter((action) => isUndecided(action) && !_goesAgain(action)).map((action) => of(action).channelId), ...edited])) {
+		if (only !== undefined && channelId !== only) continue;
 		if (atLiveDoor(channelId) || !get(channels).some((channel) => channel.id === channelId)) { noRoom(channelId); continue; }
 		const isHere = arrivedOver.sock === getSocket() && arrivedOver.rooms.has(channelId);
 		if (isHere) _roomArrived(channelId, (get(channelMessages)[channelId] ?? []).filter(isStoredRow));
 		// One that somebody has open comes by itself. An edit needs what the server has now.
 		if (isHere ? edited.has(channelId) : !open.has(channelId)) void joinChannel(channelId);
 	}
+}
+
+// ---------------------------------------------------------------- open words, until the server says how their conversation stands (openWords.ts)
+
+const openWordsWait = (channelId: string): boolean =>
+	keptIn(channelId).some((action) => action.status === 'pending' && !isUnderWay(of(action)) && wayOf(channelId, of(action).text) === 'ask');
+
+/** It has said it. */
+function goOn(channelId: string): void {
+	_editsGoOn(channelId);
+	const here = keptIn(channelId).filter((action) => action.status === 'pending');
+	if (here.length) void drainOutboundQueue();
+	// Encrypted by now. What went out open before that never goes a second time, so its room is asked.
+	if (here.some((action) => isUndecided(action) && wayOf(channelId, of(action).text) === 'seal')) _askAboutUnanswered(channelId);
+}
+
+/** This person is not in the conversation, or it is not there any more. Nothing of what waits for it goes out. */
+function notInside(channelId: string): void {
+	for (const action of keptIn(channelId)) {
+		if (action.status !== 'pending' || isUnderWay(of(action))) continue;
+		if (action.attemptedAt !== undefined) staysUnconfirmed(channelId, of(action).clientMessageId);
+		else void getWabiDB()?.markFailed(action.id, sendRefusalText({ code: 'access_denied' }) ?? UNCONFIRMED_MESSAGE, false, 'access_denied')
+			.catch((error) => console.warn('[queue] Could not record why a message stays here', error));
+	}
+	_editsWithoutRoom(channelId);
 }
 
 // ---------------------------------------------------------------- refused
@@ -338,6 +368,8 @@ const mending = new Set<string>();
 const mended = new Set<string>();
 /** One after the other in each room, so that they stay in the order they were written in. */
 const turns = new Map<string, Promise<void>>();
+/** What was written there later waits until this is through (wabidb/drain.ts). */
+export const _putRightIn = (channelId: string): boolean => turns.has(channelId);
 
 /**
  * A channel that this person never entered: written there, or forwarded into it, while there was no line.
@@ -364,7 +396,9 @@ export function _messageRefused(failure: MessageFailure): void {
 	}).then((reason) => {
 		mending.delete(clientMessageId);
 		if (reason) stays(reason);
-		if (turns.get(channelId) === turn) turns.delete(channelId);
+		if (turns.get(channelId) !== turn) return;
+		turns.delete(channelId);
+		void drainOutboundQueue();
 	});
 	turns.set(channelId, turn);
 }
@@ -378,20 +412,22 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	if (!row) return reason;
 	const wire = wireTextOf(row);
 	const sealed = isE2eeEnvelopeText(wire);
-	/** The line went in the middle of it: it waits, and all of this starts anew with the next one. */
+	/** The line went in the middle of it, or nobody said how the conversation stands: it waits, and all of this starts anew after that. */
 	const waits = async (): Promise<boolean> => {
-		if (!action || action.unwritten || !sameSession() || (getSocket() === sock && get(connected))) return false;
+		const known = getSocket() === sock && get(connected) && wayOf(channelId, wire) !== 'ask';
+		if (known || !action || action.unwritten || !sameSession()) return false;
 		mending.delete(clientMessageId);
 		await getWabiDB()?.releaseMessage(action.id);
-		if (get(connected)) void drainOutboundQueue();
 		return true;
 	};
+	const group = groupMembership.tracks(channelId) ? action?.authority?.membershipRevision ?? sealedForGroup(wire) : undefined;
+	// Nobody knows for whom it was written. Then only its writer can send it again.
+	if (group === undefined && groupMembership.tracks(channelId)) return reason;
 	if (reason === 'access_denied') {
 		try { await ensureChannelMembership(channelId); }
 		catch (error) { return await waits() ? null : notReached(error) ? 'no_answer' : reason; }
 	} else if (!sealed) forgetReadable(channelId);
 	if (!sameSession()) return reason;
-	const group = groupMembership.tracks(channelId) ? action?.authority?.membershipRevision ?? sealedForGroup(wire) : undefined;
 	const result = await sendAgain(channelId, row, { group });
 	if (result?.ok === false) {
 		if (result.reason === 'files_stay') return 'e2ee_attachment_invalid';
@@ -400,11 +436,9 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	return await waits() ? null : reason;
 }
 
-/** Words that waited here while the conversation was encrypted: the server would refuse them, but it would have seen them. True when they are sealed first. */
-export function _sealFirst({ channelId, clientMessageId, text }: MessagePayload): boolean {
-	if (isE2eeEnvelopeText(text) || !storedE2eeRoomStatus(channelId)?.enabled) return false;
+/** Open words that waited here while the conversation was encrypted: they are sealed before they go. */
+export function _sealFirst({ channelId, clientMessageId }: MessagePayload): void {
 	_messageRefused({ channelId, clientMessageId, outcome: 'rejected', reason: 'e2ee_required', error: sendRefusalText({ code: 'e2ee_required' }) ?? UNCONFIRMED_MESSAGE });
-	return true;
 }
 
 // ---------------------------------------------------------------- telling, and what its writer can do
@@ -430,9 +464,9 @@ export async function sendAgain(channelId: string, row: Message, byItself?: { gr
 	if (goingAgain.has(old) || !canBeRead(row)) return null;
 	goingAgain.add(old);
 	let result: SendMessageResult | null = null;
-	// Files that went up before the conversation was encrypted lie open. Those are attached anew.
-	const filesFromElsewhere = !isE2eeEnvelopeText(wireTextOf(row));
-	try { result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>), { filesFromElsewhere, byItself }); }
+	// What was sealed is never sent open. Files that went up before the conversation was encrypted lie open: those are attached anew.
+	const sealed = isE2eeEnvelopeText(wireTextOf(row));
+	try { result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>), { filesFromElsewhere: !sealed, sealed, byItself }); }
 	finally { if (!result?.ok) goingAgain.delete(old); }
 	if (!result.ok) return result;
 	// Before anything else is waited for: the server can answer at once.

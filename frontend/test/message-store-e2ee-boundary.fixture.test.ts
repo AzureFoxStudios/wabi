@@ -60,6 +60,7 @@ mock.module('../src/lib/e2ee', () => ({
 		if (releaseEncryption) await new Promise<void>((resolve) => { releaseEncryption = resolve; });
 		return sealed;
 	},
+	knownReadable: () => false,
 	prepareIncomingE2eeMessage: async (_channelId: string, message: any) => {
 		prepareCalls += 1;
 		return message;
