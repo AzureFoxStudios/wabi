@@ -55,10 +55,10 @@ All of the server tests run in CI on every pull request (`test` job). They use t
 
 ## Member choices that affect sending
 
-Both are per device, in Settings › Privacy & security (`frontend/src/lib/dm/dmSendPreferences.ts`, tested in `dmSendPreferences.test.ts`):
+Both are in Settings › Privacy & security (`frontend/src/lib/dm/dmSendPreferences.ts`, tested in `dmSendPreferences.test.ts`):
 
-- **Update encryption keys automatically** (on by default). See the key-verification row below.
-- **Start new conversations server-readable** (off by default). The member's standing form of the per-sender server-readable choice: in a new, encryption-pending conversation it is made for them as the conversation opens. Other members still choose for themselves, the server rule is unchanged, and a conversation with encryption on is never touched (no downgrade).
+- **Update encryption keys automatically** (on by default), one choice for the device. See the key-verification row below.
+- **Start new conversations server-readable** (off by default), one choice for each account on each server. It is never carried to another server or account. The member's standing form of the per-sender server-readable choice: in a new, encryption-pending conversation it is made for them as the conversation opens. Other members still choose for themselves, the server rule is unchanged, and a conversation with encryption on is never touched (no downgrade).
 
 Each account's device keys can be listed, named and removed in the same place.
 

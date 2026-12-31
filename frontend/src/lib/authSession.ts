@@ -100,6 +100,13 @@ export function currentSignInId(serverUrl?: string | null): string | null {
 	return signInIdOf(tokenClaims(getAuthToken(serverUrl)));
 }
 
+/** Where something is kept that belongs to one account on this window's server. Null for guests and without a sign-in. */
+export function keyOfAccount(name: string, token: string | null | undefined = getAuthToken()): string | null {
+	const claims = tokenClaims(token ?? null);
+	const account = claims?.is_guest === true ? NaN : Number(claims?.sub);
+	return Number.isInteger(account) && account > 0 ? `${name}:${resolveServerScope()}|${account}` : null;
+}
+
 function signInIdOf(claims: { jti?: unknown } | null): string | null {
 	const jti = claims?.jti;
 	return typeof jti === 'string' && jti.includes('.') ? jti.slice(0, jti.indexOf('.')) : null;
