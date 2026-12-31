@@ -7403,6 +7403,22 @@
     "state_failed": "No ha arrancado",
     "here_title": "{count, plural, one {{names} ya está aquí} other {{names} ya están aquí}}"
   },
+  "opening_page": {
+    "lede": "Chat, llamadas, archivos y pizarras para un grupo de gente, en un ordenador que es de uno de vosotros.",
+    "no_center": "No hay un gran Wabi en el centro. Cada sitio tiene su propia dirección y su propia gente.",
+    "where_to": "¿Adónde vamos?",
+    "your_places": "Tus sitios",
+    "elsewhere": "A otro lugar",
+    "address_label": "Dirección o enlace de invitación",
+    "go": "Ir",
+    "problem_address": "Eso no es una dirección. Una es como {example}, o como el enlace que te envió un amigo.",
+    "problem_here": "Eso es esta página. Un sitio lleva una palabra detrás de la dirección, como {example}.",
+    "own_title": "¿Quieres un sitio propio?",
+    "own_text": "La app crea uno en tu ordenador, para quienes estén en tu Wi-Fi. Para amigos de cualquier parte, ponlo en un servidor.",
+    "get_app": "Conseguir la app",
+    "on_server": "Ponerlo en un servidor",
+    "alpha": "Wabi es una versión alfa. Funciona, y de vez en cuando algo se rompe."
+  },
   "msg_item": {
     "role_owner": "Propietario",
     "role_admin": "Administrador",

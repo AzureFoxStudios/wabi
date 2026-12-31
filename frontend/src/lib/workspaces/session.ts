@@ -248,26 +248,31 @@ export class ArtifactSession {
     }
     /** Somebody asked for it: everything waiting goes out, also what was refused before. */
     async sync(publish=false):Promise<void>{
+        // Publishing means what stood here when somebody asked. What another window writes meanwhile stays a draft, however long it takes.
+        if(publish)await this.flush();
+        const taken=publish?{update:this.record.update,pending:{...this.record.pending}}:null;
         while(this.syncing){const through=await this.syncing.then(()=>true,()=>false);if(through&&!publish&&this.waiting!=='unsent')return;}
-        do await this.exchange(publish);while(this.more);
+        do await this.exchange(publish,true,taken);while(this.more);
         this.pollIn(SOON);
     }
-    private exchange(publish:boolean,asked=true):Promise<void>{
+    private exchange(publish:boolean,asked=true,taken:Pick<LocalArtifact,'update'|'pending'>|null=null):Promise<void>{
         const action=async()=>{
             this.more=false;
             if(this.closed||this.closing||!this.record.meta)return;
             if(!this.scope.isCurrent()){this.stopPolling();return;}
             await this.flush();
-            const ready=()=>Object.keys(this.record.pending).length>0&&this.editable&&(this.record.meta!.mode==='live'||publish);
+            const still=(pending:LocalArtifact['pending'])=>Object.fromEntries(Object.entries(pending).filter(([id])=>id in this.record.pending));
+            const file=():LocalArtifact=>taken?{...this.record,update:taken.update,pending:still(taken.pending)}:this.record;
+            const ready=()=>Object.keys(file().pending).length>0&&this.editable&&(this.record.meta!.mode==='live'||publish);
             // `look`: somebody froze the file, opened it up again or published from another device. How it stands now comes first.
             // `together`: a piece was refused, and what makes it right may be in the next one.
             let sending=false,look=false,together=!!this.refusal;
             for(let late=0;;){
-                const offer=offerOf(this.record);
+                const what=file(),offer=offerOf(what);
                 const held=!asked&&!!this.refusal&&Date.now()<(offer===this.refusal.offer?this.refusal.again:this.refusal.next);
                 sending=ready()&&!held&&!look;
-                const next=sending?load(this.record,together||this.record.meta.mode!=='live',await room(this.scope,this.record.pending)):null,more=!!next&&next.ids.length<Object.keys(this.record.pending).length;
-                try{this.accept(await converse(this.scope,this.record,Y.encodeStateVector(this.doc),next&&{publish,update:next.update},this.abort.signal),next?.ids??[]);this.more=more;}
+                const next=sending?load(what,together||what.meta!.mode!=='live',await room(this.scope,what.pending)):null,more=!!next&&next.ids.length<Object.keys(what.pending).length;
+                try{this.accept(await converse(this.scope,what,Y.encodeStateVector(this.doc),next&&{publish,update:next.update},this.abort.signal),next?.ids??[]);this.more=more;}
                 catch(error){
                     if(more&&!together&&refused(error)){together=true;continue;}
                     if(sending&&tooLate(error)&&late++<3){look=true;continue;}

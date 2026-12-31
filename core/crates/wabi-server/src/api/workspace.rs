@@ -17,7 +17,7 @@ use std::{
 use tokio::sync::{Mutex, MutexGuard};
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::workspace::{WorkspaceDelta, WorkspaceRecord},
+    projections::workspace::{WorkspaceDelta, WorkspaceRecord, MAX_BYTES},
 };
 #[path = "workspace_sheets.rs"]
 pub(super) mod sheet_rules;
@@ -411,6 +411,15 @@ fn tell_lost(artifact: &Artifact, bytes: usize) {
         tracing::warn!(id = %artifact.id, sequence = artifact.sequence, bytes, "left out of a shared file: changes stored earlier that never showed and that its rules don't allow or nobody can read");
     }
 }
+/// Whether an edit can be stored behind the ones before it. Otherwise the file is written anew, and what was
+/// replaced in it makes room: the store takes a file only up to a size, with everything that goes with it.
+fn fits_behind(artifact: &Artifact, update: &str) -> bool {
+    /// Title, rights and the like.
+    const REST: usize = 512 * 1024;
+    let updates = artifact.updates.iter().map(String::len).sum::<usize>() + update.len();
+    let others = || serde_json::to_vec(&(&artifact.reviews, &artifact.protected_ranges)).map_or(MAX_BYTES, |others| others.len());
+    artifact.updates.len() < 31 && updates < 12 * 1024 * 1024 && artifact.checkpoint.len() + updates + others() < MAX_BYTES - REST
+}
 async fn sync_artifact(
     State(state): State<WorkspaceState>,
     auth: AuthUser,
@@ -434,7 +443,7 @@ async fn sync_artifact(
     if result.changed&&payload.update.is_some(){
         artifact.sequence=artifact.sequence.checked_add(1).ok_or_else(||bad("Sequence exhausted"))?;artifact.updated_at=now();artifact.title=result.title;
         let update=payload.update.unwrap();
-        if !result.anew&&artifact.updates.len()<31&&artifact.updates.iter().map(String::len).sum::<usize>()+update.len()<12*1024*1024{
+        if !result.anew&&fits_behind(&artifact,&update){
             row=state.app.wdb.workspace_append(auth.user_id as u64,WorkspaceDelta{key:row.key.clone(),expected_revision:row.revision,update:update.clone(),title:artifact.title.clone(),sequence:artifact.sequence,updated_at:artifact.updated_at}).await?;artifact.updates.push(update);
         }else{artifact.checkpoint=result.snapshot;artifact.updates.clear();row=save(&state,&row,&artifact,auth.user_id as u64).await?;tell_lost(&artifact,result.lost);}
     }
@@ -702,7 +711,7 @@ mod integration_security_tests {
         config::{LoreAddonConfig, ServerConfig, ServerRole},
     };
     use base64::{engine::general_purpose::STANDARD, Engine};
-    use yrs::{Doc, ReadTxn, StateVector, Text, Transact};
+    use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact};
 
     /// These tests each have their own server, but the turns of accounts and documents and the wait for a
     /// write belong to the whole program. Side by side they would wait for each other.
@@ -796,6 +805,49 @@ mod integration_security_tests {
     fn save_of(state: &WorkspaceState, auth: &AuthUser, id: &str) -> tokio::task::JoinHandle<Result<Json<Value>>> {
         let update = Sync { vector: String::new(), update: Some(written("", "more ")), generation: Some(1), publish: false, base_sequence: None, state: false };
         tokio::spawn(sync_artifact(State(state.clone()), auth.clone(), Path(id.into()), Json(update)))
+    }
+
+    /// Text that was replaced lies in the file until it is written anew.
+    #[tokio::test]
+    async fn a_large_file_is_written_anew_before_the_store_refuses_it() {
+        let (_directory, app, state) = office().await;
+        let (owner, id) = (account(&app, "large-owner").await, DOCUMENTS[0]);
+        let page = Doc::new();
+        let body = page.get_or_insert_text("body");
+        page.get_or_insert_text("title").insert(&mut page.transact_mut(), 0, "Plan");
+        // Four million bytes each time, as the store keeps it.
+        let replace = |letter: &str| {
+            let mut turn = page.transact_mut();
+            let length = body.len(&turn);
+            body.remove_range(&mut turn, 0, length);
+            body.insert(&mut turn, 0, &letter.repeat(1_000_000));
+            STANDARD.encode(turn.encode_update_v1())
+        };
+        replace("ก");
+        let first = STANDARD.encode(page.transact().encode_state_as_update_v1(&StateVector::default()));
+        let _ = create_artifact(State(state.clone()), owner.clone(), Json(Create { update: first, ..document(id, "", "") })).await.unwrap();
+        // Suggested wordings lie in the same record: fourteen million.
+        let (row, mut file) = artifact(&state, id).unwrap();
+        file.reviews.push(Review { id: "one".into(), author_user_id: 1, author_name: "Somebody".into(), kind: "suggestion".into(), body: String::new(), anchor: None, proposal: Some("
+".repeat(7_000_000)), base_hash: None, state: "open".into(), created_at: 0, parent_id: None });
+        save(&state, &row, &file, owner.user_id as u64).await.unwrap();
+        for (letter, behind) in [("ข", 1), ("ค", 0), ("ง", 1)] {
+            let update = Sync { vector: String::new(), update: Some(replace(letter)), generation: Some(1), publish: false, base_sequence: None, state: false };
+            let _ = sync_artifact(State(state.clone()), owner.clone(), Path(id.into()), Json(update)).await.unwrap();
+            let file = saved(&app, id);
+            assert_eq!((file.updates.len(), file.reviews.len()), (behind, 1));
+            let doc = crdt::load(&file).unwrap();
+            let shown = doc.get_or_insert_text("body");
+            assert!(shown.get_string(&doc.transact()) == letter.repeat(1_000_000));
+        }
+        // Protected cells count too: a hundred ranges of a thousand rows are as large as another text.
+        let mut sheet = saved(&app, id);
+        sheet.reviews.clear();
+        sheet.checkpoint = "A".repeat(MAX_BYTES - 1024 * 1024 - sheet.updates[0].len());
+        assert!(fits_behind(&sheet, "more"));
+        let rows: Vec<String> = (0..1000).map(|row| format!("{row:036}")).collect();
+        sheet.protected_ranges = (0..100).map(|one| ProtectedRange { id: one.to_string(), sheet_id: "one".into(), rows: rows.clone(), columns: vec!["a".into()], label: String::new() }).collect();
+        assert!(!fits_behind(&sheet, "more"));
     }
 
     const SOON: std::time::Duration = std::time::Duration::from_secs(5);

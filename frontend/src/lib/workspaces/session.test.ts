@@ -722,6 +722,11 @@ describe('a server that lost something', () => {
 		const copy = await makePrivateCopy(session);
 		expect(copy.doc.store.pendingStructs).toBeNull();
 		expect(copy.data.toJSON()).toEqual({ a: 'mine', b: 'mine' });
+		Y.applyUpdate(copy.doc, Y.encodeStateAsUpdate(gone, before), 'remote');
+		let first = new Uint8Array();
+		await over(async (url, init) => { if (url.endsWith('/artifacts')) first = from64(JSON.parse(init.body).update); return server.fetch(url, init); }, () => copy.publish('snapshot'));
+		expect(first.length).toBeGreaterThan(0);
+		expect(builds(new Y.Doc(), first)).toBe(false);
 		await copy.close(true);
 	});
 	test('also what another window of this browser stored a moment ago', async () => {
@@ -773,7 +778,7 @@ describe('a server that lost something', () => {
 		expect(onServer()).toEqual({ first: 'lost on the way', second: 'other window' });
 		expect(waiting()).toBe(0);
 	});
-	test('what another window writes meanwhile is not published along with it', async () => {
+	for (const elsewhere of [false, true]) test(`what another window writes meanwhile is not published along with it${elsewhere ? ', also when another device published first' : ''}`, async () => {
 		await shared();
 		const restore = older(() => {});
 		type('a');
@@ -783,9 +788,12 @@ describe('a server that lost something', () => {
 		type('b');
 		await clock.pass(500);
 		restore();
+		let meanwhile = true;
 		await over(async (url, init) => {
 			// The server says what it has, and right then the other window keeps a draft of its own.
-			if (JSON.parse(init.body).state) {
+			if (JSON.parse(init.body).state && meanwhile) {
+				meanwhile = false;
+				if (elsewhere) server.publishFromElsewhere('d', 'theirs');
 				const files = disk.stores.artifacts, row = structuredClone(files.get(session.record.key)) as typeof session.record, other = new Y.Doc();
 				Y.applyUpdate(other, row.update);
 				const before = Y.encodeStateVector(other);
@@ -798,11 +806,43 @@ describe('a server that lost something', () => {
 			}
 			return server.fetch(url, init);
 		}, async () => { const published = session.publish('snapshot'); await clock.pass(3000); await published; });
-		expect(session.data.toJSON()).toEqual({ a: 'mine', b: 'mine', c: 'not yet' });
-		expect(onServer()).toEqual({ a: 'mine', b: 'mine' });
+		const theirs = elsewhere ? { d: 'theirs' } : {};
+		expect(session.data.toJSON()).toEqual({ a: 'mine', b: 'mine', c: 'not yet', ...theirs });
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine', ...theirs });
 		expect(waiting()).toBe(1);
 		await session.publish('snapshot');
-		expect(onServer()).toEqual({ a: 'mine', b: 'mine', c: 'not yet' });
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine', c: 'not yet', ...theirs });
+	});
+	test('publishing that has to wait its turn takes what stood there when somebody asked', async () => {
+		await shared();
+		server.freeze();
+		await clock.pass(3000);
+		type('b');
+		await clock.pass(500);
+		let answer = () => {};
+		const slow = new Promise<void>((resolve) => { answer = resolve; }), asked = server.asked.length;
+		await over(async (url, init) => { const body = JSON.parse(init.body); if (!body.update && !body.state) await slow; return server.fetch(url, init); }, async () => {
+			// A question of the page is still on its way over a weak line.
+			await clock.pass(30_000);
+			expect(server.asked.length).toBe(asked);
+			const published = session.publish('snapshot');
+			await clock.pass(100);
+			const files = disk.stores.artifacts, row = structuredClone(files.get(session.record.key)) as typeof session.record, other = new Y.Doc();
+			Y.applyUpdate(other, row.update);
+			const before = Y.encodeStateVector(other);
+			other.getMap('data').set('c', 'not yet');
+			row.pending = { ...row.pending, theirs: Y.encodeStateAsUpdate(other, before) };
+			row.update = Y.encodeStateAsUpdate(other);
+			files.set(row.key, row);
+			new Bus().postMessage(row.key);
+			await clock.pass(100);
+			answer();
+			await clock.pass(100);
+			await published;
+		});
+		expect(onServer()).toEqual({ b: 'mine' });
+		expect(session.data.toJSON()).toEqual({ b: 'mine', c: 'not yet' });
+		expect(waiting()).toBe(1);
 	});
 	test('a server that is asked too often gets it a moment later', async () => {
 		await shared();
