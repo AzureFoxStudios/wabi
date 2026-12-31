@@ -32,6 +32,9 @@ const MINUTE: Duration = Duration::from_secs(60);
 const BYTES_AN_HOUR: usize = 20_000_000;
 /// Shared documents, sheets and slides have an hour of their own: somebody brings in a whole folder.
 const DOCUMENT_BYTES_AN_HOUR: usize = 100_000_000;
+/// Now and then such a file is stored whole again: at every 32nd change, with a comment, or when it
+/// is shared with somebody else. Whoever writes in a very large one for an hour stays below this.
+const WHOLE_DOCUMENT_BYTES_AN_HOUR: usize = 2_000_000_000;
 /// Layout, theme and profile page of an account are one record, usually a few thousand bytes. The
 /// app stores it again with each change, so it has an hour of its own.
 const MAX_SETTINGS_BYTES: usize = 256 * 1024;
@@ -274,11 +277,17 @@ pub async fn admit_growth(state: &AppState, account: i64, bytes: usize) -> Resul
 
 /// What a shared document, sheet or presentation takes in.
 pub async fn admit_document(state: &AppState, account: i64, bytes: usize) -> Result<()> {
-    if state.is_admin(account).await || state.document_budget.take(account as u64, bytes, DOCUMENT_BYTES_AN_HOUR, Instant::now()) {
-        Ok(())
-    } else {
-        Err(ENOUGH)
-    }
+    admit_shared_file(state, &state.document_budget, account, bytes, DOCUMENT_BYTES_AN_HOUR).await
+}
+
+/// Ask right before such a file is stored whole again.
+pub async fn admit_whole_document(state: &AppState, account: i64, bytes: usize) -> Result<()> {
+    admit_shared_file(state, &state.whole_document_budget, account, bytes, WHOLE_DOCUMENT_BYTES_AN_HOUR).await
+}
+
+async fn admit_shared_file(state: &AppState, budget: &WritingBudget, account: i64, bytes: usize, most: usize) -> Result<()> {
+    crate::upload_limits::require_room(std::path::Path::new(&state.config.data_dir), bytes as u64).await?;
+    if state.is_admin(account).await || budget.take(account as u64, bytes, most, Instant::now()) { Ok(()) } else { Err(ENOUGH) }
 }
 
 fn count(state: &AppState, account: i64, bytes: usize, least: usize) -> Result<()> {

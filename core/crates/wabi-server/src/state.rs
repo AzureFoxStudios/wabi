@@ -245,6 +245,7 @@ pub struct AppState {
     /// What each account wrote in wikis and forums in the last hour.
     pub writing_budget: crate::writing_limits::WritingBudget,
     pub document_budget: crate::writing_limits::WritingBudget,
+    pub whole_document_budget: crate::writing_limits::WritingBudget,
     pub settings_budget: crate::writing_limits::WritingBudget,
     pub signal_budget: crate::writing_limits::WritingBudget,
     pub message_budget: crate::writing_limits::WritingBudget,
@@ -910,6 +911,7 @@ impl AppState {
             bot_write_budget: Default::default(),
             writing_budget: Default::default(),
             document_budget: Default::default(),
+            whole_document_budget: Default::default(),
             settings_budget: Default::default(),
             signal_budget: Default::default(),
             message_budget: Default::default(),

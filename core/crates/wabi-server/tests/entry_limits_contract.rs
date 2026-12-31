@@ -225,6 +225,40 @@ async fn suggestions_count_with_what_documents_take_in() {
 }
 
 #[tokio::test]
+async fn a_shared_file_counts_whole_when_it_is_stored_whole() {
+    const AN_HOUR: usize = 2_000_000_000;
+    let s = Server::start().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    // Stored as 400,000 bytes and a little.
+    let new = json!({"id": id, "kind": "document", "format": "markdown", "mode": "live", "update": document(&"a".repeat(300_000))});
+    fine(s.call("POST", "/workspace/artifacts", s.anna, new).await);
+    let file = format!("/workspace/artifacts/{id}");
+    let share = async |revision: u64, role: &str| {
+        let grants = json!({"expectedRevision": revision, "grants": {s.ben.to_string(): role}, "channelId": null, "channelRole": "viewer", "mode": "live"});
+        s.call("POST", &format!("{file}/access"), s.anna, grants).await
+    };
+    let comment = async |who: u64| {
+        let new = json!({"action": "add", "id": uuid::Uuid::new_v4().to_string(), "kind": "comment", "body": "Good."});
+        s.call("POST", &format!("{file}/reviews"), who, new).await
+    };
+    fine(share(1, "editor").await);
+    s.state.whole_document_budget.write_for_tests(s.anna, AN_HOUR - 1_400_000);
+    fine(share(2, "commenter").await);
+    fine(comment(s.anna).await);
+    refused(share(3, "viewer").await, "too_much_written");
+    refused(comment(s.anna).await, "too_much_written");
+    // What is refused changes nothing, a short change to the text still goes in, and nobody else waits.
+    let seen = fine(s.call("POST", &format!("{file}/sync"), s.ben, json!({"vector": ""})).await);
+    assert_eq!((seen["meta"]["role"].as_str(), seen["reviews"].as_array().map(Vec::len)), (Some("commenter"), Some(1)));
+    let line = json!({"update": document("One more line."), "generation": 1});
+    let sequence = fine(s.call("POST", &format!("{file}/sync"), s.anna, line).await)["meta"]["sequence"].clone();
+    assert_ne!(sequence, seen["meta"]["sequence"]);
+    fine(comment(s.ben).await);
+    s.state.whole_document_budget.pass_an_hour_for_tests();
+    fine(share(3, "viewer").await);
+}
+
+#[tokio::test]
 async fn signals_of_a_call_have_an_hour_of_their_own() {
     let s = Server::start().await;
     let voice = room(&s, "voice", ChannelKind::Voice).await;

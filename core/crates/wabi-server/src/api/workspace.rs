@@ -327,12 +327,20 @@ pub(super) async fn require_edit_participation(
 pub(super) fn meta(row: &WorkspaceRecord, artifact: &Artifact, role: Role) -> Value {
     json!({"id":artifact.id,"kind":artifact.kind,"format":artifact.format,"title":artifact.title,"mode":artifact.mode,"generation":artifact.generation,"accessRevision":artifact.access_revision,"sequence":artifact.sequence,"revision":row.revision,"ownerUserId":artifact.owner_user_id,"role":role,"grants":if role==Role::Owner{Some(&artifact.grants)}else{None},"channelId":artifact.channel_id,"channelRole":artifact.channel_role,"updatedAt":artifact.updated_at,"protectedRanges":artifact.protected_ranges,"reviewDelete":true})
 }
+/// What a file takes when it is stored whole, roughly.
+fn stored_bytes(artifact: &Artifact) -> usize {
+    let reviews = artifact.reviews.iter().map(|review| {
+        500 + review.body.len() + [&review.anchor, &review.proposal].into_iter().flatten().map(String::len).sum::<usize>()
+    });
+    1_000 + artifact.checkpoint.len() + artifact.updates.iter().map(String::len).sum::<usize>() + reviews.sum::<usize>()
+}
 pub(super) async fn save(
     state: &WorkspaceState,
     row: &WorkspaceRecord,
     artifact: &Artifact,
     user: u64,
 ) -> Result<WorkspaceRecord> {
+    crate::writing_limits::admit_whole_document(&state.app, user as i64, stored_bytes(artifact)).await?;
     state
         .app
         .wdb
