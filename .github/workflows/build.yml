@@ -116,6 +116,18 @@ jobs:
             libjavascriptcoregtk-4.1-dev \
             build-essential \
             libssl-dev
+          # The AppImage brings its own web engine, which hears, sounds and shows nothing without its media parts.
+          sudo apt-get install -y \
+            gstreamer1.0-tools \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad \
+            gstreamer1.0-pulseaudio \
+            gstreamer1.0-pipewire \
+            gstreamer1.0-alsa \
+            gstreamer1.0-gl
+          scripts/linux-appimage-media/parts.sh "$RUNNER_TEMP/media-parts"
+          echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/media-parts" >> "$GITHUB_ENV"
 
       - name: install node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -235,6 +247,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+
+      - name: Hear, sound and show a video in the finished AppImage
+        if: matrix.artifact-platform == 'linux'
+        run: |
+          sudo apt-get install -y pulseaudio xvfb dbus
+          scripts/linux-appimage-media/smoke.sh src-tauri/target/release/bundle/appimage/*.AppImage
 
       - name: Upload desktop installers (Linux)
         if: matrix.artifact-platform == 'linux'

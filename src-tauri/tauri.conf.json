@@ -66,7 +66,9 @@
           "libcrypto.so.3()(64bit)"
         ]
       },
-      "appimage": {}
+      "appimage": {
+        "bundleMediaFramework": true
+      }
     }
   },
   "plugins": {
