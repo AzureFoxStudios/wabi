@@ -12,7 +12,7 @@
 -->
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
-	import { request, type Scope } from '../bridge';
+	import { request, WorkspaceError, type Scope } from '../bridge';
 	import { to64, from64 } from '../session';
 	import { _ } from '$lib/i18n';
 	import { Said, spoken } from '../serverWords';
@@ -21,7 +21,7 @@
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	let { scope, file, onconverted, oncancel }: {
 		scope: Scope; file: File;
-		onconverted: (pdf: File, warnings: string[], original: File) => Promise<void>;
+		onconverted: (pdf: File, original: File) => Promise<void>;
 		oncancel: () => void;
 	} = $props();
 	let maxBytes = $state((2 * 1024 * 1024 - 1024) / 4 * 3);
@@ -30,7 +30,8 @@
 	const abort = new AbortController();
 	let alive = true;
 	const current = () => { abort.signal.throwIfAborted(); if (!alive || !scope.isCurrent()) throw new Said($_('office.slides.convert_account')); };
-	const say = (e: unknown, cause: string) => spoken(e, $_, $_('office.trouble.present'), cause);
+	/** What the server says here is about the converter, not about a file somebody may or may not change. */
+	const say = (e: unknown, cause: string) => e instanceof WorkspaceError && e.status !== 401 ? (e.status === 429 ? $_('office.slides.convert_full') : cause) : spoken(e, $_, $_('office.trouble.present'), cause);
 	onMount(() => {
 		void request<{ configured: boolean; maxBytes: number }>(scope, '/conversion', undefined, undefined, abort.signal)
 			.then(result => { current(); configured = result.configured === true; if (Number.isSafeInteger(result.maxBytes) && result.maxBytes > 0) maxBytes = Math.min(maxBytes, result.maxBytes); })
@@ -47,21 +48,21 @@
 			const extension = file.name.split('.').pop()?.toLowerCase();
 			if (!['pptx', 'odp'].includes(extension || '') || file.size > maxBytes) throw new Said($_('office.slides.convert_size', { values: { max: (maxBytes / (1024 * 1024)).toFixed(1) } }));
 			const bytes = new Uint8Array(await file.arrayBuffer()); current();
-			const result = await request<{ pdf: string; warnings: string[] }>(scope, '/conversion', {
+			const result = await request<{ pdf: string }>(scope, '/conversion', {
 				extension, data: to64(bytes), consent: true
 			}, undefined, abort.signal);
 			current();
 			const pdf = from64(result.pdf);
 			if (pdf.byteLength > 12 * 1024 * 1024 || new TextDecoder().decode(pdf.subarray(0, 5)) !== '%PDF-') throw new Said($_('office.slides.convert_bad'));
 			const converted = new File([pdf as BlobPart], file.name.replace(/\.(pptx|odp)$/i, '.pdf'), { type: 'application/pdf' });
-			const warnings = Array.isArray(result.warnings) ? result.warnings.filter((text): text is string => typeof text === 'string').map(text => text.slice(0, 2000)).slice(0, 10) : [];
-			await onconverted(converted, warnings, file);
+			// Its warnings are English. The dialog before and the hints after say the same in the person's language.
+			await onconverted(converted, file);
 		} catch (e) { if (alive && !abort.signal.aborted) { errorDetail = e; error = say(e, $_('office.slides.convert_failed')); } }
 		finally { if (alive) busy = false; }
 	}
 </script>
 
-<BaseModal isOpen={open} onClose={cancel} size="md" padded title={$_('office.slides.convert_title')} note={file.name}>
+<BaseModal closeLabel={$_('common.close')} isOpen={open} onClose={cancel} size="md" padded title={$_('office.slides.convert_title')} note={file.name}>
 	<div class="present-dialog">
 		{#if checking}
 			<LoadLine label={$_('office.slides.convert_checking')} />

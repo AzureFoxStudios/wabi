@@ -81,7 +81,7 @@
 	}
 </script>
 
-<BaseModal isOpen={open} onClose={close} size="lg" padded title={$_('office.slides.update_title')} note={$_('office.slides.update_note')}>
+<BaseModal closeLabel={$_('common.close')} isOpen={open} onClose={close} size="lg" padded title={$_('office.slides.update_title')} note={$_('office.slides.update_note')}>
 	<div class="present-dialog">
 		<p class="present-dialog__truth">{$_('office.slides.update_text')}</p>
 		{#if error}<Notice title={error} text={$_('office.slides.update_still')} error={errorDetail} />{/if}

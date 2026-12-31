@@ -17,7 +17,7 @@
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { canFriendUser } from '$lib/friendshipRelation';
 	import { workspaceLink, openWorkspace, WorkspaceError, type Role, type Review } from './bridge';
-	import { Said, serverWords } from './serverWords';
+	import { Said, serverWords, Told } from './serverWords';
 	import { ArtifactSession, download, editText, makePrivateCopy, type PrivateDraft } from './session';
 	import { describeAnchor, linkAnchor, type Described } from './anchors';
 	import { askCounts, bytes, DOCUMENT_TEXT, SUGGESTED_WORDINGS, tooMany } from './textLimits';
@@ -129,6 +129,7 @@
 		// What the browser throws when no answer comes.
 		if (e instanceof TypeError || e instanceof DOMException) { console.error('[office]', e); return $_('office.trouble.later.title'); }
 		if (e instanceof WorkspaceError) return $_(serverWords(e), { values: { file } });
+		if (e instanceof Told) return $_(e.key, { values: e.values });
 		if (e instanceof Said) return e.message;
 		console.error('[office]', e);
 		return $_('office.trouble.failed');

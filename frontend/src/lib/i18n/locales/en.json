@@ -2024,7 +2024,8 @@
         "text": "Keep this window open. Export recovery gives you a file with everything in it."
       },
       "at_once": "Somebody else changed this at the same moment. Try again.",
-      "failed": "That didn’t work. What you have here is still on this device."
+      "failed": "That didn’t work. What you have here is still on this device.",
+      "too_large": "It’s larger than {max} MB, the most one file can hold here. Large pictures are the usual reason."
     },
     "frozen": {
       "title": "The owner has frozen {file}",
@@ -2386,7 +2387,7 @@
       "here_only": "Present on this screen",
       "here_only_hint": "Nothing is shared",
       "from_here": "Present from this slide",
-      "room_kicker": "Being shown to a channel",
+      "room_kicker": "Shown to others",
       "room_open": "Open what the others see",
       "room_link": "Copy the link",
       "room_update": "Show the new version…",
@@ -2408,16 +2409,15 @@
       "image_remove": "Remove image",
       "audience": "Audience",
       "visible": "Visible to audience",
-      "visible_hint": "Hidden slides stay in the presentation, but nobody in the channel sees them and they aren’t in the PDF or the PowerPoint file.",
+      "visible_hint": "A hidden slide isn’t shown when you present, and it isn’t in the PDF or the PowerPoint file. Whoever can open the presentation itself still sees it.",
       "all_slides": "All slides",
       "ratio": "Slide shape",
       "square": "Square",
       "notes": "Speaker notes",
-      "notes_where": "Never in the channel, the shared file or a download",
+      "notes_where": "Only on this device, and in a backup you save with your notes",
       "private_device": "Private · this device",
       "notes_field": "Private speaker notes",
       "notes_placeholder": "What you want to remember on this slide…",
-      "object_ref": "Something on a slide",
       "show_label": "Presentation",
       "controls": "Presentation controls",
       "blank": "Blank screen",
@@ -2453,7 +2453,7 @@
       "later": "Move later",
       "drop": "Leave this slide out",
       "create": "Create presentation",
-      "from_text": "Every heading and every line of --- started a slide. Your document itself isn’t changed.",
+      "from_text": "Every large heading and every line of --- started a slide. Your document itself isn’t changed.",
       "from_text_look": "Look through the slides before you create it.",
       "from_image": "The image is copied into the presentation, smaller if it’s very large.",
       "from_pdf": "Every page becomes one picture, so its text can’t be changed.",
@@ -2467,7 +2467,7 @@
       "left_media": "{count, plural, one {# other thing} other {# other things}} left out (SmartArt, sound, video).",
       "left_notes": "The speaker notes didn’t come along.",
       "left_motion": "Animations and transitions didn’t come along.",
-      "left_master": "The background, logo and footer of the template didn’t come along. Everything on the slides themselves did.",
+      "left_master": "The background, logo and footer of the template didn’t come along.",
       "old_powerpoint": "Wabi can’t open old PowerPoint files (.ppt). Save it as .pptx or PDF and open that.",
       "wrong_kind": "Present opens PowerPoint (.pptx), PDF, PNG, JPEG, WebP and its own backups.",
       "wrong_image": "Pick a PNG, JPEG or WebP image under 12 MB.",
@@ -2621,7 +2621,10 @@
       "seed_value": "Value",
       "seed_first": "First",
       "seed_second": "Second",
-      "preset_chart": "The chart keeps the numbers you type here. It doesn’t follow a spreadsheet."
+      "preset_chart": "The chart keeps the numbers you type here. It doesn’t follow a spreadsheet.",
+      "canvas_fields": "Everything on this slide was arranged by hand. Pick something on it to change it.",
+      "room_strip": "You showed this to others. They get the version you picked then, not what you change here.",
+      "convert_full": "Your server is busy with other presentations. Try again in a minute."
     },
     "words": {
       "still_here": "Your document is still here on this device.",

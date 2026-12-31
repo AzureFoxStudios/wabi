@@ -166,7 +166,7 @@ test('special characters in Word text cannot turn into Markdown or HTML', async 
 test('hostile or broken files fail with a plain sentence', async () => {
 	await expect(docxToMarkdown(await makeDocx({ 'word/document.xml': `<!DOCTYPE d [<!ENTITY x SYSTEM "file:///etc/passwd">]><w:document ${W}><w:body><w:p><w:r><w:t>&x;</w:t></w:r></w:p></w:body></w:document>` }))).rejects.toThrow('could not be read');
 	await expect(docxToMarkdown(await makeDocx({ 'word/other.xml': '<a/>' }))).rejects.toThrow('not a Word document');
-	await expect(docxToMarkdown(new TextEncoder().encode('this is not a zip file at all, just text').buffer as ArrayBuffer)).rejects.toThrow();
+	await expect(docxToMarkdown(new TextEncoder().encode('this is not a zip file at all, just text').buffer as ArrayBuffer)).rejects.toMatchObject({ key: 'office.words.no_word' });
 	await expect(docxToMarkdown(await makeDocx({ 'word/document.xml': '<w:document' }))).rejects.toThrow('could not be read');
 	await expect(docxToMarkdown(await makeDocx({ 'word/document.xml': '<root/>' }))).rejects.toThrow('not a Word document');
 	await expect(docxToMarkdown(new ArrayBuffer(13 * 1024 * 1024))).rejects.toThrow('12 MB');

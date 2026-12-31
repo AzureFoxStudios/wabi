@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import { writable, get } from 'svelte/store';
 import { request, WorkspaceError, registerWorkspaceDisposer, type Scope, type ArtifactKind, type Meta, type Review } from './bridge';
+import { Told } from './said';
 import { inPieces, load, room, settled } from './pieces';
 import { noteWaiting, OFFICE_DATABASE, sendSoon, waitingFiles } from './waiting';
 
@@ -59,7 +60,7 @@ async function persist(input:LocalArtifact,add:Record<string,Uint8Array>,ack:str
             const old=read.result as LocalArtifact|undefined;
             if(input.key!==key(input.scopeId,input.id)||old&&(old.scopeId!==input.scopeId||old.id!==input.id||old.kind!==input.kind))throw new Error('Workspace identity mismatch');
             const update=old?Y.mergeUpdates([old.update,input.update]):input.update;
-            if(update.byteLength>12*1024*1024)throw new Error('Workspace exceeds local storage limit. Export a recovery copy.');
+            if(update.byteLength>12*1024*1024)throw new Told('Workspace exceeds local storage limit. Export a recovery copy.','office.trouble.too_large',{max:12});
             const pending={...(old?.pending||{}),...add};for(const id of ack)delete pending[id];
             const drafts={...(old?.drafts||{})};
             for(const [id,draft]of Object.entries(draftChanges)){if(draft===null)delete drafts[id];else drafts[id]=draft;}

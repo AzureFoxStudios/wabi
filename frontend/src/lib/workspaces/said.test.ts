@@ -30,6 +30,12 @@ describe('what stands on a slide before anybody types', () => {
 		const texts = presetDesign('comparison', '', '', 'paper', { ...SEEDS, title: 'Título', left: 'Izquierda', right: 'Derecha' }).objects.map(({ text }) => text);
 		expect(texts).toEqual(['Título', 'Izquierda', 'Derecha']);
 	});
+	test('a slide without a title gets none in somebody’s language', () => {
+		const data = new Y.Doc().getMap<unknown>('data');
+		initialize(data, 'Plan', '');
+		addSlide(data, { title: '', body: 'Tomatoes' });
+		expect(readSlides(data).map(({ title }) => title)).toEqual(['Plan', '']);
+	});
 	test('an empty new slide that was removed is not offered again, whoever made it', () => {
 		for (const { office } of [en, es, th]) {
 			expect(NEW_NAMES).toContain(office.slides.new_slide);

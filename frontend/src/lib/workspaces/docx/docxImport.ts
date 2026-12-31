@@ -383,9 +383,8 @@ function convertBody(ctx: Context, body: XmlElement): string {
 
 export async function docxToMarkdown(buffer: ArrayBuffer): Promise<DocxImport> {
 	if (buffer.byteLength > MAX_FILE) throw new Told('Word files are limited to 12 MB.', 'office.words.too_large', { max: 12 });
-	zipLimits(buffer);
 	let zip: JSZip;
-	try { zip = await JSZip.loadAsync(buffer); } catch { throw new Told('This is not a valid Word (.docx) file.', 'office.words.no_word'); }
+	try { zipLimits(buffer); zip = await JSZip.loadAsync(buffer); } catch { throw new Told('This is not a valid Word (.docx) file.', 'office.words.no_word'); }
 	const text = async (path: string) => (await zip.file(path)?.async('string')) ?? null;
 	const main = readXml(await text('word/document.xml'), 'document');
 	if (!main || main.name !== 'w:document') throw new Told('This is not a Word document (.docx).', 'office.words.no_word');

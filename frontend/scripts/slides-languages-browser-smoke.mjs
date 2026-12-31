@@ -1,5 +1,6 @@
 // Slides and documents in every language, on a desk and as narrow as a phone: the editor with its settings, a slide
-// arranged by hand, the menus, slides made from a text, presenting on this screen, a refused file, and a document.
+// arranged by hand, the menus, showing it to others and showing them a new version, slides made from a text, presenting
+// on this screen, a refused file, one the server has to convert, and a document.
 // No sentence is missing, none stays English, and nothing is wider than the screen.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,9 +14,9 @@ const say = (language, key, values = {}) => Object.entries(values).reduce((text,
 const s = (language, key, values) => say(language, `office.slides.${key}`, values);
 const SIZES = [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]];
 // Names people gave, and words that are the same everywhere.
-const SAME = /Garden plan|Beds|Water|Tomatoes|Every evening|anna|Wabi|Present|PowerPoint|LibreOffice|\.wabi\.json|\.(json|pptx|docx|md|txt)|PDF|PNG|JPEG|WebP|Ctrl|Shift|Alt|Enter|Tab|Esc|Delete/g;
+const SAME = /Garden plan|Beds|Water|Tomatoes|Every evening|anna|Wabi|PowerPoint|LibreOffice|\.wabi\.json|\.(json|pptx|docx|md|txt)|PDF|PNG|JPEG|WebP|Ctrl|Shift|Alt|Enter|Tab|Esc|Delete/g;
 /** English words a person would notice in a text that should be in another language. */
-const english = (text) => text.replace(SAME, '').match(/\b(the|this|with|your|slides?|image|text|title|layout|notes?|audience|visible|add|replace|choose|move|remove|align|arrange|deck|screen|table|chart|line|write|read|words|edited|contents|untitled|nothing|private|cancel|copy|new|and)\b/gi) ?? [];
+const english = (text) => text.replace(SAME, '').match(/\b(the|this|with|your|slides?|image|text|title|layout|notes?|audience|visible|add|replace|choose|move|remove|align|arrange|deck|screen|table|chart|line|write|read|words|edited|contents|untitled|nothing|private|cancel|copy|new|and|present|documents|dismiss|close)\b/gi) ?? [];
 const errors = [];
 try {
 	const owner = await app.api.register('owner'), anna = await app.api.register('anna');
@@ -67,6 +68,19 @@ try {
 	});
 	console.log('- the menus');
 
+	// ---- To others, and a new version for them ----
+	await press('en', 'ways'); await page.getByRole('menuitem', { name: /^Present to a channel/ }).click(); await dialog.waitFor();
+	await each((language, size) => looks('slides-start', dialog, language, size));
+	await dialog.getByRole('button', { name: say('en', 'office.present.start'), exact: true }).click();
+	await page.locator('.room').waitFor();
+	await go(['present', { id: deck }]);
+	await page.locator('.present-live').waitFor();
+	await each((language, size) => looks('slides-shown', editor, language, size));
+	await press('en', 'room_update'); await dialog.getByText(s('en', 'update_title'), { exact: true }).waitFor();
+	await each((language, size) => looks('slides-new-version', dialog, language, size));
+	await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'hidden' });
+	console.log('- showing it to others, and a new version for them');
+
 	// ---- A slide arranged by hand ----
 	await page.getByLabel(s('en', 'preset'), { exact: true }).selectOption('comparison');
 	await press('en', 'preset_use');
@@ -116,6 +130,21 @@ try {
 		await looks('slides-refused', page.locator('.w-notice').first(), language, size);
 	});
 	console.log('- a file it cannot open');
+
+	// ---- One the server has to convert ----
+	const convert = async (what) => {
+		await page.locator('.workspace-library input[type=file]').first().setInputFiles({ name: 'plan.odp', mimeType: 'application/octet-stream', buffer: Buffer.from('slides') });
+		await dialog.waitFor(); await page.locator('.present-dialog .w-loadline').waitFor({ state: 'detached' }).catch(() => {});
+		await each((language, size) => looks(what, dialog, language, size));
+	};
+	await convert('slides-no-converter');
+	await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'hidden' });
+	await page.route('**/workspace/conversion', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { configured: true, maxBytes: 1_000_000 } }) : route.fulfill({ status: 429, json: { error: 'An Office conversion is already running.' } }));
+	await convert('slides-converter');
+	await dialog.getByRole('button', { name: s('en', 'convert_go'), exact: true }).click();
+	await dialog.getByText(s('en', 'convert_full'), { exact: true }).waitFor();
+	await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({ state: 'hidden' });
+	console.log('- a file the server has to convert');
 
 	// ---- A document ----
 	const text = await page.evaluate(async () => {

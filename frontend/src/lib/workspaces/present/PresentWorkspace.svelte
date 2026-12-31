@@ -56,7 +56,7 @@
 	import '../slides.css';
 	import './present.css';
 
-	type Proposal = { title: string; aspect: number; slides: Omit<AudienceSlide, 'id'>[]; warnings: (string | Phrase)[]; source?: File };
+	type Proposal = { title: string; aspect: number; slides: Omit<AudienceSlide, 'id'>[]; warnings: Phrase[]; source?: File };
 
 	let scope = $state<Scope | null>(null), active = $state<ArtifactSession | null>(null);
 	let tick = $state(0), busy = $state(false), error = $state(''), errorDetail = $state<unknown>(null), progress = $state(''), importing = $state(false);
@@ -360,14 +360,14 @@
 		proposed = { title: file.name, ...result, source: file };
 		previewOpen = true;
 	}
-	async function convertedOffice(pdf: File, warnings: string[], original: File) {
+	async function convertedOffice(pdf: File, original: File) {
 		const sourceScope = scope;
 		importAbort.abort();
 		importAbort = new AbortController();
 		const signal = importAbort.signal;
 		const result = await (await import('./files')).importSlides(pdf, signal, (step) => { if (!disposed && sourceScope?.isCurrent()) progress = $_(step.key, { values: step.values }); }, slideName);
 		if (disposed || !sourceScope?.isCurrent() || signal.aborted) return;
-		proposed = { title: original.name, ...result, warnings: [...warnings, ...result.warnings], source: original };
+		proposed = { title: original.name, ...result, source: original };
 		pendingOffice = null;
 		previewOpen = true;
 	}
@@ -636,7 +636,7 @@
 
 {#snippet failure()}
 	{#if error}
-		<Notice class="present-notice" title={error} text={active ? $_('office.slides.still_here') : $_('office.slides.nothing_changed')} error={errorDetail} ondismiss={() => (error = '')} />
+		<Notice class="present-notice" title={error} text={active ? $_('office.slides.still_here') : $_('office.slides.nothing_changed')} error={errorDetail} ondismiss={() => (error = '')} dismissLabel={$_('common.dismiss')} />
 	{/if}
 	{#if busy && progress}
 		<Notice class="present-notice" tone="info" title={progress} text={importing ? $_('office.slides.reading_local') : $_('office.slides.moment')}>
@@ -683,7 +683,7 @@
 				</div>
 			</div>
 		{:else}
-			<p class="present-hint present-hint--lead">A canvas slide shows its objects only. Select one on the slide to edit it.</p>
+			<p class="present-hint present-hint--lead">{$_('office.slides.canvas_fields')}</p>
 		{/if}
 	{/if}
 {/snippet}
@@ -729,7 +729,7 @@
 	{#key active.id}
 		<ArtifactShell
 			session={active}
-			selectionAnchor={current ? (selectedObject ? objectAnchor(current.id, selectedObject, $_('office.slides.object_ref')) : slideAnchor(current.id, current.title)) : null}
+			selectionAnchor={current ? (selectedObject ? objectAnchor(current.id, selectedObject, '') : slideAnchor(current.id, current.title)) : null}
 			onlibrary={() => void run(library, $_('office.slides.close_failed'))}
 			modes={rowAModes}
 			{exports}
@@ -743,7 +743,7 @@
 				{#if roomId && mode === 'edit'}
 					<div class="present-live" role="status">
 						<span class="w-dot w-dot--online" aria-hidden="true"></span>
-						<span class="present-live__text">A room was started from this deck. Its audience sees the revision you approved.</span>
+						<span class="present-live__text">{$_('office.slides.room_strip')}</span>
 						<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => openWorkspace('audience', { sessionId: roomId })}>{$_('office.slides.room_open')}</button>
 						<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => void presented?.prepare()}>{$_('office.slides.room_update')}</button>
 					</div>
@@ -844,13 +844,13 @@
 {:else if scope}
 	<section class="wabi-workspace present-home">
 		{@render failure()}
-		<ArtifactLibrary {scope} kind="present" label="Present" onopen={(id) => void run(() => open(id), $_('office.slides.open_failed'))} onnew={() => void run(create, $_('office.slides.create_failed'))} onimport={(file) => void run(() => loadFile(file), $_('office.slides.read_failed'), $_('office.slides.reading'))} accept=".pdf,.png,.jpg,.jpeg,.webp,.pptx,.odp,.wabi.json" />
+		<ArtifactLibrary {scope} kind="present" label={$_('places.present')} onopen={(id) => void run(() => open(id), $_('office.slides.open_failed'))} onnew={() => void run(create, $_('office.slides.create_failed'))} onimport={(file) => void run(() => loadFile(file), $_('office.slides.read_failed'), $_('office.slides.reading'))} accept=".pdf,.png,.jpg,.jpeg,.webp,.pptx,.odp,.wabi.json" />
 	</section>
 {:else}
 	<section class="wabi-workspace present-home">{@render failure()}</section>
 {/if}
 
-<BaseModal isOpen={previewOpen} onClose={cancelImport} size="lg" padded title={$_('office.slides.new_title')} note={$_('office.slides.new_note')}>
+<BaseModal closeLabel={$_('common.close')} isOpen={previewOpen} onClose={cancelImport} size="lg" padded title={$_('office.slides.new_title')} note={$_('office.slides.new_note')}>
 	<div class="present-dialog">
 		{#if error && previewOpen}<Notice title={error} text={$_('office.slides.nothing_created')} error={errorDetail} />{/if}
 		{#if proposed}
@@ -861,7 +861,7 @@
 			<p class="present-dialog__truth">{$_('office.slides.new_text', { values: { count: proposed.slides.length } })}</p>
 			{#if proposed.warnings.length}
 				<ul class="present-dialog__notes">
-					{#each proposed.warnings as warning, index (index)}<li><Icon name="info" size={16} />{typeof warning === 'string' ? warning : $_(warning.key, { values: warning.values })}</li>{/each}
+					{#each proposed.warnings as warning, index (index)}<li><Icon name="info" size={16} />{$_(warning.key, { values: warning.values })}</li>{/each}
 				</ul>
 			{/if}
 			<ol class="present-proposal">
@@ -889,7 +889,7 @@
 	</div>
 </BaseModal>
 
-<BaseModal isOpen={startOpen} onClose={() => { if (!busy) startOpen = false; }} size="lg" padded title={$_('office.present.start_title')} note={liveTitle}>
+<BaseModal closeLabel={$_('common.close')} isOpen={startOpen} onClose={() => { if (!busy) startOpen = false; }} size="lg" padded title={$_('office.present.start_title')} note={liveTitle}>
 	<div class="present-dialog">
 		<p class="present-dialog__truth">{$_('office.present.start_text')} <strong>{$_('office.present.start_operator')}</strong></p>
 		{#if error && startOpen}<Notice title={error} text={$_(uploaded ? 'office.present.only_uploaded' : 'office.present.not_shown')} error={errorDetail} />{/if}

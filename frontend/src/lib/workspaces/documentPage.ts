@@ -68,16 +68,18 @@ export function currentHeading(headings: readonly DocumentHeading[], caret: numb
 /** Words as a reader counts them: runs of letters or digits (Markdown markers are not words). */
 export function wordCount(text: string): number {
 	// Thai, Chinese and their neighbours put no spaces between words, so there the browser says where one ends.
-	const joined = text.match(/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu);
+	const joined = text.match(UNSPACED);
 	let count = 0;
 	if (joined && 'Segmenter' in Intl) {
 		words ??= new Intl.Segmenter(undefined, { granularity: 'word' });
 		for (const run of joined) for (const { isWordLike } of words.segment(run)) if (isWordLike) count += 1;
-		text = text.replace(/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu, ' ');
+		text = text.replace(UNSPACED, ' ');
 	}
 	return count + (text.match(/[\p{Letter}\p{Number}][\p{Letter}\p{Mark}\p{Number}'’-]*/gu)?.length ?? 0);
 }
 let words: Intl.Segmenter | undefined;
+/** Extensions, because the long sound in コーヒー belongs to two scripts. */
+const UNSPACED = /[\p{Script_Extensions=Thai}\p{Script_Extensions=Lao}\p{Script_Extensions=Khmer}\p{Script_Extensions=Myanmar}\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}]+/gu;
 
 const FORMAT_WORDS: Readonly<Record<string, string>> = { markdown: 'Markdown', text: 'Plain text', html: 'HTML', code: 'Code' };
 

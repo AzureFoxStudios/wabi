@@ -72,8 +72,8 @@ describe('presenting (office-present#2, #3, #8, #10, #12, #17)', () => {
 	});
 
 	test('conversion leads with “not set up” and sends nothing for a step that cannot happen', () => {
-		const notConfigured = conversion.indexOf('office.slides.convert_off');
-		const consent = conversion.indexOf('office.slides.convert_reads');
+		const notConfigured = conversion.indexOf("title={$_('office.slides.convert_off')}");
+		const consent = conversion.indexOf("$_('office.slides.convert_reads')");
 		expect(notConfigured).toBeGreaterThan(-1);
 		expect(consent).toBeGreaterThan(notConfigured);
 		expect(conversion).not.toContain('Keep original file');

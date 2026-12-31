@@ -51,6 +51,7 @@ describe('FACTS', () => {
 	test('Thai has no spaces between words and still has words', () => {
 		expect(wordCount('ฉันชอบอ่านหนังสือ')).toBe(4);
 		expect(wordCount('Wabi กินข้าว 2 times')).toBe(5);
+		expect(wordCount('コーヒー')).toBe(1);
 	});
 	test('reading time rounds to minutes and an empty page has none, never 0', () => {
 		expect(documentFacts('', 'markdown', now, now, 'en-GB').minutes).toBeNull();

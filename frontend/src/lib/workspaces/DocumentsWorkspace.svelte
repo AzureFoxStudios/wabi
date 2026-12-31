@@ -68,7 +68,15 @@
 	const outline = $derived(documentOutline(headings));
 	const section = $derived(currentHeading(headings, caret));
 	const sectionId = $derived(section >= 0 ? String(headings[section].offset) : null);
-	const facts = $derived.by(() => { tick; return active ? documentFacts(text, format, active.record.updatedAt, Date.now(), $dateLocale) : null; });
+	/** Counting a long text takes a moment, so that waits until nobody types. */
+	let counted = $state('');
+	$effect(() => {
+		const now = text;
+		if (now.length < 20_000) { counted = now; return; }
+		const timer = setTimeout(() => (counted = now), 600);
+		return () => clearTimeout(timer);
+	});
+	const facts = $derived.by(() => { tick; return active ? documentFacts(counted, format, active.record.updatedAt, Date.now(), $dateLocale) : null; });
 	const shared = $derived.by(() => { tick; return !!active?.record.meta; });
 	const author = $derived.by(() => {
 		tick;
@@ -102,14 +110,14 @@
 			if (mode === 'read') selectionAnchor = null;
 		}
 	});
-	const EXPORT_AS: Record<string, { label: string; extension: string; type: string }> = {
+	const exportAs: Record<string, { label: string; extension: string; type: string }> = $derived({
 		markdown: { label: 'Markdown (.md)', extension: 'md', type: 'text/markdown;charset=utf-8' },
 		html: { label: 'HTML (.html)', extension: 'html', type: 'text/html;charset=utf-8' },
 		text: { label: $_('office.words.plain'), extension: 'txt', type: 'text/plain;charset=utf-8' },
 		code: { label: $_('office.words.plain'), extension: 'txt', type: 'text/plain;charset=utf-8' }
-	};
+	});
 	const exports = $derived.by((): MenuEntry[] => {
-		const as = EXPORT_AS[format] ?? EXPORT_AS.text;
+		const as = exportAs[format] ?? exportAs.text;
 		const entries: MenuEntry[] = [];
 		// Word first for Markdown pages: it is the file most people expect to take away, and the headline Download uses the first entry.
 		if (format === 'markdown') entries.push({ id: 'export-docx', label: 'Word (.docx)', icon: 'download', hint: $_('office.words.word_hint'), keepCase: true, onSelect: () => { void exportDocx(); } });
@@ -368,7 +376,7 @@
 	<section class="wabi-workspace document-library">
 		<LoadLine active={loading} label={$_('office.words.opening')} class="document-line" />
 		{@render failure()}
-		<ArtifactLibrary {scope} kind="document" label="Documents" onopen={open} onnew={create} onimport={importFile} accept=".txt,.md,.markdown,.html,.htm,.docx,.wabi.json" />
+		<ArtifactLibrary {scope} kind="document" label={$_('places.documents')} onopen={open} onnew={create} onimport={importFile} accept=".txt,.md,.markdown,.html,.htm,.docx,.wabi.json" />
 	</section>
 {:else}
 	<section class="wabi-workspace document-library">

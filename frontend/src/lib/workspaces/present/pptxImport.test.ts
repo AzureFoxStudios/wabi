@@ -149,7 +149,7 @@ test('hostile or broken files fail with a plain sentence, and a cancelled import
 	await expect(pptxToSlides(await bad('<root/>'), hooks())).rejects.toThrow('not a PowerPoint presentation');
 	await expect(pptxToSlides(await bad(`<p:presentation ${NS}/>`), hooks())).rejects.toThrow('no slides');
 	await expect(pptxToSlides(await new JSZip().file('x.txt', 'hi').generateAsync({ type: 'arraybuffer' }), hooks())).rejects.toThrow('not a PowerPoint');
-	await expect(pptxToSlides(new TextEncoder().encode('plainly not a zip').buffer as ArrayBuffer, hooks())).rejects.toThrow();
+	await expect(pptxToSlides(new TextEncoder().encode('plainly not a zip').buffer as ArrayBuffer, hooks())).rejects.toMatchObject({ key: 'office.slides.no_powerpoint' });
 	await expect(pptxToSlides(new ArrayBuffer(13 * 1024 * 1024), hooks())).rejects.toThrow('12 MB');
 	const controller = new AbortController();
 	controller.abort();
