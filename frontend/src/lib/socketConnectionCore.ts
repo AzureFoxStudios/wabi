@@ -13,9 +13,10 @@ import { getStoredDbUserId } from './authSession';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { browser } from '$app/environment';
+import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
-import { getServerUrl, normalizeServerUrl } from './serverUrl';
+import { getServerUrl, normalizeServerUrl, resolveServerUrl, stillInUse } from './serverUrl';
 import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared } from './authSession';
 import { authRejectionOutcome } from './authRejection';
 import { getRefreshToken, tryRefresh } from './api/authRefresh';
@@ -30,7 +31,7 @@ import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
 import { cancelGroupOperations } from './groupOperations';
 import { removeConversationView, updateGroupPanels } from './groupClientState';
-import { applyRemoteRecordingPresence } from './callRecordingPresence';
+import { applyRemoteRecordingPresence, keepRecorders, whenSignIsHere } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
 import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
@@ -329,7 +330,9 @@ export class SocketManager {
 
 	// ==================== PUBLIC API ====================
 
+	/** The connection to this window's server. One that still goes to another server is nobody's to send on. */
 	getSocket(): Socket | null {
+		if (this.currentServerUrl && normalizeServerUrl(resolveServerUrl().url) !== this.currentServerUrl) return null;
 		return this.socketInstance;
 	}
 
@@ -547,7 +550,9 @@ export class SocketManager {
 			auth: {
 				token: token || undefined,
 				sessionId: !token ? sessionId || undefined : undefined,
-				presence: getStoredPresence()
+				presence: getStoredPresence(),
+				// This page answers when it has put up the sign that a call is recorded.
+				showsRecording: true
 			},
 			forceNew: true
 		});
@@ -614,8 +619,7 @@ export class SocketManager {
 			this.lossTold = false;
 			// Drain any queued outbound actions now that we're connected.
 			drainOutboundQueue();
-			const connectedUrl = normalizeServerUrl(getServerUrl()) || this.currentServerUrl;
-			this.currentServerUrl = connectedUrl;
+			stillInUse();
 			if (this.currentServerUrl) {
 				this.reconnect.primeFailoverCandidates(this.currentServerUrl);
 				void this.reconnect.refreshFailoverCandidates(this.currentServerUrl);
@@ -1739,7 +1743,7 @@ export class SocketManager {
 			scope?: string;
 			channelIds?: string[];
 			recorder?: { userId?: string; username?: string; profilePicture?: string };
-		}) => {
+		}, isUp?: (up: boolean) => void) => {
 			if (typeof payload?.active !== 'boolean') return;
 			if (!payload.recorder?.userId) return;
 			const scope = payload.scope;
@@ -1750,6 +1754,11 @@ export class SocketManager {
 				channelIds: payload.channelIds ?? [],
 				recorder: payload.recorder
 			});
+			// Nobody records before every page in the call has said this.
+			if (isUp) void whenSignIsHere().then(tick).then(() => isUp(true));
+		});
+		on('call-recording-recorders', (payload: { channelId?: string; recorders?: string[] }) => {
+			if (payload?.channelId && Array.isArray(payload.recorders)) keepRecorders(payload.channelId, payload.recorders);
 		});
 
 		on('webrtc-offer', (payload: { channelId?: string; requestId?: string; senderId?: string; username?: string; offer?: RTCSessionDescriptionInit }) => {

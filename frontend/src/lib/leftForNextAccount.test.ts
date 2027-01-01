@@ -26,7 +26,10 @@ test('what somebody had open in the reader and the 3D viewer is gone when they s
 	const address = get(model.modelViewportSelection)!.src;
 	expect(get(reader.readerSelection)).not.toBeNull();
 	expect(localFile(address)).toBeDefined();
-	clearAuthSession();
+	// Another window signed out of another server.
+	clearAuthSession('https://another.example');
+	expect(get(reader.readerSelection)).not.toBeNull();
+	clearAuthSession(getServerUrl());
 	expect(get(reader.readerSelection)).toBeNull();
 	expect(get(reader.readerHistory)).toEqual([]);
 	expect(get(model.modelViewportSelection)).toBeNull();
@@ -42,7 +45,7 @@ test('so are the project files and the names of files that were sent', async () 
 	lore.loreFileDiff.set('secret words');
 	transferHistory.set([{ fileName: 'secret.txt' } as never]);
 	incomingFileOffers.set([{ fileName: 'secret.txt' } as never]);
-	clearAuthSession();
+	clearAuthSession(getServerUrl());
 	expect([get(lore.loreRepo), get(lore.loreFiles), get(lore.loreFileDiff), get(transferHistory), get(incomingFileOffers)]).toEqual([null, [], null, [], []]);
 });
 

@@ -2,7 +2,7 @@ import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 import { get, writable } from 'svelte/store';
 import { activeServerUrl, getServerUrl } from './serverUrl';
-import { authSessionGeneration, getAuthToken, getStoredDbUserId, onAuthSessionCleared } from './authSession';
+import { authSessionGeneration, getAuthToken, getStoredDbUserId, onSignedOutHere } from './authSession';
 import { getStunServers } from './turnConfig';
 import { BoosterCache, boosterPath, contentHash, MAX_BOOST_FILE, type BoostFile } from './boosterBudget';
 
@@ -30,7 +30,7 @@ async function request<T>(s: Scope, path: string, body?: unknown, method = body 
 function observe() {
     if (observed || typeof window === 'undefined') return; observed = true;
     const changed = () => { if ((running && !valid(running.scope)) || (receiverScope && !valid(receiverScope))) { void stopBoosting('Boosting stopped when the account or server changed.'); setPeerDownloads(false); boosterState.update(s => ({ ...s, sentBytes: 0, receivedBytes: 0 })); } };
-    const a = activeServerUrl.subscribe(changed); const b = onAuthSessionCleared(() => { void stopBoosting('Signed out.'); setPeerDownloads(false); boosterState.update(s => ({ ...s, sentBytes: 0, receivedBytes: 0 })); });
+    const a = activeServerUrl.subscribe(changed); const b = onSignedOutHere(() => { void stopBoosting('Signed out.'); setPeerDownloads(false); boosterState.update(s => ({ ...s, sentBytes: 0, receivedBytes: 0 })); });
     window.addEventListener('pagehide', () => { void stopBoosting('App closed.'); setPeerDownloads(false); });
     import.meta.hot?.dispose(() => { a(); b(); void stopBoosting('App updated.'); setPeerDownloads(false); });
 }

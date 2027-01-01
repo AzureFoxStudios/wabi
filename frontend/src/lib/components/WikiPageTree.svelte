@@ -17,6 +17,9 @@
 	import { _ } from '$lib/i18n';
 	import Icon from './ui/Icon.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { openHere } from '$lib/context-menu/thingLinks';
 
 	export let pages: WikiPage[] = [];
 	export let activePageId: string | null = null;
@@ -25,6 +28,9 @@
 	export let searchQuery = '';
 	export let onSearch: ((q: string) => void) | undefined = undefined;
 	export let emptyStateLabel: string | null = null;
+	/** A page's menu and its address. */
+	export let pageThing: ((page: WikiPage) => Thing) | undefined = undefined;
+	export let pageHref: (page: WikiPage) => string | undefined = () => undefined;
 	/** Pages are still loading: skeleton rows instead of an empty tree. */
 	export let loading = false;
 	/** In the companion panel "New page" steps back to a quiet button (§2.4: the page owns the primary). */
@@ -164,6 +170,7 @@
 	{@const parent = node.children.length > 0}
 	{@const open = parent && !collapsed.has(pageId)}
 	{@const active = pageId === activePageId}
+	{@const itself = pageThing?.(node.page) ?? null}
 	<!-- The row is the treeitem; its sub-pages are its group. The chevron is a pointer target for
 	     open/close only; the keys above do the same from the row. -->
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -178,6 +185,7 @@
 		aria-expanded={parent ? open : undefined}
 		aria-label={node.page.title}
 		tabindex={pageId === tabStop ? 0 : -1}
+		use:thing={itself}
 		on:click|stopPropagation={() => {
 			focusId = pageId;
 			onSelect(node.page);
@@ -196,7 +204,8 @@
 			{:else}
 				<span class="wiki-tree-chevron wiki-tree-chevron--leaf" aria-hidden="true"></span>
 			{/if}
-			<span class="wiki-tree-title">{node.page.title}</span>
+			<!-- The row opens the page; the link is there for a new tab. -->
+			<a class="wiki-tree-title" href={pageHref(node.page)} data-thing-link tabindex="-1" on:click={(event) => openHere(event, () => {})}>{node.page.title}</a>
 			{#if onNewChild && !newPageDisabled}
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<span
@@ -206,6 +215,7 @@
 					on:click|stopPropagation={() => onNewChild?.(node.page)}
 				><Icon name="plus" size={14} /></span>
 			{/if}
+			{#if itself}<ThingDots thing={itself} over />{/if}
 		</span>
 		{#if open}
 			<ul role="group" class="wiki-tree-group">
@@ -262,12 +272,14 @@
 		<ul class="wiki-results">
 			{#each results as result (result.page.pageId)}
 				{@const parent = byId.get(result.page.parentPageId)}
-				<li>
-					<button type="button" aria-current={activePageId === result.page.pageId ? 'page' : undefined} on:click={() => onSelect(result.page)}>
+				{@const itself = pageThing?.(result.page) ?? null}
+				<li use:thing={itself}>
+					<a href={pageHref(result.page)} tabindex="0" data-thing-link aria-current={activePageId === result.page.pageId ? 'page' : undefined} on:click={(event) => openHere(event, () => onSelect(result.page))}>
 						{#if parent}<span class="wiki-result-parent">{parent.title}</span>{/if}
 						<span class="wiki-result-title">{@render highlighted(result.page.title)}</span>
 						{#if result.excerpt}<span class="wiki-result-excerpt">{@render highlighted(result.excerpt)}</span>{/if}
-					</button>
+					</a>
+					{#if itself}<ThingDots thing={itself} over />{/if}
 				</li>
 			{/each}
 		</ul>

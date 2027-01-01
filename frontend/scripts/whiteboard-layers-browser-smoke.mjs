@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { openWorkspace, skipOwnerSetup, WORKSPACES } from './smoke-shell.mjs';
+import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const MOST = 32;
@@ -55,10 +55,9 @@ const HERE = [410, 110, 160, 100];
 try {
 	const people = [await app.api.register('owner_fixture'), await app.api.register('member_fixture')];
 	const [ann, ben] = await Promise.all(people.map(async (person) => app.tab(await app.device({ deviceScaleFactor: 1 }), person)));
-	await skipOwnerSetup(ann);
 	for (const page of [ann, ben]) await openBoard(page);
 	const panel = await openLayers(ann);
-	const [vector, paint] = [panel.getByRole('button', { name: '+ Vector' }), panel.getByRole('button', { name: '+ Paint' })];
+	const [vector, paint] = [panel.getByRole('button', { name: 'Vector', exact: true }), panel.getByRole('button', { name: 'Paint', exact: true })];
 
 	// A shape and a text on a layer for painting are on screen, for everybody.
 	await paint.click();
@@ -97,6 +96,75 @@ try {
 	await openBoard(ann);
 	await until(ann, ({ layers }) => layers.length === MOST, 'every layer is there after a reload');
 	assert.deepEqual((await board(ann)).on, before.on, 'and what was drawn is where it was');
+
+	// A pen that draws nothing says why.
+	const names = async () => (await board(ann)).layers;
+	const top = (await names()).length;
+	await ann.locator('[data-wb-action=layers]').click();
+	const row = ann.locator('.layer-row.active');
+	await row.waitFor();
+	await ann.locator('[data-lock=locked]').click();
+	await tool(ann, 'Pen');
+	await drag(ann, [420, 420], [560, 420]);
+	await ann.locator('.whiteboard-import-overlay').getByText('is locked').waitFor();
+	await ann.locator('[data-lock=locked]').click();
+	assert.equal((await names()).length, top, 'locking changes nothing else');
+
+	// A hidden one keeps the pen from drawing. Shapes that show are still erased, and flow parts find another layer.
+	await row.locator('.layer-icon-btn').first().click();
+	await drag(ann, [420, 420], [560, 420]);
+	await ann.locator('.whiteboard-import-overlay').getByText('is hidden').waitFor();
+	const things = () => ann.evaluate(async () => (await import('/src/lib/whiteboard/boardStore.ts')).boardStore.getSnapshotDocument().elements.map(({ type }) => type));
+	const all = await things();
+	await tool(ann, 'Eraser');
+	await drag(ann, [490, 90], [490, 160]);
+	assert.equal((await things()).length, all.length - 1, 'the shape on the other layer is erased');
+	await ann.keyboard.press('Control+z');
+	await ann.keyboard.press('f');
+	await drag(ann, [420, 560], [421, 561]);
+	assert.deepEqual((await things()).sort(), [...all, 'flow-node'].sort(), 'it is back, and a flow part is there');
+	await ann.keyboard.press('Control+z');
+	await tool(ann, 'Pen');
+	await row.locator('.layer-icon-btn').first().click();
+
+	// On a phone the layers are one tap away. Whoever may only look sees them, and changes nothing.
+	const phone = await app.tab(await app.device({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true }), people[1]);
+	await openBoard(phone);
+	// The board stays where it is when a line is selected: else a trembling finger moves the line.
+	await tool(phone, 'Pen');
+	await drag(phone, [120, 300], [260, 300]);
+	await tool(phone, 'Select');
+	const lines = () => phone.evaluate(async () => (await import('/src/lib/whiteboard/boardStore.ts')).boardStore.getSnapshotDocument().elements.filter(({ type }) => type === 'stroke').map(({ id, y }) => [id, y]));
+	const [[, lay]] = await lines(), stage = JSON.stringify(await phone.locator('.whiteboard-stage').boundingBox());
+	await drag(phone, [190, 300], [190, 301]);
+	const math = phone.locator('[data-wb-action=recognize]');
+	await math.waitFor();
+	assert.equal(JSON.stringify(await phone.locator('.whiteboard-stage').boundingBox()), stage, 'the board did not move');
+	const [[, lies]] = await lines();
+	assert.ok(Math.abs(lies - lay) <= 2, `the line moved by ${lies - lay}`);
+	assert.ok((await math.boundingBox()).height >= 44, 'the button is large enough');
+	assert.match(await math.evaluate((one) => getComputedStyle(one).backgroundColor), /^rgb\(|^#|^color\([^/]*\)$|^oklch\([^/]*\)$/, 'the board does not show through its words');
+	await app.picture(phone, 'whiteboard-recognize-phone');
+	const button = phone.locator('[data-wb-action=layers]'), size = await button.boundingBox();
+	assert.ok(size.width >= 44 && size.height >= 44 && size.x + size.width <= 390, `the button is on screen and large enough: ${JSON.stringify(size)}`);
+	await button.click();
+	await phone.locator('.layer-panel .layer-row').first().waitFor();
+	assert.ok(await phone.locator('.layer-panel [data-lock=locked]').isVisible(), 'they can change it as well');
+	await app.picture(phone, 'whiteboard-layers-phone');
+	await ann.evaluate(async () => { const { boardStore } = await import('/src/lib/whiteboard/boardStore.ts'); boardStore.setWhiteboardPolicy({ ...boardStore.getSnapshotDocument().policy, drawRole: 'owner' }); });
+	await phone.locator('.layer-panel').getByText('You can only look at this board').waitFor();
+	assert.equal(await phone.locator('.layer-panel [data-lock]').count(), 0, 'nothing is left to change');
+	for (const off of await phone.locator('.layer-panel .layer-icon-btn').all()) assert.ok(await off.isDisabled());
+	await app.picture(phone, 'whiteboard-layers-look-only');
+	// The other one is at a computer, and pulls at a shape and at its corner.
+	const place = () => ben.evaluate(async () => { const { boardStore } = await import('/src/lib/whiteboard/boardStore.ts'); return JSON.stringify(boardStore.getSnapshotDocument().elements.map(({ id, x, y, width }) => [id, Math.round(x), Math.round(y), Math.round(width)])); });
+	await ben.getByText('You can only look at this board').or(ben.locator('.wb-notice')).first().waitFor();
+	const was = await place();
+	await tool(ben, 'Select');
+	await drag(ben, [490, 160], [600, 300]);
+	await drag(ben, [560, 200], [640, 260]);
+	await ben.waitForTimeout(500);
+	assert.equal(await place(), was, 'nothing moves for whoever may only look');
 	console.log('PASS whiteboard layers');
 } catch (error) {
 	await app.failed();

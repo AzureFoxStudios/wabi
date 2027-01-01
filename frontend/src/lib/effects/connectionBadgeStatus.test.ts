@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { badgeIsLoud, badgeStatus, HICCUP_MS } from './connectionBadgeStatus';
+import { badgeIsLoud, badgeStatus, HICCUP_MS, isHomeAddress } from './connectionBadgeStatus';
 
 describe('the connection badge', () => {
+	test('only a plain address of a network at home is a home address', () => {
+		for (const home of ['http://192.168.1.25:43129', 'http://10.0.0.7:3001', 'http://172.16.4.2', 'http://172.31.0.9/']) expect(isHomeAddress(home)).toBe(true);
+		// This computer, the internet, a tunnel's range, https, and names that only look like it.
+		for (const other of ['http://127.0.0.1:43129', 'http://localhost:3001', 'https://wabi.example', 'https://192.168.1.25', 'http://100.87.1.2:3001', 'http://172.32.0.1', 'http://192.168.1.25.example.com', '']) expect(isHomeAddress(other)).toBe(false);
+	});
+
 	test('a connected socket reads Online even when the browser claims to be offline', () => {
 		expect(badgeStatus('connected', false, false)).toBe('online');
 	});

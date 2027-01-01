@@ -38,7 +38,7 @@ polling the active channel (`○ checking for news`) without manual action.
 `~/.config/wabi/config.toml` (mode `0600`)
 
 ```toml
-server_url = "https://wabi.chat"
+server_url = "https://wabi.example.org"
 username = "ronin"
 # token is written after login
 fps = 20          # UI redraw target; e-ink try 1–5

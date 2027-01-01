@@ -53,6 +53,22 @@ test('an answer in the forum too; a wiki page that would push another one out st
 	at(forumDrafts, { title: 'Shelves', body: 'one', category: '', files: [], uploaded: [] }, 'panel:t1');
 	expect(takeDrafts(moved)).toBe(true);
 	expect(forumDrafts.all()[0].value).toMatchObject({ title: 'Shelves', body: 'one\n\ntwo' });
+	// Both windows began with the same words, and one went on.
+	for (const [here, came, both] of [['two', 'two', 'two'], ['two', 'two and more', 'two and more'], ['two and more', 'two', 'two and more']]) {
+		forumDrafts.clear();
+		at(forumDrafts, { title: '', body: came, category: '', files: [], uploaded: [] }, 'panel:t1');
+		const again = draftsToMove(false)!;
+		at(forumDrafts, { title: '', body: here, category: '', files: [], uploaded: [] }, 'panel:t1');
+		expect(takeDrafts(again)).toBe(true);
+		expect(forumDrafts.all()[0].value.body).toBe(both);
+	}
+	// Two threads under different titles: neither title goes.
+	forumDrafts.clear();
+	at(forumDrafts, { title: 'Lamps', body: 'three', category: '', files: [], uploaded: [] }, 'panel:new');
+	const lamps = draftsToMove(false)!;
+	at(forumDrafts, { title: 'Shelves', body: 'one', category: '', files: [], uploaded: [] }, 'panel:new');
+	expect(takeDrafts(lamps)).toBe(true);
+	expect(forumDrafts.all()[0].value).toMatchObject({ title: 'Shelves', body: 'one\n\nLamps\n\nthree' });
 	forumDrafts.clear();
 
 	at(wikiDrafts, page({ showNewPage: true, newPageTitle: 'Theirs' }));

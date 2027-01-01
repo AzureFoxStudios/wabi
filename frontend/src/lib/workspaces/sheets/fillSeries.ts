@@ -36,8 +36,9 @@ export function fillValues(source: string[], count: number, days = false, moment
 	if (k === 0 || count <= 0) return [];
 	const trimmed = source.map((input) => input.trim());
 	// 2026-12-30 kept as text, as from a CSV file, goes on as text.
-	const written = trimmed.map(parseIsoDate);
-	if (!days && written.every((day) => day !== null)) return fillValues(written.map(String), count, true).map(({ input }) => { const date = serialToDate(Number(input)); return { input: date ? `${date.y}-${String(date.m).padStart(2, '0')}-${String(date.d).padStart(2, '0')}` : input, shift: 0 }; });
+	// So does '2026-12-30, typed with the sign that makes a text of it.
+	const sign = trimmed.every((input) => input.startsWith("'")) ? "'" : '', written = trimmed.map((input) => parseIsoDate(input.slice(sign.length)));
+	if (!days && written.every((day) => day !== null)) return fillValues(written.map(String), count, true).map(({ input }) => { const date = serialToDate(Number(input)); return { input: date ? `${sign}${date.y}-${String(date.m).padStart(2, '0')}-${String(date.d).padStart(2, '0')}` : input, shift: 0 }; });
 	if ((k >= 2 || days) && trimmed.every((input) => NUMBER.test(input))) {
 		const numbers = trimmed.map(Number), calendar = days && numbers.every(Number.isInteger) ? months(numbers) : null;
 		if (calendar) return Array.from({ length: count }, (_, i) => ({ input: String(shiftMonths(numbers[0], calendar.step * (k + i), calendar.last) ?? numbers[k - 1]), shift: 0 }));

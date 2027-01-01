@@ -1,3 +1,4 @@
+import { Told } from '../said';
 import type PptxGenJS from 'pptxgenjs';
 import { cleanDesign, tableRows, chartRows, scenePalette, type SceneObject, type SlideDesign } from '../scene';
 type PptxSlide = ReturnType<PptxGenJS['addSlide']>;
@@ -6,7 +7,7 @@ const hex = (value:string) => value.replace('#','');
 async function objectImage(object:SceneObject, aspect:number):Promise<string|null>{
     if(!object.image)return null;
     const image=new Image();image.src=object.image;await image.decode();
-    if(image.naturalWidth*image.naturalHeight>32_000_000)throw new Error('Slide image dimensions exceed the export limit.');
+    if(image.naturalWidth*image.naturalHeight>32_000_000)throw new Told('Slide image dimensions exceed the export limit.', 'office.slides.image_too_big');
     const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(object.w*1000));canvas.height=Math.max(1,Math.round(object.h*1000/aspect));
     const context=canvas.getContext('2d');if(!context)throw new Error('Image export is unavailable.');
     const scale=(object.fit==='cover'?Math.max:Math.min)(canvas.width/image.naturalWidth,canvas.height/image.naturalHeight);
