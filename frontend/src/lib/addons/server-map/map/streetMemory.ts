@@ -51,6 +51,6 @@ export const keepHome = (view: MapView | null): boolean => write('home', view);
 export const pins = (): MapWaypoint[] => normalizeWaypoints(read('waypoints'));
 export const keepPins = (list: MapWaypoint[]): boolean => write('waypoints', list);
 
-/** The whole world, turned to the side this device's clock says it is on. Nobody is asked for that. */
+/** The whole world, turned to the side this device's clock says it is on. Nobody is asked for that. Just below 1 it is one piece of 50 KB, from 1 on it is four of 110. */
 export const world = (minutesBehind = new Date().getTimezoneOffset()): MapView =>
-	({ latitude: 20, longitude: Math.max(-180, Math.min(180, -minutesBehind / 4)), zoom: 1 });
+	({ latitude: 20, longitude: Math.max(-180, Math.min(180, -minutesBehind / 4)), zoom: 0.99 });

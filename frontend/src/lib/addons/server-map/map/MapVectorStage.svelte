@@ -457,7 +457,8 @@
 	function again(): void {
 		clearTimeout(soon); soon = undefined;
 		if (!map) { void begin(); return; }
-		if (!ready) { fetchStyle(map); return; }
+		// A look that never came has to go first, or MapLibre waits for it for ever.
+		if (!ready) { map.setStyle(null); fetchStyle(map); return; }
 		failed = false;
 		for (const [id, { type }] of Object.entries(map.getStyle().sources)) if (type === 'vector' || type === 'raster') map.refreshTiles(id);
 	}
