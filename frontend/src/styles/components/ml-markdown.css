@@ -55,6 +55,9 @@ small.md-subtext strong {
 	text-decoration-color: color-mix(in srgb, var(--w-accent) 45%, transparent);
 	overflow-wrap: anywhere;
 }
+.markdown-content a strong {
+	color: inherit;
+}
 .markdown-content a:hover {
 	text-decoration-color: currentColor;
 }
