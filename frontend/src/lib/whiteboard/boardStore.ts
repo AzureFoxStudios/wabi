@@ -283,7 +283,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const layers = normalizeWhiteboardLayers(merged.layers, theirLayers);
 		// What this person drew on a layer that somebody else has erased goes to another one. So does what others drew on
 		// one that this person erases and had not seen there.
-		const erased = new Set(sameBoard ? [...s.saved, ...theirLayers].filter(({ id }) => !layers.some((layer) => layer.id === id)).map(({ id }) => id) : []);
+		const erased = new Set(sameBoard ? [...s.layers, ...s.saved, ...theirLayers].filter(({ id }) => !layers.some((layer) => layer.id === id)).map(({ id }) => id) : []);
 		const moves = ({ id, layerId }: BoardElement) => erased.has(layerId) && (s.own.has(`elements:${id}`) || s.own.has(`layers:${layerId}`));
 		const elements = cloneElements(merged.elements).map((one) => moves(one) ? { ...one, layerId: layerToDrawOn(layers, '') } : one);
 		const { canvasBgColor, policy } = merged;
