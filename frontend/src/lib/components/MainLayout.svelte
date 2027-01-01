@@ -57,6 +57,7 @@ import DiscordWorkspace from '$lib/components/DiscordWorkspace.svelte';
 	import { connectionWords, cornerBar, dockCallPanel } from '$lib/callShell';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 import { _, currentLocale } from '$lib/i18n';
 import {
@@ -633,10 +634,18 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		};
 	});
 	onMount(() => {
-		// Whether the rail offers Discord is the server's answer, so ask once. The same call reads
-		// the `?discord=` answer if the person comes back from Discord's window to this page.
-		void loadDiscordStatus();
+		// Whether the rail offers Discord is the server's answer, so ask once, as soon as it is
+		// known who is here — and not at all for a guest, who is never offered the companion and
+		// whom the server would refuse anyway. `consumeDiscordReturn` reads the `?discord=` answer
+		// when somebody comes back from Discord's window to this page.
+		let asked = false;
+		const stop = currentUser.subscribe((user) => {
+			if (asked || !user || isGuestAccount(user)) return;
+			asked = true;
+			void loadDiscordStatus();
+		});
 		void consumeDiscordReturn();
+		return stop;
 	});
 	onMount(startRemoteFriendRequestPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
