@@ -272,9 +272,10 @@ async fn range_forms_keep_their_previous_answers() {
     assert_eq!(response.headers()["etag"], format!("\"{}\"", sha256(&content)));
 }
 
-/// A browser gets a whole file packed, and packing asks once more after the last piece.
+/// A range the file does not have gets the whole file, read from the handle like a range. Such an
+/// answer is packed for a browser, and packing asks once more after the last piece.
 #[tokio::test]
-async fn a_packed_download_arrives_whole() {
+async fn a_packed_answer_to_a_range_that_is_not_there_arrives_whole() {
     let _serial = SERIAL.lock().await;
     private_tmpdir();
     let f = fixture().await;
@@ -283,6 +284,7 @@ async fn a_packed_download_arrives_whole() {
     let request = Request::builder()
         .uri(format!("/addons/lore/repos/{}/files/big.bin", f.channel))
         .header("authorization", format!("Bearer {}", f.token))
+        .header("range", "bytes=999999-")
         .header("accept-encoding", "gzip");
     let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
