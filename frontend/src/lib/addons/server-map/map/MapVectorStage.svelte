@@ -7,7 +7,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import { locale } from 'svelte-i18n';
-	import type { GeoJSONSource, Map as VectorMap, Marker as MapMarker } from 'maplibre-gl';
+	import type { GeoJSONSource, Map as VectorMap, Marker as MapMarker, VectorTileSource } from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { _ } from '$lib/i18n';
 	import { accessibilityReducedMotion } from '$lib/accessibility';
@@ -37,7 +37,7 @@
 	import { toast } from '$lib/toast';
 	import { elsewhere, searchElsewhere } from './elsewhere';
 	import MapSearch from './MapSearch.svelte';
-	import { waypointVolumes, type MapWaypoint } from './mapWaypoints';
+	import { MAX_PINS, waypointVolumes, type MapWaypoint } from './mapWaypoints';
 	import SavedSpots from './SavedSpots.svelte';
 	import { asLine, farWords, lengthOf, MAX_LISTS, metresBetween, moved, spotsOf, withSpot, type On, type SpotList } from './spotLists';
 	import StreetCard from './StreetCard.svelte';
@@ -53,7 +53,6 @@
 	let { latitude, longitude, glance = false }: { latitude?: number; longitude?: number; glance?: boolean } = $props();
 
 	const STYLE = import.meta.env.VITE_WABI_MAP_STYLE_URL || 'https://tiles.openfreemap.org/styles/liberty';
-	const MAX_PINS = 100;
 	/** From here on a tap means a neighbourhood and not half a country. */
 	const HOME_ZOOM = 11;
 	const CLOSE_ZOOM = 16;
@@ -254,7 +253,8 @@
 		const mine = ++question;
 		why = $_('street_map.looking');
 		const here = await whereAmI();
-		if (mine !== question || !map) return;
+		// The answer may be there before the map is.
+		if (mine !== question || gone) return;
 		// Our own apps have no such setting to allow it in.
 		if (typeof here === 'string') { why = $_(`street_map.nowhere_${here === 'refused' && isTauriRuntime() ? 'unknown' : here}`); return; }
 		why = '';
@@ -310,11 +310,11 @@
 
 	/** Another map may be open beside this one: what it kept meanwhile stays. */
 	function changePins(change: (now: MapWaypoint[]) => MapWaypoint[]): boolean {
-		pins = change(keptPins());
-		const kept = keepPins(pins);
-		if (!kept) toast($_('map_stage.save_failed'), { tone: 'error' });
+		const next = change(keptPins());
+		if (!keepPins(next)) { toast($_('map_stage.save_failed'), { tone: 'error' }); return false; }
+		pins = next;
 		updatePins();
-		return kept;
+		return true;
 	}
 	const pinsFull = () => toast($_('street_map.pins_full', { values: { count: MAX_PINS } }), { tone: 'error' });
 	const listsFull = () => toast($_('street_map.lists_full', { values: { count: MAX_LISTS } }), { tone: 'error' });
@@ -330,14 +330,14 @@
 	}
 	function saveForMe(from: Card): void { if (keep(from)) toast($_('street_map.saved')); }
 	function removePin(pin: MapWaypoint): void {
-		changePins((now) => now.filter(({ id }) => id !== pin.id));
+		if (!changePins((now) => now.filter(({ id }) => id !== pin.id))) return;
 		if (card?.pin === pin.id) show(null);
 		toast($_('street_map.pin_gone'), { action: $_('settings_cmd.undo'), onAction: () => { if (keptPins().length < MAX_PINS) changePins((now) => [...now, pin]); else pinsFull(); } });
 	}
 	async function renamePin(pin: MapWaypoint): Promise<void> {
 		const name = (await askText({ title: $_('street_map.pin_name'), value: pin.name, maxLength: 80, confirm: $_('common.save'), cancel: $_('common.cancel') }))?.trim();
 		if (!name) return;
-		changePins((now) => now.map((one) => (one.id === pin.id ? { ...one, name } : one)));
+		if (!changePins((now) => now.map((one) => (one.id === pin.id ? { ...one, name } : one)))) return;
 		// Its sign stays what other maps are asked for; the given name stays here.
 		if (card && pinAt(card)?.id === pin.id) card = { ...card, name, sign: card.sign ?? card.name, local: card.local || (card.kind ? card.name : '') };
 	}
@@ -349,10 +349,10 @@
 
 	// ---- lists ----
 	function changeLists(change: (now: SpotList[]) => SpotList[]): boolean {
-		lists = change(keptLists());
-		const kept = keepLists(lists);
-		if (!kept) toast($_('map_stage.save_failed'), { tone: 'error' });
-		return kept;
+		const next = change(keptLists());
+		if (!keepLists(next)) { toast($_('map_stage.save_failed'), { tone: 'error' }); return false; }
+		lists = next;
+		return true;
 	}
 	const changeList = (id: string, change: (now: SpotList) => SpotList): boolean => changeLists((now) => now.map((one) => (one.id === id ? change(one) : one)));
 	async function newList(from?: Card): Promise<void> {
@@ -393,8 +393,8 @@
 	}
 	function removeList(one: SpotList): void {
 		const at = lists.findIndex(({ id }) => id === one.id);
+		if (!changeLists((now) => now.filter(({ id }) => id !== one.id))) return;
 		if (openedList === one.id) closeList();
-		changeLists((now) => now.filter(({ id }) => id !== one.id));
 		toast($_('street_map.list_gone'), { action: $_('settings_cmd.undo'), onAction: () => { if (keptLists().length < MAX_LISTS) changeLists((now) => now.toSpliced(Math.max(0, at), 0, one)); else listsFull(); } });
 	}
 	function closeList(): void { keepFocus(); openedList = ''; }
@@ -556,7 +556,17 @@
 		const key = event.key.toLowerCase();
 		if (key === 'enter') { event.preventDefault(); tap({ x: host.clientWidth / 2, y: host.clientHeight / 2 }, 14); return; }
 		if (key === 'escape' && (asking || measuring || card || list)) { event.preventDefault(); event.stopPropagation(); if (asking) stopAsking(); else if (measuring) stopMeasuring(); else if (card) show(null); else closeList(); return; }
-		if (!tilted) return;
+		if (!tilted) {
+			// On the canvas MapLibre does this; here is where the keyboard stands after a card.
+			const way: Record<string, [number, number]> = { arrowleft: [-100, 0], arrowright: [100, 0], arrowup: [0, -100], arrowdown: [0, 100] };
+			if (event.target !== host) return;
+			if (way[key]) map.panBy(way[key], { duration: calm() ? 0 : 200 });
+			else if (key === '+' || key === '=') map.zoomIn();
+			else if (key === '-') map.zoomOut();
+			else return;
+			event.preventDefault();
+			return;
+		}
 		const step = event.shiftKey ? 90 : 35;
 		const offsets: Record<string, [number, number]> = { w: [0, -step], s: [0, step], a: [-step, 0], d: [step, 0] };
 		if (offsets[key]) { event.preventDefault(); map.panBy(offsets[key], { duration: 0 }); }
@@ -610,6 +620,15 @@
 	/** Every map on the screen gets to see it before it is gone. */
 	const takeSpot = (spot: MapSpot): void => queueMicrotask(() => askedSpot.update((now) => (now === spot ? null : now)));
 	let failed = false;
+	/** The pieces that did not come, by their source. */
+	const missing = new Map<string, Map<string, { x: number; y: number; z: number }>>();
+	function noteMissing(event: object): void {
+		const { sourceId, tile } = event as { sourceId?: string; tile?: { tileID?: { canonical: { x: number; y: number; z: number } } } };
+		const piece = tile?.tileID?.canonical;
+		if (!sourceId || !piece) return;
+		if (!missing.has(sourceId)) missing.set(sourceId, new Map());
+		missing.get(sourceId)!.set(`${piece.z}/${piece.x}/${piece.y}`, { x: piece.x, y: piece.y, z: piece.z });
+	}
 	let pause = 5000;
 	let soon: ReturnType<typeof setTimeout> | undefined;
 	/** A weak line never says that it is back: the map asks again by itself, more and more seldom. */
@@ -624,7 +643,17 @@
 		// A look that never came has to go first, or MapLibre waits for it for ever.
 		if (!ready) { map.setStyle(null); fetchStyle(map); return; }
 		failed = false;
-		for (const [id, { type }] of Object.entries(map.getStyle().sources)) if (type === 'vector' || type === 'raster') map.refreshTiles(id);
+		const { sources, sprite } = map.getStyle();
+		// The address of the pieces comes in a file of its own. Without it MapLibre takes the source for loaded and never asks again.
+		for (const id of Object.keys(sources)) {
+			const source = map.getSource(id) as VectorTileSource | undefined;
+			if (source?.type === 'vector' && source.url && !source.tiles) source.setUrl(source.url);
+		}
+		if (sprite && !map.listImages().length) map.setSprite(sprite as string);
+		// Only what is missing: a piece that is there and cannot come again would be gone.
+		for (const [id, pieces] of missing) if (map.getSource(id)) map.refreshTiles(id, [...pieces.values()]);
+		missing.clear();
+		map.triggerRepaint();
 	}
 
 	onMount(() => {
@@ -660,10 +689,12 @@
 			made.dragRotate.disable();
 			made.touchZoomRotate.disableRotation();
 			made.addControl(new maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
-			made.addControl(new maplibre.FullscreenControl({ container: host.parentElement! }), 'bottom-right');
+			// Without it (an iPhone) MapLibre only lays the map over everything, and menus and questions open behind it.
+			if (document.fullscreenEnabled) made.addControl(new maplibre.FullscreenControl({ container: host.parentElement! }), 'bottom-right');
 			made.addControl({ onAdd: () => ownControls, onRemove: () => ownControls.remove() }, 'bottom-right');
-			mark('home', homeView);
-			if (card) mark('spot', card);
+			mark('home', found ?? homeView);
+			mark('me', me);
+			if (card) mark('spot', card.of === 'spot' || card.of === 'pin' ? card : null);
 			made.on('style.load', dress);
 			fetchStyle(made);
 			made.on('click', (event) => tap(event.point, reachOf(event.originalEvent)));
@@ -672,7 +703,7 @@
 			made.on('zoomend', () => { closer = made.getZoom() < HOME_ZOOM; });
 			made.on('dataloading', () => { busy = true; });
 			made.on('idle', () => { busy = false; if (!failed) { holes = false; pause = 5000; } beat += 1; learn(); });
-			made.on('error', () => { failed = true; if (ready) holes = true; else error = $_('street_map.no_map'); later(); });
+			made.on('error', (event) => { failed = true; noteMissing(event); if (ready) holes = true; else error = $_('street_map.no_map'); later(); });
 			resize = new ResizeObserver(() => map?.resize());
 			resize.observe(host);
 		} catch (problem) {

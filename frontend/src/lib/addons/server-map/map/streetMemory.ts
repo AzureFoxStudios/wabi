@@ -6,7 +6,7 @@ import { get, writable } from 'svelte/store';
 import { getStoredDbUserId } from '$lib/authSession';
 import { currentUser } from '$lib/presenceIdentity';
 import { getServerUrl } from '$lib/serverUrl';
-import { normalizeWaypoints, type MapWaypoint } from './mapWaypoints';
+import { MAX_PINS, normalizeWaypoints, type MapWaypoint } from './mapWaypoints';
 import { normalizeLists, type SpotList } from './spotLists';
 
 export interface MapView { latitude: number; longitude: number; zoom: number }
@@ -16,7 +16,7 @@ function owner(): string {
 	const account = getStoredDbUserId(getServerUrl());
 	return account ? `user-${account}` : get(currentUser)?.id || 'offline';
 }
-const key = (what: 'view' | 'home' | 'waypoints' | 'lists'): string => `wabi:map-${what}:v1:${encodeURIComponent(getServerUrl())}:${owner()}`;
+const key = (what: 'view' | 'home' | 'waypoints' | 'lists', whose = owner()): string => `wabi:map-${what}:v1:${encodeURIComponent(getServerUrl())}:${whose}`;
 
 /** Goes up when home, a pin or a list changed, so that every map on the screen shows it. Another window tells through the storage. */
 export const changed = writable(0);
@@ -49,7 +49,19 @@ export const lastView = (): MapView | null => asView(read('view'));
 export const keepView = (view: MapView): boolean => write('view', view);
 export const home = (): MapView | null => asView(read('home'));
 export const keepHome = (view: MapView | null): boolean => write('home', view);
-export const pins = (): MapWaypoint[] => normalizeWaypoints(read('waypoints'));
+export function pins(): MapWaypoint[] {
+	const own = normalizeWaypoints(read('waypoints'));
+	// The map used to ask who somebody is once, often before it was known: pins from then lie under nobody's name.
+	const nobody = key('waypoints', 'offline');
+	if (key('waypoints') === nobody) return own;
+	try {
+		const lost = normalizeWaypoints(JSON.parse(localStorage.getItem(nobody) ?? 'null'));
+		if (!lost.length || own.length + lost.length > MAX_PINS) return own;
+		const all = [...own, ...lost.filter(({ id }) => !own.some((pin) => pin.id === id))];
+		if (keepPins(all)) { localStorage.removeItem(nobody); return all; }
+	} catch { /* They stay where they are. */ }
+	return own;
+}
 export const keepPins = (list: MapWaypoint[]): boolean => write('waypoints', list);
 export const lists = (): SpotList[] => normalizeLists(read('lists'));
 export const keepLists = (all: SpotList[]): boolean => write('lists', all);
