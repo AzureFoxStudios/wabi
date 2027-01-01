@@ -80,7 +80,7 @@ export function forumShareNavigation(href: string, server: string): NavRef | nul
    case 'gallery_work': return { kind, workId: id, channelId };
    case 'project_card': return { kind, taskId: id, channelId };
    case 'place': return { kind, placeId: id };
-   case 'note': case 'task': case 'event': case 'day': return { kind: 'own', what: kind satisfies OwnKind, id };
+   case 'note': case 'task': case 'event': case 'day': case 'project': case 'journal': return { kind: 'own', what: kind satisfies OwnKind, id };
    default: return null;
   }
  } catch { return null; }

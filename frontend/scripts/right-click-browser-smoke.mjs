@@ -21,8 +21,8 @@ const MENUS = {
 	day: ['Open the day', 'Open in a new tab', '-', 'Add event'],
 	task: ['Open', 'Open in a new tab', '-', 'Copy text', '-', 'Due date…', 'Assignee…', 'Priority…', '-', ...LANES, '-', 'Delete task'],
 	card: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
-	project: ['Open', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
-	day_entry: ['Open', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
+	project: ['Open', 'Open in a new tab', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
+	day_entry: ['Open', 'Open in a new tab', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
 	picture: ['Open', '-', 'Copy picture', 'Download'],
 	room: ['Open', 'Open in a new tab', 'Open in a window', '-', 'Copy link', '-', 'Unfollow', '-', 'Tell me about:', 'Silent', 'Mentions', 'All Posts', 'Priority'],
 	document: ['Open', '-', 'Copy text'],
@@ -33,7 +33,7 @@ const MENUS = {
 	chart: ['Swap rows and columns', '-', 'Another kind of chart:', 'Bar chart', 'Line chart', 'Pie chart', '-', 'Remove chart'],
 	call_tile: ['Pin tile', 'View profile'],
 	link: ['Open', '-', 'Copy link'],
-	gif: ['Send', '-', 'Copy link'],
+	gif: ['Send', 'Open in a new tab', '-', 'Copy link'],
 	emote: ['Use', '-', 'Add to favorites'],
 	game: ['Open', '-', 'View on Steam', 'Join'],
 	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
@@ -52,8 +52,8 @@ const OPENED = {
 	day: ['Open in a new tab'],
 	task: ['Open in a new tab', '-', 'Copy text'],
 	card: ['Open in a new tab', '-', 'Copy link', 'Copy text'],
-	project: ['Edit', 'Add sub-project', '-', 'Delete project…'],
-	day_entry: ['Copy text', '-', 'Edit', '-', 'Delete entry'],
+	project: ['Open in a new tab', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
+	day_entry: ['Open in a new tab', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
 	document: ['Copy text']
 };
 /** Things with an address are real links, for the wheel button and Ctrl. */
@@ -299,17 +299,20 @@ try {
 
 		// What a menu opens in a tab is the thing itself, in the same browser.
 		await page.goto(app.address);
-		for (const [kind, shows] of [['note', 'Shopping'], ['task', 'Water the plants'], ['event', 'Dentist'], ['day', 'Add Event']]) {
+		for (const [kind, shows] of [['note', 'Shopping'], ['task', 'Water the plants'], ['event', 'Dentist'], ['day', 'Add Event'], ['project', 'Garden'], ['day_entry', 'Rain']]) {
 			const thing = await show(page, kind);
 			await page.evaluate(() => { window.open = (address) => { window.__asked = address; return null; }; });
-			await thing.click({ button: 'right', ...(kind === 'day' ? { position: { x: 6, y: 6 } } : {}) });
+			await thing.click({ button: 'right', ...(['day', 'day_entry'].includes(kind) ? { position: { x: 6, y: 6 } } : {}) });
 			await page.getByRole('menuitem', { name: 'Open in a new tab' }).click();
 			const asked = new URL(await page.evaluate(() => window.__asked));
-			assert.match(asked.searchParams.get('ref'), new RegExp(`^${kind}:`));
+			assert.match(asked.searchParams.get('ref'), new RegExp(`^${kind === 'day_entry' ? 'journal' : kind}:`));
 			const tab = await app.tab(context, owner, { at: `${app.address}${asked.pathname}${asked.search}` });
 			await tab.waitForFunction((shows) => [...document.querySelectorAll('[role=dialog], .main-content')]
 				.some((part) => part.textContent.includes(shows) || [...part.querySelectorAll('input, textarea')].some((field) => field.value === shows)), shows, { timeout: 20_000 });
-			if (kind !== 'note') await tab.getByRole('dialog').first().waitFor();
+			if (['task', 'event', 'day'].includes(kind)) await tab.getByRole('dialog').first().waitFor();
+			// Their lists name them too: it is the one thing that has to be open.
+			if (kind === 'project') assert.equal(await tab.evaluate(() => localStorage.getItem('businessHubSelectedProject')), asked.searchParams.get('ref').slice('project:'.length));
+			if (kind === 'day_entry') await tab.locator('.jr-day__more').waitFor();
 			await app.picture(tab, `address-${kind}`);
 			if (kind === 'task') {
 				// One tab saves, the other has it without a reload, and can then save too.

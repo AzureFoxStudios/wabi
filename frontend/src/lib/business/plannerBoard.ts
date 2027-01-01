@@ -14,7 +14,7 @@ export * from './plannerView';
 // ---------- something of the Planner that an address names (ownThings.ts) ----------
 
 export interface PlannerOpenRequest {
-	what: 'task' | 'event' | 'day';
+	what: 'task' | 'event' | 'day' | 'project' | 'journal';
 	id: string;
 }
 
