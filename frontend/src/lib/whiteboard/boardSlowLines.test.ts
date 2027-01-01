@@ -139,9 +139,10 @@ test('whoever opens the board between a new layer and its save leaves what lies 
 	for (let nth = 0; nth < 14; nth++) {
 		ben.app.boardStore.addElement(rect(`ben ${nth}`, { layerId: sketch }));
 		await all.pass(1000);
-		if (nth === 2) ann.app.boardStore.updateElement('ben 0', { x: 5 });
-		if (nth === 8) { carl.app.boardStore.addElement(rect('his')); carl.app.flushSnapshotSave(BOARD); }
-		if (nth === 10) { ann.app.boardStore.addElement(rect('hers')); ann.app.flushSnapshotSave(BOARD); }
+		// Each of these is saved before Ben's layer is.
+		if (nth === 0) { ann.app.boardStore.updateElement('ben 0', { x: 5 }); ann.app.flushSnapshotSave(BOARD); }
+		if (nth === 1) { carl.app.boardStore.addElement(rect('his')); carl.app.flushSnapshotSave(BOARD); }
+		if (nth === 2) { ann.app.boardStore.addElement(rect('hers')); ann.app.flushSnapshotSave(BOARD); }
 	}
 	await all.pass();
 	ann.app.boardStore.updateElement('hers', { x: 5 });
