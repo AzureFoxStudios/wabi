@@ -565,7 +565,7 @@ textarea.workspace-reviews__field--tall {
 }
 .workspace-keys__list {
 	display: grid;
-	grid-template-columns: max-content 1fr;
+	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
 	gap: 6px 18px;
 	margin: 0;
 }
@@ -573,6 +573,9 @@ textarea.workspace-reviews__field--tall {
 	color: var(--w-text);
 	font: var(--w-t-mono);
 	font-size: calc(12px * var(--w-fs));
+}
+.workspace-keys__list :is(dt, dd) {
+	overflow-wrap: anywhere;
 }
 .workspace-keys__list dd {
 	margin: 0;

@@ -114,14 +114,12 @@ The answer contains `"token":"<64 hex characters>"`. The link to send is `https:
 
 ---
 
-## Tim / production shape
+## Updating
 
-Live Tim is already this stack:
-- `wabi-server` (healthy)
-- Caddy tunnel container (optional edge)
-- cloudflared connectors (optional public)
-
-Update flow: `docker compose up -d --build wabi-server` (image rebuilds frontend + binary; host-built binary override also works — see Docker section) → leave Caddy/tunnel unless edge config changed.
+1. Read [Upgrades](FRESH_INSTALL.md#9-upgrades), stop the server and make a [backup](BACKUP_AND_RECOVERY.md).
+2. `git pull`
+3. `docker compose up -d --build wabi-server` builds the page and the server and starts them. A proxy or tunnel in front can stay as it is, unless its own file changed.
+4. Look at `/readyz`, sign in and read a room.
 
 ---
 
@@ -132,7 +130,6 @@ Update flow: `docker compose up -d --build wabi-server` (image rebuilds frontend
 | Caddy (`Caddyfile.proxy` + `docker-compose.proxy.yml`) | Your own domain with HTTPS |
 | cloudflared | Optional and last: a public address through Cloudflare |
 | coturn / LiveKit | Only if you enable P2P TURN or SFU |
-| Mesh env vars | Multi-node authority/anchor |
 
 Default voice does **not** need open UDP or Cloudflare.
 
@@ -146,11 +143,25 @@ Wabi to the public internet, review these env vars first (all optional, see
 
 | Env var | Default | Public-instance guidance |
 |---|---|---|
-| `WABI_MAX_BODY_SIZE` | 50 GiB | File/transport ceiling in bytes. Ordinary API JSON, auth POST and whiteboard document PUT have a separate 2 MiB ceiling; a smaller operator limit still wins. In `main` since 24 December 2026 (built 23 December 2026) a picture, font or background sent as a form stops at 10 or 25 MB, and everything larger goes to disk while it arrives, so a big file does not take the server's memory. Lower the file ceiling for public instances; 50 GiB suits trusted LAN media backups. |
+| `WABI_MAX_BODY_SIZE` | 50 GiB | File/transport ceiling in bytes. Ordinary API JSON, auth POST and whiteboard document PUT have a separate 2 MiB ceiling, work in shared documents, sheets and presentations 17 MiB; a smaller operator limit still wins. In `main` since 24 December 2026 (built 23 December 2026) a picture, font or background sent as a form stops at 10 or 25 MB, and everything larger goes to disk while it arrives, so a big file does not take the server's memory. Lower the file ceiling for public instances; 50 GiB suits trusted LAN media backups. |
 | `WABI_HTTP_TIMEOUT_SECS` | 30 | API request timeout. A request that brings a file may take longer, as long as at least 256 KB arrive in every such period; downloads and the web app's own files are not limited. 30s is fine publicly; raise it if long API operations matter to you, or if people upload over lines slower than about 9 KB per second. The operator door (`WABI_OPERATOR_PORT`) ignores this setting: its status, reset-owner and revoke-all commands always get 30 seconds. |
 | `WABI_RATE_LIMIT_RPS` / `WABI_RATE_LIMIT_BURST` | see `.env.example` | Keep enabled behind a trusted proxy; set `WABI_TRUSTED_PROXIES` so rate limiting sees real client IPs. |
 | `WABI_METRICS_PUBLIC` | false (admin-gated) | Leave false on public instances. When false, `/metrics` answers only a server admin's bearer token or `WABI_METRICS_TOKEN`; anyone else gets 401/403. `1`/`true`/`yes` serves it to anyone without auth and logs a warning at startup. |
 | `WABI_METRICS_TOKEN` | unset | Scrape secret for Prometheus: send it as `Authorization: Bearer <token>` (in Prometheus, `authorization: { credentials: <token> }` on the scrape job). It opens `/metrics` only, no other route. Use a long random value, e.g. `openssl rand -hex 32`. |
+
+### Built-in limits
+
+Since 1 January 2027 these hold on every server. There is no setting for them.
+
+| What | Limit |
+|---|---|
+| Free space on the disk | Files leave a tenth of the disk free, at most 2 GB. When that is reached, the server takes no more files, saves no boards and says so. Chatting goes on |
+| Unfinished uploads | 1,000 for each account. One that nobody goes on with is cleared a day after its last bytes, those from before the update too |
+| File name | 255 characters |
+| Wikis, forums, projects and drawings on boards | 20 MB an hour for each account, all together. The owner and admins are not counted |
+| Shared documents, sheets and slides | 100 MB an hour for each account. The owner and admins are not counted |
+| Open connections | Up to 10,000, and up to 1,000 from one address on the internet; fewer where the system lets a program open few files. A home network or a proxy in `WABI_TRUSTED_PROXIES` has no share of its own |
+| One live event without a WebSocket | 3 MB for a member, 100 kB for guests. A proxy in front has to let that through, see [Networking](../NETWORKING.md) |
 
 `/health`, `/livez` and `/readyz` stay public for load balancers and the compose
 health check. They return only status, service name, role, version and a
@@ -186,4 +197,4 @@ Also standard: run behind HTTPS (`Caddyfile.proxy` with `docker-compose.proxy.ym
 
 ## Stale docs
 
-- `DEPLOYMENT_READY.md`, much of `docs/deployment/DEPLOYMENT.md` — STDB-era; prefer this file + `docker-compose.yml` header + `docs/NETWORKING.md`.
+- `DEPLOYMENT_READY.md`, much of the old `DEPLOYMENT.md` — STDB-era; prefer this file + `docker-compose.yml` header + `docs/NETWORKING.md`.

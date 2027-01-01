@@ -17,6 +17,9 @@ export function coverAgain(id: string): void {
 	opened.update((ids) => new Set([...ids].filter((other) => other !== keyOf(id))));
 }
 
+/** Whether it is covered for the others, whatever this person uncovered for themselves. What leaves the room goes by this. */
+export const isCoveredForAll = derived(activeServerSpoilAll, (hideAll) => (marked: boolean, roomToo = false): boolean => marked || roomToo || hideAll);
+
 /**
  * Whether a picture of a gallery or an album is covered: the same choices as for a message.
  * `roomToo`: the channel hides everything in it.
