@@ -44,6 +44,10 @@ const press = async (page, east = 0, north = 0, touch = false) => {
 	const at = [box.x + box.width / 2 + east / scale, box.y + box.height / 2 - north / scale];
 	await (touch ? page.touchscreen.tap(...at) : page.mouse.click(...at));
 };
+const tilt = async (page, on) => {
+	await page.getByRole('button', { name: on ? '3D' : '2D', exact: true }).click();
+	await page.locator('.navigation-help').waitFor({ state: on ? 'visible' : 'detached' });
+};
 const field = (page) => page.locator('.composer:visible textarea').first();
 
 try {
@@ -297,8 +301,47 @@ try {
 		await card(page).getByText(/isn't https/).waitFor();
 		await press(page, 0, -130);
 		await card(page).getByRole('heading', { name: 'You are here' }).waitFor();
+		// Home's own sign is a spot like any other for the question, and the way home after it.
+		const keepHome = (to) => page.evaluate(async (to) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(to), to);
+		const middle = await kept(page, 'view');
+		await keepHome({ latitude: middle.latitude, longitude: middle.longitude, zoom: 17 });
+		await where.click();
+		await card(page).getByText(/isn't https/).waitFor();
+		await page.locator('.mark--home').click();
+		await card(page).getByRole('heading', { name: 'You are here' }).waitFor();
+		await page.waitForTimeout(500);
+		assert.equal(await card(page).locator('h3').textContent(), 'You are here', 'the answer, and no trip home');
+		await page.locator('.mark--home').click();
+		await card(page).getByRole('heading', { name: 'Home' }).waitFor();
+		await keepHome(null);
 		await page.evaluate(() => { delete window.isSecureContext; });
 		await context.clearPermissions();
+	});
+	await step('3D: its help lies on nothing else, however narrow the map', async () => {
+		for (const { page } of [desk, phone]) {
+			await openMap(page);
+			const size = page.viewportSize();
+			await tilt(page, true);
+			for (const width of page === phone.page ? [size.width, 320] : [size.width, 1000, 800]) for (const open of [true, false]) {
+				await page.setViewportSize({ ...size, width });
+				if (open) {
+					await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: 'Old Station' }), TOWN.station.at);
+					await card(page).waitFor();
+				} else if (await card(page).count()) await card(page).getByRole('button', { name: 'Close' }).click();
+				await page.waitForTimeout(400);
+				const under = await page.evaluate(() => {
+					const box = document.querySelector('.navigation-help').getBoundingClientRect();
+					return ['.street-card', '.maplibregl-ctrl-attrib', '.maplibregl-ctrl-group'].filter((what) => [...document.querySelectorAll(what)].some((node) => {
+						const other = node.getBoundingClientRect();
+						return other.width && other.left < box.right && other.right > box.left && other.top < box.bottom && other.bottom > box.top;
+					}));
+				});
+				await app.picture(page, `map-3d-${width}-${open ? 'card' : 'bare'}`);
+				assert.deepEqual(under, [], `${width}px wide${open ? ', with a card' : ''}`);
+			}
+			await page.setViewportSize(size);
+			await tilt(page, false);
+		}
 	});
 	await step('nobody is offered to add a place', async () => {
 		const { page } = desk;
