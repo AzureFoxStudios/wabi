@@ -10,6 +10,8 @@ export interface PlannerPersistence {
 export class PlannerConflict extends Error {
 	constructor() { super('Planner changed in another window. Your draft is kept; export it before loading the saved version.'); }
 }
+/** The desktop app's own store answers with the same words, as text (personal_planner.rs). */
+export const isPlannerConflict = (error: unknown): boolean => error instanceof PlannerConflict || (typeof error === 'string' && error.startsWith('Planner changed in another window'));
 
 const DB_NAME = 'wabi-planner';
 function openDatabase(): Promise<IDBDatabase> {

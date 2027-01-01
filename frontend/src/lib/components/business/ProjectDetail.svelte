@@ -42,6 +42,8 @@
 
 	export let selectedProject: Project;
 	export let isReadOnly = false;
+	/** A task of this project is open in a form. */
+	export let writing = false;
 	export let onOpenProjectModal: (project?: Project, parentId?: string) => void = () => {};
 	export let projectMenu: (project: Project) => Thing;
 	export let onDeleteProject: (project: Project) => void = () => {};
@@ -172,6 +174,7 @@
 	// ── tasks on the Board ──
 	let dialogTodo: Todo | null = null;
 	let newTaskLane: TodoStatus | null = null;
+	$: writing = dialogTodo !== null || newTaskLane !== null;
 
 	function complete(todo: Todo): void {
 		if (isReadOnly) return;

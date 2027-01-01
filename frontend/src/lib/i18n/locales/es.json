@@ -2889,6 +2889,9 @@
     "away_some": "{count} de {total} archivos llegaron a {gallery}."
   },
   "notebook": {
+    "title_not_taken": "El título nuevo no se ha guardado",
+    "title_old_stays": "Tu texto está guardado con el título anterior, «{title}».",
+    "title_keep_old": "Dejar el título anterior",
     "blank_title": "Tu cuaderno personal",
     "offline_failed": "No se pudo abrir un cuaderno sin conexión separado. No se cambió nada.",
     "use_offline": "Usar un cuaderno sin conexión separado",
@@ -4219,6 +4222,7 @@
     "confirm_disconnect_body": "{folder} queda exactamente como está. Wabi deja de vigilarla y no la reconectará la próxima vez."
   },
   "shared_notes": {
+    "removed_kept": "Esta nota se quitó mientras escribías. Tu texto sigue aquí. Compártelo y será una nota nueva.",
     "member": "Miembro {id}",
     "confirm_discard": "¿Descartar los cambios no guardados de esta nota?",
     "draft_device": "Borrador en este dispositivo",
@@ -4244,7 +4248,8 @@
     "private_draft": "Borrador privado hasta guardarlo",
     "enc_conv": "Cifrado experimental para esta conversación",
     "readable_shared": "Nota compartida legible por el servidor",
-    "load_newer": "Cargar versión más reciente",
+    "load_newer": "Traer la versión más reciente",
+    "changed_elsewhere": "Mientras tanto guardaste esta nota en otra ventana. Trae la versión más reciente y vuelve a guardar.",
     "title_aria": "Título de la nota compartida",
     "text_aria": "Texto de la nota compartida",
     "text_placeholder": "Escriba algo que todos en esta conversación deberían tener…",
@@ -8105,6 +8110,7 @@
     "err_file_size": "Elige un archivo de texto o código de menos de 1 MB.",
     "err_binary": "Parece un archivo binario. Añade un enlace a él en su lugar.",
     "err_read_file": "No se pudo leer ese archivo. Inténtalo de nuevo.",
+    "err_image_room": "No hay sitio para esta imagen. La agenda sin conexión guarda 20 MB en total.",
     "err_image_size": "Elige imágenes de menos de 5 MB cada una.",
     "err_read_image": "No se pudo leer esa imagen. Inténtalo de nuevo.",
     "delete_title": "¿Eliminar esta entrada?",
@@ -9981,6 +9987,8 @@
     "day_joined": "Este día también se guardó en otra ventana. Ahora están aquí los dos textos."
   },
   "forum_composer": {
+    "picture_refused": "La imagen no se aceptó: {reason} Tu texto sigue aquí.",
+    "without_picture": "Quita la imagen para publicarlo.",
     "posting": "Publicando…",
     "max_images": "Hasta {max} imágenes por publicación.",
     "too_big": "\"{name}\" supera los 25 MB y se omitió.",
@@ -10784,6 +10792,7 @@
     "no_preview": "Todavía no hay vista previa"
   },
   "tasks_panel": {
+    "cannot_save": "Siguen abiertos aquí. Puedes exportarlos desde Mi agenda.",
     "week_label": "Semana",
     "week_title": "Vence en los próximos siete días",
     "marked_done": "Marcada “{title}” como hecha",
