@@ -227,7 +227,8 @@ test('a paint layer comes back with its newest paint, whatever an old backup put
 	const { id } = hers.addRasterLayer('Paint'), layer = () => hers.getSnapshotDocument().layers.find((one: Any) => one.id === id);
 	await ann.stroke(100, 100, '#ff0000');
 	await all.pass();
-	const old = { ...layer(), holds: [layer().assetId] };
+	// A backup brings its pictures as new files.
+	const old = { ...layer(), assetId: 'of-the-backup', holds: ['of-the-backup'] };
 	await ann.stroke(200, 200, '#00ff00');
 	await all.pass();
 	const newest = layer().assetId;
