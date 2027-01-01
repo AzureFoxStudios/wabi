@@ -2159,7 +2159,13 @@
       "earlier_arrived": "Una versión anterior ya había llegado y está en la lista. Envía también esta o descártala.",
       "outdated": "El documento ha cambiado desde que se sugirió esta redacción, así que ya no se puede aplicar. Copia de ella lo que quieras conservar o pide una nueva.",
       "send_anyway": "Enviarla así",
-      "full": "Este archivo tiene {max, number} comentarios y no caben más, contando los resueltos. Lo que escribiste aquí se guarda en este dispositivo.",
+      "full": "Aquí hay {max, number} comentarios sin resolver y no caben más. Cuando se resuelvan o se eliminen algunos, volverá a haber sitio. Lo que escribiste aquí se guarda en este dispositivo.",
+      "full_kept": "Este archivo tiene {max, number} comentarios, contando los resueltos, y no caben más. Cuando se eliminen algunos, volverá a haber sitio. Lo que escribiste aquí se guarda en este dispositivo.",
+      "delete_title": "¿Eliminar este comentario?",
+      "delete_answers": "{count, plural, one {También se elimina la respuesta que otra persona escribió debajo.} other {También se eliminan las # respuestas que otras personas escribieron debajo.}} No se puede deshacer.",
+      "delete_yes": "Eliminar comentario",
+      "gone": "Ese comentario se eliminó mientras tanto.",
+      "parent_gone": "El comentario al que respondías se eliminó.",
       "clash_unknown": "Wabi no sabe qué han cambiado los demás desde que empezaste. Está tal como lo escribiste: compáralo con el documento antes de enviarlo."
     },
     "reference": {

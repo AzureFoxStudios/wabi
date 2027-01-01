@@ -1718,3 +1718,112 @@ async fn endless_maps_in_maps_can_be_deleted_again() {
     assert!(matches!(status, StatusCode::OK | StatusCode::BAD_REQUEST), "{answer}");
     assert_eq!(body(&opened(&app, &id, &token).await.1), "Original คน 🙂");
 }
+
+/// A shared document with four people in it: the owner, an editor and two who may only comment.
+async fn commented(state: &Arc<AppState>, app: &Router) -> (String, [String; 4]) {
+    let mut people = vec![];
+    for name in ["comment-owner", "comment-editor", "comment-anna", "comment-ben"] {
+        people.push(state.wdb.create_user(name, None, "hash").await.unwrap());
+    }
+    let tokens = [0, 1, 2, 3].map(|at| jwt(state, people[at]));
+    let id = uuid::Uuid::new_v4().to_string();
+    let (status, made) = request(app, Method::POST, "/workspace/artifacts", &tokens[0], json!({"id":id,"kind":"document","format":"markdown","mode":"live","update":encoded(&document())})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let grants = json!({people[1].to_string():"editor",people[2].to_string():"commenter",people[3].to_string():"commenter"});
+    let (status, shared) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &tokens[0], json!({"expectedRevision":1,"grants":grants,"channelId":null,"channelRole":"viewer","mode":"live"})).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    (id, tokens)
+}
+async fn reviewed(app: &Router, id: &str, token: &str, action: Value) -> (StatusCode, Value) {
+    request(app, Method::POST, &format!("/workspace/artifacts/{id}/reviews"), token, action).await
+}
+async fn comment(app: &Router, id: &str, token: &str, text: &str, parent: Option<&str>) -> String {
+    let new = uuid::Uuid::new_v4().to_string();
+    let mut action = json!({"action":"add","id":new,"kind":"comment","body":text});
+    if let Some(parent) = parent {
+        action["parentId"] = json!(parent);
+    }
+    let (status, answer) = reviewed(app, id, token, action).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    new
+}
+fn left(answer: &Value) -> Vec<&str> {
+    answer["reviews"].as_array().unwrap().iter().map(|review| review["body"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn a_comment_goes_with_its_answers_when_its_writer_or_the_owner_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (id, [owner, editor, anna, ben]) = commented(&state, &app).await;
+    let first = comment(&app, &id, &anna, "first", None).await;
+    let other = comment(&app, &id, &ben, "other", None).await;
+    let own = comment(&app, &id, &anna, "own answer", Some(&first)).await;
+    let answer = comment(&app, &id, &ben, "answer", Some(&own)).await;
+    let deeper = comment(&app, &id, &editor, "answer to the answer", Some(&answer)).await;
+
+    // Neither an editor nor somebody who comments takes away what another one wrote.
+    for token in [&editor, &ben] {
+        let (status, refused) = reviewed(&app, &id, token, json!({"action":"delete","id":first,"answers":[answer,deeper]})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    }
+    // Answers of others go only when the person knew of each of them.
+    for known in [json!(null), json!([]), json!([answer]), json!([answer, other])] {
+        let (status, refused) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":known})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{known}: {refused}");
+    }
+    let (_, all) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &anna, json!({"vector":""})).await;
+    assert_eq!(left(&all).len(), 5, "{all}");
+
+    let (status, gone) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":[answer,deeper]})).await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_eq!(left(&gone), ["other"]);
+    assert!(gone["meta"]["revision"].as_u64() > all["meta"]["revision"].as_u64(), "the others hear of it");
+    assert_eq!(gone["meta"]["sequence"], all["meta"]["sequence"], "the document itself is as it was");
+    // The answer to it got lost, and it is asked for again.
+    let (status, again) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first})).await;
+    assert_eq!((status, left(&again)), (StatusCode::OK, vec!["other"]));
+    assert_eq!(again["meta"]["revision"], gone["meta"]["revision"], "nothing was written for it");
+    // The owner takes away what somebody else wrote.
+    let (status, empty) = reviewed(&app, &id, &owner, json!({"action":"delete","id":other})).await;
+    assert_eq!((status, left(&empty)), (StatusCode::OK, vec![]), "{empty}");
+
+    // Who may only read by now takes nothing away, not even their own.
+    let last = comment(&app, &id, &ben, "last", None).await;
+    let (_, now) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &owner, json!({"vector":""})).await;
+    let mut grants = now["meta"]["grants"].clone();
+    for role in grants.as_object_mut().unwrap().values_mut() {
+        *role = json!("viewer");
+    }
+    let (status, shared) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &owner, json!({"expectedRevision":now["meta"]["accessRevision"],"grants":grants,"channelId":null,"channelRole":"viewer","mode":"live"})).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    assert_eq!(reviewed(&app, &id, &ben, json!({"action":"delete","id":last})).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn comments_that_are_dealt_with_make_room_for_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (id, [owner, _, anna, _]) = commented(&state, &app).await;
+    let talk = comment(&app, &id, &anna, "talk", None).await;
+    comment(&app, &id, &anna, "answer", Some(&talk)).await;
+    for at in 2..200 {
+        comment(&app, &id, &anna, &format!("open {at}"), None).await;
+    }
+    let add = || json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"one more"});
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::BAD_REQUEST, "200 are open");
+    // A talk that is dealt with counts no more, with its answers.
+    assert_eq!(reviewed(&app, &id, &owner, json!({"action":"resolve","id":talk})).await.0, StatusCode::OK);
+    for _ in 0..2 {
+        let (status, answer) = reviewed(&app, &id, &anna, add()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::BAD_REQUEST, "200 are open again");
+    // So does one that is deleted.
+    let (_, all) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &anna, json!({"vector":""})).await;
+    assert_eq!(left(&all).len(), 202);
+    assert_eq!(reviewed(&app, &id, &anna, json!({"action":"delete","id":all["reviews"][5]["id"]})).await.0, StatusCode::OK);
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::OK);
+}
