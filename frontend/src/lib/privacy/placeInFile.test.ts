@@ -158,6 +158,23 @@ describe('places in less usual spots', () => {
 		expect(text(await without(join8(raw, fixture('photo.jpg'))))).not.toContain('ATLANTIC');
 	});
 
+	test('the finished JPEG inside a raw photo keeps the notes of the maker', async () => {
+		const inner = jpeg(app1(exif(true, [[0x927c, 7, join8('Panasonic\0\0\0 lens data')]], [[1, 2, ascii('N')], [2, 5, ascii('LATITUDELATITUDELATITU')]])));
+		const raw = exif(true, [[0x002e, 7, inner]]), after = text(await without(raw));
+		expect(after).toContain('lens data');
+		expect(after).not.toContain('LATITUDE');
+		const fuji = text(await without(join8('FUJIFILMCCD-RAW ', new Uint8Array(68), be32(100), be32(inner.length), new Uint8Array(8), inner)));
+		expect(fuji).toContain('lens data');
+		expect(fuji).not.toContain('LATITUDE');
+	});
+
+	test('bytes that belong to nothing, between two blocks of a JPEG', async () => {
+		const place = app1(exif(true, [], [[2, 5, ascii('LATITUDELATITUDELATITU')]]));
+		for (const stray of [[0, 0], [0xff, 0, 7], [...new Uint8Array(5000)]]) expect(text(await without(jpeg(segment(0xe0, 'JFIF\0'), new Uint8Array(stray), place)))).not.toContain('LATITUDE');
+		// They hide neither the film nor the picture behind them.
+		expect(text(await without(join8([0xff, 0xd8], segment(0xe0, 'JFIF\0'), [0, 0], fixture('film.mp4'))))).not.toContain(LOCI);
+	});
+
 	test('a signed picture stays as it is, unless there is a place in it', async () => {
 		const camera = app1(exif(false, [[0x927c, 7, join8('Panasonic\0\0\0 notes')]])), signed = segment(0xeb, 'JP\0\x01\0\0\0\x01', 'c2pa');
 		expect(await takePlaceOut(new Blob([jpeg(camera, signed) as BlobPart]))).toEqual({ blob: null, place: false, left: false });
@@ -171,6 +188,10 @@ describe('places in less usual spots', () => {
 			const xmp = nasty.repeat(Math.floor(3_000_000 / nasty.length));
 			await takePlaceOut(new Blob([join8('RIFF', [0, 0, 0, 0], 'WEBPXMP ', be32(xmp.length).reverse(), xmp) as BlobPart]));
 		}
+		const names = Array.from({ length: 250_000 }, (_, index) => `<a${index}:City>`).join('');
+		await takePlaceOut(new Blob([join8('RIFF', [0, 0, 0, 0], 'WEBPXMP ', be32(names.length).reverse(), names) as BlobPart]));
+		// Many beginnings of a picture, and behind each of them nothing that belongs to one.
+		await takePlaceOut(new Blob([join8([0xff, 0xd8, 0xff, 0xda], Buffer.from('ffd8ffe000020000'.repeat(400_000), 'hex')) as BlobPart]));
 		expect(performance.now() - start).toBeLessThan(10_000);
 	}, 60_000);
 
@@ -210,6 +231,38 @@ describe('places in less usual spots', () => {
 		const video = text(film).indexOf('\0\0\x01\xb6');
 		expect(video).toBeGreaterThan(0);
 		expect(text(after).split('\0\0\x01\xb6').length).toBe(text(film).split('\0\0\x01\xb6').length);
+	});
+
+	test('the numbers of a GoPro and its lens go, and that is not called a place', async () => {
+		const film = join8(text(fixture('film.mp4')).replace('mp4a', 'fdsc').replace('\xa9xyz', 'LENS').replaceAll('loci', 'free'));
+		const { blob, place, left } = await takePlaceOut(new Blob([film as BlobPart]));
+		expect({ place, left }).toEqual({ place: false, left: false });
+		const after = await bytesOf(blob!);
+		expect(after.length).toBe(film.length);
+		expect(after.filter((byte, at) => byte !== film[at]).length).toBeGreaterThan(500);
+		const small = join8(box('ftyp', 'isomxxxx'), box('moov', box('udta', box('LENS', 'LENS-4711'))));
+		expect(text(await bytesOf((await takePlaceOut(new Blob([small as BlobPart]))).blob!))).not.toContain('4711');
+	});
+
+	/** A film with a GoPro track of one piece, four bytes long, at the end of the file. */
+	const gopro = (more: Uint8Array, chunks = be32(1), tail: number[] = []) => {
+		const made = (at: number) => join8(box('ftyp', 'isomxxxx'), box('moov', more, box('trak', box('mdia', box('minf', box('stbl',
+			box('stsd', be32(0), be32(1), box('gpmd', new Uint8Array(8))), box('stsz', be32(0), be32(4), be32(9)),
+			box('stsc', be32(0), be32(1), be32(1), be32(1), be32(1)), box('stco', be32(0), chunks, be32(at), tail)))))), box('mdat', 'HERE'));
+		return made(made(0).length - 4);
+	};
+
+	test('a film in pieces: the first places go, and it says that there are more', async () => {
+		expect(text(await without(gopro(new Uint8Array(0))))).not.toContain('HERE');
+		const { blob, place, left } = await takePlaceOut(new Blob([gopro(box('mvex')) as BlobPart]));
+		expect({ place, left }).toEqual({ place: true, left: true });
+		expect(text(await bytesOf(blob!))).not.toContain('HERE');
+	});
+
+	test('a damaged list of addresses does not lead to the beginning of the file', async () => {
+		const file = gopro(new Uint8Array(0), be32(9), [0, 0]), after = await without(file);
+		expect(text(after.subarray(0, 16))).toBe(text(file.subarray(0, 16)));
+		expect(text(after)).not.toContain('HERE');
 	});
 
 	test('a place that nobody can take out is said', async () => {
