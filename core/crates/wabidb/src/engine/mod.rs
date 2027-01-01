@@ -54,6 +54,9 @@ pub struct WabiDbConfig {
     /// for an operator whose own key is lost for good. Without it such a start
     /// is refused with [`WabiError::WrongRootKey`].
     pub accept_unmatched_root_key: bool,
+    /// Go on without the changes of an older version that are missing or cannot be read
+    /// (`import`). Only for an operator who has no complete copy of them anywhere.
+    pub accept_missing_changes: bool,
     /// Account numbers that files outside the database name. An account has the
     /// number of the change that made it, so when only the database is put back
     /// from a backup, such a number must not go to somebody else: the next
@@ -66,6 +69,10 @@ pub struct WabiDbConfig {
 /// See [`WabiDbConfig::numbers_in_use`].
 pub const PLAUSIBLE_AHEAD: u64 = 10_000_000;
 
+/// The variable that sets [`WabiDbConfig::accept_missing_changes`], with the value `yes`.
+/// A refused move names it.
+pub const ACCEPT_MISSING_CHANGES: &str = "WABIDB_ACCEPT_MISSING_CHANGES";
+
 impl WabiDbConfig {
     pub fn new(data_dir: PathBuf, root_key: [u8; 32]) -> Self {
         Self {
@@ -73,6 +80,7 @@ impl WabiDbConfig {
             root_key,
             allow_init: false,
             accept_unmatched_root_key: false,
+            accept_missing_changes: false,
             numbers_in_use: Vec::new(),
         }
     }
@@ -85,6 +93,7 @@ impl std::fmt::Debug for WabiDbConfig {
             .field("data_dir", &self.data_dir)
             .field("allow_init", &self.allow_init)
             .field("accept_unmatched_root_key", &self.accept_unmatched_root_key)
+            .field("accept_missing_changes", &self.accept_missing_changes)
             .field("numbers_in_use", &self.numbers_in_use)
             .finish_non_exhaustive()
     }
@@ -163,6 +172,7 @@ impl WabiDbEngine {
                     data_dir: &config.data_dir,
                     root_key: &root_key,
                     accept_unmatched_root_key: config.accept_unmatched_root_key,
+                    accept_missing_changes: config.accept_missing_changes,
                     modules: &modules,
                     handlers: &handlers,
                 })?;

@@ -158,35 +158,51 @@ still starts on them (tests in `import::tests`:
 `a_full_disk_leaves_the_older_files_as_they_were`,
 `what_cannot_come_over_whole_is_refused_and_stays_as_it_was`).
 
-A copy that is not whole is noticed. The version before wrote the events of a change into
+Messages, channels and members come out of `projections/read-model.sqlite3`, all other
+tables out of `projections/snapshot.json`. After an ordinary end both have everything. After
+any other, the changes that are newer come from the log, as the version before did it at
+every start.
+
+A copy that is not whole is noticed. That version wrote the events of a change into
 `streams` first and its entry into `global/commit-index` afterwards, and its own start does
-not say when an entry is missing. The number of entries in the head of an index file does
-not tell either: an ordinary end left it as it was. So the move reads the head of every
-event and looks for changes that the index does not name.
+not say when an entry is missing. **It reads the files of the index up to the first number
+that is missing, and everything after that is gone there, without a word.** The number of
+entries in the head of an index file does not tell either: an ordinary end left it as it was.
+So the move reads the head of every event and looks for changes that the index does not name.
+
+What is missing matters only when it is newer than the saved tables. Then:
 
 - That version wrote at most 32 changes at once, so a power cut leaves no more than that.
   The move goes on, says what it found at every start, and the old files stay until
   somebody deletes them. An event that is cut off at the end of its file does not count:
   it was never confirmed to anybody.
-- More than that between two files of the index, before the first or after the last one, or
-  a number missing in the names of its files: a part of it is gone. (Or so many changes
-  failed one after the other, while the disk was full for example. The two look the same.)
-  When the log is needed, the move is refused.
+- More than that between two files of the index, before the first or after the last one, a
+  number missing in the names of its files, a damaged entry, or a log that begins later than
+  it did: a part of it is gone. (Or so many changes failed one after the other, while the
+  disk was full for example. The two look the same.) The move is refused.
+- An event that an entry names is missing or damaged: refused.
+- With `WABIDB_ACCEPT_MISSING_CHANGES=yes` the move goes on in these two cases as well. A
+  change that cannot be read, or does not fit without another one, is left out as a whole,
+  and the old files stay for good.
 - The log ends before the saved tables do: whatever came after they were saved is not
   here. The move goes on and says so, unless that version wrote down itself that it had
   lost its log.
 - No change at all, in no file: refused. Every server has some before anybody can sign up
   (`auth_revocations` and `recovery_codes` write one each at the first start), so this is
-  what a copy left that broke off. An empty server would belong to whoever comes first.
+  what a copy left that broke off. An empty server would belong to whoever comes first. So
+  would one without its first changes: when something may be missing and nobody owns the
+  server in what is there, the move is refused, whatever the settings say.
 - No `wabidb`, or an empty one, beside small files that name accounts: refused before
   anything is made there (`bootstrap_guard::check_beside`).
 
-(tests: `changes_do_not_go_missing_without_a_word`,
-`an_index_that_is_not_complete_is_no_dead_end`, `a_change_that_failed_is_no_reason_for_doubt`,
+(tests: `what_the_saved_tables_have_does_not_need_the_log`,
+`changes_do_not_go_missing_without_a_word`, `who_has_no_other_copy_gets_what_can_be_read`,
+`nothing_makes_an_empty_server_of_an_older_folder`, `a_change_that_failed_is_no_reason_for_doubt`,
 `saved_tables_without_their_log_come_over_with_a_word`,
-`an_older_folder_without_a_change_is_not_taken_for_a_new_server`; and in
+`an_older_folder_without_a_change_is_not_taken_for_a_new_server`; in
 `wabi-server/tests/bad_moments_contract.rs`
-`a_data_folder_without_its_database_does_not_become_a_new_server`.)
+`a_data_folder_without_its_database_does_not_become_a_new_server`; and the part `index` of
+`scripts/update-rehearsal` with both programs.)
 
 The old files then go into `before-sqlite/`, with a note that says from which move they
 are. The server deletes them when it has run on ten different days since: a computer that
@@ -201,9 +217,9 @@ or when the database is damaged or has a row that cannot be read (tests:
 in that time is still in them.
 
 When the move is refused, the message says why and names the way out. For most reasons that
-is a complete copy of the folder. For a few it is the version before: start it once more
-(Git tag `before-sqlite`), stop it without force, and start this one again. When a part of
-the files is missing that is the last resort, because that version goes on without it.
+is a complete copy of the folder, and only without one the setting above. For a few it is the
+version before: start it once more (Git tag `before-sqlite`), stop it without force, and start
+this one again.
 
 **The way back.** As long as `before-sqlite/` is there, to the state before the move: stop
 the server, move `wabi.sqlite3*` and `projections` away, move the folders out of

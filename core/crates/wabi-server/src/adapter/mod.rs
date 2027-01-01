@@ -168,6 +168,8 @@ impl WdbAdapter {
         let key = crate::secrets::resolve_root_key(data_dir)?;
         let mut config = WabiDbConfig::new(data_dir.to_path_buf(), key);
         config.accept_unmatched_root_key = crate::secrets::accepts_lost_root_key();
+        config.accept_missing_changes =
+            std::env::var(wabidb::engine::ACCEPT_MISSING_CHANGES).is_ok_and(|value| value.trim() == "yes");
         Ok(config)
     }
 

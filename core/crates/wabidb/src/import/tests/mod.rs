@@ -184,8 +184,8 @@ async fn send(engine: &WabiDbEngine, id: &str) -> Result<u64> {
 fn changes(folder: &Path, wanted: impl Fn(&DurableEvent) -> bool) -> Vec<u64> {
     let mut found = Vec::new();
     let mut log = Log::open(folder, &ROOT_KEY).unwrap();
-    log.each_commit(|seq, events| {
-        found.extend(events.iter().any(&wanted).then_some(seq));
+    log.each_commit(0, |seq, events| {
+        found.extend(events?.iter().any(&wanted).then_some(seq));
         Ok(())
     })
     .unwrap();
@@ -226,8 +226,58 @@ fn segment(folder: &Path, stream: &str) -> PathBuf {
 }
 
 /// A file of the index of the log. The two folders have four, with 36, 12, 3 and 12 entries.
+/// In `cut_off` the saved tables end with the first of them, and the messages with the third.
 fn index(folder: &Path, number: u32) -> PathBuf {
     folder.join(format!("global/commit-index/{number:08}.widx"))
+}
+
+/// Where the records of a file with events end, with the number of each one's change.
+fn records(events: &[u8]) -> Vec<(u64, usize)> {
+    let (mut found, mut at) = (Vec::new(), 0);
+    while at < events.len() {
+        let number = u64::from_le_bytes(events[at + 12..at + 20].try_into().unwrap());
+        let length = u32::from_le_bytes(events[at + 36..at + 40].try_into().unwrap()) as usize;
+        at += 48 + length.next_multiple_of(16);
+        found.push((number, at));
+    }
+    found
+}
+
+/// The log of a folder begins with the second file of its index, as if it had always been
+/// the first.
+fn lose_the_beginning(folder: &Path) {
+    for number in 0..3 {
+        std::fs::rename(index(folder, number + 1), index(folder, number)).unwrap();
+    }
+    let streams = folder.join("streams");
+    for (name, events) in files(&streams) {
+        let early = records(&events).iter().filter(|(number, _)| *number <= 36).count();
+        if early > 0 {
+            assert_eq!(early, records(&events).len());
+            std::fs::remove_file(streams.join(name)).unwrap();
+        }
+    }
+}
+
+fn without_saved_tables(folder: &Path) {
+    std::fs::remove_dir_all(folder.join("projections")).unwrap();
+}
+
+/// A start of an operator who says that there is no other copy.
+async fn open_with_less(folder: &Path) -> Result<WabiDbEngine> {
+    let mut config = config(folder);
+    config.accept_missing_changes = true;
+    WabiDbEngine::open(config).await
+}
+
+/// The rows of some tables only.
+fn of_tables(rows: &BTreeSet<String>, wanted: impl Fn(&str) -> bool) -> BTreeSet<String> {
+    rows.iter().filter(|row| wanted(row.split(' ').next().unwrap())).cloned().collect()
+}
+
+/// Messages, channels and channel members: what the older version kept in a file of its own.
+fn is_own(table: &str) -> bool {
+    table == "messages" || read_model::SAME_TABLES.iter().any(|(own, _)| *own == table)
 }
 
 /// Leave only the first entries in a file of the index.
@@ -415,9 +465,13 @@ async fn every_record_that_came_over_can_be_read() {
 /// no reason not to start.
 #[tokio::test]
 async fn a_server_that_was_stopped_needs_no_log() {
-    let changes: [(&str, Change); 5] = [
+    let changes: [(&str, Change); 7] = [
         ("a file of the index is missing", |folder| std::fs::remove_file(index(folder, 1)).unwrap()),
         ("a file of the index is shorter than it was", |folder| cut(&index(folder, 0), 5)),
+        ("a file of the index is damaged", |folder| damage(index(folder, 0))),
+        ("nobody can read what the log has lost", |folder| {
+            std::fs::write(folder.join("global/incomplete-log.json"), "{").unwrap();
+        }),
         ("without the events", |folder| std::fs::remove_dir_all(folder.join("streams")).unwrap()),
         ("a damaged event", |folder| damage(segment(folder, "ch_general"))),
         ("a log that lost its beginning", |folder| {
@@ -444,14 +498,14 @@ async fn saved_tables_without_their_log_come_over_with_a_word() {
     let engine = Arc::new(open(dir.path()).await);
     assert_same(&rows(engine.projection_state()), &expected(), "without a log");
     let told = why(forget(&engine).await.unwrap());
-    let says = format!("their log ends with change 0, and the tables that were saved with change {WRITTEN}");
+    let says = format!("the log ends with change 0, and the tables were saved with change {WRITTEN}");
     assert!(told.contains(&says), "{told}");
     // The older version lost its log, wrote that down and went on.
     let dir = old("stopped");
     std::fs::remove_dir_all(dir.path().join("streams")).unwrap();
     std::fs::remove_dir_all(dir.path().join("global")).unwrap();
     std::fs::create_dir(dir.path().join("global")).unwrap();
-    let record = format!(r#"{{"version": 1, "incomplete_below": {}}}"#, WRITTEN + 1);
+    let record = format!(r#"{{"version": 1, "incomplete_below": {WRITTEN}}}"#);
     std::fs::write(dir.path().join("global/incomplete-log.json"), record).unwrap();
     let engine = Arc::new(open(dir.path()).await);
     assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
@@ -463,7 +517,7 @@ async fn saved_tables_without_their_log_come_over_with_a_word() {
 async fn a_new_server_with_the_same_changes_has_the_same_rows() {
     let mut log = Log::open(&fixture("before_sqlite/stopped"), &ROOT_KEY).unwrap();
     let mut commits = Vec::new();
-    log.each_commit(|_, events| Ok(commits.push(events))).unwrap();
+    log.each_commit(0, |_, events| Ok(commits.push(events?))).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
     for events in commits {
@@ -924,6 +978,7 @@ fn a_full_disk_leaves_the_older_files_as_they_were() {
             data_dir: dir.path(),
             root_key: &ROOT_KEY,
             accept_unmatched_root_key: false,
+            accept_missing_changes: false,
             modules: &[],
             handlers: &handlers,
         };
@@ -959,6 +1014,7 @@ fn a_disk_on_which_sqlite_cannot_work_is_found_out_first() {
             data_dir: dir.path(),
             root_key: &ROOT_KEY,
             accept_unmatched_root_key: false,
+            accept_missing_changes: false,
             modules: &[],
             handlers: &handlers,
         };
@@ -1067,63 +1123,128 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
     /// of the folder is missing. It starts, and the messages are gone.
     type Case = (&'static str, &'static str, Change, &'static str, &'static str);
     const A_BACKUP: &str = "Put the complete folder back from a backup";
-    const THE_INDEX: &str = "Put the complete folder global/commit-index here";
+    /// The older version would start, and the messages after the hole would be gone.
+    const NO_OTHER_COPY: &str = "Put the complete folder back from a backup, or from the original. Do not go back to \
+        the older version with this one: it can leave out messages without a word. When there is no other copy, or \
+        when that one says the same, start once with WABIDB_ACCEPT_MISSING_CHANGES=yes";
     const THE_OLDER_VERSION: &str = "Start the older version once more";
-    let cases: [Case; 25] = [
+    let cases: [Case; 29] = [
         // A copy that broke off, and the tables that would know better are not there.
         (
             "cut_off",
             "a file of the index is missing",
             |folder| {
-                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                without_saved_tables(folder);
                 std::fs::remove_file(index(folder, 1)).unwrap();
             },
-            "global/commit-index/00000001.widx is missing, and later files are there",
-            THE_INDEX,
+            "(global/commit-index/00000001.widx is missing, and later files are there)",
+            NO_OTHER_COPY,
         ),
         (
             "cut_off",
             "a file of the index is shorter than it was",
             |folder| {
-                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                without_saved_tables(folder);
                 cut(&index(folder, 3), 5);
             },
-            "had 11 entries and has 5",
-            THE_INDEX,
+            "(global/commit-index/00000003.widx had 11 entries and has 5)",
+            NO_OTHER_COPY,
         ),
         // More than a power cut can have kept from the index.
         (
             "cut_off",
             "the first file of the index is empty",
             |folder| {
-                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                without_saved_tables(folder);
                 std::fs::write(index(folder, 0), "").unwrap();
             },
-            "does not name 36 changes from 1 to 36",
-            THE_INDEX,
+            "does not name 36 change(s) from 1 to 36",
+            NO_OTHER_COPY,
         ),
         (
             "cut_off",
             "a file of the index was cut off, and did not say how much was in it",
             |folder| {
-                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                without_saved_tables(folder);
                 cut(&index(folder, 0), 3);
                 forget_count(&index(folder, 0));
             },
-            "does not name 33 changes from 4 to 36",
-            THE_INDEX,
+            "does not name 33 change(s) from 4 to 36",
+            NO_OTHER_COPY,
         ),
         (
             "cut_off",
             "the index ends early",
             |folder| {
-                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                without_saved_tables(folder);
                 cut(&index(folder, 0), 20);
                 forget_count(&index(folder, 0));
                 (1..4).for_each(|number| std::fs::remove_file(index(folder, number)).unwrap());
             },
-            "does not name 43 changes from 21 to 63",
-            THE_INDEX,
+            "does not name 43 change(s) from 21 to 63",
+            NO_OTHER_COPY,
+        ),
+        (
+            "cut_off",
+            "the index is damaged",
+            |folder| {
+                without_saved_tables(folder);
+                damage(index(folder, 0));
+            },
+            "of global/commit-index/00000000.widx is damaged)",
+            NO_OTHER_COPY,
+        ),
+        // Here the saved tables are there, but they end before.
+        (
+            "cut_off",
+            "a file of the index is missing behind the saved tables",
+            |folder| std::fs::remove_file(index(folder, 1)).unwrap(),
+            "(global/commit-index/00000001.widx is missing, and later files are there)",
+            NO_OTHER_COPY,
+        ),
+        (
+            "cut_off",
+            "two holes, and only the second one is behind the saved tables",
+            |folder| {
+                damage(index(folder, 0));
+                std::fs::remove_file(index(folder, 2)).unwrap();
+            },
+            "(global/commit-index/00000002.widx is missing, and later files are there)",
+            NO_OTHER_COPY,
+        ),
+        (
+            "cut_off",
+            "the log lost its beginning",
+            |folder| {
+                without_saved_tables(folder);
+                lose_the_beginning(folder);
+            },
+            "the log began with change 1, and now begins with change 37",
+            NO_OTHER_COPY,
+        ),
+        (
+            "cut_off",
+            "the log lost more than the saved tables have",
+            |folder| std::fs::write(folder.join("global/incomplete-log.json"), r#"{"incomplete_below": 45}"#).unwrap(),
+            "the changes up to 45 are missing",
+            NO_OTHER_COPY,
+        ),
+        (
+            "cut_off",
+            "nobody can read what the log has lost",
+            |folder| std::fs::write(folder.join("global/incomplete-log.json"), "{").unwrap(),
+            "global/incomplete-log.json says what the log has lost, and cannot be read",
+            NO_OTHER_COPY,
+        ),
+        (
+            "cut_off",
+            "the log lost its end",
+            |folder| {
+                // More was saved in the tables than the index names.
+                change_snapshot(folder, |json| json["watermark"] = (WRITTEN + 5).into());
+            },
+            "the log ends with change 63, and the tables were saved with change 68",
+            NO_OTHER_COPY,
         ),
         (
             "cut_off",
@@ -1137,43 +1258,18 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
             "an event is damaged",
             |folder| damage(segment(folder, "ch_general")),
             "one of its events",
-            THE_OLDER_VERSION,
+            "Only when there is none, start once with WABIDB_ACCEPT_MISSING_CHANGES=yes",
         ),
         (
             "cut_off",
-            "the index is damaged",
-            |folder| damage(folder.join("global/commit-index/00000000.widx")),
-            "is damaged",
-            A_BACKUP,
-        ),
-        (
-            "cut_off",
-            "the log lost its beginning",
-            |folder| std::fs::write(folder.join("global/incomplete-log.json"), r#"{"incomplete_below": 9}"#).unwrap(),
-            "the changes up to 9 are missing",
-            THE_OLDER_VERSION,
-        ),
-        (
-            "cut_off",
-            "the log lost its beginning, and only the manifest knows",
+            "nobody owns the server in what is left",
             |folder| {
-                let path = folder.join(folder::MANIFEST);
-                let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-                manifest["log_head_commit"] = 0.into();
-                std::fs::write(path, manifest.to_string()).unwrap();
+                change_snapshot(folder, |json| rows_of(json, "server_meta").clear());
+                damage(index(folder, 0));
             },
-            "its log began with change 0, and now begins with change 1",
-            A_BACKUP,
-        ),
-        (
-            "cut_off",
-            "the log lost its end",
-            |folder| {
-                // More was saved in the tables than the index names.
-                change_snapshot(folder, |json| json["watermark"] = (WRITTEN + 5).into());
-            },
-            "its log ends with change 63, but there were 68",
-            A_BACKUP,
+            "nobody owns this server in what is there",
+            "If this server never got as far as a first member, delete storage-manifest.json, projections, streams, \
+             global there and start again",
         ),
         (
             "cut_off",
@@ -1190,7 +1286,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 std::fs::write(folder.join(SNAPSHOT), &text[..text.len() / 2]).unwrap();
             },
             "snapshot.json: it cannot be read",
-            A_BACKUP,
+            "Only when there is none, move this file away: then everything comes from the log",
         ),
         (
             "stopped",
@@ -1368,6 +1464,7 @@ async fn the_database_belongs_to_its_key_from_the_first_moment() {
             data_dir: dir.path(),
             root_key: &ROOT_KEY,
             accept_unmatched_root_key: false,
+            accept_missing_changes: false,
             modules: &[],
             handlers: &handlers,
         };
@@ -1566,16 +1663,8 @@ async fn an_empty_file_of_the_index_is_a_reason_to_look() {
     std::fs::write(index(dir.path(), 3), "").unwrap();
     let streams = dir.path().join("streams");
     for (name, events) in files(&streams) {
-        let (mut left, mut at) = (0, 0);
-        while at < events.len() {
-            let number = u64::from_le_bytes(events[at + 12..at + 20].try_into().unwrap());
-            let length = u32::from_le_bytes(events[at + 36..at + 40].try_into().unwrap()) as usize;
-            at += 48 + length.next_multiple_of(16);
-            if number < 52 {
-                left = at;
-            }
-        }
-        std::fs::write(streams.join(name), &events[..left]).unwrap();
+        let left = records(&events).iter().filter(|(number, _)| *number < 52).map(|(_, end)| *end).max();
+        std::fs::write(streams.join(name), &events[..left.unwrap_or(0)]).unwrap();
     }
     let engine = Arc::new(open(dir.path()).await);
     assert_eq!(engine.applied_commit_seq(), 51);
@@ -1602,17 +1691,177 @@ async fn a_change_that_failed_is_no_reason_for_doubt() {
     assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
 }
 
-/// The older version starts on a folder whose index is not complete, and goes on without
-/// the changes that are missing. Then it says itself that nothing is missing. The one who
-/// was asked to do that ([`log_is_whole`]) gets on, and is reminded of it.
+/// What the log has lost does not matter when it was before the saved tables. The older files
+/// stay when this version is the first one to notice.
 #[tokio::test]
-async fn an_index_that_is_not_complete_is_no_dead_end() {
-    let dir = old("stopped");
-    std::fs::remove_file(index(dir.path(), 1)).unwrap();
-    let engine = Arc::new(open(dir.path()).await);
-    assert_same(&rows(engine.projection_state()), &expected(), "the saved tables have everything");
-    let told = why(engine.forget_older_files().await.unwrap());
-    assert!(told.contains("00000001.widx is missing") && told.contains("does not name 12 change(s) from 37 to 48"), "{told}");
+async fn what_the_saved_tables_have_does_not_need_the_log() {
+    let changes: [(&str, Change, Option<&str>); 9] = [
+        ("the first file of the index is missing", |folder| std::fs::remove_file(index(folder, 0)).unwrap(), Some("00000000.widx is missing")),
+        ("the first file of the index is empty", |folder| std::fs::write(index(folder, 0), "").unwrap(), Some("does not name 36 change(s)")),
+        ("the first file of the index is shorter than it was", |folder| cut(&index(folder, 0), 5), Some("had 36 entries and has 5")),
+        ("the first file of the index is damaged", |folder| damage(index(folder, 0)), Some("is damaged")),
+        ("the log lost its beginning", lose_the_beginning, Some("the log began with change 1, and now begins with change 37")),
+        (
+            "the log lost its beginning, and no file says where that was",
+            |folder| {
+                lose_the_beginning(folder);
+                std::fs::remove_file(folder.join(folder::MANIFEST)).unwrap();
+            },
+            None,
+        ),
+        (
+            "the log lost its beginning, and the older version knew it",
+            |folder| {
+                lose_the_beginning(folder);
+                std::fs::write(folder.join("global/incomplete-log.json"), r#"{"incomplete_below": 36}"#).unwrap();
+            },
+            None,
+        ),
+        ("an early event is missing", |folder| std::fs::remove_file(segment(folder, "users")).unwrap(), None),
+        ("an early event is damaged", |folder| damage(segment(folder, "users")), None),
+    ];
+    for (what, change, says) in changes {
+        let dir = old("cut_off");
+        change(dir.path());
+        let engine = match WabiDbEngine::open(config(dir.path())).await {
+            Ok(engine) => Arc::new(engine),
+            Err(error) => panic!("{what}: {error}"),
+        };
+        assert_same(&rows(engine.projection_state()), &expected(), what);
+        match (forget(&engine).await.unwrap(), says) {
+            (OlderFiles::Deleted, None) => {}
+            (OlderFiles::Stay(told), Some(says)) => assert!(told.contains(says), "{what}: {told}"),
+            (said, _) => panic!("{what}: {said:?}"),
+        }
+    }
+}
+
+/// An operator without any other copy gets everything that can be read, and is told what was
+/// left out as long as the older files are there, which is for good.
+#[tokio::test]
+async fn who_has_no_other_copy_gets_what_can_be_read() {
+    // How much is there without the saved tables when nothing is refused: a few changes that
+    // the index does not name.
+    let without = old("cut_off");
+    without_saved_tables(without.path());
+    std::fs::write(index(without.path(), 1), "").unwrap();
+    let without = rows(open(without.path()).await.projection_state());
+
+    let has_all: fn(&BTreeSet<String>) = |found| assert_same(found, &expected(), "nothing was lost");
+    let cases: [(&str, Change, &str, Box<dyn Fn(&BTreeSet<String>)>); 7] = [
+        (
+            "a file of the index is missing, and the saved tables are",
+            |folder| {
+                without_saved_tables(folder);
+                std::fs::remove_file(index(folder, 1)).unwrap();
+            },
+            "00000001.widx is missing",
+            Box::new(move |found| assert_same(found, &without, "the same as with an empty one")),
+        ),
+        // The saved messages are newer than the other tables, as in every copy of a server
+        // that was running.
+        (
+            "a copy of a server that was running, and a file of the index did not arrive",
+            |folder| {
+                remove_model(folder);
+                std::fs::copy(fixture("before_sqlite/stopped").join(MODEL), folder.join(MODEL)).unwrap();
+                std::fs::remove_file(index(folder, 1)).unwrap();
+            },
+            "00000001.widx is missing",
+            Box::new(|found| assert_same(&of_tables(found, is_own), &of_tables(&expected(), is_own), "every message")),
+        ),
+        (
+            "most of the index is missing",
+            |folder| {
+                without_saved_tables(folder);
+                cut(&index(folder, 0), 20);
+                forget_count(&index(folder, 0));
+                (1..4).for_each(|number| std::fs::remove_file(index(folder, number)).unwrap());
+            },
+            "does not name 43 change(s) from 21 to 63",
+            Box::new(|found| {
+                let is_user = |table: &str| table == "users";
+                assert_eq!(of_tables(found, is_user).len(), 3, "the deletion of one is not there any more");
+                assert!(found.iter().any(|row| row.contains(&hex::encode("m-deleted"))));
+            }),
+        ),
+        // These two changes are an edit and a deletion of messages that the saved ones have.
+        (
+            "events are missing that only the saved messages know",
+            |folder| std::fs::remove_file(segment(folder, "ch_general")).unwrap(),
+            "2 change(s) from 37 to 38 cannot be read, or do not fit without the missing ones, and were left out",
+            Box::new(has_all),
+        ),
+        (
+            "events are damaged",
+            |folder| {
+                without_saved_tables(folder);
+                damage(segment(folder, "ch_general"));
+            },
+            "change(s) from 3",
+            Box::new(|found| {
+                let missing = expected().difference(found).count();
+                assert!((1..=4).contains(&missing), "{missing} rows are missing");
+            }),
+        ),
+        (
+            "all events are missing",
+            |folder| std::fs::remove_dir_all(folder.join("streams")).unwrap(),
+            "27 change(s) from 37 to 63 cannot be read",
+            Box::new(|found| {
+                let is_message = |table: &str| table == "messages";
+                assert!(!of_tables(found, is_message).is_empty());
+                assert!(found.iter().any(|row| row.starts_with("users ")));
+            }),
+        ),
+        ("nothing is missing", |_| {}, "", Box::new(has_all)),
+    ];
+    for (what, change, says, look) in cases {
+        let dir = old("cut_off");
+        change(dir.path());
+        if !says.is_empty() {
+            WabiDbEngine::open(config(dir.path())).await.expect_err(what);
+        }
+        let engine = match open_with_less(dir.path()).await {
+            Ok(engine) => Arc::new(engine),
+            Err(error) => panic!("{what}: {error}"),
+        };
+        look(&rows(engine.projection_state()));
+        let said = forget(&engine).await.unwrap();
+        if says.is_empty() {
+            assert_eq!(said, OlderFiles::Deleted, "{what}");
+        } else {
+            let told = why(said);
+            assert!(told.contains(says), "{what}: {told}");
+            assert!(!kept(dir.path()).is_empty(), "{what}");
+        }
+        assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{what}: no number is used twice");
+    }
+}
+
+/// With a wrong key nothing of the log can be read. Who says yes to both gets the saved
+/// tables, but never an empty server: the next person to sign up would own it.
+#[tokio::test]
+async fn nothing_makes_an_empty_server_of_an_older_folder() {
+    let with_everything = |folder: &Path| {
+        let mut config = config(folder);
+        config.root_key = [7; 32];
+        config.accept_unmatched_root_key = true;
+        config.accept_missing_changes = true;
+        config
+    };
+    let dir = old("cut_off");
+    let engine = Arc::new(WabiDbEngine::open(with_everything(dir.path())).await.unwrap());
+    let found = rows(engine.projection_state());
+    assert!(found.iter().any(|row| row.starts_with("users ")) && found.iter().any(|row| row.starts_with("messages ")));
+    assert!(why(forget(&engine).await.unwrap()).contains("27 change(s) from 37 to 63 cannot be read"));
+
+    let dir = old("cut_off");
+    without_saved_tables(dir.path());
+    let before = files(dir.path());
+    let told = WabiDbEngine::open(with_everything(dir.path())).await.unwrap_err().to_string();
+    assert!(told.contains("nobody owns this server in what is there"), "{told}");
+    assert_eq!(files(dir.path()), before);
 }
 
 /// A copy that was made to look at it, or as a backup, may not write. Its data
