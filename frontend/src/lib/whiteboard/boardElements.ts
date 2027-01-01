@@ -262,7 +262,8 @@ export function updateElementsSilent(state: BoardState, entries: BatchEntry[]): 
 		els[idx] = {
 			...els[idx],
 			...partial,
-			layerId: partial.layerId ? resolveWhiteboardLayerId(state.layers, partial.layerId) : els[idx].layerId,
+			// Also one that is not known here yet.
+			layerId: partial.layerId || els[idx].layerId,
 			updatedAt: laterThan(els[idx], partial.updatedAt)
 		} as BoardElement;
 	}

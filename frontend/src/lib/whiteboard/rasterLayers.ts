@@ -554,6 +554,9 @@ export function hasUnstoredPaint(boardId: string): boolean {
 	return [...paintLayers.values()].some((paint) => paint.boardId === boardId && waits(paint) && !!boardStore.getLayer(boardId, paint.layerId));
 }
 
+/** The layers something was painted on that is not stored. */
+export const unstoredPaint = (boardId: string): string[] => [...paintLayers.values()].filter((paint) => paint.boardId === boardId && waits(paint)).map(({ layerId }) => layerId);
+
 /** Store what waits on this board: the connection is back, or the person has `left` and goes on with no stroke. */
 export async function commitUnsentLayers(boardId: string, left = false): Promise<void> {
 	await Promise.all([...paintLayers.values()].filter((paint) => paint.boardId === boardId && waits(paint))

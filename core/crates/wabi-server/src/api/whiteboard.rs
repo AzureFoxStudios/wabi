@@ -834,6 +834,10 @@ async fn put_board_document(
             let mut doc = crate::api::whiteboard_policy::without_private_rule(&state, &board_id, parsed).await;
             doc["version"] = serde_json::json!(new_version);
             let serialized = serde_json::to_string(&doc).unwrap_or_default();
+            // The names it got make it longer.
+            if serialized.len() > WHITEBOARD_MAX_DOCUMENT_BYTES {
+                return Ok(json_error_response(StatusCode::PAYLOAD_TOO_LARGE, "Board document exceeds 2MB limit"));
+            }
             crate::api::whiteboard_policy::admit_save(&state, user_id, &board_id, serialized.len()).await?;
 
             match state.wdb.put_whiteboard_doc(&board_id, &serialized).await {

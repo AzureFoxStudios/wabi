@@ -116,6 +116,7 @@ pub(crate) fn differ(keys: &HashSet<String>, one: &Value, other: &Value) -> bool
 /// Everything on a board has a name of its own, for a change says what it is about by name. Our apps always give one. The
 /// same board gets the same names each time, so it does not matter whether it was saved since.
 pub(crate) fn with_names(mut board: Value) -> Value {
+    const OTHERS: [&str; 3] = ["layerId", "fromId", "toId"];
     for list in LISTS {
         let Some(things) = board.get_mut(list).and_then(Value::as_array_mut) else { continue };
         let name = |thing: &Value| match &thing["id"] {
@@ -123,7 +124,8 @@ pub(crate) fn with_names(mut board: Value) -> Value {
             Value::Number(id) => id.to_string(),
             _ => String::new(),
         };
-        if things.iter().all(|thing| thing["id"].as_str().is_some_and(|id| !id.is_empty() && id.trim() == id)) { continue; }
+        let number = |thing: &Value| OTHERS.iter().any(|field| thing[*field].is_number());
+        if things.iter().all(|thing| thing["id"].as_str().is_some_and(|id| !id.is_empty() && id.trim() == id) && !number(thing)) { continue; }
         let mut taken: HashSet<String> = things.iter().map(name).collect();
         for (at, thing) in things.iter_mut().enumerate() {
             let mut id = name(thing);
@@ -131,7 +133,12 @@ pub(crate) fn with_names(mut board: Value) -> Value {
                 id = format!("unnamed-{at}");
                 while !taken.insert(id.clone()) { id.push('-'); }
             }
-            if let Some(thing) = thing.as_object_mut() { thing.insert("id".into(), json!(id)); }
+            let Some(thing) = thing.as_object_mut() else { continue };
+            thing.insert("id".into(), json!(id));
+            // What says the name of something else says it the same way.
+            for field in OTHERS {
+                if let Some(Value::Number(id)) = thing.get(field) { let id = id.to_string(); thing.insert(field.into(), json!(id)); }
+            }
         }
     }
     board
@@ -269,5 +276,6 @@ mod tests {
         assert_eq!(with_names(board), named);
         assert_eq!(with_names(named.clone()), named);
         assert_eq!(with_names(json!({"elements": {}})), json!({"elements": {}}));
+        assert_eq!(with_names(json!({"elements": [{"id": "a", "layerId": 7}], "layers": [{"id": 7}]})), json!({"elements": [{"id": "a", "layerId": "7"}], "layers": [{"id": "7"}]}));
     }
 }

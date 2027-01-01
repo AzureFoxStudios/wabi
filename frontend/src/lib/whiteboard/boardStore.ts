@@ -236,28 +236,27 @@ function leftAt(doc: WhiteboardDocument): WhiteboardViewport {
 	return { x: Number.isFinite(x) ? x! : 0, y: Number.isFinite(y) ? y! : 0, zoom: Number.isFinite(zoom) ? zoom! : 1 };
 }
 
-/** What everybody shares of a saved board. `known`: layers that are not saved yet. What lies on one of them stays on it. */
-function sharedIn(doc: WhiteboardDocument, known: ReadonlySet<string> = new Set()): SharedBoard {
+/**
+ * What everybody shares of a saved board. What lies on a layer that is not there stays on that one: its maker may not have
+ * saved it yet. Until then it is drawn under everything.
+ */
+function sharedIn(doc: WhiteboardDocument): SharedBoard {
 	const layers = normalizeWhiteboardLayers(doc.layers || [], [createDefaultWhiteboardLayer()]);
 	return {
-		elements: (doc.elements || []).map(fromTransportElement).flatMap((one) => known.has(one.layerId) ? cloneElements([one]) : normalizeElements([one], layers)),
+		elements: (doc.elements || []).map(fromTransportElement).flatMap((one) => one.layerId ? cloneElements([one]) : normalizeElements([one], layers)),
 		layers,
 		canvasBgColor: typeof doc.canvasBgColor === 'string' && doc.canvasBgColor ? doc.canvasBgColor : '#e6e6e6',
 		policy: doc.policy ? { ...doc.policy } : { ...DEFAULT_WHITEBOARD_POLICY }
 	};
 }
 
-/** The layers here that will be on the board beside the saved ones: this person made them, or `heard` of them. */
-function unsavedLayers(s: BoardState, heard: Iterable<string>): Set<string> {
-	const keys = new Set(heard);
-	for (const [key, { was, told }] of s.own) if (!was || told?.some(({ is }) => !is)) keys.add(key);
-	return new Set(s.layers.filter(({ id }) => keys.has(`layers:${id}`)).map(({ id }) => id));
-}
-
-/** What is known of others' layers that nobody has saved and on which this person drew. It is not forgotten when the board comes anew. */
-function underOwn(s: BoardState): BoardState['heard'] {
-	const used = new Set(s.elements.filter(({ id }) => s.own.has(`elements:${id}`)).map(({ layerId }) => `layers:${layerId}`));
-	return new Map([...s.heard].filter(([key]) => used.has(key)));
+/**
+ * What is known of others' layers that nobody has saved and on which this person did something: drew, `painted`, or changed
+ * the layer. It is not forgotten when the board comes anew.
+ */
+function underOwn(s: BoardState, painted: string[]): BoardState['heard'] {
+	const used = new Set([...painted, ...s.elements.filter(({ id }) => s.own.has(`elements:${id}`)).map(({ layerId }) => layerId)].map((id) => `layers:${id}`));
+	return new Map([...s.heard].filter(([key]) => used.has(key) || (key.startsWith('layers:') && s.own.has(key))));
 }
 
 /** Whether everybody would see the same on both. */
@@ -266,25 +265,25 @@ const sameBoards = (one: WhiteboardDocument, other: WhiteboardDocument): boolean
 /**
  * The board as the server has it. What this person did and the server has not confirmed is put back
  * on. `away`: the connection was gone, so the others did not see it. The answer is how many things
- * both had changed, of which both versions are now there.
+ * both had changed, of which both versions are now there. `painted`: layers with strokes that are not stored yet.
  * Where this person looks, their layer and what they selected stay: the board says that of whoever saved it.
  */
-function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false, unsavedOfOthers?: BoardState['heard']): number {
+function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false, unsavedOfOthers?: BoardState['heard'], painted: string[] = []): number {
 	let both = 0;
 	getStore(boardId).update((s) => {
 		const sameBoard = s.boardId === (doc.boardId || s.boardId), known = new Set((doc.layers ?? []).map(({ id }) => `layers:${id}`));
-		const heard = unsavedOfOthers ?? new Map(sameBoard ? [...underOwn(s)].filter(([key]) => !known.has(key)) : []);
-		const saved = sharedIn(doc, sameBoard ? unsavedLayers(s, heard.keys()) : undefined), theirLayers = saved.layers, theirs = withHeard(saved, heard.keys(), s.own, s);
+		const heard = unsavedOfOthers ?? new Map(sameBoard ? [...underOwn(s, painted)].filter(([key]) => !known.has(key)) : []);
+		const saved = sharedIn(doc), theirLayers = saved.layers, theirs = withHeard(saved, heard.keys(), s.own, s);
 		const unsaved = sameBoard && s.own.size > 0;
 		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
 		both = merged.both;
 		const layers = normalizeWhiteboardLayers(merged.layers, theirLayers);
-		const elements = normalizeElements(merged.elements, layers);
+		// What this person drew on a layer that somebody else has erased goes to another one.
+		const erased = new Set(sameBoard ? s.saved.filter(({ id }) => !layers.some((layer) => layer.id === id)).map(({ id }) => id) : []);
+		const elements = merged.elements.flatMap((one) => erased.has(one.layerId) && s.own.has(`elements:${one.id}`) ? normalizeElements([one], layers) : cloneElements([one]));
 		const { canvasBgColor, policy } = merged;
 		const now = { elements, layers, canvasBgColor, policy };
-		// What lies on a layer that is not known here is shown on another one. That is nothing this person did.
-		const shown = heard.size ? { ...theirs, elements: theirs.elements.flatMap((one) => heard.has(`elements:${one.id}`) ? normalizeElements([one], layers) : one) } : theirs;
-		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), shown, now, s.ownAt + 1), !away) : new Map();
+		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
 		const own = unsavedOfOthers ? sameAsBefore(left, s.own, s, now) : left;
 		showPictures(boardId, layers);
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
@@ -354,7 +353,7 @@ function dropHeard(boardId = _activeBoardId): void {
 }
 
 /**
- * What to save: how each thing this person touched is now, compared with the saved board, and what the app itself put in
+ * What to save: how each thing this person touched is now, compared with the saved board, and layers the app itself put in
  * order. What is back as it was is said as well when others, or the server by a save whose answer never came, can have it
  * differently. What others changed is theirs to save, unless it has been waiting for too long. Null if this board never
  * came from a server.
@@ -373,10 +372,10 @@ function changeToSave(boardId = _activeBoardId): BoardChange | null {
 			const layer = laidOn.get(id);
 			if (layer && !was.has(layer) && now.has(layer)) touched.add(layer);
 		}
-		for (const [id, one] of now) {
-			if (!id || touched.has(id) || s.heard.has(`${list}:${id}`)) continue;
+		if (list === 'layers') for (const [id, one] of now) {
+			if (!id || touched.has(id) || s.heard.has(`layers:${id}`)) continue;
 			const before = was.get(id);
-			if (list === 'layers' ? !before || changedFields(before, one).length : before && before.layerId !== one.layerId) touched.add(id);
+			if (!before || changedFields(before, one).length) touched.add(id);
 		}
 		const things = [...touched].map((id): ThingChange =>
 			changeOfThing(id, was.get(id) ?? null, now.get(id) ?? null, s.own.get(`${list}:${id}`)?.told?.map(({ is }) => is)));

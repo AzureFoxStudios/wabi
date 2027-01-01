@@ -15,7 +15,7 @@ import { getChannelBoardId, type WhiteboardDocument } from './boardTypes';
 import { BOARD_BYTES, bytesOf, CHANGE_BYTES } from './boardSize';
 import type { BoardChange } from './boardChange';
 import { boardStore, isDirty, policy, SAVED_BY_THEMSELVES_MS, setPatchListener } from './boardStore';
-import { clearRasterLayerCache, commitUnsentLayers, confirmPaint, hasUnstoredPaint } from './rasterLayers';
+import { clearRasterLayerCache, commitUnsentLayers, confirmPaint, hasUnstoredPaint, unstoredPaint } from './rasterLayers';
 import type { FlowRunMessage } from './flowPlayer';
 import { fromTransportElement, toTransportElement, type BoardElement } from './elementTypes';
 import { currentUser } from '$lib/socket-manager';
@@ -528,7 +528,7 @@ export function createSyncSession(
 	};
 	/** The board as the server has it. */
 	const take = (document: WhiteboardDocument) => {
-		const both = boardStore.takeDocument(document, boardId, away);
+		const both = boardStore.takeDocument(document, boardId, away, undefined, unstoredPaint(boardId));
 		taken();
 		return both;
 	};
