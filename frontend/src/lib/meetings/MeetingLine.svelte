@@ -35,6 +35,7 @@
 	.line { position:relative; z-index:1; flex:none; display:flex; align-items:center; gap:8px; box-sizing:border-box; min-height:40px; padding-inline-end:16px; border-bottom:var(--w-bw) solid var(--w-line); background:var(--w-bg2); font:var(--w-t-ui); }
 	.now { background:var(--w-accent-soft); }
 	.open { flex:1; display:flex; align-items:center; gap:4px 10px; min-width:0; min-height:40px; padding:4px 0 4px 32px; border:0; background:none; color:var(--w-mute); font:inherit; text-align:start; cursor:pointer; }
+	.open:focus-visible { outline-offset:-2px; }
 	.open:hover .what { text-decoration:underline; }
 	.open:hover .struck { text-decoration:line-through; }
 	.what { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--w-text); font-weight:600; }

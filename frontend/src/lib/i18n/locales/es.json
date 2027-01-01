@@ -12500,11 +12500,14 @@
     "news_hidden": "Algo sobre una reunión",
     "push_label": "Reuniones",
     "push_hint": "Cuando alguien te invita, cuando una se mueve o se cancela, y 10 minutos antes. Nunca dice para qué es.",
-    "rings_nobody": "Preguntar a toda la sala no envía avisos; se ve aquí. Elige personas si quieres que reciban uno.",
+    "rings_nobody": "Solo se ve aquí y no envía avisos. Elige personas si quieres que reciban uno.",
     "more_people": "{n} más",
     "n_people": "{n} personas",
     "no_people": "No se pudo cargar quién está en esta sala.",
     "too_many": "Es demasiado a la vez. En una sala caben 20 reuniones tuyas; las canceladas cuentan una semana.",
-    "changed_press_again": "Alguien cambió esta reunión mientras tanto. Lo que escribiste sigue aquí; guarda otra vez para usar lo tuyo."
+    "changed_press_again": "Alguien cambió esta reunión mientras tanto. Lo que escribiste sigue aquí; guarda otra vez para usar lo tuyo.",
+    "they_come": "Vienen",
+    "they_cant": "No pueden",
+    "ask": "Preguntar"
   }
 }

@@ -12500,11 +12500,14 @@
     "news_hidden": "Something about a meeting",
     "push_label": "Meetings",
     "push_hint": "When somebody asks you, when one is moved or cancelled, and 10 minutes before. Never says what it's for.",
-    "rings_nobody": "Asking the whole room sends nobody a notification; it shows here. Pick people if they should be told.",
+    "rings_nobody": "This only shows here and sends no notification. Pick people if they should be told.",
     "more_people": "{n} more",
     "n_people": "{n} people",
     "no_people": "Couldn't load who is in this room.",
     "too_many": "That's too much at once. 20 meetings of yours fit in one room, cancelled ones count for a week.",
-    "changed_press_again": "Somebody changed this meeting meanwhile. What you typed is still here; save again to use yours."
+    "changed_press_again": "Somebody changed this meeting meanwhile. What you typed is still here; save again to use yours.",
+    "they_come": "Coming",
+    "they_cant": "Can't",
+    "ask": "Ask"
   }
 }

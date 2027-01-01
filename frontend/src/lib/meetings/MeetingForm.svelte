@@ -132,17 +132,18 @@
 		<div>
 			<span class="w-label" id="{id}-who">{$_('meet.who')}</span>
 			<Segmented labelledby="{id}-who" value={everybody ? 'all' : 'some'} options={[{ value: 'all', label: $_('meet.everybody') }, { value: 'some', label: $_('meet.some') }]} onchange={(value) => (everybody = value === 'all')} />
-			{#if !everybody}
+			{#if everybody}<p class="hint under">{$_('meet.rings_nobody')}</p>
+			{:else}
 				<PickList label={$_('meet.some')} picked={asked.map((one) => ({ id: String(one), label: nameOf(one) }))} {find} placeholder={$_('meet.find_people')} emptyText={$_(people === null && !noPeople ? 'common.loading' : 'meet.nobody_yet')} noneText={() => $_(people ? 'meet.not_here' : noPeople ? 'meet.no_people' : 'common.loading')}
 					onpick={(one) => { if (asked.length < 50) asked = [...asked, Number(one)]; }} ondrop={(one) => (asked = asked.filter((other) => String(other) !== one))} />
 				{#if noPeople}<Notice tone="warn" title={$_('meet.no_people')} onretry={() => void readPeople()} />{/if}
 			{/if}
 		</div>
 		<div><label class="w-label" for="{id}-note">{$_('meet.note')}</label><textarea id="{id}-note" class="w-field" rows="2" maxlength="2000" bind:value={note}></textarea></div>
-		<p class="hint">{$_('meet.own_clock')}{#if everybody || !asked.length} {$_('meet.rings_nobody')}{/if}{#if moved} {$_('meet.asks_again')}{/if}{#if forgets && !old} {$_('meet.stays')}{/if}</p>
+		<p class="hint">{[$_('meet.own_clock'), moved ? $_('meet.asks_again') : '', forgets && !old ? $_('meet.stays') : ''].filter(Boolean).join(' ')}</p>
 		{#if error}<Notice title={error} />{/if}
 		<footer>
-			<button type="submit" class="w-btn w-btn--primary" disabled={!ready} aria-busy={saving}>{old ? $_(moved ? 'meet.move' : 'meet.save') : everybody || !asked.length ? $_('meet.ask_all') : $_('meet.ask_names', { values: { names } })}</button>
+			<button type="submit" class="w-btn w-btn--primary" disabled={!ready} aria-busy={saving}>{old ? $_(moved ? 'meet.move' : 'meet.save') : everybody ? $_('meet.ask_all') : !asked.length ? $_('meet.ask') : $_('meet.ask_names', { values: { names } })}</button>
 			<button type="button" class="w-btn w-btn--quiet" disabled={saving} onclick={onclose}>{$_('common.cancel')}</button>
 		</footer>
 	</form>
@@ -158,6 +159,7 @@
 	p { margin:0; }
 	.said { min-height:1.4em; color:var(--w-text); font-weight:600; }
 	.hint { color:var(--w-mute); font:var(--w-t-small); }
+	.under { margin-top:6px; }
 	footer { display:flex; flex-wrap:wrap; gap:8px; }
 	footer .w-btn { max-width:100%; }
 </style>

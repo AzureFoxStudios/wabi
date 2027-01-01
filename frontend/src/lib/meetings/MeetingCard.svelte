@@ -48,9 +48,9 @@
 			.map((answer) => (answer.lateMinutes && !over ? $_('meet.name_late', { values: { name: name(answer.userId), n: answer.lateMinutes } }) : name(answer.userId)));
 		const open = over || cancelled ? [] : meeting.askedUserIds.filter((one) => !answerOf(meeting, one)).map((one) => name(one));
 		return [
-			{ label: $_(over ? 'meet.came' : 'meet.coming'), people: said('yes') },
+			{ label: $_(over ? 'meet.came' : 'meet.they_come'), people: said('yes') },
 			{ label: $_('meet.maybe'), people: said('maybe') },
-			{ label: $_('meet.cant'), people: said('no') },
+			{ label: $_('meet.they_cant'), people: said('no') },
 			{ label: $_('meet.no_answer_yet'), people: open }
 		].filter((group) => group.people.length).map((group) => ({ label: group.label, names: list(group.people), cut: group.people.length > NAMES && !everyName }));
 	});
