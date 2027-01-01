@@ -57,6 +57,17 @@ try {
 		localStorage.setItem(`wabi_db_user_id:${scope}`, String(account.user.id));
 		localStorage.setItem('notificationsEnabled', 'false');
 	}, { backend, account });
+	// The upload animation opens the picture itself. Here that lasts until the upload is over and the animation's place is gone.
+	await page.addInitScript(() => {
+		const { get, set } = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+		const Plain = window.Image;
+		window.Image = function (...size) {
+			const image = new Plain(...size);
+			const open = value => document.querySelector('.upload-arrival__over') ? setTimeout(open, 50, value) : set.call(image, value);
+			Object.defineProperty(image, 'src', { get: () => get.call(image), set: value => { window.pictureIsOpening = true; open(value); } });
+			return image;
+		};
+	});
 	await page.goto(origin, { waitUntil: 'networkidle' });
 
     await waitForAppShell(page);
@@ -121,9 +132,14 @@ try {
         if (route.request().method() === 'POST') return route.fulfill({ status: 503, body: 'fixture failure' });
         await route.continue();
     });
+    await page.route('**/api/upload/resumable/init', async route => {
+        await page.waitForFunction(() => window.pictureIsOpening);
+        await route.continue();
+    });
     await page.getByRole('button', { name: 'Post reply', exact: true }).click();
     await failedWithDraft();
     assert.equal(await page.locator('.forum-composer-textarea').inputValue(), 'Preserve this failed reply');
+    await page.unroute('**/api/upload/resumable/init');
     await page.unroute('**/api/forum/*/threads/*/posts');
     await page.getByRole('button', { name: 'Post reply', exact: true }).click();
     await page.locator('.forum-replies').getByText('Preserve this failed reply', { exact: true }).waitFor();
