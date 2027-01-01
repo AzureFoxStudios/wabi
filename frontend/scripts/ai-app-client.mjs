@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 /** A small MCP client: it finds everything from the one address, as an AI app does. */
 export class AiAppClient {
@@ -22,6 +27,18 @@ export class AiAppClient {
 		this.tokens = await response.json();
 		assert(this.tokens.access_token, JSON.stringify(this.tokens));
 	}
+	/** A person signs in on Wabi's own page, in `page`, and lets it in. */
+	async allowedBy(page, name, password) {
+		const start = await this.start();
+		await page.route(`${this.back}*`, (route) => route.fulfill({ body: 'back' }));
+		await page.goto(start);
+		await page.locator('#ai-name').fill(name);
+		await page.locator('#ai-password').fill(password);
+		await page.getByRole('button', { name: 'Sign in' }).click();
+		await page.getByRole('button', { name: 'Allow', exact: true }).click();
+		await page.waitForURL(/45997\/callback\?code=/);
+		await this.finish(page.url());
+	}
 	async rpc(method, params = {}, tries = 20) {
 		const response = await fetch(this.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.tokens.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
 		// The server limits requests by address; every client of a local check shares one.
@@ -32,5 +49,17 @@ export class AiAppClient {
 		const { result } = await this.rpc('tools/call', { name, arguments: args });
 		const text = result.content[0].text;
 		return result.isError ? { refused: text } : JSON.parse(text);
+	}
+	/** What the tool's text tells an AI to do: name a file, then run the command in the answer. Gives the uploadId. */
+	async bring(fileName, bytes) {
+		const place = await this.tool('prepare_file', { fileName, fileSize: bytes.length });
+		assert(place.send, place.refused);
+		const folder = await mkdtemp(join(tmpdir(), 'wabi-ai-file-')), path = join(folder, 'it');
+		try {
+			await writeFile(path, bytes);
+			const { stdout } = await promisify(execFile)('bash', ['-c', place.send.replace('FILE', path)]);
+			assert(stdout.includes(`"uploadedBytes":${bytes.length}`), stdout);
+		} finally { await rm(folder, { recursive: true, force: true }); }
+		return place.uploadId;
 	}
 }
