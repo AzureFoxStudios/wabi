@@ -100,6 +100,8 @@ const mayWrite=(meta:Meta|null)=>!meta||meta.role==='owner'||meta.role==='editor
 /** Somebody's hour is used up, or the disk. The line is fine, so what others write still comes in, and the same goes in later. */
 const FULL:Record<string,Trouble>={too_much_written:'hour',server_full:'full'};
 const fullness=(error:unknown):Trouble|undefined=>error instanceof WorkspaceError&&error.code?FULL[error.code]:undefined;
+/** The server only has no room for it at the moment. */
+export const atLimit=(error:unknown)=>!!fullness(error);
 /** One question to the server: what is new there? With `send`, changes go along. */
 async function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
     // Many pieces on a fast line: "too many requests" only means "in a moment".
@@ -300,11 +302,13 @@ export class ArtifactSession {
         const full=fullness(error),trouble:Trouble=full?full:!answered(error)?'later':status===401?'signin':status===404?'gone':status===409?'changed':status!==403?'refused':
             meta.role==='editor'&&this.record.kind==='sheets'&&meta.protectedRanges?.length?'protected':'readonly';
         if(offer!==null&&['refused','protected','readonly','hour','full'].includes(trouble)&&meta.mode==='live'){
-            const wait=Math.min(LONGEST,(this.refusal?.wait??SOON/2)*2),now=Date.now(),again=now+(full?ROOM_AGAIN:SAME_AGAIN);
+            // A large picture would go over the line again each time, so the pauses get longer.
+            const wait=full?Math.min(SAME_AGAIN,atLimit(this.refusal?.error)?this.refusal!.wait*2:ROOM_AGAIN):Math.min(LONGEST,(this.refusal?.wait??SOON/2)*2),now=Date.now(),again=now+(full?wait:SAME_AGAIN);
             // Too much at once only becomes more with the next change.
             this.refusal={offer,trouble,error,wait,next:status===413||full?again:now+wait,again};
             turnedDown.set(this.record.key,{offer,until:again,full:!!full});
-        }else this.failures++;
+        }else if(full)return this.show();// Publishing: whoever pressed the button hears it, and presses again.
+        else this.failures++;
         // A lost question or two on a weak line is no news; the next one is on its way. So is a new sign-in.
         if(!['later','signin'].includes(trouble)||asked||this.failures>2)this.problem={trouble,error};
         this.show();

@@ -267,6 +267,34 @@ async fn a_shared_file_counts_whole_when_it_is_stored_whole() {
 }
 
 #[tokio::test]
+async fn a_change_that_is_refused_counts_nowhere() {
+    let s = Server::start().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let new = json!({"id": id, "kind": "document", "format": "markdown", "mode": "live", "update": document("A lesson.")});
+    fine(s.call("POST", "/workspace/artifacts", s.anna, new).await);
+    let change = async |letters: usize| {
+        let doc = Doc::new();
+        let text = doc.get_or_insert_text("body");
+        text.insert(&mut doc.transact_mut(), 0, &"a".repeat(letters));
+        let update = STANDARD.encode(doc.transact().encode_state_as_update_v1(&StateVector::default()));
+        s.call("POST", &format!("/workspace/artifacts/{id}/sync"), s.anna, json!({"update": update, "generation": 1})).await
+    };
+    // The next one is the change that stores the file whole.
+    for n in 0..31 {
+        assert_eq!(change(1).await.0, StatusCode::OK, "{n}");
+    }
+    s.state.document_budget.pass_an_hour_for_tests();
+    s.state.document_budget.write_for_tests(s.anna, DOCUMENTS_AN_HOUR - 10_000);
+    s.state.whole_document_budget.write_for_tests(s.anna, 2_000_000_000 - 1_000);
+    for _ in 0..5 {
+        refused(change(3_000).await, "too_much_written");
+    }
+    s.state.whole_document_budget.pass_an_hour_for_tests();
+    fine(change(3_000).await);
+    fine(change(3_000).await);
+}
+
+#[tokio::test]
 async fn signals_of_a_call_have_an_hour_of_their_own() {
     let s = Server::start().await;
     let voice = room(&s, "voice", ChannelKind::Voice).await;

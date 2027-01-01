@@ -266,6 +266,29 @@ describe('work a server refuses', () => {
 		expect(server.piles()).toBe(1);
 	});
 	for (const [status, code, trouble] of [[429, 'too_much_written', 'hour'], [507, 'server_full', 'full']] as const) {
+		test(`${code}: a frozen file that could not be published says so once, and waits for the next press`, async () => {
+			await shared();
+			server.freeze();
+			await clock.pass(3000);
+			type('a');
+			await clock.pass(3000);
+			Object.assign(server, { refuses: status, code });
+			await expect(session.sync(true)).rejects.toMatchObject({ code });
+			await clock.pass(MINUTE);
+			expect(state()).toMatchObject({ trouble: null, waiting: 'unpublished' });
+			expect(server.piles()).toBe(1);
+			server.refuses = 0;
+			await session.sync(true);
+			expect(onServer()).toEqual({ a: 'mine' });
+		});
+		test(`${code}: the pauses between two tries get longer`, async () => {
+			await shared();
+			Object.assign(server, { refuses: status, code });
+			type('a');
+			await clock.pass(30 * MINUTE);
+			expect(server.piles()).toBeGreaterThan(4);
+			expect(server.piles()).toBeLessThan(12);
+		});
 		test(`${code}: what others write still arrives, and the work goes out by itself when there is room`, async () => {
 			await shared();
 			Object.assign(server, { refuses: status, code });

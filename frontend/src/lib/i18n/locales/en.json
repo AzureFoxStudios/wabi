@@ -2098,7 +2098,7 @@
         "text": "Until it does, what you change stays on this device and nobody else sees it. Undoing your last steps may help."
       },
       "hour": {
-        "title": "You’ve changed a great deal in the last hour",
+        "title": "You’ve written a great deal in the last hour",
         "text": "Your newest changes wait on this device and go out by themselves in a while. You still see what the others write."
       },
       "full": {

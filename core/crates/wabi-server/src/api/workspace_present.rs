@@ -310,6 +310,11 @@ async fn store(
         )
         .await
 }
+/// A presentation is stored whole with each step. That leaves room on the disk for the database.
+async fn leave_room(state: &WorkspaceState, session: &Session) -> Result<()> {
+    let bytes = serialize(session)?.to_string().len();
+    Ok(crate::upload_limits::require_room(std::path::Path::new(&state.app.config.data_dir), bytes as u64).await?)
+}
 async fn load_current(
     state: &WorkspaceState,
     id: &str,
@@ -633,6 +638,9 @@ async fn control(
                 _ => return Err(bad("Unknown presentation action")),
             }
             session.sequence += 1;
+            if !session.ended {
+                leave_room(&state, &session).await?;
+            }
             store(&state, &row, &session, auth.user_id as u64).await?;
             if session.ended {
                 state.runtime.presentations.lock().await.remove(&session.id);
@@ -729,6 +737,7 @@ async fn question(
                 }
             }
             session.sequence += 1;
+            leave_room(&state, &session).await?;
             store(&state, &row, &session, auth.user_id as u64).await?;
             Ok(Json(response(&state, &session, auth.user_id, known.edition.as_deref()).await))
         })
