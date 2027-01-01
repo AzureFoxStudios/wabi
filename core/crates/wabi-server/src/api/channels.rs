@@ -994,11 +994,12 @@ async fn list_channel_reactions(
 ) -> Result<Json<Vec<serde_json::Value>>> {
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
-    let mut messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
-    messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+    let messages = state.wdb.latest_messages(&channel_id, 100, |message| {
+        (!crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)).then_some(message.message_id)
+    }).await?;
     let mut all_reactions = Vec::new();
-    for msg in &messages {
-        for r in state.wdb.list_reactions(&msg.message_id).await? { all_reactions.push(serde_json::json!(r)); }
+    for message_id in messages.iter().flatten() {
+        for r in state.wdb.list_reactions(message_id).await? { all_reactions.push(serde_json::json!(r)); }
     }
     Ok(Json(all_reactions))
 }

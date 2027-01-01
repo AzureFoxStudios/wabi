@@ -515,7 +515,19 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     let status_message = updates.status_message.clone().or(current.status_message);
     let has_user_patch = updates.username.is_some() || updates.color.is_some() || updates.profile_picture.is_some()
         || updates.username_font.is_some() || updates.bio.is_some() || updates.status_message.is_some();
+    let refuse = |error: crate::error::AppError, otherwise: &str| match error {
+        crate::error::AppError::TooMuch { code, message, .. } => {
+            let _ = socket.emit("profile-update-failed", &json!({
+                "code": code, "reason": message, "profileRequestId": request_id,
+            }));
+        }
+        _ => fail(otherwise),
+    };
     if has_user_patch {
+        if let Err(error) = crate::writing_limits::admit_profile(&state.app, db_user_id).await {
+            refuse(error, "failed to persist profile");
+            return;
+        }
         if updates.username.is_some() {
             state.app.sync_name_rule().await;
         }
@@ -530,9 +542,9 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         }
     }
     if let Some((_, serialized)) = &media_patch {
-        if let Err(error) = state.app.wdb.upsert_user_layout(db_user_id as u64, serialized).await {
+        if let Err(error) = crate::api::user::store_settings(&state.app, db_user_id, serialized).await {
             warn!("[sio] profile media save failed: {}", error);
-            fail(if has_user_patch {
+            refuse(error, if has_user_patch {
                 "profile fields were saved, but profile media could not be saved; retry the media change"
             } else { "failed to persist profile media" });
             return;
@@ -993,7 +1005,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
     drop(session);
 
     // How many messages a room opens with; the rest comes with `load-history`.
-    const SNAPSHOT: u64 = 50;
+    const SNAPSHOT: usize = 50;
     let mut has_more = false;
     let mut all: Vec<Value> = if is_live {
         let mut msgs = session_msgs;
@@ -1027,14 +1039,16 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         // Resolve author usernames so the client shows a real name (and a
         // `user-<dbId>` id it can look up in its cache) instead of a bare
         // numeric id + empty username that renders as "Unknown user".
-        let typed_msgs: Vec<_> = match state.app.wdb.list_messages_typed(&channel_id, SNAPSHOT + 1).await {
-            Ok(mut messages) => {
-                messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
-                // One more than is sent tells whether there is anything older.
-                if messages.len() as u64 > SNAPSHOT {
-                    messages.remove(0);
-                    has_more = true;
-                }
+        let page = async {
+            let (mut messages, mut more) = state.app.wdb.list_messages_within(&channel_id, MessagePageCursor::Latest, SNAPSHOT, PAGE_BYTES).await?;
+            let found = messages.len();
+            messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+            more = more && messages.len() == found && older_is_shown(&state, &channel_id, cutoff, &messages).await?;
+            wabidb::error::Result::Ok((messages, more))
+        };
+        let typed_msgs: Vec<_> = match page.await {
+            Ok((messages, more)) => {
+                has_more = more;
                 messages
             }
             Err(error) => {
@@ -1059,7 +1073,11 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             return;
         }
     };
+    if is_live {
+        all = crate::latest_messages::newest_to_send(all, PAGE_BYTES);
+    }
     attach_reactions(&state, &socket, &mut all).await;
+    answered(&socket, &all);
     let payload = json!({ "channelId": channel_id, "messages": all, "hasMore": has_more });
     if let Err(e) = socket.emit("channel-messages", &payload) {
         warn!("[sio] channel-messages failed: {}", e);
@@ -1087,6 +1105,8 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             .unwrap_or_default();
         drop(session);
         let Ok(msgs) = crate::message_content::views_since(&state.app, cutoff, &channel_id, msgs).await else { return; };
+        let msgs = crate::latest_messages::newest_to_send(msgs, PAGE_BYTES);
+        answered(&socket, &msgs);
         let snap = json!({ "channelId": channel_id.clone(), "messages": msgs });
         let _ = socket.emit("live-buffer-snapshot", &snap);
     }
