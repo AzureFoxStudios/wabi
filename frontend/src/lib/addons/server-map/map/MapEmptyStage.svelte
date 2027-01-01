@@ -40,4 +40,8 @@
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}
+	/* Here the names of the map makers reach across to this corner. */
+	@media (max-width: 1024px) {
+		.world-map-caption { inset-block-end: 44px; }
+	}
 </style>
