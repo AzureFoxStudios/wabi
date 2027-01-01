@@ -75,6 +75,8 @@
 	let tracker: ProjectCardQueue | null = null;
 	/** The visit whose names are being asked for: one round at a time. */
 	let askingFor: ProjectCardQueue | null | undefined;
+	/** Asked for meanwhile: somebody may have joined after the answer was made. */
+	let askAgain = false;
 	let batch: CardBatch | null = null;
 
 	$: visibleTasks = tasks.filter(task => !task.isArchived && task.status !== 'archived');
@@ -138,12 +140,17 @@
 	}
 	async function loadMembers(): Promise<void> {
 		const owner = tracker;
-		if (askingFor === owner) return;
+		if (askingFor === owner) { askAgain = true; return; }
 		askingFor = owner;
+		askAgain = false;
+		let people: ProjectMember[] | null = null;
 		try {
-			members = await readProjectPeople(server, channelId, () => currentVisit(owner)) ?? members;
+			people = await readProjectPeople(server, channelId, () => currentVisit(owner));
+			members = people ?? members;
 		} catch { /* The next look at the board asks again. */ }
-		if (askingFor === owner) askingFor = undefined;
+		if (askingFor !== owner) return;
+		askingFor = undefined;
+		if (people && askAgain) void loadMembers();
 	}
 	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. */
 	async function load(quiet = false): Promise<void> {
