@@ -21,7 +21,7 @@ Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value:
 	setItem: (key: string, value: string) => storage.set(key, value),
 	removeItem: (key: string) => storage.delete(key),
 } });
-mock.module('../src/lib/serverUrl', () => ({ getServerUrl: () => active, normalizeServerUrl: (value: string) => value.replace(/\/+$/, '') }));
+mock.module('../src/lib/serverUrl', () => ({ getServerUrl: () => active, goesToNobody: () => false, normalizeServerUrl: (value: string) => value.replace(/\/+$/, '') }));
 mock.module('../src/lib/authSession', () => ({
 	getAuthToken: (server = active) => sessions.get(server)?.token ?? null,
 	setAuthToken: (token: string | null, server = active) => { sessions.get(server)!.token = token; },
