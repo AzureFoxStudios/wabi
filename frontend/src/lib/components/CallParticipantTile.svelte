@@ -6,7 +6,7 @@
 	import { watchCameraFrames } from '$lib/cameraFrames';
 	import { inkFor } from '$lib/theme/identity';
 	import type { RenderTile } from '$lib/callRenderModel';
-	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
+	import { cameraShows, PICTURE_WORDS } from '$lib/callingVideoState';
 	import type { PictureTrouble } from '$lib/pictureTrouble';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
@@ -49,10 +49,7 @@
 		return watchCameraFrames(video, (next) => (still = next));
 	});
 
-	/** A picture that comes straight from the other computer does not care how the way through the server is, as long as it moves. */
-	const said = $derived(isDirect && !still ? null : trouble);
-	/** One picture now and then looks as if none came: that one stays. */
-	const blank = $derived(nothingToSee(said) || (still && (isDirect || said !== 'still')));
+	const { said, blank } = $derived(cameraShows(trouble, still, isDirect));
 
 	const pinWords = $derived(isPinned ? $_('call_tile.unpin_tile') : $_('call_tile.pin_tile'));
 </script>

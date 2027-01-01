@@ -6,7 +6,7 @@
 	 */
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
-	import type { RenderTile } from '$lib/callRenderModel';
+	import { comesStraight, type RenderTile } from '$lib/callRenderModel';
 	import type { CallLayoutTemplate } from '$lib/callLayoutManager';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { isMuted } from '$lib/calling';
@@ -51,8 +51,7 @@
 	};
 	/** Why this picture is not what it should be. */
 	const troubleOf = (tile: RenderTile) => $selectedPictureTrouble.get(keyOf(tile)) ?? null;
-	/** In a group a camera can come straight from the other computer as well, and that way has the first word. */
-	const isDirect = (tile: RenderTile) => Boolean($activeGroupCall) && tile.kind === 'video' && !tile.isLocal && !!tile.stream && tile.stream !== $selectedRemoteVideo.get(keyOf(tile));
+	const isDirect = (tile: RenderTile) => Boolean($activeGroupCall) && comesStraight(tile, $selectedRemoteVideo);
 	const mutedOf = (tile: RenderTile) => tile.kind !== 'screen' && Boolean(tile.isLocal ? $isMuted : tile.isMuted);
 </script>
 
