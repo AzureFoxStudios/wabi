@@ -3778,11 +3778,7 @@ export function cleanupAllConnections() {
 	}
 	clearActiveAudioCaptureSession();
 
-	const screenStream = get(localScreenStream);
-	if (screenStream) {
-		screenStream.getTracks().forEach(track => track.stop());
-		localScreenStream.set(null);
-	}
+	stopScreenShare(null);
 
 	// Close all peer connections
 	peerConnections.forEach((state) => {

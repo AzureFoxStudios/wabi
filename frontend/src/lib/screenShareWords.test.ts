@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { connect, liveTracks, lose, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import { connect, liveTracks, lose, pass, reconnect, settle, type FixtureSocket } from '../../test/callCoreFixture';
 import * as serverUrl from './serverUrl';
 import * as toast from './toast';
 
@@ -112,6 +112,10 @@ describe('before the picker: nobody chooses a screen that would go nowhere', () 
 			await calling.joinVoiceChannel(socket as never, 'room');
 			updateVoiceRestrictions('room', muted);
 		}, 'Staff muted you in this room.'],
+		'a room where only the owner and admins may speak': [async socket => {
+			answers(socket, 'voice-channel-join', (data) => socket.receive('voice-channel-admitted', { ...data, listeningOnly: true, listenOnlyReason: 'room', listenOnlySpeakers: 'admins' }));
+			await calling.joinVoiceChannel(socket as never, 'room');
+		}, 'This room is listen-only. The owner and admins can speak here.'],
 		'the Linux app, before the pictures have a way out of the room': [async socket => {
 			linuxApp();
 			for (const name of ['VideoEncoder', 'VideoDecoder', 'VideoFrame']) page[name] = class {};
@@ -238,7 +242,29 @@ describe('after the picker: a screen that is not shared says why', () => {
 			await press(socket);
 			expect([get(calling.isSharing), words()]).toEqual([true, []]);
 			lose(socket);
+			await settle();
 			expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([false, broke, 0]);
+		});
+
+		test(`the app lets go of a silent connection in ${where}: the shared screen ends and says so, once`, async () => {
+			const socket = await begin();
+			await press(socket);
+			replace(socket);
+			await settle();
+			expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([false, broke, 0]);
+			calling.stopScreenShare(socket as never);
+			await settle();
+			expect(words()).toEqual(broke);
+		});
+
+		test(`signing out while a screen is shared in ${where} is no broken line`, async () => {
+			const socket = await begin();
+			await press(socket);
+			// The app lets go of the connection first, and the calls end right after it.
+			replace(socket);
+			calling.cleanupAllConnections();
+			await settle();
+			expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([false, [], 0]);
 		});
 
 		test(`closing the picker in ${where} is an answer, also when the line broke meanwhile`, async () => {
@@ -252,17 +278,32 @@ describe('after the picker: a screen that is not shared says why', () => {
 		});
 	}
 
-	test('somebody who stops or hangs up hears nothing of the line, also when the app has just replaced its connection', async () => {
+	test('somebody who stops or hangs up hears nothing of a line that breaks right after it', async () => {
 		for (const end of [calling.stopScreenShare, calling.endCall]) {
 			// Taken from a voice room, so that hanging up leaves something behind.
 			const socket = await inPrivateCall(await inRoom());
 			await press(socket);
 			expect(get(calling.isSharing)).toBe(true);
-			replace(socket);
 			end(socket as never);
+			replace(socket);
+			await settle();
 			expect([get(calling.isSharing), words()]).toEqual([false, []]);
 			calling.cleanupAllConnections();
 		}
+	});
+
+	test('a picker from before the line broke, answered while another screen is shared, says nothing about that one', async () => {
+		let picked!: (screen: MediaStream) => void;
+		pick(() => new Promise(resolve => { picked = resolve; }));
+		const before = await inRoom(), old = press(before);
+		lose(before);
+		pick(own.screen);
+		const socket = await reconnect();
+		await press(socket);
+		expect(get(calling.isSharing)).toBe(true);
+		picked(await own.screen.call(navigator.mediaDevices));
+		expect(await old).toBeNull();
+		expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([true, [], 1]);
 	});
 
 	test('a screen that is taken back in the bar of the browser while the server is asked is not shared', async () => {

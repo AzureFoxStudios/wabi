@@ -30,6 +30,7 @@ import { groupMembership } from './groupAccess';
 import { getServerUrl } from './serverUrl';
 import { showToast } from './toast';
 import { requestScreenShareAdmission, ScreenShareRefused } from './screenShareAdmission';
+import { registerCallSocketOwner } from './callSocketLifecycle';
 import {
 	getConnectionKey,
 	queueIceCandidate as queuePendingIceCandidate,
@@ -94,6 +95,13 @@ const targetChannel = (owner: ShareOwner) => owner.scope.channelId ?? owner.scop
 /** The connection this share began on is gone, and the share with it. */
 const lineBroke = (owner: ShareOwner) => !owner.socket.connected || owner.socket.id !== owner.socketId;
 const ownerCurrent = (owner: ShareOwner) => shareOwner === owner && owner.scope.current() && !lineBroke(owner);
+/** While its line is down, a group call is not `current`, but the person is still in it. */
+const stillInCall = (owner: ShareOwner) => owner.scope.current() || (!!owner.scope.channelId && get(activeGroupCall)?.id === owner.scope.channelId);
+// The app itself lets go of a connection that was silent for too long. Then no listener of that connection hears of its end.
+registerCallSocketOwner({
+	disconnected: (socket) => { if (shareOwner?.socket === socket) stopOwnedShare(shareOwner, false, true); },
+	initialized: () => {}
+});
 function wireScope(scope: CallMediaScope) {
 	return { channelId: scope.channelId, membershipRevision: scope.channelId ? groupMembership.revision(scope.channelId) : undefined };
 }
@@ -132,9 +140,8 @@ function whyNotShared(owner: ShareOwner, givenUp: boolean, sending: boolean, err
 	const t = get(_), { name, message, status } = error as Partial<Error & { status: number }>;
 	// Closing the picker is an answer. A Mac that lets no browser see its screen gives the same name.
 	if (name === 'NotAllowedError' && !message?.includes('denied by system')) return '';
-	// While its line is down, a group call is not `current`, but the person is still in it.
-	const inGroup = !!owner.scope.channelId && get(activeGroupCall)?.id === owner.scope.channelId;
-	if (!owner.scope.current() && !inGroup) return '';
+	// Another screen may be shared by now, from a picker that was opened later: words about this one would be wrong.
+	if (!stillInCall(owner) || (givenUp && shareOwner)) return '';
 	if (lineBroke(owner)) return t('calls.share_line_broke');
 	if (givenUp) return '';
 	// LiveKit says 403 before our server is asked.
@@ -235,7 +242,8 @@ function stopOwnedShare(owner: ShareOwner, notify: boolean, lineGone = false): v
 	if (notify && stillAdmitted) owner.socket.emit('stop-screen-share', {
 		...wireScope(owner.scope), requestId: owner.id, targetUserId: owner.scope.peerUserId
 	});
-	else if (lineGone && shown && lineBroke(owner)) say(get(_)('calls.share_line_broke'));
+	// The calls hear that a connection goes before it is gone, and a sign-out goes the same way: a moment later it is clear which it was.
+	else if (lineGone && shown) queueMicrotask(() => { if (lineBroke(owner) && stillInCall(owner)) say(get(_)('calls.share_line_broke')); });
 	syncSpatialAudioGraph();
 }
 
