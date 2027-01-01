@@ -1,0 +1,132 @@
+import { describe, expect, test } from 'bun:test';
+import { askTemplate, blueprintFromDiscord, DiscordTemplateError, readTemplate, templateCode } from './communityFromDiscord';
+import en from './i18n/locales/en.json';
+
+const VIEW = 1 << 10, SEND = 1 << 11, CONNECT = 1 << 20, ALL = VIEW | SEND | CONNECT;
+const rule = (id: number, allow: number, deny: number) => ({ id, type: 0, allow_new: String(allow), deny_new: String(deny) });
+const hidden = (...open: number[]) => [rule(0, 0, VIEW), ...open.map((id) => rule(id, VIEW, 0))];
+let position = 0;
+const channel = (id: number, type: number, name: string, parent: number | null = null, rules: unknown[] = [], more = {}) =>
+	({ id, type, name, topic: null, position: position++, parent_id: parent, nsfw: false, permission_overwrites: rules, ...more });
+const role = (id: number, name: string, rights: number | string = 0) => ({ id, name, permissions_new: String(rights) });
+const answer = (channels: unknown[], roles: unknown[] = []) => ({ name: 'The Raft', serialized_source_guild: { name: 'x', roles: [role(0, '@everyone', ALL), ...roles], channels } });
+const move = (channels: unknown[], roles: unknown[] = [], options = {}) => blueprintFromDiscord(readTemplate(answer(channels, roles)), options);
+const why = (work: () => unknown) => { try { work(); return ''; } catch (error) { return (error as DiscordTemplateError).why; } };
+
+describe('the link of a template', () => {
+	test('every way Discord writes it, and nothing but the code is used', () => {
+		for (const link of ['https://discord.new/hgM48av5Q69A', 'discord.new/hgM48av5Q69A', 'https://discord.com/template/hgM48av5Q69A?x=1', ' hgM48av5Q69A ']) expect(templateCode(link)).toBe('hgM48av5Q69A');
+	});
+	test('an address with steps up cannot leave the place we ask', () => {
+		expect(templateCode('https://discord.new/../../users')).toBe('users');
+		expect(why(() => templateCode('https://discord.new/a%2F..%2Fusers'))).toBe('no_link');
+	});
+	test('an invitation is named, another address is refused', () => {
+		expect(why(() => templateCode('https://discord.gg/abcdef'))).toBe('invite');
+		expect(why(() => templateCode('https://discord.com/invite/abcdef'))).toBe('invite');
+		for (const link of ['https://evil.example/template/abc', 'https://discord.new/', 'hello there', '', 'https://discord.com.evil.example/template/abc']) expect(why(() => templateCode(link)), link).toBe('no_link');
+	});
+	test('one question, without a key, and what went wrong in words we have', async () => {
+		const asked: [string, RequestInit][] = [];
+		const ask = (status: number, body: unknown) => (async (url: string, init: RequestInit) => { asked.push([url, init]); return new Response(JSON.stringify(body), { status }); }) as unknown as typeof fetch;
+		expect((await askTemplate('discord.new/abc', ask(200, answer([channel(1, 0, 'a')])))).name).toBe('The Raft');
+		expect(asked[0][0]).toBe('https://discord.com/api/guilds/templates/abc');
+		expect(asked[0][1].credentials).toBe('omit');
+		const missed = (work: Promise<unknown>) => work.then(() => '', (error: DiscordTemplateError) => error.why);
+		expect(await missed(askTemplate('abc', ask(404, {})))).toBe('not_found');
+		expect(await missed(askTemplate('abc', ask(429, {})))).toBe('busy');
+		expect(await missed(askTemplate('abc', ask(500, {})))).toBe('no_answer');
+		expect(await missed(askTemplate('abc', ask(200, [])))).toBe('strange');
+		expect(await missed(askTemplate('abc', (async () => { throw new TypeError('offline'); }) as unknown as typeof fetch))).toBe('no_answer');
+		const words = en.community_setup as Record<string, string>;
+		for (const code of ['invite', 'no_link', 'not_found', 'busy', 'no_answer', 'strange']) expect(words[`discord_${code}`]).toBeTruthy();
+		for (const code of ['several_roles', 'shut_out', 'adults', 'power', 'some_wrote', 'now_writable', 'renamed', 'skipped']) expect(words[`discord_look_${code}`]).toContain('{names}');
+	});
+});
+
+describe('from a template to a plan', () => {
+	test('folders, kinds, topics and the order Discord shows', () => {
+		const { blueprint, look } = move([
+			channel(1, 4, 'Later', null, [], { position: 2 }), channel(2, 4, 'First', null, [], { position: 1 }),
+			channel(3, 2, 'Talk', 2, [], { position: 0 }), channel(4, 0, 'plans', 2, [], { position: 5, topic: 'What we\nbuild' }),
+			channel(5, 0, 'loose', null, [], { position: 9 }), channel(6, 5, 'news', 1), channel(7, 15, 'ideas', 1), channel(8, 13, 'stage', 1)
+		]);
+		expect(blueprint.name).toBe('The Raft');
+		const names = new Map(blueprint.rooms.map((room) => [room.key, room.name]));
+		expect(blueprint.rooms.map((room) => [room.kind, room.name, room.parent ? names.get(room.parent) : ''])).toEqual([
+			['text', 'loose', ''], ['folder', 'First', ''], ['text', 'plans', 'First'], ['voice', 'Talk', 'First'],
+			['folder', 'Later', ''], ['announcement', 'news', 'Later'], ['forum', 'ideas', 'Later'], ['voice', 'stage', 'Later']
+		]);
+		expect(blueprint.rooms[2].description).toBe('What we build');
+		// Members, never "everyone": guests without an account did not exist there.
+		expect(blueprint.rooms.every((room) => room.access?.who === 'members')).toBe(true);
+		expect(look).toEqual([]);
+	});
+
+	const crew = role(1, 'Crew'), captain = role(2, 'Captain'), mod = role(3, 'Mod', VIEW | (1 << 1)), admin = role(4, 'Boss', 1 << 3);
+
+	test('a closed channel stays closed: one role, several, only mods, only admins', () => {
+		const { blueprint, look } = move([
+			channel(1, 0, 'crew', null, hidden(1)), channel(2, 0, 'both', null, hidden(1, 2)), channel(3, 0, 'crew and mods', null, hidden(1, 3)),
+			channel(4, 0, 'mods', null, hidden(3)), channel(5, 0, 'admins', null, hidden())
+		], [crew, captain, mod, admin]);
+		expect(blueprint.rooms.map((room) => room.access)).toEqual([{ who: 'role', role: 'r1' }, { who: 'moderators' }, { who: 'role', role: 'r1' }, { who: 'moderators' }, { who: 'admins' }]);
+		expect(look.find(({ code }) => code === 'several_roles')?.names).toEqual(['both (Crew, Captain)']);
+		expect(look.find(({ code }) => code === 'power')?.names).toEqual(['Mod', 'Boss']);
+		// The role that opens something is seen by its holders and staff only.
+		expect(blueprint.roles.map((one) => [one.name, one.hidden, one.selfAssignable])).toEqual([['Crew', true, false], ['Captain', false, false], ['Mod', false, false], ['Boss', false, false]]);
+	});
+
+	test('the role everybody got when they came in opens rooms for members, and is not needed any more', () => {
+		const channels = [channel(1, 0, 'hall', null, hidden(1)), channel(2, 0, 'hall two', null, hidden(1, 2)), channel(3, 0, 'bridge', null, hidden(2))];
+		const before = move(channels, [crew, captain]);
+		expect(before.openers.map(({ name }) => name)).toEqual(['Crew', 'Captain']);
+		const after = move(channels, [crew, captain], { everybody: '1' });
+		expect(after.blueprint.rooms.map((room) => room.access)).toEqual([{ who: 'members' }, { who: 'members' }, { who: 'role', role: 'r2' }]);
+		expect(after.blueprint.roles.map((one) => one.name)).toEqual(['Captain']);
+		expect(after.openers).toEqual(before.openers);
+	});
+
+	test('a voice channel people see and may not enter stays shut', () => {
+		const { blueprint } = move([channel(1, 2, 'locked', null, [rule(0, 0, CONNECT), rule(1, CONNECT, 0)])], [crew]);
+		expect(blueprint.rooms[0].access).toEqual({ who: 'role', role: 'r1' });
+	});
+
+	test('read and not write is an announcement room; who else wrote there is named', () => {
+		const { blueprint, look } = move([
+			channel(1, 0, 'rules', null, [rule(0, 0, SEND)]), channel(2, 0, 'log', null, [rule(0, 0, SEND), rule(1, SEND, 0)]), channel(3, 15, 'answers', null, [rule(0, 0, SEND)]),
+			channel(4, 0, 'crew reads', null, [rule(0, 0, VIEW | SEND), rule(1, VIEW, 0)])
+		], [crew]);
+		expect(blueprint.rooms.map((room) => room.kind)).toEqual(['announcement', 'announcement', 'forum', 'announcement']);
+		expect(look.find(({ code }) => code === 'some_wrote')?.names).toEqual(['log']);
+		expect(look.find(({ code }) => code === 'now_writable')?.names).toEqual(['answers']);
+	});
+
+	test('in doubt closed: age-restricted rooms, and unknown kinds are left out and named', () => {
+		const { blueprint, look } = move([channel(1, 0, 'grown-ups', null, [], { nsfw: true }), channel(2, 99, 'future'), channel(3, 0, 'quiet', null, [rule(1, 0, VIEW)])], [role(1, 'Muted')]);
+		expect(blueprint.rooms.map((room) => [room.name, room.access?.who])).toEqual([['grown-ups', 'moderators'], ['quiet', 'members']]);
+		expect(look).toEqual([{ code: 'adults', names: ['grown-ups'] }, { code: 'skipped', names: ['future'] }, { code: 'shut_out', names: ['quiet'] }]);
+	});
+
+	test('names the server would refuse: taken, twice, too long, marks that turn a line', () => {
+		const { blueprint, look } = move([channel(1, 0, 'x'.repeat(100)), channel(2, 0, 'chat'), channel(3, 0, 'Chat'), channel(4, 2, 'chat'), channel(5, 0, 'a\u202eb')],
+			[crew, role(2, 'crew'), role(3, '')], { taken: ['Crew'] });
+		expect(blueprint.rooms.map((room) => room.name)).toEqual(['x'.repeat(80), 'chat', 'Chat 2', 'a b', 'chat']);
+		expect(blueprint.roles.map((one) => one.name)).toEqual(['Crew 2', 'crew 3', 'Role']);
+		expect(look.find(({ code }) => code === 'renamed')?.names).toContain('Crew → Crew 2');
+		const keys = [...blueprint.rooms, ...blueprint.roles].map((one) => one.key);
+		expect(new Set(keys).size).toBe(keys.length);
+		expect(keys.every((key) => /^[a-z0-9-]{1,40}$/.test(key))).toBe(true);
+	});
+
+	test('roles that open nothing can stay behind', () => {
+		const channels = [channel(1, 0, 'crew', null, hidden(1))];
+		expect(move(channels, [crew, role(2, 'Blue')]).idle).toEqual(['Blue']);
+		expect(move(channels, [crew, role(2, 'Blue')], { idle: false }).blueprint.roles.map((one) => one.name)).toEqual(['Crew']);
+	});
+
+	test('rights beyond 32 bits are read from the text, a server without its first role is refused', () => {
+		expect(move([channel(1, 0, 'a')], [role(1, 'Timer', '1099511627776')]).look).toEqual([{ code: 'power', names: ['Timer'] }]);
+		expect(why(() => readTemplate({ serialized_source_guild: { roles: [], channels: [channel(1, 0, 'a')] } }))).toBe('strange');
+	});
+});

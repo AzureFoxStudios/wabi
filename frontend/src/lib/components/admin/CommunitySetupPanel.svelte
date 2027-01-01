@@ -9,6 +9,9 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { applySetup, abandonSetup, previewSetup, resumeSetup, setupStatus, SetupError, type SetupPreview, type SetupRemark, type SetupStatus } from '$lib/api/communitySetup';
 	import { blueprintFromForm, blueprintPrompt, emptyForm, FORM_EXAMPLES, readBlueprintText, ROOM_KINDS, type Access, type Blueprint, type CommunityForm, type FormRoom } from '$lib/communityBlueprint';
+	import { askTemplate, blueprintFromDiscord, DiscordTemplateError, type DiscordTemplate, type FromDiscord } from '$lib/communityFromDiscord';
+	import { getAuthToken } from '$lib/authSession';
+	import { copyToClipboard } from '$lib/shareToChannel';
 	import { retentionTitle } from '$lib/privacy/privacyState';
 	import Notice from '../ui/Notice.svelte';
 
@@ -24,7 +27,7 @@
 	const uid = $props.id();
 	const roomKinds = ROOM_KINDS.filter((kind) => kind !== 'folder');
 
-	let way = $state<'form' | 'text'>('form');
+	let way = $state<'form' | 'text' | 'discord'>('form');
 	let form = $state<CommunityForm>(emptyForm());
 	let text = $state('');
 	let description = $state('');
@@ -38,6 +41,13 @@
 	let problems = $state.raw<SetupRemark[]>([]);
 	let built = $state.raw<{ rooms: number; roles: number } | null>(null);
 	let waiting = $state.raw<SetupStatus | null>(null);
+	/** Moving in from Discord: what it answered, kept while the owner tries the two choices. */
+	let link = $state('');
+	let template = $state.raw<DiscordTemplate | null>(null);
+	let moved = $state.raw<FromDiscord | null>(null);
+	let everybody = $state('');
+	let withIdle = $state(true);
+	let note = $state('');
 
 	const hasUnfinished = $derived(!!waiting && !waiting.working && (!!waiting.running || waiting.closedRooms > 0));
 
@@ -65,11 +75,36 @@
 		blueprint = { ...plan, roles: plan.roles ?? [] };
 		stale = false;
 	});
-	function lookAtForm() { void look(blueprintFromForm($state.snapshot(form) as CommunityForm)); }
+	function lookAtForm() { moved = null; void look(blueprintFromForm($state.snapshot(form) as CommunityForm)); }
 	function lookAtText() {
 		let plan: unknown;
 		try { plan = readBlueprintText(text); } catch { failure = $_('community_setup.not_json'); problems = []; return; }
+		moved = null;
 		void look(plan as Blueprint);
+	}
+	/** Names this server has: a second role called the same would be refused. */
+	async function roleNames(): Promise<string[]> {
+		const response = await fetch(`${server}/api/server-center/community-roles`, { headers: { Authorization: `Bearer ${getAuthToken(server) ?? ''}` }, credentials: 'include' });
+		const answer = response.ok ? await response.json() : null;
+		return Array.isArray(answer?.roles) ? answer.roles.map((role: { name?: unknown }) => String(role.name ?? '')) : [];
+	}
+	const lookAtDiscord = (fresh: boolean) => during('look', async () => {
+		built = null;
+		if (fresh || !template) {
+			template = null; moved = null; shown = null; blueprint = null; everybody = '';
+			try { template = await askTemplate(link); } catch (cause) {
+				failure = $_(`community_setup.discord_${cause instanceof DiscordTemplateError ? cause.why : 'strange'}`);
+				return;
+			}
+		}
+		moved = blueprintFromDiscord(template, { everybody, idle: withIdle, taken: await roleNames() });
+		blueprint = moved.blueprint;
+		shown = null;
+		shown = await previewSetup(server, moved.blueprint);
+		stale = false;
+	});
+	async function copyNote() {
+		try { await copyToClipboard(note); copied = true; } catch { failure = $_('community_setup.copy_failed'); }
 	}
 	async function openFile(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
@@ -93,7 +128,9 @@
 		if (!blueprint || !shown || stale) return;
 		try {
 			built = (await applySetup(server, $state.snapshot(blueprint) as Blueprint, shown.digest)).finished;
-			shown = null; blueprint = null;
+			note = moved ? $_('community_setup.discord_note', { values: { address: server || location.origin } }) : '';
+			copied = false;
+			shown = null; blueprint = null; template = null; moved = null;
 			onbuilt?.();
 		} finally { await refreshStatus(); }
 	});
@@ -131,10 +168,10 @@
 	const rows = $derived((shown?.rooms ?? []).filter((room) => inPlan.has(room.key)));
 
 	const KNOWN = new Set(['folder_name_shown', 'wider_than_folder', 'staff_post_only', 'anyone_can_take', 'holders_shown', 'role_opens_nothing', 'name_exists']);
+	const some = (names: string[], most = 5) => names.slice(0, most).join(', ') + (names.length > most ? ` … (+${names.length - most})` : '');
 	function words(remark: SetupRemark): string {
 		if (!KNOWN.has(remark.code) || !remark.names?.length) return remark.message;
-		const names = remark.names.slice(0, 5).join(', ') + (remark.names.length > 5 ? ` … (+${remark.names.length - 5})` : '');
-		return $_(`community_setup.warn_${remark.code}`, { values: { names } });
+		return $_(`community_setup.warn_${remark.code}`, { values: { names: some(remark.names) } });
 	}
 	const lines = (value: string) => value.split('\n');
 </script>
@@ -168,6 +205,10 @@
 		</Notice>
 	{/if}
 	{#if built}<Notice tone="info" title={$_('community_setup.built', { values: { rooms: built.rooms, roles: built.roles } })} text={$_('community_setup.built_next')} />{/if}
+	{#if built && note}
+		<label>{$_('community_setup.discord_note_label')}<textarea class="w-field" rows="3" bind:value={note} oninput={() => (copied = false)}></textarea><small>{$_('community_setup.discord_note_hint')}</small></label>
+		<button type="button" class="w-btn" onclick={copyNote}>{copied ? $_('community_setup.copied') : $_('community_setup.discord_note_copy')}</button>
+	{/if}
 	{#if failure}
 		<div class="refused" role="alert">
 			<p>{failure}</p>
@@ -179,6 +220,7 @@
 		<div class="ways" role="group" aria-label={$_('community_setup.ways')}>
 			<button type="button" class="w-btn" aria-pressed={way === 'form'} onclick={() => (way = 'form')}>{$_('community_setup.way_form')}</button>
 			<button type="button" class="w-btn" aria-pressed={way === 'text'} onclick={() => (way = 'text')}>{$_('community_setup.way_text')}</button>
+			<button type="button" class="w-btn" aria-pressed={way === 'discord'} onclick={() => (way = 'discord')}>{$_('community_setup.way_discord')}</button>
 		</div>
 
 		{#if way === 'form'}
@@ -202,6 +244,23 @@
 				<label>{$_('community_setup.circles_folder')}<input class="w-field" maxlength="80" bind:value={form.circlesFolder} /></label>
 				<button class="w-btn w-btn--primary" disabled={!!busy}>{busy === 'look' ? $_('community_setup.looking') : $_('community_setup.look')}</button>
 			</form>
+		{:else if way === 'discord'}
+			<form onsubmit={(event) => { event.preventDefault(); void lookAtDiscord(true); }}>
+				<label>{$_('community_setup.discord_link')}<input class="w-field" required inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://discord.new/…" bind:value={link} /><small>{$_('community_setup.discord_link_hint')}</small></label>
+				<p>{$_('community_setup.discord_what')}</p>
+				<button class="w-btn w-btn--primary" disabled={!!busy || !link.trim()}>{busy === 'look' ? $_('community_setup.looking') : $_('community_setup.look')}</button>
+			</form>
+			{#if moved && blueprint}
+				{#if moved.openers.length}
+					<label>{$_('community_setup.discord_everybody')}<select class="w-field" bind:value={everybody} onchange={() => lookAtDiscord(false)} disabled={!!busy}>
+						<option value="">{$_('community_setup.discord_everybody_none')}</option>
+						{#each moved.openers as role (role.id)}<option value={role.id}>{role.name}</option>{/each}
+					</select><small>{$_('community_setup.discord_everybody_hint')}</small></label>
+				{/if}
+				{#if moved.idle.length}
+					<label class="wait"><input type="checkbox" class="w-check" bind:checked={withIdle} onchange={() => lookAtDiscord(false)} disabled={!!busy} /><span>{$_('community_setup.discord_idle', { values: { count: moved.idle.length } })}<small>{some(moved.idle)}</small></span></label>
+				{/if}
+			{/if}
 		{:else}
 			<p>{$_('community_setup.ai_hint')}</p>
 			<label>{$_('community_setup.describe')}<textarea class="w-field" rows="3" bind:value={description} oninput={() => (copied = false)}></textarea></label>
@@ -216,6 +275,10 @@
 		<div class="preview">
 			<h4>{$_('community_setup.preview', { values: { name: shown.name } })}</h4>
 			<p>{$_('community_setup.counts', { values: { ...shown.counts, kept: shown.kept.rooms } })}</p>
+			{#if moved?.look.length}
+				<h5>{$_('community_setup.discord_look')}</h5>
+				<ul class="warnings">{#each moved.look as point (point.code)}<li>{$_(`community_setup.discord_look_${point.code}`, { values: { names: some(point.names, 30) } })}</li>{/each}</ul>
+			{/if}
 			{#if shown.warnings.length}<ul class="warnings">{#each shown.warnings as warning (warning.code)}<li>{words(warning)}</li>{/each}</ul>{/if}
 			<p class="staff">{$_('community_setup.staff_note')}</p>
 			<p class="kept"><strong>{retentionTitle(shown.retention, $_)}</strong> {$_('community_setup.retention_note', { values: { place: $_('rules_overview.home_admin_privacy') } })}</p>
@@ -248,7 +311,8 @@
 
 <style>
 	.community-setup { display: grid; gap: 12px; padding: 20px 0; border-top: var(--w-bw) solid var(--w-line); }
-	h3, h4 { margin: 0; color: var(--w-text); font: var(--w-t-subhead); }
+	h3, h4, h5 { margin: 0; color: var(--w-text); font: var(--w-t-subhead); }
+	h5 { font: var(--w-t-label); }
 	p, small, .examples span { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.is-part { padding: 0; border: 0; }
 	form, .preview { display: grid; gap: 12px; }

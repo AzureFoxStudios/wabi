@@ -1,0 +1,230 @@
+/**
+ * Moving in from Discord: the link of a server template becomes a community blueprint
+ * (`communityBlueprint.ts`), which the server checks, shows and builds like any other.
+ *
+ * The owner's own browser asks Discord once, without a key; Discord answers such a question for anybody
+ * who has the link. A template holds categories, channels, topics, roles and who may see what. It holds
+ * no message, no member and no emoji.
+ *
+ * Nothing opens further than it was: what Wabi cannot say the same way starts with moderators and is
+ * named to the owner. A right a role had over others is never taken along.
+ */
+import { BLUEPRINT_VERSION, type Access, type Blueprint, type BlueprintRoom, type RoomKind } from './communityBlueprint';
+
+export type DiscordMiss = 'invite' | 'no_link' | 'not_found' | 'busy' | 'no_answer' | 'strange';
+export class DiscordTemplateError extends Error {
+	constructor(readonly why: DiscordMiss) { super(why); }
+}
+
+const HOSTS = new Set(['discord.com', 'www.discord.com', 'ptb.discord.com', 'canary.discord.com', 'discordapp.com']);
+const CODE = /^[A-Za-z0-9-]{2,64}$/;
+
+/** The code in a pasted template link. Nothing else of the link is used. */
+export function templateCode(raw: string): string {
+	const text = raw.trim();
+	if (CODE.test(text)) return text;
+	let url: URL;
+	try { url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`); } catch { throw new DiscordTemplateError('no_link'); }
+	const host = url.hostname.toLowerCase(), path = url.pathname.split('/').filter(Boolean);
+	if (host === 'discord.gg' || (HOSTS.has(host) && path[0] === 'invite')) throw new DiscordTemplateError('invite');
+	const code = host === 'discord.new' ? path[0] : HOSTS.has(host) && path[0] === 'template' ? path[1] : '';
+	if (!code || !CODE.test(code)) throw new DiscordTemplateError('no_link');
+	return code;
+}
+
+interface DiscordRole { id: string; name: string; rights: bigint }
+interface DiscordChannel {
+	id: string;
+	type: number;
+	name: string;
+	topic: string;
+	position: number;
+	parent: string | null;
+	adults: boolean;
+	rules: Map<string, { allow: bigint; deny: bigint }>;
+}
+export interface DiscordTemplate { name: string; everyone: DiscordRole; roles: DiscordRole[]; channels: DiscordChannel[] }
+
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+const list = (value: unknown, most: number) => (Array.isArray(value) ? value.slice(0, most).map(record) : []);
+const id = (value: unknown) => (typeof value === 'number' || typeof value === 'string' ? String(value) : '');
+const words = (value: unknown) => (typeof value === 'string' ? value : '');
+/** Rights are longer than a number here holds, so Discord writes them as text beside the old field. */
+function rights(from: Record<string, unknown>, field: string): bigint {
+	const value = from[`${field}_new`] ?? from[field];
+	try { return BigInt(typeof value === 'string' || typeof value === 'number' ? value : 0); } catch { return 0n; }
+}
+
+/** What Discord answered, as far as it is needed. */
+export function readTemplate(value: unknown): DiscordTemplate {
+	const answer = record(value), guild = record(answer.serialized_source_guild);
+	const roles = list(guild.roles, 300).map((role) => ({ id: id(role.id), name: words(role.name), rights: rights(role, 'permissions') })).filter((role) => role.id);
+	const everyone = roles.find((role) => role.id === '0') ?? roles.find((role) => role.name === '@everyone');
+	const channels = list(guild.channels, 1000).map((channel) => ({
+		id: id(channel.id),
+		type: Number(channel.type),
+		name: words(channel.name),
+		topic: words(channel.topic),
+		position: Number(channel.position) || 0,
+		parent: channel.parent_id === null || channel.parent_id === undefined ? null : id(channel.parent_id),
+		adults: channel.nsfw === true,
+		rules: new Map(list(channel.permission_overwrites, 400).map((rule) => [id(rule.id), { allow: rights(rule, 'allow'), deny: rights(rule, 'deny') }]))
+	})).filter((channel) => channel.id);
+	// Without the role everybody has, nobody can say who may see what.
+	if (!everyone || !channels.length) throw new DiscordTemplateError('strange');
+	return { name: words(answer.name) || words(guild.name), everyone, roles: roles.filter((role) => role !== everyone), channels };
+}
+
+const PATIENCE = 20_000;
+/** One question to Discord. It learns the address of this browser and which template was asked for. */
+export async function askTemplate(link: string, ask: typeof fetch = fetch): Promise<DiscordTemplate> {
+	const code = templateCode(link);
+	let response: Response;
+	try {
+		response = await ask(`https://discord.com/api/guilds/templates/${code}`, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(PATIENCE) });
+	} catch { throw new DiscordTemplateError('no_answer'); }
+	if (response.status === 404) throw new DiscordTemplateError('not_found');
+	if (response.status === 429) throw new DiscordTemplateError('busy');
+	if (!response.ok) throw new DiscordTemplateError('no_answer');
+	let value: unknown;
+	try { value = await response.json(); } catch { throw new DiscordTemplateError('strange'); }
+	return readTemplate(value);
+}
+
+/* ---------------------------------------------------------------- who could do what */
+
+const KICK = 1n << 1n, BAN = 1n << 2n, ADMINISTRATOR = 1n << 3n, MANAGE_CHANNELS = 1n << 4n, MANAGE_SERVER = 1n << 5n;
+const VIEW = 1n << 10n, SEND = 1n << 11n, MANAGE_MESSAGES = 1n << 13n, CONNECT = 1n << 20n, MANAGE_ROLES = 1n << 28n, TIME_OUT = 1n << 40n;
+const POWER = KICK | BAN | ADMINISTRATOR | MANAGE_CHANNELS | MANAGE_SERVER | MANAGE_MESSAGES | MANAGE_ROLES | TIME_OUT;
+const VOICE = 2, CATEGORY = 4, STAGE = 13;
+const KINDS: Record<number, RoomKind> = { 0: 'text', [VOICE]: 'voice', [CATEGORY]: 'folder', 5: 'announcement', [STAGE]: 'voice', 15: 'forum', 16: 'forum' };
+
+/** As Discord works it out for somebody with this role and no other. */
+function may(template: DiscordTemplate, channel: DiscordChannel, role: DiscordRole | null, need: bigint): boolean {
+	let has = template.everyone.rights | (role?.rights ?? 0n);
+	if (has & ADMINISTRATOR) return true;
+	for (const who of [template.everyone, role]) {
+		const rule = who && channel.rules.get(who.id);
+		if (rule) has = (has & ~rule.deny) | rule.allow;
+	}
+	return (has & need) === need;
+}
+
+/* ---------------------------------------------------------------- the plan */
+
+/** Things the owner should look at, each with the rooms or roles it is about. */
+export interface DiscordRemark {
+	code: 'several_roles' | 'shut_out' | 'adults' | 'power' | 'some_wrote' | 'now_writable' | 'renamed' | 'skipped';
+	names: string[];
+}
+export interface FromDiscord {
+	blueprint: Blueprint;
+	look: DiscordRemark[];
+	/** Roles that opened something, to answer "which one did everybody have?". */
+	openers: { id: string; name: string }[];
+	/** Names of the roles that open no room in this plan: colours, games, pronouns. */
+	idle: string[];
+}
+
+/** The marks the server refuses in a name, and line breaks. */
+const plain = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/ {2,}/g, ' ').trim();
+const cut = (text: string, most: number) => [...text].slice(0, most).join('').trim();
+const same = (name: string) => name.split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+
+/** `name`, or the first of "name 2", "name 3" … that nobody has. */
+function free(name: string, most: number, taken: Set<string>): string {
+	let next = cut(name, most);
+	for (let n = 2; taken.has(same(next)); n++) next = `${cut(name, most - ` ${n}`.length)} ${n}`;
+	taken.add(same(next));
+	return next;
+}
+
+/**
+ * `everybody`: the role everybody had who was let in. What it opened is open to members here.
+ * `idle`: whether roles that open no room come along.
+ * `taken`: names of roles this server has already; a second role of that name would be refused.
+ */
+export function blueprintFromDiscord(template: DiscordTemplate, { everybody = '', idle = true, taken = [] as string[] } = {}): FromDiscord {
+	const found = new Map<DiscordRemark['code'], string[]>();
+	const say = (code: DiscordRemark['code'], name: string) => void found.set(code, [...(found.get(code) ?? []), name]);
+
+	const roleNames = new Set(taken.map(same)), names = new Map<string, string>();
+	for (const role of template.roles) {
+		const was = plain(role.name) || 'Role', name = free(was, 40, roleNames);
+		names.set(role.id, name);
+		if (name !== was) say('renamed', `${was} → ${name}`);
+		if (role.rights & POWER) say('power', name);
+	}
+	const key = (role: DiscordRole) => `r${template.roles.indexOf(role) + 1}`;
+	const ordinary = template.roles.filter((role) => !(role.rights & POWER));
+	const opened = new Set<DiscordRole>();
+	const common = template.roles.find((role) => role.id === everybody) ?? null;
+
+	const answer = (channel: DiscordChannel, name: string): Access => {
+		// Who sees a voice channel and may not enter it does not get in here either.
+		const need = channel.type === VOICE || channel.type === STAGE ? VIEW | CONNECT : VIEW;
+		const open = may(template, channel, null, need) || (common !== null && may(template, channel, common, need));
+		const inside = template.roles.filter((role) => may(template, channel, role, need));
+		if (!may(template, channel, null, need)) for (const role of inside) if (ordinary.includes(role)) opened.add(role);
+		if (channel.adults) { say('adults', name); return { who: 'moderators' }; }
+		if (open) {
+			if (ordinary.some((role) => role !== common && !inside.includes(role) && channel.rules.has(role.id))) say('shut_out', name);
+			return { who: 'members' };
+		}
+		const without = inside.filter((role) => ordinary.includes(role));
+		if (without.length === 1) return { who: 'role', role: key(without[0]) };
+		if (without.length) { say('several_roles', `${name} (${without.map((role) => names.get(role.id)).join(', ')})`); return { who: 'moderators' }; }
+		// Only those with power over others, or only admins.
+		return { who: inside.some((role) => !(role.rights & ADMINISTRATOR)) ? 'moderators' : 'admins' };
+	};
+	/** Whether somebody who opens the room here could also write in it there. */
+	const wrote = (channel: DiscordChannel, access: Access): boolean => {
+		if (access.who === 'moderators' || access.who === 'admins') return true;
+		if (access.who === 'role') return may(template, channel, template.roles[Number(access.role.slice(1)) - 1], SEND);
+		return may(template, channel, null, SEND) || (common !== null && may(template, channel, common, SEND));
+	};
+
+	const roomNames = new Map<string, Set<string>>();
+	const rooms: BlueprintRoom[] = [];
+	const add = (channel: DiscordChannel, folder: BlueprintRoom | null): BlueprintRoom | null => {
+		const was = plain(channel.name) || 'Room';
+		let kind: RoomKind | undefined = KINDS[channel.type];
+		if (!kind) { say('skipped', was); return null; }
+		const access = answer(channel, was);
+		if (kind === 'text' && !wrote(channel, access)) {
+			// Everybody reads and few write: that is an announcement room here.
+			kind = 'announcement';
+			if (ordinary.some((role) => role !== common && may(template, channel, role, VIEW | SEND))) say('some_wrote', was);
+		} else if (kind === 'forum' && !wrote(channel, access)) say('now_writable', was);
+		const place = `${folder?.key ?? ''}|${kind}`;
+		if (!roomNames.has(place)) roomNames.set(place, new Set());
+		const name = free(was, 80, roomNames.get(place)!);
+		if (name !== was) say('renamed', `${was} → ${name}`);
+		const description = cut(plain(channel.topic), 500);
+		const room: BlueprintRoom = { key: `d${rooms.length + 1}`, kind, name, ...(description ? { description } : {}), ...(folder ? { parent: folder.key } : {}), access };
+		rooms.push(room);
+		return room;
+	};
+
+	// As Discord draws it: first what stands in no category, then one category after the other; voice below the rest.
+	const categories = template.channels.filter((channel) => channel.type === CATEGORY).sort((a, b) => a.position - b.position);
+	const known = new Set(categories.map((channel) => channel.id));
+	const spoken = (channel: DiscordChannel) => Number(channel.type === VOICE || channel.type === STAGE);
+	const within = (parent: string | null) => template.channels.filter((channel) => channel.type !== CATEGORY && (known.has(channel.parent ?? '') ? channel.parent : null) === parent)
+		.sort((a, b) => spoken(a) - spoken(b) || a.position - b.position);
+	for (const channel of within(null)) add(channel, null);
+	for (const category of categories) {
+		const folder = add(category, null);
+		for (const channel of within(category.id)) add(channel, folder);
+	}
+
+	const used = new Set(rooms.flatMap((room) => (room.access?.who === 'role' ? [room.access.role] : [])));
+	const unused = template.roles.filter((role) => role !== common && !used.has(key(role)));
+	const roles = template.roles.filter((role) => used.has(key(role)) || (idle && unused.includes(role))).map((role) => ({ key: key(role), name: names.get(role.id)!, selfAssignable: false, hidden: used.has(key(role)) }));
+	return {
+		blueprint: { version: BLUEPRINT_VERSION, name: cut(plain(template.name), 80) || 'Discord', roles, rooms },
+		look: [...found].map(([code, about]) => ({ code, names: about })),
+		openers: [...opened].map((role) => ({ id: role.id, name: names.get(role.id)! })),
+		idle: unused.map((role) => names.get(role.id)!)
+	};
+}
