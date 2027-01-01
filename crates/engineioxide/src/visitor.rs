@@ -27,15 +27,20 @@ pub struct Account {
     connections: AtomicUsize,
     waiting: AtomicUsize,
     most_waiting: usize,
+    id: i64,
+    full: fn(i64),
 }
 
 impl Account {
-    /// `most_waiting`: so many bytes may wait to be sent. The connection that gets above that ends.
-    pub fn new(most_waiting: usize) -> Self {
+    /// `most_waiting`: so many bytes may wait to be sent. The connection that gets above that ends,
+    /// and `full` is called with the `id`.
+    pub fn new(most_waiting: usize, id: i64, full: fn(i64)) -> Self {
         Self {
             connections: AtomicUsize::new(0),
             waiting: AtomicUsize::new(0),
             most_waiting,
+            id,
+            full,
         }
     }
 
@@ -135,8 +140,9 @@ impl Queue {
         if let Some((account, mine)) = &mut *counted {
             *mine += bytes;
             let all = account.waiting.fetch_add(bytes, Ordering::Relaxed) + bytes;
-            if all > account.most_waiting {
+            if all > account.most_waiting && !self.over.is_cancelled() {
                 self.over.cancel();
+                (account.full)(account.id);
             }
         }
     }
@@ -244,7 +250,7 @@ mod tests {
 
     #[test]
     fn an_account_has_so_many_connections() {
-        let account = Arc::new(Account::new(100));
+        let account = Arc::new(Account::new(100, 1, |_| ()));
         let visitors: Vec<Visitor> = (0..3).map(|_| Visitor::default()).collect();
         assert!(visitors[0].sign_in(&account, 2) && visitors[1].sign_in(&account, 2));
         assert!(!visitors[2].sign_in(&account, 2));
@@ -259,7 +265,7 @@ mod tests {
 
     #[test]
     fn what_waits_is_counted_for_all_connections_of_an_account() {
-        let account = Arc::new(Account::new(100));
+        let account = Arc::new(Account::new(100, 1, |_| ()));
         let visitors = [Visitor::default(), Visitor::default()];
         let queues = visitors.clone().map(|visitor| Queue::new(Some(visitor)));
         queues[0].add(1_000);
@@ -284,7 +290,7 @@ mod tests {
 
     #[tokio::test]
     async fn bytes_count_until_they_are_sent_and_until_a_message_is_whole() {
-        let account = Arc::new(Account::new(100));
+        let account = Arc::new(Account::new(100, 1, |_| ()));
         let visitor = Visitor::default();
         assert!(visitor.sign_in(&account, 1));
         let queue = Arc::new(Queue::new(Some(visitor.clone())));
@@ -317,7 +323,7 @@ mod tests {
             far.write_all(&vec![1; BEFORE_SIGN_IN]).await.unwrap();
             line.read_exact(&mut vec![0; BEFORE_SIGN_IN]).await.unwrap();
             if signed_in {
-                visitor.sign_in(&Arc::new(Account::new(0)), 1);
+                visitor.sign_in(&Arc::new(Account::new(0, 1, |_| ())), 1);
             }
             far.write_all(&[1; 10]).await.unwrap();
             assert_eq!(line.read_exact(&mut [0; 10]).await.is_ok(), signed_in);

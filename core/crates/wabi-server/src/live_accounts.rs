@@ -27,14 +27,18 @@ impl LiveAccounts {
             return account;
         }
         accounts.retain(|_, account| account.strong_count() > 0);
-        let account = Arc::new(Account::new(WAITING_BYTES));
+        let account = Arc::new(Account::new(WAITING_BYTES, user, |user| crate::limit_log::reached("live messages that wait to be sent", Some(user))));
         accounts.insert(user, Arc::downgrade(&account));
         account
     }
 
     /// Somebody signed in on the connection that began with this request.
     pub fn sign_in(&self, user: i64, opened: &axum::http::request::Parts) -> bool {
-        opened.extensions.get::<Visitor>().is_none_or(|visitor| visitor.sign_in(&self.account(user), CONNECTIONS))
+        let room = opened.extensions.get::<Visitor>().is_none_or(|visitor| visitor.sign_in(&self.account(user), CONNECTIONS));
+        if !room {
+            crate::limit_log::reached("live connections", Some(user));
+        }
+        room
     }
 
     /// Tests only.

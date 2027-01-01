@@ -86,20 +86,24 @@ impl Words<'_> {
     }
 }
 
-/// What each account wrote in the last hour, in bytes.
-#[derive(Default)]
-pub struct WritingBudget(Mutex<HashMap<u64, VecDeque<(Instant, usize)>>>);
+/// What each account wrote in the last hour, in bytes. The name is for the log (`limit_log`).
+pub struct WritingBudget(&'static str, Mutex<HashMap<u64, VecDeque<(Instant, usize)>>>);
 
 impl WritingBudget {
+    pub fn named(name: &'static str) -> Self {
+        Self(name, Mutex::default())
+    }
+
     /// Check and count in one step, so many requests at once cannot share the rest.
     fn take(&self, account: u64, bytes: usize, most: usize, now: Instant) -> bool {
-        let mut accounts = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut accounts = self.1.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         accounts.retain(|_, writes| {
             writes.retain(|(at, _)| now.saturating_duration_since(*at) < HOUR);
             !writes.is_empty()
         });
         let writes = accounts.entry(account).or_default();
         if writes.iter().map(|(_, bytes)| bytes).sum::<usize>() + bytes > most {
+            crate::limit_log::reached(self.0, Some(account as i64));
             return false;
         }
         match writes.back_mut() {
@@ -113,7 +117,7 @@ impl WritingBudget {
     /// Tests only: everything counted so far is an hour older.
     #[doc(hidden)]
     pub fn pass_an_hour_for_tests(&self) {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
+        self.1.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
     }
 
     /// Tests only: this account wrote so much already.
@@ -319,7 +323,7 @@ mod tests {
 
     #[test]
     fn an_hour_holds_so_much_for_each_account() {
-        let budget = WritingBudget::default();
+        let budget = WritingBudget::named("a test");
         let start = Instant::now();
         for _ in 0..BYTES_AN_HOUR / LEAST_BYTES {
             assert!(budget.take(1, LEAST_BYTES, BYTES_AN_HOUR, start));

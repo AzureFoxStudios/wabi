@@ -75,6 +75,7 @@ impl UnsentAnswers {
                     if left.takes() > 0 {
                         sum -= left.takes();
                         *left = State::CutOff;
+                        crate::limit_log::reached("answers that wait to be sent", Some(account));
                     }
                 }
             }

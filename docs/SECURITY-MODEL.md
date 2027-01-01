@@ -1023,6 +1023,9 @@ Built 25 December 2026, live since 26 December. Without these limits one account
 - The limits hold for new words. A longer message or page from before stays readable, and can be deleted and made
   shorter. A long page can be edited as long as it does not grow.
 - The hour is counted in memory, so a restart begins it again. Bots count here as well as in [their own limits](#3-authorization-model--who-is-admin).
+- Whoever reaches one of the limits for writing, files, connections or answers is in the server's log, once an hour:
+  `limit reached: messages and keys in an hour (account 12)`. If that happens to people who do nothing unusual, the limit is
+  too low. What ends before somebody signs in is not in it, and neither is a shorter page of messages.
 - A report about a message of somebody whom staff time out or ban stays open until staff close it, and so counts.
 - The rules and reports are answered from memory. A `server_center.json` that is changed by hand is still read
   again, and a damaged one still stops messages.
