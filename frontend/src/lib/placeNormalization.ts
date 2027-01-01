@@ -99,7 +99,8 @@ export function normalizePoiRecord(raw: unknown): PlacePoiRecord | null {
 		layerId: safeString(record.layerId) || null,
 		description: safeString(record.description),
 		renderMode: normalizePoiRenderMode(record.renderMode),
-		themePreset: normalizePoiThemePreset(record.themePreset),
+		// Without a look of its own it follows its place.
+		themePreset: normalizePoiThemePreset(record.themePreset) === record.themePreset ? record.themePreset : null,
 		iconPreset: normalizePoiIconPreset(record.iconPreset),
 		iconGlyph: safeString(record.iconGlyph),
 		iconColor: safeString(record.iconColor)

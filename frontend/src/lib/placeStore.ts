@@ -60,6 +60,7 @@ export async function loadPlaceRegistry(force = false): Promise<PlaceRecord[]> {
 			// Optional endpoint already known to be missing — silent fallback.
 			placeRegistry.set([]);
 			placeRegistryLoaded.set(false);
+			placeRegistryLoading.set(false);
 			return [];
 		}
 
@@ -102,6 +103,8 @@ export async function loadPlaceRegistry(force = false): Promise<PlaceRecord[]> {
 			console.warn('[Places] Failed to load registry:', error);
 			placeRegistry.set([]);
 			placeRegistryLoaded.set(false);
+			// Whoever asks next asks the server again.
+			loadPromise = null;
 			return [];
 		} finally {
 			if (isCurrent()) placeRegistryLoading.set(false);

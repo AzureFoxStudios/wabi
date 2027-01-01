@@ -22,8 +22,6 @@ test('every place with a frame of another site asks first', async () => {
 	}
 	expect(places.sort()).toEqual([
 		// Shows a file it fetched itself, from this app's own address. No screen opens it now.
-		'lib/components/LoreChannel.svelte',
-		// No screen opens it: the map in use draws itself.
-		'lib/components/map/MapViewportDetails.svelte'
+		'lib/components/LoreChannel.svelte'
 	]);
 });

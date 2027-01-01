@@ -22,6 +22,7 @@
 		setMapPoiDisplayPreference
 	} from '$lib/mapDisplayPreferences';
 	import {
+		buildDraftValidationIssues,
 		createEmptyPlaceDraft,
 		createEmptyMapLayerDraft,
 		createEmptyPoiDraft,
@@ -38,7 +39,6 @@
 	} from '$lib/placeRegistry';
 	import {
 		buildDraftPreview,
-		buildDraftValidationIssues,
 		clampNormalized,
 		formatMapPlaceMeta,
 		normalizeKey,
@@ -556,9 +556,9 @@
 		if (!canManagePlaces) return;
 		if (editorMode === 'view') {
 			if (activePlace) {
-				beginEditingCurrentPlace();
+				await beginEditingCurrentPlace();
 			} else {
-				beginNewPlace();
+				await beginNewPlace();
 			}
 		}
 		if (editorMode === 'view') return;
@@ -574,9 +574,9 @@
 		if (!canManagePlaces) return;
 		if (editorMode === 'view') {
 			if (activePlace) {
-				beginEditingCurrentPlace();
+				await beginEditingCurrentPlace();
 			} else {
-				beginNewPlace();
+				await beginNewPlace();
 			}
 		}
 		if (editorMode === 'view') return;

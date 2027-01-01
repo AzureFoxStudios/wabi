@@ -41,7 +41,6 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/callBackgroundSupport.ts: media session', why: 'It names the call and has no picture.' },
 	{ where: 'lib/components/GlanceHost.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/LinkPreview.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
-	{ where: 'lib/components/map/MapViewportDetails.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/ModelViewportTab.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/plugins/SpotifyControlsEmbed.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/plugins/YouTubeWatchEmbed.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },

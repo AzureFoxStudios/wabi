@@ -104,7 +104,7 @@ export async function openMapPanel(
 ): Promise<PlaceRecord | null> {
 	const focusOptions = stripSurfaceOption(options);
 	const nextPlace = await ensureMapFocus(placeId);
-	if (placeId || hasExplicitFocusOptions(focusOptions)) {
+	if (placeId || hasExplicitFocusOptions(options)) {
 		applyMapFocusContext(nextPlace?.id || null, focusOptions);
 	}
 	layoutStore.showMapTab();
@@ -117,7 +117,7 @@ export async function openFullMapTab(
 ): Promise<PlaceRecord | null> {
 	const focusOptions = stripSurfaceOption(options);
 	const nextPlace = await ensureMapFocus(placeId);
-	if (placeId || hasExplicitFocusOptions(focusOptions)) {
+	if (placeId || hasExplicitFocusOptions(options)) {
 		applyMapFocusContext(nextPlace?.id || null, focusOptions);
 	}
 	mobileTabQueue.openAddonTab(MAP_ADDON_ID);
