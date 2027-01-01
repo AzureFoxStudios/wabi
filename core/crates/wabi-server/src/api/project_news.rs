@@ -347,7 +347,10 @@ fn has_signs(part: &str) -> bool {
 
 /// Not the marks that end something hidden in the same line, as in `||it||` above a block of code.
 fn begins_hidden(body: &str, at: usize) -> bool {
-    let line = NO_MARKS.replace_all(&body[body[..at].rfind('\n').map_or(0, |end| end + 1)..at], "");
+    // Between two prices there can be real marks: what holds any stays, and counts as a sign.
+    let line = NO_MARKS.replace_all(&body[body[..at].rfind('\n').map_or(0, |end| end + 1)..at], |part: &Captures| {
+        if part[0].contains("||") { part[0].to_owned() } else { String::new() }
+    });
     has_signs(&line) || line.matches("||").count() % 2 == 0
 }
 
@@ -423,7 +426,7 @@ mod tests {
             "||```\ntwo || 1```||\nlater", "||```\ntwo\nmore||\n\nafter", "||```\ntwo\n||```\nafter", "||see\u{a0}`two`||", "`a` ||`two` || b||",
             "It`s `a || b` that counts, not ||two||", "||one|| `a || b` ||two|| `c || d`", "||````\n```\na || 1\ntwo\n```\n````||",
             "<span class=\"spoiler\">two <span>two</span> two</span> a", "<SPAN class=spoiler>two",
-            "<span title=\"a > b < c\" class=\"spoiler\">two</span>", "`a || b` ||```\ntwo\n```||",
+            "<span title=\"a > b < c\" class=\"spoiler\">two</span>", "`a || b` ||```\ntwo\n```||", "||It was $5|| and $6 ||```\ntwo\n```||",
         ] {
             assert!(!hide_spoilers(text).contains("two"), "{text:?} {:?}", hide_spoilers(text));
             assert!(!cover_spoilers(text).contains("two"), "{text:?}");
