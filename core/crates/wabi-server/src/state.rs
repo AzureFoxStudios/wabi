@@ -748,6 +748,12 @@ impl AppState {
                  wabidb/before-sqlite; a note there says for how long."
             );
         }
+        // Changes were lost in the move, and one of them can have been a new password or a
+        // stolen device. So everybody signs in again, as after a restore (further down).
+        if wdb.engine().must_sign_everybody_out()? {
+            crate::instance_archive::write_sign_out_marker(data_dir)?;
+            wdb.engine().sign_out_is_noted().await?;
+        }
         wdb.set_clock_floor({
             let hidden = conversation_hidden.clone();
             Box::new(move |channel_id| hidden.first_free_micros(channel_id))

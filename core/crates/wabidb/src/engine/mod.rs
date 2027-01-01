@@ -488,6 +488,18 @@ impl WabiDbEngine {
         tokio::task::spawn_blocking(move || import::forget(&engine.data_dir, engine.projection_state())).await?
     }
 
+    /// Whether everybody has to be signed out, because changes were lost when the data of an
+    /// older version came over. One of them can have been a new password. It says so until
+    /// [`Self::sign_out_is_noted`].
+    pub fn must_sign_everybody_out(&self) -> Result<bool> {
+        import::must_sign_out(self.projection_state())
+    }
+
+    /// From now on something else remembers it. See [`Self::must_sign_everybody_out`].
+    pub async fn sign_out_is_noted(&self) -> Result<()> {
+        self.change_tables(|state| state.write(import::note_sign_out)).await
+    }
+
     #[cfg(test)]
     pub(crate) fn look_at_pages_now(&self) {
         self.database.look_at_pages_now();

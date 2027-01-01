@@ -122,7 +122,7 @@ fn messages_and_rooms(database: &Path, target: &Path, newest: u64) -> Result<()>
                 "INSERT INTO main.{table} ({columns}) SELECT {columns} FROM here.{table} ORDER BY key"
             ))?;
         }
-        let (layout, generation) = read_model::LAYOUT;
+        let (layout, generation) = (read_model::LAYOUT, *read_model::GENERATIONS.end());
         sql.execute(
             "INSERT INTO read_model_meta (id, schema_version, generation) VALUES (0, ?1, ?2)",
             [layout, generation],
