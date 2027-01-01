@@ -15,7 +15,7 @@ const DAY: i64 = 24 * HOUR;
 
 /// The ids of what is knocked for at this time.
 async fn look(state: &AppState, now: i64) -> Vec<String> {
-    meeting_knocks::look(state, now).await.into_iter().map(|meeting| meeting.meeting_id).collect()
+    meeting_knocks::look(state, now).await.into_iter().map(|meeting| meeting.record.meeting_id).collect()
 }
 
 fn now() -> i64 {
