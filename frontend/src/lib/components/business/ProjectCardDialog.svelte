@@ -10,6 +10,7 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { _, dateLocale } from '$lib/i18n';
+	import { opensWhen } from '$lib/actions/opensWhen';
 	import { confirmAction } from '$lib/confirm';
 	import type { KanbanColumn, TodoStatus } from '$lib/business/types';
 	import { laneLabel, priorityMark } from '$lib/business/plannerBoard';
@@ -357,7 +358,7 @@
 					</button>
 				</div>
 				<p role="status" class="help">{failed ? $_('spb.handoff_failed') : copied === handoff ? $_('spb.handoff_copied') : ''}</p>
-				<details open={failed}>
+				<details use:opensWhen={failed}>
 					<summary class="w-disclosure"><Icon name="chevRight" size={16} />{$_('spb.preview_handoff')}</summary>
 					<textarea bind:this={preview} class="w-field" aria-label={$_('spb.preview_handoff')} rows="8" readonly value={handoff}></textarea>
 				</details>
