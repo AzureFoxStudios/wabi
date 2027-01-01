@@ -427,6 +427,20 @@ describe('after the picker: a screen that is not shared says why', () => {
 		expect(get(brokenShare)).toBe('again');
 	});
 
+	test('nor in the window of another call, where the key would share it into this one', async () => {
+		const first = await inRoom();
+		await press(first);
+		lose(first);
+		await calling.joinVoiceChannel(await comesBack() as never, 'another', { listenOnly: true });
+		for (const [room, offer] of [['another', 'broken'], ['room', 'again']] as const) {
+			calling.toggleChannelCallPanelFor(room);
+			expect(get(brokenShare)).toBe(offer);
+		}
+		calling.toggleChannelCallPanelFor('another');
+		calling.dismissChannelCallPanel(); // what is left of the window is about the call they speak in
+		expect(get(brokenShare)).toBe('again');
+	});
+
 	test('a screen that is taken back in the bar of the browser while the server is asked is not shared', async () => {
 		const socket = await inRoom();
 		silent(socket);

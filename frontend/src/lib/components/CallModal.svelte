@@ -199,8 +199,10 @@
 	// flag is false (listen-only joins never set it).
 	$: callSurfaceLive = $isInCall || hasChannelStage;
 	// The docked bar is the minimized DM / group call. A minimized channel call (or a listen-only
-	// room, which never sets isInCall) lives in the sidebar's voice status and the Calls panel.
-	$: showDockedBar = $isInCall && callViewportMode === 'docked' && $callMode !== 'channel';
+	// room, which never sets isInCall) lives in the sidebar's voice status and the Calls panel. While
+	// a call out of a voice room still rings there is only that room, and the call has its own box.
+	$: showDockedBar = $isInCall && callViewportMode === 'docked' && $callMode !== 'channel' && !hasChannelStage;
+	$: ownCallRuns = [...$callSessions.values()].some(({ kind }) => kind !== 'channel');
 	$: showCallShell = callSurfaceLive && callViewportMode !== 'docked';
 	// Resolve the real channel name — joinVoiceChannel stores the raw id in
 	// activeVoiceChannel, so look the display name up in the channel list.
@@ -486,7 +488,7 @@
 
 	// Auto-dock when the user navigates away from the voice channel to a text channel
 	$: {
-		if (wasChannelPanelOpen && !$channelCallPanelOpen && callSurfaceLive && callViewportMode !== 'docked') {
+		if (wasChannelPanelOpen && !$channelCallPanelOpen && callViewportMode !== 'docked') {
 			callViewportMode = 'docked';
 		}
 		wasChannelPanelOpen = $channelCallPanelOpen;
@@ -1404,7 +1406,7 @@
 	</div>
 {/if}
 
-{#if $outgoingCall && !$isInCall}
+{#if $outgoingCall && !ownCallRuns}
 	<OutgoingCallModal
 		caller={$outgoingCall}
 		groupCallRingingTargets={$groupCallRingingTargets}

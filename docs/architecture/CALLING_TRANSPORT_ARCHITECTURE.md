@@ -1081,7 +1081,14 @@ The embedded channel panel has independent **view** and **transmit** targets.
 Second-click toggles the viewed session without focusing its microphone. Hang up
 leaves the displayed session, including cancellation of retained voice/group
 intent while offline; closing the panel leaves the call running. A stale ended
-panel target falls back to the displayed live session for toggle behavior.
+panel target falls back to the displayed live session for toggle behavior. What was
+viewed is forgotten when the panel closes or a direct or group call begins: the bar at
+the bottom, and its Leave, stand for the call this person speaks in.
+
+Between the end of one Socket.IO object and the next one the app has none at all, for a
+second or more. Leave, hang up, cancel and decline work there too: the media go at once,
+and what the other side of a direct call has to hear waits for the next connection of
+the same account on the same server (`sayItIsOver`).
 Roster camera/screen badges use session-indexed feeds, never a global union by
 account: one person can send different media to different calls. `/__call_panel`
 mounts the production panel and roster to verify these boundaries, including

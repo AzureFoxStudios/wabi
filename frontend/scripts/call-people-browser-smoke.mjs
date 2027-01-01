@@ -99,7 +99,7 @@ try {
 		});
 		await steady(ann, ann);
 	});
-	await step('a call taken from the room has the camera for itself: the room does not see it, and it goes off with the call', async () => {
+	await step('a call out of the room: Cancel is there while it rings, its bar and its Leave are about it, and it has the camera for itself', async () => {
 		// In a room somebody with a picture stands there twice, once with their name only.
 		const roomSees = (wanted, why) => until(`bob ${wanted ? 'sees' : 'does not see'} ann's camera in the room, ${why}`, async () => {
 			const { people } = await bob.screen(), pictures = people.filter((shown) => shown.name === ann.name && 'moves' in shown);
@@ -109,11 +109,15 @@ try {
 			const what = video ? 'a video call' : 'a call without pictures';
 			await ann.camera();
 			await roomSees(true, `before ${what}`);
-			await ann.ring(cat, video); await cat.answer();
+			await ann.ring(cat, video);
+			await ann.incoming.getByRole('button', { name: 'Cancel' }).waitFor();
+			await cat.answer();
 			await cat.sees(ann, { sound: true, camera: video ? 'moving' : 'none' }, `in ${what}`);
+			await ann.page.locator('.call-head__title, .docked-channel').filter({ hasText: `Call with ${cat.name}` }).waitFor(); // and not the room, whose window she looked at before
 			await roomSees(false, `while ann is in ${what}`);
-			await ann.hangUp(); await lab.ended(cat);
-			assert.equal((await ann.state()).videoOff, true, `the camera is on after ${what}`);
+			await ann.page.locator('.docked-leave, .call-dock [data-call-leave]').click(); await lab.ended(cat);
+			const { videoOff, inCall, mode } = await ann.state();
+			assert.deepEqual({ videoOff, inCall, mode }, { videoOff: true, inCall: true, mode: 'channel' }, `after ${what} the camera is off and the room goes on`);
 			await roomSees(false, `after ${what}`);
 		}
 	}, { fresh: false });

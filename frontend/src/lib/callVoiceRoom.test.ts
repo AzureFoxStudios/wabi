@@ -3,8 +3,10 @@ import { get } from 'svelte/store';
 import { FixturePeer, FixtureTrack, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, tracks, type FixtureSocket } from '../../test/callCoreFixture';
 
 const calling = await import('./calling_impl_core');
+const { brokenShare } = await import('./callingScreenShare');
 const { groupMembership } = await import('./groupAccess');
-const { disconnectWabidbCall } = await import('./callingWabidb');
+const { disconnectWabidbCall, serverWay } = await import('./callingWabidb');
+const { callSessionManager } = await import('./callSessionManager');
 
 afterEach(async () => {
 	jest.useRealTimers();
@@ -126,6 +128,29 @@ describe('a call taken from a voice room', () => {
 		calling.endCall(socket as never);
 		expect(shown()).toEqual(['user-3']);
 		track.stop();
+	});
+
+	test('a group call that nobody takes is over with the last no, and one that somebody took goes on', async () => {
+		const socket = await room();
+		const no = (stableUserId: string) => calling.handleGroupCallInviteCleared({ channelId: 'group', stableUserId });
+		const now = () => ({ rings: get(calling.outgoingCall)?.status, calls: callSessionManager.list().map(({ id }) => id) });
+		const call = async () => {
+			const starting = calling.startGroupCall(socket as never, 'group', 'Group', false, { invitees: ['user-2', 'user-3'].map(stableUserId => ({ stableUserId, username: stableUserId })) });
+			await settle();
+			socket.receive('group-call-started', { ...socket.all('call-initiate').at(-1), established: false });
+			await starting;
+		};
+		await call();
+		no('user-2');
+		expect(now()).toEqual({ rings: 'ringing', calls: ['room'] });
+		no('user-3');
+		expect(now()).toEqual({ rings: undefined, calls: ['room'] });
+		expect(await heardIn(socket)).toEqual(['channel:room']);
+
+		await call();
+		await calling.handleGroupCallParticipantJoined(socket as never, { channelId: 'group', userId: 'user-2', username: 'Ann', stableUserId: 'user-2' });
+		no('user-3');
+		expect(now()).toEqual({ rings: undefined, calls: ['room', 'group'] });
 	});
 
 	test('a group call whose camera is unplugged while nothing is connected: it is off, and the button says so', async () => {

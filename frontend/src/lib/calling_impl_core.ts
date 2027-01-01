@@ -588,7 +588,8 @@ export function revokeGroupCall(channelId: string): void {
 	outgoingRingDeadline.clear(`group:${channelId}`);
 	cancelChannelScreenShare(channelId);
 	const run = groupCallRun?.channelId === channelId ? groupCallRun : null;
-	const ownsView = get(activeGroupCall)?.id === channelId || get(outgoingCall)?.channelId === channelId;
+	const tookWindow = get(activeGroupCall)?.id === channelId; // not yet while the microphone or the server is still being asked
+	const ownsView = tookWindow || get(outgoingCall)?.channelId === channelId;
 	if (run) {
 		groupCallRun = null;
 		run.socket.off('disconnect', run.disconnected);
@@ -628,6 +629,7 @@ export function revokeGroupCall(channelId: string): void {
 		callMode.set('channel');
 		isInCall.set(Boolean(activeVoiceChannelId || get(listeningVoiceChannels).length || callSessionManager.list().length));
 		connectionState.set(callSessionManager.list().some(s => s.lifecycle === 'connected') ? 'connected' : 'connecting');
+		if (tookWindow) giveWindowBack();
 	}
 	syncSpatialAudioGraph();
 	if (!get(activeCallSessionId)) giveMicrophoneBack();
@@ -1513,15 +1515,6 @@ function teardownCallSessionOnly(): void {
 	outgoingCall.set(null);
 	incomingCall.set(null);
 	groupCallRingingTargets.set([]);
-	// Auto-dissolve applies to the call that ended; a surviving voice-channel
-	// session inherits focus from the manager, so the panel comes back for it if
-	// it was open there before — unless the user explicitly dismissed the shell
-	// during this call.
-	const survivingChannelSession = activeVoiceChannelId
-		? callSessionManager.get(activeVoiceChannelId)
-		: null;
-	const reopenForSurvivor = roomPanelWasOpen && !callPanelDismissedByUser && Boolean(survivingChannelSession);
-	channelCallPanelOpen.set(false);
 
 	if (peerConnections.size === 0) {
 		connectionState.set('idle');
@@ -1536,9 +1529,7 @@ function teardownCallSessionOnly(): void {
 	// alive so listen-only voice keeps working, and transmit re-enables.
 	callMode.set('channel');
 	isInCall.set(true);
-	if (reopenForSurvivor) {
-		channelCallPanelOpen.set(true);
-	}
+	giveWindowBack();
 	syncSpatialAudioGraph();
 	giveMicrophoneBack();
 }
@@ -2572,7 +2563,7 @@ export async function startCall(
 		if (overtaken) throw new Error('A call is already active or ringing');
 
 		callMode.set('direct');
-		autoOpenChannelCallPanel(isVideoCall, false);
+		autoOpenChannelCallPanel({ pictures: isVideoCall, answered: false });
 		// Keep an active primary voice channel as a listen-only backdrop
 		// (TeamSpeak style) instead of tearing it down.
 		if (!activeVoiceChannelId) {
@@ -2685,7 +2676,7 @@ async function enterEstablishedGroupCall(
 	if (!alreadyInSameGroupCall) {
 		isInCall.set(true);
 		callMode.set('group');
-		autoOpenChannelCallPanel(options.run.pictures);
+		autoOpenChannelCallPanel({ pictures: options.run.pictures, answered: true });
 		// Keep an active primary voice channel as a listen-only backdrop
 		// (TeamSpeak style) instead of tearing it down.
 		if (!activeVoiceChannelId) {
@@ -2760,7 +2751,8 @@ function removeGroupCallRingingTarget(stableUserId: string): void {
 }
 
 function maybeDismissEmptyPendingGroupCall(): void {
-	if (get(isInCall)) return;
+	// Not `isInCall`: that is also true for somebody who only sits in a voice room.
+	if (callSessionManager.list().some(({ kind }) => kind !== 'channel')) return;
 	if (get(callMode) !== 'group') return;
 	if (get(groupCallRingingTargets).length > 0) return;
 	const id = groupCallRun?.channelId ?? get(activeGroupCall)?.id;
@@ -2839,7 +2831,7 @@ function beginGroupCall(
 			}
 			checkGroupRun(run);
 			callMode.set('group');
-			autoOpenChannelCallPanel(isVideoCall, false);
+			autoOpenChannelCallPanel({ pictures: isVideoCall, answered: false });
 			activeGroupCall.set({ id: channelId, name: channelName });
 			activeCallSessionId.set(groupCallSessionKey(channelId));
 			groupCallRingingTargets.set(callerId ? [] : options.invitees || []);
@@ -2906,7 +2898,7 @@ export function beginEstablishedDirectCall(): boolean {
 	const stream = get(localStream);
 	isInCall.set(true);
 	callMode.set('direct');
-	autoOpenChannelCallPanel(pending.isVideoCall);
+	autoOpenChannelCallPanel({ pictures: pending.isVideoCall, answered: true });
 	// Keep an active primary voice channel as a listen-only backdrop
 	// (TeamSpeak style) instead of tearing it down.
 	if (!activeVoiceChannelId) {
@@ -2981,7 +2973,7 @@ export async function answerCall(
 			const activeTransport = plan ? plan.primary : await resolveActiveTransport();
 			isInCall.set(true);
 			callMode.set('direct');
-			autoOpenChannelCallPanel(isVideoCall);
+			autoOpenChannelCallPanel({ pictures: isVideoCall, answered: true });
 			// Keep an active primary voice channel as a listen-only backdrop
 			// (TeamSpeak style) instead of tearing it down.
 			if (!activeVoiceChannelId) {
@@ -4152,20 +4144,29 @@ export function dismissChannelCallPanel(): void {
 	channelCallPanelOpen.set(false);
 }
 
-/** `withPictures`: a private or group call that began as a video call. Its pictures show as soon as somebody has `answered` (2027-01-01). */
-function autoOpenChannelCallPanel(withPictures = false, answered = true): void {
+/** Somebody joined a voice room, or a private or group `call` begins: one that began as a video call shows its `pictures` as soon as somebody has `answered` (2027-01-01). */
+function autoOpenChannelCallPanel(call?: { pictures: boolean; answered: boolean }): void {
 	// 2026-08-27: channel joins must NOT force a call surface over the chat
 	// (Discord model — the roster lands in the sidebar, the Calls panel peeks).
 	// channelCallPanelOpen drove the old translucent CallModal spawn; the
 	// explicit panel toggle (openChannelCallPanel from the sidebar/panel
 	// buttons) still sets it.
-	roomPanelWasOpen = get(channelCallPanelOpen);
+	// A room that is joined in the middle of a call was not there before it, and what was folded since then stays folded.
+	roomPanelWasOpen = call ? get(channelCallPanelOpen) : roomPanelWasOpen && !callPanelDismissedByUser;
 	callPanelDismissedByUser = false;
-	if (withPictures && answered) {
-		channelCallPanelSessionId.set(null); // this call, not a room that was looked at before
-		channelCallPanelOpen.set(true);
-	}
-	summonCallsStubOnJoin(!withPictures);
+	if (call) channelCallPanelSessionId.set(null); // the window shows this call, not a room that was looked at before
+	if (call?.pictures && call.answered) channelCallPanelOpen.set(true);
+	summonCallsStubOnJoin(!call?.pictures);
+}
+
+/**
+ * A private or group call is over and a voice room goes on. Its window stays for somebody who looks at it. Otherwise it comes
+ * back if it was there before that call came on top of it, and nobody has folded the window since.
+ */
+function giveWindowBack(): void {
+	const rooms = callSessionManager.list().filter(({ kind }) => kind === 'channel'), shown = get(channelCallPanelSessionId);
+	if (get(channelCallPanelOpen) && rooms.some(({ id }) => id === shown)) return;
+	channelCallPanelOpen.set(roomPanelWasOpen && !callPanelDismissedByUser && rooms.length > 0);
 }
 
 /**

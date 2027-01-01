@@ -10,6 +10,7 @@ import type { Socket } from 'socket.io-client';
 import type { PeerConnectionState, CallMediaScope } from './callingTypes';
 import {
 	activeGroupCall,
+	channelCallPanelSessionId,
 	isInCall,
 	isSharing,
 	localScreenStream,
@@ -111,12 +112,14 @@ callSessions.subscribe((sessions) => { const id = get(brokenIn); if (id && !sess
 isInCall.subscribe((inCall) => { if (!inCall) forgetBrokenShare(); });
 /**
  * What the call window says about it, for as long as that call goes on: 'broken', the others see no screen; 'again', the call is
- * back and it can be shared once more. Not 'again' while another call is on top of it, which would get the screen.
+ * back and it can be shared once more. Not 'again' while another call is on top of it, which would get the screen, or while the
+ * window shows another one, which would not.
  */
-export const brokenShare = derived([brokenIn, callSessions, connected], ([$broken, $sessions, $connected]): 'broken' | 'again' | null => {
+export const brokenShare = derived([brokenIn, callSessions, connected, channelCallPanelSessionId], ([$broken, $sessions, $connected, $looksAt]): 'broken' | 'again' | null => {
 	const session = $broken ? $sessions.get($broken) : undefined;
 	if (!session) return null;
-	return $connected && session.lifecycle === 'connected' && session.focus === 'focused' ? 'again' : 'broken';
+	const elsewhere = $looksAt !== null && $looksAt !== session.id && $sessions.has($looksAt);
+	return $connected && session.lifecycle === 'connected' && session.focus === 'focused' && !elsewhere ? 'again' : 'broken';
 });
 /** The connection this share began on is gone, and the share with it. */
 const lineBroke = (owner: ShareOwner) => !owner.socket.connected || owner.socket.id !== owner.socketId;
