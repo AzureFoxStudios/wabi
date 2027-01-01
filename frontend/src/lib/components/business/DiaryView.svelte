@@ -46,7 +46,7 @@
 	import { ownTab } from '$lib/context-menu/thingLinks';
 	import { plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
 	import { capturePlannerSession, plannerStorage } from '$lib/business/deviceStorage';
-	import { draftOf, dropDraft, journalDrafts, keepDraft, sameWords, wordsOf, type JournalWords } from '$lib/business/journalDrafts';
+	import { draftOf, dropDraft, journalDrafts, keepDraft, sameWords, wordsFrom, wordsOf, type JournalWords } from '$lib/business/journalDrafts';
 	import { DAY_MS, sameDay, startOfDay } from '$lib/business/plannerCalendar';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import SignatureRow from './SignatureRow.svelte';
@@ -79,24 +79,23 @@
 	/** Whose Planner this is. Words written in one never show up in another. */
 	const planner = () => { try { return capturePlannerSession().session.scope; } catch { return null; } };
 	/** The form as the day gave it: only what differs from that is kept. */
-	let untouched: JournalWords | null = null, began: number | null = null;
+	let untouched = wordsFrom();
 	let writingIn: string | null = null;
-	const formWords = (): JournalWords => ({ content: formContent, tags: formTags, isPrivate: formIsPrivate, images: formImages, signatures: draftSignatures });
 	function keep(day: Date, words: JournalWords) {
 		const scope = planner();
 		if (!scope || scope !== writingIn) return;
 		const at = startOfDay(day).getTime();
-		if (untouched && sameWords(words, untouched)) dropDraft(scope, at);
-		else keepDraft({ ...words, scope, day: at, began });
+		if (sameWords(words, untouched)) dropDraft(scope, at);
+		else keepDraft({ ...words, scope, day: at, began: untouched });
 	}
 	$: if (isEditing && selectedDate) keep(selectedDate, { content: formContent, tags: formTags, isPrivate: formIsPrivate, images: formImages, signatures: draftSignatures });
 	function forget(day: number | Date) {
-		const scope = planner();
+		const scope = writingIn ?? planner();
 		if (scope) dropDraft(scope, startOfDay(day).getTime());
 	}
 	$: waiting = isReadOnly ? [] : (void $plannerStorage, $journalDrafts.filter((draft) => draft.scope === planner()).sort((a, b) => b.day - a.day));
 	function goOn(day: number) {
-		selectedDate = new Date(day);
+		selectedDate = new Date(new Date(day).setHours(12)); // the steps of a day are 24 hours, and some days are not
 		loadEntry();
 		void startEditing();
 	}
@@ -288,8 +287,7 @@
 			resetForm();
 		}
 		isEditing = false;
-		untouched = formWords();
-		began = entry?.updatedAt ?? null;
+		untouched = wordsFrom(entry);
 		writingIn = planner();
 		const draft = !isReadOnly && writingIn ? draftOf(writingIn, startOfDay(selectedDate).getTime()) : undefined;
 		if (!draft) return;

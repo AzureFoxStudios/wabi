@@ -35,6 +35,7 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/components/WikiChannel.svelte: sources', why: outside },
 	{ where: 'lib/components/WorkspaceViewBar.svelte: SIDE_PANELS', why: goes },
 	{ where: 'lib/components/admin/OwnerSetupWalkthrough.svelte: parts', why: goes },
+	{ where: 'lib/components/business/DiaryView.svelte: waiting', why: 'A line that says an entry is not saved yet: one thing to do, go on writing.' },
 	{ where: 'lib/components/business/KanbanBoardColumns.svelte: lanes', why: goes },
 	{ where: 'lib/components/business/ProjectWorkroom.svelte: data.yourComputer.sessions', why: outside },
 	{ where: 'lib/components/changes/ChangeNoteList.svelte: note.prs', why: outside },

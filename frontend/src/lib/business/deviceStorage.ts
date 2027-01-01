@@ -7,6 +7,7 @@ import { PlannerSession, type PlannerOwner } from './session';
 import { getBusinessDataSnapshot, applyBusinessDataSnapshot } from './snapshot';
 import { hydratePlanner, setPlannerAdmission } from './writeGate';
 import { setPersistFlush, isPersistSuppressed } from './persistGate';
+import { hasDrafts } from './journalDrafts';
 import * as state from './state';
 import type { BusinessDataSnapshot } from './types';
 
@@ -126,7 +127,7 @@ export function reloadFromStorage(): void {
 	document.addEventListener('visibilitychange', () => { void (document.visibilityState === 'hidden' ? flushBusinessStorage() : !activePersonal && lookAgain()); });
 	news?.addEventListener('message', (event) => { if (event.data?.scope === session?.scope) lookAgain(); });
 	window.addEventListener('beforeunload', event => {
-		if ([...retained.values()].some(s => s.dirty)) { event.preventDefault(); event.returnValue = ''; }
+		if ([...retained.values()].some(s => s.dirty) || hasDrafts(session?.scope)) { event.preventDefault(); event.returnValue = ''; }
 	});
 }
 function connectOwner(): void {
