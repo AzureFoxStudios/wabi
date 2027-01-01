@@ -70,6 +70,7 @@ describe('a photo that did not get through says why', () => {
 			expect(asked).toEqual(['init']);
 		}
 		// One this version has no words for yet.
+		asked = [];
 		answers = { init: Response.json({ code: 'one_day', error: 'The English of the server.' }, { status: 400 }) };
 		expect(await said('text')).toBe('The English of the server.');
 	});
