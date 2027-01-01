@@ -119,14 +119,19 @@ describe('the colophon never claims encryption that is not happening', () => {
 		// into a pending room (encryptMessageForChannel throws) — no options flag can skip it.
 		const send = messageStore.slice(messageStore.indexOf('export async function sendMessage('), messageStore.indexOf('const clientMessageId = createClientMessageId(channelId);'));
 		expect(send).toContain('if (await _shouldAttemptE2ee(channelId)) {');
-		expect(send).toContain('const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options);');
+		expect(send).toContain('const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options, canWait);');
 		expect(send).toContain("return { ok: false, reason: 'queue_failed', told };");
+		// Without an answer nothing goes out. Only words for a conversation known to be readable may wait here for one.
+		expect(send).toContain('waits = canWait && error instanceof E2eeUnansweredError && knownReadable(channelId);');
+		expect(send).toContain('const online = !waits && Boolean(sock && get(connected) && sock.connected !== false);');
 		expect(send).not.toMatch(/encryptSend|options\.encrypt/);
 		const encryptAt = e2ee.indexOf('export async function encryptMessageForChannel(');
 		const encrypt = e2ee.slice(encryptAt, e2ee.indexOf('const identity = await identityIn(status);', encryptAt));
-		expect(encrypt).toContain('let status = await roomStatusForSealing(channelId);');
-		// What this device remembers may only stand in for the answer where it says "encrypted".
-		expect(e2ee).toContain('if (!known?.enabled) return getE2eeRoomStatus(channelId);\n\treturn get(connected) ? roomStatusWithin(channelId, sealing.patience) : known;');
+		expect(encrypt).toContain('let status = await roomStatusForSealing(channelId, canWait);');
+		// While there is a connection, what this device remembers may only stand in for the answer where it says "encrypted".
+		expect(e2ee).toContain("return known?.enabled || readable ? roomStatusWithin(channelId, sealing.patience, 'sealed') : getE2eeRoomStatus(channelId, 'sealed');");
+		// Without one, words that can wait do so, and no others go by it.
+		expect(e2ee).toContain("if (known?.enabled) return known;\n\t\tif (readable) throw new E2eeUnansweredError(new Error('There is no connection.'));\n\t\treturn getE2eeRoomStatus(channelId);");
 		expect(encrypt).toContain('if (status.pendingDefault) throw');
 	});
 

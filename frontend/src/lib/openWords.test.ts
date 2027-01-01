@@ -110,8 +110,10 @@ test('still readable: it is asked about once, and everything goes as it is, a se
 
 test('the line stands and nobody says how the chat stands: the words stay here, and go when somebody does', async () => {
 	for (const word of ['readable', 'sealed'] as const) {
-		const line = await knowsReadable();
+		await knowsReadable();
+		await lose();
 		says[DM] = 'silent';
+		const line = await back();
 		expect(await sendMessage(DM, 'hello')).toMatchObject({ ok: true, queuedOffline: true });
 		await moment(30);
 		expect([sent(line).length, rows(DM).map(({ deliveryState }) => deliveryState), told()]).toEqual([0, ['queued'], []]);
@@ -197,8 +199,10 @@ test('an edit that waited: open where the chat is still readable, otherwise only
 });
 
 test('an edit over a line that stands, and nobody says how the chat stands: it waits like a message', async () => {
-	const line = await knowsReadable([mine('d1', 'before')]);
+	await knowsReadable([mine('d1', 'before')]);
+	await lose();
 	says[DM] = 'silent';
+	const line = await back();
 	expect(await editMessage(DM, 'd1', 'after')).toBe(true);
 	await moment(20);
 	expect([line.all('edit-message').length, told()]).toEqual([0, []]);

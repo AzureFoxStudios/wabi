@@ -723,14 +723,19 @@ const roomStatusForReading = (channelId: string) => roomStatusWithin(channelId, 
  * not held up for long by it, and without a connection not at all, because the question would only hang too:
  * nothing goes out readable there, and the server checks the key, the members and their devices again when
  * the message arrives. Where it is not known to be encrypted, only the answer counts while there is a connection.
- * Words that `canWait` need not hold anybody up either: without an answer they stay here until there is one (openWords.ts).
+ * Words that `canWait` hold nobody up either: without an answer, or without a connection, they stay here until the
+ * server has said how it stands there (openWords.ts).
  */
 export const sealing = { patience: 4_000 };
 async function roomStatusForSealing(channelId: string, canWait: boolean): Promise<E2eeRoomStatus> {
 	const known = cachedRoomStatus(channelId);
-	if (!get(connected)) return known?.enabled ? known : getE2eeRoomStatus(channelId);
-	return known?.enabled || (canWait && knownReadable(channelId))
-		? roomStatusWithin(channelId, sealing.patience, 'sealed') : getE2eeRoomStatus(channelId, 'sealed');
+	const readable = canWait && knownReadable(channelId);
+	if (!get(connected)) {
+		if (known?.enabled) return known;
+		if (readable) throw new E2eeUnansweredError(new Error('There is no connection.'));
+		return getE2eeRoomStatus(channelId);
+	}
+	return known?.enabled || readable ? roomStatusWithin(channelId, sealing.patience, 'sealed') : getE2eeRoomStatus(channelId, 'sealed');
 }
 
 function roomKeyCanonical(channelId: string, epoch: number, revision: string, envelope: Omit<WrappedRoomKey, 'signature'>): string {

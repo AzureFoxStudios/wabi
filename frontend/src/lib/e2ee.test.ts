@@ -689,6 +689,17 @@ test('without a connection an encrypted conversation is sealed at once, and noth
 	});
 });
 
+test('without a connection, words for a conversation known to be readable wait here at once where they can, and nothing is asked', async () => {
+	readable();
+	await send();
+	let questions = 0;
+	roomStatus = () => { questions += 1; return noAnswer(); };
+	connected.set(false);
+	try { await expect(encryptMessageForChannel(channel, 'hello', 'text', {}, true)).rejects.toThrow(E2eeUnansweredError); }
+	finally { connected.set(true); }
+	expect(questions).toBe(0);
+});
+
 test('a line that stands but gives no answer: an encrypted conversation waits a moment, one that may be readable waits for the answer', async () => {
 	const { patience } = sealing;
 	sealing.patience = 5;
