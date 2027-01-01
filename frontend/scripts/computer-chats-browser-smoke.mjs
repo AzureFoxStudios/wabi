@@ -176,9 +176,15 @@ try {
 	const box = text(page).getByRole('textbox', { name: 'Write to this chat' });
 	await box.waitFor();
 	assert.equal(await text(page).getByText('Only to read.').count(), 0);
-	// The answer to the first try gets lost after Wabi took the words.
+	// The first try gets lost on its way. Wabi takes the words of the second one, and its answer gets lost. Whether
+	// there is a third depends on what comes first: it, or the news that Wabi has the words.
 	let tries = 0;
-	await page.route('**/api/my-computer/say', async (route) => { if (!tries++) { await route.fetch(); return route.abort(); } return route.continue(); });
+	await page.route('**/api/my-computer/say', async (route) => {
+		tries += 1;
+		if (tries === 1) return route.abort();
+		if (tries === 2) { await route.fetch(); return route.abort(); }
+		return route.continue();
+	});
 	await box.fill('Yes, ask them. Leave out Mia,');
 	await box.press('Shift+Enter');
 	await box.pressSequentially('she is away in August.');
