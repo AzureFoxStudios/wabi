@@ -285,12 +285,9 @@ try {
 		await ringing.waitFor();
 		await picture(page, 'ringing');
 		await ringing.click();
-		await page.locator('.call-shell').waitFor();
-		await stage(page).waitFor({ state: 'detached' });
-		await tile(page).click();
-		await stage(page).waitFor();
 		const bar = page.locator('.docked-bar');
 		await bar.waitFor();
+		assert.equal(await stage(page).count(), 1, 'answering leaves Discord where it is, the call is in the bar');
 		assert.equal(await bar.evaluate((node) => Boolean(node.closest('[inert]'))), false);
 		const [covers, below] = [await stage(page).boundingBox(), await bar.boundingBox()];
 		assert.ok(covers.y + covers.height <= below.y + 1, 'the bar is not covered');
@@ -327,7 +324,7 @@ try {
 	await step('on a phone: from You, the rows go to Discord, Back returns', async () => {
 		const pocket = await device('mira', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 		const phone = await signedIn(pocket, owner);
-		await phone.getByRole('button', { name: /^You/ }).click();
+		await phone.locator('.mnav-tab[data-nav="you"]').click();
 		await phone.locator('.you-page').getByRole('button', { name: 'Discord' }).click();
 		const row = stage(phone).getByRole('link', { name: /AI Game Jam/ });
 		await row.waitFor();
@@ -359,7 +356,8 @@ try {
 		assert.ok((await kept()).length, 'the list is on the device');
 		await theirs.locator('.channel-sidebar').getByRole('button', { name: /settings/i }).last().click();
 		await theirs.getByRole('button', { name: /^(Sign out|Log out)$/ }).first().click();
-		await theirs.getByRole('alertdialog').or(theirs.getByRole('dialog')).getByRole('button', { name: /^(Sign out|Log out)$/ }).click({ timeout: 4000 }).catch(() => {});
+		await theirs.getByText('Sign out of Wabi?').waitFor();
+		await theirs.getByRole('button', { name: /^(Sign out|Log out)$/ }).last().click();
 		await theirs.waitForFunction(() => !Object.keys(localStorage).some((key) => key.includes('wabi:discord')));
 		assert.deepEqual(await kept(), []);
 		await shared.close();
