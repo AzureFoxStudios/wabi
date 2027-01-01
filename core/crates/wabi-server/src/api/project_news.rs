@@ -303,8 +303,10 @@ static NO_MARKS: LazyLock<Regex> = LazyLock::new(|| {
 /// Where a whole block of code is hidden, and how one ends.
 static BLOCK_BEGINS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\|\|[\s>]*```+").expect("a fixed pattern"));
 static BLOCK_ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"```+([\s>]*\|\|)?").expect("a fixed pattern"));
-/// A cover that somebody typed as a tag.
-static TYPED_COVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<span\b[^<]*\bspoiler\b").expect("a fixed pattern"));
+/// A cover that somebody typed as a tag, also behind a `<` or `>` in the quotes of that tag.
+static TYPED_COVER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)<span\b(?:[^<]*|(?:"[^"]*"|'[^']*'|[^>"'])*(?:"[^"]*|'[^']*)?)\bspoiler\b"#).expect("a fixed pattern")
+});
 
 /// Where a text hides something, from mark to mark. The page knows exactly which marks count
 /// (`hiddenWords.ts`). Here it is whatever could be hidden there: a piece too much only shortens an
@@ -345,8 +347,8 @@ fn has_signs(part: &str) -> bool {
 
 /// Not the marks that end something hidden in the same line, as in `||it||` above a block of code.
 fn begins_hidden(body: &str, at: usize) -> bool {
-    let line = &body[body[..at].rfind('\n').map_or(0, |end| end + 1)..at];
-    has_signs(line) || line.matches("||").count() % 2 == 0
+    let line = NO_MARKS.replace_all(&body[body[..at].rfind('\n').map_or(0, |end| end + 1)..at], "");
+    has_signs(&line) || line.matches("||").count() % 2 == 0
 }
 
 /// Something between two `||` on one line. With code or a formula in the line, all between its first and its last.
@@ -421,6 +423,7 @@ mod tests {
             "||```\ntwo || 1```||\nlater", "||```\ntwo\nmore||\n\nafter", "||```\ntwo\n||```\nafter", "||see\u{a0}`two`||", "`a` ||`two` || b||",
             "It`s `a || b` that counts, not ||two||", "||one|| `a || b` ||two|| `c || d`", "||````\n```\na || 1\ntwo\n```\n````||",
             "<span class=\"spoiler\">two <span>two</span> two</span> a", "<SPAN class=spoiler>two",
+            "<span title=\"a > b < c\" class=\"spoiler\">two</span>", "`a || b` ||```\ntwo\n```||",
         ] {
             assert!(!hide_spoilers(text).contains("two"), "{text:?} {:?}", hide_spoilers(text));
             assert!(!cover_spoilers(text).contains("two"), "{text:?}");
@@ -431,6 +434,7 @@ mod tests {
         assert_eq!(hide_spoilers("run `a || b` here"), "run `a || b` here");
         assert_eq!(hide_spoilers("```\na || b\nc || d\n```"), "```\na || b\nc || d\n```");
         assert_eq!(hide_spoilers("||it||\n```\na || b\n```\nlater\n||it||"), "•••\n```\na || b\n```\nlater\n•••");
+        assert_eq!(hide_spoilers("Run `make` for ||it||\n```sh\nmake\n```\nlater\n||it||"), "Run `make` for •••\n```sh\nmake\n```\nlater\n•••");
         assert_eq!(hide_spoilers("||```\nit\n```||\nlater ||it||"), "•••\n\n\nlater •••");
         assert_eq!(lines("||```\ntwo\n```||\nafter", 0), ["after"]);
         assert_eq!(lines("||two||\nafter", 0), ["•••", "after"]);
