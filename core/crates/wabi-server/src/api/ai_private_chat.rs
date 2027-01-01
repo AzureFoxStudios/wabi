@@ -112,7 +112,8 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
     Ok(())
 }
 
-pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, text: &Value) -> Result<Value> {
+/// `args` are those of `message_my_person`.
+pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, args: &Value) -> Result<Value> {
     let chat = chat_id(member.id, bot.user_id);
     open(&state, &bot, member, &chat).await?;
     if e2ee::room_blocks_server_content(&state.config.data_dir, &chat)? {
@@ -131,7 +132,7 @@ pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, t
     if unanswered >= UNANSWERED {
         return Err(AppError::BadRequest(ENOUGH.into()));
     }
-    let post = serde_json::from_value(json!({"channel_id": chat, "content": text})).map_err(|_| AppError::BadRequest("Invalid tool arguments".into()))?;
+    let post = bots::BotSendMessageRequest::from_an_ai(chat, args, None);
     let own = bot.user_id;
     let Json(sent) = bots::post_as_bot(state.clone(), bot, post, Some(member)).await?;
     state.ai_connections.note_written(own, member.id, chrono::Utc::now().timestamp_micros());

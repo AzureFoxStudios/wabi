@@ -375,7 +375,7 @@ async fn append_admitted_item(
 
 /// Called with the Gallery member and bot admission held. Select the same
 /// album as the Gallery UI or create one when this room has never had an album.
-pub(super) async fn publish_gallery_image(
+pub(super) async fn publish_gallery_file(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,

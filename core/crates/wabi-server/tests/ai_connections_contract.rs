@@ -836,8 +836,8 @@ impl Rooms {
         let tools = listed["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 48);
         for tool in tools {
-            // The tools for pictures have their own tests, at `gallery` and at `news`.
-            assert!(["prepare_chat_picture", "post_in_chat", "nothing_to_add", "list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request", "read_my_person_notifications", "change_my_person_notifications"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
+            // The tools for files have their own tests, at `gallery`, `news` and `MODEL`.
+            assert!(["prepare_file", "finish_file", "post_in_chat", "nothing_to_add", "list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "publish_gallery_file", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request", "read_my_person_notifications", "change_my_person_notifications"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
         }
         calls
     }
@@ -2182,7 +2182,7 @@ async fn a_missing_settings_file_ends_no_sign_in_of_an_ai_app() {
     assert_eq!(status, StatusCode::OK, "the member has to allow the app again: {said}");
 }
 
-// ── Pictures in a Gallery ───────────────────────────────────────────────────
+// ── Files in a Gallery ──────────────────────────────────────────────────────
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n a picture of beans";
 
@@ -2193,8 +2193,8 @@ async fn gallery(r: &Rooms) -> String {
     room
 }
 
-fn picture(room: &str, size: usize) -> Value {
-    json!({"roomId": room, "fileName": "beans.png", "fileSize": size, "mimeType": "image/png"})
+fn picture(size: usize) -> Value {
+    json!({"fileName": "beans.png", "fileSize": size})
 }
 
 /// Sends bytes as an AI does: with the upload token and nothing else.
@@ -2213,7 +2213,25 @@ async fn put(w: &World, receipt: &Value, offset: usize, bytes: &[u8]) -> (Status
 }
 
 fn publish(room: &str, receipt: &Value) -> Value {
-    json!({"roomId": room, "uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"], "caption": "First harvest"})
+    json!({"roomId": room, "uploadId": receipt["uploadId"], "caption": "First harvest"})
+}
+
+impl Rooms {
+    /// A file of which every byte was sent.
+    async fn ready(&self, name: &str, bytes: &[u8]) -> Value {
+        let receipt = self.tool("prepare_file", json!({"fileName": name, "fileSize": bytes.len()})).await;
+        assert_eq!(put(&self.w, &receipt, 0, bytes).await.0, StatusCode::OK);
+        receipt
+    }
+    fn uploads(&self) -> usize {
+        std::fs::read_dir(&self.w.state.config.uploads_dir).map_or(0, |files| files.filter(|file| file.as_ref().unwrap().path().is_file()).count())
+    }
+    /// The bytes behind an address, and the room they belong to.
+    async fn stored(&self, url: &Value) -> (Vec<u8>, Option<String>) {
+        let name = url.as_str().unwrap().strip_prefix("/uploads/").unwrap();
+        let bytes = std::fs::read(Path::new(&self.w.state.config.uploads_dir).join(name)).unwrap();
+        (bytes, self.w.state.upload_registry.get(name).await.unwrap().channel_id)
+    }
 }
 
 #[tokio::test]
@@ -2222,13 +2240,13 @@ async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
     let room = gallery(&r).await;
     assert_eq!(r.tool("list_gallery", json!({"roomId": room})).await["total"], 0);
 
-    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
+    let receipt = r.tool("prepare_file", picture(PNG.len())).await;
     // In two parts, the second where the first ended.
     let (status, first) = put(&r.w, &receipt, 0, &PNG[..20]).await;
     assert_eq!((status, &first["uploadedBytes"]), (StatusCode::OK, &json!(20)), "{first}");
-    assert!(r.refused("publish_gallery_image", &publish(&room, &receipt)).await.len() > 5, "half a picture");
+    assert!(r.refused("publish_gallery_file", &publish(&room, &receipt)).await.contains("not all here yet"), "half a picture");
     assert_eq!(put(&r.w, &receipt, 20, &PNG[20..]).await.0, StatusCode::OK);
-    let done = r.tool("publish_gallery_image", publish(&room, &receipt)).await;
+    let done = r.tool("publish_gallery_file", publish(&room, &receipt)).await;
     assert_eq!(done["item"]["caption"], "First harvest", "{done}");
 
     // What the Gallery page asks for, as the member: the album, its item, the file.
@@ -2245,15 +2263,14 @@ async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
     // The AI sees it too, and a second picture goes in the same album.
     let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
     assert_eq!((&listed["total"], &listed["items"][0]["fileName"]), (&json!(1), &json!("beans.png")), "{listed}");
-    let next = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
-    assert_eq!(put(&r.w, &next, 0, PNG).await.0, StatusCode::OK);
+    let next = r.ready("beans.png", PNG).await;
     let mut hidden = publish(&room, &next);
     hidden["spoiler"] = json!("yes");
-    assert_eq!(r.refused("publish_gallery_image", &hidden).await, "Invalid argument: spoiler");
+    assert_eq!(r.refused("publish_gallery_file", &hidden).await, "Invalid argument: spoiler");
     hidden["spoiler"] = json!(true);
-    assert_eq!(r.tool("publish_gallery_image", hidden).await["albumId"], done["albumId"]);
+    assert_eq!(r.tool("publish_gallery_file", hidden).await["albumId"], done["albumId"]);
     // One upload is one picture.
-    r.refused("publish_gallery_image", &publish(&room, &next)).await;
+    assert!(r.refused("publish_gallery_file", &publish(&room, &next)).await.contains("not found"));
     let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
     assert_eq!(listed["total"], 2);
     assert_eq!([&listed["items"][0]["spoiler"], &listed["items"][1]["spoiler"]], [&json!(false), &json!(true)], "{listed}");
@@ -2267,9 +2284,8 @@ async fn a_project_has_a_forum_and_a_gallery_of_its_own() {
     let thread = r.tool("create_thread", json!({"roomId": room, "title": "Which beans?", "body": "Runner or broad"})).await;
     let threads = r.tool("list_threads", json!({"roomId": room})).await;
     assert!(threads["items"].as_array().unwrap().iter().any(|item| item["threadId"] == thread["threadId"]), "{threads}");
-    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
-    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
-    r.tool("publish_gallery_image", json!({"roomId": room, "uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"]})).await;
+    let receipt = r.ready("beans.png", PNG).await;
+    r.tool("publish_gallery_file", json!({"roomId": room, "uploadId": receipt["uploadId"]})).await;
     assert_eq!(r.tool("list_gallery", json!({"roomId": room})).await["total"], 1);
 }
 
@@ -2277,43 +2293,41 @@ async fn a_project_has_a_forum_and_a_gallery_of_its_own() {
 async fn what_does_not_belong_in_a_gallery_stays_out() {
     let r = rooms().await;
     let room = gallery(&r).await;
-    let other = r.w.room("Other pictures", ChannelKind::Gallery, &[r.w.owner, r.w.member]).await;
-    r.w.room_access(r.bot, &other, true).await;
     let closed = r.w.room("Closed pictures", ChannelKind::Gallery, &[r.w.owner, r.w.member]).await;
+    for (key, value) in [("fileName", json!("../beans.png")), ("fileName", json!("beans")), ("fileName", json!("beans.")), ("fileSize", json!(0)), ("fileSize", json!(1_073_741_825))] {
+        let mut args = picture(PNG.len());
+        args[key] = value;
+        r.refused("prepare_file", &args).await;
+    }
 
-    for (name, args) in [("prepare_gallery_image", picture(&r.chat, PNG.len())), ("list_gallery", json!({"roomId": r.chat}))] {
+    let receipt = r.ready("beans.png", PNG).await;
+    for (name, args) in [("publish_gallery_file", publish(&r.chat, &receipt)), ("list_gallery", json!({"roomId": r.chat}))] {
         assert!(r.refused(name, &args).await.contains("kind gallery"), "{name}");
     }
-    assert_not_open(&r.refused("prepare_gallery_image", &picture(&closed, PNG.len())).await);
-    for (key, value) in [("mimeType", json!("image/svg+xml")), ("mimeType", json!("text/html")), ("fileName", json!("../beans.png")), ("fileSize", json!(10_485_761))] {
-        let mut args = picture(&room, PNG.len());
-        args[key] = value.clone();
-        r.refused("prepare_gallery_image", &args).await;
+    assert_not_open(&r.refused("publish_gallery_file", &publish(&closed, &receipt)).await);
+    // A page that says it is a picture, or a model.
+    for name in ["beans.png", "BEANS.JPEG", "beans.glb"] {
+        let page = r.ready(name, b"<html><script>beans()</script></html>").await;
+        assert!(r.refused("publish_gallery_file", &publish(&room, &page)).await.contains("does not match"), "{name}");
     }
-    // A page that says it is a picture.
-    let page = b"<html><script>beans()</script></html>";
-    let receipt = r.tool("prepare_gallery_image", picture(&room, page.len())).await;
-    assert_eq!(put(&r.w, &receipt, 0, page).await.0, StatusCode::OK);
-    assert!(r.refused("publish_gallery_image", &publish(&room, &receipt)).await.contains("does not match"));
-    // A wrong token, and an upload made for another room.
-    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
-    let mut wrong = receipt.clone();
+    // What the page of a Gallery does not show can still go in a chat.
+    let zip = r.ready("beans.zip", b"PK").await;
+    assert!(r.refused("publish_gallery_file", &publish(&room, &zip)).await.contains("3D models"));
+    r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "All of them", "files": [zip["uploadId"]]})).await;
+    // A wrong token.
+    let mut wrong = r.tool("prepare_file", picture(PNG.len())).await;
     wrong["uploadToken"] = json!("nonsense");
     assert_ne!(put(&r.w, &wrong, 0, PNG).await.0, StatusCode::OK);
-    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
-    r.refused("publish_gallery_image", &publish(&room, &wrong)).await;
-    r.refused("publish_gallery_image", &publish(&other, &receipt)).await;
+    assert!(r.refused("publish_gallery_file", &publish(&room, &wrong)).await.contains("not all here yet"));
     // Another member with the same invite, so the same bot, cannot publish it.
     for place in [&room, &r.w.project] {
         r.w.state.wdb.add_channel_member(place, r.w.outsider, MemberRole::Member).await.unwrap();
     }
     let (_, tokens) = r.w.sign_in_as(&r.id, r.w.outsider).await;
-    let said = r.w.refused(&r.id, tokens["access_token"].as_str().unwrap(), "publish_gallery_image", publish(&room, &receipt)).await;
+    let said = r.w.refused(&r.id, tokens["access_token"].as_str().unwrap(), "publish_gallery_file", publish(&room, &receipt)).await;
     assert!(said.contains("not found"), "{said}");
-    for place in [&room, &other] {
-        assert_eq!(r.tool("list_gallery", json!({"roomId": place})).await["total"], 0);
-    }
-    r.tool("publish_gallery_image", publish(&room, &receipt)).await;
+    assert_eq!((r.tool("list_gallery", json!({"roomId": room})).await["total"].clone(), r.uploads()), (json!(0), 1), "only the zip has left the waiting room");
+    r.tool("publish_gallery_file", publish(&room, &receipt)).await;
 }
 
 /// The write limit of the room holds for pictures. A picture it stops is not lost: the
@@ -2322,6 +2336,8 @@ async fn what_does_not_belong_in_a_gallery_stays_out() {
 async fn a_picture_that_meets_the_write_limit_goes_in_a_minute_later() {
     let r = rooms().await;
     let room = gallery(&r).await;
+    let other = r.w.room("Other pictures", ChannelKind::Gallery, &[r.w.owner, r.w.member]).await;
+    r.w.room_access(r.bot, &other, true).await;
     let owner = token(&r.w.state, r.w.owner, false, false);
     let limit = async |writes: u32| {
         let body = json!({"forumWaitAfter": 10, "writesPerMinutePerRoom": writes});
@@ -2329,47 +2345,151 @@ async fn a_picture_that_meets_the_write_limit_goes_in_a_minute_later() {
         r.w.state.bot_write_budget.pass_a_minute_for_tests();
     };
     limit(1).await;
-    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
-    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
+    let receipt = r.ready("beans.png", PNG).await;
+    assert!(r.refused("prepare_file", &picture(PNG.len())).await.contains("write limit"), "files without a room count together");
+    // The new album took the one write.
     for _ in 0..2 {
-        assert!(r.refused("publish_gallery_image", &publish(&room, &receipt)).await.contains("write limit in this room"));
+        assert!(r.refused("publish_gallery_file", &publish(&room, &receipt)).await.contains("write limit in this room"));
     }
-    assert!(r.refused("prepare_gallery_image", &picture(&room, PNG.len())).await.contains("write limit in this room"));
-    // The album is new, so this one takes two.
+    // By now it is kept with this room, and stays there.
     limit(2).await;
-    let done = r.tool("publish_gallery_image", publish(&room, &receipt)).await;
+    assert!(r.refused("publish_gallery_file", &publish(&other, &receipt)).await.contains("belongs to another room"));
+    assert!(r.refused("finish_file", &json!({"roomId": r.w.project, "uploadId": receipt["uploadId"]})).await.contains("belongs to another room"));
+    let done = r.tool("publish_gallery_file", publish(&room, &receipt)).await;
     let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
     assert_eq!((&listed["total"], &listed["items"][0]["addedBy"]), (&json!(1), &json!(r.bot)), "{listed}");
+    assert_eq!(r.tool("list_gallery", json!({"roomId": other})).await["total"], 0);
 }
 
 #[tokio::test]
-async fn whatever_stops_an_ai_stops_its_pictures() {
+async fn whatever_stops_an_ai_stops_its_files() {
     let r = rooms().await;
     let room = gallery(&r).await;
-    let receipt = r.tool("prepare_gallery_image", picture(&room, PNG.len())).await;
-    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
-    let writes = [("prepare_gallery_image", picture(&room, PNG.len())), ("publish_gallery_image", publish(&room, &receipt))];
+    let receipt = r.ready("beans.png", PNG).await;
+    let writes = [("publish_gallery_file", publish(&room, &receipt)), ("finish_file", json!({"roomId": room, "uploadId": receipt["uploadId"]}))];
 
     let list = r.w.state.get_blacklist().await.unwrap();
     let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
-    list.restrict_channel(&room, r.w.member as i64, "cool off", Some(later)).await.unwrap();
-    for (name, args) in &writes {
-        assert!(r.refused(name, args).await.contains("timed out"), "{name}");
+    for who in [r.w.member, r.bot] {
+        list.restrict_channel(&room, who as i64, "cool off", Some(later)).await.unwrap();
+        for (name, args) in &writes {
+            assert!(r.refused(name, args).await.contains("timed out"), "{name}");
+        }
+        list.remove_channel_restriction(&room, who as i64, true).await.unwrap();
     }
-    list.remove_channel_restriction(&room, r.w.member as i64, true).await.unwrap();
 
     r.w.pause(true).await;
-    for (name, args) in writes.iter().chain([&("list_gallery", json!({"roomId": room}))]) {
+    for (name, args) in writes.iter().chain([&("list_gallery", json!({"roomId": room})), &("prepare_file", picture(PNG.len()))]) {
         assert!(r.refused(name, args).await.contains("Bots are paused"), "{name}");
     }
     r.w.pause(false).await;
 
+    // It may read there and no more, or not come in.
+    r.w.rights(r.bot, &room, "read").await;
+    for (name, args) in &writes {
+        assert!(r.refused(name, args).await.ends_with(wabi_server::channel_access::READ_ONLY_TEXT), "{name}");
+    }
     r.w.room_access(r.bot, &room, false).await;
     for (name, args) in &writes {
         assert_not_open(&r.refused(name, args).await);
     }
+    assert_eq!(r.uploads(), 0);
     r.w.room_access(r.bot, &room, true).await;
-    r.tool("publish_gallery_image", publish(&room, &receipt)).await;
+    r.tool("publish_gallery_file", publish(&room, &receipt)).await;
+}
+
+// ── Any file, wherever a person can put one ─────────────────────────────────
+
+const MODEL: &[u8] = b"glTF\x02\0\0\0 a snow globe";
+
+/// Ronin, 1 January 2027: "Ai cannot upload 3d models? this seems like a missed thing."
+#[tokio::test]
+async fn an_ai_sends_a_3d_model_wherever_a_person_can() {
+    let r = rooms().await;
+    let room = gallery(&r).await;
+    let member = token(&r.w.state, r.w.member, false, false);
+    let chat_files = async |room: &str| {
+        let history = r.w.json(Method::GET, &format!("/api/messages/{room}"), &member, json!(null)).await.1;
+        history["messages"].as_array().unwrap().last().unwrap()["files"].clone()
+    };
+
+    // An answer in a chat, with a second file, in the order of the call.
+    let (globe, notes) = (r.ready("snow-globe.glb", MODEL).await, r.ready("print settings.3mf", b"PK").await);
+    r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "Here it is", "files": [globe["uploadId"], notes["uploadId"]]})).await;
+    let files = chat_files(&r.chat).await;
+    assert_eq!((&files[0]["fileName"], &files[1]["fileName"]), (&json!("snow-globe.glb"), &json!("print settings.3mf")), "{files}");
+    assert_eq!(r.stored(&files[0]["fileUrl"]).await, (MODEL.to_vec(), Some(r.chat.clone())));
+    assert!(files[0]["fileUrl"].as_str().unwrap().ends_with(".glb"));
+
+    // The private chat with its person. The switch for bots that work in a DM is off there.
+    let globe = r.ready("snow-globe.glb", MODEL).await;
+    r.tool("message_my_person", json!({"text": "Your globe", "files": [globe["uploadId"]]})).await;
+    let mut ids = [format!("user-{}", r.w.member), format!("user-{}", r.bot)];
+    ids.sort();
+    let own = format!("dm-{}", ids.join("-"));
+    let files = chat_files(&own).await;
+    assert_eq!(r.stored(&files[0]["fileUrl"]).await, (MODEL.to_vec(), Some(own)));
+
+    // A Gallery, which takes it for a model and not for a picture or a document.
+    let globe = r.ready("snow-globe.glb", MODEL).await;
+    let done = r.tool("publish_gallery_file", publish(&room, &globe)).await;
+    assert_eq!((&done["item"]["fileName"], &done["item"]["mimeType"]), (&json!("snow-globe.glb"), &json!("model/gltf-binary")), "{done}");
+
+    // A wiki page, a forum post and a review name it by its address.
+    let globe = r.ready("snow [v2].glb", MODEL).await;
+    let kept = r.tool("finish_file", json!({"roomId": r.w.project, "uploadId": globe["uploadId"]})).await;
+    assert_eq!(kept["markdown"], json!(format!("[snow  v2 .glb]({})", kept["fileUrl"].as_str().unwrap())), "{kept}");
+    assert_eq!(r.stored(&kept["fileUrl"]).await, (MODEL.to_vec(), Some(r.w.project.clone())));
+    r.tool("create_wiki", json!({"roomId": r.w.project, "title": "Globe", "body": kept["markdown"]})).await;
+    r.tool("ask_for_review", json!({"roomId": r.w.project, "operationId": uuid::Uuid::new_v4().to_string(), "title": "Globe", "kind": "artwork", "link": kept["fileUrl"]})).await;
+    let shot = r.ready("globe.png", PNG).await;
+    let kept = r.tool("finish_file", json!({"roomId": r.forum, "uploadId": shot["uploadId"]})).await;
+    assert!(kept["markdown"].as_str().unwrap().starts_with("![globe.png](/uploads/"), "{kept}");
+    r.tool("post_in_thread", json!({"roomId": r.forum, "threadId": r.thread["threadId"], "body": kept["markdown"]})).await;
+    // Each went to one place.
+    for used in [&globe, &shot] {
+        assert!(r.refused("finish_file", &json!({"roomId": r.forum, "uploadId": used["uploadId"]})).await.contains("not found"));
+    }
+    assert_eq!(r.uploads(), 6);
+}
+
+/// An AI on a website has no shell that reaches this server.
+#[tokio::test]
+async fn an_ai_without_a_shell_gives_a_text_file_with_the_call() {
+    let r = rooms().await;
+    let room = gallery(&r).await;
+    let corner = "o corner\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    let prepared = r.tool("prepare_file", json!({"fileName": "corner.obj", "text": corner})).await;
+    assert_eq!((&prepared["completed"], &prepared["uploadedBytes"], &prepared["send"]), (&json!(true), &json!(corner.len()), &Value::Null), "{prepared}");
+    let done = r.tool("publish_gallery_file", publish(&room, &prepared)).await;
+    let member = token(&r.w.state, r.w.member, false, false);
+    let items = r.w.json(Method::GET, &format!("/api/albums/{}/items", done["albumId"].as_str().unwrap()), &member, json!(null)).await.1;
+    assert_eq!(r.stored(&items["items"][0]["attachment_url"]).await.0, corner.as_bytes());
+    for wrong in [json!({"fileName": "a.txt"}), json!({"fileName": "a.txt", "text": "x", "fileSize": 1}), json!({"fileName": "a.txt", "text": ""}), json!({"fileName": "a.txt", "text": "x".repeat(40_001)})] {
+        r.refused("prepare_file", &wrong).await;
+    }
+    // As long as it can be, in letters of three bytes that a program writes in six.
+    let long = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "prepare_file", "arguments": {"fileName": "a.txt", "text": "ก".repeat(40_000)}}})
+        .to_string().replace('ก', "\\u0e01");
+    let bearer = format!("Bearer {}", r.access);
+    let (status, _, said) = r.w.send(Method::POST, &format!("/mcp/{}", r.id), &[("authorization", &bearer)], "application/json", long).await;
+    assert!(status == StatusCode::OK && said.to_string().contains("120000"), "{status} {said}");
+}
+
+/// What one member's AI has waiting does not fill the disk, and leaves the others their own.
+#[tokio::test]
+async fn an_ai_has_only_so_much_waiting() {
+    let r = rooms().await;
+    let large = json!({"fileName": "film.mp4", "fileSize": 1_073_741_824_u64});
+    let mut last = Value::Null;
+    for _ in 0..10 {
+        last = r.tool("prepare_file", large.clone()).await;
+    }
+    assert!(r.refused("prepare_file", &picture(PNG.len())).await.contains("waiting to be used"));
+    let (_, tokens) = r.w.sign_in_as(&r.id, r.w.outsider).await;
+    r.w.tool(&r.id, tokens["access_token"].as_str().unwrap(), "prepare_file", large).await;
+    // One that does not go through in one piece has a command of its own.
+    assert!(last["send"].as_str().unwrap().contains("while") && last["ifItStops"].is_string(), "{last}");
 }
 
 // ── Posts that nobody called for, with pictures ─────────────────────────────
@@ -2406,15 +2526,13 @@ impl News {
     }
     /// A picture of which every byte was sent.
     async fn ready(&self, name: &str) -> Value {
-        let mut args = picture(&self.room, PNG.len());
-        args["fileName"] = json!(name);
-        let receipt = self.tool("prepare_chat_picture", args).await;
+        let receipt = self.tool("prepare_file", json!({"fileName": name, "fileSize": PNG.len()})).await;
         assert_eq!(put(&self.r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
         receipt
     }
     fn post(&self, text: &str, pictures: &[&Value]) -> Value {
-        let pictures: Vec<_> = pictures.iter().map(|receipt| json!({"uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"]})).collect();
-        json!({"roomId": self.room, "text": text, "pictures": pictures})
+        let files: Vec<_> = pictures.iter().map(|receipt| receipt["uploadId"].clone()).collect();
+        json!({"roomId": self.room, "text": text, "files": files})
     }
     /// The room as a member loads it.
     async fn seen_by_member(&self) -> Vec<Value> {
@@ -2424,22 +2542,25 @@ impl News {
         history["messages"].as_array().unwrap().clone()
     }
     fn uploads(&self) -> usize {
-        std::fs::read_dir(&self.r.w.state.config.uploads_dir).map_or(0, |files| files.filter(|file| file.as_ref().unwrap().path().is_file()).count())
+        self.r.uploads()
     }
 }
 
 #[tokio::test]
 async fn an_ai_posts_news_with_pictures_once_the_staff_picked_it() {
     let n = news().await;
-    let one = picture(&n.room, PNG.len());
+    let (first, second) = (n.ready("settings.png").await, n.ready("folders.png").await);
     // In the channel, for the owner, and still refused: nobody picked it.
-    assert!(n.refused("post_in_chat", n.post("New today", &[])).await.contains(STAFF_ONLY));
-    assert!(n.refused("prepare_chat_picture", one.clone()).await.contains(STAFF_ONLY));
+    for pictures in [&[][..], &[&first]] {
+        assert!(n.refused("post_in_chat", n.post("New today", pictures)).await.contains(STAFF_ONLY));
+    }
 
     n.pick(json!({"add": [n.r.bot]})).await;
-    let (first, second) = (n.ready("settings.png").await, n.ready("folders.png").await);
+    // It is picked to post there. Everything else in the channel stays with the staff.
+    assert!(n.refused("finish_file", json!({"roomId": n.room, "uploadId": first["uploadId"]})).await.contains(STAFF_ONLY));
+    assert_eq!(n.uploads(), 0);
     let sent = n.tool("post_in_chat", n.post("New today", &[&second, &first])).await;
-    assert_eq!(sent["pictures"], 2, "{sent}");
+    assert_eq!(sent["files"], 2, "{sent}");
     let alone = n.ready("red-line.png").await;
     n.tool("post_in_chat", n.post("One more", &[&alone])).await;
     n.tool("post_in_chat", json!({"roomId": n.room, "text": "Words only"})).await;
@@ -2461,10 +2582,9 @@ async fn an_ai_posts_news_with_pictures_once_the_staff_picked_it() {
     let posts: Vec<_> = log.iter().filter(|entry| entry["event"] == "post").collect();
     assert!(posts.len() == 3 && posts.iter().all(|entry| entry["actorUserId"] == n.r.w.owner), "{posts:?}");
 
-    // Off the list, both steps end at once, also for a picture that was ready.
+    // Off the list it ends at once, also for a picture that was ready.
     let late = n.ready("late.png").await;
     n.pick(json!({"remove": [n.r.bot]})).await;
-    assert!(n.refused("prepare_chat_picture", one).await.contains(STAFF_ONLY));
     assert!(n.refused("post_in_chat", n.post("Too late", &[&late])).await.contains(STAFF_ONLY));
     assert_eq!((n.seen_by_member().await.len(), n.uploads()), (3, 3));
 }
@@ -2478,7 +2598,6 @@ async fn a_picked_ai_posts_only_for_people_who_may_post_there() {
     let theirs = n.ready("owner.png").await;
     assert!(n.r.refused("post_in_chat", &n.post("As a member", &[])).await.contains(STAFF_ONLY));
     assert!(n.r.refused("post_in_chat", &n.post("As a member", &[&theirs])).await.contains(STAFF_ONLY));
-    assert!(n.r.refused("prepare_chat_picture", &picture(&n.room, PNG.len())).await.contains(STAFF_ONLY));
 
     // A second person who may post there cannot use the owner's picture either.
     let promoted = json!({"userId": n.r.w.member, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": n.r.w.owner});
@@ -2499,12 +2618,10 @@ async fn only_the_ais_own_finished_pictures_go_in_a_post() {
     let n = news().await;
     n.pick(json!({"add": [n.r.bot]})).await;
     let good = n.ready("good.png").await;
-    let mut wrong = good.clone();
-    wrong["uploadToken"] = json!("nonsense");
-    let half = n.tool("prepare_chat_picture", picture(&n.room, PNG.len())).await;
+    let half = n.tool("prepare_file", picture(PNG.len())).await;
     assert_eq!(put(&n.r.w, &half, 0, &PNG[..20]).await.0, StatusCode::OK);
     let page = b"<html><script>beans()</script></html>";
-    let html = n.tool("prepare_chat_picture", picture(&n.room, page.len())).await;
+    let html = n.tool("prepare_file", picture(page.len())).await;
     assert_eq!(put(&n.r.w, &html, 0, page).await.0, StatusCode::OK);
 
     // Another AI of the server, picked for the same channel and signed in to by the same person.
@@ -2515,26 +2632,15 @@ async fn only_the_ais_own_finished_pictures_go_in_a_post() {
     let said = n.r.w.refused(&second, &access, "post_in_chat", n.post("Mine now", &[&good])).await;
     assert!(said.contains("not found"), "{said}");
 
-    // One prepared for a Gallery, or for another channel, is not one for this post, nor the reverse.
-    let album = gallery(&n.r).await;
-    let for_gallery = n.tool("prepare_gallery_image", picture(&album, PNG.len())).await;
-    assert_eq!(put(&n.r.w, &for_gallery, 0, PNG).await.0, StatusCode::OK);
-    assert!(n.refused("publish_gallery_image", publish(&album, &good)).await.contains("not found"));
-    let stranger = json!({"uploadId": "1c9f1f8e-0000-4000-8000-000000000000", "uploadToken": "nothing"});
+    let stranger = json!({"uploadId": "1c9f1f8e-0000-4000-8000-000000000000"});
     for (pictures, why) in [
-        (vec![&good, &wrong], "each of them once"), (vec![&good, &good], "each of them once"), (vec![&wrong], "Invalid upload token"),
-        (vec![&good, &half], "not all here yet"), (vec![&good, &html], "does not match"), (vec![&good, &for_gallery], "not found"), (vec![&good, &stranger], "not found"),
+        (vec![&good, &good], "each of them once"), (vec![&good, &half], "not all here yet"), (vec![&good, &html], "does not match"), (vec![&good, &stranger], "not found"),
     ] {
         let said = n.refused("post_in_chat", n.post("Half done", &pictures)).await;
         assert!(said.contains(why), "{why}: {said}");
     }
     let eleven = vec![&good; 11];
-    assert_eq!(n.refused("post_in_chat", n.post("Too many", &eleven)).await, "Invalid argument: pictures");
-    for (key, value) in [("mimeType", json!("image/svg+xml")), ("fileName", json!("../beans.png")), ("fileSize", json!(10_485_761))] {
-        let mut args = picture(&n.room, PNG.len());
-        args[key] = value;
-        n.refused("prepare_chat_picture", args).await;
-    }
+    assert_eq!(n.refused("post_in_chat", n.post("Too many", &eleven)).await, "Invalid argument: files");
     assert!(n.seen_by_member().await.is_empty(), "nothing was posted without its pictures");
 
     // The routes of people's uploads do not finish it, and the refusals cost nothing.
@@ -2544,7 +2650,8 @@ async fn only_the_ais_own_finished_pictures_go_in_a_post() {
     n.r.w.state.bot_write_budget.pass_a_minute_for_tests();
     n.tool("post_in_chat", n.post("Done", &[&good])).await;
     assert!(n.refused("post_in_chat", n.post("Again", &[&good])).await.contains("not found"), "one upload is in one post");
-    n.tool("publish_gallery_image", publish(&album, &for_gallery)).await;
+    let album = gallery(&n.r).await;
+    assert!(n.refused("publish_gallery_file", publish(&album, &good)).await.contains("not found"), "and nowhere else");
 }
 
 /// A post that a rule stops leaves its pictures for the next try, and two posts at once
@@ -2572,8 +2679,9 @@ async fn a_refused_post_can_be_tried_again_and_one_of_two_gets_the_picture() {
         assert_eq!(n.r.w.json(Method::POST, "/api/admin/policies/bot_surface_limits", &owner, body).await.0, StatusCode::OK);
     };
     limit(1).await;
+    n.tool("post_in_chat", n.post("Words", &[])).await;
     assert!(n.refused("post_in_chat", n.post("New", &[&shot])).await.contains("write limit in this room"));
-    assert!(n.seen_by_member().await.is_empty());
+    assert_eq!((n.seen_by_member().await.len(), n.uploads()), (1, 1));
     limit(20).await;
     n.r.w.state.bot_write_budget.pass_a_minute_for_tests();
 
@@ -2583,7 +2691,7 @@ async fn a_refused_post_can_be_tried_again_and_one_of_two_gets_the_picture() {
     let refused = [&answers.0, &answers.1, &answers.2].iter().filter(|(_, reply)| reply["result"]["isError"] == true).count();
     assert_eq!(refused, 2, "{answers:?}");
     let seen = n.seen_by_member().await;
-    assert_eq!((seen.len(), seen[0]["files"].as_array().unwrap().len(), n.uploads()), (1, 1, 1), "{seen:?}");
+    assert_eq!((seen.len(), seen[1]["files"].as_array().unwrap().len(), n.uploads()), (2, 1, 1), "{seen:?}");
 }
 
 /// A room change and a key change queue for locks that every post takes, and whoever asks
@@ -2593,6 +2701,7 @@ async fn a_refused_post_can_be_tried_again_and_one_of_two_gets_the_picture() {
 async fn posts_with_pictures_end_while_rooms_and_keys_change() {
     let n = news().await;
     n.pick(json!({"add": [n.r.bot]})).await;
+    let album = gallery(&n.r).await;
     let state = n.r.w.state.clone();
     // The pauses let both posts in; without them each would wait for the other to end.
     let pause = || tokio::time::sleep(std::time::Duration::from_millis(1));
@@ -2623,6 +2732,18 @@ async fn posts_with_pictures_end_while_rooms_and_keys_change() {
             }
             state.bot_write_budget.pass_a_minute_for_tests();
         }
+        // The same file for a post and for a Gallery, which hold the key at different moments.
+        for _ in 0..5 {
+            let one = n.ready("one.png").await;
+            loop {
+                state.bot_write_budget.pass_a_minute_for_tests();
+                let say = async |name: &str, args: Value| n.r.w.rpc(&n.r.id, &n.owner, "tools/call", json!({"name": name, "arguments": args})).await.1;
+                let (post, work) = tokio::join!(say("post_in_chat", n.post("Shared", &[&one])), say("publish_gallery_file", publish(&album, &one)));
+                let used = [post.to_string().contains("messageId"), work.to_string().contains("albumId")];
+                assert_ne!(used, [true; 2], "{post} {work}");
+                if used.contains(&true) { break; }
+            }
+        }
     };
     let ended = tokio::time::timeout(std::time::Duration::from_secs(60), posts).await;
     // Both were still at it, so every post met them.
@@ -2631,8 +2752,9 @@ async fn posts_with_pictures_end_while_rooms_and_keys_change() {
     keys_change.abort();
     ended.expect("a post waits for ever");
     let seen = n.seen_by_member().await;
-    assert_eq!(seen.len(), 5);
-    assert!(seen.iter().all(|post| post["files"].as_array().unwrap().len() == 2), "{seen:?}");
+    let pairs: Vec<_> = seen.iter().filter(|post| post["content"] != "Shared").collect();
+    assert_eq!(pairs.len(), 5);
+    assert!(pairs.iter().all(|post| post["files"].as_array().unwrap().len() == 2), "{seen:?}");
 }
 
 /// In other rooms the tool keeps the rule for chat: the owner has to allow posts that
@@ -2640,17 +2762,13 @@ async fn posts_with_pictures_end_while_rooms_and_keys_change() {
 #[tokio::test]
 async fn an_ai_posts_uncalled_in_an_ordinary_room_only_where_the_owner_allowed_it() {
     let r = rooms().await;
-    let post = json!({"roomId": r.chat, "text": "Dinner is ready"});
-    for (name, args) in [("post_in_chat", post.clone()), ("prepare_chat_picture", picture(&r.chat, PNG.len()))] {
-        assert!(r.refused(name, &args).await.contains("must reply"), "{name}");
-    }
+    let receipt = r.ready("beans.png", PNG).await;
+    let with_picture = json!({"roomId": r.chat, "text": "Dinner is ready", "files": [receipt["uploadId"]]});
+    assert!(r.refused("post_in_chat", &with_picture).await.contains("must reply"));
+    assert_eq!(r.uploads(), 0);
     let owner = token(&r.w.state, r.w.owner, false, false);
     let allow = json!({"botUserId": r.bot, "channelId": r.chat, "allow": true});
     assert_eq!(r.w.json(Method::POST, "/api/bot/unprompted", &owner, allow).await.0, StatusCode::OK);
-    let receipt = r.tool("prepare_chat_picture", picture(&r.chat, PNG.len())).await;
-    assert_eq!(put(&r.w, &receipt, 0, PNG).await.0, StatusCode::OK);
-    let mut with_picture = post;
-    with_picture["pictures"] = json!([{"uploadId": receipt["uploadId"], "uploadToken": receipt["uploadToken"]}]);
     // The member's right to write there counts, as for every answer.
     let list = r.w.state.get_blacklist().await.unwrap();
     let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;

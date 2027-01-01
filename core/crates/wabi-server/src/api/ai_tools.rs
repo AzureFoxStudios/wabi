@@ -8,7 +8,7 @@
 //! needs their right to write there now, and a connection for the whole server
 //! reaches only rooms they can open now. Both are asked at every call.
 
-use super::{ai_chat_post, ai_connect::Member, ai_dispatch, ai_gallery, ai_notifications, ai_private_chat, ai_seen, ai_workflow, bots, forum, messages, project_tasks, wiki};
+use super::{ai_chat_post, ai_connect::Member, ai_dispatch, ai_files, ai_gallery, ai_notifications, ai_private_chat, ai_seen, ai_workflow, bots, forum, messages, project_tasks, wiki};
 use crate::{
     ai_connections::{Connection, Reach},
     auth_extractor::AuthUser,
@@ -50,6 +50,7 @@ const SHORT_NAME: usize = 60;
 fn tools(reach: &Reach) -> Vec<Value> {
     let mut tools = bundled(reach);
     for tool in &mut tools {
+        ai_files::with_files(tool);
         // Reading here asks nobody but this server. Without this word a careful program asks its person each time.
         if tool["annotations"]["readOnlyHint"] == true {
             tool["annotations"]["openWorldHint"] = json!(false);
@@ -92,14 +93,17 @@ fn bundled(reach: &Reach) -> Vec<Value> {
         with_room(&mut tool);
         out.push(tool);
     }
-    // These are not in the helper: two sets hand the AI an address to send files to, the third shows people something.
+    // These are not in the helper: they show people something, or need the address that files are sent to.
+    let mut more = vec![];
     for bundled in [ai_gallery::TOOLS, ai_chat_post::TOOLS, ai_seen::TOOLS] {
-        let more: Vec<Value> = serde_json::from_str(bundled).expect("bundled room tools");
-        for mut tool in more {
-            with_room(&mut tool);
-            out.push(tool);
-        }
+        more.extend(serde_json::from_str::<Vec<Value>>(bundled).expect("bundled room tools"));
     }
+    more.push(ai_files::finish_tool());
+    for mut tool in more {
+        with_room(&mut tool);
+        out.push(tool);
+    }
+    out.push(ai_files::prepare_tool());
     // Not in the helper, which works for no particular person.
     let own: Vec<Value> = serde_json::from_str(PRIVATE_CHAT).expect("bundled private chat tools");
     out.extend(own);
@@ -206,6 +210,7 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
     if name == ai_dispatch::SYNC && !matches!(connection.reach, Reach::Project(_)) {
         return ai_dispatch::sync(&state, &bot, member, connection, &args).await.map_err(words);
     }
+    let name = ai_files::as_now(name, &mut args);
     let tools = tools(&connection.reach);
     let tool = tools.iter().find(|tool| tool["name"] == name).ok_or("Unknown Project tool.")?;
     drop_empty(&mut args);
@@ -225,6 +230,9 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
             }
             if matches!(name, "message_my_person" | "read_my_private_chat") {
                 return private_chat(state, bot, member, name, &args).await.map_err(words);
+            }
+            if name == ai_files::PREPARE {
+                return ai_files::prepare(state, bot, member, &args, &connection.origin).await.map_err(words);
             }
             if ai_notifications::is_mine(name) {
                 return ai_notifications::run(state, member, rooms, name, &args).await.map_err(words);
@@ -247,9 +255,11 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
         let here = if room.is_null() { all() } else { vec![channel] };
         ai_workflow::search_rooms(&state, &bot, member.id, &here, &args).await
     } else if ai_gallery::handles(name) {
-        ai_gallery::call(state, bot, member, channel.into(), name, args, connection.origin.clone()).await
+        ai_gallery::call(state, bot, member, channel.into(), name, args).await
+    } else if ai_files::handles(name) {
+        ai_files::finish(state, bot, member, channel.into(), &args).await
     } else if ai_chat_post::handles(name) {
-        ai_chat_post::call(state, bot, member, channel.into(), name, args, connection.origin.clone()).await
+        ai_chat_post::call(state, bot, member, channel.into(), args).await
     } else if ai_seen::handles(name) {
         ai_seen::nothing(state, bot, member, channel.into(), args).await
     } else if matches!(name, "read_chat" | "read_thread") {
@@ -426,7 +436,7 @@ fn say_if_empty(name: &str, out: &mut Value) {
 /// Takes no room and no person: see `ai_private_chat`.
 async fn private_chat(state: Arc<AppState>, bot: AuthUser, member: Member, name: &str, args: &Value) -> Result<Value> {
     if name == "message_my_person" {
-        return ai_private_chat::write(state, bot, member, &args["text"]).await;
+        return ai_private_chat::write(state, bot, member, args).await;
     }
     let own = bot.user_id;
     let chat = ai_private_chat::chat_id(member.id, own);
@@ -605,8 +615,8 @@ async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, tools: &[Value
             json!({"messageId": args["messageId"], "allowed": reason.is_none(), "reason": reason})
         }
         "reply_in_chat" => {
-            let answer = json!({"channel_id": channel, "content": args["text"], "reply_to": args["messageId"]});
-            let Json(sent) = bots::post_as_bot(state, bot, body(answer)?.0, Some(member)).await?;
+            let answer = bots::BotSendMessageRequest::from_an_ai(channel.into(), &args, Some(id("messageId")));
+            let Json(sent) = bots::post_as_bot(state, bot, answer, Some(member)).await?;
             json!({"messageId": sent.message_id})
         }
         "list_threads" => {
@@ -831,21 +841,25 @@ mod tests {
         let whole = names(Reach::WholeServer);
         assert_eq!(whole[0], "list_rooms");
         assert_eq!(whole[1..26], project);
-        assert_eq!(whole[26..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "prepare_gallery_image", "publish_gallery_image",
-            "prepare_chat_picture", "post_in_chat", "nothing_to_add", "message_my_person", "read_my_private_chat",
+        assert_eq!(whole[26..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "publish_gallery_file",
+            "post_in_chat", "nothing_to_add", "finish_file", "prepare_file", "message_my_person", "read_my_private_chat",
             "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request",
             "read_my_person_notifications", "change_my_person_notifications"]);
         // Whose notifications these are follows from the sign-in.
         assert!(tools(&Reach::WholeServer)[46..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["offset", "limit", "turnOn", "turnOff"].contains(&key.as_str()))));
         // The private chat is the member's own: nothing to choose.
-        assert!(tools(&Reach::WholeServer)[39..41].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
-        assert!(tools(&Reach::WholeServer)[1..39].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
+        assert!(tools(&Reach::WholeServer)[39..41].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "files", "offset", "limit", "textOffset"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[1..38].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
+        // A file finds its room when it is used. And only a tool that says something takes some along.
+        assert!(tools(&Reach::WholeServer)[38]["inputSchema"]["properties"]["roomId"].is_null());
+        let with_files: Vec<_> = tools(&Reach::WholeServer).into_iter().filter(|tool| tool["inputSchema"]["properties"]["files"].is_object()).map(|tool| tool["name"].clone()).collect();
+        assert_eq!(with_files, ["reply_in_chat", "post_in_chat", "message_my_person"]);
     }
 
     // GOOD TEST. Caught: a room that may be left out is left out, by every small model (1 January 2027).
     #[test]
     fn a_tool_says_that_it_needs_a_room_and_takes_its_name() {
-        for tool in &tools(&Reach::WholeServer)[1..39] {
+        for tool in &tools(&Reach::WholeServer)[1..38] {
             assert_eq!(needs_room(tool), tool["name"] != "search", "{}", tool["name"]);
             let rule = &tool["inputSchema"]["properties"]["roomId"];
             assert!(fits(rule, "roomId", &json!("#Garden club")) && !fits(rule, "roomId", &json!("x".repeat(201))), "{}", tool["name"]);
@@ -930,14 +944,37 @@ mod tests {
     fn a_list_in_the_arguments_is_checked_to_the_last_entry() {
         let tools = tools(&Reach::WholeServer);
         let tool = tools.iter().find(|tool| tool["name"] == "post_in_chat").unwrap();
-        let picture = json!({"uploadId": "a-1", "uploadToken": "b-2"});
-        let with = |pictures: Value| validate(tool, &json!({"roomId": "ch_1", "text": "New", "pictures": pictures}));
+        let with = |files: Value| validate(tool, &json!({"roomId": "ch_1", "text": "New", "files": files}));
         assert_eq!(validate(tool, &json!({"roomId": "ch_1", "text": "New"})), Ok(()));
         assert_eq!(with(json!([])), Ok(()));
-        assert_eq!(with(json!(vec![picture.clone(); 10])), Ok(()));
-        for wrong in [json!(vec![picture.clone(); 11]), json!(picture), json!("a-1"), json!([picture, "a-1"]), json!([{"uploadId": "a-1"}]),
-            json!([{"uploadId": "a-1", "uploadToken": "../b"}]), json!([{"uploadId": "a-1", "uploadToken": "b-2", "fileUrl": "/uploads/x.png"}])] {
-            assert_eq!(with(wrong), Err("Invalid argument: pictures".into()));
+        assert_eq!(with(json!(vec!["a-1"; 10])), Ok(()));
+        for wrong in [json!(vec!["a-1"; 11]), json!("a-1"), json!(["a-1", "../b"]), json!(["a-1", ""]), json!([{"uploadId": "a-1"}])] {
+            assert_eq!(with(wrong), Err("Invalid argument: files".into()));
+        }
+    }
+
+    // GOOD TEST. Caught: a program keeps the tool list it once read, and its calls were "Unknown Project tool".
+    #[test]
+    fn the_names_from_when_an_ai_could_only_send_pictures_still_work() {
+        let tools = tools(&Reach::WholeServer);
+        let now = |name: &str, mut args: Value| {
+            let name = ai_files::as_now(name, &mut args).to_owned();
+            let tool = tools.iter().find(|tool| tool["name"] == name).unwrap_or_else(|| panic!("{name}"));
+            validate(tool, &args).map(|()| (name, args))
+        };
+        let uploaded = json!({"uploadId": "a-1", "uploadToken": "b-2"});
+        for old in ["prepare_gallery_image", "prepare_chat_picture"] {
+            for (given, kept) in [("beans.png", "beans.png"), ("beans", "beans.jpg")] {
+                let (name, args) = now(old, json!({"roomId": "ch_1", "fileName": given, "fileSize": 12, "mimeType": "image/jpeg"})).unwrap();
+                assert_eq!((name.as_str(), args), ("prepare_file", json!({"fileName": kept, "fileSize": 12})));
+            }
+        }
+        assert_eq!(now("publish_gallery_image", json!({"roomId": "ch_1", "uploadId": "a-1", "uploadToken": "b-2", "caption": "Beans"})),
+            Ok(("publish_gallery_file".into(), json!({"roomId": "ch_1", "uploadId": "a-1", "caption": "Beans"}))));
+        assert_eq!(now("post_in_chat", json!({"roomId": "ch_1", "text": "New", "pictures": [uploaded]})),
+            Ok(("post_in_chat".into(), json!({"roomId": "ch_1", "text": "New", "files": ["a-1"]}))));
+        for wrong in [json!("a-1"), json!([uploaded, "a-1"]), json!([{"uploadToken": "b-2"}])] {
+            assert_eq!(now("post_in_chat", json!({"roomId": "ch_1", "text": "New", "pictures": wrong})), Err("Invalid argument: files".into()));
         }
     }
 

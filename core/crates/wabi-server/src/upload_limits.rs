@@ -22,6 +22,10 @@ const MAX_MIME_CHARS: usize = 255;
 const MAX_EXTENSION_BYTES: usize = 64;
 /// Stopped and broken ones count until they are cleared.
 pub const MAX_OPEN_UPLOADS: usize = 1_000;
+/// What the AIs of one member may have waiting, sent or only announced: as much as one message
+/// can hold. An AI's account works for several members, and `MAX_OPEN_UPLOADS` is for all of them.
+const MAX_WAITING_FILES: usize = 50;
+const MAX_WAITING_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// An unfinished upload is cleared when nothing came for so long.
 pub const KEPT_UNFINISHED: Duration = Duration::from_secs(24 * 60 * 60);
 /// Files leave a tenth of the disk free, but never more than this. The database needs the room:
@@ -32,6 +36,8 @@ const LONG_NAME: AppError = AppError::TooMuch { status: StatusCode::BAD_REQUEST,
     message: "A file name can have at most 255 characters. Give the file a shorter one, then send it again" };
 const MANY_OPEN: AppError = AppError::TooMuch { status: StatusCode::BAD_REQUEST, code: "too_many_uploads",
     message: "You have 1,000 unfinished uploads. Finish some of them, or wait: each is cleared a day after its last bytes" };
+const MANY_WAITING: AppError = AppError::TooMuch { status: StatusCode::BAD_REQUEST, code: "too_many_waiting_files",
+    message: "Too many files of yours are waiting to be used: 50 files or 10 GB at most. Use them first, or wait: each is cleared a day after its last bytes" };
 pub(crate) const NO_ROOM: AppError = AppError::TooMuch { status: StatusCode::INSUFFICIENT_STORAGE, code: "server_full",
     message: "This server has no room left for this. Tell whoever runs it" };
 
@@ -59,6 +65,12 @@ pub(crate) fn extension_of(file_name: &str) -> String {
 
 pub(crate) fn check_open(already: usize) -> Result<()> {
     if already >= MAX_OPEN_UPLOADS { Err(MANY_OPEN) } else { Ok(()) }
+}
+
+/// `waiting` are the sizes of what one member's AI prepared and has not used.
+pub(crate) fn check_waiting(waiting: impl Iterator<Item = u64>, coming: u64) -> Result<()> {
+    let (files, bytes) = waiting.fold((1, coming), |(files, bytes), one| (files + 1, bytes.saturating_add(one)));
+    if files > MAX_WAITING_FILES || bytes > MAX_WAITING_BYTES { Err(MANY_WAITING) } else { Ok(()) }
 }
 
 /// Tests only. 0: the usual reserve.
@@ -187,6 +199,15 @@ mod tests {
         assert!(!fits(3 * GIB, 1000 * GIB, GIB + 1));
         assert!(!fits(GIB, 1000 * GIB, 0));
         assert!(!fits(3 * GIB, 1000 * GIB, u64::MAX));
+    }
+
+    #[test]
+    fn an_ai_has_as_much_waiting_as_one_message_holds() {
+        assert!(check_waiting([GIB; 9].into_iter(), GIB).is_ok());
+        assert!(check_waiting([GIB; 9].into_iter(), GIB + 1).is_err());
+        assert!(check_waiting([1; 49].into_iter(), 1).is_ok());
+        assert!(check_waiting([1; 50].into_iter(), 1).is_err());
+        assert!(check_waiting([u64::MAX; 2].into_iter(), u64::MAX).is_err());
     }
 
     #[test]

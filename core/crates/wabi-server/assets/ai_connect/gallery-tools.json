@@ -34,54 +34,12 @@
     }
   },
   {
-    "name": "prepare_gallery_image",
-    "description": "Step 1 of 2 for putting an image file from your computer in a Gallery room or the Gallery tab of a project (kind planning or lore): PNG, JPEG, GIF or WebP, at most 10 MB. You need to be able to send an HTTP request yourself. Give the file’s real name, size in bytes and media type. Then send the bytes to chunkUrl with the offset at its end, 0 for the first part: curl -X PUT -H \"x-upload-token: UPLOAD_TOKEN\" -H \"content-type: application/octet-stream\" --data-binary @FILE \"CHUNK_URL0\". Please use curl, because a proxy before the server may refuse the default client of Python. A file larger than chunkBytes goes in parts of that size, each at the uploadedBytes of the answer before. Then call publish_gallery_image. Keep the upload token out of chat.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "fileName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "fileSize": {
-          "type": "integer",
-          "minimum": 12,
-          "maximum": 10485760
-        },
-        "mimeType": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 32
-        }
-      },
-      "required": [
-        "fileName",
-        "fileSize",
-        "mimeType",
-        "roomId"
-      ],
-      "additionalProperties": false
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": false,
-      "openWorldHint": true
-    }
-  },
-  {
-    "name": "publish_gallery_image",
-    "description": "Step 2 of 2: show an image in the Gallery once all its bytes were sent. Pass the roomId, uploadId and uploadToken of prepare_gallery_image, and a caption if you like. With spoiler true the image stays covered until somebody clicks it. Not idempotent: if the outcome is uncertain, look at list_gallery before retrying.",
+    "name": "publish_gallery_file",
+    "description": "Step 2 for a Gallery room or the Gallery tab of a project (kind planning or lore): show a file of prepare_file there, once all its bytes were sent. A Gallery takes pictures, videos, 3D models (glb, gltf, obj, stl), PDF, Markdown and text files. With spoiler true it stays covered until somebody clicks it. Not idempotent: if the outcome is uncertain, look at list_gallery before retrying.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "uploadId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_-]+$"
-        },
-        "uploadToken": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -98,7 +56,6 @@
       },
       "required": [
         "uploadId",
-        "uploadToken",
         "roomId"
       ],
       "additionalProperties": false

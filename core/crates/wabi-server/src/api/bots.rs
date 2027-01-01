@@ -781,19 +781,6 @@ pub(super) async fn may_answer_now(
     }
 }
 
-/// The checks of a post that nobody called for, before its text is known, and the AI's
-/// key held as after them. A picture for such a post gets no further than the post
-/// would. Call it under the membership gate.
-pub(super) async fn admit_unasked(
-    state: &AppState,
-    auth: &AuthUser,
-    channel_id: &str,
-    member: Member,
-) -> Result<crate::auth_extractor::CurrentAuthorizationGuard> {
-    let question = Answer { channel_id, reply_to: None, text: None };
-    Ok(authorize_bot_post(state, auth, question, Some(member)).await?.credential)
-}
-
 /// The private chat of an AI with the member whose sign-in it works with
 /// (`ai_private_chat`). Never true for a bot that posts with its own key.
 fn in_own_chat(bot: u64, channel_id: &str, member: Option<Member>) -> bool {
@@ -835,6 +822,13 @@ async fn store_bot_post(
     let sender_id = auth.user_id as u64;
     let sender_username = auth.username.clone();
 
+    // A large file takes a while, and everybody's messages wait for the locks below. What is
+    // wrong with one is told after the questions about the room.
+    let sealed = match member {
+        Some(member) => super::upload::seal_prepared(&state, &auth, member.id, &req.prepared_files).await,
+        None => Ok(()),
+    };
+
     // Hold channel admission from the membership check to the write, as
     // /api/messages does: a revoke takes the writer, so it cannot return
     // while this post is between its check and its commit.
@@ -848,15 +842,15 @@ async fn store_bot_post(
     let answer = Answer { channel_id: &req.channel_id, reply_to: req.reply_to.as_deref(), text: Some(&req.content) };
     let admitted = async {
         // Before the post's own locks, because it moves files.
-        let pictures = finish_pictures(&state, &auth, answer, member, &req.pictures).await?;
+        let files = finish_files(&state, &auth, answer, member, &req.prepared_files, sealed).await?;
         let admitted = authorize_bot_post(&state, &auth, answer, member).await?;
         // Held until the people in the room have been told, as a person's message
         // does: a DM deleted at this moment is deleted after they were, not between.
         let turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         require_still_welcome(&state, &auth, &req.channel_id, member).await?;
-        Ok::<_, AppError>((admitted, turn, pictures))
+        Ok::<_, AppError>((admitted, turn, files))
     };
-    let (Admitted { credential, retention: retention_guard, place, flag }, turn, (held_pictures, files)) = match admitted.await {
+    let (Admitted { credential, retention: retention_guard, place, flag }, turn, (held_files, files)) = match admitted.await {
         Ok(admitted) => admitted,
         Err(error) => {
             drop(membership);
@@ -895,7 +889,7 @@ async fn store_bot_post(
     drop(retention_guard);
     drop(credential);
     // Now they belong to this message; until here a post that failed could try again.
-    held_pictures.forget(&state).await;
+    held_files.forget(&state).await;
     drop(membership);
 
     let posted = by_member(
@@ -982,23 +976,25 @@ async fn store_bot_post(
     }))
 }
 
-/// The pictures of a post, moved to where the room's files are. The post is asked about
+/// The files of a post, moved to where the room's files are. The post is asked about
 /// first, all but its text. Hold what comes back until the message is stored: another
-/// post with the same pictures waits for it, and then finds none.
+/// post with the same files waits for it, and then finds none.
 ///
-/// The AI's key is not held here: a post that has its pictures still waits for the key,
-/// so one that waits for pictures must not have it. The caller's membership reader is
+/// The AI's key is not held here: a post that has its files still waits for the key,
+/// so one that waits for files must not have it. The caller's membership reader is
 /// held, and may be: nobody who has an upload asks for that gate, this function neither.
-async fn finish_pictures(
+async fn finish_files(
     state: &AppState,
     auth: &AuthUser,
     answer: Answer<'_>,
     member: Option<Member>,
-    wanted: &[super::upload::CompleteUploadRequest],
-) -> Result<(super::upload::HeldPictures, Vec<FileAttachmentRecord>)> {
+    wanted: &[String],
+    sealed: Result<()>,
+) -> Result<(super::upload::HeldFiles, Vec<FileAttachmentRecord>)> {
     let Some(member) = member.filter(|_| !wanted.is_empty()) else { return Ok(Default::default()) };
     drop(authorize_bot_post(state, auth, Answer { text: None, ..answer }, Some(member)).await?);
-    let held = super::upload::hold_pictures(state, auth, member.id, answer.channel_id, wanted).await?;
+    sealed?;
+    let held = super::upload::hold_prepared(state, auth, member.id, answer.channel_id, super::upload::UsedFor::Message, wanted).await?;
     let files = held.finish(state, auth).await?;
     Ok((held, files))
 }
@@ -1464,9 +1460,23 @@ pub(super) struct BotSendMessageRequest {
     /// that @-mentions the bot.
     #[serde(default, alias = "replyTo")]
     reply_to: Option<String>,
-    /// Prepared with `ai_chat_post`. No request body can name any.
+    /// Uploads of `ai_files`. No request body can name any.
     #[serde(skip)]
-    pub(super) pictures: Vec<super::upload::CompleteUploadRequest>,
+    prepared_files: Vec<String>,
+}
+
+impl BotSendMessageRequest {
+    /// The `text` and `files` of a tool, for this chat.
+    pub(super) fn from_an_ai(channel_id: String, args: &serde_json::Value, reply_to: Option<String>) -> Self {
+        Self {
+            channel_id,
+            content: args["text"].as_str().unwrap_or_default().to_owned(),
+            message_type: None,
+            is_spoiler: false,
+            reply_to,
+            prepared_files: super::ai_files::named(args),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

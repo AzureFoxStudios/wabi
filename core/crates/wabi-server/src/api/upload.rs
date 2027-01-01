@@ -27,7 +27,7 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::fs::{File, OpenOptions};
-use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use tower_http::limit::RequestBodyLimitLayer;
 use uuid::Uuid;
@@ -43,15 +43,16 @@ pub(super) const MAX_RESUMABLE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 /// The server icon, banner and posters. The app itself offers 10 MB.
 const BRANDING_MAX_BYTES: usize = 25 * 1024 * 1024;
 
-/// What an AI prepared an upload for over its connection, and the member it did that
-/// for. Only that same tool finishes it, for that same member; the routes of this file
-/// never do.
+/// What an AI uses a file for that it prepared over its connection (`ai_files`). Each has the rule
+/// of the room that its tool has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PreparedFor {
-    Gallery(i64),
-    /// A picture for a chat post (`ai_chat_post`). It may go where the post may go,
-    /// which can be an Announcement channel the AI was picked for.
-    ChatPost(i64),
+pub(super) enum UsedFor {
+    Gallery,
+    /// A chat message. The file may go where the message may go, which can be an Announcement
+    /// channel the AI was picked for.
+    Message,
+    /// Something that names the file: a wiki page, a forum post, a review.
+    Page,
 }
 
 /// Upload session state — stored in-memory for the lifetime of the server process.
@@ -66,8 +67,13 @@ pub struct UploadSession {
     pub channel_id: String,
     /// The file is for an album of the room, so the room's album rule decides.
     pub for_album: bool,
-    /// Set for an upload that an AI prepared over its connection.
-    prepared_for: Option<PreparedFor>,
+    /// The member for whom an AI prepared this over its connection. Only a tool of that AI finishes
+    /// it, for that same member; the routes of this file never do. It belongs to no room until a
+    /// tool uses it, and then stays in that one.
+    prepared_for: Option<i64>,
+    used_for: Option<UsedFor>,
+    /// Of a prepared file whose bytes are all here and safe on the disk (`seal_prepared`).
+    sha256: Option<String>,
     pub uploaded_bytes: u64,
     pub upload_token: String,
     /// Absolute path to the temp file while upload is in progress
@@ -245,13 +251,19 @@ async fn require_upload_room(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
-    prepared_for: Option<PreparedFor>,
+    prepared: Option<(i64, UsedFor)>,
 ) -> Result<wabidb::domain::Channel> {
-    // Also asks whether bots may still work in this DM or group.
-    if !matches!(prepared_for, Some(PreparedFor::ChatPost(_))) {
+    let Some((member, UsedFor::Message)) = prepared else {
+        // Also asks whether bots may still work in this DM or group.
         return super::conversation_bots::require_contribution_write(state, auth.user_id, auth.is_bot, channel_id, "file_upload").await;
-    }
-    let channel = super::conversation_bots::require_write(state, auth.user_id, channel_id, "file_upload").await?;
+    };
+    // In the private chat of an AI with the person it works for, a file is part of what it says to
+    // them. The switch is about bots that work in a chat of other people.
+    let channel = if channel_id == super::ai_private_chat::chat_id(member, auth.user_id) {
+        crate::channel_access::require_participation(state, auth.user_id, channel_id).await?
+    } else {
+        super::conversation_bots::require_write(state, auth.user_id, channel_id, "file_upload").await?
+    };
     crate::channel_access::require_bot_poster(state, auth, &channel).await?;
     Ok(channel)
 }
@@ -260,14 +272,14 @@ pub(super) async fn start_upload(
     state: &AppState,
     auth: &AuthUser,
     req: InitUploadRequest,
-    prepared_for: Option<PreparedFor>,
+    prepared_for: Option<i64>,
 ) -> Result<InitUploadResponse> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload files".into()));
     }
     upload_limits::check_labels(&req.file_name, &req.mime_type)?;
     if !req.channel_id.is_empty() {
-        let channel = require_upload_room(state, auth, &req.channel_id, prepared_for).await?;
+        let channel = require_upload_room(state, auth, &req.channel_id, None).await?;
         // Before any session, temp file or log line exists: a conversation that
         // is encrypted or pending accepts only client-encrypted opaque files.
         // An album file is readable by design and follows the album rule instead.
@@ -340,6 +352,8 @@ pub(super) async fn start_upload(
         channel_id: req.channel_id.clone(),
         for_album: req.for_album,
         prepared_for,
+        used_for: None,
+        sha256: None,
         uploaded_bytes: 0,
         upload_token: upload_token.clone(),
         temp_path: temp_path.clone(),
@@ -353,6 +367,11 @@ pub(super) async fn start_upload(
         // Counted and added in one step, so many at once cannot share the last place.
         let mut sessions = state.upload_state.sessions.write().await;
         upload_limits::check_open(sessions.values().filter(|open| open.uploader_id == Some(auth.user_id)).count())?;
+        if prepared_for.is_some() {
+            // One AI works for several members, and each of them has room of their own.
+            let waiting = sessions.values().filter(|open| open.uploader_id == Some(auth.user_id) && open.prepared_for == prepared_for);
+            upload_limits::check_waiting(waiting.map(|open| open.file_size), req.file_size)?;
+        }
         sessions.insert(upload_id.clone(), session);
     }
     if let Err(error) = File::create(&temp_path).await {
@@ -541,7 +560,7 @@ async fn append_chunk(
 /// Complete upload request
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct CompleteUploadRequest {
+struct CompleteUploadRequest {
     upload_id: String,
     upload_token: String,
 }
@@ -562,10 +581,10 @@ async fn complete_upload(
     auth: AuthUser,
     Json(req): Json<CompleteUploadRequest>,
 ) -> Result<Json<CompleteUploadResponse>> {
-    let session = completable_session(&state, &auth, &req, None).await?;
+    let session = completable_session(&state, &auth, &req).await?;
     let _gate = session.write_gate.lock().await;
     auth.refuse_paused_bot(&state).await?;
-    let session = completable_session(&state, &auth, &req, None).await?;
+    let session = completable_session(&state, &auth, &req).await?;
     let result = finalize_upload(&state, &auth, &session).await?;
     forget_completed_upload(&state, &session).await;
     Ok(Json(result))
@@ -575,12 +594,11 @@ async fn completable_session(
     state: &AppState,
     auth: &AuthUser,
     req: &CompleteUploadRequest,
-    prepared_for: Option<PreparedFor>,
 ) -> Result<UploadSession> {
     let sessions = state.upload_state.sessions.read().await;
     let session = sessions.get(&req.upload_id).filter(|session| {
         session.uploader_id == Some(auth.user_id)
-            && session.prepared_for == prepared_for
+            && session.prepared_for.is_none()
     }).ok_or_else(|| crate::error::AppError::NotFound("Upload session not found".into()))?;
     if session.upload_token != req.upload_token {
         return Err(crate::error::AppError::Forbidden("Invalid upload token".into()));
@@ -588,90 +606,131 @@ async fn completable_session(
     Ok(session.clone())
 }
 
-pub(super) async fn publish_gallery_upload(
-    state: &AppState,
-    auth: &AuthUser,
-    member: i64,
-    channel_id: &str,
-    upload_id: String,
-    upload_token: String,
-    caption: Option<&str>,
-    spoiler: bool,
-) -> Result<serde_json::Value> {
-    let req = CompleteUploadRequest { upload_id, upload_token };
-    let session = completable_session(state, auth, &req, Some(PreparedFor::Gallery(member))).await?;
-    if session.channel_id != channel_id {
-        return Err(crate::error::AppError::NotFound("Upload session not found".into()));
-    }
-
-    let _gate = session.write_gate.lock().await;
-    let session = completable_session(state, auth, &req, Some(PreparedFor::Gallery(member))).await?;
-    let file = finalize_upload(state, auth, &session).await?;
-    let item = super::albums::publish_gallery_image(
-        state, auth, channel_id,
-        super::albums::AddItemPayload {
-            attachment_url: file.file_url,
-            attachment_name: file.file_name,
-            attachment_size: Some(file.file_size as i64),
-            attachment_mime: Some(session.mime_type.clone()),
-            message_id: None,
-            caption: caption.map(str::to_owned),
-            spoiler,
-        },
-    ).await?;
-    forget_completed_upload(state, &session).await;
-    Ok(item)
+/// A file that this AI prepared for this member. One of somebody else is not found.
+async fn prepared_session(state: &AppState, auth: &AuthUser, member: i64, upload_id: &str) -> Result<UploadSession> {
+    state.upload_state.sessions.read().await.get(upload_id)
+        .filter(|session| session.uploader_id == Some(auth.user_id) && session.prepared_for == Some(member))
+        .cloned()
+        .ok_or_else(|| crate::error::AppError::NotFound(
+            "A file with this uploadId was not found. Each goes in one place, and one that waits is cleared a day after its last bytes. Use prepare_file again".into(),
+        ))
 }
 
-/// More than an announcement needs, and few enough to look at.
-pub(super) const MAX_POST_PICTURES: usize = 10;
+/// The bytes of a prepared file that came along with the call.
+pub(super) async fn fill_prepared(state: &AppState, prepared: &InitUploadResponse, bytes: axum::body::Bytes) -> Result<serde_json::Value> {
+    let query = ChunkQuery { upload_id: prepared.upload_id.clone(), offset: 0 };
+    let session = state.upload_state.sessions.read().await.get(&query.upload_id).cloned()
+        .ok_or_else(|| anyhow::anyhow!("Upload session not found"))?;
+    let Json(filled) = append_chunk(state, &query, session, bytes).await?;
+    Ok(serde_json::json!({ "uploadId": filled.upload_id, "uploadedBytes": filled.uploaded_bytes, "completed": filled.completed }))
+}
 
-/// The pictures of one chat post, in the order it shows them. While this is held,
-/// nobody else finishes them or adds bytes to them.
+/// More than a message needs, and few enough to look at.
+pub(super) const MAX_MESSAGE_FILES: usize = 10;
+
+fn not_all_here(session: &UploadSession) -> crate::error::AppError {
+    crate::error::AppError::BadRequest(format!("The bytes of {} are not all here yet; send the rest first", session.file_name))
+}
+
+/// All that takes long about prepared files: that every byte is here and looks like what the name
+/// says, that it is safe on the disk, and its hash. Call it before any lock that others wait for.
+/// The bytes cannot change after it, and a second call finds it done.
+pub(super) async fn seal_prepared(state: &AppState, auth: &AuthUser, member: i64, upload_ids: &[String]) -> Result<()> {
+    for id in upload_ids.iter().take(MAX_MESSAGE_FILES) {
+        let gate = prepared_session(state, auth, member, id).await?.write_gate;
+        let _gate = gate.lock().await;
+        // Read again: it may have been used during the wait.
+        let session = prepared_session(state, auth, member, id).await?;
+        if session.sha256.is_some() {
+            continue;
+        }
+        if session.uploaded_bytes != session.file_size {
+            return Err(not_all_here(&session));
+        }
+        let mut file = OpenOptions::new().read(true).write(true).open(&session.temp_path).await?;
+        if !complete_size_matches(session.uploaded_bytes, session.file_size, file.metadata().await?.len()) {
+            return Err(anyhow::anyhow!("Upload bytes do not match declared size").into());
+        }
+        let mut start = Vec::new();
+        (&mut file).take(12).read_to_end(&mut start).await?;
+        if !starts_like_its_name(&session.extension, &start) {
+            return Err(crate::error::AppError::BadRequest(format!("What was sent does not match the name {}: it begins like another kind of file", session.file_name)));
+        }
+        file.sync_all().await?;
+        drop(file);
+        let sha256 = crate::upload_registry::sha256_file(&session.temp_path).await?;
+        if let Some(open) = state.upload_state.sessions.write().await.get_mut(id) {
+            open.sha256 = Some(sha256);
+        }
+    }
+    Ok(())
+}
+
+/// Only for kinds that Wabi draws itself. An AI may have saved the page of an error under the name
+/// it wanted; better that it hears so than that people see a broken picture.
+fn starts_like_its_name(extension: &str, start: &[u8]) -> bool {
+    let picture = match extension.to_ascii_lowercase().as_str() {
+        ".png" => "image/png",
+        ".jpg" | ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".glb" => return start.starts_with(b"glTF"),
+        _ => return true,
+    };
+    sniff_background_mime(start) == Some(picture)
+}
+
+/// Prepared files that go into a room now, in the order they were named. While this is held,
+/// nobody else uses them.
 #[derive(Default)]
-pub(super) struct HeldPictures(Vec<UploadSession>, Vec<tokio::sync::OwnedMutexGuard<()>>);
+pub(super) struct HeldFiles(Vec<UploadSession>, Vec<tokio::sync::OwnedMutexGuard<()>>);
 
-/// Find the pictures an AI prepared for this room with `ai_chat_post`, for this member.
-/// One of somebody else, for another room or already in a post is not found.
-pub(super) async fn hold_pictures(
+/// Find files that this AI prepared for this member, for use in this room. They have been through
+/// `seal_prepared`. One of somebody else, or already in its place, is not found.
+pub(super) async fn hold_prepared(
     state: &AppState,
     auth: &AuthUser,
     member: i64,
     channel_id: &str,
-    wanted: &[CompleteUploadRequest],
-) -> Result<HeldPictures> {
+    used_for: UsedFor,
+    upload_ids: &[String],
+) -> Result<HeldFiles> {
     use crate::error::AppError;
-    let find = async |req: &CompleteUploadRequest| -> Result<UploadSession> {
-        let session = completable_session(state, auth, req, Some(PreparedFor::ChatPost(member))).await?;
-        if session.channel_id != channel_id {
-            return Err(AppError::NotFound("Upload session not found".into()));
-        }
-        Ok(session)
-    };
-    // One order for everybody, so that two posts never wait for each other.
-    let mut in_order: Vec<_> = wanted.iter().collect();
-    in_order.sort_by(|a, b| a.upload_id.cmp(&b.upload_id));
-    if wanted.len() > MAX_POST_PICTURES || in_order.windows(2).any(|two| two[0].upload_id == two[1].upload_id) {
-        return Err(AppError::BadRequest(format!("A post takes up to {MAX_POST_PICTURES} pictures, each of them once")));
+    // One order for everybody, so that two messages never wait for each other.
+    let mut in_order: Vec<_> = upload_ids.iter().collect();
+    in_order.sort();
+    if upload_ids.len() > MAX_MESSAGE_FILES || in_order.windows(2).any(|two| two[0] == two[1]) {
+        return Err(AppError::BadRequest(format!("A message takes up to {MAX_MESSAGE_FILES} files, each of them once")));
     }
-    let mut held = HeldPictures::default();
-    for req in in_order {
-        held.1.push(find(req).await?.write_gate.lock_owned().await);
+    let mut held = HeldFiles::default();
+    for id in in_order {
+        held.1.push(prepared_session(state, auth, member, id).await?.write_gate.lock_owned().await);
     }
-    // Read again: another post may have used them during the wait.
-    for req in wanted {
-        let session = find(req).await?;
-        if session.uploaded_bytes != session.file_size {
-            return Err(AppError::BadRequest(format!("The bytes of {} are not all here yet; send the rest first", session.file_name)));
+    // Read again: another message may have used them during the wait.
+    for id in upload_ids {
+        let mut session = prepared_session(state, auth, member, id).await?;
+        if session.sha256.is_none() {
+            return Err(not_all_here(&session));
         }
+        // It was recorded there, and then something failed.
+        if !session.channel_id.is_empty() && session.channel_id != channel_id {
+            return Err(AppError::BadRequest(format!("{} belongs to another room by now. Use prepare_file again for this one", session.file_name)));
+        }
+        session.channel_id = channel_id.to_owned();
+        session.for_album = used_for == UsedFor::Gallery;
+        session.used_for = Some(used_for);
         held.0.push(session);
     }
     Ok(held)
 }
 
-impl HeldPictures {
+impl HeldFiles {
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|session| session.file_name.as_str())
+    }
+
     /// Move them to where the room's files are. After an error, and until `forget`, the
-    /// same pictures can be tried again.
+    /// same files can be tried again.
     pub(super) async fn finish(&self, state: &AppState, auth: &AuthUser) -> Result<Vec<wabidb::projections::messages::FileAttachmentRecord>> {
         let mut files = Vec::new();
         for session in &self.0 {
@@ -683,7 +742,7 @@ impl HeldPictures {
         Ok(files)
     }
 
-    /// They belong to a stored message now.
+    /// They are in their place now.
     pub(super) async fn forget(self, state: &AppState) {
         for session in &self.0 {
             forget_completed_upload(state, session).await;
@@ -697,7 +756,7 @@ async fn finalize_upload(
     session: &UploadSession,
 ) -> Result<CompleteUploadResponse> {
     if !session.channel_id.is_empty() {
-        let channel = require_upload_room(state, auth, &session.channel_id, session.prepared_for).await?;
+        let channel = require_upload_room(state, auth, &session.channel_id, session.prepared_for.zip(session.used_for)).await?;
         // The room may have become encrypted since init: re-check before the
         // name is recorded or the bytes are published.
         if session.for_album {
@@ -711,6 +770,10 @@ async fn finalize_upload(
     }
     if session.uploaded_bytes != session.file_size {
         return Err(anyhow::anyhow!("Upload is incomplete").into());
+    }
+    // `hold_prepared` names the room and the use, and `seal_prepared` the hash.
+    if session.prepared_for.is_some() && (session.channel_id.is_empty() || session.used_for.is_none() || session.sha256.is_none()) {
+        return Err(anyhow::anyhow!("A prepared file was used without its room").into());
     }
     let room_owner_precondition = if session.channel_id.is_empty() {
         None
@@ -726,18 +789,12 @@ async fn finalize_upload(
     let final_name = format!("{}{}", session.upload_id, session.extension);
     let final_path = PathBuf::from(&state.config.uploads_dir).join(&final_name);
 
-    let staged = tokio::fs::try_exists(&session.temp_path).await?;
-    if session.prepared_for.is_some() {
-        use tokio::io::AsyncReadExt;
-        let path = if staged { &session.temp_path } else { &final_path };
-        let mut signature = [0; 12];
-        File::open(path).await?.read_exact(&mut signature).await
-            .map_err(|_| crate::error::AppError::BadRequest("The upload is not a supported image".into()))?;
-        if sniff_background_mime(&signature) != Some(&session.mime_type) {
-            return Err(crate::error::AppError::BadRequest("The uploaded image does not match its declared media type".into()));
-        }
-    }
+    let hash = async |path: &PathBuf| match &session.sha256 {
+        Some(known) => Ok(known.clone()),
+        None => crate::upload_registry::sha256_file(path).await,
+    };
 
+    let staged = tokio::fs::try_exists(&session.temp_path).await?;
     if staged {
         let file = OpenOptions::new()
             .write(true)
@@ -750,7 +807,9 @@ async fn finalize_upload(
         ) {
             return Err(anyhow::anyhow!("Upload bytes do not match declared size").into());
         }
-        file.sync_all().await?;
+        if session.sha256.is_none() {
+            file.sync_all().await?;
+        }
         drop(file);
         crate::upload_registry::sync_upload_directory(
             session
@@ -759,6 +818,11 @@ async fn finalize_upload(
                 .ok_or_else(|| anyhow::anyhow!("Upload staging path has no parent"))?,
         )
         .await?;
+
+        // From here on a prepared file stays in this room, also when something below fails.
+        if let Some(open) = state.upload_state.sessions.write().await.get_mut(&session.upload_id) {
+            open.channel_id = session.channel_id.clone();
+        }
 
         // Persist ownership while the bytes remain in the private staging path.
         state
@@ -776,7 +840,7 @@ async fn finalize_upload(
                 session.file_size,
             )
             .await?;
-        let sha256 = crate::upload_registry::sha256_file(&session.temp_path).await?;
+        let sha256 = hash(&session.temp_path).await?;
         state
             .upload_registry
             .prepare_published(
@@ -797,7 +861,7 @@ async fn finalize_upload(
         if tokio::fs::metadata(&final_path).await?.len() != session.file_size {
             return Err(anyhow::anyhow!("Published upload size changed").into());
         }
-        let sha256 = crate::upload_registry::sha256_file(&final_path).await?;
+        let sha256 = hash(&final_path).await?;
         state
             .upload_registry
             .prepare_published(
