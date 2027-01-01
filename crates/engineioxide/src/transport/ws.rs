@@ -6,6 +6,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use bytes::Bytes;
 use futures_util::{
     stream::{SplitSink, SplitStream},
     SinkExt, StreamExt, TryStreamExt,
@@ -17,8 +18,15 @@ use tokio::{
 };
 use tokio_tungstenite::{
     tungstenite::{
+        self,
         handshake::derive_accept_key,
-        protocol::{Role, WebSocketConfig},
+        protocol::{
+            frame::{
+                coding::{Data, OpCode},
+                Frame,
+            },
+            Role, WebSocketConfig,
+        },
         Message,
     },
     WebSocketStream,
@@ -35,11 +43,37 @@ use crate::{
     packet::{OpenPacket, Packet},
     service::ProtocolVersion,
     service::TransportType,
+    socket::bytes_of,
+    visitor::{Line, Visitor},
     DisconnectReason, Socket,
 };
 
 /// How long a websocket may stay open after its session has ended.
 const WS_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The websocket library keeps the room that the longest frame took, so a long message goes out
+/// in several. Whoever reads it gets one message.
+const FRAME_BYTES: usize = 64 * 1024;
+
+async fn feed<S>(
+    tx: &mut SplitSink<WebSocketStream<S>, Message>,
+    mut kind: Data,
+    mut message: Bytes,
+) -> Result<(), tungstenite::Error>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    loop {
+        let piece = message.split_to(FRAME_BYTES.min(message.len()));
+        let last = message.is_empty();
+        tx.feed(Message::Frame(Frame::message(piece, OpCode::Data(kind), last)))
+            .await?;
+        if last {
+            return Ok(());
+        }
+        kind = Data::Continue;
+    }
+}
 
 /// Create a response for websocket upgrade
 fn ws_response<B>(ws_key: &HeaderValue) -> Result<Response<ResponseBody<B>>, http::Error> {
@@ -122,14 +156,19 @@ where
         .read_buffer_size(engine.config.ws_read_buffer_size)
         .max_message_size(Some(engine.config.ws_max_message_size))
         .max_frame_size(Some(engine.config.ws_max_message_size));
-    let ws_init = move || WebSocketStream::from_raw_socket(conn, Role::Server, Some(ws_config));
+    let ws_init = move |socket: &Socket<H::Data>| {
+        let line = Line::new(conn, Visitor::of(&socket.req_parts), socket.arriving.clone());
+        WebSocketStream::from_raw_socket(line, Role::Server, Some(ws_config))
+    };
     let (socket, ws) = if let Some(sid) = sid {
         match engine.get_socket(sid) {
             None => return Err(Error::UnknownSessionID(sid)),
             Some(socket) if socket.is_ws() => return Err(Error::Upgrade),
             Some(socket) => {
-                let mut ws = ws_init().await;
-                let upgrade = upgrade_handshake::<H, S>(&socket, &mut ws);
+                // One at a time, as in the JavaScript server.
+                let Some(_only) = socket.take_over() else { return Err(Error::Upgrade) };
+                let mut ws = ws_init(&socket).await;
+                let upgrade = upgrade_handshake::<H, _>(&socket, &mut ws);
                 // As long as the client itself waits for a ping, and not less: on a weak line its
                 // last answer over polling has to arrive first, and a client that is cut off in
                 // between has stopped polling and stays silent until that time is over.
@@ -160,7 +199,7 @@ where
         );
         #[cfg(feature = "tracing")]
         tracing::debug!("[sid={}] new websocket connection", socket.id);
-        let mut ws = ws_init().await;
+        let mut ws = ws_init(&socket).await;
         init_handshake(socket.id, &mut ws, &engine.config).await?;
         socket
             .clone()
@@ -168,7 +207,7 @@ where
         (socket, ws)
     };
     let (tx, rx) = ws.split();
-    let rx_handle = forward_to_socket::<H, S>(socket.clone(), tx);
+    let rx_handle = forward_to_socket::<H, _>(socket.clone(), tx);
 
     // When the session is over, what was said last still goes out and the client may answer the
     // goodbye. Then the connection ends, whatever the client does: one that neither reads nor
@@ -210,6 +249,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     while let Some(msg) = rx.try_next().await? {
+        socket.arriving.remove(usize::MAX);
         // After the end of the session only the client's goodbye counts.
         if socket.over.is_cancelled() && !msg.is_close() {
             continue;
@@ -280,9 +320,9 @@ where
                             let mut buff = Vec::with_capacity(bin.len() + 1);
                             buff.push(0x04);
                             buff.extend(bin);
-                            tx.feed(Message::Binary(buff.into())).await
+                            feed(&mut tx, Data::Binary, buff.into()).await
                         } else {
-                            tx.feed(Message::Binary(bin)).await
+                            feed(&mut tx, Data::Binary, bin).await
                         }
                     }
                     Packet::Close => {
@@ -296,7 +336,7 @@ where
                     Packet::Noop => Ok(()),
                     _ => {
                         let packet: String = $item.try_into().unwrap();
-                        tx.feed(Message::Text(packet.into())).await
+                        feed(&mut tx, Data::Text, packet.into()).await
                     }
                 };
                 if let Err(_e) = res {
@@ -307,17 +347,22 @@ where
         }
 
         while let Some(items) = internal_rx.recv().await {
+            // They count until they are sent. What came before is, once the next is taken.
+            let mut leaving = socket.queue.leaving(bytes_of(&items));
             for item in items {
                 map_fn!(item);
             }
             // For every available packet we continue to send until the channel is drained
             while let Ok(items) = internal_rx.try_recv() {
+                let next = socket.queue.leaving(bytes_of(&items));
                 for item in items {
                     map_fn!(item);
                 }
+                leaving = next;
             }
 
             tx.flush().await.ok();
+            drop(leaving);
         }
     })
 }
@@ -426,7 +471,6 @@ mod tests {
         Mutex,
     };
 
-    use bytes::Bytes;
     use engineioxide_core::Str;
     use tokio::{
         io::{duplex, AsyncReadExt, AsyncWriteExt, DuplexStream},
@@ -532,6 +576,41 @@ mod tests {
         let last = heard.windows(11).any(|part| part == b"4last words");
         assert!(last, "what was said last still arrives");
         assert_eq!(heard[heard.len() - 2..], [0x88, 0], "and the goodbye");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_long_message_goes_out_in_pieces() {
+        async fn frame(client: &mut DuplexStream) -> (u8, Vec<u8>) {
+            let kind = client.read_u8().await.unwrap();
+            let len = match client.read_u8().await.unwrap() {
+                126 => client.read_u16().await.unwrap() as usize,
+                127 => client.read_u64().await.unwrap() as usize,
+                short => short as usize,
+            };
+            let mut bytes = vec![0; len];
+            client.read_exact(&mut bytes).await.unwrap();
+            (kind, bytes)
+        }
+        let engine = engine();
+        let (mut client, _running) = connect(&engine, None, 4096);
+        assert_eq!(frame(&mut client).await.0, 0x80 | TEXT, "the hello");
+        let text = "ภ".repeat(50_000);
+        for said in [text.as_str(), "short"] {
+            socket(&engine).emit(said.to_owned()).unwrap();
+        }
+        let mut pieces = vec![];
+        while pieces.len() < 4 {
+            let piece = frame(&mut client).await;
+            // The ping of the heartbeat.
+            if piece.1 != b"2" {
+                pieces.push(piece);
+            }
+        }
+        let heads: Vec<_> = pieces.iter().map(|(kind, bytes)| (*kind, bytes.len())).collect();
+        let rest = 1 + text.len() - 2 * FRAME_BYTES;
+        assert_eq!(heads, [(TEXT, FRAME_BYTES), (0, FRAME_BYTES), (0x80, rest), (0x80 | TEXT, 6)]);
+        let whole: Vec<u8> = pieces.into_iter().take(3).flat_map(|(_, bytes)| bytes).collect();
+        assert_eq!(whole, format!("4{text}").into_bytes());
     }
 
     #[tokio::test(start_paused = true)]
@@ -675,6 +754,21 @@ mod tests {
             assert!(session.is_http() && !session.is_upgrading());
             assert!(engine.get_socket(session.id).is_some());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_websocket_at_a_time_takes_over_a_session() {
+        let engine = engine();
+        let session = polling_session(&engine);
+        let (mut first, _running) = connect(&engine, Some(session.id), 4096);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let (_second, refused) = connect(&engine, Some(session.id), 4096);
+        let refused = timeout(Duration::from_secs(1), refused).await.expect("still open").unwrap();
+        assert!(matches!(refused, Err(Error::Upgrade)));
+        send(&mut first, TEXT, b"2probe").await;
+        send(&mut first, TEXT, b"5").await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(session.is_ws() && !session.is_upgrading());
     }
 
     #[tokio::test(start_paused = true)]

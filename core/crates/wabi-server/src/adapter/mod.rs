@@ -40,6 +40,7 @@ pub(crate) mod game_profiles;
 mod group_commands;
 mod message_writes;
 mod messages_page;
+pub(crate) use messages_page::PAGE_BYTES;
 pub(crate) mod project_decisions;
 pub(crate) mod project_handovers;
 pub(crate) mod project_reviews;

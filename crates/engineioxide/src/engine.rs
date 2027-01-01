@@ -11,6 +11,7 @@ use crate::{
     handler::EngineIoHandler,
     service::{ProtocolVersion, TransportType},
     socket::{DisconnectReason, Socket},
+    visitor::Visitor,
 };
 
 type SocketMap<T> = RwLock<HashMap<Sid, Arc<T>>>;
@@ -79,6 +80,9 @@ impl<H: EngineIoHandler> EngineIo<H> {
     pub fn close_session(&self, sid: Sid, reason: DisconnectReason) {
         let socket = self.sockets.write().unwrap().remove(&sid);
         if let Some(socket) = socket {
+            if let Some(visitor) = Visitor::of(&socket.req_parts) {
+                visitor.leave();
+            }
             // Try to close the internal channel if it is available
             // E.g. with polling transport the channel is not always locked so it is necessary to close it here
             socket.internal_rx.try_lock().map(|mut rx| rx.close()).ok();
