@@ -51,8 +51,9 @@ export const keepHome = (view: MapView | null): boolean => write('home', view);
 export function pins(): MapWaypoint[] {
 	const own = normalizeWaypoints(read('waypoints'));
 	// The map used to ask who somebody is once, often before it was known: pins from then lie under nobody's name.
+	// Only an account takes them over: a guest has another name after the next connection, and they would be gone with this one.
+	if (!getStoredDbUserId(getServerUrl())) return own;
 	const nobody = key('waypoints', 'offline');
-	if (key('waypoints') === nobody) return own;
 	try {
 		const lost = normalizeWaypoints(JSON.parse(localStorage.getItem(nobody) ?? 'null'));
 		if (!lost.length || own.length + lost.length > MAX_PINS) return own;
