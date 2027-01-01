@@ -108,8 +108,11 @@ function clearPendingUpdates(boardId: string): void {
 	pendingUpdates.delete(boardId);
 }
 
+/** So many go in one event. All of a full layer would be too large for one. */
+const IDS_AT_ONCE = 1000;
+
 export function emitDeletePatch(boardId: string, ids: string[]): void {
-	sendChange(boardId, { op: 'delete', ids });
+	for (let from = 0; from < ids.length; from += IDS_AT_ONCE) sendChange(boardId, { op: 'delete', ids: ids.slice(from, from + IDS_AT_ONCE) });
 }
 
 export function emitReorderPatch(boardId: string, id: string, dir: string): void {

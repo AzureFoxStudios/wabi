@@ -203,6 +203,25 @@ test('what was drawn and erased again before it was saved does not come back fro
 	for (const board of [all.board, ann.board(), ben.board(), carl.board()]) expect(ids(board)).toEqual(['his', 'later']);
 });
 
+test.each([['its owner heard of it', false], ['its owner missed it', true]])('what somebody erased of somebody else before it was saved stays away, and comes back when they take that back: %s', async (_, missed) => {
+	for (const wait of [100, 500, 1000, 1500, 2000]) for (const back of [false, true]) {
+		const { all, ann, ben, carl } = await three();
+		ben.app.boardStore.addElement(rect('bens'));
+		await all.pass(wait);
+		all.loses = (to, event, { patch }) => missed && to === ben.line && event === 'whiteboard:patch' && patch.op === 'delete';
+		ann.app.boardStore.deleteElements(['bens']);
+		if (back) {
+			await all.pass(wait);
+			ann.app.boardStore.undo();
+		}
+		await all.pass();
+		for (const board of [all.board, ann.board(), ben.board(), carl.board()]) expect([wait, ids(board)]).toEqual([wait, back ? ['bens'] : []]);
+		if (!back) ann.app.boardStore.undo();
+		await all.pass();
+		for (const board of [all.board, ann.board(), ben.board(), carl.board()]) expect([wait, ids(board)]).toEqual([wait, ['bens']]);
+	}
+});
+
 test('whoever only watches asks again when the board they asked for got lost too', async () => {
 	const { all, ann, ben } = await three();
 	const lost: string[] = [];

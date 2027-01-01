@@ -1,7 +1,8 @@
 import { changedFields, pick, type Difference, type Thing } from './boardOwn';
+import { layerAllowsErasing } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
-import { createDefaultWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayers, onSavedPicture, othersPainted, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
+import { createDefaultWhiteboardLayer, goesOnFrom, layerToDrawOn, normalizeWhiteboardLayers, onSavedPicture, othersPainted, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
 
 // What this person did to a board, one step after the other, to take it back and to do it again. A step holds what they
 // changed and nothing else: what somebody else draws, moves or paints meanwhile neither goes nor comes back with it.
@@ -86,6 +87,14 @@ function back<T extends { updatedAt: number }>(now: T, was: Thing, is: Thing, al
 	return fields.length ? { ...now, ...pick(was, fields), updatedAt: Math.max(Date.now(), now.updatedAt + 1) } as T : now;
 }
 
+/** Whether doing this step again would delete a layer that somebody has locked since. */
+export const heldByLock = (step: Step | undefined, layers: WhiteboardLayer[]): boolean =>
+	!!step && 'changes' in step && layers.some((layer) => step.changes.get(`layers:${layer.id}`)?.[0] === null && !layerAllowsErasing(layer));
+
+/** Paint layers that are gone, as they were saved last, where that has more on it than what this step brings back. */
+export const paintedSince = (step: DrawnStep, gone: WhiteboardLayer[]): WhiteboardLayer[] =>
+	gone.filter((layer) => goesOnFrom(layer, step.changes.get(`layers:${layer.id}`)?.[0] as Partial<WhiteboardLayer> | undefined));
+
 type Board = { elements: BoardElement[]; layers: WhiteboardLayer[]; activeLayerId: string; canvasBgColor?: string };
 
 /** What a board without a colour of its own has. */
@@ -101,15 +110,18 @@ export function takeStep({ changes, layerId: before }: DrawnStep, board: Board &
 		if (now && was && is) layers.set(id, back(now, was, is, () => true));
 		else if (!now && was && !is) layers.set(id, onSavedPicture(was as unknown as WhiteboardLayer, board.saved));
 	}
+	const going = new Set(of('layers').filter(({ was }) => !was).map(({ id }) => id));
 	for (const { id, was, is } of of('elements')) {
 		const now = elements.get(id);
+		// Somebody moved it off the layer that goes.
+		if (!was && now && now.layerId !== is?.layerId && going.has(is?.layerId as string) && !going.has(now.layerId) && layers.has(now.layerId)) continue;
 		if (!was) elements.delete(id);
 		// Erased by somebody else, or there again.
 		if (!was || !now === !!is) continue;
 		const alone = (field: string) => BY_THEMSELVES.includes(field) || (now?.type !== 'stroke' && ['x', 'y', 'angle'].includes(field));
 		const next = now ? back(now, was, is!, alone) : was as unknown as BoardElement;
-		// The layer it was on can be gone.
-		if (next !== now) elements.set(id, layers.has(next.layerId) ? next : { ...next, layerId: now?.layerId ?? layerToDrawOn([...layers.values()], '') } as BoardElement);
+		// The layer it was on can be gone. Something that comes back is on it again when that does.
+		if (next !== now) elements.set(id, !now || layers.has(next.layerId) ? next : { ...next, layerId: now.layerId } as BoardElement);
 	}
 	for (const { id, was, is } of of('layers')) {
 		const now = layers.get(id), used = [...elements.values()].some(({ layerId }) => layerId === id);

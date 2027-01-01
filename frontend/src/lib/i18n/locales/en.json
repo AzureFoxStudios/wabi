@@ -3103,6 +3103,8 @@
     "move_selection_tip": "Move {count} selected objects to {layer}",
     "delete": "Delete",
     "delete_layer": "Delete layer",
+    "layer_deleted": "“{name}” is deleted with everything on it. Undo brings it back.",
+    "unlock_to_delete": "Unlock the layer to delete it.",
     "double_click_rename": "Double-click or F2 to rename",
     "joining": "Joining board...",
     "people_on_board": "People on this board",

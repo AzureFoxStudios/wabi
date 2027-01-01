@@ -136,7 +136,7 @@ describe('a step back', () => {
 		const painted = stored(all, ben.paintLayer());
 		hers.deleteLayer(id);
 		hers.deleteLayer('layer-1');
-		await everywhere(all, (board) => expect(lies(board)['on-layer-1']).toBe('layer-0'));
+		await everywhere(all, (board) => expect(lies(board)).toEqual({ 'on-layer-0': 'layer-0' }));
 		hers.undo(); hers.undo();
 		await everywhere(all, (board) => {
 			expect(layersOf(board)).toEqual(['layer-0', 'layer-1', id].sort());

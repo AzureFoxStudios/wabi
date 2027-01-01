@@ -64,6 +64,37 @@ export function noteOwn(own: OwnChanges, before: SharedBoard, after: SharedBoard
 	return next;
 }
 
+/** What this person erased of others before it was in a saved board, how it was and when. Its owner's save can still bring it. */
+export type Erased = Map<string, { was: Thing; at: number }>;
+/** After that it was not on its way any more: somebody put it back. The longest save may take eight minutes. */
+const STILL_COMING_MS = 10 * 60_000;
+
+/** `erased` after these changes of this person. `own` has them too, and `saved` is the board as the server has it. */
+export function noteErased(erased: Erased, own: OwnChanges, changes: Difference[], saved: { elements?: object[]; layers?: object[] } | null): Erased {
+	const next = new Map(erased);
+	let stored: Set<string> | null = null;
+	for (const [key, , is] of changes) {
+		const was = own.get(key)?.was;
+		if (is) next.delete(key);
+		else if (was) {
+			stored ??= new Set((['elements', 'layers'] as const).flatMap((list) => (saved?.[list] ?? []).map((one) => `${list}:${(one as { id?: string }).id}`)));
+			if (!stored.has(key)) next.set(key, { was, at: Date.now() });
+		}
+	}
+	return next;
+}
+
+/** The save came. From now on erasing it is a change like any other, until the server confirms it. */
+export function eraseAgain(own: OwnChanges, erased: Erased, saved: SharedBoard, at: number): { own: OwnChanges; erased: Erased } {
+	if (!erased.size) return { own, erased };
+	const there = new Set([...saved.elements.map(({ id }) => `elements:${id}`), ...saved.layers.map(({ id }) => `layers:${id}`)]);
+	const waiting = [...erased].filter(([, { at }]) => Date.now() - at < STILL_COMING_MS), came = waiting.filter(([key]) => there.has(key));
+	return {
+		own: came.length ? new Map([...own, ...came.filter(([key]) => !own.has(key)).map(([key, { was }]): [string, { was: Thing; at: number }] => [key, { was, at }])]) : own,
+		erased: new Map(waiting.filter(([key]) => !there.has(key)))
+	};
+}
+
 export function thing(board: SharedBoard, key: string): Thing | null {
 	if (key === 'board') return wholeBoard(board);
 	const [list, id] = [key.slice(0, key.indexOf(':')) as List, key.slice(key.indexOf(':') + 1)];
@@ -142,10 +173,13 @@ export function withHeard(theirs: SharedBoard, heard: Iterable<string>, own: Own
 	return { ...theirs, elements: put(theirs.elements, shown.elements), layers: put(theirs.layers, shown.layers) };
 }
 
-/** The server confirmed `saved`, which held everything done until `through`. */
+/**
+ * The server confirmed `saved`, which held everything done until `through`. What is not in it and was there before
+ * somebody else has erased, unless this person did and then took that back: it is not something new.
+ */
 export function confirmOwn(own: OwnChanges, saved: SharedBoard, through: number): OwnChanges {
-	return new Map([...own].filter(([, { at }]) => at > through).map(([key, { at, told }]) =>
-		[key, { was: thing(saved, key), at, told: told?.filter((one) => one.at > through) }]));
+	return new Map([...own].filter(([, { at }]) => at > through).map(([key, { was, at, told }]) =>
+		[key, { was: thing(saved, key) ?? (told?.some(({ is }) => !is) ? null : was), at, told: told?.filter((one) => one.at > through) }]));
 }
 
 /** The fields of `there` that never were like that here: somebody else changed them. */
@@ -156,7 +190,7 @@ const byOthers = (there: Thing, known: Thing[]): string[] =>
  * The fields this person changed, also those that are back as they were: the server can have what was told between. If it
  * has something else, somebody changed that, and this person in the end did not. `live`: what others change is heard
  * before it is saved, so that something else is a place on the way of what this person moved. But for the order and the
- * layer of things: those only come with a save, and there is nothing on the way.
+ * layer of things: those change at once, and there is nothing on the way.
  */
 function changedHere(there: Thing, known: Thing[], now: Thing, live = false): string[] {
 	const theirs = byOthers(there, known).filter((field) => !live || ['order', 'zIndex', 'layerId'].includes(field));

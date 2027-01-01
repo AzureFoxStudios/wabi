@@ -1,5 +1,5 @@
 import { flowLinksTouching, isFlowLink } from './flowMap';
-import { layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
+import { layerAllowsErasing, layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
@@ -140,8 +140,8 @@ export function updateElementsBatch(
 export function mayErase({ elements, layers }: Pick<BoardState, 'elements' | 'layers'>, ids: Iterable<string>): string[] {
 	const there = new Map(elements.map((el) => [el.id, el])), on = new Map(layers.map((layer) => [layer.id, layer]));
 	return [...ids].filter((id) => {
-		const el = there.get(id), layer = el && on.get(el.layerId);
-		return el && !el.locked && !layer?.locked && !layer?.lockPixels && !layer?.lockPosition;
+		const el = there.get(id);
+		return el && !el.locked && layerAllowsErasing(on.get(el.layerId));
 	});
 }
 
@@ -236,7 +236,8 @@ function addCopies(
 export function duplicateElements(state: BoardState, ids: string[], patchListener: PatchListener | null): BoardState {
 	// Links between two copied parts come along.
 	const from = state.elements.filter((el) => ids.includes(el.id) || isFlowLink(el)).sort((a, b) => a.zIndex - b.zIndex);
-	return addCopies(state, from, 20, 20, ({ layerId }) => resolveWhiteboardLayerId(state.layers, layerId), patchListener);
+	const there = new Set(state.layers.map(({ id }) => id)), drawn = layerToDrawOn(state.layers, state.activeLayerId);
+	return addCopies(state, from, 20, 20, ({ layerId }) => there.has(layerId) ? layerId : drawn, patchListener);
 }
 
 /** What was copied, here or on another board, on the layer this person draws on. */
