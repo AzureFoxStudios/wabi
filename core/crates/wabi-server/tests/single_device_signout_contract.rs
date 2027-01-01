@@ -781,3 +781,70 @@ async fn revoking_one_token_closes_its_sign_ins_call_state_connections_only() {
     }
     assert!(ws_next(&mut other_call_state, Duration::from_millis(2500)).await.is_none(), "another sign-in stays");
 }
+
+/// A tunnel: the server renewed the sign-in, and the answer never arrived (`lost_renewals`).
+#[tokio::test]
+async fn a_renewal_whose_answer_got_lost_can_be_asked_for_again() {
+    // Lost twice in a row, and the third answer arrives. Then somebody turns up with one of the lost ones.
+    for caught in [0, 1] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = server(dir.path()).await;
+        member(&state, "member").await;
+        let app = app(&state);
+        let first = login(&app, "member").await;
+        let pair = |body: &Value| Pair {
+            access: body["accessToken"].as_str().unwrap().into(),
+            refresh: body["refreshToken"].as_str().unwrap().into(),
+        };
+        let lost = [pair(&refresh(&app, &first.refresh).await.1), pair(&refresh(&app, &first.refresh).await.1)];
+        let (status, body) = refresh(&app, &first.refresh).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let kept = pair(&body);
+        assert_eq!(sign_in_key(&kept.access), sign_in_key(&first.access), "the same sign-in goes on");
+        for one in &lost {
+            assert_eq!(me(&app, &one.access).await, StatusCode::UNAUTHORIZED, "a lost answer opens nothing");
+        }
+        assert_eq!(me(&app, &kept.access).await, StatusCode::OK);
+        let (status, body) = refresh(&app, &kept.refresh).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let newest = pair(&body);
+        assert_eq!(me(&app, &newest.access).await, StatusCode::OK);
+
+        // Nothing to renew with either, and trying ends the sign-in.
+        assert_eq!(refresh(&app, &lost[caught].refresh).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(me(&app, &newest.access).await, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn a_spent_renewal_is_theft_once_the_new_one_is_in_use() {
+    for used_by in ["a request", "a live connection", "the next renewal"] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = server(dir.path()).await;
+        member(&state, "member").await;
+        let app = app(&state);
+        let first = login(&app, "member").await;
+        let (_, body) = refresh(&app, &first.refresh).await;
+        let access = body["accessToken"].as_str().unwrap();
+        match used_by {
+            "a request" => assert_eq!(me(&app, access).await, StatusCode::OK),
+            "a live connection" => drop(SocketClient::connect(&app, access).await),
+            _ => assert_eq!(refresh(&app, body["refreshToken"].as_str().unwrap()).await.0, StatusCode::OK),
+        }
+        assert_eq!(refresh(&app, &first.refresh).await.0, StatusCode::UNAUTHORIZED, "{used_by}");
+        assert_eq!(me(&app, access).await, StatusCode::UNAUTHORIZED, "{used_by}: the sign-in is over");
+    }
+}
+
+#[tokio::test]
+async fn a_lost_renewal_does_not_outlive_an_account_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let uid = member(&state, "member").await;
+    let app = app(&state);
+    let first = login(&app, "member").await;
+    assert_eq!(refresh(&app, &first.refresh).await.0, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    state.revoke_user(uid as i64).await.unwrap();
+    assert_eq!(refresh(&app, &first.refresh).await.0, StatusCode::UNAUTHORIZED);
+}

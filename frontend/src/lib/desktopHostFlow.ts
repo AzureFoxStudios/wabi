@@ -1,64 +1,51 @@
 /** The desktop profile owns the process; the normal server registry owns client accounts. */
 import type { StarterChannel } from './api/auth';
-export interface HostStatus {
-	running: boolean;
-	ready: boolean;
-	setupRequired: boolean | null;
-	localUrl: string | null;
-	sharing: 'local' | 'lan';
-	error: string | null;
-	dataDirectory: string;
-	logDirectory: string;
-	backupIds: string[];
-	binaryAvailable: boolean;
-	buildRevision: string;
-	testBuild: boolean;
-	communityName: string | null;
-	hasCommunity: boolean;
-	serverId: string | null;
-}
+import { PlainProblem } from './hosting/plainProblem';
+import type { HostAccount, HostCommand, HostStatus } from './hosting/status';
 
-export interface HostAccount {
-	accessToken: string;
-	refreshToken: string;
-	user: { id: number; username: string };
-}
-
-export type HostCommand = <T>(name: string, args?: Record<string, unknown>) => Promise<T>;
-export type HostStateLabel = 'Starting' | 'Ready' | 'Stopped' | 'Failed';
-
-export function hostStateLabel(host: HostStatus | null, starting = false): HostStateLabel {
-	if (starting) return 'Starting';
-	if (host?.error) return 'Failed';
-	if (host?.running) return host.ready ? 'Ready' : 'Starting';
-	return 'Stopped';
-}
-
-export function shouldOpenHosting(configuredUrl: string | null, host: HostStatus): boolean {
-	return !configuredUrl || (host.hasCommunity && configuredUrl === host.localUrl && (!host.ready || host.setupRequired !== false));
-}
+/** What an account needs. The server has the last word; this only spares a start for nothing. */
+export const MAX_NAME = 32;
+export const MIN_PASSWORD = 8;
 
 export async function createHostedCommunity(
 	command: HostCommand,
-	input: { communityName: string; username: string; password: string; confirmation: string; starterChannels?: StarterChannel[] }
+	input: { communityName: string; username: string; password: string; handle?: string; starterChannels?: StarterChannel[] }
 ): Promise<{ host: HostStatus; account: HostAccount }> {
 	const communityName = input.communityName.trim();
 	const username = input.username.trim();
-	if (!communityName || communityName.length > 80) throw new Error('Enter a community name of up to 80 characters.');
-	if (username.length < 2 || username.length > 64) throw new Error('Use a username between 2 and 64 characters.');
-	if (input.password.length < 8 || input.password !== input.confirmation) {
-		throw new Error('Use at least eight characters and repeat the same password.');
-	}
+	if (!communityName || communityName.length > 80) throw new PlainProblem('host_page.problem_place_name');
+	if (!username || [...username].length > MAX_NAME) throw new PlainProblem('join_page.problem_name');
+	if (input.password.length < MIN_PASSWORD) throw new PlainProblem('join_page.problem_password_short');
 	if (input.starterChannels && (input.starterChannels.length > 12 || input.starterChannels.some(channel => !channel.name.trim() || !['text', 'voice'].includes(channel.kind)))) {
-		throw new Error('Choose up to twelve named text or voice rooms.');
+		throw new PlainProblem('host_page.problem_rooms');
 	}
 	const started = await command<HostStatus>('host_start');
-	if (!started.ready || !started.localUrl || started.setupRequired === null) {
-		throw new Error(started.error || 'The community is not ready yet. Check Server status before trying again.');
-	}
-	if (!started.setupRequired) throw new Error('This computer already has a community. Sign in with its existing owner account.');
-	const account = await command<HostAccount>('host_account', { username, password: input.password, register: true, communityName, starterChannels: input.starterChannels });
+	if (!started.ready || !started.localUrl || started.setupRequired === null) throw started.error ? new Error(started.error) : new PlainProblem('host_page.problem_start');
+	if (!started.setupRequired) throw new PlainProblem('host_page.problem_owned');
+	const account = await command<HostAccount>('host_account', {
+		username, password: input.password, register: true, communityName, starterChannels: input.starterChannels,
+		...(input.handle ? { handle: input.handle } : {})
+	});
 	return { host: started, account };
+}
+
+/**
+ * The address friends were last given. A place starts shut each time the computer starts, and a home
+ * network may hand this computer another number by then: the friends' links would lead nowhere.
+ */
+const SHARED = 'wabi.host.shared.v1';
+type Store = Pick<Storage, 'getItem' | 'setItem'>;
+
+export function rememberSharedAddress(store: Store, host: HostStatus, address: string): void {
+	try { store.setItem(SHARED, JSON.stringify({ serverId: host.serverId, address })); } catch { /* it will only be asked again */ }
+}
+
+/** Empty while nobody was ever let in, null when that is not known (a place from before this was kept). */
+export function sharedAddress(store: Store, host: HostStatus | null): string | null {
+	try {
+		const kept = JSON.parse(store.getItem(SHARED) ?? 'null') as { serverId?: unknown; address?: unknown } | null;
+		return host?.serverId && kept?.serverId === host.serverId && typeof kept.address === 'string' ? kept.address : null;
+	} catch { return null; }
 }
 
 /**

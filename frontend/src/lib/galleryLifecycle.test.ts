@@ -88,6 +88,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 	mock.module('$lib/authSession', () => ({
 		getAuthToken: () => authToken,
 		getGuestSessionId: () => null,
+		sameSignIn: (a: string, b: string) => a === b,
 		authSessionGeneration: () => 0,
 		onAuthSessionCleared: (fn: (server: string) => void) => {
 			sessionClearListeners.add(fn);
@@ -124,6 +125,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		},
 		setMediaAlbumItemWords: (_token: string, albumId: number, itemId: number, words: { name: string; caption: string | null }) => wordsImpl(albumId, itemId, words)
 	}));
+	mock.module('$lib/components/chat/smallCopy', () => ({ addSmallCopy: async () => undefined, makeSmallCopy: async () => null }));
 	mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 	mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'test-realm' }));
 	mock.module('./groupAccess', () => ({
@@ -724,7 +726,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 				if (String(url).endsWith('/init')) {
 					const body = JSON.parse(String(init?.body));
 					inits.push(body);
-					if (body.fileName === 'bad-clip.mp4') throw new Error('network blew up');
+					if (body.fileName === 'bad-clip.mp4') return { ok: false, status: 415, json: async () => ({}) };
 					return ok({ uploadId: `u${inits.length}`, uploadToken: 't', uploadedBytes: 0 });
 				}
 				if (String(url).includes('/chunk')) return ok({ uploadedBytes: (init?.body as Blob).size });
@@ -787,7 +789,11 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			const refused = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
 			expect(refused).toMatchObject({ uploaded: 0, refused: true, errors: ['a.png: Guests cannot upload files'] });
 			(globalThis as Record<string, unknown>).fetch = async () => { throw new TypeError('Failed to fetch'); };
-			const cut = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
+			// An upload outlasts a short tunnel before it gives up. Its breaks go by a hundred times faster here.
+			const clock = globalThis.setTimeout;
+			(globalThis as Record<string, unknown>).setTimeout = (call: () => void, ms = 0) => clock(call, ms / 100);
+			const cut = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')])
+				.finally(() => { globalThis.setTimeout = clock; });
 			expect(cut.uploaded).toBe(0);
 			expect(cut.failed).toHaveLength(1);
 			expect(cut.refused).toBeUndefined();

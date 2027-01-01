@@ -4,6 +4,7 @@
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { limitRefusalText } from '$lib/limitRefusal';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
 	import type { Todo, TodoStatus } from '$lib/business/types';
@@ -81,6 +82,17 @@
 	$: listed = showScrapped ? visibleTasks : trackedTasks;
 	/** Made anew with the list of people: cards that came first would keep "Member #6" otherwise. */
 	$: nameOf = (id: Parameters<typeof getAssigneeName>[0]) => getAssigneeName(id, members);
+	// New functions when the names, the colours or the language change, and those can come after the cards. One written in the markup
+	// stays the same, and so did what the cards say.
+	$: workingLabel = (todo: Pick<Todo, 'id'>): string => {
+		const task = tasks.find((item) => item.taskId === todo.id);
+		return task?.assigneeUserId != null && task.status === 'in_progress' ? $_('spb.is_working', { values: { name: nameOf(task.assigneeUserId) } }) : '';
+	};
+	$: assigneeColor = (id: number | undefined): string => (id && $plannerUserById.get(id)?.color) || '';
+	$: assigneePicture = (id: number | undefined): string | undefined => (id ? $plannerUserById.get(id)?.profile_picture : undefined);
+	$: claimLabel = (todo: Todo): string => todo.assignedTo ? $_('spb.start_working') : $_('spb.claim_task');
+	$: hoursOf = (minutes: number | null | undefined): string => minutes == null ? '' : $_('kan.est_hours', { values: { hours: minutes / 60 } });
+	$: faceFor = (todo: Pick<Todo, 'id'>) => faceOf(todo.id, tasks, $dateLocale);
 	$: rows = tableRows(listed, lens, query, card => card.assigneeUserId == null ? $_('kan.opt_unassigned') : getAssigneeName(card.assigneeUserId, members));
 	$: scrappedCount = visibleTasks.filter(task => task.status === 'scrapped').length;
 	$: completionPercent = trackedTasks.length ? Math.round(doneCount / trackedTasks.length * 100) : 0;
@@ -257,6 +269,9 @@
 						? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } })
 						: $_('spb.card_removed'));
 				}
+				const limit = limitRefusalText(await response.json().catch(() => null));
+				if (!currentVisit(owner)) return false;
+				if (limit) throw new Error(limit);
 				throw new Error(response.status === 403 ? $_('spb.no_edit_access') : $_('spb.save_failed_status', { values: { status: response.status } }));
 			}
 			if (!task && owner) {
@@ -408,14 +423,14 @@
 			<KanbanBoardColumns layout="grid"
 				colorOf={(todo) => ink(lens.mode, groupKey({ ...todo, assigneeUserId: todo.assignedTo ? Number(todo.assignedTo) : null }, lens.mode))} columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
 				addLabel={$_('spb.add_card')}
-				formatEstimateHours={(minutes) => minutes == null ? '' : $_('kan.est_hours', { values: { hours: minutes / 60 } })}
-				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={(todo) => faceOf(todo.id, tasks, $dateLocale)}
-				getAssigneeColor={(id) => (id && $plannerUserById.get(id)?.color) || ''}
-				getAssigneeAvatarUrl={(id) => (id ? $plannerUserById.get(id)?.profile_picture : undefined)}
+				formatEstimateHours={hoursOf}
+				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={faceFor}
+				getAssigneeColor={assigneeColor}
+				getAssigneeAvatarUrl={assigneePicture}
 				getAssigneeName={nameOf} {claimTask} isReadOnly={saving}
 				canClaim={(todo) => claimAllowed(currentUserId, todo.assignedTo ? Number(todo.assignedTo) : null, todo.status)}
-				getClaimLabel={(todo) => todo.assignedTo ? $_('spb.start_working') : $_('spb.claim_task')}
-				getWorkingLabel={(todo) => { const task = tasks.find(t => t.taskId===todo.id); return task?.assigneeUserId != null && task.status==='in_progress' ? $_('spb.is_working', { values: { name: nameOf(task.assigneeUserId) } }) : ''; }}
+				getClaimLabel={claimLabel}
+				getWorkingLabel={workingLabel}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
 				moveTodo={(todo, status) => moveTask(todo.id, status)} />
