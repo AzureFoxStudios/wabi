@@ -307,10 +307,10 @@
 		pressed = { at: from ? { x: from.clientX - box.left, y: from.clientY - box.top } : { x: box.width / 2, y: box.height / 2 }, reach: 'touches' in event ? 14 : 6 };
 	};
 	/** MapLibre takes every right click for itself, so the menu opens before it sees one. A long press comes by `use:thing`. */
-	function openMenu(event: PointerEvent): void {
+	function openMenu(event: MouseEvent): void {
 		notePress(event);
 		const byMouse = event.button === 2 || event.ctrlKey;
-		if (tilted || event.pointerType === 'touch' || (byMouse && event.shiftKey)) return;
+		if (tilted || (event as PointerEvent).pointerType === 'touch' || (byMouse && event.shiftKey)) return;
 		const box = host.getBoundingClientRect(), from = document.activeElement;
 		const at = byMouse ? { x: event.clientX, y: event.clientY } : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 		if (!showThingMenu(underPointer, at, !byMouse && from instanceof HTMLElement && host.contains(from) ? from : null, host)) return;
