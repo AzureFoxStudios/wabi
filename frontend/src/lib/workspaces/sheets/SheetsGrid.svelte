@@ -25,7 +25,7 @@
     import type {Calculation} from './calculate';
     import {MOST_PIECES,references,sortRows,stretches,takesSeveral} from './viewRows';
     import {SheetWorker} from './workerClient';
-    import {around,commitDirection,edgeOf,endTarget,homeTarget,jumpTarget,nextInRange,pageTarget,parseAddress,stepTo,type Direction,type Pos,type RangeBounds} from './gridNav';
+    import {around,commitDirection,edgeOf,endTarget,homeTarget,jumpTarget,nextInRange,pageTarget,parseAddress,stepTo,tabbedFrom,type Direction,type Pos,type RangeBounds} from './gridNav';
     import {accept as acceptName,callAt,signatureParts,suggest} from './autocomplete';
     import {FUNCTION_CATALOG,summariesIn,type FunctionInfo} from './functionCatalog';
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
@@ -263,7 +263,7 @@
     /** The check mark: keeps what was typed and stays on the cell. */
     function applyEdit(){if(commit())grid?.focus();}
     function cancelEdit(){if(!editingTarget)return;attempt(()=>{session.stageDraft(bufferId,null);editing=false;editingTarget=null;draft=selectedVersions.length===1&&current?asTyped(selectedVersions[0]):'';grid?.focus();});}
-    function choose(row:string,column:string,extend=false):boolean{if(!commit())return false;grid?.focus();inner=null;if(extend){endRow=row;endColumn=column;}else{const whole=joinedAt(rowIndex.get(row)??-1,colIndex.get(column)??-1);if(whole){row=rows[whole.r0].id;column=current!.columns[whole.c0].id;}selectedRow=row;selectedColumn=column;endRow='';endColumn='';}return true;}
+    function choose(row:string,column:string,extend=false):boolean{if(!commit())return false;grid?.focus();inner=null;tabs=null;if(extend){endRow=row;endColumn=column;}else{const whole=joinedAt(rowIndex.get(row)??-1,colIndex.get(column)??-1);if(whole){row=rows[whole.r0].id;column=current!.columns[whole.c0].id;}selectedRow=row;selectedColumn=column;endRow='';endColumn='';}return true;}
     function startEdit(){void openEditor('edit');}
 
     // ---- the cell editor: Excel's Enter, Edit and Point modes ----
@@ -299,7 +299,7 @@
         if(key==='Escape'){event.preventDefault();cancelEdit();return;}
         // Alt+Enter starts a new line inside the cell, as in Excel.
         if(key==='Enter'&&event.altKey&&el===cellEditor){event.preventDefault();const end=el.selectionEnd??at;void setDraftAt(draft.slice(0,at)+'\n'+draft.slice(end),at+1);return;}
-        if(key==='Enter'||key==='Tab'){event.preventDefault();if(commitAndMoveInRange(key,event.shiftKey))return;commitAndMove(commitDirection(key,event.shiftKey));return;}
+        if(key==='Enter'||key==='Tab'){event.preventDefault();if(commitAndMoveInRange(key,event.shiftKey))return;goOn(key,event.shiftKey);return;}
         if(key==='F2'){event.preventDefault();editMode=editMode==='enter'?'edit':'enter';resetPoint();return;}
         if(key==='F4'){event.preventDefault();const result=cycleAbsolute(draft,el.selectionStart??0,el.selectionEnd??0);if(result)void setDraftAt(result.text,result.selStart,result.selEnd);return;}
         const direction=arrowDirection(key);
@@ -336,6 +336,16 @@
     function commitAndMove(direction:Direction){
         if(!current)return;const from=activePos();if(!commit())return;
         selectPos(step(from,direction));grid?.focus();
+    }
+    /** The column where somebody's Tabs began and the cell the last one reached. Every other way to a cell forgets it. */
+    let tabs:{column:string;at:string}|null=null;
+    /** Enter and Tab in one cell: on to the next one. After Tabs, Enter goes back under the column where they began, so a list keeps its columns. */
+    function goOn(key:'Enter'|'Tab',shift:boolean){
+        if(!current)return;
+        const from=activePos(),began=tabs?.at===activeRow+activeColumn?current.columns.findIndex(item=>item.id===tabs!.column):-1,to=step(from,commitDirection(key,shift));
+        if(!commit())return;
+        selectPos(key==='Enter'&&began>=0?{r:to.r,c:began}:to);grid?.focus();
+        if(key==='Tab')tabs={column:current.columns[tabbedFrom(began>=0?began:null,from.c,to.c)].id,at:activeRow+activeColumn};
     }
     /** Arrow keys while a formula wants a reference move a highlighted cell and write its address. */
     function pointMove(direction:Direction,extend:boolean){
@@ -847,7 +857,7 @@
             selectPos(mod?jumpTarget(isFilled,from,arrow,rows.length,columns):step(from,arrow),event.shiftKey);return;
         }
         // Enter and Tab move; they do not edit. F2, double click or typing opens the editor.
-        if(key==='Enter'||key==='Tab'){event.preventDefault();if(moveWithinRange(key,event.shiftKey))return;selectPos(step(activePos(),commitDirection(key,event.shiftKey)));return;}
+        if(key==='Enter'||key==='Tab'){event.preventDefault();if(moveWithinRange(key,event.shiftKey))return;goOn(key,event.shiftKey);return;}
         if(key==='Home'){event.preventDefault();selectPos(homeTarget(event.shiftKey?focusPos():activePos(),mod),event.shiftKey);return;}
         if(key==='End'&&mod){event.preventDefault();selectPos(endTarget(filledCells()),event.shiftKey);return;}
         if(key==='PageDown'||key==='PageUp'){
@@ -1308,7 +1318,7 @@
         </div>
     {/if}
 
-    <form class="sheet-formula" onsubmit={event=>{event.preventDefault();commitAndMove('down');}}>
+    <form class="sheet-formula" onsubmit={event=>{event.preventDefault();goOn('Enter',false);}}>
         <input class="sheet-formula__name" aria-label={$_('office.sheets.name_box')} title={$_('office.sheets.name_box_help')} spellcheck="false" autocomplete="off" bind:value={nameText} onfocus={event=>{nameFocused=true;event.currentTarget.select();}} onblur={()=>{nameFocused=false;nameText=cellName;}} onkeydown={nameKeydown} />
         <span class="sheet-formula__fx" aria-hidden="true">fx</span>
         <input class="sheet-formula__input" aria-label={$_('office.sheets.cell_content')} bind:this={formulaInput} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" disabled={!editable||(!editing&&selectionProtected)} onfocus={()=>{editSurface='bar';editMode='edit';beginEdit();syncCaret();}} oninput={event=>{stage(event.currentTarget.value);resetPoint();suggestHidden=false;suggestionList?.reset();syncCaret();}} onblur={()=>commit()} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} />

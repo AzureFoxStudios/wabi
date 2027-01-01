@@ -73,6 +73,14 @@ export function commitDirection(key: 'Enter' | 'Tab', shift: boolean): Direction
 	return shift ? 'left' : 'right';
 }
 
+/**
+ * The column a list goes back to with Enter: where the first Tab began, or further left if Shift+Tab went past it.
+ * `began` is null as long as nobody pressed Tab since the last click, arrow or Enter.
+ */
+export function tabbedFrom(began: number | null, from: number, landed: number): number {
+	return Math.min(began ?? from, landed);
+}
+
 /** The area grown until every joined block it touches lies in it whole. */
 export function around(area: RangeBounds, joined: readonly RangeBounds[]): RangeBounds {
 	let grown = area;

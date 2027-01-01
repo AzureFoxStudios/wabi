@@ -4818,7 +4818,7 @@
   },
   "addon": {
     "office_title": "Office tools",
-    "office_hint": "An integration candidate, not a deployed feature. Each tool is off on this device until you turn it on here.",
+    "office_hint": "Still a preview: you can use them, but something may still change or go wrong. Each tool is off on this device until you turn it on here.",
     "office_fail_on": "{name} wasn't turned on. Nothing changed on this device.",
     "office_fail_off": "{name} wasn't turned off. Nothing changed on this device.",
     "office_turning_on": "Turning on {name}",

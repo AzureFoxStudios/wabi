@@ -4818,7 +4818,7 @@
   },
   "addon": {
     "office_title": "Herramientas de oficina",
-    "office_hint": "Un candidato a integración, no una función desplegada. Cada herramienta está desactivada en este dispositivo hasta que la actives aquí.",
+    "office_hint": "Todavía son una vista previa: puedes usarlas, pero algo puede cambiar o fallar. Cada herramienta está desactivada en este dispositivo hasta que la actives aquí.",
     "office_fail_on": "{name} no se pudo activar. No cambió nada en este dispositivo.",
     "office_fail_off": "{name} no se pudo desactivar. No cambió nada en este dispositivo.",
     "office_turning_on": "Activar {name}",
