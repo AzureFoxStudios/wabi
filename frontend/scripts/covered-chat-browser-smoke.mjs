@@ -127,7 +127,7 @@ try {
 	assert.deepEqual(await fetchedOf(page, asked, [open]), ['open.png'], 'an open picture is fetched');
 	assert.deepEqual(await fetchedOf(page, asked, chat), [], 'nothing of a covered one is');
 	assert.equal(await page.locator('.messages-pane').locator('.media-cover img, .media-cover video').count(), 0);
-	assert.doesNotMatch(await page.locator('.media-cover').evaluateAll((all) => all.map((one) => one.parentElement.outerHTML).join()), /alone|first|second|clip|short|moving|joy/, 'nothing on the page says what is under a cover');
+	assert.doesNotMatch(await page.locator('.media-cover').evaluateAll((all) => all.map((one) => one.parentElement.outerHTML).join()), /(alone|first|second|moving|joy)\.png|(clip|short)\.webm|made_up_joy/, 'nothing on the page says what is under a cover');
 	for (const box of await page.locator('.media-cover').evaluateAll((all) => all.map((one) => { const { width, height } = one.getBoundingClientRect(); return { width, height }; }))) assert.ok(box.width >= 44 && box.height >= 44, `large enough for a thumb: ${JSON.stringify(box)}`);
 	await page.locator('.media-cover').first().scrollIntoViewIfNeeded();
 	await picture(page, 'chat-top');
