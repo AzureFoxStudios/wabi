@@ -5,6 +5,7 @@
  * Re-exports from:
  * - notificationAudio.ts: Audio context and synth ringtones
  * - notificationDisplay.ts: Notification UI and display logic
+ * - notificationPermission.ts: The question whether this device may show them
  * - notificationSettings.ts: Settings and preferences management
  */
 
@@ -29,10 +30,11 @@ export {
 	showNotification,
 	showCallNotification,
 	messageMentionsUser,
-	requestNotificationPermission,
 	playCallRingtone,
 	playNotificationSound
 } from './notificationDisplay';
+
+export { requestNotificationPermission } from './notificationPermission';
 
 // ============================================================================
 // RE-EXPORTS FROM notificationSettings.ts
