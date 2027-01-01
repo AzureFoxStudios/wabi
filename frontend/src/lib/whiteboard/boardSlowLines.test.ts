@@ -162,7 +162,8 @@ test('what is saved for somebody whose connection broke lies on their new layer 
 	ben.disconnect();
 	// Carl knows the layer and goes as well, so that Ann is the one who saves for Ben.
 	carl.disconnect();
-	await all.pass(20_000);
+	ann.app.boardStore.addElement(rect('hers'));
+	await all.pass(30_000);
 	expect(sketched(all.board)).toEqual([sketch]);
 	await carl.connect();
 	await ben.connect();
