@@ -8,6 +8,7 @@ import { voiceRestrictionText } from './voiceRestrictionText';
 import { NoMediaHereError } from './noMediaHere';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
+import { installCallBackgroundSupport } from './callBackgroundSupport';
 import { directCallName } from './callSessionTypes';
 import { personById } from './callPeople';
 import { serverMembers, users } from './presenceIdentity';
@@ -695,6 +696,9 @@ registerCallSocketOwner({
 	disconnected: socket => { suspendDirectRelay(socket); suspendGroupCall(socket); suspendVoiceCalls(socket); },
 	initialized: async socket => { sayWhatIsOver(socket); repeatDirectWords(socket); resumeDirectRelay(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
 });
+
+// Here and not where the page starts: it would bring half of the app to the sign-in page.
+installCallBackgroundSupport();
 
 initLivekitDeps({
 	shouldSendAudioToChannel,
