@@ -1,7 +1,7 @@
 ---
 kind: new
 area: DMs
-headline: Answer your AI's questions from your phone
+headline: Answer your AI from your phone
 picture: answer-computer-chats.webp
 picture-text: A question of a chat on a phone, with options to pick and a box for your own words
 ---
