@@ -7,6 +7,7 @@
 	 */
 	import { onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
+	import { opensWhen } from '$lib/actions/opensWhen';
 	import { AI_APPS, aiAppName, reachableFromTheWeb, serverSetupLine, type AiApp } from '$lib/aiConnections';
 	import { botRoomLabel } from '$lib/botRoomList';
 	import { requestStepupToken } from '$lib/api/stepup';
@@ -346,7 +347,7 @@
 						<Segmented mode="pressed" labelledby="{uid}-pick" options={APPS.map((entry) => ({ value: entry, label: shownApp(entry) }))} bind:value={app} onchange={() => { note = null; }} />
 					</div>{/if}
 					{#if connection}
-						<details open={!connection.signedIn.length}>
+						<details use:opensWhen={!connection.signedIn.length}>
 						<summary class="w-disclosure" id="{uid}-steps"><Icon name="chevRight" size={16} />{computer ? $_('my_ai.computer_steps') : say('app_steps', { app: shownApp(app) })}</summary>
 						{#if (app === 'claude' || app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p role="note">{$_('pai.private_address', { values: { app: shownApp(app) } })}</p>{/if}
 						<ol aria-labelledby="{uid}-steps">

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { onDestroy, onMount, untrack } from 'svelte';
+	import { opensWhen } from '$lib/actions/opensWhen';
 	import { getAuthToken, getStoredDbUserId, authSessionGeneration } from '$lib/authSession';
 	import { getApiBase } from '$lib/api/utils';
 	import { parseLoreChannelId } from '$lib/api/lore';
@@ -283,7 +284,8 @@
 		{#each list as group (group.name)}
 			{@const picked = group.items.filter((c) => !held[c.path]).length}
 			<li>
-				<details open={changes.length <= 12 || list.length === 1}>
+				<!-- Asked once for each folder: the next changed file must not shut what somebody is reading. -->
+				<details use:opensWhen={untrack(() => changes.length <= 12 || list.length === 1)}>
 					<summary>
 						{#if selectable}
 							<input class="w-check" type="checkbox" checked={picked === group.items.length} use:setIndeterminate={picked > 0 && picked < group.items.length}
