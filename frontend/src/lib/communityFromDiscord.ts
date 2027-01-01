@@ -83,6 +83,8 @@ export async function askTemplate(link: string, ask: typeof fetch = fetch): Prom
 	try {
 		response = await ask(`https://discord.com/api/guilds/templates/${code}`, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(PATIENCE) });
 	} catch { throw new DiscordTemplateError('no_answer'); }
+	// An answer nobody reads to its end keeps its connection.
+	if (!response.ok) void response.body?.cancel().catch(() => {});
 	if (response.status === 404) throw new DiscordTemplateError('not_found');
 	if (response.status === 429) throw new DiscordTemplateError('busy');
 	if (!response.ok) throw new DiscordTemplateError('no_answer');
