@@ -350,14 +350,14 @@ group chat are private to its members: either person can close the room of a
 direct chat, and only the group's owner that of a group. This paragraph was read
 in the server's code, not tried.
 
-In `main` since 24 December, not live yet: the room record of a direct or group chat
+In `main` since 24 December, live since 26 December 2026: the room record of a direct or group chat
 also closes by itself after about 5 minutes without anybody in that chat's call.
 The Media Node is not told. Community voice rooms never close this way.
 
 ## 4c. Who has to leave a LiveKit call
 
 Status: experimental, built on 22 December 2026, in
-`main` since 24 December: not on a live server. LiveKit itself stays off in a normal
+`main` since 24 December. LiveKit itself stays off in a normal
 build. It was not tried against a real LiveKit server: the tests run the real
 Wabi server and this program against a small stand-in that answers LiveKit's
 requests.
