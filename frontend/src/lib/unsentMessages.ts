@@ -18,7 +18,7 @@ import { drainOutboundQueue } from './wabidb/drain';
 import { groupQueueDecision, isKeptDelete, MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
 import { ensureChannelMembership } from './api/channelAccess';
 import { onAuthSessionCleared } from './authSession';
-import { notReached } from './channelMembership';
+import { lineFailed } from './channelMembership';
 import { connected, getSocket } from './socketConnection';
 // The same store, from where it lives: `waitingMessages` is made while socketConnection.ts may still be loading.
 import { connected as lineStands } from './socketConnectionState';
@@ -521,7 +521,7 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	if (group === undefined && groupMembership.tracks(channelId)) return { stays: reason };
 	if (reason === 'access_denied') {
 		try { await ensureChannelMembership(channelId); }
-		catch (error) { return lineWent() && await waitsAgain() ? { waits: true } : { stays: notReached(error) ? 'no_answer' : reason }; }
+		catch (error) { return lineWent() && await waitsAgain() ? { waits: true } : { stays: lineFailed(error) ? 'no_answer' : reason }; }
 	} else if (!sealed) forgetReadable(channelId);
 	if (!sameSession()) return { stays: reason };
 	if (lineWent() && await waitsAgain()) return { waits: true };

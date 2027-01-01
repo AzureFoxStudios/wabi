@@ -1,7 +1,7 @@
 /** Deleting a private chat for oneself, or leaving a group: asked first, and the same in every menu that offers it. */
 import { get } from 'svelte/store';
 import { ensureChannelMembership } from '$lib/api/channelAccess';
-import { notReached } from '$lib/channelMembership';
+import { lineFailed } from '$lib/channelMembership';
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 import { confirmAction } from '$lib/confirm';
 import { groupMembership } from '$lib/groupAccess';
@@ -20,7 +20,7 @@ const NOT_LEFT: Record<string, string> = { OFFLINE: 'bot_keys.not_sent', UNAUTHO
 
 /** UNAVAILABLE is for somebody who is out of the group, and for trouble of the server's own. Asking to be let in tells the two apart. Null: nobody could say. */
 const isOut = (groupId: string): Promise<boolean | null> =>
-	ensureChannelMembership(groupId).then(() => false, (error) => (notReached(error) ? null : true));
+	ensureChannelMembership(groupId).then(() => false, (error) => (lineFailed(error) ? null : true));
 
 /** The server's answer closes every view of it. One it refuses, for example of somebody who is timed out, stays open and says why. */
 export async function leaveConversation(channel: Channel): Promise<void> {
