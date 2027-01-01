@@ -50,5 +50,6 @@
 		.open { flex-wrap:wrap; padding-inline:14px 12px; align-content:center; gap:0 8px; }
 		.what { flex:1 1 calc(100% - 26px); }
 		.when { margin-inline-start:24px; }
+		.now .more { display:none; }
 	}
 </style>

@@ -29,6 +29,9 @@ try {
 	const open = async (context, person) => {
 		const page = await app.tab(context, person);
 		page.on('pageerror', (error) => errors.push(`${person.name}: ${error.message}`));
+		return toTheRoom(page);
+	};
+	const toTheRoom = async (page) => {
 		const box = page.getByPlaceholder('Message #night-market');
 		for (let tries = 0; tries < 6 && !(await box.isVisible()); tries++) {
 			const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
@@ -181,6 +184,8 @@ try {
 
 	// Still there after a reload; the same in Spanish and Thai.
 	await hand.reload();
+	await hand.locator('.mobile-bottom-nav').waitFor({ timeout: 90_000 });
+	await toTheRoom(hand);
 	await line(hand).getByText('Plan the stall').waitFor({ timeout: 90_000 });
 	for (const code of ['es', 'th']) {
 		await app.setLanguage(hand, code);
