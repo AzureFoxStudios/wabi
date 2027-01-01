@@ -7,6 +7,7 @@
 	import { currentUser } from '$lib/socket';
 	import { getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { withoutPlace } from '$lib/privacy/photoPlace';
 	import {
 		buildMapEmbedUrl,
 		buildMapExternalUrl,
@@ -772,8 +773,7 @@
 	}
 
 	async function uploadMapImage(file: File): Promise<void> {
-		const token = getAuthToken();
-		if (!token) {
+		if (!getAuthToken()) {
 			loadError = $_('map.err_login_upload');
 			return;
 		}
@@ -781,11 +781,11 @@
 		loadError = '';
 		try {
 			const formData = new FormData();
-			formData.append('file', file);
+			formData.append('file', await withoutPlace(file));
 			const response = await fetch(`${getServerUrl()}/api/upload`, {
 				method: 'POST',
 				headers: {
-					Authorization: `Bearer ${token}`
+					Authorization: `Bearer ${getAuthToken()}`
 				},
 				body: formData
 			});
