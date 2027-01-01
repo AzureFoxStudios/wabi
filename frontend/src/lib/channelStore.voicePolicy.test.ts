@@ -191,3 +191,25 @@ test('a save carries who speaks in a listen-only room only when it was changed',
     expect(get(channels)[0].voiceSettings?.listenOnlySpeakers).toBe('moderators');
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('how long a private chat keeps its messages is saved once, and nothing else is asked', async () => {
+  const { updateChannelSettings } = await import('./channelStore');
+  const events: string[] = [];
+  const quiet = fakeSocket.emit;
+  fakeSocket.emit = (name?: string) => { events.push(String(name)); };
+  const saved: string[] = [];
+  globalThis.fetch = (async (url: string) => { saved.push(url); return new Response('{}'); }) as unknown as typeof fetch;
+  channels.set([
+    { id: 'dm-1-2', name: '', createdAt: 0, type: 'dm', autoDeleteAfter: '24h' },
+    { id: 'g', name: 'Crew', createdAt: 0, type: 'group', autoDeleteAfter: '24h' },
+    { id: 'room', name: 'Room', createdAt: 0, type: 'text', autoDeleteAfter: '24h' }
+  ] as any);
+  try {
+    for (const id of ['dm-1-2', 'g']) await updateChannelSettings(id, { autoDeleteAfter: '7d' });
+    expect(events).toEqual([]);
+    await updateChannelSettings('room', { autoDeleteAfter: '7d' });
+    expect(events).toEqual(['update-channel-settings']);
+    expect(saved.length).toBe(3);
+    expect(get(channels).map((channel) => channel.autoDeleteAfter)).toEqual(['7d', '7d', '7d'] as any);
+  } finally { globalThis.fetch = originalFetch; fakeSocket.emit = quiet; }
+});

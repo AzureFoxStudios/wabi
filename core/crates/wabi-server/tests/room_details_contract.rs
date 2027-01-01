@@ -182,3 +182,39 @@ async fn a_description_is_kept_without_keys_and_the_staff_list_without_its_words
     assert_eq!(line.event_type, "channel_settings_updated");
     assert_eq!(line.payload, json!({"channel_id": room, "changed": ["description", "force_spoiler"], "assigned_by": s.owner}));
 }
+
+/// The settings form sends every field. The list of what staff did names what changed, has no
+/// line for a save that changed nothing, and says nothing about private chats.
+#[tokio::test]
+async fn the_staff_list_names_what_changed_and_nothing_else() {
+    let s = Server::start().await;
+    let room = s.room("room", ChannelKind::Text).await;
+    let lines = || {
+        let entries = AuditProjection::recent(s.state.wdb.engine().projection_state(), 50).unwrap();
+        let about_settings = entries.iter().rev().filter(|line| line.event_type == "channel_settings_updated");
+        about_settings.map(|line| json!([line.payload["assigned_by"], line.payload["changed"]])).collect::<Vec<_>>()
+    };
+    let mut owner = s.connect(s.owner).await;
+    for (description, kept) in [("", "24h"), ("Maps", "24h"), ("Maps", "24h"), ("Maps", "7d"), ("Old maps", "24h")] {
+        let form = json!({"name": "room", "description": description, "forceSpoiler": false, "autoDeleteAfter": kept});
+        owner.emit("update-channel-settings", json!({"channelId": room, "settings": form})).await;
+        let saved = owner.event("channel-settings-updated").await;
+        assert_eq!((&saved["description"], &saved["autoDeleteAfter"]), (&json!(description), &json!(kept)), "{saved}");
+    }
+    let mut expected = vec![
+        json!([s.owner, ["description"]]), json!([s.owner, ["auto_delete"]]),
+        json!([s.owner, ["auto_delete"]]), json!([s.owner, ["description"]]),
+    ];
+    assert_eq!(lines(), expected);
+
+    // The same over the web address. A private chat's choice is not for admins to read.
+    let (address, time) = (format!("/channels/{room}"), format!("/channels/{room}/retention"));
+    for _ in 0..2 {
+        s.ok(s.admin, "PATCH", &address, json!({"name": "map room", "description": "Old maps"})).await;
+        s.ok(s.admin, "PUT", &time, json!({"retention": "forever"})).await;
+    }
+    s.state.wdb.create_group("group-crew", "Crew", s.member, &[s.member, s.holder]).await.unwrap();
+    s.ok(s.member, "PUT", "/channels/group-crew/retention", json!({"retention": "7d"})).await;
+    expected.extend([json!([s.admin, ["name"]]), json!([s.admin, ["auto_delete"]])]);
+    assert_eq!(lines(), expected);
+}

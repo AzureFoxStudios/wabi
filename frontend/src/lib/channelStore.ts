@@ -293,7 +293,7 @@ export async function deleteChannel(channelId: string, options: { preserveChildr
 	}
 }
 
-/** A bookmark is a star in the list of channels, for this person on this device. */
+/** A bookmark is a star in the list of channels of this device, like a mute. */
 export function pinChannel(channelId: string): void { bookmarkChannel(channelId, true); }
 export function unpinChannel(channelId: string): void { bookmarkChannel(channelId, false); }
 
@@ -420,6 +420,11 @@ export async function updateChannelSettings(channelId: string, settings: {
 		...(settings.forceSpoiler !== undefined ? { forceSpoiler: settings.forceSpoiler } : {}),
 		...(settings.voiceSettings !== undefined ? { voiceSettings: settings.voiceSettings } : {})
 	} : ch));
+	// How long a private chat keeps its messages is saved above, and the rest is not for private chats:
+	// the server would refuse a change that is done already.
+	const type = getChannelById(channelId)?.type;
+	const { autoDeleteAfter: _saved, ...others } = settings;
+	if ((type === 'dm' || type === 'group') && Object.keys(others).length === 0) return;
 	sock.emit('update-channel-settings', { channelId, settings });
 }
 

@@ -26,7 +26,7 @@
 	import GroupSettingsPanel from './GroupSettingsPanel.svelte';
 	import CreateGroupModal from './CreateGroupModal.svelte';
 	import type { User, Channel, Message } from '$lib/socket';
-	import { pinnedDmIdsStore, prunePinnedDms, togglePinnedDm } from '$lib/pinDms';
+	import { pinnedDmIdsStore, togglePinnedDm } from '$lib/pinDms';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
 	import { hasBotMember } from '$lib/dm/botSwitch';
@@ -105,7 +105,6 @@
 
 	$: dmConversationChannels = $channels.filter((ch) => ch.type === 'dm' || ch.type === 'group');
 	$: pinnedDmSet = new Set($pinnedDmIdsStore);
-	$: prunePinnedDms(dmConversationChannels.map((ch) => ch.id));
 	$: dmChannels = [...dmConversationChannels].sort((a, b) => {
 		const aPinned = pinnedDmSet.has(a.id);
 		const bPinned = pinnedDmSet.has(b.id);

@@ -183,7 +183,7 @@ export function toggleServerMutedChannelId(channelId: string, serverUrl: string 
 	keepOnList('mutedChannelIds', channelId, !isServerChannelMuted(channelId.trim(), serverUrl), serverUrl);
 }
 
-/** A star for a channel in the list. It is yours alone, and stays on this device like a mute. */
+/** A star for a channel in the list. It stays on this device like a mute: nobody elsewhere sees it. */
 export function bookmarkChannel(channelId: string, on: boolean, serverUrl: string = getActiveServerUrl()): void {
 	keepOnList('bookmarkedChannelIds', channelId, on, serverUrl);
 }

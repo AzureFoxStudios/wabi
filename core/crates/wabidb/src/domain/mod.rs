@@ -687,7 +687,7 @@ pub struct Incident {
 }
 
 /// What a change of an incident says anew. `None`: that stays.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IncidentUpdate {
     pub title: Option<String>,
     pub description: Option<String>,

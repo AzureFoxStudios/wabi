@@ -988,7 +988,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
             let _ = socket.emit("channel-settings-error", &json!({"channelId":channel_id,"error":"Invalid retention policy"}));
             return;
         };
-        match crate::api::channels::apply_channel_retention(&state.app, &channel_id, requested).await {
+        match crate::api::channels::change_room_retention(&state.app, &channel_id, requested, caller_id).await {
             Ok(label) => {
                 if label == "live" {
                     if let Some(ttl) = settings.get("liveTtlMs").and_then(|v| v.as_u64()) {
@@ -1007,7 +1007,11 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         }
     }
 
-    let saved = match patch.is_empty() {
+    let changed = match state.app.wdb.get_channel(&channel_id).await {
+        Ok(Some(room)) => crate::api::channels::changed_fields(&room, &patch),
+        _ => patch.keys().map(String::as_str).collect(),
+    };
+    let saved = match changed.is_empty() {
         true => Ok(()),
         false => state.app.wdb.update_channel(&channel_id, &Value::Object(patch.clone()), caller_id as u64).await,
     };
@@ -1016,10 +1020,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         let _ = socket.emit("channel-settings-error", &json!({ "channelId": channel_id, "error": "Failed to update settings" }));
         return;
     }
-    let line = json!({"channelId": channel_id, "changed": patch.keys().collect::<Vec<_>>(), "changedBy": caller_id});
-    if let Err(e) = state.app.wdb.ingest_event("channel", "update_settings", &line).await {
-        warn!("[sio] a change of channel settings is not in the list of what staff did: {}", e);
-    }
+    crate::api::channels::note_settings_change(&state.app, &channel_id, &changed, caller_id).await;
     drop(tree);
     if let (true, Some(seen)) = (relink_membership.is_some(), &seen) {
         crate::socketio::evict_channel_disallowed(io, &state.app, &channel_id, seen).await;

@@ -32,14 +32,6 @@ function safeWritePinnedIds(ids: string[]): void {
 	}
 }
 
-function arraysEqual(a: string[], b: string[]): boolean {
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i += 1) {
-		if (a[i] !== b[i]) return false;
-	}
-	return true;
-}
-
 export const pinnedDmIdsStore = writable<string[]>(safeReadPinnedIds());
 
 if (browser) {
@@ -69,12 +61,4 @@ export function togglePinnedDm(channelId: string): void {
 
 export function clearPinnedDms(): void {
 	pinnedDmIdsStore.set([]);
-}
-
-export function prunePinnedDms(validChannelIds: Iterable<string>): void {
-	const valid = new Set(validChannelIds);
-	pinnedDmIdsStore.update((current) => {
-		const next = current.filter((id) => valid.has(id));
-		return arraysEqual(current, next) ? current : next;
-	});
 }

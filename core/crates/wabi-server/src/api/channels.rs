@@ -266,6 +266,42 @@ pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> Strin
     chosen.unwrap_or_else(|| crate::api::retention_policy::WITHOUT_A_CHOICE.into())
 }
 
+/// How long a room keeps its chat from now on, chosen by `by`, with a line for admins.
+pub(crate) async fn change_room_retention(state: &AppState, channel_id: &str, raw_label: &str, by: i64) -> Result<String> {
+    let before = retention_label(state, channel_id).await;
+    let label = apply_channel_retention(state, channel_id, raw_label).await?;
+    if label != before {
+        note_settings_change(state, channel_id, &["auto_delete"], by).await;
+    }
+    Ok(label)
+}
+
+/// Leaves a line for admins: who changed which settings of a room, but not what they wrote.
+pub(crate) async fn note_settings_change(state: &AppState, channel_id: &str, changed: &[&str], by: i64) {
+    if changed.is_empty() {
+        return;
+    }
+    let line = serde_json::json!({ "channelId": channel_id, "changed": changed, "changedBy": by });
+    if let Err(error) = state.wdb.ingest_event("channel", "update_settings", &line).await {
+        tracing::warn!(channel_id, %error, "a change of a room's settings is not in the list of what staff did");
+    }
+}
+
+/// What `patch` says differently from the room as it is. The settings form sends every
+/// field, also those nobody touched.
+pub(crate) fn changed_fields<'a>(
+    room: &wabidb::domain::Channel,
+    patch: &'a serde_json::Map<String, serde_json::Value>,
+) -> Vec<&'a str> {
+    let now = serde_json::json!(room);
+    let differs = |field: &str, value: &serde_json::Value| match now.get(field) {
+        Some(kept) => kept != value,
+        // Without a folder, or without a description.
+        None => !value.is_null() && *value != "",
+    };
+    patch.iter().filter(|(field, value)| differs(field, value)).map(|(field, _)| field.as_str()).collect()
+}
+
 /// A deleted room has no rule about its chat any more.
 pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str) {
     let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
@@ -372,7 +408,11 @@ async fn set_channel_retention(
         return Err(AppError::Unauthorized("only admins can change community-channel retention".into()));
     }
 
-    let retention = apply_channel_retention(&state, &id, &req.retention).await?;
+    // What people choose for their private chat is not for admins to read.
+    let retention = match crate::channel_access::is_conversation(channel.channel_kind) {
+        true => apply_channel_retention(&state, &id, &req.retention).await?,
+        false => change_room_retention(&state, &id, &req.retention, auth.user_id).await?,
+    };
     if let Some(io) = state.socket_io() {
         let payload = serde_json::json!({
             "channelId": &id,
@@ -622,7 +662,11 @@ async fn update_channel(
     if let Some(desc) = req.description { patch.insert("description".to_string(), serde_json::Value::String(desc)); }
     if let Some(pos) = req.position { patch.insert("position".to_string(), serde_json::Value::Number(pos.into())); }
     if let Some(force) = req.force_spoiler { patch.insert("force_spoiler".to_string(), serde_json::Value::Bool(force)); }
-    state.wdb.update_channel(&id, &serde_json::Value::Object(patch), auth.user_id as u64).await?;
+    let changed = changed_fields(&channel, &patch);
+    if !changed.is_empty() {
+        state.wdb.update_channel(&id, &serde_json::Value::Object(patch.clone()), auth.user_id as u64).await?;
+        note_settings_change(&state, &id, &changed, auth.user_id).await;
+    }
     let channel = state.wdb.get_channel(&id).await?.ok_or_else(|| AppError::NotFound(format!("Channel {id} not found")))?;
     Ok(Json(response_for(&state, auth.user_id, channel).await))
 }

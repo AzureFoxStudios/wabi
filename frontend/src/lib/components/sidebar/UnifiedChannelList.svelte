@@ -445,7 +445,7 @@
 	{@const occupancy = row ? row.members.length : 0}
 	{@const roster = row ? splitVoiceParticipants(row.people, expandedRooms.has(channel.id)) : EMPTY_ROSTER}
 	{@const followed = followedChannelIds.has(channel.id)}
-	{@const bookmarked = !isVoice && bookmarkedIds.has(channel.id)}
+	{@const bookmarked = bookmarkedIds.has(channel.id)}
 	{@const whiteboardLive = liveWhiteboardChannelIds.has(channel.id)}
 	<div class="unified-channel-wrap" animate:flip={rowFlipParams}>
 	<div

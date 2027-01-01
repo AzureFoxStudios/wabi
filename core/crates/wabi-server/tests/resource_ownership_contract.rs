@@ -1624,6 +1624,13 @@ async fn another_member_cannot_rewrite_or_resolve_someone_elses_incident() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // A program that sends the whole incident back as it is changes nothing, and nothing is written.
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let whole = json!({"title": "reporter edit", "description": "original body", "severity": "low",
+        "status": "investigating", "assignedUserId": assignee});
+    let (status, body) = request(&app, Method::PUT, &format!("/incidents/{ch}/{inc}"), &assignee_token, whole).await;
+    assert_eq!((status, body["status"].as_str()), (StatusCode::OK, Some("investigating")), "{body}");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
     let (status, body) = request(
         &app,
         Method::PUT,
