@@ -130,6 +130,28 @@ try {
     await openReply(page);
     assert.equal(await page.locator('.forum-composer-textarea').inputValue(), '');
     assert.equal(uploads, 1, 'retry reuses the successful attachment upload');
+    // A picture the server doesn't take: its reason is what the person reads. Only when it's about the picture does it help to take it off.
+    await page.locator('.forum-composer-textarea').fill('Words with a picture');
+    await page.locator('.forum-composer input[type=file]').setInputFiles({ name: 'other.png', mimeType: 'image/png', buffer: Buffer.from('not the same picture') });
+    let refusal = { error: 'You are muted in this channel', code: 'muted' };
+    await page.route('**/api/upload/resumable/init', route => route.request().method() === 'POST'
+        ? route.fulfill({ status: 403, contentType: 'application/json',
+            headers: { 'Access-Control-Allow-Origin': route.request().headers().origin ?? '*', 'Access-Control-Allow-Credentials': 'true' },
+            body: JSON.stringify(refusal) }) : route.continue());
+    await page.getByRole('button', { name: 'Post reply', exact: true }).click();
+    const pictureAlert = page.locator('.forum-composer').getByRole('alert');
+    await pictureAlert.filter({ hasText: 'The picture wasn’t taken: You are muted in this channel. Your words are still here.' }).waitFor();
+    assert.ok(!(await pictureAlert.innerText()).includes('Take the picture off'), 'a muted person can’t post the words either');
+    refusal = { error: 'Too many uploads', code: 'too_many_uploads' };
+    await page.getByRole('button', { name: 'Post reply', exact: true }).click();
+    await pictureAlert.filter({ hasText: 'Your words are still here. Take the picture off to post them.' }).waitFor();
+    assert.equal(await page.locator('.forum-composer-textarea').inputValue(), 'Words with a picture');
+    await page.screenshot({ path: `${scratch}/forum-picture-refused.png` });
+    await page.unroute('**/api/upload/resumable/init');
+    await page.getByRole('button', { name: 'Remove image other.png', exact: true }).click();
+    await page.getByRole('button', { name: 'Post reply', exact: true }).click();
+    await page.locator('.forum-replies').getByText('Words with a picture', { exact: true }).waitFor();
+    await openReply(page);
     await page.screenshot({ path: `${scratch}/forum-saved-reply.png` });
     const reading = await page.locator('.forum-reading-pane').boundingBox();
     assert.ok(reading.width >= 700, 'discussion uses available center-stage width');

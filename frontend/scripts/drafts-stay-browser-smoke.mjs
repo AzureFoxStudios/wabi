@@ -572,6 +572,7 @@ try {
 	ok('a day written in two windows keeps both texts');
 
 	// A guest's account ends with the visit: nothing typed goes onto the device, and the page says so.
+	assert.equal((await api('/channels', { token: hana.token, body: { name: 'Ideas corner', channel_type: 'forum' } })).status, 200);
 	assert.equal((await api('/admin/policies/auth_policy', { token: hana.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } })).status, 200);
 	const visitor = (await api('/auth/guest', { body: { username: 'passer_by' } })).body;
 	const visit = await app.device({ deviceScaleFactor: 1 });
@@ -582,6 +583,11 @@ try {
 	await guest.locator('form.me').getByText('Kept while Wabi is open').waitFor();
 	await guest.waitForTimeout(600);
 	assert.equal(await guest.evaluate(() => [localStorage, sessionStorage].flatMap((store) => Object.keys(store)).filter((key) => key.startsWith('wabi.draft.v1:')).length), 0);
+	// The server takes no files from guests, so the forum offers them none.
+	await guest.getByText('Ideas corner', { exact: true }).filter({ visible: true }).first().click();
+	await guest.getByRole('button', { name: 'New thread', exact: true }).click();
+	await guest.locator('.forum-composer-textarea').fill('Green tiles?');
+	assert.equal(await guest.locator('.forum-attach-btn').count(), 0);
 	await visit.close();
 	ok('a guest leaves nothing on the device');
 

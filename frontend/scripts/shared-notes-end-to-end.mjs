@@ -190,6 +190,86 @@ try {
 	assert.equal(await alicePage.getByRole('textbox', { name: 'Shared note text' }).inputValue(), 'Still only on this device');
 	await alicePage.locator('.shared-notes .save-state').getByText('Unsaved changes').waitFor();
 	assert.equal((await api(path, 'GET', null, alice.accessToken)).notes.length, 1, 'unsaved draft never reached Authority');
+	// The note is removed on another device while its author writes in it: the words stay, as a note of their own.
+	await alicePage.locator('.shared-notes .note-row').getByText('Our special note').click();
+	await alicePage.getByRole('button', { name: 'Discard', exact: true }).click();
+	await waitForState(alicePage, () => document.querySelector('.shared-notes .note-title')?.value === 'Our special note');
+	await alicePage.getByRole('textbox', { name: 'Shared note text' }).fill('One more line that nobody has yet');
+	const [gone] = (await api(path, 'GET', null, alice.accessToken)).notes;
+	await api(`${path}/${encodeURIComponent(gone.id)}`, 'DELETE', { revision: gone.revision }, alice.accessToken);
+	await alicePage.getByRole('status').getByText('This note was removed while you were writing', { exact: false }).waitFor();
+	assert.equal(await alicePage.getByRole('textbox', { name: 'Shared note text' }).inputValue(), 'One more line that nobody has yet');
+	await alicePage.getByRole('button', { name: 'Share note' }).click();
+	await alicePage.locator('.shared-notes .save-state').getByText('Saved for everyone').waitFor();
+	const [again] = (await api(path, 'GET', null, alice.accessToken)).notes;
+	assert.notEqual(again.id, gone.id, 'the words are a note of their own');
+	await bobPage.locator('.shared-notes .note-row').getByText('Our special note').click();
+	await waitForState(bobPage, () => document.querySelector('.shared-notes textarea')?.value === 'One more line that nobody has yet');
+
+	// Two windows of its author: the second one doesn't save over what the first one saved.
+	const otherPage = await alicePage.context().newPage();
+	otherPage.setDefaultTimeout(30000);
+	await otherPage.goto(app, { waitUntil: 'domcontentloaded' });
+	await waitForAppShell(otherPage);
+	await openDmConversation(otherPage, channelId);
+	await openSharedNotes(otherPage);
+	await otherPage.locator('.shared-notes .note-row').getByText('Our special note').click();
+	const words = (page) => page.getByRole('textbox', { name: 'Shared note text' });
+	const saveNote = (page) => page.getByRole('button', { name: 'Save changes' }).click();
+	await words(otherPage).fill('Written in the second window');
+	await words(alicePage).fill('Written in the first window');
+	await saveNote(alicePage);
+	await alicePage.locator('.shared-notes .save-state').getByText('Saved for everyone').waitFor();
+	await otherPage.getByRole('button', { name: 'Bring in the newer version' }).waitFor();
+	await saveNote(otherPage);
+	await otherPage.getByRole('status').getByText('You saved this note in another window meanwhile', { exact: false }).waitFor();
+	await otherPage.screenshot({ path: `${scratch}/shared-note-two-windows.png` });
+	await otherPage.getByRole('button', { name: 'Bring in the newer version' }).click();
+	assert.equal(await words(otherPage).inputValue(), 'Written in the first window\n\nWritten in the second window');
+	await saveNote(otherPage);
+	await otherPage.locator('.shared-notes .save-state').getByText('Saved for everyone').waitFor();
+	await waitForState(bobPage, () => document.querySelector('.shared-notes textarea')?.value === 'Written in the first window\n\nWritten in the second window');
+
+	// A new note whose answer gets lost: sharing it again doesn't make a second one.
+	await otherPage.getByRole('button', { name: 'New note' }).click();
+	await otherPage.getByRole('textbox', { name: 'Shared note title' }).fill('Only once');
+	await words(otherPage).fill('One note');
+	let lost = 0, blind = true;
+	await otherPage.route(`**${path}`, async (route) => {
+		// The page also hears of the note from the server and would find it by itself. Here it has to look when it is pressed again.
+		if (route.request().method() === 'GET' && blind) return route.abort('connectionreset');
+		if (route.request().method() !== 'POST' || lost) return route.continue();
+		lost += 1;
+		await route.fetch();
+		await route.abort('connectionreset');
+	});
+	await otherPage.getByRole('button', { name: 'Share note' }).click();
+	while (!lost) await otherPage.waitForTimeout(50);
+	await otherPage.locator('.shared-notes').getByRole('alert').waitFor();
+	blind = false;
+	await otherPage.getByRole('button', { name: 'Share note' }).click();
+	await otherPage.locator('.shared-notes .save-state').getByText('Saved for everyone').waitFor();
+	assert.equal(lost, 1);
+	// The answer to a change gets lost, and a word is corrected after it. That was no other window, and nothing is there twice.
+	let lostChange = 0;
+	await otherPage.route(`**${path}/*`, async (route) => {
+		if (route.request().method() !== 'PUT' || lostChange) return route.continue();
+		lostChange += 1;
+		await route.fetch();
+		await route.abort('connectionreset');
+	});
+	blind = true;
+	await words(otherPage).fill('One note, changd');
+	await saveNote(otherPage);
+	while (!lostChange) await otherPage.waitForTimeout(50);
+	await otherPage.locator('.shared-notes').getByRole('alert').waitFor();
+	blind = false;
+	await words(otherPage).fill('One note, changed');
+	await saveNote(otherPage);
+	await otherPage.locator('.shared-notes .save-state').getByText('Saved for everyone').waitFor();
+	assert.equal(await words(otherPage).inputValue(), 'One note, changed');
+	assert.equal(await otherPage.getByText('You saved this note in another window', { exact: false }).count(), 0);
+	assert.equal((await api(path, 'GET', null, alice.accessToken)).notes.length, 2, 'the note is there once');
 	console.log(`PASS: encrypted note shared live with second account and visible after phone reload (${scratch})`);
 } finally {
 	for (const socket of sockets) socket.disconnect();

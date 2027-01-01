@@ -21,6 +21,7 @@
 	import Segmented from './ui/Segmented.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	import TextSuggestions from './TextSuggestions.svelte';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { pasteTable } from '$lib/tablePaste';
 
 	export let placeholder = $_('forum.write_reply_placeholder');
@@ -304,8 +305,11 @@
 		} catch (err) {
 			// The cause goes to the console; the page says what happened and what is unchanged (§7.16).
 			console.error('[forum] posting failed', err);
-			const { refused, message } = (err ?? {}) as { refused?: boolean; message?: string };
-			uploadError = refused && message ? message : tried && !isUploading ? $_('refused.no_answer') : showTitle ? $_('forum_composer.thread_failed') : $_('forum_composer.reply_failed');
+			const { refused, said, limit, message = '' } = (err ?? {}) as { refused?: boolean; said?: boolean; limit?: boolean; message?: string };
+			uploadError = said ? [$_('forum_composer.picture_refused', { values: { reason: message.replace(/([^.!?])$/, '$1.') } }),
+				...(limit ? [$_('forum_composer.without_picture')] : [])].join(' ')
+				: refused && message ? message
+				: tried && !isUploading ? $_('refused.no_answer') : showTitle ? $_('forum_composer.thread_failed') : $_('forum_composer.reply_failed');
 		} finally {
 			if (mounted) draftOwner.save(snapshot());
 			transaction.finish();
@@ -511,7 +515,8 @@
 				on:change={handleFilesPicked}
 			/>
 			<div class="forum-composer-foot">
-				<Tooltip text={selectedFiles.length ? $_('forum_composer.attach_count', { values: { count: selectedFiles.length, max: MAX_FORUM_IMAGES } }) : $_('forum_composer.attach')}>
+				<!-- The server takes no files from guests, as with their votes. -->
+				{#if !isGuestAccount($currentUser)}<Tooltip text={selectedFiles.length ? $_('forum_composer.attach_count', { values: { count: selectedFiles.length, max: MAX_FORUM_IMAGES } }) : $_('forum_composer.attach')}>
 					<button
 						type="button"
 						class="w-ibtn forum-attach-btn"
@@ -519,7 +524,7 @@
 						on:click={() => fileInput?.click()}
 						disabled={isSubmitting || selectedFiles.length >= MAX_FORUM_IMAGES}
 					><Icon name="image" /></button>
-				</Tooltip>
+				</Tooltip>{/if}
 				{#if draftShown}
 					<span class="forum-draft-note"><DraftNote kept={forumDrafts.keeps(channelId)} /></span>
 				{/if}

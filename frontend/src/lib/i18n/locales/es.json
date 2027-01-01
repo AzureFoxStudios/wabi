@@ -2445,6 +2445,9 @@
     "photo_failed": "La imagen completa no se cargó."
   },
   "notebook": {
+    "title_not_taken": "El título nuevo no se ha guardado",
+    "title_old_stays": "Tu texto está guardado con el título anterior, «{title}».",
+    "title_keep_old": "Dejar el título anterior",
     "blank_title": "Tu cuaderno personal",
     "offline_failed": "No se pudo abrir un cuaderno sin conexión separado. No se cambió nada.",
     "use_offline": "Usar un cuaderno sin conexión separado",
@@ -3775,6 +3778,7 @@
     "confirm_disconnect_body": "{folder} queda exactamente como está. Wabi deja de vigilarla y no la reconectará la próxima vez."
   },
   "shared_notes": {
+    "removed_kept": "Esta nota se quitó mientras escribías. Tu texto sigue aquí. Compártelo y será una nota nueva.",
     "member": "Miembro {id}",
     "confirm_discard": "¿Descartar los cambios no guardados de esta nota?",
     "draft_device": "Borrador en este dispositivo",
@@ -3800,7 +3804,8 @@
     "private_draft": "Borrador privado hasta guardarlo",
     "enc_conv": "Cifrado experimental para esta conversación",
     "readable_shared": "Nota compartida legible por el servidor",
-    "load_newer": "Cargar versión más reciente",
+    "load_newer": "Traer la versión más reciente",
+    "changed_elsewhere": "Mientras tanto guardaste esta nota en otra ventana. Trae la versión más reciente y vuelve a guardar.",
     "title_aria": "Título de la nota compartida",
     "text_aria": "Texto de la nota compartida",
     "text_placeholder": "Escriba algo que todos en esta conversación deberían tener…",
@@ -9328,6 +9333,8 @@
     "day_joined": "Este día también se guardó en otra ventana. Ahora están aquí los dos textos."
   },
   "forum_composer": {
+    "picture_refused": "La imagen no se aceptó: {reason} Tu texto sigue aquí.",
+    "without_picture": "Quita la imagen para publicarlo.",
     "posting": "Publicando…",
     "max_images": "Hasta {max} imágenes por publicación.",
     "too_big": "\"{name}\" supera los 25 MB y se omitió.",
