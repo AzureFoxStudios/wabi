@@ -22,6 +22,7 @@ on:
       # Read by the server's tests, the desktop build or the Docker image, so they count as code of those.
       - 'docs/audits/**'
       - 'frontend/src/app.html'
+      - 'frontend/src/lib/whiteboard/boardChange.cases.json'
       - 'frontend/scripts/build-tauri.mjs'
       - 'frontend/scripts/fetch-openmoji.sh'
       # They build the page. The server's tests look for the file names they give, and only the
