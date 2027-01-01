@@ -342,8 +342,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         info!("📡 Starting stateless regional anchor on {}", bound_addr);
         info!("↪ Authority: {}", authority_url);
         axum::serve(
-            answers_at_once(listener),
-            app.into_make_service_with_connect_info::<SocketAddr>(),
+            crate::connections::Connections::new(answers_at_once(listener)),
+            crate::connections::peers(app),
         )
         .with_graceful_shutdown(wait_for_shutdown(args.shutdown_on_stdin_close))
         .await?;
@@ -523,6 +523,21 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     // Create staging only after the missing-registry recovery guard inspects
     // uploads; an empty fresh instance must not look like lost upload history.
     std::fs::create_dir_all(format!("{}/.tmp", config.uploads_dir))?;
+    crate::upload_limits::clear_unfinished(&state, crate::upload_limits::KEPT_UNFINISHED, false).await;
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                state
+                    .instance_operations
+                    .run(crate::upload_limits::clear_unfinished(&state, crate::upload_limits::KEPT_UNFINISHED, true))
+                    .await;
+            }
+        });
+    }
     if args.desktop_managed && state.needs_setup().await && !bound_addr.ip().is_loopback() {
         anyhow::bail!("Create the owner with local-only hosting before enabling LAN sharing");
     }
@@ -897,8 +912,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     let shutdown_state = state.clone();
     let (drain, draining) = tokio::sync::oneshot::channel::<()>();
     let serving = axum::serve(
-        answers_at_once(listener),
-        app.into_make_service_with_connect_info::<SocketAddr>(),
+        crate::connections::Connections::new(answers_at_once(listener)),
+        crate::connections::peers(app),
     )
     .with_graceful_shutdown(async move {
         wait_for_shutdown(args.shutdown_on_stdin_close).await;

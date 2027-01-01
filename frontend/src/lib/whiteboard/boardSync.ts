@@ -255,6 +255,8 @@ interface OpenBoard {
 	checked: boolean;
 	/** The server does not take what this person drew, and gave this code for it. */
 	refused: string | null;
+	/** Runs until a save that was too much for now is tried again. */
+	later?: ReturnType<typeof setTimeout>;
 	/** When it was joined again because somebody else had saved first. */
 	conflicts: number[];
 }
@@ -301,8 +303,13 @@ const shared = (boardId: string, board: OpenBoard): boolean => board.joined && !
 
 function refuse(board: OpenBoard, code: string | null): void {
 	board.refused = code;
+	clearTimeout(board.later);
 	if (!board.left) boardRefused.set(code);
 }
+
+/** These pass by themselves: the server is full, or this person wrote a lot in the last hour. */
+const FOR_NOW = ['too_much_written', 'server_full'];
+const LATER_MS = 120_000;
 
 /** This person wants it tried once more. */
 export function tryBoardAgain(boardId: string): void {
@@ -722,7 +729,10 @@ export function createSyncSession(
 				const unsaved = board.joined && boardStore.hasUnsaved(boardId);
 				// It just said that this person may draw, so it is something else.
 				const code = payload.code === 'READ_ONLY' && board.joined && board.write ? 'FAILED' : payload.code;
-				if (unsaved && boardStore.wouldLose(boardId)) refuse(board, code);
+				if (unsaved && boardStore.wouldLose(boardId)) {
+					refuse(board, code);
+					if (FOR_NOW.includes(code)) board.later = setTimeout(() => tryBoardAgain(boardId), LATER_MS);
+				}
 				if (!unsaved || ['DESKTOP_REQUIRED', 'READ_ONLY'].includes(code)) boardSyncError.set(code);
 			}
 			if (!board.left) handlers.onError?.(payload);
@@ -820,6 +830,7 @@ export function createSyncSession(
 		openBoards.delete(boardId);
 		stopWaiting(board);
 		clearTimeout(board.forOthers);
+		clearTimeout(board.later);
 		unsubDirty();
 		cancelSnapshotSave(boardId);
 		clearPendingUpdates(boardId);

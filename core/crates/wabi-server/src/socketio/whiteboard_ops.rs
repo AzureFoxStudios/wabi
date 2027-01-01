@@ -277,6 +277,15 @@ async fn admit_drawing<'a>(
     Some(Admitted { identity, _encryption_policy: encryption_policy, _board: board })
 }
 
+/// The server's own limits: a full disk, and how much one person may write in an hour.
+/// Otherwise the code and the words for who wanted to save.
+async fn room_for_save(state: &SioState, user_id: i64, board_id: &str, bytes: usize) -> Result<(), (&'static str, &'static str)> {
+    crate::api::whiteboard_policy::admit_save(&state.app, user_id, board_id, bytes).await.map_err(|error| match error {
+        crate::error::AppError::TooMuch { code, message, .. } => (code, message),
+        _ => ("PERSIST_ERROR", "The board could not be saved"),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -360,6 +369,7 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         .unwrap()
         .insert(board_id.clone(), version);
 
+    answered(&socket, std::slice::from_ref(&document));
     let _ = socket.emit("whiteboard:joined", &json!({
         "boardId": board_id,
         "document": document,
@@ -429,6 +439,10 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
     doc["version"] = json!(new_version);
 
     let serialized = serde_json::to_string(&doc).unwrap_or_default();
+    if let Err((code, message)) = room_for_save(&state, user_id, &board_id, serialized.len()).await {
+        whiteboard_board_error(&socket, &board_id, code, message);
+        return;
+    }
     match state.app.wdb.put_whiteboard_doc(&board_id, &serialized).await {
         Ok(()) => {
             whiteboard_versions()
@@ -506,6 +520,9 @@ async fn on_whiteboard_save(socket: SocketRef, data: Value, state: SioState, io:
     let serialized = serde_json::to_string(&next).unwrap_or_default();
     if serialized.len() > WHITEBOARD_MAX_DOCUMENT_BYTES {
         return refuse("PAYLOAD_TOO_LARGE", "Board document exceeds 2MB limit");
+    }
+    if let Err((code, message)) = room_for_save(&state, user_id, &board_id, serialized.len()).await {
+        return refuse(code, message);
     }
     if let Err(e) = state.app.wdb.put_whiteboard_doc(&board_id, &serialized).await {
         warn!("[whiteboard] save failed for {}: {}", board_id, e);

@@ -28,6 +28,12 @@ export function isWebKitGtk(
 	return /\bLinux\b/.test(userAgent) && /AppleWebKit/.test(userAgent) && !/Chrome|Chromium|Android/.test(userAgent);
 }
 
+/** Whether pictures can go through the server: this browser hands them over one by one. */
+export function hasWebCodecs(): boolean {
+	const { VideoEncoder, VideoDecoder, VideoFrame } = globalThis as Record<string, unknown>;
+	return !!VideoEncoder && !!VideoDecoder && !!VideoFrame;
+}
+
 /**
  * Builds the guard below. `createContext` returns a live WebGL context or
  * null; it runs at most once, and only when `needsGuard()` is true.

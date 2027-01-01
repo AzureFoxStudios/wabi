@@ -319,6 +319,7 @@ async fn get_backend_endpoints(
 async fn get_setup_status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>> {
     let needs_setup = state.needs_setup().await;
     Ok(Json(serde_json::json!({
-        "setupRequired": needs_setup
+        "setupRequired": needs_setup,
+        "communityPath": state.community_path.as_deref()
     })))
 }
