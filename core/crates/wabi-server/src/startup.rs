@@ -99,9 +99,6 @@ fn small_files_for_older(data: &Path, database: &Path, target: &Path) -> anyhow:
             );
         }
     }
-    if crate::seen_files::write_for_older(data, target)? {
-        names.push(crate::seen_files::FILE);
-    }
     Ok(format!(
         "Move these files out of the folder {} into {}: {}. They replace those that are there.{lost}",
         target.file_name().unwrap_or(target.as_os_str()).display(),
@@ -978,9 +975,9 @@ async fn delete_older_files(state: &AppState) -> anyhow::Result<bool> {
             true
         }
         OlderFiles::Stay(why) => {
-            let told = format!("The files of the older version (wabidb/before-sqlite) stay until you delete them: {why}");
-            tracing::warn!("{told}");
-            eprintln!("Wabi: {told}");
+            let (_, small) = state.seen_files.what_was_read();
+            let small: String = small.iter().filter_map(|file| file.file_name()).map(|name| format!(", {}", name.to_string_lossy())).collect();
+            crate::seen_files::tell(&format!("The files of the older version (wabidb/before-sqlite{small}) stay until you delete them: {why}"));
             return Ok(true);
         }
     };

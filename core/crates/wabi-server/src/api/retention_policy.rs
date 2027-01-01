@@ -40,7 +40,9 @@ pub async fn take_over(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles) -> an
         if seen.waits_for(OLD_FILE) {
             return Ok(());
         }
-        wdb.take_over_keep_times(read_old_file(data_dir)?).await?;
+        let rooms = read_old_file(data_dir)?;
+        seen.reads(OLD_FILE);
+        wdb.take_over_keep_times(rooms).await?;
     }
     seen.taken_over(OLD_FILE);
     Ok(())
@@ -57,6 +59,7 @@ pub async fn go_on_without_old_file(wdb: &WdbAdapter, data_dir: &str, seen: &See
     let mut rooms = old_file::read(data_dir)?;
     rooms.values_mut().for_each(for_the_older_messages_too);
     seen.go_on_without(OLD_FILE)?;
+    seen.reads(OLD_FILE);
     if let Err(error) = wdb.take_over_keep_times(rooms).await {
         seen.wait_again(OLD_FILE);
         return Err(error.into());

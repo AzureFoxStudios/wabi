@@ -10906,7 +10906,7 @@
     "go_on_without": "Seguir sin él",
     "go_on_without_title": "¿Seguir sin este archivo?",
     "go_on_without_body": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: qué salas están cerradas o cuánto tiempo guardan los mensajes. Configúralo de nuevo antes de seguir: las salas sin un tiempo propio borran para siempre los mensajes de más de 24 horas.",
-    "go_on_without_body_encryption": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: qué chats privados están cifrados y sus claves protegidas. Cada chat privado vuelve a esperar el cifrado, y allí cada persona elige otra vez cómo enviar. Lo que se escribió cifrado solo se puede leer en los dispositivos que aún tienen las claves.",
+    "go_on_without_body_encryption": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: qué chats privados están cifrados y sus claves protegidas. Por eso todos los chats privados vuelven a esperar el cifrado. En la mayoría se activa solo, y eso no se puede deshacer. Un chat que ya estaba cifrado puede dejar de funcionar en los dispositivos que lo conocen. Las IA y los bots callan en un chat privado hasta que todas sus personas eligen mensajes legibles por el servidor. Si hay alguna copia de seguridad de este archivo, usa esa.",
     "go_on_without_body_deleted_chats": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: quién borró qué chat privado. Las personas vuelven a ver los chats privados que habían borrado, con todo lo que aún contienen.",
     "nobody_banned": "No hay nadie vetado",
     "nobody_banned_title": "¿Decir que no hay nadie vetado?",

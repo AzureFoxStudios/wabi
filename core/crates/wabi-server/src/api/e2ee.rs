@@ -23,7 +23,7 @@ use std::{
 };
 
 use crate::{
-    auth_extractor::AuthUser, error::{AppError, Result}, moved_files::{Documents, Found, MovedFile}, state::AppState,
+    auth_extractor::AuthUser, error::{AppError, Result}, moved_files::{Documents, MovedFile}, state::AppState,
 };
 use wabidb::{
     domain::Channel,
@@ -236,7 +236,7 @@ pub(crate) const OLD_FILE: MovedFile = MovedFile {
 };
 
 /// The DMs and groups.
-fn conversations(tables: &ProjectionState) -> wabidb::error::Result<Vec<Channel>> {
+pub(crate) fn conversations(tables: &ProjectionState) -> wabidb::error::Result<Vec<Channel>> {
     let mut rooms = ChannelProjection.query(tables, &ChannelsFilter::default())?;
     rooms.retain(|room| room.is_active && crate::channel_access::is_conversation(room.channel_kind));
     Ok(rooms)
@@ -253,26 +253,26 @@ const MODES_SINCE_MICROS: i64 = 1_790_380_800_000_000;
 /// A file that was lost says nothing about any room, and neither does the one that the next
 /// app made older versions write in its place. Rooms that it does not name would take
 /// readable text. So a room that it should name waits for encryption again, as a new one
-/// does, and people choose there once more.
-fn close_doubtful_rooms(tables: &ProjectionState, documents: &mut Documents, found: Found) -> wabidb::error::Result<Option<String>> {
+/// does. Rooms from before each one had a mode were readable, and they stay so, unless a
+/// version ran here that had the file, and it is gone.
+fn close_doubtful_rooms(tables: &ProjectionState, documents: &mut Documents, is_lost: bool) -> wabidb::error::Result<Option<String>> {
     let mut closed = 0;
     for room in conversations(tables)? {
         let of = |list| (list, room.channel_id.clone());
         if documents.contains_key(&of(ENCRYPTED_ROOMS)) {
             continue;
         }
-        let should_be_named = match found {
-            Found::There => room.created_at_micros >= MODES_SINCE_MICROS,
-            Found::Lost => true,
-            Found::Never => false,
-        };
+        let should_be_named = is_lost || room.created_at_micros >= MODES_SINCE_MICROS;
         if should_be_named && !documents.contains_key(&of(NEW_ROOM_MODES)) || has_ciphertext(tables, &room)? {
             documents.insert(of(NEW_ROOM_MODES), json!(NewRoomPolicy::pending()));
             closed += 1;
         }
     }
     Ok((closed > 0).then(|| format!(
-        "e2ee_state.json does not say how messages are sent in {closed} private chats. They wait for encryption again, as a new chat does, and people choose there once"
+        "e2ee_state.json does not say how messages are sent in {closed} private chats, so these wait for encryption again, as new ones do. \
+         Nothing has to be lost for that: a server on plain http may never have had this file. Where the app cannot turn encryption on, \
+         people choose readable messages once. AIs and bots are silent there until everybody in the chat has chosen. A chat that was \
+         encrypted before can stop working on devices that know it, so if there is a backup with this file, put back its whole data folder"
     )))
 }
 

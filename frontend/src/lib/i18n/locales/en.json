@@ -10906,7 +10906,7 @@
     "go_on_without": "Go on without it",
     "go_on_without_title": "Go on without this file?",
     "go_on_without_body": "Everybody can come in again. What the file held is lost: which rooms are closed, or how long rooms keep messages. Set that again before you go on: rooms without a time of their own delete messages older than 24 hours for good.",
-    "go_on_without_body_encryption": "Everybody can come in again. What the file held is lost: which private chats are encrypted, and the locked keys for them. Each private chat waits for encryption again, and people choose there once more how they send. What was written encrypted can only be read on devices that still have the keys.",
+    "go_on_without_body_encryption": "Everybody can come in again. What the file held is lost: which private chats are encrypted, and the locked keys for them. So every private chat waits for encryption again. In most of them it turns on by itself, and that can't be undone. A chat that was encrypted before can stop working on devices that know it. AIs and bots are silent in a private chat until everybody in it chooses server-readable messages. If there is any backup of this file, use that instead.",
     "go_on_without_body_deleted_chats": "Everybody can come in again. What the file held is lost: who deleted which private chat. People see the private chats again that they had deleted, with everything still in them.",
     "nobody_banned": "Nobody is banned",
     "nobody_banned_title": "Say that nobody is banned?",

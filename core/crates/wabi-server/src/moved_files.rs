@@ -7,7 +7,7 @@
 //! different days ([`forget`]), and is written again for somebody who goes back to an older
 //! version.
 
-use crate::{adapter::WdbAdapter, seen_files::SeenFiles};
+use crate::{adapter::WdbAdapter, seen_files::{tell, SeenFiles}};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 use wabidb::{projections::server_notes, store::ProjectionState};
@@ -28,19 +28,10 @@ pub(crate) struct MovedFile {
     /// A server without it is right when this is so.
     pub right_when: &'static str,
     /// Set what the file should say and does not to its strict side, and tell the operator.
-    pub complete: fn(&ProjectionState, &mut Documents, Found) -> wabidb::error::Result<Option<String>>,
-}
-
-/// What became of the file whose content comes into the database.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Found {
-    /// It is there. It can still be a new one in the place of one that was lost: an older
-    /// version takes a missing file for "nothing was ever set" and begins again.
-    There,
-    /// It is gone, and a version that had it ran here, or the owner goes on without it.
-    Lost,
-    /// Nobody can tell that there ever was one.
-    Never,
+    /// The file can be a new one in the place of one that was lost: an older version takes a
+    /// missing file for "nothing was ever set" and begins again. True: it is gone, and a
+    /// version that had it ran here, or the owner goes on without it.
+    pub complete: fn(&ProjectionState, &mut Documents, bool) -> wabidb::error::Result<Option<String>>,
 }
 
 const FILES: &[MovedFile] = &[crate::api::e2ee::OLD_FILE, crate::conversation_hidden::OLD_FILE];
@@ -91,22 +82,26 @@ pub async fn take_over(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles) -> an
             if seen.waits_for(file.name) {
                 continue;
             }
-            let (documents, found) = match read(data_dir, file)? {
-                Some(documents) => (documents, Found::There),
-                None if (file.is_missed)(tables)? => {
+            let documents = read(data_dir, file)?;
+            if documents.is_none() {
+                if (file.is_missed)(tables)? {
                     seen.misses(file.name);
                     continue;
                 }
-                None if !seen.is_from_before => (Documents::new(), Found::Never),
-                None => {
-                    tell(&format!("{} is not there. That is right when {}", file.name, file.right_when));
-                    (Documents::new(), Found::Lost)
+                if !crate::api::e2ee::conversations(tables)?.is_empty() {
+                    tell(&format!(
+                        "{} is not there. That is right when {}. If that is not so, stop the server and put back the whole data folder from before the update, with this file in it: the file alone is not read any more",
+                        file.name, file.right_when,
+                    ));
                 }
-            };
-            bring(wdb, file, documents, found).await?;
+            }
+            let is_lost = documents.is_none() && seen.is_from_before;
+            seen.reads(file.name);
+            bring(wdb, file, documents.unwrap_or_default(), is_lost).await?;
         }
         seen.taken_over(file.name);
     }
+    seen.first_start_is_done();
     Ok(())
 }
 
@@ -118,9 +113,11 @@ pub async fn go_on_without(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles, n
         Some(file) if !is_here(wdb.engine().projection_state(), file)? => file,
         _ => return seen.go_on_without(name),
     };
-    let (documents, found) = read(data_dir, file)?.map_or((Documents::new(), Found::Lost), |documents| (documents, Found::There));
+    let documents = read(data_dir, file)?;
+    let is_lost = documents.is_none();
     seen.go_on_without(name)?;
-    if let Err(error) = bring(wdb, file, documents, found).await {
+    seen.reads(name);
+    if let Err(error) = bring(wdb, file, documents.unwrap_or_default(), is_lost).await {
         seen.wait_again(name);
         return Err(error.into());
     }
@@ -133,9 +130,9 @@ pub fn can_be_read(data_dir: &str, name: &str) -> bool {
     FILES.iter().filter(|file| file.name == name).all(|file| read(data_dir, file).is_ok())
 }
 
-async fn bring(wdb: &WdbAdapter, file: &MovedFile, mut documents: Documents, found: Found) -> wabidb::error::Result<()> {
+async fn bring(wdb: &WdbAdapter, file: &MovedFile, mut documents: Documents, is_lost: bool) -> wabidb::error::Result<()> {
     let now = chrono::Utc::now().timestamp_micros();
-    let strict = (file.complete)(wdb.engine().projection_state(), &mut documents, found)?;
+    let strict = (file.complete)(wdb.engine().projection_state(), &mut documents, is_lost)?;
     let mut lists: BTreeMap<&str, BTreeMap<String, Value>> = file.lists.iter().map(|list| (*list, BTreeMap::new())).collect();
     for ((list, key), document) in documents {
         lists.entry(list).or_default().insert(key, document);
@@ -149,34 +146,22 @@ async fn bring(wdb: &WdbAdapter, file: &MovedFile, mut documents: Documents, fou
 
 /// Delete the files whose content is in the database, `channel_retention.json` too, when the
 /// server has run on ten different days since. Until then somebody can go back by hand with
-/// them. They still say what people delete meanwhile, so they stay no longer. When one of
-/// them changed, somebody put it there: the days begin anew. `day` is the number of today's
-/// date. While `may_go` is false the days only run. The answer: whether none is left.
+/// them. They still say what people delete meanwhile, so they stay no longer. One that was
+/// put there later stays: nothing read it, and it may be the only copy. `day` is the number
+/// of today's date. While `may_go` is false the days only run. The answer: whether none is left.
 pub async fn forget(wdb: &WdbAdapter, seen: &SeenFiles, day: i64, may_go: bool) -> anyhow::Result<bool> {
-    let files = seen.moved_and_still_there();
-    let mut as_they_are = Vec::new();
-    for file in &files {
-        let about = std::fs::metadata(file)?;
-        let changed = about.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
-        let name = file.file_name().unwrap_or(file.as_os_str()).to_string_lossy();
-        as_they_are.push(format!("{name} {} {changed}", about.len()));
-    }
-    if files.is_empty() {
+    let (read, still_there) = seen.what_was_read();
+    if still_there.is_empty() {
         return Ok(true);
     }
-    if !wdb.engine().ran_ten_days_with(as_they_are.join(", "), day).await? || !may_go {
+    if !wdb.engine().ran_ten_days_with(read, day).await? || !may_go {
         return Ok(false);
     }
-    for file in &files {
+    for file in &still_there {
         std::fs::remove_file(file)?;
         tracing::info!("{} is deleted: what was in it is in the database", file.display());
     }
     Ok(true)
-}
-
-fn tell(what: &str) {
-    tracing::warn!("{what}");
-    eprintln!("Wabi: {what}.");
 }
 
 /// For a version that had them in files (`startup::write_older_files`): write those files
