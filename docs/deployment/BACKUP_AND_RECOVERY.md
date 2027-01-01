@@ -654,6 +654,17 @@ Before upgrading a server that matters:
 
 If a release changes persistent record formats or WabiDB recovery semantics, its release notes/migration plan must override this generic runbook.
 
+## The server has another address now
+
+To a browser and to the Wabi app, a new address is another server: everybody signs in there once more. The sign-ins from the old address still count for up to 30 days. If you give that address up, end them before its name runs out, because after that it can belong to somebody else. With `WABI_OPERATOR_SECRET` set, run this on the machine itself, with a time at which nobody used the old address any more:
+
+```bash
+curl -X POST -H "x-operator-secret: $WABI_OPERATOR_SECRET" -H 'content-type: application/json' \
+  -d '{"before":"2027-01-31T18:00:00+07:00"}' http://127.0.0.1:3091/api/operator/revoke-all
+```
+
+The answer repeats the time. Whoever signed in since, or whose device was online since, stays signed in. The others sign in once more; nothing of theirs is deleted. Lore folders and AIs that were connected before that time have to be connected again; the keys of bots stay as they are. An older server does not know the time and signs everybody out.
+
 ## What is **not** a backup today
 
 ### Copies between running servers

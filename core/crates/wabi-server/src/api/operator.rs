@@ -19,12 +19,14 @@
 use std::net::SocketAddr;
 
 use axum::{
+    body::Bytes,
     extract::{rejection::JsonRejection, ConnectInfo, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -262,19 +264,51 @@ async fn reset_owner(
     Json(json!({ "success": true, "owner_user_id": input.user_id })).into_response()
 }
 
-/// Revoke every outstanding token (force global re-auth).
+/// Revoke every outstanding token (force global re-auth), or with a time in the body only
+/// those made before it, for a server that moved to another address.
 async fn revoke_all(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     connect_info: ConnectInfo<SocketAddr>,
+    body: Bytes,
 ) -> Response {
     if let Err(resp) = operator_auth(&headers, connect_info) {
         return resp;
     }
-    if state.revoke_all_tokens().await.is_err() {
+    let before = match sign_out_before(&body, Utc::now()) {
+        Ok(before) => before,
+        Err(why) => return json_error(StatusCode::BAD_REQUEST, why),
+    };
+    let ended = match before {
+        Some(before) => state.revoke_tokens_before(before.timestamp().max(0) as u64).await,
+        None => state.revoke_all_tokens().await,
+    };
+    if ended.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
     }
-    Json(json!({ "success": true })).into_response()
+    match before {
+        Some(before) => Json(json!({ "success": true, "before": before.to_rfc3339_opts(SecondsFormat::Secs, true) })).into_response(),
+        None => Json(json!({ "success": true })).into_response(),
+    }
+}
+
+/// The time `revoke-all` was given, or `None` for everybody. What it cannot read is refused:
+/// a slip of the pen must not sign everybody out.
+fn sign_out_before(body: &[u8], now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, &'static str> {
+    const WRONG: &str = "Nobody was signed out. Send nothing to sign everybody out, or a time such as {\"before\": \"2027-01-31T18:00:00+07:00\"} for the sign-ins made before it.";
+    if body.trim_ascii().is_empty() {
+        return Ok(None);
+    }
+    let fields: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(body).map_err(|_| WRONG)?;
+    if fields.is_empty() {
+        return Ok(None);
+    }
+    let time = fields.get("before").filter(|_| fields.len() == 1).and_then(|time| time.as_str()).ok_or(WRONG)?;
+    let before = DateTime::parse_from_rfc3339(time).map_err(|_| WRONG)?.to_utc();
+    if before > now {
+        return Err("Nobody was signed out: that time is still to come.");
+    }
+    Ok(Some(before))
 }
 
 /// Tell everybody who is connected that this server goes down for an update soon. For the
@@ -317,7 +351,21 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{operator_secret_warning, operator_secret_weakness};
+    use super::{operator_secret_warning, operator_secret_weakness, sign_out_before};
+
+    #[test]
+    fn a_time_that_cannot_be_read_signs_nobody_out() {
+        let now = "2027-01-07T12:00:00Z".parse().unwrap();
+        for everybody in ["", " \n", "{}"] {
+            assert_eq!(sign_out_before(everybody.as_bytes(), now), Ok(None), "{everybody:?}");
+        }
+        let time = |text: &str| sign_out_before(text.as_bytes(), now).map(|before| before.unwrap().to_rfc3339());
+        assert_eq!(time(r#"{"before":"2027-01-01T15:06:00+07:00"}"#).unwrap(), "2027-01-01T08:06:00+00:00");
+        for wrong in [r#"{"before":null}"#, r#"{"before":""}"#, r#"{"before":1798790760}"#, r#"{"before":"2027-01-01"}"#, r#"{"before":"2027-01-01T15:06:00"}"#, r#"{"befor":"2027-01-01T15:06:00Z"}"#, r#"{"before":"2027-01-01T15:06:00Z","user":1}"#, "before=2027", "[]", "null"] {
+            assert!(time(wrong).unwrap_err().starts_with("Nobody was signed out."), "{wrong}");
+        }
+        assert!(time(r#"{"before":"2027-01-07T12:00:01Z"}"#).unwrap_err().contains("still to come"));
+    }
 
     #[test]
     fn operator_secret_weakness_flags_short_and_example_values() {

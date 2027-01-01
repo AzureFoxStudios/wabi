@@ -10,7 +10,7 @@ use axum::{
     http::{Request, StatusCode},
     Router,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     ffi::OsStr,
     io::{BufRead, BufReader},
@@ -261,15 +261,19 @@ async fn operator_door_refusals_say_what_happened() {
 }
 
 fn token(state: &AppState, uid: u64) -> String {
-    let now = chrono::Utc::now().timestamp();
+    token_from(state, uid, 60)
+}
+
+fn token_from(state: &AppState, uid: u64, seconds_ago: i64) -> String {
+    let made = chrono::Utc::now().timestamp() - seconds_ago;
     jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &JwtClaims {
             sub: uid.to_string(),
             username: format!("user-{uid}"),
             is_guest: false,
-            exp: now + 3600,
-            iat: now - 60,
+            exp: made + 3660,
+            iat: made,
             jti: uuid::Uuid::new_v4().to_string(),
             stepup: false,
             token_type: "access".into(),
@@ -385,6 +389,45 @@ async fn main_router_refuses_operator_paths_even_for_a_console_caller() {
         call(&door, "POST", "/api/operator/revoke-all", Some(SECRET), false, "").await;
     assert_eq!(status, StatusCode::OK, "revoke-all on the door: {answer}");
     assert_eq!(me(&main, &bearer).await, StatusCode::UNAUTHORIZED, "revoke-all on the door ends the token");
+}
+
+/// A server that moved ends the sign-ins from before. Whoever signed in since stays, also
+/// when an account was signed out on its own later than that.
+#[tokio::test]
+async fn a_sign_out_up_to_a_time_leaves_the_newer_sign_ins() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
+    let owner = state.wdb.create_user("moved_owner", None, "generated-fixture-hash").await.unwrap();
+    let other = state.wdb.create_user("moved_other", None, "generated-fixture-hash").await.unwrap();
+    state.claim_ownership(owner as i64, "moved_owner").await.unwrap();
+    state.revoke_user(other as i64).await.unwrap();
+    let (main, door) = (build_app_router(state.clone()), build_operator_router(state.clone()));
+    let (old, new) = (token_from(&state, owner, 1200), token_from(&state, owner, 60));
+    let ask = |body: String| {
+        let door = door.clone();
+        async move { call(&door, "POST", "/api/operator/revoke-all", Some(SECRET), false, &body).await }
+    };
+    let time = |seconds_ago: i64| (chrono::Utc::now() - chrono::Duration::seconds(seconds_ago)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+
+    for slip in [r#"{"before":"yesterday"}"#.to_string(), r#"{"befor":"2027-01-01T15:06:00Z"}"#.into(), json!({ "before": time(-600) }).to_string()] {
+        let (status, answer) = ask(slip.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{slip}: {answer}");
+        assert!(answer["error"].as_str().unwrap().starts_with("Nobody was signed out"), "{answer}");
+        assert_eq!(me(&main, &old).await, StatusCode::OK, "{slip}");
+    }
+
+    let moved = time(600);
+    let (status, answer) = ask(json!({ "before": moved }).to_string()).await;
+    assert_eq!((status, answer), (StatusCode::OK, json!({ "success": true, "before": moved })));
+    assert_eq!(me(&main, &old).await, StatusCode::UNAUTHORIZED, "from before the move");
+    assert_eq!(me(&main, &new).await, StatusCode::OK, "from after it");
+
+    // Once more, and for an earlier time: nothing opens again and nothing else ends.
+    for again in [moved, time(3000)] {
+        assert_eq!(ask(json!({ "before": again }).to_string()).await.0, StatusCode::OK);
+        assert_eq!(me(&main, &old).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(me(&main, &new).await, StatusCode::OK);
+    }
 }
 
 // ---------------------------------------------------------------------------

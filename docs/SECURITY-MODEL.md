@@ -1393,7 +1393,11 @@ Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
 - `GET  /api/operator/status` — shows current owner + whether enabled, and (in `main` since 24 December 2026) `database: stopped` with the storage error in `database_problem` while the database takes no writes. `GET /readyz` tells everybody else only `not_ready`.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
-- `POST /api/operator/revoke-all` — global token revocation.
+- `POST /api/operator/revoke-all` — global token revocation. With `{ "before": "2027-01-31T18:00:00+07:00" }`
+  only what was signed in before that moment ends: devices, Lore connect tokens and the sign-ins of
+  AIs (not bot keys). For a server that moved to another address
+  (`docs/deployment/BACKUP_AND_RECOVERY.md`, "The server has another address now"). A body it cannot
+  read, or a time still to come, is answered with 400 and signs nobody out.
 - `POST /api/operator/downtime` `{ "inSeconds": 120, "forSeconds": 300 }`: tells everyone
   that the server goes down for an update soon; `DELETE` takes it back. It stops nothing
   and is not stored. `scripts/going-down.sh` sends it. The owner can do the same in the app
