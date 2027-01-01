@@ -172,7 +172,7 @@
 			<p id="{uid}-small" class="small-hint">{$_('pai.small_hint')}</p>
 		{/if}
 		<pre>{invite}</pre>
-		<div class="line"><button type="button" class="w-btn" class:w-btn--primary={!ai.people.length} onclick={() => void copy(invite)}>{copied === invite ? $_('pai.copied') : $_('pai.copy')}</button><span>{$_('pai.safe')}</span></div>
+		<div class="line"><button type="button" class="w-btn" class:w-btn--primary={!ai.people.length && !away} onclick={() => void copy(invite)}>{copied === invite ? $_('pai.copied') : $_('pai.copy')}</button><span>{$_('pai.safe')}</span></div>
 	{/if}
 {/snippet}
 
