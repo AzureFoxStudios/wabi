@@ -152,10 +152,8 @@ export function applyRemotePatch(payload: { patch: any }): void {
 			break;
 		}
 		case 'update': {
-			boardStore.updateElementSilent(patch.id, patch.changes || {});
-			for (const one of Array.isArray(patch.more) ? patch.more : []) {
-				if (typeof one?.id === 'string') boardStore.updateElementSilent(one.id, one.changes || {});
-			}
+			boardStore.updateElementsSilent([patch, ...(Array.isArray(patch.more) ? patch.more : [])]
+				.filter((one) => typeof one?.id === 'string').map(({ id, changes }) => ({ id, partial: changes || {} })));
 			break;
 		}
 		case 'delete': {
@@ -234,16 +232,18 @@ interface OpenBoard {
 	 * The last save the server has not confirmed. While `wait` runs its answer is awaited, and nothing else is saved.
 	 * `before`: how many boards still come that were asked for before it. `again`: another save with this version was
 	 * sent, and the server takes one of them. `change`: only this was sent, and the answer names `id`.
+	 * `taken`: it is in the board since this version, in whatever form the server gave it.
 	 */
-	sent: { document: WhiteboardDocument; through: number; before: number; again: boolean; id?: string; change?: BoardChange; wait?: ReturnType<typeof setTimeout> } | null;
+	sent: { document: WhiteboardDocument; through: number; before: number; again: boolean; id?: string; change?: BoardChange; taken?: number; wait?: ReturnType<typeof setTimeout> } | null;
 	/** This server takes a save of only what changed, and says what others saved in the same way. */
 	changes: boolean;
 	/** Until it is looked at whether others have saved what they drew. */
 	forOthers?: ReturnType<typeof setTimeout>;
 	/** How many live changes the server has not answered. An error says neither to which of them it belongs, nor whether to a save. */
 	live: number;
-	/** How often the server was asked for the board and has not answered. */
+	/** How often the server was asked for the board and has not answered, and when it was last. */
 	asked: number;
+	askedAt: number;
 	/** The most bytes this server keeps of the board, as far as is known. */
 	limit: number;
 	/** How many bytes it has as it is here, or a few more. */
@@ -327,9 +327,10 @@ export function tryBoardAgain(boardId: string): void {
 const SAVE_ANSWER_MS = 10_000;
 /** The bytes one bar of signal carries in a millisecond. A large board takes minutes there, and so does the answer. */
 const SLOW_LINE = 4;
+const answerTime = (boardId: string): number => Math.max(SAVE_ANSWER_MS, boardStore.bytes(boardId) / SLOW_LINE);
 
 /** On a slow connection the question waits behind the save. So it is not put again and again, but each time after twice as long. */
-function awaitAnswer(boardId: string, board: OpenBoard, ms = Math.max(SAVE_ANSWER_MS, boardStore.bytes(boardId) / SLOW_LINE)): void {
+function awaitAnswer(boardId: string, board: OpenBoard, ms = answerTime(boardId)): void {
 	if (!board.sent) return;
 	board.sent.wait = setTimeout(() => {
 		awaitAnswer(boardId, board, ms * 2);
@@ -341,6 +342,7 @@ function askForBoard(boardId: string): void {
 	const board = openBoards.get(boardId);
 	if (!board) return;
 	board.asked += 1;
+	board.askedAt = Date.now();
 	rejoinWhiteboardBoard(boardId);
 }
 
@@ -506,7 +508,7 @@ export function createSyncSession(
 	}
 
 	const board: OpenBoard = {
-		joined: false, left: false, end, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, changes: false, live: 0, asked: 0,
+		joined: false, left: false, end, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, changes: false, live: 0, asked: 0, askedAt: 0,
 		limit: BOARD_BYTES, size: 0, full: false, write: true, checked: false, refused: null, conflicts: []
 	};
 	openBoards.set(boardId, board);
@@ -540,7 +542,8 @@ export function createSyncSession(
 	};
 	/** Something the server said did not arrive, so it is asked for the board. */
 	const missed = () => {
-		if (board.asked === 0) askForBoard(boardId);
+		// The answer can get lost as well.
+		if (board.asked === 0 || Date.now() - board.askedAt > 2 * answerTime(boardId)) askForBoard(boardId);
 	};
 	/** What was painted is stored first. Then it is on the board, which is saved like the rest. */
 	const savePaint = () => commitUnsentLayers(boardId, board.left).then(() => {
@@ -567,7 +570,8 @@ export function createSyncSession(
 			return;
 		}
 		// The save is in it, and its answer was lost or is still on the way. Without this it would be sent again, and again.
-		if (!earlier && board.sent && boardStore.sameBoards(payload.document, board.sent.document)) {
+		// So is one the server said it took: what it did not keep of it is not sent once more.
+		if (!earlier && board.sent && (payload.document.version >= (board.sent.taken ?? Infinity) || boardStore.sameBoards(payload.document, board.sent.document))) {
 			boardStore.confirmSaved(boardId, payload.document, board.sent.through);
 		}
 		const capability = typeof payload.capability === 'object' ? payload.capability : null;
@@ -652,6 +656,7 @@ export function createSyncSession(
 				stopWaiting(board);
 				if (payload.differs || !boardStore.confirmChange(boardId, board.sent.change!, payload.version, board.sent.through)) {
 					// The board says what the server made of it.
+					board.sent.taken = payload.version;
 					awaitAnswer(boardId, board);
 					askForBoard(boardId);
 					return;
@@ -711,8 +716,9 @@ export function createSyncSession(
 				if (payload.saveId) board.sent = null;
 				rejoinAfterConflict(boardId, board);
 			} else if (payload.code === 'PAYLOAD_TOO_LARGE' && (payload.saveId || !board.changes)) {
-				// Only a save is ever that large, and this server keeps less than the app thought.
-				if (board.sent) board.limit = Math.min(board.limit, bytesOf(board.sent.document) - 1);
+				// Only a save is ever that large. The server says how much it keeps. If that much is not on this page, it counts in another way.
+				const most = payload.maxBytes ?? board.limit;
+				if (board.sent) board.limit = boardStore.bytes(boardId) > most ? most : Math.min(most, bytesOf(board.sent.document) - 1);
 				board.sent = null;
 				if (!fits(boardId, board) && board.left) return end();
 			} else if (payload.code === 'READ_ONLY' && board.joined && board.write && (!board.checked || board.asked)) {

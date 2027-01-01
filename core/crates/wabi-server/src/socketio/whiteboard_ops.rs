@@ -185,7 +185,7 @@ async fn board_as_given(state: &SioState, board_id: &str) -> crate::error::Resul
     };
     let document = stored.unwrap_or_else(|| default_document(board_id));
     let version = doc_version(&document);
-    let document = crate::api::whiteboard_policy::without_foreign_files(normalize_document(document, board_id));
+    let document = crate::api::whiteboard_policy::without_foreign_files(whiteboard_change::with_names(normalize_document(document, board_id)));
     Ok((crate::api::whiteboard_policy::without_private_rule(&state.app, board_id, document).await, version))
 }
 
@@ -434,7 +434,7 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
 
     // Bump, persist, update map, fan out to the room except sender, ack sender.
     let new_version = client_version + 1;
-    let document = crate::api::whiteboard_policy::without_foreign_files(document);
+    let document = crate::api::whiteboard_policy::without_foreign_files(whiteboard_change::with_names(document));
     let mut doc = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
     doc["version"] = json!(new_version);
 

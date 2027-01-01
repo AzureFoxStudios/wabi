@@ -254,16 +254,18 @@ export function addElementSilent(state: BoardState, el: BoardElement): BoardStat
 	return { ...state, elements: [...state.elements, normalized] };
 }
 
-export function updateElementSilent(state: BoardState, id: string, partial: Partial<BoardElement>): BoardState {
-	const idx = state.elements.findIndex((e) => e.id === id);
-	if (idx === -1) return state;
-	const els = [...state.elements];
-	els[idx] = {
-		...els[idx],
-		...partial,
-		layerId: partial.layerId ? resolveWhiteboardLayerId(state.layers, partial.layerId) : els[idx].layerId,
-		updatedAt: laterThan(els[idx], partial.updatedAt)
-	} as BoardElement;
+export function updateElementsSilent(state: BoardState, entries: BatchEntry[]): BoardState {
+	const at = new Map(state.elements.map(({ id }, index) => [id, index])), els = [...state.elements];
+	for (const { id, partial } of entries) {
+		const idx = at.get(id);
+		if (idx === undefined) continue;
+		els[idx] = {
+			...els[idx],
+			...partial,
+			layerId: partial.layerId ? resolveWhiteboardLayerId(state.layers, partial.layerId) : els[idx].layerId,
+			updatedAt: laterThan(els[idx], partial.updatedAt)
+		} as BoardElement;
+	}
 	return { ...state, elements: els };
 }
 

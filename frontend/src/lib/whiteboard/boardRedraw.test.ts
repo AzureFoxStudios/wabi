@@ -17,7 +17,7 @@ test('every change of a thing on the board is drawn', () => {
 		() => boardStore.updateElement('a', { x: 1 }),
 		() => boardStore.updateElement('a', { x: 2 }),
 		() => boardStore.updateElementsBatch([{ id: 'a', partial: { x: 3 } }]),
-		() => boardStore.updateElementSilent('a', { strokeColor: '#ff0000' })
+		() => boardStore.updateElementsSilent([{ id: 'a', partial: { strokeColor: '#ff0000' } }])
 	]) {
 		move();
 		seen.push(at());

@@ -236,15 +236,22 @@ function leftAt(doc: WhiteboardDocument): WhiteboardViewport {
 	return { x: Number.isFinite(x) ? x! : 0, y: Number.isFinite(y) ? y! : 0, zoom: Number.isFinite(zoom) ? zoom! : 1 };
 }
 
-/** What everybody shares of a saved board. */
-function sharedIn(doc: WhiteboardDocument): SharedBoard {
+/** What everybody shares of a saved board. `known`: layers that are not saved yet. What lies on one of them stays on it. */
+function sharedIn(doc: WhiteboardDocument, known: ReadonlySet<string> = new Set()): SharedBoard {
 	const layers = normalizeWhiteboardLayers(doc.layers || [], [createDefaultWhiteboardLayer()]);
 	return {
-		elements: normalizeElements((doc.elements || []).map(fromTransportElement), layers),
+		elements: (doc.elements || []).map(fromTransportElement).flatMap((one) => known.has(one.layerId) ? cloneElements([one]) : normalizeElements([one], layers)),
 		layers,
 		canvasBgColor: typeof doc.canvasBgColor === 'string' && doc.canvasBgColor ? doc.canvasBgColor : '#e6e6e6',
 		policy: doc.policy ? { ...doc.policy } : { ...DEFAULT_WHITEBOARD_POLICY }
 	};
+}
+
+/** The layers here that will be on the board beside the saved ones: this person made them, or `heard` of them. */
+function unsavedLayers(s: BoardState, heard: Iterable<string>): Set<string> {
+	const keys = new Set(heard);
+	for (const [key, { was, told }] of s.own) if (!was || told?.some(({ is }) => !is)) keys.add(key);
+	return new Set(s.layers.filter(({ id }) => keys.has(`layers:${id}`)).map(({ id }) => id));
 }
 
 /** Whether everybody would see the same on both. */
@@ -259,8 +266,8 @@ const sameBoards = (one: WhiteboardDocument, other: WhiteboardDocument): boolean
 function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false, unsavedOfOthers?: BoardState['heard']): number {
 	let both = 0;
 	getStore(boardId).update((s) => {
-		const saved = sharedIn(doc), theirLayers = saved.layers, theirs = withHeard(saved, unsavedOfOthers?.keys() ?? [], s.own, s);
-		const sameBoard = s.boardId === (doc.boardId || s.boardId);
+		const sameBoard = s.boardId === (doc.boardId || s.boardId), heard = [...unsavedOfOthers?.keys() ?? []];
+		const saved = sharedIn(doc, sameBoard ? unsavedLayers(s, heard) : undefined), theirLayers = saved.layers, theirs = withHeard(saved, heard, s.own, s);
 		const unsaved = sameBoard && s.own.size > 0;
 		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
 		both = merged.both;
@@ -268,7 +275,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const elements = normalizeElements(merged.elements, layers);
 		const { canvasBgColor, policy } = merged;
 		const now = { elements, layers, canvasBgColor, policy };
-		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1)) : new Map();
+		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !!unsavedOfOthers) : new Map();
 		const own = unsavedOfOthers ? sameAsBefore(left, s.own, s, now) : left;
 		showPictures(boardId, layers);
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
@@ -346,12 +353,18 @@ function changeToSave(boardId = _activeBoardId): BoardChange | null {
 	const s = get(getStore(boardId)), { server } = s;
 	if (!server) return null;
 	const late = lateOnes(s), change: BoardChange = {};
+	const laidOn = new Map(s.elements.map(({ id, layerId }) => [id, layerId]));
 	const byId = (list: Array<{ id?: string }>) => new Map(list.map((one): [string, Thing] => [one.id ?? '', one as Thing]));
 	for (const list of ['elements', 'layers'] as const) {
 		const was = byId(server[list] ?? []), now = byId(s[list]);
 		const touched = new Set([...s.own.keys(), ...late].filter((key) => key.startsWith(`${list}:`)).map((key) => key.slice(list.length + 1)));
+		// The layer somebody else has just made goes along with what lies on it. Without it that would lie somewhere else for everybody.
+		if (list === 'layers') for (const { id } of change.elements ?? []) {
+			const layer = laidOn.get(id);
+			if (layer && !was.has(layer) && now.has(layer)) touched.add(layer);
+		}
 		for (const [id, one] of now) {
-			if (touched.has(id) || s.heard.has(`${list}:${id}`)) continue;
+			if (!id || touched.has(id) || s.heard.has(`${list}:${id}`)) continue;
 			const before = was.get(id);
 			if (list === 'layers' ? !before || changedFields(before, one).length : before && before.layerId !== one.layerId) touched.add(id);
 		}
@@ -359,8 +372,8 @@ function changeToSave(boardId = _activeBoardId): BoardChange | null {
 		if (things.length) change[list] = things;
 	}
 	const { canvasBgColor, policy, activeLayerId, viewport, updatedAt } = snapshot(s, []);
-	// A board that has no colour yet gets the one everybody sees.
-	const own = s.own.has('board'), board = { ...(own || !server.canvasBgColor ? { canvasBgColor } : {}), ...(own ? { policy } : {}), activeLayerId, viewport, updatedAt } as unknown as Thing;
+	// The colour only when somebody chose one: everybody sees the same without, and another one may be on its way.
+	const board = { ...(s.own.has('board') ? { canvasBgColor, policy } : {}), activeLayerId, viewport, updatedAt } as unknown as Thing;
 	const { set, unset } = fieldsOf(pick(server, Object.keys(board)), board);
 	if (updatedAt !== server.updatedAt) set.updatedAt = updatedAt;
 	if (unset || Object.keys(set).length) change.board = { ...(Object.keys(set).length ? { set } : {}), ...(unset ? { unset } : {}) };
@@ -500,8 +513,9 @@ function addElementSilent(el: BoardElement): void {
 	activeStore().update((s) => fromOthers(s, elemOps.addElementSilent(toState(s), el)));
 }
 
-function updateElementSilent(id: string, partial: Partial<BoardElement>): void {
-	activeStore().update((s) => fromOthers(s, elemOps.updateElementSilent(toState(s), id, partial)));
+/** All that came at once, like everything somebody drags. */
+function updateElementsSilent(entries: Array<{ id: string; partial: Partial<BoardElement> }>): void {
+	activeStore().update((s) => fromOthers(s, elemOps.updateElementsSilent(toState(s), entries)));
 }
 
 function deleteElementsSilent(ids: string[]): void {
@@ -881,7 +895,7 @@ export const boardStore = {
 	pasteElements,
 	bringBack,
 	addElementSilent,
-	updateElementSilent,
+	updateElementsSilent,
 	deleteElementsSilent,
 	ensureLayer,
 	ensureLayerSilent,

@@ -119,6 +119,8 @@ export interface WhiteboardErrorPayload {
 	code?: string;
 	/** The save of only what changed that this is the answer to. */
 	saveId?: string;
+	/** The most this server keeps of one board. */
+	maxBytes?: number;
 	boardId?: string;
 	channelId?: string;
 }
