@@ -245,7 +245,7 @@ try {
 		assert.equal(await redo.isDisabled(), true, 'nothing was taken back under Discord');
 		await page.keyboard.press('Control+z');
 		await page.waitForFunction((button) => !button.disabled, await redo.elementHandle());
-		await openWorkspace(page, WORKSPACES.messages);
+		await openWorkspace(page, WORKSPACES.chat);
 	});
 
 	await step('a call in Wabi keeps its bar, and somebody ringing gets through', async () => {
