@@ -260,10 +260,14 @@ mod tests {
         for version in 1..100 { touched.note("long", version, keys(&[&"x".repeat(100_000)])); }
         assert_eq!(touched.since("long", 98, 99).map(|keys| keys.len()), Some(1));
         assert_eq!(touched.since("long", 1, 99), None);
-        for board in 0..2_000 { touched.note(&format!("many {board}"), 1, keys(&[&"x".repeat(100_000)])); }
-        let held: usize = touched.boards.values().flatten().map(|(_, keys)| weight(keys)).sum();
-        assert_eq!(held, touched.bytes);
-        assert!(held > ALL_BYTES / 10 && held <= ALL_BYTES, "{held}");
+        // When all boards together have too much, all of it goes and it starts anew.
+        let mut most = 0;
+        for board in 0..2_000 {
+            touched.note(&format!("many {board}"), 1, keys(&[&"x".repeat(100_000)]));
+            most = most.max(touched.bytes);
+        }
+        assert!(most > ALL_BYTES / 2 && most <= ALL_BYTES, "{most}");
+        assert_eq!(touched.boards.values().flatten().map(|(_, keys)| weight(keys)).sum::<usize>(), touched.bytes);
         touched.forget("many 1999");
         assert_eq!(touched.since("many 1999", 0, 1), None);
     }
