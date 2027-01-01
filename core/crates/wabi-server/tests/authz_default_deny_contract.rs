@@ -61,6 +61,7 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("POST", "/media/rooms/{room_id}/active", 422, Some((r#"{"nodeId":"n","sfuEndpoint":"https://sfu.invalid"}"#, 403)), "node secret header + body node id (api/media.rs)"),
     ("PUT", "/upload/resumable/chunk", 400, None, "per-upload token in the query, parsed before the token check (api/upload.rs upload_chunk)"),
     ("GET", "/steam/link/callback", 400, None, "Steam OpenID return URL, authenticated by a one-time connection ticket; answers the same 400 whether Steam is on or off (answer 39; tests/game_profile_contract.rs steam_callback_answers_an_anonymous_caller_the_same_whether_steam_is_on_or_off)"),
+    ("GET", "/discord/link/callback", 400, None, "Discord's own return address, anonymous by necessity: a caller is let through by an unguessable one-time state plus the SameSite=Lax cookie of the browser that began the link, both checked before anything is asked of Discord (api/discord.rs callback); answers the same 400 whether Discord is set up or not"),
     // Account/admin guards that run after `Json(...)` has parsed the body.
     ("POST", "/addons/{id}/switch", 422, Some((r#"{"enabled":true}"#, 401)), "admin_auth after Json"),
     ("POST", "/addons/tailcat/enable", 422, Some((r#"{"confirm":true}"#, 401)), "admin_auth after Json"),

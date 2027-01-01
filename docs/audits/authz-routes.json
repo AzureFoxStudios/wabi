@@ -1403,6 +1403,34 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/discord/link/callback",
+   "handler": "callback",
+   "source": "core/crates/wabi-server/src/api/discord.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/discord/link/start",
+   "handler": "start",
+   "source": "core/crates/wabi-server/src/api/discord.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/discord/status",
+   "handler": "status",
+   "source": "core/crates/wabi-server/src/api/discord.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/discord/unlink",
+   "handler": "unlink",
+   "source": "core/crates/wabi-server/src/api/discord.rs",
+   "gate": null
+  },
+  {
    "method": "DELETE",
    "path": "/downtime",
    "handler": "call_off",

@@ -26,6 +26,8 @@
 import DmConversationView from '$lib/components/DmConversationView.svelte';
 import DmHub from '$lib/components/DmHub.svelte';
 	import ChannelSidebar from '$lib/components/ChannelSidebar.svelte';
+import DiscordSidebar from '$lib/components/DiscordSidebar.svelte';
+import DiscordWorkspace from '$lib/components/DiscordWorkspace.svelte';
 	import FloatingPanelHost from '$lib/components/windowing/FloatingPanelHost.svelte';
 	import ServerRail from '$lib/components/ServerRail.svelte';
 	import ServerSwitcherPanel from '$lib/components/ServerSwitcherPanel.svelte';
@@ -55,8 +57,15 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import { connectionWords, cornerBar, dockCallPanel } from '$lib/callShell';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 import { _, currentLocale } from '$lib/i18n';
+import {
+	consumeDiscordReturn,
+	discordConnection,
+	discordOpen,
+	loadDiscordStatus
+} from '$lib/discord/discordCompanion';
 import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { playNotificationSound } from '$lib/notifications';
 	import { MAP_ADDON_ID } from '$lib/mapWorkspace';
@@ -567,11 +576,22 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	const MOBILE_EDGE_SWIPE_MAX_Y_PX = 72;
 	const MOBILE_EDGE_SWIPE_MAX_MS = 700;
 	const SERVER_RAIL_WIDTH = 84;
+	// The rail is the saved-servers rail; it appears with a second saved server, and beside one
+	// when this server offers the Discord companion (its tile lives there too).
+	// Offered when this server has a Discord application, or when this account already has a link, so
+	// that a server which lost its credentials does not hide somebody's own record from them. A
+	// server that never set Discord up gets no tile at all, and a guest never does: the status call
+	// is refused, so no answer arrives.
+	$: discordRailOffered =
+		$discordConnection.phase === 'ready' &&
+		($discordConnection.status?.configured === true || $discordConnection.status?.linked === true);
 	$: desktopServerRailVisible =
 		!$layoutStore.isMobile &&
 		$layoutStore.channelSidebarWidth > 0 &&
-		$savedServerRailItems.length > 1 &&
+		($savedServerRailItems.length > 1 || discordRailOffered) &&
 		(!isDesktopTauri() || $desktopServerRailPinned);
+	// Discord's page is a desktop companion. The phone shell keeps its own navigation.
+	$: discordShown = $discordOpen && !$layoutStore.isMobile;
 	$: desktopServerRailOffset = desktopServerRailVisible ? SERVER_RAIL_WIDTH : 0;
 	$: currentChannelData = $channels.find(ch => ch.id === $currentChannel);
 	$: isGalleryChannel = currentChannelData?.type === 'gallery';
@@ -612,6 +632,20 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			window.removeEventListener('wabi:open-settings', openDesktopSettings);
 			window.removeEventListener('wabi:open-server-switcher', openDesktopServers);
 		};
+	});
+	onMount(() => {
+		// Whether the rail offers Discord is the server's answer, so ask once, as soon as it is
+		// known who is here — and not at all for a guest, who is never offered the companion and
+		// whom the server would refuse anyway. `consumeDiscordReturn` reads the `?discord=` answer
+		// when somebody comes back from Discord's window to this page.
+		let asked = false;
+		const stop = currentUser.subscribe((user) => {
+			if (asked || !user || isGuestAccount(user)) return;
+			asked = true;
+			void loadDiscordStatus();
+		});
+		void consumeDiscordReturn();
+		return stop;
 	});
 	onMount(startRemoteFriendRequestPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
@@ -1532,10 +1566,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		class:obvious-grab-rails={$layoutStore.obviousGrabRails}
 		class:rail-on={!$layoutStore.isMobile && !$focusMode}
 		class:dock-pinned={dockPinned}
+		class:discord-on={discordShown}
 		class:rail-left={$layoutStore.stubSide === 'left'}
 		style:--w-sig={$currentSavedServer?.frontendMetadata?.accentColor || null}
 		style:--w-serif={communityDisplayFont($currentSavedServer?.frontendMetadata?.displayFont, $currentTheme?.character)}
-		style:--w-dock-w={dockPinned ? `${dock.width}px` : '0px'}
+		style:--w-dock-w={dockPinned && !discordShown ? `${dock.width}px` : '0px'}
 	>
 	{#if !$layoutStore.isMobile && $layoutStore.channelSidebarWidth === 0}
 		<button
@@ -1577,17 +1612,22 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		style:opacity={getPreviewOpacity(swipePreviewActive, swipePreviewTarget, swipePreviewOffsetX)}
 		style:transition={swipePreviewActive ? 'none' : undefined}
 	>
-		<ChannelSidebar
-			on:close={() => { layoutStore.showMobileChannels.set(false); closeCompactSidebar(false); }}
-			on:openMessages={() => selectMessagesHub(true)}
-			on:openFriends={openFriendsHub}
-			on:openServerSwitcher={openServerSwitcher}
-			on:openServerHub={openServerHub}
-			bind:activeView
-			dmHubTab={dmHubActiveTab}
-			friendRequestCount={$friendships.incoming.length}
-			on:openSettings={() => openSettings()}
-		/>
+		{#if discordShown}
+			<!-- The companion's own list stands in this column; it is not a second sidebar. -->
+			<DiscordSidebar onclose={() => { layoutStore.showMobileChannels.set(false); closeCompactSidebar(false); }} />
+		{:else}
+			<ChannelSidebar
+				on:close={() => { layoutStore.showMobileChannels.set(false); closeCompactSidebar(false); }}
+				on:openMessages={() => selectMessagesHub(true)}
+				on:openFriends={openFriendsHub}
+				on:openServerSwitcher={openServerSwitcher}
+				on:openServerHub={openServerHub}
+				bind:activeView
+				dmHubTab={dmHubActiveTab}
+				friendRequestCount={$friendships.incoming.length}
+				on:openSettings={() => openSettings()}
+			/>
+		{/if}
 		<!-- Channel resize handle (not in the compact band: the band owns the column's width there) -->
 		{#if !compactShell}
 			<button
@@ -1707,7 +1747,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				</div>
 			</div>
 		{/if}
-		<RightStubStrip />
+		<RightStubStrip hidden={discordShown} />
 	{:else}
 		<!-- Mobile Right Panel Overlay -->
 		<div class="mobile-right-overlay" class:visible={$layoutStore.rightPanelMode !== 'none'}>
@@ -1736,7 +1776,17 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	     so switching workspaces never moves or unmounts the folio. Server home and the DM hub have
 	     their own headers. -->
 	<div class="main-content">
-		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}
+		<!--
+			Leaving Wabi for the companion never unmounts Wabi: the stage moves out of flow and is
+			hidden (`inert`, `visibility: hidden`), so the project, the open tab and every scroll
+			position are exactly where they were when the person comes back (§8.1).
+		-->
+		<div class="chat-stack"
+			class:discord-hidden={discordShown}
+			inert={discordShown}
+			aria-hidden={discordShown ? 'true' : undefined}
+			bind:this={chatStack}
+			use:coverStage={stageInert || compactDrawerOpen}
 			style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}
 			style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}>
 			{#if !youPageShown && activeView !== 'server' && ((!$layoutStore.centerDmChannelId && activeView !== 'dm' && activeView !== 'following') || $activeWorkspaceView !== 'messages')}
@@ -1848,6 +1898,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 			{/if}
 		</div>
+		{#if discordShown}
+			<DiscordWorkspace />
+		{/if}
 	</div>
 
 	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->
