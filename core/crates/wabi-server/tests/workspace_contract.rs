@@ -823,6 +823,7 @@ async fn present_in(state: &Arc<AppState>, app: &Router, presenter: u64, channel
 /// owner's: it can be changed, and shared anew.
 #[tokio::test]
 async fn a_deleted_room_takes_its_presentations_and_leaves_the_documents() {
+    use wabidb::domain::{ChannelKind, MemberRole};
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let app = create_api_router(state.clone()).with_state(state.clone());
