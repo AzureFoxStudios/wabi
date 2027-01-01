@@ -23,8 +23,12 @@
 	import { modalFocus } from '$lib/actions/modalFocus';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { brandConfig } from '$lib/branding';
+	import { parseInvitation } from '$lib/hostInvites';
+	import { communityServerBefore } from '$lib/serverAddress';
+	import { normalizeServerUrl, schemeFor } from '$lib/serverUrl';
 	import { confirmAction, isConfirmOpen } from '$lib/confirm';
 	import { layoutStore } from '$lib/layoutStore';
+	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { serverHostLabel, serverUnreadBadge, serverUnreadLabel } from '$lib/serverSwitcherLabels';
 	import { desktopServerRailWidth, switcherPanelGeometry } from '$lib/serverSwitcherLayout';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
@@ -118,6 +122,10 @@
 	// Shortcuts stay closed until asked for: the switcher's job is choosing a server.
 	let utilityPanelExpanded = false;
 	let addServerExpanded = false;
+	let askingServer = false;
+	/** Grows with each question to a server and whenever the form changes: an answer that comes later belongs to nobody. */
+	let question = 0;
+	let addressWrong = false;
 	let addServerInput: HTMLInputElement | null = null;
 	let addServerPanel: HTMLElement | null = null;
 	let addServerButton: HTMLButtonElement | null = null;
@@ -263,10 +271,33 @@
 		stopEditingFolder();
 	}
 
-	function handleOpenManualServer(): void {
-		const nextUrl = manualServerUrl.trim();
-		if (!nextUrl) return;
-		openUnsavedServer(nextUrl);
+	async function handleOpenManualServer(): Promise<void> {
+		if (askingServer) return;
+		const given = manualServerUrl.trim();
+		let typed: string | null = null;
+		if (/\/join#/.test(given)) {
+			const link = /^https?:\/\//i.test(given) ? given : `${schemeFor(given)}://${given}`;
+			try {
+				parseInvitation(link);
+				// In a browser an invitation opens on the page of its own server.
+				window.location.assign(isTauriRuntime() ? `/join#ticket=${encodeURIComponent(link)}` : link);
+				return;
+			} catch {
+				// Not the whole link.
+			}
+		} else typed = normalizeServerUrl(given);
+		addressWrong = !typed;
+		if (!typed) {
+			addServerInput?.focus();
+			return;
+		}
+		// "https://host/test" is what a browser shows of a community with an address of its own. The server is what comes before it.
+		const mine = ++question;
+		askingServer = true;
+		const before = await communityServerBefore(typed);
+		if (mine !== question) return;
+		askingServer = false;
+		openUnsavedServer(before && before !== 'unreachable' ? before : typed);
 		manualServerUrl = '';
 		addServerExpanded = false;
 	}
@@ -278,8 +309,16 @@
 		addServerInput?.focus();
 	}
 
+	/** What was typed changed, or the form closes. */
+	function forgetQuestion(): void {
+		question += 1;
+		askingServer = false;
+		addressWrong = false;
+	}
+
 	async function closeAddServerPanel(): Promise<void> {
 		addServerExpanded = false;
+		forgetQuestion();
 		manualServerUrl = '';
 		await tick();
 		addServerButton?.focus();
@@ -739,6 +778,7 @@
 	});
 
 	onDestroy(() => {
+		question += 1;
 		if (mobile || typeof document === 'undefined') return;
 		// Back to the "Switch server" button (or whatever opened it), unless focus already moved on.
 		const active = document.activeElement;
@@ -1046,6 +1086,9 @@
 						bind:this={addServerInput}
 						bind:value={manualServerUrl}
 						placeholder="{brandConfig.domain} {$_('switcher.or')} https://staging.example.com"
+						aria-invalid={addressWrong || undefined}
+						aria-describedby="{addInputId}-foot"
+						on:input={forgetQuestion}
 						on:keydown={(event) => {
 							if (event.key === 'Escape') {
 								event.preventDefault();
@@ -1054,10 +1097,13 @@
 							}
 						}}
 					/>
-					<p class="switcher-add-hint">{$_('switcher.add_hint')}</p>
+					<p class="switcher-add-hint" id="{addInputId}-foot">
+						{#if addressWrong}<span class="w-field-error" role="alert"><Icon name="alert" />{$_('opening_page.problem_address', { values: { example: 'wabi.example.org' } })}</span>
+						{:else}{$_('switcher.add_hint')}{/if}
+					</p>
 					<div class="switcher-editor-actions">
 						<button type="button" class="w-btn w-btn--quiet" on:click={() => void closeAddServerPanel()}>{$_('common.cancel')}</button>
-						<button type="submit" class="w-btn w-btn--primary" disabled={!manualServerUrl.trim()}>{$_('switcher.open_server')}</button>
+						<button type="submit" class="w-btn w-btn--primary" disabled={!manualServerUrl.trim() || askingServer}>{$_(askingServer ? 'connection_badge.connecting' : 'switcher.open_server')}</button>
 					</div>
 				</form>
 			{:else}

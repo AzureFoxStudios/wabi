@@ -7,6 +7,7 @@
 // - an address, a wrong address, this very address and the last word of a place here;
 // - somebody who was there before finds the place in the list, and one press leads back in;
 // - an old link to a message and an invitation from before still open the community, which then shows its address;
+// - the list of servers takes that address for the server it belongs to;
 // - the installed app starts with the community, and so does a tab that had it open at "/";
 // - without a signal both open from the copy on the device.
 // Needs `STATIC_BUILD=1 npm run build` before the server is built. Made-up accounts only.
@@ -291,6 +292,40 @@ try {
 	await page.goto(`${origin}/c/${encodeURIComponent(room)}?ref=forum_post:none`);
 	await waitForAppShell(page);
 	await atPlace(page);
+
+	// The list of servers in the app: the address that the browser shows here leads to this same server, and saves no second one.
+	await page.getByRole('button', { name: 'Switch server', exact: true }).click();
+	await page.getByRole('button', { name: 'Add server', exact: true }).click();
+	const another = page.getByLabel('Open another server');
+	await another.fill('ftp://files.example.org');
+	await another.press('Enter');
+	await page.getByRole('alert').filter({ hasText: "That's no address" }).waitFor();
+	const invitation = `https://friends.example.org/join#invite=${'0'.repeat(64)}`;
+	await another.fill(invitation.slice(0, -9));
+	await another.press('Enter');
+	await page.getByRole('alert').filter({ hasText: "That's no address" }).waitFor();
+	await page.route('https://friends.example.org/join', (route) => route.fulfill({ contentType: 'text/html', body: 'The page for invitations there' }));
+	// An answer that comes after "Cancel" opens nothing any more.
+	const asked = new Promise((resolve) => page.route('https://slow.example.org/api/setup/status', resolve));
+	await another.fill('slow.example.org/test');
+	await another.press('Enter');
+	const answer = await asked;
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await page.getByRole('button', { name: 'Add server', exact: true }).click();
+	await answer.fulfill({ json: { setupRequired: false, communityPath: 'test' }, headers: { 'access-control-allow-origin': '*' } });
+	await page.waitForTimeout(1000);
+	assert.equal(await another.inputValue(), '');
+	assert.equal(page.url(), place);
+	await another.fill(invitation.replace('https://', ''));
+	await Promise.all([page.waitForURL(invitation), another.press('Enter')]);
+	await page.goto(place);
+	await waitForAppShell(page);
+	await page.getByRole('button', { name: 'Switch server', exact: true }).click();
+	await page.getByRole('button', { name: 'Add server', exact: true }).click();
+	await another.fill(place);
+	await Promise.all([page.waitForEvent('load'), another.press('Enter')]);
+	await waitForAppShell(page);
+	assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('wabi.savedServers.v1')).entries.map(({ url }) => url)), [origin]);
 
 	// The installed app starts at "/". An iPhone says so with this word.
 	const installed = await context.newPage();
