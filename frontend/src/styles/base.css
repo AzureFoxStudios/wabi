@@ -150,6 +150,15 @@ a:hover {
 	background-color: var(--w-mute);
 }
 
+/* A server's own logo in plain black or plain white, turned where it would vanish. The mark comes
+   from actions/inkLogo.ts; a logo with a colour or a background never gets one. A tile behind it goes:
+   it would be turned as well, and the logo would vanish again. */
+:root:not([data-mode='light']) img[data-ink='black'],
+:root[data-mode='light'] img[data-ink='white'] {
+	background: none;
+	filter: invert(1);
+}
+
 /* Screen-reader only */
 .sr-only,
 .visually-hidden {

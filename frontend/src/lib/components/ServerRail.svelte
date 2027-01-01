@@ -18,6 +18,7 @@
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { createEventDispatcher, onDestroy } from 'svelte';
 	import { desktopServerRailWidth } from '$lib/serverSwitcherLayout';
 	import ContextMenu, { type MenuAnchor, type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
@@ -236,6 +237,7 @@
 			src={server.effectiveIconUrl}
 			alt=""
 			class={cell ? 'folder-grid-image' : 'server-avatar-image'}
+			use:inkLogo
 			on:error={() => markImageBroken(server.effectiveIconUrl)}
 		/>
 	{:else}

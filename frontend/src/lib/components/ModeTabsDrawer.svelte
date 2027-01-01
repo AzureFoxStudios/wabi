@@ -8,6 +8,7 @@
 <script lang="ts">
 	import { channelUnreadCounts, channels, currentChannel, joinVoiceChannel } from '$lib/socket';
 	import { openChannel } from '$lib/channelNavigation';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { mobileTabQueue, type MobileQueueTab } from '$lib/mobileTabQueue';
 	import { currentSavedServer, savedServers, switchToSavedServerChannel } from '$lib/savedServers';
 	import { allServerFollowedChannels, getCurrentFollowServerUrl, unfollowChannel } from '$lib/following';
@@ -83,7 +84,7 @@
 				{@const collapsed = isFollowedServerGroupCollapsed(group.serverUrl, collapsedFollowedServerUrls)}
 				<details class="mode-tabs__group" open={!collapsed} on:toggle={(event) => setFollowedServerGroupCollapsed(group.serverUrl, !(event.currentTarget as HTMLDetailsElement).open)}>
 					<summary class="mode-tabs__server" class:current={group.currentServer} aria-controls={followedServerGroupBodyId(group.serverUrl)}>
-						<span class="mode-tabs__server-icon" aria-hidden="true">{#if group.serverIconUrl}<img src={group.serverIconUrl} alt="" />{:else}{group.serverIconLabel}{/if}</span>
+						<span class="mode-tabs__server-icon" aria-hidden="true">{#if group.serverIconUrl}<img src={group.serverIconUrl} alt="" use:inkLogo />{:else}{group.serverIconLabel}{/if}</span>
 						<span class="mode-tabs__server-name">{group.serverName}</span>
 						<span class="w-count">{group.channels.length}</span>
 						<Icon name={collapsed ? 'chevRight' : 'chevDown'} size={14} class="mode-tabs__chev" />

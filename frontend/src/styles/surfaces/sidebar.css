@@ -75,7 +75,7 @@
 	-webkit-mask: url('/wabi-mark.webp') center / contain no-repeat;
 	mask: url('/wabi-mark.webp') center / contain no-repeat;
 }
-/* An operator icon replaces the ensō as-is: no disc, ring, glow or filter. */
+/* An operator icon replaces the ensō as-is: no disc, ring or glow. Only plain black or white ink is turned where it would vanish (base.css). */
 :root .channel-sidebar .sb-mark--image {
 	border-radius: var(--radius-inner);
 	object-fit: contain;

@@ -20,6 +20,7 @@
 	import HostLink from './HostLink.svelte';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { longpress } from '$lib/actions/longpress';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { modalFocus } from '$lib/actions/modalFocus';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { brandConfig } from '$lib/branding';
@@ -991,6 +992,7 @@
 													<img
 														src={server.effectiveIconUrl}
 														alt=""
+														use:inkLogo
 														on:error={() => markImageBroken(server.effectiveIconUrl)}
 													/>
 												{:else if server.useNeutralBranding}

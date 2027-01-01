@@ -14,6 +14,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { describeConnectionFailure, isNetworkFailure } from '$lib/connectionDiagnostics';
 	import { accountMaker, lostAccountOfThisTab, lineIsQuick, noAnswer } from '$lib/signingIn';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { brandConfig, brandName, isWabiLogo, selectBrandConfig, smallBrandLogo } from '$lib/branding';
 	import { resolveServerAssetUrl } from '$lib/serverAssetUrl';
 	import { currentSavedServer } from '$lib/savedServerStore';
@@ -392,7 +393,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		<div class="login-box" class:login-box-default={!activeLaunchPageConfig} style={launchCardStyle}>
 			<div class="login-brand-panel">
 				<div class="login-brand-lockup">
-					<img src={displayLogoUrl} alt="" class="login-logo" class:login-logo-compact={!activeLaunchPageConfig} class:login-logo-invert={invertHostLogo || logoFailed} on:error={() => (logoFailed = true)} />
+					<img src={displayLogoUrl} alt="" class="login-logo" class:login-logo-compact={!activeLaunchPageConfig} class:login-logo-invert={invertHostLogo || logoFailed} use:inkLogo on:error={() => (logoFailed = true)} />
 					{#if !activeLaunchPageConfig && hostBrandName}<span class="login-title">{hostBrandName}</span>{/if}
 				</div>
 				{#if activeLaunchPageConfig}
