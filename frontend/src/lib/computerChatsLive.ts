@@ -2,7 +2,7 @@
 import { get, writable } from 'svelte/store';
 import { ensureFreshAccessToken } from './api/authRefresh';
 import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from './authSession';
-import { inTurns, merge, nothing, question, stillOurs, type ComputerData, type WrittenWords } from './computerChats';
+import { inTurns, merge, nothing, question, stillOurs, type ChatAnswer, type ChatPicks, type ComputerData, type WrittenWords } from './computerChats';
 import { activeServerUrl, normalizeServerUrl } from './serverUrl';
 
 /** Before the server stops believing that somebody looks (75 seconds), also when one answer is lost. */
@@ -16,6 +16,8 @@ export const computerTrouble = writable(false);
 
 /** What is in the box of each chat. It stays when the person looks at another one. */
 export const computerDrafts = writable<Record<string, string>>({});
+/** What is picked and written for each question, by its number. It stays until the chat asks something else. */
+export const computerPicks = writable<Record<string, ChatPicks>>({});
 /** Written here and not known to Wabi yet, by chat; and what the person has put away. */
 export const computerSaid = writable<Record<string, WrittenWords[]>>({});
 export const computerPutAway = writable<string[]>([]);
@@ -61,7 +63,7 @@ export async function askComputer(): Promise<void> {
 			const told = (answer as { chat?: { key: string; words?: { own: string }[] } } | null)?.chat, ours = told && get(computerSaid)[told.key];
 			if (told?.words && ours?.length) computerSaid.update((all) => ({ ...all, [told.key]: stillOurs(ours, told.words ?? [], now, Date.now()) }));
 			// A server that went back to an older version does not know this part of the question.
-			if (!answer) computerData.update((data) => (data.text?.growing ? { ...data, text: { ...data.text, growing: null } } : data));
+			if (!answer) computerData.update((data) => (data.text?.growing || data.text?.form ? { ...data, text: { ...data.text, growing: null, form: null } } : data));
 			computerTrouble.set(!answer);
 		}
 	} catch { if (looking) computerTrouble.set(true); }
@@ -92,14 +94,14 @@ export function lookAtComputer(): () => void {
 const change = (key: string, own: string, how: (words: WrittenWords) => WrittenWords | null) =>
 	computerSaid.update((all) => ({ ...all, [key]: (all[key] ?? []).flatMap((words) => words.own === own ? how(words) ?? [] : words) }));
 /** Gives words to Wabi. On a line that breaks off it asks again with the same number, and that is one message. */
-async function give(key: string, { own, text }: WrittenWords, still: () => boolean): Promise<void> {
+async function give(key: string, { own, text, answer: answers }: WrittenWords, still: () => boolean): Promise<void> {
 	for (let tries = 0; tries < 4; tries++) {
 		if (tries) await new Promise((next) => setTimeout(next, 1500 * tries));
 		if (!still()) return;
 		// Gone from here when Wabi showed that it has them: an answer got lost, and they did not.
 		const words = get(computerSaid)[key]?.find((words) => words.own === own);
 		if (!words) return;
-		const answer = await ask('/say', { key, own, text }).catch(() => null);
+		const answer = await ask('/say', { key, own, text, ...(answers ? { answer: answers } : {}) }).catch(() => null);
 		if (typeof answer?.refused === 'string') { change(key, own, (words) => (words.doubt ? { ...words, stage: 'unsure', why: null } : { ...words, stage: 'refused', why: answer.refused as string })); return; }
 		if (answer) {
 			// Sent again, and it was settled meanwhile that they are not sent.
@@ -114,10 +116,10 @@ async function give(key: string, { own, text }: WrittenWords, still: () => boole
 }
 const turns = inTurns(() => { const at = server(), account = authSessionGeneration(at); return () => at === server() && account === authSessionGeneration(at); });
 const inTurn = (key: string, words: WrittenWords) => turns.add(key, (still) => give(key, words, still));
-export function writeToComputer(key: string, text: string): void {
+export function writeToComputer(key: string, text: string, answer?: ChatAnswer): void {
 	// Not `randomUUID`: a server at home can be on plain http, where there is none.
 	const own = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-	const words: WrittenWords = { own, text, stage: 'sending', why: null, atMillis: Date.now() };
+	const words: WrittenWords = { own, text, stage: 'sending', why: null, atMillis: Date.now(), ...(answer ? { answer, form: answer.form } : {}) };
 	computerSaid.update((all) => ({ ...all, [key]: [...(all[key] ?? []), words] }));
 	inTurn(key, words);
 }

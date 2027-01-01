@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { webLink } from './dispatch.mjs';
-import { head } from './words.mjs';
+import { exact, head } from './words.mjs';
 
 const LOOK = 8000; // Between two looks at the list while somebody has it open.
 const MOST = 250;
@@ -71,6 +71,13 @@ const doing = (thread) => thread.waitingForInput ? 'asks' : RUNNING.has(thread.s
 /** Whether the person chose this project on this computer. A project of the same number on another machine is another one. */
 export const shows = (show, thread) => show === 'all' || (Array.isArray(show) && show.some((project) => project.id === thread.projectId && (project.env ?? null) === (thread.env ?? null)));
 
+/** A question as the person can answer it in Wabi. None when only T3 Code can: an answer from Wabi has to have room to say so. */
+function answerable(id, questions) {
+	const form = { id, questions: questions.map(({ id, question, options = [], multiSelect, minSelections, required }) => ({
+		id, text: question, options: options.map(({ label, description }) => ({ label, about: description && description !== label ? description : '' })), several: !!multiSelect, least: minSelections ?? 1, must: required !== false,
+	})) };
+	return questions.length && questions.length <= 10 && !questions.some(exact) && bytes(form) <= 12_000 ? form : null;
+}
 /** A machine without a chosen project is none of Wabi's business, not even that it is away. */
 export const asked = (show, env) => show === 'all' || (Array.isArray(show) && show.some((project) => project.env === env));
 
@@ -93,14 +100,14 @@ export class Reader {
 		Object.assign(this, { shown, t3, log, SignedOut, show: null });
 		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.turns = new Map(); this.part = 1; this.carried = 0; this.skip = false; this.unsure();
 		// Of the open chats: the answer that is being written, what Wabi has of it, and what it gets with this call.
-		this.now = new Map(); this.gave = new Map(); this.giving = new Map(); this.acts = new Map(); this.grows = false; this.grew = 0; this.grewAt = 0;
+		this.now = new Map(); this.gave = new Map(); this.giving = new Map(); this.acts = new Map(); this.forms = new Map(); this.grows = false; this.grew = 0; this.grewAt = 0;
 	}
 	/** Nobody knows what arrived: the next names are a whole list again. */
 	unsure() { this.base = null; this.sent = new Map(); this.sentAway = null; this.partly = false; }
 	/** Wabi did not take it: nobody looks, as far as is known, until it says so again. */
 	refused() { this.unsure(); this.wanted = null; this.answered.clear(); this.halt(); }
 	/** Nothing half-written is kept, here or for the next call. */
-	halt() { this.now.clear(); this.gave.clear(); this.giving.clear(); this.acts.clear(); }
+	halt() { this.now.clear(); this.gave.clear(); this.giving.clear(); this.acts.clear(); this.forms.clear(); }
 	/** The call broke off. The next one goes without chats, so that orders and answers get through, and then with less of them. */
 	lost() { this.unsure(); if (this.carried + this.grew > LEAST) { this.skip = true; this.part = Math.max(LEAST / ROOM, this.part / 4); } }
 	/** Words came a moment ago in a chat that somebody reads. */
@@ -243,8 +250,9 @@ export class Reader {
 			if (messages.length || half >= 0 || !forward || !got.hasMore || got.nextPosition == null) break;
 			from = got.nextPosition;
 		}
-		const question = thread.pendingRequestCount ? await this.asks(place) : null;
+		const asked = thread.pendingRequestCount ? await this.asks(place) : null, question = asked?.text ?? null;
 		if (read.over) return null;
+		if (asked?.form) this.forms.set(open.key, asked.form); else this.forms.delete(open.key);
 		if (question) room -= bytes(question);
 		if (room < 0 && !alone) return LATER;
 		// The newest of a first page, the oldest of what is new: the rest comes with the next report.
@@ -311,9 +319,10 @@ export class Reader {
 	}
 	async asks(place) {
 		const { requestIds } = await this.t3.tool('t3_pending_request', { action: 'list', ...place });
-		if (!requestIds.length) return '?permission'; // The app has the words.
+		if (!requestIds.length) return { text: '?permission' }; // The app has the words.
 		const { questions } = await this.t3.tool('t3_pending_request', { action: 'read', ...place, requestId: requestIds[0] });
-		return clip(questions.map((question) => [question.question, ...(question.options ?? []).map((option, n) => `${n + 1}. ${option.label}`)].join('\n')).join('\n\n'), 8000) || '?elsewhere';
+		const text = clip(questions.map((question) => [question.question, ...(question.options ?? []).map((option, n) => `${n + 1}. ${option.label}`)].join('\n')).join('\n\n'), 8000) || '?elsewhere';
+		return { text, form: answerable(requestIds[0], questions) };
 	}
 
 	/** What Wabi answered to it. An older Wabi says nothing about chats. */

@@ -12,9 +12,15 @@ export type ComputerChat = { key: string; title: string; project: string; machin
 export type ChatMessage = { position: number; who: 'person' | 'other' | 'ai'; text: string; cut: boolean; atMillis: number };
 /** What became of words that were written here. `sending` and `lost` are about the way to Wabi, the others come from there. */
 export type WordsStage = 'sending' | 'lost' | 'waiting' | 'handed' | 'sent' | 'unsure' | 'refused';
-export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number; /** It is among the messages now. */ arrived?: boolean; /** An answer about it got lost, so it may have arrived. */ doubt?: boolean; /** When Wabi said that it has them. */ takenMillis?: number };
+export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number; /** It is among the messages now. */ arrived?: boolean; /** An answer about it got lost, so it may have arrived. */ doubt?: boolean; /** When Wabi said that it has them. */ takenMillis?: number; /** They answer this question. */ form?: string | null; answer?: ChatAnswer };
 /** An answer that is not finished: only what there is of it, and what the chat does right now. */
 export type Growing = { id: number; text: string; doing: 'writing' | 'thinking' | 'command' | 'files' | 'search' | 'tool' | null };
+/** What a chat asks, when it can be answered here. */
+export type ChatQuestion = { id: string; text: string; options: { label: string; about: string }[]; several: boolean; least: number; must: boolean };
+export type ChatForm = { id: string; questions: ChatQuestion[] };
+/** By question: the options that are picked, and own words. */
+export type ChatPicks = Record<string, { picked: string[]; own: string }>;
+export type ChatAnswer = { form: string; answers: Record<string, string[]> };
 export type OpenText = {
 	key: string; gone: boolean; loaded: boolean; messages: ChatMessage[];
 	/** There is more before the first one, on the computer. */
@@ -30,6 +36,7 @@ export type OpenText = {
 	/** Written here, and not among the messages yet. */
 	words: WrittenWords[];
 	growing?: Growing | null;
+	form?: ChatForm | null;
 };
 export type ComputerState = 'connected' | 'silent' | 'away' | 'paused' | 'hidden' | 'old' | 'none';
 export type ComputerData = {
@@ -45,14 +52,14 @@ export function question(data: ComputerData, open: string | null, earlier = fals
 	const text = data.text?.key === open ? data.text : null;
 	return {
 		list: { list: data.list.id, seen: data.list.seen },
-		...(open ? { chat: { key: open, reading: text?.reading ?? null, seen: text?.seen ?? 0, earlier, ...(text?.growing ? { grown: { id: text.growing.id, length: [...text.growing.text].length } } : {}) } } : {})
+		...(open ? { chat: { key: open, reading: text?.reading ?? null, seen: text?.seen ?? 0, earlier, ...(text?.growing ? { grown: { id: text.growing.id, length: [...text.growing.text].length } } : {}), ...(text?.form ? { form: text.form.id } : {}) } } : {})
 	};
 }
 
 type Answer = {
 	state: ComputerState; lastSeenMillis?: number | null;
 	list?: { id: string; seen: number; whole: boolean; loaded: boolean; chats: ComputerChat[]; gone: string[]; away: string[]; more?: number };
-	chat?: { key: string; gone: boolean; loaded: boolean; reading?: string; seen?: number; whole?: boolean; messages?: ChatMessage[]; earlier?: boolean; loadingEarlier?: boolean; full?: boolean; question?: string | null; trouble?: string | null; may?: boolean; mine?: number[]; words?: WrittenWords[]; growing?: (Growing & { from: number }) | null };
+	chat?: { key: string; gone: boolean; loaded: boolean; reading?: string; seen?: number; whole?: boolean; messages?: ChatMessage[]; earlier?: boolean; loadingEarlier?: boolean; full?: boolean; question?: string | null; trouble?: string | null; may?: boolean; mine?: number[]; words?: WrittenWords[]; growing?: (Growing & { from: number }) | null; form?: string | null; questions?: ChatQuestion[] | null };
 	limits?: { provider: string; windows: AiLimitWindow[] }[];
 };
 
@@ -79,7 +86,9 @@ export function merge(data: ComputerData, answer: Answer, open: string | null): 
 			text = {
 				key: chat.key, gone: false, loaded: chat.loaded, messages: [...messages.values()].sort((a, b) => a.position - b.position),
 				earlier: chat.earlier === true, loadingEarlier: chat.loadingEarlier === true, full: chat.full === true, question: chat.question ?? null, trouble: chat.trouble ?? null, reading: chat.reading, seen: chat.seen ?? 0,
-				may: chat.may === true, mine: chat.mine ?? [], words: chat.words ?? [], growing: grown(text?.reading === chat.reading ? text?.growing : null, chat.growing)
+				may: chat.may === true, mine: chat.mine ?? [], words: chat.words ?? [], growing: grown(text?.reading === chat.reading ? text?.growing : null, chat.growing),
+				// The questions come once. Without them the next question here asks for them.
+				form: !chat.form ? null : chat.questions ? { id: chat.form, questions: chat.questions } : text?.form?.id === chat.form ? text.form : null
 			};
 		}
 	}
@@ -97,7 +106,33 @@ export function onTheWay(words: WrittenWords[], local: WrittenWords[], put_away:
 	return [...words, ...local.filter(({ own }) => !known.has(own))].filter(({ own, arrived }) => !arrived && !put_away.includes(own));
 }
 /** Why T3 Code or the computer did not take words, if the app has a sentence for it. */
-export const REASONS = ['late', 'paused', 'not_allowed', 'rights', 'asks', 'no_answer', 'away', 'too_many'];
+export const REASONS = ['late', 'paused', 'not_allowed', 'rights', 'asks', 'no_answer', 'away', 'too_many', 'gone', 'only_t3', 'bare'];
+
+const given = (question: ChatQuestion, picks: ChatPicks) => {
+	const { picked = [], own = '' } = picks[question.id] ?? {};
+	// In the order they stand there, not in the order they were pressed.
+	return [...question.options.map(({ label }) => label).filter((label) => picked.includes(label)), ...(own.trim() ? [own.trim()] : [])];
+};
+/** The answers, and the same in words: that is what the chat finds when it looks them up. Null while something is missing. */
+export function answerOf(form: ChatForm, picks: ChatPicks): { text: string; answer: ChatAnswer } | null {
+	const all = form.questions.map((question) => ({ question, answers: given(question, picks) }));
+	if (!all.some(({ answers }) => answers.length)) return null;
+	if (all.some(({ question, answers }) => answers.length < (answers.length || question.must ? (question.several ? question.least : 1) : 0))) return null;
+	const said = all.filter(({ answers }) => answers.length);
+	return {
+		text: said.map(({ question, answers }) => `${question.text}\n→ ${answers.join(', ')}`).join('\n\n'),
+		answer: { form: form.id, answers: Object.fromEntries(said.map(({ question, answers }) => [question.id, answers])) }
+	};
+}
+/** One question with what is picked now. Own words and an option exclude each other where only one thing counts. */
+export function pickFor(question: ChatQuestion, old: ChatPicks[string] | undefined, now: { label: string } | { own: string }): ChatPicks[string] {
+	const { picked, own } = old ?? { picked: [], own: '' };
+	if ('own' in now) return { picked: question.several || !now.own.trim() ? picked : [], own: now.own };
+	if (!question.several) return { picked: [now.label], own: '' };
+	return { picked: picked.includes(now.label) ? picked.filter((label) => label !== now.label) : [...picked, now.label], own };
+}
+/** An answer to this question is on its way or arrived, so nobody needs to give it again. */
+export const answered = (form: ChatForm, words: WrittenWords[]): boolean => words.some((one) => one.form === form.id && !['lost', 'unsure', 'refused'].includes(one.stage));
 
 export type ChatGroup = { id: 'needs_you' | 'working' | 'resting'; chats: ComputerChat[] };
 /** Who needs the person is on top; inside a group the newest is. */

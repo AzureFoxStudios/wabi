@@ -5,7 +5,7 @@
 //! - GET  /api/my-computer        whether this member has one, and its name
 //! - POST /api/my-computer/look   {list?, chat?}: the names and one text, only what is new
 //! - POST /api/my-computer/close  {key}: that text is dropped
-//! - POST /api/my-computer/say    {key, own, text}: words for that chat, which the computer sends on
+//! - POST /api/my-computer/say    {key, own, text, answer?}: words for that chat, or an answer to its question, which the computer sends on
 //!
 //! For the member themself and nobody else: no AI, not the owner. That holds for `say` above
 //! all: a chat takes these words for the member's own.
@@ -13,7 +13,7 @@
 use super::member_ai::{require_member, unreadable};
 use crate::{
     auth_extractor::AuthUser,
-    computer_chats::{Has, Opened, LOOKING_SECONDS, MAX_SAID},
+    computer_chats::{Answer, Has, Opened, LOOKING_SECONDS, MAX_SAID},
     error::{AppError, Result},
     member_ai::ComputerPlace,
     state::AppState,
@@ -101,6 +101,9 @@ struct Say {
     /// The page's own number for it: sent twice, it is one message.
     own: String,
     text: String,
+    /// What it asked, answered. The text says the same in words.
+    #[serde(default)]
+    answer: Option<Answer>,
 }
 
 async fn say(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): Json<Say>) -> Result<Json<Value>> {
@@ -108,7 +111,7 @@ async fn say(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): Js
     // Held to the end: a sign-out or a ban saved before this line is seen.
     let _credential = auth.admit_current(&state).await?;
     let text = asked.text.trim();
-    if text.is_empty() || text.chars().count() > MAX_SAID || asked.own.is_empty() || asked.own.len() > 64 {
+    if text.is_empty() || text.chars().count() > MAX_SAID || asked.own.is_empty() || asked.own.len() > 64 || asked.answer.as_ref().is_some_and(|answer| !answer.fits()) {
         return Err(AppError::BadRequest("Invalid message.".into()));
     }
     // Sent again because the answer got lost: what became of it then counts, not how things stand now.
@@ -119,7 +122,7 @@ async fn say(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): Js
         return Ok(Json(json!({"refused": "away"})));
     }
     let by = state.wdb.get_user(auth.user_id as u64).await?.map(|user| user.username).unwrap_or_default();
-    Ok(Json(match state.computer_chats.say(auth.user_id, &by, &asked.key, &asked.own, text, crate::ai_connections::now()) {
+    Ok(Json(match state.computer_chats.say(auth.user_id, &by, &asked.key, &asked.own, text, asked.answer, crate::ai_connections::now()) {
         Ok(number) => {
             tell(&state, auth.user_id).await;
             json!({"number": number})

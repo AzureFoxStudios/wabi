@@ -364,7 +364,10 @@ The member's AIs, their own and the shared ones they signed in to, then have the
     `read_my_persons_words`, for which its AI needs its own connection to this Wabi server. It gets the words, when they were written and for which chat.
     Only the AIs of that same member get an answer, for a day at most (only the newest 200 messages or 1 MB are kept), and it rests on that member's sign-in and on whoever runs the server.
     The answer says how far it counts: for everyday things. Deleting, money and keys need the person in T3 Code itself.
-  - A question or a request for permission is still answered in T3 Code.
+  - A question of the chat is answered there too, with its options or in own words, all parts together. T3 Code sets no mark of its own on
+    an answer and takes one answer only, so each carries who gave it in Wabi and the number to look it up by. A question that
+    takes only its exact options has no room for that, and neither has a bare number, date or address: those are answered in T3 Code, and so is a request
+    for permission. T3 Code does not list answers among the messages, so an answer stands in the chat in Wabi for an hour.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.

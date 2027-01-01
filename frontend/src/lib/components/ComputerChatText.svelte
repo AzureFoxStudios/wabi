@@ -7,9 +7,10 @@
 	import { tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import { limitName } from '$lib/aiLimits';
-	import { onTheWay, REASONS, type ChatMessage, type WrittenWords } from '$lib/computerChats';
+	import { answered, onTheWay, REASONS, type ChatMessage, type WrittenWords } from '$lib/computerChats';
 	import { askEarlier, computerData, computerDrafts, computerPutAway, computerSaid, giveAgain, openComputerChat, putAway, writeToComputer } from '$lib/computerChatsLive';
 	import { layoutStore } from '$lib/layoutStore';
+	import ComputerChatAsks from './ComputerChatAsks.svelte';
 	import Icon from './ui/Icon.svelte';
 
 	let { chatKey }: { chatKey: string } = $props();
@@ -49,6 +50,8 @@
 	const mine = (message: ChatMessage) => text?.mine.includes(message.position) === true;
 	const became = ({ stage, why }: WrittenWords) => stage !== 'refused' ? $_(`computer_chats.words_${stage}`)
 		: why && !REASONS.includes(why) ? $_('computer_chats.why_other', { values: { text: why } }) : $_(`computer_chats.why_${why ?? 'away'}`);
+	/** T3 Code does not list an answer among the messages. What came after it stands below it. */
+	const isBefore = (one: WrittenWords, message: ChatMessage) => !!one.form && one.stage === 'sent' && message.atMillis > one.atMillis;
 	const write = (value: string) => computerDrafts.update((all) => ({ ...all, [chatKey]: value }));
 	function send(): void {
 		if (!draft.trim()) return;
@@ -74,6 +77,20 @@
 		return date.toLocaleString($currentLocale || undefined, { ...(today ? {} : { month: 'short', day: 'numeric' }), hour: '2-digit', minute: '2-digit' });
 	};
 </script>
+
+{#snippet written(one: WrittenWords)}
+	<article data-who="person" data-words={one.stage}>
+		<p class="who"><b>{$_('computer_chats.you_here')}</b> <time>{at(one.atMillis)}</time></p>
+		<p class="words">{one.text}</p>
+		<p class="note" class:bad={['lost', 'refused', 'unsure'].includes(one.stage)} role="status">{became(one)}</p>
+		{#if ['lost', 'refused', 'unsure'].includes(one.stage)}
+			<p class="ways">
+				{#if one.stage === 'lost' || (!one.form && (one.stage !== 'refused' || text?.may))}<button type="button" class="w-btn w-btn--sm" onclick={() => again(one)}>{$_(one.stage === 'lost' ? 'computer_chats.again' : 'computer_chats.back_to_box')}</button>{/if}
+				<button type="button" class="w-btn w-btn--sm" onclick={() => putAway(chatKey, one, false)}>{$_('computer_chats.put_away')}</button>
+			</p>
+		{/if}
+	</article>
+{/snippet}
 
 <section class="computer-text" aria-labelledby="computer-text-title">
 	<header>
@@ -102,7 +119,8 @@
 				{:else if text.earlier}
 					<button type="button" class="w-btn w-btn--sm earlier" disabled={text.loadingEarlier} onclick={askEarlier}>{$_(text.loadingEarlier ? 'computer_chats.loading_earlier' : 'computer_chats.earlier')}</button>
 				{/if}
-				{#each text.messages as message (message.position)}
+				{#each text.messages as message, n (message.position)}
+					{#each words.filter((one) => isBefore(one, message) && !(n && isBefore(one, text.messages[n - 1]))) as one (one.own)}{@render written(one)}{/each}
 					<article data-who={mine(message) ? 'person' : message.who}>
 						<p class="who"><b>{mine(message) ? $_('computer_chats.you_here') : who(message)}</b> <time>{at(message.atMillis)}</time></p>
 						<p class="words">{message.text}</p>
@@ -119,24 +137,16 @@
 					</article>
 				{/if}
 				{#if text.growing?.doing && $computerData.state === 'connected'}<p class="note now"><span aria-hidden="true"></span>{$_(`computer_chats.now_${text.growing.doing}`)}</p>{/if}
-				{#each words as one (one.own)}
-					<article data-who="person" data-words={one.stage}>
-						<p class="who"><b>{$_('computer_chats.you_here')}</b> <time>{at(one.atMillis)}</time></p>
-						<p class="words">{one.text}</p>
-						<p class="note" class:bad={['lost', 'refused', 'unsure'].includes(one.stage)} role="status">{became(one)}</p>
-						{#if ['lost', 'refused', 'unsure'].includes(one.stage)}
-							<p class="ways">
-								{#if one.stage !== 'refused' || text.may}<button type="button" class="w-btn w-btn--sm" onclick={() => again(one)}>{$_(one.stage === 'lost' ? 'computer_chats.again' : 'computer_chats.back_to_box')}</button>{/if}
-								<button type="button" class="w-btn w-btn--sm" onclick={() => putAway(chatKey, one, false)}>{$_('computer_chats.put_away')}</button>
-							</p>
-						{/if}
-					</article>
-				{/each}
+				{#each words.filter((one) => !text.messages.some((message) => isBefore(one, message))) as one (one.own)}{@render written(one)}{/each}
 				{#if text.question}
-					<div class="asks" role="note">
+					<div class="asks" role="group" aria-label={$_('computer_chats.asks')}>
 						<p class="who"><b>{$_('computer_chats.asks')}</b></p>
-						<p class="words">{asks(text.question)}</p>
-						<p class="note">{$_('computer_chats.answer_t3')}</p>
+						{#if text.form && text.may && $computerData.state === 'connected' && !answered(text.form, words)}
+							{#key text.form.id}<ComputerChatAsks {chatKey} form={text.form} sent={() => { atEnd = true; }} />{/key}
+						{:else}
+							<p class="words">{asks(text.question)}</p>
+							{#if !text.form || !answered(text.form, words)}<p class="note">{$_('computer_chats.answer_t3')}</p>{/if}
+						{/if}
 					</div>
 				{/if}
 			{/if}

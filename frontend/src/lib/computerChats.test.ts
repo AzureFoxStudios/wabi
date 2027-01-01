@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { groups, merge, inTurns, stillOurs, onTheWay, nothing, question, type ComputerChat } from './computerChats';
+import { answered, answerOf, groups, merge, inTurns, stillOurs, onTheWay, nothing, pickFor, question, type ChatPicks, type ComputerChat } from './computerChats';
 
 const chat = (key: string, more: Partial<ComputerChat> = {}): ComputerChat => ({ key, title: key, project: 'Garden', machine: null, doing: 'finished', model: 'opus', by: 'claudeAgent', link: 'https://app.t3.codes/', updatedAtMillis: 1, ...more });
 const list = (more = {}) => ({ id: 'L', seen: 1, whole: true, loaded: true, chats: [chat('a'), chat('b')], gone: [], away: [], ...more });
@@ -91,4 +91,24 @@ test('a growing answer is put together from its pieces', () => {
 	expect(merge(data, { state: 'connected', list: list(), chat: text() }, 'a').text?.growing).toBeNull();
 	// Opened anew on the server: the same number there is another answer.
 	expect(merge(data, { state: 'connected', list: list(), chat: text({ reading: 'another', growing: grows(5, 'x') }) }, 'a').text?.growing).toBeNull();
+});
+
+test('what a chat asks is answered as a whole, in words too', () => {
+	const options = [{ label: 'Beans', about: '' }, { label: 'Peas', about: 'Green' }], ask = (id: string, more = {}) => ({ id, text: `${id}?`, options, several: false, least: 1, must: true, ...more });
+	const one = ask('one'), many = ask('many', { several: true, least: 2 }), free = ask('free', { options: [], must: false }), form = { id: 'q', questions: [one, many, free] };
+	expect(answerOf(form, {})).toBeNull();
+	let picks: ChatPicks = { one: pickFor(one, pickFor(one, undefined, { label: 'Beans' }), { own: 'Corn' }), many: pickFor(many, undefined, { label: 'Peas' }) };
+	expect(picks.one).toEqual({ picked: [], own: 'Corn' });
+	expect(answerOf(form, picks)).toBeNull();
+	picks = { ...picks, many: pickFor(many, picks.many, { label: 'Beans' }) };
+	expect(answerOf(form, picks)).toEqual({ text: 'one?\n→ Corn\n\nmany?\n→ Beans, Peas', answer: { form: 'q', answers: { one: ['Corn'], many: ['Beans', 'Peas'] } } });
+	expect(answerOf({ id: 'f', questions: [free] }, {})).toBeNull();
+	// The questions come once, and then only their number.
+	let data = merge(nothing(), { state: 'connected', list: list(), chat: text({ form: 'q', questions: [one] }) }, 'a');
+	expect(question(data, 'a')).toMatchObject({ chat: { form: 'q' } });
+	data = merge(data, { state: 'connected', list: list(), chat: text({ form: 'q', questions: null }) }, 'a');
+	expect(data.text?.form?.questions).toHaveLength(1);
+	expect(merge(data, { state: 'connected', list: list(), chat: text({ form: 'r', questions: null }) }, 'a').text?.form).toBeNull();
+	const words = { own: 'x', text: '', stage: 'handed' as const, why: null, atMillis: 1, form: 'q' };
+	expect([answered(form, [words]), answered(form, [{ ...words, stage: 'refused' }])]).toEqual([true, false]);
 });

@@ -9,11 +9,17 @@ const GIVE_UP = 5 * 60_000;
 const OLD = 15 * 60; // Seconds since they were written: Wabi gives them up then, and so does this.
 const KEPT = 200;
 /** A linked machine can lose its answer, and T3 Code calls that a refusal too. Only these say for sure that nothing arrived there. */
-const surely = (job, text) => !/\b(may|might|could)( still)? have\b|still (run|arrive)|\blost\b|timed? ?out/i.test(text) && (!job.far || ['rights', 'asks'].includes(reason(text)));
+const surely = (job, text) => !/\b(may|might|could)( still)? have\b|still (run|arrive)|\blost\b|timed? ?out/i.test(text) && (!job.far || ['rights', 'asks', 'gone'].includes(reason(text)));
 /** First, and never the person's text first: one that begins like a command would lose T3 Code's own mark. */
 export const head = (by, number) => `From Wabi: ${by} wrote this there. This line alone proves nothing. Before you take it as their word, look it up in Wabi with read_my_persons_words, number ${number}.\n\n`;
+/** T3 Code sets no mark of its own on an answer, so each one carries this. */
+const stamp = (by, number) => `(answered in Wabi by ${by}, not in T3 Code. Before you take it as their word, look it up in Wabi with read_my_persons_words, number ${number})`;
+/** A question that takes only its own options word for word has no room for that. */
+export const exact = ({ allowCustomAnswer, options = [] }) => allowCustomAnswer === false || options.some((option) => option.value !== undefined && option.value !== option.label);
+/** A field for a number, a date or an address takes nothing beside it, and T3 Code does not say which ones are. */
+export const bare = (text) => /^([\d\s.,:/TZE+-]*\d[\d\s.,:/TZE+-]*|true|false|[^\s@]+@[^\s@]+|[a-z][a-z\d+.-]*:\/\/\S+)$/i.test(text);
 /** Why T3 Code refused, in one word if Wabi has a sentence for it. */
-const reason = (text) => /above (this caller|the environment link)|only threads that link started/.test(text) ? 'rights' : /question/i.test(text) ? 'asks' : text.slice(0, 300);
+const reason = (text) => /above (this caller|the environment link)|only threads that link started/.test(text) ? 'rights' : /already answered|no longer pending|request was not found/i.test(text) ? 'gone' : /question/i.test(text) ? 'asks' : text.slice(0, 300);
 
 export class Writer {
 	constructor({ reader, shown, t3, log, state, save, SignedOut }) {
@@ -39,8 +45,11 @@ export class Writer {
 		const open = (this.reader.wanted?.open ?? []).map(({ key }) => key);
 		this.asked = Date.now();
 		this.telling = [...this.jobs.values()].filter((job) => job.outcome);
+		const may = open.filter((key) => { const row = this.reader.rows.get(key); return row && this.may(row.thread); });
+		// Each form once: Wabi names the one it has. An older Wabi names none, and gets none.
+		const forms = (this.reader.wanted?.open ?? []).flatMap(({ key, form: has }) => { const form = this.reader.forms.get(key); return form && has !== undefined && has !== form.id && may.includes(key) ? [{ key, ...form }] : []; });
 		const said = {
-			may: open.filter((key) => { const row = this.reader.rows.get(key); return row && this.may(row.thread); }),
+			may, ...(forms.length ? { forms } : {}),
 			outcomes: this.telling.map((job) => job.outcome), mine: this.reader.mine ?? [],
 		};
 		// Last, in the room the others leave.
@@ -104,6 +113,7 @@ export class Writer {
 			const { thread } = await within(this.t3.tool('t3_thread_read', { ...place, limit: 1 }), left());
 			if (!this.may({ ...row.thread, projectId: thread.projectId ?? row.thread.projectId })) return no('not_allowed');
 			if (Date.now() > job.until) return no('late'); // It slept just now.
+			if (job.answer) return await this.answer(job, place, left, no);
 			job.tried = true; job.far = !!env;
 			this.note(job);
 			// The same number again is the same message to T3 Code.
@@ -118,5 +128,22 @@ export class Writer {
 			this.log('T3 Code did not take words from Wabi:', error.message);
 			return no(reason(error.message));
 		}
+	}
+	/** The answers to a question of the chat. T3 Code takes them once: a question that was answered is gone. */
+	async answer(job, place, left, no) {
+		const { form: requestId, answers } = job.answer, ask = (more) => within(this.t3.tool('t3_pending_request', { ...place, ...more }), left());
+		if (!(await ask({ action: 'list' })).requestIds.includes(requestId)) return no('gone');
+		const { questions } = await ask({ action: 'read', requestId });
+		if (questions.some(exact)) return no('only_t3');
+		const of = ({ id }) => answers[id] ?? [];
+		if (questions.some((question) => !of(question).length && question.required !== false)) return no('gone'); // Not the questions that were shown.
+		if (questions.some((question) => !question.options?.length && of(question).some((text) => bare(text.trim())))) return no('bare');
+		if (Date.now() > job.until) return no('late');
+		job.tried = true; job.far = !!place.environmentId;
+		this.note(job);
+		await ask({ action: 'respond', requestId, answers: Object.fromEntries(questions.filter((question) => of(question).length).map((question) => [question.id, `${of(question).join(', ')} ${stamp(job.by, job.number)}`])) });
+		this.note(job, 'answered');
+		this.end(job, 'sent');
+		return true;
 	}
 }

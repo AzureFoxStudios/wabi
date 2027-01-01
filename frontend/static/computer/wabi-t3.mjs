@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { asObject, chooseDispatch, Desk, effortIn, effortNow, effortOf, limitsText, noOrders, readLimits, setEffort, webLink, withEffort } from './dispatch.mjs';
 import { asked, chooseShown, everyChat, newestFirst, RUNNING, Shown, shows, written } from './chats.mjs';
+import { bare, exact } from './words.mjs';
 
 const FILE = process.env.WABI_T3_STATE || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wabi-t3', 'state.json');
 const SHOWN = new Shown(join(dirname(FILE), 'shown.json'));
@@ -171,10 +172,6 @@ export function pick({ options = [], multiSelect }, text) {
 /** T3 Code does not tell the AI that an answer came through its tools. So the answer says it: some things need the person in T3 Code itself. */
 const FROM_WABI = '(answered in Wabi, not in T3 Code)';
 const marked = (answers) => Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, `${[answer].flat().join(', ')} ${FROM_WABI}`]));
-/** One that takes only its own options word for word has no room for that. */
-const exact = ({ allowCustomAnswer, options = [] }) => allowCustomAnswer === false || options.some((option) => option.value !== undefined && option.value !== option.label);
-/** A field for a number, a date or an address takes nothing beside it, and T3 Code does not say which ones are. */
-const bare = (text) => /^([\d\s.,:/TZE+-]*\d[\d\s.,:/TZE+-]*|true|false|[^\s@]+@[^\s@]+|[a-z][a-z\d+.-]*:\/\/\S+)$/i.test(text);
 const plain = (title) => title.replace(/[[\]\\\n]/g, ' ');
 /** T3 Code's word "waiting" is about work in the background, not about the person. */
 const doing = (thread) => thread.waitingForInput || thread.pendingRequestCount ? 'waits for you' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'waits for something in the background' : thread.status === 'failed' ? 'ended with an error' : 'finished';
