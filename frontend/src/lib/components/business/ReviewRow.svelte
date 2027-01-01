@@ -3,6 +3,8 @@
 	and what each person or AI said. An AI's approval reads as advice, never as approved.
 -->
 <script lang="ts">
+	import { thing } from '$lib/context-menu/thing';
+	import { pictureThing, uploadThing } from '$lib/context-menu/pictureThing';
 	import { _, dateLocale } from '$lib/i18n';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { openUploadAndTell } from '$lib/openUpload';
@@ -59,13 +61,13 @@
 	<p class="meta">{$_('pflow.rv_asked_by', { values: { name: who(row.askedByUserId, row.askedByAi), date: day(row.createdAtMicros) } })}{#if row.taskId}{' · '}<button type="button" class="link" onclick={() => onOpenCard(row.taskId!)}>{$_('pflow.open_card')}</button>{/if}</p>
 	{#if row.summary}<p class="text">{row.summary}</p>{/if}
 	{#if pair}<div class="pair"><LoreImageCompare before={mediaUrl(pair.before.link)} after={mediaUrl(pair.after.link)} /></div>{/if}
-	{#if pictures.length}<div class="pictures">{#each pictures as item}<button type="button" aria-label={roleName(item)} onclick={() => void openUploadAndTell(mediaUrl(item.link), { name: item.label })}><img src={mediaUrl(item.link)} alt={roleName(item)} loading="lazy" /></button>{/each}</div>{/if}
+	{#if pictures.length}<div class="pictures">{#each pictures as item}<button type="button" use:thing={pictureThing({ title: item.label || roleName(item), url: item.link, open: () => void openUploadAndTell(mediaUrl(item.link), { name: item.label }) })} aria-label={roleName(item)} onclick={() => void openUploadAndTell(mediaUrl(item.link), { name: item.label })}><img src={mediaUrl(item.link)} alt={roleName(item)} loading="lazy" /></button>{/each}</div>{/if}
 	{#if others.length}
 		<ul class="items">
 			{#each others as item}
 				<li>
 					{#if item.lore}<LoreChatCitation path={item.lore.path} startLine={item.lore.startLine ?? undefined} endLine={item.lore.endLine ?? undefined} {channelId} />{#if item.lore.revision}<span class="meta">{$_('pflow.rv_revision', { values: { revision: item.lore.revision } })}</span>{/if}
-					{:else if item.link.startsWith('/uploads/')}<button type="button" class="link" onclick={() => void openUploadAndTell(mediaUrl(item.link), { name: item.label })}><Icon name="file" size={14} />{roleName(item)}</button>
+					{:else if item.link.startsWith('/uploads/')}<button type="button" class="link" use:thing={uploadThing(item.label || roleName(item), item.link)} onclick={() => void openUploadAndTell(mediaUrl(item.link), { name: item.label })}><Icon name="file" size={14} />{roleName(item)}</button>
 					{:else}<a href={item.link} target="_blank" rel="noopener noreferrer">{roleName(item)}<Icon name="externalLink" size={12} /></a>{/if}
 				</li>
 			{/each}

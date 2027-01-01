@@ -43,6 +43,8 @@
 		tasksByLane,
 		type BoardFilters,
 		type BoardSummary,
+		plannerOpenRequest,
+		takePlannerOpenRequest,
 		type SummaryFilter
 	} from '$lib/business/plannerBoard';
 	import { confirmAction } from '$lib/confirm';
@@ -53,6 +55,7 @@
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
+	import { askDeleteTask } from '$lib/business/plannerThings';
 	import KanbanBoardColumns from './KanbanBoardColumns.svelte';
 	import KanbanColumnManagement from './KanbanColumnManagement.svelte';
 	import KanbanTaskModal, { type TaskField } from './KanbanTaskModal.svelte';
@@ -123,9 +126,14 @@
 		// Shared one-shot directory fetch (also used by calendar/TaskPanel).
 		ensurePlannerDirectory();
 		void tick().then(updateScrollHints);
+		const stopOpening = plannerOpenRequest.subscribe((request) => {
+			const asked = request && takePlannerOpenRequest('task');
+			const todo = asked && $todos.find((item) => item.id === asked.id);
+			if (todo) openEditModal(todo);
+		});
 		const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => updateScrollHints());
 		if (observer && kanbanBoard) observer.observe(kanbanBoard);
-		return () => observer?.disconnect();
+		return () => { stopOpening(); observer?.disconnect(); };
 	});
 
 	// Mirror the shared directory into the assignee picker's legacy shape.
@@ -565,13 +573,7 @@
 	}
 
 	async function handleDelete(todo: Todo) {
-		const confirmed = await confirmAction({
-			title: $_('kan.del_task_title'),
-			body: $_('kan.del_task_body', { values: { title: todo.title } }),
-			confirm: $_('planner.delete_task'),
-			danger: true
-		});
-		if (!confirmed) return;
+		if (!await askDeleteTask(todo)) return;
 		const opener = dialogOpener?.isConnected ? dialogOpener : dialogOpener?.id ? document.getElementById(dialogOpener.id) : null;
 		const next = focusAfterRemoving(opener);
 		deleteTodo(todo.id);
@@ -774,6 +776,7 @@
 			{handleCardClick}
 			{moveTodo}
 			openTaskField={openEditModal}
+			removeCard={(todo) => ({ label: $_('planner.delete_task'), asks: 'itself', run: () => handleDelete(todo) })}
 			onHideColumn={hideColumn}
 			onEditColumns={openColumnEditor}
 		/>

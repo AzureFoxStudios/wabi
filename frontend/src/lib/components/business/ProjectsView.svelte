@@ -15,6 +15,7 @@
 	import { deleteProjectWords } from '$lib/business/plannerProjects';
 	import { onMount } from 'svelte';
 	import { confirmAction } from '$lib/confirm';
+	import { projectThing } from '$lib/business/plannerThings';
 	import ProjectDetail from './ProjectDetail.svelte';
 	import ProjectInventory from './ProjectInventory.svelte';
 	import ProjectModal from './ProjectModal.svelte';
@@ -83,6 +84,11 @@
 		} catch {
 			// Storage blocked: the open project is remembered for this visit only.
 		}
+	}
+	// One changed elsewhere shows as it is now, and "Edit" starts from that.
+	$: if (selectedProject) {
+		const now = $projects.find((p) => p.id === selectedProject?.id);
+		if (now && now !== selectedProject) selectedProject = now;
 	}
 	// A project deleted elsewhere (another tab, an import) closes its page.
 	$: if (selectedProject && !$projects.some((p) => p.id === selectedProject?.id)) backToProjects();
@@ -173,6 +179,15 @@
 		if (selectedProject?.id === project.id) backToProjects();
 	}
 
+	const projectMenu = (project: Project) => projectThing(project, {
+		open: () => (selectedProject = project),
+		...(isReadOnly ? {} : {
+			edit: () => openProjectModal(project),
+			addSub: () => openProjectModal(undefined, project.id),
+			remove: () => handleDeleteProject(project)
+		})
+	});
+
 	function backToProjects() {
 		selectedProject = null;
 		showProjectTree = false;
@@ -251,7 +266,7 @@
 
 <div class="projects" class:projects--embedded={embedded} class:projects--tree={Boolean(selectedProject && showProjectTree)}>
 	{#if selectedProject && showProjectTree}
-		<ProjectSidebar bind:selectedProject bind:expandedProjects onOpenProjectModal={openProjectModal} />
+		<ProjectSidebar {projectMenu} bind:selectedProject bind:expandedProjects onOpenProjectModal={openProjectModal} />
 	{/if}
 	<main class="projects-main">
 		{#if selectedProject}
@@ -261,13 +276,14 @@
 				onSelectProject={(project) => (selectedProject = project)}
 				onOpenProjectModal={openProjectModal}
 				onDeleteProject={handleDeleteProject}
+				{projectMenu}
 				onOpenSprintModal={openSprintModal}
 				onBack={backToProjects}
 				treeOpen={showProjectTree}
 				onToggleTree={() => (showProjectTree = !showProjectTree)}
 			/>
 		{:else}
-			<ProjectInventory onSelect={(project) => (selectedProject = project)} onCreate={() => openProjectModal()} {isReadOnly} />
+			<ProjectInventory {projectMenu} onSelect={(project) => (selectedProject = project)} onCreate={() => openProjectModal()} {isReadOnly} />
 		{/if}
 	</main>
 </div>
