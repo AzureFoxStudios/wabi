@@ -365,7 +365,7 @@ function isInTauri(): boolean {
 export function serverOfNewTab(): string | null {
 	if (!browser) return null;
 	try {
-		const kept = localStorage.getItem(PERSISTED_REMEMBER_KEY) === 'true' && normalizeServerUrl(localStorage.getItem(PERSISTED_URL_KEY));
+		const kept = normalizeServerUrl(serverForNewWindows() ?? '');
 		if (kept) return kept;
 	} catch { /* then nothing is remembered */ }
 	return unchosenServer().url;

@@ -16,7 +16,7 @@ mock.module('./authSession', () => ({
   getAuthToken: () => token, getStoredDbUserId: () => account, getStoredUsername: () => account,
   authSessionGeneration: () => generation, onAuthSessionCleared: () => () => {}
 }));
-mock.module('./serverUrl', () => ({ getServerUrl: () => server }));
+mock.module('./serverUrl', () => ({ getServerUrl: () => server, resolveServerUrl: () => ({ url: server }) }));
 mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...parts: string[]) => parts.join('|') }));
 mock.module('./toast', () => ({ showToast: () => {} }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));

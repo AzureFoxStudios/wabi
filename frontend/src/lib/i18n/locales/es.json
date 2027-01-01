@@ -191,7 +191,7 @@
     "auto_keys": "Actualizar las claves de cifrado automáticamente",
     "auto_keys_hint": "Cuando cambian los dispositivos de alguien, una conversación con cifrado experimental necesita una clave nueva. Activado: Wabi acepta los dispositivos que indica el servidor y actualiza la clave sin preguntar. Desactivado: el envío se detiene hasta que elijas «Confiar en los dispositivos y actualizar claves».",
     "readable_default": "Iniciar conversaciones nuevas legibles por el servidor",
-    "readable_default_hint": "Activado: un MD o grupo nuevo no espera al cifrado. Tus mensajes se envían legibles por el servidor, así que su operador puede leerlos, y la conversación dice «Legible por el servidor por tu elección». Los demás miembros eligen por su cuenta. Las conversaciones que ya usan cifrado experimental no cambian."
+    "readable_default_hint": "Solo para esta cuenta en este servidor. Activado: un MD o grupo nuevo no espera al cifrado. Tus mensajes se envían legibles por el servidor, así que su operador puede leerlos, y la conversación dice «Legible por el servidor por tu elección». Los demás miembros eligen por su cuenta. Las conversaciones que ya usan cifrado experimental no cambian."
   },
   "login": {
     "tabs": {
