@@ -29,7 +29,7 @@ pub const TRIGGER_MAX_AGE_MICROS: i64 = 15 * 60 * 1_000_000;
 /// as no pause between their own messages is longer than this.
 pub const FOLLOW_UP_MICROS: i64 = 5 * 60 * 1_000_000;
 /// How far back in a room a follow-up looks for its call.
-pub const FOLLOW_UP_LOOKBACK: u64 = 100;
+pub const FOLLOW_UP_LOOKBACK: usize = 100;
 /// Rotate the audit log when it grows past this size.
 pub const AUDIT_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// Most audit entries returned by one read.

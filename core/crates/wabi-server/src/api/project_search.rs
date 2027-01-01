@@ -409,7 +409,7 @@ async fn messages_in(state: &AppState, talk: &mut Talk<'_>, most: usize, hunt: &
     let mut left = most.min(hunt.messages_left);
     while left > 0 {
         let cursor = talk.before.as_deref().map_or(MessagePageCursor::Latest, MessagePageCursor::Before);
-        let (page, more) = match state.wdb.list_messages_page(&room.channel_id, cursor, PAGE.min(left)).await {
+        let (page, more) = match state.wdb.list_messages_within(&room.channel_id, cursor, PAGE.min(left), crate::adapter::PAGE_BYTES).await {
             // The message to read on from was removed for good meanwhile.
             Err(wabidb::error::WabiError::Validation { .. }) => {
                 hunt.stopped_early = true;

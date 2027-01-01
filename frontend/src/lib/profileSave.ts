@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { connected, currentUser, getSocket } from './socket';
 import { isCurrentUserProfile } from './profileIdentity';
+import { limitRefusalText } from './limitRefusal';
 
 export interface ProfileSaveSocket {
 	connected?: boolean;
@@ -25,7 +26,7 @@ export function requestProfileSave(sock: ProfileSaveSocket, patch: Record<string
 		};
 		const onFailed = (payload: any) => {
 			if (payload?.profileRequestId !== requestId) return;
-			cleanup(); reject(new Error(payload.reason || payload.message || 'The server could not save your profile.'));
+			cleanup(); reject(new Error(limitRefusalText(payload) || payload.reason || payload.message || 'The server could not save your profile.'));
 		};
 		const onDisconnected = () => { cleanup(); reject(new Error('Disconnected before the save was confirmed. Reconnect and check your profile before retrying.')); };
 		const timer = setTimeout(() => { cleanup(); reject(new Error('The save could not be confirmed. Check your profile after reconnecting before retrying.')); }, timeoutMs);

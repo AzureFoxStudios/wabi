@@ -127,7 +127,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone();
                 move |socket: SocketRef, Data(channel_id): Data<String>| {
                     let s = s.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "join-channel", &channel_id), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_join_channel(socket, channel_id, s).await })
+                    scoped_socket_event(Event::new(Kind::History, "join-channel", &channel_id), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_join_channel(socket, channel_id, s).await })
                 }
             });
 

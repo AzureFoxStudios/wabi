@@ -848,6 +848,7 @@ async fn store_bot_post(
         // does: a DM deleted at this moment is deleted after they were, not between.
         let turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         require_still_welcome(&state, &auth, &req.channel_id, member).await?;
+        crate::writing_limits::admit_message(&state, auth.user_id, req.content.len()).await?;
         Ok::<_, AppError>((admitted, turn, files))
     };
     let (Admitted { credential, retention: retention_guard, place, flag }, turn, (held_files, files)) = match admitted.await {
@@ -1301,16 +1302,15 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
         return Ok(Ok((limits, Floor::unknown(), members_call_owners)));
     }
     let posts_so_far = state.bot_conversations.posts_so_far(&channel.channel_id);
-    let messages = state.wdb.list_messages_typed(&channel.channel_id, READ as u64).await?;
+    let messages = state.wdb.latest_messages(&channel.channel_id, READ, |message| (message.author_user_id, message.created_at_micros)).await?;
     let (mut people, mut bots) = (HashSet::new(), HashSet::new());
-    for author in messages.iter().map(|message| message.author_user_id).collect::<HashSet<_>>() {
+    for author in messages.iter().map(|(author, _)| *author).collect::<HashSet<_>>() {
         if state.bot_registry.is_bot(author).await {
             bots.insert(author);
         } else if state.wdb.get_user(author).await?.is_some_and(|user| !crate::guest_departure::is_guest_row(&user)) {
             people.insert(author);
         }
     }
-    let messages: Vec<_> = messages.iter().map(|message| (message.author_user_id, message.created_at_micros)).collect();
     Ok(Ok((limits, crate::bot_conversation::floor(posts_so_far, &messages, READ, &people, &bots), members_call_owners)))
 }
 
@@ -1431,7 +1431,7 @@ async fn require_trigger<'a>(
         if by_bot {
             return refuse("The trigger message does not @-mention this bot");
         }
-        let mut said = state.wdb.list_messages_typed(channel_id, crate::bot_policy::FOLLOW_UP_LOOKBACK).await?;
+        let mut said = state.wdb.latest_messages(channel_id, crate::bot_policy::FOLLOW_UP_LOOKBACK, |message| wabidb::domain::Message { files: Vec::new(), ..message }).await?;
         // Messages of one moment keep the order they were stored in.
         said.sort_by_key(|message| std::cmp::Reverse((message.created_at_micros, message.commit_seq)));
         let said = said

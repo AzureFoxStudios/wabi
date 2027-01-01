@@ -327,12 +327,28 @@ pub(super) async fn require_edit_participation(
 pub(super) fn meta(row: &WorkspaceRecord, artifact: &Artifact, role: Role) -> Value {
     json!({"id":artifact.id,"kind":artifact.kind,"format":artifact.format,"title":artifact.title,"mode":artifact.mode,"generation":artifact.generation,"accessRevision":artifact.access_revision,"sequence":artifact.sequence,"revision":row.revision,"ownerUserId":artifact.owner_user_id,"role":role,"grants":if role==Role::Owner{Some(&artifact.grants)}else{None},"channelId":artifact.channel_id,"channelRole":artifact.channel_role,"updatedAt":artifact.updated_at,"protectedRanges":artifact.protected_ranges,"reviewDelete":true})
 }
+/// What a file takes when it is stored whole, roughly.
+fn stored_bytes(artifact: &Artifact) -> usize {
+    let reviews = artifact.reviews.iter().map(|review| {
+        500 + review.body.len() + [&review.anchor, &review.proposal].into_iter().flatten().map(String::len).sum::<usize>()
+    });
+    1_000 + artifact.checkpoint.len() + artifact.updates.iter().map(String::len).sum::<usize>() + reviews.sum::<usize>()
+}
 pub(super) async fn save(
     state: &WorkspaceState,
     row: &WorkspaceRecord,
     artifact: &Artifact,
     user: u64,
 ) -> Result<WorkspaceRecord> {
+    crate::writing_limits::admit_whole_document(&state.app, user as i64, stored_bytes(artifact)).await?;
+    store(state, row, artifact, user).await
+}
+/// `save` for less than there was: fewer people or rights, more locked cells, a comment that is done.
+async fn save_less(state: &WorkspaceState, row: &WorkspaceRecord, artifact: &Artifact, user: u64) -> Result<WorkspaceRecord> {
+    crate::writing_limits::admit_taking_back(&state.app, user as i64, stored_bytes(artifact)).await?;
+    store(state, row, artifact, user).await
+}
+async fn store(state: &WorkspaceState, row: &WorkspaceRecord, artifact: &Artifact, user: u64) -> Result<WorkspaceRecord> {
     state
         .app
         .wdb
@@ -497,8 +513,8 @@ async fn sync_artifact(
     if result.changed&&payload.update.is_some(){
         artifact.sequence=artifact.sequence.checked_add(1).ok_or_else(||bad("Sequence exhausted"))?;artifact.updated_at=now();artifact.title=result.title;
         let update=payload.update.unwrap();
-        crate::writing_limits::admit_document(&state.app,auth.user_id,update.len()).await?;
         if !result.anew&&fits_behind(&artifact,&update){
+            crate::writing_limits::admit_document(&state.app,auth.user_id,update.len()).await?;
             row=state.app.wdb.workspace_append(auth.user_id as u64,WorkspaceDelta{key:row.key.clone(),expected_revision:row.revision,update:update.clone(),title:artifact.title.clone(),sequence:artifact.sequence,updated_at:artifact.updated_at}).await?;artifact.updates.push(update);
         }else{artifact.checkpoint=result.snapshot;artifact.updates.clear();row=save(&state,&row,&artifact,auth.user_id as u64).await?;tell_lost(&artifact,result.lost);}
     }
@@ -533,8 +549,10 @@ async fn set_access(
     if payload.grants.len()>100||payload.grants.values().any(|role|*role==Role::Owner)||payload.channel_role==Role::Owner||!["live","snapshot"].contains(&payload.mode.as_str()){return Err(bad("Invalid sharing options"));}
     for user in payload.grants.keys(){if !state.app.wdb.get_user(*user).await?.is_some_and(|recipient|recipient.is_active&&!recipient.password_hash.is_empty()){return Err(bad("Recipient must be a registered account"));}}
     if let Some(channel)=&payload.channel_id{channel_access::require_contribution(&state.app,auth.user_id,auth.is_bot,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext artifacts cannot be attached to encrypted/private conversations; use explicit account sharing"));}}
+    let less=payload.mode==artifact.mode&&payload.grants.iter().all(|(user,role)|artifact.grants.get(user).is_some_and(|before|role<=before))
+        &&(payload.channel_id.is_none()||payload.channel_id==artifact.channel_id&&payload.channel_role<=artifact.channel_role);
     if artifact.mode!=payload.mode{artifact.generation+=1;}artifact.mode=payload.mode;artifact.access_revision+=1;artifact.grants=payload.grants;artifact.channel_id=payload.channel_id;artifact.channel_role=payload.channel_role;artifact.updated_at=now();
-    let row=save(&state,&row,&artifact,auth.user_id as u64).await?;Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner)})))
+    let row=if less{save_less(&state,&row,&artifact,auth.user_id as u64).await?}else{save(&state,&row,&artifact,auth.user_id as u64).await?};Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner)})))
 
     }).await
 }
@@ -573,6 +591,7 @@ async fn set_protection(
             }
             let copy = artifact.clone();
             let ranges = payload.ranges;
+            let more_locked = artifact.protected_ranges.iter().all(|range| ranges.contains(range));
             artifact.protected_ranges = tokio::task::spawn_blocking(move || {
                 let document = crdt::load(&copy)?;
                 sheet_rules::validate_ranges(&crdt::data(&document)?, &ranges)?;
@@ -581,7 +600,11 @@ async fn set_protection(
             .await
             .map_err(|_| bad("Invalid protection request"))??;
             artifact.updated_at = now();
-            let row = save(&state, &row, &artifact, auth.user_id as u64).await?;
+            let row = if more_locked {
+                save_less(&state, &row, &artifact, auth.user_id as u64).await?
+            } else {
+                save(&state, &row, &artifact, auth.user_id as u64).await?
+            };
             Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner)})))
         })
         .await
@@ -660,6 +683,7 @@ async fn review(
                 }
             }
             let mut lost = 0;
+            let done = ["resolve", "reject", "delete"].contains(&payload.action.as_str());
             if payload.action == "add" {
                 if let Some(previous) = artifact
                     .reviews
@@ -728,6 +752,8 @@ async fn review(
                 } else {
                     None
                 };
+                let bytes = [Some(&body), anchor.as_ref(), payload.proposal.as_ref()].into_iter().flatten().map(String::len).sum();
+                crate::writing_limits::admit_document(&state.app, auth.user_id, bytes).await?;
                 artifact.reviews.push(Review {
                     id: payload.id,
                     author_user_id: auth.user_id as u64,
@@ -810,7 +836,11 @@ async fn review(
                 }
             }
             artifact.updated_at = now();
-            let row = save(&state, &row, &artifact, auth.user_id as u64).await?;
+            let row = if done {
+                save_less(&state, &row, &artifact, auth.user_id as u64).await?
+            } else {
+                save(&state, &row, &artifact, auth.user_id as u64).await?
+            };
             tell_lost(&artifact, lost);
             Ok(Json(
                 json!({"meta":meta(&row,&artifact,rights),"reviews":artifact.reviews}),
