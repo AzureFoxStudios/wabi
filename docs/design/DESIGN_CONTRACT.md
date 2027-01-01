@@ -694,7 +694,7 @@ Office tools are an **integration candidate, not a deployed feature**. Every ent
 
 | Word (as rendered) | Component | Where | `title` / tooltip (verbatim) |
 |---|---|---|---|
-| `PREVIEW` | `.w-tag--mat` | Folio after the Office group (once); office editor crumb; Documents/Sheets/Present library titles; More menu and palette rows ("preview" hint in lowercase mono inside menus); phone Workspaces sheet group "OFFICE · PREVIEW"; gate kicker | "Integration candidate, not a deployed feature" |
+| `PREVIEW` | `.w-tag--mat` | Folio after the Office group (once); office editor crumb; Documents/Sheets/Present library titles; More menu and palette rows ("preview" hint in lowercase mono inside menus); phone Workspaces sheet group "OFFICE · PREVIEW"; gate kicker | "Still a preview: something may change or go wrong" |
 | `OPTIONAL ADD-ON · PREVIEW` | kicker | Sheets/Present gate; Settings › Add-ons rows | same |
 | `EXPERIMENTAL` | `.w-tag--mat` | Volunteer boost card; experimental call transports if exposed | "Experimental: not a production guarantee" |
 | "off on this device" | menu/palette hint (`--w-t-micro`) | Sheets/Present when the add-on is off | — |
