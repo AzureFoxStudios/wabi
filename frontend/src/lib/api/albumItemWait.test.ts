@@ -7,23 +7,27 @@ let server = 'https://a.test';
 let account = 1;
 let sent: string[] = [];
 let status = 429;
+/** An answer begins and never ends, unless somebody stops it. */
+let hangs = false;
 mock.module('./utils', () => ({
 	getApiBase: () => server,
 	safeJsonParse: (response: Response) => response.json(),
-	fetchWithTimeout: async (url: string, options: { headers: Record<string, string> }) => {
-		sent.push(`${url} ${options.headers.Authorization}`);
+	fetchWithTimeout: async (url: string, { headers, signal }: { headers: Record<string, string>; signal?: AbortSignal }) => {
+		sent.push(`${url} ${headers.Authorization}`);
+		if (hangs) return new Response(new ReadableStream({ start: (way) => signal?.addEventListener('abort', () => way.error(signal.reason)) }));
 		return Response.json({ item: { id: 'item_1' }, album: { id: 5 }, items: [] }, { status });
 	}
 }));
 mock.module('./channelAccess', () => ({ fetchChannel: async () => Response.json({}) }));
-mock.module('../authSession', () => ({ getStoredDbUserId: () => account }));
-const { addMediaAlbumItem, deleteMediaAlbumItem, listMediaAlbumItems, setMediaAlbumItemSpoiler, setMediaAlbumItemWords } = await import('./albums');
+// The key of this window says whose it is. The number the browser keeps is that of whoever signed in last, in any window.
+mock.module('../authSession', () => ({ getAuthToken: () => `key.${btoa(JSON.stringify({ sub: String(account) }))}.end`, getStoredDbUserId: () => sent.length }));
+const { addMediaAlbumItem, albumAnswer, deleteMediaAlbumItem, listMediaAlbumItems, setMediaAlbumItemSpoiler, setMediaAlbumItemWords } = await import('./albums');
 const picture = { attachmentUrl: '/uploads/private.png', attachmentName: 'private.png' };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const outcome = (work: Promise<unknown>) => work.then(() => 'added', (error: Error) => error.message);
 
 describe('waiting to add a picture to an album', () => {
-	beforeEach(() => { server = 'https://a.test'; account = 1; sent = []; status = 429; });
+	beforeEach(() => { server = 'https://a.test'; account = 1; sent = []; status = 429; hangs = false; });
 
 	test('goes on when the server has time', async () => {
 		const work = outcome(addMediaAlbumItem('A', 5, picture));
@@ -57,6 +61,19 @@ describe('waiting to add a picture to an album', () => {
 		expect(await waiting).toEqual(['added', 'added', 'added', 'added']);
 		expect(await left).toEqual(Array(4).fill('Upload context changed'));
 		expect(sent).toHaveLength(12);
+	});
+
+	test('an answer that begins and never ends is not waited for without an end, and Stop ends a question at once', async () => {
+		const before = { ...albumAnswer };
+		hangs = true;
+		Object.assign(albumAnswer, { within: 20, listWithin: 20 });
+		expect(await Promise.all([addMediaAlbumItem('A', 5, picture), listMediaAlbumItems('A', 5)].map(outcome))).toEqual(['Failed to add media album item', 'Failed to list media album items']);
+		Object.assign(albumAnswer, before);
+		const stop = new AbortController();
+		const work = outcome(listMediaAlbumItems('A', 5, 500, { signal: stop.signal }));
+		await pause(20);
+		stop.abort();
+		expect(await work).toBe('Failed to list media album items');
 	});
 
 	test('Stop ends it at once', async () => {

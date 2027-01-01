@@ -355,6 +355,11 @@ async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::RwLockWrit
         if let Some(ms) = timer { timers.insert(channel_id.to_string(), ms); }
         else { timers.remove(channel_id); }
     }
+    // What was said live ends with it, and a room that becomes live begins with nothing. No message
+    // is being written now: each holds the lock the caller has here. What the room keeps is stored.
+    if (previous_label == "live") != (label == "live") {
+        state.session_messages.write().await.remove(channel_id);
+    }
     let fast = crate::api::retention_policy::epochs(&state.config.data_dir, channel_id)?
         .is_some_and(|epochs| epochs.iter().any(|epoch| crate::api::retention_policy::timed_ms(&epoch.label)
             .is_some_and(|ms| ms > 0 && ms <= 60_000)));
@@ -989,11 +994,12 @@ async fn list_channel_reactions(
 ) -> Result<Json<Vec<serde_json::Value>>> {
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
-    let mut messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
-    messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+    let messages = state.wdb.latest_messages(&channel_id, 100, |message| {
+        (!crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)).then_some(message.message_id)
+    }).await?;
     let mut all_reactions = Vec::new();
-    for msg in &messages {
-        for r in state.wdb.list_reactions(&msg.message_id).await? { all_reactions.push(serde_json::json!(r)); }
+    for message_id in messages.iter().flatten() {
+        for r in state.wdb.list_reactions(message_id).await? { all_reactions.push(serde_json::json!(r)); }
     }
     Ok(Json(all_reactions))
 }

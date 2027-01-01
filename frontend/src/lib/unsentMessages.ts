@@ -37,9 +37,10 @@ import { isPrivateConversationType } from './privacy/privacyState';
 import { _ } from './i18n';
 import { keepsMessages } from './retentionDisplay';
 import { refusalReason, sendRefusalText } from './limitRefusal';
+import { keepsNoFiles } from './writeElsewhere';
 import { _editsElsewhere, _editsGoOn, _editsInOtherWords, _editsWait, _editsWithoutRoom, _openEditsWait, _readEdits, _repaintEdits, _roomsWithEdits, _wentAs, _withoutItsEdit } from './messageEdits';
 import {
-	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenEarlierWaits, whenUnanswered, _accepted, _askedToDelete, _howKept, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
+	carriesFiles, channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenEarlierWaits, whenUnanswered, _accepted, _askedToDelete, _howKept, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
 
 /** How long is waited for what, in milliseconds. */
@@ -73,9 +74,9 @@ const isUndecided = (action: QueuedAction): boolean => action.status === 'pendin
 /** This tab sent it a moment ago and still waits for the answer, or is just putting it right or sending it once more. */
 const isUnderWay = (key: { channelId: string; clientMessageId?: string }): boolean =>
 	[mending, goingAgain].some((ids) => ids.has(key.clientMessageId ?? '')) || messageDeliveries.has(getSocket() ?? {}, key as MessageReceiptKey);
-/** Somebody deleted a message, and this line has not been asked to. `here`: as in `read`. What another tab asks a server for, it has just asked for. */
-const waitsToDelete = (action: QueuedAction, here: boolean): boolean => isKeptDelete(action) && action.status === 'pending' &&
-	action.authority?.realm === groupMembership.realm() && (here || action.attemptedAt === undefined) &&
+/** Somebody deleted a message, and this line has not been asked to. Or a whole chat, and that has not left yet. `here`: as in `read`. What another tab asks a server for, it has just asked for. */
+const waitsToDelete = (action: QueuedAction, here: boolean): boolean => action.status === 'pending' && action.authority?.realm === groupMembership.realm() &&
+	(action.attemptedAt === undefined ? isKeptDelete(action) || action.type === 'delete-dm' : here && isKeptDelete(action)) &&
 	!_askedToDelete(getSocket() ?? {}, (action.payload as DeletePayload).messageId);
 
 // ---------------------------------------------------------------- the queue, and the rows that show it
@@ -232,15 +233,19 @@ export const _wentAgain = (sock: object, clientMessageId: string): boolean => re
 /** How it is now, from the list of rooms. */
 export const _roomKeeps = (channelId: string): boolean => keepsMessages(get(channels).find((channel) => channel.id === channelId));
 
+/** The room was set to Live since, and no file goes there. */
+export const _filesStay = (payload: MessagePayload): boolean => carriesFiles(payload) && keepsNoFiles(payload.channelId);
+
 /**
  * Sent, and no answer came: it goes again by itself, once over each line, to a server that posts it only once
- * (`mayGoAgain`). Not into a group that changed since, and no open words into a conversation that is sealed by now.
+ * (`mayGoAgain`). Not into a group that changed since, no open words into a conversation that is sealed by now, and
+ * no file into a live room.
  */
 export function _goesAgain(action: QueuedAction): boolean {
 	const sock = getSocket();
 	const { channelId, clientMessageId, text } = of(action);
 	return sock !== null && action.status === 'pending' && !isUnderWay(of(action)) && !_wentAgain(sock, clientMessageId) &&
-		groupQueueDecision(action, groupMembership) === 'send' && wayOf(channelId, text) !== 'seal' && mayGoAgain(sock, action, _roomKeeps(channelId));
+		groupQueueDecision(action, groupMembership) === 'send' && wayOf(channelId, text) !== 'seal' && !_filesStay(of(action)) && mayGoAgain(sock, action, _roomKeeps(channelId));
 }
 const goesAgain = ({ channelId, clientMessageId }: MessageReceiptKey): boolean =>
 	keptIn(channelId).some((action) => of(action).clientMessageId === clientMessageId && _goesAgain(action));
@@ -529,6 +534,7 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	if (result?.ok === false) {
 		if (result.reason === 'files_stay') return { stays: 'e2ee_attachment_invalid' };
 		if (result.reason === 'group_changed') return { stays: 'group_changed' };
+		if (result.reason === 'live') return { stays: 'live_no_files' };
 	} else if (result) return {};
 	// The line went in the middle of it, or nobody said how the conversation stands.
 	return (lineWent() || wayOf(channelId, wire) === 'ask') && await waitsAgain() ? { waits: true } : { stays: reason };

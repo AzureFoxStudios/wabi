@@ -74,25 +74,29 @@ export function pickDirectFiles(person: User, at: PickedAt): void {
 	const transport = import('./p2pFileTransfer');
 	transport.catch(() => {});
 	const { input } = at;
+	const scope = get(expressionScope);
 	// The same file can be picked twice in a row.
 	input.value = '';
 	input.onchange = () => {
 		const files = [...(input.files ?? [])];
-		if (files.length) void sendStraight(transport, person, files, at);
+		if (files.length) void sendStraight(transport, person, files, at, scope);
 	};
 	input.click();
 }
 
-/** When nothing can go straight from here, they can be uploaded instead. */
-export async function sendStraight(transport: Promise<Transport>, person: User, files: File[], at: PickedAt): Promise<void> {
+/** When nothing can go straight from here, they can be uploaded instead. `scope`: who picked them, and on which server. For anybody else nothing happens. */
+export async function sendStraight(transport: Promise<Transport>, person: User, files: File[], at: PickedAt, scope = get(expressionScope)): Promise<void> {
+	const theirs = () => scope === get(expressionScope);
 	try {
 		const { sendFileP2P } = await transport;
+		if (!theirs()) return;
 		const nameless = !serverReads(at);
 		for (const file of files) void sendFileP2P({ id: getUserIdentityKey(person), name: person.username }, file, { nameless });
 		transfersTab.set('outgoing');
 		openRightPanel('transfers');
 	} catch (error) {
 		console.warn('[P2P] Not loaded:', error);
+		if (!theirs()) return;
 		// No "Retry": what failed to load once stays that way in some browsers until the page is loaded again.
 		toast(get(_)('transfer.why_refused', { values: { name: person.username } }), { tone: 'warning', timeout: 30_000, action: get(_)('chat.compose.upload_file'), onAction: () => upload(files, at) });
 	}

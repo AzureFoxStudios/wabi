@@ -33,11 +33,12 @@ function row(person: unknown): (string | boolean | undefined)[] {
 }
 /** The message field of the chat with kai. `isConnected` is false once another chat has taken its place. */
 const field = (files: File[] = [], isConnected = true) => ({ value: 'before', files, isConnected, onchange: null as (() => void) | null, click: mock(() => {}) });
-/** Presses the row and picks these in the file window. */
-async function pick(files: File[], privacy: PrivacyState = 'checking', isConnected = true): Promise<void> {
+/** Presses the row and picks these in the file window. `meanwhile` happens while that is open. */
+async function pick(files: File[], privacy: PrivacyState = 'checking', isConnected = true, meanwhile = () => {}): Promise<void> {
 	const input = field(files, isConnected);
 	pickDirectFiles(KAI, { input: input as never, room: 'dm-kai', privacy: () => privacy, upload: () => {} });
 	expect([input.value, input.click.mock.calls.length]).toEqual(['', 1]);
+	meanwhile();
 	input.onchange?.();
 	await import('./p2pFileTransfer');
 	await new Promise((next) => setTimeout(next, 0));
@@ -83,6 +84,13 @@ describe('a file straight to the other person of a private chat', () => {
 		await pick([file, file]);
 		expect(sent.map((what) => what.slice(0, 2))).toEqual([[{ id: 'user-2', name: 'kai' }, file], [{ id: 'user-2', name: 'kai' }, file]]);
 		expect([get(transfersTab), get(activeRightTab)]).toEqual(['outgoing', 'transfers']);
+	});
+
+	test('what one person picks is not sent by the next one who signs in, and not offered to them either', async () => {
+		await pick([file], 'checking', true, () => currentUser.set({ id: 'socket-3', dbUserId: 3, username: 'tomo' } as never));
+		expect([sent, get(activeRightTab)]).toEqual([[], 'users']);
+		await sendStraight(Promise.reject(new Error('Failed to fetch dynamically imported module')), KAI, [file], { input: field() } as never, 'mira');
+		expect(toasts.snapshot().current).toBeFalsy();
 	});
 
 	test('the name goes past the server only where it can read along anyway', async () => {

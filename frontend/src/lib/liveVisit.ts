@@ -13,6 +13,7 @@ import { _forgetPins } from './channelPins';
 import { keepOwnWords } from './composerDraftState';
 import { clearMarkdownRenderCache } from './markdown';
 import { clearAutoTranslationState } from './addons/translatorAuto';
+import { closeReaderPost } from './readerWorkspace';
 import { toast } from './toast';
 
 /** One view goes in. False when the server did not let this person in; they have been told why. */
@@ -30,6 +31,7 @@ export function goOutOf(channelId: string): boolean {
 	_beginningUnknown(channelId);
 	clearMarkdownRenderCache();
 	clearAutoTranslationState();
+	closeReaderPost(channelId);
 	// The message field goes with its view, and only then has it saved what is in it.
 	void tick().then(() => { if (!insideRoom(channelId)) keepOwnWords(channelId); });
 	return true;

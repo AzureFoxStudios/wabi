@@ -23,6 +23,7 @@ import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, knownReadable, prepareIn
 import { E2EE_OBSERVED, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { isLiveRetention } from '../../../shared/messageRetention.js';
+import { isLiveRoom } from './channelTypes';
 import { keepsMessages } from './retentionDisplay';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { byItsTime, isStoredRow, unsentLast } from './historyWindow';
@@ -198,12 +199,13 @@ export function _sameSession(): () => boolean {
  * `meanwhile`: where it is held while it is on its way. That may be a live room when nobody knows how long the
  * room keeps things (an older server does not say), so then nothing of it is written down.
  */
-export async function _howKept(channelId: string): Promise<{ notLater: 'live_offline' | 'later_off' | null; meanwhile: 'disk' | 'memory' | null }> {
+export async function _howKept(channelId: string): Promise<{ notLater: 'live_offline' | 'later_off' | null; meanwhile: 'disk' | 'memory' | null; noFiles: boolean }> {
 	const channel = await knownChannel(channelId).catch(() => undefined);
 	const off = !getScopeState('corechat')?.enabled;
 	return {
 		notLater: isLiveRetention(channel?.autoDeleteAfter) ? 'live_offline' : off ? 'later_off' : null,
-		meanwhile: off ? null : keepsMessages(channel) ? 'disk' : 'memory'
+		meanwhile: off ? null : keepsMessages(channel) ? 'disk' : 'memory',
+		noFiles: isLiveRoom(channel)
 	};
 }
 
@@ -227,8 +229,15 @@ export function markChannelAsRead(channelId: string, options: { keepDivider?: bo
 	getSocket()?.emit('mark-channel-as-read', { channelId });
 }
 
-/** A room that is gone for this person counts no more. */
-export function _forgetUnread(channelId: string): void {
+/** A room that is gone for this person counts no more, and a chat that gets its id later begins without its "new" divider. Without a room: all of them. */
+export function _forgetUnread(channelId?: string): void {
+	if (channelId === undefined) {
+		channelUnreadCounts.set({});
+		channelFirstUnread.set({});
+		unreadCount.set(0);
+		return;
+	}
+	forgetFirstUnread(channelId);
 	const { [channelId]: gone, ...rest } = get(channelUnreadCounts);
 	if (gone === undefined) return;
 	channelUnreadCounts.set(rest);
@@ -244,10 +253,14 @@ export function forgetFirstUnread(channelId: string): void {
 	});
 }
 
+/** Whether a file goes along with a message. The server keeps nothing for a GIF, or a sticker. */
+export const carriesFiles = ({ fileUrl, files }: Record<string, unknown>): boolean =>
+	Boolean(fileUrl) || (Array.isArray(files) && files.length > 0);
+
 export type SendMessageResult =
 	| { ok: true; clientMessageId: string; queuedOffline?: boolean }
 	/** `told`: the person has already been told why. */
-	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay' | 'files_old_key' | 'group_changed'; told?: boolean };
+	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay' | 'files_old_key' | 'group_changed' | 'live'; told?: boolean };
 
 /** Message fields as they may be sent and stored: plain addresses only. */
 export function _plainOutgoing(options: Record<string, unknown>, textChanged: boolean): Record<string, unknown> {
@@ -334,10 +347,15 @@ export async function sendMessage(
 			}
 		}
 	}
-	const { notLater, meanwhile } = await _howKept(channelId);
+	const { notLater, meanwhile, noFiles } = await _howKept(channelId);
 	// A stale socket must never receive a message prepared for another account or server.
 	if (!sameSession()) return { ok: false, reason: 'no_socket' };
 	if (!groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
+	// The room can have been set to Live since the files were picked, or since the message was written.
+	if (noFiles && carriesFiles(options)) {
+		tell(sendRefusalText({ code: 'live_no_files' }) ?? 'Not sent.');
+		return { ok: false, reason: 'live', told };
+	}
 	const later = notLater ? null : db;
 	const sock = getSocket();
 	const online = !waits && Boolean(sock && get(connected) && sock.connected !== false);
@@ -391,7 +409,9 @@ export async function sendMessage(
 			timestamp: _ts, deliveryState: _state, ...sent } = optimisticMessage;
 		rememberE2eeRead(optimisticMessage, wireText, sent);
 	}
-	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
+	// Whoever wrote it was told that nothing is kept here. A room that keeps its messages by now does not take it.
+	const live = notLater === 'live_offline';
+	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId, ...(live ? { live } : {}) };
 	addOwnRow(channelId, optimisticMessage);
 
 	if (later && (!online || behind)) {
@@ -435,7 +455,7 @@ export async function sendMessage(
 	try { sock!.emit('message', payload); } catch { left = false; }
 	// Written down while it is on its way, never before: a slow disk must not hold a message up.
 	const sentTo = serverKnowsRepeats(sock!) || undefined;
-	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk', group, notLater === 'live_offline') : undefined;
+	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk', group, live) : undefined;
 	noted?.catch((error) => console.warn('[queue] Could not keep what is being sent', error));
 	if (left) return { ok: true, clientMessageId };
 	messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });

@@ -8,7 +8,10 @@ const sent: unknown[][] = [];
 const entered: string[] = [];
 let opens = true;
 mock.module('./writeElsewhere', () => ({ enterToWrite: async (id: string) => { entered.push(`${id} after ${sent.length}`); return opens; }, keepsNoFiles: (id: string) => id === 'tonight' }));
-mock.module('./messageStore', () => ({ sendMessage: async (...what: unknown[]) => { sent.push(what); return { ok: true, clientMessageId: 'c' }; } }));
+mock.module('./messageStore', () => ({
+	sendMessage: async (...what: unknown[]) => { sent.push(what); return { ok: true, clientMessageId: 'c' }; },
+	carriesFiles: ({ fileUrl, files }: Partial<Message>) => Boolean(fileUrl || files?.length)
+}));
 const { forwardedContent, forwardMessage } = await import('./forwardMessage');
 const { setChatFilterSettings } = await import('./chatEnhancements');
 

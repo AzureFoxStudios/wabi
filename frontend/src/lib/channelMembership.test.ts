@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createChannelMembership, RoomNotReachedError } from './channelMembership';
+import { createChannelMembership, RoomNotReachedError, RoomRefusedError } from './channelMembership';
 import { RequestTimeoutError } from './apiRequest';
 
 const jwt = (sub: string, generation = 1) => `header.${btoa(JSON.stringify({ sub, generation }))}.signature`;
@@ -54,6 +54,9 @@ describe('channel membership ordering', () => {
 		const answer = (response: Response) => createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), fetch: async () => response });
 		for (const status of [401, 408, 429, 500, 502, 503, 504, 520]) await expect(answer(new Response('busy', { status })).ensure('ch')).rejects.toBeInstanceOf(RoomNotReachedError);
 		for (const status of [403, 404]) await expect(answer(new Response('no', { status })).ensure('ch')).rejects.not.toBeInstanceOf(RoomNotReachedError);
+		// The server says no in words of its own. Without them it is something in front of it.
+		await expect(answer(Response.json({ error: 'Conversation membership required' }, { status: 403 })).ensure('ch')).rejects.toMatchObject({ name: 'RoomRefusedError', status: 403 });
+		for (const other of [new Response('no', { status: 403 }), new Response('<html>Sign in to the Wi-Fi</html>')]) await expect(answer(other).ensure('ch')).rejects.not.toBeInstanceOf(RoomRefusedError);
 		const cut = new Response(new ReadableStream({ start: (way) => way.error(new TypeError('network error')) }));
 		await expect(answer(cut).ensure('ch')).rejects.toBeInstanceOf(TypeError);
 	});

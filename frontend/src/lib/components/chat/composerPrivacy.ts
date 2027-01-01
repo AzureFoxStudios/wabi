@@ -123,9 +123,9 @@ export function composerPrivacyInput(options: {
 export type ChannelRetentionSummary = { channelId?: string | null; retention?: string | null } | null | undefined;
 
 /**
- * Retention for the colophon's chip: what the host passed, else the masthead's summary when it
- * describes this channel, else the room's own row (a room in a side panel, or one whose summary
- * is still on its way). Null when nothing authoritative is known (no chip, never a guess).
+ * Retention for the colophon's chip: what the host passed, else the room's own row, which hears
+ * of a change at once, else the masthead's summary when it describes this channel (an older
+ * server says it only there). Null when nothing authoritative is known (no chip, never a guess).
  *
  * `mastheadSaysIt`: the masthead already shows this summary's retention on screen (the desktop
  * DM/group seal chip in ChatHeader), so the colophon does not repeat it: retention is said once
@@ -140,7 +140,7 @@ export function composerRetention(
 	if (given !== undefined) return given;
 	if (options.mastheadSaysIt) return null;
 	const told = channelId && summary?.channelId === channelId ? summary.retention : null;
-	return typeof told === 'string' ? told : roomRetention(options.room);
+	return roomRetention(options.room) ?? (typeof told === 'string' ? told : null);
 }
 
 /** What the masthead knows about AI accounts in its room, and whether it says so on screen. */

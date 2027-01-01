@@ -23,13 +23,15 @@ function layoutApiUrl(): string {
 	return `${getApiBase()}/api/user/layout`;
 }
 
-/** A layout names the rooms of one server, so each server has its own here. The one from before belongs to whoever comes first. */
-function ofThisServer(key: string): string {
-	const own = `${key}:${getApiBase()}`;
-	const before = localStorage.getItem(key);
-	if (before !== null) {
+/** A layout names the rooms of one server and the private chats of one account, so each account of each server has its own here. The one from before belongs to whoever comes first. */
+function ofThisAccount(key: string): string {
+	const shared = `${key}:${getApiBase()}`;
+	const own = `${shared}:${getStoredDbUserId() ?? ''}`;
+	for (const older of [shared, key]) {
+		const before = localStorage.getItem(older);
+		if (before === null) continue;
 		if (localStorage.getItem(own) === null) localStorage.setItem(own, before);
-		localStorage.removeItem(key);
+		localStorage.removeItem(older);
 	}
 	return own;
 }
@@ -64,7 +66,7 @@ function layoutArrived(layout: unknown, forWhom: string, began: number): void {
 
 function loadRemoteFromStorage(): StoredLayout | null {
 	try {
-		const raw = localStorage.getItem(ofThisServer(API_LAYOUT_KEY));
+		const raw = localStorage.getItem(ofThisAccount(API_LAYOUT_KEY));
 		if (!raw) return null;
 		const parsed = JSON.parse(raw);
 		return {
@@ -78,7 +80,7 @@ function loadRemoteFromStorage(): StoredLayout | null {
 }
 
 function saveRemoteToStorage(state: LayoutStateV1, updatedAt: number, unsent?: string): void {
-	localStorage.setItem(ofThisServer(API_LAYOUT_KEY), JSON.stringify({ state, updatedAt, unsent }));
+	localStorage.setItem(ofThisAccount(API_LAYOUT_KEY), JSON.stringify({ state, updatedAt, unsent }));
 }
 
 async function loadFromServer(token: string): Promise<{ layoutJson: string | null; updatedAt: number | null } | null> {
@@ -239,7 +241,7 @@ function sendSoon(token: string, state: LayoutStateV1, url = layoutApiUrl()): vo
  * Clear all persisted remote layout data (call on logout).
  */
 export function clearPersistedRemoteLayout(): void {
-	localStorage.removeItem(ofThisServer(API_LAYOUT_KEY));
+	localStorage.removeItem(ofThisAccount(API_LAYOUT_KEY));
 	if (apiSaveTimer) {
 		clearTimeout(apiSaveTimer);
 		apiSaveTimer = null;
@@ -249,7 +251,7 @@ export function clearPersistedRemoteLayout(): void {
 function loadFromLocalStorage(): LayoutStateV1 | null {
 	if (!browser) return null;
 	try {
-		const serialized = localStorage.getItem(ofThisServer(STORAGE_KEY));
+		const serialized = localStorage.getItem(ofThisAccount(STORAGE_KEY));
 		return deserializeLayoutState(serialized);
 	} catch (error) {
 		console.warn('[Docking] Failed to parse local layout state:', error);
@@ -260,7 +262,7 @@ function loadFromLocalStorage(): LayoutStateV1 | null {
 function saveToLocalStorage(state: LayoutStateV1): boolean {
 	if (!browser) return false;
 	try {
-		localStorage.setItem(ofThisServer(STORAGE_KEY), serializeLayoutState(state));
+		localStorage.setItem(ofThisAccount(STORAGE_KEY), serializeLayoutState(state));
 		return true;
 	} catch (error) {
 		console.warn('[Docking] Failed to persist local layout state:', error);

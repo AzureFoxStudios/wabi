@@ -69,6 +69,7 @@ fn streamed_bytes(chunks: Vec<Bytes>) -> (Body, Arc<AtomicUsize>) {
 }
 
 const JSON_LIMIT: usize = 2 * 1024 * 1024;
+const SIGN_IN_LIMIT: usize = 64 * 1024;
 
 fn padded_json(json: &str, length: usize) -> Bytes {
     assert!(length >= json.len());
@@ -271,8 +272,8 @@ async fn anonymous_auth_json_stops_at_small_budget_with_unknown_or_false_length_
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(directory.path(), None)).await.unwrap());
     let app = build_app_router(state);
-    let login = padded_json(r#"{"username":"missing-user","password":"x"}"#, JSON_LIMIT);
-    for declared_length in [None, Some(JSON_LIMIT)] {
+    let login = padded_json(r#"{"username":"missing-user","password":"x"}"#, SIGN_IN_LIMIT);
+    for declared_length in [None, Some(SIGN_IN_LIMIT)] {
         let (body, polled) = streamed_bytes(vec![
             login.clone(),
             Bytes::from_static(b" "),
@@ -323,7 +324,7 @@ async fn auth_declared_budget_is_independent_of_content_type_and_precedes_body_r
     ] {
         let (body, polled) = streamed(vec![b"must-not-be-read"]);
         let mut request = Request::post("/api/auth/login")
-            .header("content-length", JSON_LIMIT + 1)
+            .header("content-length", SIGN_IN_LIMIT + 1)
             .header("origin", "http://localhost")
             .extension(peer());
         if let Some(content_type) = content_type {

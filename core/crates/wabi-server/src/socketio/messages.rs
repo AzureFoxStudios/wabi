@@ -390,6 +390,11 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     // Otherwise a message can select an old mode but land in a new epoch.
     let mut timestamp = state.app.wdb.now_in(&channel_id) / 1000;
     let is_live = channel_is_live(&state.app, &channel_id).await;
+    // Written where nothing is kept. Whether the room may keep it now is for its writer to say.
+    if !is_live && cmd["live"] == true {
+        fail("room_keeps_now", "rejected", "This room keeps its messages now. Send it again if it may be kept.");
+        return;
+    }
     let requested_spoiler = cmd.get("isSpoiler").and_then(|v| v.as_bool()).unwrap_or(false);
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
     let is_spoiler = if e2ee { false } else { requested_spoiler || channel_force_spoiler };
@@ -424,6 +429,12 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
             file.file_name = "encrypted.bin".into();
             file.file_size = 0;
         }
+    }
+
+    let bytes = crate::event_budget::Weight::bytes(&cmd);
+    if let Err(crate::error::AppError::TooMuch { code, message, .. }) = crate::writing_limits::admit_message(&state.app, user_id_num, bytes).await {
+        fail(code, "rejected", message);
+        return;
     }
 
     let marked = extras.entities_json.clone();
@@ -514,7 +525,6 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
 /// the same way, and each page asks anew who may read the room and from when.
 #[allow(dead_code)]
 async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
-    use wabidb::projections::messages::MessagePageCursor;
     let channel_id = match req.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
     let refuse = |code: &str, error: &str| {
         let _ = socket.emit("history-error", &json!({
@@ -568,8 +578,8 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
                 {
                     let older = limit.saturating_sub(1) / 2;
                     let newer = limit.saturating_sub(1) - older;
-                    let back = state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(id), older).await;
-                    let on = state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::After(id), newer).await;
+                    let back = state.app.wdb.list_messages_within(&channel_id, MessagePageCursor::Before(id), older, PAGE_BYTES / 2).await;
+                    let on = state.app.wdb.list_messages_within(&channel_id, MessagePageCursor::After(id), newer, PAGE_BYTES / 2).await;
                     back.and_then(|(mut page, has_more)| {
                         let (rest, newer) = on?;
                         has_newer = newer;
@@ -587,7 +597,7 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
                 (_, Some(id)) => MessagePageCursor::After(id),
                 _ => MessagePageCursor::Latest,
             };
-            state.app.wdb.list_messages_page(&channel_id, cursor, limit).await
+            state.app.wdb.list_messages_within(&channel_id, cursor, limit, PAGE_BYTES).await
         };
         let (mut typed_msgs, mut has_more) = match history {
             Ok(page) => page,
@@ -600,13 +610,10 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         if typed_msgs.len() < found {
             // The page reached what this person deleted: for them it ends here.
             has_more = false;
-        } else if has_more && cutoff.is_some() && after.is_none() {
-            // Or just before it: then there is nothing older for them either.
-            if let Some(first) = typed_msgs.first() {
-                match state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(&first.message_id), 1).await {
-                    Ok((older, _)) => has_more = older.iter().any(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)),
-                    Err(error) => { unreadable(&error); return; }
-                }
+        } else if has_more && after.is_none() {
+            match older_is_shown(&state, &channel_id, cutoff, &typed_msgs).await {
+                Ok(more) => has_more = more,
+                Err(error) => { unreadable(&error); return; }
             }
         }
         let mut messages = stored_views(&state, typed_msgs, session_msgs).await;
@@ -622,6 +629,14 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         "channelId": channel_id, "messages": messages, "hasMore": has_more, "hasNewer": has_newer,
         "direction": req.get("direction").unwrap_or(&json!("before")), "requestId": req.get("requestId"),
     }));
+}
+
+/// Whether this person sees what is older than a page, when they see all of the page: what a DM
+/// had before they deleted it may begin right there.
+async fn older_is_shown(state: &SioState, channel_id: &str, cutoff: Option<i64>, page: &[wabidb::domain::Message]) -> wabidb::error::Result<bool> {
+    let (Some(first), Some(_)) = (page.first(), cutoff) else { return Ok(true) };
+    let (older, _) = state.app.wdb.list_messages_page(channel_id, MessagePageCursor::Before(&first.message_id), 1).await?;
+    Ok(older.iter().any(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)))
 }
 
 /// Stored messages as the app is sent them, with a name for each author. One

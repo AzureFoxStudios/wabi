@@ -80,6 +80,36 @@ test('the rules of a voice room are asked for once it is joined, and a refusal i
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('what the live connection says of the rules meanwhile is newer than an answer on its way, and two saves end with the second', async () => {
+  const { updateChannelSettings } = await import('./channelStore');
+  const answers: ((response: Response) => void)[] = [];
+  globalThis.fetch = (() => new Promise<Response>((done) => { answers.push(done); })) as unknown as typeof fetch;
+  const turn = () => new Promise((done) => setTimeout(done, 0));
+  const limit = () => get(channels)[0].voiceSettings?.userLimit;
+  const save = (userLimit: number) => updateChannelSettings('voice', { voiceSettings: { userLimit } });
+  const rules = (userLimit: number) => new Response(JSON.stringify({ voiceSettings: { userLimit } }));
+  try {
+    socketStore.set({ ...fakeSocket });
+    for (const ask of [() => fetchVoicePolicy('voice'), () => save(3)]) {
+      const asked = ask();
+      await turn();
+      heard.get('channel-updated')!({ channelId: 'voice', voiceSettings: { userLimit: 9 } });
+      answers.pop()!(rules(3));
+      await asked;
+      expect(limit()).toBe(9);
+    }
+    const saves = [save(4), save(5)];
+    await turn();
+    expect(answers).toHaveLength(1);
+    answers.pop()!(rules(4));
+    await turn();
+    expect(limit()).toBe(4);
+    // Saved, but the answer breaks off in the middle: the room has what was sent.
+    answers.pop()!(new Response('{"voiceSet'));
+    expect([await Promise.all(saves), limit()]).toEqual([[true, true], 5]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('voice kick and drag are offered only against a lower-ranked member', async () => {
   const { voiceModeratorOutranks, voiceMemberRole } = await import('./voiceModerationRank');
   expect(voiceModeratorOutranks('mod', 'member')).toBe(true);

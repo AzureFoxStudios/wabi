@@ -23,6 +23,7 @@ import {
 	hasChannelGate,
 	isChatLikeKind,
 	listenOnlySpeakerChoices,
+	liveNumbers,
 	nextTab,
 	persistToggleTab,
 	retentionChoiceFor,
@@ -282,6 +283,16 @@ describe('who can open a room', () => {
 		expect(accessWords(OPEN_TO_ALL, roles, tr)).toBe(tr('chset_model.gate_all'));
 		expect(pickedAccess({ minRole: '', roleIds: ['community-gone'] }, roles, tr)[0].label).toBe('Deleted role');
 	});
+});
+
+test('the two numbers of a live room are read as they were typed, or it is said that they cannot be', () => {
+	for (const [time, liveTtlMs] of [['30 s', 30_000], ['45sec', 45_000], ['10min', 600_000], [' 2H ', 7_200_000], ['1d', 86_400_000]] as const) {
+		expect(liveNumbers(time, '')).toEqual({ liveTtlMs });
+	}
+	for (const time of ['10', '0m', '-5m', '1.5h', 'ten minutes', '5 weeks']) expect(liveNumbers(time, '50')).toEqual({ unclear: 'live_ttl' });
+	for (const count of ['0', '-5', '1.000', '1,000', '50 messages']) expect(liveNumbers('10m', count)).toEqual({ unclear: 'live_cap' });
+	// Left empty, the room keeps the one it has.
+	expect([liveNumbers('', ' 50 '), liveNumbers(' ', '')]).toEqual([{ liveCap: 50 }, {}]);
 });
 
 test('a new room in a folder starts for the same people, and everybody is a choice of its own', () => {

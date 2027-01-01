@@ -23,7 +23,7 @@ import { sharedReorderBatch } from './channelReorder';
 import { markNotOpened } from './roomsNotOpened';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { holdsChat, isLiveRoom } from './channelTypes';
-import { insideRoom, roomsInView } from './historyRuns';
+import { insideRoom, roomsInView, sendAway } from './historyRuns';
 import { centerDmChannelId, selectedDmChannelId } from './layoutStoreStates';
 import { parseRetentionTimeline } from './messageRetentionTimeline';
 import { roomRetention } from './retentionDisplay';
@@ -85,6 +85,15 @@ function voicePolicyKey(channelId: string): string {
 	return JSON.stringify([getServerUrl(), getStoredDbUserId() || getStoredUsername(), authSessionGeneration(), channelId]);
 }
 
+/**
+ * How often the live connection has said how long a room keeps its messages, or the rules of a voice room. It speaks in
+ * order, so what it said since a question went out is newer than the answer, also when it is the same as before.
+ */
+const saidLive = new Map<string, number>();
+type Told = 'time' | 'rules';
+const timesSaid = (what: Told, channelId: string): number => saidLive.get(`${what} ${channelId}`) ?? 0;
+export function _saidLive(what: Told, channelId: string): void { saidLive.set(`${what} ${channelId}`, timesSaid(what, channelId) + 1); }
+
 export async function fetchVoicePolicy(channelId: string): Promise<void> {
 	const serverUrl = getServerUrl();
 	const token = getAuthToken();
@@ -92,6 +101,7 @@ export async function fetchVoicePolicy(channelId: string): Promise<void> {
 	const key = voicePolicyKey(channelId);
 	if (hydratedVoicePolicies.has(key) || refusedVoicePolicies.has(channelId)) return;
 	hydratedVoicePolicies.add(key);
+	const before = timesSaid('rules', channelId);
 	try {
 		const response = await fetch(`${serverUrl}/api/voice-policy/${encodeURIComponent(channelId)}`, {
 			method: 'GET',
@@ -106,7 +116,7 @@ export async function fetchVoicePolicy(channelId: string): Promise<void> {
 		if (!response.ok) throw new Error(`voice policy fetch failed (${response.status})`);
 		const payload = await response.json() as { voiceSettings?: Channel['voiceSettings'] };
 		if (key !== voicePolicyKey(channelId) || token !== getAuthToken()) { hydratedVoicePolicies.delete(key); return; }
-		if (payload.voiceSettings) {
+		if (payload.voiceSettings && timesSaid('rules', channelId) === before) {
 			channels.update((list) => list.map((channel) =>
 				channel.id === channelId ? { ...channel, voiceSettings: payload.voiceSettings } : channel
 			));
@@ -144,6 +154,7 @@ let policyContext = "";
 const onVoicePolicyBroadcast = (payload: { channelId?: string; voiceSettings?: Channel['voiceSettings'] }) => {
 	if (!payload?.channelId || !payload.voiceSettings || policyContext !== voicePolicyKey("")) return;
 	hydratedVoicePolicies.add(voicePolicyKey(payload.channelId));
+	_saidLive('rules', payload.channelId);
 	channels.update((list) => list.map((channel) =>
 		channel.id === payload.channelId ? { ...channel, voiceSettings: payload.voiceSettings } : channel
 	));
@@ -198,21 +209,31 @@ interface Refusal {
 	later: boolean;
 }
 
+/** When each room was last asked for on a connection, counted in askings. Whoever began before that gets what comes of it. */
+const askedFor = new WeakMap<object, Map<string, number>>();
+let askings = 0;
+
 /** One question. Null: this person is in, or it is not for this connection to ask any more. */
 async function askToJoin(channelId: string, timeoutMs: number): Promise<Refusal | null> {
 	const sock = getSocket();
 	if (!sock || !channelId || atLiveDoor(channelId)) return null;
+	const began = ++askings;
 	const socketId = sock.id;
 	let hasAccess: () => boolean;
 	try { hasAccess = captureGroupAccess(channelId); }
 	catch { return { why: new Error('You no longer have access to this group'), later: false }; }
 	try {
 		await becomeMember(channelId, timeoutMs);
-		if (hasAccess() && getSocket() === sock && (!socketId || sock.id === socketId)) {
+		// Out of a live room again while the server was letting them in: then its words are not asked for.
+		if (hasAccess() && getSocket() === sock && (!socketId || sock.id === socketId) && !atLiveDoor(channelId)) {
 			markNotOpened(channelId, false);
 			// Let in, for every view of the room: none of them has to go on asking.
 			asking.delete(channelId);
-			sock.emit('join-channel', channelId);
+			const asked = askedFor.get(sock) ?? new Map<string, number>();
+			if ((asked.get(channelId) ?? 0) < began) {
+				askedFor.set(sock, asked.set(channelId, ++askings));
+				sock.emit('join-channel', channelId);
+			}
 		}
 		return null;
 	} catch (why) {
@@ -283,10 +304,19 @@ export async function joinChannel(channelId: string, once = false): Promise<bool
 }
 
 /** A room with nothing on screen says it itself (ChatMessagesPane). One that shows messages, if only their own, looks as if they were all. */
-async function sayBehind(channelId: string): Promise<void> {
+async function sayBehind(channelId: string, words: 'room_behind' | 'did_not_open' = 'room_behind'): Promise<void> {
 	markNotOpened(channelId);
 	const { _showsSomething } = await import('./messagePagination');
-	if (_showsSomething(channelId)) showToast(get(_)('messages.room_behind'), 'warning');
+	if (_showsSomething(channelId)) showToast(get(_)(`messages.${words}`), 'warning');
+}
+
+/** The server let this person in, and then the messages did not come: it had trouble with them, or takes its yes back. A live room is over with that. */
+export function _didNotOpen(channelId: string): void {
+	if (insideRoom(channelId)) {
+		sendAway(channelId);
+		showToast(get(_)('messages.did_not_open'), 'error');
+	} else if (roomsOnScreen().includes(channelId)) void sayBehind(channelId, 'did_not_open');
+	else markNotOpened(channelId);
 }
 
 export function switchChannel(channelId: string): void {
@@ -499,12 +529,13 @@ async function readRetentionChoice(channelId: string): Promise<string | null | u
 async function changeLifetime(channelId: string, value: string | number | null): Promise<'saved' | 'not saved' | 'unknown'> {
 	const context = voicePolicyKey(channelId);
 	const before = getChannelById(channelId)?.autoDeleteAfter;
+	const said = timesSaid('time', channelId);
 	let answer = await persistRetentionChoice(channelId, value);
 	if (answer !== 'not saved') {
 		let held = answer === 'saved' ? value : await readRetentionChoice(channelId);
 		if (context !== voicePolicyKey(channelId)) return 'unknown';
 		const told = getChannelById(channelId)?.autoDeleteAfter;
-		if (told !== before) held = told;
+		if (told !== before || timesSaid('time', channelId) !== said) held = told;
 		// With no answer at all the room shows no time until the server says one.
 		channels.update((list) => list.map((ch) => ch.id === channelId ? { ...ch, autoDeleteAfter: held as Channel['autoDeleteAfter'] } : ch));
 		if (answer === 'unknown' && held !== undefined) answer = roomRetention({ autoDeleteAfter: held }) === roomRetention({ autoDeleteAfter: value }) ? 'saved' : 'not saved';
@@ -515,7 +546,7 @@ async function changeLifetime(channelId: string, value: string | number | null):
 
 /** The newest pick of a time for each room. They go to the server one after the other, or an earlier one could win over a later one. */
 const lifetimePicks = new Map<string, { done: Promise<unknown> }>();
-/** `skipped`: another one was picked while this one waited, so nobody needs it any more. */
+/** `skipped`: another one was picked while this one waited, or whoever picked it is not signed in here any more. */
 function pickLifetime(channelId: string, value: string | number | null): Promise<'saved' | 'not saved' | 'unknown' | 'skipped'> {
 	const room = voicePolicyKey(channelId);
 	const earlier = lifetimePicks.get(room)?.done;
@@ -523,8 +554,7 @@ function pickLifetime(channelId: string, value: string | number | null): Promise
 	lifetimePicks.set(room, mine);
 	const done = (async () => {
 		await earlier;
-		if (lifetimePicks.get(room) !== mine) return 'skipped' as const;
-		try { return await changeLifetime(channelId, value); }
+		try { return lifetimePicks.get(room) === mine && room === voicePolicyKey(channelId) ? await changeLifetime(channelId, value) : 'skipped' as const; }
 		finally { if (lifetimePicks.get(room) === mine) lifetimePicks.delete(room); }
 	})();
 	mine.done = done;
@@ -544,12 +574,37 @@ async function persistVoicePolicy(channelId: string, value: NonNullable<Channel[
 			signal: AbortSignal.timeout?.(30_000)
 		});
 		const data = await response.json().catch(() => ({}));
-		if (response.ok) return { now: data.voiceSettings };
+		// Saved, and the end of the answer got lost: then the room has what was sent.
+		if (response.ok) return { now: data.voiceSettings ?? { ...getChannelById(channelId)?.voiceSettings, ...value } };
 		return data.error || response.status < 500 ? { why: data.error || `Voice settings could not be saved (${response.status}).` } : null;
 	} catch (error) {
 		console.warn('[channelStore] No answer about the new voice settings:', error);
 		return null;
 	}
+}
+
+/** The newest save of the rules of each voice room. They go one after the other as well, or an earlier one could win over a later one. */
+const ruleSaves = new Map<string, Promise<unknown>>();
+/** Saves the rules of a voice room and shows what holds then. A refusal has been said. Null: whoever changed them is not signed in here any more. */
+function saveRules(channelId: string, value: NonNullable<Channel['voiceSettings']>): Promise<'saved' | 'not saved' | 'unknown' | null> {
+	const room = voicePolicyKey(channelId);
+	const earlier = ruleSaves.get(room);
+	const isCurrent = () => room === voicePolicyKey(channelId);
+	const done = (async () => {
+		await earlier;
+		if (!isCurrent()) return null;
+		const before = timesSaid('rules', channelId);
+		const answer = await persistVoicePolicy(channelId, value);
+		if (!isCurrent()) return null;
+		if (!answer) return 'unknown';
+		if ('why' in answer) { showToast(answer.why, 'error'); return 'not saved'; }
+		hydratedVoicePolicies.add(room);
+		if (timesSaid('rules', channelId) === before) channels.update((list) => list.map((ch) => (ch.id === channelId ? { ...ch, voiceSettings: answer.now } : ch)));
+		return 'saved';
+	})();
+	ruleSaves.set(room, done);
+	void done.finally(() => { if (ruleSaves.get(room) === done) ruleSaves.delete(room); });
+	return done;
 }
 
 /**
@@ -594,15 +649,15 @@ function saveOverLine<T>(sock: Socket, channelId: string, settings: Record<strin
 		});
 		const timer = setTimeout(() => end(null), settingsAnswer.within);
 		stops.push(() => clearTimeout(timer), connected.subscribe((stands) => { if (!stands) end(null); }));
-		sock.emit('update-channel-settings', { channelId, settings });
+		try { sock.emit('update-channel-settings', { channelId, settings }); } catch { end(null); }
 	});
 }
 
 /**
- * Saves over the live line what was typed for a room, and the `numbers` of a live one as they are when its turn comes.
+ * Saves over the live line what was typed for a room, or the `numbers` of a live one as they are when its turn comes.
  * `lost`: it never left, or the server took nothing of it. `some`: it took a part. Null: there was nothing to save.
  */
-async function saveTyped(channelId: string, typed: Partial<Channel>, numbers: () => object): Promise<'saved' | 'some' | 'lost' | 'not saved' | 'unknown' | null> {
+async function saveTyped(channelId: string, typed: Partial<Channel>, numbers: () => object = () => ({})): Promise<'saved' | 'some' | 'lost' | 'not saved' | 'unknown' | null> {
 	const room = voicePolicyKey(channelId);
 	const isCurrent = () => room === voicePolicyKey(channelId);
 	const line = () => (isCurrent() && get(connected) ? getSocket() : null);
@@ -667,39 +722,27 @@ export async function updateChannelSettings(channelId: string, settings: {
 	const context = voicePolicyKey(channelId);
 	/** The same person on the same server. The line may break and come back while the first parts are on their way. */
 	const isCurrent = () => context === voicePolicyKey(channelId);
-	const show = (row: Partial<Channel>) => channels.update((list) => list.map((ch) => (ch.id === channelId ? { ...ch, ...row } : ch)));
 	const { autoDeleteAfter, liveTtlMs, liveCap, voiceSettings, ...others } = settings;
 	const rest = Object.fromEntries(Object.entries(others).filter(([, value]) => value !== undefined)) as Partial<Channel>;
 
-	// Each part goes by itself. One that is not saved says so, and takes nothing else along.
+	// Each part goes by itself. One that is not saved says so, and takes nothing else along. All of them leave now: one
+	// that waited here for another would go after what is saved later, and win over it.
+	const words = saveTyped(channelId, rest);
+	const rules = voiceSettings === undefined ? null : saveRules(channelId, voiceSettings);
 	const time = autoDeleteAfter === undefined ? null : await pickLifetime(channelId, autoDeleteAfter);
+	// The time is saved by then. A live room's two numbers only count when it is said once more with them, and that would undo a newer one.
+	const numbers = await saveTyped(channelId, {}, () => (liveTtlMs !== undefined || liveCap !== undefined) && time === 'saved' && !lifetimePicks.has(context) && isLiveRoom(getChannelById(channelId))
+		? { autoDeleteAfter, ...(liveTtlMs !== undefined ? { liveTtlMs } : {}), ...(liveCap !== undefined ? { liveCap } : {}) } : {});
+	const parts = [time, await rules, await words, numbers];
 	if (!isCurrent()) return false;
-	let voice: 'saved' | 'not saved' | 'unknown' | null = null;
-	if (voiceSettings !== undefined) {
-		const answer = await persistVoicePolicy(channelId, voiceSettings);
-		if (!isCurrent()) return false;
-		if (!answer) voice = 'unknown';
-		else if ('why' in answer) { voice = 'not saved'; showToast(answer.why, 'error'); }
-		else {
-			voice = 'saved';
-			hydratedVoicePolicies.add(context);
-			show({ voiceSettings: answer.now });
-		}
-	}
-
-	// The time is saved already. A live room's two numbers only count when it is said once more with them, and that would undo a newer one.
-	const numbers = () => (liveTtlMs !== undefined || liveCap !== undefined) && time === 'saved' && !lifetimePicks.has(context) && isLiveRoom(getChannelById(channelId))
-		? { autoDeleteAfter, ...(liveTtlMs !== undefined ? { liveTtlMs } : {}), ...(liveCap !== undefined ? { liveCap } : {}) } : {};
-	const other = await saveTyped(channelId, rest, numbers);
-	if (!isCurrent()) return false;
-	const silent = [voice, other].includes('unknown');
-	if (other === 'lost' || other === 'some' || silent) {
+	const silent = parts.slice(1).includes('unknown');
+	if (silent || parts.includes('lost') || parts.includes('some')) {
 		// With nothing saved at all the earlier settings hold, and a time that was not saved has said so.
-		const nothing = other === 'lost' && (time === null || time === 'not saved' || time === 'skipped') && (voice === null || voice === 'not saved');
+		const nothing = parts.every((part) => part === null || part === 'not saved' || part === 'skipped' || part === 'lost');
 		if (!nothing) say(silent ? 'rest_not_saved' : 'some_not_saved');
 		else if (time !== 'not saved') say('time_not_saved');
 	}
-	return [time, voice, other].every((part) => part === null || part === 'saved' || part === 'skipped');
+	return parts.every((part) => part === null || part === 'saved' || part === 'skipped');
 }
 
 export function _updatePinnedChannels(): void { updatePinnedChannels(); }

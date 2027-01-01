@@ -59,6 +59,18 @@ export function channelSettingsTabs(kind: string | null | undefined, t: Translat
 	return tabs;
 }
 
+const UNIT_MS: Record<string, number> = { s: 1000, sec: 1000, m: 60_000, min: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/** The two numbers of a live room as they were typed. Left empty, the room keeps the one it has; `unclear` cannot be read, so nothing may be saved with it. */
+export function liveNumbers(time: string, count: string): { liveTtlMs?: number; liveCap?: number; unclear?: 'live_ttl' | 'live_cap' } {
+	const [, amount, unit] = time.trim().toLowerCase().match(/^(\d+)\s*(s|sec|m|min|h|d)$/) ?? [];
+	const liveTtlMs = Number(amount) * UNIT_MS[unit];
+	if (time.trim() && !(liveTtlMs > 0 && Number.isSafeInteger(liveTtlMs))) return { unclear: 'live_ttl' };
+	const liveCap = /^\d+$/.test(count.trim()) ? Number(count.trim()) : NaN;
+	if (count.trim() && !(liveCap > 0 && Number.isSafeInteger(liveCap))) return { unclear: 'live_cap' };
+	return { ...(time.trim() ? { liveTtlMs } : {}), ...(count.trim() ? { liveCap } : {}) };
+}
+
 /** Select value for a stored retention ('live' | preset | 'forever'). */
 export function retentionValue(choice: RetentionChoice | undefined): string {
 	if (choice === undefined) return '';

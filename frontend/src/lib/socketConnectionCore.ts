@@ -40,9 +40,10 @@ import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { byItsTime, isLocalRow, placePage, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _roomNotGiven, _wentAgain } from './unsentMessages';
+import { _chatAnswered } from './dm/deletedLater';
 import { _editRefused, _messageEdited, _messageOfEdit, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
-import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _keepTyped, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
+import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _didNotOpen, _isDeleting, _keepTyped, _saidLive, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
@@ -55,7 +56,6 @@ import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
 	_acceptsSnapshot, _snapshotApplied, _acceptsNewMessage, _noteHistoryChange, _historyCleared, boundHistory
 } from './messagePagination';
-import { markNotOpened } from './roomsNotOpened';
 import { _forgetPins, _notePin, _pinsLoaded, _setPins, loadPins } from './channelPins';
 import { isRenderableMessage } from '$lib/displayEnhancements';
 import { mergeServerEmotes, removeServerEmote, clearServerEmotes, type ServerEmote } from './emoji-store';
@@ -312,6 +312,7 @@ export class SocketManager {
 		if (this.messagesOf !== null && this.messagesOf !== owner) {
 			_forgetHistory();
 			_forgetPins();
+			_forgetUnread();
 		}
 		this.messagesOf = owner;
 	}
@@ -890,6 +891,7 @@ export class SocketManager {
 				}
 			}
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
+			for (const room of nextChannels) if (room.autoDeleteAfter !== undefined) _saidLive('time', room.id);
 			channels.set(nextChannels.map((room) => _keepTyped(room.id, room)));
 			_updatePinnedChannels();
 			// A DM deleted on another device while this one was away, or a room that was deleted or closed for
@@ -1128,6 +1130,7 @@ export class SocketManager {
 
 		on('dm-error', (payload: { error?: string; channelId?: string }) => {
 			console.warn('[socket] dm-error', payload?.channelId, payload?.error);
+			if (payload?.channelId) _chatAnswered(sock, payload.channelId, payload.error ?? '');
 		});
 
 		/** Drop a DM this account deleted: from the lists, from memory and from the screen. */
@@ -1142,6 +1145,7 @@ export class SocketManager {
 			const id = payload?.channelId;
 			if (!id) return;
 			dropDm(id);
+			_chatAnswered(sock, id);
 			// A new chat of the same people gets the same id, and starts without this one's pin.
 			void import('./pinDms').then(({ setPinnedDm }) => setPinnedDm(id, false)).catch(() => {});
 		});
@@ -1234,6 +1238,13 @@ export class SocketManager {
 			}
 			const channelId = payload.channelId;
 			const message = scopedMessageCorrelation(payload.message);
+			const own = isOwnMessage(message, get(currentUser));
+			_aiSeenMessage(channelId, message, own);
+			// Nobody here is inside: it is counted, and its words go nowhere. What this person wrote there still finds its own row.
+			if (!own && passedBy(channelId)) {
+				if (get(currentChannel) !== channelId) _incrementUnreadCount(channelId, message.id);
+				return;
+			}
 			_noteArrival(channelId, message.id);
 			_dropOwnBelowGap(channelId, message.clientMessageId);
 			const at = (rows: Message[]) => rows.findIndex((candidate) => isSameMessageRow(candidate, message));
@@ -1250,8 +1261,7 @@ export class SocketManager {
 			// Also for a message of our own, which was drawn as it was written.
 			boundHistory(channelId);
 			_messageArrived(channelId, message);
-			_aiSeenMessage(channelId, message, isOwnMessage(message, get(currentUser)));
-			if (inserted && !isOwnMessage(message, get(currentUser)) && get(currentChannel) !== channelId) {
+			if (inserted && !own && get(currentChannel) !== channelId) {
 				_incrementUnreadCount(channelId, message.id);
 			}
 			if (passedBy(channelId)) _letGoOfLiveRoom(channelId);
@@ -1316,6 +1326,7 @@ export class SocketManager {
 				...(payload.forceSpoiler != null ? { forceSpoiler: payload.forceSpoiler } : {}),
 				...('autoDeleteAfter' in payload ? { autoDeleteAfter: payload.autoDeleteAfter ?? null } : {})
 			});
+			if ('autoDeleteAfter' in payload) _saidLive('time', id);
 			channels.update((list) => list.map((ch) => (ch.id === id ? { ...ch, ...now } : ch)));
 			// Renames propagate to live call session labels too.
 			if (typeof payload?.name === 'string' && payload.name.trim()) {
@@ -1378,7 +1389,7 @@ export class SocketManager {
 
 		on('join-error', (payload: { channelId?: string; error?: string }) => {
 			if (!payload?.channelId) return;
-			markNotOpened(payload.channelId);
+			_didNotOpen(payload.channelId);
 			_roomNotGiven(payload.channelId, payload.error);
 		});
 
@@ -2006,43 +2017,43 @@ export class SocketManager {
 		}) => {
 			if (!payload?.transferId || !payload.senderId || !payload.offer) return;
 			void import('./p2pFileTransfer').then(({ handleP2PIncomingOffer }) =>
-				handleP2PIncomingOffer({
+				currentConnection() ? handleP2PIncomingOffer({
 					transferId: payload.transferId!,
 					senderId: payload.senderId!,
 					senderUsername: payload.senderUsername || 'User',
 					offer: payload.offer!,
 					fileName: payload.fileName || '',
 					fileSize: payload.fileSize || 0
-				})
+				}) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle P2P offer:', error));
 		});
 
 		on('p2p-error', (payload: { transferId?: string }) => {
 			if (!payload?.transferId) return;
 			void import('./p2pFileTransfer').then(({ handleP2PRefused }) =>
-				handleP2PRefused({ transferId: payload.transferId! })
+				currentConnection() ? handleP2PRefused({ transferId: payload.transferId! }) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle P2P refusal:', error));
 		});
 
 		on('p2p-answer', (payload: { transferId?: string; senderId?: string; answer?: RTCSessionDescriptionInit }) => {
 			if (!payload?.transferId || !payload.senderId || !payload.answer) return;
 			void import('./p2pFileTransfer').then(({ handleP2PAnswer }) =>
-				handleP2PAnswer({
+				currentConnection() ? handleP2PAnswer({
 					transferId: payload.transferId!,
 					senderId: payload.senderId!,
 					answer: payload.answer!
-				})
+				}) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle P2P answer:', error));
 		});
 
 		on('p2p-ice-candidate', (payload: { transferId?: string; senderId?: string; candidate?: RTCIceCandidateInit }) => {
 			if (!payload?.transferId || !payload.senderId || !payload.candidate) return;
 			void import('./p2pFileTransfer').then(({ handleP2PIceCandidate }) =>
-				handleP2PIceCandidate({
+				currentConnection() ? handleP2PIceCandidate({
 					transferId: payload.transferId!,
 					senderId: payload.senderId!,
 					candidate: payload.candidate!
-				})
+				}) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle P2P ICE candidate:', error));
 		});
 

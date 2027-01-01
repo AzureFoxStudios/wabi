@@ -20,6 +20,7 @@ function nameOf({ type, payload }: NewAction): string | undefined {
 	if (MESSAGE_QUEUE_ACTIONS.has(type)) return (payload as MessagePayload).clientMessageId;
 	const realm = groupMembership.realm();
 	if (type === 'edit-message') return `edit:${realm}:${(payload as EditPayload).messageId}`;
+	if (type === 'delete-dm' && realm) return `delete-dm:${realm}:${(payload as { channelId: string }).channelId}`;
 	return type === 'delete-message' && realm ? `${KEPT_DELETE}${realm}:${(payload as DeletePayload).messageId}` : undefined;
 }
 
@@ -228,9 +229,7 @@ export class QueueManager {
 	/** It has left for the server, or the server has it: nothing of it stays on this device. */
 	async markSynced(actionId: string): Promise<void> {
 		const key = await this.keyOf(actionId);
-		if (!key) return;
-		await this.db.delete(key);
-		this.changed();
+		if (key && await this.take(key, () => true)) this.changed();
 	}
 
 	async markFailed(actionId: string, error: string, retryable = true, reason?: string): Promise<void> {

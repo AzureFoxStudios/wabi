@@ -36,6 +36,7 @@ import { addStub, openRightPanel } from './layoutStoreRightPanel';
 import { hasPeerConnection } from './mediaCapabilities';
 import { gathered } from './peerConnectionReady';
 import { users } from './presenceIdentity';
+import { withoutPlace } from './privacy/photoPlace';
 import { getServerUrl } from './serverUrl';
 import { isAndroidApp, openAndroidShareSheet } from './share/androidShare';
 import type { User } from './socket-types';
@@ -422,7 +423,10 @@ function fillPlaces(): void {
 			free -= 1;
 			if (free >= 0) {
 				run.placed = true;
-				if (run.file) void stream(run, run.file);
+				if (run.file) void stream(run, run.file).catch((error) => {
+					console.warn('[P2P] The line took nothing more:', error);
+					lost(run);
+				});
 				else tell(run, 'ready');
 			} else if (!run.waiting) {
 				run.waiting = true;
@@ -618,10 +622,25 @@ function rest(run: Run, paused: boolean): void {
 
 // ---- what a person does
 
-export async function sendFileP2P(person: TransferPerson, file: File, { nameless = false }: { nameless?: boolean } = {}): Promise<string> {
+/** One file after the other: a place that cannot be taken out of a film is asked about, and only one question is open at a time. */
+let looks: Promise<unknown> = Promise.resolve();
+/** The file as it goes, or null when they chose to keep it here. */
+function look(picked: File): Promise<File | null> {
+	const looked = looks.then(async () => {
+		try { return await withoutPlace(picked); } catch { return null; }
+	});
+	looks = looked;
+	return looked;
+}
+
+/** Its number. Nothing goes by it when they chose to keep the file here, or when somebody else is signed in by then. */
+export async function sendFileP2P(person: TransferPerson, picked: File, { nameless = false }: { nameless?: boolean } = {}): Promise<string> {
 	const id = `p2p-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const scope = get(expressionScope);
+	const file = await look(picked);
+	if (!file || scope !== get(expressionScope)) return id;
 	mine.add(id);
-	const run = begin({ id, way: 'send', person, name: file.name, size: file.size, file }, { status: 'preparing', source: { file, nameless, scope: get(expressionScope) } });
+	const run = begin({ id, way: 'send', person, name: file.name, size: file.size, file }, { status: 'preparing', source: { file: picked, nameless, scope } });
 	await connect(run, async (pc) => {
 		attach(run, pc.createDataChannel('file-transfer', { ordered: true }));
 		await pc.setLocalDescription(await pc.createOffer());
