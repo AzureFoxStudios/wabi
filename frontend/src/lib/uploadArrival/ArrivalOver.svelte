@@ -29,7 +29,7 @@
 			const opened = await openPicture(file);
 			// A small upload can be over, and the place gone, before its picture is open.
 			const size = canvas && canvasSize(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
-			const pixels = size && !closed ? await opened?.copy(size.width, size.height) : null;
+			const pixels = size && !closed ? await opened?.copy(size.width, size.height).catch(() => null) : null;
 			opened?.close();
 			if (closed || !pixels || !canvas) return;
 			tile = new Tile(canvas, $calmArrival);

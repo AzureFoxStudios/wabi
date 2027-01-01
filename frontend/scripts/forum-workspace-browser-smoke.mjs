@@ -63,8 +63,10 @@ try {
 		const Plain = window.Image;
 		window.Image = function (...size) {
 			const image = new Plain(...size);
-			const open = value => document.querySelector('.upload-arrival__over') ? setTimeout(open, 50, value) : set.call(image, value);
-			Object.defineProperty(image, 'src', { get: () => get.call(image), set: value => { window.pictureIsOpening = true; open(value); } });
+			const place = () => document.querySelector('.upload-arrival__over');
+			const open = value => place() ? setTimeout(open, 50, value) : set.call(image, value);
+			// Other pictures, such as the logo at the start, are not the moment this waits for.
+			Object.defineProperty(image, 'src', { get: () => get.call(image), set: value => { window.pictureIsOpening ||= Boolean(place()); open(value); } });
 			return image;
 		};
 	});
