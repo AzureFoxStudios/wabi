@@ -274,8 +274,8 @@ fn lines(body: &str, from: usize) -> Vec<String> {
 }
 
 /// The same marks as `markdown.ts` reads: something between two `||` on one line.
-fn hide_spoilers(line: &str) -> String {
-    hidden(line, |_| "•••".into())
+pub(super) fn hide_spoilers(body: &str) -> String {
+    body.split_inclusive('\n').map(|line| hidden(line, |_| "•••".into())).collect()
 }
 
 /// The whole text with a dot for every character of what is hidden, marks included, so that a place
@@ -341,6 +341,7 @@ mod tests {
         assert_eq!(lines("It was ||the butler|| and ||his cat||.", 0), ["It was ••• and •••."]);
         assert_eq!(hide_spoilers("a || b"), "a || b");
         assert_eq!(hide_spoilers("|||x||"), "•••");
+        assert_eq!(hide_spoilers("a ||b|| c\n||\nd||"), "a ••• c\n||\nd||");
         assert_eq!(cover_spoilers("é ||ab|| c\n||\nd||"), "é •••••• c\n||\nd||");
         let long = format!("{}||the butler||", "a".repeat(295));
         assert!(!lines(&long, 0)[0].contains("the"));

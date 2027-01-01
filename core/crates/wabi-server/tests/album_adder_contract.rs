@@ -699,6 +699,12 @@ async fn a_search_finds_a_covered_picture_and_keeps_it_covered() {
     let follow = json!({"channels": [{"channelId": album.room}]});
     let heard = server.call("POST", "/following/poll", server.anna, follow.clone()).await.1;
     assert_eq!(heard["channels"][0]["messages"][0]["text"], "it was the gardener", "{said:?} {heard}");
+    // What a message hides between its marks is found, and the piece of it that is shown does not say it.
+    server.state.wdb.send_message(&album.room, server.ben, "the last page: ||![the butler](/uploads/butler.png)|| so now", false, &[]).await.unwrap();
+    for words in ["page", "butler"] {
+        let (_, found) = server.call("GET", &format!("/projects/{}/search?q={words}&kind=message", album.room), server.anna, Value::Null).await;
+        assert_eq!((found["total"].as_u64(), &found["items"][0]["snippet"]), (Some(1), &json!("the last page: ••• so now")), "{found}");
+    }
     server.state.wdb.update_channel(&album.room, &json!({"force_spoiler": true}), server.owner).await.unwrap();
     assert_eq!(find("anna.png").await["covered"], true);
     // A word that is in a covered message and in the name of its file gives one line.
