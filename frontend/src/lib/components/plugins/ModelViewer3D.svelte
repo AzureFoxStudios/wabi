@@ -9,6 +9,7 @@
   import ModelViewerSettingsMenu from './ModelViewerSettingsMenu.svelte';
   import ModelInspectorPanel from './model-viewer/ModelInspectorPanel.svelte';
   import { createModelInspectorRuntime, type ModelInspectorRuntime } from './modelInspectorRuntime';
+  import { createModelGlide } from './modelGlide';
   import { createModelRenderLoop } from './modelRenderLoop';
   import { EMPTY_INSPECTOR, frameDistance, extensionOf, modelFormatMessage, formatLength, type ModelUnit, type InspectorSnapshot, type ModelView } from './modelInspector';
   import {
@@ -993,23 +994,13 @@
           renderer.setSize(width, nextHeight, false);
           camera.aspect = nextAspect;
           camera.updateProjectionMatrix();
-          viewMoved(); // a step of the new size, not of somebody's hand
+          glide.moved(); // a step of the new size, not of somebody's hand
           frameLoop?.drawNow();
         };
 
         let inViewport = true;
         let minimized = false;
-        const drawn = { from: camera.position.clone(), at: controls.target.clone(), turned: camera.quaternion.clone() };
-        /** The view moved since the last picture. By a hundredth of a pixel, at any size of model: close up that is a tenth. */
-        const viewMoved = (): boolean => {
-          const least = camera.position.distanceTo(controls.target) * 1e-5;
-          const moved = drawn.from.distanceTo(camera.position) > least || drawn.at.distanceTo(controls.target) > least
-            || drawn.turned.angleTo(camera.quaternion) > 1e-5; // straight from above it only turns
-          drawn.from.copy(camera.position);
-          drawn.at.copy(controls.target);
-          drawn.turned.copy(camera.quaternion);
-          return moved;
-        };
+        const glide = createModelGlide(camera, controls);
         frameLoop = createModelRenderLoop(() => {
           const delta = clock.getDelta();
           if (mixer) {
@@ -1020,10 +1011,7 @@
           }
           loadedRoot?.updateMatrixWorld?.(true);
           updateRigOverlays();
-          // A slow frame takes as much of the glide as it lasted: a large model would creep on for many seconds.
-          controls.dampingFactor = Math.max(0.07, 1 - 0.93 ** (delta * 60));
-          controls.update(delta);
-          const goesOn = viewMoved() || holding || controls.autoRotate || (duration > 0 && !!activeAction?.isRunning());
+          const goesOn = glide.step(delta) || holding || controls.autoRotate || (duration > 0 && !!activeAction?.isRunning());
           if (!goesOn) endGlide();
           renderer.render(scene, camera);
           return goesOn;

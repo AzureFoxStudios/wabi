@@ -66,12 +66,13 @@ function gltf(where) {
 	const words = (...values) => Buffer.from(new Uint32Array(values).buffer);
 	return Buffer.concat([words(0x46546c67, 2, 28 + text.length + all.length, text.length, 0x4e4f534a), Buffer.from(text), words(all.length, 0x004e4942), all]);
 }
-/** The same box, going up and down once a second. */
+/** The same box, going up and down once a second, for 20 seconds: a clip that began again would hide how far it has come. */
 function moving() {
-	const json = JSON.parse(gltf({}).toString()), bin = Buffer.from(new Float32Array([0, 0.5, 1, 0, 0, 0, 0, 0.4, 0, 0, 0, 0]).buffer);
+	const times = Array.from({ length: 41 }, (_, i) => i / 2), places = times.flatMap((_, i) => [0, i % 2 * 0.4, 0]);
+	const json = JSON.parse(gltf({}).toString()), bin = Buffer.from(new Float32Array([...times, ...places]).buffer);
 	json.buffers.push({ byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString('base64')}` });
-	json.bufferViews.push({ buffer: 1, byteOffset: 0, byteLength: 12 }, { buffer: 1, byteOffset: 12, byteLength: 36 });
-	json.accessors.push({ bufferView: 4, componentType: 5126, count: 3, type: 'SCALAR', min: [0], max: [1] }, { bufferView: 5, componentType: 5126, count: 3, type: 'VEC3' });
+	json.bufferViews.push({ buffer: 1, byteOffset: 0, byteLength: 164 }, { buffer: 1, byteOffset: 164, byteLength: 492 });
+	json.accessors.push({ bufferView: 4, componentType: 5126, count: 41, type: 'SCALAR', min: [0], max: [20] }, { bufferView: 5, componentType: 5126, count: 41, type: 'VEC3' });
 	json.animations = [{ name: 'Up and down', channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }], samplers: [{ input: 4, output: 5, interpolation: 'LINEAR' }] }];
 	return Buffer.from(JSON.stringify(json));
 }
@@ -367,15 +368,17 @@ try {
 		await goesOn('a clip that plays');
 		await press('Pause animation');
 		await rests('a clip that is stopped');
+		await slider.fill('0');
 		await shown('another time of the clip', () => slider.fill('0.5'));
 		await page.waitForTimeout(1300);
-		const goesOnAt = await models.locator('.mv-transport').evaluate((bar) => new Promise((tell) => {
-			const slider = bar.querySelector('input[type=range]'), old = slider.valueAsNumber;
+		const [further, since] = await models.locator('.mv-transport').evaluate((bar) => new Promise((tell) => {
+			const slider = bar.querySelector('input[type=range]'), old = slider.valueAsNumber, pressed = performance.now();
 			bar.querySelector('button').click();
-			const look = () => slider.valueAsNumber === old ? requestAnimationFrame(look) : tell(slider.valueAsNumber);
+			const look = () => slider.valueAsNumber === old ? requestAnimationFrame(look) : tell([slider.valueAsNumber - old, (performance.now() - pressed) / 1000]);
 			look();
 		}));
-		assert.ok(goesOnAt > 0.5 && goesOnAt < 0.8, `a clip that rested goes on where it stood, at 0.5 and not at ${goesOnAt}`);
+		// The time it rested is no part of the clip. However slow the machine is, it can't be further than the time since the press.
+		assert.ok(further > 0 && further < since + 0.1, `a clip that rested goes on where it stood: it is ${further} s further, ${since} s after the press`);
 		await goesOn('a clip that is played again');
 		await press('Pause animation');
 		await slider.fill('0');
@@ -402,11 +405,18 @@ try {
 		await glidesOut('a pull', -60, 30);
 		await press('Top'); // from there the view only turns, it doesn't move
 		await glidesOut('a pull from above', 120, 0);
-		await glidesOut('a pull over the top', 0, 300);
+		// Over the top nothing moves any more. What is left of such a pull must not hold back the next one.
+		const fromTop = async (...pulls) => {
+			await press('Top');
+			for (const down of pulls) { await rests('from above'); await pull(0, down); }
+			await rests('a pull from above');
+			return look();
+		};
+		await same(await fromTop(-60), await fromTop(300, -60), 'a pull over the top: the rest of it came with the next one');
 		await press('Display');
 		const reset = async () => { await press('Reset camera'); await rests('Reset camera'); return await look(); };
 		const home = await reset();
-		await pull(0, 300);
+		await pull(-120, 0);
 		await same(home, await reset(), 'Reset camera goes back to the same place in the middle of a glide');
 
 		await shown('without the grid', () => turn('Ground grid'));
