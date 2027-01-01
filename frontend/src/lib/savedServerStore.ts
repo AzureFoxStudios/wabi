@@ -3,9 +3,9 @@
  * Server list state management, persistence, and normalization
  */
 
-import { browser } from '$app/environment';
-import { derived, writable } from 'svelte/store';
+import { derived } from 'svelte/store';
 import type { SavedServerEntry, SavedServerFolder, SavedServerFolderView, SavedServerRailItem, SavedServerView } from './savedServers';
+import { listOfAllWindows } from './listOfAllWindows';
 import { activeServerUrl as activeServerUrlStore, normalizeServerUrl } from './serverUrl';
 import { sanitizeServerEntry, sanitizeFolder, sortEntries, deriveServerView, getFolderMembers, getLastFolderMemberUrl } from './savedServerUtils';
 
@@ -72,48 +72,22 @@ export function normalizeState(state: SavedServersState): SavedServersState {
 	};
 }
 
-export function loadState(): SavedServersState {
-	if (!browser) return DEFAULT_STATE;
-	try {
-		const raw = localStorage.getItem(SAVED_SERVERS_STORAGE_KEY);
-		if (!raw) return DEFAULT_STATE;
-		const parsed = JSON.parse(raw) as Partial<SavedServersState>;
-		const entries = Array.isArray(parsed.entries)
-			? parsed.entries
-				.map((entry, index) => sanitizeServerEntry(entry, index))
-				.filter((entry): entry is SavedServerEntry => entry !== null)
-			: [];
-		const folders = Array.isArray(parsed.folders)
-			? parsed.folders
-				.map(sanitizeFolder)
-				.filter((folder): folder is SavedServerFolder => folder !== null)
-			: [];
-		return normalizeState({ entries, folders });
-	} catch {
-		return DEFAULT_STATE;
-	}
+function cleanState(stored: unknown): SavedServersState {
+	const parsed = (stored ?? {}) as Partial<SavedServersState>;
+	const entries = Array.isArray(parsed.entries)
+		? parsed.entries
+			.map((entry, index) => sanitizeServerEntry(entry, index))
+			.filter((entry): entry is SavedServerEntry => entry !== null)
+		: [];
+	const folders = Array.isArray(parsed.folders)
+		? parsed.folders
+			.map(sanitizeFolder)
+			.filter((folder): folder is SavedServerFolder => folder !== null)
+		: [];
+	return normalizeState({ entries, folders });
 }
 
-export function persistState(state: SavedServersState): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(
-			SAVED_SERVERS_STORAGE_KEY,
-			JSON.stringify({
-				entries: sortEntries(state.entries),
-				folders: state.folders
-			})
-		);
-	} catch {
-		// Best effort only.
-	}
-}
-
-export const savedServersState = writable<SavedServersState>(normalizeState(loadState()));
-
-savedServersState.subscribe((state) => {
-	persistState(normalizeState(state));
-});
+export const savedServersState = listOfAllWindows<SavedServersState>(SAVED_SERVERS_STORAGE_KEY, cleanState, DEFAULT_STATE);
 
 export function withMutableState(
 	mutator: (draft: SavedServersState) => void

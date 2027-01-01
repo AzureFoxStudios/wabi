@@ -112,7 +112,8 @@ describe('the composer does not wait for the pictures', () => {
 
 describe('the pictures download when somebody has files to send', () => {
 	test('what every visitor loads is only the small part', () => {
-		expect(imports(read('./run.ts'))).toEqual(['svelte/store', './choice']);
+		expect(imports(read('./run.ts'))).toEqual(['svelte/store', '$lib/failedScreenLoad', './choice']);
+		expect(imports(read('../failedScreenLoad.ts'))).toEqual([]); // the app has it anyway
 		expect(imports(read('./choice.ts'))).toEqual(['svelte/store', './kinds']);
 		expect(imports(read('./kinds.ts'))).toEqual([]);
 	});

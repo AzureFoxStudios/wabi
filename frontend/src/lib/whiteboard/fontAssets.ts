@@ -104,6 +104,12 @@ async function ensureFontLoaded(boardId: string, record: FontRecord): Promise<vo
 	}
 }
 
+/** Whether a font of a board is still on its way. */
+export function fontComing(boardId: string, fontId: string): boolean {
+	const status: string | undefined = fontsByBoard.get(boardId)?.get(fontId)?.status;
+	return status === 'pending' || status === 'loading';
+}
+
 function upsertFont(boardId: string, font: WhiteboardFont): void {
 	let records = fontsByBoard.get(boardId);
 	if (!records) {

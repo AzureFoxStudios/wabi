@@ -68,6 +68,12 @@ def installers(run):
     }
 
 
+def names_that_stay(run):
+    """{name in every build: the installer of this run it is}, for pages that link straight to the file."""
+    linux, windows = ([name.split('/')[1] for name in installers(run)[part]] for part in ('linux', 'windows'))
+    return {'Wabi-linux.deb': linux[0], 'Wabi-linux.rpm': linux[1], 'Wabi-windows-setup.exe': windows[0]}
+
+
 class DevChannelTest(unittest.TestCase):
     """People who test Wabi get their builds from the release called `dev`. In December 2026 GitHub had
     no Mac for 7 of 34 builds of main, and each time Linux and Windows got nothing new either."""
@@ -111,9 +117,12 @@ class DevChannelTest(unittest.TestCase):
     def assertPublished(self, done, run, mac):
         self.assertEqual((done.returncode, done.stderr), (0, ''))
         files = [name.split('/')[1] for part in ('linux', 'windows') for name in installers(run)[part]]
-        self.assertEqual(self.published(), {**dict.fromkeys(files, run), MAC: mac, APK: 1})
+        self.assertEqual(self.published(), {**dict.fromkeys([*files, *names_that_stay(run)], run), MAC: mac, APK: 1})
+        for name, installer in names_that_stay(run).items():
+            self.assertEqual((self.release / name).read_text(), f'{installer} of run {run}')
         told, systems = self.updates()
         self.assertEqual(told, version(run))
+        self.assertEqual(set(systems.values()) & set(names_that_stay(run)), set())
         self.assertEqual({'linux-x86_64', 'windows-x86_64'} - set(systems), set())
         # An old file under a new version: the app on a Mac would install it again and again.
         self.assertEqual({file for system, file in systems.items() if system.startswith('darwin')}, {MAC} if mac == run else set())

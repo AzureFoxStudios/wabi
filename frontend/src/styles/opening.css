@@ -1,0 +1,302 @@
+/* The opening page (routes/opening): a hill at night where every group has a house, and below it one
+   evening in one of them. Every colour is mixed from the look the page wears, so it follows all of them.
+   At night `--lit` is the only warm one, and it always means that a light is on. Then the sun comes up.
+   Here is what several parts share. What only one of them needs stands with it in lib/opening. */
+
+/* The page itself scrolls, not a box in it: a phone's bars get out of the way, and "back" finds the spot again. */
+html:has(.opening),
+html:has(.opening) body {
+	height: auto;
+	overflow: visible;
+}
+/* An iPhone on its side would make some paragraphs larger than others. */
+html:has(.opening) {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+/* `100vw` counts the scrollbar, too: what reaches the edge of the window ends under it. */
+html:has(.opening) .opening {
+	height: auto;
+	min-height: 100dvh;
+	overflow: visible;
+	overflow-x: clip;
+}
+
+.opening,
+.op-tile {
+	--sky: color-mix(in srgb, var(--w-info) 19%, color-mix(in srgb, var(--w-text) 5%, var(--w-bg)));
+	--hill-a: color-mix(in srgb, var(--sky) 74%, var(--w-bg));
+	--hill-b: color-mix(in srgb, var(--sky) 52%, var(--w-bg));
+	--hill-c: color-mix(in srgb, var(--sky) 32%, var(--w-bg));
+	--hill-d: color-mix(in srgb, var(--sky) 14%, var(--w-bg));
+	--roof: color-mix(in srgb, var(--w-text) 34%, var(--sky));
+	--shade: color-mix(in srgb, var(--w-text) 12%, var(--sky));
+	--wall: color-mix(in srgb, var(--w-sink) 75%, var(--w-bg));
+	--side: color-mix(in srgb, var(--sky) 78%, var(--w-bg));
+	--tree: color-mix(in srgb, var(--w-sink) 85%, var(--w-bg));
+	--far: color-mix(in srgb, var(--sky) 28%, var(--w-bg));
+	--way: var(--shade);
+	--line: color-mix(in srgb, var(--w-text) 22%, var(--sky));
+	--cut: color-mix(in srgb, var(--sky) 90%, var(--w-bg));
+	--star: color-mix(in srgb, var(--w-text) 70%, var(--sky));
+	--moon: color-mix(in srgb, var(--w-text) 88%, var(--sky));
+	--lit: var(--w-warn);
+	--post: color-mix(in srgb, var(--w-text) 30%, var(--sky));
+	/* The yellow and the red of the look, mixed by their hue: that gives an orange, where a plain mix gives a brown. */
+	--dawn: color-mix(in srgb, color-mix(in oklch, var(--w-warn) 40%, var(--w-danger)) 46%, var(--sky));
+	--early: color-mix(in srgb, var(--w-danger) 26%, var(--sky));
+}
+/* In a light look it is the same hill at dusk, with snow on it. */
+:root[data-mode='light'] .opening,
+.op-tile[data-mode='light'] {
+	--sky: color-mix(in srgb, var(--w-info) 16%, color-mix(in srgb, var(--w-text) 37%, var(--w-bg)));
+	--hill-a: color-mix(in srgb, var(--sky) 76%, var(--w-bg));
+	--hill-b: color-mix(in srgb, var(--sky) 50%, var(--w-bg));
+	--hill-c: color-mix(in srgb, var(--sky) 28%, var(--w-bg));
+	--hill-d: color-mix(in srgb, var(--sky) 12%, var(--w-bg));
+	--roof: var(--w-sink);
+	--shade: color-mix(in srgb, var(--sky) 60%, var(--w-bg));
+	--wall: color-mix(in srgb, var(--w-text) 92%, var(--w-bg));
+	--side: color-mix(in srgb, var(--w-text) 74%, var(--w-bg));
+	--tree: color-mix(in srgb, var(--w-text) 84%, var(--w-bg));
+	--far: var(--sky);
+	--way: color-mix(in srgb, var(--sky) 44%, var(--w-bg));
+	--line: color-mix(in srgb, var(--sky) 34%, var(--w-bg));
+	--star: var(--w-sink);
+	--moon: var(--w-sink);
+	--lit: color-mix(in srgb, var(--w-warn) 70%, var(--w-bg));
+	--post: var(--wall);
+	--dawn: color-mix(in srgb, color-mix(in oklch, var(--w-warn) 45%, var(--w-danger)) 28%, var(--w-bg));
+	--early: color-mix(in srgb, var(--w-danger) 12%, color-mix(in srgb, var(--sky) 50%, var(--w-bg)));
+}
+
+/* The drawings. No rule here names what is around it: such a rule doesn't reach the houses that are drawn a second time with <use>. */
+path[class^='op-'] { stroke-width: 0; }
+.op-a { fill: var(--hill-a); }
+.op-b { fill: var(--hill-b); }
+.op-c { fill: var(--hill-c); stroke: var(--hill-c); }
+.op-d { fill: var(--hill-d); }
+.op-ground { fill: var(--w-bg); }
+.op-roof { fill: var(--roof); }
+.op-shade { fill: var(--shade); }
+.op-wall { fill: var(--wall); stroke: var(--wall); }
+.op-side { fill: var(--side); }
+.op-post { fill: var(--post); }
+.op-way { fill: var(--way); }
+.op-lit, .op-lamp { fill: var(--lit); }
+.op-tree { fill: var(--tree); }
+.op-far { fill: var(--far); }
+.op-cut { fill: var(--cut); stroke: var(--cut); }
+.op-edge { stroke: var(--sky); }
+.op-line { fill: var(--line); stroke: var(--line); }
+.op-moon { fill: var(--moon); stroke: var(--moon); }
+.op-sky { fill: var(--sky); stroke: var(--sky); }
+path.op-stroke { fill: none; stroke-width: 1.6; stroke-linecap: round; }
+path.op-star { stroke: var(--star); stroke-width: 4; }
+
+.opening {
+	/* The margin of the page, and where the cable runs. A phone on its side has its camera in there. */
+	--pad: max(clamp(16px, 5.55vw, 80px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+	/* From the text to the edge of the window, also in a very wide one. */
+	--out: calc(var(--pad) + max(0px, (100vw - 1440px) / 2));
+	/* The column with the times. */
+	--rail: 172px;
+	--h1: clamp(36px, 10.8vw, 48px);
+	--h2: 32px;
+	--lead: 24px;
+	--read: 17px;
+	--tight: 1.12;
+	--snug: 1.25;
+	--calm: 1.42;
+	--open: 1.65;
+	--brush: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='33' viewBox='0 0 300 33' preserveAspectRatio='none'%3E%3Cpath d='M10 1.3Q107 1.5 215 1.1M223 1.3h23M8 2.4Q128 1.8 257 2.1M8 3.5Q137 4.1 275 4.0M7 4.7Q116 4.0 233 4.2M6 5.8Q89 6.0 177 5.8M4 6.7Q87 6.8 174 7.0M4 7.8Q113 8.4 225 7.7M233 7.8h18M4 8.8Q133 9.3 265 8.9M273 8.8h17M3 9.5Q121 9.7 242 10.0M3 10.8Q135 10.9 270 10.8M1 11.8Q111 11.9 222 11.8M3 12.4Q129 13.0 258 12.2M266 12.4h6M2 13.5Q145 14.0 289 13.6M3 14.6Q139 14.1 278 14.5M3 15.8Q100 15.9 201 15.6M2 16.4Q104 16.7 208 16.8M216 16.4h11M2 17.4Q141 17.3 283 17.5M2 18.6Q104 18.5 208 18.2M216 18.6h7M1 19.8Q114 19.6 228 20.1M236 19.8h6M2 20.4Q150 20.0 299 20.0M3 21.3Q132 21.5 263 21.6M271 21.3h23M2 22.7Q130 22.0 259 22.7M3 23.7Q140 24.0 280 23.7M4 24.7Q133 25.2 266 24.3M274 24.7h23M4 25.7Q128 26.3 257 25.6M265 25.7h16M6 26.8Q90 27.0 180 26.5M7 27.7Q112 27.3 225 28.1M233 27.7h24M8 28.9Q98 29.5 196 29.2M8 29.5Q119 29.9 239 29.5M247 29.5h7M10 30.8Q90 30.6 179 31.1' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='round'/%3E%3C/svg%3E");
+	padding: 0;
+	font: 400 calc(16px * var(--w-fs)) / var(--open) var(--w-sans);
+}
+/* Some looks have title letters that run wider or narrower than Wabi's own: the headline still breaks at the
+   same words and ends beside the moon. Thai has letters of its own in most of them. */
+:root:not([data-script='thai'])[data-char='riso'] .opening { --fit: 0.86; }
+:root:not([data-script='thai'])[data-char='spire'] .opening { --fit: 0.9; }
+:root:not([data-script='thai'])[data-char='ember'] .opening { --fit: 1.1; }
+:root:not([data-script='thai']):is([data-char='grunge'], [data-char='storm'], [data-char='nganwat']) .opening { --fit: 1.2; }
+/* Thai has marks above and below its letters. */
+:root[data-script='thai'] .opening {
+	--tight: 1.4;
+	--snug: 1.5;
+	--calm: 1.65;
+	--open: 1.8;
+}
+:where(.opening) :is(h1, h2, h3, p, ul, li) {
+	margin: 0;
+	padding: 0;
+}
+:where(.opening) ul { list-style: none; }
+.opening :is(h1, h2, h3) {
+	font-family: var(--w-serif);
+	font-weight: 600;
+	text-wrap: balance;
+}
+.opening h1 {
+	font-size: calc(var(--h1) * var(--fit, 1) * var(--w-fs));
+	line-height: var(--tight);
+	letter-spacing: -0.01em;
+}
+:root[data-script='thai'] .opening h1 { letter-spacing: 0; }
+.opening h2 {
+	font-size: calc(var(--h2) * var(--w-fs));
+	line-height: var(--snug);
+}
+.opening :is(h1, h2, h3):focus { outline: none; }
+.opening .wrap {
+	max-width: 1440px;
+	margin-inline: auto;
+	padding-inline: var(--pad);
+}
+.opening .read {
+	font: 400 calc(var(--read) * var(--w-fs)) / var(--open) var(--w-sans);
+	text-wrap: pretty;
+}
+/* A word in the text that does something: as high as a finger, without pushing the lines apart. */
+.opening .word {
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--w-text);
+	font: inherit;
+	text-align: start;
+	text-decoration: underline;
+	text-decoration-color: var(--w-line-strong);
+	text-underline-offset: 5px;
+	cursor: pointer;
+}
+.opening .word:hover { text-decoration-color: currentColor; }
+
+/* One evening in one of the houses. A cable runs down beside it, from the house to the box in the hallway;
+   every time of the evening hangs on it. */
+.opening .clock {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 22px;
+	margin-left: -20px;
+	padding-left: 20px;
+	font: 400 calc(20px * var(--w-fs)) / 1.5 var(--w-mono);
+}
+.opening .clock::before {
+	content: '';
+	position: absolute;
+	top: 14px;
+	left: 0;
+	width: 12px;
+	height: 2px;
+	background: var(--w-line-strong);
+}
+.opening .clock time { white-space: nowrap; }
+.opening .tag {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 30px;
+	margin-left: -10px;
+	padding: 2px 28px 2px 10px;
+	font: 500 calc(15px * var(--w-fs)) / 1.3 var(--w-sans);
+}
+.opening .tag > svg {
+	flex: none;
+	color: var(--w-accent);
+}
+/* A dry stroke of the brush behind it, as the app marks the room one is in. */
+.opening .brushed {
+	position: relative;
+	isolation: isolate;
+}
+.opening .brushed::before {
+	content: '';
+	position: absolute;
+	z-index: -1;
+	inset: 0;
+	background: linear-gradient(90deg, color-mix(in srgb, var(--w-accent) 34%, transparent), color-mix(in srgb, var(--w-accent) 14%, transparent));
+	-webkit-mask: var(--brush) 0 0 / 100% 100% no-repeat;
+	mask: var(--brush) 0 0 / 100% 100% no-repeat;
+}
+.opening .lead {
+	max-width: 26em;
+	font-size: calc(var(--lead) * var(--w-fs));
+	line-height: var(--calm);
+}
+/* A window of the app. On a phone it goes from edge to edge, as the app does there. */
+.opening .window {
+	overflow: hidden;
+	border: solid var(--w-line-strong);
+	border-width: 1px 0;
+	background: var(--w-bg);
+	cursor: default;
+}
+.opening .cable::before,
+.opening .cable::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: var(--ends, 0);
+	left: var(--pad);
+	width: 2px;
+	background: var(--w-line-strong);
+}
+/* It lights up as far as somebody has read. */
+.opening .cable::after {
+	display: none;
+	background: var(--w-accent);
+	transform-origin: 0 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+	@supports (animation-timeline: view()) {
+		.opening .cable::after {
+			display: block;
+			animation-name: op-read;
+			animation-timing-function: linear;
+			animation-fill-mode: both;
+			animation-timeline: view(58% 42%);
+		}
+	}
+}
+@keyframes op-read {
+	from { transform: scaleY(0); }
+}
+
+@media (min-width: 760px) {
+	.opening {
+		--h1: 56px;
+		--h2: 40px;
+		--lead: 28px;
+	}
+	.opening .window {
+		border-width: 1px;
+		border-radius: 8px;
+	}
+	/* The times have a column of their own, and the room stands under the time. */
+	.opening .clock {
+		flex-direction: column;
+		flex-wrap: nowrap;
+		align-items: flex-start;
+		margin-left: 0;
+	}
+	.opening .tag {
+		max-width: calc(var(--rail) - 16px);
+		padding-right: 18px;
+	}
+}
+@media (min-width: 1180px) {
+	.opening {
+		--rail: 168px;
+		--h1: clamp(52px, 4.45vw, 64px);
+		--h2: 44px;
+		--lead: 34px;
+		--read: 18px;
+	}
+}
+/* Nothing moves while the page is told to hold still. The houses drawn with <use> hear it too. */
+.opening.still { --run: paused; }

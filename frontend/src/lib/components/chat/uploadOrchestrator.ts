@@ -10,6 +10,7 @@ import {
 	type UploadVideoCompressionMetadata
 } from './uploadResumable';
 import { addSmallCopy } from './smallCopy';
+import { withoutPlace } from '$lib/privacy/photoPlace';
 import type { SmallCopyMeta } from '../../../../../packages/wabi-protocol/src';
 
 export type UploadedFileRecord = {
@@ -83,12 +84,14 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 	let e2eeUpload = false;
 	const e2eeEligible = shouldAttemptE2eeForChannelType(channelType);
 
-	for (const file of files) {
+	for (const chosen of files) {
+		assertCurrent();
+		const file = await withoutPlace(chosen);
 		assertCurrent();
 		let uploadFile = file;
 		let attachmentEncryption: E2eeAttachmentMeta | undefined;
 		let persistentResume = true;
-		let videoCompression = getCompressionMetadata(file);
+		let videoCompression = getCompressionMetadata(chosen);
 
 		// E2EE status is meaningful only for DMs/private group conversations.
 		// Shared/public channels must never be forced through the private-room

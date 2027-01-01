@@ -1,13 +1,14 @@
 import { test, expect, mock, afterAll } from 'bun:test';
 import { get } from 'svelte/store';
 let server='https://a.invalid', realm='a:1', previous=realm;
+let unsupported=false;
 const listeners:(()=>void)[]=[];
 mock.module('$app/environment',()=>({browser:true,dev:true,building:false}));
 mock.module('./serverUrl',()=>({getServerUrl:()=>server}));
 mock.module('./groupAccess',()=>({groupMembership:{realm:()=>{if(realm!==previous){previous=realm;listeners.forEach(fn=>fn());}return realm;},onContextChanged:(fn:()=>void)=>{listeners.push(fn);return()=>{};}}}));
 mock.module('./api/utils',()=>({parseApiJson:(response:Response)=>response.json()}));
 mock.module('./localMockApi',()=>({isLocalMockApiMode:()=>false,getLocalMockPlaces:()=>[]}));
-mock.module('./optionalEndpoints',()=>({isEndpointUnsupported:()=>false,markEndpointUnsupported:()=>{}}));
+mock.module('./optionalEndpoints',()=>({isEndpointUnsupported:()=>unsupported,markEndpointUnsupported:()=>{}}));
 mock.module('./placeNormalization',()=>({normalizeRegistryPayload:(rows:unknown[])=>rows}));
 const {loadPlaceRegistry,placeRegistry,placeRegistryLoading,publishPlaceRegistry}=await import('./placeStore');
 const originalFetch=globalThis.fetch;
@@ -38,4 +39,17 @@ test('server change bypasses a completed cache without an account-context event'
 test('a mutation acknowledgement from a retired scope cannot publish into the current registry',()=>{
  expect(publishPlaceRegistry([{id:'retired'}] as any,{server:'https://previous.invalid',realm:'b:1'})).toBe(false);
  expect(get(placeRegistry)[0].id).toBe('server-c');
+});
+test('a request that failed is not the answer for ever',async()=>{
+ server='https://c.invalid';realm='c:1';
+ globalThis.fetch=(async()=>{throw new Error('no line');}) as unknown as typeof fetch;
+ expect(await loadPlaceRegistry()).toEqual([]);
+ globalThis.fetch=(async()=>json('back')) as unknown as typeof fetch;
+ expect((await loadPlaceRegistry())[0].id).toBe('back');
+});
+test('a server without places is not loading for ever',async()=>{
+ unsupported=true;
+ expect(await loadPlaceRegistry(true)).toEqual([]);
+ expect(get(placeRegistryLoading)).toBe(false);
+ unsupported=false;
 });

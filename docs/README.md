@@ -63,7 +63,6 @@ Named-host update runbooks under `deployment/` are operational history for speci
 - [features/](features/) — feature-specific guides, including private access, media, Reader/call tooling, and other surfaces.
 - [Profile designs](features/PROFILE_DESIGNS.md) and [profile artist guide](features/PROFILE_ARTIST_GUIDE.md) — current creator candidate, viewer controls, export templates and showcase gaps.
 - [addons/](addons/) — curated integration documentation, including Lore.
-- [tauri/](tauri/) — desktop/native client material.
 - [payments/](payments/) — payment design/integration docs.
 - [design/](design/) and [frontend/](frontend/) — UX/design-system documentation.
 
@@ -86,7 +85,7 @@ A dated plan may accurately describe what was true on the day it was written and
 
 ## Historical docs
 
-Old plans, reviews and test reports are still in `plans/`, `reviews/`, `testing/` and `research/`. They say what was true on their day. What left `main` is in the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive), as it was on 31 December 2026. Some pages point to a branch called `docs-history`; that one is not on GitHub.
+Old plans and test reports are still in `plans/`, `testing/` and `research/`. They say what was true on their day. What left `main` is in the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive), as it was on 31 December 2026. Some pages point to a branch called `docs-history`; that one is not on GitHub.
 
 ## Maintenance rules
 

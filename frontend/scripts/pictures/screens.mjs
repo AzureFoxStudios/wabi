@@ -46,7 +46,12 @@ export function screensOf(page, world, who) {
 			await page.keyboard.press('Escape');
 			await over.waitFor({ state: 'hidden', timeout: 1500 }).catch(() => {});
 		}
-		for (const leave of ['.admin-back-btn', '.owner-setup .leave button:last-child', '.mobile-right-overlay.visible [aria-label^="Close "]']) if (await seen(leave).count()) await seen(leave).first().click();
+		// Leaving the set-up of a new server leads to Admin.
+		if (await seen('.owner-setup').count()) {
+			await seen('.owner-setup .leave button:last-child').first().click();
+			await seen('.admin-back-btn').first().waitFor(FIRST);
+		}
+		for (const leave of ['.admin-back-btn', '.mobile-right-overlay.visible [aria-label^="Close "]']) if (await seen(leave).count()) await seen(leave).first().click();
 		await foldList();
 	};
 	/** Work screens want the room of the panel beside them. */

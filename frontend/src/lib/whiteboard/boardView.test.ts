@@ -106,6 +106,7 @@ describe('the view, the layer and the selection of a person', () => {
 	test('what somebody else erased is not selected any more, and a layer they erased is not drawn on', async () => {
 		const { all, ann, ben } = await annAndBen();
 		ben.app.boardStore.deleteElements(['a']);
+		ben.app.boardStore.updateElement('b', { layerId: 'extra' });
 		ben.app.boardStore.deleteLayer('main');
 		await all.pass();
 		expect(ann.place()).toEqual({ viewport: HERS, layer: 'notes', selected: ['b'] });
