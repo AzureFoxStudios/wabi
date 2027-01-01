@@ -407,6 +407,7 @@ async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, tools: &[Value
         "read_chat" => {
             let after = args["afterMessageId"].as_str().map(str::to_owned);
             let onward = after.is_some();
+            let room_covered = state.wdb.get_channel(channel).await?.is_some_and(|room| room.force_spoiler);
             let Json(found) = messages::get_messages(State(state), bot, here(), Query(messages::HistoryQuery { after, limit: None })).await?;
             let mut found = serde_json::to_value(found).map_err(|error| AppError::Internal(error.to_string()))?;
             let more = found["has_more"] == true;
@@ -416,7 +417,12 @@ async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, tools: &[Value
                 rows.reverse();
             }
             let mut out = slice(rows, &args);
-            each(&mut out, |message| chat_message(message, &args));
+            each(&mut out, |message| {
+                let mut row = chat_message(message, &args);
+                // What was written before the room was covered is covered as well.
+                row["spoiler"] = json!(room_covered || row["spoiler"] == true);
+                row
+            });
             if onward {
                 out["moreAfter"] = json!(more || !out["nextOffset"].is_null());
             } else {

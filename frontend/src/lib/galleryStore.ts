@@ -1,8 +1,7 @@
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
-import { uploadAlbumFile, type UploadedAlbumFile } from '$lib/components/media-albums/mediaAlbumUpload';
-import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+import { albumUploads, answered, statusOf } from '$lib/components/media-albums/albumUploads';
 import { serverMembers, users, type User } from '$lib/socket';
 import { groupMembership } from './groupAccess';
 import type { MembershipLease } from './groupMembership';
@@ -11,7 +10,6 @@ import {
 	listMediaAlbums,
 	listMediaAlbumItems,
 	createMediaAlbum,
-	addMediaAlbumItem,
 	setMediaAlbumItemSpoiler,
 	setMediaAlbumItemWords,
 	deleteMediaAlbumItem,
@@ -117,11 +115,6 @@ export function isGalleryFile(file: File): boolean {
 	return guessGalleryMediaKind(resolveGalleryMime(file), file.name) !== 'unknown';
 }
 
-/** The status a failed request ended with; undefined when no answer came. */
-const statusOf = (error: unknown): number | undefined => (error as { status?: number } | null)?.status;
-/** The server itself said no. Anything else may have been done all the same, and only the answer got lost. */
-const answered = (error: unknown): boolean => (statusOf(error) ?? 500) < 500;
-
 function tokenSubject(token: string | null): string | null {
 	if (!token) return null;
 	try {
@@ -141,12 +134,6 @@ function sessionCurrent(serverBefore: string, tokenBefore: string | null): boole
 	if (next === tokenBefore) return true;
 	const before = tokenSubject(tokenBefore);
 	return !!before && before === tokenSubject(next);
-}
-
-interface Arrived {
-	upload: UploadedAlbumFile;
-	/** The album that was asked to take it in. Its answer can get lost after it did. */
-	askedIn: number | null;
 }
 
 type MembershipHelper = {
@@ -210,18 +197,18 @@ export function createGalleryWorkspace() {
 	/** Counts the looks. What one up to `outdated` brings is older than what the page shows. */
 	let looks = 0;
 	let outdated = 0;
-	/** Files that are on the server but not in the gallery yet, for another try. */
-	let arrived = new WeakMap<File, Arrived>();
-	/** Ends the requests of an upload that was left behind. */
-	let leaving = new AbortController();
+	const uploads = albumUploads();
+	/** Counts the stops: an upload that began before the last one ends. */
+	let stops = 0;
+	/** Works that got in while the list was on its way: it can have been read before them. */
+	let arrivals: Array<{ album: MediaAlbum; entry: MediaAlbumItem }> = [];
 
 	function clear() {
 		generation += 1;
 		loadRequestId += 1;
-		leaving.abort();
-		leaving = new AbortController();
 		takenOut.clear();
-		arrived = new WeakMap();
+		arrivals = [];
+		uploads.forget();
 		galleryLeaving.set(new Set());
 		galleryItems.set([]);
 		galleryCreators.set([]);
@@ -523,45 +510,53 @@ export function createGalleryWorkspace() {
 			galleryItems.set([]);
 			galleryCreators.set([]);
 		} finally {
-			if (requestId === loadRequestId && isCurrent()) galleryLoading.set(false);
+			if (requestId === loadRequestId && isCurrent()) {
+				galleryLoading.set(false);
+				// What the list knows already it knows better: a cover or a title can have changed since.
+				const here = new Set(get(galleryItems).map((item) => item.id));
+				const missing = arrivals.splice(0).filter(({ album, entry }) => !here.has(toGalleryItem(album, entry)?.id ?? ''));
+				for (const { album, entry } of missing) showNew(album, entry);
+				// The list was read too early for them, or they are gone again.
+				if (missing.length > 0) void look(channelId);
+			}
 		}
 	}
 
-	/** Put a file into an album. A second try sends nothing the server has already, and adds it only once. */
-	async function putInAlbum(channelId: string, albums: MediaAlbum[], album: MediaAlbum, file: File, spoiler: boolean, isCurrent: () => boolean) {
-		const there: Arrived = arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent, leaving.signal), askedIn: null };
-		arrived.set(file, there);
-		const token = getAuthToken();
-		if (!token || !isCurrent()) throw new Error(`Uploaded ${file.name} but the gallery changed; it was not added to the album`);
-		const address = plainUploadUrl(there.upload.fileUrl);
-		const isIn = async (albumId: number) =>
-			(await listMediaAlbumItems(token, albumId, GALLERY_ALBUM_ITEM_LIMIT)).items.some((item) => plainUploadUrl(item.attachmentUrl) === address);
-		if (albums.some((one) => one.id === there.askedIn) && (await isIn(there.askedIn!))) {
-			arrived.delete(file);
-			return;
-		}
-		if (!isCurrent()) throw new Error('Stopped: the gallery context changed during upload');
-		there.askedIn = album.id;
-		try {
-			await addMediaAlbumItem(token, album.id, {
-				attachmentUrl: there.upload.fileUrl,
-				attachmentName: there.upload.fileName,
-				attachmentSize: there.upload.fileSize,
-				attachmentMime: resolveGalleryMime(file),
-				...(spoiler ? { spoiler } : {})
-			}, { isCurrent });
-		} catch (error) {
-			// Look before saying that it failed.
-			if (answered(error) || !isCurrent() || !(await isIn(album.id).catch(() => false))) throw error;
-		}
-		arrived.delete(file);
+	/** A work that was just added here: on the page at once, without reading everything again. */
+	function showNew(album: MediaAlbum, entry: MediaAlbumItem): void {
+		if (get(galleryError) !== null) return;
+		const work = toGalleryItem(album, entry);
+		if (!work) return;
+		outdated = looks;
+		const works = [work, ...get(galleryItems).filter((item) => item.id !== work.id)].sort((a, b) => b.uploadedAt - a.uploadedAt);
+		const creators = applyCreatorLabels(works, knownPeople());
+		galleryItems.set(works);
+		galleryCreators.set(creators);
+		readAgain(album.scopeId);
+	}
+
+	/** A work that got in without this page: shown if it belongs here. */
+	function added(channelId: string, album: MediaAlbum, entry: MediaAlbumItem): void {
+		if (disposed || get(galleryChannelId) !== channelId) return;
+		// The line is back, so a gallery that did not come can be read now.
+		if (get(galleryError) !== null) void loadGallery(channelId);
+		else if (get(galleryLoading)) arrivals.push({ album, entry });
+		else showNew(album, entry);
+	}
+
+	/** Stop. What is not in yet comes back as failed, and another try goes on from there. */
+	function stopUploads(): void {
+		stops += 1;
+		uploads.halt();
 	}
 
 	async function uploadGalleryImages(
 		channelId: string,
 		files: File[],
 		channelName?: string,
-		spoiler = false
+		spoiler = false,
+		/** Hears of every work the moment it is in. */
+		onadded?: (album: MediaAlbum, entry: MediaAlbumItem) => void
 	): Promise<GalleryUploadResult> {
 		const eligible = files.filter(isGalleryFile);
 		const result: GalleryUploadResult = {
@@ -583,13 +578,13 @@ export function createGalleryWorkspace() {
 		// rotation must not strand an in-flight upload.
 		const before = snapshotSession();
 		const server = before.server;
-		const version = generation;
+		const version = generation, stopsBefore = stops;
 		const channelMatches = () => {
 			const current = get(galleryChannelId);
 			return current === null || current === channelId;
 		};
 		const stillCurrent = () =>
-			!disposed && generation === version && sessionCurrent(server, before.token) && channelMatches();
+			!disposed && generation === version && stops === stopsBefore && sessionCurrent(server, before.token) && channelMatches();
 
 		const token = getAuthToken();
 		if (!token || !channelId) {
@@ -617,7 +612,7 @@ export function createGalleryWorkspace() {
 				result.errors.push('Gallery context changed before the upload could start');
 				return result;
 			}
-			const albums = await listMediaAlbums(token, 'channel', channelId, GALLERY_ALBUM_LIMIT);
+			const albums = await uploads.orStop(listMediaAlbums(token, 'channel', channelId, GALLERY_ALBUM_LIMIT));
 			if (!isCurrent()) {
 				result.errors.push('Stopped: the gallery context changed during upload');
 				return result;
@@ -647,8 +642,12 @@ export function createGalleryWorkspace() {
 					break;
 				}
 				try {
-					await putInAlbum(channelId, albums, targetAlbum, file, spoiler, isCurrent);
+					const entry = await uploads.put(channelId, targetAlbum.id, file, { mime: resolveGalleryMime(file), spoiler, isCurrent });
 					result.uploaded++;
+					// A second try can find it in the album the first one went to.
+					const album = albums.find((one) => one.id === entry.albumId) ?? targetAlbum;
+					if (get(galleryChannelId) === channelId && isCurrent()) showNew(album, entry);
+					onadded?.(album, entry);
 					result.failed = result.failed.filter((other) => other !== file);
 				} catch (error) {
 					noteRefusal(error);
@@ -663,9 +662,8 @@ export function createGalleryWorkspace() {
 			result.errors.push(error instanceof Error ? error.message : 'Failed to upload to gallery');
 		}
 
-		if (result.uploaded > 0 && isCurrent()) {
-			await loadGallery(channelId);
-		}
+		// Its works are on the page already, one by one. A gallery that never came is read now; one nobody shows is not.
+		if (result.uploaded > 0 && isCurrent() && get(galleryChannelId) === channelId && get(galleryError) !== null) await loadGallery(channelId);
 
 		return result;
 	}
@@ -757,6 +755,8 @@ export function createGalleryWorkspace() {
 		look,
 		refresh,
 		uploadGalleryImages,
+		added,
+		stopUploads,
 		setSpoiler,
 		setWords,
 		removeWork,

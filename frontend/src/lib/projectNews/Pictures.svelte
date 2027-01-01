@@ -92,7 +92,7 @@
 	const itemOf = (id: string) => row?.querySelector<HTMLElement>(`[data-picture="${CSS.escape(id)}"]`) ?? null;
 	/** Its file is here, or did not come soon. */
 	async function fetched(picture: NewsPicture): Promise<void> {
-		if (guessGalleryMediaKind(picture.mime, picture.name) !== 'image') return;
+		if (covered(picture) || guessGalleryMediaKind(picture.mime, picture.name) !== 'image') return;
 		const image = new Image();
 		const read = signedUploadUrl(mediaUrl(picture.url)).then((url) => { image.src = url; return image.decode(); }).catch(() => {});
 		await Promise.race([read, new Promise((done) => setTimeout(done, 500))]);
@@ -229,7 +229,7 @@
 							<SpoilerCover on={hidden} small>
 								{#if kind === 'document' || kind === 'model' || kind === 'unknown'}
 									<!-- Its name is all there is to see of it, and that stands below. -->
-									<span class="sheet">{#if !hidden}<Icon name={kind === 'model' ? 'box' : 'file'} size={24} />{/if}</span>
+									<span class="sheet"><Icon name={kind === 'model' ? 'box' : 'file'} size={24} /></span>
 								{:else if !loads}
 									<span class="sheet"></span>
 								{:else if kind === 'video'}

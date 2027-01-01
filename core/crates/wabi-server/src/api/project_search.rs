@@ -108,6 +108,9 @@ struct Hit {
     state: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<String>,
+    /// The number of a picture in the gallery of that room.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work_id: Option<String>,
     author_user_id: Option<u64>,
     at_micros: i64,
     #[serde(skip)]
@@ -158,11 +161,22 @@ impl Hunt<'_> {
             snippet: shown.map(|at| snippet(texts[at], &self.words)).unwrap_or_default(),
             state: None,
             link: None,
+            work_id: None,
             author_user_id: row.author,
             at_micros: row.at,
             in_title: self.words.iter().all(|word| title.contains(word)),
         });
         self.hits.last_mut()
+    }
+}
+
+impl Hit {
+    /// Found, and still behind its veil until somebody opens it there: neither what it says nor its name.
+    fn veil(&mut self) {
+        self.title.clear();
+        self.snippet.clear();
+        self.link = None;
+        self.state = Some(json!("spoiler"));
     }
 }
 
@@ -300,6 +314,10 @@ async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut H
                 let row = Row { kind: Kind::File, id: &item.item_id, title: &item.name, author: item.added_by_user_id, at: item.created_at_micros };
                 if let Some(hit) = hunt.look(room, row, &[item.caption.as_deref().unwrap_or_default(), &album.name]) {
                     hit.link = Some(item.url.clone());
+                    hit.work_id = Some(format!("album-{}-item-{}", album.album_id, item.item_id));
+                    if item.is_spoiler || room.force_spoiler {
+                        hit.veil();
+                    }
                 }
             }
         }
@@ -336,15 +354,18 @@ async fn messages_in(state: &AppState, room: &Channel, cutoff: Option<i64>, hunt
             let veiled = message.is_spoiler || room.force_spoiler;
             if let Some(hit) = hunt.look(room, row(Kind::Message, ""), &[&message.content]) {
                 if veiled {
-                    // Found, and still behind its veil until it is opened.
-                    hit.snippet.clear();
-                    hit.state = Some(json!("spoiler"));
+                    hit.veil();
                 }
             }
             for file in &message.files {
                 if let Some(hit) = hunt.look(room, row(Kind::File, &file.file_name), &[]) {
-                    hit.state = Some(json!(if veiled { "spoiler" } else { "message" }));
-                    hit.link = (!veiled).then(|| file.file_url.clone());
+                    if veiled {
+                        // Without their names several would be the same line.
+                        hit.veil();
+                        break;
+                    }
+                    hit.state = Some(json!("message"));
+                    hit.link = Some(file.file_url.clone());
                 }
             }
         }

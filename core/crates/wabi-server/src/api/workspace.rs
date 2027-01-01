@@ -17,7 +17,7 @@ use std::{
 use tokio::sync::{Mutex, MutexGuard};
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::workspace::{WorkspaceDelta, WorkspaceRecord},
+    projections::workspace::{decode, WorkspaceDelta, WorkspaceRecord, MAX_BYTES},
 };
 #[path = "workspace_sheets.rs"]
 pub(super) mod sheet_rules;
@@ -79,6 +79,9 @@ pub(super) struct Capabilities {
     pub sheets: bool,
     pub present: bool,
 }
+/// All suggested wordings of one document together, in bytes. They lie in its own record, and one record
+/// of the store takes 16 MiB: without a limit, enough of them would leave no room for the document itself.
+const MAX_SUGGESTED: usize = 8 * 1024 * 1024;
 pub(super) struct Runtime {
     pub instance: String,
     budget: Mutex<BTreeMap<i64, (Instant, u32)>>,
@@ -244,17 +247,49 @@ pub(super) async fn reaches_through(state: &WorkspaceState, artifact: &Artifact,
 /// A DM was erased. What its people shared there stays with its owner, and is
 /// no longer shared with a new chat of the same two.
 pub(crate) async fn unlink_channel(app: &AppState, channel: &str) -> Result<()> {
-    for row in app.wdb.workspace_list("artifact:")? {
-        // A damaged document cannot be opened by anybody.
-        let Ok(mut artifact) = deserialize::<Artifact>(row.value.clone()) else { continue };
-        if artifact.channel_id.as_deref() != Some(channel) {
-            continue;
+    let name = channel.to_owned();
+    // Most documents do not name the room, and those are not even parsed.
+    let linked = app.wdb.workspace_walk("artifact:", move |bytes| {
+        if !std::str::from_utf8(bytes).is_ok_and(|text| text.contains(&name)) {
+            return Ok(None);
         }
+        let row = decode(bytes)?;
+        // A damaged document cannot be opened by anybody.
+        let Ok(artifact) = deserialize::<Artifact>(row.value.clone()) else { return Ok(None) };
+        Ok((artifact.channel_id.as_deref() == Some(name.as_str())).then_some(row.key))
+    }).await?;
+    for key in linked {
+        let Some(row) = app.wdb.workspace_get(&key)? else { continue };
+        let mut artifact: Artifact = deserialize(row.value)?;
         artifact.channel_id = None;
         artifact.access_revision += 1;
         app.wdb.workspace_put(artifact.owner_user_id, &row.key, row.revision, artifact.owner_user_id, serialize(&artifact)?).await?;
     }
     Ok(())
+}
+/// One walk through the documents or presentations of everybody at a time. Like `turn`, wait for
+/// it before `admit_mutation`.
+async fn walk<T: Send + 'static>(
+    state: &WorkspaceState, prefix: &str, mut look: impl FnMut(&[u8]) -> Result<Option<T>> + Send + 'static,
+) -> Result<Vec<T>> {
+    static ONE: Mutex<()> = Mutex::const_new(());
+    let one = ONE.lock().await;
+    state.app.wdb.workspace_walk(prefix, move |bytes| {
+        // Kept until the walk is over, also when nobody waits for its answer any more.
+        let _one = &one;
+        look(bytes)
+    }).await
+}
+/// How many documents (`artifact:`) or presentations (`session:`) this account has.
+pub(super) async fn owned(state: &WorkspaceState, prefix: &str, account: i64) -> Result<usize> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Owner { owner_user_id: u64 }
+    let mine = walk(state, prefix, move |bytes| {
+        let row: Owner = serde_json::from_slice(bytes).map_err(|_| AppError::Internal("Stored workspace is damaged; original retained".into()))?;
+        Ok((row.owner_user_id == account as u64).then_some(()))
+    }).await?;
+    Ok(mine.len())
 }
 pub(super) async fn role(state: &WorkspaceState, artifact: &Artifact, user: i64) -> Option<Role> {
     if user as u64 == artifact.owner_user_id {
@@ -304,7 +339,7 @@ pub(super) async fn save(
         .await
 }
 fn what_it_can_do(on: &Capabilities, admin: bool) -> Json<Value> {
-    Json(json!({"documents":true,"sheets":on.sheets,"present":on.present,"officeConversion":on.present&&conversion::configured(),"sheetRules":sheet_rules::RULES,"admin":admin}))
+    Json(json!({"documents":true,"sheets":on.sheets,"present":on.present,"officeConversion":on.present&&conversion::configured(),"sheetRules":sheet_rules::RULES,"textCounts":"characters","admin":admin}))
 }
 async fn capabilities(State(state): State<WorkspaceState>, auth: AuthUser) -> Result<Json<Value>> {
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
@@ -335,14 +370,26 @@ async fn list_artifacts(
     State(state): State<WorkspaceState>,
     auth: AuthUser,
 ) -> Result<Json<Value>> {
+    static LISTS: OnceLock<SessionLocks> = OnceLock::new();
+    admit(&state, &auth).await?;
+    // One list of an account at a time, so that nobody has the whole line for themselves.
+    let _list = LISTS.get_or_init(Default::default).lock(&auth.user_id.to_string()).await;
+    // Without the texts, which the list does not show.
+    let rows = walk(&state, "artifact:", |bytes| {
+        let mut row = decode(bytes)?;
+        let mut artifact: Artifact = deserialize(row.value.take())?;
+        artifact.checkpoint = String::new();
+        artifact.updates = Vec::new();
+        artifact.reviews = Vec::new();
+        Ok(Some((row, artifact)))
+    }).await?;
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization
         .run(&operation_state, async move {
-            admit(&state, &auth).await?;
+            registered(&state, &auth).await?;
             let mut result = Vec::new();
-            for row in state.app.wdb.workspace_list("artifact:")? {
-                let artifact: Artifact = deserialize(row.value.clone())?;
+            for (row, artifact) in rows {
                 if let Some(rights) = role(&state, &artifact, auth.user_id).await {
                     result.push(meta(&row, &artifact, rights));
                 }
@@ -367,6 +414,8 @@ async fn create_artifact(
     Json(payload): Json<Create>,
 ) -> Result<Json<Value>> {
     let turn = turn(&state, &auth, &payload.id).await?;
+    // The same document sent again needs no count.
+    let owned = if state.app.wdb.workspace_get(&key(&payload.id))?.is_some() { 0 } else { owned(&state, "artifact:", auth.user_id).await? };
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
@@ -376,13 +425,14 @@ async fn create_artifact(
     if let Some(row)=state.app.wdb.workspace_get(&key(&payload.id))?{
         let artifact:Artifact=deserialize(row.value.clone())?;if artifact.owner_user_id!=auth.user_id as u64{return Err(missing());}
         if artifact.kind!=payload.kind||artifact.format!=payload.format{return Err(bad("Workspace identity already has a different content type"));}
-        let copy=artifact.clone();let result=tokio::task::spawn_blocking(move||crdt::merge(&copy,None,"")).await.map_err(|_|bad("Invalid document update"))??;
-        return Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner),"delta":result.snapshot,"reviews":artifact.reviews,"accepted":false})));
+        let copy=artifact.clone();let result=tokio::task::spawn_blocking(move||crdt::merge(&copy,None,"",false)).await.map_err(|_|bad("Invalid document update"))??;
+        return Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner),"delta":result.delta,"reviews":artifact.reviews,"accepted":false})));
     }
-    if state.app.wdb.workspace_list("artifact:")?.iter().filter(|row|row.owner_user_id==auth.user_id as u64).count()>=1000{return Err(bad("Account workspace limit reached"));}
+    if owned>=1000{return Err(bad("Account workspace limit reached"));}
     let mut artifact=Artifact{id:payload.id,owner_user_id:auth.user_id as u64,kind:payload.kind,format:payload.format,title:String::new(),mode:payload.mode,generation:1,access_revision:1,sequence:1,grants:BTreeMap::new(),channel_id:None,channel_role:Role::Viewer,checkpoint:String::new(),updates:vec![],reviews:vec![],created_at:now(),updated_at:now(),protected_ranges:vec![]};
-    let copy=artifact.clone();let result=tokio::task::spawn_blocking(move||crdt::merge(&copy,Some(&payload.update),"")).await.map_err(|_|bad("Invalid document update"))??;
+    let copy=artifact.clone();let result=tokio::task::spawn_blocking(move||crdt::merge(&copy,Some(&payload.update),"",false)).await.map_err(|_|bad("Invalid document update"))??;
     artifact.checkpoint=result.snapshot.clone();artifact.title=result.title;
+    crate::writing_limits::admit_document(&state.app,auth.user_id,artifact.checkpoint.len()).await?;
     let row=state.app.wdb.workspace_put(auth.user_id as u64,&key(&artifact.id),0,artifact.owner_user_id,serialize(&artifact)?).await?;
     Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner),"delta":result.snapshot,"reviews":[],"accepted":true})))
 
@@ -398,6 +448,24 @@ struct Sync {
     #[serde(default)]
     publish: bool,
     base_sequence: Option<u64>,
+    /// The page wants to know what the server has, to send everything it lacks.
+    #[serde(default)]
+    state: bool,
+}
+/// Nothing leaves a file without a word, not even what nobody could ever see.
+fn tell_lost(artifact: &Artifact, bytes: usize) {
+    if bytes > 0 {
+        tracing::warn!(id = %artifact.id, sequence = artifact.sequence, bytes, "left out of a shared file: changes stored earlier that never showed and that its rules don't allow or nobody can read");
+    }
+}
+/// Whether an edit can be stored behind the ones before it. Otherwise the file is written anew, and what was
+/// replaced in it makes room: the store takes a file only up to a size, with everything that goes with it.
+fn fits_behind(artifact: &Artifact, update: &str) -> bool {
+    /// Title, rights and the like.
+    const REST: usize = 512 * 1024;
+    let updates = artifact.updates.iter().map(String::len).sum::<usize>() + update.len();
+    let others = || serde_json::to_vec(&(&artifact.reviews, &artifact.protected_ranges)).map_or(MAX_BYTES, |others| others.len());
+    artifact.updates.len() < 31 && updates < 12 * 1024 * 1024 && artifact.checkpoint.len() + updates + others() < MAX_BYTES - REST
 }
 async fn sync_artifact(
     State(state): State<WorkspaceState>,
@@ -418,19 +486,18 @@ async fn sync_artifact(
         if artifact.mode=="snapshot"&&(rights!=Role::Owner||!payload.publish||payload.base_sequence!=Some(artifact.sequence)){return Err(AppError::Conflict("Publishing requires the current snapshot revision".into()));}
     }
     let copy=artifact.clone();let change=payload.update.clone();let vector=payload.vector;
-    let result=tokio::task::spawn_blocking(move||{
-        let result=crdt::merge(&copy,change.as_deref(),&vector)?;
-        if change.is_some()&&rights!=Role::Owner&&copy.kind=="sheets"&&!copy.protected_ranges.is_empty(){crdt::enforce_protection(&copy,&result.snapshot)?;}
-        Ok::<_,AppError>(result)
-    }).await.map_err(|_|bad("Invalid document update"))??;
+    let result=tokio::task::spawn_blocking(move||crdt::merge(&copy,change.as_deref(),&vector,rights!=Role::Owner)).await.map_err(|_|bad("Invalid document update"))??;
     if result.changed&&payload.update.is_some(){
         artifact.sequence=artifact.sequence.checked_add(1).ok_or_else(||bad("Sequence exhausted"))?;artifact.updated_at=now();artifact.title=result.title;
         let update=payload.update.unwrap();
-        if artifact.updates.len()<31&&artifact.updates.iter().map(String::len).sum::<usize>()+update.len()<12*1024*1024{
+        crate::writing_limits::admit_document(&state.app,auth.user_id,update.len()).await?;
+        if !result.anew&&fits_behind(&artifact,&update){
             row=state.app.wdb.workspace_append(auth.user_id as u64,WorkspaceDelta{key:row.key.clone(),expected_revision:row.revision,update:update.clone(),title:artifact.title.clone(),sequence:artifact.sequence,updated_at:artifact.updated_at}).await?;artifact.updates.push(update);
-        }else{artifact.checkpoint=result.snapshot;artifact.updates.clear();row=save(&state,&row,&artifact,auth.user_id as u64).await?;}
+        }else{artifact.checkpoint=result.snapshot;artifact.updates.clear();row=save(&state,&row,&artifact,auth.user_id as u64).await?;tell_lost(&artifact,result.lost);}
     }
-    Ok(Json(json!({"meta":meta(&row,&artifact,rights),"delta":result.delta,"reviews":artifact.reviews,"accepted":true})))
+    let mut answer=json!({"meta":meta(&row,&artifact,rights),"delta":result.delta,"reviews":artifact.reviews,"accepted":true});
+    if payload.state{answer["state"]=json!(result.state);}
+    Ok(Json(answer))
 
     }).await
 }
@@ -547,6 +614,7 @@ async fn review(
             if rights < Role::Commenter {
                 return Err(AppError::Forbidden("Comment permission required".into()));
             }
+            let mut lost = 0;
             if payload.action == "add" {
                 if let Some(previous) = artifact
                     .reviews
@@ -592,12 +660,17 @@ async fn review(
                     (None, payload.anchor)
                 };
                 let base_hash = if kind == "suggestion" {
+                    let proposal = payload.proposal.as_deref().unwrap_or_default();
+                    if crdt::longer_than(proposal, crdt::MAX_TEXT) {
+                        return Err(bad("Suggested wording is limited to 1,048,576 characters"));
+                    }
+                    let kept: usize = artifact.reviews.iter().filter_map(|review| review.proposal.as_ref()).map(String::len).sum();
+                    if kept + proposal.len() > MAX_SUGGESTED {
+                        return Err(bad("This document holds as many suggested wordings as fit. Write a comment instead, or change a private copy"));
+                    }
                     if artifact.kind != "document"
                         || payload.base_sequence != Some(artifact.sequence)
-                        || payload
-                            .proposal
-                            .as_ref()
-                            .is_none_or(|proposal| proposal.len() > 1024 * 1024)
+                        || payload.proposal.is_none()
                     {
                         return Err(AppError::Conflict(
                             "Suggestion needs the current document revision".into(),
@@ -649,7 +722,7 @@ async fn review(
                         }
                         let copy = artifact.clone();
                         let suggestion = artifact.reviews[index].clone();
-                        artifact.checkpoint = tokio::task::spawn_blocking(move || {
+                        (artifact.checkpoint, lost) = tokio::task::spawn_blocking(move || {
                             crdt::replace_body(
                                 &copy,
                                 suggestion.base_hash.as_deref().unwrap_or(""),
@@ -670,6 +743,7 @@ async fn review(
             }
             artifact.updated_at = now();
             let row = save(&state, &row, &artifact, auth.user_id as u64).await?;
+            tell_lost(&artifact, lost);
             Ok(Json(
                 json!({"meta":meta(&row,&artifact,rights),"reviews":artifact.reviews}),
             ))
@@ -685,7 +759,7 @@ mod integration_security_tests {
         config::{LoreAddonConfig, ServerConfig, ServerRole},
     };
     use base64::{engine::general_purpose::STANDARD, Engine};
-    use yrs::{Doc, ReadTxn, StateVector, Text, Transact};
+    use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact};
 
     /// These tests each have their own server, but the turns of accounts and documents and the wait for a
     /// write belong to the whole program. Side by side they would wait for each other.
@@ -777,8 +851,51 @@ mod integration_security_tests {
     }
 
     fn save_of(state: &WorkspaceState, auth: &AuthUser, id: &str) -> tokio::task::JoinHandle<Result<Json<Value>>> {
-        let update = Sync { vector: String::new(), update: Some(written("", "more ")), generation: Some(1), publish: false, base_sequence: None };
+        let update = Sync { vector: String::new(), update: Some(written("", "more ")), generation: Some(1), publish: false, base_sequence: None, state: false };
         tokio::spawn(sync_artifact(State(state.clone()), auth.clone(), Path(id.into()), Json(update)))
+    }
+
+    /// Text that was replaced lies in the file until it is written anew.
+    #[tokio::test]
+    async fn a_large_file_is_written_anew_before_the_store_refuses_it() {
+        let (_directory, app, state) = office().await;
+        let (owner, id) = (account(&app, "large-owner").await, DOCUMENTS[0]);
+        let page = Doc::new();
+        let body = page.get_or_insert_text("body");
+        page.get_or_insert_text("title").insert(&mut page.transact_mut(), 0, "Plan");
+        // Four million bytes each time, as the store keeps it.
+        let replace = |letter: &str| {
+            let mut turn = page.transact_mut();
+            let length = body.len(&turn);
+            body.remove_range(&mut turn, 0, length);
+            body.insert(&mut turn, 0, &letter.repeat(1_000_000));
+            STANDARD.encode(turn.encode_update_v1())
+        };
+        replace("ก");
+        let first = STANDARD.encode(page.transact().encode_state_as_update_v1(&StateVector::default()));
+        let _ = create_artifact(State(state.clone()), owner.clone(), Json(Create { update: first, ..document(id, "", "") })).await.unwrap();
+        // Suggested wordings lie in the same record: fourteen million.
+        let (row, mut file) = artifact(&state, id).unwrap();
+        file.reviews.push(Review { id: "one".into(), author_user_id: 1, author_name: "Somebody".into(), kind: "suggestion".into(), body: String::new(), anchor: None, proposal: Some("
+".repeat(7_000_000)), base_hash: None, state: "open".into(), created_at: 0, parent_id: None });
+        save(&state, &row, &file, owner.user_id as u64).await.unwrap();
+        for (letter, behind) in [("ข", 1), ("ค", 0), ("ง", 1)] {
+            let update = Sync { vector: String::new(), update: Some(replace(letter)), generation: Some(1), publish: false, base_sequence: None, state: false };
+            let _ = sync_artifact(State(state.clone()), owner.clone(), Path(id.into()), Json(update)).await.unwrap();
+            let file = saved(&app, id);
+            assert_eq!((file.updates.len(), file.reviews.len()), (behind, 1));
+            let doc = crdt::load(&file).unwrap();
+            let shown = doc.get_or_insert_text("body");
+            assert!(shown.get_string(&doc.transact()) == letter.repeat(1_000_000));
+        }
+        // Protected cells count too: a hundred ranges of a thousand rows are as large as another text.
+        let mut sheet = saved(&app, id);
+        sheet.reviews.clear();
+        sheet.checkpoint = "A".repeat(MAX_BYTES - 1024 * 1024 - sheet.updates[0].len());
+        assert!(fits_behind(&sheet, "more"));
+        let rows: Vec<String> = (0..1000).map(|row| format!("{row:036}")).collect();
+        sheet.protected_ranges = (0..100).map(|one| ProtectedRange { id: one.to_string(), sheet_id: "one".into(), rows: rows.clone(), columns: vec!["a".into()], label: String::new() }).collect();
+        assert!(!fits_behind(&sheet, "more"));
     }
 
     const SOON: std::time::Duration = std::time::Duration::from_secs(5);

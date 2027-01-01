@@ -40,7 +40,7 @@ pub(super) async fn call(
     let credential = bot.admit_current(&state).await?;
     if name == "list_gallery" {
         return albums::list_for_gallery(
-            &state, &channel, args["albumId"].as_str(),
+            &state, &room, args["albumId"].as_str(),
             args["offset"].as_u64().unwrap_or(0) as usize,
             args["limit"].as_u64().unwrap_or(25) as usize,
         ).await;

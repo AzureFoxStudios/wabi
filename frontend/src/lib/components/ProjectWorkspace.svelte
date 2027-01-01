@@ -70,7 +70,7 @@
 	// Which project it is, as plain text: the objects are new whenever the list of channels comes again.
 	const selectedId = $derived(selected?.id ?? ''), selectedName = $derived(selected?.name ?? '');
 	/** A link to something in this project opens the tab that shows it; the tab then opens the thing itself. */
-	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery_work: 'gallery', project_card: 'plan' };
+	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery: 'gallery', gallery_work: 'gallery', project_card: 'plan' };
 	$effect(() => {
 		const link = $pendingNav;
 		const view = link && linkedView[link.kind];

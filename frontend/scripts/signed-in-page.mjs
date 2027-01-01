@@ -84,7 +84,21 @@ export async function startApp(chromium, env = {}, args = [], app = root) {
 			if (shell) await waitForAppShell(page, { timeout: 90_000 });
 			return page;
 		},
-		setLanguage: (page, code) => page.evaluate(async (code) => (await import('/src/lib/i18n/index.ts')).setAppLocale(code), code),
+		/** On a busy machine a language can fail to arrive; asking again gets it. */
+		setLanguage: async (page, code) => {
+			const ask = () => page.evaluate(async (code) => { await (await import('/src/lib/i18n/index.ts')).setAppLocale(code); return document.documentElement.lang; }, code);
+			for (let left = 2; ; left--) {
+				try { if (await ask() === code || !left) return; } catch (error) { if (!left) throw error; }
+			}
+		},
+		/**
+		 * Another window size, with the page's answer to it. The app swaps its desktop and phone layout itself, a frame
+		 * after the window changed; whoever measures before that finds the stage 0 wide between two side panels.
+		 */
+		resize: async (page, viewport) => {
+			await page.setViewportSize(viewport);
+			await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+		},
 		languages: (page) => page.evaluate(async () => (await import('/src/lib/i18n/index.ts')).getAvailableLocales().map(({ code }) => code)),
 		picture: async (target, name) => { if (pictures) await target.screenshot({ path: join(pictures, `${name}.png`) }); },
 		/** What was on screen when a check failed. */

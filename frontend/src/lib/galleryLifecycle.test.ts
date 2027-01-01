@@ -88,6 +88,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 	mock.module('$lib/authSession', () => ({
 		getAuthToken: () => authToken,
 		getGuestSessionId: () => null,
+		sameSignIn: (a: string, b: string) => a === b,
 		authSessionGeneration: () => 0,
 		onAuthSessionCleared: (fn: (server: string) => void) => {
 			sessionClearListeners.add(fn);
@@ -124,6 +125,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		},
 		setMediaAlbumItemWords: (_token: string, albumId: number, itemId: number, words: { name: string; caption: string | null }) => wordsImpl(albumId, itemId, words)
 	}));
+	mock.module('$lib/components/chat/smallCopy', () => ({ addSmallCopy: async () => undefined, makeSmallCopy: async () => null }));
 	mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 	mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'test-realm' }));
 	mock.module('./groupAccess', () => ({
@@ -811,6 +813,76 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			workspace.dispose();
 		});
 
+		test('works that get in while the list is still coming are there with it, and it is asked for once more', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			let asked = 0, release!: () => void;
+			const gate = new Promise<void>((resolve) => { release = resolve; });
+			albumsResult = [album(1)];
+			const all = () => [row(1, 1, 'old.png'), row(1, 2, 'one.png'), row(1, 3, 'two.png')];
+			itemsImpl = async (id) => { asked += 1; if (asked > 1) return { album: album(id), items: all() }; await gate; return { album: album(id), items: all().slice(0, 1) }; };
+			const loading = workspace.loadGallery('channel-a');
+			for (const [id, name] of [[2, 'one.png'], [3, 'two.png']] as const) workspace.added('channel-a', album(1) as any, row(1, id, name) as any);
+			workspace.added('channel-b', album(1) as any, row(1, 4, 'elsewhere.png') as any);
+			release();
+			await loading;
+			expect(get(workspace.galleryItemsStore).map((item) => item.attachmentName).sort()).toEqual(['old.png', 'one.png', 'two.png']);
+			expect(get(workspace.galleryLoadingStore)).toBe(false);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			expect(asked).toBe(2);
+			expect(get(workspace.galleryItemsStore)).toHaveLength(3);
+			workspace.dispose();
+		});
+
+		test('a list that comes late knows better than the work from before: its cover stays', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			let asked = 0, release!: () => void;
+			const gate = new Promise<void>((resolve) => { release = resolve; });
+			albumsResult = [album(1)];
+			itemsImpl = async (id) => { asked += 1; await gate; return { album: album(id), items: [{ ...row(id, 2, 'one.png'), spoiler: true, caption: 'The end' }] }; };
+			const loading = workspace.loadGallery('channel-a');
+			workspace.added('channel-a', album(1) as any, row(1, 2, 'one.png') as any);
+			release();
+			await loading;
+			expect(get(workspace.galleryItemsStore).map((item) => [item.spoiler, item.caption])).toEqual([[true, 'The end']]);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			expect(asked).toBe(1);
+			workspace.dispose();
+		});
+
+		test('Stop does not wait for a list that hangs', async () => {
+			resetDeps();
+			takeFiles();
+			const workspace = createGalleryWorkspace();
+			albumsResult = () => new Promise(() => {});
+			const upload = workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			workspace.stopUploads();
+			const result = await upload;
+			expect([result.uploaded, result.failed.map((one) => one.name)]).toEqual([0, ['a.png']]);
+			albumsResult = [album(1)];
+			expect(await workspace.uploadGalleryImages('channel-a', result.failed)).toMatchObject({ uploaded: 1, failed: [] });
+			workspace.dispose();
+		});
+
+		test('Stop ends a request that hangs, and another try goes through', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			itemsImpl = async (id) => ({ album: album(id), items: [] });
+			(globalThis as Record<string, unknown>).fetch = (_url: unknown, init?: RequestInit) =>
+				new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError'))));
+			const upload = workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png'), file('b.png', 'image/png')]);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			workspace.stopUploads();
+			const result = await upload;
+			expect([result.uploaded, result.failed.map((one) => one.name), result.refused]).toEqual([0, ['a.png', 'b.png'], undefined]);
+			takeFiles();
+			expect(await workspace.uploadGalleryImages('channel-a', result.failed)).toMatchObject({ uploaded: 2, failed: [] });
+			workspace.dispose();
+		});
+
 		test('a new entry whose answer got lost is looked up and counts, once', async () => {
 			resetDeps();
 			takeFiles();
@@ -857,6 +929,27 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			expect(await workspace.uploadGalleryImages('channel-a', second.failed)).toMatchObject({ uploaded: 1, failed: [] });
 			expect(sent).toEqual(['lake.png', 'hill.png']);
 			expect(addedItems.map((entry) => entry.payload['attachmentUrl'])).toEqual(['/uploads/hill.png']);
+			workspace.dispose();
+		});
+
+		test('Stop does not wait for a look at what an earlier try did', async () => {
+			resetDeps();
+			takeFiles();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let rows: ItemRow[] = [], online = false, adds = 0;
+			itemsImpl = async (id) => { if (!online) throw LOST(); return { album: album(id), items: rows }; };
+			addImpl = async (id, payload) => { adds += 1; rows = [...rows, row(id, 1, String(payload.attachmentName))]; throw LOST(); };
+			const first = await workspace.uploadGalleryImages('channel-a', [file('lake.png', 'image/png')]);
+			const answers = itemsImpl;
+			itemsImpl = () => new Promise(() => {});
+			const second = workspace.uploadGalleryImages('channel-a', first.failed);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			workspace.stopUploads();
+			expect((await second).failed.map((each) => each.name)).toEqual(['lake.png']);
+			itemsImpl = answers; online = true;
+			expect(await workspace.uploadGalleryImages('channel-a', first.failed)).toMatchObject({ uploaded: 1, failed: [] });
+			expect(adds).toBe(1);
 			workspace.dispose();
 		});
 
