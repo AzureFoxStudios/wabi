@@ -254,10 +254,18 @@ try {
 		for (const one of team) await goes(one, 0, 'after the line of cat goes on');
 		for (const one of team) await hears(one, team.filter((other) => other !== one), 'after the line of cat goes on');
 	}, { fresh: false });
-	await step('joining later: the one who declined comes in', async () => {
-		await start(dan);
+	await step('joining later: the one who declined comes in with a camera, and nothing lies over the call', async () => {
+		await dan.page.evaluate(async () => (await import('/src/lib/layoutStoreRightPanel.ts')).closeRightPanel());
+		await dan.page.mouse.move(1100, 30); // "Video call" is up there, and a panel that slides in under the pointer stays
+		await start(dan, true);
 		await inCall(dan, 'after joining later');
 		await hears(dan, team, 'after joining later'); for (const one of team) await hears(one, [dan], 'after dan joined later');
+		await dan.page.locator('.call-head').waitFor();
+		assert.equal(await dan.page.locator('[data-call-leave]').first().evaluate((leave) => {
+			const { x, y, width, height } = leave.getBoundingClientRect(), there = document.elementFromPoint(x + width / 2, y + height / 2);
+			return leave.contains(there) ? 'nothing' : String(there?.className);
+		}), 'nothing', 'what lies over "Leave" on the screen of dan');
+		await dan.camera();
 	}, { fresh: false });
 	await step('the one who started it leaves; the others go on', async () => {
 		await ann.hangUp(); await lab.ended(ann);

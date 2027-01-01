@@ -13,6 +13,7 @@ const screen = () => [get(calling.channelCallPanelOpen), get(calling.channelCall
 const open = [true, null], folded = [false, null];
 /** What slides in beside it: nothing may cover the pictures, or the buttons below them. */
 const beside = () => get(rightPanelMode);
+const panelFor = (video: boolean) => (video ? 'none' : 'peek');
 
 const answers = (socket: FixtureSocket, video: boolean) => {
 	calling.incomingCall.set({ userId: 'user-2', username: 'Ann', isVideoCall: video, routes: ['p2p'] });
@@ -32,14 +33,14 @@ describe('the screen of a call', () => {
 
 		test(`${what}, for the person who answers`, async () => {
 			await answers(connect(), video);
-			expect([screen(), beside()]).toEqual([after, video ? 'none' : 'peek']);
+			expect([screen(), beside()]).toEqual([after, panelFor(video)]);
 		});
 
 		test(`${what}, for the person who calls, as soon as there is an answer`, async () => {
 			await calling.startCall(connect() as never, 'user-2', video, { scope: 'dm', displayName: 'Ann' });
-			expect(screen()).toEqual(folded);
+			expect([screen(), beside()]).toEqual([folded, panelFor(video)]);
 			calling.beginEstablishedDirectCall();
-			expect(screen()).toEqual(after);
+			expect([screen(), beside()]).toEqual([after, panelFor(video)]);
 		});
 
 		test(`${what}, in a group, as soon as the call runs`, async () => {
@@ -53,7 +54,7 @@ describe('the screen of a call', () => {
 			expect(screen()).toEqual(folded);
 			socket.receive('group-call-started', { ...socket.all('call-initiate').at(-1), established: true });
 			await starting;
-			expect(screen()).toEqual(after);
+			expect([screen(), beside()]).toEqual([after, panelFor(video)]);
 		});
 	}
 

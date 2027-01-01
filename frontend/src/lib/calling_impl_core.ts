@@ -2567,7 +2567,7 @@ export async function startCall(
 		if (overtaken) throw new Error('A call is already active or ringing');
 
 		callMode.set('direct');
-		autoOpenChannelCallPanel();
+		autoOpenChannelCallPanel(isVideoCall, false);
 		// Keep an active primary voice channel as a listen-only backdrop
 		// (TeamSpeak style) instead of tearing it down.
 		if (!activeVoiceChannelId) {
@@ -2834,7 +2834,7 @@ function beginGroupCall(
 			}
 			checkGroupRun(run);
 			callMode.set('group');
-			autoOpenChannelCallPanel();
+			autoOpenChannelCallPanel(isVideoCall, false);
 			activeGroupCall.set({ id: channelId, name: channelName });
 			activeCallSessionId.set(groupCallSessionKey(channelId));
 			groupCallRingingTargets.set(callerId ? [] : options.invitees || []);
@@ -4146,8 +4146,8 @@ export function dismissChannelCallPanel(): void {
 	channelCallPanelOpen.set(false);
 }
 
-/** `withPictures`: a private or group call that began as a video call. Its pictures show as soon as somebody has answered (2027-01-01). */
-function autoOpenChannelCallPanel(withPictures = false): void {
+/** `withPictures`: a private or group call that began as a video call. Its pictures show as soon as somebody has `answered` (2027-01-01). */
+function autoOpenChannelCallPanel(withPictures = false, answered = true): void {
 	// 2026-08-27: channel joins must NOT force a call surface over the chat
 	// (Discord model — the roster lands in the sidebar, the Calls panel peeks).
 	// channelCallPanelOpen drove the old translucent CallModal spawn; the
@@ -4155,7 +4155,7 @@ function autoOpenChannelCallPanel(withPictures = false): void {
 	// buttons) still sets it.
 	roomPanelWasOpen = get(channelCallPanelOpen);
 	callPanelDismissedByUser = false;
-	if (withPictures) {
+	if (withPictures && answered) {
 		channelCallPanelSessionId.set(null); // this call, not a room that was looked at before
 		channelCallPanelOpen.set(true);
 	}
@@ -4167,7 +4167,8 @@ function autoOpenChannelCallPanel(withPictures = false): void {
  * the stub is ADDED to the edge strip if missing (persistent, discoverable)
  * and the panel PEEKS when nothing is pinned — visible confirmation without
  * stealing chat width. A pinned panel is left alone (user intent wins).
- * No peek for a call that shows itself: it would cover the pictures and Leave.
+ * No peek for a call that shows itself, not even before somebody has answered: it would cover the
+ * pictures and Leave, and under the pointer that pressed "Video call" it would stay.
  */
 function summonCallsStubOnJoin(peek: boolean): void {
 	try {
