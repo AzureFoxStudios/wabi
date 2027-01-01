@@ -2611,6 +2611,8 @@
     "move_selection_tip": "Mover {count} objetos seleccionados a {layer}",
     "delete": "Eliminar",
     "delete_layer": "Eliminar capa",
+    "layer_deleted": "«{name}» se ha eliminado con todo lo que tenía. Deshacer la recupera.",
+    "unlock_to_delete": "Desbloquea la capa para eliminarla.",
     "double_click_rename": "Doble clic o F2 para renombrar",
     "joining": "Uniéndose a la pizarra...",
     "people_on_board": "Personas en esta pizarra",

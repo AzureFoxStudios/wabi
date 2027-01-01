@@ -86,6 +86,8 @@ export interface BoardState {
 	heard: Map<string, number>;
 	/** The server has given this board. From then on the view, the layer drawn on and the selection are this person's. */
 	opened: boolean;
+	/** Somebody else erased the layer this person drew on, so they were put on another one. */
+	putOff: { from: string; to: string } | null;
 	canvasBgColor?: string;
 }
 
@@ -115,6 +117,7 @@ function defaultState(): BoardState {
 		server: null,
 		heard: new Map(),
 		opened: false,
+		putOff: null,
 		canvasBgColor: '#e6e6e6'
 	};
 }
@@ -278,9 +281,11 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
 		both = merged.both;
 		const layers = normalizeWhiteboardLayers(merged.layers, theirLayers);
-		// What this person drew on a layer that somebody else has erased goes to another one.
-		const erased = new Set(sameBoard ? s.saved.filter(({ id }) => !layers.some((layer) => layer.id === id)).map(({ id }) => id) : []);
-		const elements = merged.elements.flatMap((one) => erased.has(one.layerId) && s.own.has(`elements:${one.id}`) ? normalizeElements([one], layers) : cloneElements([one]));
+		// What this person drew on a layer that somebody else has erased goes to another one. So does what others drew on
+		// one that this person erases and had not seen there.
+		const erased = new Set(sameBoard ? [...s.saved, ...theirLayers].filter(({ id }) => !layers.some((layer) => layer.id === id)).map(({ id }) => id) : []);
+		const moves = ({ id, layerId }: BoardElement) => erased.has(layerId) && (s.own.has(`elements:${id}`) || s.own.has(`layers:${layerId}`));
+		const elements = cloneElements(merged.elements).map((one) => moves(one) ? { ...one, layerId: layerToDrawOn(layers, '') } : one);
 		const { canvasBgColor, policy } = merged;
 		const now = { elements, layers, canvasBgColor, policy };
 		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
@@ -289,6 +294,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
 		const stays = unsaved || (sameBoard && s.opened) || _places.has(boardId);
 		const layer = (sameBoard && ownLayer(boardId, s)) || (unsaved ? s.activeLayerId : '');
+		const drawn = layerToDrawOn(layers, layer, doc.activeLayerId);
 		const place = _places.get(boardId), { undoStack = [], redoStack = [] } = place ?? {};
 		if (place) _places.set(boardId, { ...place, undoStack: [], redoStack: [] });
 		return {
@@ -301,7 +307,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			canvasBgColor,
 			elements,
 			layers,
-			activeLayerId: layerToDrawOn(layers, layer, doc.activeLayerId),
+			...(sameBoard && s.opened ? drawsOn(s, layers, drawn) : { activeLayerId: drawn, putOff: null }),
 			viewport: stays ? s.viewport : leftAt(doc),
 			selection: new Set<string>(sameBoard ? elements.filter((one) => s.selection.has(one.id)).map((one) => one.id) : []),
 			// The same board as others left it: this person's own steps can still be taken back.
@@ -316,6 +322,16 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		};
 	});
 	return both;
+}
+
+/**
+ * The layer this person draws on, after others changed the board. Whoever was put on another one because theirs was erased
+ * is on it again when it comes back, unless they picked one meanwhile.
+ */
+function drawsOn({ activeLayerId: was, putOff }: BoardState, layers: WhiteboardLayer[], next: string): Pick<BoardState, 'activeLayerId' | 'putOff'> {
+	const there = (id: string) => layers.some((layer) => layer.id === id), from = putOff?.to === was ? putOff.from : was;
+	if (there(from)) return { activeLayerId: from === was ? next : from, putOff: null };
+	return { activeLayerId: next, putOff: { from, to: next } };
 }
 
 const without = (heard: BoardState['heard'], keys: string[]): BoardState['heard'] => {
@@ -516,7 +532,7 @@ function fromOthers(s: BoardState, partial: Partial<BoardState>): BoardState {
 	const next = fromState(s, partial), changes = differences(s, next);
 	const own = noteOthers(s.own, s, next, changes), heard = new Map(s.heard);
 	for (const [key] of changes) heard.set(key, Date.now());
-	return { ...next, own, heard, isDirty: own.size > 0 };
+	return { ...next, ...drawsOn(s, next.layers, next.activeLayerId), own, heard, isDirty: own.size > 0 };
 }
 
 function addElementSilent(el: BoardElement): void {
@@ -622,7 +638,7 @@ function reorderLayerSilent(id: string, dir: 'front' | 'back' | 'forward' | 'bac
 
 /** Which layer somebody draws on is no change of the board, and nobody is told. */
 function setActiveLayerId(id: string): void {
-	activeStore().update((s) => ({ ...s, activeLayerId: resolveWhiteboardLayerId(s.layers, id) }));
+	activeStore().update((s) => ({ ...s, activeLayerId: resolveWhiteboardLayerId(s.layers, id), putOff: null }));
 }
 
 function setLayerVisible(id: string, visible: boolean): void {

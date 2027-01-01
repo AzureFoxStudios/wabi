@@ -101,9 +101,12 @@ export function takeStep({ changes, layerId: before }: DrawnStep, board: Board &
 		if (now && was && is) layers.set(id, back(now, was, is, () => true));
 		else if (!now && was && !is) layers.set(id, onSavedPicture(was as unknown as WhiteboardLayer, board.saved));
 	}
+	const returns = new Set(of('layers').filter(({ id, is }) => !is && layers.has(id)).map(({ id }) => id));
 	for (const { id, was, is } of of('elements')) {
 		const now = elements.get(id);
 		if (!was) elements.delete(id);
+		// It went with its layer and stayed after all, because somebody else had changed it. Now it lies on that one again.
+		else if (now && !is && returns.has(was.layerId as string) && now.layerId !== was.layerId) elements.set(id, back(now, was, { ...was, layerId: now.layerId }, () => true));
 		// Erased by somebody else, or there again.
 		if (!was || !now === !!is) continue;
 		const alone = (field: string) => BY_THEMSELVES.includes(field) || (now?.type !== 'stroke' && ['x', 'y', 'angle'].includes(field));
@@ -118,11 +121,11 @@ export function takeStep({ changes, layerId: before }: DrawnStep, board: Board &
 	}
 	const [was, is] = changes.get('board') ?? [];
 	// They stay on the layer they are on, except when the one they were on then comes back.
-	const returns = layers.has(before) && !board.layers.some(({ id }) => id === before), sorted = sortWhiteboardLayers([...layers.values()]);
+	const drewOn = layers.has(before) && !board.layers.some(({ id }) => id === before), sorted = sortWhiteboardLayers([...layers.values()]);
 	return {
 		elements: [...elements.values()],
 		layers: sorted,
-		activeLayerId: layerToDrawOn(sorted, returns ? before : board.activeLayerId, before),
+		activeLayerId: layerToDrawOn(sorted, drewOn ? before : board.activeLayerId, before),
 		canvasBgColor: was && is && (board.canvasBgColor ?? BOARD_COLOUR) === (is.canvasBgColor ?? BOARD_COLOUR) ? was.canvasBgColor as string | undefined : board.canvasBgColor
 	};
 }

@@ -1,8 +1,12 @@
 <script lang="ts">
+	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
 	import WhiteboardLayerThumbnail from './WhiteboardLayerThumbnail.svelte';
 	import Icon from './ui/Icon.svelte';
-	import { boardStore, layers, lookOnly, selection, activeLayerId } from '$lib/whiteboard/boardStore';
+	import { boardStore, elements, layers, lookOnly, selection, activeLayerId } from '$lib/whiteboard/boardStore';
+	import type { WhiteboardLayer } from '$lib/whiteboard/boardTypes';
+	import { layerAllowsErasing } from '$lib/whiteboard/layerEditingLocks';
+	import { toast } from '$lib/toast';
 	import { MAX_WHITEBOARD_LAYERS, sortWhiteboardLayers, WHITEBOARD_BLEND_MODES, blendModeLabel } from '$lib/whiteboard/layers';
 
 	$: stackLayers = [...sortWhiteboardLayers($layers)].reverse();
@@ -10,6 +14,7 @@
 	$: selectedCount = $selection.size;
 	$: noMore = stackLayers.length >= MAX_WHITEBOARD_LAYERS;
 	$: activeAt = stackLayers.findIndex((layer) => layer.id === activeLayer?.id);
+	$: held = !!activeLayer && !layerAllowsErasing(activeLayer);
 	$: locks = activeLayer ? [
 		{ key: 'locked', label: 'wb.lock_everything', tip: 'wb.lock_everything_tip', on: activeLayer.locked },
 		{ key: 'lockPosition', label: 'wb.lock_position', tip: 'wb.lock_position_tip', on: !!activeLayer.lockPosition },
@@ -83,8 +88,10 @@
 		boardStore.reorderLayer(id, visualDir === 'up' ? 'forward' : 'backward');
 	}
 
-	function deleteLayer(id: string): void {
+	function deleteLayer({ id, name, mode }: WhiteboardLayer): void {
+		const empty = mode !== 'raster' && !get(elements).some((element) => element.layerId === id);
 		boardStore.deleteLayer(id);
+		if (!empty) toast($_('wb.layer_deleted', { values: { name } }));
 	}
 
 	function assignSelection(id: string): void {
@@ -146,8 +153,9 @@
 				<button type="button" class="w-ibtn w-ibtn--sm" disabled={activeAt === 0} on:click={() => moveLayerVisually(activeLayer.id, 'up')} aria-label={$_('wb.bring_forward')} title={$_('wb.bring_forward')}><Icon name="arrowUp" size={16} /></button>
 				<button type="button" class="w-ibtn w-ibtn--sm" disabled={activeAt === stackLayers.length - 1} on:click={() => moveLayerVisually(activeLayer.id, 'down')} aria-label={$_('wb.send_backward')} title={$_('wb.send_backward')}><Icon name="arrowDown" size={16} /></button>
 				{#if selectedCount > 0}<button type="button" class="w-btn w-btn--sm" on:click={() => assignSelection(activeLayer.id)} title={$_('wb.move_selection_tip', { values: { count: selectedCount, layer: activeLayer.name } })}>{$_('wb.move_selection_here')}</button>{/if}
-				<button type="button" class="w-btn w-btn--sm w-btn--danger" on:click={() => deleteLayer(activeLayer.id)} disabled={stackLayers.length <= 1} title={$_('wb.delete_layer')}>{$_('wb.delete')}</button>
+				<button type="button" class="w-btn w-btn--sm w-btn--danger" on:click={() => deleteLayer(activeLayer)} disabled={held || stackLayers.length <= 1} title={$_('wb.delete_layer')}>{$_('wb.delete')}</button>
 			</div>
+			{#if held && stackLayers.length > 1}<p class="layer-no-more">{$_('wb.unlock_to_delete')}</p>{/if}
 		</section>
 	{/if}
 	<div class="layer-list" role="list">

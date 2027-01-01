@@ -1,5 +1,5 @@
 import { flowLinksTouching, isFlowLink } from './flowMap';
-import { layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
+import { layerAllowsErasing, layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
@@ -140,8 +140,8 @@ export function updateElementsBatch(
 export function mayErase({ elements, layers }: Pick<BoardState, 'elements' | 'layers'>, ids: Iterable<string>): string[] {
 	const there = new Map(elements.map((el) => [el.id, el])), on = new Map(layers.map((layer) => [layer.id, layer]));
 	return [...ids].filter((id) => {
-		const el = there.get(id), layer = el && on.get(el.layerId);
-		return el && !el.locked && !layer?.locked && !layer?.lockPixels && !layer?.lockPosition;
+		const el = there.get(id);
+		return el && !el.locked && layerAllowsErasing(on.get(el.layerId));
 	});
 }
 

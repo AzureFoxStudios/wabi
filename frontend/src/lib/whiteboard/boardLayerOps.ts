@@ -1,9 +1,10 @@
-import { layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
+import { flowLinksTouching } from './flowMap';
+import { layerAllowsErasing, layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { createDefaultWhiteboardLayer, createLayerId, createRasterWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayer, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
 
-type PatchType = 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'replace';
+type PatchType = 'delete' | 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'replace';
 type PatchListener = (type: PatchType, payload: unknown) => void;
 
 export interface BoardState {
@@ -124,41 +125,47 @@ export function updateLayerSilent(state: BoardState, id: string, partial: Partia
 	};
 }
 
+/** With everything on it, locked or not. */
 export function deleteLayer(
 	state: BoardState,
 	id: string,
 	patchListener: PatchListener | null
 ): BoardState {
-	if (state.layers.length <= 1) return state;
 	const target = state.layers.find((layer) => layer.id === id);
-	if (!target) return state;
-	const fallbackLayer = state.layers.find((layer) => layer.id !== id) || createDefaultWhiteboardLayer();
+	if (!target || state.layers.length <= 1 || !layerAllowsErasing(target)) return state;
+	const on = state.elements.filter(({ layerId }) => layerId === id).map((element) => element.id);
+	// A link is nothing without its part, whichever layer it is on.
+	const gone = new Set([...on, ...flowLinksTouching(state.elements, new Set(on)).map((link) => link.id)]);
 	const nextLayers = sortWhiteboardLayers(state.layers.filter((layer) => layer.id !== id));
 	const next: BoardState = {
 		...state,
 		layers: nextLayers,
-		elements: state.elements.map((element) =>
-			element.layerId === id ? { ...element, layerId: fallbackLayer.id } : element
-		),
+		elements: state.elements.filter((element) => !gone.has(element.id)),
+		selection: new Set([...state.selection].filter((one) => !gone.has(one))),
 		activeLayerId: layerToDrawOn(nextLayers, state.activeLayerId),
 		isDirty: true
 	};
-	if (patchListener) patchListener('layer:delete', { id });
+	if (patchListener) {
+		// By name, and first: with the layer alone others would only move what is on it.
+		if (gone.size) patchListener('delete', { ids: [...gone] });
+		patchListener('layer:delete', { id });
+	}
 	return next;
 }
 
+/**
+ * Somebody else deleted it. What they knew to be on it they named before. What is still there they had not seen, or their
+ * app is an older one, which keeps it: it goes to another layer.
+ */
 export function deleteLayerSilent(state: BoardState, id: string): BoardState {
 	if (state.layers.length <= 1) return state;
 	const target = state.layers.find((layer) => layer.id === id);
 	if (!target) return state;
-	const fallbackLayer = state.layers.find((layer) => layer.id !== id) || createDefaultWhiteboardLayer();
-	const nextLayers = sortWhiteboardLayers(state.layers.filter((layer) => layer.id !== id));
+	const nextLayers = sortWhiteboardLayers(state.layers.filter((layer) => layer.id !== id)), layerId = layerToDrawOn(nextLayers, '');
 	return {
 		...state,
 		layers: nextLayers,
-		elements: state.elements.map((element) =>
-			element.layerId === id ? { ...element, layerId: fallbackLayer.id } : element
-		),
+		elements: state.elements.map((element) => element.layerId === id ? { ...element, layerId } : element),
 		activeLayerId: layerToDrawOn(nextLayers, state.activeLayerId)
 	};
 }
