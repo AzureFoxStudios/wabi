@@ -94,10 +94,9 @@ account's active direct-call peers. The client also checks the peer identity
 before ending its current direct call. Unrelated account departures must not
 tear down a call. Group member departure remains scoped to its group session.
 Disposable two-account browser checks exercised direct P2P video tracks and
-both direct and group camera encode/decode on the default WabiDB relay. Group
-P2P remains audio-only. These checks and the socket contract tests do not
-establish physical-device audio/video acceptance; a phone and desktop call is
-still required.
+both direct and group camera encode/decode on the default WabiDB relay. These
+checks and the socket contract tests do not establish physical-device
+audio/video acceptance; a phone and desktop call is still required.
 
 ## Persisted call-state authorization (2026-09-07)
 
@@ -766,6 +765,16 @@ What people see is in `wabidbPictureTrouble`: small, still, off, or nothing come
 although the camera is on. The tile of a picture shows it in a few words. A screen
 that was left out from its beginning has no tile yet: then only the line above the
 pictures says what is missing (`own:pictures`, `own:cameras`, `own:sound`).
+
+**In a group a camera has two ways.** One that is on when two people meet in the call
+goes through the Authority and straight from computer to computer as well. The
+straight one is shown while that connection stands and brings pictures (`isDown` of a
+`Call`, `buildWabidbAwareParticipants`). Between two homes without a call relay
+(TURN) it comes about only when both have addresses that can be reached from outside,
+as with IPv6. A camera that is switched on later goes only through the Authority. All
+the words here are about the Authority's way, so they are not said at a picture that
+comes straight, and the line above the pictures counts it as there (`straightWay`,
+`cameraShows`).
 
 Checks: `madeUpCall.test.ts` holds whole calls over many lines in made-up time
 (`frontend/test/madeUpCall.ts`), with the real lane, line, brakes and thin voice.
