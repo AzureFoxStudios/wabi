@@ -191,6 +191,21 @@ describe('work a server refuses', () => {
 		expect(session.data.get('b')).toBe('theirs');
 		expect(state().trouble).toBe('refused');
 	});
+	test('asking how the file stands now gets an answer, whether the refusal is old or just comes', async () => {
+		await shared();
+		server.refuses = 400;
+		type('a');
+		server.write('b', 'theirs');
+		await session.look();
+		expect([session.data.get('b'), server.piles()]).toEqual(['theirs', 1]);
+		server.write('b', 'theirs again');
+		await session.look();
+		expect([session.data.get('b'), server.piles(), state().trouble]).toEqual(['theirs again', 1, 'refused']);
+		// No line, no answer, and no second wait.
+		server.answers = -1; server.asked.length = 0;
+		expect(await session.look().then(() => 'through', () => 'no answer')).toBe('no answer');
+		expect(server.asked.length).toBe(1);
+	});
 	test('a new change is worth a new try, and somebody who types on does not fill the line with tries', async () => {
 		await shared();
 		server.refuses = 400;

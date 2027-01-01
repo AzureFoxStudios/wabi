@@ -59,8 +59,8 @@
 	// finds or creates the "Scratchpad" note, which must never happen without the person asking.
 	// Until then the band states where the scratchpad lives; once it exists the band shows its real
 	// save state, collapsed or not.
-	const SAVED_HERE = $_('locality.saved_on_device');
-	const FAILED_STATES = new Set([$_('qsp.failed'), $_('qsp.conflict'), $_('server_health.not_available')]);
+	$: SAVED_HERE = $_('locality.saved_on_device');
+	$: FAILED_STATES = new Set([$_('qsp.failed'), $_('qsp.conflict'), $_('server_health.not_available')]);
 	let scratchpadOpened = false;
 	$: if (!collapsed && !showingDm && !$scratchpadOut) scratchpadOpened = true;
 	// Out as a panel of its own, it is not here too (one copy of a note's editor at a time).

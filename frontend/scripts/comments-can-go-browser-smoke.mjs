@@ -35,6 +35,8 @@ async function everywhere(page, name, look) {
 			await app.picture(page, `${name}-${language}${size}`);
 		}
 		await page.setViewportSize({ width: 1280, height: 900 });
+		// The scratchpad beside it changes its words along.
+		await page.locator('.scratch-status').getByText(words[language].locality.saved_on_device, { exact: true }).waitFor({ timeout: 10_000 });
 	}
 	await app.setLanguage(page, 'en');
 }
@@ -152,6 +154,11 @@ try {
 	await phone.context().close();
 	console.log('- an answer of their own from another device is asked about too');
 
+	const pretend = (change) => b.route(/\/artifacts\/[^/]+\/sync$/, async (route) => {
+		const answer = await route.fetch(), body = await answer.json();
+		change(body); await route.fulfill({ response: answer, json: body });
+	});
+
 	// ---- Full, and room again ----
 	const put = (action) => app.api(`/workspace/artifacts/${file.id}/reviews`, { token: anna.token, body: action });
 	const ids = Array.from({ length: 200 }, () => crypto.randomUUID());
@@ -164,6 +171,33 @@ try {
 	await button(panel(b).locator('.workspace-reviews__composer'), 'Comment').click();
 	await row(b, 'One more').waitFor({ timeout: 30_000 });
 	console.log('- 200 open ones are the limit, and a resolved one makes room');
+	// Full again, and Ben's page hasn't heard yet: the server says no, and he reads why.
+	let heard = false;
+	await pretend((body) => { if (!heard) body.reviews.find((item) => item.body === 'Point 2').state = 'resolved'; });
+	await b.route(/\/artifacts\/[^/]+\/reviews$/, async (route) => { heard = true; await route.continue(); });
+	await panel(b).locator('.workspace-reviews__hint--stop').waitFor({ state: 'hidden', timeout: 30_000 });
+	await field(b).fill('Too late');
+	const late = b.waitForResponse((response) => /\/reviews$/.test(new URL(response.url()).pathname), { timeout: 30_000 });
+	await button(panel(b).locator('.workspace-reviews__composer'), 'Comment').click();
+	assert.equal((await late).status(), 400);
+	await panel(b).locator('.workspace-reviews__hint--stop').getByText('200 comments are still open').waitFor({ timeout: 30_000 });
+	await b.waitForTimeout(1000); await app.picture(b, 'too-late');
+	assert.equal(await b.getByText(words.en.office.trouble.refused.title.split('{')[0]).count(), 0, 'nothing about a document the server refuses');
+	assert.equal(await field(b).inputValue(), 'Too late');
+	// The same with the comments closed before the answer is there: then it stands above the document.
+	heard = false; await b.unroute(/\/artifacts\/[^/]+\/reviews$/);
+	await panel(b).locator('.workspace-reviews__hint--stop').waitFor({ state: 'hidden', timeout: 30_000 });
+	let go; const closed = new Promise((done) => { go = done; });
+	await b.route(/\/artifacts\/[^/]+\/reviews$/, async (route) => { await closed; heard = true; await route.continue(); });
+	await button(panel(b).locator('.workspace-reviews__composer'), 'Comment').click();
+	await button(panel(b), words.en.office.comments.close).click(); await panel(b).waitFor({ state: 'detached' }); go();
+	await b.getByText('200 comments are still open').waitFor({ timeout: 30_000 }); await app.picture(b, 'too-late-closed');
+	assert.equal(await b.getByText(words.en.office.trouble.refused.title.split('{')[0]).count(), 0);
+	await b.getByRole('button', { name: /^Review/ }).first().click(); await panel(b).waitFor();
+	assert.equal(await field(b).inputValue(), 'Too late');
+	await b.unroute(/\/artifacts\/[^/]+\/sync$/); await b.unroute(/\/artifacts\/[^/]+\/reviews$/);
+	await button(panel(b).locator('.workspace-reviews__composer'), 'Discard draft').click();
+	console.log('- who comes a moment too late reads that the file is full, and keeps the text');
 
 	// ---- In a frozen file ----
 	await a.getByRole('button', { name: 'Documents options', exact: true }).click();
@@ -189,10 +223,6 @@ try {
 	console.log('- a comment can go from a frozen file too, also when its writer only reads by now');
 
 	// ---- 500 altogether, and a server from before, which can't delete and counts all of them ----
-	const pretend = (change) => b.route(/\/artifacts\/[^/]+\/sync$/, async (route) => {
-		const answer = await route.fetch(), body = await answer.json();
-		change(body); await route.fulfill({ response: answer, json: body });
-	});
 	const limit = (own) => own.replace('{max, number}', '').split(/\s{2}|\d/)[0];
 	await pretend((body) => { body.reviews = Array.from({ length: 500 }, (_, at) => ({ ...body.reviews[1], id: String(at), state: 'resolved', parentId: null })); });
 	await b.locator('.workspace-reviews__hint--stop').getByText('500').waitFor({ timeout: 30_000 });

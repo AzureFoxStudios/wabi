@@ -263,6 +263,13 @@ export class ArtifactSession {
         do await this.exchange(publish,true,taken);while(this.more);
         this.pollIn(SOON);
     }
+    /** How the file stands on the server now, also while it refuses a change from here. What was under way may still be from before. */
+    async look():Promise<void>{
+        await this.syncing?.catch(()=>{});
+        const refusal=this.refusal,ask=()=>this.syncing??this.exchange(false,false);
+        // Refused just now: from here on that change is held back, and the question gets its answer.
+        await ask().catch((error)=>{if(this.refusal===refusal)throw error;return ask();});
+    }
     private exchange(publish:boolean,asked=true,taken:Pick<LocalArtifact,'update'|'pending'>|null=null):Promise<void>{
         const action=async()=>{
             this.more=false;
