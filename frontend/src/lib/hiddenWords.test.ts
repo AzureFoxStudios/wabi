@@ -284,6 +284,13 @@ test('a cover typed as HTML holds its pictures back too, and only its own', () =
 	const two = holdUnderCovers(`<span class="spoiler">${picture}${COVER}${picture}</span>${picture}</span><span class="spoiler">${picture}</span>`);
 	expect(two).toBe(`${COVER}${held}<span>${held}</span>${held}</span>${COVER}${held}</span>`);
 	expect(dressCovers(two, 'm', (piece) => (piece ? 'closed' : 'open'), '').split(picture).length - 1).toBe(3);
+	// What other attributes say is no class of it.
+	for (const tag of ['<span class="spoiler" title="already revealed here">', '<span title="a > b < c" class="spoiler">'])
+		expect(holdUnderCovers(`${tag}${picture}</span>`)).toBe(`${COVER}${held}</span>`);
+	// An excerpt leaves its words out.
+	expect(veiled('it was <span class="spoiler">the <span>old</span> butler</span>, so')).toBe('it was •••, so');
+	expect(veiled("it was <SPAN title='x' class=spoiler>the butler")).toBe('it was •••');
+	expect(veiled('a <span>plain</span> word')).toBe('a <span>plain</span> word');
 	for (const other of ['no-spoiler', 'spoiler revealed']) expect(holdUnderCovers(`<span class="${other}">${picture}</span>`)).toBe(`<span class="${other}">${picture}</span>`);
 });
 

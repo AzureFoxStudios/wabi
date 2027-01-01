@@ -36,7 +36,7 @@
 		// One from another server asks first, and that question may stand where all files of the message stood.
 		if (!place?.isConnected) return message?.querySelector<HTMLElement>('.remote-media-gate__load')?.focus();
 		// An encrypted picture takes a moment to open. Its place is there at once.
-		const opened = place.querySelector<HTMLElement>(`[data-covers="${CSS.escape(covers)}"]`) ?? place;
+		const opened = place.querySelector<HTMLElement>(`[data-covers="${CSS.escape(covers)}"]`) ?? place.querySelector<HTMLElement>('.remote-media-gate__load') ?? place;
 		// A film takes the keyboard by itself, and keeps its place in the order.
 		if (!opened.matches('video[controls], button, a[href], [tabindex]')) opened.tabIndex = -1;
 		opened.focus();

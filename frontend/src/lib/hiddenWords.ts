@@ -419,8 +419,19 @@ export function shownWords(
 	};
 }
 
-/** A text for a quote, a list or a search, with ••• for what it hides. */
-export const veiled = (text: string): string => shownWords(text, [], () => false, '•••').text;
+/** Somebody typed the tag of a cover. What is in it is no piece of the words, so what hangs below a message cannot know it. */
+const TYPED_COVER = /<span\b[^<]*\bspoiler\b/i;
+export const typesCover = (text: string): boolean => TYPED_COVER.test(text);
+
+/** A text for a quote, a list or a search, with ••• for what it hides. A cover that was typed as a tag goes to the last one that could end it. */
+export function veiled(text: string): string {
+	const from = text.search(TYPED_COVER);
+	if (from >= 0) {
+		const end = text.toLowerCase().lastIndexOf('</span>');
+		text = `${text.slice(0, from)}•••${end > from ? text.slice(end + 7) : ''}`;
+	}
+	return shownWords(text, [], () => false, '•••').text;
+}
 
 /**
  * Words that are copied out of a message that was covered as a whole: every line keeps a cover, as when
@@ -543,21 +554,21 @@ export const holdPictures = (html: string): string => moveAddress(html, 'src', H
 const showPictures = (html: string): string => moveAddress(html, HELD_SRC, 'src');
 
 const SPAN_OR_PICTURE = /<(?:(\/)?span|img)\b(?:[^>"]|"[^"]*")*>/gi;
-/** Somebody typed the tag of a cover. What is in it is no piece of the words, so what hangs below a message cannot know it. */
-export const typesCover = (text: string): boolean => /<span\b[^>]*\bspoiler\b/i.test(text);
 /**
  * A cover can also be typed as HTML, and then `putPieces` never saw what is in it. For a cleaned page, where
  * every tag is closed: each cover gets the tag that ours have, whoever put it there, and the pictures under it
  * are held back. One in another one is none of its own: a single press opens all of it.
  */
 export function holdUnderCovers(html: string): string {
-	if (!typesCover(html)) return html;
+	if (!html.includes('spoiler')) return html;
 	let depth = 0, cover = 0;
 	return html.replace(SPAN_OR_PICTURE, (tag: string, closes?: string) => {
 		if (/^<img/i.test(tag)) return cover > 0 ? holdPictures(tag) : tag;
 		if (closes) { if (depth-- === cover) cover = 0; return tag; }
 		depth++;
-		if (!/\sclass="(?:[^"]*\s)?spoiler[\s"]/.test(tag) || /\srevealed[\s"]/.test(tag)) return tag;
+		let named: string[] = [];
+		tag.replace(ATTRIBUTE, (found, name: string) => { if (name === 'class') named = found.slice(8, -1).split(/\s+/); return found; });
+		if (!named.includes('spoiler') || named.includes('revealed')) return tag;
 		if (cover > 0) return '<span>';
 		cover = depth;
 		return COVER;

@@ -115,7 +115,7 @@ describe('a covered picture', () => {
 		expect([loads(both), both.includes('remote-media-gate')]).toEqual([false, true]);
 		// Its own file is no picture: it says its name, so the cover takes the place of all of it.
 		const paper = { fileUrl: 'https://pictures.example/plan.pdf', fileName: 'the plan.pdf', fileSize: 1 };
-		for (const message of [{ ...paper, files: [picture] }, { ...paper, files: [picture, { ...picture, fileUrl: '/uploads/two.png' }] }, { ...picture, files: [paper] }])
+		for (const message of [{ ...paper, files: [picture] }, { ...paper, files: [picture, { ...picture, fileUrl: '/uploads/two.png' }] }, { ...picture, files: [paper] }, { ...paper, files: [{ ...paper, fileName: 'a.png' }] }])
 			expect(row({ ...kept, id: 'paper', isSpoiler: true, ...message })).not.toMatch(/the plan|pictures\.example/);
 		// An opened album draws its files without covers of their own.
 		const album = { ...kept, id: 'album', isSpoiler: true, text: 'Shared 2 photos in album "Trip"', files: [far, { ...far, fileUrl: 'https://pictures.example/b.png' }] };

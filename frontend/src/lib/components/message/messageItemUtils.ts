@@ -131,10 +131,10 @@ export function hasOwnCover(file: Partial<FileAttachment>, kept: boolean): boole
 	return isImage(file.fileName) || (!kept && isVideo(file.fileName));
 }
 
-/** Everything a message of files could draw or ask about: its list, and its own file where that is another one. */
+/** Everything a message of files could draw or ask about: its list, and its own file, which may have another name than the same one in the list. */
 export function filesOf<File extends Partial<FileAttachment>>(message: Partial<FileAttachment> & { files?: (File | null | undefined)[] }): Partial<FileAttachment>[] {
 	const files = (message.files ?? []).filter((file): file is File => Boolean(file));
-	return files.length === 0 || (message.fileUrl && !files.some((file) => file.fileUrl === message.fileUrl)) ? [message, ...files] : files;
+	return files.length === 0 || (message.fileUrl && (message.fileName || !files.some((file) => file.fileUrl === message.fileUrl))) ? [message, ...files] : files;
 }
 
 /**
