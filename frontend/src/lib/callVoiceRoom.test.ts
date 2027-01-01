@@ -44,6 +44,15 @@ describe('a screen shown from browser to browser in a voice room', () => {
 		expect(open(shown.get('user-3'))).toEqual([true, true]);
 		expect(get(calling.isSharing)).toBe(true);
 	});
+
+	test('the way to one of them fails for good: it is closed, and for the others nothing ends', async () => {
+		const socket = connect();
+		await calling.joinVoiceChannel(socket as never, 'room');
+		const ways = [...(await share(socket, 'room', ['user-2', 'user-3'])).values()].map(([mine]) => mine);
+		for (const way of ways) way.becomes('connected');
+		ways[0].becomes('failed');
+		expect([open(ways), get(calling.isSharing), get(brokenShare)]).toEqual([[false, true], true, null]);
+	});
 });
 
 /** Every way into a call from a voice room. */

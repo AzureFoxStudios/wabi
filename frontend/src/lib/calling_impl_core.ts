@@ -1269,8 +1269,8 @@ function repeatDirectWords(socket: Socket): void {
  * would stay for the rest of the call, and the person who shares it would not know.
  */
 function giveUpScreen(key: string, state: PeerConnectionState): void {
-	if (state.type === 'screen-share-inbound') cleanupPeerConnection(key);
-	else if (!state.channelId) screenShareLostItsWay(); // in a group the others may still see it
+	if (state.type === 'screen-share-inbound' || state.channelId) cleanupPeerConnection(key); // in a group the others may still see the own one
+	else screenShareLostItsWay();
 }
 
 /** The network changed under a running call: look for another way to the same person. */
