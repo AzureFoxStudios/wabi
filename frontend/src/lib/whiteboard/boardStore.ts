@@ -34,7 +34,7 @@ import {
 	type Step,
 	type Way
 } from './boardUndo';
-import { changedFields, confirmOwn, differences, mergeOwn, noteOthers, noteOwn, pick, sameAsBefore, stillTold, tellOwn, thing, withHeard, wouldLose as losesOwn, type Difference, type OwnChanges, type SharedBoard, type Thing } from './boardOwn';
+import { changedFields, confirmOwn, differences, eraseAgain, mergeOwn, noteErased, noteOthers, noteOwn, pick, sameAsBefore, stillTold, tellOwn, thing, withHeard, wouldLose as losesOwn, type Difference, type Erased, type OwnChanges, type SharedBoard, type Thing } from './boardOwn';
 import { applyChange, changeOfThing, fieldsOf, keysOf, type BoardChange, type ThingChange } from './boardChange';
 import { bytesOf, bytesOfList, bytesOfOne } from './boardSize';
 import * as elemOps from './boardElements';
@@ -76,6 +76,7 @@ export interface BoardState {
 	/** Something here is not confirmed by the server; `own` says what. */
 	isDirty: boolean;
 	own: OwnChanges;
+	erased: Erased;
 	/** Counts this person's changes, so that a confirmed save says which of them it held. */
 	ownAt: number;
 	/** The layers of the saved board this one goes on from, which is that of `version`. */
@@ -112,6 +113,7 @@ function defaultState(): BoardState {
 		redoStack: [],
 		isDirty: false,
 		own: new Map(),
+		erased: new Map(),
 		ownAt: 0,
 		saved: [],
 		server: null,
@@ -201,7 +203,7 @@ function change(make: (s: BoardState) => BoardState, history: 'step' | 'more' | 
 			const next = make(s), changes = differences(s, next);
 			const own = noteOwn(s.own, s, next, s.ownAt + 1, changes);
 			const steps = history !== 'none' && changes.length > 0 && { undoStack: remember(s, changes, _oneStep || history === 'more'), redoStack: [] };
-			return next === s ? s : { ...next, ...steps, own, ownAt: s.ownAt + 1, isDirty: own.size > 0 };
+			return next === s ? s : { ...next, ...steps, own, erased: noteErased(s.erased, own, changes, s.server), ownAt: s.ownAt + 1, isDirty: own.size > 0 };
 		});
 	} finally {
 		_telling = before;
@@ -219,12 +221,12 @@ function loadDocument(doc: BoardDocument): void {
 		...doc,
 		viewport: doc.viewport || { x: 0, y: 0, zoom: 1 }
 	});
-	activeStore().update((s) => ({ ...s, ...state, own: new Map(), viewport: state.viewport || { x: 0, y: 0, zoom: 1 } } as BoardState));
+	activeStore().update((s) => ({ ...s, ...state, own: new Map(), erased: new Map(), viewport: state.viewport || { x: 0, y: 0, zoom: 1 } } as BoardState));
 }
 
 /** Show this board and nothing else. */
 function setDocument(doc: WhiteboardDocument): void {
-	activeStore().update((s) => ({ ...s, own: new Map() }));
+	activeStore().update((s) => ({ ...s, own: new Map(), erased: new Map() }));
 	takeDocument(doc);
 }
 
@@ -276,9 +278,10 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 	getStore(boardId).update((s) => {
 		const sameBoard = s.boardId === (doc.boardId || s.boardId), known = new Set((doc.layers ?? []).map(({ id }) => `layers:${id}`));
 		const heard = unsavedOfOthers ?? new Map(sameBoard ? [...underOwn(s, painted)].filter(([key]) => !known.has(key)) : []);
-		const saved = sharedIn(doc), theirLayers = saved.layers, theirs = withHeard(saved, heard.keys(), s.own, s);
-		const unsaved = sameBoard && s.own.size > 0;
-		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
+		const saved = sharedIn(doc), theirLayers = saved.layers;
+		const { own: mine, erased } = sameBoard ? eraseAgain(s.own, s.erased, saved, s.ownAt + 1) : { own: s.own, erased: new Map() };
+		const theirs = withHeard(saved, heard.keys(), mine, s), unsaved = sameBoard && mine.size > 0;
+		const merged = unsaved ? mergeOwn(mine, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
 		both = merged.both;
 		const layers = normalizeWhiteboardLayers(merged.layers, theirLayers);
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
@@ -290,8 +293,8 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const elements = cloneElements(merged.elements).map((one) => nowhere && one.layerId === DEFAULT_WHITEBOARD_LAYER_ID && s.own.has(`elements:${one.id}`) ? { ...one, layerId: drawn } : one);
 		const { canvasBgColor, policy } = merged;
 		const now = { elements, layers, canvasBgColor, policy };
-		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
-		const own = unsavedOfOthers ? sameAsBefore(left, s.own, s, now) : left;
+		const left: OwnChanges = unsaved ? stillTold(mine, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
+		const own = unsavedOfOthers ? sameAsBefore(left, mine, s, now) : left;
 		showPictures(boardId, layers);
 		const place = _places.get(boardId), { undoStack = [], redoStack = [] } = place ?? {};
 		if (place) _places.set(boardId, { ...place, undoStack: [], redoStack: [] });
@@ -312,6 +315,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			undoStack: sameBoard ? [...undoStack, ...s.undoStack] : [],
 			redoStack: sameBoard ? [...(s.undoStack.length ? [] : redoStack), ...s.redoStack] : [],
 			own,
+			erased,
 			ownAt: s.ownAt + 1,
 			saved: theirLayers,
 			server: doc,
@@ -528,9 +532,13 @@ function bringBack({ elements, layers, canvasBgColor }: { elements: BoardElement
 /** A change that came from somebody else. */
 function fromOthers(s: BoardState, partial: Partial<BoardState>): BoardState {
 	const next = fromState(s, partial), changes = differences(s, next);
-	const own = noteOthers(s.own, s, next, changes), heard = new Map(s.heard);
-	for (const [key] of changes) heard.set(key, Date.now());
-	return { ...next, ...drawsOn(s, next.layers, next.activeLayerId), own, heard, isDirty: own.size > 0 };
+	const own = noteOthers(s.own, s, next, changes), heard = new Map(s.heard), erased = new Map(s.erased);
+	for (const [key, , is] of changes) {
+		heard.set(key, Date.now());
+		// Whoever drew it put it back.
+		if (is) erased.delete(key);
+	}
+	return { ...next, ...drawsOn(s, next.layers, next.activeLayerId), own, erased, heard, isDirty: own.size > 0 };
 }
 
 function addElementSilent(el: BoardElement): void {
