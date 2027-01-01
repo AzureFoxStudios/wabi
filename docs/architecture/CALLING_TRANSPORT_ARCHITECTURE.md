@@ -777,7 +777,7 @@ sound (`AUDIBLE` in `crates/wabi-voice`).
 
 `frontend/scripts/call-people-browser-smoke.mjs` checks this in real browser pages,
 without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app, and another
-one changes networks in a voice room.
+one changes networks in the middle of a voice room, a call of two and a group.
 
 ## Pictures over the relay, and a weak line (2026-12-30)
 

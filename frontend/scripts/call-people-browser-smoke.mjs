@@ -1,5 +1,6 @@
 // Who is in a call stands on everybody's screen, with name, picture and the mark of who speaks, also when the call goes over
 // the server. Bob's app has no connections from browser to browser, as the Linux app: a call with him never goes another way.
+// Dan has a made-up line, so that they can be in another network all at once.
 // Real browser pages, made-up cameras and microphones and an empty server of its own.
 //   node scripts/call-people-browser-smoke.mjs
 import assert from 'node:assert/strict';
@@ -45,9 +46,13 @@ try {
 		await shows(ann, [bob], 'after bob switched the camera off', (_, people) => !('moves' in people[0]));
 		await ann.hangUp(); await lab.ended(ann, bob);
 	}, { fresh: false });
-	const { channelId } = await ann.request('create-group', { groupName: 'People', userIds: [bob.stable, cat.stable] }, 'group-operation-result');
-	for (const one of [ann, bob, cat]) await until(`${one.name} has the group`, () => one.page.evaluate(async (id) => (await import('/src/lib/groupAccess.ts')).groupMembership.revision(id) !== null, channelId));
-	const start = (one) => one.call('startGroupCall', channelId, 'People', false, { invitees: [ann, bob, cat].filter((other) => other !== one).map((other) => ({ stableUserId: other.stable, username: other.name })) });
+	/** A group of Ann's. Returns how one of them calls the others, and its room. */
+	const group = async (...members) => {
+		const { channelId } = await ann.request('create-group', { groupName: 'People', userIds: members.map((one) => one.stable) }, 'group-operation-result'), everybody = [ann, ...members];
+		for (const one of everybody) await until(`${one.name} has the group`, () => one.page.evaluate(async (id) => (await import('/src/lib/groupAccess.ts')).groupMembership.revision(id) !== null, channelId));
+		return { channelId, start: (one, video = false) => one.call('startGroupCall', channelId, 'People', video, { invitees: everybody.filter((other) => other !== one).map((other) => ({ stableUserId: other.stable, username: other.name })) }) };
+	};
+	const { channelId, start } = await group(bob, cat);
 	await step('a group call: who comes later sees also somebody who is muted and has just lost the connection', async () => {
 		await start(ann);
 		for (const one of [bob, cat]) await ringing(one, ann);
@@ -139,6 +144,33 @@ try {
 		await everybodyOnce('with both connections');
 		await ann.page.evaluate(() => window.hearsOfDan.left);
 		await everybodyOnce('after the server gave up the old one');
+		for (const one of [ann, bob, cat, dan]) await one.leave(room);
+	});
+	// Every connection of a phone that leaves the Wi-Fi breaks, also those straight to others. In the phone network nobody gets through to it straight.
+	await step('a phone leaves the Wi-Fi in a straight call of two: it goes on through the server, and the last picture of the screen goes', async () => {
+		await lab.connect(ann, dan, true); await ann.call('startScreenShare');
+		await dan.sees(ann, { sound: true, camera: 'moving', screen: true }, 'at first');
+		assert.equal((await dan.state()).route, 'p2p', 'the way of the call');
+		dan.line.elsewhere({ reached: false });
+		for (const one of [ann, dan]) await until(`${one.name} is in the call through the server`, async () => { const now = await one.state(); return (now.route === 'wabidb' && now.connection === 'connected') || now; }, 40_000);
+		await ann.sees(dan, { sound: true, camera: 'moving' }, 'in the phone network');
+		await dan.sees(ann, { sound: true, camera: 'moving', screenShown: false }, 'in the phone network', 40_000);
+		await ann.hangUp(); await lab.ended(ann, dan);
+	});
+	await step('a phone leaves the Wi-Fi in a group, with its screen shared: everybody sees and hears everybody, and the screen goes', async () => {
+		dan.line.elsewhere(); await dan.ready();
+		const { start } = await group(cat, dan);
+		await start(ann, true);
+		for (const one of [cat, dan]) { await ringing(one, ann); await one.answer(); }
+		const allPictures = async (why) => {
+			for (const [one, ...others] of [[ann, cat, dan], [cat, ann, dan], [dan, ann, cat]]) await shows(one, others, why, (_, people) => people.every((shown) => shown.moves));
+		};
+		await allPictures('at first');
+		await dan.call('startScreenShare');
+		for (const one of [ann, cat]) await one.sees(dan, { sound: true, screenShown: true }, 'at first');
+		dan.line.elsewhere({ reached: false });
+		for (const one of [ann, cat]) await one.sees(dan, { sound: true, screenShown: false }, 'in the phone network');
+		await allPictures('in the phone network');
 	});
 } finally { await lab.stop(); }
 end();
