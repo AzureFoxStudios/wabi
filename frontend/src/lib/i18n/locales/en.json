@@ -7349,7 +7349,7 @@
     "problem_rooms": "A room needs a name, and there can be 12 at most.",
     "problem_not_owner": "That is not the owner's account, or the sign-in is too old. Sign in as the owner.",
     "servers_alone_text": "The guide for Docker and Linux opens in your browser. It is in English.",
-    "problem_start": "It did not start. Nothing is lost. Try again, and if that doesn't help, restart the computer.",
+    "problem_start": "It did not start. Everything is still as it was. Try again, and if that doesn't help, restart the computer.",
     "code_until": "For one person, until {time}.",
     "qr_alt_address": "QR code with the new address",
     "go_in": "Open",

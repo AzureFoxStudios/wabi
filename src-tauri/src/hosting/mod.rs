@@ -283,15 +283,53 @@ fn authority_command(
         .env("WABI_CORS_ORIGINS", authority_cors_origins());
     command
 }
+/// What somebody can set for the server by hand, each with the one word that counts. Nothing
+/// else of this app's own environment reaches it.
+const PASSED_ON: [(&str, &str); 3] = [
+    // The field pilot is a deliberate local opt-in.
+    ("WABI_FIELD_PILOT", "1"),
+    // For a place whose data or key has lost a part, when there is no other copy of it. The
+    // server asks for them when it does not start (docs/deployment/BACKUP_AND_RECOVERY.md).
+    ("WABIDB_ACCEPT_MISSING_CHANGES", "yes"),
+    ("WABIDB_ACCEPT_LOST_ROOT_KEY", "yes"),
+];
+fn pass_on(command: &mut Command, set: impl Fn(&str) -> Option<String>) {
+    for (name, word) in PASSED_ON {
+        if set(name).as_deref() == Some(word) {
+            command.env(name, word);
+        }
+    }
+}
+/// Keeps what the server writes about why it ends: its last line with `Error: ` in front,
+/// and what follows. That is how Rust prints it.
+fn keep_why(why: &mut String, line: &str) {
+    const MOST: usize = 2000;
+    if let Some(error) = line.strip_prefix("Error: ") {
+        *why = error.to_owned();
+    } else if !why.is_empty() && !line.trim().is_empty() && why.len() + line.len() < MOST {
+        why.push(' ');
+        why.push_str(line.trim());
+    }
+}
 /// Waits until the server says where it listens. There is no time limit: the first start
 /// after an update may move the data into the database and read every uploaded file once,
 /// and that takes as long as it takes. Killing it would only make it begin again. The wait
 /// also ends when the server does, or when somebody wants it stopped.
-async fn address(said: &mut tokio::sync::oneshot::Receiver<String>, state: &HostState) -> Result<String> {
+async fn address(
+    said: &mut tokio::sync::oneshot::Receiver<String>,
+    why: &mut tokio::sync::oneshot::Receiver<String>,
+    state: &HostState,
+) -> Result<String> {
     loop {
         state.go_on()?;
         if let Ok(answer) = tokio::time::timeout(Duration::from_millis(250), &mut *said).await {
-            return answer.map_err(|_| "Authority stopped during startup. The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.".to_string());
+            if let Ok(address) = answer {
+                return Ok(address);
+            }
+            let why = tokio::time::timeout(Duration::from_secs(2), why).await;
+            let why = why.ok().and_then(|why| why.ok()).filter(|why| !why.is_empty());
+            let why = why.as_deref().unwrap_or("The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.");
+            return Err(format!("Authority stopped during startup. {why}"));
         }
     }
 }
@@ -331,11 +369,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         Err(error) => return Err(error.to_string()),
     }
     let mut command = authority_command(&executable, &root, port, lan, &bootstrap_token);
-    // The field pilot is a deliberate local opt-in. Forward only its exact
-    // enabled value; keep the desktop Authority's general env isolation.
-    if std::env::var("WABI_FIELD_PILOT").as_deref() == Ok("1") {
-        command.env("WABI_FIELD_PILOT", "1");
-    }
+    pass_on(&mut command, |name| std::env::var(name).ok());
     // Optional bundled private transport remains a helper, never the Authority.
     let tailcat = executable.with_file_name(if cfg!(windows) {
         "tailcat.exe"
@@ -348,6 +382,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
     let mut child = OwnedServer::spawn(&mut command)
         .map_err(|e| format!("Cannot launch the bundled Authority: {e}"))?;
     let pid = child.pid();
+    let (tell_why, mut why) = tokio::sync::oneshot::channel();
     if let Some(errors) = child.errors() {
         let log = root.join("logs").join(format!(
             "startup-{pid}-{}.log",
@@ -361,17 +396,20 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
             .name("wabi-host-errors".into())
             .spawn(move || {
                 use std::io::Write;
+                let mut why = String::new();
                 if let Ok(mut file) = fs::OpenOptions::new().append(true).open(log) {
                     // Always drain stderr so a full pipe cannot stall the Authority.
                     // Bound retained startup diagnostics to one MiB per launch.
                     let mut remaining = 1024 * 1024;
                     let _ = bounded::for_each_line(std::io::BufReader::new(errors), 8192, |line| {
+                        keep_why(&mut why, line);
                         if line.len() + 1 <= remaining {
                             let _ = writeln!(file, "{line}");
                             remaining -= line.len() + 1;
                         }
                     });
                 }
+                let _ = tell_why.send(why);
             })
             .map_err(|e| e.to_string())?;
     }
@@ -402,7 +440,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
     host.bootstrap_token = Some(bootstrap_token);
     let result: Result<()> = async {
         let state = app.state::<HostState>();
-        let value = address(&mut rx, &state).await?;
+        let value = address(&mut rx, &mut why, &state).await?;
         let address: SocketAddr = value.parse().map_err(|_| "Invalid Authority listener record".to_string())?;
         let expected = if lan { "0.0.0.0" } else { "127.0.0.1" };
         if address.ip().to_string() != expected || address.port() == 0 || (port != 0 && port != address.port()) { return Err("Authority did not honor its requested listener".into()); }
@@ -782,10 +820,10 @@ pub async fn shutdown(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        address, authority_command, authority_cors_origins, host_cors_origins, local_main_origin,
-        HostState, STOPPED_MEANWHILE,
+        address, authority_command, authority_cors_origins, host_cors_origins, keep_why, local_main_origin,
+        pass_on, HostState, PASSED_ON, STOPPED_MEANWHILE,
     };
-    use std::{ffi::OsStr, path::Path, sync::Arc, time::Duration};
+    use std::{ffi::OsStr, path::Path, process::Command, sync::Arc, time::Duration};
 
     /// A start that takes long holds the lock. Whoever wants to stop or quit must not
     /// have to wait for it.
@@ -793,12 +831,13 @@ mod tests {
     async fn a_start_that_takes_long_can_be_stopped() {
         let state = Arc::new(HostState::default());
         let (server, mut said) = tokio::sync::oneshot::channel::<String>();
+        let (tell_why, mut why) = tokio::sync::oneshot::channel::<String>();
         let held = state.host.lock().await;
         let stop = tokio::spawn({
             let state = Arc::clone(&state);
             async move { drop(state.lock_to_stop().await) }
         });
-        let waited = tokio::time::timeout(Duration::from_secs(20), address(&mut said, &state));
+        let waited = tokio::time::timeout(Duration::from_secs(20), address(&mut said, &mut why, &state));
         assert_eq!(waited.await.unwrap().unwrap_err(), STOPPED_MEANWHILE);
         assert!(!stop.is_finished());
         drop(held);
@@ -809,12 +848,54 @@ mod tests {
         assert!(tokio::time::timeout(Duration::from_millis(20), state.lock_to_stop()).await.is_err());
         drop(held);
         server.send("127.0.0.1:4000".into()).unwrap();
-        assert_eq!(address(&mut said, &state).await.unwrap(), "127.0.0.1:4000");
+        assert_eq!(address(&mut said, &mut why, &state).await.unwrap(), "127.0.0.1:4000");
 
         // A server that ends by itself is not waited for.
         let (server, mut said) = tokio::sync::oneshot::channel::<String>();
+        drop((server, tell_why));
+        assert!(address(&mut said, &mut why, &state).await.unwrap_err().contains("inspect hosting/logs"));
+    }
+
+    #[tokio::test]
+    async fn a_start_that_fails_says_what_the_server_said() {
+        let mut words = String::new();
+        for line in [
+            "Error: an earlier one",
+            "Wabi: the data has moved",
+            "Error: a part of the index of the log is missing. Put the complete folder back",
+            "",
+            "Caused by:",
+            "    the disk",
+        ] {
+            keep_why(&mut words, line);
+        }
+        let said_last = "a part of the index of the log is missing. Put the complete folder back Caused by: the disk";
+        assert_eq!(words, said_last);
+        // It stays short, whatever else the server writes.
+        (0..1000).for_each(|_| keep_why(&mut words, "and more of it"));
+        assert!(words.len() < 2100);
+
+        let (server, mut said) = tokio::sync::oneshot::channel::<String>();
+        let (tell_why, mut why) = tokio::sync::oneshot::channel::<String>();
         drop(server);
-        assert!(address(&mut said, &state).await.unwrap_err().contains("inspect hosting/logs"));
+        tell_why.send(said_last.to_owned()).unwrap();
+        let told = address(&mut said, &mut why, &HostState::default()).await.unwrap_err();
+        assert_eq!(told, format!("Authority stopped during startup. {said_last}"));
+    }
+
+    #[test]
+    fn only_the_exact_words_reach_the_server() {
+        let passed = |word: &str| {
+            let mut command = Command::new("wabi-server");
+            pass_on(&mut command, |_| Some(word.to_owned()));
+            command.get_envs().map(|(name, _)| name.to_os_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(passed("yes"), ["WABIDB_ACCEPT_LOST_ROOT_KEY", "WABIDB_ACCEPT_MISSING_CHANGES"]);
+        assert_eq!(passed("1"), ["WABI_FIELD_PILOT"]);
+        assert!(passed("true").is_empty());
+        let mut command = Command::new("wabi-server");
+        pass_on(&mut command, |_| None);
+        assert_eq!(command.get_envs().count(), 0, "{PASSED_ON:?}");
     }
 
     #[test]

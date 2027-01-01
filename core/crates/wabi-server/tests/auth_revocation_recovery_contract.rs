@@ -380,3 +380,42 @@ async fn a_restore_sign_out_marker_is_applied_once_and_never_skipped() {
     assert!(format!("{refused:#}").contains(RESTORE_SIGN_OUT_MARKER), "{refused:#}");
     assert!(marker.is_dir());
 }
+
+/// When changes were lost while the data of an older version came over, one of them can have
+/// been a new password: everybody signs in again, once.
+#[tokio::test]
+async fn a_move_with_losses_signs_everybody_out_once() {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let (path, target) = { let entry = entry.unwrap(); (entry.path(), to.join(entry.file_name())) };
+            if path.is_dir() { copy(&path, &target) } else { std::fs::copy(&path, &target).map(drop).unwrap() }
+        }
+    }
+    const ACCEPT: &str = wabidb::engine::ACCEPT_MISSING_CHANGES;
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("wabidb");
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../wabidb/tests/fixtures/before_sqlite/cut_off"), &database);
+    std::fs::write(database.join("root_key"), format!("{}\n", hex::encode([0x42; 32]))).unwrap();
+    // The log is not whole, and the saved tables that had the missing part are gone.
+    std::fs::remove_dir_all(database.join("projections")).unwrap();
+    std::fs::remove_file(database.join("global/commit-index/00000001.widx")).unwrap();
+    let earlier = chrono::Utc::now().timestamp() - 10;
+
+    let refused = writer_drain::app_state(&config(directory.path())).await.err().unwrap();
+    assert!(format!("{refused:#}").contains(ACCEPT), "{refused:#}");
+    drop(writer_drain::wait_for_stopped_engine(&database).await);
+
+    std::env::set_var(ACCEPT, "yes");
+    let state = writer_drain::app_state(&config(directory.path())).await;
+    std::env::remove_var(ACCEPT);
+    let state = state.unwrap();
+    assert!(state.is_token_revoked("from before", 8, earlier).await);
+    assert!(!directory.path().join(wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER).exists());
+    let epoch = state.revocations.read().await.epoch;
+    drop(state);
+    drop(writer_drain::wait_for_stopped_engine(&database).await);
+
+    let state = writer_drain::app_state(&config(directory.path())).await.unwrap();
+    assert_eq!(state.revocations.read().await.epoch, epoch, "once is enough");
+}

@@ -897,7 +897,7 @@ fn unix_now() -> u64 {
 /// Authority start signs everyone out whatever key source it uses, up to the
 /// time written in it. A marker from an earlier run that has not been applied
 /// yet is rewritten with the later of the two times.
-fn write_sign_out_marker(data: &Path) -> Result<()> {
+pub(crate) fn write_sign_out_marker(data: &Path) -> Result<()> {
     write_sign_out_marker_at(data, unix_now())
 }
 
