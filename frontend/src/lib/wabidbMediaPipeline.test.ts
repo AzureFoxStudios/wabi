@@ -190,6 +190,26 @@ describe('relay streaming media integration', () => {
 		expect(f.worklets).toHaveLength(0);
 		expect(f.socket.listenerCount('wabidb-media')).toBe(0);
 	});
+	test('the player of a voice ends with the call, and that of a connection which is long dead when the same person is back over a new one', async () => {
+		const f = await fixture(), later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
+		const speaks = async (socketId: string, screen = false, userId = '2') => {
+			f.page(socketId, screen, true, userId);
+			f.workers.at(-1).onmessage({ data: [new Float32Array(960)] });
+			await tick();
+		};
+		const over = () => f.worklets.map(({ messages }, i) => messages.some(({ type }: any) => type === 'end') && f.workers[i].terminated);
+		await speaks('first'); await speaks('first', true); await speaks('cat', false, '3');
+		later(59_000);
+		await speaks('second');
+		expect(over()).toEqual([false, false, false, false]);
+		later(2_000);
+		await speaks('third');
+		// Not the sound of a screen, which can rest for longer, and nobody else's: they may only be muted.
+		expect(over()).toEqual([true, false, false, false, false]);
+		f.relay.stop();
+		expect(over()).toEqual([true, true, true, true, true]);
+		setSystemTime();
+	});
 	test('a voice that goes on in another shape keeps its decoder and what is still to be heard', async () => {
 		const f = await fixture();
 		const piece = (seq: number, words = {}) => f.socket.emit('wabidb-media', { sessionId: 'channel:one', userId: '2', senderSocket: 'remote', kind: 'audio', seq,

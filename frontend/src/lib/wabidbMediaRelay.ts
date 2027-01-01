@@ -119,6 +119,8 @@ const CHANGE_AGAIN_MS = 10_000;
  *  second, and that comes late now and then. */
 const GONE_MS = 2_000;
 const THIN_GONE_MS = 4_000;
+/** No connection to the server lives through so long without a word. */
+const DEAD_MS = 60_000;
 
 /** The other side of a direct call is asked this often, and gone when this many asks in a row bring nothing. */
 const ASK_PEER_MS = 10_000;
@@ -237,6 +239,25 @@ interface DecoderState {
   draining: boolean;
   userId: string;
   screen: boolean;
+  /** When something for it came last. */
+  cameAt: number;
+}
+
+interface PlaybackChain {
+  worklet: AudioWorkletNode;
+  panner: StereoPannerNode;
+  gain: GainNode;
+  position: { x: number; y: number; z: number };
+}
+
+/** All calls share one sound graph, and there a player runs on until it is told to end. */
+function endPlayback({ worklet, panner, gain }: PlaybackChain): void {
+  try {
+    worklet.port.postMessage({ type: 'end' });
+    for (const node of [worklet, panner, gain]) node.disconnect();
+  } catch {
+    /* already detached */
+  }
 }
 
 export class WabidbMediaRelay {
@@ -288,12 +309,7 @@ export class WabidbMediaRelay {
    * each speaker can be spatially positioned independently — the old single
    * mixed worklet made per-user panning impossible for relayed audio.
    */
-  private userPlaybackChains = new Map<string, {
-    worklet: AudioWorkletNode;
-    panner: StereoPannerNode;
-    gain: GainNode;
-    position: { x: number; y: number; z: number };
-  }>();
+  private userPlaybackChains = new Map<string, PlaybackChain>();
   /**
    * Seats set for users who have not spoken yet (playback chains are lazy —
    * created on first decoded audio). Applied the moment the chain exists so
@@ -727,6 +743,7 @@ export class WabidbMediaRelay {
         // The same voice in another shape goes on: this decoder begins anew with
         // such a page by itself, and what is still to be heard is heard.
         if (!state || !goesOn) {
+          if (!state && !screen) this.endOldVoices(userId);
           state?.worker.terminate();
           this.renderedMicSamples.delete(key);
           playback?.postMessage({ type: 'reset' });
@@ -735,10 +752,27 @@ export class WabidbMediaRelay {
         playback?.postMessage({ type: 'pieces', ms: this.pieceMs.get(key) });
       }
       if (!state) { this.counters.droppedHeaderless++; return; }
+      state.cameAt = Date.now();
       state.worker.postMessage({ command: 'decode', pages });
     } catch (error) {
       this.counters.decodeFail++;
       this.onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  /**
+   * Somebody speaks over another connection than before. What came over one that has said nothing for so long never goes on, and
+   * would keep a decoder and a player until the call is over. Whoever was only muted begins with a header again. Not the sound
+   * of a screen: that can rest for longer (pauseScreenAudio) and goes on without one.
+   */
+  private endOldVoices(userId: string): void {
+    for (const [key, { worker, screen, cameAt, userId: whose }] of this.userDecoders) {
+      if (screen || whose !== userId || Date.now() - cameAt <= DEAD_MS) continue;
+      worker.terminate();
+      const chain = this.userPlaybackChains.get(key);
+      if (chain) endPlayback(chain);
+      this.orders.get(key)?.stop();
+      for (const kept of [this.userDecoders, this.userPlaybackChains, this.orders, this.lastSeqByUser, this.pieceMs, this.renderedMicSamples]) kept.delete(key);
     }
   }
 
@@ -807,7 +841,7 @@ export class WabidbMediaRelay {
 
   private initializeUserDecoder(key: string, userId: string, screen: boolean): DecoderState {
     const worker = new Worker(getDecoderWorkerUrl(), { type: 'classic' });
-    const state: DecoderState = { worker, pcm: [], pendingSamples: 0, draining: false, userId, screen };
+    const state: DecoderState = { worker, pcm: [], pendingSamples: 0, draining: false, userId, screen, cameAt: Date.now() };
     this.userDecoders.set(key, state);
     worker.onerror = (e: ErrorEvent) => {
       if (this.userDecoders.get(key) !== state) return;
@@ -931,11 +965,7 @@ export class WabidbMediaRelay {
   }
 
   /** Ramp one chain's pan + distance attenuation to its stored position. */
-  private applyChainPosition(chain: {
-    panner: StereoPannerNode;
-    gain: GainNode;
-    position: { x: number; y: number; z: number };
-  }): void {
+  private applyChainPosition(chain: PlaybackChain): void {
     const now = this.audioContext?.currentTime ?? 0;
     try {
       const pan = Math.max(-1, Math.min(1, chain.position.x / 6));
@@ -991,15 +1021,7 @@ export class WabidbMediaRelay {
     this.nativePlayback?.stop();
     this.nativePlayback = null;
     // Phase 3: tear down every per-user playback chain.
-    for (const chain of this.userPlaybackChains.values()) {
-      try {
-        chain.worklet.disconnect();
-        chain.panner.disconnect();
-        chain.gain.disconnect();
-      } catch {
-        /* already detached */
-      }
-    }
+    for (const chain of this.userPlaybackChains.values()) endPlayback(chain);
     this.userPlaybackChains.clear();
     this.pendingPositions.clear();
     // Phase 2: the shared graph context serves every relay — only close one

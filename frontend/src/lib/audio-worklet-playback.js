@@ -58,8 +58,10 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
     this.grows = false; // the pages got longer: the reserve still has to
     this.patience = 1; // how many times SPARE_MS
     this.gaveBack = false; // some of the backlog went, and there was no hole since
+    this.ended = false; // nothing more comes: the browser would go on asking for as long as the page is open
     this.watchSpare();
     this.port.onmessage = ({ data }) => {
+      if (data?.type === 'end') this.ended = true;
       if (data?.type === 'reset') {
         this.length = 0;
         this.readIndex = 0;
@@ -140,6 +142,7 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
   }
 
   process(_inputs, outputs) {
+    if (this.ended) return false;
     const output = outputs[0];
     if (!output || output.length === 0) return true;
 

@@ -568,6 +568,12 @@ PCM outputs. Bounded PCM queues feed the playback AudioWorklet, then the shared
 per-session audio graph. `playedChunks` counts render acknowledgments, not
 successful decode calls or queued messages.
 
+All calls of a page share one audio graph that lives as long as the page, and a
+player there runs until it is told to end: `stop()` tells every one of them, or
+each voice ever heard would go on taking processor time. Each time somebody's
+voice begins over a new connection, the decoders and players of their earlier
+ones go, if nothing has come over those for a minute (`endOldVoices`).
+
 After 500 ms of microphone PCM has rendered for a participant, that participant's
 redundant P2P **receive track** is suppressed. Screen audio and another peer's
 audio cannot satisfy this gate. Room loss, stopped/suspended playback, or two
