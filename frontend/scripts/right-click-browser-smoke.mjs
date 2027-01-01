@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { waitForState } from './office-state-wait.mjs';
+import { pretendMap } from './pretend-map.mjs';
 import { startApp } from './signed-in-page.mjs';
 
 const LANES = ['Move to:', 'Ideas', 'To do', 'In progress', 'Done'];
@@ -91,6 +92,7 @@ try {
 			if (path.endsWith('/files')) return route.fulfill({ json: ['plan.md', 'pictures/heron.png'].map((name) => ({ path: name, size: 12, status: 'clean', etag: name })) });
 			return route.fulfill({ json: { channel_id: 9065, repo_name: 'files', created_by: 1, created_at: 1, class: 'native' } });
 		});
+		await pretendMap(page);
 		await page.route(/\/api\/url-preview/, (route) => route.fulfill({ json: { title: 'The grey heron', description: 'A bird', kind: 'article' } }));
 		await page.route(/api\.giphy\.com/, (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { data: [{ id: 'g1', title: 'A heron lands', images: { fixed_height: { url: 'https://media.giphy.com/g1.gif' }, fixed_height_small: { url: 'https://media.giphy.com/g1s.gif' } } }], meta: { status: 200, msg: 'OK', response_id: 'r1' }, pagination: { total_count: 1, count: 1, offset: 0 } } }));
 		await page.route(/media\.giphy\.com/, (route) => route.fulfill({ body: picture, contentType: 'image/png' }));

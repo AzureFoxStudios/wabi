@@ -1,0 +1,239 @@
+// The street map: it opens where it was left and asks for home the first time; a tap says what is there;
+// the spot goes into a message box, and a friend who taps the link stands at the same spot.
+// Real server, the app of this checkout, a made-up town. WABI_SMOKE_SCREENSHOTS names a folder for pictures.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { pretendMap, TOWN } from './pretend-map.mjs';
+import { startApp } from './signed-in-page.mjs';
+
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+const app = await startApp(chromium, {}, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']);
+const wrong = [];
+const step = async (what, act) => {
+	try { await act(); console.log(`ok ${what}`); } catch (error) {
+		wrong.push(what); console.error(`WRONG ${what}: ${error.message}`);
+		for (const [index, page] of app.browser.contexts().flatMap((context) => context.pages()).entries()) await app.picture(page, `wrong-${what.replace(/\W+/g, '-')}-${index}`).catch(() => {});
+	}
+};
+
+const card = (page) => page.locator('.street-card');
+const openMap = async (page) => {
+	await page.evaluate(async () => (await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map'));
+	await page.locator('.map-host .maplibregl-canvas').waitFor({ timeout: 60_000 });
+};
+/** What the map keeps: the middle of it as it was left. */
+const kept = (page, what) => page.evaluate((what) => JSON.parse(Object.entries(localStorage).find(([key]) => key.startsWith(`wabi:map-${what}:v1:`))?.[1] ?? 'null'), what);
+const until = async (ask, says, what) => {
+	let last;
+	for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((next) => setTimeout(next, 100))) { last = await ask(); if (says(last)) return last; }
+	assert.fail(`${what}: ${JSON.stringify(last)}`);
+};
+const metres = (a, [longitude, latitude]) => a ? Math.hypot((a.longitude - longitude) * 108_000, (a.latitude - latitude) * 110_574) : Infinity;
+/** Presses the map this many metres from its middle, as the page it stands on would be pressed. */
+const press = async (page, east = 0, north = 0, touch = false) => {
+	const box = await page.locator('.map-host').boundingBox();
+	const view = await kept(page, 'view');
+	const scale = 156_543.034 / 2 * Math.cos(view.latitude * Math.PI / 180) / 2 ** view.zoom;
+	const at = [box.x + box.width / 2 + east / scale, box.y + box.height / 2 - north / scale];
+	await (touch ? page.touchscreen.tap(...at) : page.mouse.click(...at));
+};
+const field = (page) => page.locator('.composer:visible textarea').first();
+
+try {
+	const mira = await app.api.register('mira'), ana = await app.api.register('ana');
+	const { body: made } = await app.api('/channels', { token: mira.token, body: { name: 'lunch', channel_type: 'text' } });
+	const room = made.id ?? made.channel_id;
+	const errors = [];
+	const enter = async (person, options) => {
+		const context = await app.device({ deviceScaleFactor: 1, ...options });
+		const line = await pretendMap(context);
+		const page = await app.tab(context, person);
+		page.on('pageerror', (error) => errors.push(error.message));
+		return { context, line, page };
+	};
+	const desk = await enter(mira), phone = await enter(ana, PHONE);
+
+	for (const [name, { page }, touch] of [['computer', desk, false], ['phone', phone, true]]) {
+		await step(`${name}: the first time it shows the world and asks for home`, async () => {
+			await openMap(page);
+			await card(page).getByText("Where's home?").waitFor();
+			assert.equal(await card(page).getByRole('button', { name: 'Home is here' }).isDisabled(), true);
+			assert.equal(await kept(page, 'view'), null, 'nothing is kept before somebody chose');
+			await app.picture(page, `map-${name}-first`);
+		});
+		await step(`${name}: each tap comes closer, and home stays on this device`, async () => {
+			const box = await page.locator('.map-host').boundingBox();
+			const tap = () => (touch ? page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2) : page.mouse.click(box.x + box.width / 2, box.y + box.height / 2));
+			await until(async () => { await tap(); await page.waitForTimeout(700); return card(page).getByRole('button', { name: 'Home is here' }).isEnabled(); }, Boolean, 'home can be set');
+			await card(page).getByRole('button', { name: 'Home is here' }).click();
+			await until(() => kept(page, 'home'), (home) => home?.zoom >= 11, 'home is kept');
+			assert.equal(await card(page).count(), 0);
+			await page.locator('.mark--home').waitFor();
+		});
+		// From here on the map stands in the made-up town.
+		await page.evaluate(([longitude, latitude]) => {
+			const key = Object.keys(localStorage).find((one) => one.startsWith('wabi:map-home:v1:'));
+			localStorage.setItem(key.replace('map-home', 'map-view'), JSON.stringify({ latitude, longitude, zoom: 17 }));
+		}, TOWN.noodles.at);
+		await step(`${name}: it opens where it was left`, async () => {
+			await page.reload();
+			await openMap(page);
+			await page.locator('.mark--home').waitFor({ state: 'attached' });
+			assert.equal(await card(page).count(), 0, 'nobody is asked twice');
+			await page.waitForTimeout(1500);
+			assert.ok(metres(await kept(page, 'view'), TOWN.noodles.at) < 2);
+		});
+		await step(`${name}: a shop says its name, its sign and what it is`, async () => {
+			await press(page, 0, 0, touch);
+			await card(page).getByRole('heading', { name: TOWN.noodles.english }).waitFor();
+			assert.equal(await card(page).locator('p').first().textContent(), `Restaurant · ${TOWN.noodles.name}`);
+			assert.equal(await card(page).locator('p').nth(1).textContent(), 'Near Canal Road');
+			await app.picture(page, `map-${name}-shop`);
+			const { width } = page.viewportSize();
+			for (const button of await card(page).getByRole('button').all()) {
+				const box = await button.boundingBox();
+				assert.ok(box.x >= 0 && box.x + box.width <= width, 'every button is on the screen');
+				if (touch) assert.ok(box.height >= 43.9, `${await button.textContent()} is ${box.height} high`);
+			}
+		});
+		await step(`${name}: a station and a street`, async () => {
+			await press(page, 0, 130, touch);
+			await card(page).getByRole('heading', { name: 'Old Station' }).waitFor();
+			assert.equal(await card(page).locator('p').first().textContent(), 'Station');
+		});
+	}
+
+	await step('computer: a street, and a spot with nothing on it', async () => {
+		const { page } = desk;
+		await press(page, 150, -60);
+		await card(page).getByRole('heading', { name: 'Canal Road' }).waitFor();
+		assert.equal(await card(page).locator('p').first().textContent(), 'Street');
+		await press(page, 150, 60);
+		await card(page).getByRole('heading', { name: 'This spot' }).waitFor();
+		await card(page).getByText('Near Canal Road').waitFor();
+	});
+	await step('computer: a pin of one’s own, and taking it back', async () => {
+		const { page } = desk;
+		await press(page);
+		await card(page).getByRole('button', { name: 'Save for me' }).click();
+		await until(() => kept(page, 'waypoints'), (pins) => pins?.length === 1 && pins[0].name === TOWN.noodles.english, 'the pin is kept');
+		await card(page).getByRole('button', { name: 'Remove pin' }).click();
+		await until(() => kept(page, 'waypoints'), (pins) => pins?.length === 0, 'the pin is gone');
+		await page.getByRole('button', { name: 'Undo' }).click();
+		await until(() => kept(page, 'waypoints'), (pins) => pins?.length === 1, 'the pin is back');
+	});
+	await step('computer: other maps get the name', async () => {
+		const { page } = desk;
+		await press(page);
+		await card(page).getByRole('button', { name: 'Open elsewhere' }).click();
+		const menu = page.getByRole('menu');
+		await menu.getByRole('menuitem', { name: 'Google Maps' }).waitFor();
+		const [other] = await Promise.all([desk.context.waitForEvent('page'), (async () => { await desk.context.route(/google\.com/, (route) => route.fulfill({ body: 'another map' })); await menu.getByRole('menuitem', { name: 'Google Maps' }).click(); })()]);
+		assert.match(other.url(), /google\.com\/maps\/search\/Boat%20Noodles\/@13\.756300,100\.501800,/);
+		await other.close();
+	});
+	await step('computer: the right button has the menu of the spot', async () => {
+		const { page } = desk;
+		const box = await page.locator('.map-host').boundingBox();
+		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
+		await page.getByRole('menuitem', { name: 'Put in chat' }).waitFor();
+		await app.picture(page, 'map-computer-menu');
+		await page.keyboard.press('Escape');
+	});
+	await step('phone: into the room’s message box, and not sent', async () => {
+		const { page } = phone;
+		await press(page, 0, 0, true);
+		await card(page).getByRole('heading', { name: TOWN.noodles.english }).waitFor();
+		await card(page).getByRole('button', { name: 'Put in chat' }).tap();
+		await page.getByRole('radio', { name: 'lunch' }).check({ force: true });
+		await app.picture(page, 'map-phone-rooms');
+		await page.locator('.w-dialog__foot').getByRole('button', { name: 'Put in chat' }).tap();
+		await until(() => field(page).inputValue(), (text) => text.startsWith(`[${TOWN.noodles.english}](`), 'it waits in the message box');
+		const { body } = await app.api(`/channels/${room}/messages`, { token: ana.token, method: 'GET' });
+		assert.ok(!JSON.stringify(body).includes('ref=spot'), 'nothing was sent');
+		await app.picture(page, 'map-phone-message-box');
+		await field(page).press('Enter');
+		await page.locator('.message').filter({ hasText: TOWN.noodles.english }).first().waitFor();
+	});
+	await step('computer: a friend taps the link and stands at the same spot', async () => {
+		const { page } = desk;
+		await page.evaluate(async (room) => (await import('/src/lib/channelNavigation.ts')).openChannel(room), room);
+		const link = page.locator('.message').getByRole('link', { name: TOWN.noodles.english }).first();
+		await link.waitFor();
+		assert.match(await link.getAttribute('href'), /\/c\/\?ref=spot#13\.75630,100\.50180,/);
+		await link.click();
+		await card(page).getByRole('heading', { name: TOWN.noodles.english }).waitFor();
+		await card(page).getByText('Restaurant').waitFor();
+		await until(() => kept(page, 'view'), (view) => metres(view, TOWN.noodles.at) < 60, 'the same spot');
+		await app.picture(page, 'map-computer-friend');
+	});
+	await step('somebody else: the link opens from outside, and no server hears which spot', async () => {
+		const other = await app.device({ deviceScaleFactor: 1, ...PHONE });
+		await pretendMap(other);
+		const asked = [];
+		other.on('request', (request) => asked.push(request.url()));
+		const page = await app.tab(other, ana, { at: `${app.address}/c/?ref=spot#13.75630,100.50180,17,Boat%20Noodles`, shell: false });
+		await card(page).getByRole('heading', { name: TOWN.noodles.english }).waitFor({ timeout: 90_000 });
+		assert.ok(!page.url().includes('13.7563'), 'the address of the page is clean again');
+		assert.deepEqual(asked.filter((address) => address.includes('13.756') || address.includes('Boat')), []);
+		await other.close();
+	});
+	await step('home goes into no link by its name', async () => {
+		const { page } = desk;
+		await openMap(page);
+		await page.getByRole('button', { name: 'Home', exact: true }).last().click();
+		await card(page).getByRole('heading', { name: 'Home' }).waitFor();
+		await card(page).getByText('It stays on this device.').waitFor();
+		await card(page).getByRole('button', { name: 'Put in chat' }).click();
+		assert.doesNotMatch(await page.locator('#channel-picker .what').textContent(), /home/i);
+		await page.keyboard.press('Escape');
+	});
+	await step('where am I: asked, refused, and without https', async () => {
+		const { page, context } = desk;
+		const where = page.getByRole('button', { name: 'Where am I' });
+		await context.grantPermissions(['geolocation']);
+		await context.setGeolocation({ latitude: TOWN.station.at[1], longitude: TOWN.station.at[0], accuracy: 40 });
+		await where.click();
+		await card(page).getByRole('heading', { name: 'You are here' }).waitFor();
+		await card(page).getByText('Give or take 40 m').waitFor();
+		await app.picture(page, 'map-computer-here');
+		await page.evaluate(() => { Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true }); });
+		await where.click();
+		await card(page).getByText(/isn't https/).waitFor();
+		await press(page, 0, -130);
+		await card(page).getByRole('heading', { name: 'You are here' }).waitFor();
+		await page.evaluate(() => { delete window.isSecureContext; });
+		await context.clearPermissions();
+	});
+	await step('nobody is offered to add a place', async () => {
+		const { page } = desk;
+		assert.equal(await page.getByRole('button', { name: /Add a place|New place|^Places/ }).count(), 0);
+	});
+	await step('a line that breaks: the map says so and comes back by itself', async () => {
+		const { page, line, context } = phone;
+		line.broken = true;
+		await context.setOffline(true);
+		await openMap(page);
+		await page.evaluate(async () => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude: 20, longitude: 60, zoom: 9, name: 'Far away' }));
+		await card(page).getByRole('heading', { name: 'Far away' }).waitFor();
+		await page.getByText("Parts of the map didn't load.").waitFor();
+		await app.picture(page, 'map-phone-offline');
+		line.broken = false;
+		await context.setOffline(false);
+		await page.locator('.map-status').waitFor({ state: 'detached' });
+	});
+	await step('Spanish and Thai fit', async () => {
+		for (const { page } of [desk, phone]) for (const language of ['es', 'th', 'en']) {
+			await app.setLanguage(page, language);
+			await openMap(page);
+			await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.station.at);
+			await card(page).locator('.w-btn--primary').waitFor();
+			const wide = await page.locator('.vector-stage').evaluate((stage) => stage.scrollWidth - stage.clientWidth);
+			assert.ok(wide <= 0, `${language}: ${wide}px too wide`);
+			await app.picture(page, `map-${page.viewportSize().width}-${language}`);
+		}
+	});
+	assert.deepEqual(errors, [], 'no error on any page');
+	assert.deepEqual(wrong, []);
+	console.log('the street map holds');
+} catch (error) { await app.failed(); throw error; } finally { await app.stop(); }

@@ -16,7 +16,6 @@
 	interface Props { item: SharedItem; oncancel: () => void; onchoose: (channelId: string, text: string, files: File[]) => void }
 	let { item, oncancel, onchoose }: Props = $props();
 
-	/** Rooms that open on something else than a message box. */
 	const limit = get(composerEnhancementSettingsStore).splitLargeMessagesInputMaxLength;
 	const given = untrack(() => ({ text: sharedText(item), ...usableFiles(item) }));
 	// A message box holds so much text; more than that travels as a text file, whole.
