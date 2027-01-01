@@ -28,20 +28,23 @@ Every module this branch touches, fetched from the running dev server and compil
 
 ### On GitHub, for this branch
 
-Every job that gates a pull request, on the push that made the Rust suite green (`caa5c81`):
+Every job that gates a pull request passes on `02ee6cd` — 21 green, 3 skipped by their own rules,
+none failing:
 
 | Job | Result |
 |---|---|
-| `test` | **pass**, 16m41s — `cargo nextest run --locked --workspace`, which builds and runs this module's 15 unit tests among ~190 test programs |
-| `features-full` | **pass**, 7m13s on the push before — `cargo check --features full` plus the Lore suite and `tests/authz_default_deny_contract.rs` |
-| `build-server` | **pass**, 11m58s — `cargo build --locked --release -p wabi-server` |
+| `test` | **pass** — `cargo nextest run --locked --workspace`: this module's 15 unit tests run among ~190 test programs |
+| `features-full` | **pass** — `cargo check --features full`, the Lore suite, and `tests/authz_default_deny_contract.rs` |
+| `build-server` | **pass** — `cargo build --locked --release -p wabi-server` |
 | `build-tauri` (linux, windows) | pass |
-| `frontend-checks` | **pass**, 3m35s — the unit suite as CI runs it (`bun test --isolate src/lib`, these 39 checks among them), the static build, the first-visit size limit, the PWA smoke and `svelte-check` |
-| `scripts` | pass, 9m23s — includes the committed authorization table against the router source |
+| `frontend-checks` | **pass** — the unit suite as CI runs it (`bun test --isolate src/lib`, these 39 checks among them), the static build, the first-visit limit (687 kB of 720), the PWA smoke and `svelte-check` |
+| `scripts` | pass — includes the committed authorization table against the router source |
+| `Disposable Authority + real app smokes` | pass (the "Role reactions" check that failed once on an earlier push is green) |
+| `Every other browser check` (1, 2, 3, 4) | pass |
 | `container-install`, `hosting`, `pointer-browser`, `power-loss`, `supply-chain`, `change-note`, `Build the app and a disposable Authority`, `Isolated harness smokes` | pass |
 
-Four things failed on the way there, all of them this branch's own, all fixed and now pinned by the
-checks that caught them:
+Five things failed on the way there, four of them this branch's own, all fixed and now pinned by the
+check that caught them:
 
 1. **The right-rail guard** finds the children of `.chat-stack` by that tag's literal first line. The
    tag keeps it.
@@ -57,10 +60,14 @@ checks that caught them:
    minute on `POST /api/discord/unlink` made the eleventh identical call answer differently from the
    second. The limit is gone — unlinking forgets one record and repeating it changes nothing — and
    the limit on starting a link stays, where the work is.
+5. **One browser partition** ("Every other browser check (1)") failed once and passes on the push
+   after this change: a guest session asked the server about Discord, which refuses a guest, so a
+   guest's page carried one refused request. The question is now asked only once the app knows the
+   person can have a connection, and never for a guest.
 
-Two more were failures of this machine, not of the branch: `bun test src/lib` (the whole tree) throws
-a segmentation fault inside Bun 1.3.4 here, and `scripts/tests/test_lore_from_git.py` needs a `git
-merge-tree` newer than this sandbox has. Both pass on CI.
+Two failures were this machine's, not the branch's: `bun test src/lib` (the whole tree) throws a
+segmentation fault inside Bun 1.3.4 here, and `scripts/tests/test_lore_from_git.py` needs a
+`git merge-tree` newer than this sandbox has. Both pass on CI.
 
 ## The states that were rendered
 
