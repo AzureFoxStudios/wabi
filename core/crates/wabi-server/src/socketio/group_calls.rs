@@ -88,7 +88,7 @@ async fn on_group_call_leave(socket: SocketRef, data: Value, state: SioState, io
     // media room membership too — but only if no voice-roster slot remains
     // (a departing group member may legitimately keep listening to the
     // channel).
-    leave_wabidb_channel_room_if_unrostered(&socket, &state, &channel_id).await;
+    leave_wabidb_channel_room_if_unrostered(&io, &socket, &state, &channel_id).await;
 }
 
 #[allow(dead_code)]
