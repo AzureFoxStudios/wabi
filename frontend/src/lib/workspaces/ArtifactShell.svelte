@@ -23,7 +23,7 @@
 	import { askCounts, bytes, DOCUMENT_TEXT, SUGGESTED_WORDINGS, tooMany } from './textLimits';
 	import { setWorkspaceAddonEnabled } from './addonState';
 	import { together } from './wordings';
-	import { answersTo, MOST_KEPT, MOST_OPEN, stillOpen } from './comments';
+	import { answersTo, fullOf, stillOpen } from './comments';
 	import { compactStatus } from './officeStatus';
 	import { officeKeyAction, keyTarget } from './officeKeys';
 	import { shortcutsFor } from './officeShortcuts';
@@ -79,7 +79,7 @@
 
 	const sessionState = session.state;
 	const HEADER_OWNER = 'office-editor';
-	const KNOWN = new Set(['comment', 'suggestion', 'reply', 'open', 'resolved', 'accepted', 'rejected']);
+	const KNOWN = new Set(['comment', 'suggestion', 'open', 'resolved', 'accepted', 'rejected']);
 	const tool = $derived(session.record.kind === 'document' ? 'documents' : session.record.kind);
 	const toolName = $derived($_(`places.${tool}`));
 	/** "this spreadsheet", for the sentences about syncing. */
@@ -104,11 +104,14 @@
 	const references = $derived.by(() => { $sessionState.tick; return Object.fromEntries($sessionState.reviews.map((item) => [item.id, describeAnchor(session.doc, item.anchor)])); });
 	const stagedReviews = $derived(Object.entries($sessionState.drafts).filter(([, draft]) => draft.kind === 'review'));
 	const draftCount = $derived(Object.keys($sessionState.drafts).length);
-	const openReviews = $derived($sessionState.reviews.filter((item) => item.state === 'open').length);
+	const openReviews = $derived(stillOpen($sessionState.reviews));
+	/** An older server can't delete comments and refuses to be asked. */
+	const canDelete = $derived($sessionState.meta?.reviewDelete === true);
 	/** The server takes no more comments for this file, and why. */
-	const full = $derived(stillOpen($sessionState.reviews) >= MOST_OPEN ? { why: 'office.comments.full', max: MOST_OPEN } : $sessionState.reviews.length >= MOST_KEPT ? { why: 'office.comments.full_kept', max: MOST_KEPT } : null);
+	const full = $derived(fullOf($sessionState.reviews, canDelete ? 'open' : 'all'));
+	const comments = $derived(new Map($sessionState.reviews.map((item) => [item.id, item])));
 	/** What is written here answers a comment that somebody deleted since. */
-	const parentGone = $derived(!!replyTo && !$sessionState.reviews.some((item) => item.id === replyTo));
+	const parentGone = $derived(!!replyTo && !comments.has(replyTo));
 	const selectedReference = $derived.by(() => { $sessionState.tick; return describeAnchor(session.doc, selectionAnchor); });
 	const isOwner = $derived(!$sessionState.meta || $sessionState.meta.role === 'owner');
 	const isAdmin = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
@@ -301,13 +304,13 @@
 			const over = tooMany(proposal, DOCUMENT_TEXT, await askCounts(session.scope));
 			if (over) throw new Said($_('office.limits.wording', { values: { over } }));
 		}
-		if ($sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings'));
+		if ($sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings') + (canDelete ? ` ${$_('office.comments.full_delete')}` : ''));
 	}
 	async function sendReview(sequence: number | null) {
 		const sent = { id: reviewId, body: comment, proposal: suggestion ? proposal : null };
 		await session.flush();
 		const arrived = session.review({ action: 'add', id: sent.id, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: sequence } : {}) });
-		await (replyTo ? arrived.catch((e) => stillThere(replyTo!, e, 'parent_gone')) : arrived);
+		await (replyTo ? arrived.catch((e) => unlessGone(e, 'parent_gone')) : arrived);
 		const there = session.record.reviews.find((item) => item.id === sent.id);
 		if (there && (there.body !== sent.body || there.proposal !== sent.proposal)) {
 			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
@@ -322,33 +325,37 @@
 		await session.flush();
 		if (alive) resetComposer();
 	}
-	/** The server doesn't know this comment. Somebody deleted it, or it was about something else. */
-	async function stillThere(id: string, e: unknown, gone = 'gone'): Promise<never> {
-		if (e instanceof WorkspaceError && (e.status === 400 || e.status === 404)) {
-			await session.sync().catch(() => {});
-			if (!session.record.reviews.some((item) => item.id === id)) throw new Said($_(`office.comments.${gone}`));
-		}
-		throw e;
+	/** Somebody deleted the comment this was about. Everything else is for others to say. */
+	async function unlessGone(e: unknown, gone = 'gone'): Promise<never> {
+		if (!(e instanceof WorkspaceError) || e.status !== 410) throw e;
+		await session.sync().catch(() => {});
+		throw new Said($_(`office.comments.${gone}`));
 	}
-	const onComment = (id: string, action: string) => session.review({ action, id }).catch((e) => stillThere(id, e));
+	const onComment = (id: string, action: string) => session.review({ action, id }).catch((e) => unlessGone(e));
 	const mine = (item: Review) => item.authorUserId === Number($currentUser?.dbUserId);
-	/** With the answers under it. What others wrote there goes only after a question, and only what stood there when it was asked. */
+	/** With the answers under it. What others wrote there goes only after a question that names them, and only what stood there when it was asked. */
 	async function deleteComment(id: string) {
+		const agreed = new Set<string>();
 		for (let left = 3; ; left--) {
-			const others = answersTo(session.record.reviews, id).filter((item) => !mine(item));
-			if (others.length && !(await confirmAction({
-				title: $_('office.comments.delete_title'),
-				body: $_('office.comments.delete_answers', { values: { count: others.length } }),
-				confirm: $_('office.comments.delete_yes'),
-				cancel: $_('common.cancel'),
-				danger: true
-			}))) return;
+			const answers = answersTo(session.record.reviews, id), others = answers.filter((item) => !mine(item));
+			if (others.some((item) => !agreed.has(item.id))) {
+				const names = new Intl.ListFormat($dateLocale, { type: 'conjunction' }).format(new Set(others.map((item) => item.authorName)));
+				if (!(await confirmAction({
+					title: $_('office.comments.delete_title'),
+					body: $_('office.comments.delete_answers', { values: { count: others.length, names } }),
+					confirm: $_('office.comments.delete_yes'),
+					cancel: $_('common.cancel'),
+					danger: true
+				}))) return;
+				for (const item of others) agreed.add(item.id);
+			}
 			if (!alive) return;
-			try { await session.review({ action: 'delete', id, answers: others.map((item) => item.id) }); break; }
+			try { await session.review({ action: 'delete', id, answers: answers.map((item) => item.id) }); break; }
 			catch (e) {
-				// Somebody answered since.
+				// An answer came since. What was under way already may still be from before it.
 				if (!left || !alive || !(e instanceof WorkspaceError) || e.status !== 409) throw e;
 				await session.sync();
+				if (answersTo(session.record.reviews, id).length <= answers.length) await session.sync();
 			}
 		}
 		if (alive && parentGone && !comment && !proposal) await clearComposer();
@@ -595,7 +602,7 @@
 							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={sending} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
 						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_(wordingClash === 'unknown' ? 'office.comments.clash_unknown' : 'office.comments.clash')}</p>{/if}
-						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{$_(full.why, { values: { max: full.max } })}</p>{/if}
+						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{full === 'open' ? $_('office.comments.full_open', { values: { max: openReviews } }) : $_('office.comments.full', { values: { max: $sessionState.reviews.length } })}{#if full === 'kept' && canDelete}{' '}{$_('office.comments.full_delete')}{/if}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
@@ -607,7 +614,8 @@
 				{/if}
 				{#each $sessionState.reviews as item (item.id)}
 					<article class="workspace-review">
-						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta">{' · '}{word(item.parentId ? 'reply' : item.kind, 'kind')} · {word(item.state, 'state')}</span></p>
+						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta">{#if !item.parentId}{' · '}{word(item.kind, 'kind')}{/if}{#if !item.parentId || item.state !== 'open'}{' · '}{word(item.state, 'state')}{/if}</span></p>
+						{#if item.parentId && comments.has(item.parentId)}{@const to = comments.get(item.parentId)!}<p class="workspace-review__to">{$_('office.comments.reply_to', { values: { name: to.authorName } })}{#if to.body}: {to.body}{/if}</p>{/if}
 						{#if item.anchor}
 							<button type="button" class="workspace-review__anchor" disabled={!onanchor || references[item.id]?.missing} onclick={() => onanchor?.(item.anchor!)}>{references[item.id]?.missing ? $_('office.comments.removed', { values: { place: placeName(references[item.id]) } }) : placeName(references[item.id])}</button>
 							{#if references[item.id]?.quote}<blockquote class="workspace-review__quote">{references[item.id].quote}</blockquote>{/if}
@@ -623,7 +631,7 @@
 								{/if}
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => onComment(item.id, item.state === 'resolved' ? 'reopen' : 'resolve'))}>{item.state === 'resolved' ? $_('office.comments.reopen') : $_('office.comments.resolve')}</button>
 							{/if}
-							{#if $sessionState.meta?.role === 'owner' || ($sessionState.meta?.role !== 'viewer' && mine(item))}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => deleteComment(item.id))}>{$_('common.delete')}</button>{/if}
+							{#if canDelete && ($sessionState.meta?.role === 'owner' || ($sessionState.meta?.role !== 'viewer' && mine(item)))}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => deleteComment(item.id))}>{$_('common.delete')}</button>{/if}
 						</div>
 					</article>
 				{:else}

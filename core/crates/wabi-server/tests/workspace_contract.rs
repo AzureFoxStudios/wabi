@@ -1765,18 +1765,18 @@ async fn a_comment_goes_with_its_answers_when_its_writer_or_the_owner_says_so() 
 
     // Neither an editor nor somebody who comments takes away what another one wrote.
     for token in [&editor, &ben] {
-        let (status, refused) = reviewed(&app, &id, token, json!({"action":"delete","id":first,"answers":[answer,deeper]})).await;
+        let (status, refused) = reviewed(&app, &id, token, json!({"action":"delete","id":first,"answers":[own,answer,deeper]})).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     }
-    // Answers of others go only when the person knew of each of them.
-    for known in [json!(null), json!([]), json!([answer]), json!([answer, other])] {
+    // Answers go only when the person knew of each of them, their own from another device too.
+    for known in [json!(null), json!([]), json!([own, answer]), json!([answer, deeper]), json!([own, answer, other])] {
         let (status, refused) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":known})).await;
         assert_eq!(status, StatusCode::CONFLICT, "{known}: {refused}");
     }
     let (_, all) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &anna, json!({"vector":""})).await;
     assert_eq!(left(&all).len(), 5, "{all}");
 
-    let (status, gone) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":[answer,deeper]})).await;
+    let (status, gone) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":[own,answer,deeper]})).await;
     assert_eq!(status, StatusCode::OK, "{gone}");
     assert_eq!(left(&gone), ["other"]);
     assert!(gone["meta"]["revision"].as_u64() > all["meta"]["revision"].as_u64(), "the others hear of it");
@@ -1785,6 +1785,13 @@ async fn a_comment_goes_with_its_answers_when_its_writer_or_the_owner_says_so() 
     let (status, again) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first})).await;
     assert_eq!((status, left(&again)), (StatusCode::OK, vec!["other"]));
     assert_eq!(again["meta"]["revision"], gone["meta"]["revision"], "nothing was written for it");
+    // Whoever still sees it hears that it is gone, and not that the file is.
+    for action in [json!({"action":"resolve","id":first}), json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"Too late","parentId":first})] {
+        assert_eq!(reviewed(&app, &id, &owner, action).await.0, StatusCode::GONE);
+    }
+    assert_eq!(reviewed(&app, &id, &anna, json!({"action":"delete","id":other,"answers":vec![other.clone(); 501]})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(reviewed(&app, &id, &ben, json!({"action":"delete","id":other,"answers":vec![other.clone(); 501]})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(again["meta"]["reviewDelete"], true, "the page knows from here that the server can do it");
     // The owner takes away what somebody else wrote.
     let (status, empty) = reviewed(&app, &id, &owner, json!({"action":"delete","id":other})).await;
     assert_eq!((status, left(&empty)), (StatusCode::OK, vec![]), "{empty}");

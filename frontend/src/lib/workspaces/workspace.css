@@ -368,6 +368,15 @@ textarea.workspace-reviews__field--tall {
 	color: var(--w-faint);
 	font: var(--w-t-small);
 }
+/* What an answer is for, in one line. */
+.workspace-review__to {
+	margin: 4px 0 0;
+	overflow: hidden;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .workspace-review__anchor {
 	margin: 6px 0 0;
 	padding: 0;

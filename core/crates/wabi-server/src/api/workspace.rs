@@ -325,7 +325,7 @@ pub(super) async fn require_edit_participation(
     Ok(())
 }
 pub(super) fn meta(row: &WorkspaceRecord, artifact: &Artifact, role: Role) -> Value {
-    json!({"id":artifact.id,"kind":artifact.kind,"format":artifact.format,"title":artifact.title,"mode":artifact.mode,"generation":artifact.generation,"accessRevision":artifact.access_revision,"sequence":artifact.sequence,"revision":row.revision,"ownerUserId":artifact.owner_user_id,"role":role,"grants":if role==Role::Owner{Some(&artifact.grants)}else{None},"channelId":artifact.channel_id,"channelRole":artifact.channel_role,"updatedAt":artifact.updated_at,"protectedRanges":artifact.protected_ranges})
+    json!({"id":artifact.id,"kind":artifact.kind,"format":artifact.format,"title":artifact.title,"mode":artifact.mode,"generation":artifact.generation,"accessRevision":artifact.access_revision,"sequence":artifact.sequence,"revision":row.revision,"ownerUserId":artifact.owner_user_id,"role":role,"grants":if role==Role::Owner{Some(&artifact.grants)}else{None},"channelId":artifact.channel_id,"channelRole":artifact.channel_role,"updatedAt":artifact.updated_at,"protectedRanges":artifact.protected_ranges,"reviewDelete":true})
 }
 pub(super) async fn save(
     state: &WorkspaceState,
@@ -597,7 +597,7 @@ struct ReviewAction {
     proposal: Option<String>,
     base_sequence: Option<u64>,
     parent_id: Option<String>,
-    /// Only for `delete`: the answers of others that the person knows go with it.
+    /// Only for `delete`: the answers that the person knows go with it.
     answers: Option<Vec<String>>,
 }
 /// Everything under one comment: its answers, and the answers to those.
@@ -685,7 +685,7 @@ async fn review(
                         .reviews
                         .iter()
                         .find(|review| review.id == parent)
-                        .ok_or_else(|| bad("Reply target was not found"))?;
+                        .ok_or(AppError::Gone("Reply target was not found"))?;
                     if kind != "comment" {
                         return Err(bad("Suggestions must be separate review entries"));
                     }
@@ -739,18 +739,20 @@ async fn review(
                         json!({"meta":meta(&row,&artifact,rights),"reviews":artifact.reviews}),
                     ));
                 };
-                let me = auth.user_id as u64;
-                if rights != Role::Owner && gone.author_user_id != me {
+                if rights != Role::Owner && gone.author_user_id != auth.user_id as u64 {
                     return Err(AppError::Forbidden(
                         "Only the author or the owner of the file may delete this review".into(),
                     ));
                 }
                 let answers = under(&artifact.reviews, &payload.id);
                 let known = payload.answers.unwrap_or_default();
-                if artifact.reviews.iter().any(|review| {
-                    review.author_user_id != me && answers.contains(review.id.as_str()) && !known.contains(&review.id)
-                }) {
-                    return Err(AppError::Conflict("Others have answered this review".into()));
+                if known.len() > MAX_REVIEWS {
+                    return Err(bad("Review exceeds supported limits"));
+                }
+                // Also when it is their own, written on another device: nothing goes that this one didn't show.
+                let known: BTreeSet<&str> = known.iter().map(String::as_str).collect();
+                if !answers.is_subset(&known) {
+                    return Err(AppError::Conflict("This review has more answers by now".into()));
                 }
                 let mut gone: BTreeSet<String> = answers.into_iter().map(Into::into).collect();
                 gone.insert(payload.id);
@@ -760,7 +762,7 @@ async fn review(
                     .reviews
                     .iter()
                     .position(|review| review.id == payload.id)
-                    .ok_or_else(missing)?;
+                    .ok_or(AppError::Gone("This review was deleted"))?;
                 if rights < Role::Editor
                     && artifact.reviews[index].author_user_id != auth.user_id as u64
                 {

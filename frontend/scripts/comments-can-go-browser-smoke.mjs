@@ -71,6 +71,8 @@ try {
 	const canDelete = async (page) => { const found = []; for (const text of await bodies(page)) if (await button(row(page, text), 'Delete').count()) found.push(text); return found; };
 	assert.deepEqual([await canDelete(a), await canDelete(b), await canDelete(c)], [['Which boat?', 'The blue one?', 'The early one'], ['Which boat?', 'The blue one?'], []], 'the owner all, others their own, an editor no more than that');
 
+	assert.equal(await row(b, 'The early one').locator('.workspace-review__to').innerText(), 'Reply to ben: The blue one?');
+
 	// ---- Answers of others go too: one question. An answer that comes meanwhile is asked about as well ----
 	await everywhere(b, 'question', async (own, common) => {
 		await button(row(b, 'Which boat?'), common.delete).click();
@@ -82,11 +84,11 @@ try {
 	});
 	assert.equal((await bodies(b)).length, 3, 'Cancel deletes nothing');
 	await button(row(b, 'Which boat?'), 'Delete').click();
-	assert.match(await question(b).innerText(), /The answer somebody else wrote under it goes too\./);
+	assert.match(await question(b).innerText(), /The reply from anna goes too\./);
 	await b.route(/\/artifacts\/[^/]+\/(reviews|sync)$/, async (route) => { if (route.request().url().endsWith('/reviews')) await new Promise((go) => setTimeout(go, 1500)); await route.continue(); });
 	await button(question(b), 'Delete comment').click();
 	await say(c, 'Or the ferry', 'Which boat?');
-	await question(b).getByText('The 2 answers others wrote under it go too.').waitFor({ timeout: 30_000 });
+	await question(b).getByText('The 2 replies from anna and cleo go too.').waitFor({ timeout: 30_000 });
 	await b.unroute(/\/artifacts\/[^/]+\/(reviews|sync)$/);
 	assert.equal((await bodies(a)).length, 4, 'nothing went yet');
 	// ---- Cleo writes an answer that isn't sent, and meanwhile the comment goes ----
@@ -116,7 +118,7 @@ try {
 		await button(row(a, `Gone ${language}`), 'Delete').click(); await reads(a);
 		const asked = c.waitForResponse((answer) => answer.url().endsWith('/reviews'));
 		await button(row(c, `Gone ${language}`), words[language].office.comments.resolve).click();
-		assert.equal((await asked).status(), 404); go();
+		assert.equal((await asked).status(), 410); go();
 		await c.getByText(words[language].office.comments.gone).first().waitFor();
 		await app.picture(c, `gone-${language}`);
 		await reads(c);
@@ -137,6 +139,31 @@ try {
 	await button(panel(b).locator('.workspace-reviews__composer'), 'Comment').click();
 	await row(b, 'One more').waitFor({ timeout: 30_000 });
 	console.log('- 200 open ones are the limit, and a resolved one makes room');
+
+	// ---- In a frozen file ----
+	await a.getByRole('button', { name: 'Documents options', exact: true }).click();
+	await a.getByRole('menuitem', { name: words.en.office.menu.freeze }).click();
+	await button(a.getByRole('alertdialog'), words.en.office.menu.freeze).click();
+	await b.waitForFunction(() => document.querySelector('.cm-content')?.getAttribute('contenteditable') === 'false', undefined, { timeout: 30_000 });
+	await button(row(b, 'One more'), 'Delete').click();
+	await row(b, 'One more').waitFor({ state: 'detached' }); await row(a, 'One more').waitFor({ state: 'detached', timeout: 30_000 });
+	console.log('- a comment can go from a frozen file too');
+
+	// ---- 500 altogether, and a server from before, which can't delete and counts all of them ----
+	const pretend = (change) => b.route(/\/artifacts\/[^/]+\/sync$/, async (route) => {
+		const answer = await route.fetch(), body = await answer.json();
+		change(body); await route.fulfill({ response: answer, json: body });
+	});
+	const limit = (own) => own.replace('{max, number}', '').split(/\s{2}|\d/)[0];
+	await pretend((body) => { body.reviews = Array.from({ length: 500 }, (_, at) => ({ ...body.reviews[1], id: String(at), state: 'resolved', parentId: null })); });
+	await b.locator('.workspace-reviews__hint--stop').getByText('500').waitFor({ timeout: 30_000 });
+	await everywhere(b, 'kept', async (own) => { const text = await panel(b).locator('.workspace-reviews__hint--stop').innerText(); assert(text.startsWith(limit(own.full)) && text.endsWith(own.full_delete), text); return text; });
+	await b.unroute(/\/artifacts\/[^/]+\/sync$/);
+	await pretend((body) => { delete body.meta.reviewDelete; body.reviews = body.reviews.slice(0, 200).map((item) => ({ ...item, authorUserId: Number(ben.id), state: 'resolved' })); });
+	await b.locator('.workspace-reviews__hint--stop').getByText('200').waitFor({ timeout: 30_000 });
+	assert.equal(await panel(b).locator('.workspace-reviews__hint--stop').innerText(), words.en.office.comments.full.replace('{max, number}', '200'));
+	assert.equal(await button(panel(b), 'Delete').count(), 0, 'nothing is offered that the server refuses');
+	console.log('- 500 altogether, and an older server is taken as it is');
 	assert.deepEqual(errors.filter((error) => !error.includes('ResizeObserver loop')), []);
 	console.log('comments can go: passed');
 } catch (error) {
