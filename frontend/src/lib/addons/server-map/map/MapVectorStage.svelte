@@ -671,7 +671,7 @@
 	.vector-stage :global(.maplibregl-ctrl-group button:not(:disabled):hover) {
 		background: var(--w-raise);
 	}
-	:global(:root:not([data-mode='light'])) .vector-stage :global(.maplibregl-ctrl-icon) {
+	:global(:root:not([data-mode='light'])) .vector-stage :global(:is(.maplibregl-ctrl-icon, .maplibregl-ctrl-attrib-button)) {
 		filter: invert(1);
 	}
 	.vector-stage :global(.maplibregl-ctrl-attrib) {

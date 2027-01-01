@@ -8,7 +8,7 @@ export interface StreetThing {
 	/** In the person's language where the map has it, and as the sign at the door says it if that is different. */
 	name: string;
 	local: string;
-	/** A word of `street_map.kinds`. Empty for a spot with nothing on it. */
+	/** One of the kinds that have a word in the locale files. Empty for a spot with nothing on it. */
 	kind: string;
 	/** The street beside it. */
 	near: string;

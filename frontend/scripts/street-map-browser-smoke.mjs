@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { pretendMap, TOWN } from './pretend-map.mjs';
 import { startApp } from './signed-in-page.mjs';
+import { waitForAppShell } from './smoke-shell.mjs';
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const app = await startApp(chromium, {}, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']);
@@ -19,7 +20,7 @@ const step = async (what, act) => {
 const card = (page) => page.locator('.street-card');
 const openMap = async (page) => {
 	await page.evaluate(async () => (await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map'));
-	await page.locator('.map-host .maplibregl-canvas').waitFor({ timeout: 60_000 });
+	await page.locator('.map-host .maplibregl-canvas').first().waitFor({ timeout: 60_000 });
 };
 /** What the map keeps: the middle of it as it was left. */
 const kept = (page, what) => page.evaluate((what) => JSON.parse(Object.entries(localStorage).find(([key]) => key.startsWith(`wabi:map-${what}:v1:`))?.[1] ?? 'null'), what);
@@ -77,6 +78,9 @@ try {
 		}, TOWN.noodles.at);
 		await step(`${name}: it opens where it was left`, async () => {
 			await page.reload();
+			await waitForAppShell(page, { timeout: 90_000 });
+			// Starting goes on for a moment, and ends on the room that was open.
+			await page.waitForTimeout(2500);
 			await openMap(page);
 			await page.locator('.mark--home').waitFor({ state: 'attached' });
 			assert.equal(await card(page).count(), 0, 'nobody is asked twice');
@@ -211,9 +215,9 @@ try {
 	});
 	await step('a line that breaks: the map says so and comes back by itself', async () => {
 		const { page, line, context } = phone;
+		await openMap(page);
 		line.broken = true;
 		await context.setOffline(true);
-		await openMap(page);
 		await page.evaluate(async () => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude: 20, longitude: 60, zoom: 9, name: 'Far away' }));
 		await card(page).getByRole('heading', { name: 'Far away' }).waitFor();
 		await page.getByText("Parts of the map didn't load.").waitFor();
