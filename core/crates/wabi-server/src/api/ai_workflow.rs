@@ -117,8 +117,11 @@ fn found(mut found: Value, args: &Value) -> Value {
     for key in ["total", "messagesRead", "olderMessagesNotRead"] {
         out[key] = found[key].take();
     }
-    if args[ANY_WORD] == true {
-        out["foundNowhere"] = found["foundNowhere"].take();
+    // Not in every answer.
+    for key in ["roomsNotSearched", "foundNowhere"] {
+        if !found[key].is_null() {
+            out[key] = found[key].take();
+        }
     }
     out
 }

@@ -141,6 +141,15 @@ struct Hunt<'a> {
     stopped_early: bool,
 }
 
+/// How far a search has come in the messages of one room.
+struct Talk<'a> {
+    room: &'a Channel,
+    cutoff: Option<i64>,
+    /// The oldest message that was read.
+    before: Option<String>,
+    read: bool,
+}
+
 /// What a row is, besides the text that is searched.
 struct Row<'a> {
     kind: Kind,
@@ -208,6 +217,7 @@ pub(super) async fn search(State(state): State<Arc<AppState>>, auth: AuthUser, P
         return Err(AppError::Forbidden("An AI account searches one room at a time".into()));
     }
     let _turn = AT_ONCE.acquire().await.map_err(|error| AppError::Internal(error.to_string()))?;
+    let mut too_many = 0;
     let rooms = {
         let _membership = state.membership_gate.read().await;
         let _authorization = auth.admit_current(&state).await?;
@@ -218,14 +228,14 @@ pub(super) async fn search(State(state): State<Arc<AppState>>, auth: AuthUser, P
             for room in channel_access::discoverable_channels(&state, auth.user_id).await? {
                 let skip = room.channel_id == channel_id || channel_access::is_conversation(room.channel_kind) || matches!(room.channel_kind, ChannelKind::Category);
                 // Only rooms they joined: staff do not search rooms they merely could open.
-                if !skip && channel_access::is_member(&state, auth.user_id, &room.channel_id).await? && rooms.len() < MOST_ROOMS {
-                    rooms.push(room);
+                if !skip && channel_access::is_member(&state, auth.user_id, &room.channel_id).await? {
+                    if rooms.len() < MOST_ROOMS { rooms.push(room) } else { too_many += 1 }
                 }
             }
         }
         rooms
     };
-    find(&state, &auth, None, Some(&channel_id), &rooms, &asked, words).await.map(Json)
+    find(&state, &auth, None, Some(&channel_id), (&rooms, too_many), &asked, words).await.map(Json)
 }
 
 /// For an AI that is connected to the whole server: in these rooms, whatever their kind. `member`
@@ -245,7 +255,7 @@ pub(super) async fn in_rooms(state: &Arc<AppState>, bot: &AuthUser, member: i64,
         rooms
     };
     let here = if let [one] = ids { Some(*one) } else { None };
-    find(state, bot, Some(member), here, &rooms, asked, words).await
+    find(state, bot, Some(member), here, (&rooms, ids.len().saturating_sub(MOST_ROOMS)), asked, words).await
 }
 
 async fn opens(state: &AppState, auth: &AuthUser, member: Option<i64>, id: &str) -> Result<Channel> {
@@ -256,18 +266,26 @@ async fn opens(state: &AppState, auth: &AuthUser, member: Option<i64>, id: &str)
     Ok(room)
 }
 
-/// `here` is the room that was asked about: if it closes meanwhile, that is the answer.
-async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here: Option<&str>, rooms: &[Channel], asked: &Asked, words: Vec<String>) -> Result<Value> {
+/// `here` is the room that was asked about: if it closes meanwhile, that is the answer. Beside the
+/// rooms stands how many more there would have been.
+async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here: Option<&str>, (rooms, too_many): (&[Channel], usize), asked: &Asked, words: Vec<String>) -> Result<Value> {
     let mut hunt = Hunt { words, asked, hits: vec![], messages_left: MOST_MESSAGES, stopped_early: false };
     let mut open = vec![];
+    let mut talks = vec![];
     for room in rooms {
         if opens(state, auth, member, &room.channel_id).await.is_err() || room_blocks_server_content(&state.config.data_dir, &room.channel_id)? {
             continue;
         }
         open.push(room);
-        look_in(state, auth, room, &mut hunt).await?;
+        let cutoff = look_in(state, auth, room, &mut hunt).await?;
+        if asked.wants(Kind::Message) || asked.wants(Kind::File) {
+            talks.push(Talk { room, cutoff, before: None, read: false });
+        }
         tokio::task::yield_now().await;
     }
+    look_in_talk(state, &mut talks, &mut hunt).await?;
+    // Before the gate: whoever changes the members of a room waits for it.
+    hunt.hits.sort_by(|a, b| b.words_found.cmp(&a.words_found).then(b.in_title.cmp(&a.in_title)).then(b.at_micros.cmp(&a.at_micros)).then_with(|| a.id.cmp(&b.id)));
     // Reading took a while. A room that closed meanwhile gives nothing.
     let _membership = state.membership_gate.read().await;
     let _authorization = auth.admit_current(state).await?;
@@ -284,7 +302,6 @@ async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here:
     hits.retain(|hit| still.contains(hit.room_id.as_str()));
     let anywhere = hits.iter().fold(0, |all, hit| all | hit.words);
     let nowhere: Vec<_> = words.iter().enumerate().filter(|(at, _)| anywhere & (1 << at) == 0).map(|(_, word)| word).collect();
-    hits.sort_by(|a, b| b.words_found.cmp(&a.words_found).then(b.in_title.cmp(&a.in_title)).then(b.at_micros.cmp(&a.at_micros)).then_with(|| a.id.cmp(&b.id)));
     let total = hits.len();
     hits.truncate(MOST_ROWS);
     if auth.is_guest {
@@ -293,13 +310,17 @@ async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here:
     let mut out = json!({
         "items": hits, "total": total, "roomsSearched": still.len(), "messagesRead": MOST_MESSAGES - messages_left, "olderMessagesNotRead": stopped_early,
     });
+    if too_many > 0 {
+        out["roomsNotSearched"] = json!(too_many);
+    }
     if asked.any_word {
         out["foundNowhere"] = json!(nowhere);
     }
     Ok(out)
 }
 
-async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut Hunt<'_>) -> Result<()> {
+/// Everything in a room but its messages. Gives the time before which this account sees nothing there.
+async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut Hunt<'_>) -> Result<Option<i64>> {
     let id = room.channel_id.as_str();
     let cutoff = channel_access::history_cutoff(state, auth, room).await?;
     let hidden = |at: i64| is_hidden(cutoff, at);
@@ -362,31 +383,46 @@ async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut H
             }
         }
     }
-    if hunt.asked.wants(Kind::Message) || hunt.asked.wants(Kind::File) {
-        messages_in(state, room, cutoff, hunt).await?;
-    }
-    Ok(())
+    Ok(cutoff)
 }
 
-/// From the newest back, until the time asked for, the start of the room or the limit.
-async fn messages_in(state: &AppState, room: &Channel, cutoff: Option<i64>, hunt: &mut Hunt<'_>) -> Result<()> {
-    let oldest = hunt.asked.since_micros.unwrap_or(0).max(cutoff.unwrap_or(0));
-    let mut before: Option<String> = None;
+/// Each room gets as much as the others, or a busy one would leave nothing of today's talk in the rest.
+/// What the quiet ones did not need is shared out again.
+async fn look_in_talk(state: &AppState, talks: &mut [Talk<'_>], hunt: &mut Hunt<'_>) -> Result<()> {
     loop {
-        if hunt.messages_left == 0 {
-            hunt.stopped_early = true;
+        let unread = talks.iter().filter(|talk| !talk.read).count();
+        let share = hunt.messages_left.checked_div(unread).unwrap_or(0);
+        if share == 0 {
+            hunt.stopped_early |= unread > 0;
             return Ok(());
         }
-        let cursor = before.as_deref().map_or(MessagePageCursor::Latest, MessagePageCursor::Before);
-        let (page, more) = match state.wdb.list_messages_page(&room.channel_id, cursor, PAGE.min(hunt.messages_left)).await {
+        for talk in talks.iter_mut().filter(|talk| !talk.read) {
+            messages_in(state, talk, share, hunt).await?;
+        }
+    }
+}
+
+/// At most so many more, from the newest back, until the time asked for or the start of the room.
+async fn messages_in(state: &AppState, talk: &mut Talk<'_>, most: usize, hunt: &mut Hunt<'_>) -> Result<()> {
+    let room = talk.room;
+    let oldest = hunt.asked.since_micros.unwrap_or(0).max(talk.cutoff.unwrap_or(0));
+    let mut left = most.min(hunt.messages_left);
+    while left > 0 {
+        let cursor = talk.before.as_deref().map_or(MessagePageCursor::Latest, MessagePageCursor::Before);
+        let (page, more) = match state.wdb.list_messages_page(&room.channel_id, cursor, PAGE.min(left)).await {
             // The message to read on from was removed for good meanwhile.
             Err(wabidb::error::WabiError::Validation { .. }) => {
                 hunt.stopped_early = true;
+                talk.read = true;
                 return Ok(());
             }
             page => page?,
         };
-        let Some(first) = page.first() else { return Ok(()) };
+        let Some(first) = page.first() else {
+            talk.read = true;
+            return Ok(());
+        };
+        left -= page.len();
         hunt.messages_left -= page.len();
         let (next, reached) = (first.message_id.clone(), first.created_at_micros < oldest);
         for message in page.iter().filter(|message| !message.is_deleted && message.created_at_micros >= oldest && !is_ciphertext(&message.content)) {
@@ -406,12 +442,14 @@ async fn messages_in(state: &AppState, room: &Channel, cutoff: Option<i64>, hunt
                 }
             }
         }
+        talk.before = Some(next);
         if !more || reached {
+            talk.read = true;
             return Ok(());
         }
-        before = Some(next);
         tokio::task::yield_now().await;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -424,6 +462,31 @@ mod tests {
         assert!([Kind::Card, Kind::Decision, Kind::Review, Kind::Page].into_iter().all(|kind| asked.wants(kind)));
         assert!(![Kind::Post, Kind::Message, Kind::File].into_iter().any(|kind| asked.wants(kind)));
         assert!(Asked::of_tool(&json!({"query": "beans"}), false).unwrap().wants(Kind::Message));
+    }
+
+    #[tokio::test]
+    async fn a_busy_room_leaves_the_others_their_share() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::api::blobs::tests::blob_test_state(&dir).await;
+        let mia = state.wdb.create_user("mia", None, "x").await.unwrap();
+        let mut rooms = vec![];
+        for (name, many) in [("busy", 30), ("quiet", 3), ("loud", 30)] {
+            let room = state.wdb.create_channel(name, ChannelKind::Text, mia, false).await.unwrap();
+            for at in 0..many {
+                state.wdb.send_message(&room, mia, &format!("beans {at}"), false, &[]).await.unwrap();
+            }
+            rooms.push(state.wdb.get_channel(&room).await.unwrap().unwrap());
+        }
+        let asked = Asked::of_tool(&json!({"query": "beans"}), false).unwrap();
+        // 13 for each at first. Of the ten that the quiet one did not need, five go to each of the others.
+        for (messages_left, read, stopped_early) in [(40, [18, 3, 18], true), (63, [30, 3, 30], false), (2, [0, 0, 0], true)] {
+            let mut hunt = Hunt { words: asked.words().unwrap(), asked: &asked, hits: vec![], messages_left, stopped_early: false };
+            let mut talks: Vec<_> = rooms.iter().map(|room| Talk { room, cutoff: None, before: None, read: false }).collect();
+            look_in_talk(&state, &mut talks, &mut hunt).await.unwrap();
+            let of = |room: &Channel| hunt.hits.iter().filter(|hit| hit.room_id == room.channel_id).count();
+            assert_eq!(([of(&rooms[0]), of(&rooms[1]), of(&rooms[2])], hunt.stopped_early), (read, stopped_early), "{messages_left}");
+            assert!(read[0] == 0 || hunt.hits.iter().any(|hit| hit.snippet == "beans 29"), "the newest come first");
+        }
     }
 
     #[test]

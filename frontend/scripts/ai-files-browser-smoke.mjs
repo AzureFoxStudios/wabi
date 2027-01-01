@@ -210,7 +210,8 @@ try {
 		const [front, globe] = [await claude.tool('finish_file', { roomId: 'how-to', uploadId: await claude.bring('front.png', shot) }), await claude.tool('finish_file', { roomId: 'how-to', uploadId: await claude.bring('snow-globe.glb', model) })];
 		assert.ok((await claude.tool('create_wiki', { roomId: 'how-to', title: 'Snow globe', body: `How to print it.\n\n${front.markdown}\n\n${globe.markdown}` })).pageId);
 		await openRoom(page, 'how-to');
-		await page.locator('.wiki-tree-title, .wiki-channel a, .wiki-channel button').getByText('Snow globe', { exact: true }).first().click();
+		// A wiki with one page opens it by itself.
+		await page.getByRole('heading', { name: 'Snow globe', exact: true }).waitFor();
 		const text = page.locator('.wiki-prose').first();
 		await text.locator('img').evaluate((image) => image.decode());
 		const link = text.getByRole('link', { name: 'snow-globe.glb' });

@@ -1227,7 +1227,7 @@ async fn a_small_model_asks_by_name_and_reads_sentences() {
     assert_eq!(r.says("cards", json!({"person": "Zoe"})).await, "Nobody of that name has a card here. Cards have: \"member\", \"owner\".");
     assert!(r.says("cards", json!({"status": "Done"})).await.starts_with("- \"Buy seeds\": done, by owner.\nThese are all of them."));
     assert!(r.denies("cards", json!({"status": "asleep"})).await.ends_with("There are: ideas, todo, in_progress, done."));
-    assert!(r.says("cards", json!({"card": "mow"})).await.starts_with("\"Mow the lawn\" in \"Garden club\": in progress, member is on it.\nBefore Sunday\n"));
+    assert!(r.says("cards", json!({"card": "mow"})).await.starts_with("\"Mow the lawn\" in \"Garden club\": in progress, member is on it.\nWhat it says: \"\"\"\nBefore Sunday\n\"\"\"\n"));
     let none = r.denies("cards", json!({"card": "Fence"})).await;
     assert!(none.starts_with("There is no card called \"Fence\". There are: ") && none.contains("\"Weed\"") && !none.contains("Buy seeds"), "{none}");
 
@@ -1240,7 +1240,7 @@ async fn a_small_model_asks_by_name_and_reads_sentences() {
     }
 
     assert!(r.says("wiki", json!({"project": "Garden club"})).await.starts_with("The pages: \"Secret beans\"."));
-    assert!(r.says("wiki", json!({"page": "secret"})).await.starts_with("Sow in May\n"));
+    assert!(r.says("wiki", json!({"page": "secret"})).await.starts_with("The page \"Secret beans\":\n\"\"\"\nSow in May\n\"\"\"\n"));
     assert_eq!(r.denies("wiki", json!({"page": "Peas"})).await, "There is no page called \"Peas\". There are: \"Secret beans\".");
 
     assert!(r.says("chat", json!({"room": "#kitchen-table"})).await.starts_with("member, just now: @codex what is for dinner?\nThat is the whole chat."));
@@ -1265,10 +1265,12 @@ async fn a_small_model_asks_by_name_and_reads_sentences() {
 async fn a_small_model_writes_only_what_its_member_may_write() {
     let r = rooms().await;
     let w = &r.w;
-    assert!(r.says("new_card", json!({"title": "Buy string", "about": "Ten metres"})).await.starts_with("Made the card \"Buy string\" in \"Garden club\"."));
+    // Reading needs no name where there is one Project. What it writes, it writes where it was told to.
+    assert_eq!(r.denies("new_card", json!({"title": "Buy string"})).await, "Which project? There are: \"Garden club\".");
+    assert!(r.says("new_card", json!({"project": "garden club", "title": "Buy string", "about": "Ten metres"})).await.starts_with("Made the card \"Buy string\" in \"Garden club\"."));
     // It asks again when it is not sure; that makes no second card.
     assert!(r.says("new_card", json!({"project": "Garden club", "title": "buy string."})).await.starts_with("Nothing was made, because this card is there already: \"Buy string\""));
-    assert_eq!(r.says("set_status", json!({"card": "buy string", "status": "In progress"})).await, "\"Buy string\" is now in progress.");
+    assert_eq!(r.says("set_status", json!({"card": "buy string", "status": "In progress"})).await, "\"Buy string\" is now in progress. Before, it was to do.");
     assert_eq!(r.says("set_status", json!({"card": "Buy string", "status": "doing"})).await, "Nothing to change: \"Buy string\" is already in progress.");
     let cards = r.tool("list_cards", json!({"roomId": w.project})).await;
     let strings: Vec<_> = cards["items"].as_array().unwrap().iter().filter(|card| card["title"].as_str().unwrap().to_lowercase().contains("string")).collect();
@@ -1302,10 +1304,62 @@ async fn a_small_model_writes_only_what_its_member_may_write() {
     for room in [&w.project, &r.chat] {
         list.restrict_channel(room, w.member as i64, "cool off", Some(later)).await.unwrap();
     }
-    for (name, args) in [("new_card", json!({"title": "Too late"})), ("set_status", json!({"card": "Buy string", "status": "done"})), ("say", post)] {
+    for (name, args) in [("new_card", json!({"project": "Garden club", "title": "Too late"})), ("set_status", json!({"card": "Buy string", "status": "done"})), ("say", post)] {
         assert!(r.denies(name, args).await.contains("timed out"), "{name}");
     }
     assert!(r.says("cards", json!({})).await.contains("\"Buy string\": in progress"), "reading goes on");
+}
+
+/// "All" says that no room was chosen, as long as no room is called so.
+#[tokio::test]
+async fn a_room_called_all_is_a_room() {
+    let r = rooms().await;
+    let w = &r.w;
+    let post = json!({"room": "All", "text": "Hello"});
+    assert!(r.denies("say", post.clone()).await.starts_with("Which chat room? There are: "));
+    assert!(r.says("cards", json!({"project": "all"})).await.contains("Plant beans"));
+    for (name, kind) in [("All", ChannelKind::Text), ("everyone", ChannelKind::Planning)] {
+        let room = w.room(name, kind, &[w.owner, w.member]).await;
+        w.room_access(r.bot, &room, true).await;
+    }
+    assert!(r.denies("say", post).await.starts_with("Nothing was written. In \"All\" you may only answer"));
+    assert!(r.says("new_card", json!({"project": "Everyone", "title": "Paint the gate"})).await.starts_with("Made the card \"Paint the gate\" in \"everyone\"."));
+    let there = r.says("cards", json!({"project": "everyone"})).await;
+    assert!(there.contains("Paint the gate") && !there.contains("Plant beans"), "{there}");
+    // No project is called "all", so this is still every one of them.
+    let both = r.says("cards", json!({"project": "all"})).await;
+    assert!(both.contains("Paint the gate") && both.contains("Plant beans"), "{both}");
+}
+
+/// Somebody moves a card in the same moment. What they set is never lost without a word.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_status_somebody_just_set_is_not_written_over_in_silence() {
+    let r = rooms().await;
+    let w = &r.w;
+    let owner = token(&w.state, w.owner, false, false);
+    let made = r.owner_makes("tasks", json!({"title": "Oil the gate", "status": "todo", "priority": "low"})).await;
+    let at = format!("/api/projects/{}/tasks/{}", w.project, made["taskId"].as_str().unwrap());
+    let set = |status: &str, revision: Value| w.json(Method::PUT, &at, &owner, json!({"title": "Oil the gate", "priority": "low", "expectedRevision": revision, "status": status}));
+    let mut revision = made["revision"].clone();
+    for round in 0..40 {
+        let person = async {
+            tokio::time::sleep(std::time::Duration::from_micros(round * 250)).await;
+            set("done", revision.clone()).await.0
+        };
+        let (theirs, (said, refused)) = tokio::join!(person, r.short("set_status", json!({"card": "Oil the gate", "status": "in_progress"})));
+        let now = r.tool("read_card", json!({"roomId": w.project, "taskId": made["taskId"]})).await;
+        let heard = match (theirs, refused) {
+            // The AI came first, and the person heard that the card had changed.
+            (StatusCode::CONFLICT, false) => now["status"] == "in_progress" && said.ends_with("is now in progress. Before, it was to do."),
+            (StatusCode::OK, false) => now["status"] == "in_progress" && said.ends_with("is now in progress. Before, it was done."),
+            (StatusCode::OK, true) => now["status"] == "done" && said.starts_with("Nothing was changed, because somebody else just did. The card now: \"Oil the gate\""),
+            _ => false,
+        };
+        assert!(heard, "round {round}: {theirs}, the card is {}, the AI heard: {said}", now["status"]);
+        let (status, again) = set("todo", now["revision"].clone()).await;
+        assert_eq!(status, StatusCode::OK, "{again}");
+        revision = again["revision"].clone();
+    }
 }
 
 #[tokio::test]
@@ -1860,7 +1914,7 @@ async fn a_waiting_call_does_not_outlive_its_members_access() {
             w.rpc(&r.id, &r.access, "tools/call", card(Some(&w.project))),
             w.rpc(&project, access, "tools/call", card(None)),
             w.rpc(&short, &r.access, "tools/call", json!({"name": "cards", "arguments": {}})),
-            w.rpc(&short, &r.access, "tools/call", json!({"name": "new_card", "arguments": {"title": "Too late"}})),
+            w.rpc(&short, &r.access, "tools/call", json!({"name": "new_card", "arguments": {"project": "Garden club", "title": "Too late"}})),
         ]);
         tokio::pin!(calls);
         assert!(tokio::time::timeout(Duration::from_millis(400), calls.as_mut()).await.is_err(), "the calls were not held up");
@@ -3172,12 +3226,16 @@ async fn an_order_goes_from_one_ai_to_the_members_computer_and_its_outcome_comes
     let limits = r.tool("read_usage_limits", json!({})).await;
     assert_eq!(limits["providers"][0]["windows"][0]["leftPercent"], 78.0);
 
-    let sent = order(&r, &post);
+    // A room goes by its name here too.
+    let mut sent = order(&r, &post);
+    sent["roomId"] = json!("Cellar");
+    assert!(r.refused("send_to_coding_session", &sent).await.starts_with(NOT_OPEN));
+    sent["roomId"] = json!("recipes");
     let (answer, _) = tokio::join!(r.tool("send_to_coding_session", sent.clone()), async {
         loop {
             let got = r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
             if let Some(request) = got["requests"].get(0) {
-                assert_eq!((&request["kind"], &request["sessionId"], &request["askedBy"], &request["origin"]["threadId"]), (&json!("send"), &json!("mcp:launch:1"), &json!("codex"), &r.thread["threadId"]));
+                assert_eq!((&request["kind"], &request["sessionId"], &request["askedBy"], &request["origin"]["threadId"], &request["origin"]["roomId"]), (&json!("send"), &json!("mcp:launch:1"), &json!("codex"), &r.thread["threadId"], &json!(r.forum)));
                 assert_eq!(request["askedById"], json!(caller));
                 assert!(request["origin"]["postText"].as_str().unwrap().contains("look at the beans"));
                 r.w.tool(&id, &access, "sync_computer", computer(json!([{"requestId": request["requestId"], "stage": "working", "sessionId": "mcp:launch:1", "link": "https://app.t3.codes/threads/e/1"}]))).await;

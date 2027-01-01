@@ -42,7 +42,7 @@ const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 /// How much of one chat message or post an answer holds.
 const LONG_TEXT: usize = 4_000;
 const SAME_NAME: &str = "Several rooms have this name. Pass the roomId of the one you mean.";
-const SEARCH: &str = "Find what was written, by its words, in one room or, without roomId, in all rooms open to this connection: chat messages, forum posts, cards, decisions, reviews, wiki pages and file names. Every word has to occur; it matches letters, not meaning, so try other words if nothing comes. state on a decision says whether it holds: only approved does. olderMessagesNotRead means that older chat was not looked at, so nothing found is no proof that it was never said.";
+const SEARCH: &str = "Find what was written, by its words, in one room or, without roomId, in all rooms open to this connection: chat messages, forum posts, cards, decisions, reviews, wiki pages and file names. Every word has to occur; it matches letters, not meaning, so try other words if nothing comes. state on a decision says whether it holds: only approved does. olderMessagesNotRead means that the older part of long chats was not looked at, and roomsNotSearched counts rooms that were not looked at, so nothing found is then no proof that it was never said.";
 /// How many rooms an answer names, and how much of each name.
 const ROOMS_NAMED: usize = 30;
 const SHORT_NAME: usize = 60;
@@ -59,18 +59,24 @@ fn tools(reach: &Reach) -> Vec<Value> {
     tools
 }
 
-/// Not as the helper has it, which knows a room by its number only. A small model leaves out what it may leave out.
-fn with_room(tool: &mut Value) {
+/// Not as the helper has it, which knows a room by its number only.
+fn room_by_name(tool: &mut Value) {
     tool["inputSchema"]["properties"]["roomId"] = json!({
         "type": "string", "minLength": 1, "maxLength": 200,
         "description": "The room: its name, or its roomId from list_rooms of this connection.",
     });
+}
+
+/// A small model leaves out what it may leave out, so the room is asked for, and first.
+fn with_room(tool: &mut Value) {
+    room_by_name(tool);
     if tool["name"] == "search" {
         tool["description"] = json!(SEARCH);
         return;
     }
-    let mut required = vec![json!("roomId")];
-    required.extend(tool["inputSchema"]["required"].as_array().into_iter().flatten().cloned());
+    // Some of the lists ask for it already, and a careful app takes no tool that asks for one thing twice.
+    let others = tool["inputSchema"]["required"].as_array().into_iter().flatten().filter(|field| *field != "roomId").cloned();
+    let required: Vec<Value> = std::iter::once(json!("roomId")).chain(others).collect();
     tool["inputSchema"]["required"] = json!(required);
 }
 
@@ -108,7 +114,12 @@ fn bundled(reach: &Reach) -> Vec<Value> {
     let own: Vec<Value> = serde_json::from_str(PRIVATE_CHAT).expect("bundled private chat tools");
     out.extend(own);
     let computer: Vec<Value> = serde_json::from_str(ai_dispatch::TOOLS).expect("bundled computer tools");
-    out.extend(computer);
+    for mut tool in computer {
+        if tool["inputSchema"]["properties"]["roomId"].is_object() {
+            room_by_name(&mut tool);
+        }
+        out.push(tool);
+    }
     let notifications: Vec<Value> = serde_json::from_str(ai_notifications::TOOLS).expect("bundled notification tools");
     out.extend(notifications);
     out
@@ -254,6 +265,9 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, co
                 return ai_notifications::run(state, member, rooms, name, &args).await.map_err(words);
             }
             if ai_dispatch::is_mine(name) {
+                if let Some(asked) = args["roomId"].as_str().map(str::to_owned) {
+                    args["roomId"] = meant(&rooms, &asked)?["id"].clone();
+                }
                 return ai_dispatch::run(state, bot, member, rooms, name, &args).await.map_err(words);
             }
             match args.as_object_mut().and_then(|args| args.remove("roomId")) {
@@ -439,11 +453,11 @@ fn say_if_empty(name: &str, out: &mut Value) {
         return;
     }
     let total = out["total"].as_u64().unwrap_or(0);
-    let older = out["olderMessagesNotRead"] == true;
+    let partly = out["olderMessagesNotRead"] == true || !out["roomsNotSearched"].is_null();
     out["note"] = json!(if total > 0 {
         format!("That is all: there are {total}, and offset is past the last one.")
     } else if name == "search" {
-        format!("Nothing found{}. Every word has to occur, so other or fewer words may find more.", if older { " in what was read; older chat was not looked at" } else { "" })
+        format!("Nothing found{}. Every word has to occur, so other or fewer words may find more.", if partly { " in what was read; older chat was not looked at, or not every room" } else { "" })
     } else {
         "There is nothing here, and that is the whole answer.".into()
     });
@@ -887,7 +901,15 @@ mod tests {
         for reach in [Reach::Project("ch_1".into()), Reach::WholeServer, Reach::OwnAi] {
             for tool in tools(&reach) {
                 assert!(tool["annotations"]["readOnlyHint"] != true || tool["annotations"]["openWorldHint"] == false, "{}", tool["name"]);
+                // JSON Schema: each once. Some apps check it, and then take no tool at all.
+                let asked: Vec<_> = tool["inputSchema"]["required"].as_array().into_iter().flatten().collect();
+                assert!(asked.iter().enumerate().all(|(at, field)| !asked[..at].contains(field) && tool["inputSchema"]["properties"][field.as_str().unwrap()].is_object()), "{}: {asked:?}", tool["name"]);
             }
+        }
+        for name in ["send_to_coding_session", "start_coding_session"] {
+            let tools = tools(&Reach::WholeServer);
+            let rule = &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]["properties"]["roomId"];
+            assert!(fits(rule, "roomId", &json!("#Garden club")), "{name}");
         }
     }
 
