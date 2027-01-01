@@ -1,5 +1,6 @@
 import { browser } from '$app/environment';
-import type { VideoCompressionPresetId } from './videoCompressor';
+import { isTauriRuntime } from '$lib/mediaRuntime';
+import { smallerVideoKeepsSound, type VideoCompressionPresetId } from './videoCompressor';
 
 const VIDEO_COMPRESSION_ENABLED_KEY = 'wabi.videoCompression.enabled';
 const VIDEO_COMPRESSION_PRESET_KEY = 'wabi.videoCompression.defaultPreset';
@@ -126,6 +127,12 @@ export function isVideoCompressionPresetAllowed(
 ): boolean {
 	const profile = getVideoCompressionRuntimeProfile(runtime);
 	return profile.allowedPresets.includes(preset);
+}
+
+/** Why no video is ever made smaller here, as the key of a sentence, or null where it works. */
+export function whyNoSmallerVideo(): 'appset.video_app_only' | 'appset.video_no_sound' | null {
+	if (!isTauriRuntime()) return 'appset.video_app_only'; // the profile "web" is off
+	return smallerVideoKeepsSound() ? null : 'appset.video_no_sound';
 }
 
 export function isVideoCompressionEnabled(): boolean {

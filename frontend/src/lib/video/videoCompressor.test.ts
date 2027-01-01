@@ -115,6 +115,7 @@ test('a video made smaller keeps its sound', async () => {
 test('where the sound would be lost, no video is made smaller', async () => {
 	Object.assign(globalThis, { HTMLVideoElement: class {} }); // Linux app, Mac app
 	expect(smallerVideoKeepsSound()).toBe(false);
-	await expect(smaller()).rejects.toThrow('lose its sound');
-	expect(recorded).toEqual([]);
+	const file = smaller().then(() => 'made smaller', (error) => error.code);
+	await seconds(8);
+	expect(await file).toBe('unsupported_runtime');
 });

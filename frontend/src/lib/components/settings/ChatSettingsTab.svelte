@@ -13,7 +13,7 @@
 	} from '$lib/accessibility';
 	import { isTauriRuntime } from '$lib/mediaRuntime';
 	import { getTauriPlatform } from '$lib/tauri-platform';
-	import { smallerVideoKeepsSound, type VideoCompressionPresetId } from '$lib/video/videoCompressor';
+	import type { VideoCompressionPresetId } from '$lib/video/videoCompressor';
 	import {
 		getDefaultVideoCompressionPreset,
 		getVideoCompressionPresetOptions,
@@ -21,6 +21,7 @@
 		isVideoCompressionEnabled,
 		setDefaultVideoCompressionPreset,
 		setVideoCompressionEnabled,
+		whyNoSmallerVideo,
 		type VideoCompressionPresetOption,
 		type VideoCompressionRuntime
 	} from '$lib/video/videoCompressionSettings';
@@ -28,8 +29,7 @@
 	let chatAvatarMode: ChatAvatarMode = 'all';
 	let deletionCountdownMode: DeletionCountdownMode = 'static';
 	let clickableSendEnabled = true;
-	/** The Linux and the Mac app can't make a video smaller without losing its sound. */
-	const videoCompressionPossible = !isTauriRuntime() || smallerVideoKeepsSound();
+	const noSmallerVideo = whyNoSmallerVideo();
 	let videoCompressionEnabled = true;
 	let videoCompressionRuntime: VideoCompressionRuntime = 'desktop';
 	let videoCompressionRuntimeLabel = 'Desktop';
@@ -141,13 +141,13 @@
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label" id="chat-video-compression">{$t('appset.video_comp')}</p>
-				<p class="w-srow__hint">{#if videoCompressionPossible}{$t('appset.video_hint', { values: { runtime: videoCompressionRuntimeLabel } })}{:else}{$t('appset.video_no_sound')}{/if}</p>
+				<p class="w-srow__hint">{#if noSmallerVideo}{$t(noSmallerVideo)}{:else}{$t('appset.video_hint', { values: { runtime: videoCompressionRuntimeLabel } })}{/if}</p>
 			</div>
 			<div class="w-srow__control">
-				<Switch labelledby="chat-video-compression" checked={videoCompressionPossible && videoCompressionEnabled} disabled={!videoCompressionPossible} onchange={setVideoCompression} />
+				<Switch labelledby="chat-video-compression" checked={!noSmallerVideo && videoCompressionEnabled} disabled={!!noSmallerVideo} onchange={setVideoCompression} />
 			</div>
 		</div>
-		{#if videoCompressionPossible}
+		{#if !noSmallerVideo}
 			<div class="w-srow">
 				<div class="w-srow__text">
 					<p class="w-srow__label" id="chat-video-preset">{$t('appset.default_quality')}</p>

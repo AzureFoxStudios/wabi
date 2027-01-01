@@ -11,7 +11,7 @@ import { getStoredAudioProcessingMode, getStoredScreenShareQualityPreset, getSto
 import { getCallRingtoneMode, getCallRingtoneVolume, getNotificationSquelchSettings, getNotificationVolume, isNotificationPreviewEnabled } from '$lib/notificationSettings';
 import { notificationsOn, switchNotifications } from '$lib/notificationSwitch';
 import { profileOsReducedMotion } from '$lib/profileAppearance';
-import { isVideoCompressionEnabled, setVideoCompressionEnabled } from '$lib/video/videoCompressionSettings';
+import { isVideoCompressionEnabled, setVideoCompressionEnabled, whyNoSmallerVideo } from '$lib/video/videoCompressionSettings';
 import type { QuickVerb } from './quickSettings';
 
 /** `refused` says why nothing changed; `note` is said in place of the usual words. */
@@ -130,6 +130,7 @@ const ACCESS: Record<QuickVerb, QuickAccess> = {
 		write: (value) => { setScreenShareQualityPreset(value as ScreenShareQualityPreset); }
 	},
 	compress: {
+		blocked: () => { const why = whyNoSmallerVideo(); return why && get(_)(why); },
 		read: () => onOff(isVideoCompressionEnabled()),
 		write: (value) => { setVideoCompressionEnabled(value === 'on'); }
 	}

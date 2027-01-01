@@ -49,10 +49,17 @@ type Verb = keyof typeof QUICK_SETTINGS;
 const run = (input: string) => runSettingsCommand(readSettingsCommand(input)!);
 const said = () => toasts.snapshot().current;
 
-beforeEach(() => { kept.clear(); marks.clear(); done.length = 0; toasts.clear(); permission = 'granted'; heldByRoom = false; isInCall.set(true); isMuted.set(false); });
+/** As the app on Windows or Android, or as the one on Linux, where a smaller video would lose its sound. */
+function asApp({ sound }: { sound: boolean }): void {
+	Object.assign(window, { __TAURI_INTERNALS__: {} });
+	Object.assign(globalThis, { HTMLVideoElement: sound ? class { captureStream() {} } : class {} });
+}
+
+beforeEach(() => { delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; kept.clear(); marks.clear(); done.length = 0; toasts.clear(); permission = 'granted'; heldByRoom = false; isInCall.set(true); isMuted.set(false); });
 
 describe('quick settings are saved where Settings saves them', () => {
 	test('every choice is kept, and Undo brings back the one before', async () => {
+		asApp({ sound: true }); // videos are made smaller only there
 		for (const verb of Object.keys(QUICK_SETTINGS) as Verb[]) {
 			if (verb === 'language') continue; // It downloads a language pack, which this small browser cannot.
 			const access = quickAccess(verb, false);
@@ -95,6 +102,16 @@ describe('quick settings are saved where Settings saves them', () => {
 });
 
 describe('what cannot be done is said, with nothing to undo', () => {
+	test('smaller videos in a browser, and in an app where they would lose their sound', async () => {
+		await run('/compress -off');
+		expect(said()).toMatchObject({ message: 'Only in the app. In a browser, large videos go out as they are.', tone: 'warning', onAction: undefined });
+		toasts.clear();
+		asApp({ sound: false });
+		await run('/compress -on');
+		expect(said()).toMatchObject({ message: 'Not in this app: a video made smaller would lose its sound. It goes out as it is.', tone: 'warning' });
+		expect(kept.size).toBe(0);
+	});
+
 	test('the microphone outside a call, and one that the room keeps off', async () => {
 		isInCall.set(false);
 		await run('/mute');

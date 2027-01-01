@@ -2,4 +2,4 @@
 kind: fixed
 area: Uploads
 ---
-The Linux and the Mac app no longer offer to make a large video smaller. It would have arrived without sound there. It now goes out as it is, and the setting says so.
+A large video sent from the Linux app and made smaller before arrived without its sound. The app now sends it as it is. The Mac app does the same, because it can't take the sound along either. The setting **Video compression** says where it works: in the Windows and the Android app, not in a browser.
