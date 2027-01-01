@@ -91,6 +91,23 @@ try {
 	await ann.reload();
 	await openBoard(ann);
 	await until([ann], [all[0], ['Layer 2', ...all[1]]], 'and it is there after a reload');
+
+	// The same on a phone.
+	await ann.setViewportSize({ width: 390, height: 780 });
+	await ann.waitForTimeout(500);
+	if (!await panel.isVisible()) await ann.locator('[data-wb-action=layers]').click();
+	await panel.getByRole('button', { name: 'Select Layer 2' }).click();
+	await panel.locator('[data-lock=locked]').click();
+	await hint.waitFor();
+	const { x, width } = await hint.boundingBox();
+	assert.ok(x >= 0 && x + width <= 390, 'the reason is on screen');
+	await app.picture(ann, 'whiteboard-delete-layer-phone-locked');
+	await panel.locator('[data-lock=locked]').click();
+	await erase.click();
+	await ann.getByText('“Layer 2” is deleted').waitFor();
+	await ann.waitForTimeout(600);
+	await app.picture(ann, 'whiteboard-delete-layer-phone');
+	await until([ann, ben], less, 'gone from the phone too');
 	console.log('PASS whiteboard delete a layer');
 } catch (error) {
 	await app.failed();
