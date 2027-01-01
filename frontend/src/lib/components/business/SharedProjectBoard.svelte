@@ -7,6 +7,7 @@
 	import { limitRefusalText } from '$lib/limitRefusal';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
+	import { readProjectPeople } from '$lib/business/projectPeople';
 	import type { Todo, TodoStatus } from '$lib/business/types';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { cardFace } from '$lib/business/cardFace';
@@ -72,6 +73,10 @@
 	let board: HTMLElement;
 	let server = '';
 	let tracker: ProjectCardQueue | null = null;
+	/** The visit whose names are being asked for: one round at a time. */
+	let askingFor: ProjectCardQueue | null | undefined;
+	/** Asked for meanwhile: somebody may have joined after the answer was made. */
+	let askAgain = false;
 	let batch: CardBatch | null = null;
 
 	$: visibleTasks = tasks.filter(task => !task.isArchived && task.status !== 'archived');
@@ -135,12 +140,17 @@
 	}
 	async function loadMembers(): Promise<void> {
 		const owner = tracker;
+		if (askingFor === owner) { askAgain = true; return; }
+		askingFor = owner;
+		askAgain = false;
+		let people: ProjectMember[] | null = null;
 		try {
-			const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/members`, { headers: headers() });
-			if (!response.ok) return;
-			const data = await response.json();
-			if (currentVisit(owner)) members = Array.isArray(data.members) ? data.members : [];
-		} catch { /* Board access errors are reported by load(). */ }
+			people = await readProjectPeople(server, channelId, () => currentVisit(owner));
+			members = people ?? members;
+		} catch { /* The next look at the board asks again. */ }
+		if (askingFor !== owner) return;
+		askingFor = undefined;
+		if (people && askAgain) void loadMembers();
 	}
 	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. */
 	async function load(quiet = false): Promise<void> {
@@ -152,7 +162,7 @@
 			currentUserId = user;
 			if (user != null) tracker = new ProjectCardQueue(origin, user, channelId);
 			void loadMembers();
-		}
+		} else if (!members.length) void loadMembers();
 		const owner = tracker;
 		const epoch = ++requestEpoch;
 		let refused = false;
