@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { BOARD, BoardPeople, type Lines, type Person } from './boardPeople.fixture';
 
 // A layer that is deleted takes along what is on it, and a step back brings all of it back, whoever drew it. What the
-// others drew on it that had not arrived yet where it was deleted is not lost.
+// others drew on it that had not arrived yet where it was deleted stays, and is on the layer again when that comes back.
 
 type Any = any;
 const rect = (id: string, layerId: string, more = {}) =>
@@ -88,41 +88,38 @@ test('a link on another layer goes with its part, and comes back with it', async
 	await everywhere(all, (board) => expect(lies(board)).toMatchObject({ one: 'sketch', link: 'high', two: 'high' }));
 });
 
-test('what somebody drew on it that had not arrived yet stays, where it is seen', async () => {
-	const wrong: string[] = [], hidden = [{ id: 'hidden', name: 'Hidden', visible: false }, ...LAYERS];
+test('what somebody drew on it that had not arrived yet stays, and is on it again when it comes back', async () => {
+	const wrong: string[] = [];
 	for (const who of ['ben', 'old ben']) for (let seed = 1; seed <= 60; seed++) {
-		const { all, stores: [hers, his] } = await open(['ann', who, 'carl'], { message: 600, upload: 50 }, seed, hidden);
+		const { all, stores: [hers, his] } = await open(['ann', who, 'carl'], { message: 600, upload: 50 }, seed);
 		// Sometimes Ben's save is there first, sometimes Ann's.
 		his.addElement(rect('late', 'sketch'));
 		await all.pass(all.chance() < 0.5 ? 0 : 1800 + all.chance() * 900);
 		const known = 'late' in lies(all.people[0].board());
 		hers.deleteLayer('sketch');
 		await all.pass();
-		for (const board of boards(all)) {
-			const on = lies(board).late;
-			// An older page picks the lowest layer itself.
-			if (known ? on : who === 'ben' ? !['low', 'high'].includes(on) : !names(board).includes(on)) { wrong.push(`${who} ${seed}: ${on}`); break; }
-		}
+		// An older page puts it on the lowest layer.
+		const may = who === 'ben' ? ['sketch'] : ['sketch', 'low'], on = () => boards(all).map((board) => lies(board).late);
+		if (on().some((layer) => known ? layer : !may.includes(layer))) wrong.push(`${who} ${seed}: ${on()}`);
 		hers.undo();
 		await all.pass();
-		for (const board of boards(all)) if (lies(board)['on sketch'] !== 'sketch' || !names(board).includes(lies(board).late)) { wrong.push(`${who} ${seed} back: ${JSON.stringify(lies(board))}`); break; }
+		for (const board of boards(all)) if (lies(board)['on sketch'] !== 'sketch' || !may.includes(lies(board).late) || !names(board).includes('sketch')) { wrong.push(`${who} ${seed} back: ${JSON.stringify(lies(board))}`); break; }
 	}
 	expect(wrong).toEqual([]);
 });
 
 test('when only the news that the layer is gone arrives, or an older page deletes it, all others have the same as whoever did', async () => {
-	const { all, people: [, ben], stores: [hers, his, old] } = await open(['ann', 'ben', 'old carl']);
+	const { all, people: [, ben], stores: [hers, his] } = await open(['ann', 'ben', 'old carl']);
 	all.loses = (to, event, { patch }) => to === ben.line && event === 'whiteboard:patch' && patch.op === 'delete';
 	hers.deleteLayer('sketch');
 	await all.pass(1000);
-	expect(lies(ben.board())['on sketch']).toBe('low');
+	expect([names(ben.board()), lies(ben.board())['on sketch']]).toEqual([['low', 'high'], 'sketch']);
 	await everywhere(all, (board) => expect(lies(board)).toEqual({ 'on low': 'low', 'on high': 'high' }));
-	// That page moves everything to the lowest layer and says no more than that the layer is gone. Its save comes late.
+	// That page puts everything on the lowest layer and says no more than that the layer is gone. Its save never comes.
 	all.loses = () => false;
 	all.people[2].app.emitLayerDeletePatch(BOARD, 'high');
 	await all.pass(30_000);
-	for (const store of [hers, his]) expect(lies(store.getSnapshotDocument())).toEqual({ 'on low': 'low', 'on high': 'low' });
-	void old;
+	for (const store of [hers, his]) expect([names(store.getSnapshotDocument()), lies(store.getSnapshotDocument())]).toEqual([['low'], { 'on low': 'low', 'on high': 'high' }]);
 });
 
 test('whoever drew on it is on it again when it comes back, unless they picked another one', async () => {
@@ -152,43 +149,50 @@ test('deleted without a connection, what others did on it meanwhile stays, and a
 	his.addElement(rect('new', 'sketch'));
 	await all.pass(4000);
 	await ann.connect();
-	await everywhere(all, (board) => expect([names(board), lies(board)]).toEqual([['low', 'high'], { 'on low': 'low', 'on high': 'high', 'on sketch': 'low', new: 'low' }]));
+	await everywhere(all, (board) => expect([names(board), lies(board)]).toEqual([['low', 'high'], { 'on low': 'low', 'on high': 'high', 'on sketch': 'sketch', new: 'sketch' }]));
 	hers.undo();
 	await everywhere(all, (board) => {
-		expect([names(board), lies(board)]).toEqual([['low', 'sketch', 'high'], { 'on low': 'low', 'on high': 'high', 'on sketch': 'sketch', hers: 'sketch', new: 'low' }]);
+		expect([names(board), lies(board)]).toEqual([['low', 'sketch', 'high'], { 'on low': 'low', 'on high': 'high', 'on sketch': 'sketch', hers: 'sketch', new: 'sketch' }]);
 		expect(board.elements.find(({ id }: Any) => id === 'on sketch').x).toBe(50);
 	});
+});
+
+test('what is drawn before the board has arrived lies on one of its layers', async () => {
+	const { all } = await open(['ann'], { message: 3000, upload: 0 }), ben = await all.person('ben');
+	ben.open();
+	ben.app.boardStore.addElement(rect('early', ben.place().layer));
+	await everywhere(all, (board) => expect(lies(board).early).toBe('sketch'));
 });
 
 /** Ann deletes layers and takes that back, the others draw on whatever layer they see. The answer is what is wrong at the end. */
 async function play(seed: number, who: string[], lines: Lines, breaks: boolean): Promise<string[]> {
 	const { all, people, stores: [hers] } = await open(who, lines, seed, Array.from({ length: 5 }, (_, nth) => ({ id: `layer ${nth}`, name: `${nth}` })));
-	const there = new Set<string>(all.board.elements.map(({ id }: Any) => id)), layers = new Set(names(all.board));
-	const steps: Array<{ layer: string; ids: string[] }> = [], [ann, ...others] = people;
+	const there = new Map<string, string>(Object.entries(lies(all.board))), old = who.some((name) => name.startsWith('old')), layers = new Set(names(all.board));
+	const steps: Array<{ layer: string; ids: Array<[string, string]> }> = [], [ann, ...others] = people;
 	for (let step = 0; step < 30; step++) {
 		await all.pass(all.chance() ** 2 * 8000);
 		const what = all.chance();
 		if (what < 0.25) {
 			const board = ann.board(), layer = all.one(names(board));
 			if (board.layers.length < 2) continue;
-			const ids = Object.entries(lies(board)).filter(([, on]) => on === layer).map(([id]) => id);
+			const ids = Object.entries(lies(board)).filter(([, on]) => on === layer);
 			hers.deleteLayer(layer);
 			steps.push({ layer, ids });
-			for (const id of ids) there.delete(id);
+			for (const [id] of ids) there.delete(id);
 			layers.delete(layer);
 		} else if (what < 0.45) {
 			const last = steps.pop();
 			if (!last) continue;
 			hers.undo();
-			for (const id of last.ids) there.add(id);
+			for (const [id, on] of last.ids) there.set(id, on);
 			layers.add(last.layer);
 		} else if (what < 0.85 || !breaks) {
 			const person = all.one(others), board = person.board(), own = Object.keys(lies(board)).filter((id) => id.startsWith(`${person.name} `));
 			if (own.length && all.chance() < 0.3) person.app.boardStore.updateElement(all.one(own), { x: step });
 			else {
 				const id = `${person.name} ${step}`;
-				person.app.boardStore.addElement(rect(id, all.one(names(board))));
-				there.add(id);
+				there.set(id, all.one(names(board)));
+				person.app.boardStore.addElement(rect(id, there.get(id)!));
 			}
 		} else if (what < 0.92) all.one(people).disconnect();
 		else await all.one(people).connect();
@@ -198,10 +202,11 @@ async function play(seed: number, who: string[], lines: Lines, breaks: boolean):
 	await all.pass();
 	const found: string[] = [], same = (board: Any) => JSON.stringify([names(board), Object.entries(lies(board)).sort()]);
 	for (const [index, board] of boards(all).entries()) {
-		const by = index ? people[index - 1].name : 'the server', on = lies(board), lost = [...there].filter((id) => !(id in on));
+		const by = index ? people[index - 1].name : 'the server', on = lies(board), lost = [...there].filter(([id]) => !(id in on)).map(([id]) => id);
 		if (lost.length) found.push(`${by} lacks ${lost}`);
-		const loose = Object.entries(on).filter(([, layer]) => !names(board).includes(layer));
-		if (loose.length) found.push(`${by} has on no layer ${loose}`);
+		// An older page puts what lies on no layer on the lowest one.
+		const moved = old ? [] : [...there].filter(([id, layer]) => id in on && on[id] !== layer);
+		if (moved.length) found.push(`${by} has on another layer ${moved}`);
 		const gone = [...layers].filter((id) => !names(board).includes(id));
 		if (gone.length) found.push(`${by} lacks the layers ${gone}`);
 		// Without a connection nobody hears that what they have just drawn was erased where it had arrived.

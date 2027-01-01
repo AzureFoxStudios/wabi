@@ -241,7 +241,7 @@ function leftAt(doc: WhiteboardDocument): WhiteboardViewport {
 
 /**
  * What everybody shares of a saved board. What lies on a layer that is not there stays on that one: its maker may not have
- * saved it yet. Until then it is drawn under everything.
+ * saved it yet, or somebody deleted it and takes that back. Until then it is drawn under everything.
  */
 function sharedIn(doc: WhiteboardDocument): SharedBoard {
 	const layers = normalizeWhiteboardLayers(doc.layers || [], [createDefaultWhiteboardLayer()]);
@@ -281,20 +281,18 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
 		both = merged.both;
 		const layers = normalizeWhiteboardLayers(merged.layers, theirLayers);
-		// What this person drew on a layer that somebody else has erased goes to another one. So does what others drew on
-		// one that this person erases and had not seen there.
-		const erased = new Set(sameBoard ? [...s.layers, ...s.saved, ...theirLayers].filter(({ id }) => !layers.some((layer) => layer.id === id)).map(({ id }) => id) : []);
-		const moves = ({ id, layerId }: BoardElement) => erased.has(layerId) && (s.own.has(`elements:${id}`) || s.own.has(`layers:${layerId}`));
-		const elements = cloneElements(merged.elements).map((one) => moves(one) ? { ...one, layerId: layerToDrawOn(layers, '') } : one);
+		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
+		const stays = unsaved || (sameBoard && s.opened) || _places.has(boardId);
+		const layer = (sameBoard && ownLayer(boardId, s)) || (unsaved ? s.activeLayerId : '');
+		const drawn = layerToDrawOn(layers, layer, doc.activeLayerId);
+		// Until the board arrives there is a layer to draw on that it may not have.
+		const nowhere = !s.opened && !layers.some(({ id }) => id === DEFAULT_WHITEBOARD_LAYER_ID);
+		const elements = cloneElements(merged.elements).map((one) => nowhere && one.layerId === DEFAULT_WHITEBOARD_LAYER_ID && s.own.has(`elements:${one.id}`) ? { ...one, layerId: drawn } : one);
 		const { canvasBgColor, policy } = merged;
 		const now = { elements, layers, canvasBgColor, policy };
 		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
 		const own = unsavedOfOthers ? sameAsBefore(left, s.own, s, now) : left;
 		showPictures(boardId, layers);
-		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
-		const stays = unsaved || (sameBoard && s.opened) || _places.has(boardId);
-		const layer = (sameBoard && ownLayer(boardId, s)) || (unsaved ? s.activeLayerId : '');
-		const drawn = layerToDrawOn(layers, layer, doc.activeLayerId);
 		const place = _places.get(boardId), { undoStack = [], redoStack = [] } = place ?? {};
 		if (place) _places.set(boardId, { ...place, undoStack: [], redoStack: [] });
 		return {
@@ -621,13 +619,7 @@ function deleteLayer(id: string): void {
 }
 
 function deleteLayerSilent(id: string): void {
-	activeStore().update((s) => {
-		const next = fromOthers(s, layerOps.deleteLayerSilent(toState(s), id)), was = new Map(s.elements.map((one) => [`elements:${one.id}`, one.layerId]));
-		if (next.layers.some((layer) => layer.id === id)) return next;
-		// A save that is under way still has what this person drew on it there. Where it lies now is said by the next one.
-		const at = s.ownAt + 1, own: OwnChanges = new Map([...next.own].map(([key, change]) => [key, was.get(key) === id ? { ...change, at } : change]));
-		return { ...next, own, ownAt: at };
-	});
+	activeStore().update((s) => fromOthers(s, layerOps.deleteLayerSilent(toState(s), id)));
 }
 
 function reorderLayer(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {

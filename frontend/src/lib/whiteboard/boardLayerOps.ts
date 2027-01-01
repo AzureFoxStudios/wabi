@@ -146,7 +146,7 @@ export function deleteLayer(
 		isDirty: true
 	};
 	if (patchListener) {
-		// By name, and first: with the layer alone others would only move what is on it.
+		// By name, and first: what is on a layer that goes stays for the others, and an older app puts it on another one.
 		if (gone.size) patchListener('delete', { ids: [...gone] });
 		patchListener('layer:delete', { id });
 	}
@@ -155,19 +155,13 @@ export function deleteLayer(
 
 /**
  * Somebody else deleted it. What they knew to be on it they named before. What is still there they had not seen, or their
- * app is an older one, which keeps it: it goes to another layer.
+ * app is an older one, which puts it on another layer and saves that. It keeps its layer, so that it is on it again when
+ * that comes back. Nobody else has to find out where it lies.
  */
 export function deleteLayerSilent(state: BoardState, id: string): BoardState {
-	if (state.layers.length <= 1) return state;
-	const target = state.layers.find((layer) => layer.id === id);
-	if (!target) return state;
-	const nextLayers = sortWhiteboardLayers(state.layers.filter((layer) => layer.id !== id)), layerId = layerToDrawOn(nextLayers, '');
-	return {
-		...state,
-		layers: nextLayers,
-		elements: state.elements.map((element) => element.layerId === id ? { ...element, layerId } : element),
-		activeLayerId: layerToDrawOn(nextLayers, state.activeLayerId)
-	};
+	if (state.layers.length <= 1 || !state.layers.some((layer) => layer.id === id)) return state;
+	const layers = sortWhiteboardLayers(state.layers.filter((layer) => layer.id !== id));
+	return { ...state, layers, activeLayerId: layerToDrawOn(layers, state.activeLayerId) };
 }
 
 export function reorderLayer(
