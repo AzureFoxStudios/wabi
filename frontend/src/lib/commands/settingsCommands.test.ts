@@ -163,9 +163,11 @@ describe('in step with the rest of the app', () => {
 
 	test('the composer keeps these commands back before files, edits and the room\'s own commands', () => {
 		const composer = source('../components/chat/ChatComposer.svelte');
-		const submit = composer.slice(composer.indexOf('async function handleSubmit()'));
-		const kept = submit.indexOf('readSettingsCommand(messageInput)');
-		expect(kept).toBeGreaterThan(0);
-		for (const later of ['uploadSelectedFiles()', 'editMessage(', 'onExecuteCommand(', 'sendComposerBatch(']) expect(submit.indexOf(later)).toBeGreaterThan(kept);
+		const submit = composer.slice(composer.indexOf('async function handleSubmit('));
+		const kept = submit.indexOf('readSettingsCommand(typed)');
+		// Your own shortcut can stand for a command, so it is filled in before.
+		expect(submit.indexOf('expandInputWithChatAlias(messageInput)')).toBeGreaterThan(0);
+		expect(kept).toBeGreaterThan(submit.indexOf('expandInputWithChatAlias(messageInput)'));
+		for (const later of ['readRoomLine(', 'uploadSelectedFiles()', 'editMessage(', 'sendComposerBatch(']) expect(submit.indexOf(later)).toBeGreaterThan(kept);
 	});
 });

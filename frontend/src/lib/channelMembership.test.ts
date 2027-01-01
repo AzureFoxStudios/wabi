@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { createChannelMembership } from './channelMembership';
+import { createChannelMembership, RoomNotReachedError } from './channelMembership';
+import { RequestTimeoutError } from './apiRequest';
 
 const jwt = (sub: string, generation = 1) => `header.${btoa(JSON.stringify({ sub, generation }))}.signature`;
 function deferred<T>() {
@@ -37,6 +38,21 @@ describe('channel membership ordering', () => {
 			const access = createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), fetch: async () => response });
 			await expect(access.ensure('ch')).rejects.toThrow('did not confirm');
 		}
+	});
+	test('an answer that got lost or a busy server is told apart from a refusal', async () => {
+		const answer = (response: Response) => createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), fetch: async () => response });
+		for (const status of [401, 429, 502, 503, 504]) await expect(answer(new Response('busy', { status })).ensure('ch')).rejects.toBeInstanceOf(RoomNotReachedError);
+		for (const status of [403, 404, 500]) await expect(answer(new Response('no', { status })).ensure('ch')).rejects.not.toBeInstanceOf(RoomNotReachedError);
+		const cut = new Response(new ReadableStream({ start: (way) => way.error(new TypeError('network error')) }));
+		await expect(answer(cut).ensure('ch')).rejects.toBeInstanceOf(TypeError);
+	});
+	test('an answer whose end never comes does not hold the room forever', async () => {
+		let calls = 0;
+		const access = createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'),
+			fetch: async () => (calls++ ? joined() : new Response(new ReadableStream())) });
+		await expect(access.ensure('ch', 20)).rejects.toBeInstanceOf(RequestTimeoutError);
+		await access.ensure('ch');
+		expect(calls).toBe(2);
 	});
 	test('server/account switches and logout cancel delayed joins', async () => {
 		for (const change of ['server', 'account', 'logout']) {

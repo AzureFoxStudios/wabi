@@ -141,6 +141,8 @@ try {
 	// Whoever pressed last has it.
 	await press(ben, 'Pause');
 	await bar(ann).getByRole('button', { name: 'Play', exact: true }).waitFor();
+	// A round that was on its way still arrives (FLOW_TRAVEL_MS).
+	await ann.waitForTimeout(1500);
 	const stood = await round(ben);
 	await ann.waitForTimeout(3000);
 	assert.deepEqual([await round(ann), await round(ben)], [stood, stood], 'it stands still for both');

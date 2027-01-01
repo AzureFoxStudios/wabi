@@ -375,13 +375,14 @@ impl AppState {
     /// Checking and burning a refresh token are one durable operation, with
     /// reuse response under the same write guard. Cancellation cannot stop its
     /// publication once admitted. Minting later rechecks the returned cutoff.
+    /// The second number is this try's, for `lost_renewals`.
     pub(crate) async fn consume_refresh(
         self: &Arc<Self>,
         user_id: i64,
         jti: String,
         iat: i64,
         exp: i64,
-    ) -> Result<(u64, u64)> {
+    ) -> Result<((u64, u64), u64)> {
         if user_id <= 0 || iat < 0 || jti.is_empty() {
             return Err(denied());
         }
@@ -406,6 +407,12 @@ impl AppState {
                     return Err(denied());
                 }
                 let watermark = guard.account_watermark(user_id);
+                // The answer of the last renewal may have got lost on the way: then the pair
+                // in it is revoked here, and the caller gets a new one.
+                let now = chrono::Utc::now().timestamp();
+                let cut_off = guard.users.contains(&user_id) || (iat as u64) < watermark.0.max(watermark.1);
+                let lost = (reused && !cut_off).then(|| state.renewals.lost(user_id, &jti, now)).flatten();
+                let reused = reused && lost.is_none();
                 // A reused token ends only the sign-in it belongs to (every tab
                 // sharing it); the person's other sign-ins stay. An older token
                 // minted before sign-in ids keeps the account-wide response.
@@ -430,7 +437,7 @@ impl AppState {
                     }
                 } else {
                     Operation::Token {
-                        jti,
+                        jti: jti.clone(),
                         expires_at: exp.max(0) as u64,
                     }
                 };
@@ -442,7 +449,14 @@ impl AppState {
                     .take(256)
                     .map(|(jti, expires)| (jti.clone(), *expires))
                     .collect();
+                let displaced: Vec<_> = lost
+                    .iter()
+                    .flat_map(|lost| &lost.pair)
+                    .flat_map(|pair| [&pair.access, &pair.refresh])
+                    .map(|(jti, exp)| Operation::Token { jti: jti.clone(), expires_at: (*exp).max(0) as u64 })
+                    .collect();
                 let mut operations = vec![operation.clone()];
+                operations.extend(displaced.iter().cloned());
                 operations.extend(
                     expired
                         .iter()
@@ -455,6 +469,16 @@ impl AppState {
                 crate::auth_revocations::commit(state.wdb.engine(), false, operations).await?;
                 state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
+                for operation in displaced {
+                    publish_operation(&mut guard, operation);
+                }
+                // Known before anybody else gets the lock, so a second try with this token
+                // finds an answer on its way and not a theft.
+                let attempt = if reused {
+                    0
+                } else {
+                    state.renewals.begin(user_id, &jti, lost.map_or(now, |lost| lost.since), now)
+                };
                 for (jti, expires_at) in expired {
                     if guard.jtis.get(&jti) == Some(&expires_at) {
                         guard.jtis.remove(&jti);
@@ -474,7 +498,7 @@ impl AppState {
                         "token reuse detected; all sessions revoked".into(),
                     ))
                 } else {
-                    Ok(watermark)
+                    Ok((watermark, attempt))
                 }
             })
             .await

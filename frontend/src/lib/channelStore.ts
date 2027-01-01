@@ -12,11 +12,14 @@ import { getWabiDB } from '$lib/wabidb';
 import { createChannelApi, deleteChannelApi } from './api';
 import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
+import { API_TIMEOUT_MS, RequestTimeoutError } from './apiRequest';
+import { RoomNotReachedError } from './channelMembership';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
 import { getServerUrl } from './serverUrl';
 import { accountPreferenceKey } from './openingSurfacePreference';
 import { showToast } from './toast';
 import { sharedReorderBatch } from './channelReorder';
+import { markNotOpened } from './roomsNotOpened';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 
 export const channels = writable<Channel[]>([]);
@@ -144,6 +147,14 @@ socket.subscribe((next) => {
 	policySocket?.on('voice-channel-admitted', onVoiceAdmitted);
 });
 
+/** The pauses before a room is asked for again when no answer came. The first request gets 15 seconds, the others 30: in all about two minutes. */
+const JOIN_AGAIN_MS = [2_000, 4_000, 8_000];
+/** The newest wish to open each room: an older one that is still waiting stops. */
+const joinWishes = new Map<string, number>();
+let joinWish = 0;
+/** Nobody refused anything. */
+const lineFailed = (error: unknown) => error instanceof RequestTimeoutError || error instanceof RoomNotReachedError || error instanceof TypeError;
+
 export function joinChannel(channelId: string): void {
 	const sock = getSocket();
 	if (!sock || !channelId) return;
@@ -151,11 +162,31 @@ export function joinChannel(channelId: string): void {
 	let hasAccess: () => boolean;
 	try { hasAccess = captureGroupAccess(channelId); }
 	catch { showToast('You no longer have access to this group', 'error'); return; }
-	void ensureChannelMembership(channelId).then(() => {
-		if (hasAccess() && getSocket() === sock && (!socketId || sock.id === socketId)) sock.emit('join-channel', channelId);
-	}).catch((error: unknown) => {
-		if (getSocket() === sock && sock.id === socketId) showToast(error instanceof Error ? error.message : 'Could not open channel', 'error');
-	});
+	markNotOpened(channelId, false);
+	const wish = ++joinWish;
+	joinWishes.set(channelId, wish);
+	const listed = () => get(channels).some((channel) => channel.id === channelId);
+	const wasListed = listed();
+	// A room that was deleted or closed meanwhile is nobody's wish any more.
+	const wanted = () => joinWishes.get(channelId) === wish && getSocket() === sock && (!socketId || sock.id === socketId) && (!wasListed || listed());
+	const ask = (tries: number): void => {
+		void ensureChannelMembership(channelId, tries ? 2 * API_TIMEOUT_MS : API_TIMEOUT_MS).then(() => {
+			if (!hasAccess() || !wanted()) return;
+			markNotOpened(channelId, false);
+			sock.emit('join-channel', channelId);
+		}).catch((error: unknown) => {
+			if (!wanted()) return;
+			// The live connection is there and only this request was lost: without asking again the room
+			// would stay without its messages until the next reconnect.
+			if (lineFailed(error) && tries < JOIN_AGAIN_MS.length) {
+				setTimeout(() => { if (wanted() && hasAccess()) ask(tries + 1); }, JOIN_AGAIN_MS[tries]);
+				return;
+			}
+			markNotOpened(channelId);
+			showToast(error instanceof Error ? error.message : 'Could not open channel', 'error');
+		});
+	};
+	ask(0);
 }
 
 export function switchChannel(channelId: string): void {
@@ -167,13 +198,8 @@ export function switchChannel(channelId: string): void {
 		const previousChannel = get(channels).find((channel) => channel.id === currentChannelId);
 		currentChannel.set(channelId);
 		if ((previousChannel?.autoDeleteAfter as string | null | undefined) === 'live') {
-			void import('./messageStore').then(({ channelMessages }) => {
-				channelMessages.update((state) => {
-					const next = { ...state };
-					delete next[currentChannelId];
-					return next;
-				});
-			});
+			// What is known of the room goes with its rows, or it would be called empty until it is open again.
+			void import('./messagePagination').then(({ _forgetHistory }) => _forgetHistory(currentChannelId));
 			}
 		}
 	joinChannel(channelId);

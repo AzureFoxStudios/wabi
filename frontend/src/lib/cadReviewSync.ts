@@ -7,6 +7,7 @@ import {
 	sendWhiteboardPatch,
 	subscribeWhiteboardEvents
 } from '$lib/whiteboard/boardSocket';
+import { limitRefusalText } from '$lib/limitRefusal';
 import type { WhiteboardDocument } from '$lib/whiteboard/boardTypes';
 import { toTransportElement } from '$lib/whiteboard/elementTypes';
 import {
@@ -185,8 +186,11 @@ export function createCadReviewSession(options: { channelId?: string | null; src
 				rejoinWhiteboardBoard(boardId);
 				return;
 			}
+			const limit = limitRefusalText(payload);
+			// Only a save has such an answer. The marks stay here and go with the next one.
+			if (limit) saveThroughSeq = null;
 			stateStatus = 'error';
-			stateError = payload.message || 'CAD review sync failed.';
+			stateError = limit ?? (payload.message || 'CAD review sync failed.');
 			publish();
 		},
 		onDisconnect() {

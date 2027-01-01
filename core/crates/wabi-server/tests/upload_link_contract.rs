@@ -592,8 +592,12 @@ async fn signing_out_ends_that_sign_ins_links_and_no_others() {
     let three = sign_in(&server, "carla", id).await;
     let link_three = three.link(&server).await;
     let again = json!({"refreshToken": three.refresh});
-    assert_eq!(api(&server, "/api/auth/refresh", None, again.clone()).await.0, StatusCode::OK);
+    let (status, renewed) = api(&server, "/api/auth/refresh", None, again.clone()).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(opens(&server, &link_three).await, StatusCode::OK, "a refresh keeps the sign-in and its links");
+    // The new pair is in use. Until then the answer may have got lost, and asking again is no theft.
+    let access = renewed["accessToken"].as_str().unwrap();
+    wabi_server::auth_extractor::authenticate_access_token(&server.state, access).await.unwrap();
     api(&server, "/api/auth/refresh", None, again).await;
     assert_eq!(opens(&server, &link_three).await, StatusCode::UNAUTHORIZED);
     assert_eq!(opens(&server, &link_two).await, StatusCode::OK);
