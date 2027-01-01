@@ -282,7 +282,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const elements = normalizeElements(merged.elements, layers);
 		const { canvasBgColor, policy } = merged;
 		const now = { elements, layers, canvasBgColor, policy };
-		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !!unsavedOfOthers) : new Map();
+		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
 		const own = unsavedOfOthers ? sameAsBefore(left, s.own, s, now) : left;
 		showPictures(boardId, layers);
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
@@ -352,8 +352,8 @@ function dropHeard(boardId = _activeBoardId): void {
 }
 
 /**
- * What to save: how each thing this person touched is now, compared with the saved board. A thing that is back as it was is
- * named as well, for others can have seen it differently. So is what the app itself put in order. What others changed is
+ * What to save: how each thing this person touched is now, compared with the saved board. What is back as it was is said as
+ * well when others, or the server by a save whose answer never came, can have it differently. So is what the app itself put in order. What others changed is
  * theirs to save, unless it has been waiting for too long. Null if this board never came from a server.
  */
 function changeToSave(boardId = _activeBoardId): BoardChange | null {
@@ -375,7 +375,8 @@ function changeToSave(boardId = _activeBoardId): BoardChange | null {
 			const before = was.get(id);
 			if (list === 'layers' ? !before || changedFields(before, one).length : before && before.layerId !== one.layerId) touched.add(id);
 		}
-		const things = [...touched].map((id): ThingChange => changeOfThing(id, was.get(id) ?? null, now.get(id) ?? null));
+		const things = [...touched].map((id): ThingChange =>
+			changeOfThing(id, was.get(id) ?? null, now.get(id) ?? null, s.own.get(`${list}:${id}`)?.told?.map(({ is }) => is)));
 		if (things.length) change[list] = things;
 	}
 	const { canvasBgColor, policy, activeLayerId, viewport, updatedAt } = snapshot(s, []);

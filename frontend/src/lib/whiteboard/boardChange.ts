@@ -22,11 +22,11 @@ export function fieldsOf(was: Thing, now: Thing, fields = changedFields(was, now
 	return { set: Object.fromEntries(fields.filter((field) => now[field] !== undefined).map((field) => [field, now[field]])), ...(unset.length ? { unset } : {}) };
 }
 
-/** What has to be said about one thing, so that whoever has `was` gets `now`. Null: it is not there. */
-export function changeOfThing(id: string, was: Thing | null, now: Thing | null): ThingChange {
+/** What has to be said about one thing, so that whoever has `was`, or one of `told`, gets `now`. Null: it is not there. */
+export function changeOfThing(id: string, was: Thing | null, now: Thing | null, told: Array<Thing | null> = []): ThingChange {
 	if (!now) return { id, gone: true };
-	if (!was) return { id, put: now };
-	const fields = changedFields(was, now);
+	if (!was || told.includes(null)) return { id, put: now };
+	const fields = [...new Set([was, ...told].flatMap((one) => changedFields(one!, now)))];
 	// When it was last touched is not worth a save, but it goes along.
 	if (fields.length && was.updatedAt !== now.updatedAt) fields.push('updatedAt');
 	return { id, ...fieldsOf(was, now, fields) };
