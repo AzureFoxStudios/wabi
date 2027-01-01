@@ -7527,6 +7527,7 @@
     "get_windows": "Descargar para Windows",
     "get_deb": "Descargar para Linux (.deb)",
     "get_rpm": "Descargar para Linux (.rpm)",
+    "home_3": "Lo que pasa así por tu Wi-Fi va sin cifrar, así que hazlo solo en una red de confianza.",
     "windows_warns": "Puede que Windows te avise al abrirla.",
     "how_tried": "Cuánto se ha probado cada archivo",
     "far_title": "Amigos por todas partes",

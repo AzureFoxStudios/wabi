@@ -31,7 +31,7 @@
 <div class="hill" class:known class:small>
 	<svg class="moon" viewBox="0 0 144 144" aria-hidden="true"><g id="op-ring"><path class="op-moon" d="M34 138c1-2 5-5 3-10-2-5-12-11-17-18-5-6-11-13-13-21-3-8-4-17-3-26 1-8 4-17 8-24 4-7 11-14 17-19 7-5 15-9 23-10 8-2 17-3 25-2 7 2 15 4 22 8 7 4 14 8 19 14 5 6 10 13 13 20 3 7 5 15 5 23 0 8-2 17-5 24-3 7-8 14-14 19-6 5-13 9-20 12-8 2-19 2-23 2-4 0-3-1 0-2 3-2 14-4 20-7 5-3 11-8 15-13 4-5 7-10 10-16 2-6 4-13 5-19 0-6 0-13-2-20-2-6-6-12-10-17-4-6-10-10-16-13-6-3-14-4-20-4-7 0-14 1-20 3-6 3-11 7-16 11-5 4-9 9-12 15-3 5-4 12-6 18-1 6-1 12 0 19 1 6 3 13 6 19 2 7 9 17 10 22 1 6-3 10-4 12z"/><path class="op-sky op-stroke" d="M13 55c4-5 11-22 20-29 8-7 21-13 32-14 11-1 24 1 34 6 10 5 20 20 25 24M37 30c2-2 9-6 14-8 5-2 11-4 16-4 6 0 11 0 17 1 5 2 12 6 15 7M55 10c5 0 19-2 27-1 9 2 18 5 25 10 7 5 14 12 18 19 5 8 7 21 9 25M126 91c-2 3-5 10-8 14-3 4-7 8-11 11-5 3-9 6-14 8-5 2-13 3-15 3M119 112c-1 1-6 6-9 8-4 3-8 5-11 7-4 1-8 3-12 4-4 0-11 1-13 1"/><path class="op-moon op-stroke" d="M62 4c3 0 13-1 18 0 6 1 12 2 18 5 5 2 10 5 15 9 4 3 10 10 12 12M96 30c1 2 6 5 8 7 3 3 5 6 7 9 2 3 4 6 5 9 1 4 2 9 2 11"/></g><path class="op-star op-stroke" d="M-26 150h0M60 176h0"/><path class="op-star op-twinkle op-stroke" d="M158 164h0"/></svg>
 	<div class="art">
-		<svg viewBox="0 0 2400 640" aria-hidden="true"><defs><path id="op-pine" d="M0-100L6-78L3-80L11-54L5-57L13-31L7-34L21-8L2-6L2 4L-2 4L-2-6L-16-6L-7-32L-16-30L-5-56L-11-53L-3-80L-6-76z"/><path id="op-fir" d="M0-100L5-83L2-85L9-64L4-66L13-45L6-48L16-26L7-29L21-8L2-6L2 4L-2 4L-2-6L-20-6L-7-28L-15-25L-6-47L-13-44L-4-65L-10-62L-2-84L-5-81z"/></defs><path class="op-star op-twinkle op-stroke" d="M1240 75h0"/><path class="op-star op-stroke" d="M1390 40h0M1460 120h0M1555 60h0M1640 170h0M1800 60h0M1960 40h0M2120 80h0"/>
+		<svg viewBox="0 0 2400 640" aria-hidden="true"><defs><path id="op-pine" d="M0-100L6-78L3-80L11-54L5-57L13-31L7-34L21-8L2-6L2 4L-2 4L-2-6L-16-6L-7-32L-16-30L-5-56L-11-53L-3-80L-6-76z"/><path id="op-fir" d="M0-100L5-83L2-85L9-64L4-66L13-45L6-48L16-26L7-29L21-8L2-6L2 4L-2 4L-2-6L-20-6L-7-28L-15-25L-6-47L-13-44L-4-65L-10-62L-2-84L-5-81z"/></defs><path class="op-star op-twinkle op-stroke" d="M1240 75h0"/><path class="op-star op-stroke" d="M1390 40h0M1460 120h0M1555 60h0M1800 60h0M1960 40h0M2120 80h0"/>
 			<path class="op-a" d="M0 470c42-5 167-29 250-30 83-1 165 25 250 22 85-3 180-20 260-42 80-22 150-62 220-90 70-28 142-60 200-80 58-20 100-38 150-38 50 0 97 22 150 38 53 16 108 52 170 55 62 3 133-44 200-40 67 4 108 46 200 65 92 19 292 42 350 50V660H0z"/><path class="op-edge op-stroke" d="M1010 345c18-7 77-32 110-45 33-13 75-27 90-32M1385 236c16 6 66 28 95 39 29 11 67 24 80 29M1800 300c12-2 45-13 70-10 25 3 67 22 80 26M300 462c20 2 83 8 120 10 37 2 83 3 100 4"/>
 			<g><path class="op-side" d="M1966 308h16v12l-16 10z"/><path class="op-wall" d="M1948 330v-22l9-11l9 11v22z"/><path class="op-roof" d="M1956 292h19l11 19l-17 2z"/><path class="op-line op-stroke" d="M1964 302c2 0 10-1 12-1"/><path class="op-shade" d="M1945 313l11-21l1 8l-8 16z"/><path class="op-lit" d="M1954 312h6v6h-6z"/></g>
 			<g><path class="op-side" d="M1690 298h18v12l-18 10z"/><path class="op-wall" d="M1672 320v-22l9-11l9 11v22z"/><path class="op-roof" d="M1680 282h21l11 19l-19 2z"/><path class="op-line op-stroke" d="M1688 292c2 0 11-1 13-1"/><path class="op-shade" d="M1669 303l11-21l1 8l-8 16z"/><path class="op-lit" d="M1678 302h6v6h-6z"/></g><path class="op-cut" d="M560 452c33-2 127-5 200-12 73-7 162-23 240-30 78-7 223-13 230-12 7 1-118 11-190 20-72 9-160 28-240 34-80 6-200 0-240 0z"/>
@@ -39,8 +39,8 @@
 			<g class="op-far"><use href="#op-pine" transform="translate(1190 372)scale(.34)"/><use href="#op-pine" transform="translate(1207 366)scale(.46)"/><use href="#op-pine" transform="translate(1226 364)scale(.28)"/><use href="#op-pine" transform="translate(1540 350)scale(.40)"/><use href="#op-pine" transform="translate(1556 354)scale(.56)"/><use href="#op-pine" transform="translate(1575 358)scale(.36)"/></g>
 			<g><path class="op-wall" d="M1370 309v-15h7v20z"/><path class="op-roof" d="M1368 294v-4h11v4z"/><path class="op-side" d="M1364 320h38v24l-38 10z"/><path class="op-wall" d="M1330 354v-34l17-20l17 20v34z"/><path class="op-roof" d="M1346 295h42l22 30l-41 2z"/><path class="op-line op-stroke" d="M1360 310c5 0 23 0 27-1"/><path class="op-shade" d="M1325 327l21-32l1 8l-18 27z"/><path class="op-lit" d="M1342 328h10v11h-10zM1376 329h12v9h-12z"/><path class="op-side" d="M1381 329h2v9h-2z"/></g>
 			<g><path class="op-side" d="M1688 374h-30v22l30 10z"/><path class="op-wall" d="M1720 406v-32l-16-19l-16 19v32z"/><path class="op-shade" d="M1705 350h-34l-21 29l33 2z"/><path class="op-line op-stroke" d="M1692 365c-4 0-19-1-22-1"/><path class="op-roof" d="M1725 381l-20-31l-1 8l17 26z"/><path class="op-lamp" d="M1709 380h-10v10h10z"/></g>
-			<g><path class="op-side" d="M726 494h28v18l-28 10z"/><path class="op-wall" d="M700 522v-28l13-16l13 16v28z"/><path class="op-roof" d="M712 473h31l17 25l-30 2z"/><path class="op-line op-stroke" d="M723 486c4 0 17-1 20-1"/><path class="op-shade" d="M696 500l16-27l1 8l-13 22z"/><path class="op-lit" d="M709 500h8v8h-8zM736 502h8v7h-8z"/></g>
-			<g><path class="op-side" d="M832 492h-16v12l16 10z"/><path class="op-wall" d="M850 514v-22l-9-11l-9 11v22z"/><path class="op-shade" d="M842 476h-19l-11 19l17 2z"/><path class="op-line op-stroke" d="M834 486c-2 0-10-1-12-1"/><path class="op-roof" d="M853 497l-11-21l-1 8l8 16z"/><path class="op-lit" d="M844 496h-6v6h6z"/></g><path class="op-cut" d="M1480 452c37-3 140-18 220-20 80-2 177 10 260 8 83-2 237-22 240-20 3 2-140 27-220 32-80 5-177-2-260-2-83 0-200 2-240 2z"/>
+			<g class="op-left"><path class="op-side" d="M726 494h28v18l-28 10z"/><path class="op-wall" d="M700 522v-28l13-16l13 16v28z"/><path class="op-roof" d="M712 473h31l17 25l-30 2z"/><path class="op-line op-stroke" d="M723 486c4 0 17-1 20-1"/><path class="op-shade" d="M696 500l16-27l1 8l-13 22z"/><path class="op-lit" d="M709 500h8v8h-8zM736 502h8v7h-8z"/></g>
+			<g class="op-left"><path class="op-side" d="M832 492h-16v12l16 10z"/><path class="op-wall" d="M850 514v-22l-9-11l-9 11v22z"/><path class="op-shade" d="M842 476h-19l-11 19l17 2z"/><path class="op-line op-stroke" d="M834 486c-2 0-10-1-12-1"/><path class="op-roof" d="M853 497l-11-21l-1 8l8 16z"/><path class="op-lit" d="M844 496h-6v6h6z"/></g><path class="op-cut" d="M1480 452c37-3 140-18 220-20 80-2 177 10 260 8 83-2 237-22 240-20 3 2-140 27-220 32-80 5-177-2-260-2-83 0-200 2-240 2z"/>
 			<path class="op-c" d="M0 560c83-1 367-1 500-4 133-3 217-6 300-14 83-8 133-24 200-36 67-12 133-27 200-36 67-9 133-19 200-18 67 1 117 26 200 24 83-2 208-32 300-36 92-4 167 7 250 12 83 5 208 15 250 18V660H0z"/><path class="op-way" d="M1345 371l-4 4l-7 5l-7 6l-10 5l-12 4l-16 4l-15 4l-13 6l-9 7l-4 8l-5 7l-5 8l-8 7l-10 8l-11 7l-11 7l-13 9l-14 8l-14 8l-9 5l4 4l9-6l13-7l15-9l13-8l11-8l11-8l9-7l9-8l6-8l4-8l5-7l6-7l12-5l15-4l16-5l13-4l10-5l8-6l6-6l4-3z"/><path class="op-wall" d="M1422 482v-42l24-12v54z"/><path class="op-shade" d="M1417 442l29-18v6l-27 17z"/>
 			<g id="op-house-2"><path class="op-side" d="M1494 382h46v90l-46 10z"/><path class="op-wall" d="M1444 482v-100l25-30l25 30v100z"/><path class="op-roof" d="M1468 347h51l30 41l-49 2z"/><path class="op-line op-stroke" d="M1483 362c5 0 27 0 33-1M1493 377c8-1 36-2 43-2"/><path class="op-shade" d="M1438 390l30-43l1 8l-27 38z"/><path class="op-lit" d="M1462 392h14v16h-14z"/><path class="op-wall" d="M1468 392h2v16h-2zM1462 398h14v2h-14z"/><path class="op-lit" d="M1462 426h14v16h-14z"/><path class="op-wall" d="M1468 426h2v16h-2zM1462 432h14v2h-14z"/><path class="op-lit" d="M1509 402h12v15h-12z"/><path class="op-side" d="M1514 402h2v15h-2zM1509 407h12v2h-12z"/><path class="op-lit" d="M1509 432h12v15h-12z"/><path class="op-side" d="M1514 432h2v15h-2zM1509 437h12v2h-12z"/></g>
 			<g id="op-house-3"><path class="op-wall" d="M1150 449v-27h10v37z"/><path class="op-roof" d="M1148 422v-4h14v4z"/><path class="op-side" d="M1116 472h92v34l-92 10z"/><path class="op-wall" d="M1058 516v-44l29-42l29 42v44z"/><path class="op-roof" d="M1086 425h99l38 60l-97 2z"/><path class="op-line op-stroke" d="M1107 447c10 0 53 0 64-1M1120 468c14 0 70-1 84-1"/><path class="op-shade" d="M1048 487l38-62l1 8l-35 57z"/><path class="op-lit" d="M1072 480h30v20h-30z"/><path class="op-wall" d="M1086 480h2v20h-2zM1072 487h30v2h-30z"/><path class="op-lit" d="M1136 484h16v14h-16z"/><path class="op-side" d="M1143 484h2v14h-2z"/><path class="op-lit" d="M1172 484h16v14h-16z"/><path class="op-side" d="M1179 484h2v14h-2z"/></g>
@@ -206,14 +206,25 @@
 			height: 170px;
 		}
 	}
-	/* A phone on its side, or a page that somebody has enlarged. */
+	/* On a small phone the words reach further down: the upper house stays below them. */
+	@media (max-width: 759px) and (max-height: 700px) {
+		.hill:not(.known) .art {
+			width: 312vw;
+		}
+	}
+	/* A phone on its side, or a page that somebody has enlarged. The words stand where two of the houses are. */
 	@media (max-height: 520px) and (max-width: 1179px) {
-		.art {
+		.hill:not(.known) .art {
 			left: 68%;
 			width: max(1080px, 128vw);
 		}
+		.known .art {
+			left: 54.1667%;
+			width: 100vw;
+		}
 		.moon,
-		.home {
+		.home,
+		.art svg :global(.op-left) {
 			display: none;
 		}
 	}

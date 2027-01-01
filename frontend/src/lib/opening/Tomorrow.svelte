@@ -38,6 +38,7 @@
 				<h3>{$_('opening_story.home_title')}</h3>
 				<p>{$_('opening_story.home_1')}</p>
 				<p>{$_('opening_story.home_2')}</p>
+				<p>{$_('opening_story.home_3')}</p>
 				<div class="buttons">
 					{#each DOWNLOADS as { name, file, for: whose } (file)}<a class="w-btn" class:w-btn--primary={whose === system} href="{FILES}/{file}">{$_(name)}</a>{/each}
 				</div>
@@ -168,7 +169,8 @@
 			--x: 9%;
 			--y: 196px;
 			min-height: 560px;
-			padding: 112px 0 262px;
+			/* The last line stays above the hill, which is higher on a wider page. */
+			padding: 112px 0 max(262px, 16vw);
 		}
 		.land {
 			width: calc(100% + 25vw);
@@ -191,10 +193,17 @@
 			--sun: 110px;
 			--y: 128px;
 			min-height: 340px;
-			padding: 48px 0 150px;
+			padding: 48px 0 max(174px, 13.5vw);
 		}
 		.land {
+			width: 100%;
 			height: 290px;
+		}
+	}
+	/* There the drawing is wider than the page, and its low side belongs under the words. */
+	@media (min-width: 760px) and (max-width: 1179px) and (max-height: 800px) {
+		.land {
+			width: calc(100% + 60vw);
 		}
 	}
 </style>

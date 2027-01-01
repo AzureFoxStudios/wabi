@@ -75,6 +75,11 @@ try {
 		// With a word behind the "/" it would be an old link into the community, and loading it again would open that.
 		await page.getByRole('button', { name: 'No address? Make a place of your own', exact: true }).click();
 		await inWindow(page, '#own');
+		if (viewport === WIDE) assert.equal(await page.evaluate(() => {
+			const evening = document.querySelector('.stop.crew');
+			scrollTo({ top: evening.getBoundingClientRect().top + scrollY + 200, behavior: 'instant' });
+			return Math.round(evening.querySelector('.clock').getBoundingClientRect().top);
+		}), 28, 'the time stays in sight while one reads');
 		await page.getByRole('button', { name: 'Up to the field', exact: true }).click();
 		await inWindow(page, '#address');
 		assert.equal(await page.evaluate(() => document.activeElement.id), 'address');

@@ -197,10 +197,15 @@
 		padding: 0 4px;
 		border: 0;
 		border-radius: var(--radius-md);
-		background: var(--sky);
+		background: none;
 		color: inherit;
 		font: 500 calc(16px * var(--w-fs)) / 1.5 var(--w-sans);
 		cursor: pointer;
+	}
+	/* Some browsers paint the open list in the colours of its lines. */
+	.language option {
+		background: var(--w-bg);
+		color: var(--w-text);
 	}
 	.say {
 		padding-top: 10px;
@@ -372,7 +377,7 @@
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 			column-gap: 40px;
 		}
-		.many .places li:nth-last-child(2):nth-child(odd) {
+		.many .places li:nth-last-child(2) {
 			border-bottom: var(--w-bw, 1px) solid var(--w-line);
 		}
 	}
@@ -407,7 +412,7 @@
 		/* A stranger has the whole width: the question, the field and the way to a place of one's own stand in one line. */
 		.arrive:not(.known) .ask {
 			display: grid;
-			grid-template-columns: max-content minmax(0, 640px) 1fr;
+			grid-template-columns: max-content minmax(0, 640px) minmax(max-content, 1fr);
 			align-items: end;
 			column-gap: 32px;
 			max-width: none;

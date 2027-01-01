@@ -124,6 +124,7 @@
 		border: 1px solid var(--w-line-strong);
 		background: var(--w-bg);
 		font: 600 calc(15px * var(--w-fs)) / 1.4 var(--w-serif);
+		text-wrap: balance;
 		transform: rotate(-1.5deg);
 	}
 

@@ -58,7 +58,8 @@
 		:global(.stop) + .stop {
 			margin-top: 96px;
 		}
-		.clock {
+		/* The time stays in sight while one reads. Named with its stop: the shared style is as strong as one class. */
+		.stop .clock {
 			position: sticky;
 			top: 28px;
 			grid-area: t;

@@ -7527,6 +7527,7 @@
     "get_windows": "Get it for Windows",
     "get_deb": "Get it for Linux (.deb)",
     "get_rpm": "Get it for Linux (.rpm)",
+    "home_3": "What goes over your Wi-Fi this way isn’t encrypted, so only do it on one you trust.",
     "windows_warns": "Windows may warn you about it.",
     "how_tried": "How well each file is tried",
     "far_title": "Friends all over the place",

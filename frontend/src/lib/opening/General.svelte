@@ -96,7 +96,7 @@
 		<div class="write" aria-hidden="true">
 			<p class="typing">{#if leoTypes && whole && motion.runs}{$_('opening_story.typing', { values: { name: CREW.leo.name } })}{/if}</p>
 			<p class="box">{$_('opening_story.write', { values: { room: $_('opening_story.room_general') } })}<Icon name="clip" size={18} /><span><Icon name="send" size={16} /></span></p>
-			<p class="read"><b>{$_('opening_story.readable')}</b> {$_('opening_story.operator_reads')}</p>
+			<p class="policy"><b>{$_('opening_story.readable')}</b> {$_('opening_story.operator_reads')}</p>
 		</div>
 	</div>
 </div>
@@ -288,12 +288,12 @@
 		border: 1px solid var(--w-line);
 		border-radius: 6px;
 	}
-	.read {
+	.policy {
 		padding: 7px 6px 0;
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}
-	.read b {
+	.policy b {
 		color: var(--w-text);
 		font-weight: 500;
 	}

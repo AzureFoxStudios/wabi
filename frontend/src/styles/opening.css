@@ -106,6 +106,10 @@ path.op-star { stroke: var(--star); stroke-width: 4; }
 	overflow-x: clip;
 	font: 400 calc(16px * var(--w-fs)) / var(--open) var(--w-sans);
 }
+/* A look with letters of its own for titles has wide ones: the first words still fit beside the moon. */
+@media (max-width: 759px) {
+	:root[style*='--w-serif'] .opening { --h1: clamp(32px, 9.4vw, 44px); }
+}
 /* Thai has marks above and below its letters. */
 :root[data-script='thai'] .opening {
 	--tight: 1.4;
