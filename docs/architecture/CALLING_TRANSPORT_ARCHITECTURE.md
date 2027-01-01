@@ -320,18 +320,22 @@ place; it is not built anew when a camera goes on or off. The rules are in
   the share and offers "Share again". In a group only the watcher does, because the
   others may still see it. Shorter gaps heal by themselves. Only the connection of
   the call itself sets `connectionState`, never the one of a screen.
-- A share ends with the Socket.IO connection it began on. In a group or voice room
-  the others hear from the Authority that this person was gone. In a direct call
-  nobody tells them, so the sharer's app says `stop-screen-share` over its next
-  connection (`sayItIsOver`, kept for a minute).
+- A share ends with the Socket.IO connection it began on. In a direct call the
+  sharer's app says `stop-screen-share` over its next connection (`sayItIsOver`, kept
+  for a minute), because nobody else tells the other side. In a group or voice room
+  the word on the relay does it (`sayWhatIsOff`, below).
 - Known limit: offers are addressed to an account, not a device. In a group call
   set to direct-only, two devices of one account cannot both take part.
 
 On the relay a camera or screen that stops sends one `wabidb-media` envelope
 with `ended: true` and no payload. Older receivers pass it over and keep the
-last picture. A direct call whose way through the relay is built anew sends one for
-the camera and the screen that did not come along (`sayWhatIsOff`): the old way could
-not say any more that they ended.
+last picture. A call whose way through the relay is built anew sends one for the
+camera and the screen that did not come along (`sayWhatIsOff`): the old way could not
+say any more that they ended, and the Authority does not say it either. When
+somebody's network changes (Wi-Fi to cable, a VPN, the phone's own network), nothing
+tells the Authority that the old connection is dead. It notices when its pings get no
+answer, up to 45 seconds later, and by then this person has long been there with a
+new one: in a group the others never hear that they were gone.
 
 When one device answers or declines, the Authority sends `call-cancelled` to
 the account's other devices only. A group call refused as `busy` does not.

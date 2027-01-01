@@ -2,7 +2,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { connect, FixturePeer, FixtureTrack, liveTracks, lose, reconnect, settle, type FixtureSocket } from '../../test/callCoreFixture';
-import { picturesOverTheServer } from '../../test/picturesOverTheServer';
+import { picturesOverTheServer, saidOff } from '../../test/picturesOverTheServer';
 import * as toast from './toast';
 
 const calling = await import('./calling_impl_core');
@@ -76,27 +76,25 @@ describe('the connection to the server breaks while a screen is shown', () => {
 
 	describe('through the server', () => {
 		afterAll(picturesOverTheServer());
-		/** Which pictures this side says are off, in the order it says so. */
-		const off = (socket: FixtureSocket) => socket.all('wabidb-media').filter(({ kind, ended, source }) => kind === 'video' && ended && source).map(({ source }) => source);
 		async function relayed(): Promise<FixtureSocket> {
 			const socket = connect();
 			calling.incomingCall.set({ userId: 'user-2', username: 'Ann', isVideoCall: true, routes: ['wabidb'] });
 			await calling.answerCall(socket as never, 'user-2', true);
 			await settle();
 			await calling.startScreenShare(socket as never);
-			expect([get(calling.isSharing), get(calling.isVideoOff), off(socket)]).toEqual([true, false, []]);
+			expect([get(calling.isSharing), get(calling.isVideoOff), saidOff(socket)]).toEqual([true, false, []]);
 			return socket;
 		}
 
 		test('the other side hears that the screen did not come back with the call; the camera did', async () => {
 			lose(await relayed());
-			expect(off(await reconnect())).toEqual(['screen']);
+			expect(saidOff(await reconnect())).toEqual(['screen']);
 		});
 
 		test('a camera that was switched off in the gap is off for the other side too', async () => {
 			lose(await relayed());
 			await calling.toggleVideo();
-			expect(off(await reconnect())).toEqual(['camera', 'screen']);
+			expect(saidOff(await reconnect())).toEqual(['camera', 'screen']);
 		});
 	});
 });

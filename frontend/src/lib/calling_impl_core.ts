@@ -470,7 +470,7 @@ async function joinDirectRelay(peerId: string, socket: Socket): Promise<void> {
 		stopRelayWait();
 		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
 		await resumeRelayCamera(peerId, current);
-		wabidbSayWhatIsOff(peerId); // in a group the server says who was gone, here nobody does
+		wabidbSayWhatIsOff(peerId);
 	} catch (error) {
 		if (!current()) return interrupted();
 		const wait = relayWait;
@@ -695,6 +695,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 		await enterEstablishedGroupCall(run.channelId, run.name, run.localName,
 			{ playJoinSound: false, socket, run });
 		checkGroupRun(run);
+		wabidbSayWhatIsOff(run.channelId);
 		callOfflineNotice.set(null);
 	})();
 	run.operation = run.entering.then(() => {
@@ -2102,6 +2103,7 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 			check();
 			if (effective === 'wabidb') await resumeRoomCamera(id, wanted);
 			check();
+			wabidbSayWhatIsOff(id);
 			return get(localStream);
 		} catch (error) {
 			if (wanted()) {

@@ -126,7 +126,7 @@ function shareBroke(owner: ShareOwner): void {
 	const id = sessionOf(owner);
 	if (!get(isInCall) || !get(callSessions).has(id)) return;
 	brokenIn.set(id);
-	if (lineBroke(owner)) requireDeps().sayItIsOver(owner.socket, 'stop-screen-share', stopped(owner));
+	if (lineBroke(owner) && owner.scope.peerUserId) requireDeps().sayItIsOver(owner.socket, 'stop-screen-share', stopped(owner));
 }
 const ownerCurrent = (owner: ShareOwner) => shareOwner === owner && owner.scope.current() && !lineBroke(owner);
 /** While its line is down, a group call is not `current`, but the person is still in it. */

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { connect, FixturePeer, liveTracks, lose, pass, reconnect, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import { saidOff } from '../../test/picturesOverTheServer';
 import * as serverUrl from './serverUrl';
 import * as toast from './toast';
 
@@ -354,6 +355,8 @@ describe('after the picker: a screen that is not shared says why', () => {
 			expect(get(brokenShare)).toBe('broken'); // nobody could see it yet
 			const socket = await comesBack();
 			expect(get(brokenShare)).toBe('again');
+			// For a server that still holds on to the old connection this person was never gone, so only their app can say it.
+			expect([...saidOff(socket), ...socket.all('stop-screen-share')]).toEqual(begin === straight ? [expect.objectContaining({ targetUserId: 'user-2' })] : ['camera', 'screen']);
 			await press(socket);
 			expect([get(calling.isSharing), get(brokenShare), words()]).toEqual([true, null, []]);
 			// Their own Stop is no broken line.
