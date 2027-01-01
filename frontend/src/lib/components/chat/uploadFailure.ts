@@ -1,7 +1,7 @@
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { MediaAlbumApiError } from '$lib/api';
-import { notReached } from '$lib/channelMembership';
+import { lineFailed } from '$lib/channelMembership';
 import { E2eeUnansweredError, encryptionFailureText } from '$lib/e2eeSendFailure';
 import { UploadRefusedError } from './uploadResumable';
 
@@ -37,7 +37,7 @@ export const albumIsGone = (error: unknown): boolean => error instanceof MediaAl
 
 /** Nobody said no: the line was dead the whole time, or something in front of Wabi spoke for it. */
 const unanswered = (error: unknown): boolean =>
-	notReached(error) || [408, 502, 503, 504].includes((error as { status?: number } | null)?.status ?? 0);
+	lineFailed(error) || [408, 502, 503, 504].includes((error as { status?: number } | null)?.status ?? 0);
 
 /** Why files did not go up, in words for a toast. The error itself is logged by the caller, never shown. */
 export function uploadFailureText(error: unknown): string {
