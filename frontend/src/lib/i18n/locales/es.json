@@ -530,6 +530,7 @@
     "room_behind": "El servidor aún no ha respondido, así que aquí pueden faltar mensajes. Wabi sigue preguntando.",
     "time_unknown": "El servidor no respondió, así que el nuevo tiempo puede haberse guardado o no. Compruébalo antes de volver a intentarlo.",
     "time_not_saved": "El cambio no se guardó. Sigue valiendo tu elección anterior.",
+    "rest_not_saved": "Se perdió la conexión, así que puede que no se hayan guardado todos los cambios. Abre los ajustes y compruébalo.",
     "did_not_open": "Los mensajes de esta sala no llegaron.",
     "pagination": {
       "loading": "Cargando…",

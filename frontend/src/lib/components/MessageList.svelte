@@ -2257,6 +2257,9 @@
 			</button>
 		</div>
 	</div>
+{:else if messages.length > 0 && historyKey && $channelHasMoreHistory[historyKey] === undefined}
+	<!-- The server has not said yet whether the room begins here. -->
+	<div class="stream-older"></div>
 {:else if messages.length > 0}
 	<div class="stream-start" bind:this={streamStart} tabindex="-1">
 		{#if streamChannelName && !activeChannelIsPrivateConversation}

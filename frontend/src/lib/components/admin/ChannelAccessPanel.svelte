@@ -117,11 +117,11 @@
 		catch (cause) { error = cause instanceof Error ? cause.message : $_('channel_access.delete_failed'); }
 		finally { deleting = false; }
 	}
-	function saveSettings(event: CustomEvent<{ channelId: string; updates: Parameters<typeof updateChannelSettings>[1] }>) {
-		updateChannelSettings(event.detail.channelId, event.detail.updates);
-		editing = null;
+	async function saveSettings(event: CustomEvent<{ channelId: string; updates: Parameters<typeof updateChannelSettings>[1] }>) {
+		const server = $activeServerUrl;
+		editing = null; saved = '';
 		void refreshGates();
-		saved = $_('channel_access.settings_saved');
+		if (await updateChannelSettings(event.detail.channelId, event.detail.updates) && server === $activeServerUrl) saved = $_('channel_access.settings_saved');
 	}
 	function requestDelete(event: CustomEvent<{ channel: Channel }>) { editing = null; confirmDelete = event.detail.channel; }
 

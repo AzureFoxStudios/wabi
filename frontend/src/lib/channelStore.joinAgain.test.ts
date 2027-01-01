@@ -20,8 +20,7 @@ mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://one.example' })
 mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...parts: string[]) => parts.join('|') }));
 mock.module('./toast', () => ({ showToast: (words: string) => { toasts.push(words); } }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));
-const hasMore = writable<Record<string, boolean>>({});
-mock.module('./messagePagination', () => ({ channelHasMoreHistory: hasMore }));
+mock.module('./messagePagination', () => ({ _showsSomething: () => false }));
 const { askingAgain, channels, currentChannel, joinChannel } = await import('./channelStore');
 const { roomsNotOpened } = await import('./roomsNotOpened');
 

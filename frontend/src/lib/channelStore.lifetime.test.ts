@@ -3,9 +3,12 @@ import { get, writable } from 'svelte/store';
 
 const sent: unknown[] = [];
 const fakeSocket = { on() {}, off() {}, emit(...what: unknown[]) { sent.push(what); } };
+/** What the app is connected with now. */
+let line: typeof fakeSocket | null = fakeSocket;
+const online = writable(true);
 const said: unknown[][] = [];
 let made: Record<string, unknown> = {};
-mock.module('./socketConnection', () => ({ socket: writable<any>(fakeSocket), connected: writable(true), getSocket: () => fakeSocket }));
+mock.module('./socketConnection', () => ({ socket: writable<any>(fakeSocket), connected: online, getSocket: () => line }));
 mock.module('$lib/wabidb', () => ({ getWabiDB: () => null }));
 mock.module('./api', () => ({ createChannelApi: async () => made, deleteChannelApi: async () => {} }));
 mock.module('./api/channelAccess', () => ({ ensureChannelMembership: async () => {} }));
@@ -128,13 +131,96 @@ test('what the live connection said meanwhile is newer than the answer', async (
 test('the other settings of a room go along with a time, and the two numbers of a live room only with it', async () => {
 	channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'text', autoDeleteAfter: '7d' } as any]);
 	globalThis.fetch = (async () => yes()) as unknown as typeof fetch;
-	await updateChannelSettings('r1', { autoDeleteAfter: '1h', name: 'kitchen' });
+	expect(await updateChannelSettings('r1', { autoDeleteAfter: '1h', name: 'kitchen' })).toBe(true);
 	await updateChannelSettings('r1', { autoDeleteAfter: 'live', liveTtlMs: 60_000 });
 	expect(sent).toEqual([
 		['update-channel-settings', { channelId: 'r1', settings: { name: 'kitchen' } }],
 		['update-channel-settings', { channelId: 'r1', settings: { autoDeleteAfter: 'live', liveTtlMs: 60_000 } }]
 	]);
 	expect(get(channels)[0]).toMatchObject({ name: 'kitchen', autoDeleteAfter: 'live' });
+});
+
+test('a new name saved together with a time goes out whatever becomes of the time', async () => {
+	initI18n();
+	await loadAllMessages();
+	const no = json({ error: 'only admins can change community-channel retention' }, 401);
+	const back = { on() {}, off() {}, emit(...what: unknown[]) { sent.push(['the new line', ...what]); } };
+	for (const [save, words] of [
+		[gone, 'The server did not answer, so the new time may or may not be saved. Check it before trying again.'],
+		[no, 'The change was not saved. Your earlier choice still holds.']
+	] as const) {
+		channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'text', autoDeleteAfter: '7d' } as any]);
+		sent.length = said.length = 0;
+		// The line breaks and comes back while the time is on its way.
+		globalThis.fetch = (async (_url: string, init?: RequestInit) => { line = back; return init?.method === 'PUT' ? save() : gone(); }) as unknown as typeof fetch;
+		await updateChannelSettings('r1', { autoDeleteAfter: '1h', name: 'kitchen' });
+		expect(sent).toEqual([['the new line', 'update-channel-settings', { channelId: 'r1', settings: { name: 'kitchen' } }]]);
+		expect(said).toEqual([[words, 'error']]);
+		expect(get(channels)[0].name).toBe('kitchen');
+		line = fakeSocket;
+	}
+});
+
+test('without a line nothing looks saved, and the person hears it', async () => {
+	initI18n();
+	await loadAllMessages();
+	const refused = ['The change was not saved. Your earlier choice still holds.', 'error'];
+	for (const settings of [{ name: 'kitchen' }, { autoDeleteAfter: '1h', name: 'kitchen' }]) {
+		channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'text', autoDeleteAfter: '7d' } as any]);
+		sent.length = said.length = 0;
+		line = null;
+		await updateChannelSettings('r1', settings);
+		expect([get(channels)[0].name, row().autoDeleteAfter, sent, said]).toEqual(['hall', '7d', [], [refused]]);
+	}
+	line = fakeSocket;
+});
+
+test('when the line goes away in the middle, nobody hears that all of it was lost, or that all of it is saved', async () => {
+	initI18n();
+	await loadAllMessages();
+	const look = ['The connection was lost, so some of your changes may not be saved. Open the settings and check.', 'error'];
+	const refused = ['The change was not saved. Your earlier choice still holds.', 'error'];
+	const save = async (settings: object, answers: Answer) => {
+		channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'voice', autoDeleteAfter: '7d', voiceSettings: { userLimit: 5 } } as any]);
+		said.length = sent.length = 0;
+		online.set(true);
+		globalThis.fetch = (async () => { online.set(false); return answers(); }) as unknown as typeof fetch;
+		const all = await updateChannelSettings('r1', settings as never);
+		const { name, autoDeleteAfter, voiceSettings } = get(channels)[0];
+		expect(sent).toEqual([]);
+		return [all, name, autoDeleteAfter, voiceSettings?.userLimit];
+	};
+	const three = json({ voiceSettings: { userLimit: 3 } });
+	// The time or the voice rules got there, the name did not.
+	expect(await save({ autoDeleteAfter: '1h', name: 'kitchen' }, json({}))).toEqual([false, 'hall', '1h', 5]);
+	expect(said).toEqual([look]);
+	expect(await save({ voiceSettings: { userLimit: 3 }, name: 'kitchen' }, three)).toEqual([false, 'hall', '7d', 3]);
+	expect(said).toEqual([look]);
+	// Nothing else was changed, so nothing is missing.
+	expect(await save({ autoDeleteAfter: '1h' }, json({}))).toEqual([true, 'hall', '1h', 5]);
+	expect(await save({ voiceSettings: { userLimit: 3 } }, three)).toEqual([true, 'hall', '7d', 3]);
+	expect(said).toEqual([]);
+	// No answer about the voice rules: they may be saved or not, and that is not said in the words of the browser.
+	expect(await save({ voiceSettings: { userLimit: 3 } }, gone)).toEqual([false, 'hall', '7d', 5]);
+	expect(said).toEqual([look]);
+	// The server refused the time, and the name did not get there: all is as it was.
+	expect(await save({ autoDeleteAfter: '1h', name: 'kitchen' }, json({}, 403))).toEqual([false, 'hall', '7d', 5]);
+	expect(said).toEqual([refused]);
+	online.set(true);
+	// With nothing to save there is nothing to say, line or not.
+	line = null;
+	expect(await save({}, gone)).toEqual([true, 'hall', '7d', 5]);
+	line = fakeSocket;
+	expect(said).toEqual([]);
+});
+
+test('voice rules the server refuses are said in its words, and the rest goes out', async () => {
+	channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'voice', voiceSettings: { userLimit: 5 } } as any]);
+	globalThis.fetch = (async () => json({ error: 'Only the owner can change who speaks.' }, 403)()) as unknown as typeof fetch;
+	expect(await updateChannelSettings('r1', { voiceSettings: { listenOnlySpeakers: 'owner' }, name: 'kitchen' })).toBe(false);
+	expect(said).toEqual([['Only the owner can change who speaks.', 'error']]);
+	expect(sent).toEqual([['update-channel-settings', { channelId: 'r1', settings: { name: 'kitchen' } }]]);
+	expect(get(channels)[0]).toMatchObject({ name: 'kitchen', voiceSettings: { userLimit: 5 } });
 });
 
 test('an older Live, or one that was skipped, does not say its time once more after a later pick', async () => {

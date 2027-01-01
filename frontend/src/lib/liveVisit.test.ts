@@ -1,15 +1,18 @@
 /** A room set to Live: what this device asks for and holds before, during and after a visit, and coming back to a room after a lost connection. The real connection code, a made-up server. */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
 import './prism'; // First: with the half-made page of the fixture around it, the highlighter takes it for a browser.
 import { ME, SERVER, connect, settle, type FixtureSocket } from '../../test/callCoreFixture';
+
+const unpinned: string[] = [];
+mock.module('./pinDms', () => ({ setPinnedDm: (id: string, pinned: boolean) => { if (!pinned) unpinned.push(id); } }));
 
 const { SocketManager } = await import('./socketConnectionCore');
 const { channelMessages, channelUnreadCounts } = await import('./messageStore');
 const { channelHasMoreHistory } = await import('./messagePagination');
 const { askAsMember, askingAgain, channels, currentChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, switchChannel } = await import('./channelStore');
 const { currentUser } = await import('./presenceStore');
-const { onSentAway, roomsInView } = await import('./historyRuns');
+const { insideRoom, onSentAway } = await import('./historyRuns');
 const { createHistoryReader } = await import('./historyView');
 const { goInto, goOutOf, visitOver } = await import('./liveVisit');
 const { composerDrafts } = await import('./composerDraftState');
@@ -33,26 +36,35 @@ function lets(...replies: (() => Promise<Response>)[]): void {
 const yes = async () => Response.json({ joined: true, channelId: 'tonight' });
 const no = async () => Response.json({ error: 'This room is closed to you' }, { status: 403 });
 const busy = async () => Response.json({}, { status: 503 });
+const broken = async () => Response.json({ error: 'Internal server error' }, { status: 500 });
 const silence = async () => { throw new TypeError('Failed to fetch'); };
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** Until it is so; on a slow machine that may take a moment. */
 async function until(so: () => boolean): Promise<void> { for (let left = 400; left && !so(); left--) await wait(5); }
 
 /** A connection on which the server has said hello, in #hall. */
-async function arrive(): Promise<FixtureSocket> {
+async function arrive(rooms = ROOMS): Promise<FixtureSocket> {
 	const socket = connect();
 	const manager = new SocketManager() as any;
 	manager.socketInstance = socket;
 	manager.bindStateEventListeners(socket);
-	socket.receive('init', { channels: ROOMS.map((room) => ({ ...room })), users: [], serverMembers: [] });
+	socket.receive('init', { channels: rooms.map((room) => ({ ...room })), users: [], serverMembers: [] });
 	await settle();
 	return socket;
+}
+
+const views: { stop: () => void }[] = [];
+/** A view that can read back. It goes after the test, whatever became of that. */
+function view() {
+	const reader = createHistoryReader({ container: () => null, following: () => true, follow() {} });
+	views.push(reader);
+	return reader;
 }
 
 let socket: FixtureSocket;
 beforeEach(async () => {
 	globalThis.fetch = answer;
-	while (roomsInView().includes('tonight')) goOutOf('tonight');
+	while (insideRoom('tonight')) goOutOf('tonight');
 	channelMessages.set({});
 	currentUser.set({ id: `user-${ME}`, dbUserId: ME, username: 'me' } as never);
 	socket = await arrive();
@@ -62,7 +74,10 @@ beforeEach(async () => {
 	toasts.clear();
 });
 const patience = { ...askingAgain };
-afterEach(() => { Object.assign(askingAgain, patience); });
+afterEach(() => {
+	for (const reader of views.splice(0)) reader.stop();
+	Object.assign(askingAgain, patience);
+});
 
 test('at the door nothing is asked and nothing is held, and going in asks once', async () => {
 	switchChannel('tonight');
@@ -138,8 +153,7 @@ test('when a room stops being live the visit is over: its words go, and the room
 	channelMessages.update((state) => ({ ...state, tonight: [...state.tonight, by(ME, 'optimistic:a', { clientMessageId: 'a', deliveryState: 'failed' }) as never] }));
 	channels.update((list) => list.map((room) => room.id === 'tonight' ? { ...room, autoDeleteAfter: '7d' } : room));
 	// From now on it can be read back, so the view gets rows of its own, which begin with those of the room.
-	const reader = createHistoryReader({ container: () => null, following: () => true, follow() {} });
-	const own = reader.read('tonight');
+	const own = view().read('tonight');
 	expect(held(own)).toEqual(['live_1', 'optimistic:a']);
 
 	socket.sent.length = 0;
@@ -149,13 +163,14 @@ test('when a room stops being live the visit is over: its words go, and the room
 	// Said once, by the last of two views. What this person could not send is still theirs.
 	expect(said()).toBe('This room keeps its messages from now on. What was said live is gone.');
 	expect([held('tonight'), held(own)]).toEqual([['optimistic:a'], ['optimistic:a']]);
+	// Whether this is all the room keeps, only its answer says: nobody claims that it is empty.
+	expect(get(channelHasMoreHistory)[own]).toBeUndefined();
 	await settle();
 	expect(socket.all('join-channel')).toContain('tonight');
 	socket.receive('channel-messages', { channelId: 'tonight', messages: [by(2, 'm1')], hasMore: true });
 	socket.receive('message', { channelId: 'tonight', message: by(3, 'm2') });
 	expect(held(own).filter((id) => id.startsWith('m'))).toEqual(['m1', 'm2']);
 	expect(get(channelHasMoreHistory)[own]).toBe(true);
-	reader.stop();
 });
 
 test('a quote and an open edit do not outlive the visit. The words that were not said yet do', async () => {
@@ -223,6 +238,77 @@ test('after a lost connection a room on screen is asked for until the server ans
 	goOutOf('tonight');
 	await wait(60);
 	expect(socket.all('join-channel')).toEqual(['hall']);
+
+	// So does a room in which nothing stands but what this person has just written.
+	await goInto('tonight');
+	channelMessages.set({ tonight: [by(ME, 'optimistic:a', { clientMessageId: 'a', deliveryState: 'sending' })] as never });
+	toasts.clear();
+	lets(silence, silence, silence, silence, yes);
+	socket = await arrive();
+	await until(() => Boolean(said()));
+	expect(said()).toBe('The server has not answered yet, so messages can be missing here. Wabi keeps asking.');
+});
+
+test('a second view that is not let in just then leaves the first one asking', async () => {
+	askingAgain.first = 20;
+	await goInto('tonight');
+	lets(busy);
+	socket = await arrive();
+	// Pressed in a side panel, which then stands at the door again.
+	expect(await goInto('tonight')).toBe(false);
+	goOutOf('tonight');
+	expect(said()).toBe('The server did not answer, so this room did not open. Try again in a moment.');
+	lets(yes);
+	await until(() => socket.all('join-channel').length > 1);
+	expect(socket.all('join-channel')).toEqual(['hall', 'tonight']);
+	expect(get(roomsNotOpened).tonight).toBe(false);
+
+	// Let in there, nobody asks a second time for the first one.
+	lets(busy);
+	socket = await arrive();
+	lets(yes);
+	expect(await goInto('tonight')).toBe(true);
+	await wait(80);
+	expect(socket.all('join-channel')).toEqual(['hall', 'tonight']);
+});
+
+test('a room that is only looked at from outside says that nothing came', async () => {
+	channels.update((list) => list.map((room) => room.id === 'tonight' ? { ...room, autoDeleteAfter: '7d' } : room));
+	for (const nothing of [silence, busy]) {
+		lets(nothing);
+		expect(await joinChannel('tonight')).toBe(true);
+		// The preview says it. Nobody is asked again, and no other room hears of it.
+		expect([get(roomsNotOpened).tonight, said()]).toEqual([true, undefined]);
+	}
+	lets(yes);
+	await joinChannel('tonight');
+	expect(get(roomsNotOpened).tonight).toBe(false);
+});
+
+test('a room that was deleted or closed while the line was away leaves nothing behind', async () => {
+	const away: string[] = [];
+	const stop = onSentAway((room) => { away.push(room); });
+	await goInto('tonight');
+	socket.receive('channel-messages', { channelId: 'tonight', messages: [by(2, 'live_1')], hasMore: false });
+	socket.receive('channel-messages', { channelId: 'hall', messages: [by(2, 'm1')], hasMore: false });
+	// In a window of its own, so it stays on screen although the middle goes elsewhere.
+	const own = view().read('hall');
+	expect(held(own)).toEqual(['m1']);
+	socket = await arrive([{ ...ROOMS[0], id: 'porch', name: 'porch' }]);
+	expect([held('tonight'), held('hall'), held(own), away.sort()]).toEqual([[], [], [], ['hall', 'tonight']]);
+	expect(socket.all('join-channel')).toEqual(['porch']);
+	stop();
+});
+
+test('a private chat that is deleted takes its pin along. One that is only missing from the list keeps it', async () => {
+	const chats = ['dm-user-1-user-2', 'dm-user-1-user-3'].map((id, position) => ({ id, name: id, type: 'dm', position, createdAt: 0, autoDeleteAfter: null }));
+	socket = await arrive([...ROOMS, ...chats]);
+	socket.receive('channel-messages', { channelId: 'dm-user-1-user-3', messages: [by(3, 'm1')], hasMore: false });
+	// However late the server says it: the click that asked for it may have given up by then.
+	socket.receive('dm-deleted', { channelId: 'dm-user-1-user-2' });
+	socket = await arrive();
+	await wait(10);
+	expect([unpinned, held('dm-user-1-user-3')]).toEqual([['dm-user-1-user-2'], []]);
 });
 
 test('only a real no takes the views of a live room back to its door', async () => {
@@ -230,6 +316,11 @@ test('only a real no takes the views of a live room back to its door', async () 
 	const away: string[] = [];
 	const stop = onSentAway((room) => { away.push(room); });
 	await goInto('tonight');
+	// Its own trouble is no answer about this person.
+	lets(broken, yes);
+	socket = await arrive();
+	await until(() => socket.all('join-channel').length > 1);
+	expect([socket.all('join-channel'), away, said()]).toEqual([['hall', 'tonight'], [], undefined]);
 	lets(busy, no);
 	await arrive();
 	expect(away).toEqual([]);
@@ -238,25 +329,32 @@ test('only a real no takes the views of a live room back to its door', async () 
 	stop();
 });
 
-test('a join that hangs on the lost connection is not waited for on the next one', async () => {
-	lets(() => new Promise(() => {}), yes);
+test('a join that hangs on the lost connection is not waited for on the next one, and ends nothing there', async () => {
+	askingAgain.first = 5;
+	let givesUp = () => {};
+	lets(() => new Promise((_, no) => { givesUp = () => no(new TypeError('Failed to fetch')); }), busy, yes);
 	void goInto('tonight');
 	await settle();
 	connected.set(true);
 	connected.set(false);
 	socket = await arrive();
-	expect(socket.all('join-channel').sort()).toEqual(['hall', 'tonight']);
+	givesUp();
+	await until(() => socket.all('join-channel').length > 1);
+	expect(socket.all('join-channel')).toEqual(['hall', 'tonight']);
 });
 
 test('the open room stays open after a lost connection. The remembered one is where to begin', async () => {
-	// Another tab went on to another room.
+	// Another tab went on to another room. That is where the next one begins: nobody has chosen anything since.
 	persistLastChannel('tonight');
 	socket = await arrive();
-	expect([get(currentChannel), readLastChannel()]).toEqual(['hall', 'hall']);
-	persistLastChannel('tonight');
+	expect([get(currentChannel), readLastChannel()]).toEqual(['hall', 'tonight']);
 	currentChannel.set('gone');
 	await arrive();
 	expect(get(currentChannel)).toBe('tonight');
+	// Its own room is gone, so there is another one to begin with.
+	persistLastChannel('gone');
+	await arrive();
+	expect([get(currentChannel), readLastChannel()]).toEqual(['tonight', 'tonight']);
 	// The first word of the server after signing in.
 	persistLastChannel('hall');
 	channels.set([]);

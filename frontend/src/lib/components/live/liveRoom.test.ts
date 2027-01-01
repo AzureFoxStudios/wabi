@@ -44,7 +44,7 @@ describe('a room set to Live', () => {
 		const sidebar = readFileSync(new URL('../ChannelSidebar.svelte', import.meta.url), 'utf8');
 		expect(sidebar).toMatch(/\{#if glimpseLive\}\s*<p class="channel-glimpse-empty">\{\$_\('live\.promise'\)\}<\/p>/);
 		const glance = readFileSync(new URL('../GlanceHost.svelte', import.meta.url), 'utf8');
-		expect(glance).toMatch(/\} else if \(live\) \{\s*return;\s*\} else if \(kind === 'text'\) \{\s*void joinChannel\(id\);/);
+		expect(glance).toMatch(/\} else if \(live\) \{\s*return;\s*\} else if \(kind === 'text'\) \{\s*historyKey = reader\.read\(id\);\s*void joinChannel\(id\);/);
 	});
 
 	test('under the message field it says how long words stay, also in a side panel beside another room', () => {

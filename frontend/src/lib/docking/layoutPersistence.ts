@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
 import { getApiBase } from '$lib/api';
 import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
+import { connected } from '$lib/socketConnectionState';
 import {
 	createDefaultLayoutState,
 	deserializeLayoutState,
@@ -35,6 +36,20 @@ const whose = (): string => `${getApiBase()} ${getStoredDbUserId() ?? ''}`;
 
 /** The server counts in microseconds. */
 const inMilliseconds = (at: number): number => (at > 1e14 ? at / 1000 : at);
+
+/** The panels as they were changed here, while this account has yet to get them and saved nothing after that. */
+function unsentLayout(savedAt: number | null | undefined): StoredLayout | null {
+	const local = loadRemoteFromStorage();
+	return local?.unsent === whose() && inMilliseconds(savedAt ?? 0) <= local.updatedAt ? local : null;
+}
+
+/** The account has these panels now. What was changed here since that save `began` is newer than it, also by the clock. */
+function layoutArrived(layout: unknown, forWhom: string, began: number): void {
+	const local = loadRemoteFromStorage();
+	if (!local || local.unsent !== forWhom) return;
+	if (JSON.stringify(layout) === serializeLayoutState(local.state)) saveRemoteToStorage(local.state, local.updatedAt);
+	else if (local.updatedAt >= began) saveRemoteToStorage(local.state, Math.max(Date.now(), local.updatedAt), forWhom);
+}
 
 function loadRemoteFromStorage(): StoredLayout | null {
 	try {
@@ -89,12 +104,17 @@ async function mergeOnce(token: string, slot: string, value: unknown): Promise<b
 		'Content-Type': 'application/json',
 		Authorization: `Bearer ${token}`
 	};
+	const [forWhom, began] = [whose(), Date.now()];
 	let container: Record<string, unknown> = {};
+	let unsent: StoredLayout | null = null;
 	try {
 		const res = await fetch(layoutApiUrl(), { headers });
 		// Without what the server has, a write would throw the other slots away.
 		if (!res.ok) return false;
-		const body = (await res.json()) as { layoutJson?: string | null };
+		const body = (await res.json()) as { layoutJson?: string | null; updatedAt?: number | null };
+		// The container has one time for all its slots. Panels still to be sent go along: after this write they would
+		// look older than what the account has, and be thrown away.
+		if (slot !== 'layout' && token === getAuthToken()) unsent = unsentLayout(body?.updatedAt);
 		if (body?.layoutJson) {
 			const parsed = JSON.parse(body.layoutJson) as unknown;
 			if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -105,12 +125,14 @@ async function mergeOnce(token: string, slot: string, value: unknown): Promise<b
 		return false;
 	}
 	container[slot] = value;
+	if (unsent) container.layout = JSON.parse(serializeLayoutState(unsent.state));
 	try {
 		const res = await fetch(layoutApiUrl(), {
 			method: 'PUT',
 			headers,
 			body: JSON.stringify({ layoutJson: JSON.stringify(container) })
 		});
+		if (res.ok) layoutArrived(container.layout, forWhom, began);
 		return res.ok;
 	} catch {
 		return false;
@@ -132,14 +154,15 @@ export async function loadLayoutState(): Promise<LayoutStateV1 | null> {
 	}
 
 	const server = await loadFromServer(token);
+	const unsent = server && unsentLayout(server.updatedAt);
+	if (unsent) {
+		sendSoon(token, unsent.state);
+		return unsent.state;
+	}
 	if (!server || server.layoutJson === null) {
 		return local?.state ?? null;
 	}
 
-	if (local?.unsent === whose() && inMilliseconds(server.updatedAt ?? 0) <= local.updatedAt) {
-		sendSoon(token, local.state, local.updatedAt);
-		return local.state;
-	}
 	if (server.updatedAt !== null) {
 		// Finding 25: never JSON.parse raw server layout outside a guard —
 		// deserializeLayoutState validates/migrates and falls back to default.
@@ -176,10 +199,20 @@ export function queuePersist(state: LayoutStateV1): void {
 	saveRemoteToStorage(state, updatedAt, token ? whose() : undefined);
 
 	// 2. API — debounced, fire-and-forget
-	if (token) sendSoon(token, state, updatedAt);
+	if (token) sendSoon(token, state);
 }
 
-function sendSoon(token: string, state: LayoutStateV1, updatedAt: number): void {
+/** This window has sent its panels, or tried to. What is unsent now is what it shows, and not left from another visit. */
+let tried = false;
+// Once the line is back they go by themselves. Anything else the account saves first would make them look out of date.
+connected.subscribe((on) => {
+	const token = on && tried ? getAuthToken() : null;
+	const unsent = token && unsentLayout(null);
+	if (token && unsent) sendSoon(token, unsent.state);
+});
+
+function sendSoon(token: string, state: LayoutStateV1): void {
+	tried = true;
 	if (apiSaveTimer) clearTimeout(apiSaveTimer);
 	apiSaveTimer = setTimeout(async () => {
 		// Serialize through the schema so the stored slot is always migrated/valid.
@@ -187,9 +220,6 @@ function sendSoon(token: string, state: LayoutStateV1, updatedAt: number): void 
 		// Finding 27: surface failed layout saves (local already persisted)
 		if (!ok) {
 			console.warn('[Docking] Layout save failed: HTTP error');
-		} else if (loadRemoteFromStorage()?.updatedAt === updatedAt) {
-			// Nothing was changed meanwhile, so the server has what stands here.
-			saveRemoteToStorage(state, updatedAt);
 		}
 	}, API_DEBOUNCE_MS);
 }
