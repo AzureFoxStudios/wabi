@@ -162,7 +162,9 @@ drawing, a zip. It takes two steps.
 | A Gallery, or the Gallery tab of a Project | `publish_gallery_file` |
 | A wiki page, a forum post, a review | `finish_file`; its answer has the line to put in the text, and the address for a review |
 
-- **The second tool asks the rules of its room.** A file gets to no place where the AI could not write at that moment.
+- **The second tool asks the rules of its room.** A file gets to no place where the AI could not write at that moment. Until
+  everything has said yes it stays where it waits: a message that is refused, by a word filter for example, leaves no file
+  behind that somebody could open.
 - **A Gallery takes what its page shows:** pictures, videos, 3D models (glb, gltf, obj, stl), PDF, Markdown and text. The file lands
   in the album the Gallery page itself would use. With `spoiler: true` it is covered from the start, as when a person uploads
   it as a spoiler; `list_gallery` says which ones are covered.
@@ -173,11 +175,11 @@ drawing, a zip. It takes two steps.
 - **How much:** `prepare_file` counts as one write toward the AI's own limit (usual 20 a minute for everybody who uses this AI),
   the second tool as writes in its room, as before. When a limit stops the second tool, nothing is lost: the same call works a
   minute later. For each member an AI may have 50 files or 10 GB that it brought and did not use yet. What nobody uses is
-  deleted a day later.
+  deleted a day later. An AI that is disconnected and comes back finds none of the files it had waiting.
 - **Older names still work.** A program that keeps the list of tools it once read can go on with `prepare_gallery_image`,
   `publish_gallery_image`, `prepare_chat_picture` and the `pictures` of `post_in_chat`.
 - Only an AI that Wabi itself connects has these tools, the separate helper of [the plugin](PROJECT_PLUGIN.md) has none of them.
-  An AI still sees only the names of files that other people post; it cannot open them.
+  An AI still sees only the names of files that other people post; it cannot open them, and a search gives it no address.
 - In the private chat with your own AI, its files come through also while bots are kept out of your other private chats: it
   is your AI, and you asked it. If that chat is encrypted, a file follows the same rule as the AI's text.
 

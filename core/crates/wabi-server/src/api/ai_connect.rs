@@ -650,10 +650,12 @@ async fn served_connection(state: &AppState, id: &str, headers: &HeaderMap) -> R
     Ok(live_connection(state, id).await?.filter(|connection| !asked_elsewhere(connection, headers)))
 }
 
-/// The person an AI works for in one call, and when they pressed Allow.
+/// The person an AI works for in one call, and where and when they pressed Allow.
 #[derive(Clone, Copy)]
 pub(super) struct Member {
     pub(super) id: i64,
+    /// `ai_connections::short_of` the connection.
+    connection: u64,
     approved_at: i64,
     /// The AI account, when it is their own.
     pub(super) keeps: Option<u64>,
@@ -662,7 +664,7 @@ pub(super) struct Member {
 impl Member {
     pub(super) fn of(connection: &Connection, session: &Session) -> Self {
         let keeps = (connection.reach == Reach::OwnAi).then_some(connection.bot_user_id);
-        Self { id: session.user_id, approved_at: session.approved_at, keeps }
+        Self { id: session.user_id, connection: crate::ai_connections::short_of(&connection.id), approved_at: session.approved_at, keeps }
     }
 
     pub(super) async fn is_allowed(&self, state: &AppState) -> bool {
@@ -672,7 +674,8 @@ impl Member {
     /// `require_allowed` by somebody who holds a lock that others wait for while they
     /// hold a sign-in. `None`: somebody is signing in or out, so this would wait.
     pub(super) async fn try_require_allowed(&self, state: &AppState) -> Option<Result<()>> {
-        let ended = state.revocations.try_read().ok()?.is_revoked("ai-session", self.id, self.approved_at);
+        let ended = !state.ai_connections.try_is_signed_in(self.connection, self.id, self.approved_at)?
+            || state.revocations.try_read().ok()?.is_revoked("ai-session", self.id, self.approved_at);
         Some(if !ended && self.stands(state).await { Ok(()) } else { Err(AppError::Unauthorized("This sign-in has ended".into())) })
     }
 
@@ -691,10 +694,11 @@ impl Member {
     }
 
     /// Asked once more after a call has waited for the membership gate: a ban,
-    /// or signing out everywhere, may have come meanwhile. Not to be called
-    /// while a bot credential is held: a sign-out takes the revocations first.
+    /// or signing out everywhere, may have come meanwhile, or the AI has another
+    /// address now. Not to be called while a bot credential is held: a sign-out
+    /// takes the revocations first.
     pub(super) async fn require_allowed(&self, state: &AppState) -> Result<()> {
-        if self.is_allowed(state).await {
+        if state.ai_connections.is_signed_in(self.connection, self.id, self.approved_at).await && self.is_allowed(state).await {
             Ok(())
         } else {
             Err(AppError::Unauthorized("This sign-in has ended".into()))

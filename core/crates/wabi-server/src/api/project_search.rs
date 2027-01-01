@@ -5,7 +5,7 @@
 //! open at that moment, and asks for each again before it answers. Private chats are
 //! never read, encrypted text is never matched, and an answer says when it stopped
 //! before the oldest messages.
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use axum::{
     extract::{Path, Query, State},
@@ -34,6 +34,8 @@ use crate::{
 const MOST_MESSAGES: usize = 40_000;
 const PAGE: usize = 500;
 const MOST_ROWS: usize = 100;
+/// How many rows a search holds while it reads on. Then only the best `MOST_ROWS` stay.
+const HELD_ROWS: usize = 1_000;
 const MOST_ROOMS: usize = 500;
 const SNIPPET: usize = 180;
 /// A search reads a lot at once; the rest of the server goes first.
@@ -125,9 +127,7 @@ struct Hit {
     at_micros: i64,
     #[serde(skip)]
     in_title: bool,
-    /// One bit for each word that was found here, and how many those are where that says something.
-    #[serde(skip)]
-    words: u16,
+    /// Where one word is enough: how many were found here.
     #[serde(skip_serializing_if = "Option::is_none")]
     words_found: Option<u32>,
 }
@@ -135,7 +135,10 @@ struct Hit {
 struct Hunt<'a> {
     words: Vec<String>,
     asked: &'a Asked,
+    /// The best so far, not in order.
     hits: Vec<Hit>,
+    /// For each room how many rows were found there in all, and one bit for each word that was in one.
+    found: HashMap<String, (usize, u16)>,
     messages_left: usize,
     /// Some messages were too old to be reached.
     stopped_early: bool,
@@ -159,7 +162,17 @@ struct Row<'a> {
     at: i64,
 }
 
-impl Hunt<'_> {
+impl<'a> Hunt<'a> {
+    fn new(words: Vec<String>, asked: &'a Asked, messages_left: usize) -> Self {
+        Self { words, asked, hits: vec![], found: HashMap::new(), messages_left, stopped_early: false }
+    }
+
+    /// The best rows in order, as many as an answer has.
+    fn keep_the_best(&mut self) {
+        self.hits.sort_by(|a, b| b.words_found.cmp(&a.words_found).then(b.in_title.cmp(&a.in_title)).then(b.at_micros.cmp(&a.at_micros)).then_with(|| a.id.cmp(&b.id)));
+        self.hits.truncate(MOST_ROWS);
+    }
+
     fn in_time(&self, at: i64) -> bool {
         self.asked.since_micros.is_none_or(|since| at >= since) && self.asked.until_micros.is_none_or(|until| at <= until)
     }
@@ -176,6 +189,12 @@ impl Hunt<'_> {
         if found == 0 || (!self.asked.any_word && found < self.words.len() as u32) {
             return None;
         }
+        let (rows, words) = self.found.entry(room.channel_id.clone()).or_default();
+        *rows += 1;
+        *words |= here;
+        if self.hits.len() >= HELD_ROWS {
+            self.keep_the_best();
+        }
         let shown = lower.iter().position(|text| self.words.iter().any(|word| text.contains(word))).or_else(|| texts.iter().position(|text| !text.trim().is_empty()));
         self.hits.push(Hit {
             kind: row.kind,
@@ -190,7 +209,6 @@ impl Hunt<'_> {
             author_user_id: row.author,
             at_micros: row.at,
             in_title: self.words.iter().all(|word| title.contains(word)),
-            words: here,
             words_found: self.asked.any_word.then_some(found),
         });
         self.hits.last_mut()
@@ -269,7 +287,7 @@ async fn opens(state: &AppState, auth: &AuthUser, member: Option<i64>, id: &str)
 /// `here` is the room that was asked about: if it closes meanwhile, that is the answer. Beside the
 /// rooms stands how many more there would have been.
 async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here: Option<&str>, (rooms, too_many): (&[Channel], usize), asked: &Asked, words: Vec<String>) -> Result<Value> {
-    let mut hunt = Hunt { words, asked, hits: vec![], messages_left: MOST_MESSAGES, stopped_early: false };
+    let mut hunt = Hunt::new(words, asked, MOST_MESSAGES);
     let mut open = vec![];
     let mut talks = vec![];
     for room in rooms {
@@ -285,7 +303,7 @@ async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here:
     }
     look_in_talk(state, &mut talks, &mut hunt).await?;
     // Before the gate: whoever changes the members of a room waits for it.
-    hunt.hits.sort_by(|a, b| b.words_found.cmp(&a.words_found).then(b.in_title.cmp(&a.in_title)).then(b.at_micros.cmp(&a.at_micros)).then_with(|| a.id.cmp(&b.id)));
+    hunt.keep_the_best();
     // Reading took a while. A room that closed meanwhile gives nothing.
     let _membership = state.membership_gate.read().await;
     let _authorization = auth.admit_current(state).await?;
@@ -298,12 +316,14 @@ async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here:
     if let Some(here) = here.filter(|here| !still.contains(here)) {
         opens(state, auth, member, here).await?;
     }
-    let Hunt { words, mut hits, messages_left, stopped_early, .. } = hunt;
+    let Hunt { words, mut hits, found, messages_left, stopped_early, .. } = hunt;
     hits.retain(|hit| still.contains(hit.room_id.as_str()));
-    let anywhere = hits.iter().fold(0, |all, hit| all | hit.words);
+    let (total, anywhere) = found.iter().filter(|(room, _)| still.contains(room.as_str())).fold((0, 0), |(all, any), (_, (rows, words))| (all + rows, any | words));
     let nowhere: Vec<_> = words.iter().enumerate().filter(|(at, _)| anywhere & (1 << at) == 0).map(|(_, word)| word).collect();
-    let total = hits.len();
-    hits.truncate(MOST_ROWS);
+    // An AI hears the name of a file. It opens none that somebody posted, so it gets no address either.
+    if auth.is_bot {
+        hits.iter_mut().for_each(|hit| hit.link = None);
+    }
     if auth.is_guest {
         crate::socketio::name_authors_for_guest(state, auth.user_id, hits.iter().filter_map(|hit| hit.author_user_id.map(|id| id as i64))).await;
     }
@@ -480,13 +500,38 @@ mod tests {
         let asked = Asked::of_tool(&json!({"query": "beans"}), false).unwrap();
         // 13 for each at first. Of the ten that the quiet one did not need, five go to each of the others.
         for (messages_left, read, stopped_early) in [(40, [18, 3, 18], true), (63, [30, 3, 30], false), (2, [0, 0, 0], true)] {
-            let mut hunt = Hunt { words: asked.words().unwrap(), asked: &asked, hits: vec![], messages_left, stopped_early: false };
+            let mut hunt = Hunt::new(asked.words().unwrap(), &asked, messages_left);
             let mut talks: Vec<_> = rooms.iter().map(|room| Talk { room, cutoff: None, before: None, read: false }).collect();
             look_in_talk(&state, &mut talks, &mut hunt).await.unwrap();
             let of = |room: &Channel| hunt.hits.iter().filter(|hit| hit.room_id == room.channel_id).count();
             assert_eq!(([of(&rooms[0]), of(&rooms[1]), of(&rooms[2])], hunt.stopped_early), (read, stopped_early), "{messages_left}");
             assert!(read[0] == 0 || hunt.hits.iter().any(|hit| hit.snippet == "beans 29"), "the newest come first");
         }
+    }
+
+    #[tokio::test]
+    async fn a_word_that_is_everywhere_does_not_fill_the_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::api::blobs::tests::blob_test_state(&dir).await;
+        let mut rooms = vec![];
+        for name in ["first", "second"] {
+            let room = state.wdb.create_channel(name, ChannelKind::Text, 1, false).await.unwrap();
+            rooms.push(state.wdb.get_channel(&room).await.unwrap().unwrap());
+        }
+        let asked = Asked { any_word: true, ..Asked::of_tool(&json!({"query": "beans soup oats"}), false).unwrap() };
+        let mut hunt = Hunt::new(asked.words().unwrap(), &asked, 0);
+        for at in 0..5_000 {
+            // The best two are among the first, which are the oldest.
+            let text = match at { 7 | 8 => "beans and soup", _ if at % 2 == 0 => "beans", _ => "soup" };
+            let id = at.to_string();
+            let hit = hunt.look(&rooms[usize::from(at >= 4_000)], Row { kind: Kind::Message, id: &id, title: "", author: None, at }, &[text]).unwrap();
+            assert_eq!(hit.id, id, "what comes back is this row");
+            assert!(hunt.hits.len() <= HELD_ROWS);
+        }
+        hunt.keep_the_best();
+        let ids: Vec<_> = hunt.hits.iter().map(|hit| hit.id.as_str()).collect();
+        assert_eq!((ids.len(), &ids[..4]), (MOST_ROWS, &["8", "7", "4999", "4998"][..]));
+        assert_eq!([&rooms[0], &rooms[1]].map(|room| hunt.found[&room.channel_id]), [(4_000, 0b011), (1_000, 0b011)]);
     }
 
     #[test]

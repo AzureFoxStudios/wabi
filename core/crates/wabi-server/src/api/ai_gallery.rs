@@ -63,7 +63,7 @@ pub(super) async fn call(
         ).await;
     }
     // Before the key, as in `bots::store_bot_post`: whoever waits for a file never holds one.
-    let held = upload::hold_prepared(&state, &bot, member.id, &channel, upload::UsedFor::Gallery, &ids).await?;
+    let held = upload::hold_prepared(&state, &bot, member.id, &channel, &ids).await?;
     if !held.names().all(is_shown) {
         return Err(AppError::BadRequest(NOT_SHOWN.into()));
     }
@@ -71,10 +71,9 @@ pub(super) async fn call(
     let operation_state = state.clone();
     credential.run(&state, async move {
         let _membership = membership;
-        let files = held.finish(&operation_state, &bot).await?;
-        let file = files.into_iter().next().ok_or_else(|| AppError::Internal("a finished file is missing".into()))?;
+        let file = held.records().into_iter().next().ok_or_else(|| AppError::Internal("a held file is missing".into()))?;
         let item = albums::publish_gallery_file(
-            &operation_state, &bot, &channel,
+            &operation_state, &bot, &channel, &held,
             albums::AddItemPayload {
                 attachment_mime: Some(ai_files::mime_of(&file.file_name)),
                 attachment_url: file.file_url,

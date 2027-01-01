@@ -12,7 +12,7 @@
 //! was in it, at once: an AI is not a person with a copy to keep
 //! (`crate::conversation_erase`).
 
-use super::{ai_connect::{bot_works, Member}, bots, e2ee, messages};
+use super::{ai_connect::{bot_works, Member}, ai_files, bots, e2ee, messages, upload};
 use crate::{
     ai_connections::Reach,
     auth_extractor::AuthUser,
@@ -115,6 +115,9 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
 /// `args` are those of `message_my_person`.
 pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, args: &Value) -> Result<Value> {
     let chat = chat_id(member.id, bot.user_id);
+    // What takes long about large files, before the lock below, on which the messages of all AIs
+    // wait. What is wrong with one is said by `post_as_bot`, which asks again.
+    let _ = upload::seal_prepared(&state, &bot, member.id, &ai_files::named(args)).await;
     open(&state, &bot, member, &chat).await?;
     if e2ee::room_blocks_server_content(&state.config.data_dir, &chat)? {
         return Err(AppError::BadRequest(ENCRYPTED.into()));

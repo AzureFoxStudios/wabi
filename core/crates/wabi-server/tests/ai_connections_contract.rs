@@ -953,6 +953,13 @@ impl World {
     async fn move_to(&self, id: &str, origin: &str) -> (StatusCode, Value) {
         self.proven(Method::POST, &format!("/api/ai-connections/{id}/move"), json!({"origin": origin})).await
     }
+    /// What moving does to the sign-ins, for a test that holds the gate the owner would wait for.
+    async fn moved_by_hand(&self, id: &str) {
+        let list = &self.state.ai_connections;
+        let old = list.connection(id).await.unwrap();
+        let new = wabi_server::ai_connections::Connection { id: wabi_server::ai_connections::AiConnections::new_id(), origin: NEW.into(), ..old };
+        assert!(list.replace(id, new).await.unwrap());
+    }
 }
 
 #[tokio::test]
@@ -1170,6 +1177,29 @@ async fn a_whole_server_ai_searches_all_its_rooms_at_once_and_no_other() {
     w.room_access(r.bot, &r.forum, false).await;
     let found = everywhere().await.to_string();
     assert!(found.contains("Plant beans") && !found.contains("Beans at eight") && !found.contains("Bean soup"), "{found}");
+}
+
+/// It hears that there is a file and what it is called. Opening one is for people.
+#[tokio::test]
+async fn a_search_gives_an_ai_no_address_of_a_file() {
+    let r = rooms().await;
+    let room = gallery(&r).await;
+    let picture = r.ready("beans.png", PNG).await;
+    r.tool("publish_gallery_file", publish(&room, &picture)).await;
+    for (room, name) in [(&r.chat, "bean plan.pdf"), (&r.w.project, "bean list.pdf")] {
+        let file = wabidb::projections::messages::FileAttachmentRecord { file_url: format!("/uploads/{name}"), file_name: name.into(), file_size: 4 };
+        r.w.state.wdb.send_message(room, r.w.member, "Look", false, &[file]).await.unwrap();
+    }
+    let found = r.tool("search", json!({"query": "bean", "kind": "file"})).await;
+    let mut names: Vec<_> = found["items"].as_array().unwrap().iter().map(|hit| hit["title"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["bean list.pdf", "bean plan.pdf", "beans.png"], "{found}");
+    assert!(!found.to_string().contains("/uploads/"), "{found}");
+    let here = r.tool("search", json!({"query": "bean", "kind": "file", "roomId": r.w.project})).await;
+    assert!(here["total"] == 1 && !here.to_string().contains("/uploads/"), "{here}");
+    let member = token(&r.w.state, r.w.member, false, false);
+    let for_people = r.w.json(Method::GET, &format!("/api/projects/{}/search?q=bean&kind=file&everywhere=true", r.w.project), &member, json!(null)).await.1;
+    assert_eq!((&for_people["total"], for_people.to_string().matches("/uploads/").count()), (&json!(3), 3), "{for_people}");
 }
 
 #[tokio::test]
@@ -1414,6 +1444,12 @@ async fn a_room_called_all_is_a_room() {
         w.room_access(r.bot, &room, true).await;
     }
     assert!(r.denies("say", post).await.starts_with("Nothing was written. In \"All\" you may only answer"));
+    // A name that is no project open to the AI changes no card of another one. It may have been one a moment ago.
+    for named in ["All", "none", "Pond"] {
+        let said = r.denies("set_status", json!({"project": named, "card": "Plant beans", "status": "done"})).await;
+        assert!(said.ends_with("There are: \"Garden club\", \"everyone\"."), "{named}: {said}");
+    }
+    assert!(r.says("cards", json!({"card": "Plant beans"})).await.contains("to do"), "nobody touched it");
     assert!(r.says("new_card", json!({"project": "Everyone", "title": "Paint the gate"})).await.starts_with("Made the card \"Paint the gate\" in \"everyone\"."));
     let there = r.says("cards", json!({"project": "everyone"})).await;
     assert!(there.contains("Paint the gate") && !there.contains("Plant beans"), "{there}");
@@ -1983,7 +2019,7 @@ async fn an_ai_works_once_its_member_has_accepted_the_rules() {
 #[tokio::test]
 async fn a_waiting_call_does_not_outlive_its_members_access() {
     use std::time::Duration;
-    for ending in ["ban", "sign out everywhere", "delete", "leaves", "invite removed", "bot out of room"] {
+    for ending in ["ban", "sign out everywhere", "delete", "leaves", "invite removed", "another address", "bot out of room"] {
         let r = rooms().await;
         let w = &r.w;
         let project = w.connection().await;
@@ -2019,6 +2055,7 @@ async fn a_waiting_call_does_not_outlive_its_members_access() {
                 w.state.bot_registry.disable(bot).await.unwrap();
                 w.state.ai_connections.remove(id).await.unwrap();
             },
+            "another address" => for id in [&r.id, &project] { w.moved_by_hand(id).await; },
             _ => for (room, bot) in [(&r.chat, r.bot), (&w.project, r.bot), (&w.project, project_bot)] { w.state.wdb.remove_channel_member(room, bot).await.unwrap(); },
         }
         drop(held);
@@ -2035,7 +2072,7 @@ async fn a_waiting_call_does_not_outlive_its_members_access() {
 #[tokio::test]
 async fn an_answer_waiting_for_its_turn_does_not_outlive_its_members_access() {
     use std::time::Duration;
-    for ending in ["timeout", "ban from the room", "ban", "sign out everywhere", "leaves", "bot muted"] {
+    for ending in ["timeout", "ban from the room", "ban", "sign out everywhere", "another address", "leaves", "bot muted"] {
         let r = rooms().await;
         let w = &r.w;
         let held = wabi_server::channel_access::publication_gate(&w.state, &r.chat).lock().await;
@@ -2050,6 +2087,7 @@ async fn an_answer_waiting_for_its_turn_does_not_outlive_its_members_access() {
             "ban from the room" => list.restrict_channel_by_rule(&r.chat, member, "out", None).await.unwrap(),
             "ban" => list.add_user(member, "out", None).await.unwrap(),
             "sign out everywhere" => w.state.revoke_user(member).await.unwrap(),
+            "another address" => w.moved_by_hand(&r.id).await,
             "leaves" => { w.state.wdb.remove_channel_member(&r.chat, w.member).await.unwrap(); }
             _ => { w.state.wdb.mute_user(&r.chat, w.owner, r.bot, i64::MAX).await.unwrap(); }
         }
@@ -2733,8 +2771,8 @@ async fn what_does_not_belong_in_a_gallery_stays_out() {
     r.tool("publish_gallery_file", publish(&room, &receipt)).await;
 }
 
-/// The write limit of the room holds for pictures. A picture it stops is not lost: the
-/// same call works a minute later, and the Gallery names the AI that added it.
+/// The write limit of the room holds for pictures. A picture it stops is not lost, and not stored
+/// either: the same call works a minute later, and the Gallery names the AI that added it.
 #[tokio::test]
 async fn a_picture_that_meets_the_write_limit_goes_in_a_minute_later() {
     let r = rooms().await;
@@ -2754,14 +2792,39 @@ async fn a_picture_that_meets_the_write_limit_goes_in_a_minute_later() {
     for _ in 0..2 {
         assert!(r.refused("publish_gallery_file", &publish(&room, &receipt)).await.contains("write limit in this room"));
     }
-    // By now it is kept with this room, and stays there.
+    assert_eq!(r.uploads(), 0);
     limit(2).await;
-    assert!(r.refused("publish_gallery_file", &publish(&other, &receipt)).await.contains("belongs to another room"));
-    assert!(r.refused("finish_file", &json!({"roomId": r.w.project, "uploadId": receipt["uploadId"]})).await.contains("belongs to another room"));
     let done = r.tool("publish_gallery_file", publish(&room, &receipt)).await;
     let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
     assert_eq!((&listed["total"], &listed["items"][0]["addedBy"]), (&json!(1), &json!(r.bot)), "{listed}");
-    assert_eq!(r.tool("list_gallery", json!({"roomId": other})).await["total"], 0);
+
+    // A file for a page counts in its room too. One that was stopped can still go anywhere.
+    limit(2).await;
+    let (one, two) = (r.ready("one.png", PNG).await, r.ready("two.png", PNG).await);
+    limit(1).await;
+    let finish = |file: &Value| json!({"roomId": r.w.project, "uploadId": file["uploadId"]});
+    r.tool("finish_file", finish(&one)).await;
+    assert!(r.refused("finish_file", &finish(&two)).await.contains("write limit in this room"));
+    assert_eq!(r.uploads(), 2);
+    limit(2).await;
+    r.tool("publish_gallery_file", publish(&other, &two)).await;
+    assert_eq!((r.tool("list_gallery", json!({"roomId": other})).await["total"].clone(), r.uploads()), (json!(1), 3));
+}
+
+/// Its bytes did not get to their place. By then the file is on record in this room, so it stays
+/// here, and the same call goes on.
+#[tokio::test]
+async fn a_file_that_could_not_be_moved_goes_on_in_its_room() {
+    let r = rooms().await;
+    let room = gallery(&r).await;
+    let receipt = r.ready("beans.png", PNG).await;
+    let place = Path::new(&r.w.state.config.uploads_dir).join(format!("{}.png", receipt["uploadId"].as_str().unwrap()));
+    std::fs::create_dir_all(place.join("in the way")).unwrap();
+    r.refused("publish_gallery_file", &publish(&room, &receipt)).await;
+    assert!(r.refused("finish_file", &json!({"roomId": r.w.project, "uploadId": receipt["uploadId"]})).await.contains("belongs to another room"));
+    std::fs::remove_dir_all(&place).unwrap();
+    let done = r.tool("publish_gallery_file", publish(&room, &receipt)).await;
+    assert_eq!((&done["item"]["fileName"], std::fs::read(&place).unwrap()), (&json!("beans.png"), PNG.to_vec()), "{done}");
 }
 
 #[tokio::test]
@@ -3058,6 +3121,47 @@ async fn only_the_ais_own_finished_pictures_go_in_a_post() {
     assert!(n.refused("publish_gallery_file", publish(&album, &good)).await.contains("not found"), "and nowhere else");
 }
 
+/// What says no to a message says no to its files. They are not kept with the others, where whoever
+/// has the address can open one: they wait for the next message, which may be in another room.
+#[tokio::test]
+async fn a_refused_message_leaves_no_file_behind() {
+    let r = rooms().await;
+    let w = &r.w;
+    let owner = token(&w.state, w.owner, false, false);
+    let rule = json!({"id": "r1", "enabled": true, "name": "No turnips", "pattern": "turnip", "match": "contains", "caseSensitive": false, "action": "delete"});
+    assert_eq!(w.json(Method::PUT, "/api/server-center/safety", &owner, json!({"enabled": true, "rules": [rule]})).await.0, StatusCode::OK);
+    let file = r.ready("soup.zip", b"PK").await;
+    let say = |text: &str| json!({"roomId": r.chat, "messageId": r.called, "text": text, "files": [file["uploadId"]]});
+    assert!(r.refused("reply_in_chat", &say("Turnip soup")).await.contains("No turnips"));
+    // As much as an account may write in an hour.
+    w.state.message_budget.write_for_tests(r.bot, 50 * 1024 * 1024);
+    for (tool, args) in [("reply_in_chat", say("Bean soup")), ("message_my_person", json!({"text": "Bean soup", "files": [file["uploadId"]]}))] {
+        assert!(r.refused(tool, &args).await.contains("an hour"), "{tool}");
+    }
+    assert_eq!((r.uploads(), w.state.upload_registry.list().await.len()), (0, 0));
+    w.state.message_budget.pass_an_hour_for_tests();
+    r.tool("finish_file", json!({"roomId": w.project, "uploadId": file["uploadId"]})).await;
+    assert_eq!(r.uploads(), 1);
+}
+
+/// What takes long about a file happens before the lock on which the private messages of all AIs wait.
+#[tokio::test]
+async fn a_large_private_file_keeps_no_other_message_waiting() {
+    use std::time::Duration;
+    let r = rooms().await;
+    let file = r.ready("film.mp4", b"film").await;
+    // As if it were being read.
+    let gate = r.w.state.upload_state.sessions.read().await[file["uploadId"].as_str().unwrap()].write_gate.clone();
+    let reading = gate.lock().await;
+    let first = r.tool("message_my_person", json!({"text": "The film", "files": [file["uploadId"]]}));
+    tokio::pin!(first);
+    assert!(tokio::time::timeout(Duration::from_millis(400), first.as_mut()).await.is_err(), "the file was not waited for");
+    tokio::time::timeout(Duration::from_secs(20), r.tool("message_my_person", json!({"text": "Only words"}))).await.expect("words wait for a film");
+    drop(reading);
+    first.await;
+    assert_eq!(r.uploads(), 1);
+}
+
 /// A post that a rule stops leaves its pictures for the next try, and two posts at once
 /// do not both get them.
 #[tokio::test]
@@ -3077,7 +3181,7 @@ async fn a_refused_post_can_be_tried_again_and_one_of_two_gets_the_picture() {
     assert!(n.refused("post_in_chat", n.post("New", &[&shot])).await.contains("Bots are paused"));
     n.r.w.pause(false).await;
 
-    // The write limit, met only after the picture was moved to its place.
+    // The write limit.
     let limit = async |writes: u32| {
         let body = json!({"forumWaitAfter": 10, "writesPerMinutePerRoom": writes});
         assert_eq!(n.r.w.json(Method::POST, "/api/admin/policies/bot_surface_limits", &owner, body).await.0, StatusCode::OK);
@@ -3085,7 +3189,7 @@ async fn a_refused_post_can_be_tried_again_and_one_of_two_gets_the_picture() {
     limit(1).await;
     n.tool("post_in_chat", n.post("Words", &[])).await;
     assert!(n.refused("post_in_chat", n.post("New", &[&shot])).await.contains("write limit in this room"));
-    assert_eq!((n.seen_by_member().await.len(), n.uploads()), (1, 1));
+    assert_eq!((n.seen_by_member().await.len(), n.uploads()), (1, 0));
     limit(20).await;
     n.r.w.state.bot_write_budget.pass_a_minute_for_tests();
 
@@ -3098,9 +3202,9 @@ async fn a_refused_post_can_be_tried_again_and_one_of_two_gets_the_picture() {
     assert_eq!((seen.len(), seen[1]["files"].as_array().unwrap().len(), n.uploads()), (2, 1, 1), "{seen:?}");
 }
 
-/// A room change and a key change queue for locks that every post takes, and whoever asks
-/// after them waits behind them. A post that asked twice for one lock, or two posts that
-/// waited for each other's pictures, would never end.
+/// A room change, a key change and a change of what a room keeps queue for locks that every post
+/// takes, and whoever asks after them waits behind them. A post that asked twice for one lock, or
+/// two posts that waited for each other's pictures, would never end.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn posts_with_pictures_end_while_rooms_and_keys_change() {
     let n = news().await;
@@ -3117,6 +3221,10 @@ async fn posts_with_pictures_end_while_rooms_and_keys_change() {
         let state = state.clone();
         // No bot has this number: the writer is taken and nothing changes.
         async move { loop { assert!(state.bot_registry.rotate(4_000_000).await.unwrap().is_none()); pause().await; } }
+    });
+    let rules_change = tokio::spawn({
+        let state = state.clone();
+        async move { loop { drop(state.retention_policy_lock.write().await); pause().await; } }
     });
     let posts = async {
         // More rounds meet the limit on requests from one address.
@@ -3135,6 +3243,10 @@ async fn posts_with_pictures_end_while_rooms_and_keys_change() {
                 if posted == 1 { break; }
             }
             state.bot_write_budget.pass_a_minute_for_tests();
+            // A private chat has rules of its own, which are asked under the same locks.
+            let own = n.ready("own.png").await;
+            n.tool("message_my_person", json!({"text": "For you", "files": [own["uploadId"]]})).await;
+            state.bot_write_budget.pass_a_minute_for_tests();
         }
         // The same file for a post and for a Gallery, which hold the key at different moments.
         for _ in 0..5 {
@@ -3150,10 +3262,11 @@ async fn posts_with_pictures_end_while_rooms_and_keys_change() {
         }
     };
     let ended = tokio::time::timeout(std::time::Duration::from_secs(60), posts).await;
-    // Both were still at it, so every post met them.
-    assert!(!rooms_change.is_finished() && !keys_change.is_finished());
-    rooms_change.abort();
-    keys_change.abort();
+    // All three were still at it, so every post met them.
+    for change in [rooms_change, keys_change, rules_change] {
+        assert!(!change.is_finished());
+        change.abort();
+    }
     ended.expect("a post waits for ever");
     let seen = n.seen_by_member().await;
     let pairs: Vec<_> = seen.iter().filter(|post| post["content"] != "Shared").collect();
@@ -3592,6 +3705,12 @@ async fn the_table_says_which_ais_there_are_and_whose() {
 #[tokio::test]
 async fn a_disconnected_ai_is_gone_and_comes_back_under_its_name_with_nothing_it_had() {
     let r = rooms().await;
+    let file = r.ready("beans.png", PNG).await;
+    let large = json!({"fileName": "film.mp4", "fileSize": 1_073_741_824_u64});
+    for _ in 0..9 {
+        r.tool("prepare_file", large.clone()).await;
+    }
+    assert!(r.refused("prepare_file", &large).await.contains("waiting to be used"));
     let post = r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"})).await;
     r.w.rights(r.bot, &r.chat, "unasked").await;
     r.w.rights(r.bot, &r.forum, "read").await;
@@ -3625,6 +3744,10 @@ async fn a_disconnected_ai_is_gone_and_comes_back_under_its_name_with_nothing_it
     }
     r.w.tool(&id, access, "create_thread", json!({"roomId": r.forum, "title": "Back", "body": "Hello"})).await;
     assert!(!r.w.state.bot_policy.allows_unprompted(bot, &r.chat).await);
+    // Nor are the files there that it had waiting.
+    let said = r.w.refused(&id, access, "finish_file", json!({"roomId": r.forum, "uploadId": file["uploadId"]})).await;
+    assert!(said.contains("not found"), "{said}");
+    r.w.tool(&id, access, "prepare_file", large).await;
 }
 
 /// The name of an AI that is gone goes only to the owner's next AI, never to one that a

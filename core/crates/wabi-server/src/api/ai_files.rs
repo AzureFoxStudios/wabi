@@ -51,15 +51,17 @@ pub(super) fn as_now<'a>(name: &'a str, args: &mut Value) -> &'a str {
     match name {
         "prepare_gallery_image" | "prepare_chat_picture" => {
             given.remove("roomId");
-            let ending = match given.remove("mimeType").as_ref().and_then(Value::as_str) {
+            let kind = given.remove("mimeType");
+            let ending = match kind.as_ref().and_then(Value::as_str) {
                 Some("image/png") => ".png",
                 Some("image/jpeg") => ".jpg",
                 Some("image/gif") => ".gif",
                 Some("image/webp") => ".webp",
                 _ => "",
             };
+            // The kind was what counted then: a JPEG could be called photo.png, or just photo.
             if let Some(Value::String(name)) = given.get_mut("fileName") {
-                if std::path::Path::new(name.as_str()).extension().is_none() {
+                if kind.is_some_and(|kind| kind != mime_of(name).as_str()) {
                     name.push_str(ending);
                 }
             }
@@ -124,6 +126,14 @@ pub(super) async fn prepare(state: Arc<AppState>, bot: AuthUser, member: Member,
     }
 }
 
+/// A command for a Unix shell that sends the file FILE in parts. It ends with an error when one does
+/// not arrive, and leaves the shell it runs in as it is.
+fn in_parts(put: &str, url: &str, size: u64, part: u64) -> String {
+    // `tail` begins to count at 1. It stops with an error when `head` has enough, which some shells
+    // are set to take for a failure of the whole line.
+    format!("(at=0; while [ $at -lt {size} ]; do (tail -c +$((at+1)) FILE || :) | head -c {part} | {put} @- \"{url}$at\" || exit 1; at=$((at+{part})); done)")
+}
+
 /// What the AI needs to send the bytes itself.
 fn receipt(prepared: upload::InitUploadResponse, size: u64, origin: &str) -> Result<Value> {
     let mut receipt = serde_json::to_value(prepared).map_err(|error| AppError::Internal(error.to_string()))?;
@@ -136,8 +146,7 @@ fn receipt(prepared: upload::InitUploadResponse, size: u64, origin: &str) -> Res
     receipt["send"] = json!(if size <= part {
         format!("{put} @FILE '{url}0'")
     } else {
-        // `tail` begins to count at 1.
-        format!("at=0; while [ $at -lt {size} ]; do tail -c +$((at+1)) FILE | head -c {part} | {put} @- \"{url}$at\" || break; at=$((at+{part})); done")
+        in_parts(&put, &url, size, part)
     });
     if size > part {
         receipt["ifItStops"] = json!("Run it again, beginning with at= the last uploadedBytes you were told. If more than that has arrived, the answer says so: go on from there.");
@@ -158,14 +167,16 @@ pub(super) async fn finish(state: Arc<AppState>, bot: AuthUser, member: Member, 
         channel_access::require_participation(&state, member.id, &channel).await?;
     }
     // Before the key, as in `bots::store_bot_post`: whoever waits for a file never holds one.
-    let held = upload::hold_prepared(&state, &bot, member.id, &channel, upload::UsedFor::Page, &ids).await?;
+    let held = upload::hold_prepared(&state, &bot, member.id, &channel, &ids).await?;
     let credential = bot.admit_current(&state).await?;
     let operation_state = state.clone();
     credential.run(&state, async move {
         let _membership = membership;
-        let files = held.finish(&operation_state, &bot).await?;
+        let file = held.records().into_iter().next().ok_or_else(|| AppError::Internal("a held file is missing".into()))?;
+        upload::admit_upload(&operation_state, &bot, &channel, false, &file.file_name, &mime_of(&file.file_name)).await?;
+        crate::bot_surface_limits::admit_write(&operation_state, &bot, &channel).await?;
+        held.finish(&operation_state).await?;
         held.forget(&operation_state).await;
-        let file = files.first().ok_or_else(|| AppError::Internal("a finished file is missing".into()))?;
         // A name ends at the first bracket in such a line.
         let label = file.file_name.replace(['[', ']'], " ");
         let shown = if mime_of(&file.file_name).starts_with("image/") { "!" } else { "" };
@@ -174,4 +185,47 @@ pub(super) async fn finish(state: Arc<AppState>, bot: AuthUser, member: Member, 
             "markdown": format!("{shown}[{}]({})", label.trim(), file.file_url),
         }))
     }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_picture_tool_goes_by_the_kind_and_not_by_the_name() {
+        for (name, kind, now) in [
+            ("photo.png", "image/png", "photo.png"), ("photo.jpeg", "image/jpeg", "photo.jpeg"), ("photo", "image/webp", "photo.webp"),
+            ("photo.png", "image/jpeg", "photo.png.jpg"), ("Screenshot 1.2", "image/png", "Screenshot 1.2.png"), ("notes.txt", "text/plain", "notes.txt"),
+        ] {
+            let mut args = json!({"roomId": "ch_1", "fileName": name, "fileSize": 9, "mimeType": kind});
+            assert_eq!(as_now("prepare_gallery_image", &mut args), PREPARE);
+            assert_eq!(args, json!({"fileName": now, "fileSize": 9}), "{name} {kind}");
+        }
+    }
+
+    /// As an AI's shell runs it, also one that stops at the first thing that goes wrong.
+    #[cfg(unix)]
+    #[test]
+    fn a_large_file_goes_in_parts_from_any_shell() {
+        let bytes: Vec<u8> = (0..300_000_u32).map(|at| (at % 251) as u8).collect();
+        for (set, broken) in [("", 0), ("set -eo pipefail; ", 0), ("", 2), ("set -eo pipefail; ", 2)] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("snow globe.glb"), &bytes).unwrap();
+            // Takes what it is given, writes down where it should go, and does not always succeed.
+            let curl = format!("curl() {{ cat >> arrived; echo \"${{@: -1}}\" >> asked; [ $(wc -l < asked) -ne {broken} ]; }}; ");
+            let send = in_parts("curl --data-binary", "https://wabi.example/?offset=", bytes.len() as u64, 100_000).replace("FILE", "'snow globe.glb'");
+            let run = std::process::Command::new("bash").current_dir(dir.path()).args(["-c", &format!("{set}{curl}{send}; echo \"ended with $?\"")]).output().unwrap();
+            let said = String::from_utf8_lossy(&run.stdout).into_owned();
+            let (arrived, asked) = (std::fs::read(dir.path().join("arrived")).unwrap(), std::fs::read_to_string(dir.path().join("asked")).unwrap());
+            let parts = if broken == 0 { 3 } else { broken };
+            assert_eq!(asked.lines().collect::<Vec<_>>(), (0..parts).map(|at| format!("https://wabi.example/?offset={}", at * 100_000)).collect::<Vec<_>>(), "{set}");
+            assert!(arrived == bytes[..parts * 100_000], "{set}: {} bytes", arrived.len());
+            // `set -e` ends a shell at the first error, so there it says nothing any more.
+            match (broken, set) {
+                (0, _) => assert!(run.status.success() && said == "ended with 0\n", "{said}"),
+                (_, "") => assert_eq!(said, "ended with 1\n"),
+                _ => assert!(!run.status.success() && said.is_empty(), "{said}"),
+            }
+        }
+    }
 }

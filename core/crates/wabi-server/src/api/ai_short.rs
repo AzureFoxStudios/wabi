@@ -354,15 +354,16 @@ impl Desk<'_> {
 
     async fn decisions(&self, args: &Value) -> Said {
         let projects = self.projects(args)?;
-        let mut rows = vec![];
+        let (mut rows, mut more) = (vec![], 0);
         for project in &projects {
-            rows.extend(self.made_decisions(project).await?.into_iter().map(|made| (made, (projects.len() > 1).then(|| name(project)))));
+            let made = self.made_decisions(project).await?;
+            let fit = made.len().min(LINES - rows.len());
+            more += made.len() - fit;
+            rows.extend(made.into_iter().take(fit).map(|made| (made, (projects.len() > 1).then(|| name(project)))));
         }
         if rows.is_empty() {
             return Ok("Nothing was decided or suggested here yet. That is the whole answer.".into());
         }
-        let more = rows.len().saturating_sub(LINES);
-        rows.truncate(LINES);
         let end = if more > 0 { format!("And {more} older ones; look_up finds words in them.") } else { "These are all the decisions. What is not here was not decided.".into() };
         let lines: Vec<_> = rows.iter().map(|(made, project)| format!("- {}", decision_line(made, *project))).collect();
         Ok(format!("{}\n{end} {TRUST}", lines.join("\n")))
@@ -439,7 +440,12 @@ impl Desk<'_> {
     }
 
     async fn set_status(&self, args: &Value) -> Said {
-        let projects = self.projects(args)?;
+        // Whatever was given for it has to be a project. It may be called "All" and be closed to this
+        // AI by now, and then this would change the card of another one.
+        let projects = match given(args, &PLACE) {
+            Some(_) => vec![self.place(args, "project", is_project, true)?],
+            None => self.projects(args)?,
+        };
         let title = given(args, &["card", "title", "name"]).ok_or("Which card? Give its title.")?;
         let asked = given(args, &["status"]).ok_or("Which status? There are: ideas, todo, in_progress, done.")?;
         let wanted = status(&asked)?.ok_or("Which status? There are: ideas, todo, in_progress, done.")?;

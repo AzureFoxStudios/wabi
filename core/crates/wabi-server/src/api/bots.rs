@@ -48,7 +48,6 @@ use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
 use crate::state::{AiTalkPolicy, AppState};
 use wabidb::engine::wabi_store::WabiStore;
-use wabidb::projections::messages::FileAttachmentRecord;
 
 /// The bot account every server made for itself at its first start until December 2026.
 /// Nothing used it, so a new server starts without one. Servers from before keep theirs,
@@ -841,17 +840,20 @@ async fn store_bot_post(
     // Reuse the same WDB write path as REST /api/messages.
     let answer = Answer { channel_id: &req.channel_id, reply_to: req.reply_to.as_deref(), text: Some(&req.content) };
     let admitted = async {
-        // Before the post's own locks, because it moves files.
-        let files = finish_files(&state, &auth, answer, member, &req.prepared_files, sealed).await?;
+        // Before the post's own locks: whoever waits for a file holds none of them.
+        let held_files = hold_files(&state, &auth, answer, member, &req.prepared_files, sealed).await?;
         let admitted = authorize_bot_post(&state, &auth, answer, member).await?;
+        crate::writing_limits::admit_message(&state, auth.user_id, req.content.len()).await?;
+        // After everything that says no to the message itself, or the file of a refused one would
+        // stay where files are served from. Before the turn, which the room's other messages wait for.
+        held_files.finish(&state).await?;
         // Held until the people in the room have been told, as a person's message
         // does: a DM deleted at this moment is deleted after they were, not between.
         let turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         require_still_welcome(&state, &auth, &req.channel_id, member).await?;
-        crate::writing_limits::admit_message(&state, auth.user_id, req.content.len()).await?;
-        Ok::<_, AppError>((admitted, turn, files))
+        Ok::<_, AppError>((admitted, turn, held_files))
     };
-    let (Admitted { credential, retention: retention_guard, place, flag }, turn, (held_files, files)) = match admitted.await {
+    let (Admitted { credential, retention: retention_guard, place, flag }, turn, held_files) = match admitted.await {
         Ok(admitted) => admitted,
         Err(error) => {
             drop(membership);
@@ -867,6 +869,7 @@ async fn store_bot_post(
             return Err(error);
         }
     };
+    let files = held_files.records();
     let created_at_micros = state.wdb.now_in(&req.channel_id);
 
     let channel_force_spoiler = state
@@ -977,27 +980,30 @@ async fn store_bot_post(
     }))
 }
 
-/// The files of a post, moved to where the room's files are. The post is asked about
-/// first, all but its text. Hold what comes back until the message is stored: another
-/// post with the same files waits for it, and then finds none.
+/// The files of a post, still where they wait. The post is asked about first, all but its
+/// text. Hold what comes back until the message is stored: another post with the same files
+/// waits for it, and then finds none.
 ///
 /// The AI's key is not held here: a post that has its files still waits for the key,
 /// so one that waits for files must not have it. The caller's membership reader is
 /// held, and may be: nobody who has an upload asks for that gate, this function neither.
-async fn finish_files(
+async fn hold_files(
     state: &AppState,
     auth: &AuthUser,
     answer: Answer<'_>,
     member: Option<Member>,
     wanted: &[String],
     sealed: Result<()>,
-) -> Result<(super::upload::HeldFiles, Vec<FileAttachmentRecord>)> {
+) -> Result<super::upload::HeldFiles> {
     let Some(member) = member.filter(|_| !wanted.is_empty()) else { return Ok(Default::default()) };
     drop(authorize_bot_post(state, auth, Answer { text: None, ..answer }, Some(member)).await?);
     sealed?;
-    let held = super::upload::hold_prepared(state, auth, member.id, answer.channel_id, super::upload::UsedFor::Message, wanted).await?;
-    let files = held.finish(state, auth).await?;
-    Ok((held, files))
+    // In the private chat of an AI with the person it works for, a file is part of what it says to
+    // them. The switch is about bots that work in a chat of other people.
+    if !in_own_chat(auth.user_id as u64, answer.channel_id, Some(member)) {
+        super::conversation_bots::require_write(state, auth.user_id, answer.channel_id, "file_upload").await?;
+    }
+    super::upload::hold_prepared(state, auth, member.id, answer.channel_id, wanted).await
 }
 
 /// The report a flagging word filter opens for a stored bot post. Call it with

@@ -131,8 +131,11 @@ pub async fn clear_unfinished(state: &AppState, after: Duration, serving: bool) 
     for session in idle {
         // Bytes are arriving, or it is being finished.
         let Ok(_gate) = session.write_gate.try_lock() else { continue };
-        // Its publication may be saved although finishing it failed. The next start needs the bytes then.
-        if state.upload_registry.get(&format!("{}{}", session.upload_id, session.extension)).await.is_some() {
+        // Its publication may be saved although its bytes did not get to their place. The next start
+        // needs them then. Where they did, only this list still knows of the upload.
+        if state.upload_registry.get(&session.final_name()).await.is_some()
+            && tokio::fs::try_exists(&session.temp_path).await.unwrap_or(true)
+        {
             continue;
         }
         let mut sessions = state.upload_state.sessions.write().await;

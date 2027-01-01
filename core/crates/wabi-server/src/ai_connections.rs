@@ -238,7 +238,23 @@ impl From<Data> for Stored {
     }
 }
 
+/// The id of a connection in a form that is copied about easily.
+pub(crate) fn short_of(id: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Data {
+    /// Renewing its tokens leaves a sign-in what it is.
+    fn has(&self, connection: u64, member: i64, approved_at: i64) -> bool {
+        let now = now();
+        self.sessions.iter().any(|s| {
+            s.user_id == member && s.approved_at == approved_at && s.refresh_expires > now && short_of(&s.connection_id) == connection
+        })
+    }
+
     /// What was used of the sign-in that this token once belonged to, when the
     /// token is not the one that is good now.
     fn used_of(&self, connection_id: &str, token: &str) -> Option<&Used> {
@@ -371,6 +387,18 @@ impl AiConnections {
                 (c.clone(), sessions)
             })
             .collect()
+    }
+
+    /// Whether a sign-in is still there, for a call that has waited since it came in. It goes when
+    /// its app signs out, and with its connection: when that is ended or gets another address.
+    /// `connection` is `short_of` its id.
+    pub(crate) async fn is_signed_in(&self, connection: u64, member: i64, approved_at: i64) -> bool {
+        self.healthy.load(Ordering::Acquire) && self.data.read().await.has(connection, member, approved_at)
+    }
+
+    /// The same without waiting. `None`: somebody is changing the list right now.
+    pub(crate) fn try_is_signed_in(&self, connection: u64, member: i64, approved_at: i64) -> Option<bool> {
+        Some(self.healthy.load(Ordering::Acquire) && self.data.try_read().ok()?.has(connection, member, approved_at))
     }
 
     /// Every connection there is, with the sign-ins that have not run out.

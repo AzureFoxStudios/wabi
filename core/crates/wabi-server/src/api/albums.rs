@@ -347,26 +347,25 @@ async fn add_item(
             let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &album.scope_id, "album_item_add").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
-            let item = append_admitted_item(&state, &auth, &album, payload).await?;
+            admit_item(&state, &auth, &album, &payload).await?;
+            let item = store_item(&state, &auth, &album, payload).await?;
             Ok(Json(json!({ "item": item })))
         })
         .await
 }
 
 /// After every other check: the room's rules for contributions and for albums.
-async fn append_admitted_item(
-    state: &AppState,
-    auth: &AuthUser,
-    album: &wabidb::domain::Album,
-    payload: AddItemPayload,
-) -> Result<Value> {
+async fn admit_item(state: &AppState, auth: &AuthUser, album: &wabidb::domain::Album, payload: &AddItemPayload) -> Result<()> {
     crate::bot_surface_limits::admit_write(state, auth, &album.scope_id).await?;
-    let url = crate::upload_uses::plain_upload_path(&payload.attachment_url);
     let words = Words {
         names: vec![&payload.attachment_name, payload.attachment_mime.as_deref().unwrap_or("")],
         body: payload.caption.as_deref().unwrap_or(""),
     };
-    writing_limits::admit_entry(state, auth.user_id, words, &url, None).await?;
+    writing_limits::admit_entry(state, auth.user_id, words, &crate::upload_uses::plain_upload_path(&payload.attachment_url), None).await
+}
+
+async fn store_item(state: &AppState, auth: &AuthUser, album: &wabidb::domain::Album, payload: AddItemPayload) -> Result<Value> {
+    let url = crate::upload_uses::plain_upload_path(&payload.attachment_url);
     let new = NewItem {
         url: &url,
         name: &payload.attachment_name,
@@ -383,10 +382,12 @@ async fn append_admitted_item(
 
 /// Called with the Gallery member and bot admission held. Select the same
 /// album as the Gallery UI or create one when this room has never had an album.
+/// The file that `payload` names is moved to its place once nothing says no any more.
 pub(super) async fn publish_gallery_file(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
+    file: &super::upload::HeldFiles,
     payload: AddItemPayload,
 ) -> Result<Value> {
     let channel = super::conversation_bots::require_contribution_write(state, auth.user_id, auth.is_bot, channel_id, "album_item_add").await?;
@@ -402,7 +403,9 @@ pub(super) async fn publish_gallery_file(
                 .ok_or_else(|| AppError::Internal("Album missing after projection acknowledgment".into()))?
         }
     };
-    let item = append_admitted_item(state, auth, &album, payload).await?;
+    admit_item(state, auth, &album, &payload).await?;
+    file.finish(state).await?;
+    let item = store_item(state, auth, &album, payload).await?;
     Ok(json!({ "albumId": album.album_id, "item": gallery_item(&item) }))
 }
 
