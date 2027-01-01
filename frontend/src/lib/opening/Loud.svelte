@@ -19,7 +19,7 @@
 	const arrival = clockwork([[1100, () => (came = true)]], false);
 	const voices = clockwork([[2600, () => (talks = null)], [700, () => (talks = 'jun')], [1900, () => (talks = 'mira')], [2400, () => (talks = null)], [1100, () => (talks = 'leo')], [1700, () => (talks = 'amara')]]);
 
-	onMount(() => watchSight(box, 0.4, (now) => (seen = now)));
+	onMount(() => watchSight(box, (now) => (seen = now)));
 	$effect(() => {
 		const all = [arrival, voices];
 		if (seen && motion.runs) for (const one of all) one.go();

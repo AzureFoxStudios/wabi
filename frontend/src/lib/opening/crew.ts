@@ -44,9 +44,9 @@ export function clockwork(steps: Step[], again = true): { go: () => void; stop: 
 	};
 }
 
-/** Tells whether `share` of an element is in the window. */
-export function watchSight(element: Element, share: number, tell: (seen: boolean) => void): () => void {
-	const eyes = new IntersectionObserver((entries) => tell(entries.at(-1)!.isIntersecting), { threshold: share });
+/** Tells whether an element is in the middle of the window. Every window has one, also where a page that somebody has enlarged never fits in. */
+export function watchSight(element: Element, tell: (seen: boolean) => void): () => void {
+	const eyes = new IntersectionObserver((entries) => tell(entries.at(-1)!.isIntersecting), { rootMargin: '-45% 0px' });
 	eyes.observe(element);
 	return () => eyes.disconnect();
 }

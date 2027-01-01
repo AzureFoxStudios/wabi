@@ -31,7 +31,8 @@ const host = 'wabi.example.org', origin = `http://${host}`, place = `${origin}/t
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/proxy/i.test(name)));
 // The whole browser, not the slim one Playwright takes by itself: only this one keeps a service worker here.
 const own = process.env.WABI_SMOKE_CHROMIUM_PATH;
-const browser = await chromium.launch({ env, ...(own ? { executablePath: own } : { channel: 'chromium' }), args: ['--no-proxy-server', `--host-resolver-rules=MAP ${host} 127.0.0.1:${port}`, `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
+// With its scrollbars, as people have them: they take a piece of the page's width.
+const browser = await chromium.launch({ env, ignoreDefaultArgs: ['--hide-scrollbars'], ...(own ? { executablePath: own } : { channel: 'chromium' }), args: ['--no-proxy-server', `--host-resolver-rules=MAP ${host} 127.0.0.1:${port}`, `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
 const WIDE = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
 const broken = [];
 
@@ -66,7 +67,7 @@ try {
 		assert.equal(await page.title(), 'Wabi');
 		assert.ok(!(await page.evaluate(() => document.body.innerText)).includes(NAME), 'the opening page names no server');
 		assert.equal(await page.locator('.places').count(), 0);
-		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.public-page').scrollWidth <= innerWidth), 'fits the window');
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'fits the window');
 		for (const control of await page.locator('.public-page :is(a:not(.public-skip), button, input, select)').all()) {
 			const { height } = await control.boundingBox();
 			assert.ok(height >= 43.5, `big enough for a finger: ${height} px, ${await control.evaluate((node) => node.outerHTML.slice(0, 120))}`);
@@ -125,6 +126,7 @@ try {
 			await page.setViewportSize({ width, height });
 			assert.deepEqual(await page.evaluate(() => {
 				const wrong = [], box = (node) => node.getBoundingClientRect(), edge = document.documentElement.clientWidth;
+				if (document.documentElement.scrollWidth > edge) wrong.push(`the page can be pushed sideways: ${document.documentElement.scrollWidth} of ${edge}`);
 				const words = [...document.querySelectorAll('.say h1, .say p')].flatMap((node) => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()]; });
 				const scenery = [...document.querySelectorAll('#op-ring, .hill .art svg > g:has(.op-roof)')].map(box).filter(({ width }) => width);
 				if (words.some((line) => scenery.some((one) => line.left < one.right && line.right > one.left && line.top < one.bottom && line.bottom > one.top))) wrong.push('words lie on the moon or on a house');

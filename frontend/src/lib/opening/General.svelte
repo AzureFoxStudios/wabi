@@ -53,7 +53,7 @@
 	const voices = clockwork([[2600, () => (talks = null)], [700, () => (talks = 'amara')], [1900, () => (talks = 'mira')], [2400, () => (talks = null)], [1100, () => (talks = 'amara')]]);
 	const leo = clockwork([[7000, () => (leoTypes = over)], [2600, () => (leoTypes = false)]]);
 
-	onMount(() => watchSight(log, 0.35, (now) => (seen = now)));
+	onMount(() => watchSight(log, (now) => (seen = now)));
 	$effect(() => {
 		const all = [evening, voices, leo];
 		if (seen && motion.runs) for (const one of all) one.go();

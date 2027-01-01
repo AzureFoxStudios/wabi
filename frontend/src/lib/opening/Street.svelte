@@ -89,11 +89,20 @@
 	}
 	/* The light is on in the house one lives in. */
 	.tile[aria-pressed='true'] span {
-		border-color: var(--lit);
+		border-color: var(--w-warn);
 	}
+	/* Inside, in the colours of this house: outside it would lie on the neighbours. */
 	.tile:focus-visible {
-		z-index: 1;
-		outline-offset: 2px;
+		outline: 3px solid var(--w-text);
+		outline-offset: -3px;
+	}
+	@media (forced-colors: active) {
+		.tile span {
+			border-color: ButtonFace;
+		}
+		.tile[aria-pressed='true'] span {
+			border-color: Highlight;
+		}
 	}
 	@media (max-width: 400px) {
 		.tiles {

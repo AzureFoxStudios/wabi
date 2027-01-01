@@ -9,10 +9,17 @@ html:has(.opening) body {
 	height: auto;
 	overflow: visible;
 }
+/* An iPhone on its side would make some paragraphs larger than others. */
+html:has(.opening) {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+/* `100vw` counts the scrollbar, too: what reaches the edge of the window ends under it. */
 html:has(.opening) .opening {
 	height: auto;
 	min-height: 100dvh;
 	overflow: visible;
+	overflow-x: clip;
 }
 
 .opening,
@@ -87,8 +94,8 @@ path.op-stroke { fill: none; stroke-width: 1.6; stroke-linecap: round; }
 path.op-star { stroke: var(--star); stroke-width: 4; }
 
 .opening {
-	/* The margin of the page, and where the cable runs. */
-	--pad: clamp(16px, 5.55vw, 80px);
+	/* The margin of the page, and where the cable runs. A phone on its side has its camera in there. */
+	--pad: max(clamp(16px, 5.55vw, 80px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 	/* From the text to the edge of the window, also in a very wide one. */
 	--out: calc(var(--pad) + max(0px, (100vw - 1440px) / 2));
 	/* The column with the times. */
@@ -103,7 +110,6 @@ path.op-star { stroke: var(--star); stroke-width: 4; }
 	--open: 1.65;
 	--brush: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='33' viewBox='0 0 300 33' preserveAspectRatio='none'%3E%3Cpath d='M10 1.3Q107 1.5 215 1.1M223 1.3h23M8 2.4Q128 1.8 257 2.1M8 3.5Q137 4.1 275 4.0M7 4.7Q116 4.0 233 4.2M6 5.8Q89 6.0 177 5.8M4 6.7Q87 6.8 174 7.0M4 7.8Q113 8.4 225 7.7M233 7.8h18M4 8.8Q133 9.3 265 8.9M273 8.8h17M3 9.5Q121 9.7 242 10.0M3 10.8Q135 10.9 270 10.8M1 11.8Q111 11.9 222 11.8M3 12.4Q129 13.0 258 12.2M266 12.4h6M2 13.5Q145 14.0 289 13.6M3 14.6Q139 14.1 278 14.5M3 15.8Q100 15.9 201 15.6M2 16.4Q104 16.7 208 16.8M216 16.4h11M2 17.4Q141 17.3 283 17.5M2 18.6Q104 18.5 208 18.2M216 18.6h7M1 19.8Q114 19.6 228 20.1M236 19.8h6M2 20.4Q150 20.0 299 20.0M3 21.3Q132 21.5 263 21.6M271 21.3h23M2 22.7Q130 22.0 259 22.7M3 23.7Q140 24.0 280 23.7M4 24.7Q133 25.2 266 24.3M274 24.7h23M4 25.7Q128 26.3 257 25.6M265 25.7h16M6 26.8Q90 27.0 180 26.5M7 27.7Q112 27.3 225 28.1M233 27.7h24M8 28.9Q98 29.5 196 29.2M8 29.5Q119 29.9 239 29.5M247 29.5h7M10 30.8Q90 30.6 179 31.1' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='round'/%3E%3C/svg%3E");
 	padding: 0;
-	overflow-x: clip;
 	font: 400 calc(16px * var(--w-fs)) / var(--open) var(--w-sans);
 }
 /* Some looks have title letters that run wider or narrower than Wabi's own: the headline still breaks at the

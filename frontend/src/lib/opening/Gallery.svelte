@@ -16,7 +16,7 @@
 	let out = $state(false);
 	const switched = clockwork([[1500, () => (out = true)]], false);
 
-	onMount(() => watchSight(first, 0.7, (now) => (seen = now)));
+	onMount(() => watchSight(first, (now) => (seen = now)));
 	$effect(() => {
 		if (seen && motion.runs) switched.go();
 		return switched.stop;
