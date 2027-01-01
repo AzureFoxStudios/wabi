@@ -29,6 +29,8 @@ test('a second handoff does not silently replace an unconsumed reference', () =>
     stageComposerHandoff('first', 'Original', () => true);
     const id = get(composerHandoff)!.id;
     expect(() => stageComposerHandoff('second', 'New', () => true)).toThrow('already waiting');
+    // The reason is a sentence in every language, not only "that didn't work".
+    try { stageComposerHandoff('second', 'New', () => true); } catch (e) { expect((e as { key?: string }).key).toBe('office.discuss.waiting'); }
     dismissComposerHandoff('wrong');
     expect(get(composerHandoff)!.text).toBe('Original');
     dismissComposerHandoff(id);

@@ -27,5 +27,7 @@ export const SURFACED_SOCKET_ERRORS = [
 	'breakout-rooms-error',
 	'delete-emoji-error',
 	// Only when thousands of events wait. A message and a saved board also get their own answer.
-	'rate-limited'
+	'rate-limited',
+	// Without a WebSocket: one request was larger than the server takes. The connection stays.
+	'request-too-large'
 ] as const;

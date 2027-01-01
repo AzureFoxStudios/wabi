@@ -146,6 +146,30 @@
 	font-weight: 400;
 }
 
+/* The dots of a person or a picture: with the pointer or the keyboard. A finger has the long press, and the list of people. */
+.cstage-person {
+	position: relative;
+}
+.cstage .cstage-dots {
+	position: absolute;
+	z-index: 3;
+	top: 8px;
+	right: 8px;
+	background: color-mix(in srgb, var(--w-bg) 78%, transparent);
+}
+.cstage-person > .cstage-dots {
+	top: -4px;
+	right: 8px;
+}
+:is(.cstage-person, .cstage-hero-item, .cstage-tile):not(:hover, :focus-within) > .cstage-dots:not(.thing-dots--open) {
+	opacity: 0;
+}
+@media (hover: none) {
+	.cstage .cstage-dots {
+		display: none;
+	}
+}
+
 /* ---------- with video or a shared screen ---------- */
 .cstage-roster {
 	flex: none;
@@ -294,8 +318,9 @@
 	left: 8px;
 	bottom: 8px;
 	display: inline-flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 6px;
+	gap: 0 6px;
 	box-sizing: border-box;
 	max-width: calc(100% - 16px);
 	padding: 2px 8px;
@@ -304,9 +329,33 @@
 	background: color-mix(in srgb, var(--w-bg) 78%, transparent);
 	color: var(--w-text);
 	font: var(--w-t-caption);
-	text-overflow: ellipsis;
 	white-space: nowrap;
 	pointer-events: none;
+}
+
+.cstage-tile-label > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Why the picture is not what it should be; on a small tile it stands under the name. */
+.cstage-tile-label > .cstage-tile-why {
+	color: var(--w-mute);
+	white-space: normal;
+}
+
+.cstage-nobody {
+	display: grid;
+	place-items: center;
+	width: 100%;
+	height: 100%;
+}
+
+.cstage-nobody > .cstage-stamp {
+	width: clamp(40px, 26%, 88px);
+	height: auto;
+	aspect-ratio: 1;
+	margin: 0;
 }
 
 /* ---------- spatial seats: a popover in the stage, opened from Call options ---------- */

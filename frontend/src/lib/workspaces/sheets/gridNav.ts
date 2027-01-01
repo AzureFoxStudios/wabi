@@ -73,6 +73,42 @@ export function commitDirection(key: 'Enter' | 'Tab', shift: boolean): Direction
 	return shift ? 'left' : 'right';
 }
 
+/**
+ * The column a list goes back to with Enter: where the first Tab began, or further left if Shift+Tab went past it.
+ * `began` is null as long as nobody pressed Tab since the last click, arrow or Enter.
+ */
+export function tabbedFrom(began: number | null, from: number, landed: number): number {
+	return Math.min(began ?? from, landed);
+}
+
+/**
+ * Where Enter goes after Tabs: the next row, in the column where they began. Not at the edge of the sheet, and not
+ * into a joined block that stands in this row too: whatever is typed next would replace what was typed just now.
+ */
+export function backTo(from: Pos, next: Pos, began: number, joined: RangeBounds | undefined): Pos {
+	return began < 0 || next.r === from.r || (joined && joined.r0 <= from.r && joined.r1 >= from.r) ? next : { r: next.r, c: began };
+}
+
+/** The area grown until every joined block it touches lies in it whole. */
+export function around(area: RangeBounds, joined: readonly RangeBounds[]): RangeBounds {
+	let grown = area;
+	for (let more = true; more; ) {
+		more = false;
+		for (const one of joined) {
+			if (one.r0 > grown.r1 || one.r1 < grown.r0 || one.c0 > grown.c1 || one.c1 < grown.c0) continue;
+			const next = { r0: Math.min(grown.r0, one.r0), r1: Math.max(grown.r1, one.r1), c0: Math.min(grown.c0, one.c0), c1: Math.max(grown.c1, one.c1) };
+			more ||= next.r0 !== grown.r0 || next.r1 !== grown.r1 || next.c0 !== grown.c0 || next.c1 !== grown.c1;
+			grown = next;
+		}
+	}
+	return grown;
+}
+/** Where a joined block is left from: its last row on the way down, its first on the way up. */
+export function edgeOf(from: Pos, joined: RangeBounds | undefined, direction: Direction): Pos {
+	if (!joined) return from;
+	return { r: direction === 'down' ? joined.r1 : direction === 'up' ? joined.r0 : from.r, c: direction === 'right' ? joined.c1 : direction === 'left' ? joined.c0 : from.c };
+}
+
 export interface Address { from: Pos; to: Pos | null }
 
 /**

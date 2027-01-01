@@ -35,7 +35,7 @@ let currentStatus: Record<string, unknown> = {};
 };
 
 mock.module('$app/environment', () => ({ browser: true }));
-mock.module('$lib/authSession', () => ({ getAuthToken: () => jwt(ME) }));
+mock.module('$lib/authSession', () => ({ keyOfAccount: () => null, onAuthSessionCleared: () => () => {}, getAuthToken: () => jwt(ME) }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 

@@ -10,6 +10,9 @@
 	import type { CallLayoutTemplate } from '$lib/callLayoutManager';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { isMuted } from '$lib/calling';
+	import { activeGroupCall } from '$lib/callingStateStores';
+	import { PICTURE_WORDS, selectedPictureTrouble, selectedRemoteVideo } from '$lib/callingVideoState';
+	import { videoStreamKey } from '$lib/pictureStreams';
 	import { inkFor } from '$lib/theme/identity';
 	import CallParticipantTile from './CallParticipantTile.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -42,6 +45,14 @@
 	const nameOf = (tile: RenderTile) => (tile.isLocal && tile.kind !== 'screen' ? $_('call_stage.you') : tile.label);
 	/** In the call, but nothing comes from them. */
 	const awayOf = (tile: RenderTile) => !tile.isLocal && !tile.stream && !tile.listed;
+	const keyOf = (tile: RenderTile) => {
+		const source = tile.kind === 'screen' ? 'screen' : 'camera';
+		return tile.isLocal ? `own:${source}` : videoStreamKey(tile.participantId, source);
+	};
+	/** Why this picture is not what it should be. */
+	const troubleOf = (tile: RenderTile) => $selectedPictureTrouble.get(keyOf(tile)) ?? null;
+	/** In a group a camera can come straight from the other computer as well, and that way has the first word. */
+	const isDirect = (tile: RenderTile) => Boolean($activeGroupCall) && tile.kind === 'video' && !tile.isLocal && !!tile.stream && tile.stream !== $selectedRemoteVideo.get(keyOf(tile));
 	const mutedOf = (tile: RenderTile) => tile.kind !== 'screen' && Boolean(tile.isLocal ? $isMuted : tile.isMuted);
 </script>
 
@@ -56,6 +67,8 @@
 			isSpeaking={isSpeaking(tile)}
 			isMuted={mutedOf(tile)}
 			isAway={awayOf(tile)}
+			trouble={troubleOf(tile)}
+			isDirect={isDirect(tile)}
 			{onPin}
 			{presenterOverlayVisible}
 			{activePresenterOverlayTileId}
@@ -77,6 +90,7 @@
 				{@const speaking = isSpeaking(tile)}
 				{@const muted = mutedOf(tile)}
 				{@const away = awayOf(tile)}
+				{@const trouble = troubleOf(tile)}
 				<li class="cstage-person" class:speaking class:muted>
 					<span class="cstage-stamp" class:cstage-stamp--pic={Boolean(avatarUrl)} style={$inkFor(color)}>
 						{#if avatarUrl}<img class="cstage-stamp__img" src={shownUrl(avatarUrl)} alt="" />
@@ -85,7 +99,8 @@
 					</span>
 					<span class="cstage-person__name">{nameOf(tile)}</span>
 					<span class="cstage-person__state">
-						{#if away}{$_('call_tile.disconnected')}{:else if speaking}<Icon name="voice" size={12} />{$_('call_tile.speaking')}{:else if muted}{$_('call_stage.muted')}{/if}
+						{#if trouble}{$_(PICTURE_WORDS[trouble])}{:else if speaking && !away}<Icon name="voice" size={12} />{/if}
+						{#if away || speaking || muted}<span class:sr-only={!!trouble}>{$_(away ? 'call_tile.disconnected' : speaking ? 'call_tile.speaking' : 'call_stage.muted')}</span>{/if}
 					</span>
 				</li>
 			{/each}

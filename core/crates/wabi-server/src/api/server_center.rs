@@ -284,6 +284,8 @@ impl ServerCenterStore {
     }
 
     fn persist(&mut self) -> anyhow::Result<()> {
+        // The start asks the same of this file, so nothing else is ever written.
+        validate_server_center_data(&self.data)?;
         // Readers wait for this store until the change is complete.
         crate::room_news::changed();
         crate::seen_files::before_a_save(&self.path)?;
@@ -435,6 +437,16 @@ fn validate_server_center_data(data: &ServerCenterData) -> anyhow::Result<()> {
 
 pub async fn channel_min_role(state: &AppState, channel_id: &str) -> Option<String> {
     state.server_center.read().await.data.channel_min_roles.get(channel_id).cloned()
+}
+
+/// Who can open a room, in the words of its settings: the lowest rank, and the
+/// roles of which one is enough. A hidden role has no name here (`None`). Both
+/// empty: everybody. Third, the ids of all those roles: not for anybody to see.
+pub async fn who_opens_room(state: &AppState, channel_id: &str) -> (Option<String>, Vec<Option<String>>, Vec<String>) {
+    let guard = state.server_center.read().await;
+    let roles = guard.data.room_roles(channel_id)
+        .map(|id| guard.data.community_roles.iter().find(|role| role.id == *id && !role.hidden).map(|role| role.name.clone())).collect();
+    (guard.data.channel_min_roles.get(channel_id).cloned(), roles, guard.data.room_roles(channel_id).cloned().collect())
 }
 
 /// Breakouts are created under the shared membership writer. Save their
@@ -1905,6 +1917,9 @@ async fn commit_member_roles(
     let mut guard = state.server_center.write().await;
     let held = guard.data.member_community_roles.get(&user_id).cloned().unwrap_or_default();
     let next = decide(&guard.data, &held)?;
+    if next.len() > MAX_ROLES_HELD.max(held.len()) {
+        return Err((StatusCode::BAD_REQUEST, "One person can hold at most 64 roles"));
+    }
     if next == held { return Ok(next); }
     let before = guard.data.clone();
     if next.is_empty() { guard.data.member_community_roles.remove(&user_id); }

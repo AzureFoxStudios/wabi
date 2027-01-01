@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { thing } from '$lib/context-menu/thing';
 	import { _ } from '$lib/i18n';
 	import { confirmAction } from '$lib/confirm';
 	import { openWorkspace } from '$lib/workspaces/bridge';
@@ -419,7 +420,7 @@
 							<p>{$_('reader_doc.first_change_hint')}</p>
 						{:else}
 							{#each localDocuments as document (document.documentId)}
-								<button type="button" class="reader-document-row" on:click={() => openLocalDocument(document)}>
+								<button type="button" class="reader-document-row" use:thing={{ kind: 'document', title: document.title, actions: () => ({ open: () => openLocalDocument(document), copyText: document.content || null }) }} on:click={() => openLocalDocument(document)}>
 									<span class="reader-document-row-main">
 										<strong>{document.title}</strong>
 										<small>{kindLabel(document)} · {document.format}</small>

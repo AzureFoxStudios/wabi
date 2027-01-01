@@ -1,4 +1,5 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { get } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 // The real module pulls in the whole add-on registry; only its two metadata reads matter here.
@@ -21,9 +22,10 @@ Object.assign(globalThis, {
 });
 globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
 const { openSavedServer } = await import('./savedServerActions');
+const { leavingFor } = await import('./serverUrl');
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-beforeEach(() => { went.length = 0; });
+beforeEach(() => { went.length = 0; leavingFor.set(null); });
 
 test('switching from inside the community app reloads it in place', async () => {
 	pathname = '/';
@@ -49,6 +51,36 @@ test('the server you are already in: nothing to do inside the app, a way back fr
 	openSavedServer({ url: 'https://here.example', isActive: true });
 	await settle();
 	expect(went).toEqual(['/']);
+});
+
+test('on the way to another server, a click on the one you are on brings you back', async () => {
+	pathname = '/';
+	openSavedServer({ url: 'https://other.example', isActive: false });
+	openSavedServer({ url: 'https://here.example', isActive: true });
+	await settle();
+	expect(went).toEqual(['reload', 'reload']);
+	expect(get(leavingFor)).toBe('https://here.example');
+	openSavedServer({ url: 'https://here.example', isActive: true });
+	await settle();
+	expect(went).toHaveLength(2);
+});
+
+test('whoever is invisible stays invisible at the other address of the same community, and is signed in only where they were', async () => {
+	pathname = '/';
+	const { getStoredPresence, storePresence } = await import('./presenceChoice');
+	const { getAuthToken, setAuthToken } = await import('./authSession');
+	const [here, tunnel] = ['https://here.example', 'http://127.0.0.1:41001'];
+	storage.set('wabi.tailcat.proxyUrl', tunnel);
+	storage.set('wabi.tailcat.prevServerUrl', here);
+	setAuthToken('of-here', here);
+	storePresence('invisible', here);
+	openSavedServer({ url: 'https://other.example', isActive: false });
+	await settle();
+	expect(getStoredPresence('https://other.example')).toBe('active');
+	openSavedServer({ url: tunnel, isActive: false });
+	await settle();
+	expect([getStoredPresence(tunnel), getAuthToken(tunnel)]).toEqual(['invisible', null]);
+	storage.clear();
 });
 
 test('a server without an icon of its own is not given the black Wabi drawing as one', async () => {

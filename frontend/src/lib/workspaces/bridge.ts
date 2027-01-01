@@ -2,7 +2,7 @@ import { get, writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { captureNotebookOwner, notebookOwner } from '$lib/notes/scope';
 import { getServerUrl, activeServerUrl } from '$lib/serverUrl';
-import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { getAuthToken, onSignedOutHere } from '$lib/authSession';
 import { tryRefresh } from '$lib/api/authRefresh';
 
 export type ArtifactKind = 'document' | 'sheets' | 'present';
@@ -14,6 +14,8 @@ export interface Meta {
     generation:number;accessRevision:number;sequence:number;revision:number;
     ownerUserId:number;role:Role;grants:Record<string,Role>|null;
     channelId:string|null;channelRole:Role;updatedAt:number;protectedRanges?:ProtectedRange[];
+    /** The server can delete comments, and counts only those still open. One from before counts all of them. */
+    reviewDelete?:boolean;
 }
 export interface Review {id:string;authorUserId:number;authorName:string;kind:'comment'|'suggestion';body:string;anchor:string|null;proposal:string|null;state:string;createdAt:number;parentId?:string|null;}
 export interface Target {id?:string;sessionId?:string;anchor?:string;source?:{title:string;content:string;format:string;sourceKey:string};shareMode?:'snapshot'|'live';}
@@ -32,7 +34,7 @@ activeServerUrl.subscribe(server=>{
     if(lastServer!==undefined&&server!==lastServer)targets.set({});
     lastServer=server;
 });
-onAuthSessionCleared(()=>targets.set({}));
+onSignedOutHere(()=>targets.set({}));
 
 /** The workspace view each office tab belongs to: a joined presentation is part of Present. */
 export type OfficeView = 'documents' | 'sheets' | 'present';
@@ -87,12 +89,14 @@ export async function request<T>(scope:Scope,path:string,body?:unknown,method?:s
     const controller=new AbortController();
     const cancel=()=>controller.abort(signal?.reason);
     if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
-    const timer=setTimeout(()=>controller.abort(new DOMException('Workspace request timed out; local work is retained.','TimeoutError')),45000);
+    const text=body===undefined?undefined:JSON.stringify(body);
+    // Pictures take their time on a weak line: a second more for every 6 KB.
+    const timer=setTimeout(()=>controller.abort(new DOMException('Workspace request timed out; local work is retained.','TimeoutError')),45_000+(text?.length??0)/6);
     const send=()=>{
         const token=getAuthToken(scope.server);
         if(!token)throw new WorkspaceError(401,'Sign in to share work. Local editing remains available.');
         // Something small still arrives when the window closes behind it. Browsers don't allow that for more than 64 KB.
-        const text=body===undefined?undefined:JSON.stringify(body),keepalive=typeof document!=='undefined'&&document.hidden&&!!text&&text.length<30_000;
+        const keepalive=typeof document!=='undefined'&&document.hidden&&!!text&&text.length<30_000;
         return fetch(`${scope.server}/api/workspace${path}`,{method:method||(body===undefined?'GET':'POST'),headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:text,keepalive,signal:controller.signal});
     };
     try {

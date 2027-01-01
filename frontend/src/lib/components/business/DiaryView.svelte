@@ -1,3 +1,8 @@
+<script module lang="ts">
+	/** The day somebody was writing on when they went to another view. Coming back, they go on there. */
+	let wentAway = '';
+</script>
+
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	/**
@@ -13,12 +18,20 @@
 	 *
 	 * Svelte 4 (`export let`) — matches the business tree.
 	 */
-	import { tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import { downscaleImageFile } from '$lib/imageResize';
+	import { showToast } from '$lib/toast';
+	import { isPersonalWorkspace } from '$lib/business/personalWorkspace';
+	import { bothLists, bothTexts, mergeText } from '$lib/business/bothTexts';
+	import { draftsElsewhere } from '$lib/draftShelf';
+	import DraftNote from '$lib/components/ui/DraftNote.svelte';
+	import UnfinishedLine from '$lib/components/ui/UnfinishedLine.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import { parseMessage } from '$lib/markdown';
 	import { flowMaps } from '$lib/flow/show';
@@ -31,8 +44,16 @@
 		deleteDiaryEntry,
 		getDiaryEntryForDate
 	} from '$lib/business/store';
+	import { flushBusinessStorage, latestPlanner } from '$lib/business/deviceStorage';
+	import { dayOf, dropJournalDraft, dropSavedJournalDraft, journalDraftsAreKept, journalText, openJournalDraft, unsavedJournalDays, type JournalStart, type JournalWords } from '$lib/business/journalDrafts';
 	import type { DiaryEntry } from '$lib/business/types';
 	import { confirmAction } from '$lib/confirm';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { pictureThing } from '$lib/context-menu/pictureThing';
+	import { openedThing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { ownTab } from '$lib/context-menu/thingLinks';
+	import { plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
 	import { DAY_MS, sameDay, startOfDay } from '$lib/business/plannerCalendar';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import SignatureRow from './SignatureRow.svelte';
@@ -70,6 +91,19 @@
 	let draftSignatures: DiaryEntry['signatures'] = [];
 	/** Legacy signer name of the loaded entry (read-only display). */
 	let legacySignedBy: string | undefined = undefined;
+	/** The draft of the day in the editor, and what the form said when it opened. */
+	let keeping: ReturnType<typeof openJournalDraft> | null = null;
+	let openedWords = '';
+	let openedImages: string[] = [];
+	/** When the entry was saved on which this is written, and whether another one has come into it since. */
+	let writtenOn = 0;
+	let joined = false;
+	/** When this editor saved the day last, if the device has not taken it yet. */
+	let savedHere = 0;
+	let saving = false;
+	let unsaved = false;
+	let kept = true;
+	let unsavedDays = unsavedJournalDays();
 	let fileInput: HTMLInputElement;
 	let codeInput: HTMLInputElement;
 	let contentEditor: HTMLTextAreaElement;
@@ -146,31 +180,55 @@
 		const files = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith('image/'));
 		if (files.length) {
 			event.preventDefault();
-			addImages(files);
+			takeImages(files);
 		}
 	}
 
-	function addImages(files: File[]) {
-		const generation = editorGeneration;
-		for (const file of files) {
-			if (!file.type.startsWith('image/')) continue;
+	/** The offline Planner takes 20 MiB for everything (personal_planner.rs). Some of it is left for words. */
+	const PICTURES_LIMIT = 18 * 1024 * 1024;
+	const lengthOf = (images: string[] = []) => images.reduce((sum, image) => sum + image.length, 0);
+	/** Each day keeps its pictures inside the Planner, so they are made as small as a page needs them. */
+	let pictures: Promise<void> = Promise.resolve();
+	let refusedPictures = 0;
+	function refusePicture(why: string) {
+		refusedPictures++;
+		attachmentError = why;
+	}
+	/** One after the other, so that the room is counted right. Saving waits for them. Each belongs to the day it was chosen on. */
+	function takeImages(files: File[]) {
+		const chosenOn = editorGeneration;
+		pictures = pictures.then(() => addImages(files, chosenOn)).catch(() => refusePicture($_('diary.err_read_image')));
+	}
+	async function addImages(files: File[], generation: number) {
+		const left = (name: string) => generation !== editorGeneration && (showToast($_('refused.upload_left', { values: { name } }), 'error'), true);
+		for (const original of files) {
+			if (!original.type.startsWith('image/')) continue;
+			const file = await downscaleImageFile(original, { maxEdge: 1600, quality: 0.8 });
+			if (left(original.name)) continue;
 			if (file.size > 5 * 1024 * 1024) {
-				attachmentError = $_('diary.err_image_size');
+				refusePicture($_('diary.err_image_size'));
 				continue;
 			}
-			const reader = new FileReader();
-			reader.onload = () => {
-				if (generation === editorGeneration && typeof reader.result === 'string') formImages = [...formImages, reader.result];
-			};
-			reader.onerror = () => (attachmentError = $_('diary.err_read_image'));
-			reader.readAsDataURL(file);
+			const others = $diaryEntries.reduce((sum, entry) => sum + (entry.id === currentEntry?.id ? 0 : lengthOf(entry.images)), 0);
+			if (isPersonalWorkspace() && others + lengthOf(formImages) + file.size * 4 / 3 > PICTURES_LIMIT) {
+				refusePicture($_('diary.err_image_room'));
+				continue;
+			}
+			const image = await new Promise<string>((resolve, reject) => {
+				const reader = new FileReader();
+				reader.onload = () => resolve(String(reader.result));
+				reader.onerror = () => reject(reader.error);
+				reader.readAsDataURL(file);
+			});
+			if (left(original.name)) continue;
+			formImages = [...formImages, image];
 		}
 	}
 
 	function handleImageUpload(event: Event) {
 		const input = event.target as HTMLInputElement;
 		if (!input.files?.length) return;
-		addImages(Array.from(input.files));
+		takeImages(Array.from(input.files));
 		// Reset input so the same file can be chosen again
 		input.value = '';
 	}
@@ -218,6 +276,7 @@
 	}
 
 	async function clearSelection() {
+		stopKeeping();
 		selectedDate = null;
 		currentEntry = null;
 		isEditing = false;
@@ -226,7 +285,8 @@
 		document.getElementById(`journal-${uid}-title`)?.focus();
 	}
 
-	function loadEntry() {
+	function loadEntry(goOn = true) {
+		stopKeeping();
 		editorGeneration++;
 		editorMode = 'write';
 		attachmentError = '';
@@ -248,7 +308,90 @@
 			resetForm();
 		}
 		isEditing = false;
+		// What was begun on this day comes back in the editor.
+		if (goOn && !isReadOnly && unsavedJournalDays().includes(dayOf(selectedDate))) openEditor();
 	}
+
+	const formWords = (): JournalWords => ({ content: formContent, tags: formTags, isPrivate: formIsPrivate, signatures: draftSignatures ?? [] });
+	function openEditor() {
+		if (!selectedDate) return;
+		openedWords = JSON.stringify(formWords());
+		openedImages = formImages;
+		writtenOn = currentEntry?.updatedAt ?? 0;
+		joined = false;
+		savedHere = 0;
+		const draft = openJournalDraft(dayOf(selectedDate));
+		const before = draft.initial;
+		if (before?.words) {
+			formContent = before.words.content;
+			formTags = before.words.tags;
+			formIsPrivate = before.words.isPrivate;
+			draftSignatures = before.words.signatures;
+		}
+		if (before?.images) formImages = before.images;
+		if (before && (before.words || before.images) && currentEntry && before.on !== writtenOn) joinWith(currentEntry, before.began);
+		keeping = draft;
+		isEditing = true;
+		keep();
+	}
+	/** Another window saved this day while it was written here. Both go into the editor, for the person to look at. `began` is what this one was written on. */
+	function joinWith(entry: DiaryEntry, began?: JournalStart) {
+		const mine = formContent, [text, tags, images, names] = [entry.content, entry.tags ?? [], entry.images ?? [], entry.signatures ?? []];
+		openedWords = JSON.stringify({ content: text, tags: tags.join(', '), isPrivate: entry.isPrivate, signatures: names } satisfies JournalWords);
+		openedImages = images;
+		currentEntry = entry;
+		writtenOn = entry.updatedAt;
+		formContent = began ? mergeText(began.content, text, mine) : bothTexts(text, mine);
+		joined = formContent !== mine;
+		const tagsOf = (words = '') => [...new Set(words.split(',').map((tag) => tag.trim()).filter(Boolean))];
+		formTags = bothLists(tags, tagsOf(formTags), tagsOf(began?.tags)).join(', ');
+		formIsPrivate = began && formIsPrivate !== began.isPrivate ? formIsPrivate : entry.isPrivate || (!began && formIsPrivate);
+		formImages = bothLists(images, formImages, began?.images);
+		draftSignatures = bothLists(names, draftSignatures, began?.signatures, (one) => one.name);
+	}
+	const sameImages = (a: string[], b: string[]): boolean => a === b || (a.length === b.length && a.every((image, index) => image === b[index]));
+	function keep(..._watched: unknown[]) {
+		if (!keeping) return;
+		const words = formWords();
+		const wordsNow = JSON.stringify(words) === openedWords ? null : words;
+		const imagesNow = sameImages(formImages, openedImages) ? null : formImages;
+		unsaved = wordsNow !== null || imagesNow !== null;
+		keeping.save({ words: wordsNow, images: imagesNow, on: writtenOn, began: { ...JSON.parse(openedWords), images: openedImages } });
+		kept = imagesNow === null && journalDraftsAreKept();
+	}
+	$: if (isEditing) keep(formContent, formTags, formIsPrivate, draftSignatures, formImages);
+	/** The form is about to show something else. What is in it stays with its day. */
+	function stopKeeping() {
+		keep();
+		keeping?.release();
+		keeping = null;
+		unsaved = false;
+		unsavedDays = unsavedJournalDays();
+	}
+	/** Saved or thrown away. */
+	function forgetDraft(day: string) {
+		// The editor gives up its own words only: another window may be writing on the same day.
+		if (keeping && selectedDate && dayOf(selectedDate) === day) {
+			keeping.clear();
+			keeping.release();
+		} else dropJournalDraft(day);
+		keeping = null;
+		unsaved = false;
+		joined = false;
+		unsavedDays = unsavedJournalDays();
+	}
+	onDestroy(() => {
+		wentAway = isEditing && unsaved && selectedDate ? dayOf(selectedDate) : '';
+		stopKeeping();
+	});
+	onMount(() => {
+		if (wentAway && !selectedDate && !isReadOnly && unsavedDays.includes(wentAway)) openDay(wentAway);
+		wentAway = '';
+	});
+	$: if ($draftsElsewhere && !keeping) unsavedDays = unsavedJournalDays();
+
+	// Another tab may have written, changed or deleted this day: whoever only reads sees that.
+	$: if ($diaryEntries && selectedDate && !isEditing) loadEntry(false);
 
 	function resetForm() {
 		editorGeneration++;
@@ -264,19 +407,51 @@
 
 	async function startEditing() {
 		if (isReadOnly) return;
-		isEditing = true;
+		if (!isEditing) openEditor();
 		await tick();
 		contentEditor?.focus();
 	}
 
-	function cancelEditing() {
-		loadEntry();
-	}
-
-	function handleSave() {
+	async function cancelEditing() {
 		if (!selectedDate) return;
+		const day = dayOf(selectedDate);
+		if (unsaved && !(await confirmAction({ title: $_('drafts.discard_title'), body: $_('drafts.discard_body'), confirm: $_('common.discard'), danger: true }))) return;
+		// Another day may have come up while the question was there.
+		if (!selectedDate || dayOf(selectedDate) !== day) return;
+		forgetDraft(day);
+		loadEntry(false);
+	}
+	const openDay = (day: string) => {
+		selectedDate = new Date(`${day}T12:00:00`);
+		loadEntry();
+	};
+
+	async function handleSave() {
+		if (saving) return;
+		saving = true;
+		try { await saveDay(); } finally { saving = false; }
+	}
+	async function saveDay() {
+		if (!selectedDate) return;
+		const date = new Date(selectedDate).setHours(12, 0, 0, 0); // Normalize to noon
+		const day = dayOf(date);
+		const here = () => keeping !== null && selectedDate !== null && dayOf(selectedDate) === day;
+		const refused = refusedPictures;
+		await pictures;
+		// One that didn't get in: the person reads that before the day is saved without it.
+		if (!here() || refused !== refusedPictures) return;
+		// Another window may have written or deleted this day since.
+		await latestPlanner();
+		if (!here()) return;
+		const there = getDiaryEntryForDate(date);
+		if (there && there.updatedAt !== writtenOn && there.updatedAt !== savedHere) {
+			joinWith(there, { ...JSON.parse(openedWords), images: openedImages });
+			// Two texts are one now. That is for the person to see before it is saved.
+			if (joined) return;
+		}
+		const words = formWords(), images = formImages;
 		const entryData = {
-			date: new Date(selectedDate).setHours(12, 0, 0, 0), // Normalize to noon
+			date,
 			content: formContent.trim(),
 			images: formImages.length > 0 ? formImages : undefined,
 			tags: formTags ? formTags.split(',').map((t) => t.trim()).filter(Boolean) : undefined,
@@ -284,28 +459,68 @@
 			createdBy: $currentUser?.id || 'unknown',
 			signatures: draftSignatures.length > 0 ? [...draftSignatures] : undefined,
 			// Legacy single-signer mirror (first signer's name) for older clients.
-			signedBy: draftSignatures.length > 0 ? draftSignatures[0].name : undefined
+			signedBy: draftSignatures.length > 0 ? draftSignatures[0].name : legacySignedBy
 		};
-
-		if (currentEntry) {
-			updateDiaryEntry(currentEntry.id, entryData);
-		} else {
-			addDiaryEntry(entryData);
+		const startedAt = Date.now();
+		if (there) updateDiaryEntry(there.id, entryData);
+		else addDiaryEntry(entryData);
+		// The Planner takes nothing while its storage is closed. Then the words stay here.
+		const saved = getDiaryEntryForDate(date);
+		if (!saved || saved.updatedAt < startedAt) return;
+		savedHere = saved.updatedAt;
+		// Only what the device has is saved. The Planner says it when that fails, and the draft waits.
+		if (!(await flushBusinessStorage())) return;
+		if (!here()) return dropSavedJournalDraft(day, words);
+		if (JSON.stringify(formWords()) !== JSON.stringify(words) || formImages !== images) {
+			// Written on meanwhile: that stays in the editor, on top of what is saved now.
+			currentEntry = saved;
+			writtenOn = saved.updatedAt;
+			openedWords = JSON.stringify(words);
+			openedImages = images;
+			joined = false;
+			keep();
+			return;
 		}
-
-		loadEntry();
+		forgetDraft(day);
+		loadEntry(false);
 	}
+
+	const entryThing = (entry: DiaryEntry): Thing => ({
+		kind: 'day_entry',
+		title: kickerDate.format(new Date(entry.date)),
+		actions: () => ({
+			open: () => selectEntry(entry),
+			newTab: ownTab('journal', entry.id),
+			copyText: entry.content.trim() || null,
+			edit: isReadOnly ? undefined : () => selectEntry(entry, true),
+			remove: isReadOnly ? undefined : { label: $_('diary.delete_entry'), asks: 'itself', run: async () => {
+				if (!await askDelete(new Date(entry.date))) return;
+				deleteDiaryEntry(entry.id);
+				forgetDraft(dayOf(entry.date));
+				if (currentEntry?.id !== entry.id) return;
+				currentEntry = null;
+				resetForm();
+			} }
+		})
+	});
+	const entryPicture = (image: string, date: number): Thing => pictureThing({
+		title: `${$_('diary.journal_picture')} ${new Date(date).toLocaleDateString('sv')}`,
+		url: image,
+		open: () => (viewingImage = image)
+	});
+
+	const askDelete = (day: Date) => confirmAction({
+		title: $_('diary.delete_title'),
+		body: $_('diary.delete_body', { values: { date: kickerDate.format(day) } }),
+		confirm: $_('diary.delete_entry'),
+		danger: true
+	});
 
 	async function handleDelete() {
 		if (!currentEntry || !selectedDate) return;
-		const confirmed = await confirmAction({
-			title: $_('diary.delete_title'),
-			body: $_('diary.delete_body', { values: { date: kickerDate.format(selectedDate) } }),
-			confirm: $_('diary.delete_entry'),
-			danger: true
-		});
-		if (!confirmed || !currentEntry) return;
+		if (!await askDelete(selectedDate) || !currentEntry) return;
 		deleteDiaryEntry(currentEntry.id);
+		forgetDraft(dayOf(selectedDate));
 		currentEntry = null;
 		resetForm();
 	}
@@ -315,6 +530,13 @@
 		loadEntry();
 		if (edit) void startEditing();
 	}
+
+	onMount(() => plannerOpenRequest.subscribe((request) => {
+		const asked = request && takePlannerOpenRequest('journal');
+		const entry = asked && $diaryEntries.find((item) => item.id === asked.id);
+		// What is being written waits on its day.
+		if (entry) selectEntry(entry);
+	}));
 
 	function writeToday() {
 		goToToday();
@@ -382,6 +604,11 @@
 				{/if}
 			</header>
 
+			{#if !isReadOnly}
+				{#each unsavedDays.slice(0, 3) as day (day)}
+					<UnfinishedLine line={$_('diary.not_saved', { values: { date: kickerDate.format(new Date(`${day}T12:00:00`)) } })} onopen={() => openDay(day)} text={journalText(day)} ondiscard={() => forgetDraft(day)} />
+				{/each}
+			{/if}
 			{#if sortedEntries.length === 0}
 				<EmptyState
 					icon="book"
@@ -401,7 +628,7 @@
 						{#each month.entries as entry (entry.id)}
 							{@const day = new Date(entry.date)}
 							{@const word = relativeDay(day)}
-							<article class="jr-entry" aria-labelledby={`journal-${uid}-e-${entry.id}`}>
+							<article class="jr-entry" aria-labelledby={`journal-${uid}-e-${entry.id}`} use:thing={entryThing(entry)}>
 								<div class="jr-entry__head">
 									<h4 class="jr-kicker" id={`journal-${uid}-e-${entry.id}`}>
 										<button type="button" class="jr-kicker__link" on:click={() => selectEntry(entry)}>
@@ -418,7 +645,7 @@
 								{#if entry.images?.length}
 									<div class="jr-gallery">
 										{#each entry.images.slice(0, 4) as image, i}
-											<button type="button" class="jr-thumb" on:click={() => (viewingImage = image)} aria-label={$_('diary.view_picture', { values: { n: i + 1, total: entry.images.length } })}>
+											<button type="button" class="jr-thumb" use:thing={entryPicture(image, entry.date)} on:click={() => (viewingImage = image)} aria-label={$_('diary.view_picture', { values: { n: i + 1, total: entry.images.length } })}>
 												<img src={image} alt="" />
 											</button>
 										{/each}
@@ -453,11 +680,12 @@
 			<header class="jr-day">
 				{#if relativeDay(selectedDate)}<p class="jr-kicker">{relativeDay(selectedDate)}</p>{/if}
 				<h2 class="jr-day__title" aria-live="polite">{longDate.format(selectedDate)}</h2>
+				{#if currentEntry && !isEditing}<ThingDots class="w-ibtn jr-day__more" size={18} thing={openedThing(entryThing(currentEntry))} />{/if}
 			</header>
 
 			{#if isEditing}
 				<!-- The editor, inline on the page. -->
-				<form class="jr-editor" on:submit|preventDefault={handleSave}>
+				<form class="jr-editor" data-holds-planner on:submit|preventDefault={handleSave}>
 					<div class="jr-toolbar" role="toolbar" aria-label="Formatting">
 						<Tooltip text={$_('diary.bold')}><button type="button" class="w-ibtn" aria-label={$_('diary.bold')} on:click={() => insertFormatting('**', '**')}><Icon name="bold" /></button></Tooltip>
 						<Tooltip text={$_('diary.heading')}><button type="button" class="w-ibtn" aria-label={$_('diary.heading')} on:click={() => insertFormatting('## ')}><Icon name="heading" /></button></Tooltip>
@@ -479,6 +707,7 @@
 						</div>
 					{/if}
 
+					{#if joined}<Notice tone="info" title={$_('drafts.day_joined')} />{/if}
 					{#if editorMode === 'preview'}
 						<div class="w-prose jr-prose jr-preview" aria-label={$_('diary.preview')} use:flowMaps={{ html: formContent, mode: 'page' }}>
 							{#if formContent.trim()}
@@ -530,6 +759,7 @@
 					</div>
 
 					<div class="jr-actions">
+						{#if unsaved}<DraftNote {kept} />{/if}
 						<button type="button" class="w-btn w-btn--quiet" on:click={cancelEditing}>{$_('diary.cancel')}</button>
 						<button type="submit" class="w-btn w-btn--primary" disabled={!canSave}>{currentEntry ? $_('diary.save_changes') : $_('diary.save_entry')}</button>
 					</div>
@@ -542,7 +772,7 @@
 					{#if currentEntry.images?.length}
 						<div class="jr-gallery jr-gallery--page">
 							{#each currentEntry.images as image, i}
-								<button type="button" class="jr-thumb" on:click={() => (viewingImage = image)} aria-label={`View picture ${i + 1} of ${currentEntry.images.length}`}>
+								<button type="button" class="jr-thumb" use:thing={entryPicture(image, currentEntry.date)} on:click={() => (viewingImage = image)} aria-label={`View picture ${i + 1} of ${currentEntry.images.length}`}>
 									<img src={image} alt="" />
 								</button>
 							{/each}

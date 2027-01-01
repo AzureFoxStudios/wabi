@@ -130,6 +130,10 @@
 	grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 	gap: 12px;
 }
+.workspace-library__card {
+	display: grid;
+	min-width: 0;
+}
 .workspace-card {
 	display: flex;
 	flex-direction: column;
@@ -145,6 +149,7 @@
 	background: var(--w-lift);
 	color: var(--w-text);
 	text-align: start;
+	text-decoration: none;
 	cursor: pointer;
 	transition:
 		border-color var(--w-dur-1) var(--w-ease),
@@ -310,6 +315,9 @@
 	padding-bottom: 16px;
 	border-bottom: var(--w-bw) solid var(--w-line);
 }
+.workspace-reviews__composer > .w-btn {
+	justify-self: start;
+}
 .workspace-reviews__context {
 	display: flex;
 	flex-wrap: wrap;
@@ -333,6 +341,9 @@ textarea.workspace-reviews__field--tall {
 	margin: 0;
 	color: var(--w-faint);
 	font: var(--w-t-small);
+}
+.workspace-reviews__hint--stop {
+	color: var(--w-text);
 }
 .workspace-reviews__actions {
 	display: flex;
@@ -361,6 +372,15 @@ textarea.workspace-reviews__field--tall {
 .workspace-review__meta {
 	color: var(--w-faint);
 	font: var(--w-t-small);
+}
+/* What an answer is for, in one line. */
+.workspace-review__to {
+	margin: 4px 0 0;
+	overflow: hidden;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .workspace-review__anchor {
 	margin: 6px 0 0;
@@ -539,8 +559,8 @@ textarea.workspace-reviews__field--tall {
 	.workspace-gate {
 		padding-top: 10vh;
 	}
-	/* Beside two buttons the words would get a strip a few letters wide. */
-	.workspace-notice .w-notice__actions {
+	/* Beside two buttons the words would get a strip a few letters wide. A cross alone stays beside them. */
+	.workspace-notice .w-notice__actions:has(.w-btn) {
 		grid-area: 3 / 2;
 		justify-self: start;
 		flex-wrap: wrap;
@@ -565,7 +585,7 @@ textarea.workspace-reviews__field--tall {
 }
 .workspace-keys__list {
 	display: grid;
-	grid-template-columns: max-content 1fr;
+	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
 	gap: 6px 18px;
 	margin: 0;
 }
@@ -573,6 +593,9 @@ textarea.workspace-reviews__field--tall {
 	color: var(--w-text);
 	font: var(--w-t-mono);
 	font-size: calc(12px * var(--w-fs));
+}
+.workspace-keys__list :is(dt, dd) {
+	overflow-wrap: anywhere;
 }
 .workspace-keys__list dd {
 	margin: 0;

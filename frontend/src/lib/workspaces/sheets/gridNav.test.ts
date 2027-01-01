@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { commitDirection, endTarget, homeTarget, jumpTarget, nextInRange, pageTarget, parseAddress, stepTo, type Pos } from './gridNav';
+import { around, backTo, commitDirection, edgeOf, endTarget, homeTarget, jumpTarget, nextInRange, pageTarget, parseAddress, stepTo, tabbedFrom, type Pos } from './gridNav';
 
 /** A column of data at C: rows 2-4 filled, a gap, then rows 7-8 filled. */
 const data = new Set(['1,2', '2,2', '3,2', '6,2', '7,2']);
@@ -55,6 +55,25 @@ test('Enter and Tab commit in the direction Excel moves', () => {
 	expect(commitDirection('Tab', true)).toBe('left');
 });
 
+test('a list goes back to the column where its Tabs began', () => {
+	expect(tabbedFrom(null, 1, 2)).toBe(1);
+	expect(tabbedFrom(1, 2, 3)).toBe(1);
+	// Back with Shift+Tab: within the list nothing changes, further left the list begins there.
+	expect(tabbedFrom(1, 3, 2)).toBe(1);
+	expect(tabbedFrom(1, 1, 0)).toBe(0);
+	expect(tabbedFrom(null, 2, 1)).toBe(1);
+});
+
+test('Enter after Tabs never goes back onto the row just typed', () => {
+	expect(backTo({ r: 1, c: 3 }, { r: 2, c: 3 }, 1, undefined)).toEqual({ r: 2, c: 1 });
+	expect(backTo({ r: 1, c: 3 }, { r: 2, c: 3 }, -1, undefined)).toEqual({ r: 2, c: 3 });
+	// The last row: there is no next one.
+	expect(backTo({ r: 99, c: 3 }, { r: 99, c: 3 }, 1, undefined)).toEqual({ r: 99, c: 3 });
+	// "Monday" over three rows: the second row goes on beside it. A block that begins below is a place to go to.
+	expect(backTo({ r: 1, c: 2 }, { r: 2, c: 2 }, 1, { r0: 1, r1: 3, c0: 1, c1: 1 })).toEqual({ r: 2, c: 2 });
+	expect(backTo({ r: 1, c: 2 }, { r: 2, c: 2 }, 1, { r0: 2, r1: 3, c0: 1, c1: 1 })).toEqual({ r: 2, c: 1 });
+});
+
 test('the name box takes a cell or a range, any case, with or without $', () => {
 	expect(parseAddress('B7', 100, 20)).toEqual({ from: { r: 6, c: 1 }, to: null });
 	expect(parseAddress(' c12 ', 100, 20)).toEqual({ from: { r: 11, c: 2 }, to: null });
@@ -99,4 +118,18 @@ test('visiting every cell once, Enter covers the whole selection', () => {
 	for (let i = 0; i < 6; i++) { seen.add(`${at.r},${at.c}`); at = nextInRange(box, at, 'Enter', false); }
 	expect(seen.size).toBe(6);
 	expect(at).toEqual({ r: 1, c: 1 });
+});
+
+test('a selection takes joined cells whole, also when one leads to the next', () => {
+	const joined = [{ r0: 0, r1: 0, c0: 0, c1: 3 }, { r0: 2, r1: 5, c0: 4, c1: 4 }, { r0: 5, r1: 5, c0: 4, c1: 6 }];
+	expect(around({ r0: 0, r1: 1, c0: 2, c1: 2 }, joined)).toEqual({ r0: 0, r1: 1, c0: 0, c1: 3 });
+	expect(around({ r0: 2, r1: 2, c0: 3, c1: 4 }, joined)).toEqual({ r0: 2, r1: 5, c0: 3, c1: 6 });
+	expect(around({ r0: 8, r1: 9, c0: 0, c1: 1 }, joined)).toEqual({ r0: 8, r1: 9, c0: 0, c1: 1 });
+});
+test('an arrow key leaves a joined cell on its far side', () => {
+	const joined = { r0: 1, r1: 3, c0: 1, c1: 4 }, from = { r: 1, c: 1 };
+	expect(stepTo(edgeOf(from, joined, 'right'), 'right', ROWS, COLUMNS)).toEqual({ r: 1, c: 5 });
+	expect(stepTo(edgeOf(from, joined, 'down'), 'down', ROWS, COLUMNS)).toEqual({ r: 4, c: 1 });
+	expect(stepTo(edgeOf(from, joined, 'left'), 'left', ROWS, COLUMNS)).toEqual({ r: 1, c: 0 });
+	expect(stepTo(edgeOf(from, undefined, 'up'), 'up', ROWS, COLUMNS)).toEqual({ r: 0, c: 1 });
 });

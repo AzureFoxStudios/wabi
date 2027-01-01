@@ -45,8 +45,16 @@ pub enum AppError {
     #[allow(dead_code)]
     NotFound(String),
 
+    /// It was there once: somebody deleted it.
+    #[error("Gone: {0}")]
+    Gone(&'static str),
+
     #[error("Conflict: {0}")]
     Conflict(String),
+
+    /// A change that builds on something the server never got. All of it together goes through.
+    #[error("Incomplete: {0}")]
+    Incomplete(&'static str),
 
     /// More than this door takes. The text names the limit and is sent.
     #[error("Too large: {0}")]
@@ -159,8 +167,18 @@ impl IntoResponse for AppError {
             )
                 .into_response();
         }
+        if let Self::Io(error) = &self {
+            if error.kind() == std::io::ErrorKind::StorageFull {
+                tracing::error!(%error, "the disk is full");
+                return crate::upload_limits::NO_ROOM.into_response();
+            }
+        }
         if let Self::TooMuch { status, code, message } = self {
-            let error_type = if status == StatusCode::TOO_MANY_REQUESTS { "TooManyRequests" } else { "BadRequest" };
+            let error_type = match status {
+                StatusCode::TOO_MANY_REQUESTS => "TooManyRequests",
+                StatusCode::INSUFFICIENT_STORAGE => "ServerFull",
+                _ => "BadRequest",
+            };
             return (status, Json(json!({ "error": message, "type": error_type, "code": code }))).into_response();
         }
         let error_type = match &self {
@@ -171,7 +189,9 @@ impl IntoResponse for AppError {
             Self::PasswordChecksBusy => "PasswordChecksBusy",
             Self::Forbidden(_) | Self::Restricted { .. } => "Forbidden",
             Self::NotFound(_) => "NotFound",
+            Self::Gone(_) => "Gone",
             Self::Conflict(_) => "Conflict",
+            Self::Incomplete(_) => "Incomplete",
             Self::TooLarge(_) => "TooLarge",
             Self::ServiceUnavailable(_) => "ServiceUnavailable",
             Self::Jwt(_) => "Jwt",
@@ -194,7 +214,9 @@ impl IntoResponse for AppError {
             AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.clone()),
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
+            AppError::Gone(msg) => (StatusCode::GONE, (*msg).into()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
+            AppError::Incomplete(msg) => (StatusCode::FAILED_DEPENDENCY, msg.to_string()),
             AppError::TooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),
             AppError::ServiceUnavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
             AppError::Jwt(msg) => (StatusCode::UNAUTHORIZED, msg.to_string()),

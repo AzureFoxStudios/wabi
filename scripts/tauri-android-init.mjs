@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -29,18 +29,11 @@ if (!readFileSync(manifest, 'utf8').includes('android.intent.action.SEND') || !e
   process.exit(1);
 }
 
-const current = readFileSync(activity, 'utf8');
-if (current.includes('initNdkContext(this.applicationContext)')) {
-  console.log('[android:init] secure credential-store context already wired');
-  process.exit(0);
-}
-
-const packageLine = 'package chat.wabi.app';
-if (!current.includes(packageLine) || !current.includes('class MainActivity : TauriActivity()')) {
-  console.error('[android:init] MainActivity template changed; refusing an unsafe blind patch');
+// Until 31 December 2026 this wrote its own short MainActivity over the one in git, on every build,
+// and what had been added there never reached a phone.
+const window = readFileSync(activity, 'utf8');
+if (!window.includes('initNdkContext(this.applicationContext)') || !window.includes('setSupportMultipleWindows(true)')) {
+  console.error('[android:init] this is not Wabi\'s MainActivity.kt; restore it from git');
   process.exit(1);
 }
-
-const patched = `${packageLine}\n\nimport android.content.Context\nimport android.os.Bundle\n\nclass MainActivity : TauriActivity() {\n  private external fun initNdkContext(context: Context)\n\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n    initNdkContext(this.applicationContext)\n  }\n}\n`;
-writeFileSync(activity, patched, 'utf8');
-console.log('[android:init] wired Android Keystore context into generated MainActivity');
+console.log('[android:init] the Android project is the one from git');

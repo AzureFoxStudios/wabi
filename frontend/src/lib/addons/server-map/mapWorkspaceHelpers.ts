@@ -35,43 +35,6 @@ export function clampNormalized(value: number): number {
 	return Math.max(0, Math.min(1, value));
 }
 
-export function buildDraftValidationIssues(draft: PlaceDraft): string[] {
-	const issues: string[] = [];
-	const layerIds = new Map<string, number[]>();
-	const poiIds = new Map<string, number[]>();
-
-	draft.mapLayers.forEach((layer, index) => {
-		const normalized = normalizeKey(layer.id || layer.name || layer.floor || '');
-		if (!normalized) {
-			issues.push(`Layer ${index + 1} needs an ID, name, or floor.`);
-			return;
-		}
-		layerIds.set(normalized, [...(layerIds.get(normalized) || []), index + 1]);
-	});
-
-	draft.pois.forEach((poi, index) => {
-		const normalized = normalizeKey(poi.id || poi.name || '');
-		if (!normalized) {
-			issues.push(`POI ${index + 1} needs an ID or name.`);
-			return;
-		}
-		poiIds.set(normalized, [...(poiIds.get(normalized) || []), index + 1]);
-	});
-
-	for (const [id, indexes] of layerIds.entries()) {
-		if (indexes.length > 1) {
-			issues.push(`Duplicate layer ID "${id}" on layers ${indexes.join(', ')}.`);
-		}
-	}
-	for (const [id, indexes] of poiIds.entries()) {
-		if (indexes.length > 1) {
-			issues.push(`Duplicate POI ID "${id}" on POIs ${indexes.join(', ')}.`);
-		}
-	}
-
-	return issues;
-}
-
 export function normalizeRotationDegrees(value: number): number {
 	const normalized = ((value % 360) + 360) % 360;
 	return Number(normalized.toFixed(3));

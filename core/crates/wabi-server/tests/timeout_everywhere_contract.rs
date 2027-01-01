@@ -161,7 +161,7 @@ async fn socket_writes(w: &World, user: u64) -> Vec<(&'static str, Option<String
     c.emit("join-channel", json!(w.chat)).await;
     c.one_of(&["channel-messages", "join-error"]).await;
     c.emit("whiteboard:join", json!({"boardId": board})).await;
-    c.event("whiteboard:joined").await;
+    let version = c.event("whiteboard:joined").await["document"]["version"].clone();
     c.emit("game:join", json!({"channelId": w.chat})).await;
     let mut out = Vec::new();
     for (name, event, payload, refusal, success) in [
@@ -170,6 +170,7 @@ async fn socket_writes(w: &World, user: u64) -> Vec<(&'static str, Option<String
         ("react", "add-emoji-reaction", json!({"channelId": w.chat, "messageId": w.message, "emojiId": "1F44D"}), "reaction-error", "emoji-reaction-added"),
         ("thread", "create-thread", json!({"parentChannelId": w.chat, "channelId": w.chat, "messageId": w.message, "name": "side"}), "create-thread-error", "thread-created"),
         ("draw", "whiteboard:patch", json!({"boardId": board, "patch": {"op": "create", "element": {"id": "e1", "type": "rect", "x": 0, "y": 0, "width": 5, "height": 5}, "patchId": "p1"}}), "whiteboard:error", "whiteboard:ack"),
+        ("draw and save", "whiteboard:save", json!({"boardId": board, "saveId": "s1", "base": version, "change": {"elements": [{"id": "e1", "put": {"id": "e1", "type": "rect"}}]}}), "whiteboard:error", "whiteboard:ack"),
         ("play", "game:create", json!({"channelId": w.chat, "size": 9}), "game:error", "game:state"),
     ] {
         c.settle().await;
@@ -206,9 +207,10 @@ async fn a_mute_stops_every_write_in_its_channel_and_only_there() {
     let wrong: Vec<_> = tried.iter().filter(|(_, refusal)| refusal.is_none()).collect();
     assert!(wrong.is_empty(), "went through over the socket while muted: {wrong:?}");
     let codes: Vec<_> = tried.iter().map(|(name, why)| (*name, why.clone().unwrap())).collect();
-    assert!(codes.iter().filter(|(name, _)| *name != "draw").all(|(_, why)| why.contains(MUTED)), "{codes:#?}");
-    let draw = &codes.iter().find(|(name, _)| *name == "draw").unwrap().1;
-    assert!(draw.contains("RESTRICTED") && draw.contains("watch this board but cannot draw"), "{draw}");
+    assert!(codes.iter().filter(|(name, _)| !name.starts_with("draw")).all(|(_, why)| why.contains(MUTED)), "{codes:#?}");
+    for (_, draw) in codes.iter().filter(|(name, _)| name.starts_with("draw")) {
+        assert!(draw.contains("RESTRICTED") && draw.contains("watch this board but cannot draw"), "{draw}");
+    }
 
     // Reading stays open, and another channel is not touched.
     let bearer = w.s.bearer(member);

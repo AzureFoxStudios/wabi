@@ -8,7 +8,7 @@
  import WhiteboardTab from '$lib/components/WhiteboardTab.svelte';
  import WhiteboardLayerPanel from '$lib/components/WhiteboardLayerPanel.svelte';
  import { chooseOfflineNotebook } from '$lib/notes/scope';
- import { wabidbRemoteVideoSessions } from '$lib/wabidbVideoLane';
+ import { wabidbRemoteVideoSessions } from '$lib/pictureStreams';
  import { voiceChannelMembers, currentUser } from '$lib/socket';
  import { activeServerUrl } from '$lib/serverUrl';
  import type { CallSession } from '$lib/callSessionTypes';

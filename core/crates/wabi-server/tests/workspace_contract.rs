@@ -18,6 +18,8 @@ use wabidb::engine::wabi_store::WabiStore;
 use yrs::{
     updates::decoder::Decode, Doc, GetString, Options, ReadTxn, StateVector, Text, Transact, Update,
 };
+#[path = "fixtures/writer_drain.rs"]
+mod writer_drain;
 async fn server(path: &Path) -> Arc<AppState> {
     Arc::new(
         AppState::new(ServerConfig {
@@ -356,7 +358,7 @@ async fn workspace_rechecks_original_credentials_after_membership_wait() {
         drop(membership);
         let (status, value) = pending.await.unwrap();
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{value}");
-        assert!(state.wdb.workspace_list("artifact:").unwrap().is_empty());
+        assert!(state.wdb.workspace_walk("artifact:", |bytes| Ok(Some(bytes.len()))).await.unwrap().is_empty());
     }
 }
 
@@ -983,6 +985,56 @@ async fn admins_end_only_presentations_of_lower_rank() {
     assert_eq!(status, StatusCode::OK, "the presenter ends their own: {value}");
 }
 
+/// Where only staff may post, a member watches: they are told so, and nobody hands them the slides.
+#[tokio::test]
+async fn a_member_only_watches_in_an_announcement_room() {
+    use wabidb::domain::{ChannelKind, MemberRole};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner = state.wdb.create_user("news-owner", None, "hash").await.unwrap();
+    let member = state.wdb.create_user("news-member", None, "hash").await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let (to, tm) = (jwt(&state, owner), jwt(&state, member));
+    let (status, value) = request(&app, Method::PUT, "/workspace/capabilities", &to, json!({"sheets":false,"present":true})).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    for (kind, asks) in [(ChannelKind::Announcement, false), (ChannelKind::Text, true)] {
+        let channel = state.wdb.create_channel(&format!("room-{asks}"), kind, owner, false).await.unwrap();
+        for (user, role) in [(owner, MemberRole::Owner), (member, MemberRole::Member)] {
+            state.wdb.add_channel_member(&channel, user, role).await.unwrap();
+        }
+        let path = format!("/workspace/presentations/{}", present_in(&state, &app, owner, &channel).await);
+        let (_, own) = request(&app, Method::GET, &path, &to, Value::Null).await;
+        assert_eq!(own["mayAsk"], true, "{own}");
+        let (status, seen) = request(&app, Method::GET, &path, &tm, Value::Null).await;
+        assert_eq!((status, &seen["mayAsk"]), (StatusCode::OK, &json!(asks)), "{seen}");
+        let question = json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"slideId":seen["slideId"],"body":"Why?"});
+        let (status, value) = request(&app, Method::POST, &format!("{path}/questions"), &tm, question).await;
+        assert_eq!(status == StatusCode::OK, asks, "what the room says is what the server does: {value}");
+        let (_, now) = request(&app, Method::GET, &path, &to, Value::Null).await;
+        let handoff = json!({"action":"handoff","targetUserId":member,"generation":now["generation"],"sequence":now["sequence"]});
+        let (status, value) = request(&app, Method::POST, &path, &to, handoff).await;
+        assert_eq!(status, if asks { StatusCode::OK } else { StatusCode::BAD_REQUEST }, "{value}");
+    }
+}
+
+/// The mouse rests while the slides go on. That is no reason to count the presenter as gone.
+#[tokio::test]
+async fn a_pointer_on_the_slide_before_keeps_the_presenter() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (presenter, _, _, session, slide) = channel_presentation(&state, &app, "laser").await;
+    let (path, token) = (format!("/workspace/presentations/{session}"), jwt(&state, presenter));
+    for (slide, x, drawn) in [(uuid::Uuid::new_v4().to_string(), 0.5, false), (slide.clone(), 7.0, false), (slide, 0.5, true)] {
+        let beat = json!({"generation":1,"pointer":{"x":x,"y":0.5,"slideId":slide}});
+        let (status, value) = request(&app, Method::POST, &format!("{path}/heartbeat"), &token, beat).await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+        let (_, seen) = request(&app, Method::GET, &path, &token, Value::Null).await;
+        assert_eq!((seen["controllerConnected"].as_bool(), !seen["pointer"].is_null()), (Some(true), drawn), "{seen}");
+    }
+}
+
 /// The server owner `a` enables sheets and presentations, creates a document
 /// and grants `b` "editor" on it directly. Returns (a, b, outsider, id).
 async fn editor_shared_document(state: &Arc<AppState>, app: &Router) -> (u64, u64, u64, String) {
@@ -1145,7 +1197,7 @@ async fn shared_spreadsheet_takes_what_the_app_stores_and_keeps_colors_off_prote
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(
         value["sheetRules"],
-        json!(["functions", "underline", "color", "colorRules"]),
+        json!(["functions", "underline", "color", "colorRules", "times", "whole", "charts", "merges", "codes"]),
         "the page leaves out of a shared spreadsheet what is not named here"
     );
 
@@ -1289,6 +1341,27 @@ async fn viewer_cannot_control_slides() {
     let (status, value) = request(&app, Method::POST, &path, &jwt(&state, presenter), control).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_ne!(value["sequence"], current["sequence"], "{value}");
+    assert!(value["slides"].is_array(), "a page that says nothing gets the slides: {value}");
+
+    // A page that says which slides it has gets the answer without them.
+    let known = format!("{path}?edition={}", value["edition"].as_str().unwrap());
+    let blank = json!({"action":"blank","generation":value["generation"],"sequence":value["sequence"]});
+    let (status, value) = request(&app, Method::POST, &known, &jwt(&state, presenter), blank).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!((&value["blank"], &value["slides"]), (&json!(true), &Value::Null), "{value}");
+    // One that has other slides gets these.
+    let blank = json!({"action":"blank","generation":value["generation"],"sequence":value["sequence"]});
+    let (status, value) = request(&app, Method::POST, &format!("{path}?edition=another"), &jwt(&state, presenter), blank).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert!(value["slides"].is_array(), "{value}");
+    let question = json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"slideId":value["slideId"],"body":"How much?"});
+    let (status, value) = request(&app, Method::POST, &format!("{path}/questions?edition={}", value["edition"].as_str().unwrap()), &jwt(&state, viewer), question.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!((value["questions"].as_array().unwrap().len(), &value["slides"]), (1, &Value::Null), "{value}");
+    // Slides it doesn't have come along, whatever it says it has.
+    let (status, value) = request(&app, Method::POST, &format!("{path}/questions?edition=another"), &jwt(&state, viewer), question).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert!(value["slides"].is_array(), "{value}");
 }
 
 #[tokio::test]
@@ -1331,4 +1404,493 @@ async fn guest_cannot_start_a_presentation() {
         request(&app, Method::POST, "/workspace/presentations", &jwt(&state, presenter), start).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(value["artifactId"], deck_id);
+}
+
+/// A Thai letter takes three bytes, an emoji four. A person counts letters, so the limit does too.
+#[tokio::test]
+async fn text_limits_count_characters_in_every_script() {
+    const TITLE: usize = 2000;
+    const SLIDE: usize = 16_000;
+    const DOCUMENT: usize = 1024 * 1024;
+    // What may be written, not what one request may carry: a long text reaches a server in pieces, here in one.
+    let big = || axum::extract::DefaultBodyLimit::max(17 * 1024 * 1024);
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("letters-owner", None, "hash").await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let token = jwt(&state, owner);
+    let app = create_api_router(state.clone()).with_state(state.clone()).layer(big());
+    let (status, on) = request(&app, Method::PUT, "/workspace/capabilities", &token, json!({"sheets":false,"present":true})).await;
+    assert_eq!(status, StatusCode::OK, "{on}");
+    assert_eq!(on["textCounts"], "characters");
+    let create = |kind: &'static str, doc: &Doc| {
+        let (id, update, app, token) = (uuid::Uuid::new_v4().to_string(), encoded(doc), app.clone(), token.clone());
+        async move {
+            let (status, made) = request(&app, Method::POST, "/workspace/artifacts", &token, json!({"id":id,"kind":kind,"format":"native","mode":"live","update":update})).await;
+            (id, status, made)
+        }
+    };
+    let written = |text: &str| {
+        let doc = empty();
+        doc.get_or_insert_text("title").insert(&mut doc.transact_mut(), 0, "ยาว");
+        doc.get_or_insert_text("body").insert(&mut doc.transact_mut(), 0, text);
+        doc
+    };
+    let deck = |title: &str, body: &str| {
+        use yrs::Map;
+        let doc = document();
+        let slides = json!({uuid::Uuid::new_v4().to_string():{"title":title,"body":body,"position":0}});
+        let data = doc.get_or_insert_map("data");
+        data.insert(&mut doc.transact_mut(), "schema", yrs::Any::from_json("1").unwrap());
+        data.insert(&mut doc.transact_mut(), "slides", yrs::Any::from_json(&slides.to_string()).unwrap());
+        doc
+    };
+    let mut kept = Vec::new();
+    for letter in ["ก", "🙂", "я", "a"] {
+        let (id, status, made) = create("document", &written(&letter.repeat(DOCUMENT))).await;
+        assert_eq!(status, StatusCode::OK, "{letter}: {made}");
+        kept.push((id, letter));
+        assert_eq!(create("document", &written(&letter.repeat(DOCUMENT + 1))).await.1, StatusCode::BAD_REQUEST, "{letter}");
+        let (_, status, made) = create("present", &deck(&letter.repeat(TITLE), &letter.repeat(SLIDE))).await;
+        assert_eq!(status, StatusCode::OK, "{letter}: {made}");
+        let (_, status, refused) = create("present", &deck("Our plan", &letter.repeat(SLIDE + 1))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{letter}");
+        assert!(refused["error"].as_str().unwrap().contains("Our plan"), "the slide has its name: {refused}");
+        assert_eq!(create("present", &deck(&letter.repeat(TITLE + 1), "")).await.1, StatusCode::BAD_REQUEST, "{letter}");
+    }
+
+    // A suggested wording has the limit of the document, and all of them together have one in bytes.
+    let (id, _, made) = create("document", &written("short")).await;
+    let sequence = made["meta"]["sequence"].clone();
+    let suggest = |proposal: String| {
+        let (app, token, path, sequence) = (app.clone(), token.clone(), format!("/workspace/artifacts/{id}/reviews"), sequence.clone());
+        async move { request(&app, Method::POST, &path, &token, json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"suggestion","body":"","proposal":proposal,"baseSequence":sequence})).await }
+    };
+    assert_eq!(suggest("ก".repeat(DOCUMENT + 1)).await.0, StatusCode::BAD_REQUEST);
+    for _ in 0..2 {
+        let (status, answer) = suggest("ก".repeat(DOCUMENT)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let (status, full) = suggest("ก".repeat(DOCUMENT)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(full["error"].as_str().unwrap().contains("as many suggested wordings as fit"), "{full}");
+    assert_eq!(suggest("Shorter".into()).await.0, StatusCode::OK);
+    // The document itself still takes changes.
+    let more = written("short");
+    more.get_or_insert_text("body").insert(&mut more.transact_mut(), 0, "Still open. ");
+    let (status, answer) = sync(&app, &id, &token, &more, 1).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    // All of it is there after a restart.
+    let config = state.config.clone();
+    drop(app);
+    drop(state);
+    let state = Arc::new(writer_drain::app_state(&config).await.unwrap());
+    let app = create_api_router(state.clone()).with_state(state.clone()).layer(big());
+    for (id, letter) in kept {
+        let (status, found) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &token, json!({"vector":""})).await;
+        assert_eq!(status, StatusCode::OK);
+        let doc = empty();
+        apply(&doc, found["delta"].as_str().unwrap());
+        assert!(body(&doc) == letter.repeat(DOCUMENT), "{letter}");
+    }
+    let (status, reviewed) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &token, json!({"vector":""})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reviewed["reviews"].as_array().unwrap().len(), 3);
+}
+
+/// One edit, as the page sends it: what it brings and deletes, and nothing else.
+fn set(doc: &Doc, key: &str, value: &Value) -> String {
+    use yrs::Map;
+    let value = yrs::Any::from_json(&value.to_string()).unwrap();
+    let data = doc.get_or_insert_map("data");
+    let mut tx = doc.transact_mut();
+    data.insert(&mut tx, key, value);
+    STANDARD.encode(tx.encode_update_v1())
+}
+fn write(doc: &Doc, name: &str, text: &str) -> String {
+    let place = doc.get_or_insert_text(name);
+    let mut tx = doc.transact_mut();
+    place.insert(&mut tx, 0, text);
+    STANDARD.encode(tx.encode_update_v1())
+}
+async fn send(app: &Router, id: &str, token: &str, update: &str) -> (StatusCode, Value) {
+    request(app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), token, json!({"vector":"","update":update,"generation":1})).await
+}
+/// What the server gives somebody who opens the file.
+async fn opened(app: &Router, id: &str, token: &str) -> (u64, Doc) {
+    let (status, value) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), token, json!({"vector":""})).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let doc = empty();
+    apply(&doc, value["delta"].as_str().unwrap());
+    (value["meta"]["sequence"].as_u64().unwrap(), doc)
+}
+fn book_in(doc: &Doc) -> Value {
+    use yrs::types::ToJson;
+    serde_json::to_value(doc.get_or_insert_map("data").to_json(&doc.transact())).unwrap()
+}
+/// A shared spreadsheet with a protected cell: (owner's token, editor's token, id, the file, its content).
+async fn sheet_with_a_protected_cell(state: &Arc<AppState>, app: &Router) -> (String, String, String, Doc, Value) {
+    let (owner, friend, _, _) = editor_shared_document(state, app).await;
+    let (to, tf) = (jwt(state, owner), jwt(state, friend));
+    let book: Value = serde_json::from_str(include_str!("fixtures/shared_sheet.json")).unwrap();
+    let sheet = document();
+    set(&sheet, "schema", &book["schema"]);
+    set(&sheet, "sheets", &book["sheets"]);
+    let id = uuid::Uuid::new_v4().to_string();
+    let (status, made) = request(app, Method::POST, "/workspace/artifacts", &to, json!({"id":id,"kind":"sheets","format":"native","mode":"live","update":encoded(&sheet)})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let access = json!({"expectedRevision":1,"grants":{friend.to_string():"editor"},"channelId":null,"channelRole":"viewer","mode":"live"});
+    let (status, shared) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &to, access).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    let named = |n: u64| format!("00000000-0000-4000-8000-{n:012}");
+    let ranges = json!([{"id":named(9001),"sheetId":named(1),"rows":[named(10)],"columns":[named(16)],"label":"Total"}]);
+    let (status, protected) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/protection"), &to, json!({"expectedRevision":shared["meta"]["revision"],"ranges":ranges})).await;
+    assert_eq!(status, StatusCode::OK, "{protected}");
+    (to, tf, id, sheet, book)
+}
+
+/// An edit that builds on something the server never got shows nothing yet. It isn't kept for
+/// later: by then nobody would look at it any more.
+#[tokio::test]
+async fn an_edit_that_builds_on_a_missing_one_is_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (to, tf, id, sheet, book) = sheet_with_a_protected_cell(&state, &app).await;
+    let named = |n: u64| format!("00000000-0000-4000-8000-{n:012}");
+    let mut colored = book["sheets"].clone();
+    let rule = named(9002);
+    colored[named(1)][format!("cf:{rule}")] = json!({"id":rule,"order":99,"r0":named(10),"r1":named(10),"c0":named(16),"c1":named(16),"op":"notempty","fill":"#ffffff","color":"#ffffff"});
+
+    for (key, theirs) in [("sheets", &colored), ("schema", &json!(2))] {
+        let (sequence, _) = opened(&app, &id, &to).await;
+        // The owner writes, and that hasn't reached the server. The editor's change stands on it.
+        let owners = set(&sheet, key, &book[key]);
+        let copy = fork(&sheet);
+        let (status, answer) = send(&app, &id, &tf, &set(&copy, key, theirs)).await;
+        assert_eq!(status, StatusCode::FAILED_DEPENDENCY, "{key}: {answer}");
+        assert_eq!(opened(&app, &id, &to).await.0, sequence, "{key}: it was kept");
+        let (status, answer) = send(&app, &id, &to, &owners).await;
+        assert_eq!(status, StatusCode::OK, "{key}: {answer}");
+        assert_eq!(book_in(&opened(&app, &id, &to).await.1), book, "{key}: it took effect without a look");
+        // With everything it builds on, it is looked at like any other.
+        let (status, answer) = send(&app, &id, &tf, &encoded(&copy)).await;
+        assert!(matches!(status, StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST), "{key}: {answer}");
+        // And both of them write on.
+        for (token, letter) in [(&to, "A"), (&tf, "B")] {
+            let (status, answer) = send(&app, &id, token, &write(&sheet, "title", letter)).await;
+            assert_eq!(status, StatusCode::OK, "{key}: {answer}");
+        }
+    }
+    // Something deleted that never came is the same.
+    let copy = fork(&sheet);
+    write(&copy, "title", "Gone");
+    let gone = {
+        let title = copy.get_or_insert_text("title");
+        let mut tx = copy.transact_mut();
+        title.remove_range(&mut tx, 0, 4);
+        STANDARD.encode(tx.encode_update_v1())
+    };
+    assert_eq!(send(&app, &id, &tf, &gone).await.0, StatusCode::FAILED_DEPENDENCY);
+    // Nor does a new file begin with half an edit.
+    let half = json!({"id":uuid::Uuid::new_v4().to_string(),"kind":"document","format":"markdown","mode":"live","update":gone});
+    assert_eq!(request(&app, Method::POST, "/workspace/artifacts", &to, half).await.0, StatusCode::FAILED_DEPENDENCY);
+}
+
+/// Bytes that are no text are no title, no words, no cell and no name of one.
+#[tokio::test]
+async fn text_that_is_no_text_is_refused_wherever_it_stands() {
+    const HERE: &str = "MARKMARK";
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (to, tf, id, sheet, _) = sheet_with_a_protected_cell(&state, &app).await;
+    let (sequence, _) = opened(&app, &id, &to).await;
+    let written: [(&str, fn(&Doc) -> String); 6] = [
+        ("title", |doc| write(doc, "title", HERE)),
+        ("body", |doc| write(doc, "body", HERE)),
+        ("cell", |doc| set(doc, "note", &json!(HERE))),
+        ("inside a cell", |doc| set(doc, "note", &json!([{"input":HERE}]))),
+        ("name inside a cell", |doc| set(doc, "note", &json!({HERE:1}))),
+        ("name", |doc| set(doc, HERE, &json!(1))),
+    ];
+    for (place, change) in written {
+        let good = STANDARD.decode(change(&fork(&sheet))).unwrap();
+        let at = good.windows(HERE.len()).position(|part| part == HERE.as_bytes()).expect(place);
+        // A byte that never stands in text, a letter that isn't finished, and half of a pair.
+        for wrong in [&[0xffu8][..], &[0xf0, 0x9f, 0x99], &[0xed, 0xa0, 0x80]] {
+            let mut broken = good.clone();
+            let end = at + HERE.len();
+            broken[end - wrong.len()..end].copy_from_slice(wrong);
+            let (status, answer) = send(&app, &id, &tf, &STANDARD.encode(&broken)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{place}: {answer}");
+            assert_eq!(answer["error"], "Invalid collaborative update", "{place}: it was read");
+            assert_eq!(opened(&app, &id, &to).await.0, sequence, "{place}: it was kept");
+        }
+    }
+    sheet.get_or_insert_text("title").insert(&mut sheet.transact_mut(), 0, "คน 🙂 ");
+    let (status, answer) = send(&app, &id, &tf, &encoded(&sheet)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+fn number(mut value: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while value > 127 {
+        bytes.push(value as u8 | 128);
+        value >>= 7;
+    }
+    bytes.push(value as u8);
+    bytes
+}
+/// One value under "note", the way a page writes it, with `value` as its bytes.
+fn note(value: &[u8]) -> Vec<u8> {
+    [&[1, 1, 9, 0, 0x28, 1, 4][..], b"data", &[4], b"note", &[1], value, &[0]].concat()
+}
+/// Maps in maps, each a shared one of its own. `gone`: and the outermost deleted again.
+fn nested(levels: u64, gone: bool) -> Vec<u8> {
+    let mut bytes = [&[1][..], &number(levels), &[9, 0, 0x27, 1, 4], b"data", &[4], b"note", &[1]].concat();
+    for level in 1..levels {
+        bytes.extend([&[0x27, 0, 9][..], &number(level - 1), &[1, b'a', 1]].concat());
+    }
+    bytes.extend(if gone { &[1, 9, 1, 0, 1][..] } else { &[0] });
+    bytes
+}
+async fn refused_and_still_there(name: &str, updates: Vec<Vec<u8>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (_, _, _, id) = editor_shared_document(&state, &app).await;
+    let owner = jwt(&state, state.owner_user_id.read().await.unwrap() as u64);
+    for update in updates {
+        let (status, answer) = send(&app, &id, &owner, &STANDARD.encode(update)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {answer}");
+        assert_eq!(opened(&app, &id, &owner).await.0, 1, "{name}: it was kept");
+    }
+}
+
+/// A few bytes that announce billions of things get no room for them.
+#[tokio::test]
+async fn an_edit_announces_no_more_than_it_brings() {
+    let many = number(1 << 32);
+    let some = number(u32::MAX as u64);
+    refused_and_still_there(
+        "counts",
+        vec![
+            note(&[&[118][..], &many].concat()),
+            note(&[&[117][..], &many].concat()),
+            [&[0, 1, 9][..], &some].concat(),
+            some.clone(),
+            [&[1][..], &some, &[9, 0]].concat(),
+            [&[1, 1, 9, 0, 0x28, 1, 4][..], b"data", &[4], b"note", &number(1 << 30), &[126, 0]].concat(),
+        ],
+    )
+    .await;
+}
+#[tokio::test]
+async fn a_state_announces_no_more_than_it_brings() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (owner, _, _, id) = editor_shared_document(&state, &app).await;
+    let vector = STANDARD.encode(number(u32::MAX as u64));
+    let (status, answer) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &jwt(&state, owner), json!({"vector":vector})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+}
+/// Things in things in things, deeper than any file of ours.
+#[tokio::test]
+async fn an_edit_with_endless_boxes_in_boxes_is_refused() {
+    refused_and_still_there("values", vec![note(&[[117, 1].repeat(400_000), vec![126]].concat())]).await;
+}
+#[tokio::test]
+async fn an_edit_with_endless_maps_in_maps_is_refused() {
+    refused_and_still_there("maps", vec![nested(100_000, false), nested(100_001, false)]).await;
+}
+#[tokio::test]
+async fn endless_maps_in_maps_can_be_deleted_again() {
+    // What counts is that the server is there afterwards. The file shows nothing of it.
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (owner, _, _, id) = editor_shared_document(&state, &app).await;
+    let token = jwt(&state, owner);
+    let (status, answer) = send(&app, &id, &token, &STANDARD.encode(nested(100_000, true))).await;
+    assert!(matches!(status, StatusCode::OK | StatusCode::BAD_REQUEST), "{answer}");
+    assert_eq!(body(&opened(&app, &id, &token).await.1), "Original คน 🙂");
+}
+
+/// A shared document with four people in it: the owner, an editor and two who may only comment.
+async fn commented(state: &Arc<AppState>, app: &Router) -> (String, [String; 4]) {
+    let mut people = vec![];
+    for name in ["comment-owner", "comment-editor", "comment-anna", "comment-ben"] {
+        people.push(state.wdb.create_user(name, None, "hash").await.unwrap());
+    }
+    let tokens = [0, 1, 2, 3].map(|at| jwt(state, people[at]));
+    let id = uuid::Uuid::new_v4().to_string();
+    let (status, made) = request(app, Method::POST, "/workspace/artifacts", &tokens[0], json!({"id":id,"kind":"document","format":"markdown","mode":"live","update":encoded(&document())})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let grants = json!({people[1].to_string():"editor",people[2].to_string():"commenter",people[3].to_string():"commenter"});
+    let (status, shared) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &tokens[0], json!({"expectedRevision":1,"grants":grants,"channelId":null,"channelRole":"viewer","mode":"live"})).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    (id, tokens)
+}
+async fn reviewed(app: &Router, id: &str, token: &str, action: Value) -> (StatusCode, Value) {
+    request(app, Method::POST, &format!("/workspace/artifacts/{id}/reviews"), token, action).await
+}
+async fn comment(app: &Router, id: &str, token: &str, text: &str, parent: Option<&str>) -> String {
+    let new = uuid::Uuid::new_v4().to_string();
+    let mut action = json!({"action":"add","id":new,"kind":"comment","body":text});
+    if let Some(parent) = parent {
+        action["parentId"] = json!(parent);
+    }
+    let (status, answer) = reviewed(app, id, token, action).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    new
+}
+fn left(answer: &Value) -> Vec<&str> {
+    answer["reviews"].as_array().unwrap().iter().map(|review| review["body"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn a_comment_goes_with_its_answers_when_its_writer_or_the_owner_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (id, [owner, editor, anna, ben]) = commented(&state, &app).await;
+    let first = comment(&app, &id, &anna, "first", None).await;
+    let other = comment(&app, &id, &ben, "other", None).await;
+    let own = comment(&app, &id, &anna, "own answer", Some(&first)).await;
+    let answer = comment(&app, &id, &ben, "answer", Some(&own)).await;
+    let deeper = comment(&app, &id, &editor, "answer to the answer", Some(&answer)).await;
+
+    // Neither an editor nor somebody who comments takes away what another one wrote.
+    for token in [&editor, &ben] {
+        let (status, refused) = reviewed(&app, &id, token, json!({"action":"delete","id":first,"answers":[own,answer,deeper]})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    }
+    // Answers go only when the person knew of each of them, their own from another device too.
+    for known in [json!(null), json!([]), json!([own, answer]), json!([answer, deeper]), json!([own, answer, other])] {
+        let (status, refused) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":known})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{known}: {refused}");
+    }
+    let (_, all) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &anna, json!({"vector":""})).await;
+    assert_eq!(left(&all).len(), 5, "{all}");
+
+    let (status, gone) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":[own,answer,deeper]})).await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_eq!(left(&gone), ["other"]);
+    assert!(gone["meta"]["revision"].as_u64() > all["meta"]["revision"].as_u64(), "the others hear of it");
+    assert_eq!(gone["meta"]["sequence"], all["meta"]["sequence"], "the document itself is as it was");
+    // The answer to it got lost, and it is asked for again.
+    let (status, again) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first})).await;
+    assert_eq!((status, left(&again)), (StatusCode::OK, vec!["other"]));
+    assert_eq!(again["meta"]["revision"], gone["meta"]["revision"], "nothing was written for it");
+    // Whoever still sees it hears that it is gone, and not that the file is.
+    for action in [json!({"action":"resolve","id":first}), json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"Too late","parentId":first})] {
+        let (status, gone) = reviewed(&app, &id, &owner, action).await;
+        assert_eq!((status, &gone["type"]), (StatusCode::GONE, &json!("Gone")), "{gone}");
+    }
+    assert_eq!(reviewed(&app, &id, &anna, json!({"action":"delete","id":other,"answers":vec![other.clone(); 501]})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(reviewed(&app, &id, &ben, json!({"action":"delete","id":other,"answers":vec![other.clone(); 501]})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(again["meta"]["reviewDelete"], true, "the page knows from here that the server can do it");
+    // The owner takes away what somebody else wrote.
+    let (status, empty) = reviewed(&app, &id, &owner, json!({"action":"delete","id":other})).await;
+    assert_eq!((status, left(&empty)), (StatusCode::OK, vec![]), "{empty}");
+
+    // Who may only read by now still takes their own away, and nothing else.
+    let (last, kept) = (comment(&app, &id, &ben, "last", None).await, comment(&app, &id, &anna, "kept", None).await);
+    let (_, now) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &owner, json!({"vector":""})).await;
+    let mut grants = now["meta"]["grants"].clone();
+    for role in grants.as_object_mut().unwrap().values_mut() {
+        *role = json!("viewer");
+    }
+    let (status, shared) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &owner, json!({"expectedRevision":now["meta"]["accessRevision"],"grants":grants,"channelId":null,"channelRole":"viewer","mode":"live"})).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    for refused in [json!({"action":"delete","id":kept}), json!({"action":"resolve","id":last}), json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"Too late"})] {
+        assert_eq!(reviewed(&app, &id, &ben, refused).await.0, StatusCode::FORBIDDEN);
+    }
+    let (status, rest) = reviewed(&app, &id, &ben, json!({"action":"delete","id":last})).await;
+    assert_eq!((status, left(&rest)), (StatusCode::OK, vec!["kept"]), "{rest}");
+}
+
+/// Somebody is muted in the room a file is shared in, or only staff write there. Their own words they can still take away.
+#[tokio::test]
+async fn who_cannot_write_in_the_room_still_deletes_their_own_comment() {
+    use wabidb::domain::{ChannelKind, MemberRole};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let boss = state.wdb.create_user("room-boss", None, "hash").await.unwrap();
+    let anna = state.wdb.create_user("room-anna", None, "hash").await.unwrap();
+    let ben = state.wdb.create_user("room-ben", None, "hash").await.unwrap();
+    *state.owner_user_id.write().await = Some(boss as i64);
+    let [tb, ta, tn] = [boss, anna, ben].map(|user| jwt(&state, user));
+    for kind in [ChannelKind::Text, ChannelKind::Announcement] {
+        let room = state.wdb.create_channel(&format!("room-{kind:?}").to_lowercase(), kind, boss, false).await.unwrap();
+        for (user, role) in [(boss, MemberRole::Owner), (anna, MemberRole::Member), (ben, MemberRole::Member)] {
+            state.wdb.add_channel_member(&room, user, role).await.unwrap();
+        }
+        // The file is Anna's. She shares it with Ben, both write, and then the room goes along with it.
+        let id = uuid::Uuid::new_v4().to_string();
+        let (status, made) = request(&app, Method::POST, "/workspace/artifacts", &ta, json!({"id":id,"kind":"document","format":"markdown","mode":"live","update":encoded(&document())})).await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        let share = |revision: u64, channel: Value| json!({"expectedRevision":revision,"grants":{ben.to_string():"commenter",boss.to_string():"editor"},"channelId":channel,"channelRole":"viewer","mode":"live"});
+        let path = format!("/workspace/artifacts/{id}/access");
+        assert_eq!(request(&app, Method::POST, &path, &ta, share(1, Value::Null)).await.0, StatusCode::OK);
+        let hers = comment(&app, &id, &ta, "hers", None).await;
+        let his = comment(&app, &id, &tn, "his", None).await;
+        let other = comment(&app, &id, &tb, "the boss's", None).await;
+        if kind == ChannelKind::Text {
+            assert_eq!(request(&app, Method::POST, &path, &ta, share(2, json!(room))).await.0, StatusCode::OK);
+            for user in [anna, ben] {
+                state.wdb.mute_user(&room, boss, user, i64::MAX).await.unwrap();
+            }
+        } else {
+            in_room(&state, &id, &room).await;
+        }
+        for (token, own) in [(&tn, &his), (&ta, &hers)] {
+            assert_eq!(reviewed(&app, &id, token, json!({"action":"resolve","id":own})).await.0, StatusCode::FORBIDDEN);
+            // Also the owner of the file takes away only their own while they can't write there.
+            assert_eq!(reviewed(&app, &id, token, json!({"action":"delete","id":other})).await.0, StatusCode::FORBIDDEN);
+            let (status, gone) = reviewed(&app, &id, token, json!({"action":"delete","id":own})).await;
+            assert_eq!(status, StatusCode::OK, "{gone}");
+        }
+        let (status, rest) = reviewed(&app, &id, &tb, json!({"action":"resolve","id":other})).await;
+        assert_eq!((status, left(&rest)), (StatusCode::OK, vec!["the boss's"]), "{rest}");
+    }
+}
+/// As if the file had been shared there by somebody who may: a member can't put it into an Announcement room.
+async fn in_room(state: &Arc<AppState>, id: &str, room: &str) {
+    let row = state.wdb.workspace_get(&format!("artifact:{id}")).unwrap().unwrap();
+    let mut value = row.value.clone();
+    value["channelId"] = json!(room);
+    let owner = value["ownerUserId"].as_u64().unwrap();
+    state.wdb.workspace_put(owner, &row.key, row.revision, owner, value).await.unwrap();
+}
+
+#[tokio::test]
+async fn comments_that_are_dealt_with_make_room_for_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (id, [owner, _, anna, _]) = commented(&state, &app).await;
+    let talk = comment(&app, &id, &anna, "talk", None).await;
+    comment(&app, &id, &anna, "answer", Some(&talk)).await;
+    for at in 2..200 {
+        comment(&app, &id, &anna, &format!("open {at}"), None).await;
+    }
+    let add = || json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"one more"});
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::BAD_REQUEST, "200 are open");
+    // A talk that is dealt with counts no more, with its answers.
+    assert_eq!(reviewed(&app, &id, &owner, json!({"action":"resolve","id":talk})).await.0, StatusCode::OK);
+    for _ in 0..2 {
+        let (status, answer) = reviewed(&app, &id, &anna, add()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::BAD_REQUEST, "200 are open again");
+    // So does one that is deleted.
+    let (_, all) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &anna, json!({"vector":""})).await;
+    assert_eq!(left(&all).len(), 202);
+    assert_eq!(reviewed(&app, &id, &anna, json!({"action":"delete","id":all["reviews"][5]["id"]})).await.0, StatusCode::OK);
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::OK);
 }

@@ -1,11 +1,13 @@
 // What somebody types into a shared file reaches the others, also when they close it too early, lose the connection
 // or come back after the owner froze it. Nothing has to be opened again for that, and the list says what still waits.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 
 const app = await startApp(chromium, { WABI_RATE_LIMIT_RPS: '200' });
 const LANGUAGES = ['en', 'es', 'th'];
+const words = Object.fromEntries(await Promise.all(LANGUAGES.map(async (language) => [language, JSON.parse(await readFile(new URL(`../src/lib/i18n/locales/${language}.json`, import.meta.url), 'utf8'))])));
 const WAITS = { en: 'Not sent yet', es: 'Aún sin enviar', th: 'ยังไม่ได้ส่ง' };
 const DRAFT = { en: 'Not published yet', es: 'Aún sin publicar', th: 'ยังไม่ได้เผยแพร่' };
 const FROZEN = { en: 'The owner has frozen this document', es: 'El propietario ha congelado este documento', th: 'เจ้าของหยุดการแก้เอกสารนี้ไว้' };
@@ -45,8 +47,12 @@ async function everywhere(page, name, look) {
 		for (let tries = 0; tries < 3 && await page.evaluate(() => document.documentElement.lang) !== language; tries++) await app.setLanguage(page, language);
 		await look(language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
-			await page.setViewportSize(viewport);
-			const over = await page.locator('.workspace-library, .wabi-workspace').first().evaluate((node) => node.scrollWidth - node.clientWidth);
+			await app.resize(page, viewport);
+			const over = await page.locator('.workspace-library, .wabi-workspace').first().evaluate((node) => node.scrollWidth - node.clientWidth).catch(async (error) => {
+				// Three times by 1 January 2027 the file was gone here, and nobody knows why yet.
+				console.log(`Gone at ${name} ${language}${size}, ${page.url()} shows:`, await page.evaluate(() => document.body.innerText.slice(0, 1500)).catch(String));
+				throw error;
+			});
 			assert(over <= 0, `${name} ${language}${size} is ${over}px too wide`);
 			await app.picture(page, `${name}-${language}${size}`);
 		}
@@ -71,6 +77,64 @@ try {
 	await library(b);
 	await arrives(a, 'Milk.');
 	console.log('- what somebody types right before closing reaches the others');
+
+	// ---- A suggested wording, while the other one writes ----
+	const plan = await create(a, 'Plan');
+	await open(a, plan); await write(a, 'Monday\nBread\nThe end'); await share(a, ben);
+	await open(b, plan); await arrives(b, 'The end');
+	const wording = b.getByLabel('Proposed document text', { exact: true });
+	const suggest = async (from, to) => { await b.getByRole('button', { name: 'Suggest wording', exact: true }).click(); await wording.fill((await wording.inputValue()).replace(from, to)); };
+	const send = (name) => b.locator('.workspace-reviews__composer').getByRole('button', { name, exact: true }).click();
+	const suggested = async (number) => { await b.waitForFunction((number) => document.querySelectorAll('.workspace-review__proposal pre').length === number, number); return (await b.locator('.workspace-review__proposal pre').allTextContents()).at(-1); };
+	await b.getByRole('button', { name: /^(Comments|Review)/ }).first().click();
+	await suggest('Monday', 'Tuesday');
+	await write(a, '\nPS: bring a bag'); await arrives(b, 'PS: bring a bag');
+	await send('Comment');
+	assert.equal(await suggested(1), 'Tuesday\nBread\nThe end\nPS: bring a bag');
+	await suggest('bring a bag', 'bring two bags');
+	await write(a, ' and a box'); await arrives(b, 'and a box');
+	await send('Comment');
+	const clash = b.locator('.workspace-reviews__hint--stop');
+	await everywhere(b, 'wording', () => clash.waitFor());
+	assert.equal(await suggested(1), 'Tuesday\nBread\nThe end\nPS: bring a bag', 'nothing went out yet');
+	assert.equal(await wording.inputValue(), 'Monday\nBread\nThe end\nPS: bring two bags');
+	await send('Send it like this');
+	assert.equal(await suggested(2), 'Monday\nBread\nThe end\nPS: bring two bags');
+	// The first one was for a text that isn't there any more.
+	await a.getByRole('button', { name: /^(Comments|Review)/ }).first().click();
+	await a.waitForFunction(() => document.querySelectorAll('.workspace-review__proposal pre').length === 2);
+	await everywhere(a, 'outdated', async (language) => {
+		await a.locator('.workspace-review').first().getByRole('button', { name: words[language].office.comments.apply, exact: true }).click();
+		await a.getByText(words[language].office.comments.outdated).first().waitFor();
+		assert.equal(await a.locator('.workspace-notice').getByText(words[language].common.retry, { exact: true }).count(), 0, 'there is nothing to retry');
+	});
+	await a.locator('.workspace-review').last().getByRole('button', { name: 'Apply', exact: true }).click();
+	await arrives(b, 'bring two bags');
+	// Longer than a page of notes, and still there after closing.
+	const long = 'A long line of words. '.repeat(6000);
+	await suggest('Bread', long);
+	await b.waitForTimeout(1500); await library(b); await open(b, plan);
+	await menu(b, /^Private drafts/); await b.getByRole('button', { name: 'Go on with it', exact: true }).click();
+	assert((await wording.inputValue()).includes(long), 'the long wording is kept');
+	await b.getByRole('button', { name: 'Discard draft', exact: true }).click();
+	console.log('- a suggested wording takes in what the other one wrote, and asks when both changed the same place');
+
+	// ---- A comment arrives, but its answer doesn't, and then it gets corrected ----
+	const comment = b.locator('.workspace-reviews__composer textarea').first(), sendComment = b.locator('.workspace-reviews__actions .w-btn--primary');
+	const bodies = (page) => page.locator('.workspace-review__body').allTextContents();
+	await everywhere(b, 'arrived', async (language) => {
+		await b.route(/\/artifacts\/[^/]+\/reviews$/, async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+		await comment.fill(`Bring bred ${language}`); await sendComment.click();
+		await b.waitForFunction(() => !document.querySelector('.workspace-reviews__actions .w-btn--primary').disabled);
+		await comment.fill(`Bring bread ${language}`); await sendComment.click();
+		await b.getByText(words[language].office.comments.earlier_arrived).first().waitFor();
+		assert.equal(await comment.inputValue(), `Bring bread ${language}`, 'the corrected comment is still there');
+	});
+	await sendComment.click();
+	await a.waitForFunction(() => [...document.querySelectorAll('.workspace-review__body')].some((node) => node.textContent === 'Bring bread th'), undefined, { timeout: 30_000 });
+	assert.deepEqual((await bodies(a)).filter((body) => body.startsWith('Bring')), ['Bring bred en', 'Bring bred es', 'Bring bred th', 'Bring bread th'], 'each arrived once');
+	await open(a, file);
+	console.log('- a comment whose answer got lost arrives once, and the corrected one is kept');
 
 	// ---- Typed without a connection, closed, and never opened again ----
 	await open(b, file); await arrives(b, 'Milk.');

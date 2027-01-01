@@ -11,16 +11,21 @@
 	import {
 		selectedRemoteVideo as wabidbRemoteVideoStreams,
 		selectedLocalVideoActive as wabidbLocalVideoActive,
-		selectedLocalVideo as wabidbLocalPreviewStreams
+		selectedLocalVideo as wabidbLocalPreviewStreams,
+		selectedPictureTrouble, nothingToSee, PICTURE_WORDS
 	} from '$lib/callingVideoState';
+	import { _ } from '$lib/i18n';
 	import { isInCall, callMode, openChannelCallPanel } from '$lib/calling';
 	import { voiceChannelMembers } from '$lib/presenceStore';
+	import { callThing } from '$lib/context-menu/callThing';
+	import { thing } from '$lib/context-menu/thing';
+	import { bindMediaStream } from '$lib/mediaStreamBinding';
 
 	interface StripTile {
+		/** As in `selectedPictureTrouble`. */
 		key: string;
 		label: string;
 		stream: MediaStream;
-		isLocal: boolean;
 		isScreen: boolean;
 	}
 
@@ -42,7 +47,8 @@
 		$wabidbLocalPreviewStreams,
 		$isInCall,
 		$callMode,
-		namesById
+		namesById,
+		$_
 	);
 
 	function computeStripTiles(
@@ -51,7 +57,8 @@
 		localPreviews: Map<'camera' | 'screen', MediaStream>,
 		inCall: boolean,
 		mode: string | null,
-		names: Map<string, string>
+		names: Map<string, string>,
+		words: typeof $_
 	): StripTile[] {
 		if (!inCall || mode !== 'channel') return [];
 		const out: StripTile[] = [];
@@ -59,20 +66,19 @@
 			const sep = key.lastIndexOf(':');
 			const source = key.slice(sep + 1);
 			const stableId = key.slice(0, sep);
-			const name = names.get(stableId) ?? 'Someone';
+			const name = names.get(stableId) ?? words('notif.someone');
 			out.push({
 				key,
-				label: source === 'screen' ? `${name} · screen` : name,
+				label: source === 'screen' ? words('share_preview.title', { values: { name } }) : name,
 				stream,
-				isLocal: false,
 				isScreen: source === 'screen'
 			});
 		}
 		if (localActive) {
 			const camera = localPreviews.get('camera');
-			if (camera) out.push({ key: 'local:camera', label: 'You', stream: camera, isLocal: true, isScreen: false });
+			if (camera) out.push({ key: 'own:camera', label: words('call_stage.you'), stream: camera, isScreen: false });
 			const screen = localPreviews.get('screen');
-			if (screen) out.push({ key: 'local:screen', label: 'Your screen', stream: screen, isLocal: true, isScreen: true });
+			if (screen) out.push({ key: 'own:screen', label: words('voice.your_screen'), stream: screen, isScreen: true });
 		}
 		return out;
 	}
@@ -80,40 +86,32 @@
 	function openCallView(): void {
 		openChannelCallPanel();
 	}
-
-	/** Svelte action attaching a MediaStream to a <video> element. */
-	function bindStream(node: HTMLVideoElement, stream: MediaStream) {
-		node.srcObject = stream;
-		return {
-			update(next: MediaStream) {
-				if (node.srcObject !== next) node.srcObject = next;
-			},
-			destroy() {
-				node.srcObject = null;
-			}
-		};
-	}
 </script>
 
 {#if stripTiles.length > 0}
-	<div class="voice-live-strip" role="region" aria-label="Live video in this channel">
+	<div class="voice-live-strip" role="region" aria-label={$_('calls.strip_label')}>
 		{#each stripTiles as tile (tile.key)}
+			{@const trouble = $selectedPictureTrouble.get(tile.key)}
+			{@const why = trouble ? $_(PICTURE_WORDS[trouble]) : ''}
 			<button
 				type="button"
 				class="voice-live-tile"
 				class:screen={tile.isScreen}
+				use:thing={callThing({ title: tile.label, userId: tile.key.startsWith('own:') ? 'local' : tile.key.slice(0, tile.key.lastIndexOf(':')), open: openCallView })}
 				on:click={openCallView}
-				aria-label={`Open call view: ${tile.label}`}
-				title="Open call view"
+				aria-label={[`${$_('calls.strip_open')}: ${tile.label}`, why].filter(Boolean).join(', ')}
+				title={$_('calls.strip_open')}
 			>
-				<video
-					class="voice-live-video"
-					muted
-					autoplay
-					playsinline
-					use:bindStream={tile.stream}
-				></video>
-				<span class="voice-live-label">{tile.label}</span>
+				{#if !nothingToSee(trouble)}
+					<video
+						class="voice-live-video"
+						muted
+						autoplay
+						playsinline
+						use:bindMediaStream={tile.stream}
+					></video>
+				{/if}
+				<span class="voice-live-label"><span>{tile.label}</span>{#if why}<span class="voice-live-why">{why}</span>{/if}</span>
 			</button>
 		{/each}
 	</div>
@@ -173,12 +171,21 @@
 		bottom: 6px;
 		max-width: calc(100% - 12px);
 		padding: 0 6px;
-		overflow: hidden;
 		border-radius: var(--radius-sm);
 		background: color-mix(in srgb, var(--w-bg) 80%, transparent);
 		color: var(--w-text);
 		font: var(--w-t-caption);
+		text-align: start;
+	}
+	.voice-live-label > span {
+		display: block;
+		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
+	}
+	/* The reason may take a second line: half of it would say nothing. */
+	.voice-live-label > .voice-live-why {
+		color: var(--w-mute);
+		white-space: normal;
 	}
 </style>

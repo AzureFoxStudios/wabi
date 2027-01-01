@@ -1,6 +1,6 @@
 # Production-finish continuation — September 17
 
-Source of truth: [original campaign](2026-09-15-production-finish-campaign.md), supplemented by [handoff](../wabi-production-finish-continuation.md) and [execution prompt](../wabi-production-finish-agent-prompt.md). This checkpoint does not replace the original cards.
+Source of truth: [original campaign](2026-09-15-production-finish-campaign.md), supplemented by [handoff](https://github.com/AzureFoxStudios/wabi/blob/docs-archive/docs/wabi-production-finish-continuation.md) and [execution prompt](https://github.com/AzureFoxStudios/wabi/blob/docs-archive/docs/wabi-production-finish-agent-prompt.md). This checkpoint does not replace the original cards.
 
 ## Baseline and scope
 

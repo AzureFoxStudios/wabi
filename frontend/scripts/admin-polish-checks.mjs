@@ -302,6 +302,23 @@ export async function runAdminPolishChecks(page, scratch) {
         await ranks.first().waitFor();
         assert.deepEqual(await ranks.locator('strong').allTextContents(), ['Owner', 'Admin', 'Moderator'], 'real backend provides builtin roles');
         assert.equal(await ranks.locator('input, select, button').count(), 0, 'no unsupported rename editor');
+        // What the owner's switch risks: short in the list, whole behind "More" and above the password.
+        const peers = admin.locator('.peer-row'), risk = peers.getByText('add the new sign-in\'s device without asking', { exact: false });
+        await peers.getByText('reset a demoted admin\'s password', { exact: false }).waitFor();
+        assert.equal(await risk.filter({ visible: true }).count(), 0, 'the long text is folded away');
+        await peers.locator('summary').click();
+        await risk.filter({ visible: true }).waitFor();
+        await peers.locator('summary').click();
+        await peers.getByRole('switch').click();
+        const whole = peers.locator('form').getByText('add the new sign-in\'s device without asking', { exact: false });
+        await whole.waitFor();
+        assert.ok(await whole.evaluate(node => node === document.activeElement), 'the warning comes first, not the password');
+        await finishFiniteAnimations(page);
+        const start = await whole.evaluate(node => { const { left, top } = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(left + 8, top + 8)); });
+        assert.ok(start, `the first line of the warning is on the screen at ${size.width}px`);
+        await page.screenshot({ path: `${scratch}/admin-peer-confirm-${size.width}.png` });
+        await peers.locator('form').getByRole('button', { name: 'Cancel' }).click();
+        await peers.locator('form').waitFor({ state: 'detached' });
       }
       await finishFiniteAnimations(page);
       await assertFits(name, size.width);

@@ -365,14 +365,11 @@ function findMatchingClose(syms: RecognizedSymbol[], openIdx: number, close: str
 /** Integral: `\int <integrand> \,dx` when a trailing `d` exists. */
 function renderIntegral(syms: RecognizedSymbol[], idx: number): string {
 	const rest = syms.slice(idx + 1);
-	// A trailing 'd' that is not the very first symbol after ∫ is the `d` of dx.
+	// A trailing 'd' that is not the very first symbol after ∫ is the `d` of dx, dt, dθ …
 	const dxIdx = rest.findIndex((r, j) => r.symbolId === 'd' && j >= 1);
 	if (dxIdx >= 0) {
 		const integrand = renderRow(rest.slice(0, dxIdx));
-		const tail = rest.slice(dxIdx);
-		let out = `\\int ${integrand} \\,dx`;
-		if (tail.length > 2) out += ` ${renderRow(tail.slice(2))}`;
-		return out;
+		return `\\int ${integrand} \\,d${renderRow(rest.slice(dxIdx + 1))}`;
 	}
 	return `\\int ${renderRow(rest)}`;
 }
@@ -787,6 +784,9 @@ export function runMathRecognitionTests(): { pass: number; fail: number } {
 		const x2 = sym('x', 'x', 130, 30, 30, 50);
 		const intg = parseStructure([i, x1, d, x2]);
 		check('parse: integral with dx', intg === '\\int x \\,dx', intg);
+		const t = sym('t', 't', 130, 30, 30, 50);
+		const over = parseStructure([i, x1, d, t]);
+		check('parse: integral with dt', over === '\\int x \\,dt', over);
 	}
 
 	{

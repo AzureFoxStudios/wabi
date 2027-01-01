@@ -1,11 +1,17 @@
 <script lang="ts">
 	import { _, dateLocale } from '$lib/i18n';
-	import { onMount } from 'svelte';
+	import { onMount, type ComponentProps } from 'svelte';
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { showToast } from '$lib/toast';
+	import { ArrivedBefore, whyNot, WorkflowError } from '$lib/business/projectRefusal';
+	import { changeCard, createCard } from '$lib/business/projectCardApi';
+	import { forgetCards, readCards } from '$lib/business/cardReads';
+	import { withNewVersions } from '$lib/business/cardHistory';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
+	import { readProjectPeople } from '$lib/business/projectPeople';
 	import type { Todo, TodoStatus } from '$lib/business/types';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { cardFace } from '$lib/business/cardFace';
@@ -17,8 +23,10 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
+	import { toast } from '$lib/toast';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import ProjectTable from './ProjectTable.svelte';
+	import { archiving, cardThing, moveTo } from '$lib/business/plannerThings';
 	import ProjectColors from './ProjectColors.svelte';
 	import ProjectWeekNav from './ProjectWeekNav.svelte';
 	import { tableRows } from '$lib/business/projectTable';
@@ -42,6 +50,8 @@
 	export let channelId: string;
 	/** A card another page of the project asked for: it opens once the board is there. */
 	export let openTaskId: string | null = null;
+	/** Another page wants the new card that was begun here to be open again. */
+	export let openNew = false;
 	export let onOpened: () => void = () => {};
 
 	$: columns = projectColumns($_);
@@ -52,8 +62,7 @@
 	let error = '';
 	let modalOpen = false;
 	let editing: ProjectCard | null = null;
-	let createOperationId: string | null = null;
-	let newStatus: TodoStatus = 'todo';
+	let newStatus: TodoStatus | undefined;
 	let showBurn = false;
 	let history: BurnRevision[] = [];
 	let historyError = '';
@@ -71,6 +80,10 @@
 	let board: HTMLElement;
 	let server = '';
 	let tracker: ProjectCardQueue | null = null;
+	/** The visit whose names are being asked for: one round at a time. */
+	let askingFor: ProjectCardQueue | null | undefined;
+	/** Asked for meanwhile: somebody may have joined after the answer was made. */
+	let askAgain = false;
 	let batch: CardBatch | null = null;
 
 	$: visibleTasks = tasks.filter(task => !task.isArchived && task.status !== 'archived');
@@ -134,15 +147,20 @@
 	}
 	async function loadMembers(): Promise<void> {
 		const owner = tracker;
+		if (askingFor === owner) { askAgain = true; return; }
+		askingFor = owner;
+		askAgain = false;
+		let people: ProjectMember[] | null = null;
 		try {
-			const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/members`, { headers: headers() });
-			if (!response.ok) return;
-			const data = await response.json();
-			if (currentVisit(owner)) members = Array.isArray(data.members) ? data.members : [];
-		} catch { /* Board access errors are reported by load(). */ }
+			people = await readProjectPeople(server, channelId, () => currentVisit(owner));
+			members = people ?? members;
+		} catch { /* The next look at the board asks again. */ }
+		if (askingFor !== owner) return;
+		askingFor = undefined;
+		if (people && askAgain) void loadMembers();
 	}
-	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. */
-	async function load(quiet = false): Promise<void> {
+	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. `anew`: nothing that is here already counts. */
+	async function load({ quiet = false, anew = false } = {}): Promise<void> {
 		const origin = getServerUrl();
 		const user = getStoredDbUserId(origin);
 		if (server !== origin || user !== currentUserId) {
@@ -151,18 +169,18 @@
 			currentUserId = user;
 			if (user != null) tracker = new ProjectCardQueue(origin, user, channelId);
 			void loadMembers();
-		}
+		} else if (!members.length) void loadMembers();
 		const owner = tracker;
 		const epoch = ++requestEpoch;
 		let refused = false;
+		if (anew) forgetCards(origin, user, channelId);
 		try {
-			const response = await fetchChannel(channelId, path(), { headers: headers() });
+			const { response, cards } = await readCards<ProjectCard>(origin, user, channelId, (query) => fetchChannel(channelId, `${path()}${query}`, { headers: headers() }));
 			refused = response.status === 401 || response.status === 403 || response.status === 404;
 			if (!response.ok) throw new Error(response.status === 403 ? $_('project_schedule.access_removed') : $_('spb.load_failed_status', { values: { status: response.status } }));
-			const data = await response.json();
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
-			if (!Array.isArray(data.tasks)) throw new Error($_('spb.load_failed'));
-			tasks = data.tasks;
+			if (!cards) throw new Error($_('spb.load_failed'));
+			tasks = cards;
 			shown = true;
 			const update = owner?.observe(tasks);
 			if (update) {
@@ -171,7 +189,7 @@
 				const arrivals = new Set(update.added);
 				if (tasks.some(task => arrivals.has(task.taskId) && !members.some(member => member.id === task.createdByUserId))) void loadMembers();
 			}
-			if (overviewVisible || showBurn) void loadHistory();
+			if (overviewVisible || showBurn) followHistory(anew);
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
@@ -192,7 +210,7 @@
 		void load();
 		ensurePlannerDirectory(); // the people's own colours and pictures
 		// Not while a card is open or being saved: the look waits until that is done.
-		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving || modalOpen, look: () => load(true) });
+		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving || modalOpen, look: () => load({ quiet: true }) });
 		const stopAuth = onAuthSessionCleared((origin) => {
 			if (origin !== server) return;
 			resetVisit();
@@ -201,99 +219,100 @@
 		return () => { live?.stop(); stopAuth(); handleDragEnd(); resetVisit(); };
 	});
 	$: if (!saving && !modalOpen) live?.settled();
-	// A card pressed in the Discussion or in Activity opens here, once the board has it. A card that
-	// is gone by then is dropped, so it cannot open by surprise later.
+	// A card pressed in the Discussion or in Activity, or named by a link, opens here once the board has
+	// it. A card that is gone by then says so, and cannot open by surprise later.
 	$: if (shown && !saving && !modalOpen && $pendingNav?.kind === 'project_card') {
 		const ref = takePendingNav('project_card', channelId);
-		if (ref?.kind === 'project_card') handleCardClick({ id: ref.taskId });
+		if (ref?.kind === 'project_card' && !handleCardClick({ id: ref.taskId })) toast($_('messages.jump.card_gone'));
 	}
 
-	// The history loads when the overview or the burndown comes up, however that happens, and then
-	// with every look at the board.
+	// The history loads when the overview or the burndown comes up, however that happens. After that
+	// the cards that changed bring it on, and it is read again only when a version in between is missing.
 	let historyOnScreen = false;
+	let historyTurn = 0;
 	$: historyComesUp(overviewVisible || showBurn);
 	function historyComesUp(wanted: boolean): void {
-		if (wanted && !historyOnScreen && shown) void loadHistory();
+		if (wanted && !historyOnScreen && shown) followHistory();
 		historyOnScreen = wanted;
 	}
+	function followHistory(anew = false): void {
+		const now = anew || historyError ? null : withNewVersions<BurnRevision>(history, tasks);
+		if (now) history = now; else void loadHistory();
+	}
 	async function loadHistory(): Promise<void> {
-		const owner = tracker;
+		const owner = tracker, turn = ++historyTurn;
 		try {
 			const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/history`, { headers: headers() });
 			if (!response.ok) throw new Error($_('spb.history_failed'));
-			const data = await response.json();
-			if (!currentVisit(owner)) return;
-			history = data.history ?? []; historyError = '';
+			const read: BurnRevision[] = (await response.json()).history ?? [];
+			if (!currentVisit(owner) || turn !== historyTurn) return;
+			// A card can have changed while this was on its way.
+			history = withNewVersions(read, tasks) ?? read; historyError = '';
 		} catch (cause) {
-			if (!currentVisit(owner)) return;
+			if (!currentVisit(owner) || turn !== historyTurn) return;
 			history = []; historyError = cause instanceof Error ? cause.message : $_('spb.history_failed');
 		}
 	}
-	function openAddModal(column: TodoStatus): void {
+	function openAddModal(column?: TodoStatus): void {
 		void loadMembers();
 		editing = null;
-		createOperationId = crypto.randomUUID();
 		newStatus = column;
 		modalOpen = true;
 		error = '';
 	}
-	function handleCardClick(todo: Pick<Todo, 'id'>): void {
+	function handleCardClick(todo: Pick<Todo, 'id'>): boolean {
 		void loadMembers();
 		const task = tasks.find(item => item.taskId === todo.id);
-		if (!task) return;
+		if (!task) return false;
 		editing = task;
-		createOperationId = null;
 		modalOpen = true;
 		error = '';
+		return true;
 	}
-	$: if (openTaskId && shown && !modalOpen) { handleCardClick({ id: openTaskId }); onOpened(); }
+	$: if (openTaskId && shown && !modalOpen) { if (!handleCardClick({ id: openTaskId })) showToast($_('drafts.gone'), 'error'); onOpened(); }
+	$: if (openNew && shown && !modalOpen) { openAddModal(); onOpened(); }
 	function closeCard(): void { modalOpen = false; error = ''; }
-	async function write(task: ProjectCard | null, body: Record<string, unknown>): Promise<boolean> {
+	async function write(task: ProjectCard | null, send: () => Promise<ProjectCard>): Promise<boolean> {
 		const owner = tracker;
 		// An earlier poll must not announce our own card before the POST receipt.
 		if (!task) requestEpoch++;
 		saving = true;
 		try {
-			const response = await fetchChannel(channelId, path(task?.taskId), {
-				method: task ? 'PUT' : 'POST', headers: headers(), body: JSON.stringify(body)
-			});
+			const receipt = await send();
 			if (!currentVisit(owner)) return false;
-			if (!response.ok) {
-				if (response.status === 409) {
-					await load();
-					if (!currentVisit(owner)) return false;
-					const current = task ? tasks.find(item => item.taskId === task.taskId) : null;
-					if (modalOpen && current) editing = current;
-					throw new Error(current
-						? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } })
-						: $_('spb.card_removed'));
-				}
-				throw new Error(response.status === 403 ? $_('spb.no_edit_access') : $_('spb.save_failed_status', { values: { status: response.status } }));
-			}
-			if (!task && owner) {
-				const receipt = await response.json();
-				if (!currentVisit(owner)) return false;
-				owner.createdHere(receipt.taskId);
-			}
+			if (!task) owner?.createdHere(receipt.taskId);
 			await load();
-			if (!currentVisit(owner)) return false;
-			return true;
+			return currentVisit(owner);
 		} catch (cause) {
 			if (!currentVisit(owner)) return false;
-			error = cause instanceof Error ? cause.message : $_('spb.save_failed');
+			if (cause instanceof WorkflowError && cause.status === 409) {
+				await load();
+				if (!currentVisit(owner)) return false;
+			}
+			error = reason(cause, task);
 			return false;
 		} finally { saving = false; }
 	}
-	async function save(fields: ReturnType<typeof cardFields>): Promise<void> {
+	/** After a conflict the newer card is handed to the dialog, which keeps what was typed. */
+	function reason(cause: unknown, task: ProjectCard | null): string {
+		if (cause instanceof ArrivedBefore) return whyNot(cause);
+		const current = task && tasks.find(item => item.taskId === task.taskId);
+		if (modalOpen && current && cause instanceof WorkflowError && cause.status === 409) editing = current;
+		return whyNot(cause, {
+			changed: current ? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } }) : $_('spb.card_removed'),
+			notAllowed: $_('spb.no_edit_access')
+		});
+	}
+	type SendCard = Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1];
+	async function save(fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
 		if (!fields.title || saving) return;
 		const task = editing;
-		const body = task ? { expectedRevision: task.revision, ...fields }
-			: { operationId: createOperationId ?? (createOperationId = crypto.randomUUID()), ...fields };
-		if (await write(task, body)) { modalOpen = false; createOperationId = null; }
+		if (await write(task, () => send(({ operationId, correct, onto }) => task ? changeCard(onto ?? task, fields) : createCard(channelId, operationId, fields, correct)))) modalOpen = false;
 	}
-	async function archive(fields: ReturnType<typeof cardFields>): Promise<void> {
-		if (!editing || saving) return;
-		if (await write(editing, { expectedRevision: editing.revision, ...fields })) modalOpen = false;
+	async function archive(fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
+		const task = editing;
+		if (!task || saving) return;
+		if (await write(task, () => send(({ onto }) => changeCard(onto ?? task, fields)))) modalOpen = false;
 	}
 	function handleDragStart(event: DragEvent, todo: Todo): void {
 		draggedId = todo.id;
@@ -314,12 +333,11 @@
 		handleDragEnd();
 		await moveTask(id, nextStatus);
 	}
+	const archiveTask = (id: string) => moveTask(id, 'archived' as TodoStatus);
 	async function moveTask(id: string, nextStatus: TodoStatus): Promise<void> {
 		const task = tasks.find(item => item.taskId === id);
 		if (!task || task.status === nextStatus || saving) return;
-		await write(task, { expectedRevision: task.revision, title: task.title,
-			description: task.description, status: nextStatus, priority: task.priority,
-			dueDateMillis: task.dueDateMillis, assigneeUserId: task.assigneeUserId });
+		await write(task, () => changeCard(task, { status: nextStatus }));
 	}
 	async function claimTask(todo: Todo): Promise<void> {
         const task = tasks.find(item => item.taskId === todo.id);
@@ -329,7 +347,12 @@
             const response = await fetchChannel(channelId, `${path(task.taskId)}/claim`, {method:'POST', headers:headers(), body:JSON.stringify({expectedRevision:task.revision})});
             if (!response.ok) throw new Error(response.status===409?$_('spb.claim_conflict'):$_('spb.claim_failed'));
             error=''; await load();
-        } catch (cause) { await load(); error=cause instanceof Error?cause.message:$_('spb.claim_failed'); }
+        } catch (cause) {
+            await load({ anew: true });
+            // The answer may be all that got lost: then the card is already theirs.
+            const now = tasks.find(item => item.taskId === task.taskId);
+            if (now?.assigneeUserId !== currentUserId || now?.status !== 'in_progress') error=cause instanceof Error?cause.message:$_('spb.claim_failed');
+        }
         finally { saving=false; }
     }
 	function claimAllowed(user: number | null, assignee: number | null, status: TodoStatus) {
@@ -393,7 +416,7 @@
 		<div class="board-tools__end">
 			{#if scrappedCount || showScrapped}<Tooltip text={$_('project_schedule.set_aside')} placement="bottom"><button type="button" class="w-btn w-btn--quiet w-btn--sm board-key" aria-pressed={showScrapped} onclick={() => showScrapped = !showScrapped}><Icon name="inbox" size={16} /><span class="fold">{$_('project_schedule.set_aside')}</span> <span class="w-count">{scrappedCount}</span></button></Tooltip>{/if}
 			<Tooltip text={$_('spb.burn_title')} placement="bottom"><button type="button" class="w-ibtn" aria-pressed={showBurn} aria-label={$_('spb.burn_title')} onclick={toggleBurndown}><Icon name="chart" /></button></Tooltip>
-			<Tooltip text={$_('spb.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('spb.refresh')} disabled={loading} onclick={() => void load()}><Icon name="refresh" /></button></Tooltip>
+			<Tooltip text={$_('spb.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('spb.refresh')} disabled={loading} onclick={() => void load({ anew: true })}><Icon name="refresh" /></button></Tooltip>
 			<button type="button" class="w-btn w-btn--primary board-new" onclick={() => openAddModal('todo')}><Icon name="plus" size={16} /><span>{$_('spb.new_card')}</span></button>
 		</div>
 	</div>
@@ -413,10 +436,16 @@
 				timeline={view === 'timeline'} who={nameOf}
 				open={(id) => handleCardClick({ id })} claim={(card) => void claimTask(toTodo(card))}
 				canClaim={(card) => claimAllowed(currentUserId, card.assigneeUserId, card.status)}
+				cardMenu={(card) => cardThing(card, {
+					open: () => handleCardClick({ id: card.taskId }),
+					claim: !saving && claimAllowed(currentUserId, card.assigneeUserId, card.status) && { label: $_(card.assigneeUserId ? 'spb.start_working' : 'spb.claim_task'), run: () => claimTask(toTodo(card)) },
+					move: saving ? undefined : moveTo(columns, card.status, (status) => moveTask(card.taskId, status)),
+					archive: saving ? undefined : () => archiveTask(card.taskId)
+				})}
 				{saving} />
 		{:else}
 		<div class="board-lanes">
-			<KanbanBoardColumns layout="grid"
+			<KanbanBoardColumns layout="grid" {channelId}
 				colorOf={(todo) => ink(lens.mode, groupKey({ ...todo, assigneeUserId: todo.assignedTo ? Number(todo.assignedTo) : null }, lens.mode))} columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
 				addLabel={$_('spb.add_card')}
 				formatEstimateHours={hoursOf}
@@ -429,6 +458,7 @@
 				getWorkingLabel={workingLabel}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
+				cardKind="card" removeCard={(todo) => archiving(todo.title, () => archiveTask(todo.id))}
 				moveTodo={(todo, status) => moveTask(todo.id, status)} />
 		</div>
 		{/if}
@@ -444,8 +474,8 @@
 </div>
 
 {#if modalOpen}
-	{#key editing?.taskId ?? createOperationId}
-		<ProjectCardDialog card={editing} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields) => void save(fields)} onarchive={(fields) => void archive(fields)} onclose={closeCard} />
+	{#key editing?.taskId}
+		<ProjectCardDialog {channelId} card={editing} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void archive(fields, send)} onclose={closeCard} />
 	{/key}
 {/if}
 

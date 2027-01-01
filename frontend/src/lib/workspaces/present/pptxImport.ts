@@ -17,15 +17,18 @@
  */
 import JSZip from 'jszip';
 import { zipLimits } from '../zipLimits';
+import { Told, type Phrase } from '../said';
 import { elements, firstElement, parseXml, XmlError, type XmlElement } from '../docx/xml';
 import { scenePalette, type SceneObject, type SceneTheme, type SlideDesign } from '../scene';
 
 export interface ImportedSlide { title: string; body: string; layout: string; image: null; design: SlideDesign; hidden?: boolean }
-export interface PptxImport { aspect: number; slides: ImportedSlide[]; warnings: string[] }
+export interface PptxImport { aspect: number; slides: ImportedSlide[]; warnings: Phrase[] }
 export interface PptxHooks {
 	/** Turns picture bytes into a bounded `data:image/...` URL, or null when it cannot. */
 	raster: (bytes: Uint8Array, mime: string, name: string) => Promise<string | null>;
-	progress?: (text: string) => void;
+	progress?: (step: Phrase) => void;
+	/** What a slide without any text is called. */
+	slideName?: (number: number) => string;
 	signal?: AbortSignal;
 }
 
@@ -86,7 +89,7 @@ async function readRels(zip: JSZip, partPath: string): Promise<Map<string, { tar
 
 function parse(text: string, what: string): XmlElement {
 	try { return parseXml(text); } catch (error) {
-		if (error instanceof XmlError) throw new Error(`This PowerPoint file could not be read (${what}): ${error.message}`);
+		if (error instanceof XmlError) throw new Told(`This PowerPoint file could not be read (${what}): ${error.message}`, 'office.slides.no_powerpoint');
 		throw error;
 	}
 }
@@ -253,29 +256,28 @@ async function readShapes(parent: XmlElement, transform: Transform, ctx: SlideCo
 }
 
 export async function pptxToSlides(buffer: ArrayBuffer, hooks: PptxHooks): Promise<PptxImport> {
-	if (buffer.byteLength > MAX_FILE) throw new Error('Presentation import is limited to 12 MB.');
-	zipLimits(buffer);
+	if (buffer.byteLength > MAX_FILE) throw new Told('Presentation import is limited to 12 MB.', 'office.slides.too_large', { max: 12 });
 	let zip: JSZip;
-	try { zip = await JSZip.loadAsync(buffer); } catch { throw new Error('This is not a valid PowerPoint (.pptx) file.'); }
+	try { zipLimits(buffer); zip = await JSZip.loadAsync(buffer); } catch (error) { console.error('[present] file', error); throw new Told('This is not a valid PowerPoint (.pptx) file.', 'office.slides.no_powerpoint'); }
 	const presentationText = await zip.file('ppt/presentation.xml')?.async('string');
-	if (!presentationText) throw new Error('This is not a PowerPoint presentation (.pptx).');
+	if (!presentationText) throw new Told('This is not a PowerPoint presentation (.pptx).', 'office.slides.no_powerpoint');
 	const presentation = parse(presentationText, 'presentation');
-	if (presentation.name !== 'p:presentation') throw new Error('This is not a PowerPoint presentation (.pptx).');
+	if (presentation.name !== 'p:presentation') throw new Told('This is not a PowerPoint presentation (.pptx).', 'office.slides.no_powerpoint');
 
 	const size = firstElement(presentation, 'p:sldSz');
 	const slideW = num(size?.attrs.cx, 9144000) || 9144000;
 	const slideH = num(size?.attrs.cy, 6858000) || 6858000;
 	const rels = await readRels(zip, 'ppt/presentation.xml');
 	const order = elements(firstElement(presentation, 'p:sldIdLst'), 'p:sldId').map((s) => rels.get(s.attrs['r:id'] ?? '')?.target).filter((t): t is string => !!t);
-	if (!order.length) throw new Error('This presentation has no slides.');
+	if (!order.length) throw new Told('This presentation has no slides.', 'office.slides.no_slides');
 
-	const warnings: string[] = [];
+	const warnings: Phrase[] = [];
 	const slides: ImportedSlide[] = [];
 	const totals = { pictures: 0, charts: 0, media: 0, limit: false };
 	let notes = false, timing = false;
 	for (const [index, path] of order.slice(0, MAX_SLIDES).entries()) {
 		hooks.signal?.throwIfAborted();
-		hooks.progress?.(`Reading slide ${index + 1} of ${Math.min(order.length, MAX_SLIDES)}`);
+		hooks.progress?.({ key: 'office.slides.slide_of', values: { number: index + 1, count: Math.min(order.length, MAX_SLIDES) } });
 		const text = await zip.file(path)?.async('string');
 		if (!text) continue;
 		const slide = parse(text, `slide ${index + 1}`);
@@ -300,16 +302,16 @@ export async function pptxToSlides(buffer: ArrayBuffer, hooks: PptxHooks): Promi
 		totals.pictures += ctx.skipped.pictures; totals.charts += ctx.skipped.charts; totals.media += ctx.skipped.media; totals.limit ||= ctx.skipped.limit;
 		if ([...slideRels.values()].some((r) => /\/notesSlide$/.test(r.type))) notes = true;
 		if (firstElement(slide, 'p:timing') || firstElement(slide, 'p:transition')) timing = true;
-		const title = objects.find((o) => o.kind === 'text')?.text.split('\n')[0].trim().slice(0, 80) || `Slide ${index + 1}`;
+		const title = objects.find((o) => o.kind === 'text')?.text.split('\n')[0].trim().slice(0, 80) || (hooks.slideName?.(index + 1) ?? `Slide ${index + 1}`);
 		slides.push({ title, body: '', layout: 'canvas', image: null, hidden: slide.attrs.show === '0', design: { theme, objects } });
 	}
-	if (order.length > MAX_SLIDES) warnings.push(`Only the first ${MAX_SLIDES} slides were imported.`);
-	if (totals.limit) warnings.push(`Slides with more than ${MAX_OBJECTS} objects were cut short.`);
-	if (totals.pictures) warnings.push(`${totals.pictures} picture${totals.pictures === 1 ? '' : 's'} could not be imported (unsupported format, or too large).`);
-	if (totals.charts) warnings.push(`${totals.charts} chart${totals.charts === 1 ? '' : 's'} were not imported.`);
-	if (totals.media) warnings.push(`${totals.media} other embedded item${totals.media === 1 ? '' : 's'} (SmartArt, media, objects) were not imported.`);
-	if (notes) warnings.push('Speaker notes were not imported.');
-	if (timing) warnings.push('Animations and transitions were not imported.');
-	warnings.push('Slide masters (backgrounds, logos, footers) are not imported; each slide keeps its own content.');
+	if (order.length > MAX_SLIDES) warnings.push({ key: 'office.slides.left_after', values: { max: MAX_SLIDES } });
+	if (totals.limit) warnings.push({ key: 'office.slides.left_objects', values: { max: MAX_OBJECTS } });
+	if (totals.pictures) warnings.push({ key: 'office.slides.left_pictures', values: { count: totals.pictures } });
+	if (totals.charts) warnings.push({ key: 'office.slides.left_charts', values: { count: totals.charts } });
+	if (totals.media) warnings.push({ key: 'office.slides.left_media', values: { count: totals.media } });
+	if (notes) warnings.push({ key: 'office.slides.left_notes' });
+	if (timing) warnings.push({ key: 'office.slides.left_motion' });
+	warnings.push({ key: 'office.slides.left_master' });
 	return { aspect: slideW / slideH, slides, warnings };
 }

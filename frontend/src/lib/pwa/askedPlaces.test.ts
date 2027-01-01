@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 
 const channels = writable<any[]>([]);
 const currentChannel = writable('general');
@@ -34,6 +34,7 @@ mock.module('$lib/layoutStore', () => ({ layoutStore: {} }));
 mock.module('$lib/socket', () => ({ joinChannel: () => {} }));
 mock.module('$lib/channelNavigation', () => ({ openChannel: (id: string) => void opened.push(id) }));
 mock.module('$lib/pendingServerNavigation', () => ({ consumePendingChannelNavigation: () => { const id = elsewhere; elsewhere = null; return id; } }));
+mock.module('$lib/whereNow', () => ({ whereNow: () => `${server} ${get(currentChannel)}` }));
 mock.module('$lib/toast', () => ({ toast: (text: string) => void said.push(text) }));
 mock.module('$lib/i18n', () => ({ _: writable((key: string) => key) }));
 const presses = new Set<(event: any) => void>();
@@ -273,6 +274,10 @@ test('a link opened while another server is in use goes over to its own, and is 
 		server = 'https://other.test';
 		href = 'https://wabi.test/?wabiNav=wiki_page&channelId=handbook&pageId=page_12';
 		expect(consumeWabiNavFromLocation()).toBeNull();
+		expect(switched).toHaveLength(2);
+		// A note is kept in this browser under the server in use, so there is nowhere to go over to.
+		href = 'https://wabi.test/c/?ref=note%3An1';
+		expect(consumeWabiNavFromLocation()).toEqual({ kind: 'own', what: 'note', id: 'n1' });
 		expect(switched).toHaveLength(2);
 		// A notification is about the server in use.
 		href = 'https://wabi.test/?wabiNav=channel&channelId=garden';

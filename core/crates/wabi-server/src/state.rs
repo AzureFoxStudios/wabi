@@ -104,6 +104,7 @@ pub struct AppState {
     #[allow(dead_code)]
     pub channels: RwLock<ChannelManager>,
     pub session_messages: SessionMessages,
+    pub latest_bytes: crate::latest_messages::LatestBytes,
     /// channel_id -> auto-delete duration in milliseconds (None/0 = off).
     /// In-memory for full preset support (5s..90d); also mirrored to WDB days when >= 1d.
     pub channel_auto_delete_ms: Arc<RwLock<HashMap<String, u64>>>,
@@ -175,6 +176,7 @@ pub struct AppState {
     pub ai_connections: crate::ai_connections::AiConnections,
     /// What members' own computers report, and what their AIs ask of them.
     pub ai_dispatch: crate::ai_dispatch::AiDispatch,
+    pub computer_chats: crate::computer_chats::ComputerChats,
     /// Which AI was shown reading which message.
     pub ai_seen: crate::ai_seen::AiSeen,
     /// Who says they are at work in which Project. Never guessed, never stored.
@@ -242,6 +244,7 @@ pub struct AppState {
     pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
     /// What each account wrote in wikis and forums in the last hour.
     pub writing_budget: crate::writing_limits::WritingBudget,
+    pub document_budget: crate::writing_limits::WritingBudget,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -840,6 +843,7 @@ impl AppState {
                 channel_broadcasts: std::collections::HashMap::new(),
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
+            latest_bytes: Default::default(),
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::RwLock::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
@@ -867,6 +871,7 @@ impl AppState {
             bot_conversations: Default::default(),
             ai_connections,
             ai_dispatch: Default::default(),
+            computer_chats: Default::default(),
             ai_seen: Default::default(),
             project_presence: Default::default(),
             member_ai_use: Default::default(),
@@ -899,6 +904,7 @@ impl AppState {
             member_ais,
             bot_write_budget: Default::default(),
             writing_budget: Default::default(),
+            document_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),

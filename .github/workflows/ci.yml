@@ -70,6 +70,9 @@ jobs:
           node --test scripts/tests/agent-inbox.test.mjs scripts/tests/agent-settled.test.mjs scripts/tests/changes.test.mjs scripts/tests/change-picture.test.mjs \
             scripts/tests/desktop-host-evidence.test.mjs scripts/tests/revocable-media-sw.test.mjs \
             scripts/tests/turn-credential-lifetime-proof.test.mjs
+      # The program on a member's own computer (frontend/static/computer), with a made-up T3 Code.
+      - name: Tests of the program for a member's own computer
+        run: node --test integrations/t3-bridge/chats-test.mjs integrations/t3-bridge/unit-test.mjs integrations/t3-bridge/dispatch-test.mjs
 
   # The page: unit tests, types, build, size of the first visit, the installed app without a connection.
   frontend-checks:
