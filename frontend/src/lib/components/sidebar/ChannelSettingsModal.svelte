@@ -155,7 +155,7 @@
 	let retentionRequestKey = '';
 	let retentionAbort: AbortController | null = null;
 	$: {
-		const key = `${$activeServerUrl}|${channel.id}|${$currentUser?.dbUserId ?? 'guest'}|${String(channel.autoDeleteAfter)}`;
+		const key = `${$activeServerUrl}|${channel.id}|${$currentUser?.dbUserId ?? 'guest'}|${String(room.autoDeleteAfter)}`;
 		if (key !== retentionRequestKey) {
 			retentionRequestKey = key;
 			void loadCurrentRetention($activeServerUrl, channel.id, key);
@@ -515,7 +515,7 @@
 	}
 
 	$: liveActive = isLiveRetention(
-		draftRetention !== undefined ? draftRetention : retentionReady ? effectiveAutoDelete : channel.autoDeleteAfter
+		draftRetention !== undefined ? draftRetention : retentionReady ? effectiveAutoDelete : room.autoDeleteAfter
 	);
 
 	$: baseline = {

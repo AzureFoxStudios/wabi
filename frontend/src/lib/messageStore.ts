@@ -201,6 +201,14 @@ export function markChannelAsRead(channelId: string, options: { keepDivider?: bo
 	getSocket()?.emit('mark-channel-as-read', { channelId });
 }
 
+/** A room that is gone for this person counts no more. */
+export function _forgetUnread(channelId: string): void {
+	const { [channelId]: gone, ...rest } = get(channelUnreadCounts);
+	if (gone === undefined) return;
+	channelUnreadCounts.set(rest);
+	unreadCount.update((count) => Math.max(0, count - gone));
+}
+
 /** Drop a channel's "new" divider, once the reader has moved on from it. */
 export function forgetFirstUnread(channelId: string): void {
 	if (!(channelId in get(channelFirstUnread))) return;

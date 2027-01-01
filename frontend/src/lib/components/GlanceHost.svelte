@@ -9,8 +9,8 @@
  import { navigateToRef } from '$lib/navigateToRef';
  import { forumShareNavigation } from '$lib/forumReferences';
  import { getServerUrl } from '$lib/serverUrl';
- import { channelHasMoreHistory, channelHasNewerHistory, channels, channelMessages, joinChannel } from '$lib/socket';
- import { roomsNotOpened } from '$lib/roomsNotOpened';
+ import { channelHasMoreHistory, channelHasNewerHistory, channels, channelMessages, connected, joinChannel } from '$lib/socket';
+ import { markNotOpened, roomsNotOpened } from '$lib/roomsNotOpened';
  import { createHistoryReader } from '$lib/historyView';
  import { rowsAt } from '$lib/historyRuns';
  import { isNearMessageBottom } from '$lib/messageViewport';
@@ -38,6 +38,18 @@
  let historyKey = $state('');
  const messages = $derived(historyKey ? (rowsAt($channelMessages, historyKey) ?? []) : []);
  $effect(() => { if (messages.length && atEnd && page) page.scrollTop = page.scrollHeight; });
+ /** The server has said what is in this room. It says so of an empty one too. */
+ const answered = $derived($channelHasMoreHistory[historyKey] !== undefined);
+ const waits = $derived(Boolean(historyKey) && !messages.length && !answered);
+ const roomId = $derived(channel?.id ?? '');
+ const notOpened = $derived(Boolean($roomsNotOpened[roomId]));
+ // When it says nothing at all, the preview does.
+ $effect(() => {
+  const room = roomId;
+  if (!room || !waits || !$connected || notOpened) return;
+  const timer = setTimeout(() => markNotOpened(room), 30_000);
+  return () => clearTimeout(timer);
+ });
  function scrolled() {
   if (!page || !historyKey) return;
   atEnd = isNearMessageBottom(page, 80) && !$channelHasNewerHistory[historyKey];
@@ -132,7 +144,7 @@
    <div class="glance-page" bind:this={page} onscroll={scrolled} use:followGrowth={() => Boolean(historyKey) && atEnd}>
     {#if loading}<p role="status">{$_('glance.loading')}</p>{/if}
     {#if error}<p role="alert">{error}</p>{/if}
-    {#if Component && channel?.type === 'text' && !messages.length}<p role="status">{$_($channelHasMoreHistory[historyKey] !== undefined ? 'chan_sidebar.no_recent_messages' : $roomsNotOpened[channel.id] ? 'messages.did_not_open' : 'chan_sidebar.loading_recent')}</p>
+    {#if Component && channel?.type === 'text' && !messages.length}<p role="status">{$_(answered ? 'chan_sidebar.no_recent_messages' : !$connected ? 'messages.not_here_yet' : notOpened ? 'messages.did_not_open' : 'chan_sidebar.loading_recent')}</p>
     {:else if Component}{#key $glance}{#if channel?.type === 'text'}<Component {...props} {messages} {historyKey} />{:else}<Component {...props} />{/if}{/key}
     {:else if $glance && 'url' in $glance}
      {#if mediaKind === 'image'}<div class="glance-media"><img src={shownUrl($glance.url)} alt={title} onerror={() => error = $_('glance.err_image')} /></div>

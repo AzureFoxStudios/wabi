@@ -2,7 +2,23 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 
 const sent: unknown[] = [];
-const fakeSocket = { on() {}, off() {}, emit(...what: unknown[]) { sent.push(what); } };
+type Reply = (channelId: string) => [event: string, payload: object] | null;
+const taken: Reply = (channelId) => ['channel-settings-updated', { channelId }];
+/** What the server says to new settings of a room. Null: nothing at all. */
+let reply = taken;
+function aLine(...name: string[]) {
+	const heard: [string, (payload: unknown) => void][] = [];
+	return {
+		on(event: string, then: (payload: unknown) => void) { heard.push([event, then]); },
+		off(event: string, then: (payload: unknown) => void) { heard.splice(heard.findIndex(([on, one]) => on === event && one === then), 1); },
+		emit(...what: unknown[]) {
+			sent.push([...name, ...what]);
+			const answer = what[0] === 'update-channel-settings' ? reply((what[1] as { channelId: string }).channelId) : null;
+			if (answer) queueMicrotask(() => { for (const [event, then] of [...heard]) if (event === answer[0]) then(answer[1]); });
+		}
+	};
+}
+const fakeSocket = aLine();
 /** What the app is connected with now. */
 let line: typeof fakeSocket | null = fakeSocket;
 const online = writable(true);
@@ -20,7 +36,7 @@ mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://one.example' })
 mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...parts: string[]) => parts.join('|') }));
 mock.module('./toast', () => ({ showToast: (...what: unknown[]) => { said.push(what); } }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));
-const { channels, createChannel, updateChannelSettings } = await import('./channelStore');
+const { channels, createChannel, settingsAnswer, updateChannelSettings } = await import('./channelStore');
 const { initI18n, loadAllMessages } = await import('./i18n');
 const originalFetch = globalThis.fetch;
 const row = () => get(channels)[0] as { autoDeleteAfter?: unknown };
@@ -144,7 +160,7 @@ test('a new name saved together with a time goes out whatever becomes of the tim
 	initI18n();
 	await loadAllMessages();
 	const no = json({ error: 'only admins can change community-channel retention' }, 401);
-	const back = { on() {}, off() {}, emit(...what: unknown[]) { sent.push(['the new line', ...what]); } };
+	const back = aLine('the new line');
 	for (const [save, words] of [
 		[gone, 'The server did not answer, so the new time may or may not be saved. Check it before trying again.'],
 		[no, 'The change was not saved. Your earlier choice still holds.']
@@ -178,7 +194,7 @@ test('without a line nothing looks saved, and the person hears it', async () => 
 test('when the line goes away in the middle, nobody hears that all of it was lost, or that all of it is saved', async () => {
 	initI18n();
 	await loadAllMessages();
-	const look = ['The connection was lost, so some of your changes may not be saved. Open the settings and check.', 'error'];
+	const look = ['The server did not answer, so some of your changes may not be saved. Open the settings and check.', 'error'];
 	const refused = ['The change was not saved. Your earlier choice still holds.', 'error'];
 	const save = async (settings: object, answers: Answer) => {
 		channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'voice', autoDeleteAfter: '7d', voiceSettings: { userLimit: 5 } } as any]);
@@ -212,6 +228,42 @@ test('when the line goes away in the middle, nobody hears that all of it was los
 	expect(await save({}, gone)).toEqual([true, 'hall', '7d', 5]);
 	line = fakeSocket;
 	expect(said).toEqual([]);
+});
+
+test('a new name is saved when the server says so, and only then', async () => {
+	initI18n();
+	await loadAllMessages();
+	const look = 'The server did not answer, so some of your changes may not be saved. Open the settings and check.';
+	const patience = settingsAnswer.within;
+	const save = async (answers: Reply, within = patience) => {
+		channels.set([{ id: 'r1', name: 'hall', description: 'Say hi', createdAt: 0, type: 'text' } as any]);
+		said.length = 0;
+		online.set(true);
+		reply = answers;
+		settingsAnswer.within = within;
+		const all = await updateChannelSettings('r1', { name: 'kitchen', description: '' });
+		return [all, get(channels)[0].name, get(channels)[0].description, ...said.map(([words]) => words)];
+	};
+	const as = (name: string): null => { channels.update((list) => list.map((room) => ({ ...room, name }))); return null; };
+	const before = [false, 'hall', 'Say hi'];
+	try {
+		expect(await save(taken)).toEqual([true, 'kitchen', '']);
+		// The line is dead and nobody has noticed. What the server says about another room is no answer.
+		expect(await save(() => null, 5)).toEqual([...before, look]);
+		expect(await save(() => taken('r2'), 5)).toEqual([...before, look]);
+		// It breaks while the answer is on its way.
+		expect(await save(() => { online.set(false); return null; })).toEqual([...before, look]);
+		// Somebody else gives the room another name meanwhile.
+		expect(await save(() => as('attic'), 5)).toEqual([false, 'attic', 'Say hi', look]);
+		for (const room of [{ channelId: 'r1' }, {}]) {
+			expect(await save(() => ['channel-settings-error', { ...room, error: 'Choose another description' }])).toEqual([...before, 'Choose another description']);
+		}
+		expect(await save(() => ['channel-settings-error', { channelId: 'r1' }])).toEqual([...before, 'The change was not saved. Your earlier choice still holds.']);
+	} finally {
+		settingsAnswer.within = patience;
+		reply = taken;
+		online.set(true);
+	}
 });
 
 test('voice rules the server refuses are said in its words, and the rest goes out', async () => {
