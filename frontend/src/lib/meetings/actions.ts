@@ -15,7 +15,7 @@ import { copyToClipboard } from '$lib/shareToChannel';
 import { calendarFile, fileName } from './calendarFile';
 import { cancelMeeting, keepMeeting, lookAgain, lookBack, throwAway, MeetingError, onRefused, serverNow } from './book';
 import { openChannel } from '$lib/channelNavigation';
-import { endOf, isOver, type Coming, type Meeting } from './meeting';
+import { keepLabelOf, endOf, isOver, type Coming, type Meeting } from './meeting';
 import { nameOfPerson } from './names';
 import { takeAlongText } from './takeAlong';
 
@@ -60,6 +60,7 @@ export async function copyAsText(meeting: Meeting): Promise<void> {
 	catch { showToast(get(_)('meet.not_copied'), 'error'); }
 }
 export async function keepFor(meeting: Meeting, label: string): Promise<void> {
+	if (label === keepLabelOf(meeting.keepMillis)) return;
 	try { await keepMeeting(meeting, label); } catch (error) {
 		const status = error instanceof MeetingError ? error.status : 0;
 		if (status === 404) { void lookAgain(meeting.channelId, meeting.meetingId); void lookBack(meeting.channelId, true).catch(() => {}); }

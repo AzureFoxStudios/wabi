@@ -38,7 +38,7 @@ export const isOver = (meeting: Meeting, now: number) => endOf(meeting) <= now;
 /** From ten minutes before until it ends: time for the button into the voice room. */
 export const isNow = (meeting: Meeting, now: number) => meeting.state === 'on' && meeting.startsAtMillis - now <= KNOCK_BEFORE && !isOver(meeting, now);
 /** When nobody can read it any more. One that was cancelled goes by itself, within a week; the server takes it out. */
-export const goneAt = (meeting: Meeting) => (meeting.state === 'cancelled' ? endOf(meeting) + DAY : meeting.keepMillis == null ? Infinity : endOf(meeting) + meeting.keepMillis);
+export const goneAt = (meeting: Meeting) => (meeting.state === 'cancelled' ? endOf(meeting) + Math.min(DAY, meeting.keepMillis ?? DAY) : meeting.keepMillis == null ? Infinity : endOf(meeting) + meeting.keepMillis);
 export const answerOf = (meeting: Meeting, me: number | null) => meeting.answers.find((answer) => answer.userId === me) ?? null;
 
 /** With what was pressed here laid over it, as long as the meeting was not moved since. */
@@ -135,13 +135,15 @@ export function whenOf(meeting: Pick<Meeting, 'startsAtMillis' | 'lengthMinutes'
 export const KEEP_FOR = ['24h', '3d', '7d', '14d', '30d', '90d', 'forever'];
 const UNITS: Record<string, number> = { s: 1000, m: MINUTE, h: 60 * MINUTE, d: DAY };
 export const keepMillisOf = (label: string): number | null => (label === 'forever' ? null : parseInt(label, 10) * (UNITS[label.slice(-1)] ?? DAY));
-export const keepLabelOf = (millis: number | null): string => (millis == null ? 'forever' : millis > DAY && millis % DAY === 0 ? `${millis / DAY}d` : `${Math.round(millis / (60 * MINUTE))}h`);
-/** As the room does it, and a week at least; the server does the same when nobody says. Null: how the room does it is not known. */
+export function keepLabelOf(millis: number | null): string {
+	if (millis == null) return 'forever';
+	if (millis > DAY && millis % DAY === 0) return `${millis / DAY}d`;
+	const unit = ['h', 'm', 's'].find((one) => millis % UNITS[one] === 0) ?? 's';
+	return `${Math.round(millis / UNITS[unit])}${unit}`;
+}
+/** As the room does it; the server does the same when nobody says. Null: how the room does it is not known. */
 export function keepLike(room: string | null): string | null {
-	if (!room || room === 'live') return null;
-	const millis = keepMillisOf(room);
-	const hour = 60 * MINUTE;
-	return millis === null ? room : keepLabelOf(Math.max(7 * DAY, Math.ceil(millis / hour) * hour));
+	return !room || room === 'live' ? null : keepLabelOf(keepMillisOf(room));
 }
 
 /** What the two fields of the form say, as one moment here. Null while one is empty or wrong. */

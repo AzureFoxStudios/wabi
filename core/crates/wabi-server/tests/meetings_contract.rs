@@ -222,10 +222,13 @@ async fn whoever_makes_it_says_how_long_it_is_kept_and_can_throw_it_away() {
     let (hana, milo) = (w.person(w.hana), w.person(w.milo));
     let kept = |row: &Value| row["keepMillis"].as_i64().map(|millis| millis / DAY);
 
-    // Nobody said: as the room does it, and a week at least.
-    for (label, days) in [("24h", Some(7)), ("30d", Some(30)), ("forever", None)] {
+    // Nobody said: exactly as the room does it.
+    for (label, millis) in [("5s", json!(5000)), ("24h", json!(DAY)), ("30d", json!(30 * DAY)), ("forever", Value::Null)] {
         w.state.channel_auto_delete_label.write().await.insert(room.clone(), label.into());
-        assert_eq!(kept(&asked(&w, &room, &hana, json!({})).await), days, "{label}");
+        let row = asked(&w, &room, &hana, json!({})).await;
+        assert_eq!(row["keepMillis"], millis, "{label}");
+        let (_, row) = change(&w, &hana, &row, json!({"title": "Fields"})).await;
+        assert_eq!(row["keepMillis"], millis, "{label}, renamed");
     }
     let row = asked(&w, &room, &hana, json!({"keepFor": "3d"})).await;
     assert_eq!(kept(&row), Some(3));

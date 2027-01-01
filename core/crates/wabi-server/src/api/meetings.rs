@@ -26,9 +26,6 @@ use crate::{
     state::AppState,
 };
 
-/// Nobody said how long, and the room forgets sooner than this: notes that are gone the next
-/// morning would surprise people.
-const KEEP_AT_LEAST: i64 = 7 * DAY;
 /// Of those that are over, this many at most in one answer.
 const MOST_PAST: usize = 200;
 const MOST_ASKED: usize = 50;
@@ -282,7 +279,8 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
     let keep_millis = match (&body.keep_for, before) {
         (Some(label), _) => keep_millis(label)?,
         (None, Some(before)) => before.keep_millis,
-        (None, None) => super::retention_policy::timed_ms(&super::channels::retention_label(state, channel_id).await?).map(|room| (room.div_ceil(HOUR) * HOUR).max(KEEP_AT_LEAST as u64) as i64),
+        // To the millisecond: who set a room to forget after a day promised that to the people in it.
+        (None, None) => super::retention_policy::timed_ms(&super::channels::retention_label(state, channel_id).await?).map(|room| room as i64),
     };
     Ok(MeetingFields { title, note, starts_at_millis: body.starts_at_millis, length_minutes: body.length_minutes, voice_channel_id: voice, asked_user_ids: asked, keep_millis })
 }

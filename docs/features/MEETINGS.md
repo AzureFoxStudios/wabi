@@ -9,7 +9,7 @@ Somebody says when, the others say if they come. A meeting belongs to one server
 - **Hop in now:** paperclip › Hop in now. One press into a voice room, no hour and no answers, and nothing about it is stored. The entry names the room: the one where most people are, else the one with this room's name, else the first. Nobody is told; the others see you in the voice room. Whoever is in another voice room leaves that one.
 - **Make one:** paperclip › Make a meeting. Day and time are filled in and nothing has to be typed. Who is asked: everybody in the room, or up to 50 people by name. Folded below: how long, a voice room, a note, and how long it's kept. Everybody sees the time in the clock of their own device. Whoever is asked by name is told; a meeting for the whole room only shows there.
 - **Answer:** Coming, Maybe or Can't; from half an hour before also "I'm 5 minutes late". An answer given without a signal shows at once and goes out later. If the meeting stands at another time by then, that answer does not count, and the person is told.
-- **Move, change, cancel:** whoever made it, and staff of a higher rank. The switch that lets admins act on other admins doesn't reach meetings. Another time empties the answers and asks again whoever was asked by name or had answered. A cancelled meeting stays, crossed out, until a day after its time and for a week at most.
+- **Move, change, cancel:** whoever made it, and staff of a higher rank. The switch that lets admins act on other admins doesn't reach meetings. Another time empties the answers and asks again whoever was asked by name or had answered. A cancelled meeting stays, crossed out, until a day after its time (sooner where things are kept for less) and for a week at most.
 - **The knock:** ten minutes before, whoever said Coming or Maybe hears of it, in the open app or by push. From then on the line and the card have the button into the voice room. A meeting made or moved to less than ten minutes ahead sends no push for the knock; the open app still says it.
 - **Put it in my phone's calendar:** a file with the meeting and an alarm of its own (`.ics`, RFC 5545). It is made on the device and nothing is sent anywhere. Wabi can't reach into that calendar: after a move the file has to be taken again, and it is meant to change the same entry; a cancelled meeting has to be taken out by hand.
 
@@ -21,7 +21,7 @@ Whoever can read the room sees the meeting, who was asked and who answered what.
 
 ## How long it stays
 
-Whoever makes a meeting picks how long it is kept after its end, on the steps that rooms have: 24 hours to 90 days, or until somebody throws it away. Nobody picked: as the room does it, and a week at least, because a room that forgets after a day would take the notes along before anybody is back (`KEEP_AT_LEAST` in `core/crates/wabi-server/src/api/meetings.rs`). The form says the day, the meeting says it too ("Gone on Tuesday, 12 January", on the last day in hours), and whoever may change the meeting can still choose again after it is over, but nothing that would be gone at once. A cancelled one goes by itself, within a week.
+Whoever makes a meeting picks how long it is kept after its end, on the steps that rooms have: 24 hours to 90 days, or until somebody throws it away. Nobody picked: exactly as the room does it, counted from the end of the meeting, because whoever set a room to forget after a day promised that to the people in it. The form says the day, the meeting says it too ("Gone on Tuesday, 12 January", on the last day in hours), and whoever may change the meeting can still choose again after it is over, but nothing that would be gone at once. A cancelled one goes by itself: a day after its time, sooner where things are kept for less, and within a week in any case.
 
 - **Take it along:** "Save as a file" (Markdown) and "Copy", for everybody who can read it. Both are made on the device.
 - **Throw it away:** whoever may change it, once it is over. One that lies ahead is cancelled, and stays crossed out so that people hear of it.
@@ -36,7 +36,7 @@ A meeting whose time is up, or that was thrown away, can't be read by anybody th
 | What lies ahead in every room open to the caller | `GET /api/meetings` | none |
 | One room, up to a day after they are over; `?past=true` for older ones too (the last 200) | `GET /api/meetings/CHANNEL_ID` | none |
 | Who can be asked | `GET /api/meetings/CHANNEL_ID/people` | none |
-| Make | `POST /api/meetings/CHANNEL_ID` | `operationId` (UUID), `title`, `note`, `startsAtMillis`, `lengthMinutes`, `voiceChannelId`, `askedUserIds` (empty: everybody), `keepFor` (left out: as the room does it, a week at least) |
+| Make | `POST /api/meetings/CHANNEL_ID` | `operationId` (UUID), `title`, `note`, `startsAtMillis`, `lengthMinutes`, `voiceChannelId`, `askedUserIds` (empty: everybody), `keepFor` (left out: as the room does it) |
 | Change or move | `PUT /api/meetings/CHANNEL_ID/MEETING_ID` | `expectedRevision` and the fields above |
 | Answer | `POST …/answer` | `coming` (`yes`, `maybe`, `no`), `lateMinutes`, `forMove` (`moves` of the meeting the person saw), `pressedAgoMillis` (how long it waited on the device) |
 | Cancel | `POST …/cancel` | `expectedRevision` |

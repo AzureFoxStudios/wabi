@@ -42,9 +42,10 @@
 	let people = $state<{ id: number; name: string }[] | null>(null);
 	let noPeople = $state(false);
 	let retention = $state<string | null>(null);
-	/** Null: nobody picked, so as the room does it. */
-	let keepPicked = $state<string | null>(old ? keepLabelOf(old.keepMillis) : null);
-	const keep = $derived(keepPicked ?? keepLike(retention));
+	/** Null: nobody picked, so it stays as it was, or as the room does it. */
+	let keepPicked = $state<string | null>(null);
+	const unpicked = $derived(old ? keepLabelOf(old.keepMillis) : keepLike(retention));
+	const keep = $derived(keepPicked ?? unpicked);
 	let saving = $state(false);
 	let error = $state('');
 
@@ -151,7 +152,7 @@
 					<div class="where"><span class="w-label">{$_('meet.where')}</span><Select ariaLabel={$_('meet.where')} heading={$_('meet.where')} options={[...voiceRooms.map((room) => ({ value: room.id, label: room.name, icon: 'voice' as const })), { value: '', label: $_('meet.no_voice') }]} bind:value={voice} /></div>
 				{/if}
 				<div><label class="w-label" for="{id}-note">{$_('meet.note')}</label><textarea id="{id}-note" class="w-field" rows="2" maxlength="2000" bind:value={note}></textarea></div>
-				<div><span class="w-label">{$_('meet.keep_for')}</span><Select ariaLabel={$_('meet.keep_for')} heading={$_('meet.keep_for')} placeholder={$_('meet.as_room')} options={keepChoices(keep ?? 'forever', $_)} value={keep ?? ''} onchange={(label) => (keepPicked = label)} /></div>
+				<div><span class="w-label">{$_('meet.keep_for')}</span><Select ariaLabel={$_('meet.keep_for')} heading={$_('meet.keep_for')} placeholder={$_('meet.as_room')} options={keepChoices(unpicked ?? 'forever', $_)} value={keep ?? ''} onchange={(label) => (keepPicked = label === unpicked ? null : label)} /></div>
 			</div>
 		</details>
 		<p class="hint">{[$_('meet.own_clock'), moved ? $_('meet.asks_again') : ''].filter(Boolean).join(' ')}</p>

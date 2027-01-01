@@ -97,13 +97,14 @@ impl MeetingRecord {
         self.ends_at_millis() <= now_millis
     }
 
-    /// Whether anybody may still read it. One that was cancelled goes a day after its time
-    /// and after a week at most, or one for next year would stand there till then.
+    /// Whether anybody may still read it. One that was cancelled goes a day after its time,
+    /// sooner if it is kept for less, and after a week at most, or one for next year would
+    /// stand there till then.
     pub fn is_kept(&self, now_millis: i64) -> bool {
         let end = self.ends_at_millis();
         match self.state {
             MeetingState::On => self.keep_millis.is_none_or(|keep| now_millis < end.saturating_add(keep)),
-            MeetingState::Cancelled => now_millis < end.min(self.updated_at_micros / 1000 + 6 * DAY_MILLIS).saturating_add(DAY_MILLIS),
+            MeetingState::Cancelled => now_millis < end.min(self.updated_at_micros / 1000 + 6 * DAY_MILLIS).saturating_add(self.keep_millis.map_or(DAY_MILLIS, |keep| keep.min(DAY_MILLIS))),
             MeetingState::Gone => false,
         }
     }
@@ -406,5 +407,7 @@ pub(crate) mod tests {
         assert!(!row.is_kept(end + 1), "it does not come back once its day is there");
         row.updated_at_micros = (end - DAY_MILLIS) * 1000;
         assert!(row.is_of_now(end + DAY_MILLIS - 1) && !row.is_of_now(end + DAY_MILLIS));
+        row.keep_millis = Some(5);
+        assert!(row.is_kept(end + 4) && !row.is_kept(end + 5), "no longer than the others of its room");
     }
 }

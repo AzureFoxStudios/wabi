@@ -255,13 +255,13 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/media.rs:103` | API | `/media` | `/livekit/token` | POST | `create_livekit_token` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/media.rs:104` | API | `/media` | `/turn-credentials` | GET | `handle_turn_credentials` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/media.rs:105` | API | `/media` | `/runtime` | GET | `media_runtime_snapshot` | AuthUser bearer, gate |
-| `core/crates/wabi-server/src/api/meetings.rs:39` | API | `/meetings` | `/` | GET | `list_meetings_everywhere` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/meetings.rs:40` | API | `/meetings` | `/{channel_id}` | GET/POST | `list_meetings, create_meeting` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/meetings.rs:41` | API | `/meetings` | `/{channel_id}/people` | GET | `list_people_to_ask` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/meetings.rs:42` | API | `/meetings` | `/{channel_id}/{meeting_id}` | PUT/DELETE | `change_meeting, throw_away_meeting` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/meetings.rs:43` | API | `/meetings` | `/{channel_id}/{meeting_id}/answer` | POST | `answer_meeting` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/meetings.rs:44` | API | `/meetings` | `/{channel_id}/{meeting_id}/cancel` | POST | `cancel_meeting` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/meetings.rs:45` | API | `/meetings` | `/{channel_id}/{meeting_id}/keep` | POST | `keep_meeting` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/meetings.rs:36` | API | `/meetings` | `/` | GET | `list_meetings_everywhere` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/meetings.rs:37` | API | `/meetings` | `/{channel_id}` | GET/POST | `list_meetings, create_meeting` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/meetings.rs:38` | API | `/meetings` | `/{channel_id}/people` | GET | `list_people_to_ask` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/meetings.rs:39` | API | `/meetings` | `/{channel_id}/{meeting_id}` | PUT/DELETE | `change_meeting, throw_away_meeting` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/meetings.rs:40` | API | `/meetings` | `/{channel_id}/{meeting_id}/answer` | POST | `answer_meeting` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/meetings.rs:41` | API | `/meetings` | `/{channel_id}/{meeting_id}/cancel` | POST | `cancel_meeting` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/meetings.rs:42` | API | `/meetings` | `/{channel_id}/{meeting_id}/keep` | POST | `keep_meeting` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/member_ai.rs:55` | API | `(nested)` | `/request` | POST | `request` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/member_ai.rs:56` | API | `(nested)` | `/mine` | GET | `mine` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/member_ai.rs:57` | API | `(nested)` | `/requests` | GET | `requests` | AuthUser bearer, owner |

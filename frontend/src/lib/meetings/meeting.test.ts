@@ -106,7 +106,7 @@ test('the fields of the form and a moment go both ways', () => {
 test('how long it is kept counts from its end, and says itself like the steps of a room', () => {
 	expect(goneAt(meeting())).toBe(Infinity);
 	expect(goneAt(meeting({ keepMillis: 7 * DAY }))).toBe(NOW + 3 * HOUR + 7 * DAY);
-	for (const label of ['24h', '3d', '7d', '90d', 'forever']) expect(keepLabelOf(keepMillisOf(label))).toBe(label);
-	// A room that forgets after a day would take the notes along before anybody is back.
-	expect(['24h', '5s', '7d', '240h', '30d', 'forever', 'live', null].map(keepLike)).toEqual(['7d', '7d', '7d', '10d', '30d', 'forever', null, null]);
+	for (const label of ['24h', '3d', '7d', '90d', '5s', '90m', 'forever']) expect(keepLabelOf(keepMillisOf(label))).toBe(label);
+	// Never longer than the room: that is what the people in it were promised.
+	expect(['24h', '5s', '7d', '240h', '30d', 'forever', 'live', null].map(keepLike)).toEqual(['24h', '5s', '7d', '10d', '30d', 'forever', null, null]);
 });

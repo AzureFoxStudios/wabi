@@ -75,7 +75,7 @@ try {
 	await form.getByRole('combobox', { name: /Some people/ }).fill('the');
 	await form.getByRole('option', { name: 'Theo' }).click();
 	await form.getByLabel('Note (if you want)').fill('Who cooks, who sells, who drives.');
-	// This room forgets after a day, the meeting after a week, unless somebody says so.
+	// The day is there before anybody asks; longer than the room only if somebody says so.
 	await form.getByText(/Gone on \w+, \w+ \d+/).waitFor();
 	await form.getByRole('button', { name: /^Keep it/ }).click();
 	await desk.getByRole('menuitemradio', { name: 'Kept 30 days' }).click();
