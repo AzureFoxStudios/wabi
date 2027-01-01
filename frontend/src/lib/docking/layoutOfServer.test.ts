@@ -6,7 +6,8 @@ Object.assign(globalThis, { localStorage: { getItem: (key: string) => kept.get(k
 mock.module('$app/environment', () => ({ browser: true }));
 mock.module('$lib/api', () => ({ getApiBase: () => server }));
 let key: string | null = null;
-mock.module('$lib/authSession', () => ({ getAuthToken: () => key, getStoredDbUserId: () => null }));
+let account: string | null = null;
+mock.module('$lib/authSession', () => ({ getAuthToken: () => key, getStoredDbUserId: () => account }));
 const { loadLayoutState, mergeIntoServerContainer } = await import('./layoutPersistence');
 
 test('each server has its own layout, and the one from before goes to whoever comes first', async () => {
@@ -15,6 +16,14 @@ test('each server has its own layout, and the one from before goes to whoever co
 	expect(await loadLayoutState()).toBeNull();
 	server = 'https://a.test';
 	expect(await loadLayoutState()).toEqual({ from: 'before' } as never);
+});
+
+test('so has each account, and the one of the whole server goes to whoever comes first', async () => {
+	kept.set('wabi:dock-layout:remote:v1:https://a.test', JSON.stringify({ state: { from: 'one of all' }, updatedAt: 5 }));
+	const theirs = [];
+	for (account of ['1', '2', '1']) theirs.push(await loadLayoutState());
+	expect(theirs).toEqual([{ from: 'one of all' }, null, { from: 'one of all' }] as never);
+	account = null;
 });
 
 test('a slow answer does not send the rest to the server somebody went to meanwhile', async () => {

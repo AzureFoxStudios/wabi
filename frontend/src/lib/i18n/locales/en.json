@@ -10415,8 +10415,10 @@
     "live_desc": "Live messages are not saved. Not saving them does not hide them from the server operator.",
     "live_ttl_label": "How long messages stay",
     "duration_examples": "30s, 10m or 1h",
+    "live_ttl_unclear": "Write a time like 30s, 10m or 1h.",
     "live_cap_label": "Messages kept live",
     "live_cap_hint": "The most the server holds at once",
+    "live_cap_unclear": "Write a whole number above 0.",
     "live_window_label": "Messages drawn on this device",
     "live_window_hint": "Fewer helps slower computers. The server is unaffected.",
     "lifetime_pending": "Lifetime changes when you save",
@@ -12216,7 +12218,8 @@
     "too_many_reviews": "This room already has marks on 1,000 drawings. It can’t keep more.",
     "file_name_too_long": "A file name can have at most 255 characters. Give the file a shorter one, then send it again.",
     "too_many_uploads": "You have 1,000 unfinished uploads. Finish some of them, or wait: each is cleared a day after its last bytes.",
-    "server_full": "This server has no room left for this. Tell whoever runs it."
+    "server_full": "This server has no room left for this. Tell whoever runs it.",
+    "room_keeps_now": "This room keeps its messages now. Send it again if it may be kept."
   },
   "lore_ref": {
     "open": "Open {path} in Project files"

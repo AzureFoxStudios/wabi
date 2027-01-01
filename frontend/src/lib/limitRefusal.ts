@@ -8,7 +8,9 @@ import { _ } from './i18n';
 const LIMITS = new Set([
 	'message_too_long', 'encrypted_message_too_long', 'send_too_large',
 	'title_too_long', 'too_many_tags', 'body_too_long', 'too_much_written', 'too_many_reviews',
-	'file_name_too_long', 'too_many_uploads', 'server_full'
+	'file_name_too_long', 'too_many_uploads', 'server_full',
+	// Written in a room that kept nothing. By the time it got to the server the room keeps what is said (socketio/messages.rs).
+	'room_keeps_now'
 ]);
 
 /** Such a refusal in the reader's language. Null for any other: the server's own words are shown. */

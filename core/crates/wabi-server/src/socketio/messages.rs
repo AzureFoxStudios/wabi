@@ -383,6 +383,11 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     // Otherwise a message can select an old mode but land in a new epoch.
     let mut timestamp = state.app.wdb.now_in(&channel_id) / 1000;
     let is_live = channel_is_live(&state.app, &channel_id).await;
+    // Written where nothing is kept. Whether the room may keep it now is for its writer to say.
+    if !is_live && cmd["live"] == true {
+        fail("room_keeps_now", "rejected", "This room keeps its messages now. Send it again if it may be kept.");
+        return;
+    }
     let requested_spoiler = cmd.get("isSpoiler").and_then(|v| v.as_bool()).unwrap_or(false);
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
     let is_spoiler = if e2ee { false } else { requested_spoiler || channel_force_spoiler };

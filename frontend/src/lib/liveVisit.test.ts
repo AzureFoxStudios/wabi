@@ -8,14 +8,15 @@ const unpinned: string[] = [];
 mock.module('./pinDms', () => ({ setPinnedDm: (id: string, pinned: boolean) => { if (!pinned) unpinned.push(id); } }));
 
 const { SocketManager } = await import('./socketConnectionCore');
-const { channelMessages, channelUnreadCounts, unreadCount } = await import('./messageStore');
-const { channelHasMoreHistory } = await import('./messagePagination');
+const { channelFirstUnread, channelMessages, channelUnreadCounts, sendMessage, unreadCount } = await import('./messageStore');
+const { channelHasMoreHistory, _forgetHistory } = await import('./messagePagination');
 const { askAsMember, askingAgain, channels, currentChannel, deleteChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, settingsAnswer, switchChannel, updateChannelSettings } = await import('./channelStore');
 const { currentUser } = await import('./presenceStore');
 const { insideRoom, onSentAway } = await import('./historyRuns');
 const { createHistoryReader } = await import('./historyView');
 const { goInto, goOutOf, visitOver } = await import('./liveVisit');
 const { composerDrafts } = await import('./composerDraftState');
+const { readerSelection } = await import('./readerWorkspace');
 const { connected } = await import('./socketConnectionState');
 const { roomsNotOpened } = await import('./roomsNotOpened');
 const { toasts } = await import('./toast');
@@ -114,8 +115,12 @@ test('after a visit nothing of it stays, and what is said then is counted but no
 
 	switchChannel('hall');
 	const unread = get(channelUnreadCounts).tonight ?? 0;
+	// Not for a moment either: whatever watches the messages, as a translator does, never gets to see it.
+	const seen: string[] = [];
+	const stop = channelMessages.subscribe((state) => { seen.push(...Object.values(state).flat().map((row) => row.id)); });
 	socket.receive('message', { channelId: 'tonight', message: by(2, 'live_2') });
-	expect(held('tonight')).toEqual([]);
+	stop();
+	expect([held('tonight'), seen]).toEqual([[], []]);
 	expect(get(channelUnreadCounts).tonight).toBe(unread + 1);
 	// An answer to the visit that comes when it is over.
 	socket.receive('channel-messages', { channelId: 'tonight', messages: [by(2, 'live_3')], hasMore: false });
@@ -123,6 +128,39 @@ test('after a visit nothing of it stays, and what is said then is counted but no
 	// An ordinary room is as it always was.
 	socket.receive('message', { channelId: 'hall', message: by(2, 'm1') });
 	expect(held('hall')).toEqual(['m1']);
+});
+
+test('a long message of the visit that is open in the Reader is closed with it. One of another room is not', async () => {
+	for (const [room, open] of [['tonight', false], ['hall', true]] as const) {
+		await goInto('tonight');
+		readerSelection.set({ title: 'The pond', post: { roomId: room, messageId: 'm1' } } as never);
+		goOutOf('tonight');
+		expect([room, get(readerSelection) !== null]).toEqual([room, open]);
+	}
+	readerSelection.set(null);
+});
+
+test('somebody who goes out again while the server is letting them in does not ask for what is said there', async () => {
+	let letIn = () => {};
+	lets(() => new Promise((done) => { letIn = () => done(Response.json({ joined: true, channelId: 'tonight' })); }));
+	const going = goInto('tonight');
+	await settle();
+	goOutOf('tonight');
+	letIn();
+	await going;
+	expect(socket.all('join-channel')).toEqual([]);
+});
+
+test('what is written inside says that nothing is kept there. If the room keeps its messages by now, its writer hears that', async () => {
+	currentUser.set({ id: `user-${ME}`, dbUserId: ME, username: 'me' } as never);
+	await goInto('tonight');
+	for (const room of ['tonight', 'hall']) await sendMessage(room, 'good evening');
+	const [inside, outside] = socket.all('message');
+	expect([inside.live, 'live' in outside]).toEqual([true, false]);
+	socket.receive('message-error', { channelId: 'tonight', clientMessageId: inside.clientMessageId, code: 'room_keeps_now', outcome: 'rejected', error: 'the English of the server' });
+	expect(get(channelMessages).tonight.at(-1)).toMatchObject({
+		text: 'good evening', deliveryState: 'failed', deliveryError: 'Not sent: This room keeps its messages now. Send it again if it may be kept.'
+	});
 });
 
 test('words that did not go out are still there after the visit', async () => {
@@ -187,16 +225,18 @@ test('a quote and an open edit do not outlive the visit. The words that were not
 	/** What a message field leaves when it closes. */
 	const leaves = (surface: string, what: object) => { const field = composerDrafts.open('tonight', () => true, surface); field.save(draft(what) as never); field.release(); };
 	leaves('main', { text: 'mine', reply: by(2, 'live_1') });
-	leaves('panel', { text: 'said diff', editing: by(ME, 'live_2') });
+	leaves('panel', { text: 'said otherwise', editing: by(ME, 'live_2') });
+	leaves('tray', { text: 'live_3', editing: by(ME, 'live_3') });
 	await goInto('tonight');
 	await goInto('tonight');
 	goOutOf('tonight');
 	await settle();
 	// Somebody looks at the whiteboard of the room, say: the visit goes on.
-	expect(kept()).toMatchObject({ main: ['mine', { id: 'live_1' }, null], panel: ['said diff', null, { id: 'live_2' }] });
+	expect(kept()).toMatchObject({ main: ['mine', { id: 'live_1' }, null], panel: ['said otherwise', null, { id: 'live_2' }] });
 	goOutOf('tonight');
 	await settle();
-	expect(kept()).toEqual({ main: ['mine', null, null], panel: ['', null, null] });
+	// What they were making of a message of theirs is new, and stays as words of their own. One that is as it was said goes.
+	expect(kept()).toEqual({ main: ['mine', null, null], panel: ['said otherwise', null, null], tray: ['', null, null] });
 	composerDrafts.clear();
 });
 
@@ -308,11 +348,38 @@ test('a room that was deleted or closed while the line was away leaves nothing b
 	stop();
 });
 
-test('a room that is gone counts no more as unread', async () => {
+test('a room that is gone counts no more as unread, and after a sign-out none does', async () => {
+	const counted = () => [get(channelUnreadCounts), get(unreadCount), get(channelFirstUnread)];
 	channelUnreadCounts.set({ hall: 1, tonight: 3 });
+	channelFirstUnread.set({ hall: 'm1', tonight: 'live_1' });
 	unreadCount.set(4);
 	socket = await arrive([ROOMS[0]]);
-	expect([get(channelUnreadCounts), get(unreadCount)]).toEqual([{ hall: 1 }, 1]);
+	expect(counted()).toEqual([{ hall: 1 }, 1, { hall: 'm1' }]);
+	const manager = new SocketManager() as any;
+	manager.keepMessagesFor('mira');
+	expect(counted()).toEqual([{ hall: 1 }, 1, { hall: 'm1' }]);
+	manager.keepMessagesFor(null);
+	expect(counted()).toEqual([{}, 0, {}]);
+});
+
+test('the server lets somebody in, and then the messages do not come: a live room is over with that, any other says so', async () => {
+	const away: string[] = [];
+	const stop = onSentAway((room) => { away.push(room); });
+	const words = "This room's messages didn't come.";
+	await goInto('tonight');
+	socket.receive('join-error', { channelId: 'tonight' });
+	expect([away, said()]).toEqual([['tonight'], words]);
+	stop();
+
+	// What is on screen looks as if it were all. An empty room says it itself.
+	for (const shows of [true, false]) {
+		toasts.clear();
+		_forgetHistory('hall');
+		if (shows) socket.receive('channel-messages', { channelId: 'hall', messages: [by(2, 'm1')], hasMore: false });
+		socket.receive('join-error', { channelId: 'hall' });
+		await wait(20);
+		expect([get(roomsNotOpened).hall, said()]).toEqual([true, shows ? words : undefined]);
+	}
 });
 
 test('the open room is gone: its reader hears why another one is there. Whoever deletes it knows', async () => {
@@ -381,6 +448,21 @@ test('what is typed for a room stays on top until there is an answer. Without on
 			expect([hall(), await saved, hall()]).toEqual([['attic', true], false, ['kitchen', true]]);
 		}
 	} finally { settingsAnswer.within = patience; }
+});
+
+test('what the server says of a time while a pick is on its way is newer than the answer, also when it is the one from before', async () => {
+	let saved = () => {};
+	globalThis.fetch = ((input: unknown) => String(input).endsWith('/retention') ? new Promise((done) => { saved = () => done(Response.json({})); }) : answer(input as string)) as typeof fetch;
+	for (const says of [
+		() => { for (const autoDeleteAfter of ['1h', '24h']) socket.receive('channel-updated', { channelId: 'hall', autoDeleteAfter }); },
+		() => socket.receive('init', { channels: ROOMS.map((room) => ({ ...room })), users: [], serverMembers: [] })
+	]) {
+		const pick = updateChannelSettings('hall', { autoDeleteAfter: '1h' });
+		await settle();
+		says();
+		saved();
+		expect([await pick, get(channels).find(({ id }) => id === 'hall')!.autoDeleteAfter]).toEqual([true, '24h']);
+	}
 });
 
 test('the rules of a voice room stand after a lost connection, until they have been asked for anew', async () => {

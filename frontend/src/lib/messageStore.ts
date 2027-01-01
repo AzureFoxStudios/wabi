@@ -201,8 +201,15 @@ export function markChannelAsRead(channelId: string, options: { keepDivider?: bo
 	getSocket()?.emit('mark-channel-as-read', { channelId });
 }
 
-/** A room that is gone for this person counts no more. */
-export function _forgetUnread(channelId: string): void {
+/** A room that is gone for this person counts no more, and a chat that gets its id later begins without its "new" divider. Without a room: all of them. */
+export function _forgetUnread(channelId?: string): void {
+	if (channelId === undefined) {
+		channelUnreadCounts.set({});
+		channelFirstUnread.set({});
+		unreadCount.set(0);
+		return;
+	}
+	forgetFirstUnread(channelId);
 	const { [channelId]: gone, ...rest } = get(channelUnreadCounts);
 	if (gone === undefined) return;
 	channelUnreadCounts.set(rest);
@@ -277,7 +284,8 @@ export async function sendMessage(
 			return { ok: false, reason: 'queue_failed' };
 		}
 	}
-	const later = (await neverWaits(channelId)) ? null : db;
+	const live = await neverWaits(channelId);
+	const later = live ? null : db;
 	// Encryption can cross a reconnect, logout, or server switch. A stale socket
 	// must never receive a message prepared for another account or server.
 	if (normalizeServerUrl(getServerUrl()) !== server || authSessionGeneration(server) !== generation ||
@@ -374,7 +382,8 @@ export async function sendMessage(
 		} finally { unsubscribe(); }
 	}
 
-	const outgoing = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
+	// `live`: whoever wrote it was told that nothing is kept here. A room that keeps its messages by now does not take it.
+	const outgoing = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId, ...(live ? { live } : {}) };
 	const attemptedAt = Date.now();
 	// No answer came: it goes into the queue, and the queue sends it again.
 	_trackMessageDelivery(sock!, channelId, clientMessageId, undefined, db ? async (sentTo) => {

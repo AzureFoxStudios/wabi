@@ -18,9 +18,10 @@ export function composerDraftRealm(): string | null {
   return guest ? JSON.stringify([normalizeServerUrl(getServerUrl()), 'guest', guest]) : null;
 }
 export const composerDrafts = new ComposerDraftMemory<ComposerDraft>(composerDraftRealm);
-/** What stays of a draft when somebody goes out of a live room: nothing that was already said there. */
+/** What stays of a draft when somebody goes out of a live room: nothing as it was said there. A message they were rewriting is theirs as far as they got. */
 export function ownWords(draft: ComposerDraft): ComposerDraft {
-  return { ...draft, reply: null, ...(draft.editing ? { editing: null, text: '', entities: [] } : {}) };
+  const asSaid = draft.editing && draft.text.trim() === draft.editing.text?.trim();
+  return { ...draft, reply: null, editing: null, ...(asSaid ? { text: '', entities: [] } : {}) };
 }
 /** The same for every message field of a room, once the visit there is over. */
 export function keepOwnWords(channelId: string): void {

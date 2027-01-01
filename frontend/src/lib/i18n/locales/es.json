@@ -10415,8 +10415,10 @@
     "live_desc": "Los mensajes en vivo no se guardan. No guardarlos no los oculta del operador del servidor.",
     "live_ttl_label": "Cuánto tiempo permanecen los mensajes",
     "duration_examples": "30 s, 10 m o 1 h",
+    "live_ttl_unclear": "Escribe un tiempo como 30 s, 10 m o 1 h.",
     "live_cap_label": "Mensajes que se mantienen en vivo",
     "live_cap_hint": "Lo máximo que el servidor retiene a la vez",
+    "live_cap_unclear": "Escribe un número entero mayor que 0.",
     "live_window_label": "Mensajes dibujados en este dispositivo",
     "live_window_hint": "Menos ayuda a los ordenadores más lentos. El servidor no se ve afectado.",
     "lifetime_pending": "La duración cambia al guardar",
@@ -12216,7 +12218,8 @@
     "too_many_reviews": "Esta sala ya tiene marcas en 1000 dibujos. No puede guardar más.",
     "file_name_too_long": "El nombre de un archivo puede tener como máximo 255 caracteres. Ponle uno más corto y vuelve a enviarlo.",
     "too_many_uploads": "Tienes 1.000 subidas sin terminar. Termina algunas o espera: cada una se borra un día después de recibir sus últimos datos.",
-    "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra."
+    "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra.",
+    "room_keeps_now": "Esta sala guarda ahora sus mensajes. Envíalo de nuevo si se puede guardar."
   },
   "lore_ref": {
     "open": "Abrir {path} en los archivos del proyecto"

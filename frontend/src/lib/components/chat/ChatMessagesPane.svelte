@@ -80,7 +80,7 @@
 	$: roomName = channelDisplayName || roomChannel?.name || currentChannel;
 	$: roomTopic = roomIsConversation ? '' : (roomChannel?.description || '').trim();
 	// The first history fetch is not an empty room: skeleton rows until it answers (§7.16).
-	$: historyLoading = arriving || Boolean($channelHistoryLoading[historyKey || currentChannel]);
+	$: historyLoading = (arriving && !notOpened) || Boolean($channelHistoryLoading[historyKey || currentChannel]);
 	// Nor is one whose latest messages are gone while older ones are there.
 	$: roomEmpty = filteredMessages.length === 0 && pinnedMessages.length === 0 && !searchInput && !(historyKey && ($channelHasMoreHistory[historyKey] || $channelHasNewerHistory[historyKey]));
 	// Without a connection nobody knows whether the room is empty: skeleton rows, and after a moment words.
