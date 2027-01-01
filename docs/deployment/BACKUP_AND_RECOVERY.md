@@ -105,6 +105,7 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 | Back to an older version and forward again | The older version does not know the list. A file lost there is noticed at the first start of the newer one |
 | `server_center.json` or `channel_retention.json` is put back while the server runs | It is not read before the next start, and not written over. Restart the server |
 | The owner already saved settings in a new one, and then the old file is put back | Wabi cannot tell the two apart and still lets in only the owner, who chooses "Go on without it"; the file that was put back holds |
+| `channel_retention.json` is put back after its times came into the database, or after the server went on without it | It is not read any more, and the server says so at every start. Stop the server and put back the whole data folder from before that, with the file in it |
 | Back to an older version while one of the first six was put back as unreadable | It is a damaged file for that version too. Put the backup back first |
 | You remove a file on purpose | Stop the server and remove `seen_files.json` as well |
 

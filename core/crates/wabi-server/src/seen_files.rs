@@ -16,6 +16,7 @@
 //! the files on purpose removes this list too.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -44,6 +45,10 @@ struct List {
     /// Of `MOVES`: what was in it is in the database now, so nobody misses it here.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     moved: BTreeSet<String>,
+    /// Of `MOVES`: the file that was read for that, by its hash. Nothing of any other one
+    /// with this name is in the database.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    read: BTreeMap<String, String>,
 }
 
 pub struct SeenFiles {
@@ -83,6 +88,12 @@ pub fn before_a_save(path: &Path) -> anyhow::Result<()> {
     // Only a file that is waited for depends on the list.
     anyhow::ensure!(saved || !seen.waits_for(name), "{FILE} could not be saved");
     Ok(())
+}
+
+/// In the log and on the screen of whoever runs the server.
+pub(crate) fn tell(what: &str) {
+    tracing::error!("{what}");
+    eprintln!("Wabi: {what}.");
 }
 
 impl SeenFiles {
@@ -127,9 +138,7 @@ impl SeenFiles {
     }
 
     fn tell_the_operator(&self, name: &str) {
-        let told = format!("{} was there before and is missing. Only the owner is let in, so that nothing it closed is open. Put it back from a backup and restart the server, or let the owner say in Admin › Rules overview that the server goes on without it", self.path(name).display());
-        tracing::error!("{told}");
-        eprintln!("{told}");
+        tell(&format!("{} was there before and is missing. Only the owner is let in, so that nothing it closed is open. Put it back from a backup and restart the server, or let the owner say in Admin › Rules overview that the server goes on without it", self.path(name).display()));
     }
 
     /// Remember the files that are there now. Now and then while the server runs.
@@ -139,7 +148,28 @@ impl SeenFiles {
         });
     }
 
-    /// What was in this file is in the database now, so this version does not miss it.
+    /// What is in this file, when it is there, comes into the database now. Before it does:
+    /// when the start ends in between, the next one reads the file again.
+    pub(crate) fn reads(&self, name: &str) {
+        let hash = self.hash_of(name);
+        self.change(|list| match hash {
+            Some(hash) => list.read.insert(name.into(), hash),
+            None => list.read.remove(name),
+        });
+    }
+
+    fn hash_of(&self, name: &str) -> Option<String> {
+        std::fs::read(self.path(name)).ok().map(|bytes| hex::encode(Sha256::digest(&bytes)))
+    }
+
+    /// Whether the file that is there is the one whose content came into the database.
+    pub fn was_read(&self, name: &str) -> bool {
+        let hash = self.hash_of(name);
+        hash.is_some() && self.list.lock().unwrap_or_else(PoisonError::into_inner).read.get(name) == hash.as_ref()
+    }
+
+    /// What was in this file is in the database now, so this version does not miss it. At
+    /// every start: somebody can have put another one there since.
     pub fn taken_over(&self, name: &str) {
         self.change(|list| {
             list.waiting.remove(name);
@@ -150,6 +180,9 @@ impl SeenFiles {
                 list.moved.insert(name.into());
             }
         });
+        if self.is_there(name) && !self.was_read(name) {
+            tell(&format!("{} is there, and Wabi does not read it any more: this is in the database since the update, without what this file says. If the file was lost and is back now, stop the server and put back the whole data folder from before the update, with this file in it. If not, delete it", self.path(name).display()));
+        }
     }
 
     /// The database does not have it: an older version ran in between, or an older copy

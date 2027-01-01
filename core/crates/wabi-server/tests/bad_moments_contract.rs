@@ -753,8 +753,10 @@ async fn a_list_of_times_put_back_while_the_server_runs_is_read_at_the_next_star
 async fn a_list_of_times_that_was_taken_over_is_only_missed_when_the_database_does_not_have_it() {
     let s = Server::start().await;
     let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
-    times_in_the_file(&s, &json!({"channels": {&room: "forever"}}).to_string()).await;
+    let file = json!({"channels": {&room: "forever"}}).to_string();
+    times_in_the_file(&s, &file).await;
     let s = s.after_a_crash().await;
+    assert!(s.state.seen_files.was_read(TIMES));
     std::fs::remove_file(s.file(TIMES)).unwrap();
     let s = s.after_a_crash().await;
     assert!(s.get("/channels", s.anna).await.0.is_success());
@@ -767,7 +769,14 @@ async fn a_list_of_times_that_was_taken_over_is_only_missed_when_the_database_do
     assert!(!s.get("/channels", s.anna).await.0.is_success());
     assert_eq!(s.get("/admin/server-rules", s.owner).await.1["startAgainFiles"], json!([TIMES]));
     assert_eq!(confirmed(&s, AGAIN, json!({"file": TIMES})).await.0, StatusCode::OK);
-    assert!(s.after_a_crash().await.get("/channels", s.anna).await.0.is_success(), "said once");
+    let s = s.after_a_crash().await;
+    assert!(s.get("/channels", s.anna).await.0.is_success(), "said once");
+
+    // The file turns up after that, which is too late: nothing of it is in the database.
+    std::fs::write(s.file(TIMES), file).unwrap();
+    let s = s.after_a_crash().await;
+    assert_ne!(s.state.wdb.keep_times(&room).unwrap().label(), "forever");
+    assert!(!s.state.seen_files.was_read(TIMES));
 }
 
 /// The disk spoiled the newest message of two rooms, so that nobody can read it. The rooms
