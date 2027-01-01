@@ -27,6 +27,7 @@ try {
 	// fixture inherits Kit's generated tsconfig, which needs a full app sync.
 	for (const relative of [
 		'src/lib/components/ReaderTabImpl.svelte', 'src/lib/components/ReaderImportSheet.svelte',
+		'src/lib/loadLater.ts', 'src/lib/failedScreenLoad.ts',
 		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/bookFile.ts', 'src/lib/readerPdf.ts', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts', 'src/lib/readerDocumentScope.ts',
 		'src/lib/components/ReaderIcon.svelte', 'src/lib/components/readerTabHelpers.ts',
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
@@ -160,7 +161,7 @@ try {
 	assert.equal(await page.locator('.reader-code-block').count(), 2);
 	assert.equal(await page.locator('.reader-code-block').nth(0).getAttribute('data-reader-code'), 'plain');
 	assert.equal(await page.locator('.reader-code-block').nth(1).getAttribute('data-reader-code'), 'javascript');
-	assert.ok(await page.locator('.reader-code-block').nth(1).locator('.token.keyword').count() > 0, 'fenced JavaScript should be syntax highlighted');
+	await page.locator('.reader-code-block').nth(1).locator('.token.keyword').first().waitFor(); // fenced JavaScript gets its colors
 	await page.getByRole('button', { name: 'Code', exact: true }).click();
 	assert.equal(await page.locator('.reader-code-nav-item').count(), 2);
 	assert.match(await page.locator('.reader-code-nav-item').nth(1).innerText(), /JavaScript/);
@@ -244,7 +245,7 @@ try {
 	await page.locator('.reader-code-document').waitFor();
 	await page.waitForTimeout(300);
 	assert.equal(await page.locator('.reader-code-block').getAttribute('data-reader-code'), 'typescript');
-	assert.ok(await page.locator('.reader-code-block .token.keyword').count() > 0, 'source file should be syntax highlighted');
+	await page.locator('.reader-code-block .token.keyword').first().waitFor(); // so does a source file
 	assert.equal(await page.getByRole('button', { name: 'Switch to paged reading', exact: true }).count(), 0, 'source files must stay in continuous scroll');
 	assert.equal(await page.locator('.reader-code-nav-item').count(), 1);
 	assert.equal(await page.getByRole('button', { name: 'Open project workspace', exact: true }).count(), 0, 'project handoff must not appear without project context');

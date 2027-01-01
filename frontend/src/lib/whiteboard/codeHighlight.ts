@@ -1,7 +1,8 @@
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here); this highlights the same
 // language set the chat markdown renderer uses.
-import Prism from '$lib/prism';
+import Prism, { ensurePrismGrammars } from '$lib/prism';
+import { pictureLoaded } from './pictureEpoch';
 
 /** A run of same-colored text on one line; type '' means plain text. */
 export interface HighlightRun {
@@ -64,6 +65,14 @@ export const SUPPORTED_CODE_LANGUAGES: ReadonlyArray<string> = [
 	'go', 'rust', 'ruby', 'bash', 'json', 'css', 'markup', 'clike'
 ];
 
+let asked = false;
+/** Code stands there in one color until the grammars arrive. Then the board is drawn again, as for a picture that comes late. */
+function askForColors(): void {
+	if (asked) return;
+	asked = true;
+	void ensurePrismGrammars().then(pictureLoaded);
+}
+
 export function normalizeCodeLanguage(language: string): string {
 	const aliasMap: Record<string, string> = {
 		js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
@@ -78,7 +87,9 @@ export function normalizeCodeLanguage(language: string): string {
 	};
 	const lowered = (language || '').trim().toLowerCase();
 	const aliased = aliasMap[lowered] || lowered;
-	if (SUPPORTED_CODE_LANGUAGES.includes(aliased) && Prism.languages[aliased]) return aliased;
+	if (!SUPPORTED_CODE_LANGUAGES.includes(aliased)) return '';
+	if (Prism.languages[aliased]) return aliased;
+	askForColors();
 	return '';
 }
 

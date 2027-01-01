@@ -5,7 +5,8 @@
 // - when the script or the styles get lost, that one is asked for again without anybody doing anything, and no alarm;
 // - drawn, a formula looks like one, and the newest message is still in view;
 // - after that, the next formula is there at once;
-// - it also keeps its shape under the rules of the desktop app, which drop styles written into the page as text.
+// - the colors of code come the same way, with the first block that needs them;
+// - a formula also keeps its shape under the rules of the desktop app, which drop styles written into the page as text.
 // Needs `STATIC_BUILD=1 npm run build` before the server is built. Made-up accounts only.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -17,11 +18,13 @@ import { apiOf } from './signed-in-page.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
 
 const build = new URL('../build/', import.meta.url);
-const SCRIPTS = JSON.parse(readFileSync(new URL('wabi-workspace-bundle.json', build), 'utf8')).chunks
-	.filter((chunk) => chunk.modules.some((id) => /\/katex\/dist\/katex\.(?:mjs|js)$/.test(id))).map((chunk) => `/${chunk.file}`);
+const { chunks } = JSON.parse(readFileSync(new URL('wabi-workspace-bundle.json', build), 'utf8'));
+const filesWith = (module) => chunks.filter((chunk) => chunk.modules.some((id) => module.test(id))).map((chunk) => `/${chunk.file}`);
+const SCRIPTS = filesWith(/\/katex\/dist\/katex\.(?:mjs|js)$/), COLORS = filesWith(/\/src\/lib\/prismGrammars\.ts$/);
 const STYLES = readdirSync(new URL('_app/immutable/assets/', build)).filter((name) => /^katex.*\.css$/.test(name)).map((name) => `/_app/immutable/assets/${name}`);
 assert.ok(SCRIPTS.length === 1 && STYLES.length >= 1, `the build has a file for KaTeX and one for its styles: ${[...SCRIPTS, ...STYLES]}`);
-const isScript = (path) => SCRIPTS.includes(path), isStyle = (path) => STYLES.includes(path);
+assert.equal(COLORS.length, 1, `the build has one file for the languages of code: ${COLORS}`);
+const isScript = (path) => SCRIPTS.includes(path), isStyle = (path) => STYLES.includes(path), isColors = (path) => COLORS.includes(path);
 
 const server = await emptyServer({ env: { WABI_RATE_LIMIT_RPS: '200' } });
 /** 'hold' keeps a file back until `letGo`, 'cut' breaks the connection. */
@@ -61,17 +64,19 @@ const picture = async (name) => { if (PICTURES) await page.screenshot({ path: `$
 
 const INLINE = String.raw`The root of $x^2 = a$ for short.`;
 const LONG = String.raw`$$\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}$$`;
+const PROGRAM = 'fn main() {\n    println!("1 < 2");\n}';
 
 try {
 	const api = apiOf(server.origin), owner = await api.register('owner'), password = 'Local-fixture-only-3200!';
 	const made = async (path, body) => { const answer = await api(path, { token: owner.token, body }); assert.ok(answer.status < 300, `${path}: ${answer.status}`); return answer.body; };
 	const room = async (name) => { const one = await made('/channels', { name, channel_type: 'text' }); return one.channelId ?? one.channel_id ?? one.id ?? one.channel?.id; };
 	const say = (channel_id, content) => made('/messages', { channel_id, content });
-	const plain = await room('plain-words'), sums = await room('sums');
+	const plain = await room('plain-words'), sums = await room('sums'), programs = await room('programs');
 	await say(plain, 'Costs $5 and then $7, no formula here. `$x$` neither.');
 	for (let line = 1; line <= 30; line++) await say(sums, `Line ${line} of the evening.`);
 	await say(sums, INLINE);
 	await say(sums, LONG);
+	await say(programs, `Look:\n\`\`\`rust\n${PROGRAM}\n\`\`\``);
 
 	const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2, locale: 'en-US' });
 	page = await context.newPage();
@@ -157,6 +162,34 @@ try {
 	await until('back in the room all three are drawn', async () => await page.locator('.ml-stream .katex').count() === 3);
 	assert.equal(await page.evaluate(() => window.sawWaiting), 0, 'no blink');
 	console.log('- the next formulas are there at once');
+
+	// ---- Code ----
+	assert.equal(count(isColors), 0, 'no code on the screen so far, nobody asked for its colors');
+	trouble = (path) => isColors(path) ? 'cut' : undefined;
+	await open('programs');
+	const program = page.locator('.ml-stream pre.language-rust code');
+	await until('the colors are asked for and lost', () => count(isColors) > 0);
+	assert.equal((await program.textContent()).trim(), PROGRAM, 'the code can be read without them');
+	assert.equal(await program.locator('.token').count(), 0);
+	await page.waitForTimeout(500);
+	assert.equal(await alarm.count(), 0, 'no alarm for something that comes again by itself');
+	await picture('code-in-one-color');
+	const height = (await program.boundingBox()).height;
+	letGo();
+	await program.locator('.token.keyword').first().waitFor({ timeout: 40_000 });
+	assert.equal((await program.textContent()).trim(), PROGRAM, 'the same words');
+	assert.equal((await program.boundingBox()).height, height, 'nothing around it moves');
+	assert.equal(await page.locator('wabi-code').count(), 0);
+	await picture('code-colored');
+	const fetched = count(isColors);
+	await page.evaluate(() => {
+		window.sawWaiting = 0;
+		new MutationObserver((changes) => { for (const { addedNodes } of changes) for (const node of addedNodes) if (node.querySelector?.('wabi-code') || node.matches?.('wabi-code')) window.sawWaiting++; }).observe(document.body, { childList: true, subtree: true });
+	});
+	await say(programs, '```python\ndef hello():\n    return 1\n```');
+	await page.locator('.ml-stream pre.language-python .token.keyword').first().waitFor();
+	assert.deepEqual([await page.evaluate(() => window.sawWaiting), count(isColors)], [0, fetched], 'the next block is colored at once');
+	console.log('- code can be read at once; its colors come with the first block, also when they get lost on the way');
 
 	// ---- On the desktop ----
 	rules = { 'content-security-policy': "style-src 'self' 'nonce-of-the-page'" };

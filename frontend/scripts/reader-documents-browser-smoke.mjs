@@ -19,6 +19,7 @@ try {
     for(const relative of [
         'src/lib/components/ReaderTab.svelte','src/lib/components/ReaderDocumentWorkbench.svelte',
         'src/lib/components/ReaderTabImpl.svelte','src/lib/components/ReaderImportSheet.svelte',
+        'src/lib/loadLater.ts','src/lib/failedScreenLoad.ts',
         'src/lib/components/ReaderIcon.svelte','src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/readerPdf.ts', 'src/lib/bookFile.ts', 'src/lib/ask.ts', 'src/lib/confirm.ts', 'src/lib/components/ConfirmDialog.svelte', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts','src/lib/components/readerTabHelpers.ts',
         'src/lib/components/readerDocumentTools.ts','src/lib/components/readerCode.css',
         'src/lib/readerWorkspace.ts','src/lib/readerDocuments.ts','src/lib/readerDocumentScope.ts',

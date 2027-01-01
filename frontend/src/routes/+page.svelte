@@ -144,7 +144,6 @@
 				// All at once: each of these waiting for the one before cost seconds on a slow line.
 				.then(() => Promise.all([
 					withRetries(() => withStyles(() => import('$lib/components/LayoutRouter.svelte'))),
-					withRetries(() => import('$lib/prism').then((prismModule) => prismModule.ensurePrismGrammars())),
 					withRetries(loadAllMessages)
 				]))
 				.then(([m]) => {

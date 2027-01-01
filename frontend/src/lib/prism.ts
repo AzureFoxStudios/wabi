@@ -1,4 +1,6 @@
 import Prism from 'prismjs';
+import { writable } from 'svelte/store';
+import { askUntilThere, scriptLater } from './loadLater';
 
 // prismjs grammar components are classic scripts that mutate the GLOBAL Prism
 // object. In the Rollup production build their top-level code can be inlined
@@ -14,20 +16,18 @@ if (!globalScope.Prism) {
 	globalScope.Prism = Prism;
 }
 
-let grammarsPromise: Promise<void> | null = null;
+/** True once the grammars have arrived. Who shows code in one color until then shows it again. */
+export const grammarsHere = writable(false);
 
 // Every grammar the app uses, as one download (prismGrammars.ts lists them in the order they
 // build on each other). One import per grammar, each waiting for the one before, cost 21 round
-// trips in a row before the app could open. The import stays dynamic: it must not run before the pin.
+// trips in a row. The import stays dynamic: it must not run before the pin.
+const getGrammars = scriptLater(() => import('./prismGrammars'), import.meta.url, () => true);
+let coming: Promise<void> | null = null;
+
+/** They come with the first code somebody sees, not with the app, and are asked for until they are there. Never wait for them with anything else: code can be read without. */
 export function ensurePrismGrammars(): Promise<void> {
-	grammarsPromise ??= import('./prismGrammars').then(
-		() => undefined,
-		(error) => {
-			grammarsPromise = null; // a dropped download may be asked for again
-			throw error;
-		}
-	);
-	return grammarsPromise;
+	return (coming ??= askUntilThere(getGrammars, () => true).then(() => grammarsHere.set(true)));
 }
 
 export default Prism;

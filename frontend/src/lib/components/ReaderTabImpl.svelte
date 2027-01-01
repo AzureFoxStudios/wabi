@@ -166,8 +166,7 @@
 				wordCount = content ? countWords(content.textContent || '') : 0;
 				outline = content ? prepareReaderDocument(content) : [];
 				codeBlocks = content ? prepareReaderCodeBlocks(content, selection.format, selection.language, projectContext) : [];
-				if (content && codeBlocks.length) await highlightReaderCodeBlocks(content);
-				if (cancelled) return;
+				if (content && codeBlocks.length) void highlightReaderCodeBlocks(content);
 				blocks = content ? readerBlocks(content) : Array.from(view.querySelectorAll<HTMLElement>('.reader-image-page'));
 				contentHasTitle = !!content?.querySelector('h1');
 				if (selection.format === 'code' && codeBlocks.length) sidebarTab = 'code';
