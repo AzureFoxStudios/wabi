@@ -235,6 +235,13 @@
     const redraw = () => frameLoop?.request();
     /** Between pressing and letting go: a move too small for the controls to report still counts. */
     let holding = false;
+    /** Takes a glide to its end at once. What is left of it would otherwise turn the view later, under somebody's next click. */
+    const endGlide = () => {
+      if (!controls) return;
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = true;
+    };
     let worker: Worker | null = null;
     let loadedRoot: any = null;
     let fitCameraToObjectRef: ((object: any, THREE: any) => void) | null = null;
@@ -625,6 +632,7 @@
       const direction = new ThreeNs.Vector3(0.53, 0.31, 1).normalize();
       const distance = frameDistance(size, camera.fov, aspect, direction);
       if (distance === null) throw new Error('This model has invalid or excessively large bounds.');
+      endGlide();
       camera.position.copy(center).addScaledVector(direction, distance);
       camera.near = Math.max(distance / 1000, 1e-7);
       camera.far = Math.max(distance * 100, 1);
@@ -985,19 +993,21 @@
           renderer.setSize(width, nextHeight, false);
           camera.aspect = nextAspect;
           camera.updateProjectionMatrix();
+          viewMoved(); // a step of the new size, not of somebody's hand
           frameLoop?.drawNow();
         };
 
         let inViewport = true;
         let minimized = false;
-        const drawnFrom = camera.position.clone();
-        const drawnAt = controls.target.clone();
-        /** The view moved since the last picture, by about a tenth of a pixel or more at any size of model. */
+        const drawn = { from: camera.position.clone(), at: controls.target.clone(), turned: camera.quaternion.clone() };
+        /** The view moved since the last picture. By a hundredth of a pixel, at any size of model: close up that is a tenth. */
         const viewMoved = (): boolean => {
-          const least = camera.position.distanceTo(controls.target) * 1e-4;
-          const moved = drawnFrom.distanceTo(camera.position) > least || drawnAt.distanceTo(controls.target) > least;
-          drawnFrom.copy(camera.position);
-          drawnAt.copy(controls.target);
+          const least = camera.position.distanceTo(controls.target) * 1e-5;
+          const moved = drawn.from.distanceTo(camera.position) > least || drawn.at.distanceTo(controls.target) > least
+            || drawn.turned.angleTo(camera.quaternion) > 1e-5; // straight from above it only turns
+          drawn.from.copy(camera.position);
+          drawn.at.copy(controls.target);
+          drawn.turned.copy(camera.quaternion);
           return moved;
         };
         frameLoop = createModelRenderLoop(() => {
@@ -1010,11 +1020,13 @@
           }
           loadedRoot?.updateMatrixWorld?.(true);
           updateRigOverlays();
-          // By the clock, not by the frame: a large model on a slow machine would creep on for many seconds.
-          controls.dampingFactor = 1 - 0.93 ** (delta * 60);
+          // A slow frame takes as much of the glide as it lasted: a large model would creep on for many seconds.
+          controls.dampingFactor = Math.max(0.07, 1 - 0.93 ** (delta * 60));
           controls.update(delta);
+          const goesOn = viewMoved() || holding || controls.autoRotate || (duration > 0 && !!activeAction?.isRunning());
+          if (!goesOn) endGlide();
           renderer.render(scene, camera);
-          return viewMoved() || holding || controls.autoRotate || !!activeAction?.isRunning();
+          return goesOn;
         }, () => { clock.getDelta(); });
         const updateRenderVisibility = () => {
           frameLoop?.setActive(!disposed && !document.hidden && !minimized && inViewport);
