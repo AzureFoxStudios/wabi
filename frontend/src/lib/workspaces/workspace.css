@@ -334,6 +334,9 @@ textarea.workspace-reviews__field--tall {
 	color: var(--w-faint);
 	font: var(--w-t-small);
 }
+.workspace-reviews__hint--stop {
+	color: var(--w-text);
+}
 .workspace-reviews__actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -539,8 +542,8 @@ textarea.workspace-reviews__field--tall {
 	.workspace-gate {
 		padding-top: 10vh;
 	}
-	/* Beside two buttons the words would get a strip a few letters wide. */
-	.workspace-notice .w-notice__actions {
+	/* Beside two buttons the words would get a strip a few letters wide. A cross alone stays beside them. */
+	.workspace-notice .w-notice__actions:has(.w-btn) {
 		grid-area: 3 / 2;
 		justify-self: start;
 		flex-wrap: wrap;

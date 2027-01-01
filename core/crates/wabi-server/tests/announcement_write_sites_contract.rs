@@ -136,6 +136,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/workspace_present.rs", "control", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "control", Removal, "only for the action \"end\", which takes the presentation away"),
     ("api/workspace_present.rs", "heartbeat", Contribution, "the pointer is drawn on every viewer's screen"),
+    ("api/workspace_present.rs", "may_post", ContributionHelper, "says whether somebody may write there; it writes nothing, and nobody is handed the slides without it"),
     ("api/workspace_present.rs", "question", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "start", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "start", Contribution, "adds or changes something others in the room see"),
