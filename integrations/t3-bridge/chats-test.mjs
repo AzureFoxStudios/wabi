@@ -198,8 +198,8 @@ test('two calls at once renew a sign-in once', async () => {
 });
 
 test('an answer that is being written goes out piece by piece, and never beside the whole one', async () => {
-	let last = { position: 4, type: 'assistant_message', status: 'running', runId: 'r', text: 'ถั่ว' }, doing = null, run = 'r';
-	const t3 = one(() => [row('a')], { t3_thread_read: ({ view, afterPosition }) => view === 'activity' ? { items: [doing] } : ({ thread: { projectId: 'p', activeRunId: run }, items: last && !(afterPosition >= last.position) ? [last] : [], hasMore: false }) });
+	let last = { position: 4, type: 'assistant_message', status: 'running', runId: 'r', text: 'ถั่ว' }, doing = null, run = 'r', there = 'p';
+	const t3 = one(() => [row('a')], { t3_thread_read: ({ view, afterPosition }) => view === 'activity' ? { thread: { projectId: there }, items: [doing] } : ({ thread: { projectId: 'p', activeRunId: run }, items: last && !(afterPosition >= last.position) ? [last] : [], hasMore: false }) });
 	const it = reader(t3), wanted = wants({ list: 'L', open: [open({ after: 3 })] });
 	const next = async (missing = []) => { await it.bring(); const { growing } = it.growing(50_000); it.took(wanted, missing); return growing?.map(({ from, text, doing, position }) => [position, from, text, doing]); };
 	it.took(wanted); assert.equal(await next(undefined), undefined, 'an older Wabi is told nothing');
@@ -217,5 +217,37 @@ test('an answer that is being written goes out piece by piece, and never beside 
 	// Without words yet: what it does, and never with what.
 	last = null; doing = { type: 'command_execution', status: 'running', text: 'curl -H secret' };
 	assert.deepEqual(await next(), [[null, 0, '', 'command']]);
+	there = 'q'; assert.deepEqual(await next(), [], 'moved between the two readings'); there = 'p';
 	run = null; assert.deepEqual(await next(), []);
+});
+
+test('a growing answer keeps within its room, and goes nowhere once the person took it back', async () => {
+	const long = 'ก'.repeat(19_000), choice = { show: 'all', told: true };
+	const t3 = one(() => [row('a'), row('b')], { t3_thread_read: ({ threadId }) => ({ thread: { projectId: 'p', activeRunId: 'r' }, items: [{ position: 4, type: 'assistant_message', status: 'running', runId: 'r', text: threadId === 'a' ? long : 'Short' }], hasMore: false }) });
+	const it = new Reader({ shown: { read: () => ({ ...choice }) }, t3, log() {}, SignedOut }), wanted = wants({ list: 'L', open: [open({ after: 3 }), open({ key: 'here|b', after: 3 })] });
+	it.took(wanted, []);
+	const has = { 'here|a': '', 'here|b': '' };
+	for (let n = 0; n < 4; n++) {
+		await it.bring(); const { growing } = it.growing(20_000);
+		assert(Buffer.byteLength(JSON.stringify(growing)) < 21_000);
+		assert.deepEqual(growing.map(({ key }) => key), ['here|a', 'here|b'], 'one that has to wait is still named');
+		for (const { key, from, text } of growing) { assert.equal(from, [...has[key]].length); has[key] += text; }
+		it.took(wanted, []);
+	}
+	assert.deepEqual([has['here|a'] === long, has['here|b']], [true, 'Short']);
+	// It broke off with a lot on it: the next call goes without, and then with less.
+	it.gave.clear(); await it.bring(); it.growing(100_000); it.lost(); assert(it.skip);
+	await it.bring(); assert.deepEqual(it.growing(100_000), {}); it.took(wanted, []);
+	await it.bring(); assert(Buffer.byteLength(JSON.stringify(it.growing(100_000))) < 36_000); it.took(wanted, []); assert(it.grown);
+	choice.told = false; await it.bring(); assert.deepEqual(it.growing(100_000), { growing: [] }); assert(!it.grown);
+	// A read that nobody waits for any more changes nothing.
+	choice.told = true; it.took(wanted, []); await it.bring(); it.halt(); await it.grow('here|a', {}, { activeRunId: 'r' }, { type: 'assistant_message', position: 4, text: 'Late' }, false, { over: true }); assert.equal(it.now.size, 0);
+});
+
+test('whole messages do not wait for what the chat does next', async () => {
+	let asks = 0;
+	const t3 = one(() => [row('a')], { t3_thread_read: ({ view }) => { if (view === 'activity') { asks += 1; return new Promise(() => {}); } return { thread: { projectId: 'p', activeRunId: 'r' }, items: [{ position: 4, type: 'assistant_message', text: 'Whole.' }], hasMore: false }; } });
+	const it = reader(t3); it.took(wants({ list: 'L', open: [open({ after: 3 })] }), []);
+	assert.equal((await it.bring()).pages[0].messages[0].text, 'Whole.'); assert.equal(asks, 0);
+	assert.equal(it.growing(1000).growing[0].doing, 'thinking');
 });

@@ -39,10 +39,12 @@ export class Writer {
 		const open = (this.reader.wanted?.open ?? []).map(({ key }) => key);
 		this.asked = Date.now();
 		this.telling = [...this.jobs.values()].filter((job) => job.outcome);
-		return {
+		const said = {
 			may: open.filter((key) => { const row = this.reader.rows.get(key); return row && this.may(row.thread); }),
-			outcomes: this.telling.map((job) => job.outcome), mine: this.reader.mine ?? [], ...this.reader.growing(room),
+			outcomes: this.telling.map((job) => job.outcome), mine: this.reader.mine ?? [],
 		};
+		// Last, in the room the others leave.
+		return { ...said, ...this.reader.growing(room - Buffer.byteLength(JSON.stringify(said)) - 2000) };
 	}
 	/** What Wabi answered. An older Wabi says nothing about it. */
 	took(orders) {

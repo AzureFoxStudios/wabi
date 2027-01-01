@@ -89,4 +89,6 @@ test('a growing answer is put together from its pieces', () => {
 	expect(question(data, 'a')).toMatchObject({ chat: { grown: { length: 11 } } });
 	expect(merge(data, { state: 'connected', list: list(), chat: text({ growing: grows(5, 'x', 2) }) }, 'a').text?.growing).toBeNull();
 	expect(merge(data, { state: 'connected', list: list(), chat: text() }, 'a').text?.growing).toBeNull();
+	// Opened anew on the server: the same number there is another answer.
+	expect(merge(data, { state: 'connected', list: list(), chat: text({ reading: 'another', growing: grows(5, 'x') }) }, 'a').text?.growing).toBeNull();
 });

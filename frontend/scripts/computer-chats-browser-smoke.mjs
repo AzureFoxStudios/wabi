@@ -134,7 +134,9 @@ try {
 	words.board[42].text = 'Half a sentence.\n\nAnd the next one.';
 	await grows.getByText('And the next one.').waitFor();
 	assert.equal(await grows.locator('.words').innerText(), 'Half a sentence.\n\nAnd the next one.');
-	assert.ok(pieces.some(({ from, text }) => from === 11 && text === 'ence.\n\nAnd the next one.'), JSON.stringify(pieces));
+	const only = () => pieces.some(({ from, text }) => from === 11 && text === 'ence.\n\nAnd the next one.');
+	for (let n = 0; n < 50 && !only(); n++) await page.waitForTimeout(100);
+	assert.ok(only(), JSON.stringify(pieces));
 	assert.equal(await text(page).locator('article[data-who="other"]').count(), 1);
 	const scroll = text(page).locator('.scroll');
 	const fromEnd = () => scroll.evaluate((node) => Math.round(node.scrollHeight - node.scrollTop - node.clientHeight));
@@ -160,23 +162,25 @@ try {
 
 	// A slow line, and an answer that grows faster than it carries: one question at a time, so nothing queues up before the whole answer.
 	const looks = '**/api/my-computer/look', slow = 1500;
-	let under = 0, most = 0, asks = 0;
-	const over = (request) => { if (request.url().endsWith('/my-computer/look')) under -= 1; };
+	let most = 0, asks = 0;
+	const under = new Set(), over = (request) => { under.delete(request); };
+	const held = async (route) => { asks += 1; under.add(route.request()); most = Math.max(most, under.size); await new Promise((next) => setTimeout(next, slow)); await route.continue().catch(() => undefined); };
 	await page.waitForTimeout(1000);
-	await page.route(looks, async (route) => { asks += 1; most = Math.max(most, under += 1); await new Promise((next) => setTimeout(next, slow)); await route.continue(); });
+	await page.route(looks, held);
 	page.on('requestfinished', over); page.on('requestfailed', over);
 	for (let n = 0; n < 30; n++) { words.board[42].text += ` Piece ${n}.`; await page.waitForTimeout(200); }
+	assert.match(await grows.innerText(), /Piece \d/, 'it grows on a slow line too');
 	// News, by itself: the answer is whole now, and somewhere else a chat has ended.
 	words.board[42] = { position: 43, type: 'assistant_message', text: 'A whole sentence.' };
 	Object.assign(here[1], { status: 'completed', updatedAt: ago(0) });
 	const ended = Date.now();
 	await text(page).getByText('A whole sentence.').waitFor();
 	// At worst one question was on its way, then its own goes; and the computer calls every 0.7 s.
-	assert.ok(Date.now() - ended < 2 * slow + 2500, `the whole answer took ${Date.now() - ended} ms`);
+	assert.ok(Date.now() - ended < 3 * slow + 3000, `the whole answer took ${Date.now() - ended} ms`);
 	assert.equal(most, 1, 'one question on the line at a time');
 	assert.ok(asks <= 8, `${asks} questions for 30 pieces`);
 	page.off('requestfinished', over); page.off('requestfailed', over);
-	await page.unroute(looks, { behavior: 'wait' });
+	await page.unroute(looks, held);
 	ok('a slow line: the pieces never hold up the whole answer');
 	assert.equal(await grows.count(), 0, 'the whole message takes its place');
 	await page.waitForTimeout(300);

@@ -189,8 +189,9 @@ pub struct Said {
     #[serde(default)]
     pub mine: Vec<Mine>,
     /// What open chats are writing or doing right now. One that is not named does nothing.
+    /// None: this call says nothing about it.
     #[serde(default)]
-    pub growing: Vec<Growing>,
+    pub growing: Option<Vec<Growing>>,
 }
 /// An answer that is not finished. It is shown, in memory only, and the whole message takes its place.
 #[derive(Debug, Deserialize)]
@@ -407,6 +408,8 @@ impl Desk {
     }
     fn tidy(&mut self, now: i64) {
         self.open.retain(|_, open| open.until > now);
+        // Nobody knows how that answer went on. The computer gives all of it when it is back.
+        if now - self.seen > AWAY_SECONDS { for open in self.open.values_mut() { open.growing = None; } }
         self.words.retain(|words| now - words.at <= KEEP_SECONDS);
         for words in &mut self.words {
             if !words.stage.is_open() || now - words.at <= WAIT_SECONDS { continue; }
@@ -620,7 +623,7 @@ impl ComputerChats {
             let words: Vec<Value> = desk.words.iter().filter(|words| words.key == opened.key && (words.stage.is_open() || now - words.at <= SHOW_SECONDS))
                 .map(|words| json!({"number": words.number, "own": words.own, "arrived": words.arrived, "text": if words.arrived { "" } else { words.text.as_str() }, "stage": words.stage, "why": words.why, "atMillis": words.at * 1000})).collect();
             let growing = open.growing.as_ref().map(|growing| {
-                let from = opened.grown.as_ref().filter(|has| has.id == growing.id && has.length <= growing.text.chars().count()).map_or(0, |has| has.length);
+                let from = opened.grown.as_ref().filter(|has| same && has.id == growing.id && has.length <= growing.text.chars().count()).map_or(0, |has| has.length);
                 json!({"id": growing.id, "from": from, "text": growing.text.chars().skip(from).collect::<String>(), "doing": growing.doing})
             });
             out["chat"] = json!({
@@ -647,6 +650,7 @@ impl ComputerChats {
             for (key, open) in &mut desk.open {
                 let may = said.may.contains(key);
                 news |= std::mem::replace(&mut open.may, may) != may;
+                let Some(growing) = &mut growing else { continue };
                 let at = growing.iter().position(|growing| growing.key == *key);
                 match open.grow(at.map(|at| growing.swap_remove(at))) { Ok(new) => news |= new, Err(()) => missing.push(key.clone()) }
             }
@@ -739,7 +743,7 @@ mod tests {
         let messages: Vec<_> = messages.into_iter().map(|(position, text)| json!({"position": position, "who": "ai", "text": text, "atMillis": 1})).collect();
         serde_json::from_value(json!({"shown": true, "names": null, "pages": [{"key": key, "messages": messages, "earlier": earlier, "question": null, "trouble": null}]})).unwrap()
     }
-    fn open(key: &str) -> Opened { Opened { key: key.into(), reading: None, seen: 0, earlier: false } }
+    fn open(key: &str) -> Opened { Opened { key: key.into(), reading: None, seen: 0, earlier: false, grown: None } }
     fn has(out: &Value) -> Has { Has { list: out["list"]["id"].as_str().map(Into::into), seen: out["list"]["seen"].as_u64().unwrap() } }
 
     #[test]
@@ -909,7 +913,8 @@ mod tests {
         let desk = ComputerChats::default();
         let grow = |growing: Value| desk.write(1, Some(serde_json::from_value(json!({"may": [], "growing": growing})).unwrap()), 10);
         let part = |from: usize, text: &str| json!([{"key": "a", "position": 7, "from": from, "text": text, "doing": "writing"}]);
-        let look = |grown: Value| desk.look(1, &Has::default(), Some(&serde_json::from_value(json!({"key": "a", "grown": grown})).unwrap()), 10)["chat"]["growing"].clone();
+        let page_of = |reading: Value, grown: Value, now: i64| desk.look(1, &Has::default(), Some(&serde_json::from_value(json!({"key": "a", "reading": reading, "grown": grown})).unwrap()), now)["chat"].clone();
+        let look = |grown: Value| { let reading = page_of(Value::Null, Value::Null, 10)["reading"].clone(); page_of(reading, grown, 10)["growing"].clone() };
         desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 10).unwrap();
         assert_eq!(look(Value::Null), Value::Null);
         assert_eq!(grow(part(0, "Too early")).2, ["a"], "before the chat's first page");
@@ -931,10 +936,22 @@ mod tests {
         assert_eq!(look(Value::Null), Value::Null);
         grow(part(6, " la"));
         assert_eq!(look(Value::Null), Value::Null);
-        // Closed, and nothing of it is kept.
-        grow(json!([{"key": "a", "position": 9, "from": 0, "text": "Next", "doing": "writing"}]));
+        let next = json!([{"key": "a", "position": 9, "from": 0, "text": "Next", "doing": "writing"}]);
+        grow(next);
+        desk.write(1, Some(serde_json::from_value(json!({"may": []})).unwrap()), 10);
+        assert_eq!(look(Value::Null)["text"], "Next", "a call that says nothing about it");
+        // Closed, and nothing of it is kept. Another reading has nothing to do with what a page had from this one.
+        let old = page_of(Value::Null, Value::Null, 10);
         desk.close(1, "a", 10);
         assert_eq!(look(Value::Null), Value::Null);
+        desk.bring(1, page("a", vec![(4, "Red")], Some(false)), 10).unwrap();
+        for _ in 0..old["growing"]["id"].as_u64().unwrap() - 1 { grow(json!([])); grow(json!([{"key": "a", "position": 8, "from": 0, "text": "x", "doing": "writing"}])); }
+        grow(json!([{"key": "a", "position": 9, "from": 0, "text": "Another", "doing": "writing"}]));
+        let has = json!({"id": old["growing"]["id"], "length": 4});
+        assert_eq!(look(Value::Null)["id"], has["id"]);
+        assert_eq!(page_of(old["reading"].clone(), has, 10)["growing"]["text"], "Another");
+        // The computer went away in the middle of it.
+        assert_eq!(page_of(Value::Null, Value::Null, 11 + AWAY_SECONDS)["growing"], Value::Null);
     }
 
     #[test]

@@ -79,7 +79,7 @@ export function merge(data: ComputerData, answer: Answer, open: string | null): 
 			text = {
 				key: chat.key, gone: false, loaded: chat.loaded, messages: [...messages.values()].sort((a, b) => a.position - b.position),
 				earlier: chat.earlier === true, loadingEarlier: chat.loadingEarlier === true, full: chat.full === true, question: chat.question ?? null, trouble: chat.trouble ?? null, reading: chat.reading, seen: chat.seen ?? 0,
-				may: chat.may === true, mine: chat.mine ?? [], words: chat.words ?? [], growing: grown(text?.growing, chat.growing)
+				may: chat.may === true, mine: chat.mine ?? [], words: chat.words ?? [], growing: grown(text?.reading === chat.reading ? text?.growing : null, chat.growing)
 			};
 		}
 	}
