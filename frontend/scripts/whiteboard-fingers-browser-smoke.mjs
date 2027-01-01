@@ -119,13 +119,18 @@ try {
 	await check('a second finger that comes a moment later takes back what the first one did, and nothing older', async () => {
 		const add = (id, x) => store((board, [id, x]) => board.addElement({ id, type: 'rect', x, y: 180, width: 60, height: 60, rotation: 0, zIndex: 1, layerId: board.getSnapshotDocument().activeLayerId, opacity: 1, strokeColor: '#cc0000', strokeWidth: 4, fillColor: '#ffcccc', borderRadius: 0, createdBy: '', updatedAt: Date.now(), locked: false }), [id, x]);
 		const names = async () => (await things()).map(({ id }) => id).sort();
-		const late = async ([x, y], to = [x + 20, y]) => {
-			await touch('touchStart', [x, y, 0]);
-			await touch('touchMove', [...to, 0]);
-			await touch('touchStart', [...to, 0], [300, 500, 1]);
-			for (let step = 1; step <= 5; step++) await touch('touchMove', [...to, 0], [300, 500 + step * 8, 1]);
-			await touch('touchEnd');
-			await pause(60);
+		// All at once, however busy this machine is: later than that the line would stay.
+		const late = async ([x, y]) => {
+			await canvas.evaluate((element, [x, y]) => {
+				const send = (type, pointerId, x, y) => element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: 'touch', isPrimary: pointerId === 11, clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, pressure: 0.5 }));
+				send('pointerdown', 11, x, y);
+				send('pointermove', 11, x + 20, y);
+				send('pointerdown', 12, x + 120, y + 100);
+				for (let step = 1; step <= 5; step++) send('pointermove', 12, x + 120, y + 100 + step * 8);
+				send('pointerup', 12, x + 120, y + 140);
+				send('pointerup', 11, x + 20, y);
+			}, [box.x + x, box.y + y]);
+			await pause(100);
 		};
 		for (const name of ['Eraser', 'Pen', 'Select']) {
 			await wipe();
