@@ -4,7 +4,7 @@ The native shell lives in repository-root `src-tauri/`; `frontend/` contains its
 
 ## Toolchain and dependencies
 
-Use the repository-pinned Rust toolchain (1.93, currently patch 1.93.1), Node 22.23.4 or newer in the 22.x line, **Bun 1.4.4 or newer**, and Tauri CLI 2.11.4. The Bun floor is a hard requirement: 1.3.14 and earlier carry the Brotli decoder RCE CVE-2026-111497 ("Node2Shell"), and every CI workflow and `oven/bun` image now asserts 1.4.4 with a runtime fingerprint step. Install frontend dependencies from the committed npm lockfile:
+Use the repository-pinned Rust toolchain (1.93, currently patch 1.93.1), Node 22.23.4 or newer in the 22.x line, **Bun 1.4.4 or newer**, and Tauri CLI 2.12.6. The Bun floor is a hard requirement: 1.3.14 and earlier carry the Brotli decoder RCE CVE-2026-111497 ("Node2Shell"), and every CI workflow and `oven/bun` image now asserts 1.4.4 with a runtime fingerprint step. Install frontend dependencies from the committed npm lockfile:
 
 ```bash
 cd frontend
@@ -31,7 +31,7 @@ From the repository root, with the pinned Bun executable available on `PATH`:
 ```bash
 cd frontend && npm run build:static && cd ..
 node scripts/build-desktop-host.mjs
-bunx @tauri-apps/cli@2.11.4 build --ci -- --locked
+bunx @tauri-apps/cli@2.12.6 build --ci -- --locked
 ```
 
 On macOS, use `node scripts/build-desktop-host.mjs --target universal-apple-darwin` and stage both pinned Tailcat architectures as in the release workflow. The `build-desktop-host` step compiles and stages the Authority bundled in desktop installers. Tauri's `beforeBuildCommand` then builds the frontend with its native configuration. Do not substitute adapter-node output. See [Fresh install](FRESH_INSTALL.md) for the standalone server path.

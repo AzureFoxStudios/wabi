@@ -219,7 +219,7 @@ jobs:
           fi
           for attempt in 1 2 3; do
             status=0
-            bunx @tauri-apps/cli@2.11.4 build --ci ${{ matrix.args }} ${CONFIG_ARGS[@]+"${CONFIG_ARGS[@]}"} -- --locked 2>&1 | tee "$LOG" || status=$?
+            bunx @tauri-apps/cli@2.12.6 build --ci ${{ matrix.args }} ${CONFIG_ARGS[@]+"${CONFIG_ARGS[@]}"} -- --locked 2>&1 | tee "$LOG" || status=$?
             if [[ $status -eq 0 ]]; then
               exit 0
             fi
