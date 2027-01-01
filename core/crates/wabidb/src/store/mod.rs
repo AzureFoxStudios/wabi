@@ -32,7 +32,7 @@ pub(crate) mod writer;
 mod written;
 
 pub(crate) use connection::{
-    at_rest, files_beside, log_of, make_new_private, make_new_private_folder, open_to_fill, sql_error,
+    at_rest, files_beside, log_of, make_new_private, make_new_private_folder, open_to_fill, prepare_sqlite, sql_error,
 };
 pub(crate) use content::each_row;
 pub(crate) use schema::MAX_COMMIT_SEQ;

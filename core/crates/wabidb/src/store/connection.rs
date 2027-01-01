@@ -40,8 +40,9 @@ pub(crate) fn sql_error(error: rusqlite::Error) -> WabiError {
     WabiError::Database { fault, detail: error.to_string() }
 }
 
-/// Settings for all of SQLite in this process, made before its first use.
-fn prepare_sqlite() {
+/// Settings for all of SQLite in this process, made before its first use. Whoever opens a file
+/// without the functions of this module calls it first.
+pub(crate) fn prepare_sqlite() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // Every change of a group can be taken back alone. What SQLite notes for

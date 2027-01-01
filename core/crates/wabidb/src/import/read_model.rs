@@ -3,7 +3,7 @@
 //! rows itself. The old file is opened for reading only.
 
 use crate::error::Result;
-use crate::store::{at_rest, schema::MAX_COMMIT_SEQ, sql_error};
+use crate::store::{at_rest, prepare_sqlite, schema::MAX_COMMIT_SEQ, sql_error};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 
@@ -50,6 +50,7 @@ pub(super) fn look(data_dir: &Path) -> Result<Found> {
     }
     let unusable = |newest, why: String| Ok(Found::Unusable { newest, why });
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+    prepare_sqlite();
     let sql = match Connection::open_with_flags(at_rest(&path)?, flags) {
         Ok(sql) => sql,
         Err(error) => return unusable(0, error.to_string()),

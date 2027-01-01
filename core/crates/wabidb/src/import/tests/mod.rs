@@ -188,8 +188,14 @@ fn remove_model(folder: &Path) {
     std::fs::remove_file(folder.join(format!("{MODEL}-wal"))).unwrap();
 }
 
+/// On GitHub every test runs in a process of its own, and this can be its first use of SQLite.
+fn sqlite_file(path: &Path) -> rusqlite::Connection {
+    store::prepare_sqlite();
+    rusqlite::Connection::open(path).unwrap()
+}
+
 fn change_model(folder: &Path, sql: &str) {
-    let model = rusqlite::Connection::open(folder.join(MODEL)).unwrap();
+    let model = sqlite_file(&folder.join(MODEL));
     model.execute_batch(sql).unwrap();
 }
 
@@ -197,7 +203,7 @@ fn change_model(folder: &Path, sql: &str) {
 fn as_it_was_written(folder: &Path, id: &str) {
     let (seq, record) = written(folder, id);
     let (bytes, in_front) = (messages::encode_record(&record), 8 + record.channel_id.len() + 8);
-    let model = rusqlite::Connection::open(folder.join(MODEL)).unwrap();
+    let model = sqlite_file(&folder.join(MODEL));
     model.execute("UPDATE messages SET record = ?1 WHERE message_id = ?2", params![bytes, id]).unwrap();
     model
         .execute(
@@ -941,8 +947,7 @@ async fn the_older_files_stay_when_the_database_is_damaged() {
     let dir = old("stopped");
     drop(open(dir.path()).await);
     let database = store::path_in(dir.path());
-    let page: i64 = rusqlite::Connection::open(&database)
-        .unwrap()
+    let page: i64 = sqlite_file(&database)
         .query_row("SELECT rootpage FROM sqlite_schema WHERE name = 'wiki_pages'", [], |row| row.get(0))
         .unwrap();
     let mut bytes = std::fs::read(&database).unwrap();
@@ -963,7 +968,7 @@ async fn the_older_files_stay_when_a_row_cannot_be_read() {
     const NONSENSE: &str = "UPDATE wiki_pages SET v = x'00' WHERE rowid = (SELECT min(rowid) FROM wiki_pages)";
     let dir = old("stopped");
     drop(open(dir.path()).await);
-    let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+    let sql = sqlite_file(&store::path_in(dir.path()));
     assert_eq!(sql.execute(NONSENSE, []).unwrap(), 1);
     drop(sql);
     let engine = Arc::new(open(dir.path()).await);
@@ -1296,7 +1301,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
 async fn a_file_without_tables_does_not_hide_that_there_was_data() {
     let dir = old("stopped");
     only_the_manifest(dir.path());
-    let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+    let sql = sqlite_file(&store::path_in(dir.path()));
     sql.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())).unwrap();
     drop(sql);
     assert!(store::path_in(dir.path()).metadata().unwrap().len() > 0);
@@ -2167,7 +2172,7 @@ async fn changes_after_the_saved_tables_are_missed_also_when_nothing_else_is() {
 async fn saved_messages_of_earlier_versions_come_over_without_what_was_deleted() {
     for generation in [4, 5] {
         let dir = old("stopped");
-        let model = rusqlite::Connection::open(dir.path().join(MODEL)).unwrap();
+        let model = sqlite_file(&dir.path().join(MODEL));
         for id in ["m-edited", "m-deleted"] {
             let (seq, mut record) = written(dir.path(), id);
             let in_front = (8 + record.channel_id.len() + 8) as i64;
