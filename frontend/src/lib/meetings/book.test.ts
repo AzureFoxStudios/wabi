@@ -24,7 +24,7 @@ afterAll(() => { noWait.mockRestore(); });
 
 const meeting = (more: Partial<Meeting> = {}): Meeting => ({
 	meetingId: 'm', channelId: 'room', title: 'Boss fight', note: '', state: 'on', startsAtMillis: START, lengthMinutes: 60, voiceChannelId: null,
-	askedUserIds: [], answers: [], movedFromMillis: null, keepMillis: null, createdByUserId: 2, updatedByUserId: 2, createdAtMicros: 1, revision: 1, mayChange: false, ...more
+	askedUserIds: [], answers: [], moves: 0, movedFromMillis: null, keepMillis: null, createdByUserId: 2, updatedByUserId: 2, createdAtMicros: 1, revision: 1, mayChange: false, ...more
 });
 type Reply = { status?: number; body: unknown } | 'offline';
 let reply: (path: string, body: any) => Reply | Promise<Reply>;
@@ -89,7 +89,7 @@ test('an answer without a signal shows at once, is kept and goes out later', asy
 	reply = (path, body) => path.endsWith('/answer') ? { body: meeting({ answers: [{ userId: 1, coming: body.coming, lateMinutes: body.lateMinutes, atMillis: 1 }] }) } : list(meeting({ answers: [{ userId: 1, coming: 'yes', lateMinutes: 5, atMillis: 1 }] }));
 	connected.set(true);
 	await settled();
-	expect(sent.find((one) => one.path === '/room/m/answer')?.body).toMatchObject({ coming: 'yes', lateMinutes: 5, forStartMillis: START });
+	expect(sent.find((one) => one.path === '/room/m/answer')?.body).toMatchObject({ coming: 'yes', lateMinutes: 5, forMove: 0 });
 	expect(sent.find((one) => one.path === '/room/m/answer')?.body.pressedAgoMillis).toBeWithin(0, 10_000);
 	expect(get(meetingBook).pressed).toEqual({});
 	expect(mine()).toBe('yes');
@@ -101,7 +101,7 @@ test('an answer the server will never take goes away, and it is said', async () 
 	await open();
 	const said: number[] = [];
 	const quiet = onRefused((_, error) => said.push(error.status));
-	reply = (path) => path.endsWith('/answer') ? { status: 409, body: { error: 'moved' } } : list(meeting({ startsAtMillis: START + 1000 }));
+	reply = (path) => path.endsWith('/answer') ? { status: 409, body: { error: 'moved' } } : list(meeting({ startsAtMillis: START + 1000, moves: 1 }));
 	press(meetingsIn(get(meetingBook), 'room')[0], 'yes');
 	await settled();
 	expect(said).toEqual([409]);
@@ -164,7 +164,7 @@ test('an answer another tab left behind is neither lost nor overwritten', async 
 	reply = () => list(meeting());
 	connected.set(true);
 	await open();
-	const left = { channelId: 'room', coming: 'no', lateMinutes: 0, forStartMillis: START, pressedAtMillis: Date.now() - 1000 };
+	const left = { channelId: 'room', coming: 'no', lateMinutes: 0, forMove: 0, pressedAtMillis: Date.now() - 1000 };
 	kept.set(key, JSON.stringify({ meetings: [], pressed: { m: left }, told: ['x'] }));
 	claim('y');
 	expect(JSON.parse(kept.get(key)!)).toMatchObject({ pressed: { m: { coming: 'no' } }, told: ['x', 'y'] });

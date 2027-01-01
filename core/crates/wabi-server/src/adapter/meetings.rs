@@ -55,17 +55,18 @@ fn knock_is_past(starts_at_millis: i64, now: i64) -> Option<i64> {
 }
 
 impl WdbAdapter {
-    pub fn list_meetings(&self, channel_id: &str) -> wabidb::error::Result<Vec<Meeting>> {
+    /// Without the answers: whoever lists them may not need all.
+    pub fn list_meetings(&self, channel_id: &str) -> wabidb::error::Result<Vec<MeetingRecord>> {
         let now = clock().1;
-        MeetingProjection::list(&self.engine.projection_state(), channel_id)?.into_iter().filter(|row| row.is_kept(now)).map(|row| self.with_answers(row)).collect()
+        Ok(MeetingProjection::list(&self.engine.projection_state(), channel_id)?.into_iter().filter(|row| row.is_kept(now)).collect())
     }
 
     pub fn get_meeting(&self, channel_id: &str, meeting_id: &str) -> wabidb::error::Result<Option<Meeting>> {
         let now = clock().1;
-        self.stored_meeting(channel_id, meeting_id)?.filter(|row| row.is_kept(now)).map(|row| self.with_answers(row)).transpose()
+        Ok(self.stored_meeting(channel_id, meeting_id)?.filter(|row| row.is_kept(now)).map(|row| self.with_answers(row)))
     }
 
-    pub fn with_answers(&self, row: MeetingRecord) -> wabidb::error::Result<Meeting> {
+    pub fn with_answers(&self, row: MeetingRecord) -> Meeting {
         MeetingProjection::with_answers(&self.engine.projection_state(), row)
     }
 
@@ -101,7 +102,7 @@ impl WdbAdapter {
                 return Err(MeetingWriteError::NotFound);
             }
             // It may have been moved or renamed since: who made it is what tells a repeat.
-            return if stored.created_by_user_id == actor { Ok((self.with_answers(stored)?, false)) } else { Err(MeetingWriteError::Changed("This operationId was used for another meeting")) };
+            return if stored.created_by_user_id == actor { Ok((self.with_answers(stored), false)) } else { Err(MeetingWriteError::Changed("This operationId was used for another meeting")) };
         }
         let counts = |row: &MeetingRecord| (!row.is_over(now) && row.is_of_now(now)) || row.created_at_micros / 1000 > now - 60 * 60_000;
         let mine = MeetingProjection::list(&self.engine.projection_state(), channel_id)?.iter().filter(|row| row.created_by_user_id == actor && counts(row)).count();
@@ -128,12 +129,12 @@ impl WdbAdapter {
             updated_at_micros: micros,
             revision: 1,
         };
-        let comes = MeetingAnswer { user_id: actor, coming: Coming::Yes, late_minutes: 0, at_millis: now, for_move: 0 };
+        let comes = MeetingAnswer { user_id: actor, coming: Coming::Yes, late_minutes: 0, at_millis: now, first_at_millis: now, for_move: 0 };
         Ok((self.save_meeting("create_meeting", actor, record, Some(comes)).await?, true))
     }
 
-    /// Gives back the meeting before and after. Another start empties the answers: a yes
-    /// to Sunday is no yes to Monday. Whoever moves it keeps their own.
+    /// Gives back the meeting before and after. Another start asks anew: a yes to
+    /// Sunday is no yes to Monday. Whoever moves it keeps their own.
     pub async fn change_meeting(&self, channel_id: &str, meeting_id: &str, expected_revision: u64, new: MeetingFields, actor: u64) -> Result<(Meeting, Meeting), MeetingWriteError> {
         let _guard = self.meeting_write.lock().await;
         let (micros, now) = clock();
@@ -216,31 +217,32 @@ impl WdbAdapter {
         Ok(())
     }
 
-    /// `for_start` is the start the person saw. An answer that was pressed without a
+    /// `answer.for_move` is the move the person saw. An answer that was pressed without a
     /// signal can come in late: of two, the later press counts.
-    pub async fn answer_meeting(&self, channel_id: &str, meeting_id: &str, for_start: i64, mut answer: MeetingAnswer) -> Result<Meeting, MeetingWriteError> {
+    pub async fn answer_meeting(&self, channel_id: &str, meeting_id: &str, mut answer: MeetingAnswer) -> Result<Meeting, MeetingWriteError> {
         let _guard = self.meeting_write.lock().await;
         let now = clock().1;
         let meeting = self.get_meeting(channel_id, meeting_id)?.ok_or(MeetingWriteError::NotFound)?;
         if meeting.state == MeetingState::Cancelled {
             return Err(MeetingWriteError::Changed(CANCELLED));
         }
-        if meeting.starts_at_millis != for_start {
+        if meeting.moves != answer.for_move {
             return Err(MeetingWriteError::Changed(MOVED));
         }
         if meeting.is_over(now) {
             return Err(MeetingWriteError::Invalid(OVER));
         }
         answer.at_millis = answer.at_millis.min(now);
-        answer.for_move = meeting.moves;
+        let old = meeting.answers.iter().find(|old| old.user_id == answer.user_id);
         // The same once more is saved too: a "no" from in between that comes in late must not win.
-        if meeting.answers.iter().any(|old| old.user_id == answer.user_id && old.at_millis >= answer.at_millis) {
+        if old.is_some_and(|old| old.at_millis >= answer.at_millis) {
             return Ok(meeting);
         }
+        answer.first_at_millis = old.map_or(answer.at_millis, |old| old.first_at_millis);
         let actor = answer.user_id;
         let saved = SavedAnswer { channel_id: channel_id.to_owned(), meeting_id: meeting_id.to_owned(), answer };
         self.run(actor, "answer_meeting", channel_id.to_owned(), ANSWER_EVENT, 6, encode_answer(&saved), true, None).await?;
-        Ok(self.with_answers(meeting.record)?)
+        Ok(self.with_answers(meeting.record))
     }
 
     /// Notes that whoever comes is told now, before anybody is: better one knock lost in
@@ -274,7 +276,7 @@ impl WdbAdapter {
         let saved = SavedMeeting { meeting, answer };
         self.run(actor, command, saved.meeting.channel_id.clone(), EVENT, 6, encode_event(&saved), true, None).await?;
         self.meetings_saved.fetch_add(1, Ordering::AcqRel);
-        self.with_answers(saved.meeting)
+        Ok(self.with_answers(saved.meeting))
     }
 }
 

@@ -376,8 +376,16 @@ async fn a_reader_is_told_of_every_change_a_person_makes() {
     }
     w.state.wdb.arrange_album(&album, &[items[2].clone(), items[0].clone(), items[1].clone()], w.member).await.unwrap();
     assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
+    // A meeting, and then an answer to it, which is stored apart from it.
+    let meetings = format!("/api/meetings/{}", w.project);
+    let start = chrono::Utc::now().timestamp_millis() + 7_200_000;
+    let made = w.done(&w.person(w.member), Method::POST, &meetings, json!({"operationId": uuid::Uuid::new_v4(), "title": "Sow", "startsAtMillis": start, "lengthMinutes": 60})).await;
+    assert_eq!(reader.changes_until(&w.project).await, [changed(&w.project, "meetings")]);
+    let answer = format!("{meetings}/{}/answer", made["meetingId"].as_str().unwrap());
+    w.done(&w.person(w.owner), Method::POST, &answer, json!({"coming": "maybe", "forMove": made["moves"]})).await;
+    assert_eq!(reader.changes_until(&w.project).await, [changed(&w.project, "meetings")]);
     w.change_the_square().await;
-    assert_eq!(reader.changes_until(&w.square).await, [changed(&w.square, "forum")], "arranging was announced once");
+    assert_eq!(reader.changes_until(&w.square).await, [changed(&w.square, "forum")], "nothing was announced twice");
 }
 
 /// Announcing takes the same locks as writers, sign-ins and changes of who may

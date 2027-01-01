@@ -140,6 +140,7 @@ async fn list_meetings(State(state): State<Arc<AppState>>, auth: AuthUser, Path(
         let skip = past.len().saturating_sub(MOST_PAST);
         rows.extend(past.into_iter().skip(skip));
     }
+    let rows: Vec<Meeting> = rows.into_iter().map(|row| state.wdb.with_answers(row)).collect();
     name_for_guest(&state, &auth, &rows).await;
     Ok(Json(json!({ "meetings": shown(&state, &auth, rows).await, "nowMillis": now })))
 }
@@ -158,7 +159,7 @@ async fn list_meetings_everywhere(State(state): State<Arc<AppState>>, auth: Auth
             open.insert(row.channel_id.clone(), channel_access::require_access(&state, auth.user_id, &row.channel_id).await.is_ok());
         }
         if open[&row.channel_id] {
-            rows.push(state.wdb.with_answers(row.clone())?);
+            rows.push(state.wdb.with_answers(row.clone()));
         }
     }
     name_for_guest(&state, &auth, &rows).await;
@@ -403,8 +404,9 @@ struct AnswerBody {
     coming: Coming,
     #[serde(default)]
     late_minutes: u32,
-    /// The start the person had before their eyes.
-    for_start_millis: i64,
+    /// `moves` of the meeting the person had before their eyes. Not its start: it can be
+    /// moved there and back while an answer waits for a signal.
+    for_move: u32,
     /// How long ago they pressed it; an answer given without a signal is sent later. Not
     /// the time of day: the clock of a device can be wrong by minutes.
     #[serde(default)]
@@ -423,10 +425,11 @@ async fn answer_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
                 user_id: auth.user_id as u64,
                 coming: body.coming,
                 late_minutes: if body.coming == Coming::No { 0 } else { body.late_minutes.min(120) },
-                for_move: 0,
+                for_move: body.for_move,
                 at_millis: now_millis().saturating_sub(body.pressed_ago_millis.max(0)),
+                first_at_millis: 0,
             };
-            let saved = work.wdb.answer_meeting(&channel_id, &meeting_id, body.for_start_millis, answer).await.map_err(write_error)?;
+            let saved = work.wdb.answer_meeting(&channel_id, &meeting_id, answer).await.map_err(write_error)?;
             Ok(one(&work, &auth, saved).await)
         })
         .await

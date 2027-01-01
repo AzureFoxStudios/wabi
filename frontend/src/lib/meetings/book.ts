@@ -265,7 +265,7 @@ export const peopleToAsk = async (room: string) => (await ask<{ people: { id: nu
 /** Coming or not. Shown at once, also without a signal. */
 export function press(meeting: Meeting, coming: Coming, lateMinutes = 0): void {
 	if (!settle()) return;
-	const one: Pressed = { channelId: meeting.channelId, coming, lateMinutes, forStartMillis: meeting.startsAtMillis, pressedAtMillis: Date.now() };
+	const one: Pressed = { channelId: meeting.channelId, coming, lateMinutes, forMove: meeting.moves, pressedAtMillis: Date.now() };
 	show({ pressed: { ...book.pressed, [meeting.meetingId]: one } });
 	keep();
 	void send();

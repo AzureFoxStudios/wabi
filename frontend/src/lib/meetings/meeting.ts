@@ -14,6 +14,8 @@ export interface Meeting {
 	/** Empty: whoever is in the room. */
 	askedUserIds: number[];
 	answers: MeetingAnswer[];
+	/** How often it was moved: an answer counts for one of these. */
+	moves: number;
 	movedFromMillis: number | null;
 	/** So long after its end it can be read. Null: until somebody throws it away. */
 	keepMillis: number | null;
@@ -25,7 +27,7 @@ export interface Meeting {
 	mayChange: boolean;
 }
 /** What was pressed here and has not reached the server yet. */
-export interface Pressed { channelId: string; coming: Coming; lateMinutes: number; forStartMillis: number; pressedAtMillis: number }
+export interface Pressed { channelId: string; coming: Coming; lateMinutes: number; forMove: number; pressedAtMillis: number }
 
 export const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
@@ -39,9 +41,9 @@ export const isNow = (meeting: Meeting, now: number) => meeting.state === 'on' &
 export const goneAt = (meeting: Meeting) => (meeting.state === 'cancelled' ? endOf(meeting) + DAY : meeting.keepMillis == null ? Infinity : endOf(meeting) + meeting.keepMillis);
 export const answerOf = (meeting: Meeting, me: number | null) => meeting.answers.find((answer) => answer.userId === me) ?? null;
 
-/** With what was pressed here laid over it, as long as it was pressed for this start. */
+/** With what was pressed here laid over it, as long as the meeting was not moved since. */
 export function withPressed(meeting: Meeting, pressed: Pressed | undefined, me: number | null): Meeting {
-	if (!pressed || me === null || pressed.forStartMillis !== meeting.startsAtMillis || meeting.state !== 'on') return meeting;
+	if (!pressed || me === null || pressed.forMove !== meeting.moves || meeting.state !== 'on') return meeting;
 	const mine = { userId: me, coming: pressed.coming, lateMinutes: pressed.lateMinutes, atMillis: pressed.pressedAtMillis };
 	const there = meeting.answers.some((answer) => answer.userId === me);
 	return { ...meeting, answers: there ? meeting.answers.map((answer) => (answer.userId === me ? mine : answer)) : [...meeting.answers, mine] };
@@ -53,7 +55,7 @@ export type MeetingNews = { kind: 'asked' | 'moved' | 'cancelled' | 'begins'; me
  * for a time and hearing that it was moved to that time are one: whoever heard the one needs no other.
  */
 export const newsKey = ({ kind, meeting }: MeetingNews) =>
-	`${kind === 'asked' || kind === 'moved' ? `start:${meeting.movedFromMillis ?? ''}` : kind}:${meeting.meetingId}:${meeting.startsAtMillis}`;
+	`${kind === 'asked' || kind === 'moved' ? `start:${meeting.moves}` : kind}:${meeting.meetingId}:${meeting.startsAtMillis}`;
 
 /** Whether somebody counts on me, or I on it. */
 const concerns = (meeting: Meeting, me: number) => {
@@ -71,7 +73,7 @@ export function newsFor(before: readonly Meeting[], after: readonly Meeting[], m
 		if (meeting.state === 'cancelled') {
 			if (old?.state === 'on' && concerns(old, me)) news.push({ kind: 'cancelled', meeting });
 		} else if (!answerOf(meeting, me)) {
-			const moved = !!old && old.startsAtMillis !== meeting.startsAtMillis;
+			const moved = !!old && old.moves !== meeting.moves;
 			// Also who could not come to the old time: the new one may suit them.
 			if (moved && (answerOf(old, me) || old.askedUserIds.includes(me))) news.push({ kind: 'moved', meeting });
 			else if (meeting.askedUserIds.includes(me)) news.push({ kind: 'asked', meeting });

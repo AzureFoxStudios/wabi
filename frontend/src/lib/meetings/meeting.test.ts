@@ -7,7 +7,7 @@ const [ME, OTHER] = [1, 2];
 const says = (userId: number, coming: Coming) => ({ userId, coming, lateMinutes: 0, atMillis: NOW });
 const meeting = (more: Partial<Meeting> = {}): Meeting => ({
 	meetingId: 'm', channelId: 'room', title: 'Boss fight', note: '', state: 'on', startsAtMillis: NOW + 2 * HOUR, lengthMinutes: 60, voiceChannelId: null,
-	askedUserIds: [], answers: [says(OTHER, 'yes')], movedFromMillis: null, keepMillis: null, createdByUserId: OTHER, updatedByUserId: OTHER, createdAtMicros: (NOW - HOUR) * 1000, revision: 1, mayChange: false, ...more
+	askedUserIds: [], answers: [says(OTHER, 'yes')], moves: 0, movedFromMillis: null, keepMillis: null, createdByUserId: OTHER, updatedByUserId: OTHER, createdAtMicros: (NOW - HOUR) * 1000, revision: 1, mayChange: false, ...more
 });
 const kinds = (before: Meeting[], after: Meeting[]) => newsFor(before, after, ME, NOW).map((news) => news.kind);
 
@@ -21,10 +21,12 @@ test('being asked by name is news; a meeting for everybody is not', () => {
 test('moved reaches whoever was asked or answered, also with a no; cancelled only whoever counted on it', () => {
 	const coming = meeting({ answers: [says(ME, 'maybe')] });
 	const cannot = meeting({ answers: [says(ME, 'no')] });
-	const moved = meeting({ startsAtMillis: NOW + 5 * HOUR, movedFromMillis: NOW + 2 * HOUR, answers: [] });
+	const moved = meeting({ startsAtMillis: NOW + 5 * HOUR, moves: 1, movedFromMillis: NOW + 2 * HOUR, answers: [] });
 	const cancelled = (old: Meeting) => ({ ...old, state: 'cancelled' as const });
 	expect(kinds([coming], [moved])).toEqual(['moved']);
 	expect(kinds([cannot], [moved])).toEqual(['moved']);
+	// There and back while this device was away: the hour is the same, and it asks again.
+	expect(kinds([coming], [{ ...coming, moves: 2, answers: [] }])).toEqual(['moved']);
 	expect(kinds([meeting()], [moved])).toEqual([]);
 	expect(kinds([meeting()], [{ ...moved, askedUserIds: [ME] }])).toEqual(['asked']);
 	expect(kinds([coming], [cancelled(coming)])).toEqual(['cancelled']);
@@ -37,7 +39,7 @@ test('moved reaches whoever was asked or answered, also with a no; cancelled onl
 
 test('whoever heard that it was moved is not asked once more for the same time', () => {
 	const old = meeting({ askedUserIds: [ME] });
-	const moved = meeting({ askedUserIds: [ME], startsAtMillis: NOW + 5 * HOUR, movedFromMillis: NOW + 2 * HOUR });
+	const moved = meeting({ askedUserIds: [ME], startsAtMillis: NOW + 5 * HOUR, moves: 1, movedFromMillis: NOW + 2 * HOUR });
 	const [first] = newsFor([old], [moved], ME, NOW), [then] = newsFor([moved], [moved], ME, NOW);
 	expect([first.kind, then.kind]).toEqual(['moved', 'asked']);
 	expect(newsKey(then)).toBe(newsKey(first));
@@ -54,10 +56,11 @@ test('ten minutes before, whoever comes or may come is told', () => {
 });
 
 test('an answer that waits for a connection shows, unless the meeting was moved since', () => {
-	const pressed = { channelId: 'room', coming: 'yes' as const, lateMinutes: 5, forStartMillis: NOW + 2 * HOUR, pressedAtMillis: NOW };
+	const pressed = { channelId: 'room', coming: 'yes' as const, lateMinutes: 5, forMove: 0, pressedAtMillis: NOW };
 	expect(withPressed(meeting(), pressed, ME).answers.map((answer) => [answer.userId, answer.coming, answer.lateMinutes])).toEqual([[OTHER, 'yes', 0], [ME, 'yes', 5]]);
 	expect(withPressed(meeting({ answers: [says(ME, 'no')] }), pressed, ME).answers.map((answer) => answer.coming)).toEqual(['yes']);
-	expect(withPressed(meeting({ startsAtMillis: NOW + 3 * HOUR }), pressed, ME).answers).toHaveLength(1);
+	expect(withPressed(meeting({ startsAtMillis: NOW + 3 * HOUR, moves: 1 }), pressed, ME).answers).toHaveLength(1);
+	expect(withPressed(meeting({ moves: 2 }), pressed, ME).answers).toHaveLength(1);
 	expect(withPressed(meeting({ state: 'cancelled' }), pressed, ME).answers).toHaveLength(1);
 });
 

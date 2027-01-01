@@ -181,8 +181,8 @@ not a second room owner or a regional routing protocol.
 
 ## Workspace parent admission
 
-`workspace_writes::preflight_command` covers the 22 event types registered by
-Wiki/revisions, Forum, incidents, gallery/feedback and project tasks/runs. Its public
+`workspace_writes::preflight_command` covers every event type in its catalog:
+Wiki/revisions, Forum, incidents, gallery/feedback, projects and meetings. Its public
 `is_room_event` catalog also selects the adapter's owner condition. Preflight
 uses the same full-record decoders as replay to extract the actual channel,
 requires Event/stream-kind-6 and a matching stream/condition, and rejects an

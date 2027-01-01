@@ -45,7 +45,7 @@ fn at(row: &Value) -> String {
 }
 
 async fn answer(w: &World, who: &str, row: &Value, coming: &str, more: Value) -> (u16, Value) {
-    let body = json!({"coming": coming, "forStartMillis": row["startsAtMillis"]});
+    let body = json!({"coming": coming, "forMove": row["moves"]});
     w.call(Method::POST, &format!("{}/answer", at(row)), who, with(body, more)).await
 }
 
@@ -103,6 +103,10 @@ async fn a_meeting_is_made_answered_and_still_there_after_a_restart() {
     assert_eq!((&now["revision"], &now["mayChange"]), (&row["revision"], &json!(false)));
     let (_, now) = answer(&w, &milo, &row, "yes", json!({"lateMinutes": 5})).await;
     assert_eq!(now["answers"][1]["lateMinutes"], 5);
+    answer(&w, &hana, &row, "maybe", json!({})).await;
+    let rows = everywhere(&w, &milo).await;
+    assert_eq!(who_comes(&rows[0]), [(w.hana, "maybe"), (w.milo, "yes")], "a change of mind keeps the place");
+    answer(&w, &hana, &row, "yes", json!({})).await;
 
     let w = w.restart().await;
     let rows = seen(&w, &room, &w.person(w.hana)).await;
@@ -143,6 +147,8 @@ async fn moving_asks_again_and_an_answer_for_the_old_time_does_not_count() {
     let (_, away) = change(&w, &hana, &moved, json!({"startsAtMillis": later + HOUR})).await;
     let (status, moved) = change(&w, &hana, &away, json!({"startsAtMillis": later})).await;
     assert_eq!((status, who_comes(&moved)), (200, vec![(w.hana, "yes")]));
+    // Pressed without a signal before that, sent after it: the hour is the same and it still does not count.
+    assert_eq!(answer(&w, &milo, &row, "yes", json!({"pressedAgoMillis": MINUTE})).await.0, 409);
     answer(&w, &milo, &moved, "yes", json!({})).await;
     // From the future, as if that device's clock ran backwards: it counts as pressed now.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -273,7 +279,7 @@ async fn only_people_of_the_room_and_not_in_private_chats() {
     for (method, path, body) in [
         (Method::GET, format!("/meetings/{secret}"), Value::Null),
         (Method::POST, format!("/meetings/{secret}"), json!({"operationId": uuid::Uuid::new_v4(), "title": "Hi", "startsAtMillis": now() + HOUR, "lengthMinutes": 30})),
-        (Method::POST, format!("{}/answer", at(&row)), json!({"coming": "yes", "forStartMillis": row["startsAtMillis"]})),
+        (Method::POST, format!("{}/answer", at(&row)), json!({"coming": "yes", "forMove": row["moves"]})),
         (Method::POST, format!("{}/cancel", at(&row)), json!({"expectedRevision": 1})),
         (Method::PUT, at(&row), json!({"expectedRevision": 1, "title": "Hi", "startsAtMillis": now() + HOUR, "lengthMinutes": 30})),
         (Method::GET, format!("/meetings/{secret}/people"), Value::Null),
@@ -359,14 +365,17 @@ async fn it_knocks_once_ten_minutes_before_and_late_after_a_pause() {
     let id = row["meetingId"].as_str().unwrap().to_owned();
     let start = row["startsAtMillis"].as_i64().unwrap();
     assert!(look(&w.state, start - 10 * MINUTE - 1).await.is_empty());
-    assert_eq!(look(&w.state, start - 10 * MINUTE).await, [id.clone()]);
+    answer(&w, &w.person(w.milo), &row, "maybe", json!({})).await;
+    let due = meeting_knocks::look(&w.state, start - 10 * MINUTE).await;
+    assert_eq!(due.iter().map(|one| (one.meeting_id.clone(), meeting_knocks::to_knock_for(one))).collect::<Vec<_>>(), [(id.clone(), vec![w.hana, w.milo])]);
     assert!(look(&w.state, start - 9 * MINUTE).await.is_empty());
 
     // Moved: it knocks again, for the new time. The server was off then.
     let (_, moved) = change(&w, &hana, &row, json!({"startsAtMillis": start + HOUR})).await;
     assert!(look(&w.state, start).await.is_empty());
     let w = w.restart().await;
-    assert_eq!(look(&w.state, start + HOUR + 4 * MINUTE).await, [id]);
+    let due = meeting_knocks::look(&w.state, start + HOUR + 4 * MINUTE).await;
+    assert_eq!(due.iter().map(|one| (one.meeting_id.clone(), meeting_knocks::to_knock_for(one))).collect::<Vec<_>>(), [(id, vec![w.hana])], "who had answered for the old time is not knocked for");
     let w = w.restart().await;
     assert!(look(&w.state, start + HOUR + 5 * MINUTE).await.is_empty(), "not once more after another restart");
     assert_eq!(moved["knockedForMillis"], Value::Null);

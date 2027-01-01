@@ -8,7 +8,7 @@ regional room ownership; it does not route work to another node.
 New local Wiki, Forum, incident, gallery and project-task events pass a shared
 database admission check before their encrypted records are prepared. The
 adapter uses the same explicit event catalog as the sequencer. It includes
-all 22 event types registered by these five workspace families, including Wiki
+all event types registered by these workspace families and by meetings, including Wiki
 revisions, Forum votes/solution/metadata, gallery feedback and Project runs.
 
 The check decodes the existing full payload using the projection's decoder.

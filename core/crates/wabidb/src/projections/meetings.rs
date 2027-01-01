@@ -41,7 +41,10 @@ pub struct MeetingAnswer {
     pub late_minutes: u32,
     /// When it was pressed. Of two answers of one person the later press counts.
     pub at_millis: i64,
-    /// `moves` of the meeting when it was given. A yes to Sunday is no yes to Monday, and
+    /// When this person first answered, so that a change of mind keeps their place.
+    #[serde(default)]
+    pub first_at_millis: i64,
+    /// `moves` of the meeting the person had before their eyes. A yes to Sunday is no yes to Monday, and
     /// also none to Sunday again after it was moved there and back.
     #[serde(default)]
     pub for_move: u32,
@@ -230,19 +233,17 @@ impl MeetingProjection {
         Ok(rows)
     }
 
-    pub fn with_answers(state: &ProjectionState, record: MeetingRecord) -> Result<Meeting> {
+    /// An answer that cannot be read is left out, so that it does not take the meetings of
+    /// every room off the screen, and the log says so.
+    pub fn with_answers(state: &ProjectionState, record: MeetingRecord) -> Meeting {
         let mut answers = Vec::new();
-        let mut error = None;
         state.prefix_scan(ANSWER_INDEX, &encode_key(&record.channel_id, &record.meeting_id), |_key, value| match decode_answer(value) {
             Ok(saved) if saved.answer.for_move == record.moves => answers.push(saved.answer),
             Ok(_) => {}
-            Err(err) => error = Some(err),
+            Err(error) => tracing::warn!(%error, meeting = %record.meeting_id, "[meetings] an answer cannot be read and does not count"),
         });
-        if let Some(err) = error {
-            return Err(err);
-        }
-        answers.sort_by_key(|answer| (answer.at_millis, answer.user_id));
-        Ok(Meeting { record, answers })
+        answers.sort_by_key(|answer: &MeetingAnswer| (answer.first_at_millis, answer.user_id));
+        Meeting { record, answers }
     }
 
     /// Those of now of every room, see `is_of_now`. One that cannot be read is left out,
@@ -324,7 +325,7 @@ pub(crate) mod tests {
     }
 
     fn yes(user_id: u64, for_move: u32) -> MeetingAnswer {
-        MeetingAnswer { user_id, coming: Coming::Yes, late_minutes: 0, at_millis: 1, for_move }
+        MeetingAnswer { user_id, coming: Coming::Yes, late_minutes: 0, at_millis: 1, first_at_millis: 1, for_move }
     }
 
     pub(crate) fn answered(room: &str) -> SavedAnswer {
@@ -360,7 +361,7 @@ pub(crate) mod tests {
         };
         let who = || {
             let record = MeetingProjection::get(&state, "c", "meeting_a").unwrap().unwrap();
-            MeetingProjection::with_answers(&state, record).unwrap().answers.iter().map(|one| one.user_id).collect::<Vec<_>>()
+            MeetingProjection::with_answers(&state, record).answers.iter().map(|one| one.user_id).collect::<Vec<_>>()
         };
         let mut row = saved("c");
         apply(EVENT, encode_event(&row));
@@ -369,6 +370,9 @@ pub(crate) mod tests {
         apply(ANSWER_EVENT, encode_answer(&SavedAnswer { answer: yes(8, 0), ..answered("cc") }));
         apply(ANSWER_EVENT, encode_answer(&SavedAnswer { meeting_id: "meeting_ab".into(), answer: yes(9, 0), ..answered("c") }));
         assert_eq!(who(), [1, 2]);
+        // A later version may store answers this one does not know.
+        state.insert(ANSWER_INDEX, answer_key("c", "meeting_a", 3), b"new".to_vec(), 1);
+        assert_eq!(who(), [1, 2], "the others still count");
         row.meeting.moves = 1;
         row.answer = Some(yes(1, 1));
         apply(EVENT, encode_event(&row));

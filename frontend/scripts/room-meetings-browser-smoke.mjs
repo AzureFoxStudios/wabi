@@ -151,7 +151,7 @@ try {
 	await card(desk, 'Plan the stall').getByText(/^Moved, it was/).waitFor();
 	// Everybody is told once: whoever reads the room again later is not asked a second time.
 	await toast(hand, /Plan the stall has a new time/).waitFor({ state: 'detached', timeout: 30_000 });
-	await api(`/meetings/${room}/${saved.meetingId}/answer`, { token: ana.token, body: { coming: 'maybe', forStartMillis: saved.startsAtMillis + 90 * MINUTE } });
+	await api(`/meetings/${room}/${saved.meetingId}/answer`, { token: ana.token, body: { coming: 'maybe', forMove: saved.moves + 1 } });
 	await card(hand, 'Plan the stall').getByText('Ana').waitFor({ timeout: 20_000 });
 	assert.equal(await toast(hand, /Plan the stall/).count(), 0, 'told twice');
 	ok('a moved meeting asks everybody again');
