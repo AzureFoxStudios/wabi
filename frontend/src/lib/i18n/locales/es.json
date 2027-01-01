@@ -7804,7 +7804,7 @@
     "words_sent": "T3 Code lo tiene.",
     "words_lost": "Wabi no respondió, así que quizá no llegó.",
     "words_unsure": "No se sabe si llegó. Míralo en T3 Code antes de enviarlo otra vez.",
-    "why_late": "No se envió: tu ordenador no lo recogió en 15 minutos.",
+    "why_late": "No se envió: tu ordenador no llegó a tiempo.",
     "why_paused": "No se envió: el dueño del servidor ha pausado tus IA.",
     "why_not_allowed": "No se envió: tu ordenador no deja que Wabi escriba en este chat.",
     "why_rights": "No se envió: este chat puede hacer más en tu ordenador que el programa de Wabi. Ejecuta otra vez la línea de Ajustes › Mi IA › Conectar mi ordenador y elige Full access en T3 Code. Si el chat está en otra máquina, su enlace en T3 Code también necesita Full access.",

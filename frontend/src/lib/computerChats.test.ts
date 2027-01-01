@@ -44,6 +44,7 @@ describe('the chats of a computer', () => {
 		expect(data.text).toMatchObject({ may: true, mine: [2] });
 		expect(onTheWay(data.text!.words, [words('a', 'sending'), words('b', 'sending')]).map((one) => [one.own, one.stage])).toEqual([['a', 'waiting'], ['b', 'sending']]);
 		expect(onTheWay([words('a', 'refused')], [], ['a'])).toEqual([]);
+		expect(onTheWay([{ own: 'a', text: '', stage: 'sent', why: null, atMillis: 1, arrived: true }], [words('a', 'sending')])).toEqual([]);
 		// A server from before this says nothing of writing.
 		expect(merge(nothing(), { state: 'connected', list: list(), chat: text() }, 'a').text).toMatchObject({ may: false, mine: [], words: [] });
 	});

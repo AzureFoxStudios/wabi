@@ -3,7 +3,8 @@
 // through T3 Code's tools, so they are marked as not typed there, with a number to look them up by.
 import { shows, within } from './chats.mjs';
 
-const ALL = 20_000; // For everything of one round together: reports must not wait for a chat.
+const ALL = 16_000, ONE = 8000; // For everything of one round, and for one call: reports must not wait for a chat.
+const REST = 30_000; // For a machine that did not answer.
 const GIVE_UP = 5 * 60_000;
 const KEPT = 200;
 /** First, and never the person's text first: one that begins like a command would lose T3 Code's own mark. */
@@ -14,7 +15,7 @@ const reason = (text) => /above (this caller|the environment link)|only threads 
 export class Writer {
 	constructor({ reader, shown, t3, log, state, save, SignedOut }) {
 		Object.assign(this, { reader, shown, t3, log, state, save, SignedOut });
-		this.jobs = new Map();
+		this.jobs = new Map(); this.turns = new Map(); this.rests = new Map();
 		reader.own = (messageId) => this.state.written?.find((words) => words.messageId === messageId);
 	}
 	/** Shown in Wabi and, apart from that, allowed to be written to. */
@@ -36,39 +37,70 @@ export class Writer {
 	took(orders) {
 		for (const job of this.telling ?? []) this.jobs.delete(job.number);
 		this.telling = [];
-		for (const order of orders ?? []) if (!this.jobs.has(order.number)) this.jobs.set(order.number, { ...order, since: Date.now() });
+		for (const order of orders ?? []) {
+			if (this.jobs.has(order.number)) continue;
+			// Known from before this program was started again.
+			const before = this.state.written?.find((words) => words.number === order.number);
+			this.jobs.set(order.number, { ...order, since: Date.now(), tried: !!before, ...(before?.messageId ? { outcome: { number: order.number, stage: 'sent', why: null } } : {}) });
+		}
+	}
+	/** Written down before it goes out, and again with the number T3 Code gave it. */
+	note(job, messageId) {
+		this.state.written = [...(this.state.written ?? []).filter((words) => words.number !== job.number), { number: job.number, by: job.by, ...(messageId ? { messageId } : {}) }].slice(-KEPT);
+		this.save();
 	}
 
 	async send() {
-		const until = Date.now() + ALL, waits = new Set();
+		const chats = new Map();
 		for (const job of this.jobs.values()) {
-			// In the order they were written: what comes later waits for what came before.
-			if (job.outcome || waits.has(job.key)) continue;
-			const end = (stage, why = null) => { job.outcome = { number: job.number, stage, why }; };
-			// Once it was tried, nobody knows for sure that it did not arrive.
-			const no = (why) => end(job.tried ? 'unsure' : 'refused', why);
-			const row = this.reader.rows.get(job.key);
-			try {
-				if (!row && !this.reader.read && this.shown.read().told) throw new Error('The chats are not read yet');
-				if (!row || !this.may(row.thread)) { no('not_allowed'); continue; }
-				const { threadId, env } = row.thread, place = { threadId, ...(env ? { environmentId: env } : {}) };
-				const left = () => { const time = until - Date.now(); if (time < 1000) throw new Error('No time left in this round'); return time; };
-				// It may have moved to another project since the list.
-				const { thread } = await within(this.t3.tool('t3_thread_read', { ...place, limit: 1 }), left());
-				if (!this.may({ ...row.thread, projectId: thread.projectId ?? row.thread.projectId })) { no('not_allowed'); continue; }
-				const time = left();
-				job.tried = true;
-				// The same number again is the same message to T3 Code.
-				const { messageId } = await within(this.t3.tool('t3_thread_send', { ...place, message: head(job.by, job.number) + job.text, mode: 'auto', clientRequestId: `wabi-${job.number}` }), time);
-				this.state.written = [...(this.state.written ?? []), { number: job.number, by: job.by, messageId }].slice(-KEPT);
-				this.save();
-				end('sent');
-			} catch (error) {
-				if (error instanceof this.SignedOut) throw error;
-				if (error.refused) { this.log('T3 Code did not take words from Wabi:', error.message); end('refused', reason(error.message)); continue; }
-				waits.add(job.key);
-				if (Date.now() - job.since > GIVE_UP) no(job.tried ? null : 'no_answer');
+			if (job.outcome) continue;
+			// Also after the computer slept: what is old is not sent any more.
+			if (Date.now() - job.since > GIVE_UP) this.end(job, job.tried ? 'unsure' : 'refused', job.tried ? null : job.silent ? 'no_answer' : 'late');
+			else chats.set(job.key, [...(chats.get(job.key) ?? []), job]);
+		}
+		if (!chats.size) return;
+		// The list is read while somebody looks. Words still have to find their chat when the page is closed.
+		if (!this.reader.read && this.reader.show) await this.reader.look();
+		const until = Date.now() + ALL, turn = (key) => this.turns.get(key) ?? 0;
+		// The chat that waited longest first, and in each the words in the order they were written.
+		for (const key of [...chats.keys()].sort((a, b) => turn(a) - turn(b))) {
+			const machine = key.split('|')[0];
+			if (this.rests.get(machine) > Date.now()) continue;
+			if (until - Date.now() < 1000) return;
+			this.turns.set(key, Date.now());
+			for (const job of chats.get(key)) if (!await this.one(job, () => Math.max(1000, Math.min(ONE, until - Date.now())))) {
+				job.silent = true;
+				this.rests.set(machine, Date.now() + REST);
+				break; // What comes later waits for what came before.
 			}
+		}
+	}
+	end(job, stage, why = null) { job.outcome = { number: job.number, stage, why }; }
+
+	/** One message. False when nobody answered, so that it is tried again. */
+	async one(job, left) {
+		// Once it was tried, nobody knows for sure that it did not arrive.
+		const before = job.tried, no = (why) => { this.end(job, before ? 'unsure' : 'refused', before ? null : why); return true; };
+		const row = this.reader.rows.get(job.key);
+		if (!row && !this.reader.read && this.shown.read().show) return false;
+		if (!row || !this.may(row.thread)) return no('not_allowed');
+		const { threadId, env } = row.thread, place = { threadId, ...(env ? { environmentId: env } : {}) };
+		try {
+			// It may have moved to another project since the list.
+			const { thread } = await within(this.t3.tool('t3_thread_read', { ...place, limit: 1 }), left());
+			if (!this.may({ ...row.thread, projectId: thread.projectId ?? row.thread.projectId })) return no('not_allowed');
+			job.tried = true;
+			this.note(job);
+			// The same number again is the same message to T3 Code.
+			const { messageId } = await within(this.t3.tool('t3_thread_send', { ...place, message: head(job.by, job.number) + job.text, mode: 'auto', clientRequestId: `wabi-${job.number}` }), left());
+			this.note(job, messageId);
+			this.end(job, 'sent');
+			return true;
+		} catch (error) {
+			if (error instanceof this.SignedOut) throw error;
+			if (!error.refused) return false;
+			this.log('T3 Code did not take words from Wabi:', error.message);
+			return no(reason(error.message));
 		}
 	}
 }

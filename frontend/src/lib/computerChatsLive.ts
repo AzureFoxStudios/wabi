@@ -57,6 +57,9 @@ export async function askComputer(): Promise<void> {
 		const answer = await look;
 		if (at === server() && looking) {
 			if (answer) computerData.update((data) => merge(data, answer as never, get(computerView).chat));
+			// Wabi knows these now: the page needs no copy of its own.
+			const { text } = get(computerData);
+			for (const { own } of text?.words ?? []) if (text && get(computerSaid)[text.key]?.some((words) => words.own === own)) change(text.key, own, () => null);
 			computerTrouble.set(!answer);
 		}
 	} catch { if (looking) computerTrouble.set(true); }
@@ -97,24 +100,25 @@ async function give(key: string, { own, text }: WrittenWords): Promise<void> {
 		if (answer) {
 			change(key, own, (words) => ({ ...words, stage: 'waiting' }));
 			void askComputer();
-			// By then Wabi's own word about it is on the page.
-			setTimeout(() => change(key, own, () => null), 15_000);
 			return;
 		}
 	}
 	change(key, own, (words) => ({ ...words, stage: 'lost' }));
 }
+/** One after another in each chat, so that they arrive in the order they were written. */
+const queues = new Map<string, Promise<void>>();
+const inTurn = (key: string, words: WrittenWords) => { queues.set(key, (queues.get(key) ?? Promise.resolve()).then(() => give(key, words)).catch(() => undefined)); };
 export function writeToComputer(key: string, text: string): void {
 	// Not `randomUUID`: a server at home can be on plain http, where there is none.
 	const own = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 	const words: WrittenWords = { own, text, stage: 'sending', why: null, atMillis: Date.now() };
 	computerSaid.update((all) => ({ ...all, [key]: [...(all[key] ?? []), words] }));
-	void give(key, words);
+	inTurn(key, words);
 }
 /** The same words with the same number: if they did arrive, they are not there twice. */
 export function giveAgain(key: string, words: WrittenWords): void {
 	change(key, words.own, (old) => ({ ...old, stage: 'sending' }));
-	void give(key, words);
+	inTurn(key, words);
 }
 /** Takes words that did not get through off the page and, if wanted, back into the box. */
 export function putAway(key: string, { own, text }: WrittenWords, back: boolean): void {

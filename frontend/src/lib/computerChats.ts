@@ -12,7 +12,7 @@ export type ComputerChat = { key: string; title: string; project: string; machin
 export type ChatMessage = { position: number; who: 'person' | 'other' | 'ai'; text: string; cut: boolean; atMillis: number };
 /** What became of words that were written here. `sending` and `lost` are about the way to Wabi, the others come from there. */
 export type WordsStage = 'sending' | 'lost' | 'waiting' | 'handed' | 'sent' | 'unsure' | 'refused';
-export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number };
+export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number; /** It is among the messages now. */ arrived?: boolean };
 export type OpenText = {
 	key: string; gone: boolean; loaded: boolean; messages: ChatMessage[];
 	/** There is more before the first one, on the computer. */
@@ -86,7 +86,7 @@ export function merge(data: ComputerData, answer: Answer, open: string | null): 
 /** What was written and is not in the chat yet: as Wabi has it, and after that what has not got to Wabi. */
 export function onTheWay(words: WrittenWords[], local: WrittenWords[], put_away: string[] = []): WrittenWords[] {
 	const known = new Set(words.map(({ own }) => own));
-	return [...words, ...local.filter(({ own }) => !known.has(own))].filter(({ own }) => !put_away.includes(own));
+	return [...words, ...local.filter(({ own }) => !known.has(own))].filter(({ own, arrived }) => !arrived && !put_away.includes(own));
 }
 /** Why T3 Code or the computer did not take words, if the app has a sentence for it. */
 export const REASONS = ['late', 'paused', 'not_allowed', 'rights', 'asks', 'no_answer', 'away', 'too_many'];

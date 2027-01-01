@@ -7804,7 +7804,7 @@
     "words_sent": "T3 Code has it.",
     "words_lost": "Wabi didn't answer, so it may not have arrived.",
     "words_unsure": "Nobody knows if this arrived. Look in T3 Code before you send it again.",
-    "why_late": "Not sent: your computer didn't pick it up within 15 minutes.",
+    "why_late": "Not sent: your computer didn't get to it in time.",
     "why_paused": "Not sent: the server owner has paused your AIs.",
     "why_not_allowed": "Not sent: your computer doesn't let Wabi write into this chat.",
     "why_rights": "Not sent: this chat may do more on your computer than the Wabi program there. Run the line from Settings › My AI › Connect my computer again and pick Full access at T3 Code. For a chat on a second machine, its link in T3 Code needs Full access too.",

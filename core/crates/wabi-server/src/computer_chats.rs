@@ -533,8 +533,9 @@ impl ComputerChats {
             let same = opened.reading.as_deref() == Some(open.id.as_str()) && opened.seen <= open.counter;
             let since = if same { opened.seen } else { 0 };
             let messages: Vec<&Message> = open.messages.values().filter(|row| row.0 > since).map(|row| &row.1).collect();
-            let words: Vec<Value> = desk.words.iter().filter(|words| words.key == opened.key && !words.arrived && (words.stage.is_open() || now - words.at <= SHOW_SECONDS))
-                .map(|words| json!({"number": words.number, "own": words.own, "text": words.text, "stage": words.stage, "why": words.why, "atMillis": words.at * 1000})).collect();
+            // Those that arrived are named, so that the page does not show its own copy of them.
+            let words: Vec<Value> = desk.words.iter().filter(|words| words.key == opened.key && (words.stage.is_open() || now - words.at <= SHOW_SECONDS))
+                .map(|words| json!({"number": words.number, "own": words.own, "arrived": words.arrived, "text": if words.arrived { "" } else { words.text.as_str() }, "stage": words.stage, "why": words.why, "atMillis": words.at * 1000})).collect();
             out["chat"] = json!({
                 "writes": desk.writes, "may": open.may, "mine": open.mine, "words": words,
                 "key": opened.key, "gone": false, "reading": open.id, "seen": open.counter, "whole": !same, "loaded": open.loaded, "messages": messages,
@@ -787,7 +788,7 @@ mod tests {
         desk.bring(1, page("a", vec![(7, "Go on")], Some(false)), 13).unwrap();
         said(json!({"may": ["a"], "mine": [{"key": "a", "position": 7, "number": number}]}));
         let out = desk.look(1, &Has::default(), Some(&open("a")), 13);
-        assert_eq!((&out["chat"]["words"], &out["chat"]["mine"]), (&json!([]), &json!([7])));
+        assert_eq!((&out["chat"]["words"][0]["arrived"], &out["chat"]["words"][0]["text"], &out["chat"]["mine"]), (&json!(true), &json!(""), &json!([7])));
 
         let found = desk.find(1, &number, 14).unwrap();
         assert_eq!((&found["text"], &found["writtenBy"], &found["writtenFor"]["title"]), (&json!("Go on"), &json!("ann"), &json!("Beans")));

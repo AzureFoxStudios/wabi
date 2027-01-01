@@ -293,6 +293,9 @@ export async function chooseShown(shown, t3, SignedOut, ask) {
 	if (show) {
 		console.log('\nYou can also write into these chats from Wabi. That is an order to the AI there, so whoever gets into your Wabi account, or runs that server, could give it one too. What you write stays in the memory of the server for a day, where your own AIs can look it up.');
 		into = await choose('Which projects may you write to? Enter for none, "all" for all that are shown, or numbers with commas: ', 'none');
+		// Only out of those that are shown.
+		if (Array.isArray(into)) into = into.filter((project) => shows(show, { projectId: project.id, env: project.env }));
+		if (!into?.length) into = null;
 	}
 	shown.write(show, false, into);
 	console.log(show === 'all' ? 'Wabi may show all of them, new projects too.' : show ? `Wabi may show: ${show.map((project) => project.title).join(', ')}` : 'Wabi shows none of them.');

@@ -55,6 +55,21 @@ test('a program that stopped halfway sends nothing twice', async () => {
 	const { writer } = all.make(); // Started again. Wabi never heard what became of it.
 	writer.took([order('n1')]); await writer.send();
 	assert.equal(all.sent.length, 1); assert.equal(writer.bring().outcomes[0].stage, 'sent');
+	// Stopped while it was going out, and then the choice was taken back: nobody knows.
+	all.state.written = [{ number: 'n2', by: 'ann' }]; all.choice.into = null;
+	writer.took([order('n2')]); await writer.send(); assert.equal(writer.bring().outcomes[0].stage, 'unsure');
+	// Nobody has the page open, so the list was not read since the start. The words find their chat.
+	all.choice.into = 'all'; const late = all.make(), { rows } = late.reader; late.reader.rows = new Map(); late.reader.read = false;
+	late.reader.look = async () => { late.reader.rows = rows; late.reader.read = true; };
+	late.writer.took([order('n3')]); await late.writer.send(); assert.equal(all.sent.length, 2);
+});
+
+test('a chat on a machine that hangs does not take the turn of another one', async () => {
+	const it = setup({ send: ({ threadId }) => { if (threadId === 'a') throw new Error('no line'); } });
+	it.reader.rows.set('far|a', it.reader.rows.get('here|a'));
+	it.writer.took([order('n1', 'x', 'far|a'), order('n2', 'x', 'here|b')]); await it.writer.send();
+	assert.deepEqual(it.writer.bring().outcomes.map(({ number, stage }) => [number, stage]), [['n2', 'sent']]);
+	assert(it.writer.turns.get('far|a') && it.writer.busy);
 });
 
 test('what was left out on the computer stays out of reach, also when a chat moves or the choice changes', async () => {
@@ -78,10 +93,14 @@ test('a T3 Code that says no is told in a word; one that is silent keeps the ord
 	answer = refused('Full up'); assert.deepEqual(await outcome('n3'), ['refused', 'Full up']);
 	answer = new Error('no line'); it.writer.took([order('n4', 'first'), order('n5', 'second')]); await it.writer.send();
 	assert(!it.writer.due); assert(!it.writer.jobs.get('n5').tried, 'the second waits for the first');
-	answer = null; await it.writer.send(); assert.deepEqual(it.sent.map(({ message }) => message.split('\n\n')[1]), ['first', 'second']);
+	answer = null; await it.writer.send(); assert.equal(it.sent.length, 0, 'the machine rests'); it.writer.rests.clear();
+	await it.writer.send(); assert.deepEqual(it.sent.map(({ message }) => message.split('\n\n')[1]), ['first', 'second']);
 	it.writer.bring(); it.writer.took([]);
 	answer = new Error('no line'); it.writer.took([order('n6')]); await it.writer.send();
-	it.writer.jobs.get('n6').since = 0; await it.writer.send(); assert.equal(it.writer.bring().outcomes[0].stage, 'unsure');
+	// T3 Code took it the first time, and only the answer got lost: a refusal now does not mean that it never arrived.
+	it.writer.rests.clear(); answer = refused('Thread runs above this caller'); await it.writer.send(); assert.equal(it.writer.bring().outcomes[0].stage, 'unsure'); it.writer.took([]);
+	answer = null; it.writer.took([order('n8')]); it.writer.jobs.get('n8').since = 0; const before = it.sent.length; await it.writer.send();
+	assert.deepEqual([it.writer.bring().outcomes[0].why, it.sent.length], ['late', before], 'the computer slept: not sent hours later'); it.writer.took([]);
 	answer = new SignedOut('over'); it.writer.took([order('n7')]); await assert.rejects(it.writer.send(), SignedOut);
 });
 
@@ -94,6 +113,7 @@ test('writing is a choice of its own on the computer, and off unless it is made'
 		assert.deepEqual(await after('', ''), { show: 'all', told: false });
 		assert.deepEqual(await after('', '1'), { show: 'all', told: false, into: [{ id: 'p', title: 'Garden' }] });
 		shown.write('all', true); assert.deepEqual(shown.read().into, [{ id: 'p', title: 'Garden' }], 'hearing from Wabi changes no choice');
+		assert.deepEqual(await after('1', '2'), { show: [{ id: 'p', title: 'Garden' }], told: false }, 'what is not shown cannot be written to');
 		assert.deepEqual(await after('none'), { show: null, told: false }, 'nothing shown, nothing to write to');
 	} finally { console.log = say; }
 });
