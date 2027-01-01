@@ -1253,7 +1253,7 @@ async fn a_small_model_asks_by_name_and_reads_sentences() {
         assert!(found.contains(line), "{line}: {found}");
     }
     assert!(r.says("look_up", json!({"words": "zebra"})).await.starts_with("Nothing about \"zebra\" anywhere:"));
-    assert!(r.says("look_up", json!({"words": ["beans", "zebra"]})).await.starts_with("Nothing anywhere has the word \"zebra\"."));
+    assert!(r.says("look_up", json!({"words": ["beans", "zebra"]})).await.starts_with("Nothing anywhere has the word \"zebra\":"));
     let by_name = r.says("look_up", json!({"query": "member dinner"})).await;
     assert!(by_name.starts_with("- member wrote in \"Kitchen table\", just now: @codex what is for dinner?\n"), "{by_name}");
 }
@@ -1280,7 +1280,7 @@ async fn a_small_model_writes_only_what_its_member_may_write() {
 
     // Uncalled, it writes nowhere before the owner allowed it, and never starts a post in a forum.
     let post = json!({"room": "Kitchen table", "text": "Dinner is ready"});
-    assert!(r.denies("say", post.clone()).await.starts_with("Nothing was written. In \"Kitchen table\" you may only answer when somebody calls you."));
+    assert!(r.denies("say", post.clone()).await.starts_with("Nothing was written. In \"Kitchen table\" you may only answer when somebody calls you, so a second try is refused as well."));
     assert_eq!(r.denies("say", json!({"room": "Recipes", "text": "x"})).await, "There is no chat room called \"Recipes\". There are: \"Garden club\", \"Kitchen table\".");
     assert_eq!(w.state.wdb.list_messages_typed(&r.chat, 10).await.unwrap().len(), 1);
     let owner = token(&w.state, w.owner, false, false);
@@ -1289,6 +1289,9 @@ async fn a_small_model_writes_only_what_its_member_may_write() {
     assert!(r.says("say", post.clone()).await.starts_with("Written in \"Kitchen table\"."));
     let said = w.state.wdb.list_messages_typed(&r.chat, 10).await.unwrap();
     assert!(said.iter().any(|message| message.author_user_id == r.bot && message.content == "Dinner is ready"));
+    let chat = r.says("chat", json!({"room": "Kitchen table"})).await;
+    let (first, newest) = chat.split_once("\nThe newest: ").expect("the newest line says so");
+    assert!(!first.contains("Dinner is ready") && newest.contains("Dinner is ready\nThat is the whole chat."), "{chat}");
 
     // What stops the member stops it here.
     let list = w.state.get_blacklist().await.unwrap();

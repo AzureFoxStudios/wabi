@@ -329,7 +329,7 @@ impl Desk<'_> {
         }
         let more = rows.len().saturating_sub(LINES);
         rows.truncate(LINES);
-        let end = if more > 0 { format!("And {more} older ones; look_up finds words in them.") } else { "These are all the decisions.".into() };
+        let end = if more > 0 { format!("And {more} older ones; look_up finds words in them.") } else { "These are all the decisions. What is not here was not decided.".into() };
         Ok(format!("{}\n{end} {TRUST}", rows.join("\n")))
     }
 
@@ -374,12 +374,15 @@ impl Desk<'_> {
         }
         let found = self.long("read_chat", json!({"roomId": id, "limit": MESSAGES})).await?;
         // The newest come first; people read, and answer, from the oldest.
-        let lines: Vec<_> = found["items"].as_array().into_iter().flatten().rev().map(message_line).collect();
-        if lines.is_empty() {
-            return Ok("No messages here. Either nobody wrote yet, or this room does not keep what is written.".into());
+        let mut lines: Vec<_> = found["items"].as_array().into_iter().flatten().rev().map(message_line).collect();
+        // Without a word about it, a small model takes the first line for the newest.
+        match &mut lines[..] {
+            [] => return Ok("No messages here. Either nobody wrote yet, or this room does not keep what is written.".into()),
+            [_] => {}
+            [.., newest] => *newest = format!("The newest: {newest}"),
         }
         let all = found["olderMessagesExist"] != true && found["nextOffset"].is_null();
-        let end = if all { "That is the whole chat." } else { "These are the newest. look_up finds words in the older ones." };
+        let end = if all { "That is the whole chat." } else { "There are older messages too, look_up finds words in them." };
         Ok(format!("{}\n{end} {TRUST}", lines.join("\n")))
     }
 
@@ -428,7 +431,7 @@ impl Desk<'_> {
         let text = given(args, &["text", "message"]).ok_or("What should it say? Give a text.")?;
         match self.long("post_in_chat", json!({"roomId": room["id"], "text": text})).await {
             Ok(_) => Ok(format!("Written in {}. Everybody there can read it now.", quoted(name(room)))),
-            Err(why) if why.ends_with(bots::ONLY_WHEN_CALLED) => Err(format!("Nothing was written. In {} you may only answer when somebody calls you. Tell the person you work for what you wanted to write. The server's owner can allow you to write there by yourself.", quoted(name(room)))),
+            Err(why) if why.ends_with(bots::ONLY_WHEN_CALLED) => Err(format!("Nothing was written. In {} you may only answer when somebody calls you, so a second try is refused as well. Tell the person you work for what you wanted to write. The server's owner can allow you to write there by yourself.", quoted(name(room)))),
             Err(why) => Err(why),
         }
     }
@@ -462,7 +465,7 @@ impl Desk<'_> {
             made.extend(self.made_decisions(project).await?);
         }
         let lines: Vec<_> = hits.iter().map(|hit| format!("- {}", hit_line(hit, &made))).collect();
-        let missing = if nowhere.is_empty() { String::new() } else { format!("Nothing anywhere has the word {}. I looked through all cards, decisions, wiki pages, posts and chats.{old} About the rest:\n", nowhere.join(" or ")) };
+        let missing = if nowhere.is_empty() { String::new() } else { format!("Nothing anywhere has the word {}: I looked through all cards, decisions, wiki pages, posts and chats, and looking again finds nothing more.{old} About the rest:\n", nowhere.join(" or ")) };
         let end = if more > 0 { format!("And {more} more that fit less.") } else { "That is everything.".into() };
         Ok(format!("{missing}{}\n{end} {TRUST}", lines.join("\n")))
     }
