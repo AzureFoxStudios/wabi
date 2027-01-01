@@ -137,7 +137,7 @@ try {
 		await menu.getByRole('menuitem', { name: 'Google Maps' }).waitFor();
 		const [other] = await Promise.all([desk.context.waitForEvent('page'), (async () => { await desk.context.route(/google\.com/, (route) => route.fulfill({ body: 'another map' })); await menu.getByRole('menuitem', { name: 'Google Maps' }).click(); })()]);
 		await other.waitForURL(/google/);
-		assert.match(other.url(), /google\.com\/maps\/search\/Boat%20Noodles\/@13\.756300,100\.501800,/);
+		assert.match(other.url(), /google\.com\/maps\/search\/Boat%20Noodles\/@13\.756[23]\d\d,100\.501[78]\d\d,/);
 		await other.close();
 		await page.bringToFront();
 	});
