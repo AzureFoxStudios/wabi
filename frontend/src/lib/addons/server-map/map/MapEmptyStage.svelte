@@ -23,6 +23,7 @@
 		flex: 1;
 		height: 100%;
 		min-height: 320px;
+		container-type: inline-size;
 	}
 	.world-map-caption {
 		position: absolute;
@@ -40,8 +41,9 @@
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}
-	/* Here the names of the map makers reach across to this corner. */
-	@media (max-width: 1024px) {
-		.world-map-caption { inset-block-end: 44px; }
+	/* On a narrow map the names of the map makers reach across to this corner. The help for 3D goes above both. */
+	@container (max-width: 760px) {
+		.world-map-caption { inset-block-end: calc(16px + 32px * var(--w-fs, 1)); }
+		.world-map :global(.navigation-help) { inset-block-end: calc(68px + 52px * var(--w-fs, 1)); max-width: calc(100% - 80px); }
 	}
 </style>
