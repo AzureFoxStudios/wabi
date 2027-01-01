@@ -137,14 +137,14 @@
 					{#each local as item (item.id)}
 						{@const menu = localThing(item)}
 						<div class="workspace-library__card" use:thing={menu}>
-						<button type="button" class="workspace-card" data-thing-link onclick={() => onopen(item.id)}>
-							<span class="workspace-card__title">{item.title}</span>
-							<span class="workspace-card__meta">
-								<span>{edited(item.updatedAt)}</span>
-								{#if item.waiting}<span class="w-tag workspace-card__waiting">{say(item.waiting)}</span>{/if}
-							</span>
-						</button>
-						<ThingDots thing={menu} over />
+							<button type="button" class="workspace-card" data-thing-link onclick={() => onopen(item.id)}>
+								<span class="workspace-card__title">{item.title}</span>
+								<span class="workspace-card__meta">
+									<span>{edited(item.updatedAt)}</span>
+									{#if item.waiting}<span class="w-tag workspace-card__waiting">{say(item.waiting)}</span>{/if}
+								</span>
+							</button>
+							<ThingDots thing={menu} over />
 						</div>
 					{/each}
 				</div>
@@ -172,14 +172,14 @@
 					{#each shared as item (item.id)}
 						{@const menu = sharedThing(item)}
 						<div class="workspace-library__card" use:thing={menu}>
-						<a class="workspace-card" data-thing-link href={workspaceLink(scope.server, item.id, kind)} onclick={(event) => openHere(event, () => onopen(item.id))}>
-							<span class="workspace-card__title">{item.title}</span>
-							<span class="workspace-card__meta">
-								<span class="w-seal workspace-card__seal"><Icon name="lockOpen" />{$_('privacy.state.server_readable')}</span>
-								<span>{roleWord(item.role)} · {say(item.mode)}</span>
-							</span>
-						</a>
-						<ThingDots thing={menu} over />
+							<a class="workspace-card" data-thing-link href={workspaceLink(scope.server, item.id, kind)} onclick={(event) => openHere(event, () => onopen(item.id))}>
+								<span class="workspace-card__title">{item.title}</span>
+								<span class="workspace-card__meta">
+									<span class="w-seal workspace-card__seal"><Icon name="lockOpen" />{$_('privacy.state.server_readable')}</span>
+									<span>{roleWord(item.role)} · {say(item.mode)}</span>
+								</span>
+							</a>
+							<ThingDots thing={menu} over />
 						</div>
 					{/each}
 				</div>
