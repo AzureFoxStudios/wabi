@@ -9,6 +9,7 @@ import { getServerUrl, serverOfPage } from '$lib/serverUrl';
 import { homePath } from '$lib/place';
 import { navigateToRef } from '$lib/navigateToRef';
 import type { OwnKind } from '$lib/pendingNav';
+import type { MapSpot } from '$lib/mapSpot';
 import { browser } from '$app/environment';
 import { layoutStore } from '$lib/layoutStore';
 import { joinChannel } from '$lib/socket';
@@ -26,6 +27,7 @@ export type WabiNavTarget =
 	| { kind: 'forum_post'; channelId: string; postId: string }
 	| { kind: 'project_card'; channelId: string; taskId: string }
 	| { kind: 'place'; placeId: string }
+	| { kind: 'spot'; spot: MapSpot }
 	| { kind: 'own'; what: OwnKind; id: string }
 	| { kind: 'wiki_page'; channelId: string; pageId: string }
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
@@ -105,7 +107,7 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 		void openPlace(target).catch(() => {});
 		return;
 	}
-	if (target.kind === 'own') {
+	if (target.kind === 'own' || target.kind === 'spot') {
 		void navigateToRef(target).catch(() => {});
 		return;
 	}
@@ -236,9 +238,10 @@ export function startAskedPlaces(): () => void {
 function openPressedLink(event: MouseEvent): void {
 	if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
 	const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-	if (!link || link.origin !== new URL(getServerUrl() || window.location.origin).origin) return;
+	if (!link) return;
 	const target = readShareLink(new URL(link.href));
-	if (!target) return;
+	// A spot is the same one everywhere, also when it was sent from an address this device cannot reach.
+	if (!target || (target.kind !== 'spot' && link.origin !== new URL(getServerUrl() || window.location.origin).origin)) return;
 	event.preventDefault();
 	askForPlace(target);
 }
@@ -259,13 +262,14 @@ export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	const shared = readShareLink(new URL(window.location.href));
 	const target = shared ?? parseWabiNavFromSearch(window.location.search);
 	if (!target) return null;
-	// Own things lie in this browser, with the server in use.
-	if ((shared || isInsideRoom(target)) && target.kind !== 'own' && isForThisPagesServer()) return null;
+	// Own things lie in this browser, with the server in use. A spot is the same one on every server.
+	if ((shared || isInsideRoom(target)) && target.kind !== 'own' && target.kind !== 'spot' && isForThisPagesServer()) return null;
 	try {
 		const url = new URL(window.location.href);
 		if (shared) {
 			url.pathname = homePath();
 			url.searchParams.delete('ref');
+			if (target.kind === 'spot') url.hash = '';
 		}
 		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId', 'workId'].forEach((k) =>
 			url.searchParams.delete(k)

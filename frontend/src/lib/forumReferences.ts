@@ -1,6 +1,7 @@
 import type { MessageEntity } from './socket-types';
 import type { NavRef, OwnKind } from './pendingNav';
 import type { ObjectRefRecord } from './objectRefRegistry';
+import { readSpot } from './mapSpot';
 
 /** Resolve copied object tokens only when unambiguous; never interpret code as navigation. */
 export function forumReferenceEntities(text: string, resolve: (token: string) => ObjectRefRecord | null): MessageEntity[] {
@@ -53,6 +54,7 @@ export function readShareLink(url: URL) {
  if (!/^\/c(?:\/|$)/.test(url.pathname)) return null;
  const ref = forumShareNavigation(url.href, url.origin);
  if (ref?.kind === 'place') return /^[a-zA-Z0-9._-]{1,128}$/.test(ref.placeId ?? '') ? {kind: ref.kind, placeId: ref.placeId} : null;
+ if (ref?.kind === 'spot') return ref;
  if (ref?.kind === 'own') return isId(ref.id) && (ref.what !== 'day' || dayOf(ref.id)) ? ref : null;
  if (!ref || !('channelId' in ref) || !isId(ref.channelId)) return null;
  const {channelId} = ref;
@@ -71,6 +73,7 @@ export function forumShareNavigation(href: string, server: string): NavRef | nul
   if (url.pathname === '/' && url.searchParams.get('wabiNav') === 'lore_file') { const channelId = url.searchParams.get('channelId'), filePath = url.searchParams.get('path'); return channelId && filePath && !filePath.split('/').includes('..') ? {kind: 'lore_file', channelId, filePath, ...loreLineRange(url.searchParams.get('lines'))} : null; }
   const room = /^\/c(?:\/(.*))?$/.exec(url.pathname); if (!room) return null; // a place needs no room: `/c/`, or `/c`
   const ref = url.searchParams.get('ref'); if (!ref) return null;
+  if (ref === 'spot') { const spot = readSpot(url); return spot && { kind: 'spot', spot }; }
   const split = ref.indexOf(':'); if (split < 1) return null;
   const kind = ref.slice(0, split), id = ref.slice(split + 1); if (!id) return null;
   const channelId = decodeURIComponent(room[1] ?? '');
