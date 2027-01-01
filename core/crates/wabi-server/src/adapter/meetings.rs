@@ -11,7 +11,8 @@ use super::{now_micros, WdbAdapter};
 /// So long before the start whoever comes is told.
 pub const KNOCK_BEFORE_MILLIS: i64 = 10 * 60_000;
 /// One person fills no room with more than this many meetings of now. Cancelled ones
-/// count: making and cancelling in turn would otherwise have no end.
+/// count, and so does everything from the last hour: making short ones or making and
+/// cancelling in turn would otherwise have no end.
 const MOST_OF_NOW: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub struct MeetingFields {
     pub length_minutes: u32,
     pub voice_channel_id: Option<String>,
     pub asked_user_ids: Vec<u64>,
+    pub keep_millis: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -43,6 +45,7 @@ const CHANGED: &str = "Somebody changed this meeting in the meantime; look at it
 const CANCELLED: &str = "This meeting was cancelled";
 const MOVED: &str = "This meeting was moved; answer for the new time";
 const OVER: &str = "This meeting is over";
+const GONE_AT_ONCE: &str = "It would be gone at once; throw it away instead";
 
 /// Whoever hears of a meeting this late sees that it is about to begin.
 fn knock_is_past(starts_at_millis: i64, now: i64) -> Option<i64> {
@@ -51,10 +54,17 @@ fn knock_is_past(starts_at_millis: i64, now: i64) -> Option<i64> {
 
 impl WdbAdapter {
     pub fn list_meetings(&self, channel_id: &str) -> wabidb::error::Result<Vec<MeetingRecord>> {
-        MeetingProjection::list(&self.engine.projection_state(), channel_id)
+        let now = clock().1;
+        Ok(MeetingProjection::list(&self.engine.projection_state(), channel_id)?.into_iter().filter(|row| row.is_kept(now)).collect())
     }
 
     pub fn get_meeting(&self, channel_id: &str, meeting_id: &str) -> wabidb::error::Result<Option<MeetingRecord>> {
+        let now = clock().1;
+        Ok(self.stored_meeting(channel_id, meeting_id)?.filter(|row| row.is_kept(now)))
+    }
+
+    /// Also one whose time is up or that was thrown away.
+    fn stored_meeting(&self, channel_id: &str, meeting_id: &str) -> wabidb::error::Result<Option<MeetingRecord>> {
         MeetingProjection::get(&self.engine.projection_state(), channel_id, meeting_id)
     }
 
@@ -80,11 +90,15 @@ impl WdbAdapter {
     pub async fn create_meeting(&self, channel_id: &str, meeting_id: &str, new: MeetingFields, actor: u64) -> Result<(MeetingRecord, bool), MeetingWriteError> {
         let _guard = self.meeting_write.lock().await;
         let (micros, now) = clock();
-        if let Some(stored) = self.get_meeting(channel_id, meeting_id)? {
+        if let Some(stored) = self.stored_meeting(channel_id, meeting_id)? {
+            if !stored.is_kept(now) {
+                return Err(MeetingWriteError::NotFound);
+            }
             // It may have been moved or renamed since: who made it is what tells a repeat.
             return if stored.created_by_user_id == actor { Ok((stored, false)) } else { Err(MeetingWriteError::Changed("This operationId was used for another meeting")) };
         }
-        let mine = self.list_meetings(channel_id)?.iter().filter(|row| row.created_by_user_id == actor && !row.is_over(now) && row.is_of_now(now)).count();
+        let counts = |row: &MeetingRecord| (!row.is_over(now) && row.is_of_now(now)) || row.created_at_micros / 1000 > now - 60 * 60_000;
+        let mine = MeetingProjection::list(&self.engine.projection_state(), channel_id)?.iter().filter(|row| row.created_by_user_id == actor && counts(row)).count();
         if mine >= MOST_OF_NOW {
             return Err(MeetingWriteError::TooMany("You have 20 meetings in this room already"));
         }
@@ -101,6 +115,7 @@ impl WdbAdapter {
             answers: vec![MeetingAnswer { user_id: actor, coming: Coming::Yes, late_minutes: 0, at_millis: now }],
             moved_from_millis: None,
             knocked_for_millis: knock_is_past(new.starts_at_millis, now),
+            keep_millis: new.keep_millis,
             created_by_user_id: actor,
             updated_by_user_id: actor,
             created_at_micros: micros,
@@ -131,6 +146,7 @@ impl WdbAdapter {
         record.length_minutes = new.length_minutes;
         record.voice_channel_id = new.voice_channel_id;
         record.asked_user_ids = new.asked_user_ids;
+        record.keep_millis = new.keep_millis;
         if record == before {
             return Ok((before.clone(), before));
         }
@@ -149,6 +165,49 @@ impl WdbAdapter {
         record.updated_at_micros = micros;
         record.revision += 1;
         Ok(self.save_meeting("cancel_meeting", actor, record).await?)
+    }
+
+    /// Also of one that is over: longer, shorter, or until somebody throws it away.
+    pub async fn keep_meeting(&self, channel_id: &str, meeting_id: &str, keep_millis: Option<i64>, actor: u64) -> Result<MeetingRecord, MeetingWriteError> {
+        let _guard = self.meeting_write.lock().await;
+        let mut record = self.get_meeting(channel_id, meeting_id)?.ok_or(MeetingWriteError::NotFound)?;
+        if record.state == MeetingState::Cancelled {
+            return Err(MeetingWriteError::Changed(CANCELLED));
+        }
+        if record.keep_millis == keep_millis {
+            return Ok(record);
+        }
+        let (micros, now) = clock();
+        record.keep_millis = keep_millis;
+        if !record.is_kept(now) {
+            return Err(MeetingWriteError::Invalid(GONE_AT_ONCE));
+        }
+        record.updated_by_user_id = actor;
+        record.updated_at_micros = micros;
+        record.revision += 1;
+        Ok(self.save_meeting("keep_meeting", actor, record).await?)
+    }
+
+    /// Its words, people and answers go. Only once its time has passed: one that lies ahead
+    /// is cancelled, and stays crossed out so that whoever counts on it hears of it.
+    pub async fn throw_away_meeting(&self, channel_id: &str, meeting_id: &str, actor: u64) -> Result<(), MeetingWriteError> {
+        let _guard = self.meeting_write.lock().await;
+        let (micros, now) = clock();
+        let mut record = self.get_meeting(channel_id, meeting_id)?.ok_or(MeetingWriteError::NotFound)?;
+        if !record.is_over(now) {
+            return Err(MeetingWriteError::Invalid("This meeting is not over yet"));
+        }
+        record.state = MeetingState::Gone;
+        record.title.clear();
+        record.note.clear();
+        record.asked_user_ids.clear();
+        record.answers.clear();
+        record.voice_channel_id = None;
+        record.updated_by_user_id = actor;
+        record.updated_at_micros = micros;
+        record.revision += 1;
+        self.save_meeting("throw_away_meeting", actor, record).await?;
+        Ok(())
     }
 
     /// `for_start` is the start the person saw. An answer that was pressed without a

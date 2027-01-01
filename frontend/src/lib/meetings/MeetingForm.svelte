@@ -15,11 +15,12 @@
 	import Select from '$lib/components/ui/Select.svelte';
 	import { whyNot } from './actions';
 	import { changeMeeting, createMeeting, lookAgain, MeetingError, peopleToAsk, type MeetingWords } from './book';
-	import { fieldsOf, firstGuess, MINUTE, momentOf, whenOf, type Meeting } from './meeting';
+	import { fieldsOf, firstGuess, keepLabelOf, keepLike, keepMillisOf, MINUTE, momentOf, whenOf, type Meeting } from './meeting';
+	import { goneWords, keepChoices } from './keepWords';
 	import { nameOfPerson } from './names';
 	import { now } from './now';
 
-	let { channelId, meeting = null, onclose }: { channelId: string; meeting?: Meeting | null; onclose: () => void } = $props();
+	let { channelId, meeting = null, onclose, onearlier }: { channelId: string; meeting?: Meeting | null; onclose: () => void; onearlier?: () => void } = $props();
 	const id = $props.id();
 	/** The same for every try, so that an answer that got lost makes no second meeting. */
 	const operationId = crypto.randomUUID?.() ?? uuid();
@@ -41,6 +42,9 @@
 	let people = $state<{ id: number; name: string }[] | null>(null);
 	let noPeople = $state(false);
 	let retention = $state<string | null>(null);
+	/** Null: nobody picked, so as the room does it. */
+	let keepPicked = $state<string | null>(old ? keepLabelOf(old.keepMillis) : null);
+	const keep = $derived(keepPicked ?? keepLike(retention));
 	let saving = $state(false);
 	let error = $state('');
 
@@ -71,8 +75,10 @@
 	const passed = $derived(start !== null && start !== old?.startsAtMillis && start < $now - 5 * MINUTE);
 	const moved = $derived(!!old && start !== null && start !== old.startsAtMillis);
 	const names = $derived(asked.length > 3 ? $_('meet.n_people', { values: { n: asked.length } }) : new Intl.ListFormat($currentLocale ?? undefined, { type: 'conjunction' }).format(asked.map(nameOf)));
-	const forgets = $derived(!!retention && retention !== 'forever');
-	const ready = $derived(!!title.trim() && start !== null && !passed && (everybody || asked.length > 0) && !saving);
+	const fate = $derived(keep === null || start === null ? '' : keep === 'forever' ? $_('meet.stays') : goneWords(start + length * MINUTE + (keepMillisOf(keep) ?? 0), $now, $currentLocale ?? undefined, $_));
+	/** Folded until somebody wants it, and open for one that already says more than when. */
+	const more = !!old;
+	const ready = $derived(start !== null && !passed && (everybody || asked.length > 0) && !saving);
 	const lengths = $derived((LENGTHS.includes(length) ? LENGTHS : [...LENGTHS, length]).map((minutes) => ({
 		value: minutes,
 		label: minutes < 60 ? $_('meet.minutes', { values: { n: minutes } }) : minutes === 60 ? $_('meet.one_hour') : $_('meet.hours', { values: { n: Math.round(minutes / 6) / 10 } })
@@ -82,7 +88,8 @@
 		if (!ready || start === null) return;
 		saving = true;
 		error = '';
-		const words = { title: title.trim(), note: note.trim(), startsAtMillis: start, lengthMinutes: length, voiceChannelId: voice || null, askedUserIds: everybody ? [] : asked };
+		// Nobody has to think of a name to meet.
+		const words = { title: title.trim() || $_('meet.no_title'), note: note.trim(), startsAtMillis: start, lengthMinutes: length, voiceChannelId: voice || null, askedUserIds: everybody ? [] : asked, ...(keepPicked ? { keepFor: keepPicked } : {}) };
 		try {
 			if (from) await changeMeeting(from, words);
 			else {
@@ -98,8 +105,9 @@
 		} finally { saving = false; }
 	}
 	let tried = false;
-	const says = (made: Meeting, words: MeetingWords) => (['title', 'note', 'startsAtMillis', 'lengthMinutes', 'voiceChannelId'] as const).every((one) => made[one] === words[one])
-		&& made.askedUserIds.toSorted().join() === words.askedUserIds.toSorted().join();
+	const says = (made: Meeting, words: MeetingWords) => (!words.keepFor || (made.keepMillis ?? null) === keepMillisOf(words.keepFor))
+		&& (['title', 'note', 'startsAtMillis', 'lengthMinutes', 'voiceChannelId'] as const).every((one) => made[one] === words[one])
+		&& [...made.askedUserIds].sort().join() === [...words.askedUserIds].sort().join();
 	/** Somebody was faster: the next press goes on from theirs. */
 	async function whatNow(cause: unknown): Promise<string> {
 		if (!(cause instanceof MeetingError && cause.status === 409 && from)) return whyNot(cause);
@@ -119,16 +127,12 @@
 
 <BaseModal isOpen onClose={onclose} size="md" padded title={$_(old ? 'meet.change_title' : 'meet.make')} closeLabel={$_('common.close')} initialFocus="input" closeOnScrim={false}>
 	<form onsubmit={(event) => { event.preventDefault(); void save(); }}>
-		<div><label class="w-label" for="{id}-title">{$_('meet.what_for')}</label><input id="{id}-title" class="w-field" maxlength="120" required bind:value={title} /></div>
+		<div><label class="w-label" for="{id}-title">{$_('meet.what_for')}</label><input id="{id}-title" class="w-field" maxlength="120" placeholder={$_('meet.no_title')} bind:value={title} /></div>
 		<div class="row">
 			<div><label class="w-label" for="{id}-date">{$_('meet.day')}</label><input id="{id}-date" class="w-field" type="date" max={lastDay} required bind:value={date} /></div>
 			<div><label class="w-label" for="{id}-time">{$_('meet.time')}</label><input id="{id}-time" class="w-field" type="time" required bind:value={time} /></div>
-			<div><span class="w-label" id="{id}-long">{$_('meet.how_long')}</span><Segmented labelledby="{id}-long" options={lengths} bind:value={length} /></div>
 		</div>
 		<p class="said" role="status">{passed ? $_('meet.passed') : when ? `${when.day} · ${when.time}` : ''}</p>
-		{#if voiceRooms.length}
-			<div class="where"><span class="w-label">{$_('meet.where')}</span><Select ariaLabel={$_('meet.where')} heading={$_('meet.where')} options={[...voiceRooms.map((room) => ({ value: room.id, label: room.name, icon: 'voice' as const })), { value: '', label: $_('meet.no_voice') }]} bind:value={voice} /></div>
-		{/if}
 		<div>
 			<span class="w-label" id="{id}-who">{$_('meet.who')}</span>
 			<Segmented labelledby="{id}-who" value={everybody ? 'all' : 'some'} options={[{ value: 'all', label: $_('meet.everybody') }, { value: 'some', label: $_('meet.some') }]} onchange={(value) => (everybody = value === 'all')} />
@@ -139,20 +143,35 @@
 				{#if noPeople}<Notice tone="warn" title={$_('meet.no_people')} onretry={() => void readPeople()} />{/if}
 			{/if}
 		</div>
-		<div><label class="w-label" for="{id}-note">{$_('meet.note')}</label><textarea id="{id}-note" class="w-field" rows="2" maxlength="2000" bind:value={note}></textarea></div>
-		<p class="hint">{[$_('meet.own_clock'), moved ? $_('meet.asks_again') : '', forgets && !old ? $_('meet.stays') : ''].filter(Boolean).join(' ')}</p>
+		<details open={more}>
+			<summary>{$_('meet.more_choices')}</summary>
+			<div class="folded">
+				<div><span class="w-label" id="{id}-long">{$_('meet.how_long')}</span><Segmented labelledby="{id}-long" options={lengths} bind:value={length} /></div>
+				{#if voiceRooms.length}
+					<div class="where"><span class="w-label">{$_('meet.where')}</span><Select ariaLabel={$_('meet.where')} heading={$_('meet.where')} options={[...voiceRooms.map((room) => ({ value: room.id, label: room.name, icon: 'voice' as const })), { value: '', label: $_('meet.no_voice') }]} bind:value={voice} /></div>
+				{/if}
+				<div><label class="w-label" for="{id}-note">{$_('meet.note')}</label><textarea id="{id}-note" class="w-field" rows="2" maxlength="2000" bind:value={note}></textarea></div>
+				<div><span class="w-label">{$_('meet.keep_for')}</span><Select ariaLabel={$_('meet.keep_for')} heading={$_('meet.keep_for')} placeholder={$_('meet.as_room')} options={keepChoices(keep ?? 'forever', $_)} value={keep ?? ''} onchange={(label) => (keepPicked = label)} /></div>
+			</div>
+		</details>
+		<p class="hint">{[$_('meet.own_clock'), moved ? $_('meet.asks_again') : ''].filter(Boolean).join(' ')}</p>
+		{#if fate}<p class="hint">{fate}</p>{/if}
 		{#if error}<Notice title={error} />{/if}
 		<footer>
 			<button type="submit" class="w-btn w-btn--primary" disabled={!ready} aria-busy={saving}>{old ? $_(moved ? 'meet.move' : 'meet.save') : everybody ? $_('meet.ask_all') : !asked.length ? $_('meet.ask') : $_('meet.ask_names', { values: { names } })}</button>
 			<button type="button" class="w-btn w-btn--quiet" disabled={saving} onclick={onclose}>{$_('common.cancel')}</button>
+			{#if !old && onearlier && !title && !note && !asked.length}<button type="button" class="w-btn w-btn--quiet earlier" disabled={saving} onclick={onearlier}>{$_('meet.earlier')}</button>{/if}
 		</footer>
 	</form>
 </BaseModal>
 
 <style>
 	form { display:flex; flex-direction:column; gap:14px; padding-top:4px; }
-	form div:not(.row) { display:flex; flex-direction:column; align-items:stretch; min-width:0; }
+	form div:not(.row, .folded) { display:flex; flex-direction:column; align-items:stretch; min-width:0; }
 	form div > :global(:is(.w-seg, .w-select)) { align-self:flex-start; max-width:100%; }
+	.folded { display:flex; flex-direction:column; gap:14px; padding-top:12px; }
+	summary { width:fit-content; min-height:28px; color:var(--w-mute); cursor:pointer; }
+	.earlier { margin-inline-start:auto; }
 	.row { display:flex; flex-wrap:wrap; gap:14px; }
 	.row input { min-width:8.5rem; }
 	textarea { font:var(--w-t-ui); }

@@ -6,11 +6,12 @@ mod guardrail_world;
 use axum::http::Method;
 use guardrail_world::{world, World};
 use serde_json::{json, Value};
-use wabi_server::{meeting_knocks, state::AppState};
+use wabi_server::{adapter::MeetingFields, meeting_knocks, state::AppState};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
 
 /// The ids of what is knocked for at this time.
 async fn look(state: &AppState, now: i64) -> Vec<String> {
@@ -184,6 +185,78 @@ async fn who_made_it_or_a_moderator_changes_it_and_it_stays_when_it_is_cancelled
     assert!(seen(&w, &room, &milo).await.iter().any(|row| row["state"] == "cancelled"), "whoever comes back has to see it");
 }
 
+/// One that was over an hour ago, which nobody can make through the door.
+async fn was(w: &World, room: &str, keep_millis: Option<i64>) -> String {
+    began(w, room, 2 * HOUR, keep_millis).await
+}
+
+/// An hour long, and it began so long ago.
+async fn began(w: &World, room: &str, ago: i64, keep_millis: Option<i64>) -> String {
+    let id = format!("meeting_{}", uuid::Uuid::new_v4().simple());
+    let fields = MeetingFields { title: "Plan the field".into(), note: "Sow rye.".into(), starts_at_millis: now() - ago, length_minutes: 60, voice_channel_id: None, asked_user_ids: vec![w.milo], keep_millis };
+    w.state.wdb.create_meeting(room, &id, fields, w.hana).await.unwrap();
+    format!("/meetings/{room}/{id}")
+}
+
+async fn with_past(w: &World, room: &str, who: &str) -> Vec<Value> {
+    let (status, all) = w.call(Method::GET, &format!("/meetings/{room}?past=true"), who, Value::Null).await;
+    assert_eq!(status, 200, "{all}");
+    all["meetings"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn whoever_makes_it_says_how_long_it_is_kept_and_can_throw_it_away() {
+    let w = world().await;
+    let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo]).await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    let kept = |row: &Value| row["keepMillis"].as_i64().map(|millis| millis / DAY);
+
+    // Nobody said: as the room does it, and a week at least.
+    for (label, days) in [("24h", Some(7)), ("30d", Some(30)), ("forever", None)] {
+        w.state.channel_auto_delete_label.write().await.insert(room.clone(), label.into());
+        assert_eq!(kept(&asked(&w, &room, &hana, json!({})).await), days, "{label}");
+    }
+    let row = asked(&w, &room, &hana, json!({"keepFor": "3d"})).await;
+    assert_eq!(kept(&row), Some(3));
+    let (_, row) = change(&w, &hana, &row, json!({"title": "Fields"})).await;
+    assert_eq!(kept(&row), Some(3), "another word leaves it alone");
+    let (_, row) = change(&w, &hana, &row, json!({"keepFor": "forever"})).await;
+    assert_eq!(kept(&row), None);
+    for wrong in ["live", "5s", "366d", "90m", "", "soon", "99999999999999999999d"] {
+        assert_eq!(ask(&w, &room, &hana, json!({"keepFor": wrong})).await.0, 400, "{wrong}");
+    }
+    assert_eq!(w.call(Method::DELETE, &at(&row), &hana, Value::Null).await.0, 400, "those who come would not hear of it");
+
+    // One that runs is not made shorter than it has lasted: that would be cancelling without a word.
+    began(&w, &room, 10 * MINUTE, None).await;
+    let runs = seen(&w, &room, &hana).await.into_iter().find(|row| row["title"] == "Plan the field").unwrap();
+    assert_eq!(change(&w, &hana, &runs, json!({"lengthMinutes": 5})).await.0, 400);
+    assert_eq!(change(&w, &hana, &runs, json!({"lengthMinutes": 30})).await.0, 200);
+
+    // Its time is up: nobody finds it, whichever way they ask.
+    let room = w.room("Shed", ChannelKind::Text, &[w.hana, w.milo]).await;
+    let old = was(&w, &room, Some(HOUR / 2)).await;
+    let stays = was(&w, &room, Some(DAY)).await;
+    assert_eq!(with_past(&w, &room, &milo).await.len(), 1);
+    assert_eq!(everywhere(&w, &milo).await.iter().filter(|row| row["channelId"] == json!(room)).count(), 1);
+    assert_eq!(w.call(Method::POST, &format!("{old}/keep"), &hana, json!({"keepFor": "forever"})).await.0, 404, "too late");
+
+    // Over, and still there: longer, then away. It ended an hour ago, so an hour would be gone at once.
+    assert_eq!(w.call(Method::POST, &format!("{stays}/keep"), &hana, json!({"keepFor": "1h"})).await.0, 400, "nobody loses it by surprise");
+    assert_eq!(w.call(Method::POST, &format!("{stays}/keep"), &milo, json!({"keepFor": "1h"})).await.0, 403);
+    let (status, row) = w.call(Method::POST, &format!("{stays}/keep"), &hana, json!({"keepFor": "30d"})).await;
+    assert_eq!((status, kept(&row)), (200, Some(30)));
+    assert_eq!(w.call(Method::DELETE, &stays, &milo, Value::Null).await.0, 403);
+    assert_eq!(w.call(Method::DELETE, &stays, &hana, Value::Null).await.0, 200);
+    let w = w.restart().await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    assert!(with_past(&w, &room, &milo).await.is_empty() && everywhere(&w, &milo).await.iter().all(|row| row["channelId"] != json!(room)));
+    assert_eq!(w.call(Method::DELETE, &stays, &hana, Value::Null).await.0, 404);
+    // The request that made it, sent once more by a device that was away, brings nothing back.
+    let operation = stays.rsplit('_').next().unwrap();
+    assert_eq!(ask(&w, &room, &hana, json!({"operationId": operation})).await.0, 404);
+}
+
 #[tokio::test]
 async fn only_people_of_the_room_and_not_in_private_chats() {
     let w = world().await;
@@ -252,8 +325,17 @@ async fn times_lengths_and_places_that_make_no_sense_are_refused() {
     for _ in 1..20 {
         let row = asked(&w, &room, &hana, json!({})).await;
         cancel(&w, &hana, &row).await;
+        assert_eq!(w.call(Method::DELETE, &at(&row), &hana, Value::Null).await.0, 400, "somebody may not have heard yet");
     }
     assert_eq!(ask(&w, &room, &hana, json!({})).await.0, 429, "cancelling makes no room for more");
+
+    // Nor does one that is over as soon as it is made, or one that was thrown away.
+    let yard = w.room("Yard", ChannelKind::Text, &[w.hana, w.milo]).await;
+    for _ in 0..20 {
+        let old = was(&w, &yard, None).await;
+        assert_eq!(w.call(Method::DELETE, &old, &hana, Value::Null).await.0, 200);
+    }
+    assert_eq!(ask(&w, &yard, &hana, json!({})).await.0, 429);
 
     // A room that keeps nothing has none.
     let live = w.room("Now", ChannelKind::Text, &[w.hana]).await;

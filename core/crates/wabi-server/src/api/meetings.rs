@@ -26,21 +26,23 @@ use crate::{
     state::AppState,
 };
 
-/// How long a meeting can be read after it is over, in days, also in a room that forgets
-/// its messages. `None`: for as long as the room is there.
-const READABLE_AFTER_DAYS: Option<i64> = None;
+/// Nobody said how long, and the room forgets sooner than this: notes that are gone the next
+/// morning would surprise people.
+const KEEP_AT_LEAST: i64 = 7 * DAY;
 /// Of those that are over, this many at most in one answer.
 const MOST_PAST: usize = 200;
 const MOST_ASKED: usize = 50;
+const HOUR: u64 = 60 * 60_000;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(list_meetings_everywhere))
         .route("/{channel_id}", get(list_meetings).post(create_meeting))
         .route("/{channel_id}/people", get(list_people_to_ask))
-        .route("/{channel_id}/{meeting_id}", put(change_meeting))
+        .route("/{channel_id}/{meeting_id}", put(change_meeting).delete(throw_away_meeting))
         .route("/{channel_id}/{meeting_id}/answer", post(answer_meeting))
         .route("/{channel_id}/{meeting_id}/cancel", post(cancel_meeting))
+        .route("/{channel_id}/{meeting_id}/keep", post(keep_meeting))
 }
 
 fn write_error(error: MeetingWriteError) -> AppError {
@@ -136,7 +138,7 @@ async fn list_meetings(State(state): State<Arc<AppState>>, auth: AuthUser, Path(
     let (past, mut rows): (Vec<_>, Vec<_>) = state.wdb.list_meetings(&channel_id)?.into_iter().partition(|row| !row.is_of_now(now));
     if query.past {
         let skip = past.len().saturating_sub(MOST_PAST);
-        rows.extend(past.into_iter().skip(skip).filter(|row| READABLE_AFTER_DAYS.is_none_or(|days| row.ends_at_millis() + days * DAY > now)));
+        rows.extend(past.into_iter().skip(skip));
     }
     name_for_guest(&state, &auth, &rows).await;
     Ok(Json(json!({ "meetings": shown(&state, &auth, rows).await, "nowMillis": now })))
@@ -209,6 +211,20 @@ struct MeetingBody {
     voice_channel_id: Option<String>,
     #[serde(default)]
     asked_user_ids: Vec<u64>,
+    /// "7d" or "forever", counted from its end. Left out: as it was, or as the room does it.
+    #[serde(default)]
+    keep_for: Option<String>,
+}
+
+/// On the ladder that rooms have, from an hour to a year, in whole hours.
+fn keep_millis(label: &str) -> Result<Option<i64>> {
+    if label == "forever" {
+        return Ok(None);
+    }
+    super::retention_policy::timed_ms(label)
+        .filter(|millis| (HOUR..=365 * DAY as u64).contains(millis) && millis % HOUR == 0)
+        .map(|millis| Some(millis as i64))
+        .ok_or_else(|| AppError::BadRequest("Kept for an hour up to a year, or forever".into()))
 }
 
 /// `before` is the meeting as it is stored: what stays as it was needs no second look,
@@ -228,6 +244,11 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
         if body.starts_at_millis > now + 2 * 366 * DAY {
             return Err(AppError::BadRequest("At most two years ahead".into()));
         }
+    }
+    // Over as soon as it is made: nobody could come, and it would be a way around cancelling.
+    let end = |start: i64, minutes: u32| start.saturating_add(i64::from(minutes) * 60_000);
+    if before.is_none_or(|before| (before.starts_at_millis, before.length_minutes) != (body.starts_at_millis, body.length_minutes)) && end(body.starts_at_millis, body.length_minutes) <= now {
+        return Err(AppError::BadRequest("It would be over already".into()));
     }
     let mut voice = body.voice_channel_id.filter(|id| !id.is_empty());
     // Whoever may not see the voice room was not shown it, and cannot mean to take it away.
@@ -257,7 +278,12 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
             return Err(AppError::BadRequest("At most 50 people by name; leave it empty to ask the whole room".into()));
         }
     }
-    Ok(MeetingFields { title, note, starts_at_millis: body.starts_at_millis, length_minutes: body.length_minutes, voice_channel_id: voice, asked_user_ids: asked })
+    let keep_millis = match (&body.keep_for, before) {
+        (Some(label), _) => keep_millis(label)?,
+        (None, Some(before)) => before.keep_millis,
+        (None, None) => super::retention_policy::timed_ms(&super::channels::retention_label(state, channel_id).await?).map(|room| (room.div_ceil(HOUR) * HOUR).max(KEEP_AT_LEAST as u64) as i64),
+    };
+    Ok(MeetingFields { title, note, starts_at_millis: body.starts_at_millis, length_minutes: body.length_minutes, voice_channel_id: voice, asked_user_ids: asked, keep_millis })
 }
 
 async fn create_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>, Json(body): Json<MeetingBody>) -> Result<Json<Value>> {
@@ -335,6 +361,38 @@ async fn cancel_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
             let saved = work.wdb.cancel_meeting(&channel_id, &meeting_id, body.expected_revision, auth.user_id as u64).await.map_err(write_error)?;
             tell_what_changed(&work, Some(&stored), &saved, auth.user_id);
             Ok(one(&work, &auth, saved).await)
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KeepBody {
+    keep_for: String,
+}
+
+async fn keep_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path((channel_id, meeting_id)): Path<(String, String)>, Json(body): Json<KeepBody>) -> Result<Json<Value>> {
+    let authorization = channel_access::admit_mutation(&state, &auth).await?;
+    let work = state.clone();
+    authorization
+        .run(&state, async move {
+            to_change(&work, &auth, &channel_id, &meeting_id).await?;
+            let saved = work.wdb.keep_meeting(&channel_id, &meeting_id, keep_millis(&body.keep_for)?, auth.user_id as u64).await.map_err(write_error)?;
+            Ok(one(&work, &auth, saved).await)
+        })
+        .await
+}
+
+/// One that is over. As with a deleted message, nobody can read it any more,
+/// but the log of events still has what it was.
+async fn throw_away_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path((channel_id, meeting_id)): Path<(String, String)>) -> Result<Json<Value>> {
+    let authorization = channel_access::admit_mutation(&state, &auth).await?;
+    let work = state.clone();
+    authorization
+        .run(&state, async move {
+            to_change(&work, &auth, &channel_id, &meeting_id).await?;
+            work.wdb.throw_away_meeting(&channel_id, &meeting_id, auth.user_id as u64).await.map_err(write_error)?;
+            Ok(Json(json!({ "gone": true })))
         })
         .await
 }

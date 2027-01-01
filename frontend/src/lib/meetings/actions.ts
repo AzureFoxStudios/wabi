@@ -1,35 +1,86 @@
 /** What can be done with a meeting, the same from its card, its menu and the line on top of the room. */
 import { get } from 'svelte/store';
-import { _ } from '$lib/i18n';
-import { channels, joinVoiceChannel, subscribeVoiceChannel, activeVoiceChannel } from '$lib/socket';
+import { _, currentLocale } from '$lib/i18n';
+import { activeVoiceChannel, channels, joinVoiceChannel, leaveVoiceChannel } from '$lib/socket';
+import { activeVoiceChannel as callVoiceChannel } from '$lib/callingStateStores';
 import { confirmAction } from '$lib/confirm';
+import { isAndroidApp } from '$lib/share/androidShare';
 import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
+import { VoiceTimeoutError } from '$lib/voiceTimeout';
 import { isMobile } from '$lib/layoutStoreStates';
 import { triggerBrowserDownload } from '$lib/callRecordingUtils';
 import { showToast, toast } from '$lib/toast';
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
-import { calendarFile } from './calendarFile';
-import { cancelMeeting, lookAgain, MeetingError, onRefused } from './book';
+import { copyToClipboard } from '$lib/shareToChannel';
+import { calendarFile, fileName } from './calendarFile';
+import { cancelMeeting, keepMeeting, lookAgain, lookBack, throwAway, MeetingError, onRefused, serverNow } from './book';
 import { openChannel } from '$lib/channelNavigation';
-import { isOver, type Meeting } from './meeting';
+import { endOf, isOver, type Coming, type Meeting } from './meeting';
+import { nameOfPerson } from './names';
+import { takeAlongText } from './takeAlong';
 
 export const roomName = (id: string | null) => get(channels).find((channel) => channel.id === id)?.name ?? '';
 
-/** On a phone through the share sheet, where its calendar is one of the choices; on a computer as a file. */
-export async function putInCalendar(meeting: Meeting): Promise<void> {
-	const place = [roomName(meeting.voiceChannelId) || `#${roomName(meeting.channelId)}`, 'Wabi'].join(', ');
-	const file = calendarFile(meeting, place);
-	if (get(isMobile) && hasShareSheet()) await shareOutAndSay({ files: [file] });
+/**
+ * On an iPhone and in the Android app through the share sheet, where the calendar is one of the choices.
+ * Browsers on Android share only some kinds of files, these not among them: there it is a download, as on a computer.
+ */
+async function give(file: File): Promise<void> {
+	if (get(isMobile) && hasShareSheet() && (isAndroidApp() || !/Android/i.test(navigator.userAgent))) await shareOutAndSay({ files: [file] });
 	else triggerBrowserDownload(file, file.name);
 }
+export async function putInCalendar(meeting: Meeting): Promise<void> {
+	const place = [roomName(meeting.voiceChannelId) || `#${roomName(meeting.channelId)}`, 'Wabi'].join(', ');
+	await give(calendarFile(meeting, place));
+}
 
-/** As a click on the voice room in the list of rooms does it. */
-export async function joinMeeting(meeting: Meeting): Promise<void> {
-	if (!meeting.voiceChannelId) return;
+function textOf(meeting: Meeting): string {
+	const locale = get(currentLocale) ?? undefined;
+	const words = get(_);
+	const names = new Intl.ListFormat(locale, { type: 'conjunction' });
+	const day = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeStyle: 'short' });
+	const end = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+	// Whoever reads the file is not always "you".
+	const said = (coming: Coming) => names.format(meeting.answers.filter((answer) => answer.coming === coming).map((answer) => get(nameOfPerson)(answer.userId, false)));
+	return takeAlongText({
+		title: meeting.title,
+		when: `${day.format(meeting.startsAtMillis)} – ${end.format(endOf(meeting))}`,
+		place: [`#${roomName(meeting.channelId)}`, roomName(meeting.voiceChannelId)].filter(Boolean).join(', '),
+		note: meeting.note,
+		people: [
+			{ label: words(isOver(meeting, serverNow()) ? 'meet.came' : 'meet.they_come'), names: said('yes') },
+			{ label: words('meet.maybe'), names: said('maybe') },
+			{ label: words('meet.they_cant'), names: said('no') }
+		].filter((group) => group.names)
+	});
+}
+export const saveAsFile = (meeting: Meeting) => give(new File([textOf(meeting)], fileName(meeting, 'md'), { type: 'text/markdown' }));
+export async function copyAsText(meeting: Meeting): Promise<void> {
+	try { await copyToClipboard(textOf(meeting)); toast(get(_)('meet.copied')); }
+	catch { showToast(get(_)('meet.not_copied'), 'error'); }
+}
+export async function keepFor(meeting: Meeting, label: string): Promise<void> {
+	try { await keepMeeting(meeting, label); } catch (error) {
+		const status = error instanceof MeetingError ? error.status : 0;
+		if (status === 404) { void lookAgain(meeting.channelId, meeting.meetingId); void lookBack(meeting.channelId, true).catch(() => {}); }
+		showToast(status === 404 || status === 400 ? get(_)('meet.gone_already') : whyNot(error), 'error');
+	}
+}
+export async function askAndThrowAway(meeting: Meeting): Promise<void> {
+	const words = get(_);
+	const yes = await confirmAction({ title: words('meet.throw_question', { values: { title: meeting.title } }), body: words('meet.throw_body'), confirm: words('meet.throw_away'), cancel: words('meet.keep_it'), danger: true });
+	if (!yes) return;
+	try { await throwAway(meeting); } catch (error) { showToast(whyNot(error), 'error'); }
+}
+
+/** Into the voice room, to talk. Whoever is in another one leaves it: a second room is only for listening. */
+export async function hopIn(voiceRoom: string): Promise<void> {
 	try {
-		if (get(activeVoiceChannel)) await subscribeVoiceChannel(meeting.voiceChannelId);
-		else await joinVoiceChannel(meeting.voiceChannelId);
+		const before = get(callVoiceChannel)?.id ?? get(activeVoiceChannel);
+		if (before && before !== voiceRoom) await leaveVoiceChannel(before);
+		await joinVoiceChannel(voiceRoom);
 	} catch (error) {
+		if (error instanceof VoiceTimeoutError) return; // It was said already.
 		showToast(error instanceof Error && error.message ? error.message : get(_)('chan_sidebar.err_join_voice'), 'error');
 	}
 }
@@ -66,8 +117,15 @@ export async function askAndCancel(meeting: Meeting): Promise<void> {
 
 export function menuOf(meeting: Meeting, now: number, change: () => void): MenuEntry[] {
 	const words = get(_);
-	if (meeting.state !== 'on' || isOver(meeting, now)) return [];
-	const items: MenuEntry[] = [{ id: 'calendar', label: words('meet.to_calendar'), icon: 'calendar', onSelect: () => void putInCalendar(meeting) }];
+	const over = isOver(meeting, now);
+	const away: MenuEntry = { id: 'throw', label: words('meet.throw_away'), icon: 'trash', danger: true, onSelect: () => void askAndThrowAway(meeting) };
+	if (meeting.state !== 'on') return [];
+	const along: MenuEntry[] = [
+		{ id: 'save', label: words('meet.save_file'), icon: 'download', onSelect: () => void saveAsFile(meeting) },
+		{ id: 'copy', label: words('meet.copy'), icon: 'copy', onSelect: () => void copyAsText(meeting) }
+	];
+	if (over) return meeting.mayChange ? [...along, away] : along;
+	const items: MenuEntry[] = [{ id: 'calendar', label: words('meet.to_calendar'), icon: 'calendar', onSelect: () => void putInCalendar(meeting) }, ...along];
 	if (meeting.mayChange) {
 		items.push({ id: 'change', label: words('meet.change'), icon: 'pencil', onSelect: change });
 		items.push({ id: 'cancel', label: words('meet.cancel'), icon: 'x', danger: true, onSelect: () => void askAndCancel(meeting) });

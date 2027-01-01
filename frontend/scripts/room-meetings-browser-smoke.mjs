@@ -50,20 +50,35 @@ try {
 	const answer = (where, name) => where.getByRole('radio', { name, exact: true });
 	const fits = async (page, where) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${where} runs off the side`);
 
-	// One person asks another, from the paperclip.
+	// The lightest way stands above the form and says which voice room it goes to.
+	await desk.getByRole('button', { name: 'Attach a file' }).first().click();
+	const hop = desk.getByRole('menuitem', { name: /^Hop in now/ });
+	assert.match(await hop.innerText(), /general/, 'it says where it goes');
+	await app.picture(desk, 'meeting-clip');
+	await desk.keyboard.press('Escape');
+
+	// One person asks another, from the paperclip. Only the time is needed; the rest is folded.
 	await desk.getByRole('button', { name: 'Attach a file' }).first().click();
 	await desk.getByRole('menuitem', { name: 'Make a meeting', exact: true }).click();
 	const form = desk.getByRole('dialog', { name: 'Make a meeting' });
+	await form.getByRole('button', { name: 'Ask everybody here', exact: true }).waitFor();
+	assert.equal(await form.getByRole('button', { name: 'Ask everybody here', exact: true }).isEnabled(), true, 'nothing has to be typed');
+	await app.picture(desk, 'meeting-form-short');
 	await form.getByLabel('What for').fill('Plan the stall');
 	const day = await desk.evaluate(() => { const at = new Date(Date.now() + 2 * 86_400_000); return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`; });
 	await form.getByLabel('Day', { exact: true }).fill(day);
 	await form.getByLabel('Time', { exact: true }).fill('20:00');
+	await form.getByText('How long, where, a note, how long it stays').click();
 	await form.getByRole('button', { name: /^Where/ }).click();
 	await desk.getByRole('menuitemradio', { name: 'Lounge' }).click();
 	await form.getByRole('radio', { name: 'Some people' }).click();
 	await form.getByRole('combobox', { name: /Some people/ }).fill('the');
 	await form.getByRole('option', { name: 'Theo' }).click();
 	await form.getByLabel('Note (if you want)').fill('Who cooks, who sells, who drives.');
+	// This room forgets after a day, the meeting after a week, unless somebody says so.
+	await form.getByText(/Gone on \w+, \w+ \d+/).waitFor();
+	await form.getByRole('button', { name: /^Keep it/ }).click();
+	await desk.getByRole('menuitemradio', { name: 'Kept 30 days' }).click();
 	await desk.keyboard.press('Tab');
 	await app.picture(desk, 'meeting-form');
 	await form.getByRole('button', { name: 'Ask Theo', exact: true }).click();
@@ -73,6 +88,8 @@ try {
 	const [saved] = (await api(`/meetings/${room}`, { token: mina.token, method: 'GET' })).body.meetings;
 	assert.equal(new Date(saved.startsAtMillis).toISOString().slice(11, 16), '13:00', '20:00 in Bangkok');
 	assert.equal(saved.voiceChannelId, lounge);
+	assert.equal(saved.keepMillis, 30 * 1440 * MINUTE);
+	await card(desk, 'Plan the stall').getByText(/^Gone on /).waitFor();
 	ok('a meeting made from the paperclip stands between the messages and on top of the room');
 
 	// The other hears of it, in their own clock, and answers.
@@ -116,6 +133,11 @@ try {
 	assert.match(text, new RegExp(`DTSTART:${new Date(saved.startsAtMillis).toISOString().replace(/[-:]|\.\d{3}/g, '')}\r\n`));
 	assert.match(text, /LOCATION:Lounge\\, Wabi\r\n/);
 	ok('the calendar file says the right moment');
+
+	const [notes] = await Promise.all([desk.waitForEvent('download'), menu('Plan the stall', 'Save as a file')]);
+	assert.equal(notes.suggestedFilename(), 'Plan the stall.md');
+	assert.match(await readFile(await notes.path(), 'utf8'), /^# Plan the stall\n\n[^]*#night-market, Lounge\n\nWho cooks, who sells, who drives\.\n\n- Coming: Mina\n- Maybe: Theo\n$/);
+	ok('the notes go along as a file');
 
 	// Another time asks again.
 	await menu('Plan the stall', 'Move or change');

@@ -13,7 +13,7 @@ import { ROOM_CHANGED } from '$lib/roomChanges';
 import { getServerUrl } from '$lib/serverUrl';
 import { connected, socket } from '$lib/socketConnectionState';
 import { dropKept, isKeptOf, keptUnder, readKept, writeKept } from './keep';
-import { DAY, endOf, newsFor, newsKey, withPressed, type Coming, type Meeting, type MeetingNews, type Pressed } from './meeting';
+import { DAY, endOf, goneAt, newsFor, newsKey, withPressed, type Coming, type Meeting, type MeetingNews, type Pressed } from './meeting';
 
 export interface Book {
 	/** Null while it is not known. False with a server that has no meetings. */
@@ -95,6 +95,7 @@ function startOver(): void {
 	fresh = new Map();
 	allFresh = 0;
 	looks = new Map();
+	backs = new Map();
 }
 /** Whose meetings these are now. The sign-in says it: a guest has no number stored, and two tabs can have two accounts. */
 function settle(): boolean {
@@ -158,6 +159,8 @@ function look(room: string): Promise<void> {
 				clockIsOff = nowMillis - Date.now();
 				failed.delete(room);
 				if (!take(meetings, room || null, nowMillis, started)) one.again = true;
+				// An older one may have been thrown away or be kept longer. Nobody said so while the connection was away.
+				if (room) pastMayDiffer(room); else for (const one of backs.keys()) pastMayDiffer(one, true);
 			} catch (error) {
 				if (mineToTell !== epoch) return;
 				const status = error instanceof MeetingError ? error.status : 0;
@@ -184,25 +187,60 @@ export async function lookAgain(room: string, id: string): Promise<Meeting | und
 	return book.meetings.find((meeting) => meeting.meetingId === id);
 }
 
-/** Reads what is over in a room, once, when what is on screen goes back that far. */
-const pastRead = new Set<string>();
-export async function lookBack(room: string): Promise<void> {
-	const mark = `${epoch}|${room}`;
-	if (!settle() || !book.available || pastRead.has(mark)) return;
+/**
+ * What is over in a room, read when somebody wants to see that far back: the first time, and then only if
+ * something may have changed and it was long ago, or when they ask (`again`). Nobody rereads 200 old
+ * meetings because one person says "Coming".
+ */
+interface Back { at: number; stale: boolean; failedAt: number; running: Promise<void> | null }
+let backs = new Map<string, Back>();
+export function lookBack(room: string, again = false): Promise<void> {
+	if (!settle() || !book.available) return Promise.reject(new MeetingError(0, 'Not read'));
+	const back = backs.get(room) ?? { at: 0, stale: true, failedAt: 0, running: null };
+	backs.set(room, back);
+	if (back.running) return back.running;
+	const wanted = again || (back.stale && Date.now() - back.at > LOOK_AGAIN_MS && Date.now() - back.failedAt > TRY_AGAIN_MS);
+	if (!wanted) return Promise.resolve();
 	const started = epoch;
-	pastRead.add(mark);
-	try {
-		const { meetings, nowMillis } = await ask<{ meetings: Meeting[]; nowMillis: number }>(`${at(room)}?past=true`);
-		if (started === epoch) show({ past: { ...book.past, [room]: meetings.filter((meeting) => endOf(meeting) + DAY <= nowMillis) } });
-	} catch {
-		setTimeout(() => pastRead.delete(mark), TRY_AGAIN_MS);
-	}
+	back.running = (async () => {
+		try {
+			let rows: Meeting[];
+			let now: number;
+			// Changed while the answer was on its way: that answer is from before.
+			do {
+				back.stale = false;
+				({ meetings: rows, nowMillis: now } = await ask<{ meetings: Meeting[]; nowMillis: number }>(`${at(room)}?past=true`));
+				if (started !== epoch) throw new MeetingError(0, 'Not read');
+			} while (back.stale);
+			back.at = Date.now();
+			show({ past: { ...book.past, [room]: rows.filter((meeting) => endOf(meeting) + DAY <= now) } });
+		} catch (error) {
+			back.stale = true;
+			back.failedAt = Date.now();
+			throw error;
+		} finally { back.running = null; }
+	})();
+	return back.running;
+}
+/** What was read of a room's older ones may no longer be so. `now`: and it is read again when it is next on screen. */
+function pastMayDiffer(room: string, now = false): void {
+	const back = backs.get(room);
+	if (!back) return;
+	back.stale = true;
+	if (now) back.at = 0;
 }
 
-/** The answer to something done here is newer than what was asked for before it came. */
-function put(meeting: Meeting): void {
+/** The answer to something done here is newer than what was asked for before it came. `gone`: it was thrown away. */
+function put(meeting: Meeting, gone = false): void {
 	fresh.set(meeting.channelId, ++turn);
-	show({ meetings: [...book.meetings.filter((old) => old.meetingId !== meeting.meetingId), meeting].sort(byStart) });
+	pastMayDiffer(meeting.channelId);
+	const without = (rows: Meeting[]) => rows.filter((old) => old.meetingId !== meeting.meetingId);
+	const older = book.past[meeting.channelId];
+	const isPast = !gone && !!older && endOf(meeting) + DAY <= serverNow();
+	show({
+		meetings: gone || isPast ? without(book.meetings) : [...without(book.meetings), meeting].sort(byStart),
+		past: older ? { ...book.past, [meeting.channelId]: isPast ? [...without(older), meeting].sort(byStart) : without(older) } : book.past
+	});
 }
 async function write(path: string, method: string, body: unknown): Promise<Meeting> {
 	const started = epoch;
@@ -211,10 +249,17 @@ async function write(path: string, method: string, body: unknown): Promise<Meeti
 	return meeting;
 }
 
-export interface MeetingWords { title: string; note: string; startsAtMillis: number; lengthMinutes: number; voiceChannelId: string | null; askedUserIds: number[] }
+export interface MeetingWords { title: string; note: string; startsAtMillis: number; lengthMinutes: number; voiceChannelId: string | null; askedUserIds: number[]; keepFor?: string }
 export const createMeeting = (room: string, operationId: string, words: MeetingWords) => write(at(room), 'POST', { operationId, ...words });
 export const changeMeeting = (meeting: Meeting, words: MeetingWords) => write(at(meeting.channelId, meeting.meetingId), 'PUT', { expectedRevision: meeting.revision, ...words });
 export const cancelMeeting = (meeting: Meeting) => write(`${at(meeting.channelId, meeting.meetingId)}/cancel`, 'POST', { expectedRevision: meeting.revision });
+export const keepMeeting = (meeting: Meeting, keepFor: string) => write(`${at(meeting.channelId, meeting.meetingId)}/keep`, 'POST', { keepFor });
+export async function throwAway(meeting: Meeting): Promise<void> {
+	const started = epoch;
+	// Somebody was faster, or its time was up: then it is gone as well.
+	await ask(at(meeting.channelId, meeting.meetingId), 'DELETE').catch((error) => { if (!(error instanceof MeetingError && error.status === 404)) throw error; });
+	if (started === epoch) { put(meeting, true); keep(); }
+}
 export const peopleToAsk = async (room: string) => (await ask<{ people: { id: number; name: string }[] }>(`${at(room)}/people`)).people;
 
 /** Coming or not. Shown at once, also without a signal. */
@@ -359,5 +404,5 @@ export function meetingsIn(all: Book, room: string): Meeting[] {
 	const lay = (meeting: Meeting) => withPressed(meeting, all.pressed[meeting.meetingId], all.me);
 	const now = all.meetings.filter((meeting) => meeting.channelId === room);
 	const past = (all.past[room] ?? []).filter((old) => !now.some((meeting) => meeting.meetingId === old.meetingId));
-	return [...past, ...now].map(lay);
+	return [...past, ...now].filter((meeting) => goneAt(meeting) > serverNow()).map(lay);
 }

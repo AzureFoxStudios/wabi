@@ -16,6 +16,8 @@ pub const DAY_MILLIS: i64 = 24 * 60 * 60_000;
 pub enum MeetingState {
     On,
     Cancelled,
+    /// Thrown away: only its number is left, so that a repeated request makes no new one.
+    Gone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +66,9 @@ pub struct MeetingRecord {
     /// The start that was knocked for, so that nobody is knocked for twice.
     #[serde(default)]
     pub knocked_for_millis: Option<i64>,
+    /// So long after its end it can be read. `None`: until somebody throws it away.
+    #[serde(default)]
+    pub keep_millis: Option<i64>,
     pub created_by_user_id: u64,
     pub updated_by_user_id: u64,
     pub created_at_micros: i64,
@@ -82,14 +87,20 @@ impl MeetingRecord {
         self.ends_at_millis() <= now_millis
     }
 
-    /// Whether it still stands among those of now: until a day after its end. One that
-    /// was cancelled goes after a week, or one for next year would stand there till then.
+    /// Whether anybody may still read it. One that was cancelled goes a day after its time
+    /// and after a week at most, or one for next year would stand there till then.
+    pub fn is_kept(&self, now_millis: i64) -> bool {
+        let end = self.ends_at_millis();
+        match self.state {
+            MeetingState::On => self.keep_millis.is_none_or(|keep| now_millis < end.saturating_add(keep)),
+            MeetingState::Cancelled => now_millis < end.min(self.updated_at_micros / 1000 + 6 * DAY_MILLIS).saturating_add(DAY_MILLIS),
+            MeetingState::Gone => false,
+        }
+    }
+
+    /// Whether it still stands among those of now: until a day after its end.
     pub fn is_of_now(&self, now_millis: i64) -> bool {
-        let end = match self.state {
-            MeetingState::On => self.ends_at_millis(),
-            MeetingState::Cancelled => self.ends_at_millis().min(self.updated_at_micros / 1000 + 6 * DAY_MILLIS),
-        };
-        now_millis < end.saturating_add(DAY_MILLIS)
+        self.is_kept(now_millis) && now_millis < self.ends_at_millis().saturating_add(DAY_MILLIS)
     }
 }
 
@@ -209,6 +220,7 @@ pub(crate) mod tests {
                 answers: vec![MeetingAnswer { user_id: 1, coming: Coming::Yes, late_minutes: 0, at_millis: 1 }],
                 moved_from_millis: None,
                 knocked_for_millis: None,
+                keep_millis: None,
                 created_by_user_id: 1,
                 updated_by_user_id: 1,
                 created_at_micros: 1,
@@ -246,9 +258,15 @@ pub(crate) mod tests {
         let mut row = saved("c").meeting;
         let end = row.ends_at_millis();
         assert!(row.is_of_now(end + DAY_MILLIS - 1) && !row.is_of_now(end + DAY_MILLIS));
+        assert!(row.is_kept(i64::MAX - 1), "it stays unless somebody said how long");
+        row.keep_millis = Some(5);
+        assert!(row.is_of_now(end + 4) && !row.is_of_now(end + 5) && !row.is_kept(end + 5));
+        row.keep_millis = None;
+        row.keep_millis = Some(90 * DAY_MILLIS);
         row.state = MeetingState::Cancelled;
         row.updated_at_micros = (end - 300 * DAY_MILLIS) * 1000;
         assert!(row.is_of_now(end - 293 * DAY_MILLIS - 1) && !row.is_of_now(end - 293 * DAY_MILLIS));
+        assert!(!row.is_kept(end + 1), "it does not come back once its day is there");
         row.updated_at_micros = (end - DAY_MILLIS) * 1000;
         assert!(row.is_of_now(end + DAY_MILLIS - 1) && !row.is_of_now(end + DAY_MILLIS));
     }

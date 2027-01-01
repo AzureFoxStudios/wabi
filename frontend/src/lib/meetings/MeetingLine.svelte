@@ -3,7 +3,7 @@
 	import { _, currentLocale } from '$lib/i18n';
 	import { channels } from '$lib/socket';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { joinMeeting } from './actions';
+	import { hopIn } from './actions';
 	import { answerOf, isNow, isOver, nextOf, whenOf, type Meeting } from './meeting';
 	import { now } from './now';
 
@@ -27,7 +27,7 @@
 			{#if others}<span class="more">{$_('meet.more', { values: { n: others } })}</span>{/if}
 			<span class="mine" class:ask={next.state === 'on' && !mine}>{state}</span>
 		</button>
-		{#if begins && voice}<button type="button" class="w-btn w-btn--primary w-btn--sm" onclick={() => void joinMeeting(next)}><Icon name="voice" size={14} />{$_('meet.join')}</button>{/if}
+		{#if begins && voice}<button type="button" class="w-btn w-btn--primary w-btn--sm" onclick={() => void hopIn(voice.id)}><Icon name="voice" size={14} />{$_('meet.join')}</button>{/if}
 	</section>
 {/if}
 

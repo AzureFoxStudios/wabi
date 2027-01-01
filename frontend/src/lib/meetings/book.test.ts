@@ -18,13 +18,13 @@ mock.module('../authSession', () => ({ ...realAuth,
 }));
 const realServerUrl = { ...(await import('../serverUrl')) };
 mock.module('../serverUrl', () => ({ ...realServerUrl, getServerUrl: () => server }));
-const { claim, createMeeting, meetingBook, meetingsIn, onRefused, press, tell } = await import('./book');
+const { claim, createMeeting, keepMeeting, lookBack, meetingBook, meetingsIn, onRefused, press, tell, throwAway } = await import('./book');
 const noWait = spyOn(Math, 'random').mockReturnValue(-0.25);
 afterAll(() => { noWait.mockRestore(); });
 
 const meeting = (more: Partial<Meeting> = {}): Meeting => ({
 	meetingId: 'm', channelId: 'room', title: 'Boss fight', note: '', state: 'on', startsAtMillis: START, lengthMinutes: 60, voiceChannelId: null,
-	askedUserIds: [], answers: [], movedFromMillis: null, createdByUserId: 2, updatedByUserId: 2, createdAtMicros: 1, revision: 1, mayChange: false, ...more
+	askedUserIds: [], answers: [], movedFromMillis: null, keepMillis: null, createdByUserId: 2, updatedByUserId: 2, createdAtMicros: 1, revision: 1, mayChange: false, ...more
 });
 type Reply = { status?: number; body: unknown } | 'offline';
 let reply: (path: string, body: any) => Reply | Promise<Reply>;
@@ -220,6 +220,63 @@ test('with a full storage nothing is told twice either', async () => {
 	connected.set(true);
 	await settled();
 	expect(get(meetingBook).news).toEqual([]);
+});
+
+test('an older one can be kept longer or thrown away, and goes by itself when its time is up', async () => {
+	const DAY = 86_400_000;
+	const long = (meetingId: string, more: Partial<Meeting> = {}) => meeting({ meetingId, startsAtMillis: Date.now() - 5 * DAY, keepMillis: 30 * DAY, ...more });
+	const shown = () => meetingsIn(get(meetingBook), 'room').map((one) => `${one.meetingId} ${(one.keepMillis ?? 0) / DAY}`);
+	let fails = true;
+	reply = (path) => path === '' || path === '/room' ? list(meeting())
+		: path.endsWith('past=true') ? (fails ? 'offline' : list(meeting(), long('old'), long('other'), long('up', { keepMillis: 3 * DAY })))
+		: path.endsWith('/keep') ? { body: long('old', { keepMillis: 90 * DAY }) }
+		: path.endsWith('/other') ? { status: 404, body: { error: 'gone already' } } : { status: 500, body: {} };
+	connected.set(true);
+	await open();
+	expect(await lookBack('room').catch(() => 'not read')).toBe('not read');
+	fails = false;
+	await lookBack('room', true);
+	expect(shown()).toEqual(['old 30', 'other 30', 'm 0']);
+	await keepMeeting(long('old'), '90d');
+	expect(sent.at(-1)!.body).toEqual({ keepFor: '90d' });
+	expect(shown().sort()).toEqual(['m 0', 'old 90', 'other 30']);
+	await throwAway(long('other'));
+	expect(shown().sort()).toEqual(['m 0', 'old 90']);
+	expect(await throwAway(long('old')).catch(() => 'refused')).toBe('refused');
+	expect(shown()).toHaveLength(2);
+});
+
+test('of two readings of the older ones the newer state wins, and an answer in the room rereads nothing', async () => {
+	const DAY = 86_400_000;
+	const old = meeting({ meetingId: 'old', startsAtMillis: Date.now() - 5 * DAY });
+	const shown = () => meetingsIn(get(meetingBook), 'room').map((one) => one.meetingId);
+	const backs: ((reply: Reply) => void)[] = [];
+	reply = (path) => path.endsWith('past=true') ? new Promise<Reply>((done) => backs.push(done)) : path.endsWith('/old') ? { body: { gone: true } } : list(meeting());
+	expect(await lookBack('room').catch(() => 'not read')).toBe('not read');
+	connected.set(true);
+	await open();
+	const one = lookBack('room'), two = lookBack('room', true);
+	expect(one).toBe(two);
+	await settled();
+	// Thrown away while the answer that still has it is on its way.
+	await throwAway(old);
+	backs[0](list(meeting(), old));
+	await settled();
+	expect(backs).toHaveLength(2);
+	backs[1](list(meeting()));
+	await one;
+	expect(shown()).toEqual(['m']);
+	// On screen all the time: read again only once the connection was away.
+	await lookBack('room');
+	expect(backs).toHaveLength(2);
+	connected.set(false);
+	connected.set(true);
+	await settled();
+	void lookBack('room');
+	await settled();
+	expect(backs).toHaveLength(3);
+	backs[2](list(meeting()));
+	await settled();
 });
 
 test('signing out clears a server nobody is looking at as well', () => {

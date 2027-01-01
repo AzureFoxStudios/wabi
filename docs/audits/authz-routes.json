@@ -2033,6 +2033,13 @@
    "gate": null
   },
   {
+   "method": "DELETE",
+   "path": "/meetings/{channel_id}/{meeting_id}",
+   "handler": "throw_away_meeting",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
    "method": "PUT",
    "path": "/meetings/{channel_id}/{meeting_id}",
    "handler": "change_meeting",
@@ -2050,6 +2057,13 @@
    "method": "POST",
    "path": "/meetings/{channel_id}/{meeting_id}/cancel",
    "handler": "cancel_meeting",
+   "source": "core/crates/wabi-server/src/api/meetings.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/meetings/{channel_id}/{meeting_id}/keep",
+   "handler": "keep_meeting",
    "source": "core/crates/wabi-server/src/api/meetings.rs",
    "gate": null
   },

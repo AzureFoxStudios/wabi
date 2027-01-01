@@ -6,10 +6,12 @@
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
-	import { joinMeeting, menuOf } from './actions';
+	import Select from '$lib/components/ui/Select.svelte';
+	import { askAndThrowAway, copyAsText, hopIn, keepFor, menuOf, saveAsFile } from './actions';
 	import { connected } from '$lib/socketConnectionState';
 	import { meetingBook, press } from './book';
-	import { answerOf, isNow, isOver, whenOf, MINUTE, type Coming, type Meeting } from './meeting';
+	import { answerOf, endOf, goneAt, isNow, isOver, keepLabelOf, whenOf, DAY, MINUTE, type Coming, type Meeting } from './meeting';
+	import { goneWords, keepChoices } from './keepWords';
 	import { nameOfPerson } from './names';
 	import { now } from './now';
 
@@ -37,6 +39,9 @@
 		return () => clearTimeout(timer);
 	});
 	const waits = $derived(!!pressed && (slow || !$connected));
+	/** Nobody may lose it by surprise: it says so from the first day on, and louder on the last. */
+	const gone = $derived(cancelled ? '' : goneWords(goneAt(meeting), $now, $currentLocale ?? undefined, $_));
+	const goneSoon = $derived(goneAt(meeting) - $now < DAY);
 	const items = $derived(menuOf(meeting, $now, onchange));
 	let menuAt = $state<{ x: number; y: number } | null>(null);
 
@@ -81,13 +86,24 @@
 		<div class="answer">
 			<Segmented label={$_('meet.are_you_coming')} controlled value={mine?.coming} options={[{ value: 'yes', label: $_('meet.coming') }, { value: 'maybe', label: $_('meet.maybe') }, { value: 'no', label: $_('meet.cant') }]} onchange={(coming) => press(meeting, coming)} />
 			{#if mayBeLate}<button type="button" class="w-btn w-btn--sm late" aria-pressed={!!mine?.lateMinutes} onclick={() => press(meeting, 'yes', mine?.lateMinutes ? 0 : 5)}>{$_('meet.im_late')}</button>{/if}
-			{#if begins && voice}<button type="button" class="w-btn w-btn--primary w-btn--sm" onclick={() => void joinMeeting(meeting)}><Icon name="voice" size={14} />{$_('meet.join_in', { values: { room: voice.name } })}</button>{/if}
+			{#if begins && voice}<button type="button" class="w-btn w-btn--primary w-btn--sm" onclick={() => void hopIn(voice.id)}><Icon name="voice" size={14} />{$_('meet.join_in', { values: { room: voice.name } })}</button>{/if}
 		</div>
 		<p class="waits" role="status">{waits ? $_('meet.waits') : ''}</p>
+	{/if}
+	{#if over && !cancelled}
+		<div class="answer">
+			<button type="button" class="w-btn w-btn--sm" onclick={() => void saveAsFile(meeting)}><Icon name="download" size={14} />{$_('meet.save_file')}</button>
+			<button type="button" class="w-btn w-btn--sm" onclick={() => void copyAsText(meeting)}><Icon name="copy" size={14} />{$_('meet.copy')}</button>
+			{#if meeting.mayChange}
+				<Select ariaLabel={$_('meet.keep_for')} heading={$_('meet.keep_for')} controlled options={keepChoices(keepLabelOf(meeting.keepMillis), $_, $now - endOf(meeting))} value={keepLabelOf(meeting.keepMillis)} onchange={(label) => void keepFor(meeting, label)} />
+				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => void askAndThrowAway(meeting)}><Icon name="trash" size={14} />{$_('meet.throw_away')}</button>
+			{/if}
+		</div>
 	{/if}
 	{#if groups.length}
 		<dl>{#each groups as group (group.label)}<div><dt>{group.label}</dt><dd>{#if group.cut}<button type="button" class="names" onclick={() => (everyName = true)}>{group.names}</button>{:else}{group.names}{/if}</dd></div>{/each}</dl>
 	{/if}
+	{#if gone}<p class="state" class:soon={goneSoon}>{gone}</p>{/if}
 </article>
 {#if menuAt}<ContextMenu open x={menuAt.x} y={menuAt.y} {items} ariaLabel={$_('meet.menu')} headerLabel={meeting.title} onClose={() => (menuAt = null)} />{/if}
 
@@ -103,6 +119,7 @@
 	.when span { margin-inline-start:8px; color:var(--w-mute); }
 	.quiet .when time { font-weight:400; color:var(--w-mute); }
 	.state, .where, .waits { color:var(--w-mute); font:var(--w-t-small); }
+	.soon { color:var(--w-sig); }
 	/* Stays in the page while empty, or a screen reader would not hear the words come in. */
 	.waits:empty { margin-top:-8px; }
 	.names { padding:0; border:0; background:none; color:inherit; font:inherit; text-align:start; text-decoration:underline; text-decoration-color:var(--w-line-strong); text-underline-offset:3px; cursor:pointer; }

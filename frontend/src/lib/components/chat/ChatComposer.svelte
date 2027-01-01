@@ -60,6 +60,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { askPaymentAccess } from '$lib/payments/paymentAccessStore';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
+	import { hopIn } from '$lib/meetings/actions';
 	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
 	import { followStreamBottom, streamScrollerFor, streamScrollbarInset } from './composerGeometry';
@@ -87,6 +88,10 @@ import type { MediaAlbum } from '$lib/api';
 		onOpenPaymentSheet: (prefill?: { amountInput?: string; description?: string; customerRef?: string }) => void;
 		/** Null where a room has no meetings: a private chat, or an older server. */
 		onMakeMeeting?: (() => void) | null;
+		/** For whoever may read meetings but not make one; the others find it in the form. */
+		onEarlierMeetings?: (() => void) | null;
+		/** The voice room one press away. Null: there is none, or you are in it. */
+		hopInto?: { id: string; name: string } | null;
 	}
 
 	let {
@@ -104,7 +109,9 @@ import type { MediaAlbum } from '$lib/api';
 		composerVisible = $bindable(true),
 		isTextareaFocused = $bindable(false),
 		onOpenPaymentSheet,
-		onMakeMeeting = null
+		onMakeMeeting = null,
+		onEarlierMeetings = null,
+		hopInto = null
 	}: Props = $props();
 
 	const dispatch = createEventDispatcher();
@@ -304,7 +311,9 @@ import type { MediaAlbum } from '$lib/api';
 			items.push({ id: 'photo', label: $_('chat.compose.take_photo'), icon: 'image', onSelect: () => { showCameraCapture = true; } });
 			items.push({ id: 'audio', label: $_('chat.compose.record_audio'), icon: 'mic', onSelect: () => { showAudioRecorder = true; } });
 		}
+		if (hopInto) { const { id, name } = hopInto; items.push({ id: 'hop-in', label: $_('meet.hop_in'), hint: name, icon: 'voice', onSelect: () => void hopIn(id) }); }
 		if (onMakeMeeting) items.push({ id: 'meeting', label: $_('meet.make'), icon: 'calendar', onSelect: () => onMakeMeeting() });
+		else if (onEarlierMeetings) items.push({ id: 'earlier-meetings', label: $_('meet.earlier'), icon: 'calendar', onSelect: () => onEarlierMeetings() });
 		// Phones have no emoji key in the field (the keyboard has emoji); the picker's GIFs stay here.
 		// Opened after the click that chose it, so the outside-click close does not catch that click.
 		if ($isMobile) items.push({ id: 'emoji', label: $_('chat.compose.add_emoji'), icon: 'smile', onSelect: () => { setTimeout(openEmojiPicker, 0); } });

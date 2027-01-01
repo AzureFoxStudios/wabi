@@ -5,7 +5,7 @@ import type { Meeting } from './meeting';
 const START = Date.UTC(2027, 0, 3, 13, 0);
 const meeting: Meeting = {
 	meetingId: 'abc', channelId: 'room', title: 'Plans; food, and "more"', note: 'Bring\nthe list', state: 'on', startsAtMillis: START, lengthMinutes: 90, voiceChannelId: null,
-	askedUserIds: [], answers: [], movedFromMillis: null, createdByUserId: 1, updatedByUserId: 1, createdAtMicros: 0, revision: 3, mayChange: true
+	askedUserIds: [], answers: [], movedFromMillis: null, keepMillis: null, createdByUserId: 1, updatedByUserId: 1, createdAtMicros: 0, revision: 3, mayChange: true
 };
 
 test('the calendar file says the moment in UTC, rings ten minutes before and escapes what it must', () => {

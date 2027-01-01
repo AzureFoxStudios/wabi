@@ -50,6 +50,7 @@ pub(crate) mod project_runs;
 pub(crate) mod room_changes;
 pub(crate) mod wiki_checks;
 
+pub use meetings::MeetingFields;
 pub use project_tasks::ProjectTaskFields;
 
 /// Adapter from the WabiClient method shape to wabidb commands.

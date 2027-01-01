@@ -32,7 +32,5 @@ export function calendarText(meeting: Meeting, place: string, now: number): stri
 	].map(fold).join('\r\n');
 }
 
-export function calendarFile(meeting: Meeting, place: string): File {
-	const name = meeting.title.replace(/[\\/:*?"<>|\p{Cc}\s]+/gu, ' ').trim().slice(0, 60) || 'meeting';
-	return new File([calendarText(meeting, place, Date.now())], `${name}.ics`, { type: 'text/calendar' });
-}
+export const fileName = (meeting: Meeting, ending: string) => `${meeting.title.replace(/[\\/:*?"<>|\p{Cc}\s]+/gu, ' ').trim().slice(0, 60) || 'meeting'}.${ending}`;
+export const calendarFile = (meeting: Meeting, place: string) => new File([calendarText(meeting, place, Date.now())], fileName(meeting, 'ics'), { type: 'text/calendar' });

@@ -22,6 +22,7 @@
 		loadLatestHistory,
 		loadOlderMessages,
 		channelLoadingOlder,
+		voiceChannelMembers,
 		type Message,
 		type User,
 		type Channel
@@ -32,7 +33,7 @@
 	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
-	import { callMode, isInCall } from '$lib/callingStateStores';
+	import { activeVoiceChannel, callMode, isInCall, listeningVoiceChannels } from '$lib/callingStateStores';
 	import VideoBackground from './VideoBackground.svelte';
 	import { _ } from '$lib/i18n';
 	import { animationPassStore } from '$lib/animationPass';
@@ -65,6 +66,7 @@
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
 	import { lookBack, meetingBook, meetingsIn, onScreen } from '$lib/meetings/book';
 	import { DAY, inStream, type Meeting } from '$lib/meetings/meeting';
+	import { roomToHopInto } from '$lib/meetings/hopIn';
 	import MeetingLine from '$lib/meetings/MeetingLine.svelte';
 
 	const dispatch = createEventDispatcher();
@@ -141,11 +143,14 @@
 	$: roomMeetings = hasMeetings ? meetingsIn($meetingBook, viewChannelId) : [];
 	$: streamMeetings = inStream(roomMeetings, messages.length ? Number(messages[0].timestamp) : undefined, Date.now());
 	// Whoever reads back past yesterday also sees the meetings of that time.
-	$: if (hasMeetings && $meetingBook.available && messages.length && Number(messages[0].timestamp) < Date.now() - DAY) void lookBack(viewChannelId);
+	$: if (hasMeetings && $meetingBook.available && messages.length && Number(messages[0].timestamp) < Date.now() - DAY) void lookBack(viewChannelId).catch(() => {});
 	$: mayMakeMeeting = hasMeetings && $meetingBook.available === true && !isTemporaryGuestSession();
+	// The lightest way to meet: no hour, no answers. A private chat has its own call button.
+	$: hopRoom = channelUsesChatStream && !isDMChannel && !isGroupChannel ? roomToHopInto(viewChannelId, $channels, $voiceChannelMembers) : null;
+	$: hopInto = hopRoom && hopRoom.id !== $activeVoiceChannel?.id && !$listeningVoiceChannels.includes(hopRoom.id) ? hopRoom : null;
 	/** A form: null for a new meeting. Undefined: no form. */
 	let meetingForm: Meeting | null | undefined;
-	let showMeetings = false;
+	let showMeetings: false | 'ahead' | 'back' = false;
 	$: if (viewChannelId) { meetingForm = undefined; showMeetings = false; }
 	let leaveMeetings = () => {};
 	$: { leaveMeetings(); leaveMeetings = hasMeetings ? onScreen(viewChannelId) : () => {}; }
@@ -441,7 +446,7 @@
 	{/if}
 
 	{#if roomMeetings.length && chatSurface === 'messages'}
-		<MeetingLine meetings={roomMeetings} me={$meetingBook.me} onopen={() => (showMeetings = true)} />
+		<MeetingLine meetings={roomMeetings} me={$meetingBook.me} onopen={() => (showMeetings = 'ahead')} />
 	{/if}
 
 	<!-- TEMPORARY: DMs now render in center like channels -->
@@ -539,6 +544,8 @@
 				bind:composerVisible
 				bind:isTextareaFocused
 				onOpenPaymentSheet={(prefill) => void paymentSheet?.show(prefill)}
+				{hopInto}
+				onEarlierMeetings={hasMeetings && $meetingBook.available === true ? () => (showMeetings = 'back') : null}
 				onMakeMeeting={mayMakeMeeting ? () => (meetingForm = null) : null}
 			/>
 			{/key}
@@ -548,12 +555,12 @@
 	<!-- Loaded when somebody asks for it. -->
 	{#if showMeetings}
 		{#await import('$lib/meetings/MeetingsDialog.svelte') then module}
-			<svelte:component this={module.default} meetings={roomMeetings} me={$meetingBook.me} onclose={() => (showMeetings = false)} onchange={(meeting) => { showMeetings = false; meetingForm = meeting; }} />
+			<svelte:component this={module.default} channelId={viewChannelId} back={showMeetings === 'back'} meetings={roomMeetings} me={$meetingBook.me} onclose={() => (showMeetings = false)} onchange={(meeting) => { showMeetings = false; meetingForm = meeting; }} />
 		{/await}
 	{/if}
 	{#if meetingForm !== undefined}
 		{#await import('$lib/meetings/MeetingForm.svelte') then module}
-			<svelte:component this={module.default} channelId={viewChannelId} meeting={meetingForm} onclose={() => (meetingForm = undefined)} />
+			<svelte:component this={module.default} channelId={viewChannelId} meeting={meetingForm} onclose={() => (meetingForm = undefined)} onearlier={() => { meetingForm = undefined; showMeetings = 'back'; }} />
 		{/await}
 	{/if}
 

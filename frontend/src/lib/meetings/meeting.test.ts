@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { beginning, DAY, fieldsOf, firstGuess, inStream, isNow, MINUTE, momentOf, newsFor, newsKey, nextOf, whenOf, withPressed, type Coming, type Meeting } from './meeting';
+import { beginning, DAY, fieldsOf, firstGuess, goneAt, inStream, keepLabelOf, keepLike, keepMillisOf, isNow, MINUTE, momentOf, newsFor, newsKey, nextOf, whenOf, withPressed, type Coming, type Meeting } from './meeting';
 
 const NOW = new Date(2027, 0, 1, 12, 0).getTime();
 const HOUR = 60 * MINUTE;
@@ -7,7 +7,7 @@ const [ME, OTHER] = [1, 2];
 const says = (userId: number, coming: Coming) => ({ userId, coming, lateMinutes: 0, atMillis: NOW });
 const meeting = (more: Partial<Meeting> = {}): Meeting => ({
 	meetingId: 'm', channelId: 'room', title: 'Boss fight', note: '', state: 'on', startsAtMillis: NOW + 2 * HOUR, lengthMinutes: 60, voiceChannelId: null,
-	askedUserIds: [], answers: [says(OTHER, 'yes')], movedFromMillis: null, createdByUserId: OTHER, updatedByUserId: OTHER, createdAtMicros: (NOW - HOUR) * 1000, revision: 1, mayChange: false, ...more
+	askedUserIds: [], answers: [says(OTHER, 'yes')], movedFromMillis: null, keepMillis: null, createdByUserId: OTHER, updatedByUserId: OTHER, createdAtMicros: (NOW - HOUR) * 1000, revision: 1, mayChange: false, ...more
 });
 const kinds = (before: Meeting[], after: Meeting[]) => newsFor(before, after, ME, NOW).map((news) => news.kind);
 
@@ -98,4 +98,12 @@ test('the fields of the form and a moment go both ways', () => {
 	expect(momentOf('2027-02-31', '12:00')).toBeNull();
 	expect(fieldsOf(firstGuess(NOW)).time).toBe('13:00');
 	expect(fieldsOf(firstGuess(NOW + MINUTE)).time).toBe('14:00');
+});
+
+test('how long it is kept counts from its end, and says itself like the steps of a room', () => {
+	expect(goneAt(meeting())).toBe(Infinity);
+	expect(goneAt(meeting({ keepMillis: 7 * DAY }))).toBe(NOW + 3 * HOUR + 7 * DAY);
+	for (const label of ['24h', '3d', '7d', '90d', 'forever']) expect(keepLabelOf(keepMillisOf(label))).toBe(label);
+	// A room that forgets after a day would take the notes along before anybody is back.
+	expect(['24h', '5s', '7d', '240h', '30d', 'forever', 'live', null].map(keepLike)).toEqual(['7d', '7d', '7d', '10d', '30d', 'forever', null, null]);
 });
