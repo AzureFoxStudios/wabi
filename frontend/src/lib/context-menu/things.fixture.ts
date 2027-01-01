@@ -65,7 +65,7 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 		// Home and a last view, or the map would ask for them first.
 		const { keepView } = await import('$lib/addons/server-map/map/streetMemory');
 		keepView({ latitude: 13.7563, longitude: 100.5018, zoom: 16 });
-		return { component: import('$lib/addons/server-map/map/MapVectorStage.svelte') };
+		return { component: import('$lib/addons/server-map/map/MapVectorStage.svelte'), at: ':has(.maplibregl-canvas)' };
 	},
 	place: async () => {
 		const { placeThing } = await import('$lib/addons/server-map/map/placeThing');

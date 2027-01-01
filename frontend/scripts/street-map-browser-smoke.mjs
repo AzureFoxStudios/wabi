@@ -24,8 +24,9 @@ const openMap = async (page) => {
 		(await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map');
 	});
 	const maps = page.locator('.map-host .maplibregl-canvas');
-	for (const end = Date.now() + 60_000; await maps.count() !== 1; await page.waitForTimeout(100)) assert.ok(Date.now() < end, 'one map on the screen');
-	await maps.waitFor();
+	// The panel beside the stage takes a moment to leave.
+	let still = 0;
+	for (const end = Date.now() + 60_000; still < 6; await page.waitForTimeout(100)) { still = await maps.count() === 1 ? still + 1 : 0; assert.ok(Date.now() < end, 'one map on the screen'); }
 };
 /** What the map keeps: the middle of it as it was left. */
 const kept = (page, what) => page.evaluate((what) => JSON.parse(Object.entries(localStorage).find(([key]) => key.startsWith(`wabi:map-${what}:v1:`))?.[1] ?? 'null'), what);

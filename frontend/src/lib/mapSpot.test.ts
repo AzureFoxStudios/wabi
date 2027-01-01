@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { marked } from 'marked';
 import { forumShareNavigation, readShareLink } from './forumReferences';
-import { isSpotLink, readSpot, spotLink, spotMessage } from './mapSpot';
+import { isSpotLink, readSpot, spotLink, spotMessage, spotName } from './mapSpot';
 import { extractUrls } from './components/message/messageItemUtils';
 import { planLinkEmbeds } from './components/message/linkEmbedPolicy';
 
