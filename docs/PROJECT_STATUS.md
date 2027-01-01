@@ -1,12 +1,12 @@
 # Wabi Project Status
 
-**Updated:** 2027-01-01
+**Updated:** 2027-01-02
 
 **Purpose:** what is there, what is experimental and what Wabi does not claim. For operators, contributors, reviewers and AI agents.
 
 This page wins over dated plans and old pull request texts. The source wins over this page.
 
-## In short (1 January 2027)
+## In short (2 January 2027)
 
 Wabi is in **alpha**. "Works" means built, tested and in the version that runs on the owner's server. It does not mean that people have tried it on every kind of device.
 
@@ -32,15 +32,16 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 | A second server that takes over | Not there. Backups instead |
 | Installing add-ons made by others | Not there. The server has no loader for them; add-ons that come with Wabi can be switched on |
 
-## What runs where (1 January 2027)
+## What runs where (2 January 2027)
 
-- **Live on the owner's server:** `f5319e44a`, since 1 January 2027 at 12:02 UTC. That was the head of `main` at the time.
+- **Live on the owner's server:** `14152a2ac`, since 1 January 2027 at 17:15 UTC. That was the head of `main` at the time.
 - **Downloads:** the [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) is built again after merges into `main`, which takes a while and sometimes fails. Look at the date of the file. What GitHub calls "Latest" is from January 2026. **Known trouble:** the Linux AppImage has no microphone and no sound, and ends when a video plays; take the `.deb` or the `.rpm`.
 - **Open pull requests are not in here.** What they bring gets written down after they are live.
 - **Known trouble in calls:** in calls that go over the server a weak line leaves out pictures on purpose, and the app says so. The Linux app can't record calls or voice messages, and on Linux Mint it can't share the screen. Some videos from phones play there only after installing the system's codecs. Use headphones with it, because it takes no echo out.
 - **Not checked on the live version:** a real phone, Safari, the desktop app.
-- **Before going back to an older version** read [BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md). Pictures marked as spoilers have to be unmarked first. More than 16 listed roles stop an older server from starting. A version older than `ac2ee5006` brings deleted text back into the message file, one older than `554fcebe2` makes the account `hermes-bot` again, and one older than `b89b454d2` doesn't open shared spreadsheets with the newer functions, underlines, text colors or color rules until it is updated again. One older than `0d3ac281f` (1 January 2027) doesn't open shared spreadsheets with a chart, a time, a whole column like `A:A`, merged cells or number formats from an Excel file, and no shared file whose texts are longer than it allows; they open again after the next update, and nothing in them is lost. One older than `c46a88052` doesn't start after a hard stop when somebody has shared a file of about 3.7 MB or more. From `f5319e44a` back to `2a728c081` only the program has to be swapped: no stored record changed its form. A channel set to Read only for an AI stays read only for it, and only `0851db7d9` or a newer version can lift that.
+- **Before going back to an older version** read [BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md). Pictures marked as spoilers have to be unmarked first. More than 16 listed roles stop an older server from starting. A version older than `ac2ee5006` brings deleted text back into the message file, one older than `554fcebe2` makes the account `hermes-bot` again, and one older than `b89b454d2` doesn't open shared spreadsheets with the newer functions, underlines, text colors or color rules until it is updated again. One older than `0d3ac281f` (1 January 2027) doesn't open shared spreadsheets with a chart, a time, a whole column like `A:A`, merged cells or number formats from an Excel file, and no shared file whose texts are longer than it allows; they open again after the next update, and nothing in them is lost. One older than `c46a88052` doesn't start after a hard stop when somebody has shared a file of about 3.7 MB or more. From `14152a2ac` back to `f5319e44a` or `2a728c081` only the program has to be swapped: no stored record changed its form. A channel set to Read only for an AI stays read only for it, and only `0851db7d9` or a newer version can lift that.
 - **What each update changed:** the [change notes](../changes/README.md), one folder for each update since 27 December 2026; those of the newest one can still lie in `changes/next/`. They are also in the app, under Settings › About › What's new. Older updates are in the Git history of this page.
+- **New in the night to 2 January 2027** (pull request 618): more limits for one account, so that a server stays quick for everybody on it. They cover messages, settings, keys, shared files and live connections. Nobody who only works a lot should meet one. Whoever does reads why, and the server's log says once an hour which limit it was. Not tried: many people at work on a real server with these numbers. [The numbers](SECURITY-MODEL.md#how-much-one-account-can-write-or-report).
 - **New in the evening of 1 January 2027** (pull request 611, which holds 541, 542, 546, 548, 550 to 552, 559, 562, 565, 567 to 570, 582, 583, 585 to 595, 598, 599, 601 to 605 and a few small branches):
   - **Whiteboards:** sharp at every zoom. A new line takes about a tenth of the room, and a save sends only what changed. Things can be turned, copied to another board and snapped to each other, two fingers move the board, and copy, paste and delete have buttons on a phone. Deleting a layer deletes what is on it, and undo brings it back. A backup holds its pictures and can be loaded again.
   - **Photos and films** lose the place where they were taken before they are sent. One switch in the settings turns that off. WebM, MKV and AVI films, CR3 photos and PDFs keep their place, and so does everything put into Files or Lore and whatever was sent before. [How](PRIVACY_STANCE.md).
