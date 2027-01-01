@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { computeLevel, startRecording } from './audioRecorderEngine';
+import { computeLevel, recordingEnding, startRecording } from './audioRecorderEngine';
+import { OggRecorder } from './oggRecorder';
+import { getMediaMimeType, isAudio } from './message/messageItemUtils';
 
 test('silence is an empty meter and a loud signal a full one', () => {
 	expect(computeLevel(new Uint8Array(512).fill(128))).toBe(0);
@@ -7,6 +9,15 @@ test('silence is an empty meter and a loud signal a full one', () => {
 	const quiet = computeLevel(Uint8Array.from({ length: 512 }, (_, i) => (i % 2 ? 132 : 124)));
 	expect(quiet).toBeGreaterThan(0.05);
 	expect(quiet).toBeLessThan(0.3);
+});
+
+// The Linux app has no decoder for MP4 sound: a file that only its name calls MP4 does not even begin to play there.
+test('a voice message says in its name what it is, so that the player in the chat takes it', () => {
+	const ours = new OggRecorder(null as never, 32000).mimeType;
+	for (const type of [ours, 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']) {
+		const name = `audio-1.${recordingEnding(type)}`;
+		expect([type, isAudio(name), getMediaMimeType(name)]).toEqual([type, true, type.split(';')[0]]);
+	}
 });
 
 test('stopping lets the microphone go and stops the clock before the preview', async () => {

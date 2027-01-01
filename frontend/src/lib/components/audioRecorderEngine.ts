@@ -25,6 +25,9 @@ export function soundRecorder(stream: MediaStream): SoundRecorder {
 	return mimeType ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: BITS_PER_SECOND }) : new OggRecorder(stream, BITS_PER_SECOND);
 }
 
+/** What the name of a recording ends in. The server and everybody's player go by that and not by what is in the file. */
+export const recordingEnding = (type: string): string => (type.includes('webm') ? 'weba' : type.includes('ogg') ? 'ogg' : 'm4a');
+
 export function formatTime(seconds: number): string {
 	const mins = Math.floor(seconds / 60);
 	const secs = seconds % 60;
