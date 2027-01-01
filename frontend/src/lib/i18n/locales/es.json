@@ -6466,7 +6466,8 @@
     "memory_note": "La memoria es la memoria residente del proceso del servidor, no la de todo el equipo o contenedor. La CPU, la capacidad de disco, los relés de llamadas externas y las copias de seguridad no se miden aquí.",
     "waiting": "Esperando una instantánea nueva del estado del servidor.",
     "no_measure": "Este servidor no ha proporcionado mediciones de estado. Una conexión correcta por sí sola no confirma el estado de la base de datos.",
-    "disk_full_note": "El disco del servidor está lleno. Los mensajes y los cambios no se guardan hasta que haya espacio; todavía se puede leer. Libera espacio y seguirá solo, sin reiniciar. Todo lo guardado antes está a salvo."
+    "disk_full_note": "El disco del servidor está lleno. Los mensajes y los cambios no se guardan hasta que haya espacio; todavía se puede leer. Libera espacio y seguirá solo, sin reiniciar. Todo lo guardado antes está a salvo.",
+    "older_files_note": "Puede que no haya llegado todo cuando este servidor pasó a su nueva base de datos. Por eso sus archivos antiguos se quedan en wabidb/before-sqlite hasta que los borres, y ahí sigue lo que la gente borra. Mira si faltan mensajes. El servidor dice:"
   },
   "lore_compare": {
     "label": "Comparación de versiones de la obra",
@@ -7345,7 +7346,7 @@
     "problem_rooms": "Cada canal necesita un nombre, y puede haber 12 como mucho.",
     "problem_not_owner": "Esa no es la cuenta del propietario, o la sesión ha caducado. Inicia sesión como propietario.",
     "servers_alone_text": "La guía para Docker y Linux se abre en tu navegador. Está en inglés.",
-    "problem_start": "No ha arrancado. No se ha perdido nada. Vuelve a intentarlo y, si no sirve, reinicia el ordenador.",
+    "problem_start": "No ha arrancado. Todo sigue como estaba. Vuelve a intentarlo y, si no sirve, reinicia el ordenador.",
     "code_until": "Para una sola persona, hasta el {time}.",
     "qr_alt_address": "Código QR con la dirección nueva",
     "go_in": "Abrir",
@@ -7354,6 +7355,7 @@
     "code_too_old": "Esa invitación ya ha caducado. Crea una nueva.",
     "problem_clipboard": "Wabi no puede ver lo que has copiado. Pégalo en el campo.",
     "computer_says": "Lo que dice el ordenador",
+    "older_files": "Puede que no haya llegado todo cuando tu lugar pasó a su nueva base de datos. Por eso sus archivos antiguos se quedan hasta que los borres (wabidb/before-sqlite en la carpeta de datos), y ahí sigue lo que la gente borra. Mira si faltan mensajes.",
     "help_same_wifi": "El móvil tiene que estar en la misma Wi-Fi que este ordenador. La Wi-Fi de invitados y los datos móviles no sirven.",
     "have_servers": "Ya tengo servidores",
     "make_text": "Funciona en este ordenador. Tus amigos pueden entrar desde tu Wi-Fi mientras Wabi esté en marcha aquí. Desde otra casa todavía no funciona.",
@@ -10906,7 +10908,7 @@
     "go_on_without": "Seguir sin él",
     "go_on_without_title": "¿Seguir sin este archivo?",
     "go_on_without_body": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: qué salas están cerradas o cuánto tiempo guardan los mensajes. Configúralo de nuevo antes de seguir: las salas sin un tiempo propio borran para siempre los mensajes de más de 24 horas.",
-    "go_on_without_body_encryption": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: qué chats privados están cifrados y sus claves protegidas. Cada chat privado vuelve a esperar el cifrado, y allí cada persona elige otra vez cómo enviar. Lo que se escribió cifrado solo se puede leer en los dispositivos que aún tienen las claves.",
+    "go_on_without_body_encryption": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: qué chats privados están cifrados y sus claves protegidas. Por eso todos los chats privados vuelven a esperar el cifrado. En la mayoría se activa solo, y eso no se puede deshacer. Un chat que ya estaba cifrado puede dejar de funcionar en los dispositivos que lo conocen. Las IA y los bots callan en un chat privado hasta que todas sus personas eligen mensajes legibles por el servidor. Si hay alguna copia de seguridad de este archivo, usa esa.",
     "go_on_without_body_deleted_chats": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: quién borró qué chat privado. Las personas vuelven a ver los chats privados que habían borrado, con todo lo que aún contienen.",
     "nobody_banned": "No hay nadie vetado",
     "nobody_banned_title": "¿Decir que no hay nadie vetado?",

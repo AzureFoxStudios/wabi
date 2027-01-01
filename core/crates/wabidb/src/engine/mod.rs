@@ -29,7 +29,7 @@ use crate::store::writer::{Job, Work};
 use crate::store::{self, schema, Opened, ProjectionState, Running, MAX_COMMIT_SEQ};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use tokio::sync::{oneshot, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore};
 
 /// Files in the data folder that stop all writing to this copy of the data.
@@ -112,6 +112,8 @@ pub struct WabiDbEngine {
     domain_modules: Vec<DomainModule>,
     /// Taken as long as there is a [`TemporaryCopy`].
     copies: Arc<Semaphore>,
+    /// See [`Self::older_files_stay`].
+    older_files_stay: std::sync::Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for WabiDbEngine {
@@ -210,6 +212,7 @@ impl WabiDbEngine {
             durable_fence: AtomicBool::new(durable_fence),
             domain_modules,
             copies: Arc::new(Semaphore::new(1)),
+            older_files_stay: Default::default(),
         })
     }
 
@@ -504,7 +507,37 @@ impl WabiDbEngine {
         }
         self.change_tables(move |state| state.write(|sql| import::note_day(sql, day))).await?;
         let engine = Arc::clone(self);
-        tokio::task::spawn_blocking(move || import::forget(&engine.data_dir, engine.projection_state())).await?
+        let went = tokio::task::spawn_blocking(move || import::forget(&engine.data_dir, engine.projection_state())).await??;
+        if let OlderFiles::Stay(why) = &went {
+            *self.older_files_stay.lock().unwrap_or_else(PoisonError::into_inner) = Some(why.clone());
+        }
+        Ok(went)
+    }
+
+    /// Why the files of an older version stay until somebody deletes them, as
+    /// [`Self::forget_older_files`] found: perhaps something is missing here, and they
+    /// have it.
+    pub fn older_files_stay(&self) -> Option<String> {
+        let why = self.older_files_stay.lock().unwrap_or_else(PoisonError::into_inner).clone()?;
+        import::has_kept_files(&self.data_dir).then_some(why)
+    }
+
+    /// The latest time of a change, in microseconds since 1970. It can be later than the
+    /// clock of this computer says. See [`crate::inspect::latest_change_time`].
+    pub fn latest_change_time(&self) -> Result<Option<i64>> {
+        self.projection_state().read(|sql| schema::read_about(sql, schema::LATEST_TIME))
+    }
+
+    /// Whether everybody has to be signed out, because changes were lost when the data of an
+    /// older version came over. One of them can have been a new password. It says so until
+    /// [`Self::sign_out_is_noted`].
+    pub fn must_sign_everybody_out(&self) -> Result<bool> {
+        import::must_sign_out(self.projection_state())
+    }
+
+    /// From now on something else remembers it. See [`Self::must_sign_everybody_out`].
+    pub async fn sign_out_is_noted(&self) -> Result<()> {
+        self.change_tables(|state| state.write(import::note_sign_out)).await
     }
 
     /// For small files whose content came into the database with an update: whether the

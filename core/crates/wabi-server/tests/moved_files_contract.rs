@@ -4,7 +4,7 @@
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use wabi_server::{moved_files::{self, write_old_files}, state::AppState};
+use wabi_server::{moved_files::{self, write_old_files}, seen_files::SeenFiles, state::AppState};
 use wabidb::{engine::wabi_store::WabiStore, projections::{channels::insert_raw_for_tests, server_notes as notes}};
 
 #[path = "fixtures/socket_connect.rs"]
@@ -145,13 +145,16 @@ async fn a_chat_that_the_file_should_name_waits_for_encryption() {
     assert_eq!(take_readable_text(&now, &rooms).await, [false; 3]);
 }
 
-/// When no encrypted message is stored, nothing shows that the file is missing. A server
-/// that had a version with it takes the strict side. One that never had it has readable
-/// chats, and they stay as they are.
+/// When no encrypted message is stored, nothing shows that the file is missing. Each chat
+/// that was made since new ones have a mode waits for encryption then. An older one does on a
+/// server that had a version with the file. Elsewhere it is a readable one, and stays so.
 #[tokio::test]
-async fn without_the_file_it_counts_whether_a_newer_version_ran_here() {
+async fn without_the_file_no_chat_opens_that_should_have_a_mode() {
     let s = Server::start().await;
     let rooms = without_a_mode(&s).await;
+    // It was encrypted, and its only message is gone by now.
+    let sealed = s.say(&rooms[0], s.anna, "wabi-e2ee-v1:e30").await;
+    s.state.wdb.erase_messages(&rooms[0], &[sealed], 0).await.unwrap();
     as_before(&s).await;
     FILES.iter().for_each(|name| std::fs::remove_file(s.file(name)).unwrap());
     let now = s.after_a_crash().await;
@@ -159,7 +162,13 @@ async fn without_the_file_it_counts_whether_a_newer_version_ran_here() {
     assert_eq!(take_readable_text(&now, &rooms).await, [false; 2]);
 
     std::fs::remove_file(s.file("seen_files.json")).unwrap();
-    assert_eq!(take_readable_text(&s.after_a_crash().await, &rooms).await, [true; 2]);
+    assert_eq!(take_readable_text(&s.after_a_crash().await, &rooms).await, [false, true]);
+    // A first start that is cut off leaves its own list. That says nothing about before.
+    SeenFiles::open(s.dir.path(), &s.file("blacklist"));
+    assert!(s.file("seen_files.json").is_file());
+    let now = s.after_a_crash().await;
+    assert_eq!(take_readable_text(&now, &rooms).await, [false, true]);
+    assert!(!std::fs::read_to_string(now.file("seen_files.json")).unwrap().contains("just_made"), "only until a start is done");
 }
 
 /// The files say what people delete from then on, so they do not stay for good.
@@ -174,14 +183,12 @@ async fn the_files_go_when_the_server_has_run_on_ten_different_days() {
         assert!(!forget(day, true).await, "day {day}");
     }
     assert!(!forget(10, false).await, "the older files of the database are still there");
-    // Somebody put another one there. It gets ten days too.
+    assert!(FILES.iter().all(|name| s.file(name).is_file()));
+    // Somebody put another one there. Nothing reads it, and it may be the only copy.
     std::fs::write(s.file(FILES[0]), "{}").unwrap();
-    for day in 11..20 {
-        assert!(!forget(day, true).await, "day {day}");
-        assert!(FILES.iter().all(|name| s.file(name).is_file()));
-    }
-    assert!(forget(20, true).await);
-    assert!(!FILES.iter().any(|name| s.file(name).exists()));
+    assert!(forget(11, true).await);
+    assert_eq!(FILES.map(|name| s.file(name).exists()), [true, false]);
+    std::fs::remove_file(s.file(FILES[0])).unwrap();
     let s = s.after_a_crash().await;
     assert!(!s.state.seen_files.is_waiting(), "nobody misses them");
     assert_eq!(all(&s.state), before);

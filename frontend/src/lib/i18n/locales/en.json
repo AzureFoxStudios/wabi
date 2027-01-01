@@ -6466,7 +6466,8 @@
     "memory_note": "Memory is the server process’s resident memory, not the whole computer or container. CPU, disk capacity, external call relays and backups are not measured here.",
     "waiting": "Waiting for a fresh server health snapshot.",
     "no_measure": "This server has not supplied health measurements. A successful connection alone does not confirm database health.",
-    "disk_full_note": "The server's disk is full. Messages and changes are not saved until there is room; reading still works. Make room, and it goes on by itself, without a restart. Everything saved before is safe."
+    "disk_full_note": "The server's disk is full. Messages and changes are not saved until there is room; reading still works. Make room, and it goes on by itself, without a restart. Everything saved before is safe.",
+    "older_files_note": "Maybe not everything came along when this server moved into its new database. So its old files stay in wabidb/before-sqlite until you delete them, and what people delete is still in there. Look whether messages are missing. The server says:"
   },
   "lore_compare": {
     "label": "Artwork version comparison",
@@ -7345,7 +7346,7 @@
     "problem_rooms": "A room needs a name, and there can be 12 at most.",
     "problem_not_owner": "That is not the owner's account, or the sign-in is too old. Sign in as the owner.",
     "servers_alone_text": "The guide for Docker and Linux opens in your browser. It is in English.",
-    "problem_start": "It did not start. Nothing is lost. Try again, and if that doesn't help, restart the computer.",
+    "problem_start": "It did not start. Everything is still as it was. Try again, and if that doesn't help, restart the computer.",
     "code_until": "For one person, until {time}.",
     "qr_alt_address": "QR code with the new address",
     "go_in": "Open",
@@ -7354,6 +7355,7 @@
     "code_too_old": "That invitation is too old now. Make a new one.",
     "problem_clipboard": "Wabi can't see what you copied. Paste it into the field.",
     "computer_says": "What the computer says",
+    "older_files": "Maybe not everything came along when your place moved into its new database. So its old files stay until you delete them (wabidb/before-sqlite in the data folder), and what people delete is still in there. Look whether messages are missing.",
     "help_same_wifi": "The phone has to be on the same Wi-Fi as this computer. The guest Wi-Fi and mobile data don't work.",
     "have_servers": "I already run servers",
     "make_text": "It runs on this computer. Friends on your Wi-Fi can get in while Wabi is running here. From another house it doesn't work yet.",
@@ -10906,7 +10908,7 @@
     "go_on_without": "Go on without it",
     "go_on_without_title": "Go on without this file?",
     "go_on_without_body": "Everybody can come in again. What the file held is lost: which rooms are closed, or how long rooms keep messages. Set that again before you go on: rooms without a time of their own delete messages older than 24 hours for good.",
-    "go_on_without_body_encryption": "Everybody can come in again. What the file held is lost: which private chats are encrypted, and the locked keys for them. Each private chat waits for encryption again, and people choose there once more how they send. What was written encrypted can only be read on devices that still have the keys.",
+    "go_on_without_body_encryption": "Everybody can come in again. What the file held is lost: which private chats are encrypted, and the locked keys for them. So every private chat waits for encryption again. In most of them it turns on by itself, and that can't be undone. A chat that was encrypted before can stop working on devices that know it. AIs and bots are silent in a private chat until everybody in it chooses server-readable messages. If there is any backup of this file, use that instead.",
     "go_on_without_body_deleted_chats": "Everybody can come in again. What the file held is lost: who deleted which private chat. People see the private chats again that they had deleted, with everything still in them.",
     "nobody_banned": "Nobody is banned",
     "nobody_banned_title": "Say that nobody is banned?",

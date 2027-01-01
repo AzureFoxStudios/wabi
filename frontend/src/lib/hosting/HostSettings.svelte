@@ -103,6 +103,7 @@
 
 <header><h1 tabindex="-1">{$_('host_page.settings_title')}</h1><p>{host.communityName || $_('host_page.community_on_computer')}</p></header>
 <Trouble {problem} />
+<Trouble problem={host.olderFiles ? { text: 'host_page.older_files', detail: host.olderFiles } : null} />
 {#if message}<div class="w-notice w-notice--info" role="status"><Icon name="info" /><p class="w-notice__text">{$_(message)}</p></div>{/if}
 {#if doing}<p class="community-busy" role="status"><span class="w-loadline" aria-hidden="true"></span>{$_(doing)}…{#if slow && starting}{' '}{$_('host_page.start_takes')} <button type="button" class="text-link" onclick={stopStarting}>{$_('host_page.stop')}</button>{/if}</p>{/if}
 

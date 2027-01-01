@@ -1,5 +1,7 @@
 # Wabi TUI Guide
 
+> **Written for an early version.** Sign-in and live messages are there by now. What the terminal client does today and how to start it: [its own README](../../core/crates/wabi-tui/README.md).
+
 ## What is a TUI?
 
 A **Terminal User Interface (TUI)** is like a GUI, but runs entirely in your terminal. Think of it as a text-based app with:
@@ -496,8 +498,8 @@ impl Default for Config {
 
 **Example config:**
 ```toml
-server_url = "https://www.wabi.chat"
-username = "ronin"
+server_url = "https://wabi.example"
+username = "alex"
 theme = "dark"
 ```
 
@@ -507,14 +509,14 @@ theme = "dark"
 
 ```bash
 # Build
-cd /home/operator/Desktop/Wabi/dotronin-worktree/wabi
+# in the folder of the repository
 cargo build -p wabi-tui --release
 
 # Run
 ./target/release/wabi-tui
 
 # With custom server
-./target/release/wabi-tui --server https://www.wabi.chat
+./target/release/wabi-tui --server https://wabi.example
 ```
 
 ---

@@ -255,6 +255,16 @@ fn plan(delta: &Delta, state: &ProjectionState) -> Result<Writes> {
     }
     Ok(writes)
 }
+/// Let the next change in although the one that marked this list as ready is lost: without
+/// the mark every later change is refused (`import`).
+pub(crate) fn mark_as_ready(state: &ProjectionState) -> Result<()> {
+    if state.get(INDEX, READY)?.is_some() {
+        return Ok(());
+    }
+    let mark = serde_json::to_vec(&Value::Initialized).map_err(|_| bad("recovery mark encoding failed"))?;
+    state.insert(INDEX, READY, mark)
+}
+
 pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState) -> Result<()> {
     let relevant: Vec<_> = events.iter().filter(|e| e.event_type == EVENT).collect();
     if relevant.is_empty() {

@@ -79,7 +79,8 @@ Do not measure how long a start takes that way, and never the speed.
    only what they wrote may be new. Both ways are also **stopped after each single
    move**, and both programs are started on what is there then: that is this community
    or a refusal, never an empty server. And a copy **without a file of the index** has to
-   be refused with advice that works, also after OLD was started on it.
+   be refused with advice that works, also after OLD went on with it. When the file is put
+   back after that, everything has to be there.
 5. **Restores** the backup with the commands of the runbook, read out of the runbook. Then
    the **encrypted backups**, stopped and live, and a planned move: made by one version,
    unpacked and started by the other. OLD has to refuse what NEW made.

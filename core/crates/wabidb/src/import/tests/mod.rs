@@ -22,7 +22,7 @@ use crate::store::{ON_A_NETWORK_SHARE, ROOM_FOR_PAGES};
 #[cfg(target_os = "linux")]
 use crate::tests::fake_disk::FakeDisk;
 use crate::tests::{command, config, event, open, ROOT_KEY};
-use rusqlite::types::ValueRef;
+use rusqlite::{params, types::ValueRef};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -184,7 +184,7 @@ async fn send(engine: &WabiDbEngine, id: &str) -> Result<u64> {
 fn changes(folder: &Path, wanted: impl Fn(&DurableEvent) -> bool) -> Vec<u64> {
     let mut found = Vec::new();
     let mut log = Log::open(folder, &ROOT_KEY).unwrap();
-    log.each_commit(0, |seq, events| {
+    log.each_commit(0..=u64::MAX, |seq, events| {
         found.extend(events?.iter().any(&wanted).then_some(seq));
         Ok(())
     })
@@ -215,6 +215,38 @@ fn remove_model(folder: &Path) {
 fn change_model(folder: &Path, sql: &str) {
     let model = rusqlite::Connection::open(folder.join(MODEL)).unwrap();
     model.execute_batch(sql).unwrap();
+}
+
+/// Let the saved rows of a message be the ones from when it was written.
+fn as_it_was_written(folder: &Path, id: &str) {
+    let (seq, record) = written(folder, id);
+    let (bytes, in_front) = (old_messages::encode(&record), 8 + record.channel_id.len() + 8);
+    let model = rusqlite::Connection::open(folder.join(MODEL)).unwrap();
+    model.execute("UPDATE messages SET record = ?1 WHERE message_id = ?2", params![bytes, id]).unwrap();
+    model
+        .execute(
+            "UPDATE message_versions SET record = ?1, \
+             key = CAST(substr(key, 1, ?3) || ?4 || substr(key, ?3 + 9) AS BLOB) WHERE message_id = ?2",
+            params![bytes, id, in_front as i64, seq.to_be_bytes()],
+        )
+        .unwrap();
+}
+
+/// What the log says about a message that was written, and the number of that change.
+fn written(folder: &Path, id: &str) -> (u64, OldMessage) {
+    let mut found = None;
+    let mut log = Log::open(folder, &ROOT_KEY).unwrap();
+    log.each_commit(0..=u64::MAX, |seq, events| {
+        for event in events?.iter().filter(|event| event.event_type == "message_created") {
+            let record = old_messages::created(event)?;
+            if record.message_id == id {
+                found = Some((seq, record));
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    found.unwrap()
 }
 
 /// The events of one stream of a folder.
@@ -300,6 +332,15 @@ fn forget_count(index: &Path) {
     std::fs::write(index, bytes).unwrap();
 }
 
+/// Let a file of the index say that it had this many entries.
+fn say_count(index: &Path, entries: u32) {
+    let mut bytes = std::fs::read(index).unwrap();
+    bytes[8..12].copy_from_slice(&entries.to_le_bytes());
+    let sum = crc32c::crc32c(&bytes[..12]).to_le_bytes();
+    bytes[12..16].copy_from_slice(&sum);
+    std::fs::write(index, bytes).unwrap();
+}
+
 /// Change one byte in the middle of a file.
 fn damage(file: PathBuf) {
     let mut bytes = std::fs::read(&file).unwrap();
@@ -308,41 +349,50 @@ fn damage(file: PathBuf) {
     std::fs::write(file, bytes).unwrap();
 }
 
-/// Adds one more change to the log of a folder, as the older version wrote it.
-fn add_change(folder: &Path, seq: u64, stream: &str, event_type: &str, payload: &[u8]) {
+/// Adds one more change to the log of a folder, as the older version wrote it. For each
+/// event: its stream, its type and its payload.
+fn add_change(folder: &Path, seq: u64, events: &[(&str, &str, &[u8])]) {
     use aes_gcm::aead::{Aead, KeyInit, Payload};
-    let event = serde_json::json!({ "event_type": event_type, "stream_id": stream, "payload": payload });
-    let event = serde_json::to_vec(&event).unwrap();
-    let hash = crate::stream_identity::stream_id_hash(stream);
+    let (mut places, mut hashes) = (Vec::new(), Vec::new());
+    for (stream, event_type, payload) in events {
+        let event = serde_json::json!({ "event_type": event_type, "stream_id": stream, "payload": payload });
+        let event = serde_json::to_vec(&event).unwrap();
+        let hash = crate::stream_identity::stream_id_hash(stream);
 
-    let mut record = b"WABI".to_vec();
-    record.extend([1, 0, 48, 0, 1, 0, 0, 0]);
-    record.extend(seq.to_le_bytes());
-    record.extend(hash);
-    record.extend((event.len() as u32 + 16).to_le_bytes());
-    record.extend(crc32c::crc32c(&record).to_le_bytes());
-    record.extend([0; 4]);
-    let key = [b"wabi-stream-key-v1", stream.as_bytes(), &ROOT_KEY].concat();
-    let cipher = aes_gcm::Aes256Gcm::new(blake3::hash(&key).as_bytes().into());
-    let mut nonce = [0; 12];
-    nonce[..8].copy_from_slice(&seq.to_le_bytes());
-    let locked = cipher.encrypt(&nonce.into(), Payload { msg: &event, aad: &record }).unwrap();
-    record.extend(&locked);
-    record.resize(record.len().next_multiple_of(16), 0);
-    let events = folder.join("streams/other").join(stream).join("events");
-    std::fs::create_dir_all(&events).unwrap();
-    std::fs::write(events.join("00000001.wseg"), &record).unwrap();
+        let mut record = b"WABI".to_vec();
+        record.extend([1, 0, 48, 0, 1, 0, 0, 0]);
+        record.extend(seq.to_le_bytes());
+        record.extend(hash);
+        record.extend((event.len() as u32 + 16).to_le_bytes());
+        record.extend(crc32c::crc32c(&record).to_le_bytes());
+        record.extend([0; 4]);
+        let key = [b"wabi-stream-key-v1", stream.as_bytes(), &ROOT_KEY].concat();
+        let cipher = aes_gcm::Aes256Gcm::new(blake3::hash(&key).as_bytes().into());
+        let mut nonce = [0; 12];
+        nonce[..8].copy_from_slice(&seq.to_le_bytes());
+        let locked = cipher.encrypt(&nonce.into(), Payload { msg: &event, aad: &record }).unwrap();
+        record.extend(&locked);
+        record.resize(record.len().next_multiple_of(16), 0);
+
+        let file = folder.join("streams/other").join(stream.replace(':', "%3A")).join("events/00000001.wseg");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut written = std::fs::read(&file).unwrap_or_default();
+        places.extend(hash);
+        places.push(6);
+        places.extend(1u64.to_le_bytes());
+        places.extend((written.len() as u32).to_le_bytes());
+        places.extend((record.len() as u32).to_le_bytes());
+        hashes.extend(blake3::hash(&locked).as_bytes());
+        written.extend(&record);
+        std::fs::write(file, written).unwrap();
+    }
 
     let mut entry = [seq.to_le_bytes(), 1_798_000_000_000_000i64.to_le_bytes(), 1u64.to_le_bytes()].concat();
     entry.extend([0; 16 + 16 + 1]);
-    entry.extend(1u32.to_le_bytes());
-    entry.extend(hash);
-    entry.push(6);
-    entry.extend(1u64.to_le_bytes());
-    entry.extend(0u32.to_le_bytes());
-    entry.extend((record.len() as u32).to_le_bytes());
-    entry.extend(1u32.to_le_bytes());
-    entry.extend(blake3::hash(&locked).as_bytes());
+    for part in [places, hashes] {
+        entry.extend((events.len() as u32).to_le_bytes());
+        entry.extend(part);
+    }
     let mut index = [0; 12].to_vec();
     index.extend(crc32c::crc32c(&index).to_le_bytes());
     index.extend((entry.len() as u32).to_le_bytes());
@@ -351,6 +401,22 @@ fn add_change(folder: &Path, seq: u64, stream: &str, event_type: &str, payload: 
     let indexes = folder.join("global/commit-index");
     let number = std::fs::read_dir(&indexes).unwrap().count();
     std::fs::write(indexes.join(format!("{number:08}.widx")), index).unwrap();
+}
+
+/// Let the saved tables say that they end with this change.
+fn saved_with(folder: &Path, seq: u64) {
+    change_model(folder, &format!("UPDATE applied_commit_seq SET seq = {seq}"));
+    change_snapshot(folder, |json| json["watermark"] = seq.into());
+}
+
+/// A message in `ch_general`, as older versions wrote it.
+fn old_message(id: &str) -> Vec<u8> {
+    old_messages::encode(&crate::projections::message_lookup::tests::record("ch_general", id).into())
+}
+
+/// Adds a message that is only in the log.
+fn add_message(folder: &Path, seq: u64) {
+    add_change(folder, seq, &[("ch_general", "message_created", &old_message(&format!("number {seq}")))]);
 }
 
 type Change = fn(&Path);
@@ -373,7 +439,7 @@ async fn a_shared_file_too_large_for_the_older_version_comes_along() {
         "value": { "checkpoint": "w".repeat(4_300_000) },
     });
     let payload = serde_json::to_vec(&file).unwrap();
-    add_change(folder.path(), WRITTEN + 1, "workspace-large", workspace::EVENT, &payload);
+    add_change(folder.path(), WRITTEN + 1, &[("workspace-large", workspace::EVENT, &payload)]);
     let record = std::fs::metadata(segment(folder.path(), "workspace-large")).unwrap().len();
     assert!(record > 16 << 20, "{record} bytes are not above the old limit");
 
@@ -517,7 +583,7 @@ async fn saved_tables_without_their_log_come_over_with_a_word() {
 async fn a_new_server_with_the_same_changes_has_the_same_rows() {
     let mut log = Log::open(&fixture("before_sqlite/stopped"), &ROOT_KEY).unwrap();
     let mut commits = Vec::new();
-    log.each_commit(0, |_, events| Ok(commits.push(events?))).unwrap();
+    log.each_commit(0..=u64::MAX, |_, events| Ok(commits.push(events?))).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
     for events in commits {
@@ -1755,6 +1821,46 @@ async fn what_the_saved_tables_have_does_not_need_the_log() {
     }
 }
 
+/// A power cut leaves the saved rooms newer than the other tables. A room that was made and
+/// deleted in between is in none of them, and that is no reason to refuse the folder.
+#[tokio::test]
+async fn a_room_made_and_deleted_shortly_before_a_power_cut_is_no_fault() {
+    let (made, gone) = (WRITTEN + 1, WRITTEN + 2);
+    let room = format!("ch_{made:x}");
+    let bytes = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+    let channel = bytes(serde_json::json!({
+        "channel_id": "", "name": "for a moment", "channel_kind": "Text", "owner_user_id": 7,
+        "created_at_micros": 1, "is_active": true,
+    }));
+    let place = bytes(serde_json::json!({ "schemaVersion": 1, "ownerNodeId": "site-a", "replicaNodeIds": [] }));
+    let deleted = bytes(serde_json::json!({ "channel_id": room }));
+    let what_happened = |folder: &Path| {
+        let placed = (room_placement::INIT_STREAM, room_placement::INIT_EVENT, &*place);
+        add_change(folder, made, &[("channels", "channel_created", &channel), placed]);
+        add_change(folder, gone, &[("channels", "channel_deleted", &deleted)]);
+    };
+    // Everything from the log, and with saved rooms that are newer than the other tables.
+    let (log_alone, newer_rooms) = (old("cut_off"), old("cut_off"));
+    without_saved_tables(log_alone.path());
+    remove_model(newer_rooms.path());
+    std::fs::copy(fixture("before_sqlite/stopped").join(MODEL), newer_rooms.path().join(MODEL)).unwrap();
+    change_model(newer_rooms.path(), &format!("UPDATE applied_commit_seq SET seq = {gone}"));
+    for (what, folder) in [("the log alone", log_alone), ("newer rooms", newer_rooms)] {
+        what_happened(folder.path());
+        let engine = match WabiDbEngine::open(config(folder.path())).await {
+            Ok(engine) => Arc::new(engine),
+            Err(error) => panic!("{what}: {error}"),
+        };
+        let mut found = rows(engine.projection_state());
+        let stood = format!("{} {} ", room_placement::INDEX, hex::encode(&room));
+        assert!(found.iter().any(|row| row.starts_with(&stood)), "{what}: the older version keeps this row too");
+        found.retain(|row| !row.starts_with(&stood));
+        assert_same(&found, &expected(), what);
+        assert_eq!(engine.applied_commit_seq(), gone);
+        assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{what}");
+    }
+}
+
 /// An operator without any other copy gets everything that can be read, and is told what was
 /// left out as long as the older files are there, which is for good.
 #[tokio::test]
@@ -1856,6 +1962,553 @@ async fn who_has_no_other_copy_gets_what_can_be_read() {
         }
         assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{what}: no number is used twice");
     }
+}
+
+/// The number in a saved file can be wrong. Then the log is whole, mostly, and everything
+/// comes from there. The older files stay.
+#[tokio::test]
+async fn saved_tables_without_what_they_say_are_not_used() {
+    let cases: [(&str, &str, Change, &str); 10] = [
+        (
+            "cut_off",
+            "a message is missing",
+            |folder| {
+                let there = "WHERE message_id = 'm-edited'";
+                change_model(folder, &format!("DELETE FROM messages {there}; DELETE FROM message_versions {there}"));
+            },
+            "change 14 (message_created)",
+        ),
+        (
+            "cut_off",
+            "a message that was deleted is there again",
+            |folder| as_it_was_written(folder, "m-deleted"),
+            "change 38 (message_deleted)",
+        ),
+        (
+            "cut_off",
+            "the two rows of a message do not say the same",
+            |folder| {
+                let other = "SELECT record FROM messages WHERE message_id = 'm-deleted'";
+                change_model(folder, &format!("UPDATE messages SET record = ({other}) WHERE message_id = 'm-edited'"));
+            },
+            "change 14 (message_created)",
+        ),
+        (
+            "stopped",
+            "a message from before everything in its room was deleted is there again",
+            |folder| as_it_was_written(folder, "m-cleared-1"),
+            "change 53 (channel_messages_cleared)",
+        ),
+        (
+            "cut_off",
+            "a room is missing",
+            |folder| change_model(folder, "DELETE FROM channels WHERE key = CAST('ch_2' AS BLOB)"),
+            "change 2 (channel_created)",
+        ),
+        (
+            "cut_off",
+            "a room is missing, and the other tables are",
+            |folder| {
+                std::fs::remove_file(folder.join(SNAPSHOT)).unwrap();
+                change_model(folder, "DELETE FROM channels WHERE key = CAST('ch_2' AS BLOB)");
+            },
+            "change 2 (channel_created)",
+        ),
+        (
+            "cut_off",
+            "somebody who left a room is in it",
+            |folder| {
+                let eleven = "x'0b00000000000000' WHERE key = CAST('ch_general' AS BLOB)";
+                change_model(folder, &format!("UPDATE channel_membership_versions SET record = {eleven}"));
+            },
+            "change 51 (channel_member_removed)",
+        ),
+        (
+            "cut_off",
+            "nothing says which change the list of a room is from",
+            |folder| change_model(folder, "DELETE FROM channel_membership_versions WHERE key = CAST('ch_general' AS BLOB)"),
+            "change 11 (channel_members_changed)",
+        ),
+        (
+            "stopped",
+            "an account is missing",
+            |folder| {
+                change_snapshot(folder, |json| {
+                    let gone = hex::encode(users::encode_key(8));
+                    rows_of(json, "users").retain(|row| row["key"] != *gone);
+                });
+            },
+            "change 8 (user_registered)",
+        ),
+        (
+            "stopped",
+            "an account has an earlier password",
+            |folder| {
+                change_snapshot(folder, |json| {
+                    let row = &mut rows_of(json, "users")[1]["value"];
+                    let earlier = row.as_str().unwrap().replace(&hex::encode("aGFzaA"), &hex::encode("b3RoZX"));
+                    assert_ne!(*row, *earlier);
+                    *row = earlier.into();
+                });
+            },
+            "change 8 (user_registered)",
+        ),
+    ];
+    for (folder, what, change, says) in cases {
+        let dir = old(folder);
+        change(dir.path());
+        let engine = match WabiDbEngine::open(config(dir.path())).await {
+            Ok(engine) => Arc::new(engine),
+            Err(error) => panic!("{what}: {error}"),
+        };
+        assert_same(&rows(engine.projection_state()), &expected(), what);
+        assert!(!engine.must_sign_everybody_out().unwrap(), "{what}");
+        let told = why(forget(&engine).await.unwrap());
+        assert!(told.contains(&format!("{says} is not in the saved tables")), "{what}: {told}");
+        assert!(told.contains("Everything came from the log"), "{what}: {told}");
+    }
+}
+
+/// Somebody deleted an account, and something that was still under way wrote to it. Then it is
+/// there again, without its password.
+#[tokio::test]
+async fn an_account_that_came_back_without_a_password_is_no_fault() {
+    let dir = old("stopped");
+    let deleted = crate::projections::user_deletion::encode_payload(&crate::domain::UserDeleted { user_id: 8 });
+    add_change(dir.path(), 64, &[("users", "user_deleted", &deleted)]);
+    let late = crate::tests::golden_records::user();
+    let late = users::encode_record(&users::UserRecord { user_id: 8, password_hash: String::new(), ..late });
+    add_change(dir.path(), 65, &[("user:8", "user_updated", &late)]);
+    saved_with(dir.path(), 65);
+    change_snapshot(dir.path(), |json| rows_of(json, "users")[1]["value"] = hex::encode(&late).into());
+    let engine = Arc::new(open(dir.path()).await);
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+}
+
+/// The older version had lost the newest files of its index, and went on with the same number
+/// for the next one: nothing is missing in their names.
+#[tokio::test]
+async fn what_the_older_version_went_on_without_is_told() {
+    // More changes than a power cut can hide, and none of them is in the tables.
+    let dir = old("stopped");
+    for seq in 64..=96 {
+        add_message(dir.path(), seq);
+    }
+    (4..=36).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+    add_change(dir.path(), 97, &[("tally.a", "tally.added", br#""a=1""#)]);
+    assert!(index(dir.path(), 4).is_file());
+    saved_with(dir.path(), 97);
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "the tables as they were");
+    assert!(engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("change 64 (message_created) is in the log (streams), but neither in its index nor"), "{told}");
+    assert!(told.contains("does not name 33 change(s) from 64 to 96"), "{told}");
+
+    // The tables have all of them.
+    let dir = old("stopped");
+    (1..=3).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+    add_change(dir.path(), 64, &[("tally.a", "tally.added", br#""a=1""#)]);
+    saved_with(dir.path(), 64);
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "nothing is missing");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    assert_eq!(engine.older_files_stay(), None, "nobody has looked yet");
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("does not name") && !told.contains("is in the log (streams)"), "{told}");
+    assert_eq!(engine.older_files_stay().as_ref(), Some(&told));
+    std::fs::remove_dir_all(dir.path().join(KEPT)).unwrap();
+    assert_eq!(engine.older_files_stay(), None, "somebody deleted them");
+}
+
+/// The same for what is no message: a password, an account, a room, and an order to empty one.
+#[tokio::test]
+async fn everything_that_can_be_asked_is_told_when_it_was_lost() {
+    type Written<'a> = (&'a str, &'a str, Vec<u8>);
+    let bytes = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+    let account = |user_id, password_hash: String| {
+        let user = crate::tests::golden_records::user();
+        users::encode_record(&users::UserRecord { user_id, password_hash, ..user })
+    };
+    let (new_password, same_password) = (account(8, "new".into()), crate::tests::golden_records::user().password_hash);
+    let gone = crate::projections::user_deletion::encode_payload(&crate::domain::UserDeleted { user_id: 64 });
+    let room = serde_json::json!({
+        "channel_id": "", "name": "lost", "channel_kind": "Text", "owner_user_id": 7, "created_at_micros": 1, "is_active": true,
+    });
+    let emptied = serde_json::json!({ "channelId": "ch_general", "clearedAtMicros": 1 });
+    // What is lost, and a later change which makes it right that the tables do not have it.
+    let cases: [(Written, Option<Written>); 4] = [
+        (("user:8", "user_updated", new_password), Some(("user:8", "user_updated", account(8, same_password)))),
+        (("users", "user_registered", account(0, "new".into())), Some(("users", "user_deleted", gone))),
+        (
+            ("channels", "channel_created", bytes(room)),
+            Some(("channels", "channel_deleted", bytes(serde_json::json!({ "channel_id": "ch_40" })))),
+        ),
+        (("ch_general", "channel_messages_cleared", bytes(emptied)), None),
+    ];
+    for (lost, later) in &cases {
+        // How many changes without a name come after it, and which one is the later change. The
+        // last 32 can be the ones of a power cut: those are no loss, but they can explain one.
+        for (more, place) in [(32, None), (0, None), (32, Some(96)), (32, Some(97))] {
+            if place.is_some() && later.is_none() {
+                continue;
+            }
+            let (what, dir, next) = (format!("{}, {more} more, {place:?}", lost.1), old("stopped"), 65 + more);
+            for seq in 64..=next {
+                if seq == next {
+                    (4..=4 + more as u32).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+                }
+                let change = if seq == 64 { Some(lost) } else { later.as_ref().filter(|_| place == Some(seq)) };
+                match change {
+                    Some((stream, event_type, payload)) => add_change(dir.path(), seq, &[(stream, event_type, payload)]),
+                    None if seq == next => add_change(dir.path(), seq, &[("tally.a", "tally.added", br#""a=1""#)]),
+                    None => add_message(dir.path(), seq),
+                }
+            }
+            saved_with(dir.path(), next);
+            let engine = Arc::new(open(dir.path()).await);
+            assert_same(&rows(engine.projection_state()), &expected(), &what);
+            let is_lost = more > 0 && place.is_none();
+            assert_eq!(engine.must_sign_everybody_out().unwrap(), is_lost, "{what}");
+            let told = why(forget(&engine).await.unwrap());
+            let says = format!("change 64 ({}) is in the log (streams), but neither in its index nor", lost.1);
+            assert_eq!(told.contains(&says), is_lost, "{what}: {told}");
+            assert!(told.contains("does not name"), "{what}: {told}");
+        }
+    }
+}
+
+/// Where a file of the index is gone, all of its changes were confirmed, the last ones too.
+/// So it is when the number behind them was given to a change that failed.
+#[tokio::test]
+async fn the_last_changes_of_a_lost_file_count_too() {
+    let dir = old("stopped");
+    let last = changes(dir.path(), |event| {
+        event.event_type == "message_created"
+            && old_messages::decode(&event.payload).is_ok_and(|message| message.message_id == "m-last")
+    })[0];
+    assert!(last > WRITTEN - 32);
+    add_change(dir.path(), WRITTEN + 2, &[("tally.a", "tally.added", br#""a=1""#)]);
+    (0..=3).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+    for table in ["messages", "message_versions"] {
+        change_model(dir.path(), &format!("DELETE FROM {table} WHERE message_id = 'm-last'"));
+    }
+    saved_with(dir.path(), WRITTEN + 2);
+    let engine = Arc::new(open(dir.path()).await);
+    assert!(engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains(&format!("change {last} (message_created) is in the log (streams), but neither")), "{told}");
+}
+
+/// A power cut left a change that nobody got an answer to. That is no loss, also when
+/// everything has to come from the log.
+#[tokio::test]
+async fn a_change_that_was_never_confirmed_does_not_make_the_log_doubtful() {
+    let dir = old("stopped");
+    add_message(dir.path(), 64);
+    std::fs::remove_file(index(dir.path(), 4)).unwrap();
+    add_change(dir.path(), 65, &[("tally.a", "tally.added", br#""a=1""#)]);
+    saved_with(dir.path(), 65);
+    change_model(dir.path(), "DELETE FROM channels WHERE key = CAST('ch_2' AS BLOB)");
+    change_model(dir.path(), "DELETE FROM messages WHERE message_id = 'm-edited'");
+    change_model(dir.path(), "DELETE FROM message_versions WHERE message_id = 'm-edited'");
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "from the log");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("Everything came from the log") && !told.contains("So changes are missing"), "{told}");
+}
+
+/// When the log does not have everything either, somebody has to decide. Then everything
+/// comes from the side with more messages.
+#[tokio::test]
+async fn nobody_has_everything() {
+    let messages = |engine: &WabiDbEngine| of_tables(&rows(engine.projection_state()), |table| table == "messages").len();
+    let all = of_tables(&expected(), |table| table == "messages").len();
+    let cases: [(&str, Change, &str, &str); 3] = [
+        (
+            "a message is missing in the tables, and a file of the index is empty",
+            |folder| {
+                let there = "WHERE message_id = 'm-edited'";
+                change_model(folder, &format!("DELETE FROM messages {there}; DELETE FROM message_versions {there}"));
+                std::fs::write(index(folder, 1), "").unwrap();
+            },
+            "change 14 (message_created) is not in the saved tables",
+            "Everything came from the log, which has more messages",
+        ),
+        (
+            "a message is missing in the tables, and a file of the index",
+            |folder| {
+                let there = "WHERE message_id = 'm-edited'";
+                change_model(folder, &format!("DELETE FROM messages {there}; DELETE FROM message_versions {there}"));
+                std::fs::remove_file(index(folder, 1)).unwrap();
+            },
+            "change 14 (message_created) is not in the saved tables",
+            "Everything came from the log, which has more messages",
+        ),
+        (
+            "the log has lost its beginning, and a message that was deleted is there again",
+            |folder| {
+                as_it_was_written(folder, "m-cleared-1");
+                std::fs::remove_file(index(folder, 0)).unwrap();
+            },
+            "change 53 (channel_messages_cleared) is not in the saved tables",
+            "They were used as they are, because they have more messages",
+        ),
+    ];
+    for (what, change, says, came_from) in cases {
+        let dir = old("stopped");
+        change(dir.path());
+        let before = files(dir.path());
+        let refused = WabiDbEngine::open(config(dir.path())).await.expect_err(what).to_string();
+        assert!(refused.contains(says) && refused.contains("The log does not have everything either"), "{what}: {refused}");
+        assert!(refused.contains("Do not go back to the older version"), "{what}: {refused}");
+        assert_eq!(files(dir.path()), before, "{what}");
+
+        let engine = Arc::new(open_with_less(dir.path()).await.unwrap());
+        assert_eq!(messages(&engine), all, "{what}");
+        assert!(engine.must_sign_everybody_out().unwrap(), "{what}");
+        let told = why(forget(&engine).await.unwrap());
+        assert!(told.contains(says) && told.contains(came_from), "{what}: {told}");
+    }
+}
+
+/// The older version reads the index up to the first file that is missing, and says nothing.
+/// Its next change gets a number above all the others, and it saves its tables with that
+/// one. What came after the hole is not in them.
+#[tokio::test]
+async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
+    let later = WRITTEN + 1;
+    let change = |folder: &Path| add_message(folder, later);
+    let log_alone = |missing: Option<u32>| {
+        let dir = old("cut_off");
+        without_saved_tables(dir.path());
+        change(dir.path());
+        if let Some(number) = missing {
+            std::fs::remove_file(index(dir.path(), number)).unwrap();
+        }
+        dir
+    };
+    let dir = old("cut_off");
+    change(dir.path());
+    saved_with(dir.path(), later);
+
+    // Somebody found the missing file and put it back.
+    let found = tempfile::tempdir().unwrap();
+    copy(dir.path(), found.path());
+    let engine = Arc::new(open(found.path()).await);
+    let whole = log_alone(None);
+    let whole = rows(open(whole.path()).await.projection_state());
+    assert_same(&rows(engine.projection_state()), &whole, "the index is whole again");
+    assert!(why(forget(&engine).await.unwrap()).contains("is not in the saved tables"));
+
+    // And without it.
+    std::fs::remove_file(index(dir.path(), 1)).unwrap();
+    let refused = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+    assert!(refused.contains("is not in the saved tables") && refused.contains("00000001.widx is missing"), "{refused}");
+    let engine = open_with_less(dir.path()).await.unwrap();
+    let readable = log_alone(Some(1));
+    let readable = rows(open_with_less(readable.path()).await.unwrap().projection_state());
+    assert!(readable.iter().any(|row| row.contains(&hex::encode("number 64"))));
+    assert_same(&rows(engine.projection_state()), &readable, "everything that can be read");
+}
+
+/// A room that is not in the tables can have been deleted by a change that is missing.
+#[tokio::test]
+async fn a_room_whose_deletion_is_missing_is_no_fault() {
+    let dir = old("stopped");
+    change_model(dir.path(), "DELETE FROM channels WHERE key = CAST('ch_2' AS BLOB)");
+    std::fs::remove_file(index(dir.path(), 1)).unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    let mut expected = expected();
+    expected.retain(|row| !row.starts_with(&format!("channels {} ", hex::encode("ch_2"))));
+    assert_same(&rows(engine.projection_state()), &expected, "without the room");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("00000001.widx is missing"), "{told}");
+    assert!(told.contains("change 2 (channel_created) is not in the saved tables (projections), and one that is missing"), "{told}");
+}
+
+/// The tables have every change that the index names, and there were more.
+#[tokio::test]
+async fn changes_after_the_saved_tables_are_missed_also_when_nothing_else_is() {
+    let cases: [(&str, Change, &str); 2] = [
+        (
+            "more changes than a power cut can hide have events, and no place in the index",
+            |folder| {
+                let changes = WRITTEN + 1..=WRITTEN + MOST_AT_ONCE + 1;
+                let files = changes.clone().zip(4..).map(|(seq, file)| {
+                    add_change(folder, seq, &[("tally.a", "tally.added", br#""a=1""#)]);
+                    index(folder, file)
+                });
+                files.collect::<Vec<_>>().into_iter().for_each(|file| std::fs::remove_file(file).unwrap());
+            },
+            "does not name 33 change(s) from 64 to 96",
+        ),
+        (
+            "the last file of the index had more entries",
+            |folder| say_count(&index(folder, 3), 14),
+            "00000003.widx had 14 entries and has 12",
+        ),
+    ];
+    for (what, change, says) in cases {
+        let dir = old("stopped");
+        change(dir.path());
+        let refused = WabiDbEngine::open(config(dir.path())).await.expect_err(what).to_string();
+        assert!(refused.contains(says), "{what}: {refused}");
+        let engine = Arc::new(open_with_less(dir.path()).await.unwrap());
+        assert_same(&rows(engine.projection_state()), &expected(), what);
+        assert!(engine.must_sign_everybody_out().unwrap(), "{what}");
+        assert!(why(forget(&engine).await.unwrap()).contains(says), "{what}");
+    }
+}
+
+/// Until 28 December 2026 the saved messages kept what was edited out or deleted. They come
+/// over without it, also when the log could not give them any more.
+#[tokio::test]
+async fn saved_messages_of_earlier_versions_come_over_without_what_was_deleted() {
+    for generation in [4, 5] {
+        let dir = old("stopped");
+        let model = rusqlite::Connection::open(dir.path().join(MODEL)).unwrap();
+        for id in ["m-edited", "m-deleted"] {
+            let (seq, mut record) = written(dir.path(), id);
+            let in_front = (8 + record.channel_id.len() + 8) as i64;
+            model
+                .execute(
+                    "INSERT INTO message_versions SELECT CAST(substr(key, 1, ?1) || ?2 || substr(key, ?1 + 9) AS BLOB), \
+                     channel_id, message_id, ?3 FROM message_versions WHERE message_id = ?4",
+                    params![in_front, seq.to_be_bytes(), old_messages::encode(&record), id],
+                )
+                .unwrap();
+            if id == "m-deleted" {
+                // What it said was kept with the mark that it is deleted.
+                let now = "SELECT record FROM messages WHERE message_id = ?1";
+                let now: Vec<u8> = model.query_row(now, [id], |row| row.get(0)).unwrap();
+                record.is_deleted = true;
+                record.edited_at_micros = old_messages::decode(&now).unwrap().edited_at_micros;
+                for table in ["messages", "message_versions"] {
+                    let sql = format!("UPDATE {table} SET record = ?1 WHERE record = ?2");
+                    let changed = model.execute(&sql, params![old_messages::encode(&record), now]).unwrap();
+                    assert_eq!(changed, 1, "{table}");
+                }
+            }
+        }
+        model.execute("UPDATE read_model_meta SET generation = ?1", [generation]).unwrap();
+        drop(model);
+        std::fs::remove_file(index(dir.path(), 1)).unwrap();
+        let engine = Arc::new(open(dir.path()).await);
+        assert_same(&rows(engine.projection_state()), &expected(), &format!("generation {generation}"));
+        assert!(why(forget(&engine).await.unwrap()).contains("00000001.widx is missing"));
+    }
+    // Rows of a version before those are not copied.
+    let dir = old("stopped");
+    change_model(dir.path(), "UPDATE read_model_meta SET generation = 3");
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "from the log");
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+}
+
+/// A place that the disk cannot read counts as damage: it matters only when something from
+/// there is needed, and who has no other copy gets the rest.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_bad_place_on_the_disk_is_damage() {
+    // Reading it fails as a bad place does, with "Input/output error".
+    fn unreadable(file: PathBuf) {
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink("/proc/self/mem", file).unwrap();
+    }
+    let dir = old("stopped");
+    unreadable(index(dir.path(), 0));
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "nothing from there is needed");
+    assert!(why(forget(&engine).await.unwrap()).contains("the disk cannot read all of global/commit-index/00000000.widx"));
+
+    let dir = old("stopped");
+    unreadable(segment(dir.path(), "ch_general"));
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "no event is needed");
+
+    let dir = old("cut_off");
+    unreadable(segment(dir.path(), "ch_general"));
+    let refused = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+    assert!(refused.contains("the disk cannot read a part of it"), "{refused}");
+    let engine = Arc::new(open_with_less(dir.path()).await.unwrap());
+    assert!(why(forget(&engine).await.unwrap()).contains("cannot be read"));
+
+    let dir = old("cut_off");
+    unreadable(dir.path().join(SNAPSHOT));
+    let refused = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+    assert!(refused.contains("the disk cannot read a part of it") && refused.contains("move this file away"), "{refused}");
+}
+
+/// Later changes build on lost ones. What can stand without them comes over, and nothing is
+/// made up.
+#[tokio::test]
+async fn later_changes_do_without_the_lost_ones() {
+    let bytes = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+    let list = |migration: bool, operations: serde_json::Value| {
+        bytes(serde_json::json!({ "schemaVersion": 1, "migration": migration, "operations": operations }))
+    };
+    let ready = list(true, serde_json::json!([{ "operation": "initialize" }]));
+    let signed_out = list(false, serde_json::json!([{ "operation": "globalFloor", "epoch": 5 }]));
+    let digest = "ab".repeat(32);
+    let code = list(false, serde_json::json!([{ "operation": "issue", "digest": digest, "userId": 7 }]));
+    let (mut nobody, room) = (None, "ch_lost");
+    let mut log = Log::open(&fixture("before_sqlite/stopped"), &ROOT_KEY).unwrap();
+    log.each_commit(7..=7, |_, events| Ok(nobody = users::decode_record(&events?[0].payload).ok())).unwrap();
+    let nobody = users::UserRecord { user_id: 999, ..nobody.unwrap() };
+    let message = old_message("the last one");
+
+    let dir = old("cut_off");
+    without_saved_tables(dir.path());
+    let changes: [(&str, &str, Vec<u8>); 7] = [
+        (auth_revocations::STREAM, auth_revocations::EVENT, ready.clone()),
+        (auth_revocations::STREAM, auth_revocations::EVENT, signed_out),
+        (recovery_codes::STREAM, recovery_codes::EVENT, ready),
+        (recovery_codes::STREAM, recovery_codes::EVENT, code),
+        ("users", "user_updated", users::encode_record(&nobody)),
+        ("channels", "channel_updated", bytes(serde_json::json!({ "channel_id": room, "name": "a name" }))),
+        ("ch_general", "message_created", message),
+    ];
+    for ((stream, event_type, payload), seq) in changes.iter().zip(WRITTEN + 1..) {
+        add_change(dir.path(), seq, &[(stream, event_type, payload)]);
+    }
+    // Both lists lose the change that said they are ready.
+    for file in [4, 6] {
+        std::fs::remove_file(index(dir.path(), file)).unwrap();
+    }
+    WabiDbEngine::open(config(dir.path())).await.unwrap_err();
+    let engine = Arc::new(open_with_less(dir.path()).await.unwrap());
+    let state = engine.projection_state();
+    let global = state.get(auth_revocations::INDEX, b"global").unwrap().expect("the sign-out came over");
+    assert!(String::from_utf8(global).unwrap().contains('5'));
+    assert!(state.get(recovery_codes::INDEX, &recovery_codes::code_key(&digest)).unwrap().is_some());
+    assert!(state.get("users", &users::encode_key(999)).unwrap().is_none(), "an account without a name or a password");
+    assert!(channels::ChannelProjection::stored_record(state, room).unwrap().is_none(), "a room made of a new name");
+    assert!(MessagesProjection::get_message(state, "ch_general", "the last one").unwrap().is_some());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.starts_with("perhaps not everything arrived from them: 2 change(s) from 68 to 69 cannot be read"), "{told}");
+
+    // It is asked until somebody has done it.
+    assert!(engine.must_sign_everybody_out().unwrap());
+    drop(engine);
+    let engine = open(dir.path()).await;
+    assert!(engine.must_sign_everybody_out().unwrap());
+    engine.sign_out_is_noted().await.unwrap();
+    assert!(!engine.must_sign_everybody_out().unwrap());
+}
+
+/// An owner who cannot sign in is as good as none.
+#[tokio::test]
+async fn the_account_of_the_owner_has_to_arrive() {
+    let dir = old("cut_off");
+    without_saved_tables(dir.path());
+    std::fs::remove_file(segment(dir.path(), "users")).unwrap();
+    let before = files(dir.path());
+    let told = open_with_less(dir.path()).await.unwrap_err().to_string();
+    assert!(told.contains("the account of the owner is not in what is there"), "{told}");
+    assert_eq!(files(dir.path()), before);
 }
 
 /// With a wrong key nothing of the log can be read. Who says yes to both gets the saved

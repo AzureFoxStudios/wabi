@@ -763,8 +763,10 @@ async fn a_list_of_times_put_back_while_the_server_runs_is_read_at_the_next_star
 async fn a_list_of_times_that_was_taken_over_is_only_missed_when_the_database_does_not_have_it() {
     let s = Server::start().await;
     let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
-    times_in_the_file(&s, &json!({"channels": {&room: "forever"}}).to_string()).await;
+    let file = json!({"channels": {&room: "forever"}}).to_string();
+    times_in_the_file(&s, &file).await;
     let s = s.after_a_crash().await;
+    assert!(s.state.seen_files.was_read(TIMES));
     std::fs::remove_file(s.file(TIMES)).unwrap();
     let s = s.after_a_crash().await;
     assert!(s.get("/channels", s.anna).await.0.is_success());
@@ -777,7 +779,14 @@ async fn a_list_of_times_that_was_taken_over_is_only_missed_when_the_database_do
     assert!(!s.get("/channels", s.anna).await.0.is_success());
     assert_eq!(s.get("/admin/server-rules", s.owner).await.1["startAgainFiles"], json!([TIMES]));
     assert_eq!(confirmed(&s, AGAIN, json!({"file": TIMES})).await.0, StatusCode::OK);
-    assert!(s.after_a_crash().await.get("/channels", s.anna).await.0.is_success(), "said once");
+    let s = s.after_a_crash().await;
+    assert!(s.get("/channels", s.anna).await.0.is_success(), "said once");
+
+    // The file turns up after that, which is too late: nothing of it is in the database.
+    std::fs::write(s.file(TIMES), file).unwrap();
+    let s = s.after_a_crash().await;
+    assert_ne!(s.state.wdb.keep_times(&room).unwrap().label(), "forever");
+    assert!(!s.state.seen_files.was_read(TIMES));
 }
 
 /// Two more files went the same way. The versions before do not wait for them, and with such
@@ -799,12 +808,11 @@ async fn the_other_files_that_moved_are_waited_for_by_this_version_only() {
         let nobody_comes_in = async |s: &Server| !s.get("/channels", s.anna).await.0.is_success();
         assert!(nobody_comes_in(&s).await, "{name}");
         assert_eq!(s.get("/admin/server-rules", s.owner).await.1["startAgainFiles"], json!([name]));
-        let folder = tempfile::tempdir().unwrap();
-        assert!(wabi_server::seen_files::write_for_older(s.dir.path(), folder.path()).unwrap());
-        assert!(!std::fs::read_to_string(folder.path().join("seen_files.json")).unwrap().contains(name));
+        let list: Value = serde_json::from_slice(&std::fs::read(s.file("seen_files.json")).unwrap()).unwrap();
+        assert_eq!((&list["waiting"], &list["also_waiting"]), (&json!({}), &json!({name: false})), "{list}");
 
-        // Somebody went back without that list, and the older version wrote a new file.
-        std::fs::write(s.file("seen_files.json"), json!({"waiting": {name: true}}).to_string()).unwrap();
+        // The owner wanted to go on, and that could not be saved. There is a new file by now.
+        std::fs::write(s.file("seen_files.json"), json!({"also_waiting": {name: true}}).to_string()).unwrap();
         let s = s.after_a_crash().await;
         std::fs::write(s.file(name), &text[..text.len() / 2]).unwrap();
         let (status, told) = confirmed(&s, AGAIN, json!({"file": name})).await;

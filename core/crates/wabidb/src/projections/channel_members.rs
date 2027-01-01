@@ -188,6 +188,15 @@ impl ChannelMembersProjection {
     }
 }
 
+/// The channel whose members an event changes.
+pub(crate) fn channel_of(event: &DurableEvent) -> Result<String> {
+    if event.event_type == "channel_members_changed" {
+        ChannelMembersChanged::decode(&event.payload).map(|change| change.channel_id)
+    } else {
+        decode_record(&event.payload).map(|record| record.channel_id)
+    }
+}
+
 /// The `user_deleted` cascade: remove every membership of `user_id`, and set
 /// the revision of each channel a row was removed from to `commit_seq`, as a
 /// membership event does (consumers compare it to notice that membership

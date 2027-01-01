@@ -167,7 +167,8 @@ fn blank_channel(channel_id: &str) -> Channel {
 }
 
 impl ChannelProjection {
-    fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// The channel that a `channel_created` event stores.
+    pub(crate) fn created(event: &DurableEvent) -> Result<Channel> {
         let mut channel = decode_created_payload(&event.payload)?;
         // Regular channels are created on the shared "channels" stream and
         // the engine assigns the id (ch_{commit_seq}). DM/group channels are
@@ -181,6 +182,11 @@ impl ChannelProjection {
         if channel.channel_id.is_empty() || channel.channel_id != event.stream_id {
             channel.channel_id = format!("ch_{:x}", event.commit_seq);
         }
+        Ok(channel)
+    }
+
+    fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let channel = Self::created(event)?;
         let key = channel.channel_id.as_bytes().to_vec();
         let value = serde_json::to_vec(&channel).map_err(|e| {
             crate::error::WabiError::Validation {
@@ -191,43 +197,42 @@ impl ChannelProjection {
         state.write(|conn| rows::put_channel(conn, &key, &value))
     }
 
+    /// What a `channel_deleted` event says: `{"channel_id": "...", "erase": {...}}` (what
+    /// `WdbAdapter::delete_channel` emits).
+    fn deletion<T: serde::de::DeserializeOwned>(event: &DurableEvent) -> Result<T> {
+        serde_json::from_slice(&event.payload).map_err(|e| crate::error::WabiError::Validation {
+            command: "channels_projection".into(),
+            reason: format!("failed to decode channel_deleted payload: {e}"),
+        })
+    }
+
+    /// The id of the channel that a `channel_deleted` event removes; `None` when it names none.
+    pub(crate) fn deleted(event: &DurableEvent) -> Result<Option<String>> {
+        let value: serde_json::Value = Self::deletion(event)?;
+        let channel_id = value.get("channel_id").or_else(|| value.get("row").and_then(|r| r.get("channel_id")));
+        Ok(channel_id.and_then(|v| v.as_str()).filter(|id| !id.is_empty()).map(str::to_owned))
+    }
+
     /// Remove the channel row from the `channels` table, and how long the room
-    /// kept its messages. Payload is
-    /// `{"channel_id": "...", "erase": {...}}` (what `WdbAdapter::delete_channel`
-    /// emits). With `erase` everything that was in the room goes too, see
+    /// kept its messages. With `erase` everything that was in the room goes too, see
     /// `deleted_rooms`. A private chat has none, and older versions did not say it.
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let value: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
-            crate::error::WabiError::Validation {
-                command: "channels_projection".into(),
-                reason: format!("failed to decode channel_deleted payload: {e}"),
-            }
-        })?;
-        let channel_id = value
-            .get("channel_id")
-            .or_else(|| value.get("row").and_then(|r| r.get("channel_id")))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if channel_id.is_empty() {
-            return Ok(());
+        #[derive(serde::Deserialize)]
+        struct Deletion {
+            erase: Option<deleted_rooms::Erase>,
         }
+        let Some(channel_id) = Self::deleted(event)? else { return Ok(()) };
         state.write(|conn| rows::delete_channel(conn, channel_id.as_bytes()))?;
-        keep_times::forget(state, channel_id)?;
-        match value.get("erase") {
-            Some(erase) => {
-                let erase = serde_json::from_value(erase.clone()).map_err(|e| crate::error::WabiError::Validation {
-                    command: "channels_projection".into(),
-                    reason: format!("failed to decode channel_deleted payload: {e}"),
-                })?;
-                deleted_rooms::note(state, channel_id, event.commit_seq, &erase)
-            }
+        keep_times::forget(state, &channel_id)?;
+        match Self::deletion::<Deletion>(event)?.erase {
+            Some(erase) => deleted_rooms::note(state, &channel_id, event.commit_seq, &erase),
             None => Ok(()),
         }
     }
 
-    /// Merge a partial channel update (sent by the settings endpoint) into
-    /// the existing channel record. Unknown/missing fields are left as-is.
-    fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// The id of the channel that a `channel_updated` event changes, empty when it names none,
+    /// and its fields.
+    pub(crate) fn update(event: &DurableEvent) -> Result<(String, serde_json::Value)> {
         let patch: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
             crate::error::WabiError::Validation {
                 command: "channels_projection".into(),
@@ -235,11 +240,14 @@ impl ChannelProjection {
             }
         })?;
         let patch = patch.get("row").cloned().unwrap_or(patch);
-        let channel_id = patch
-            .get("channel_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let channel_id = patch.get("channel_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        Ok((channel_id, patch))
+    }
+
+    /// Merge a partial channel update (sent by the settings endpoint) into
+    /// the existing channel record. Unknown/missing fields are left as-is.
+    fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let (channel_id, patch) = Self::update(event)?;
         if channel_id.is_empty() {
             return Ok(());
         }
