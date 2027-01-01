@@ -25,7 +25,7 @@ mock.module('$lib/api', () => ({
 	MediaAlbumApiError: class extends Error {},
 	createMediaAlbum: async () => ({ id: 1, name: 'Album' }),
 	addMediaAlbumItem: async (_token: string, albumId: unknown) => { addedTo.push(albumId); return { albumId, spoiler: false }; },
-	listMediaAlbums: unused, listMediaAlbumItems: unused, deleteMediaAlbumItem: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
+	checkMediaAlbum: unused, listMediaAlbums: unused, listMediaAlbumItems: unused, deleteMediaAlbumItem: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
 }));
 const session = await import('$lib/authSession');
 mock.module('$lib/authSession', () => ({ ...session, getAuthToken: () => 'token' }));
@@ -60,6 +60,7 @@ function context(channelType: string) {
 		captionEntities: [],
 		createAlbum: false,
 		albumName: '',
+		albumNameSuggested: false,
 		albumScopeType: null,
 		albumScopeId: null,
 		targetAlbum: null,

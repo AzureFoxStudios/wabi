@@ -14,7 +14,7 @@ class MediaAlbumApiError extends Error { constructor(words: string, readonly sta
 const unused = async () => { throw new Error('not here'); };
 mock.module('$lib/api', () => ({
 	MediaAlbumApiError, createMediaAlbum: unused, listMediaAlbums: unused, addMediaAlbumItem: unused, deleteMediaAlbumItem: unused,
-	listMediaAlbumItems: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
+	checkMediaAlbum: unused, listMediaAlbumItems: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
 }));
 mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
 let sealing: Error | null = null;
@@ -37,13 +37,13 @@ const refusal = (error: string, more = {}) => Response.json({ error, type: 'Forb
 
 const { E2eeUnansweredError } = await import('$lib/e2eeSendFailure');
 const { orchestrateUpload } = await import('./uploadOrchestrator');
-const { uploadFailureText } = await import('./uploadFailure');
+const { NoAlbumHereError, uploadFailureText } = await import('./uploadFailure');
 const { RequestTimeoutError } = await import('$lib/apiRequest');
 
 /** What the toast says after a photo was sent into such a conversation. */
 const said = (channelType: string) => orchestrateUpload({
 	files: [new File(['photo'], 'photo.png', { type: 'image/png' })], channelId: 'hall', channelType, dmChannelId: undefined, dmOtherDbUserId: null,
-	authToken: null, messageInput: '', replyToId: undefined, markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '',
+	authToken: null, messageInput: '', replyToId: undefined, markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '', albumNameSuggested: false,
 	albumScopeType: null, albumScopeId: null, targetAlbum: null, getCompressionMetadata: () => undefined, onProgress: () => {}
 }).then(() => 'sent', uploadFailureText);
 
@@ -84,8 +84,19 @@ describe('a photo that did not get through says why', () => {
 		expect(asked).toEqual([]);
 	});
 
-	test('encrypted meanwhile: the server’s advice for old apps is not for this one', async () => {
-		answers = { init: refusal('Plaintext files cannot be attached to this conversation: it uses experimental encryption or is waiting for it. Send the file from an updated Wabi client, which encrypts it first.') };
+	test('encrypted meanwhile: it is asked once more how things stand, and the server’s advice for old apps is not for this one', async () => {
+		const readable = refusal('Plaintext files cannot be attached to this conversation: it uses experimental encryption or is waiting for it. Send the file from an updated Wabi client, which encrypts it first.');
+		answers = { init: readable };
+		expect(await said('dm')).toBe('sent');
+		answers = { init: readable, again: readable }; asked = [];
 		expect(await said('dm')).toBe(CHANGED);
+		expect(asked).toEqual(['init', 'init']);
+		// It waits for its encryption again, and by now this device knows that.
+		asked = [];
+		answers = { get init() { sealing = new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.'); return readable; } };
+		expect(await said('group')).toStartWith('Encryption pending');
+		expect(asked).toEqual(['init']);
+		// On their way into an album, and an encrypted chat has none: sending them again is enough.
+		expect(uploadFailureText(new NoAlbumHereError())).toBe(en.chat_composer.encrypted_meanwhile);
 	});
 });

@@ -8,6 +8,7 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token', getStoredD
 mock.module('$lib/tauri-platform', () => ({ isTauriRuntime: () => false }));
 
 const { loadLayoutState, mergeIntoServerContainer, queuePersist } = await import('./layoutPersistence');
+const { connected } = await import('$lib/socketConnectionState');
 const { createDefaultLayoutState, getNavTabset } = await import('./layoutSchema');
 
 describe('the shared /api/user/layout container', () => {
@@ -139,6 +140,97 @@ describe('the layout after a reload', () => {
 		expect(await width()).toBe(280);
 		await moment();
 		expect(has()).toBe(280);
+	});
+
+	test('something else that is saved after it takes it along', async () => {
+		saveThere(240, 10);
+		line = false;
+		queuePersist(layout(310));
+		await moment();
+		line = true;
+		expect(await mergeIntoServerContainer('token', 'railSide', 'left')).toBe(true);
+		expect([has(), JSON.parse(server.layoutJson).railSide]).toEqual([310, 'left']);
+		expect(await width()).toBe(310);
+		// It is there now. From here on the account's copy counts again.
+		saveThere(280, 1);
+		await mergeIntoServerContainer('token', 'railSide', 'right');
+		expect([has(), await width()]).toEqual([280, 280]);
+	});
+
+	test('not over what another device saved since, and not into another account', async () => {
+		line = false;
+		queuePersist(layout(310));
+		await moment();
+		line = true;
+		saveThere(280, -1);
+		await mergeIntoServerContainer('token', 'railSide', 'left');
+		expect(has()).toBe(280);
+		saveThere(280, 10);
+		await mergeIntoServerContainer('somebody else', 'railSide', 'left');
+		account = 8;
+		await mergeIntoServerContainer('token', 'railSide', 'left');
+		expect(has()).toBe(280);
+	});
+
+	test('the first change of an account that has nothing yet gets there after a reload', async () => {
+		server = { layoutJson: null, updatedAt: null } as never;
+		line = false;
+		queuePersist(layout(310));
+		await moment();
+		line = true;
+		expect(await width()).toBe(310);
+		await moment();
+		expect(has()).toBe(310);
+	});
+
+	test('it goes by itself when the line is back, before anything else makes it look old', async () => {
+		saveThere(240, 10);
+		line = false;
+		connected.set(false);
+		queuePersist(layout(310));
+		await moment();
+		line = true;
+		connected.set(true);
+		await moment();
+		expect(has()).toBe(310);
+		// A new theme goes to the account over another way, and moves the time of all of it.
+		server.updatedAt = (Date.now() + 60_000) * 1000;
+		expect(await width()).toBe(310);
+	});
+
+	test('a line that comes back sends nothing that this window has not changed', async () => {
+		saveThere(240, 10);
+		let writes = 0;
+		const usual = globalThis.fetch;
+		globalThis.fetch = (async (url: string, init?: RequestInit) => { if (init?.method === 'PUT') writes += 1; return usual(url, init); }) as typeof fetch;
+		queuePersist(layout(310));
+		await moment();
+		connected.set(false);
+		connected.set(true);
+		await moment();
+		expect([writes, has()]).toEqual([1, 310]);
+	});
+
+	test('a change made while an earlier one is on its way stays the newest', async () => {
+		saveThere(240, 10);
+		const usual = globalThis.fetch;
+		globalThis.fetch = (async (url: string, init?: RequestInit) => {
+			if (init?.method !== 'PUT') return usual(url, init);
+			queuePersist(layout(330));
+			await moment(5);
+			const answer = await usual(url, init);
+			// And that was the last thing that got through.
+			line = false;
+			return answer;
+		}) as typeof fetch;
+		queuePersist(layout(310));
+		await moment(40);
+		globalThis.fetch = usual;
+		line = true;
+		expect(has()).toBe(310);
+		expect(await width()).toBe(330);
+		await moment();
+		expect(has()).toBe(330);
 	});
 
 	test('it stays with the account it was made for', async () => {

@@ -112,11 +112,15 @@ function getResumeStorageKey(realm: string | null, channelId: string, file: File
 	return `upload-resume:v2:${JSON.stringify([realm, channelId, file.name, file.size, file.lastModified])}`;
 }
 
+/** Holds the number of an upload in memory only, for as long as the caller keeps it. */
+export type UploadInMemory = { uploadId?: string };
+
 export async function uploadFileResumable(
 	file: File,
 	channelId: string,
 	onProgress: (fileProgressPercent: number) => void,
-	allowPersistentResume = true,
+	/** Where the number is noted that a later try goes on with: on this device, in what the caller holds, or nowhere. */
+	resume: boolean | UploadInMemory = true,
 	videoCompression?: UploadVideoCompressionMetadata,
 	isCurrent: () => boolean = () => true,
 	/**
@@ -146,7 +150,9 @@ export async function uploadFileResumable(
 	assertCurrent();
 	file = await withoutPlace(file);
 	const resumeKey = getResumeStorageKey(realm, channelId, file);
-	const previousUploadId = allowPersistentResume ? localStorage.getItem(resumeKey) || undefined : undefined;
+	const inMemory = typeof resume === 'object' ? resume : null;
+	const onDevice = resume === true;
+	const previousUploadId = onDevice ? localStorage.getItem(resumeKey) || undefined : inMemory?.uploadId;
 
 	/** The renewal of the sign-in did not get through, and there is still something to renew it with. */
 	let renewLater = false;
@@ -208,7 +214,8 @@ export async function uploadFileResumable(
 			throw await uploadRefusal(response, `Resumable init failed (${response.status})${response.status === 401 ? ', please sign in again' : ''}`);
 		}
 		assertCurrent();
-		if (allowPersistentResume) localStorage.setItem(resumeKey, answer.uploadId as string);
+		if (onDevice) localStorage.setItem(resumeKey, answer.uploadId as string);
+		if (inMemory) inMemory.uploadId = answer.uploadId as string;
 		return answer;
 	};
 
@@ -217,7 +224,7 @@ export async function uploadFileResumable(
 	let uploadToken = initResult.uploadToken as string;
 
 	if (initResult.completed && initResult.fileUrl) {
-		if (allowPersistentResume) localStorage.removeItem(resumeKey);
+		if (onDevice) localStorage.removeItem(resumeKey);
 		return {
 			fileUrl: initResult.fileUrl as string,
 			fileName: file.name,
@@ -291,7 +298,7 @@ export async function uploadFileResumable(
 	}
 
 	assertCurrent();
-	if (allowPersistentResume) localStorage.removeItem(resumeKey);
+	if (onDevice) localStorage.removeItem(resumeKey);
 
 	return {
 		fileUrl: completeResult.fileUrl as string,

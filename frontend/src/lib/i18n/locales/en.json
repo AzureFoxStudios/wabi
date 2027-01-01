@@ -531,6 +531,7 @@
     "room_behind": "The server has not answered yet, so messages can be missing here. Wabi keeps asking.",
     "time_unknown": "The server did not answer, so the new time may or may not be saved. Check it before trying again.",
     "time_not_saved": "The change was not saved. Your earlier choice still holds.",
+    "rest_not_saved": "The server did not answer, so some of your changes may not be saved. Open the settings and check.",
     "did_not_open": "This room's messages didn't come.",
     "pagination": {
       "loading": "Loading…",
@@ -3918,6 +3919,7 @@
     "leave_group_body": "You stop receiving messages from {name}. Someone in it can add you again.",
     "leave_group_confirm": "Leave group",
     "leave_group_failed": "Could not leave the group. You are still a member.",
+    "leave_group_gone": "You are no longer in this group.",
     "delete_title": "Delete this conversation?",
     "delete_body": "It is removed for you, on all your devices, and what was in it does not come back. The other person keeps it until they delete it too. If they write again, it stays out of your list until you message them.",
     "delete_body_bot": "It is deleted for good, with everything in it: a bot keeps no copy. This cannot be undone.",
@@ -7055,6 +7057,7 @@
     "message_not_sent": "Message could not be sent or queued. Your draft is unchanged.",
     "gif_not_sent": "GIF could not be sent or queued. Your draft is unchanged.",
     "uploaded_not_sent": "Files uploaded, but the message could not be sent or queued. Your draft is still available.",
+    "encrypted_meanwhile": "This chat was encrypted while your files were going up. Nothing was posted. Send it again and the files go up encrypted.",
     "album_sign_in": "Sign in with a registered account to turn multi-photo uploads into an album.",
     "album_scope": "Cannot determine album scope for this upload.",
     "album_gone": "That album is gone, so nothing was posted. Your files wait here. Pick another album or send them without one.",
@@ -11164,7 +11167,8 @@
     "discard_body": "What you changed in this text is deleted from this device. The original stays."
   },
   "server": {
-    "room_closed_to_you": "You no longer have access to “{room}”, so another room is shown."
+    "room_closed_to_you": "You no longer have access to “{room}”, so another room is shown.",
+    "room_deleted": "“{room}” was deleted, so another room is shown."
   },
   "audience_ws": {
     "to_decks": "Go to presentations"

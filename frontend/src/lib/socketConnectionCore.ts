@@ -28,7 +28,7 @@ import { drainOutboundQueue } from '$lib/wabidb/drain';
 import { getWabiDB } from '$lib/wabidb';
 import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
-import { cancelGroupOperations } from './groupOperations';
+import { cancelGroupOperations, groupsAreKnown } from './groupOperations';
 import { removeConversationView, updateGroupPanels } from './groupClientState';
 import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
@@ -41,14 +41,14 @@ import { isLocalRow, placePage, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _roomNotGiven, _wentAgain } from './unsentMessages';
 import { _editRefused, _messageEdited, _messageOfEdit, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
-import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
+import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _accepted, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, _deleteAnswered, _deleteRefused, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
+import { channelMessages, channelUnreadCounts, openEnvelopes, _accepted, _letGoOfLiveRoom, _incrementUnreadCount, _forgetUnread, _updateOptimisticMessage, _removeOptimisticMessage, _deleteAnswered, _deleteRefused, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
 import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
@@ -69,6 +69,21 @@ import {
 } from './layoutStoreStates';
 import { forgetAccountPlaces } from './accountPlaces';
 
+/** Rooms that are on screen here, or of which something is held. A live room nobody is in only counts as unread. */
+const roomsHere = (): Set<string> => new Set([...roomsOnScreen(), ...Object.keys(get(channelMessages)).filter((key) => !isRun(key)), ...Object.keys(get(channelUnreadCounts))]);
+
+/** A room this person has no part in any more: nobody stays inside of it, what was said there goes from this device, and it does not count as unread. */
+function letGoOf(channelId: string): void {
+	sendAway(channelId);
+	_forgetHistory(channelId);
+	_forgetPins(channelId);
+	_forgetUnread(channelId);
+}
+
+/** The room in the middle is gone, and another one is there. The shell says why; this module raises no toasts. */
+function sayRoomGone(room: Channel | undefined, deleted = false): void {
+	if (room && room.type !== 'dm' && room.type !== 'group' && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: room.name, deleted } }));
+}
 
 /** Stable identity for message list rows. Prefer server id once accepted. */
 function messageRowKey(message: Message, index = 0): string {
@@ -833,14 +848,20 @@ export class SocketManager {
 			void refreshRoleHolders();
 			aiListChanged();
 			// Empty only at the start, and after somebody signed out.
-			const inUse = get(channels).length > 0;
-			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels));
+			const before = get(channels);
+			const inUse = before.length > 0;
+			const wasOpen = before.find((room) => room.id === get(currentChannel));
+			// This list does not say the rules of a voice room. Those known here stand until they have been asked for anew.
+			const voiceRules = new Map(before.map((room) => [room.id, room.voiceSettings]));
+			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels)).map((room) =>
+				room.voiceSettings || !voiceRules.get(room.id) ? room : { ...room, voiceSettings: voiceRules.get(room.id) });
 			const nextChannels = offered.filter(channel => channel.type !== 'group' || (realm && groupMembership.apply(channel, realm)));
 			if (realm) {
 				const present = new Set(nextChannels.filter(channel => channel.type === 'group').map(channel => channel.id));
 				const known = new Set([...groupMembership.knownGroups(), ...get(channels).filter(channel => channel.type === 'group').map(channel => channel.id)]);
 				for (const id of known) if (!present.has(id)) groupMembership.revoke(id, null, realm);
 				groupMembership.finishInit(realm);
+				groupsAreKnown();
 			}
 			// What became of a ring that an earlier connection brought: the server says here what still
 			// rings. An older one does not; there the ring goes on until its limit.
@@ -863,12 +884,13 @@ export class SocketManager {
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
 			channels.set(nextChannels);
 			_updatePinnedChannels();
-			// A DM deleted on another device while this one was away: it is not in the
-			// list any more, so nothing of it may stay on the screen either.
+			// A DM deleted on another device while this one was away, or a room that was deleted or closed for
+			// this person: it is not in the list any more, so nothing of it may stay on the screen either.
 			if (Array.isArray(payload?.channels)) {
-				const open = [get(selectedDmChannelId), get(centerDmChannelId), ...Object.keys(get(channelMessages)).filter((key) => !isRun(key))];
-				for (const id of new Set(open)) {
-					if (id?.startsWith('dm-') && !nextChannels.some((channel) => channel.id === id)) dropDm(id);
+				for (const id of roomsHere()) {
+					if (nextChannels.some((channel) => channel.id === id)) continue;
+					if (id.startsWith('dm-')) dropDm(id);
+					else letGoOf(id);
 				}
 			}
 			// WO-5: channel sessions register with the raw channel id as a
@@ -883,8 +905,8 @@ export class SocketManager {
 			// After a lost connection the open room stays open. The remembered one is where to begin, and all tabs share it.
 			const open = inUse && known(active) ? active
 				: known(remembered) ? remembered! : known(active) ? active : nextChannels.length > 0 ? landingRoom(nextChannels) : '';
-			currentChannel.set(open);
-			persistLastChannel(open);
+			if (open && wasOpen && !known(wasOpen.id)) sayRoomGone(wasOpen);
+			moveOnTo(open);
 			// And every other room that is on screen, private chats above all: what came while the connection
 			// was down is not in it, and nothing would say so.
 			for (const id of roomsOnScreen()) {
@@ -988,13 +1010,14 @@ export class SocketManager {
 						}
 					}
 					channels.set(visible.map(channel => roomOverKnown(previous.get(channel.id), channel)));
-					for (const id of Object.keys(get(channelMessages))) if (!isRun(id) && !allowed.has(id)) { _forgetHistory(id); _forgetPins(id); }
+					for (const id of roomsHere()) if (!allowed.has(id)) letGoOf(id);
 					channelMessages.update(current => withoutRooms(current, id => !allowed.has(id)));
 					_updatePinnedChannels();
 					const active = get(currentChannel);
 					if (!allowed.has(active)) {
 						const next = visible.find(channel => channel.type !== 'category')?.id ?? '';
-						currentChannel.set(next); persistLastChannel(next);
+						if (next) sayRoomGone(previous.get(active));
+						moveOnTo(next);
 						if (next) joinChannel(next);
 					} else if (active && reloadOpenRoom) joinChannel(active);
 				}).catch(again);
@@ -1024,12 +1047,11 @@ export class SocketManager {
 				const old = get(channels).find(channel => channel.id === revoked);
 				channels.update(current => current.filter(channel => channel.id !== revoked));
 				gone.add(revoked);
-				_forgetHistory(revoked);
-				_forgetPins(revoked);
+				letGoOf(revoked);
 				if (get(currentChannel) === revoked) {
-					if (old && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: old.name } }));
+					sayRoomGone(old);
 					const next = get(channels).find(channel => channel.type !== 'category')?.id ?? '';
-					currentChannel.set(next); persistLastChannel(next);
+					moveOnTo(next);
 					if (next) joinChannel(next);
 				}
 				if (old?.type === 'voice') {
@@ -1109,7 +1131,11 @@ export class SocketManager {
 			if (wasOpen && next) joinChannel(next);
 		};
 		on('dm-deleted', (payload: { channelId?: string }) => {
-			if (payload?.channelId) dropDm(payload.channelId);
+			const id = payload?.channelId;
+			if (!id) return;
+			dropDm(id);
+			// A new chat of the same people gets the same id, and starts without this one's pin.
+			void import('./pinDms').then(({ setPinnedDm }) => setPinnedDm(id, false)).catch(() => {});
 		});
 
 		/** A live room nobody here is inside of. The server goes on telling who was in it once what is said there: heard, not kept. */
@@ -1301,11 +1327,12 @@ export class SocketManager {
 			const deletedId = payload?.channelId;
 			if (!deletedId) return;
 			const all = get(channels);
+			const wasOpen = all.find((room) => room.id === get(currentChannel));
 			const removed = descendantIds(all, deletedId);
 			for (const id of payload.channelIds || []) removed.add(id);
 			removed.add(deletedId);
 			channels.update((list) => list.filter((c) => !removed.has(c.id)));
-			for (const id of removed) { gone.add(id); _forgetHistory(id); _forgetPins(id); }
+			for (const id of removed) { gone.add(id); letGoOf(id); }
 			if (get(selectedDmChannelId) && removed.has(get(selectedDmChannelId) as string)) {
 				selectedDmChannelId.set(null);
 				dmOtherUser.set(null);
@@ -1320,7 +1347,9 @@ export class SocketManager {
 			const active = get(currentChannel);
 			if (removed.has(active)) {
 				const next = landingRoom(get(channels));
-				currentChannel.set(next);
+				// Whoever deletes a room knows it.
+				if (next && !_isDeleting(deletedId)) sayRoomGone(wasOpen, true);
+				moveOnTo(next);
 				if (next) joinChannel(next);
 			}
 		});

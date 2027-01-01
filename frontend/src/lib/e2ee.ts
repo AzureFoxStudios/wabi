@@ -1149,9 +1149,12 @@ function fileAad(channelId: string, epoch: number, fileId: string, index: number
 	return encoder.encode(`wabi-e2ee-file-v1|${channelId}|${epoch}|${fileId}|${index}`);
 }
 
+export interface SealedAttachment { file: File; metadata: E2eeAttachmentMeta; originalName: string }
+
+/** `before`: this same file as it was sealed for a try that did not get through. It is given back while the conversation still has that key. */
 export async function encryptAttachmentForChannel(
-	channelId: string, file: File,
-): Promise<null | { file: File; metadata: E2eeAttachmentMeta; originalName: string }> {
+	channelId: string, file: File, before?: SealedAttachment,
+): Promise<null | SealedAttachment> {
 	await turnedOn(roomStatusStorageKey(channelId));
 	let status = await getE2eeRoomStatus(channelId, get(connected) ? 'sealed' : true);
 	if (!status.enabled) {
@@ -1164,6 +1167,7 @@ export async function encryptAttachmentForChannel(
 	// have keys updated for the devices the server lists.
 	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
 	const keyBytes = await currentRoomKey(channelId, status.epoch, status);
+	if (before?.metadata.epoch === status.epoch) return before;
 	const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
 	const noncePrefix = crypto.getRandomValues(new Uint8Array(8));
 	const fileId = crypto.randomUUID();

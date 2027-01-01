@@ -531,6 +531,7 @@
     "room_behind": "El servidor aún no ha respondido, así que aquí pueden faltar mensajes. Wabi sigue preguntando.",
     "time_unknown": "El servidor no respondió, así que el nuevo tiempo puede haberse guardado o no. Compruébalo antes de volver a intentarlo.",
     "time_not_saved": "El cambio no se guardó. Sigue valiendo tu elección anterior.",
+    "rest_not_saved": "El servidor no respondió, así que puede que no se hayan guardado todos los cambios. Abre los ajustes y compruébalo.",
     "did_not_open": "Los mensajes de esta sala no llegaron.",
     "pagination": {
       "loading": "Cargando…",
@@ -3918,6 +3919,7 @@
     "leave_group_body": "Dejarás de recibir mensajes de {name}. Alguien del grupo puede volver a añadirte.",
     "leave_group_confirm": "Salir del grupo",
     "leave_group_failed": "No se pudo salir del grupo. Sigues siendo miembro.",
+    "leave_group_gone": "Ya no estás en este grupo.",
     "delete_title": "¿Eliminar esta conversación?",
     "delete_body": "Se quita para ti, en todos tus dispositivos, y lo que contenía no vuelve. La otra persona la conserva hasta que también la elimine. Si vuelve a escribir, seguirá fuera de tu lista hasta que tú le escribas.",
     "delete_body_bot": "Se elimina definitivamente, con todo su contenido: un bot no guarda copia. Esta acción no se puede deshacer.",
@@ -7055,6 +7057,7 @@
     "message_not_sent": "No se pudo enviar ni poner en cola el mensaje. Tu borrador no ha cambiado.",
     "gif_not_sent": "No se pudo enviar ni poner en cola el GIF. Tu borrador no ha cambiado.",
     "uploaded_not_sent": "Los archivos se subieron, pero no se pudo enviar ni poner en cola el mensaje. Tu borrador sigue disponible.",
+    "encrypted_meanwhile": "Este chat se cifró mientras se subían tus archivos. No se publicó nada. Envíalo de nuevo y los archivos se subirán cifrados.",
     "album_sign_in": "Inicia sesión con una cuenta registrada para convertir las subidas de varias fotos en un álbum.",
     "album_scope": "No se puede determinar el ámbito del álbum para esta subida.",
     "album_gone": "Ese álbum ya no existe, así que no se publicó nada. Tus archivos esperan aquí. Elige otro álbum o envíalos sin álbum.",
@@ -11164,7 +11167,8 @@
     "discard_body": "Lo que cambiaste en este texto se borra de este dispositivo. El original se conserva."
   },
   "server": {
-    "room_closed_to_you": "Ya no tienes acceso a «{room}», así que se muestra otra sala."
+    "room_closed_to_you": "Ya no tienes acceso a «{room}», así que se muestra otra sala.",
+    "room_deleted": "Se eliminó «{room}», así que se muestra otra sala."
   },
   "audience_ws": {
     "to_decks": "Ir a las presentaciones"

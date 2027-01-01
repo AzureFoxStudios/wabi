@@ -16,7 +16,7 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentRetentionFromPrivacy, explicitRetentionUpdate } from '$lib/retentionDisplay';
 	import { get } from 'svelte/store';
-	import type { Channel, VoiceChannelSettings } from '$lib/socket';
+	import type { Channel } from '$lib/socket';
 	import { currentUser, channels } from '$lib/socket';
 	import { getLoreBinding, setLoreBinding, deleteLoreBinding, parseLoreChannelId } from '$lib/api/lore';
 	import { getAuthToken } from '$lib/authSession';
@@ -38,13 +38,14 @@
 		sameAccess,
 		type RoomAccess,
 		canManageChannel,
+		changedSettings,
 		channelDraftDirty,
 		channelSettingsNote,
 		channelSettingsTabs,
 		channelSettingsTitle,
-		effectiveEntryMode,
 		effectiveListenOnlySpeakers,
 		entryModeChoices,
+		followRoom,
 		hasChannelGate,
 		isChatLikeKind,
 		listenOnlySpeakerChoices,
@@ -55,6 +56,9 @@
 		retentionProblem,
 		type RetentionProblem,
 		retentionValue,
+		roomFields,
+		type ChangedSettings,
+		type ChannelDraft,
 		type ChannelDraftBaseline,
 		type ChannelSettingsTab,
 		type RetentionChoice
@@ -62,7 +66,7 @@
 	import { inRuns, runsOf } from '$lib/historyRuns';
 	import { canDeleteCommunityChannel } from '$lib/channelDeletionPolicy';
 	import { FEWEST_DRAWN, MOST_DRAWN, liveRenderWindow, setLiveRenderWindow } from '$lib/liveRenderWindow';
-	import { LIVE_RETENTION, isLiveRetention, type MessageRetentionDuration } from '../../../../../shared/messageRetention.js';
+	import { LIVE_RETENTION, isLiveRetention } from '../../../../../shared/messageRetention.js';
 
 	export let channel: Channel;
 	export let canTogglePersistMessages = false;
@@ -76,15 +80,8 @@
 		delete: { channel: Channel };
 		save: {
 			channelId: string;
-			updates: {
-				autoDeleteAfter?: MessageRetentionDuration | null;
-				persistMessages?: boolean;
-				description: string;
-				name: string;
-				watchQueueEnabled?: boolean;
-				forceSpoiler?: boolean;
-				voiceSettings?: VoiceChannelSettings;
-			};
+			/** Only what was changed. */
+			updates: ChangedSettings & { autoDeleteAfter?: string | null; liveTtlMs?: number; liveCap?: number };
 		};
 	}>();
 
@@ -158,7 +155,7 @@
 	let retentionRequestKey = '';
 	let retentionAbort: AbortController | null = null;
 	$: {
-		const key = `${$activeServerUrl}|${channel.id}|${$currentUser?.dbUserId ?? 'guest'}|${String(channel.autoDeleteAfter)}`;
+		const key = `${$activeServerUrl}|${channel.id}|${$currentUser?.dbUserId ?? 'guest'}|${String(room.autoDeleteAfter)}`;
 		if (key !== retentionRequestKey) {
 			retentionRequestKey = key;
 			void loadCurrentRetention($activeServerUrl, channel.id, key);
@@ -476,15 +473,9 @@
 
 	// ---------------------------------------------------------------- draft fields
 	let activeChannelId = '';
-	let tempPersistMessages = false;
-	let tempDescription = '';
-	let tempChannelName = '';
-	let tempWatchQueueEnabled = false;
-	let tempForceSpoiler = false;
-	let tempVoiceUserLimit = '';
-	let tempVoiceForceSolo = false;
-	let tempEntryMode = 'open';
-	let tempSpeakers = 'admins';
+	let fields = roomFields(channel);
+	/** What the room said when they were filled in. */
+	let said = roomFields(channel);
 	let tempLiveTtl = '';
 	let tempLiveCap = '';
 	let tempLiveRenderWindow = liveRenderWindow();
@@ -493,15 +484,8 @@
 	$: if (channel && channel.id !== activeChannelId) {
 		activeChannelId = channel.id;
 		void loadLoreBinding(channel.id);
-		tempPersistMessages = channel.persistMessages || false;
-		tempDescription = channel.description || '';
-		tempChannelName = channel.name || '';
-		tempWatchQueueEnabled = channel.watchQueueEnabled || false;
-		tempForceSpoiler = channel.forceSpoiler || false;
-		tempVoiceUserLimit = channel.voiceSettings?.userLimit ? String(channel.voiceSettings.userLimit) : '';
-		tempVoiceForceSolo = channel.voiceSettings?.forceSolo === true;
-		tempEntryMode = effectiveEntryMode(channel.voiceSettings);
-		tempSpeakers = effectiveListenOnlySpeakers(channel.voiceSettings);
+		fields = roomFields(channel);
+		said = roomFields(channel);
 		tempLiveTtl = '';
 		tempLiveCap = '';
 		tempLiveRenderWindow = liveRenderWindow();
@@ -522,53 +506,35 @@
 		clearState = 'idle';
 	}
 
+	/** As it is now: the rules of a voice room come later than the room, and somebody else may change something meanwhile. */
+	$: room = $channels.find(({ id }) => id === channel.id) ?? channel;
+	$: {
+		const now = roomFields(room);
+		fields = followRoom(fields, said, now);
+		said = now;
+	}
+
 	$: liveActive = isLiveRetention(
-		draftRetention !== undefined ? draftRetention : retentionReady ? effectiveAutoDelete : channel.autoDeleteAfter
+		draftRetention !== undefined ? draftRetention : retentionReady ? effectiveAutoDelete : room.autoDeleteAfter
 	);
 
 	$: baseline = {
-		name: channel.name || '',
-		description: channel.description || '',
-		forceSpoiler: channel.forceSpoiler || false,
-		watchQueueEnabled: channel.watchQueueEnabled || false,
-		persistMessages: channel.persistMessages || false,
-		voiceUserLimit: channel.voiceSettings?.userLimit ? String(channel.voiceSettings.userLimit) : '',
-		voiceForceSolo: channel.voiceSettings?.forceSolo === true,
-		voiceEntryMode: effectiveEntryMode(channel.voiceSettings),
-		voiceListenOnlySpeakers: effectiveListenOnlySpeakers(channel.voiceSettings),
+		...said,
 		renderWindow: baseRenderWindow,
 		gate: gateBase,
 		aiSpace: aiBase,
 		announcementAis: posterBase
 	} satisfies ChannelDraftBaseline;
-	$: dirty = channelDraftDirty(
-		{
-			name: tempChannelName,
-			description: tempDescription,
-			forceSpoiler: tempForceSpoiler,
-			watchQueueEnabled: tempWatchQueueEnabled,
-			persistMessages: tempPersistMessages,
-			voiceUserLimit: tempVoiceUserLimit,
-			voiceForceSolo: tempVoiceForceSolo,
-			voiceEntryMode: tempEntryMode,
-			voiceListenOnlySpeakers: tempSpeakers,
-			renderWindow: tempLiveRenderWindow,
-			gate: gateStatus === 'ready' ? tempGate : null,
-			aiSpace: aiEditable ? tempAi : null,
-			announcementAis: posterStatus === 'ready' ? tempPosters : null,
-			retention: draftRetention,
-			liveFields: liveActive ? [tempLiveTtl, tempLiveCap] : []
-		},
-		baseline
-	);
-
-	function parseVoiceUserLimitInput(rawValue: string): number | null {
-		const trimmed = rawValue.trim();
-		if (!trimmed) return null;
-		const parsed = Number.parseInt(trimmed, 10);
-		if (!Number.isFinite(parsed) || parsed < 1) return 1;
-		return Math.min(99, parsed);
-	}
+	$: draft = {
+		...fields,
+		renderWindow: tempLiveRenderWindow,
+		gate: gateStatus === 'ready' ? tempGate : null,
+		aiSpace: aiEditable ? tempAi : null,
+		announcementAis: posterStatus === 'ready' ? tempPosters : null,
+		retention: draftRetention,
+		liveFields: liveActive ? [tempLiveTtl, tempLiveCap] : []
+	} satisfies ChannelDraft;
+	$: dirty = channelDraftDirty(draft, baseline);
 
 	function parseDurationToMs(input: string): number | null {
 		const trimmed = input.trim().toLowerCase();
@@ -594,35 +560,8 @@
 		return Number.isFinite(val) ? val : null;
 	}
 
-	function buildDraftVoiceSettings(): VoiceChannelSettings | undefined {
-		if (channel.type !== 'voice') {
-			return channel.voiceSettings;
-		}
-
-		const next: VoiceChannelSettings = {};
-		const userLimit = parseVoiceUserLimitInput(tempVoiceUserLimit);
-		if (userLimit !== null) {
-			next.userLimit = userLimit;
-		}
-		if (tempVoiceForceSolo) {
-			next.forceSolo = true;
-		}
-		if (channel.voiceSettings?.bitrateMode) {
-			next.bitrateMode = channel.voiceSettings.bitrateMode;
-		}
-		// Sent only when changed: the server keeps what a save leaves out, and an older listen-only
-		// room keeps its stricter rule until somebody really chooses another.
-		if (tempEntryMode !== effectiveEntryMode(channel.voiceSettings)) {
-			next.entryMode = tempEntryMode as VoiceChannelSettings['entryMode'];
-		}
-		if (tempSpeakers !== effectiveListenOnlySpeakers(channel.voiceSettings)) {
-			next.listenOnlySpeakers = tempSpeakers as VoiceChannelSettings['listenOnlySpeakers'];
-		}
-		return Object.keys(next).length > 0 ? next : undefined;
-	}
-
 	function saveChannelSettings(autoDeleteAfter?: RetentionChoice): void {
-		const liveUpdates: Record<string, unknown> = {};
+		const liveUpdates: { liveTtlMs?: number; liveCap?: number } = {};
 		if (liveActive) {
 			const ttlMs = parseDurationToMs(tempLiveTtl);
 			if (ttlMs !== null) liveUpdates.liveTtlMs = ttlMs;
@@ -631,19 +570,7 @@
 			// The server takes these two only together with the time itself, also in a room that is live already.
 			if (autoDeleteAfter === undefined && Object.keys(liveUpdates).length > 0) autoDeleteAfter = LIVE_RETENTION;
 		}
-		dispatch('save', {
-			channelId: channel.id,
-			updates: {
-				...explicitRetentionUpdate(autoDeleteAfter),
-				persistMessages: canTogglePersistMessages ? tempPersistMessages : channel.persistMessages,
-				description: tempDescription,
-				name: tempChannelName.trim() || channel.name,
-				watchQueueEnabled: canManageWatchQueue ? tempWatchQueueEnabled : channel.watchQueueEnabled,
-				forceSpoiler: tempForceSpoiler,
-				voiceSettings: canManageVoiceSettings ? buildDraftVoiceSettings() : channel.voiceSettings,
-				...liveUpdates
-			} as any
-		});
+		dispatch('save', { channelId: channel.id, updates: { ...explicitRetentionUpdate(autoDeleteAfter), ...changedSettings(draft, baseline), ...liveUpdates } });
 		setLiveRenderWindow(tempLiveRenderWindow);
 	}
 
@@ -656,7 +583,7 @@
 			field.value = flat;
 			field.setSelectionRange(caret, caret);
 		}
-		tempDescription = flat;
+		fields.description = flat;
 	}
 
 	// WebKit (the Tauri shell on macOS and iOS) and Firefox have no `field-sizing: content`, so
@@ -899,7 +826,7 @@
 						<label class="w-label" for="{uid}-name">{$_('messages.viewer.details_name')}</label>
 						<div class="w-field cs-name">
 							{#if isChatLikeChannel}<span class="cs-prefix" aria-hidden="true">#</span>{/if}
-							<input id="{uid}-name" type="text" bind:value={tempChannelName} maxlength="64" autocomplete="off" disabled={!isStaff} />
+							<input id="{uid}-name" type="text" bind:value={fields.name} maxlength="64" autocomplete="off" disabled={!isStaff} />
 						</div>
 					</div>
 					{#if !isFolder}
@@ -910,17 +837,17 @@
 								id="{uid}-description"
 								class="w-field cs-description"
 								rows="1"
-								value={tempDescription}
+								value={fields.description}
 								on:input={handleDescriptionInput}
 								on:keydown={handleDescriptionKeydown}
-								use:descriptionFit={tempDescription}
+								use:descriptionFit={fields.description}
 								placeholder={$_('chset.description_placeholder', { values: { noun: kindNoun } })}
 								maxlength="200"
 								aria-describedby="{uid}-description-count"
 								disabled={!isStaff}
 							></textarea>
 							<div class="w-field-foot">
-								<span class="w-field-count" id="{uid}-description-count">{tempDescription.length} / 200</span>
+								<span class="w-field-count" id="{uid}-description-count">{fields.description.length} / 200</span>
 							</div>
 						</div>
 					{/if}
@@ -957,8 +884,8 @@
 									max="99"
 									step="1"
 									inputmode="numeric"
-									value={tempVoiceUserLimit}
-									on:input={(event) => (tempVoiceUserLimit = event.currentTarget.value)}
+									value={fields.voiceUserLimit}
+									on:input={(event) => (fields.voiceUserLimit = event.currentTarget.value)}
 									placeholder={$_('chset.no_limit')}
 									aria-describedby="{uid}-capacity-hint"
 									disabled={!canManageVoiceSettings}
@@ -973,7 +900,7 @@
 								</p>
 							</div>
 							<div class="w-srow__control">
-								<Switch labelledby="{uid}-solo-label" describedby="{uid}-solo-hint" bind:checked={tempVoiceForceSolo} disabled={!canManageVoiceSettings} />
+								<Switch labelledby="{uid}-solo-label" describedby="{uid}-solo-hint" bind:checked={fields.voiceForceSolo} disabled={!canManageVoiceSettings} />
 							</div>
 						</div>
 						<div class="w-srow">
@@ -984,7 +911,7 @@
 								</p>
 							</div>
 							<div class="w-srow__control">
-								<Select ariaLabel={$_('chset.entry_mode_label')} options={entryModeChoices($_, canSetOwnerOnlySpeakers, channel.voiceSettings)} bind:value={tempEntryMode} align="end" disabled={!canManageVoiceSettings} />
+								<Select ariaLabel={$_('chset.entry_mode_label')} options={entryModeChoices($_, canSetOwnerOnlySpeakers, room.voiceSettings)} bind:value={fields.voiceEntryMode} align="end" disabled={!canManageVoiceSettings} />
 							</div>
 						</div>
 						<div class="w-srow">
@@ -995,7 +922,7 @@
 								</p>
 							</div>
 							<div class="w-srow__control">
-								<Select ariaLabel={$_('chset.listen_only_speakers_label')} options={listenOnlySpeakerChoices($_, canSetOwnerOnlySpeakers, effectiveListenOnlySpeakers(channel.voiceSettings))} bind:value={tempSpeakers} align="end" disabled={!canManageVoiceSettings} />
+								<Select ariaLabel={$_('chset.listen_only_speakers_label')} options={listenOnlySpeakerChoices($_, canSetOwnerOnlySpeakers, effectiveListenOnlySpeakers(room.voiceSettings))} bind:value={fields.voiceListenOnlySpeakers} align="end" disabled={!canManageVoiceSettings} />
 							</div>
 						</div>
 					{/if}
@@ -1004,13 +931,13 @@
 						<div class="w-srow">
 							<div class="w-srow__text">
 								<!-- On: the words are a spoiler themselves, and a click on them turns it off again. -->
-								<label class="cs-spoiler" class:spoiler-switch={isStaff} class:spoiler-switch--on={isStaff && tempForceSpoiler} for="{uid}-spoiler">
+								<label class="cs-spoiler" class:spoiler-switch={isStaff} class:spoiler-switch--on={isStaff && fields.forceSpoiler} for="{uid}-spoiler">
 									<span class="w-srow__label" id="{uid}-spoiler-label">{$_('chset.spoiler_label')}</span>
 									<span class="w-srow__hint" id="{uid}-spoiler-hint">{$_('chset.spoiler_hint')}</span>
 								</label>
 							</div>
 							<div class="w-srow__control">
-								<Switch id="{uid}-spoiler" labelledby="{uid}-spoiler-label" describedby="{uid}-spoiler-hint" bind:checked={tempForceSpoiler} disabled={!isStaff} />
+								<Switch id="{uid}-spoiler" labelledby="{uid}-spoiler-label" describedby="{uid}-spoiler-hint" bind:checked={fields.forceSpoiler} disabled={!isStaff} />
 							</div>
 						</div>
 					{/if}
@@ -1024,7 +951,7 @@
 								</p>
 							</div>
 							<div class="w-srow__control">
-								<Switch labelledby="{uid}-queue-label" describedby="{uid}-queue-hint" bind:checked={tempWatchQueueEnabled} disabled={!canManageWatchQueue} />
+								<Switch labelledby="{uid}-queue-label" describedby="{uid}-queue-hint" bind:checked={fields.watchQueueEnabled} disabled={!canManageWatchQueue} />
 							</div>
 						</div>
 					{/if}
@@ -1037,7 +964,7 @@
 								<p class="w-srow__hint" id="{uid}-persist-hint">{$_('chset.offline_hint', { values: { noun: kindNoun } })}</p>
 							</div>
 							<div class="w-srow__control">
-								<Switch labelledby="{uid}-persist-label" describedby="{uid}-persist-hint" bind:checked={tempPersistMessages} />
+								<Switch labelledby="{uid}-persist-label" describedby="{uid}-persist-hint" bind:checked={fields.persistMessages} />
 							</div>
 						</div>
 					{/if}
@@ -1276,7 +1203,7 @@
 								<p class="w-srow__hint" id="{uid}-persist-hint">{$_('chset.offline_hint', { values: { noun: kindNoun } })}</p>
 							</div>
 							<div class="w-srow__control">
-								<Switch labelledby="{uid}-persist-label" describedby="{uid}-persist-hint" bind:checked={tempPersistMessages} />
+								<Switch labelledby="{uid}-persist-label" describedby="{uid}-persist-hint" bind:checked={fields.persistMessages} />
 							</div>
 						</div>
 					{/if}

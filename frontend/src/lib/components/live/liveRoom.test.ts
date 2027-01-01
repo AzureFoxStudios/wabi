@@ -26,7 +26,7 @@ describe('a room set to Live', () => {
 	test('behind the door stand the ordinary stream and the ordinary message field', () => {
 		const chat = readFileSync(new URL('../Chat.svelte', import.meta.url), 'utf8');
 		expect(chat).toMatch(/\{#if atLiveDoor && currentChannelData\}\s*<LiveDoor channel=\{currentChannelData\}/);
-		expect(chat).toMatch(/channelUsesChatStream && !atLiveDoor && chatSurface === 'messages' && !\(\$isMobile && \$isInCall[^\n]*\n[^\n]*\n\s*<ChatComposer/);
+		expect(chat).toMatch(/channelUsesChatStream && !atLiveDoor && chatSurface === 'messages'\}\n[^\n]*\n\s*<ChatComposer/);
 		// A visit ends with its view: another room, another page, a closed panel.
 		expect(chat).toContain("$: if (insideOf && insideOf !== viewChannelId) { goOutOf(insideOf); insideOf = ''; }");
 		expect(chat).toContain('onDestroy(() => { if (insideOf) goOutOf(insideOf); });');
@@ -44,7 +44,7 @@ describe('a room set to Live', () => {
 		const sidebar = readFileSync(new URL('../ChannelSidebar.svelte', import.meta.url), 'utf8');
 		expect(sidebar).toMatch(/\{#if glimpseLive\}\s*<p class="channel-glimpse-empty">\{\$_\('live\.promise'\)\}<\/p>/);
 		const glance = readFileSync(new URL('../GlanceHost.svelte', import.meta.url), 'utf8');
-		expect(glance).toMatch(/\} else if \(live\) \{\s*return;\s*\} else if \(kind === 'text'\) \{\s*void joinChannel\(id\);/);
+		expect(glance).toMatch(/\} else if \(live\) \{\s*return;\s*\} else if \(kind === 'text'\) \{\s*historyKey = reader\.read\(id\);\s*void joinChannel\(id\);/);
 	});
 
 	test('under the message field it says how long words stay, also in a side panel beside another room', () => {

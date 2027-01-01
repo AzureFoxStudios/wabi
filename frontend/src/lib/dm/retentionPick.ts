@@ -13,7 +13,7 @@ export interface RetentionPick {
  * write on believing it. So the control shows the server's time until the new one holds.
  */
 export function createRetentionPick(
-	save: (id: string, value: string) => Promise<void>,
+	save: (id: string, value: string) => Promise<unknown>,
 	blinkMs = 400
 ): Readable<RetentionPick | null> & { pick: (id: string, value: string) => Promise<void> } {
 	const { subscribe, set } = writable<RetentionPick | null>(null);

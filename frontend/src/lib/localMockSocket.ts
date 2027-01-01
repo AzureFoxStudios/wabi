@@ -96,10 +96,11 @@ export function disconnectLocalMockSocket(mock: LocalMockSocket | null): void {
 
 async function seedLocalMockState(mock: LocalMockSocket, username: string): Promise<void> {
 	if (!browser) return;
-	const [channelStore, messageStore, presenceStore] = await Promise.all([
+	const [channelStore, messageStore, presenceStore, { channelHasMoreHistory }] = await Promise.all([
 		import('./channelStore'),
 		import('./messageStore'),
-		import('./presenceStore')
+		import('./presenceStore'),
+		import('./messagePagination')
 	]);
 
 	const now = Date.now();
@@ -183,6 +184,8 @@ async function seedLocalMockState(mock: LocalMockSocket, username: string): Prom
 
 	const seeded = loadPersistedMessages() || createSeedMessages(now, username);
 	messageStore.channelMessages.set(seeded);
+	// That is all of them, so every room may show where it begins.
+	channelHasMoreHistory.set(Object.fromEntries(channels.map(({ id }) => [id, false])));
 	messageStore.channelUnreadCounts.set({ 'dm-local-mira': 1 });
 	messageStore.unreadCount.set(1);
 

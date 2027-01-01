@@ -740,6 +740,18 @@ test('a file with nothing in it opens as an empty file; a missing or impossible 
 	await expect(decryptAttachmentBlob(channel, new Blob(['something']), sent.metadata)).rejects.toThrow('incomplete');
 });
 
+test('a file that was encrypted for a try before is given back as it is, until the conversation has another key', async () => {
+	await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
+	const menu = new File(['soup'], 'menu.txt', { type: 'text/plain' });
+	const first = (await encryptAttachmentForChannel(channel, menu))!;
+	expect(await encryptAttachmentForChannel(channel, menu, first)).toBe(first);
+	await seedRoomKey(2, crypto.getRandomValues(new Uint8Array(32)));
+	setStatus({ epoch: 2 });
+	const next = (await encryptAttachmentForChannel(channel, menu, first))!;
+	expect([first, next].map(({ metadata }) => metadata.epoch)).toEqual([1, 2]);
+	expect(await (await decryptAttachmentBlob(channel, next.file, next.metadata)).text()).toBe('soup');
+});
+
 test('a file opens with its own bytes only: one changed byte is refused', async () => {
 	await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
 	const sent = (await encryptAttachmentForChannel(channel, new File(['soup'], 'menu.txt', { type: 'text/plain' })))!;

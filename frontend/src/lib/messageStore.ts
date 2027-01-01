@@ -227,6 +227,14 @@ export function markChannelAsRead(channelId: string, options: { keepDivider?: bo
 	getSocket()?.emit('mark-channel-as-read', { channelId });
 }
 
+/** A room that is gone for this person counts no more. */
+export function _forgetUnread(channelId: string): void {
+	const { [channelId]: gone, ...rest } = get(channelUnreadCounts);
+	if (gone === undefined) return;
+	channelUnreadCounts.set(rest);
+	unreadCount.update((count) => Math.max(0, count - gone));
+}
+
 /** Drop a channel's "new" divider, once the reader has moved on from it. */
 export function forgetFirstUnread(channelId: string): void {
 	if (!(channelId in get(channelFirstUnread))) return;
@@ -239,7 +247,7 @@ export function forgetFirstUnread(channelId: string): void {
 export type SendMessageResult =
 	| { ok: true; clientMessageId: string; queuedOffline?: boolean }
 	/** `told`: the person has already been told why. */
-	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay' | 'group_changed'; told?: boolean };
+	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay' | 'files_old_key' | 'group_changed'; told?: boolean };
 
 /** Message fields as they may be sent and stored: plain addresses only. */
 export function _plainOutgoing(options: Record<string, unknown>, textChanged: boolean): Record<string, unknown> {
@@ -261,12 +269,12 @@ export async function sendMessage(
 	type: MessageType = 'text',
 	options: Record<string, unknown> = {},
 	/**
-	 * `filesFromElsewhere`: its files lie open, or were sealed for another room. `sealed`: it was sealed
-	 * before, so it never goes open. `byItself`: nobody pressed a key for it just now, so no toast says why
-	 * it cannot go, and it goes only to the people it was written for (`group`: the membership revision of
-	 * that moment).
+	 * `filesFromElsewhere`: its files lie open, or were sealed for another room. `filesStillHere`: whoever sends them has
+	 * them and can have them go up once more. `sealed`: it was sealed before, so it never goes open. `byItself`: nobody
+	 * pressed a key for it just now, so no toast says why it cannot go, and it goes only to the people it was written for
+	 * (`group`: the membership revision of that moment).
 	 */
-	{ filesFromElsewhere = false, sealed = false, byItself }: { filesFromElsewhere?: boolean; sealed?: boolean; byItself?: { group?: string } } = {}
+	{ filesFromElsewhere = false, filesStillHere = false, sealed = false, byItself }: { filesFromElsewhere?: boolean; filesStillHere?: boolean; sealed?: boolean; byItself?: { group?: string } } = {}
 ): Promise<SendMessageResult> {
 	if (!channelId || !groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
 	// The secret part of a file link never leaves this device inside a message.
@@ -297,8 +305,11 @@ export async function sendMessage(
 			const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options, canWait);
 			if (!encrypted && sealed) throw new Error('A sealed message never goes out readable.');
 			if (encrypted) {
-				// A sealed chat takes only files that were sealed for it, and these lie open.
-				if (filesFromElsewhere && (options.fileUrl || (options.files as unknown[] | undefined)?.length)) return { ok: false, reason: 'files_stay' };
+				// A sealed chat takes only files that were sealed for it. One that lies open can have gone up a moment before the chat was sealed.
+				const files = [...(options.fileUrl ? [options] : []), ...((options.files as Record<string, unknown>[] | undefined) ?? [])];
+				if (files.some((file) => filesFromElsewhere || !file.attachmentEncryption)) return { ok: false, reason: 'files_stay' };
+				// Whoever joined since they were sealed gets the key of this message and not the one of before.
+				if (filesStillHere && files.some((file) => (file.attachmentEncryption as { epoch: number }).epoch !== encrypted.epoch)) return { ok: false, reason: 'files_old_key' };
 				if (byItself?.group !== undefined && encrypted.membershipRevision !== byItself.group) return { ok: false, reason: 'group_changed' };
 				wireText = encrypted.wireText;
 				wireType = encrypted.wireType as MessageType;

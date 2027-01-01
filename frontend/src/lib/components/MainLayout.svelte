@@ -992,7 +992,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	// The room on screen was closed to this person: without a word it would look like a jump.
 	function announceClosedRoom(event: Event): void {
-		showToast($_('server.room_closed_to_you', { values: { room: (event as CustomEvent<{ name: string }>).detail.name } }), 'info', 12000);
+		const { name, deleted } = (event as CustomEvent<{ name: string; deleted?: boolean }>).detail;
+		showToast($_(deleted ? 'server.room_deleted' : 'server.room_closed_to_you', { values: { room: name } }), 'info', 12000);
 	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.

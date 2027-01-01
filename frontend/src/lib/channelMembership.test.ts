@@ -52,8 +52,8 @@ describe('channel membership ordering', () => {
 	});
 	test('an answer that got lost or a busy server is told apart from a refusal', async () => {
 		const answer = (response: Response) => createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), fetch: async () => response });
-		for (const status of [401, 429, 502, 503, 504]) await expect(answer(new Response('busy', { status })).ensure('ch')).rejects.toBeInstanceOf(RoomNotReachedError);
-		for (const status of [403, 404, 500]) await expect(answer(new Response('no', { status })).ensure('ch')).rejects.not.toBeInstanceOf(RoomNotReachedError);
+		for (const status of [401, 408, 429, 500, 502, 503, 504, 520]) await expect(answer(new Response('busy', { status })).ensure('ch')).rejects.toBeInstanceOf(RoomNotReachedError);
+		for (const status of [403, 404]) await expect(answer(new Response('no', { status })).ensure('ch')).rejects.not.toBeInstanceOf(RoomNotReachedError);
 		const cut = new Response(new ReadableStream({ start: (way) => way.error(new TypeError('network error')) }));
 		await expect(answer(cut).ensure('ch')).rejects.toBeInstanceOf(TypeError);
 	});

@@ -30,15 +30,10 @@
 	   to 125% text. */
 	padding: 0 0 max(0px, calc(30px - 24px * var(--w-fs)));
 	background: transparent;
-	transition:
-		transform var(--w-dur-3) var(--w-ease),
-		opacity var(--w-dur-3) var(--w-ease);
 }
-/* Phones scroll the composer out of the way while reading (Chat.svelte composerVisible). */
+/* Under an open call on a phone (ChatComposer underCall). */
 .composer.composer--hidden {
-	transform: translateY(100%);
-	opacity: 0;
-	pointer-events: none;
+	display: none;
 }
 .composer .composer__page {
 	position: relative;

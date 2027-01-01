@@ -178,7 +178,6 @@
   $: phone = $isMobile;
 
   let replyingTo: Message | null = null;
-  let composerVisible = true;
   let isTextareaFocused = false;
   let chatContainer: HTMLDivElement | undefined;
   let chatComposer: ChatComposer;
@@ -864,7 +863,6 @@
       encryptSend={e2eeEnabled}
       e2eeStatus={e2eeStatus}
       bind:replyingTo
-      bind:composerVisible
       bind:isTextareaFocused
       onOpenPaymentSheet={openPaymentSheet}
     />
