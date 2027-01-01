@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	/**
 	 * Settings › About (§8.9, §9.4): what this app is and which server it talks to, as facts.
 	 * Connection troubleshooting lives in Audio & video › Troubleshooting. The heap sampler is a
@@ -124,7 +125,7 @@
 <section class="settings-block about" aria-labelledby="about-app-title">
 	<div class="about__mark">
 		{#if customLogo}
-			<img class="about__logo" src={customLogo} alt="" />
+			<img class="about__logo" src={customLogo} alt="" use:inkLogo />
 		{:else}
 			<span class="about__enso" aria-hidden="true"></span>
 		{/if}

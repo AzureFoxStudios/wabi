@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, type Snippet } from 'svelte';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import { getAuthToken, getStoredUsername, isTemporaryGuestSession } from '$lib/authSession';
 	import { leaveCommunityAccount, openCommunity, readStoredSignIn, useCommunityAccount } from '$lib/desktopHosting';
@@ -213,7 +214,7 @@
 <main class="desktop-communities one-thing">
 	<header bind:this={header} tabindex="-1">
 		<div class="one-thing__top">
-			{#if face?.picture}<img class="community-face" src={face.picture} alt="" onerror={() => { if (face) face.picture = ''; }} />
+			{#if face?.picture}<img class="community-face" src={face.picture} alt="" use:inkLogo onerror={() => { if (face) face.picture = ''; }} />
 			{:else if face?.name}<span class="community-face" aria-hidden="true">{Array.from(face.name)[0].toLocaleUpperCase()}</span>{/if}
 			<select class="w-field host-language" aria-label={$_('join_page.language')} value={$currentLocale} onchange={(event) => void setAppLocale(event.currentTarget.value)}>
 				{#each languages as { code, label } (code)}<option value={code}>{label}</option>{/each}
