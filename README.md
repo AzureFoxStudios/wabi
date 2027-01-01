@@ -45,7 +45,9 @@ On a phone it runs in the browser:
 | Android | `.apk` | A test build. The browser is the better choice for now. |
 | iPhone, iPad | no file | Open your group's address in Safari and add it to the home screen. |
 
-**Leave the `.AppImage` alone for now:** it has no microphone and no sound, and it crashes when a video plays.
+**The `.AppImage` is for a Linux where neither the `.deb` nor the `.rpm` fits.** Microphone, sound and videos work in it. Its camera doesn't, videos from an iPhone don't play, and other videos from phones have no sound. Only automatic checks have tried it so far.
+
+**Videos from phones on Mint and Ubuntu** need one more package: `sudo apt install gstreamer1.0-libav`.
 
 Ignore what GitHub calls "Latest" on the right. That one is from January 2026.
 

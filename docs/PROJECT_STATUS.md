@@ -35,7 +35,7 @@ Wabi is in **alpha**. "Works" means built, tested and in the version that runs o
 ## What runs where (1 January 2027)
 
 - **Live on the owner's server:** `2a728c081`, since 1 January 2027 at 00:03 UTC. `main` had only changes to checks and documents after it when this was written.
-- **Downloads:** the [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) is built again after merges into `main`, which takes a while and sometimes fails. Look at the date of the file. What GitHub calls "Latest" is from January 2026. **Known trouble:** the Linux AppImage has no microphone and no sound, and ends when a video plays; take the `.deb` or the `.rpm`.
+- **Downloads:** the [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) is built again after merges into `main`, which takes a while and sometimes fails. Look at the date of the file. What GitHub calls "Latest" is from January 2026. **Known trouble:** the Linux AppImage has no camera, plays no videos from an iPhone and other videos from phones without their sound; take the `.deb` or the `.rpm` where one of them fits.
 - **Open pull requests are not in here.** What they bring gets written down after they are live.
 - **Known trouble in calls:** in calls that go over the server a weak line leaves out pictures on purpose, and the app says so. On Linux Mint the app can't share the screen. Some videos from phones play there only after installing the system's codecs. Use headphones with it, because it takes no echo out.
 - **Not checked on the live version:** a real phone, Safari, the desktop app.
