@@ -2613,11 +2613,13 @@ fn sees_reports_about(state: &AppState, reader: i64, is_owner: bool) -> impl Fn(
 /// For the overview: how many reports staff have not closed yet, of those this member of staff sees in the list.
 pub(crate) async fn open_reports_for(state: &AppState, reader: i64) -> u64 {
     let is_owner = state.is_owner(reader).await;
-    let about: Vec<u64> = state.server_center.read().await.data.reports.iter()
-        .filter(|report| matches!(report.status, ReportStatus::Open | ReportStatus::Reviewing))
-        .map(|report| report.author_user_id).collect();
+    // By author, so that many reports about one AI ask once whose it is.
+    let mut about = std::collections::HashMap::<u64, u64>::new();
+    for report in state.server_center.read().await.data.reports.iter().filter(|report| matches!(report.status, ReportStatus::Open | ReportStatus::Reviewing)) {
+        *about.entry(report.author_user_id).or_default() += 1;
+    }
     let sees = sees_reports_about(state, reader, is_owner);
-    about.into_iter().filter(|author| sees(*author)).count() as u64
+    about.into_iter().filter(|(author, _)| sees(*author)).map(|(_, reports)| reports).sum()
 }
 
 /// A flag that a word filter raised in a private chat: the number of a DM names

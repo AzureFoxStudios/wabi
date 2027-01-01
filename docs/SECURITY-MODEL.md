@@ -1397,7 +1397,7 @@ Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
   only what was signed in before that moment ends: devices, Lore connect tokens and the sign-ins of
   AIs (not bot keys). For a server that moved to another address
   (`docs/deployment/BACKUP_AND_RECOVERY.md`, "The server has another address now"). A body it cannot
-  read, or a time still to come, is answered with 400 and signs nobody out.
+  read, JSON without a time, or a time still to come is answered with 400 and signs nobody out.
 - `POST /api/operator/downtime` `{ "inSeconds": 120, "forSeconds": 300 }`: tells everyone
   that the server goes down for an update soon; `DELETE` takes it back. It stops nothing
   and is not stored. `scripts/going-down.sh` sends it. The owner can do the same in the app

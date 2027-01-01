@@ -275,7 +275,8 @@ async fn revoke_all(
     if let Err(resp) = operator_auth(&headers, connect_info) {
         return resp;
     }
-    let before = match sign_out_before(&body, Utc::now()) {
+    let as_json = headers.get(axum::http::header::CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
+    let before = match sign_out_before(&body, as_json, Utc::now()) {
         Ok(before) => before,
         Err(why) => return json_error(StatusCode::BAD_REQUEST, why),
     };
@@ -292,21 +293,22 @@ async fn revoke_all(
     }
 }
 
-/// The time `revoke-all` was given, or `None` for everybody. What it cannot read is refused:
-/// a slip of the pen must not sign everybody out.
-fn sign_out_before(body: &[u8], now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, &'static str> {
-    const WRONG: &str = "Nobody was signed out. Send nothing to sign everybody out, or a time such as {\"before\": \"2027-01-31T18:00:00+07:00\"} for the sign-ins made before it.";
-    if body.trim_ascii().is_empty() {
+/// The time `revoke-all` was given, or `None` for everybody: only when nothing at all was sent.
+/// A slip of the pen must not sign everybody out, and JSON without a time is one.
+fn sign_out_before(body: &[u8], as_json: bool, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, &'static str> {
+    const WRONG: &str = "Nobody was signed out. To sign everybody out, send no body and no content type. For the sign-ins made before a time, send it as JSON, such as {\"before\": \"2027-01-31T18:00:00+07:00\"}.";
+    if body.is_empty() && !as_json {
         return Ok(None);
     }
     let fields: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(body).map_err(|_| WRONG)?;
-    if fields.is_empty() {
-        return Ok(None);
-    }
     let time = fields.get("before").filter(|_| fields.len() == 1).and_then(|time| time.as_str()).ok_or(WRONG)?;
     let before = DateTime::parse_from_rfc3339(time).map_err(|_| WRONG)?.to_utc();
     if before > now {
         return Err("Nobody was signed out: that time is still to come.");
+    }
+    // A sign-in knows its whole second only.
+    if before.timestamp_subsec_nanos() != 0 {
+        return Err("Nobody was signed out: give the time in whole seconds.");
     }
     Ok(Some(before))
 }
@@ -356,15 +358,17 @@ mod tests {
     #[test]
     fn a_time_that_cannot_be_read_signs_nobody_out() {
         let now = "2027-01-07T12:00:00Z".parse().unwrap();
-        for everybody in ["", " \n", "{}"] {
-            assert_eq!(sign_out_before(everybody.as_bytes(), now), Ok(None), "{everybody:?}");
+        assert_eq!(sign_out_before(b"", false, now), Ok(None));
+        for (slip, as_json) in [("", true), (" \n", true), (" \n", false), ("{}", true), ("{}", false)] {
+            assert!(sign_out_before(slip.as_bytes(), as_json, now).unwrap_err().starts_with("Nobody was signed out."), "{slip:?} {as_json}");
         }
-        let time = |text: &str| sign_out_before(text.as_bytes(), now).map(|before| before.unwrap().to_rfc3339());
+        let time = |text: &str| sign_out_before(text.as_bytes(), true, now).map(|before| before.unwrap().to_rfc3339());
         assert_eq!(time(r#"{"before":"2027-01-01T15:06:00+07:00"}"#).unwrap(), "2027-01-01T08:06:00+00:00");
         for wrong in [r#"{"before":null}"#, r#"{"before":""}"#, r#"{"before":1798790760}"#, r#"{"before":"2027-01-01"}"#, r#"{"before":"2027-01-01T15:06:00"}"#, r#"{"befor":"2027-01-01T15:06:00Z"}"#, r#"{"before":"2027-01-01T15:06:00Z","user":1}"#, "before=2027", "[]", "null"] {
             assert!(time(wrong).unwrap_err().starts_with("Nobody was signed out."), "{wrong}");
         }
         assert!(time(r#"{"before":"2027-01-07T12:00:01Z"}"#).unwrap_err().contains("still to come"));
+        assert!(time(r#"{"before":"2027-01-01T15:06:00.900+07:00"}"#).unwrap_err().contains("whole seconds"));
     }
 
     #[test]

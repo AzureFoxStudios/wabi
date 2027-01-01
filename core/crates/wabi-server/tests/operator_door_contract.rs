@@ -72,10 +72,10 @@ async fn call(
     forwarded: bool,
     body: &str,
 ) -> (StatusCode, Value) {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json");
+    let mut request = Request::builder().method(method).uri(path);
+    if !body.is_empty() {
+        request = request.header("content-type", "application/json");
+    }
     if let Some(secret) = secret {
         request = request.header("x-operator-secret", secret);
     }
@@ -409,7 +409,7 @@ async fn a_sign_out_up_to_a_time_leaves_the_newer_sign_ins() {
     };
     let time = |seconds_ago: i64| (chrono::Utc::now() - chrono::Duration::seconds(seconds_ago)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
 
-    for slip in [r#"{"before":"yesterday"}"#.to_string(), r#"{"befor":"2027-01-01T15:06:00Z"}"#.into(), json!({ "before": time(-600) }).to_string()] {
+    for slip in ["{}".to_string(), r#"{"before":"yesterday"}"#.into(), r#"{"befor":"2027-01-01T15:06:00Z"}"#.into(), json!({ "before": time(-600) }).to_string()] {
         let (status, answer) = ask(slip.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{slip}: {answer}");
         assert!(answer["error"].as_str().unwrap().starts_with("Nobody was signed out"), "{answer}");

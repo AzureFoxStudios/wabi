@@ -663,7 +663,7 @@ curl -X POST -H "x-operator-secret: $WABI_OPERATOR_SECRET" -H 'content-type: app
   -d '{"before":"2027-01-31T18:00:00+07:00"}' http://127.0.0.1:3091/api/operator/revoke-all
 ```
 
-The answer repeats the time. Whoever signed in since, or whose device was online since, stays signed in. The others sign in once more; nothing of theirs is deleted. Lore folders and AIs that were connected before that time have to be connected again; the keys of bots stay as they are. An older server does not know the time and signs everybody out.
+The answer repeats the time. Wabi renews a sign-in about every quarter of an hour while it is open, and the last renewal counts: whoever signed in after that time, or had Wabi open after it, stays signed in. The others sign in once more; their messages and files stay. A phone gets notifications again once Wabi was opened on it after that time. Lore folders and AIs that were connected before that time have to be connected again; the keys of bots stay as they are. An older server does not know the time and signs everybody out.
 
 ## What is **not** a backup today
 
