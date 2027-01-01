@@ -7,6 +7,7 @@ import {
 	sanitizeTranslatorProviderUrl,
 	shouldAutoTranslateDetectedLanguage,
 	translationOf,
+	turnsOf,
 	type TranslatorSettings
 } from './messageTranslator';
 
@@ -117,4 +118,12 @@ test('a translation belongs to the words it was made from', () => {
 	expect(translationOf(made, 'it was ||the butler||')).toBe(made);
 	expect(translationOf(made, 'it was somebody')).toBeUndefined();
 	expect(translationOf(undefined, 'it was somebody')).toBeUndefined();
+});
+
+test('only the newest question about a message counts, whichever answer comes first', () => {
+	const turn = turnsOf();
+	const first = turn('a'), other = turn('b');
+	expect([first(), other()]).toEqual([true, true]);
+	const second = turn('a');
+	expect([first(), second(), other()]).toEqual([false, true, true]);
 });

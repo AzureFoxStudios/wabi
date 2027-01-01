@@ -13,6 +13,7 @@ const { uncover, coverAgain } = await import('$lib/spoilers');
 const { setServerSpoilAll, setServerUnspoilAll } = await import('$lib/serverSettings');
 const { default: MessageContent } = await import('./MessageContent.svelte');
 const { default: WikiChanges } = await import('../WikiChanges.svelte');
+const { applyChatFilter } = await import('$lib/chatEnhancements');
 const { default: LinkPreviewMarker } = await import('../../../../test/fixtures/LinkPreviewMarker.svelte');
 
 const noop = () => {};
@@ -176,22 +177,68 @@ test('the list of what changed on a wiki page covers hidden words too', () => {
 	expect(html.replace(/<span class="spoiler".*?<\/span>/gs, '')).not.toMatch(/Rose|butler/);
 });
 
-test('a translation has the covers of the message, and one that lost them waits', () => {
-	const { draw } = message('it was ||the butler|| or ||Rose||');
-	const same = { translatedText: 'fue ||el mayordomo|| o ||Rosa||' };
-	expect(buttons(draw(ROOM, same))).toBe(2);
-	const readable = (html: string) => html.replace(/<span class="spoiler" .*?<\/span>/gs, '');
-	for (const translatedText of ['fue | | el mayordomo | | o ||Rosa||', 'fue el mayordomo o Rosa', '||fue|| ||el mayordomo|| o ||Rosa||']) {
-		const html = draw(ROOM, { translatedText });
-		expect({ translatedText, told: /mayordomo|Rosa/.exec(html)?.[0] }).toEqual({ translatedText, told: undefined });
-		expect(html).toContain('Open the hidden words in the original first');
-	}
+/** What nobody has to open first. */
+const readable = (html: string) => html.replace(/<span class="spoiler" .*?<\/span>/gs, '');
+
+test('a translation has covers of its own: another language may say it in another order', () => {
+	const { draw } = message('||Rose|| was killed by ||Kai||');
+	const same = { translatedText: '||Kai|| mató a ||Rosa||' };
 	uncover(keyOf(draw(), 0));
-	expect(readable(draw(ROOM, same))).toContain('mayordomo');
-	expect(readable(draw(ROOM, same))).not.toContain('Rosa');
-	expect(draw(ROOM, { translatedText: 'fue el mayordomo o Rosa' })).not.toContain('mayordomo');
+	expect(buttons(draw(ROOM, same))).toBe(2);
+	expect(readable(draw(ROOM, same))).not.toMatch(/Kai|Rosa/);
+	uncover(keyOf(draw(ROOM, same), 1));
+	expect(readable(draw(ROOM, same))).toContain('Rosa');
+	expect(readable(draw(ROOM, same))).not.toContain('Kai');
+	// The message itself is as open as it was.
+	expect(readable(draw())).not.toContain('Kai');
+});
+
+test('a translation that lost the marks has one cover, until everything in the message is open', () => {
+	const { draw } = message('it was ||the butler|| or ||Rose||');
+	const lost = ['fue | | el mayordomo | | o ||Rosa||', 'fue el mayordomo o <Rosa>', '||fue|| ||el mayordomo|| o ||Rosa||'];
+	for (const translatedText of lost) {
+		const html = draw(ROOM, { translatedText });
+		expect({ translatedText, covers: buttons(html), told: /mayordomo|Rosa/.exec(readable(html))?.[0] }).toEqual({ translatedText, covers: 1, told: undefined });
+	}
+	uncover(keyOf(draw(ROOM, { translatedText: lost[0] })));
+	expect(readable(draw(ROOM, { translatedText: lost[0] }))).toContain('mayordomo');
+	uncover(keyOf(draw(), 0));
+	expect(buttons(draw(ROOM, { translatedText: lost[1] }))).toBe(1);
 	uncover(keyOf(draw(), 1));
-	expect(draw(ROOM, { translatedText: 'fue el mayordomo o <Rosa>' })).toContain('fue el mayordomo o &lt;Rosa>');
+	for (const translatedText of lost.slice(1)) expect(buttons(draw(ROOM, { translatedText }))).toBe(0);
+	expect(draw(ROOM, { translatedText: lost[1] })).toContain('fue el mayordomo o &lt;Rosa>');
+	setServerUnspoilAll(true);
+	expect(draw(ROOM, { translatedText: lost[2] })).toContain('fue el mayordomo o Rosa');
+});
+
+test('what was opened in one translation opens nothing in the next one', () => {
+	const { draw } = message(`It was ||Rose|| or ||Kai||. ${'He walked on. '.repeat(200)}`);
+	uncover(keyOf(draw(ROOM, { translatedText: 'fue ||Rosa|| o ||Kai||' }), 0));
+	for (const translatedText of ['es war Rose oder Kai', 'es war ||Rose|| oder ||Kai||']) expect(readable(draw(ROOM, { translatedText }))).not.toMatch(/Rose|Kai/);
+});
+
+test('the word filter moves no cover: a picked name keeps its place, or is one no longer', () => {
+	const words = 'banana @mira ||Rose|| and @kai banana';
+	const pick = (name: string) => ({ kind: 'user', targetId: name, label: name, displayText: `@${name}`, start: words.indexOf(`@${name}`), end: words.indexOf(`@${name}`) + name.length + 1 });
+	const { draw } = message(words, { entities: [pick('mira'), pick('kai')] });
+	for (const [terms, names] of [[['banana'], ['mira', 'kai']], [['mira', 'n'], ['kai']]] as const) {
+		const filtered = applyChatFilter(words, 'incoming', { enabled: true, mode: 'censor', terms: [...terms], replacement: '•••', applyToIncoming: true, applyToOutgoing: false });
+		const html = draw(ROOM, { messageText: filtered.text, filtered: filtered.pieces });
+		expect({ terms, left: /Rose|\|\|/.exec(readable(html))?.[0], covers: buttons(html) }).toEqual({ terms, left: undefined, covers: 1 });
+		expect([...html.matchAll(/data-ref-id="([^"]*)"/g)].map((found) => found[1])).toEqual([...names]);
+	}
+});
+
+test('the name of an album and the words of a role gate have their covers too, and each opens its own', () => {
+	const picture = { type: 'file', files: [{ fileUrl: '/uploads/a.png', fileName: 'a.png', fileSize: 1 }] };
+	for (const { draw } of [message('Opened album "||Rose||"'), message('Shared 1 photos in album "||Rose||"', picture), message('||Rose||, pick one\nFor ||Rose|| only', { type: 'role_gate' })]) {
+		const covers = buttons(draw());
+		expect(covers).toBe(draw().includes('role-gate-card') ? 2 : 1);
+		expect(readable(draw())).not.toMatch(/Rose|\|\|/);
+		uncover(keyOf(draw()));
+		expect(buttons(draw())).toBe(covers - 1);
+		expect(readable(draw())).toContain('Rose');
+	}
 });
 
 test('hidden words in a translation can be opened, where the message has no cover for them too', () => {

@@ -66,6 +66,7 @@
 	export let albumsAgreed = false;
 	export let handlePromoteToLore: (() => void) | undefined = undefined;
 	export let handleRoleReactions: (() => void) | undefined = undefined;
+	export let handleCopyText: () => void;
 	export let handleCopyQuote: () => void;
 	export let handleCopyMessageLink: () => void;
 	export let handleForward: () => void;
@@ -148,6 +149,7 @@
 		{albumsAgreed}
 		onPromoteToLore={handlePromoteToLore}
 		onRoleReactions={handleRoleReactions}
+		onCopyText={handleCopyText}
 		onCopyQuote={handleCopyQuote}
 		onCopyMessageLink={handleCopyMessageLink}
 		onForward={handleForward}

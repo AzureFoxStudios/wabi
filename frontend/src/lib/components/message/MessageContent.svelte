@@ -28,7 +28,8 @@
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
 	import { isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
-	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, pieceKey, plainHtml, shownWords } from '$lib/hiddenWords';
+	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, holdPieces, pieceKey, plainHtml, shownWords } from '$lib/hiddenWords';
+	import { pickedAfter, type FilteredPiece } from '$lib/chatEnhancements';
 	import {
 		deletedAlbumNames,
 		isAlbumDeletedByNameSet
@@ -47,6 +48,9 @@
 
 	export let message: Message;
 	export let messageText: string;
+	/** What the word filter covered in `messageText`: the names that were picked in the message stand elsewhere then. */
+	export let filtered: FilteredPiece[] = [];
+	$: picked = filtered.length ? pickedAfter(message.entities ?? [], filtered) : message.entities ?? [];
 	let unreadableOpen = false;
 	export let albumAnnouncementUploadName: string | null;
 	export let translatedText: string | undefined;
@@ -155,21 +159,31 @@
 		allShown ? 'shown' : covered ? 'covered' : pieceCovered(piece, name) ? 'closed' : 'open', $_('gallery.show_spoiler'));
 	// What is still covered has nothing below the message either: no card of a link, a page or a game.
 	$: hides = !allShown && messageText.includes('||');
-	$: drawnCovers = hides && !isLongReaderMessage && !asPost ? coversIn(parseMessage(messageText, message.entities || [], drawing)) : 0;
+	$: drawnCovers = hides && !isLongReaderMessage && !asPost ? coversIn(parseMessage(messageText, picked, drawing)) : 0;
 	// Where the covers are not the pieces of the words one by one, none counts as open.
 	$: pieceOpen = (piece: number, count: number) => count === drawnCovers && !pieceCovered(piece);
-	$: readable = hides ? shownWords(messageText, message.entities ?? [], pieceOpen) : { text: messageText, entities: message.entities ?? [] };
-	// A translation has the covers of the message. Where it lost their marks, or has more of them, its words
-	// wait until all of those are open. A long message and a post have none to open here, and neither have
-	// the words of a picture: there the translation has covers of its own, or one over all of it.
-	$: pieces = hides && showTranslation ? countPieces(messageText, message.entities ?? []) : 0;
-	$: sameCovers = hides && countPieces(translatedText ?? '') === pieces;
-	$: translationCovers = drawnCovers === pieces ? covers : `${covers}/translation`;
-	$: translation = !hides ? plainHtml(translatedText ?? '')
-		: sameCovers ? dress(coveredText(translatedText ?? ''), translationCovers)
-		: translationCovers !== covers ? dress(coveredHtml(plainHtml(shownWords(translatedText ?? '', [], () => true).text)), translationCovers)
-		: Array.from({ length: pieces }).some((_piece, piece) => pieceCovered(piece)) ? plainHtml($_('messages.translation_waits'))
-		: plainHtml(shownWords(translatedText ?? '', [], () => true).text);
+	$: readable = hides ? shownWords(messageText, picked, pieceOpen) : { text: messageText, entities: picked };
+	// A translation has covers of its own: another language may say it in another order, so an open piece of the
+	// message opens none of them, and neither does one of an earlier translation. Where it lost the marks, or has
+	// more of them, one cover lies over all of it. With everything open in the message, nothing is hidden here.
+	$: pieces = showTranslation && messageText.includes('||') ? countPieces(messageText, picked) : 0;
+	$: readAll = allShown || (drawnCovers === pieces && !Array.from({ length: pieces }).some((_piece, piece) => pieceCovered(piece)));
+	$: openTranslation = pieces === 0 ? '' : plainHtml(shownWords(translatedText ?? '', [], () => true).text);
+	$: translationCovers = pieces === 0 ? '' : coverName(`${message.id}/translation`, translatedText ?? '');
+	$: translation = pieces === 0 ? plainHtml(translatedText ?? '')
+		: readAll ? openTranslation
+		: countPieces(translatedText ?? '') === pieces ? dress(coveredText(translatedText ?? ''), translationCovers)
+		: dress(coveredHtml(openTranslation), `${translationCovers}/all`);
+
+	// The name of an album and the words of a role gate stand on a card, each piece under the cover it has in the message.
+	$: albumTitle = albumAnnouncement ? dress(coveredText(albumAnnouncement.name)) : '';
+	$: gate = message.type === 'role_gate' ? gateWords(messageText, dress) : null;
+	function gateWords(text: string, draw: (html: string) => string): string[] {
+		const { held, whole } = holdPieces(text);
+		const { title, description } = parseRoleGateText(held);
+		// Drawn in one go, so that the covers keep their numbers. No words hold a tag.
+		return draw([title, description].map((part) => coveredText(whole(part))).join('<hr>')).split('<hr>');
+	}
 
 	const OBJECT_ENTITY_KINDS = new Set(['forum_post', 'wiki_page', 'gallery_work', 'place']);
 
@@ -358,7 +372,8 @@
 				<div class="album-message-head">
 					<div class="album-message-copy">
 						<div class="album-message-kicker">{$_('message_content.shared_album')}</div>
-						<div class="album-message-title">{albumAnnouncement.name}</div>
+						<!-- svelte-ignore a11y-no-static-element-interactions -->
+						<div class="album-message-title" on:keydown={pressCover}>{@html albumTitle}</div>
 					</div>
 					<span class="album-message-count">{albumWords.state}</span>
 				</div>
@@ -392,13 +407,13 @@
 				</div>
 			{/if}
 		</div>
-	{:else if message.type === 'role_gate'}
-		{@const gate = parseRoleGateText(messageText)}
-		<div class="role-gate-card">
+	{:else if gate}
+		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<div class="role-gate-card" on:keydown={pressCover}>
 			<div class="role-gate-label">{$_('messages.role_gate.title')}</div>
-			<div class="role-gate-title">{gate.title}</div>
-			{#if gate.description}
-				<div class="role-gate-description">{gate.description}</div>
+			<div class="role-gate-title">{@html gate[0]}</div>
+			{#if gate[1]}
+				<div class="role-gate-description">{@html gate[1]}</div>
 			{/if}
 			<div class="role-gate-hint">{$_('messages.role_gate.hint')}</div>
 		</div>
@@ -420,7 +435,7 @@
 					on:click={onHandleMarkdownContentClick}
 					on:keydown={pressCover}
 				>
-			{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(parseMessage(messageText, message.entities || [], drawing))}{/if}
+			{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(parseMessage(messageText, picked, drawing))}{/if}
 		</div>
 			{/if}
 		</div>
@@ -428,6 +443,7 @@
 		<AnnouncementPost
 			{message}
 			text={postWords(message, messageText ?? '')}
+			{picked}
 			pictures={announcedPictures}
 			room={{ id: currentChannel, label: longMessageContextLabel, kind: currentChannelRecord?.type }}
 			onEnlarge={onEnlargeImage}
@@ -443,6 +459,7 @@
 					currentChannel={currentChannel}
 					forceSpoiler={effectiveSpoiler}
 					{albumAnnouncement}
+					{albumTitle}
 					{albumAnnouncementUploadName}
 					{onHandleAlbumActivate}
 					{onHandleAlbumAnnouncementKeydown}
@@ -462,6 +479,7 @@
 			currentChannel={currentChannel}
 			forceSpoiler={effectiveSpoiler}
 			{albumAnnouncement}
+			{albumTitle}
 			{albumAnnouncementUploadName}
 			{onHandleAlbumActivate}
 			{onHandleAlbumAnnouncementKeydown}
@@ -478,7 +496,7 @@
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" class:spoiler={covered} {...cover} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
-				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(parseMessage(messageText, message.entities || [], drawing))}{/if}
+				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(parseMessage(messageText, picked, drawing))}{/if}
 			</div>
 		{/if}
 	{:else if sentAsEmote && message.emojiUrl}
@@ -505,7 +523,7 @@
 			keepOnDevice={contentOnDevice}
 		/>
 	{:else}
-		{@const body = showTranslation ? '' : parseMessage(messageText, message.entities || [], drawing)}
+		{@const body = showTranslation ? '' : parseMessage(messageText, picked, drawing)}
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded && !covered} use:measureLongText>
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>

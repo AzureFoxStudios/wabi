@@ -17,9 +17,11 @@
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
 	import { createLongMessageExcerpt, getLongMessageStats, LONG_MESSAGE_READER_THRESHOLD } from './longMessagePreview';
 
-	let { message, text, pictures, room, onEnlarge, onPictureMenu, onWordsClick }: {
+	let { message, text, picked, pictures, room, onEnlarge, onPictureMenu, onWordsClick }: {
 		message: Message;
 		text: string;
+		/** The names, rooms and pages that were picked, as they stand in `text`. */
+		picked: readonly MessageEntity[];
 		pictures: readonly PostPicture[];
 		room: { id: string; label: string; kind?: string };
 		onEnlarge: (url: string, gallery?: string[]) => void;
@@ -62,7 +64,7 @@
 	});
 	/** What was picked in the message, for one part of its words: a chip knows its place by counting. */
 	function chipsIn(part: string, from = text.indexOf(part)): MessageEntity[] {
-		const chips = from < 0 ? [] : (message.entities ?? []).filter((chip) => chip.start >= from && chip.end <= from + part.length);
+		const chips = from < 0 ? [] : picked.filter((chip) => chip.start >= from && chip.end <= from + part.length);
 		return chips.map((chip) => ({ ...chip, start: chip.start - from, end: chip.end - from }));
 	}
 	/** One part of the words. `place` tells its hidden words from those of the other parts. */

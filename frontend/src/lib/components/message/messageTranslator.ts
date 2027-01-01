@@ -48,6 +48,16 @@ export type MessageTranslation = { of: string; text?: string; language?: string;
 export const translationOf = (made: MessageTranslation | undefined, words: string): MessageTranslation | undefined =>
 	(made?.of === words ? made : undefined);
 
+/** Counts what is asked about each message: every turn says whether it is still the newest one, as answers may come in another order. */
+export function turnsOf(): (id: string) => () => boolean {
+	const newest = new Map<string, number>();
+	return (id) => {
+		const turn = (newest.get(id) ?? 0) + 1;
+		newest.set(id, turn);
+		return () => newest.get(id) === turn;
+	};
+}
+
 export type TranslatorProbeResult = {
 	ok: boolean;
 	message: string;

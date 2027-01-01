@@ -59,6 +59,9 @@ test('what somebody marks to quote it keeps its lines, the blanks of code and th
 	const code = 'for one in all:\n\n    row(one)';
 	expect(quoted(node('p', ['it was ', cover(false)]), '\n', node('pre', [node('code', [code])]), '\n', node('table', [node('tr', [node('td', ['who']), node('td', ['key'])])]))).toBe(`it was •••\n\n${code}\nwho\tkey`);
 	expect(quoted(node('p', ['it was ', cover(true)]))).toBe('what the browser says');
+	// Line ends between the parts of a table are none of its words.
+	const rows = node('table', ['\n', node('thead', ['\n', node('tr', ['\n', node('th', ['who']), '\n', node('th', ['what']), '\n']), '\n']), '\n', node('tbody', ['\n', node('tr', [node('td', ['Tea']), '\n', node('td', [cover(false)])]), '\n'])]);
+	expect(quoted(rows)).toBe('who\twhat\nTea\t•••');
 });
 
 test('hidden words cannot be marked, or they would take the color of a selection', () => {

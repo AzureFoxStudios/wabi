@@ -27,7 +27,7 @@ import { chromium } from 'playwright';
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const lib = path.join(frontend, 'src/lib');
 const work = await mkdtemp(path.join(tmpdir(), 'wabi-kept-content-'));
-const entry = path.join(work, 'entry.ts');
+const entry = path.join(work, 'entry.svelte.ts');
 const bundle = path.join(work, 'bundle.js');
 const posix = (value) => value.split(path.sep).join('/');
 
@@ -44,10 +44,13 @@ const noop = () => {};
 function mountMessage(message, channel, kept) {
 	const target = document.createElement('div');
 	document.getElementById('out').append(target);
-	const full = { id: 'm-' + Math.random().toString(36).slice(2), user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', text: '', ...message };
-	if (kept) markE2eeObserved(full);
+	const whole = (message) => {
+		const full = { id: 'm-' + Math.random().toString(36).slice(2), user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', text: '', ...message };
+		return kept ? markE2eeObserved(full) : full;
+	};
+	let shown = $state.raw(whole(message));
 	mount(MessageContent, { target, props: {
-		message: full, messageText: String(full.text ?? ''), albumAnnouncementUploadName: null, translatedText: undefined,
+		get message() { return shown; }, get messageText() { return String(shown.text ?? ''); }, albumAnnouncementUploadName: null, translatedText: undefined,
 		translationLoading: false, gifCaptionStyleClass: '', displayEnhancementSettingsStore: {}, currentChannel: channel.id, channels: [channel],
 		onOpenMapPanel: noop, onOpenFullMapTab: noop, onOpenPreferredMapSurface: noop, onOpenDirectionsExternal: noop,
 		onHandleAlbumActivate: noop, onTriggerAlbumUpload: noop, onOpenAlbumPanel: noop, onOpenAlbumPreview: noop,
@@ -56,6 +59,8 @@ function mountMessage(message, channel, kept) {
 		LinkPreviewComponent: null, ensureLinkPreviewLoaded: noop, onHandleAlbumAnnouncementKeydown: noop
 	} });
 	target.dataset.probe = 'message';
+	// Its writer changes the message while somebody looks at it.
+	target.edit = (more) => { shown = whole({ ...shown, ...more }); };
 	return target;
 }
 window.wabiRender = { parseMessage, renderReaderHtml, renderPost, mountMessage };
@@ -308,6 +313,14 @@ try {
 		await page.click('.gated .remote-media-gate__load');
 		await page.waitForTimeout(800);
 		const afterClick = [...new Set(seen)].filter((url) => isRequestTo(url, 'gate.example.net'));
+		// That click was for that address. Another one in the same message waits for a click of its own.
+		await page.evaluate(() => document.querySelector('.gated').edit({ text: 'Shared: y.png', fileUrl: 'https://gate.example.net/y.png', fileName: 'y.png' }));
+		await page.waitForTimeout(800);
+		const edited = () => seen.filter((url) => isRequestTo(url, 'gate.example.net', '/y.png')).length;
+		const afterEdit = { asked: edited(), button: await page.locator('.gated .remote-media-gate__load').count() };
+		if (afterEdit.button) await page.click('.gated .remote-media-gate__load');
+		await page.waitForTimeout(800);
+		const afterSecondClick = edited();
 		const keptHasPlayer = await page.evaluate(() => Boolean(document.querySelector('[data-probe="message"] video, [data-probe="message"] audio')));
 		// The links of each, and what can be read while nobody opened a cover.
 		const inLink = await page.evaluate(() => [...document.querySelectorAll('.in-link')].map((probe) => {
@@ -316,7 +329,7 @@ try {
 			words.querySelectorAll('.spoiler:not(.revealed)').forEach((cover) => cover.remove());
 			return { links, open: words.textContent.trim() };
 		}));
-		results.messageKept = { seen: keptSeen, remoteElements: keptRemoteElements, beforeClick, afterClick, keptHasPlayer, inLink };
+		results.messageKept = { seen: keptSeen, remoteElements: keptRemoteElements, beforeClick, afterClick, afterEdit, afterSecondClick, keptHasPlayer, inLink };
 		await page.close();
 	}
 	{
@@ -389,6 +402,8 @@ assert.deepEqual(kept.remoteElements, [], 'kept messages: no element points at a
 assert.equal(kept.keptHasPlayer, false, 'kept messages: no audio/video player, same-origin included');
 assert.deepEqual(kept.beforeClick, [], 'gate: nothing from the attachment host before the click');
 assert.ok(kept.afterClick.some((url) => isRequestTo(url, 'gate.example.net', '/x.png')), 'gate: the click loads the attachment');
+assert.deepEqual(kept.afterEdit, { asked: 0, button: 1 }, 'gate: another address after an edit asks for a click of its own');
+assert.ok(kept.afterSecondClick > 0, 'gate: that click loads it');
 assert.ok(control.seen.some((url) => isRequestTo(url, 't.example.net', '/control.gif')), 'control: an ordinary GIF loads from its host');
 assert.equal(control.picturesInLink, 1, 'control: an ordinary message shows the picture in the words of a link');
 const link = (words) => [['https://plans.example.net/', words]];

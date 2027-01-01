@@ -166,3 +166,9 @@ test('a picture between hidden marks stays in the text, where it is covered', ()
 	expect(stripForumImageMarkdown(body)).toBe('It was ||her ![ring](/uploads/ring.png)||.');
 	expect(stripForumImageMarkdown('![a](/uploads/a.png)\n\nNothing ![b](/uploads/b.png) hidden')).toBe('Nothing  hidden');
 });
+
+test('a picture in the words of a link stays in them', () => {
+	const link = '[![map](https://img.example/a.png)](https://plan.example/)', body = `${link} and [the ![key](/uploads/key.png) room](https://plan.example/b)\n- [ ] ![b](/uploads/b.png)`;
+	expect(extractForumAttachments(body).map(({ url }) => url)).toEqual(['/uploads/b.png']);
+	expect(stripForumImageMarkdown(body)).toBe(`${link} and [the ![key](/uploads/key.png) room](https://plan.example/b)\n- [ ]`);
+});

@@ -22,6 +22,7 @@ export class SmallElement {
 		return this.childNodes.flatMap((one) => (one instanceof SmallElement ? [...(one.matches(selector) ? [one] : []), ...one.querySelectorAll(selector)] : []));
 	}
 	querySelector(selector: string): SmallElement | null { return this.querySelectorAll(selector)[0] ?? null; }
+	closest(selector: string): SmallElement | null { return this.matches(selector) ? this : this.parent?.closest(selector) ?? null; }
 	cloneNode(): SmallElement { return new SmallElement(this.localName, { ...this.attributes }, this.childNodes.map((one) => (one instanceof SmallElement ? one.cloneNode() : one.nodeValue))); }
 	get textContent(): string { return this.childNodes.map((one) => (one instanceof SmallElement ? one.textContent : one.nodeValue)).join(''); }
 	set textContent(words: string) { this.childNodes = [new SmallText(words)]; }

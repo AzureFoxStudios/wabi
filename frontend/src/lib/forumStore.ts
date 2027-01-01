@@ -154,7 +154,8 @@ export function createForumWorkspace() {
 	// not in chat messages — the API payloads accept only body/title/tags/category.
 	// Images uploaded via the chat resumable path persist as `![name](url)` markdown
 	// appended to `body`; these helpers build and parse that markdown client-side.
-	const FORUM_IMAGE_MARKDOWN_RE = /!\[([^\]\n]*)\]\(([^)\s]+)\)/g;
+	// A link is matched with all of its words, without a second part: a picture in them stays where it is.
+	const FORUM_IMAGE_MARKDOWN_RE = /\[(?:[^\[\]\n]|!\[[^\]\n]*\]\([^)\s]+\))*\]\([^)\s]+\)|!\[([^\]\n]*)\]\(([^)\s]+)\)/g;
 
 	function buildForumImageMarkdown(attachments: ForumAttachment[]): string {
 		if (attachments.length === 0) return '';
@@ -191,7 +192,7 @@ export function createForumWorkspace() {
 		FORUM_IMAGE_MARKDOWN_RE.lastIndex = 0;
 		const { held, whole } = holdPieces(body);
 		return whole(held
-			.replace(FORUM_IMAGE_MARKDOWN_RE, '')
+			.replace(FORUM_IMAGE_MARKDOWN_RE, (found: string, _name?: string, url?: string) => (url === undefined ? found : ''))
 			.replace(/\n{3,}/g, '\n\n')
 			.trim());
 	}

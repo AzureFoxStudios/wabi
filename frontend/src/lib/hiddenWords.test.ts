@@ -328,6 +328,13 @@ test('a ` for an apostrophe opens no hidden words, and code keeps its own ||', (
 		['It`s `a || b` that counts, not ||Rose||', 'It`s `a || b` that counts, not •••'],
 		['||run `ls|| then `cd`', '••• then `cd`'],
 		["||the `secret' word|| and the `other' one", "••• and the `other' one"],
+		// The second one ends a word, or begins some code of its own.
+		['||It`s Rose||—the kids` favorite', '•••—the kids` favorite'],
+		['It`s ||Rose||, the kids` favorite', 'It`s •••, the kids` favorite'],
+		['It`s ||Rose||, type `日本語`', 'It`s •••, type `日本語`'],
+		['It`s ||Rose||, type `:wave:`', 'It`s •••, type `:wave:`'],
+		['||It`s Rose||—`:wave:`—||`:hug:` Kai|| `--now`', '•••—`:wave:`—••• `--now`'],
+		['$a||b$ (||`a || b`||–so', '$a||b$ (•••–so'], ['foo`a||` and ||Rose||', 'foo`a||` and •••'], ['foo`a || b` or bar`a||b||c||d` and ||Rose||', 'foo`a || b` or bar`a||b||c||d` and •••'],
 		['||use `a || b` here||', '•••'],
 		// No blank stands between words in Thai, nor beside the code in them.
 		['||ใช้`a || b`ครับ||', '•••'], ['ใช้`a || b`ครับ ||ความลับ||', 'ใช้`a || b`ครับ •••'],
@@ -336,6 +343,7 @@ test('a ` for an apostrophe opens no hidden words, and code keeps its own ||', (
 	const html = parseMessage('It`s ||Rose|| and @mira says that`s fine');
 	expect(words(html).trim()).toBe('It`s Rose and @mira says that`s fine');
 	expect(html).toContain('<span class="mention-token">@mira</span>');
+	expect(parseMessage('It`s ||Rose||, type `日本語`')).toContain('<code>日本語</code>');
 });
 
 test('words that look like what stands in for code, a formula or hidden words stay words, however many there are', () => {
@@ -359,7 +367,8 @@ test('words that look like what stands in for code, a formula or hidden words st
 });
 
 test('very many signs of a formula that nobody closed hold up no preview', () => {
-	const texts = ['\\('.repeat(10000), `\\)${'\\('.repeat(10000)}`, '\\['.repeat(10000), '\\begin{a}'.repeat(2200), '$||$ '.repeat(4000), '`||` '.repeat(4000)].map((text) => `||x|| ${text}`);
+	const texts = ['\\('.repeat(10000), `\\)${'\\('.repeat(10000)}`, '\\['.repeat(10000), '\\begin{a}'.repeat(2200), '$||$ '.repeat(4000), '`||` '.repeat(4000),
+		`${'||\\(||\n'.repeat(4000)}\\)`, `${'||\\[||\n'.repeat(4000)}\\]`].map((text) => `||x|| ${text}`);
 	const start = performance.now();
 	for (const text of texts) for (let i = 0; i < 6; i++) veiled(text);
 	for (let i = 0; i < 40; i++) veiled('\\('.repeat(10000));

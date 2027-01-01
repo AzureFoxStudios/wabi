@@ -135,6 +135,12 @@ test('a copy that is made here takes along only what the page says, and a clock 
 	expect(words).toBe('12:12\nIris\nthe lake\n\nRose 1 January, 12:12');
 });
 
+test('code keeps the blanks at its end, and a copy with its looks says nothing that the page does not', () => {
+	expect(copied(picture(), cover(), node('pre', [node('code', ['one  \ntwo  \n\n'])]), node('p', ['three']))['text/plain']).toBe('one  \ntwo  \n\nthree');
+	const row = [node('div', ['K'], { class: 'avatar-placeholder' }), 'Iris ', node('time', ['12:12'], { class: 'timestamp' }), node('button', ['(y)'], { class: 'message-actions' }), node('span', ['Download'], { class: 'sr-only' }), node('style', ['.row {}'])];
+	expect(copied(picture(), node('div', row), node('time', ['12:12'], { class: 'msg-time' }))['text/html']).toBe(`<img src="${DOOR}/a.png"><div>Iris <time class="msg-time">12:12`);
+});
+
 test('nothing is sent to an old address of a tunnel, until somebody chooses it for a server', async () => {
 	useDoor({ ...door(), origin: 'http://127.0.0.1:42000' });
 	for (const send of [() => view.fetch(`${DOOR}/api/x`), async () => new view.XMLHttpRequest().open('GET', `${DOOR}/x`), async () => new view.WebSocket('ws://127.0.0.1:41000/')]) {

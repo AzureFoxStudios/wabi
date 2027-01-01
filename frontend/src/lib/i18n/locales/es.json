@@ -507,7 +507,6 @@
     "show_translation": "Ver traducción",
     "translating": "Traduciendo…",
     "translation_error": "No se pudo traducir: {error}",
-    "translation_waits": "Abre primero las palabras ocultas del original y después podrás leer la traducción.",
     "deletion": {
       "scheduled_title": "Este mensaje conserva el plazo que tenía al enviarse. Cambiar el plazo de la sala solo afecta a los mensajes nuevos; pueden quedar copias en respaldos.",
       "deleting": "Saliendo del chat…",

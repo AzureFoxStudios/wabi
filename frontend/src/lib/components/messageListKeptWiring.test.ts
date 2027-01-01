@@ -88,7 +88,12 @@ describe('MessageList hands nothing kept to a server-readable feature', () => {
 
 	test('a translation goes once the message says something else', () => {
 		expect(source).toContain('{@const translation = translationOf(translations[message.id], message.text)}');
-		expect(functionSource('handleTranslate')).toContain('translationOf(translations[targetMessage.id], targetMessage.text)');
+		const body = functionSource('handleTranslate');
+		expect(body).toContain('translationOf(translations[targetMessage.id], targetMessage.text)');
+		// Two answers can come in the other order, also behind a press that took the translation away.
+		expect(body.indexOf('translationTurn(targetMessage.id);')).toBeLessThan(body.indexOf('translations = rest;'));
+		expect(body.indexOf('const isNewest = translationTurn(targetMessage.id);')).toBeGreaterThan(body.indexOf('if (!allowed) return;'));
+		expect(body.match(/if \(isNewest\(\)\)/g)).toHaveLength(2);
 		expect(readFileSync(new URL('./MessageItem.svelte', import.meta.url), 'utf8')).toContain("translationOf(autoTranslation, message.text || '')");
 	});
 
@@ -118,7 +123,9 @@ describe('the rest of the kept-content plumbing', () => {
 	});
 });
 
-test('a quote that is copied from a message under a cover keeps one', () => {
+test('what is copied from a message under a cover keeps one, as a quote and as it is', () => {
 	expect(functionSource('handleCopyQuote')).toContain('text: quoteSource(contextMenuMessage)');
+	expect(functionSource('handleCopyText')).toContain('staysSpoiler(contextMenuMessage) ? coverLines(text) : text');
+	expect(readFileSync(new URL('./message/MessageListOverlays.svelte', import.meta.url), 'utf8')).toContain('onCopyText={handleCopyText}');
 	expect(source).toMatch(/const quoteSource = [^\n]*staysSpoiler\(message\) \? coverLines\(/);
 });

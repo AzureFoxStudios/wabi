@@ -507,7 +507,6 @@
     "show_translation": "Show translation",
     "translating": "Translating…",
     "translation_error": "Translation failed: {error}",
-    "translation_waits": "Open the hidden words in the original first, then you can read the translation.",
     "deletion": {
       "scheduled_title": "This message keeps the timer set when it was sent. Changing the room timer affects new messages only; copies may remain in backups.",
       "deleting": "Leaving chat…",

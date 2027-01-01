@@ -29,6 +29,7 @@
 	import E2eeImage from './E2eeImage.svelte';
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
 	import { isCovered } from '$lib/spoilers';
+	import { pressCover } from './spoilerClick';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
 	export let message: Message;
@@ -60,6 +61,8 @@
 	/** The class and the attributes of a cover. */
 	$: coverClass = (file: { fileUrl?: string }): string => (!effectiveSpoiler ? '' : closed(file) ? 'spoiler' : 'spoiler revealed');
 	export let albumAnnouncement: AlbumAnnouncement | null;
+	/** Its name as it is drawn, with its covers. */
+	export let albumTitle = '';
 	export let albumAnnouncementUploadName: string | null;
 	export let onHandleAlbumActivate: (meta: any, hasFiles: boolean, message?: Message) => void;
 	export let onHandleAlbumAnnouncementKeydown: (event: KeyboardEvent, meta: any, hasFiles: boolean, message?: Message) => void;
@@ -139,7 +142,8 @@
 								<div class="album-message-head">
 									<div class="album-message-copy">
 										<div class="album-message-kicker">{$_('message_content.shared_album')}</div>
-										<div class="album-message-title">{albumAnnouncement.name}</div>
+										<!-- svelte-ignore a11y-no-static-element-interactions -->
+										<div class="album-message-title" on:keydown={pressCover}>{@html albumTitle}</div>
 									</div>
 									<span class="album-message-count">{albumWords.state}</span>
 								</div>
