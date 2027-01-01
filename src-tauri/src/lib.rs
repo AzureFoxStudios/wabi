@@ -20,6 +20,7 @@ pub fn run() {
         .manage(lore_local::LocalWorkspaceState::default())
         .manage(lore_local::detection::LocalDetectionState::default())
         .manage(voice::VoiceState::default())
+        .manage(recording::Recordings::default())
         .on_page_load(|webview, payload| {
             use tauri::Manager;
             // A document starting to load means the previous page is gone and
@@ -107,7 +108,9 @@ pub fn run() {
             shell_commands::open_external_url,
             commands::open_model_viewer,
             pop_out::open_panel_window,
-            recording::save_call_recording,
+            recording::call_recording_start,
+            recording::call_recording_append,
+            recording::call_recording_end,
             game_screenshots::game_screenshots_folders,
             game_screenshots::game_screenshots_use,
             game_screenshots::game_screenshots_choose,
