@@ -1,6 +1,6 @@
 # Wabi Runtime Plugins
 
-> **Today's server does not load these (1 January 2027).** They belonged to the old server, which is gone. The add-ons that work are built in. Owners and admins switch them in Settings › Add-ons.
+> **Today's server does not load these (1 January 2027).** They belonged to the old server, which is gone. The add-ons that work are built in. Owners and admins switch some of them in Settings › Add-ons. What follows describes the old server.
 
 > **Status:** opt-in runtime extension framework under active hardening.  
 > Backend plugins should currently be treated as **trusted operator-installed code**, not as hostile code Wabi has proven it can sandbox.

@@ -18,8 +18,8 @@ A group can choose another operator. None of those choices should require a
 central Wabi account or a particular commercial gateway.
 
 Keep the small installation useful with every optional integration disabled.
-One Authority owns one community. Switching servers in a client keeps identity,
-credentials and offline state separate. A campus with many independent servers
+One Authority owns one community. Each server keeps its own accounts
+and data. A campus with many independent servers
 and one enormous community are different engineering problems. Publish capacity
 claims only for measured workloads. Helpers can carry media or provide
 reachability. Anchor remains experimental. Copying the database to a second
@@ -93,6 +93,8 @@ personal plan supplies API access, transferable quota or remote process control.
 
 The baseline here is the December 7 main snapshot `827ba24cb`. Recheck the
 target branch and deployment before implementing. These are separate capabilities.
+Since then the Assistant page was removed, AI accounts can vote in forums, and an
+AI connection for the whole server can start coding sessions on its member's own computer.
 
 - The [forum client](../frontend/src/lib/forumStore.ts) supports posts, voting
   and marking a solution. Inspect [server authorization](../core/crates/wabi-server/src/api/forum.rs)
@@ -117,6 +119,8 @@ target branch and deployment before implementing. These are separate capabilitie
 | Human-only | People only | Nothing. Exclude reads, search, attachments, events and generated summaries from bot access. |
 | Mixed | People and explicitly admitted bots | Start with an explicit, scoped request. Show the destination and content before external handoff. |
 | Bot workroom | Admitted bots with authorized human oversight | A bounded assignment or an approved trigger. Ordinary replies never automatically summon everyone. |
+
+Human spaces exist today, with narrower limits: see [SECURITY-MODEL.md](SECURITY-MODEL.md).
 
 Apply admission at the Authority. A bot's ability to read one project cannot
 extend through a link into another. Treat retrieved messages, files and wiki
