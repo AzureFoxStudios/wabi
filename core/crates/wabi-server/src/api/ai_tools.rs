@@ -660,10 +660,10 @@ mod tests {
             "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request",
             "read_my_person_notifications", "change_my_person_notifications"]);
         // Whose notifications these are follows from the sign-in.
-        assert!(tools(&Reach::WholeServer)[46..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["offset", "limit", "turnOn", "turnOff"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[47..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["offset", "limit", "turnOn", "turnOff"].contains(&key.as_str()))));
         // The private chat is the member's own: nothing to choose.
-        assert!(tools(&Reach::WholeServer)[39..41].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
-        assert!(tools(&Reach::WholeServer)[1..39].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
+        assert!(tools(&Reach::WholeServer)[40..42].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[1..40].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
     }
 
     #[test]
