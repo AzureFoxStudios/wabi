@@ -1,6 +1,7 @@
 <!--
 	The room #general, as Wabi shows it. The whole talk is there from the start. Only where motion is
-	welcome do the last lines arrive one after the other, once, when somebody looks; then they stay.
+	welcome does yesterday's line go out, its 24 hours are over, and do the last lines arrive one after the
+	other, once, when somebody looks; then they stay.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -31,6 +32,7 @@
 	/** How far the evening is. All of it, unless it is being played. */
 	let lines = $state(4);
 	let marks = $state(0);
+	let yesterday = $state(true);
 	let typing = $state<number | null>(null);
 	let amaraIsIn = $state(false);
 	let leoTypes = $state(false);
@@ -41,6 +43,7 @@
 
 	const arrives = (line: number) => () => { typing = null; lines = line + 1; };
 	const evening = clockwork([
+		[900, () => (yesterday = false)],
 		[1100, () => (typing = 4)], [1500, arrives(4)],
 		[800, () => (typing = 5)], [2000, arrives(5)], [900, () => (marks = 1)], [700, () => (marks = 2)],
 		[600, () => (typing = 6)], [1400, arrives(6)],
@@ -80,6 +83,7 @@
 			<p class="strip"><Icon name="voice" size={16} />{$_('opening_story.room_loud')}<em></em>{#each inTheLoudRoom as who (who)}<Face {who} size={26} talks={talks === who} />{/each}</p>
 		</div>
 		<ul class="log times" bind:this={log}>
+			<Line who="leo" time={$_('opening_story.yesterday')} says={$_('opening_story.general_0')} waits={whole || !yesterday} />
 			{#each TALK as line, index (index)}
 				<Line
 					who={line.who}
@@ -96,7 +100,7 @@
 		<div class="write" aria-hidden="true">
 			<p class="typing">{#if leoTypes && whole && motion.runs}{$_('opening_story.typing', { values: { name: CREW.leo.name } })}{/if}</p>
 			<p class="box">{$_('opening_story.write', { values: { room: $_('opening_story.room_general') } })}<Icon name="clip" size={18} /><span><Icon name="send" size={16} /></span></p>
-			<p class="policy"><b>{$_('opening_story.readable')}</b> {$_('opening_story.operator_reads')}</p>
+			<p class="policy"><b>{$_('opening_story.readable')}</b> {$_('opening_story.operator_reads')} <span>{$_('opening_story.kept')}</span></p>
 		</div>
 	</div>
 </div>
@@ -296,6 +300,19 @@
 	.policy b {
 		color: var(--w-text);
 		font-weight: 500;
+	}
+	.policy span {
+		display: inline-block;
+		margin-left: 4px;
+		padding: 1px 8px;
+		border: 1px solid var(--w-line-strong);
+		border-radius: 5px;
+		color: var(--w-text);
+		white-space: nowrap;
+	}
+	/* It takes its leave slowly. */
+	.log > :global(li:first-child) {
+		transition-duration: 1.4s;
 	}
 
 	@media (min-width: 760px) {

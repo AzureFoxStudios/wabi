@@ -5,7 +5,7 @@
 	let { time }: { time: string } = $props();
 	const FACTS = [
 		{ title: 'opening_story.runs_title', text: ['opening_story.runs_1', 'opening_story.runs_2', 'opening_story.runs_3'] },
-		{ title: 'opening_story.reads_title', text: ['opening_story.reads_1', 'opening_story.reads_2', 'opening_story.reads_3'] },
+		{ title: 'opening_story.reads_title', text: ['opening_story.reads_1', 'opening_story.reads_gone', 'opening_story.reads_2', 'opening_story.reads_3'] },
 		{ title: 'opening_story.ai_title', text: ['opening_story.ai_1'] }
 	];
 </script>

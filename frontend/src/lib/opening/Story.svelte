@@ -1,6 +1,7 @@
 <!--
-	What stands below the way in: what Wabi is, told as one evening of a made-up group, what the box in
-	their hallway means for them, and how somebody gets a place of their own.
+	What stands below the way in: what is different in Wabi, told as one evening of a made-up group, what
+	the box in their hallway means for them, and how somebody gets a place of their own. Everybody here has
+	used a chat app: every stop names one difference, and none explains what a room or a call is.
 -->
 <script lang="ts">
 	import { _, dateLocale } from '$lib/i18n';
@@ -16,17 +17,23 @@
 	import Tomorrow from './Tomorrow.svelte';
 
 	const clock = $derived(new Intl.DateTimeFormat($dateLocale, { hour: 'numeric', minute: '2-digit' }));
+	const POINTS = [
+		{ title: 'opening_story.different_runs', text: 'opening_story.different_runs_1' },
+		{ title: 'opening_story.different_middle', text: 'opening_story.different_middle_1' },
+		{ title: 'opening_story.different_paid', text: 'opening_story.different_paid_1' }
+	];
 	const at = $derived((hour: number, minute: number) => clock.format(new Date(2027, 0, 1, hour, minute)));
 </script>
 
-<section class="castle">
+<section class="different">
 	<div class="wrap">
-		<h2>{$_('opening_story.castle_title')}</h2>
+		<h2>{$_('opening_story.different_title')}</h2>
 		<div class="read">
-			<p>{$_('opening_story.castle_1')}</p>
-			<p>{$_('opening_story.castle_2')}</p>
-			<p>{$_('opening_story.castle_3')}</p>
-			<p>{$_('opening_story.castle_4')}</p>
+			{#each POINTS as { title, text } (title)}
+				<h3>{$_(title)}</h3>
+				<p>{$_(text)}</p>
+			{/each}
+			<p class="inside">{$_('opening_story.different_inside')}</p>
 		</div>
 	</div>
 </section>
@@ -60,13 +67,22 @@
 
 <style>
 	/* The house of Night Crew stands on its lower edge. */
-	.castle {
+	.different {
 		padding-block: 56px 178px;
 		border-bottom: 1px solid var(--w-line-strong);
 	}
-	.castle p {
+	.different p {
 		max-width: 34em;
-		margin-top: 18px;
+		margin-top: 6px;
+	}
+	.different h3 {
+		margin-top: 28px;
+		font-size: calc(22px * var(--w-fs));
+		line-height: var(--snug);
+	}
+	.different .inside {
+		margin-top: 30px;
+		color: var(--w-mute);
 	}
 	.evening {
 		position: relative;
@@ -92,7 +108,7 @@
 		color: var(--w-mute);
 	}
 	@media (min-width: 760px) {
-		.castle {
+		.different {
 			padding-block: 72px 218px;
 		}
 		.evening {
@@ -111,17 +127,17 @@
 		}
 	}
 	@media (min-width: 1180px) {
-		.castle {
+		.different {
 			padding-block: 80px 64px;
 		}
-		.castle .wrap {
+		.different .wrap {
 			display: grid;
 			grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
 			column-gap: 88px;
 			min-height: 380px;
 		}
-		.castle p:first-child {
-			margin-top: 8px;
+		.different h3:first-child {
+			margin-top: 6px;
 		}
 		.evening {
 			padding-block: 64px 120px;

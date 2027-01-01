@@ -52,7 +52,7 @@
 								{#if steps}<span><em style:--part={steps[0] / steps[1]}></em>{steps[0]}/{steps[1]}</span>{/if}
 							</p>
 						{/if}
-						<p class="whose"><Face {who} size={20} /><span>{busy ? $_('opening_story.working', { values: { name: CREW[who].name } }) : CREW[who].name}</span>{#if waits}<small aria-hidden="true">{$_('opening_story.start_working')}</small>{/if}</p>
+						<p class="whose"><Face {who} size={20} /><span>{busy ? $_('opening_story.working', { values: { name: CREW[who].name } }) : CREW[who].name}</span>{#if waits && who === 'theo'}<small aria-hidden="true">{$_('opening_story.start_working')}</small>{/if}</p>
 						{#if ring}<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M3.4 15.3C4.2 14 4.8 9.4 8.7 7.2 12.6 5.1 20.2 3.4 26.6 2.5 33 1.6 40.2 1.8 46.9 1.7 53.6 1.5 60 1.2 66.7 1.7 73.3 2.1 81.8 2.7 86.7 4.4 91.7 6.1 94.3 9.3 96.2 11.8 98.1 14.4 97.7 17 97.9 19.7 98.2 22.4 99.4 25.2 97.6 27.9 95.8 30.5 92.5 33.9 87.2 35.6 82 37.3 72.9 37.8 66.1 38.3 59.3 38.8 52.9 38.6 46.1 38.6 39.3 38.6 31.8 39.1 25.3 38.3 18.7 37.5 10.8 35.9 6.8 33.7 2.8 31.6 2.3 28.2 1.3 25.4 0.4 22.7 0.6 20.2 1.1 17.5 1.5 14.7 1 11.5 4 9 7.1 6.5 13.2 3.8 19.4 2.5 25.6 1.2 37.4 1.2 41 0.9" /></svg>{/if}
 					</li>
 				{/each}

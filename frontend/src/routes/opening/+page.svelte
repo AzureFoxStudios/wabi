@@ -530,4 +530,10 @@
 			--h1: 32px;
 		}
 	}
+	/* Here the small house begins under the end of the second line. */
+	@media (max-height: 520px) and (min-width: 680px) and (max-width: 759px) {
+		.scene:not(.known) {
+			padding-bottom: 94px;
+		}
+	}
 </style>

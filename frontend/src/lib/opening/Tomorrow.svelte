@@ -5,7 +5,7 @@
 
 	const REPOSITORY = 'https://github.com/AzureFoxStudios/wabi';
 	const FILES = `${REPOSITORY}/releases/download/dev`;
-	const GUIDE = `${REPOSITORY}/blob/main/docs/deployment/SELF-HOST-GUIDE.md`;
+	const GUIDE = `${REPOSITORY}#with-docker-for-a-server-that-stays-on`;
 	/** The file for the computer somebody is at comes first. */
 	const system = /Android|iPhone|iPad/.test(navigator.userAgent) ? 'phone' : /Windows/.test(navigator.userAgent) ? 'windows' : /Linux/.test(navigator.userAgent) ? 'linux' : 'other';
 	const DOWNLOADS = [
@@ -43,6 +43,7 @@
 					{#each DOWNLOADS as { name, file, for: whose } (file)}<a class="w-btn" class:w-btn--primary={whose === system} href="{FILES}/{file}">{$_(name)}</a>{/each}
 				</div>
 				<p class="small pair"><span>{$_('opening_story.windows_warns')}</span> <a class="word" href="{REPOSITORY}#get-the-app">{$_('opening_story.how_tried')}</a></p>
+				<p class="small">{$_('opening_story.mac')}</p>
 			</div>
 			<div class="read">
 				<h3>{$_('opening_story.far_title')}</h3>
@@ -55,7 +56,6 @@
 				<p>{$_('opening_story.phone_1')}</p>
 				<p>{$_('opening_story.phone_2')}</p>
 				<div class="buttons"><a class="w-btn" href="{FILES}/Wabi-android-arm64-debug.apk">{$_('opening_story.get_android')}</a></div>
-				<p class="small">{$_('opening_story.mac')}</p>
 			</div>
 		</div>
 		<footer class="wrap">
