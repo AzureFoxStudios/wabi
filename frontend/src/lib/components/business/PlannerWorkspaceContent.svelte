@@ -27,7 +27,7 @@
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
-	import { plannerNewRequest, plannerOpenRequest, plannerViewFrom, takePlannerNewRequest, type PlannerView } from '$lib/business/plannerBoard';
+	import { plannerNewRequest, plannerOpenRequest, plannerViewFrom, takePlannerNewRequest, type PlannerOpenRequest, type PlannerView } from '$lib/business/plannerBoard';
 	import { tasksPanelShown, togglePlannerTasksPanel } from '$lib/business/plannerTasksPanel';
 	import { projectCardsShown, toggleProjectCards } from '$lib/business/projectDeadlines';
 	import { personalWorkspace } from '$lib/business/personalWorkspace';
@@ -73,7 +73,8 @@
 
 	/** Read now: the Calendar stands here first and may take the request before this one is mounted. */
 	const askedFor = get(plannerOpenRequest);
-	const viewFor = (request: { what: string }): PlannerView => (request.what === 'task' ? 'board' : 'calendar');
+	const VIEW_OF: Record<PlannerOpenRequest['what'], PlannerView> = { task: 'board', event: 'calendar', day: 'calendar', project: 'projects', journal: 'journal' };
+	const viewFor = (request: PlannerOpenRequest): PlannerView => VIEW_OF[request.what];
 
 	onMount(() => {
 		reloadFromStorage();

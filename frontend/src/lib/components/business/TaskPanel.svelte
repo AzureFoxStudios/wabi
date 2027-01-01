@@ -37,12 +37,14 @@
 		tasksPanelFilter,
 		type TasksFilter
 	} from '$lib/business/plannerTasksPanel';
+	import { flushBusinessStorage, plannerStorage } from '$lib/business/deviceStorage';
 	import { setPanelFrameCount } from '$lib/workspacePanels';
 	import { toast } from '$lib/toast';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
 	import { thing } from '$lib/context-menu/thing';
 	import { taskThing } from '$lib/business/plannerThings';
 	import PlannerAvatar from './PlannerAvatar.svelte';
@@ -153,6 +155,9 @@
 		{#if sayLocality}<p class="tp-where">{locality}</p>{/if}
 	</div>
 
+	{#if $plannerStorage.loaded && $plannerStorage.error}
+		<Notice title={$_('planner.cannot_save_title')} text={$_('tasks_panel.cannot_save')} onretry={() => void flushBusinessStorage()} retryLabel={$_('planner.retry_save')} />
+	{/if}
 	<div class="tp-body">
 		{#if list.length === 0}
 			<EmptyState icon="checkSquare" as="h3" title={empty.title} text={empty.text} action={$_('planner.add_task')} onaction={addTask} class="tp-empty" />

@@ -1,6 +1,9 @@
 // A community with an address of its own (WABI_COMMUNITY_PATH=test), with the production build that the server
 // itself serves:
 // - "/" is the opening page and names no server; "/test" is the community, with its name on the tab;
+// - what it tells below the way in: down to "a place of your own" and back up without leaving "/", every picture
+//   is there, it holds still when told to, speaks another language, and a look tried on stays on this page;
+// - from a small phone to a very wide screen: the field is on the first screen, no words lie on the moon or a house;
 // - an address, a wrong address, this very address and the last word of a place here;
 // - somebody who was there before finds the place in the list, and one press leads back in;
 // - an old link to a message and an invitation from before still open the community, which then shows its address;
@@ -24,11 +27,14 @@ const server = await emptyServer({
 const { port } = new URL(server.origin), api = apiOf(server.origin);
 // On 127.0.0.1 the app keeps no offline copy, so it gets a made-up name that the browser treats as secure.
 const host = 'wabi.example.org', origin = `http://${host}`, place = `${origin}/test`;
+// An invitation needs https or an address at home, so the invited come by this one.
+const home = '192.168.77.7';
 // Nothing here may leave this machine, so a proxy for the outside world is not handed on.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/proxy/i.test(name)));
 // The whole browser, not the slim one Playwright takes by itself: only this one keeps a service worker here.
 const own = process.env.WABI_SMOKE_CHROMIUM_PATH;
-const browser = await chromium.launch({ env, ...(own ? { executablePath: own } : { channel: 'chromium' }), args: ['--no-proxy-server', `--host-resolver-rules=MAP ${host} 127.0.0.1:${port}`, `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
+// With its scrollbars, as people have them: they take a piece of the page's width.
+const browser = await chromium.launch({ env, ignoreDefaultArgs: ['--hide-scrollbars'], ...(own ? { executablePath: own } : { channel: 'chromium' }), args: ['--no-proxy-server', `--host-resolver-rules=MAP ${host} 127.0.0.1:${port}, MAP ${home} 127.0.0.1:${port}`, `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
 const WIDE = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
 const broken = [];
 
@@ -43,6 +49,7 @@ const picture = async (page, name) => { if (pictures) await page.screenshot({ pa
 const heading = (page) => page.getByRole('heading', { name: 'Where to?', exact: true });
 const signIn = (page) => page.locator('.login-auth-panel input[autocomplete="username"]');
 const atPlace = (page) => page.waitForURL((url) => url.pathname === '/test');
+const inWindow = (page, selector) => waitForState(page, (at) => { const { top, bottom } = document.querySelector(at).getBoundingClientRect(); return top >= -1 && bottom <= innerHeight + 1; }, selector);
 const type = async (page, words) => { await page.getByLabel('Address or invitation link').fill(words); await page.getByRole('button', { name: 'Go', exact: true }).click(); };
 
 try {
@@ -62,13 +69,89 @@ try {
 		assert.equal(await page.title(), 'Wabi');
 		assert.ok(!(await page.evaluate(() => document.body.innerText)).includes(NAME), 'the opening page names no server');
 		assert.equal(await page.locator('.places').count(), 0);
-		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.public-page').scrollWidth <= innerWidth), 'fits the window');
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'fits the window');
 		for (const control of await page.locator('.public-page :is(a:not(.public-skip), button, input, select)').all()) {
 			const { height } = await control.boundingBox();
 			assert.ok(height >= 43.5, `big enough for a finger: ${height} px, ${await control.evaluate((node) => node.outerHTML.slice(0, 120))}`);
 		}
 		assert.ok((await page.locator('.public-header').boundingBox()).height < 80, 'one line at the top');
 		await picture(page, `opening-${viewport === PHONE ? 'phone' : 'wide'}`);
+		// With a word behind the "/" it would be an old link into the community, and loading it again would open that.
+		await page.getByRole('button', { name: 'No address? Make a place of your own', exact: true }).click();
+		await inWindow(page, '#own');
+		if (viewport === WIDE) {
+			assert.equal(await page.evaluate(() => {
+				const evening = document.querySelector('.stop.crew');
+				scrollTo({ top: evening.getBoundingClientRect().top + scrollY + 200, behavior: 'instant' });
+				return Math.round(evening.querySelector('.clock').getBoundingClientRect().top);
+			}), 28, 'the time stays in sight while one reads');
+			// The evening is played once somebody looks. At its end every line is there and Theo has walked in.
+			for (const [look, there] of [['.stop.crew .log', '.stop.crew .log > li:last-child:not(.waits, .types)'], ['.stop.loud .window', '.stop.loud li:last-child:not(.waits)']]) {
+				await page.locator(look).evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+				await page.locator(there).waitFor();
+			}
+		}
+		await page.getByRole('button', { name: 'Enter the address', exact: true }).click();
+		await inWindow(page, '#address');
+		assert.equal(await page.evaluate(() => document.activeElement.id), 'address');
+		assert.equal(page.url(), `${origin}/`);
+		for (const drawing of await page.locator('.public-page img').all()) {
+			await drawing.scrollIntoViewIfNeeded();
+			await drawing.evaluate((node) => node.decode());
+		}
+		await context.close();
+	}
+	{
+		const { context, page } = await device();
+		await page.goto(origin);
+		await heading(page).waitFor();
+		const ground = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--w-bg').trim());
+		const before = await ground();
+		await page.getByRole('button', { name: 'Riso Zine', exact: true }).click();
+		assert.notEqual(await ground(), before, 'the whole page tries the look on');
+		// Out of sight nothing moves, and that empties no phone. What follows the reader down the page isn't moving by itself.
+		const movesAt = async (selector, names) => {
+			await page.locator(selector).evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+			await waitForState(page, (wanted) => {
+				const moving = document.getAnimations().filter((one) => one.playState === 'running' && one.timeline === document.timeline).map((one) => one.animationName?.split('-').at(-1) ?? one.transitionProperty);
+				return [...new Set(moving)].sort().join() === wanted;
+			}, names);
+		};
+		await movesAt('.hall .cat', 'light,tail');
+		await movesAt('.ways', '');
+		await page.getByRole('button', { name: 'Stop everything moving', exact: true }).click();
+		await page.getByRole('button', { name: 'Let it move', exact: true }).waitFor();
+		await waitForState(page, () => !document.getAnimations().some((one) => one.playState === 'running' && one.timeline === document.timeline));
+		const language = page.locator('.public-header select');
+		await language.selectOption('es');
+		await page.getByRole('heading', { name: 'Un sitio propio', exact: true }).waitFor();
+		await language.selectOption('en');
+		await page.getByRole('heading', { name: 'A place of your own', exact: true }).waitFor();
+		await type(page, 'test');
+		await atPlace(page);
+		await signIn(page).waitFor();
+		assert.equal(await ground(), before, 'the community keeps its look');
+		await context.close();
+	}
+	{
+		const { context, page } = await device();
+		await page.goto(origin);
+		await heading(page).waitFor();
+		await page.evaluate(() => document.fonts.ready);
+		for (const [width, height] of [[340, 640], [390, 844], [844, 390], [640, 360], [760, 600], [820, 1180], [1024, 600], [1133, 670], [1180, 746], [1366, 625], [1440, 900], [1536, 730], [1920, 950], [2560, 1300], [3440, 1300]]) {
+			await page.setViewportSize({ width, height });
+			assert.deepEqual(await page.evaluate(() => {
+				const wrong = [], box = (node) => node.getBoundingClientRect(), edge = document.documentElement.clientWidth;
+				if (document.documentElement.scrollWidth > edge) wrong.push(`the page can be pushed sideways: ${document.documentElement.scrollWidth} of ${edge}`);
+				const words = [...document.querySelectorAll('.say h1, .say p')].flatMap((node) => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()]; });
+				const scenery = [...document.querySelectorAll('#op-ring, .hill .art svg > g:has(.op-roof)')].map(box).filter(({ width }) => width);
+				if (words.some((line) => scenery.some((one) => line.left < one.right && line.right > one.left && line.top < one.bottom && line.bottom > one.top))) wrong.push('words lie on the moon or on a house');
+				for (const drawing of ['.hill .art', '.land']) if (box(document.querySelector(drawing)).left > 0 || box(document.querySelector(drawing)).right < edge) wrong.push(`${drawing} ends inside the window`);
+				for (const [hill, sky] of [['.hill .op-a', '.scene'], ['.land .op-a', '.land']]) if (box(document.querySelector(hill)).top < box(document.querySelector(sky)).top) wrong.push(`the top of ${hill} is cut off`);
+				if (innerHeight > 380 && box(document.querySelector('#address')).bottom > innerHeight) wrong.push('the field is below the first screen');
+				return wrong;
+			}), [], `${width} x ${height}`);
+		}
 		await context.close();
 	}
 	{
@@ -104,6 +187,34 @@ try {
 		assert.equal(page.url(), place);
 		await page.goBack();
 		await heading(page).waitFor();
+		await context.close();
+	}
+
+	{
+		// The same place saved twice: once as it was, once as its address reads in the browser.
+		const { context, page } = await device();
+		await page.addInitScript((urls) => localStorage.setItem('wabi.savedServers.v1', JSON.stringify({
+			entries: urls.map((url, order) => ({ url, localAlias: null, folderId: null, order, firstConnectedAt: 1, lastConnectedAt: 9 - order, lastUsername: 'theo', lastDbUserId: 1, hasRegisteredSession: true, hasGuestSession: false, frontendMetadata: null, launchPageBranding: null })),
+			folders: []
+		})), [origin, place]);
+		await page.goto(origin);
+		await heading(page).waitFor();
+		assert.deepEqual(await page.locator('.places a').evaluateAll((links) => links.map((link) => link.href)), [place, place]);
+		await context.close();
+	}
+
+	// ---- a friend with an invitation, opened directly or typed on the opening page: it leads into the community
+	for (const typed of [false, true]) {
+		const { body } = await api('/invites', { token: owner.token, body: { expiresInHours: 1 } });
+		const link = `http://${home}/join#invite=${body.token}`;
+		const { context, page } = await device({ viewport: PHONE });
+		await page.goto(typed ? `http://${home}` : link);
+		if (typed) await type(page, link);
+		await page.locator('#new-name').fill(typed ? 'Mia' : 'Noa');
+		await page.locator('#new-password').fill('Made-up-words-2027!');
+		await page.getByRole('button', { name: 'Join', exact: true }).click();
+		await page.locator('.composer__input').waitFor({ timeout: 60_000 });
+		assert.equal(page.url(), `http://${home}/test`);
 		await context.close();
 	}
 
@@ -145,10 +256,25 @@ try {
 	await page.evaluate((channelId) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'wabi-navigate', payload: { kind: 'channel', channelId } } })), room);
 	await atPlace(page);
 	await waitForAppShell(page);
+	// Another tab has gone to another place since, and new tabs start there. This one still opens its own.
+	const elsewhere = 'https://other-community.invalid', nextWindow = () => page.evaluate(() => localStorage.getItem('wabi.nextWindow.serverUrl'));
 	await page.goto(origin);
+	await known.waitFor();
+	await page.evaluate((server) => { localStorage.setItem('wabi.nextWindow.serverUrl', server); localStorage.setItem('wabi.nextWindow.remember', 'true'); }, elsewhere);
 	await known.click();
 	await atPlace(page);
 	await waitForAppShell(page);
+	assert.equal(await nextWindow(), elsewhere);
+	// In a new tab, what is pressed is what opens.
+	const later = await context.newPage();
+	await later.goto(origin);
+	await heading(later).waitFor();
+	assert.equal(await later.evaluate(() => sessionStorage.getItem('wabi.serverUrlOfTab')), elsewhere);
+	await later.locator('.places a').filter({ hasText: `${host}/test` }).click();
+	await atPlace(later);
+	await waitForAppShell(later);
+	assert.equal(await nextWindow(), origin);
+	await later.close();
 
 	// An old link to a message, and one that a notification opens.
 	await page.goto(origin);
@@ -191,7 +317,9 @@ try {
 		const list = await fetch('/precache-manifest.json').then((response) => response.json());
 		const name = (await caches.keys()).find((key) => key.startsWith('app-assets-'));
 		const shell = (await caches.keys()).find((key) => key.startsWith('shell-cache-'));
-		return Boolean(navigator.serviceWorker.controller && name && (await (await caches.open(name)).keys()).length === list.assets.length && shell && await (await caches.open(shell)).match('/'));
+		// The worker also keeps what the page asked for besides, so the list has to be in there, not be all there is.
+		const kept = name ? (await (await caches.open(name)).keys()).map(({ url }) => new URL(url).pathname) : [];
+		return Boolean(navigator.serviceWorker.controller && list.assets.every((path) => kept.includes(path)) && shell && await (await caches.open(shell)).match('/'));
 	}, null, { timeout: 120_000, interval: 500 });
 	await page.waitForTimeout(2500); // the page has told the worker that it runs
 	await context.setOffline(true);

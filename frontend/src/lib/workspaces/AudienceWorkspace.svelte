@@ -14,7 +14,7 @@
 	announced politely. Failures are one notice above the stage that says what still holds.
 -->
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { captureScope, openWorkspace, request, targets, presentationLink, WorkspaceError, OFFICE_TOOL_VIEW, type AudienceState, type AudienceSlide, type Scope } from './bridge';
 	import AudienceSlideView from './AudienceSlide.svelte';
 	import BaseModal from '$lib/components/BaseModal.svelte';
@@ -33,10 +33,11 @@
 	import './workspace.css';
 	import './slides.css';
 	interface Question { id: string; slideId: string; authorUserId: number; authorName: string; body: string; createdAt: number; resolved: boolean; }
-	type State = AudienceState & { artifactId?: string | null; controllerLost?: boolean; questions?: Question[] };
+	/** `mayAsk`: whether the server takes a question from this person. One from before doesn't say. */
+	type State = AudienceState & { artifactId?: string | null; controllerLost?: boolean; questions?: Question[]; mayAsk?: boolean };
 	const HEADER_OWNER = 'presentation-room';
 	let scope = $state<Scope | null>(null), sessionId = $state(''), presentationState = $state<State | null>(null), slides = $state<AudienceSlide[]>([]);
-	let follow = $state(true), independentId = $state(''), error = $state(''), errorDetail = $state<unknown>(null), busy = $state(false), address = $state('');
+	let follow = $state(true), independentId = $state(''), error = $state(''), unreached = $state(false), errorDetail = $state<unknown>(null), busy = $state(false), address = $state('');
 	let panel = $state<HTMLDivElement>(), root = $state<HTMLElement>(), slideFrame = $state<HTMLDivElement>();
 	let timer: ReturnType<typeof setTimeout> | undefined, beatTimer: ReturnType<typeof setInterval> | undefined, clock: ReturnType<typeof setInterval> | undefined;
 	let abort = new AbortController(), disposed = false, loading = false, epoch = 0, previous: unknown, unsubscribe = () => {}, beatBusy = false, lastBeat = 0;
@@ -57,30 +58,44 @@
 	const nextSlide = $derived(slides[selectedIndex + 1]);
 	const displayPointer = $derived(presenter && laser ? pointer : presentationState?.pointer);
 	const openQuestions = $derived(presentationState?.questions?.filter((question) => !question.resolved).length || 0);
-	const people = $derived(listedMembers($serverMembers).filter((user) => user.dbUserId && user.dbUserId !== $currentUser?.dbUserId));
+	/** No AI: the server lets none of them present. */
+	const people = $derived(listedMembers($serverMembers).filter((user) => user.dbUserId && !user.isBot && user.dbUserId !== $currentUser?.dbUserId));
+	/** Whoever started it, while somebody else has the slides. The server names the deck only to them. */
+	const starter = $derived(Boolean(presentationState?.artifactId && !presentationState.canControl && !presentationState.ended));
 	/** The presenter always has the column; a viewer opens it for Questions. */
 	const column = $derived(presenter || columnOpen);
 	const tab = $derived(presenter ? columnTab : 'questions');
 	const stateWord = $derived.by(() => {
 		const state = presentationState;
-		if (!state) return sessionId ? 'Connecting' : '';
-		if (state.ended) return 'Ended';
-		if (state.controllerLost) return 'Presenter disconnected · paused';
-		if (state.paused) return 'Paused';
-		if (presenter) return follow ? 'Presenting' : 'Presenting · you are browsing';
-		return follow ? 'Following the presenter' : 'Browsing on your own';
+		if (!state) return sessionId ? $_('audience_ws.connecting') : '';
+		if (state.ended) return $_('audience_ws.ended');
+		if (state.controllerLost) return $_(presenter ? 'audience_ws.paused' : 'audience_ws.lost');
+		if (state.paused) return $_('audience_ws.paused');
+		if (presenter) return $_(follow ? 'audience_ws.presenting' : 'audience_ws.presenting_browsing');
+		return $_(follow ? 'audience_ws.following' : 'audience_ws.browsing');
 	});
-	const announcement = $derived(selected ? (follow && presentationState?.blank ? 'The presenter blanked the screen' : `Slide ${selectedIndex + 1} of ${slides.length}${selected.title ? `: ${selected.title}` : ''}`) : '');
+	const place = $derived($_('audience_ws.place', { values: { number: selectedIndex + 1, count: slides.length } }));
+	const announcement = $derived(selected ? (follow && presentationState?.blank ? $_('audience_ws.blanked') : selected.title ? `${place}: ${selected.title}` : place) : '');
 
 	function current(own: number, owner: Scope, id: string) { return own === epoch && !disposed && owner.isCurrent() && sessionId === id; }
-	/** Our own sentences show; a network or browser failure is logged and the cause stands in. */
-	function fail(e: unknown, cause: string) {
-		errorDetail = e;
-		error = e instanceof WorkspaceError || (e instanceof Error && e.constructor === Error) ? e.message : cause;
+	/**
+	 * `cause` is the sentence people read; what the server or the browser said goes to the console.
+	 * `reading`: asking for the state failed. That one goes by itself with the next answer; the others
+	 * stay until something works, or until somebody closes them.
+	 */
+	function fail(e: unknown, cause: string, reading = false) {
+		if (reading && error && (!unreached || unsure)) return;
+		unsure = false;
+		unreached = reading; errorDetail = e;
+		error = !(e instanceof WorkspaceError) ? cause : e.status === 401 ? $_('office.trouble.signin.title') : reading && (e.status === 403 || e.status === 404) ? $_('audience_ws.no_access') : cause;
 	}
+	/** Whether a click still waits to be told what became of it. That says more than that the server can't be reached. */
+	let unsure = false;
+	function noAnswer(e: unknown) { error = ''; fail(e, $_('audience_ws.no_answer'), true); unsure = true; }
 	function apply(next: State) {
 		if (next.id !== sessionId) throw new Error('Server returned a different presentation.');
 		if (presentationState && next.sequence < presentationState.sequence) return;
+		if (presentationState && !presentationState.canControl && next.canControl && !next.ended && !taking) toast($_('audience_ws.you_present'), { tone: 'info', timeout: 10_000 });
 		if (presentationState && next.edition !== presentationState.edition && !next.slides) throw new Error('The presented revision changed; reload its approved slides.');
 		if (next.slides) slides = next.slides;
 		presentationState = next;
@@ -108,8 +123,8 @@
 			const next = await request<State>(owner, `/presentations/${id}${suffix}`, undefined, undefined, abort.signal);
 			if (!current(own, owner, id)) return;
 			apply(next);
-			error = '';
-		} catch (e) { if (current(own, owner, id)) fail(e, "Couldn't reach the presentation"); }
+			if (unreached) error = '';
+		} catch (e) { if (current(own, owner, id)) fail(e, $_('audience_ws.unreachable'), true); }
 		finally {
 			if (current(own, owner, id)) {
 				loading = false;
@@ -119,7 +134,7 @@
 		}
 	}
 	function open(id: string) {
-		if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) { fail(new Error("That isn't a presentation link or ID. Paste the whole link the presenter shared."), ''); return; }
+		if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) { fail(null, $_('audience_ws.bad_link')); return; }
 		epoch++;
 		if (timer) clearTimeout(timer);
 		abort.abort();
@@ -138,32 +153,79 @@
 			let id = address.trim();
 			if (id.includes('://')) {
 				const url = new URL(id);
-				if (!scope || new URL(scope.server).origin !== url.origin) throw new Error('This link is for another server. Switch to that server first.');
+				if (!scope || new URL(scope.server).origin !== url.origin) { fail(null, $_('audience_ws.other_server')); return; }
 				id = url.searchParams.get('workspaceSession') || '';
 			}
 			open(id);
-		} catch (e) { fail(e, "That isn't a presentation link or ID."); }
+		} catch (e) { fail(e, $_('audience_ws.bad_link')); }
 	}
+	/** The server itself said no. After anything else it may have done it, and only the answer got lost. */
+	const answered = (e: unknown) => e instanceof WorkspaceError && e.status < 500;
 	async function command(action: string, extra: Record<string, unknown> = {}) {
 		const owner = scope, state = presentationState, id = sessionId, own = epoch;
 		if (!owner || !state || busy) return;
+		// The server refuses the rest until somebody goes on, and the notice above the slide says so.
+		if (state.controllerLost && !['resume', 'handoff', 'end'].includes(action)) return;
 		busy = true;
+		// The usual 45 seconds are too long for somebody who stands in front of people.
+		const wait = new AbortController(), leave = () => wait.abort(abort.signal.reason), late = setTimeout(() => wait.abort(new DOMException('No answer in time.', 'TimeoutError')), 20_000);
+		abort.signal.addEventListener('abort', leave, { once: true });
 		try {
-			const result = await request<State>(owner, `/presentations/${id}`, { action, generation: state.generation, sequence: state.sequence, ...extra }, undefined, abort.signal);
+			// Which slides are here already: the answer to a click needn't bring them all again.
+			const address = `/presentations/${id}?edition=${encodeURIComponent(state.edition)}`;
+			const send = (sequence: number) => request<State>(owner, address, { action, generation: state.generation, sequence, ...extra }, undefined, wait.signal);
+			const result = await send(state.sequence).catch(async (e) => {
+				if (!(e instanceof WorkspaceError) || e.status !== 409) throw e;
+				// A question came in, and this page didn't know yet. The slides are as this person saw them, so the click counts.
+				const now = await request<State>(owner, address, undefined, undefined, wait.signal);
+				if ((['canControl', 'generation', 'edition', 'slideId', 'blank', 'paused', 'controllerLost'] as const).some((key) => now[key] !== state[key])) {
+					// A click before this one had worked and only its answer got lost, or somebody else has the slides now. What the server says is shown; who gets the slides, and the end, nobody decides on an old picture.
+					if (['handoff', 'end'].includes(action)) throw e;
+					return now;
+				}
+				return send(now.sequence);
+			});
 			if (current(own, owner, id)) { apply(result); error = ''; lastBeat = 0; }
 		} catch (e) {
-			if (current(own, owner, id)) { fail(e, "That didn't reach the room. The audience still sees the last approved state."); if (timer) clearTimeout(timer); void refresh(); }
-		} finally { if (current(own, owner, id)) busy = false; }
+			if (!current(own, owner, id)) return;
+			if (timer) clearTimeout(timer);
+			if (!answered(e)) {
+				// No answer came, or only one from a proxy, so nobody knows yet whether the others see it. What the server says next is right, and takes this away.
+				noAnswer(e);
+			} else { const { status } = e as WorkspaceError; fail(e, $_(action === 'handoff' && extra.targetUserId !== $currentUser?.dbUserId && (status === 400 || status === 404 || (status === 403 && presentationState?.mayAsk !== false)) ? 'audience_ws.cannot_present' : status === 403 && presentationState?.mayAsk === false ? 'audience_ws.cannot_write' : status === 409 ? 'office.trouble.at_once' : 'audience_ws.command_failed')); }
+			void refresh();
+		} finally { clearTimeout(late); abort.signal.removeEventListener('abort', leave); if (current(own, owner, id)) busy = false; }
+	}
+	let taking = false;
+	/** Whoever got the slides never came, or is gone. They go on where they stopped. */
+	async function takeBack() {
+		const me = $currentUser?.dbUserId;
+		if (!me || taking) return;
+		taking = true;
+		try {
+			await command('handoff', { targetUserId: me });
+			if (presentationState?.canControl && presentationState.paused) await command('resume');
+		} finally { taking = false; }
 	}
 	async function heartbeat() {
 		const owner = scope, state = presentationState, id = sessionId, own = epoch;
 		if (!owner || !state?.canControl || state.ended || state.controllerLost || beatBusy || disposed) return;
-		if (!pointerChanged && Date.now() - lastBeat < 3000) return;
+		if (!pointerChanged && Date.now() - lastBeat < (laser && pointer ? 1500 : 3000)) return;
 		beatBusy = true; pointerChanged = false; lastBeat = Date.now();
-		try { await request(owner, `/presentations/${id}/heartbeat`, { generation: state.generation, pointer: laser && follow ? pointer : null }, undefined, abort.signal); }
-		catch (e) { if (current(own, owner, id)) { fail(e, 'The room lost contact with this device.'); if (e instanceof WorkspaceError && e.status === 409) void refresh(); } }
+		try { await request(owner, `/presentations/${id}/heartbeat`, { generation: state.generation, pointer: laser && follow && pointer?.slideId === state.slideId ? pointer : null }, undefined, abort.signal); }
+		catch (e) {
+			if (!current(own, owner, id)) return;
+			// Somebody else has the slides now, or this person may not write here any more: the next answer says which.
+			if (e instanceof WorkspaceError && [403, 409].includes(e.status)) { if (timer) clearTimeout(timer); void refresh(); }
+			else fail(e, $_('audience_ws.lost_contact'), true);
+		}
 		finally { if (current(own, owner, id)) beatBusy = false; }
 	}
+	// The mouse rests while the slides go on by key: the dot stays where it is, on the new slide.
+	$effect(() => {
+		const id = selected?.id;
+		untrack(() => { if (id && pointer && pointer.slideId !== id) { pointer = { ...pointer, slideId: id }; pointerChanged = true; } });
+	});
 	function point(event: PointerEvent) {
 		if (!presenter || !laser || !follow || !selected || !slideFrame) return;
 		const bounds = slideFrame.getBoundingClientRect();
@@ -189,7 +251,7 @@
 	}
 	async function fullscreen() {
 		try { if (document.fullscreenElement) await document.exitFullscreen(); else await panel?.requestFullscreen(); }
-		catch { fail(new Error('Fullscreen was not allowed. The presentation stays here in the stage.'), ''); }
+		catch (e) { fail(e, $_('audience_ws.no_fullscreen')); }
 	}
 	function stageQuestion(text: string) {
 		if (!scope || !selected) return;
@@ -203,15 +265,23 @@
 			await storage.savePrivateNote(owner, `session:${id}`, 'id', draftId);
 		}).catch((e) => { if (current(own, owner, id)) privateError = e.message; });
 	}
+	/** Tells the server which slides are here already, so the answer doesn't bring them all again. */
+	const known = () => (presentationState ? `?edition=${encodeURIComponent(presentationState.edition)}` : '');
 	async function ask() {
 		const owner = scope, id = sessionId, own = epoch;
 		if (!owner || busy || !questionDraft.trim()) return;
 		busy = true;
 		try {
 			await draftWrites;
-			const next = await request<State>(owner, `/presentations/${id}/questions`, { action: 'add', id: questionId, slideId: questionSlide || selected?.id, body: questionDraft }, undefined, abort.signal);
-			if (current(own, owner, id)) { apply(next); stageQuestion(''); questionId = crypto.randomUUID(); error = ''; }
-		} catch (e) { if (current(own, owner, id)) fail(e, "Couldn't post your question. It is still in the box."); }
+			const next = await request<State>(owner, `/presentations/${id}/questions${known()}`, { action: 'add', id: questionId, slideId: questionSlide || selected?.id, body: questionDraft }, undefined, abort.signal);
+			if (!current(own, owner, id)) return;
+			apply(next);
+			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
+			const earlier = next.questions.find((item) => item.id === questionId);
+			questionId = crypto.randomUUID();
+			if (earlier && earlier.body !== questionDraft) { stageQuestion(questionDraft); fail(null, $_('audience_ws.earlier_arrived')); return; }
+			stageQuestion(''); error = '';
+		} catch (e) { if (current(own, owner, id)) fail(e, $_(answered(e) ? 'audience_ws.question_failed' : 'audience_ws.question_unsure')); }
 		finally { if (current(own, owner, id)) busy = false; }
 	}
 	async function resolveQuestion(question: Question) {
@@ -219,17 +289,17 @@
 		if (!owner || busy) return;
 		busy = true;
 		try {
-			const next = await request<State>(owner, `/presentations/${id}/questions`, { action: question.resolved ? 'reopen' : 'resolve', id: question.id }, undefined, abort.signal);
-			if (current(own, owner, id)) apply(next);
-		} catch (e) { if (current(own, owner, id)) fail(e, "Couldn't update that question"); }
+			const next = await request<State>(owner, `/presentations/${id}/questions${known()}`, { action: question.resolved ? 'reopen' : 'resolve', id: question.id }, undefined, abort.signal);
+			if (current(own, owner, id)) { apply(next); error = ''; }
+		} catch (e) { if (current(own, owner, id)) { if (answered(e)) fail(e, $_('audience_ws.question_update_failed')); else noAnswer(e); } }
 		finally { if (current(own, owner, id)) busy = false; }
 	}
 	async function copyLink() {
 		if (!scope) return;
 		try {
 			await navigator.clipboard.writeText(presentationLink(scope.server, sessionId));
-			toast('Presentation link copied. It opens only for people who can see the deck.', { tone: 'info', timeout: 6000 });
-		} catch (e) { fail(e, 'Clipboard access was denied.'); }
+			toast($_('audience_ws.link_copied'), { tone: 'info', timeout: 6000 });
+		} catch (e) { fail(e, $_('audience_ws.clipboard')); }
 	}
 	function passControl() {
 		if (!/^[1-9]\d*$/.test(handoff)) return;
@@ -240,26 +310,28 @@
 
 	/** A phone's bar has room for two: what ends the show or asks about it, and this menu with the rest. */
 	const browseAction = $derived(follow
-		? { id: 'browse', label: 'Browse independently', icon: 'columns' as const, onSelect: () => { follow = false; independentId = presentationState?.slideId ?? ''; } }
-		: { id: 'follow', label: 'Back to presenter', icon: 'present' as const, onSelect: () => { follow = true; independentId = presentationState?.slideId ?? ''; } });
+		? { id: 'browse', label: $_('audience_ws.browse'), icon: 'columns' as const, onSelect: () => { follow = false; independentId = presentationState?.slideId ?? ''; } }
+		: { id: 'follow', label: $_('audience_ws.follow'), icon: 'present' as const, onSelect: () => { follow = true; independentId = presentationState?.slideId ?? ''; } });
 	const moreItems = $derived.by((): MenuEntry[] => [
 		...($isMobile && presentationState && !presentationState.ended ? [browseAction] : []),
-		...($isMobile ? [{ id: 'fullscreen', label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', icon: isFullscreen ? 'collapse' : 'expand', disabled: !selected, onSelect: () => void fullscreen() } satisfies MenuEntry] : []),
-		{ id: 'link', label: 'Copy presentation link', icon: 'link', onSelect: () => void copyLink() },
+		...($isMobile ? [{ id: 'fullscreen', label: $_(isFullscreen ? 'audience_ws.exit_fullscreen' : 'audience_ws.fullscreen'), icon: isFullscreen ? 'collapse' : 'expand', disabled: !selected, onSelect: () => void fullscreen() } satisfies MenuEntry] : []),
+		{ id: 'link', label: $_('audience_ws.copy_link'), icon: 'link', onSelect: () => void copyLink() },
 		...(presenter
-			? [{ id: 'handoff', label: 'Pass control…', icon: 'users', hint: 'Your private notes stay here', disabled: busy, onSelect: () => { handoff = ''; handoffOpen = true; } } satisfies MenuEntry]
-			: [])
+			? [{ id: 'handoff', label: $_('audience_ws.pass'), icon: 'users', hint: $_('audience_ws.pass_hint'), disabled: busy, onSelect: () => { handoff = ''; handoffOpen = true; } } satisfies MenuEntry]
+			: []),
+		// It is theirs: they can end it whoever has the slides.
+		...(starter ? [{ id: 'end', label: $_('audience_ws.end'), icon: 'x', danger: true, disabled: busy, onSelect: () => void command('end') } satisfies MenuEntry] : [])
 	]);
-	const jumpItems = $derived<MenuEntry[]>(slides.map((slide, index) => ({ id: slide.id, label: `${index + 1}. ${slide.title || 'Untitled slide'}`, keepCase: true, role: 'menuitemradio', checked: slide.id === selected?.id, onSelect: () => goTo(slide.id) })));
+	const jumpItems = $derived<MenuEntry[]>(slides.map((slide, index) => ({ id: slide.id, label: `${index + 1}. ${slide.title || $_('audience_ws.untitled')}`, keepCase: true, role: 'menuitemradio', checked: slide.id === selected?.id, onSelect: () => goTo(slide.id) })));
 	const headerActions = $derived.by((): StageHeaderAction[] => {
 		const state = presentationState;
 		if (!state) return [];
 		const list: StageHeaderAction[] = [];
 		if (!state.ended && !$isMobile) list.push({ ...browseAction, variant: follow ? 'quiet' : 'primary' });
-		if (!presenter) list.push({ id: 'questions', label: openQuestions ? `Questions, ${openQuestions} open` : 'Questions', icon: 'chat', iconOnly: true, pressed: columnOpen, onSelect: () => { columnOpen = !columnOpen; } });
-		if (!$isMobile) list.push({ id: 'fullscreen', label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', icon: isFullscreen ? 'collapse' : 'expand', iconOnly: true, disabled: !selected, onSelect: () => void fullscreen() });
-		if (presenter && !state.ended) list.push({ id: 'end', label: 'End presentation', variant: 'danger', disabled: busy, onSelect: () => void command('end') });
-		list.push({ id: 'more', label: 'Presentation options', icon: 'more', iconOnly: true, onSelect: (anchor) => { moreAnchor = anchor; moreOpen = !moreOpen; } });
+		if (!presenter) list.push({ id: 'questions', label: openQuestions ? $_('audience_ws.questions_open', { values: { count: openQuestions } }) : $_('audience_ws.questions'), icon: 'chat', iconOnly: true, pressed: columnOpen, onSelect: () => { columnOpen = !columnOpen; } });
+		if (!$isMobile) list.push({ id: 'fullscreen', label: $_(isFullscreen ? 'audience_ws.exit_fullscreen' : 'audience_ws.fullscreen'), icon: isFullscreen ? 'collapse' : 'expand', iconOnly: true, disabled: !selected, onSelect: () => void fullscreen() });
+		if (presenter && !state.ended) list.push({ id: 'end', label: $_('audience_ws.end'), variant: 'danger', disabled: busy, onSelect: () => void command('end') });
+		list.push({ id: 'more', label: $_('audience_ws.options'), icon: 'more', iconOnly: true, onSelect: (anchor) => { moreAnchor = anchor; moreOpen = !moreOpen; } });
 		return list;
 	});
 	$effect(() => {
@@ -267,9 +339,9 @@
 		if (stateWord) tags.push({ label: stateWord });
 		setStageHeader(HEADER_OWNER, {
 			view: OFFICE_TOOL_VIEW.audience,
-			title: 'Presentation',
+			title: $_('audience_ws.title'),
 			scope: tags,
-			status: slides.length && selected ? `Slide ${selectedIndex + 1} of ${slides.length}` : undefined,
+			status: slides.length && selected ? place : undefined,
 			actions: headerActions
 		});
 	});
@@ -281,7 +353,7 @@
 			if (disposed || !owner.isCurrent()) return;
 			scope = owner;
 			unsubscribe = targets.subscribe((value) => { if (value.audience && value.audience !== previous) { previous = value.audience; if (value.audience.sessionId) open(value.audience.sessionId); } });
-		}).catch((e) => { if (!disposed) fail(e, "Couldn't open the presentation room"); });
+		}).catch((e) => { if (!disposed) fail(e, $_('audience_ws.unreachable')); });
 		beatTimer = setInterval(() => void heartbeat(), 250);
 		clock = setInterval(() => (elapsed = Math.floor((Date.now() - started) / 1000)), 1000);
 		return () => document.removeEventListener('fullscreenchange', onFullscreen);
@@ -291,22 +363,29 @@
 
 <svelte:window onkeydown={key} />
 
-<section class="wabi-workspace room" bind:this={root} aria-label="Presentation room">
+<section class="wabi-workspace room" bind:this={root} aria-label={$_('audience_ws.title')}>
 	{#if error}
-		<Notice class="present-notice" title={error} text={slides.length ? 'The slides on screen stay; they may not match the presenter until the room is reached again.' : 'Check the link, then try again.'} error={errorDetail}>
-			{#snippet actions()}{#if sessionId}<button type="button" class="w-btn w-btn--sm" onclick={() => void refresh()}>Reconnect</button>{/if}{/snippet}
+		<Notice class="present-notice" title={error} text={!unreached || presenter ? undefined : $_(slides.length ? 'audience_ws.still' : 'audience_ws.check_link')} error={errorDetail} ondismiss={() => (error = '')} dismissLabel={$_('common.dismiss')}>
+			{#snippet actions()}{#if sessionId && unreached}<button type="button" class="w-btn w-btn--sm" onclick={() => void refresh()}>{$_('audience_ws.reconnect')}</button>{/if}{/snippet}
 		</Notice>
 	{/if}
-	{#if privateError}<Notice class="present-notice" title="Your unsent question couldn't be saved on this device" text="Keep a copy of it before you leave." error={privateError} />{/if}
+	{#if privateError}<Notice class="present-notice" title={$_('audience_ws.unsaved')} text={$_('audience_ws.unsaved_text')} error={privateError} />{/if}
+	{#if presenter && presentationState?.mayAsk === false && !presentationState.ended}<Notice class="present-notice" title={$_('audience_ws.cannot_write')} />{/if}
+	{#if presenter && presentationState?.controllerLost && !presentationState.ended && presentationState.mayAsk !== false}<Notice class="present-notice" tone="info" title={$_('audience_ws.was_away')} text={$_('audience_ws.was_away_text')}>
+		{#snippet actions()}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void command('resume')}>{$_('audience_ws.go_on')}</button>{/snippet}
+	</Notice>{/if}
+	{#if starter && presentationState?.controllerLost}<Notice class="present-notice" tone="info" title={$_('audience_ws.gone_title')} text={$_('audience_ws.gone_text')}>
+		{#snippet actions()}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void takeBack()}>{$_('audience_ws.take_back')}</button>{/snippet}
+	</Notice>{/if}
 
 	{#if !sessionId}
 		<div class="room-join">
 			<Icon name="present" size={28} class="room-join__glyph" />
-			<h2 class="room-join__title">Join a presentation</h2>
-			<p class="room-join__text">Paste the link the presenter shared. Viewing slides doesn't join or end a voice call.</p>
+			<h2 class="room-join__title">{$_('audience_ws.join_title')}</h2>
+			<p class="room-join__text">{$_('audience_ws.join_text')}</p>
 			<form class="room-join__form" onsubmit={(event) => { event.preventDefault(); fromAddress(); }}>
-				<input class="w-field" aria-label="Presentation link or ID" placeholder="Presentation link or ID" bind:value={address} />
-				<button type="submit" class="w-btn w-btn--primary" disabled={!scope || !address.trim()}>Join presentation</button>
+				<input class="w-field" aria-label={$_('audience_ws.link')} placeholder={$_('audience_ws.link')} bind:value={address} />
+				<button type="submit" class="w-btn w-btn--primary" disabled={!scope || !address.trim()}>{$_('audience_ws.join')}</button>
 			</form>
 		</div>
 	{:else}
@@ -320,70 +399,73 @@
 							{#if displayPointer && follow && displayPointer.slideId === selected.id && !presentationState?.blank}<span class="laser-dot" style:left={`${displayPointer.x * 100}%`} style:top={`${displayPointer.y * 100}%`} aria-hidden="true"></span>{/if}
 						</div>
 					{:else if presentationState?.ended}
-						<div class="room-empty" role="status"><p class="room-empty__title">This presentation has ended</p><p class="room-empty__text">Your call, if you are in one, stays connected.</p><button type="button" class="w-btn w-btn--quiet" onclick={() => openWorkspace('present')}>{$_('audience_ws.to_decks')}</button></div>
+						<div class="room-empty" role="status"><p class="room-empty__title">{$_('audience_ws.over_title')}</p><p class="room-empty__text">{$_('audience_ws.over_text')}</p><button type="button" class="w-btn w-btn--quiet" onclick={() => openWorkspace('present')}>{$_('audience_ws.to_decks')}</button></div>
 					{:else}
-						<div class="room-empty" role="status"><p class="room-empty__title">Loading the approved slides…</p><p class="room-empty__text">The room shows only the slides the presenter approved.</p></div>
+						<div class="room-empty" role="status"><p class="room-empty__title">{$_('audience_ws.loading')}</p><p class="room-empty__text">{$_('audience_ws.loading_text')}</p></div>
 					{/if}
 				</div>
 				{#if presentationState && !presentationState.ended && slides.length}
-					<div class="w-tool present-transport room-transport" role="toolbar" aria-label="Slide controls">
-						<Tooltip text="Previous slide" shortcut="←" placement="top"><button type="button" class="w-ibtn" aria-label="Previous slide" disabled={busy || selectedIndex <= 0} onclick={() => move(-1)}><Icon name="chevLeft" /></button></Tooltip>
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm present-transport__count" aria-haspopup="menu" aria-expanded={jumpOpen} aria-label={`Slide ${selectedIndex + 1} of ${slides.length}. Go to a slide`} onclick={(event) => { jumpAnchor = event.currentTarget; jumpOpen = !jumpOpen; }}>{selectedIndex + 1} / {slides.length}</button>
-						<Tooltip text="Next slide" shortcut="→" placement="top"><button type="button" class="w-ibtn" aria-label="Next slide" disabled={busy || selectedIndex >= slides.length - 1} onclick={() => move(1)}><Icon name="chevRight" /></button></Tooltip>
+					<div class="w-tool present-transport room-transport" role="toolbar" aria-label={$_('audience_ws.controls')}>
+						<Tooltip text={$_('audience_ws.previous')} shortcut="←" placement="top"><button type="button" class="w-ibtn" aria-label={$_('audience_ws.previous')} disabled={busy || selectedIndex <= 0} onclick={() => move(-1)}><Icon name="chevLeft" /></button></Tooltip>
+						<button type="button" class="w-btn w-btn--quiet w-btn--sm present-transport__count" aria-haspopup="menu" aria-expanded={jumpOpen} aria-label={`${place}. ${$_('audience_ws.go_to')}`} onclick={(event) => { jumpAnchor = event.currentTarget; jumpOpen = !jumpOpen; }}>{selectedIndex + 1} / {slides.length}</button>
+						<Tooltip text={$_('audience_ws.next_slide')} shortcut="→" placement="top"><button type="button" class="w-ibtn" aria-label={$_('audience_ws.next_slide')} disabled={busy || selectedIndex >= slides.length - 1} onclick={() => move(1)}><Icon name="chevRight" /></button></Tooltip>
 						{#if presenter}
 							<span class="w-tool__sep" aria-hidden="true"></span>
-							<Tooltip text={presentationState.blank ? 'Show slides' : 'Blank the audience screen'} placement="top"><button type="button" class="w-ibtn" aria-label="Blank screen" aria-pressed={presentationState.blank} disabled={busy || presentationState.controllerLost} onclick={() => void command('blank')}><Icon name="eyeOff" /></button></Tooltip>
-							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={presentationState.paused} disabled={busy} onclick={() => void command(presentationState!.paused ? 'resume' : 'pause')}>{presentationState.paused ? 'Resume' : 'Pause'}</button>
-							<Tooltip text={laser ? 'Laser pointer on: move over the slide' : 'Laser pointer'} placement="top"><button type="button" class="w-ibtn" aria-label="Laser pointer" aria-pressed={laser} onclick={() => { laser = !laser; pointer = null; pointerChanged = true; }}><Icon name="pointer" /></button></Tooltip>
+							<Tooltip text={$_(presentationState.blank ? 'audience_ws.unblank' : 'audience_ws.blank')} placement="top"><button type="button" class="w-ibtn" aria-label={$_('audience_ws.blank')} aria-pressed={presentationState.blank} disabled={busy || presentationState.controllerLost} onclick={() => void command('blank')}><Icon name="eyeOff" /></button></Tooltip>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-pressed={presentationState.paused} disabled={busy} onclick={() => void command(presentationState!.paused ? 'resume' : 'pause')}>{$_(presentationState.paused ? 'audience_ws.resume' : 'audience_ws.pause')}</button>
+							<Tooltip text={$_(laser ? 'audience_ws.laser_on' : 'audience_ws.laser')} placement="top"><button type="button" class="w-ibtn" aria-label={$_('audience_ws.laser')} aria-pressed={laser} onclick={() => { laser = !laser; pointer = null; pointerChanged = true; }}><Icon name="pointer" /></button></Tooltip>
 						{/if}
 					</div>
 				{/if}
 			</div>
 			{#if column && presentationState}
-				<aside class="room-column" aria-label={presenter ? 'Presenter' : 'Slide questions'}>
+				<aside class="room-column" aria-label={$_(presenter ? 'audience_ws.presenter_column' : 'audience_ws.slide_questions')}>
 					{#if presenter}
 						<div class="room-column__head">
-							<Segmented label="Presenter column" class="room-column__seg" value={columnTab} options={[{ value: 'notes', label: 'Notes' }, { value: 'questions', label: openQuestions ? `Questions ${openQuestions}` : 'Questions' }]} onchange={(value) => (columnTab = value as 'notes' | 'questions')} />
-							<span class="room-column__clock" title="Elapsed since you opened the room">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</span>
+							<Segmented label={$_('audience_ws.presenter_column')} class="room-column__seg" value={columnTab} options={[{ value: 'notes', label: $_('audience_ws.notes') }, { value: 'questions', label: openQuestions ? `${$_('audience_ws.questions')} ${openQuestions}` : $_('audience_ws.questions') }]} onchange={(value) => (columnTab = value as 'notes' | 'questions')} />
+							<span class="room-column__clock" title={$_('audience_ws.elapsed')}>{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</span>
 						</div>
 					{:else}
 						<div class="room-column__head">
-							<h2 class="room-column__title">Slide questions</h2>
-							<button type="button" class="w-ibtn w-ibtn--sm" aria-label="Close questions" onclick={() => (columnOpen = false)}><Icon name="x" /></button>
+							<h2 class="room-column__title">{$_('audience_ws.slide_questions')}</h2>
+							<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('audience_ws.close_questions')} onclick={() => (columnOpen = false)}><Icon name="x" /></button>
 						</div>
 					{/if}
 					<div class="room-column__body">
 						{#if tab === 'notes'}
-							<div class="present-notes__head room-column__kicker"><h3 class="w-kicker present-notes__title">Notes</h3><span class="w-tag present-notes__scope" title="Handing off control does not share them">Private notes · this device</span></div>
-							<p class="present-show__note" class:present-show__note--empty={!selected || !notes[selected.id]}>{selected && notes[selected.id] ? notes[selected.id] : 'No private notes for this slide on this device.'}</p>
+							<div class="present-notes__head room-column__kicker"><h3 class="w-kicker present-notes__title">{$_('audience_ws.notes')}</h3><span class="w-tag present-notes__scope" title={$_('audience_ws.private_hint')}>{$_('office.present.private_notes')}</span></div>
+							<p class="present-show__note" class:present-show__note--empty={!selected || !notes[selected.id]}>{selected && notes[selected.id] ? notes[selected.id] : $_('audience_ws.no_notes')}</p>
 							{#if nextSlide}
-								<h3 class="w-kicker present-notes__title">Next</h3>
+								<h3 class="w-kicker present-notes__title">{$_('audience_ws.next')}</h3>
 								<div class="present-show__next" aria-hidden="true"><AudienceSlideView slide={nextSlide} aspect={ratio} /></div>
-								<p class="present-show__next-title">{nextSlide.title || 'Untitled slide'}</p>
+								<p class="present-show__next-title">{nextSlide.title || $_('audience_ws.untitled')}</p>
 							{:else}
-								<p class="present-show__note present-show__note--empty">This is the last slide.</p>
+								<p class="present-show__note present-show__note--empty">{$_('audience_ws.last')}</p>
 							{/if}
 						{:else}
-							{#if !presentationState.ended && !presenter}
+							{#if !presentationState.ended && !presenter && presentationState.mayAsk === false}
+								<p class="present-show__note">{$_('audience_ws.cannot_ask')}</p>
+								{#if questionDraft}<p class="room-question__body">{questionDraft}</p>{/if}
+							{:else if !presentationState.ended && !presenter}
 								<div class="room-ask">
-									<textarea class="w-field present-area present-area--short" aria-label="Question about this slide" value={questionDraft} maxlength="2000" oninput={(event) => stageQuestion(event.currentTarget.value)} placeholder="Ask about the slide on screen…"></textarea>
+									<textarea class="w-field present-area present-area--short" aria-label={$_('audience_ws.question')} value={questionDraft} readonly={busy} maxlength="2000" oninput={(event) => stageQuestion(event.currentTarget.value)} placeholder={$_('audience_ws.ask')}></textarea>
 									<div class="room-ask__foot">
-										<span class="present-hint">{questionDraft ? 'Kept on this device until you post it.' : 'The presenter and the room see questions.'}</span>
-										<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || !questionDraft.trim()} onclick={() => void ask()}>Post question</button>
+										<span class="present-hint">{$_(questionDraft ? 'audience_ws.ask_kept' : 'audience_ws.ask_seen')}</span>
+										<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || !questionDraft.trim()} onclick={() => void ask()}>{$_('audience_ws.post')}</button>
 									</div>
 								</div>
 							{/if}
 							{#each presentationState.questions || [] as question (question.id)}
 								<article class="room-question" class:room-question--resolved={question.resolved}>
-									<p class="room-question__by"><strong>{question.authorName}</strong><span class="room-question__state">{question.resolved ? 'Resolved' : 'Open'}</span></p>
+									<p class="room-question__by"><strong>{question.authorName}</strong><span class="room-question__state">{$_(question.resolved ? 'audience_ws.resolved' : 'audience_ws.open')}</span></p>
 									<p class="room-question__body">{question.body}</p>
 									<div class="room-question__foot">
-										<button type="button" class="w-btn w-btn--quiet w-btn--sm room-question__slide" onclick={() => { follow = false; independentId = question.slideId; }}>{slides.find((slide) => slide.id === question.slideId)?.title || 'Earlier slide revision'}</button>
-										{#if presenter}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void resolveQuestion(question)}>{question.resolved ? 'Reopen' : 'Resolve'}</button>{/if}
+										<button type="button" class="w-btn w-btn--quiet w-btn--sm room-question__slide" onclick={() => { follow = false; independentId = question.slideId; }}>{slides.find((slide) => slide.id === question.slideId)?.title || $_('audience_ws.earlier')}</button>
+										{#if presenter}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void resolveQuestion(question)}>{$_(question.resolved ? 'audience_ws.reopen' : 'audience_ws.resolve')}</button>{/if}
 									</div>
 								</article>
 							{:else}
-								<p class="present-show__note present-show__note--empty">No questions yet.</p>
+								<p class="present-show__note present-show__note--empty">{$_('audience_ws.no_questions')}</p>
 							{/each}
 						{/if}
 					</div>
@@ -394,25 +476,25 @@
 	{/if}
 </section>
 
-<Menu label="Presentation options" anchor={moreAnchor} bind:open={moreOpen} items={moreItems} align="end" heading="Presentation" subheading="Viewing slides doesn't join or end a voice call. Control never includes private notes." />
-<Menu label="Go to a slide" anchor={jumpAnchor} bind:open={jumpOpen} items={jumpItems} heading="Slides" />
+<Menu label={$_('audience_ws.options')} anchor={moreAnchor} bind:open={moreOpen} items={moreItems} align="end" heading={$_('audience_ws.title')} subheading={$_('audience_ws.options_text')} />
+<Menu label={$_('audience_ws.go_to')} anchor={jumpAnchor} bind:open={jumpOpen} items={jumpItems} heading={$_('audience_ws.slides')} />
 
-<BaseModal isOpen={handoffOpen} onClose={() => (handoffOpen = false)} size="sm" padded title="Pass control">
+<BaseModal isOpen={handoffOpen} onClose={() => (handoffOpen = false)} size="sm" padded title={$_('audience_ws.pass_title')}>
 	<div class="present-dialog">
-		<p class="present-dialog__truth">They can change slides, blank the screen and end the presentation. Your private notes stay on this device; they are never handed over.</p>
+		<p class="present-dialog__truth">{$_('audience_ws.pass_text')}</p>
 		<label class="present-field">
-			<span class="w-label">New presenter</span>
+			<span class="w-label">{$_('audience_ws.new_presenter')}</span>
 			<span class="w-field">
-				<select aria-label="New presenter" bind:value={handoff}>
-					<option value="" disabled>Choose a person</option>
+				<select aria-label={$_('audience_ws.new_presenter')} bind:value={handoff}>
+					<option value="" disabled>{$_('audience_ws.choose')}</option>
 					{#each people as person (person.dbUserId)}<option value={String(person.dbUserId)}>{person.username}</option>{/each}
 				</select>
 			</span>
 		</label>
 	</div>
 	<div slot="footer" class="w-dialog__foot">
-		<button type="button" class="w-btn w-btn--quiet" onclick={() => (handoffOpen = false)}>Cancel</button>
-		<button type="button" class="w-btn w-btn--primary" disabled={busy || !/^[1-9]\d*$/.test(handoff)} onclick={passControl}>Pass control</button>
+		<button type="button" class="w-btn w-btn--quiet" onclick={() => (handoffOpen = false)}>{$_('common.cancel')}</button>
+		<button type="button" class="w-btn w-btn--primary" disabled={busy || !/^[1-9]\d*$/.test(handoff)} onclick={passControl}>{$_('audience_ws.pass_title')}</button>
 	</div>
 </BaseModal>
 

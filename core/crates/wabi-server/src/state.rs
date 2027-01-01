@@ -176,6 +176,7 @@ pub struct AppState {
     pub ai_connections: crate::ai_connections::AiConnections,
     /// What members' own computers report, and what their AIs ask of them.
     pub ai_dispatch: crate::ai_dispatch::AiDispatch,
+    pub computer_chats: crate::computer_chats::ComputerChats,
     /// Which AI was shown reading which message.
     pub ai_seen: crate::ai_seen::AiSeen,
     /// Who says they are at work in which Project. Never guessed, never stored.
@@ -872,6 +873,7 @@ impl AppState {
             bot_conversations: Default::default(),
             ai_connections,
             ai_dispatch: Default::default(),
+            computer_chats: Default::default(),
             ai_seen: Default::default(),
             project_presence: Default::default(),
             member_ai_use: Default::default(),

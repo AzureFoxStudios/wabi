@@ -21,7 +21,13 @@ export interface ElementBase {
 	y: number;
 	width: number;
 	height: number;
+	/**
+	 * Older apps count up here how far something was turned and draw it upright all the same. Boards are full of values
+	 * nobody ever saw, so nothing reads this. `angle` is what turns.
+	 */
 	rotation: number;
+	/** How far it is turned around its middle, in radians, clockwise. A line, an arrow and a stroke turn with their points instead. */
+	angle?: number;
 	zIndex: number;
 	layerId: string;
 	opacity: number;

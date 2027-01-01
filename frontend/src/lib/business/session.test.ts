@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { PlannerSession } from './session';
-import type { PlannerPersistence } from './persistence';
+import { PlannerConflict, type PlannerPersistence } from './persistence';
 import type { BusinessDataSnapshot } from './types';
 const snapshot = (title: string): BusinessDataSnapshot => ({ todos: [{ id: '1', title, status: 'todo', priority: 'medium', createdAt: 1, updatedAt: 1, createdBy: '1' }], calendarEvents: [], diaryEntries: [], projects: [], sprints: [], kanbanColumns: [], resources: [], tags: [], graphEdges: [] });
 const adapter = (write: PlannerPersistence['write']): PlannerPersistence => ({ write, read: async () => null, drafts: async () => [] });
@@ -34,6 +34,33 @@ test('edits during a save are queued with their captured snapshot and original a
 	expect(await saving).toBe(true);
 	expect(calls).toEqual([{ scope: 'A/1', revision: 0, title: 'First edit' }, { scope: 'A/1', revision: 1, title: 'Second edit' }]);
 	expect(session.dirty).toBe(false);
+});
+
+test('another window saved first: the changes of both are saved, and the page hears of it', async () => {
+	const task = (id: string, title: string) => ({ ...snapshot(title).todos[0], id });
+	let stored = { scope: 'A/1', revision: 1, data: { ...snapshot(''), todos: [task('a', 'Tiles'), task('b', 'Paint')] } };
+	const shared: PlannerPersistence = {
+		drafts: async () => [], read: async () => structuredClone(stored),
+		write: async (scope, revision, data) => {
+			if (revision !== stored.revision) throw new PlannerConflict();
+			stored = { scope, revision: revision + 1, data: structuredClone(data) };
+			return stored.revision;
+		}
+	};
+	const shown: string[][] = [];
+	const open = () => new PlannerSession('A/1', stored.data, stored.revision, shared, () => {}, (data) => shown.push(data.todos.map(({ title }) => title)));
+	const [one, two] = [open(), open()];
+	one.edit({ ...one.data, todos: [task('a', 'Tiles, grey'), task('b', 'Paint')] });
+	two.edit({ ...two.data, todos: [task('a', 'Tiles'), task('b', 'Paint, green'), task('c', 'Lamp')] });
+	expect(await one.flush()).toBe(true);
+	expect(await two.flush()).toBe(true);
+	expect(shown).toEqual([['Tiles, grey', 'Paint, green', 'Lamp']]);
+	expect(stored.data.todos.map(({ title }) => title)).toEqual(['Tiles, grey', 'Paint, green', 'Lamp']);
+	// And back: the first one goes on from its old state.
+	one.edit({ ...one.data, todos: [task('a', 'Tiles, grey')] });
+	expect(await one.flush()).toBe(true);
+	expect(stored.data.todos.map(({ title }) => title)).toEqual(['Tiles, grey', 'Paint, green', 'Lamp']);
+	expect([one.error, one.dirty, two.error]).toEqual([null, false, null]);
 });
 
 test('two accounts never share the draft being written', async () => {

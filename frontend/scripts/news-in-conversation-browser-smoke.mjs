@@ -123,8 +123,16 @@ try {
 	const news = page => page.locator('.stream-news');
 	const thing = (page, text) => page.locator('.stream-news .thing').filter({ hasText: text });
 	const say = async (page, text) => { const field = page.locator('.composer__field textarea'); await field.fill(text); await field.press('Enter'); await page.locator('.message').filter({ hasText: text }).first().waitFor(); };
-	/** Everything that moved since the last time this was asked, by name. */
-	const moves = async page => { await pause(1800); return page.evaluate(() => { const names = [...new Set(window.moved.map(one => one.name))]; window.moved = []; return names; }); };
+	/**
+	 * Everything that moved since the last time this was asked, by name. An arrival starts its parts one after
+	 * another and takes about two seconds, more on a busy computer: it is over once nothing has begun for a while.
+	 */
+	const moves = async page => {
+		await pause(1800);
+		const until = Date.now() + 15000;
+		while (Date.now() < until && await page.evaluate(() => window.moved.length > 0 && performance.now() - window.moved.at(-1).at < 1500)) await pause(100);
+		return page.evaluate(() => { const names = [...new Set(window.moved.map(one => one.name))]; window.moved = []; return names; });
+	};
 	await thing(talk, 'Who has a van').waitFor();
 	assert.deepEqual(await moves(talk), [], 'what was there before does not play');
 	await say(talk, 'The hall is ours until Sunday night.');

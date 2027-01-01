@@ -8,7 +8,8 @@
 	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import './MediaAlbumsTabImpl.css';
-	import ContextMenu, { type MenuAnchor, type MenuEntry } from '../context-menu/ContextMenu.svelte';
+	import type { Thing } from '$lib/context-menu/thing';
+	import { canCopyPicture, copyPicture, downloadStored, storedFile } from '$lib/context-menu/thingActs';
 	import EmptyState from '../ui/EmptyState.svelte';
 	import Notice from '../ui/Notice.svelte';
 	import Segmented from '../ui/Segmented.svelte';
@@ -51,7 +52,7 @@
 	import { getAuthToken, onAuthSessionCleared, sameSignIn } from '$lib/authSession';
 	import { e2eeStatusRevision, ensureE2eeStatus, refreshE2eeStatus, roomAlbumsAgreed, roomContentKeepReason } from '$lib/dm/dmE2eeState';
 	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
-	import { downloadFile, hasTabs, openInTab, showsInTab } from '$lib/fileLinks/takeFile';
+	import { openInTab, showsInTab } from '$lib/fileLinks/takeFile';
 	import { fileNameOf, nameForTitle, titleOf } from '$lib/galleryTitle';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { albumsCanOpenByAgreement, albumsUnavailable } from '$lib/privacy/contentEgress';
@@ -140,8 +141,6 @@
 	let savingOrder = false;
 	/** The picture that is open. `listed`: it was opened from the list, so the arrows go in the list's order. */
 	let viewer: { albumId: number; itemId: number; listed: boolean } | null = null;
-	/** The menu of an album, or of one item in it. */
-	let menu: { albumId: number; itemId?: number; x: number; y: number; under: MenuAnchor | null; opener: HTMLElement } | null = null;
 
 	/** What somebody typed for a new album waits in its room, and for the next file in its album, while they look at another one. */
 	let newNames: Words['newNames'] = {};
@@ -210,7 +209,6 @@
 		currentItemsPage = 1;
 		draggingItemId = null;
 		viewer = null;
-		menu = null;
 		rewording = null;
 		createFault = null;
 		const saved = readScopeViewPreferences(key);
@@ -656,38 +654,30 @@
 		toast($_('album_viewer.removed'));
 	}
 
-	function openMenu(albumId: number, event: MouseEvent, opener: HTMLElement, itemId?: number): void {
-		const { left, top, right, bottom } = opener.getBoundingClientRect();
-		// The keyboard's menu key can come without a place of its own.
-		const atPointer = event.type === 'contextmenu' && (event.clientX > 0 || event.clientY > 0);
-		menu = { albumId, itemId, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom }, opener };
-	}
-	function closeMenu(): void { menu = null; }
-	$: menuAlbum = menu ? albums.find((album) => album.id === menu?.albumId) ?? null : null;
-	$: menuItem = menu?.itemId === undefined ? null : itemsOf[menu.albumId]?.find((item) => item.id === menu?.itemId) ?? null;
-	$: if (menu && (!menuAlbum || (menu.itemId !== undefined && !menuItem))) closeMenu();
-	$: menuItems = !menuAlbum ? [] : menuItem ? [...openEntry(menuItem), ...itemActions(menuItem)] : albumActions(menuAlbum, mayAdd, mayDeleteAlbum(menuAlbum));
-
-	/** An item's menu starts with what a press on it does. */
-	$: openEntry = (item: MediaAlbumItem): MenuEntry[] => coveredNow(item)
-		? [{ id: 'open', label: $_('gallery.uncover'), icon: 'eye', onSelect: () => uncover(spoilerId(item)) }]
-		: isImageAlbumItem(item) || isVideoAlbumItem(item)
-			? [{ id: 'open', label: $_('common.open'), icon: 'expand', onSelect: () => { viewer = { albumId: item.albumId, itemId: item.id, listed: true }; } }]
-			: [];
-	/** What can be done with an item, in the list and in the viewer: the order of the gallery's menu. */
-	$: itemActions = (item: MediaAlbumItem): MenuEntry[] => {
+	/** An item with the gallery's menu, the same in the list and in the viewer. */
+	$: itemThing = (item: MediaAlbumItem): Thing => {
+		const covered = coveredNow(item);
 		const album = albums.find((one) => one.id === item.albumId);
-		const address = plainUploadUrl(mediaUrl(item.attachmentUrl));
-		return [
-			// A tab shows the bare file: that has no cover, and it takes a browser that can show it.
-			...(hasTabs() && !coveredNow(item) && showsInTab(address) ? [{ id: 'tab', label: $_('messages.viewer.open_new_tab'), icon: 'externalLink' as const, onSelect: () => openInTab(address) }] : []),
-			{ id: 'download', label: $_('context_menu.download'), icon: 'download', onSelect: () => downloadFile(address, fileNameOf(item)) },
-			...(mayAdd && myId !== null && (item.addedBy ?? item.uploadedBy) === myId ? [{ id: 'words', label: $_('gallery.edit_words'), icon: 'pencil' as const, onSelect: () => { rewording = item; } }] : []),
-			...(album && canDeleteItem(item, album) ? [
-				...(mayCreate ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => toggleSpoiler(item) }] : []),
-				{ id: 'delete', label: $_('ask.delete'), icon: 'trash' as const, danger: true, disabled: underway.has(`item ${item.id}`), onSelect: () => removeItem(item, album) }
-			] : [])
-		];
+		const mayTakeOut = !!album && canDeleteItem(item, album);
+		return {
+			kind: 'work',
+			title: nameOf(item),
+			actions: () => {
+				const address = plainUploadUrl(mediaUrl(item.attachmentUrl));
+				return {
+					open: covered
+						? { run: () => uncover(spoilerId(item)), label: $_('gallery.uncover'), icon: 'eye' }
+						: isPicture(item) ? () => { viewer = { albumId: item.albumId, itemId: item.id, listed: true }; } : undefined,
+					// A tab shows the bare file: that has no cover, and it takes a browser that can show it.
+					newTab: !covered && showsInTab(address) ? () => openInTab(address) : undefined,
+					copyPicture: !covered && isImageAlbumItem(item) && canCopyPicture() ? () => copyPicture(() => storedFile(item.attachmentUrl)) : undefined,
+					download: () => downloadStored(fileNameOf(item), item.attachmentUrl),
+					edit: mayAdd && myId !== null && (item.addedBy ?? item.uploadedBy) === myId ? { run: () => { rewording = item; }, label: $_('gallery.edit_words') } : undefined,
+					own: mayTakeOut && mayCreate ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' : 'eyeOff', onSelect: () => toggleSpoiler(item) }] : [],
+					remove: mayTakeOut ? { asks: 'itself', run: () => removeItem(item, album) } : undefined
+				};
+			}
+		};
 	};
 
 	/** The item whose title and caption are being changed. */
@@ -702,13 +692,15 @@
 		toast($_('gallery.words_saved'));
 		if (room.open()) showChanged(item, asked, { attachmentName: saved.attachmentName, caption: saved.caption });
 	}
-	function albumActions(album: MediaAlbum, adds: boolean, deletes: boolean): MenuEntry[] {
-		return [
-			{ id: 'open', label: $_('media_albums.open_album'), icon: 'image', onSelect: () => void chooseAlbum(album.id) },
-			...(adds ? [{ id: 'add', label: $_('media_albums.add_file'), icon: 'plus' as const, onSelect: () => pickFile(album.id) }] : []),
-			...(deletes ? [{ id: 'delete', label: $_('media_albums.delete_album'), icon: 'trash' as const, danger: true, onSelect: () => void removeAlbum(album) }] : [])
-		];
-	}
+	$: albumThing = (album: MediaAlbum): Thing => ({
+		kind: 'album',
+		title: album.name,
+		actions: () => ({
+			open: { run: () => chooseAlbum(album.id), label: $_('media_albums.open_album') },
+			own: mayAdd ? [{ id: 'add', label: $_('media_albums.add_file'), icon: 'plus', onSelect: () => pickFile(album.id) }] : [],
+			remove: mayDeleteAlbum(album) ? { asks: 'itself', label: $_('media_albums.delete_album'), run: () => removeAlbum(album) } : undefined
+		})
+	});
 
 	// A developer instrument (§9.4): adding an item by URL and MIME type is for dev builds only.
 	let byAddress = { url: '', name: '', mime: '', caption: '' };
@@ -806,6 +798,7 @@
 				{#each albums as album (album.id)}
 					<AlbumCard
 						{album}
+						menu={albumThing(album)}
 						selected={selectedAlbumId === album.id}
 						uploading={$sending.some((one) => one.albumId === album.id)}
 						previewItems={coverOf(album, itemsOf)}
@@ -813,7 +806,6 @@
 						canAdd={mayAdd}
 						canDelete={mayDeleteAlbum(album)}
 						onOpen={(item) => void openAlbum(album, item)}
-						onContextMenu={(event, opener) => openMenu(album.id, event, opener)}
 						onAdd={() => pickFile(album.id)}
 						onDelete={() => void removeAlbum(album)}
 					/>
@@ -827,17 +819,6 @@
 			<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_albums')}></span>
 		{/if}
 
-		<ContextMenu
-			open={!!menu && !!menuAlbum}
-			x={menu?.x ?? 0}
-			y={menu?.y ?? 0}
-			anchor={menu?.under ?? null}
-			items={menuItems}
-			ariaLabel={$_(menuItem ? 'messages.viewer.more_actions' : 'media_albums.album_actions')}
-			headerLabel={menuItem ? nameOf(menuItem) : menuAlbum?.name ?? null}
-			returnFocus={menu?.opener ?? null}
-			onClose={closeMenu}
-		/>
 		<input class="album-file-input" type="file" accept="image/*,video/*,audio/*,.zip,.pdf,.txt,.md" tabindex="-1" aria-hidden="true" bind:this={picker} on:change={filePicked} />
 
 		{#if selectedAlbum}
@@ -913,13 +894,13 @@
 						{#each pagedAlbumItems as item (item.id)}
 							<AlbumItemRow
 								{item}
+								menu={itemThing(item)}
 								dragging={draggingItemId === item.id}
 								canDrag={canDragReorderItems}
 								deleting={underway.has(`item ${item.id}`)}
 								covered={coveredNow(item)}
 								onUncover={() => uncover(spoilerId(item))}
 								onOpen={() => (viewer = { albumId: album.id, itemId: item.id, listed: true })}
-								onMenu={(event, opener) => openMenu(album.id, event, opener, item.id)}
 								onDragStart={() => (draggingItemId = item.id)}
 								onDragEnd={() => (draggingItemId = null)}
 								onDrop={() => dropOn(item, album)}
@@ -949,7 +930,7 @@
 				index={viewerIndex}
 				whole={!!itemsOf[albumId]}
 				covered={coveredNow}
-				{itemActions}
+				{itemThing}
 				onStep={(item) => { if (viewer) viewer = { ...viewer, itemId: item.id }; }}
 				onUncover={(item) => uncover(spoilerId(item))}
 				onClose={() => (viewer = null)}

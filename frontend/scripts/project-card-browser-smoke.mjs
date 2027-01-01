@@ -57,14 +57,18 @@ const lane = (page, id) => page.locator(`.board-lanes [data-lane="${id}"]`);
 const face = (page, title) => page.locator('.board-lanes .kanban-card').filter({ has: page.getByRole('button', { name: title, exact: true }) });
 const dialog = (page) => page.getByRole('dialog').filter({ has: page.locator('#card-title') });
 const settle = (page) => page.evaluate(async () => { await document.fonts.ready; await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))); });
-/** `late`: the names come well after the cards, as on a slow line. */
+/** `late`: the names come well after the cards, as on a slow line, and the first request for them is lost. */
 async function open(name, viewport, theme = 'wabi-ink', late = false) {
 	// The account's own theme wins over the one this browser remembers.
 	await api('/api/user/theme', (name === 'Mina' ? mina : theo).accessToken, { theme_id: theme, custom_theme: null, theme_ambient: null });
 	const context = await browser.newContext({ viewport, hasTouch: viewport === phone, isMobile: viewport === phone, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
 	const page = await context.newPage();
 	page.setDefaultTimeout(15_000);
-	if (late) await page.route(/\/api\/(projects\/[^/]+\/members|users)$/, async (route) => { await new Promise((resolve) => setTimeout(resolve, 1500)); await route.continue().catch(() => {}); });
+	let lost = false;
+	if (late) await page.route(/\/api\/(projects\/[^/]+\/members|users)$/, async (route) => {
+		if (!lost && route.request().url().endsWith('/members')) { lost = true; return route.abort(); }
+		await new Promise((resolve) => setTimeout(resolve, 1500)); await route.continue().catch(() => {});
+	});
 	page.on('pageerror', (error) => errors.push(`${name}: ${error.message}`));
 	// The cards, not the overview above them.
 	await page.addInitScript(() => localStorage.setItem('wabi:projectOverview', '0'));

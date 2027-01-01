@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
 	import { get } from 'svelte/store';
+	import { hasMessageBox } from '$lib/channelGlyph';
 	import { _ } from '$lib/i18n';
 	import { composerEnhancementSettingsStore } from '$lib/composerEnhancements';
 	import { stagedFileKind, stagedFileMeta } from '$lib/components/chat/stagedFiles';
@@ -13,8 +14,6 @@
 	interface Props { item: SharedItem; oncancel: () => void; onchoose: (channelId: string, text: string, files: File[]) => void }
 	let { item, oncancel, onchoose }: Props = $props();
 
-	/** Rooms that open on something else than a message box, though one can write in them. */
-	const NO_MESSAGE_BOX = new Set(['planning', 'lore']);
 	const limit = get(composerEnhancementSettingsStore).splitLargeMessagesInputMaxLength;
 	const given = untrack(() => ({ text: sharedText(item), ...usableFiles(item) }));
 	// A message box holds so much text; more than that travels as a text file, whole.
@@ -37,7 +36,7 @@
 	action={$_('phone_share.continue')}
 	ready={Boolean(text.trim()) || rows.length > 0}
 	focusSearch={false}
-	fits={(channel) => !NO_MESSAGE_BOX.has(channel.type ?? '')}
+	fits={(channel) => hasMessageBox(channel.type)}
 	onpick={(channelId) => onchoose(channelId, neverACommand(text.trim()), rows.map(({ file }) => file))}
 	onclose={oncancel}
 >
