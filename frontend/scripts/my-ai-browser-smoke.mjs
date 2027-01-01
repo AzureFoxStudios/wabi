@@ -308,6 +308,11 @@ try {
 	assert.equal((await home.rpc('tools/call', { name: 'chat', arguments: { room: 'attic' } })).result.content[0].text, 'There is no chat room called "attic". There are: "beans".');
 	await small.uncheck();
 	assert.equal(await anyApp.inputValue(), usual);
+	await check();
+	await card.getByRole('button', { name: /^Sign .+ out$/ }).click();
+	await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
+	await card.getByText('No AI app is connected yet').waitFor();
+	assert.ok((await home.rpc('tools/list')).status >= 400, 'its sign-in is over as well');
 	ok('a small model gets an address of its own kind: eight tools, and rooms by their names');
 
 	// ── Their own computer, without asking again ────────────────────────────

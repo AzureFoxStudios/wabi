@@ -217,7 +217,7 @@
 	.line .w-field { flex: 0 1 18rem; min-width: 0; }
 	.save { margin-top: 6px; }
 	.small { display: flex; align-items: flex-start; gap: 10px; width: fit-content; max-width: 100%; color: var(--w-text); font: var(--w-t-small); cursor: pointer; }
-	.small-hint { padding-inline-start: 28px; }
+	.small-hint { padding-inline-start: 26px; }
 	.news { outline: none; }
 	.news:not(:has(p)) { display: none; }
 	.problem, .problem :is(p, li) { color: var(--w-danger); }

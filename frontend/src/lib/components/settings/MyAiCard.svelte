@@ -467,7 +467,7 @@
 	ol li { min-width: 0; padding-inline-start: 4px; }
 	.address { display: flex; gap: 8px; margin-top: 8px; }
 	.small { display: flex; align-items: flex-start; gap: 10px; width: fit-content; max-width: 100%; margin-top: 8px; cursor: pointer; }
-	.small-hint { padding-inline-start: 28px; }
+	.small-hint { padding-inline-start: 26px; }
 	.address input { flex: 1; min-width: 0; font: var(--w-t-mono); }
 	.apps, .closed { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 	.apps li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
