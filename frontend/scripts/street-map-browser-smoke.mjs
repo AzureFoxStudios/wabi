@@ -203,14 +203,14 @@ try {
 			}
 			const [list] = await kept(page, 'lists');
 			assert.equal(list.pins.length, 3);
-			// 130 metres up, and 190 down again.
+			// 130 metres up, and 190 down again; then first down, and up from there.
 			await card(page).getByText('3 spots · 320 m in a straight line').waitFor();
 			await tap(card(page).getByRole('button', { name: 'Show all' }));
 			await still();
 			await app.picture(page, `map-${name}-list`);
 			await card(page).getByRole('button', { name: 'More for Canal Road' }).click();
 			await page.getByRole('menuitem', { name: 'Move up' }).click();
-			await card(page).getByText('3 spots · 190 m in a straight line').waitFor();
+			await card(page).getByText('3 spots · 250 m in a straight line').waitFor();
 			await tap(card(page).getByRole('button', { name: 'Put in chat' }));
 			await page.getByRole('radio', { name: 'lunch' }).check({ force: true });
 			await page.locator('.w-dialog__foot').getByRole('button', { name: 'Put in chat' }).click();
@@ -231,6 +231,7 @@ try {
 			await search.fill('grandma');
 			await tap(page.getByRole('option', { name: /^Grandma/ }));
 			await card(page).getByRole('heading', { name: 'Grandma’s' }).waitFor();
+			await card(page).getByText(`Restaurant · ${TOWN.noodles.english}`).waitFor();
 			await tap(bar.getByRole('button', { name: 'Saved' }));
 			await page.locator('.map-panel').getByText('Saturday').waitFor();
 			await app.picture(page, `map-${name}-saved`);
@@ -265,6 +266,7 @@ try {
 			await card(page).getByRole('heading', { name: 'Tap the next one' }).waitFor();
 			await tap(card(page).getByRole('button', { name: 'Done' }));
 			assert.equal(await card(page).count(), 0);
+			if (touch) await page.evaluate(async () => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepPins([]));
 		});
 	}
 	await step('computer: other maps get the name', async () => {

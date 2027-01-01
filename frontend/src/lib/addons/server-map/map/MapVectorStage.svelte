@@ -57,6 +57,8 @@
 	/** From here on a tap means a neighbourhood and not half a country. */
 	const HOME_ZOOM = 11;
 	const CLOSE_ZOOM = 16;
+	/** How much of the map a place fills that is more than a door. */
+	const AREA_ZOOM: Record<string, number> = { continent: 3, country: 5, region: 7, city: 11, island: 12, town: 13, village: 14, district: 14, area: 13 };
 
 	let host: HTMLDivElement;
 	let ownControls: HTMLDivElement;
@@ -81,7 +83,7 @@
 
 	// ---- what is on the card ----
 	/** One card at a time. A question goes first, then measuring, then a spot, then the list that is open behind it. */
-	type Card = StreetThing & { of: 'spot' | 'home' | 'me' | 'pin'; pin?: string; /** Came with a link: the sender's name for it stays. */ sent?: boolean };
+	type Card = StreetThing & { of: 'spot' | 'home' | 'me' | 'pin'; pin?: string; /** Came with a link: the sender's name for it stays. */ sent?: boolean; /** What the map calls it, where somebody gave it a name of their own. */ sign?: string };
 	let card = $state<Card | null>(null);
 	/** The map waits for a tap: on home, or on where this person is. */
 	let asking = $state<'home' | 'me' | null>(null);
@@ -172,6 +174,8 @@
 		showPin(pin);
 	}
 
+	/** No sign at a door: a name that reaches over many spots. */
+	const STRETCHES = new Set(['street', 'highway', 'path', 'railway', 'water', ...Object.keys(AREA_ZOOM)]);
 	/** What the map learned since the card came: the street beside it, and what it is that a link names. */
 	function learn(): void {
 		if (!map || !ready || !card || (!card.sent && (card.near || card.kind))) return;
@@ -179,6 +183,7 @@
 		// Home and "You are here" have no name of the map's, and get none.
 		const same = Boolean(card.name) && Boolean(seen.name) && [seen.name, seen.local].includes(card.name);
 		if (same) card = { ...card, name: seen.name, local: seen.local, kind: seen.kind, near: seen.near, sent: false };
+		else if (card.of === 'pin' && seen.name && !STRETCHES.has(seen.kind) && metresBetween(seen, card) < 25) card = { ...card, kind: seen.kind, near: seen.near, local: seen.name, sign: seen.name };
 		else if (!card.near) {
 			const near = seen.near || (seen.kind === 'street' && map.getZoom() >= 14 ? seen.name : '');
 			if (near) card = { ...card, near };
@@ -289,7 +294,7 @@
 		openChannel(channelId);
 	}
 	/** Other maps get a name only when the map itself has it there, never one somebody gave. */
-	const placesOf = (from: Card) => elsewhere({ ...spotOf(from), name: from.kind ? from.name : '' }, navigator.userAgent, isTauriRuntime()).map(({ id, href }) => ({
+	const placesOf = (from: Card) => elsewhere({ ...spotOf(from), name: from.kind ? from.sign ?? from.name : '' }, navigator.userAgent, isTauriRuntime()).map(({ id, href }) => ({
 		id, label: $_(`street_map.on_${id}`), icon: 'externalLink' as const, keepCase: true,
 		// A phone's own map app takes `geo:` from the page itself; a new tab would stay empty.
 		onSelect: () => { if (href.startsWith('geo:')) window.location.href = href; else thingWorld().newTab(href); }
@@ -419,7 +424,6 @@
 
 	// ---- finding ----
 	let beat = $state(0);
-	const AREA_ZOOM: Record<string, number> = { continent: 3, country: 5, region: 7, city: 11, island: 12, town: 13, village: 14, district: 14, area: 13 };
 	function openNamed({ metres: _unused, ...found }: Named): void {
 		endQuestion();
 		go({ ...found, zoom: AREA_ZOOM[found.kind] ?? Math.max(17, map?.getZoom() ?? 0) });
@@ -427,13 +431,17 @@
 		show({ ...found, of: 'spot', sent: true });
 	}
 	function find(typed: string): Section[] {
+		const mine = pinsNamed(typed, pins);
 		const own: Hit[] = [
 			...(homeView && plain($_('street_map.is_home')).startsWith(plain(typed)) ? [{ id: 'home', title: $_('street_map.is_home'), hint: '', icon: 'home' as const, run: goHome }] : []),
-			...pinsNamed(typed, pins).map((pin): Hit => ({ id: `pin-${pin.id}`, title: pin.name, hint: '', icon: 'pin', run: () => openPin(pin) })),
+			...mine.map((pin): Hit => ({ id: `pin-${pin.id}`, title: pin.name, hint: '', icon: 'pin', run: () => openPin(pin) })),
 			...listsNamed(typed, lists, pins).map((one): Hit => ({ id: `list-${one.id}`, title: one.name, hint: $_('street_map.spots', { values: { count: spotsOf(one, pins).length } }), icon: 'listOrdered', run: () => void openList(one) }))
 		];
 		const wordsOf = (kind: string): string[] => [$_(`street_map.kinds.${kind}`), ...(ALSO.has(kind) ? $_(`street_map.also.${kind}`).split(', ') : [])];
-		const here = map && ready ? namesHere(map, typed, language(), wordsOf).map((one, at): Hit => ({ id: `here-${at}-${one.name}`, title: one.name, hint: `${$_(`street_map.kinds.${one.kind}`)} · ${farWords(one.metres, speech)}`, icon: 'map', run: () => openNamed(one) })) : [];
+		const here = map && ready ? namesHere(map, typed, language(), wordsOf)
+			// A shop that is kept stands there once, as one's own.
+			.filter((one) => !mine.some((pin) => pin.name === one.name && metresBetween(pin, one) < 25))
+			.map((one, at): Hit => ({ id: `here-${at}-${one.name}`, title: one.name, hint: `${$_(`street_map.kinds.${one.kind}`)} · ${farWords(one.metres, speech)}`, icon: 'map', run: () => openNamed(one) })) : [];
 		const around = map && map.getZoom() >= 8 ? map.getCenter().wrap() : null;
 		const away = searchElsewhere(typed, around && { latitude: around.lat, longitude: around.lng }).map(({ id, href }): Hit => ({ id, title: $_('street_map.look_on', { values: { name: $_(`street_map.on_${id}`) } }), hint: '', icon: 'externalLink', outside: true, run: () => thingWorld().newTab(href) }));
 		return [{ id: 'own', label: $_('street_map.yours'), hits: own }, { id: 'here', label: $_('street_map.here'), hits: here }, { id: 'away', label: $_('street_map.open_elsewhere'), hits: away }].filter(({ hits }) => hits.length);
