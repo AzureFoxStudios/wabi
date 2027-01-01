@@ -1745,7 +1745,7 @@ fn render_server_setup(frame: &mut Frame, app: &App) {
         area,
         "Server address",
         &app.server_input,
-        "wabi.chat or localhost:3000",
+        "wabi.example.org or localhost:3000",
         app.error.is_none(),
     );
     put(

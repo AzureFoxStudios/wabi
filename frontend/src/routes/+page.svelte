@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
 	import { shouldOpenHosting } from '$lib/hosting/status';
-	import { getConfiguredServerUrl, normalizeServerUrl } from '$lib/serverUrl';
+	import { getConfiguredServerUrl, noServerYet, normalizeServerUrl } from '$lib/serverUrl';
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
 	import { doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
 	import { isTauriRuntime } from '$lib/tauri-platform';
@@ -294,7 +294,7 @@
 			}
 			adoptIdentityFromToken();
 			const savedUsername = getStoredUsername();
-			const savedToken = getAuthToken();
+			const savedToken = noServerYet() ? null : getAuthToken();
 			const savedGuestSessionId = getGuestSessionId();
 			const hasSession = Boolean(savedToken || savedGuestSessionId);
 			const hasLoggedInBefore = localStorage.getItem('wabi_has_logged_in') === 'true';
@@ -357,6 +357,11 @@
 					startupMark('page:e2e:init:end');
 					startupMeasure('page:e2e:init', 'page:e2e:init:start', 'page:e2e:init:end');
 				}
+			} else if (noServerYet()) {
+				// The app before anybody has picked a server: the sign-in page asks for one. A sign-in and
+				// drafts kept from before stay as they are.
+				loggedIn = false;
+				syncFollowNotificationPoller(false);
 			} else if (hasLoggedInBefore && !browserRemembersSignIn()) {
 				// Returning user but offline — enter reconnect mode.
 				// Don't show login. Stay in boot shell with retry.
