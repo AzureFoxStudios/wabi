@@ -5,14 +5,16 @@
 //! - GET  /api/my-computer        whether this member has one, and its name
 //! - POST /api/my-computer/look   {list?, chat?}: the names and one text, only what is new
 //! - POST /api/my-computer/close  {key}: that text is dropped
+//! - POST /api/my-computer/say    {key, own, text}: words for that chat, which the computer sends on
 //!
-//! For the member themself and nobody else: no AI, not the owner. Reading only.
+//! For the member themself and nobody else: no AI, not the owner. That holds for `say` above
+//! all: a chat takes these words for the member's own.
 
 use super::member_ai::{require_member, unreadable};
 use crate::{
     auth_extractor::AuthUser,
-    computer_chats::{Has, Opened, LOOKING_SECONDS},
-    error::Result,
+    computer_chats::{Has, Opened, LOOKING_SECONDS, MAX_SAID},
+    error::{AppError, Result},
     member_ai::ComputerPlace,
     state::AppState,
 };
@@ -26,7 +28,7 @@ use wabidb::engine::wabi_store::WabiStore;
 const EVENT: &str = "my-computer";
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
-    Router::new().route("/", get(mine)).route("/look", post(look)).route("/close", post(close))
+    Router::new().route("/", get(mine)).route("/look", post(look)).route("/close", post(close)).route("/say", post(say))
 }
 
 /// The account of the member's computer, if they have one, and whether it may report now.
@@ -90,6 +92,36 @@ async fn close(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): 
     require_member(&state, &auth).await?;
     state.computer_chats.close(auth.user_id, &asked.key, crate::ai_connections::now());
     Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Say {
+    key: String,
+    /// The page's own number for it: sent twice, it is one message.
+    own: String,
+    text: String,
+}
+
+async fn say(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): Json<Say>) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    // Held to the end: a sign-out or a ban saved before this line is seen.
+    let _credential = auth.admit_current(&state).await?;
+    let text = asked.text.trim();
+    if text.is_empty() || text.chars().count() > MAX_SAID || asked.own.is_empty() || asked.own.len() > 64 {
+        return Err(AppError::BadRequest("Invalid message.".into()));
+    }
+    if !matches!(place(&state, auth.user_id).await?, Some((_, true))) {
+        return Ok(Json(json!({"refused": "away"})));
+    }
+    let by = state.wdb.get_user(auth.user_id as u64).await?.map(|user| user.username).unwrap_or_default();
+    Ok(Json(match state.computer_chats.say(auth.user_id, &by, &asked.key, &asked.own, text, crate::ai_connections::now()) {
+        Ok(number) => {
+            tell(&state, auth.user_id).await;
+            json!({"number": number})
+        }
+        Err(why) => json!({"refused": why}),
+    }))
 }
 
 pub(super) async fn tell(state: &AppState, member: i64) {

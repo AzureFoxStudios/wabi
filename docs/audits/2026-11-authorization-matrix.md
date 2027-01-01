@@ -273,7 +273,7 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/member_ai.rs:70` | API | `(nested)` | `/wake` | POST | `super::member_ai_wake::wake` | AuthUser bearer, owner, membership gate, gate |
 | `core/crates/wabi-server/src/api/messages.rs:56` | API | `/messages` | `/{channel_id}` | GET | `get_messages` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/messages.rs:57` | API | `/messages` | `/` | POST | `send_message` | AuthUser bearer, channel policy, channel_access module, owner |
-| `core/crates/wabi-server/src/api/my_computer.rs:29` | API | `/my-computer` | `/` | GET/POST | `mine, look, close` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/my_computer.rs:31` | API | `/my-computer` | `/` | GET/POST | `mine, look, close, say` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/nodes.rs:31` | API | `/nodes` | `/` | GET | `list_nodes` | admin |
 | `core/crates/wabi-server/src/api/nodes.rs:32` | API | `/nodes` | `/pairing-tokens` | GET/POST | `list_pairing_tokens, create_pairing_token` | owner, admin |
 | `core/crates/wabi-server/src/api/nodes.rs:36` | API | `/nodes` | `/join` | POST | `join_node` | owner |

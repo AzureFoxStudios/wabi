@@ -1,5 +1,6 @@
 /**
- * The T3 Code chats of the signed-in person's own computer, to read. The computer brings them
+ * The T3 Code chats of the signed-in person's own computer, to read and, where the person allowed
+ * it on that computer, to write into. The computer brings them
  * through Wabi's server, which keeps them in memory only: names while the list is open, a text
  * while its chat is open (`/api/my-computer`). Texts are somebody's words from outside, so they are
  * shown as plain text and never as markup.
@@ -9,6 +10,9 @@ import { limitWindow, type AiLimitWindow } from './aiLimits';
 export type ChatDoing = 'asks' | 'working' | 'background' | 'failed' | 'finished';
 export type ComputerChat = { key: string; title: string; project: string; machine: string | null; doing: ChatDoing; model: string; by: string; link: string; updatedAtMillis: number };
 export type ChatMessage = { position: number; who: 'person' | 'other' | 'ai'; text: string; cut: boolean; atMillis: number };
+/** What became of words that were written here. `sending` and `lost` are about the way to Wabi, the others come from there. */
+export type WordsStage = 'sending' | 'lost' | 'waiting' | 'handed' | 'sent' | 'unsure' | 'refused';
+export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number };
 export type OpenText = {
 	key: string; gone: boolean; loaded: boolean; messages: ChatMessage[];
 	/** There is more before the first one, on the computer. */
@@ -17,6 +21,12 @@ export type OpenText = {
 	full: boolean;
 	question: string | null; trouble: string | null;
 	reading: string | null; seen: number;
+	/** Whether it may be written to from here. */
+	may: boolean;
+	/** Positions of messages that were written here. */
+	mine: number[];
+	/** Written here, and not among the messages yet. */
+	words: WrittenWords[];
 };
 export type ComputerState = 'connected' | 'silent' | 'away' | 'paused' | 'hidden' | 'old' | 'none';
 export type ComputerData = {
@@ -39,7 +49,7 @@ export function question(data: ComputerData, open: string | null, earlier = fals
 type Answer = {
 	state: ComputerState; lastSeenMillis?: number | null;
 	list?: { id: string; seen: number; whole: boolean; loaded: boolean; chats: ComputerChat[]; gone: string[]; away: string[]; more?: number };
-	chat?: { key: string; gone: boolean; loaded: boolean; reading?: string; seen?: number; whole?: boolean; messages?: ChatMessage[]; earlier?: boolean; loadingEarlier?: boolean; full?: boolean; question?: string | null; trouble?: string | null };
+	chat?: { key: string; gone: boolean; loaded: boolean; reading?: string; seen?: number; whole?: boolean; messages?: ChatMessage[]; earlier?: boolean; loadingEarlier?: boolean; full?: boolean; question?: string | null; trouble?: string | null; may?: boolean; mine?: number[]; words?: WrittenWords[] };
 	limits?: { provider: string; windows: AiLimitWindow[] }[];
 };
 
@@ -54,13 +64,14 @@ export function merge(data: ComputerData, answer: Answer, open: string | null): 
 	for (const row of list.chats) chats.set(row.key, row);
 	let text = data.text?.key === open ? data.text : null;
 	if (chat && chat.key === open && !(chat.reading && !chat.whole && chat.reading !== text?.reading)) {
-		if (chat.gone || !chat.reading) text = { key: chat.key, gone: chat.gone, loaded: false, messages: [], earlier: false, loadingEarlier: false, full: false, question: null, trouble: null, reading: null, seen: 0 };
+		if (chat.gone || !chat.reading) text = { key: chat.key, gone: chat.gone, loaded: false, messages: [], earlier: false, loadingEarlier: false, full: false, question: null, trouble: null, reading: null, seen: 0, may: false, mine: [], words: [] };
 		else {
 			const messages = new Map(chat.whole ? [] : (text?.messages ?? []).map((message) => [message.position, message] as const));
 			for (const message of chat.messages ?? []) messages.set(message.position, message);
 			text = {
 				key: chat.key, gone: false, loaded: chat.loaded, messages: [...messages.values()].sort((a, b) => a.position - b.position),
-				earlier: chat.earlier === true, loadingEarlier: chat.loadingEarlier === true, full: chat.full === true, question: chat.question ?? null, trouble: chat.trouble ?? null, reading: chat.reading, seen: chat.seen ?? 0
+				earlier: chat.earlier === true, loadingEarlier: chat.loadingEarlier === true, full: chat.full === true, question: chat.question ?? null, trouble: chat.trouble ?? null, reading: chat.reading, seen: chat.seen ?? 0,
+				may: chat.may === true, mine: chat.mine ?? [], words: chat.words ?? []
 			};
 		}
 	}
@@ -71,6 +82,14 @@ export function merge(data: ComputerData, answer: Answer, open: string | null): 
 	});
 	return { state: answer.state, lastSeenMillis: answer.lastSeenMillis ?? null, list: { id: list.id, seen: list.seen, loaded: list.loaded, away: list.away, more: list.more ?? 0, chats: [...chats.values()] }, left, text };
 }
+
+/** What was written and is not in the chat yet: as Wabi has it, and after that what has not got to Wabi. */
+export function onTheWay(words: WrittenWords[], local: WrittenWords[], put_away: string[] = []): WrittenWords[] {
+	const known = new Set(words.map(({ own }) => own));
+	return [...words, ...local.filter(({ own }) => !known.has(own))].filter(({ own }) => !put_away.includes(own));
+}
+/** Why T3 Code or the computer did not take words, if the app has a sentence for it. */
+export const REASONS = ['late', 'paused', 'not_allowed', 'rights', 'asks', 'no_answer', 'away', 'too_many'];
 
 export type ChatGroup = { id: 'needs_you' | 'working' | 'resting'; chats: ComputerChat[] };
 /** Who needs the person is on top; inside a group the newest is. */

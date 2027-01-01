@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { groups, merge, nothing, question, type ComputerChat } from './computerChats';
+import { groups, merge, onTheWay, nothing, question, type ComputerChat } from './computerChats';
 
 const chat = (key: string, more: Partial<ComputerChat> = {}): ComputerChat => ({ key, title: key, project: 'Garden', machine: null, doing: 'finished', model: 'opus', by: 'claudeAgent', link: 'https://app.t3.codes/', updatedAtMillis: 1, ...more });
 const list = (more = {}) => ({ id: 'L', seen: 1, whole: true, loaded: true, chats: [chat('a'), chat('b')], gone: [], away: [], ...more });
@@ -37,6 +37,15 @@ describe('the chats of a computer', () => {
 		const all = [chat('old'), chat('new', { updatedAtMillis: 9 }), chat('asks', { doing: 'asks' }), chat('works', { doing: 'background', machine: 'Zephyr' }), chat('broke', { doing: 'failed', updatedAtMillis: 5 })];
 		expect(groups(all).map((group) => [group.id, group.chats.map((row) => row.key)])).toEqual([['needs_you', ['asks']], ['working', ['works']], ['resting', ['new', 'broke', 'old']]]);
 		expect(groups(all, 'zephyr GARDEN').flatMap((group) => group.chats.map((row) => row.key))).toEqual(['works']);
+	});
+	test('words that were written here stand below the chat once, until they are in it', () => {
+		const words = (own: string, stage: 'waiting' | 'sending' | 'refused') => ({ own, text: own, stage, why: null, atMillis: 1 });
+		const data = merge(nothing(), { state: 'connected', list: list(), chat: text({ may: true, mine: [2], words: [words('a', 'waiting')] }) }, 'a');
+		expect(data.text).toMatchObject({ may: true, mine: [2] });
+		expect(onTheWay(data.text!.words, [words('a', 'sending'), words('b', 'sending')]).map((one) => [one.own, one.stage])).toEqual([['a', 'waiting'], ['b', 'sending']]);
+		expect(onTheWay([words('a', 'refused')], [], ['a'])).toEqual([]);
+		// A server from before this says nothing of writing.
+		expect(merge(nothing(), { state: 'connected', list: list(), chat: text() }, 'a').text).toMatchObject({ may: false, mine: [], words: [] });
 	});
 	test('only the week of a whole subscription is shown', () => {
 		const window = (id: string, windowMinutes: number, leftPercent: number | null) => ({ id, windowMinutes, leftPercent, resetsAtMillis: null });

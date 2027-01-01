@@ -22,7 +22,7 @@ export const RUN = `node "${SELF}"`;
 const PART = 3500; // Wabi takes 4000 characters a message.
 const PARTS = 3; // Wabi takes 6 messages an hour without an answer.
 const ENDED = new Set(['completed', 'failed', 'cancelled', 'canceled', 'interrupted', 'stopped', 'rolled_back', 'idle']);
-const HELP = 'Write here and it goes to T3 Code; the answer comes back here.\n!new — start a fresh thread (you can put the first message behind it)\n!stop — stop what is running\n!status — what is going on\n!effort low, medium or high — how hard it thinks, from the next message on\n!model — which model it runs on, and which there are\n!limits — how much of each AI is left\n!chats — all your chats in T3 Code, those that wait for you first (a word behind it searches the names)\n!open 3 — read number 3 of that list; !open alone looks at it again\n!back — back to your own chat with me\nWhile you read another chat, !model and !effort are about that one. Writing into it is not possible from here yet.\nPermission requests are answered in T3 Code only.';
+const HELP = 'Write here and it goes to T3 Code; the answer comes back here.\n!new — start a fresh thread (you can put the first message behind it)\n!stop — stop what is running\n!status — what is going on\n!effort low, medium or high — how hard it thinks, from the next message on\n!model — which model it runs on, and which there are\n!limits — how much of each AI is left\n!chats — all your chats in T3 Code, those that wait for you first (a word behind it searches the names)\n!open 3 — read number 3 of that list; !open alone looks at it again\n!back — back to your own chat with me\nWhile you read another chat, !model and !effort are about that one. You cannot write into it from here; that goes in your DMs, under Your computer.\nPermission requests are answered in T3 Code only.';
 const QUIET = 5 * 60_000; // Nothing has happened for this long: ask less often.
 const LONG = 10 * 60_000; // Work that takes longer than this is mentioned once.
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -251,7 +251,7 @@ export class Bridge {
 			if (word !== 'back') this.say(back);
 		}
 		// Nothing meant for another chat may end up in the person's own.
-		if (state.look && (!word || word === 'stop' || word === 'new')) return this.say(`You are reading “${state.look.title}”. I cannot write into other chats yet, so I sent nothing. Do it in T3 Code, or send !back first if it was for your own chat with me.`);
+		if (state.look && (!word || word === 'stop' || word === 'new')) return this.say(`You are reading “${state.look.title}”. I cannot write into other chats from here, so I sent nothing. Do it in your DMs under Your computer, or in T3 Code. Send !back first if it was for your own chat with me.`);
 		switch (word) {
 			case 'chats': return this.chats(rest.trim());
 			case 'open': return this.open(rest.trim());
@@ -534,9 +534,9 @@ export class Bridge {
 
 	/** How long until the next look. An order waits twelve seconds until it is told as taken: that is two looks. */
 	pace() {
-		if (this.desk.updates.length) return 500;
+		if (this.desk.updates.length || this.desk.writer.due) return 500;
 		if (this.desk.reader.due) return 700;
-		if (this.state.run || this.desk.reader.active || this.busyUntil > Date.now()) return 2000;
+		if (this.state.run || this.desk.reader.active || this.desk.writer.busy || this.busyUntil > Date.now()) return 2000;
 		return Date.now() - this.busyUntil < QUIET || this.state.dispatch.jobs.some((job) => !job.over) ? 3000 : 5000;
 	}
 
@@ -627,9 +627,9 @@ async function main([command = 'help', ...rest]) {
 			if (given.trim() && !link) throw new Error('There is no Wabi address in that.');
 			// Before anything is asked in Wabi: without T3 Code there is nothing to connect.
 			const local = t3Address();
-			if (link) { const { t3, project, dispatch } = state; const wabi = await signIn(link, openPage); if (state.wabi?.url !== link) { for (const key of Object.keys(state)) delete state[key]; Object.assign(state, { t3, project, ...(dispatch ? { dispatch } : {}) }); SHOWN.write(null); } state.wabi = wabi; save(state); console.log('Connected to Wabi.'); }
+			if (link) { const { t3, project, dispatch } = state; const wabi = await signIn(link, openPage); if (state.wabi?.url !== link) { for (const key of Object.keys(state)) delete state[key]; Object.assign(state, { t3, project, ...(dispatch ? { dispatch } : {}) }); SHOWN.write(null, false, null); } state.wabi = wabi; save(state); console.log('Connected to Wabi.'); }
 			if (!state.wabi) throw new Error('An address is needed.');
-			console.log('Now T3 Code. "Supervised" asks you before anything is changed. It cannot pass work to a session that has more rights than that; for those, choose "Auto".');
+			console.log('Now T3 Code. "Supervised" asks you before anything is changed. It cannot pass work to a session that has more rights than that; for those, choose "Auto". To write from Wabi into chats that run with full access, it needs "Full access" too; then it can do on this computer what those chats can.');
 			state.t3 = await signIn(local, openPage); save(state); console.log('Connected to T3 Code.');
 			if (!state.project) await chooseProject(state, null, ask);
 			await chooseShown(SHOWN, new Door('T3 Code', state, 't3'), SignedOut, ask);

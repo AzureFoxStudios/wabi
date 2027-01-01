@@ -2040,6 +2040,13 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/my-computer/say",
+   "handler": "say",
+   "source": "core/crates/wabi-server/src/api/my_computer.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/nodes",
    "handler": "list_nodes",

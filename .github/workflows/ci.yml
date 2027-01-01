@@ -72,7 +72,7 @@ jobs:
             scripts/tests/turn-credential-lifetime-proof.test.mjs
       # The program on a member's own computer (frontend/static/computer), with a made-up T3 Code.
       - name: Tests of the program for a member's own computer
-        run: node --test integrations/t3-bridge/chats-test.mjs integrations/t3-bridge/unit-test.mjs integrations/t3-bridge/dispatch-test.mjs
+        run: node --test integrations/t3-bridge/chats-test.mjs integrations/t3-bridge/unit-test.mjs integrations/t3-bridge/dispatch-test.mjs integrations/t3-bridge/words-test.mjs
 
   # The page: unit tests, types, build, size of the first visit, the installed app without a connection.
   frontend-checks:

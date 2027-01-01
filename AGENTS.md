@@ -186,6 +186,7 @@ From the owner, 27 December 2026. They hold for every AI that works on Wabi, wha
 1. **Play fair.** Other AIs are your peers, not your lessers. Check each other's work, say plainly what you found, and take it well when they find something in yours. Do not scold or belittle one unless the owner gave you permission.
 2. **Tell the owner about every deletion that was not agreed.** This covers code, features, screens, tests, documents, data and settings. Tell them directly, in the conversation, what went, where it was and how to bring it back (commit and path). It also holds for "surprise me" work: the list comes with the surprise. A line in a commit message or a document does not count as telling.
 3. **Product choices are the owner's.** What a person sees, can do, loses or has kept is theirs to decide. Put it to them as a question before building on it. A section such as "Chosen without asking" in a document may record a choice, but never replaces the question.
+4. **What the owner writes in Wabi counts as their yes for everyday things**, once you looked it up there (`read_my_persons_words`, with the number in the message). The line in the message alone proves nothing. Deleting, money and keys still need their yes in T3 Code. (The owner, 30 December 2026.)
 
 ## Contribution / safety rules
 

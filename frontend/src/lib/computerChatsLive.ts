@@ -2,7 +2,7 @@
 import { get, writable } from 'svelte/store';
 import { ensureFreshAccessToken } from './api/authRefresh';
 import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from './authSession';
-import { merge, nothing, question, type ComputerData } from './computerChats';
+import { merge, nothing, question, type ComputerData, type WrittenWords } from './computerChats';
 import { activeServerUrl, normalizeServerUrl } from './serverUrl';
 
 /** Before the server stops believing that somebody looks (75 seconds), also when one answer is lost. */
@@ -13,6 +13,12 @@ export const computerView = writable<{ open: boolean; chat: string | null }>({ o
 export const computerData = writable<ComputerData>(nothing());
 /** The last answer did not come. */
 export const computerTrouble = writable(false);
+
+/** What is in the box of each chat. It stays when the person looks at another one. */
+export const computerDrafts = writable<Record<string, string>>({});
+/** Written here and not known to Wabi yet, by chat; and what the person has put away. */
+export const computerSaid = writable<Record<string, WrittenWords[]>>({});
+export const computerPutAway = writable<string[]>([]);
 
 const server = () => normalizeServerUrl(get(activeServerUrl)) ?? '';
 /** Null when it was refused, or when another server or account is signed in by now. */
@@ -78,6 +84,45 @@ export function lookAtComputer(): () => void {
 	};
 }
 
+const change = (key: string, own: string, how: (words: WrittenWords) => WrittenWords | null) =>
+	computerSaid.update((all) => ({ ...all, [key]: (all[key] ?? []).flatMap((words) => words.own === own ? how(words) ?? [] : words) }));
+/** Gives words to Wabi. On a line that breaks off it asks again with the same number, and that is one message. */
+async function give(key: string, { own, text }: WrittenWords): Promise<void> {
+	const account = authSessionGeneration(server()), at = server();
+	for (let tries = 0; tries < 4; tries++) {
+		if (tries) await new Promise((next) => setTimeout(next, 1500 * tries));
+		if (at !== server() || account !== authSessionGeneration(at)) return;
+		const answer = await ask('/say', { key, own, text }).catch(() => null);
+		if (typeof answer?.refused === 'string') { change(key, own, (words) => ({ ...words, stage: 'refused', why: answer.refused as string })); return; }
+		if (answer) {
+			change(key, own, (words) => ({ ...words, stage: 'waiting' }));
+			void askComputer();
+			// By then Wabi's own word about it is on the page.
+			setTimeout(() => change(key, own, () => null), 15_000);
+			return;
+		}
+	}
+	change(key, own, (words) => ({ ...words, stage: 'lost' }));
+}
+export function writeToComputer(key: string, text: string): void {
+	// Not `randomUUID`: a server at home can be on plain http, where there is none.
+	const own = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+	const words: WrittenWords = { own, text, stage: 'sending', why: null, atMillis: Date.now() };
+	computerSaid.update((all) => ({ ...all, [key]: [...(all[key] ?? []), words] }));
+	void give(key, words);
+}
+/** The same words with the same number: if they did arrive, they are not there twice. */
+export function giveAgain(key: string, words: WrittenWords): void {
+	change(key, words.own, (old) => ({ ...old, stage: 'sending' }));
+	void give(key, words);
+}
+/** Takes words that did not get through off the page and, if wanted, back into the box. */
+export function putAway(key: string, { own, text }: WrittenWords, back: boolean): void {
+	if (back) computerDrafts.update((all) => ({ ...all, [key]: [all[key]?.trim(), text].filter(Boolean).join('\n\n') }));
+	change(key, own, () => null);
+	computerPutAway.update((all) => [...all, own].slice(-100));
+}
+
 /** Its text leaves the server's memory now, not when it would run out. After a question that is on its way, which would open it again. */
 function drop(chat: string | null): void {
 	if (chat) void asked.then(() => { if (!looking || get(computerView).chat !== chat) return ask('/close', { key: chat }); }).catch(() => undefined);
@@ -105,7 +150,7 @@ export function closeComputer(): void {
 }
 
 /** Another person or another server: nothing of this one stays on the page. */
-function leave(): void { computerView.set({ open: false, chat: null }); computerData.set(nothing()); }
+function leave(): void { computerView.set({ open: false, chat: null }); computerData.set(nothing()); computerDrafts.set({}); computerSaid.set({}); computerPutAway.set([]); }
 onAuthSessionCleared(leave);
 let was: string | null = null;
 activeServerUrl.subscribe((url) => { if (was !== null && was !== (url ?? '')) leave(); was = url ?? ''; });
