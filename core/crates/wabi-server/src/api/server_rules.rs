@@ -625,7 +625,7 @@ mod tests {
     const DATA_FILES: &[&str] = &[
         "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "field_sessions_v1.json", "job_queue.json",
         "media_rooms.json", "node_registry.json", "owner_handover.json", "staff-password-resets-v1.json",
-        "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
+        "tailcat/invitations.json", "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
     ];
     /// The same for fields of the files that hold settings too.
     const DATA_FIELDS: &[&str] = &[

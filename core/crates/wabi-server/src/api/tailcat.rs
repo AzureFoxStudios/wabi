@@ -141,6 +141,8 @@ pub(crate) fn refresh_private_access(
     tailcat: &Arc<wabi_tailcat::TailcatManager>,
 ) -> tokio::task::JoinHandle<()> {
     let tailcat = tailcat.clone();
+    // An invitation counts only while its maker owns the server.
+    tailcat.invitations_changed();
     tokio::spawn(async move { tailcat.recheck_key_owners().await })
 }
 
@@ -224,9 +226,12 @@ async fn status(
     if snap.keys_unreadable {
         refresh_private_access(&state.tailcat);
     }
+    let (invited_running, invited_error) = state.tailcat.invited_status();
     Ok(Json(json!({
         "enabled": snap.enabled,
         "running": snap.running,
+        "invitedRunning": invited_running,
+        "invitedError": invited_error,
         "address": snap.address,
         "pipePort": snap.pipe_port,
         "serverPort": snap.server_port,
@@ -311,6 +316,11 @@ async fn register_key(
     Json(req): Json<RegisterKeyRequest>,
 ) -> Result<Json<serde_json::Value>> {
     require_member(&state, &auth).await?;
+    if wabi_tailcat::device_key(&req.public_key).is_ok_and(|key| state.invite_door.knows(&key)) {
+        return Err(AppError::BadRequest(
+            "This key came with an invitation. A device needs its own".into(),
+        ));
+    }
     let record = state
         .tailcat
         .register_key(auth.user_id, req.public_key, req.label)
@@ -323,6 +333,9 @@ async fn register_key(
                 AppError::BadRequest(message)
             }
         })?;
+    if state.invite_door.has_own_device(auth.user_id) {
+        state.tailcat.invitations_changed();
+    }
     let owner_access = state.tailcat.key_owner_access(record.user_id).await;
     Ok(Json(key_view(&record, owner_access)))
 }

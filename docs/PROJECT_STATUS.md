@@ -569,9 +569,10 @@ The app opens with "Make a place for your friends" and "I have an invitation".
 Making one takes a name for the place, a name and one password; the invitation
 asks before it opens the place to the Wi-Fi, finds this computer's address in the home network by itself
 and says when the friend has joined. After a restart the place stays shut until the
-owner lets friends in again. Hosting does not infer internet reachability. Tailcat first-time invitation enrollment is
-still separate unfinished integration work; existing member transport is not
-an automatic remote join flow.
+owner lets friends in again. Hosting does not infer internet reachability. Joining from
+another home over private access is half built: the server can give an invitation
+a key of its own that opens what joining needs and nothing else, but no app makes
+or opens such an invitation yet.
 
 This does not certify existing downloads, clean-machine installation, upgrades,
 Windows/macOS runtime behavior, remote reachability or physical-device calling.

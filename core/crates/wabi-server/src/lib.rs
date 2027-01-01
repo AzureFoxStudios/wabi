@@ -69,6 +69,7 @@ pub mod metrics;
 pub mod named_accounts;
 pub mod nodes;
 pub mod owner_handover;
+pub(crate) mod invite_door;
 pub(crate) mod personal_planner;
 pub mod private_file_removal;
 pub mod push_store;

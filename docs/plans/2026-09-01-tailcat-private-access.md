@@ -195,6 +195,29 @@ beyond-localhost services, public-path integration.
 5. **Cross-NAT punch spot-check** — RECIPE BELOW; requires a physical second network, so it
    stays open until someone runs it.
 
+### An invitation with a key of its own (1 January 2027, server half)
+
+Private access wanted an account before it let a device in, so a new friend in another home could
+not join over it. Now an invitation can bring a key. Rules 11 and 12 of
+`.claude/skills/wabi-tailcat-access/SKILL.md` say how it works and what must stay true.
+
+Measured with the real program (0.4.0) between two homes, over a relay:
+
+- Without `--key` the listener's address changes at every start, so every new device and every
+  restart shut out whoever had the address. With a saved key it stays the same.
+- A running client never came back after the listener started again (watched for over 4 minutes);
+  a new one was in after 1.4 to 4.3 seconds. The app has to notice and dial anew. Not built yet.
+- Two listeners side by side work: each client key reaches its own listener and only its one port.
+- A listener takes about 25 MB of memory.
+- The whole way with the real server, host and friend in two homes: an invitation is made in 0.3 s, the
+  friend is in with their own device after 8.5 to 9.7 s. After another new device, or after the
+  server was off, a client that dials anew is back in about 6 s, with the same address.
+- A client contacts the server before it listens. Dialled in the first moments after the door opened, that
+  contact can get lost, and the program does not repeat it: dial again after a few seconds.
+
+After this update the address of an existing server changes once more, the last time. The desktop
+app asks for it whenever it connects.
+
 ### Cross-NAT punch results (2026-09-02, ironin → Tim — REAL second network)
 
 Throwaway allow-listed listener on Tim (v0.4.0, port 13001, no production exposure); client =

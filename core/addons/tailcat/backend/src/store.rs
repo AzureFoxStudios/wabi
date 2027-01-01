@@ -12,6 +12,8 @@
 //!   - settings.json  (enabled, pipe_port)
 //!   - keys.json      (per-member client public keys)
 //!   - audit.jsonl    (append-only: every mutation, actor-tagged)
+//!   - door.private.json, invited.private.json (this server's own keys for the
+//!     two listeners: with them the addresses stay the same over a restart)
 //!   - addr.txt       (written by the tailcat subprocess via TAILCAT_ADDR_FILE)
 
 use std::path::{Path, PathBuf};
@@ -28,6 +30,10 @@ pub struct PersistedSettings {
     /// Defaults to `server_port + 1` when absent.
     #[serde(default)]
     pub pipe_port: Option<u16>,
+    /// The same for the door for invitations (`invited.rs`). Chosen at its first
+    /// start and kept, because it stands in every invitation that is out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invited_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,0 +1,204 @@
+//! Somebody in another home joins with one invitation: it brings a key that
+//! opens private access for what joining needs, and nothing else.
+//!
+//! The stand-in program carries nothing, so the tests call where its listener
+//! would hand over: the port that stands in the invitation.
+
+#[path = "fixtures/fake_tailcat.rs"]
+mod fake_tailcat;
+#[path = "fixtures/reserved_port.rs"]
+mod reserved_port;
+
+use reqwest::{Method, StatusCode};
+use serde_json::{json, Value};
+use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use wabi_server::{
+    config::{LoreAddonConfig, ServerConfig, ServerRole},
+    state::AppState,
+};
+
+const PASSWORD: &str = "Local-fixture-only-3200!";
+
+fn config(data_dir: &Path, port: u16) -> ServerConfig {
+    ServerConfig {
+        host: "127.0.0.1".into(),
+        port,
+        data_dir: data_dir.to_string_lossy().into_owned(),
+        uploads_dir: data_dir.join("uploads").to_string_lossy().into_owned(),
+        jwt_secret: "test-jwt-secret".into(),
+        turn_enabled: false,
+        turn_uri: None,
+        turn_secret: None,
+        node_id: "node-test".into(),
+        is_primary: true,
+        server_role: ServerRole::Authority,
+        authority_url: None,
+        admin_user_ids: vec![],
+        blacklist_file: data_dir.join("blacklist.txt").to_string_lossy().into_owned(),
+        max_body_size: None,
+        mesh_enabled: false,
+        mesh_peers: vec![],
+        lore: LoreAddonConfig::default(),
+    }
+}
+
+struct Home {
+    web: reqwest::Client,
+    server: u16,
+    log: std::path::PathBuf,
+}
+
+impl Home {
+    async fn ask(&self, port: u16, method: Method, path: &str, token: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
+        let mut request = self.web.request(method, format!("http://127.0.0.1:{port}{path}"));
+        if let Some(token) = token { request = request.bearer_auth(token); }
+        if let Some(body) = body { request = request.json(&body); }
+        let answer = request.send().await.unwrap();
+        (answer.status(), answer.json().await.unwrap_or_default())
+    }
+    async fn get(&self, port: u16, path: &str, token: Option<&str>) -> (StatusCode, Value) {
+        self.ask(port, Method::GET, path, token, None).await
+    }
+    async fn post(&self, port: u16, path: &str, token: Option<&str>, body: Value) -> (StatusCode, Value) {
+        self.ask(port, Method::POST, path, token, Some(body)).await
+    }
+    async fn is_open(&self, port: u16) -> bool {
+        self.web.get(format!("http://127.0.0.1:{port}/api/setup/status")).send().await.is_ok()
+    }
+    async fn shuts(&self, port: u16, why: &str) {
+        for _ in 0..50 {
+            if !self.is_open(port).await { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the door for invitations stayed open: {why}");
+    }
+    fn starts(&self, which: &str) -> Vec<String> {
+        std::fs::read_to_string(format!("{}{which}", self.log.display())).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+}
+
+fn key(digit: char) -> String { format!("nodekey:{}", digit.to_string().repeat(64)) }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("args.log");
+    std::env::set_var("WABI_TAILCAT_BINARY", fake_tailcat::write_mock_binary(tmp.path(), &log));
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(data.join("tailcat")).unwrap();
+    std::fs::write(data.join("tailcat/settings.json"), r#"{"enabled": false, "pipe_port": 0}"#).unwrap();
+    let port = reserved_port::Port::reserve();
+    let state = Arc::new(AppState::new(config(&data, port.address.port())).await.unwrap());
+    let app = wabi_server::app_router::build_app_router(state.clone());
+    let listener = tokio::net::TcpSocket::new_v4().unwrap();
+    listener.set_reuseaddr(true).unwrap();
+    listener.bind(port.address).unwrap();
+    let listener = listener.listen(64).unwrap();
+    tokio::spawn(async move { axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await });
+    // A connection of its own for every request, so that a shut door is noticed.
+    let home = Home { web: reqwest::Client::builder().pool_max_idle_per_host(0).build().unwrap(), server: port.address.port(), log };
+
+    let (status, owner) = home.post(home.server, "/api/auth/register", None, json!({"username": "owner", "password": PASSWORD})).await;
+    assert_eq!(status, StatusCode::OK, "{owner}");
+    let owner_id = owner["user"]["id"].as_i64().unwrap();
+    let owner = owner["token"].as_str().or(owner["accessToken"].as_str()).unwrap().to_string();
+    let owner = Some(owner.as_str());
+    let invite = |digit: char| json!({"expiresInHours": 24, "doorKey": key(digit)});
+
+    // Without private access there is no such door, and no invitation is made.
+    assert_eq!(home.post(home.server, "/api/invites", owner, invite('a')).await.0, StatusCode::CONFLICT);
+    assert_eq!(home.post(home.server, "/api/invites", owner, json!({"expiresInHours": 24, "doorKey": "a"})).await.0, StatusCode::BAD_REQUEST);
+    state.tailcat.set_enabled(true, owner_id).await.unwrap();
+
+    // No relay: said at once, and the invitation is worth nothing.
+    std::fs::write(tmp.path().join("offline"), "").unwrap();
+    let (status, answer) = home.post(home.server, "/api/invites", owner, invite('a')).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    assert!(answer["token"].is_null());
+    let listed = home.get(home.server, "/api/invites", owner).await.1;
+    assert_eq!(listed["invites"][0]["revoked"], true, "{listed}");
+    std::fs::remove_file(tmp.path().join("offline")).unwrap();
+
+    // The owner's own device is in, and nothing below may cut it off.
+    state.tailcat.register_key(owner_id, key('0'), None).await.unwrap();
+    for _ in 0..50 {
+        if state.tailcat.status().await.running { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let members_before = home.starts("").len();
+    assert!(home.starts("").last().unwrap().contains(&format!("--key={}/tailcat/door.private.json", data.display())));
+
+    let (status, invitation) = home.post(home.server, "/api/invites", owner, invite('b')).await;
+    assert_eq!(status, StatusCode::OK, "{invitation}");
+    assert_eq!(invitation["door"]["address"], "tcINVITED1234567890");
+    let door = invitation["door"]["port"].as_u64().unwrap() as u16;
+    let started = home.starts(".invited");
+    assert!(started.last().unwrap().contains(&format!("--allow={} {door}", key('b'))), "{started:?}");
+    assert!(started.last().unwrap().contains("/tailcat/invited.private.json"));
+    assert_eq!(home.post(home.server, "/api/invites", owner, invite('b')).await.0, StatusCode::CONFLICT, "one key, one invitation");
+    assert_eq!(home.post(home.server, "/api/invites", owner, invite('0')).await.0, StatusCode::CONFLICT, "a device's key");
+
+    // What joining needs, and not one path more, signed in or not.
+    assert_eq!(home.get(door, "/api/setup/status", None).await.0, StatusCode::OK);
+    assert_eq!(home.get(door, "/api/public/launch-page", None).await.0, StatusCode::OK);
+    for path in ["/", "/api/health", "/api/channels", "/api/users", "/api/invites", "/socket.io/", "/ws", "/api/addons/tailcat/status",
+        "/api/setup/status/", "/api//setup/status", "/api/setup/status%2F..", "/API/setup/status"] {
+        for token in [None, owner] {
+            assert_eq!(home.get(door, path, token).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+    assert_eq!(home.post(door, "/api/auth/guest", None, json!({"username": "guest"})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(home.get(door, "/api/auth/login", None).await.0, StatusCode::FORBIDDEN);
+
+    // The door alone is not an invitation, and the owner's password cannot be tried here.
+    let (status, _) = home.post(door, "/api/auth/register", None, json!({"username": "stranger", "password": PASSWORD})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let sign_in = |name: &str| json!({"username": name, "password": PASSWORD});
+    assert_eq!(home.post(home.server, "/api/auth/login", None, sign_in("owner")).await.0, StatusCode::OK);
+    assert_eq!(home.post(door, "/api/auth/login", None, sign_in("owner")).await.0, StatusCode::UNAUTHORIZED);
+
+    // In with the invitation; the answer still arrives, and the friend can come back.
+    let friend = json!({"username": "friend", "password": PASSWORD, "inviteToken": invitation["token"]});
+    let (status, joined) = home.post(door, "/api/auth/register", None, friend).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    let friend = joined["token"].as_str().or(joined["accessToken"].as_str()).unwrap().to_string();
+    let friend = Some(friend.as_str());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(home.post(door, "/api/auth/login", None, sign_in("friend")).await.0, StatusCode::OK);
+    assert_eq!(home.starts(".invited").len(), started.len(), "the door was not started again meanwhile");
+    assert_eq!(home.starts("").len(), members_before, "an invitation never disturbs the members");
+
+    // Their own device goes on the members' list; the key from the message never does.
+    let device = |digit: char| json!({"publicKey": key(digit), "label": "laptop"});
+    assert_eq!(home.post(door, "/api/addons/tailcat/keys", friend, device('b')).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(home.post(door, "/api/addons/tailcat/keys", friend, device('c')).await.0, StatusCode::OK);
+    let mut at = Value::Null;
+    for _ in 0..50 {
+        at = home.get(door, "/api/addons/tailcat/connect", friend).await.1;
+        if at["address"].is_string() && home.starts("").last().unwrap().contains(&key('c')) { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(at["address"], "tcMOCKADDRESS1234567890", "{at}");
+    assert!(!home.starts("").iter().any(|args| args.contains(&key('b'))), "the members' door knows no invitation");
+    let list = || serde_json::from_slice::<Value>(&std::fs::read(data.join("tailcat/invitations.json")).unwrap()).unwrap();
+    let left = list()["keys"].as_array().unwrap().last().unwrap()["endsAt"].as_i64().unwrap() - chrono::Utc::now().timestamp();
+    assert!((1..=120).contains(&left), "the key of the message ends soon after: {left} s");
+
+    // A second one: the port stays, the switch shuts the door at once, and taking it back ends it.
+    let (status, second) = home.post(home.server, "/api/invites", owner, invite('d')).await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["door"]["port"], door, "the port stands in the invitations that are out");
+    state.tailcat.set_enabled(false, owner_id).await.unwrap();
+    home.shuts(door, "private access was switched off").await;
+    state.tailcat.set_enabled(true, owner_id).await.unwrap();
+    state.tailcat.invited_address(&key('d')).await.unwrap();
+    assert!(home.is_open(door).await);
+    for id in [&invitation["id"], &second["id"]] {
+        let path = format!("/api/invites/{}", id.as_str().unwrap());
+        assert_eq!(home.ask(home.server, Method::DELETE, &path, owner, None).await.0, StatusCode::OK);
+    }
+    home.shuts(door, "every invitation was taken back").await;
+    let answer = home.get(home.server, "/api/addons/tailcat/status", owner).await.1;
+    assert_eq!((answer["invitedRunning"].clone(), answer["invitedError"].clone()), (json!(false), Value::Null));
+    state.tailcat.shutdown().await;
+}

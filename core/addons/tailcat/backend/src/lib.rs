@@ -13,6 +13,7 @@
 //! - config is file+audit-log backed, NOT env vars — no restart ever required.
 
 pub mod forwarder;
+pub mod invited;
 pub mod store;
 
 use std::collections::{BTreeSet, HashMap};
@@ -31,6 +32,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{watch, Mutex, Notify, RwLock};
 use tracing::{error, info, warn};
 
+pub use invited::{InvitedAddress, InvitedKey, InvitedKeys};
 use store::KEYS_UNREADABLE;
 pub use store::{AuditEntry, MemberKeyRecord, PersistedSettings, TailcatStore};
 
@@ -42,6 +44,15 @@ pub const BINARY_ENV: &str = "WABI_TAILCAT_BINARY";
 /// listener as `--derpmap-url`). Bootstrap-level infra config, like the
 /// binary path. See docs/deployment/DERP_SELF_HOST_GUIDE.md.
 pub const DERPMAP_ENV: &str = "WABI_TAILCAT_DERPMAP_URL";
+
+/// Set to `1`, private access stays shut after this start although it is switched
+/// on. The desktop app sets it while nobody but the person at the computer is let
+/// in; what was chosen stays saved. Switching it on again opens it.
+pub const HOLD_ENV: &str = "WABI_TAILCAT_HOLD";
+
+/// A client whose connections just stop answering waits a long time before it
+/// looks. So they are closed first, and this is how long the program has to say so.
+const GOODBYE: Duration = Duration::from_millis(150);
 
 /// Refusal when the accounts behind a device key changed between a caller's
 /// rank check and the write.
@@ -173,6 +184,10 @@ pub struct TailcatManager {
     recheck_lock: Mutex<Option<String>>,
     /// How many times `recheck_key_owners` was called.
     recheck_requests: AtomicU64,
+    /// Ends the members' open connections, right before their listener starts again.
+    hang_up: Arc<Notify>,
+    /// The door for people with an invitation (`invited.rs`).
+    invited: invited::Invited,
 }
 
 impl TailcatManager {
@@ -180,13 +195,11 @@ impl TailcatManager {
         let binary_path = std::env::var(BINARY_ENV)
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("tailcat"));
-        let mut token_bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut token_bytes);
         Arc::new(Self {
             server_port,
             binary_path,
             store: TailcatStore::new(data_dir),
-            pipe_auth_token: hex::encode(token_bytes),
+            pipe_auth_token: new_token(),
             inner: RwLock::new(Inner::default()),
             rebounce: Notify::new(),
             tasks: tokio::sync::OnceCell::new(),
@@ -201,6 +214,8 @@ impl TailcatManager {
             owner_recheck_delay_ms: AtomicU64::new(OWNER_RECHECK_FIRST.as_millis() as u64),
             recheck_lock: Mutex::new(None),
             recheck_requests: AtomicU64::new(0),
+            hang_up: Arc::default(),
+            invited: invited::Invited::new(),
         })
     }
 
@@ -307,12 +322,13 @@ impl TailcatManager {
     /// once from main; also implicitly via mutations in tests.
     pub async fn init(self: &Arc<Self>) {
         let settings = self.store.load_settings();
-        self.inner.write().await.wanted = settings.enabled;
-        if settings.enabled {
+        let on = settings.enabled && std::env::var(HOLD_ENV).as_deref() != Ok("1");
+        self.inner.write().await.wanted = on;
+        if on {
             info!("[tailcat] enabled in persisted settings; starting listener");
         }
         self.ensure_tasks().await;
-        if settings.enabled {
+        if on {
             self.rebounce.notify_one();
         }
     }
@@ -344,6 +360,7 @@ impl TailcatManager {
                     )
                     .await;
                 }
+                tokio::spawn(Self::invited_task(self.clone(), rx.clone()));
                 tokio::spawn(Self::monitor_task(self.clone(), rx));
             })
             .await;
@@ -376,8 +393,9 @@ impl TailcatManager {
         let (stop, rx) = watch::channel(false);
         let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.server_port);
         let token = self.pipe_auth_token.clone();
+        let hang_up = self.hang_up.clone();
         let task = tokio::spawn(async move {
-            if let Err(e) = forwarder::run_listener(listener, target, token, rx).await {
+            if let Err(e) = forwarder::run_gated(listener, target, token, None, hang_up, rx).await {
                 warn!("[tailcat] forwarder stopped: {e}");
             }
         });
@@ -403,6 +421,10 @@ impl TailcatManager {
         // Reserve before changing saved settings; a conflict leaves the current pipe intact.
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
         let mut settings = self.store.load_settings();
+        anyhow::ensure!(
+            settings.invited_port != Some(port),
+            "This port is used for invitations. Choose another one"
+        );
         settings.pipe_port = Some(port);
         self.store.save_settings(&settings)?;
         self.replace_forwarder(Some(listener)).await?;
@@ -509,7 +531,11 @@ impl TailcatManager {
                 continue;
             }
             if child.is_none() {
-                match self.spawn_listener().await {
+                let started = tokio::select! {
+                    started = self.spawn_listener() => started,
+                    _ = shutdown.changed() => continue,
+                };
+                match started {
                     Ok(c) => {
                         child = Some(c);
                         consecutive_failures = 0;
@@ -519,7 +545,11 @@ impl TailcatManager {
                         let delay = std::time::Duration::from_secs(
                             (1u64 << consecutive_failures.min(5)).min(30),
                         );
-                        warn!("[tailcat] listener spawn failed ({e}); retrying in {delay:?}");
+                        // While a server has invitations out but no device yet, this
+                        // is how it stands for days: said a few times is enough.
+                        if consecutive_failures <= 5 {
+                            warn!("[tailcat] listener spawn failed ({e}); retrying in {delay:?}");
+                        }
                         tokio::select! {
                             _ = tokio::time::sleep(delay) => {},
                             _ = self.rebounce.notified() => {},
@@ -538,6 +568,10 @@ impl TailcatManager {
                     break;
                 }
                 _ = self.rebounce.notified() => {
+                    if self.inner.read().await.wanted {
+                        self.hang_up.notify_one();
+                        tokio::time::sleep(GOODBYE).await;
+                    }
                     let _ = c.start_kill();
                     let _ = c.wait().await;
                     self.set_running(false, None).await;
@@ -563,16 +597,71 @@ impl TailcatManager {
         self.shutdown_done.notify_one();
     }
 
+    fn cannot_start(&self, error: std::io::Error) -> anyhow::Error {
+        anyhow::anyhow!(
+            "failed to spawn {} (set {BINARY_ENV} to override): {error}",
+            self.binary_path.display(),
+        )
+    }
+
+    /// Flags MUST precede positional args (tailcat rejects "--allow=..." after
+    /// the port: it parses as a service name and exits).
+    fn serve_command(&self, own_key: &Path, allow: &str, port: u16) -> Command {
+        let mut cmd = Command::new(&self.binary_path);
+        cmd.arg("serve").arg("--json").arg(key_argument(own_key)).arg(format!("--allow={allow}"));
+        cmd.args(own_relays().map(|url| format!("--derpmap-url={url}")));
+        cmd.arg(port.to_string());
+        cmd.stdin(Stdio::null()).kill_on_drop(true);
+        cmd
+    }
+
+    /// This server's own key for one of its two listeners, made at the first
+    /// start. Without one the program takes a new key, and so a new address, at
+    /// every start: whoever was given the old one never gets in again. The relay
+    /// is part of the address too, so it is chosen once; with another list of
+    /// relays (`DERPMAP_ENV`) there is another key.
+    async fn listener_key(&self, name: &str) -> anyhow::Result<PathBuf> {
+        let file = match own_relays() {
+            None => format!("{name}.private.json"),
+            Some(url) => {
+                // FNV-1a: the name has to be the same after every update.
+                let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+                format!("{name}-{hash:016x}.private.json")
+            }
+        };
+        let path = self.store.dir().join(file);
+        if path.is_file() {
+            return Ok(path);
+        }
+        std::fs::create_dir_all(self.store.dir())?;
+        // Made beside it and moved, so that half a key never stands there.
+        let fresh = self.store.dir().join(format!("{name}.{}.new.private.json", uuid::Uuid::new_v4()));
+        let mut cmd = Command::new(&self.binary_path);
+        cmd.arg("genkey").arg(key_argument(&fresh)).arg("--fixed-region");
+        cmd.args(own_relays().map(|url| format!("--derpmap-url={url}")));
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+        let made = tokio::time::timeout(Duration::from_secs(20), cmd.status()).await;
+        let result = match made {
+            Ok(Ok(status)) if status.success() && fresh.is_file() => std::fs::rename(&fresh, &path).map_err(Into::into),
+            Ok(Err(error)) => Err(self.cannot_start(error)),
+            _ => Err(anyhow::anyhow!("No relay could be reached to make this server's private address. Is the internet connection on?")),
+        };
+        if result.is_err() {
+            let _ = std::fs::remove_file(&fresh);
+        }
+        result.map(|()| path)
+    }
+
     async fn spawn_listener(self: &Arc<Self>) -> anyhow::Result<Child> {
         self.probe_binary_version().await;
         let pipe_port = self.pipe_port();
         let addr_file = self.store.dir().join("addr.txt");
         let _ = std::fs::remove_file(&addr_file);
+        // Before the lock: the first one asks the relays, which takes a while.
+        let own_key = self.listener_key("door").await?;
 
-        let mut cmd = Command::new(&self.binary_path);
-        // Flags MUST precede positional args (tailcat rejects "--allow=..."
-        // after the port — it parses as a service name and exits).
-        cmd.arg("serve").arg("--json");
         // Held until the running list is recorded, so a re-check sees either
         // the restart it asked for still to come or the list it started with.
         let mut pending_recheck = self.recheck_lock.lock().await;
@@ -596,27 +685,12 @@ impl TailcatManager {
                 .is_some_and(|(_, task)| !task.is_finished()),
             "Private-access forwarder is not running"
         );
-        cmd.arg(format!("--allow={}", allow.keys));
-        if let Ok(derpmap) = std::env::var(DERPMAP_ENV) {
-            let derpmap = derpmap.trim().to_string();
-            if !derpmap.is_empty() {
-                cmd.arg(format!("--derpmap-url={derpmap}"));
-            }
-        }
-        cmd.arg(pipe_port.to_string());
+        let mut cmd = self.serve_command(&own_key, &allow.keys, pipe_port);
         cmd.env("TAILCAT_ADDR_FILE", &addr_file);
-        cmd.kill_on_drop(true);
-        cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::null());
         cmd.stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|e| {
-            anyhow::anyhow!(
-                "failed to spawn {} (set {} to override): {e}",
-                self.binary_path.display(),
-                BINARY_ENV
-            )
-        })?;
+        let mut child = cmd.spawn().map_err(|e| self.cannot_start(e))?;
         if let Some(stderr) = child.stderr.take() {
             tokio::spawn(async move {
                 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -689,6 +763,7 @@ impl TailcatManager {
         self.inner.write().await.wanted = enabled;
         self.ensure_tasks().await;
         self.rebounce.notify_one();
+        self.invitations_changed();
 
         // Give the monitor a moment to reflect the transition in status.
         for _ in 0..30 {
@@ -711,16 +786,7 @@ impl TailcatManager {
         label: Option<String>,
     ) -> anyhow::Result<MemberKeyRecord> {
         let _change = self.changes.lock().await;
-        let raw_key = public_key.trim();
-        let material = raw_key.strip_prefix("nodekey:").unwrap_or(raw_key);
-        anyhow::ensure!(
-            material.len() == 64 && material.bytes().all(|b| b.is_ascii_hexdigit()),
-            "Device public key must contain 64 hexadecimal digits"
-        );
-        let key = canonical_key(raw_key);
-        if key.is_empty() || key.len() > 512 {
-            anyhow::bail!("public key must be 1..512 chars");
-        }
+        let key = device_key(&public_key)?;
         let mut keys = self.store.try_load_keys()?;
         if let Some(existing) = keys
             .iter_mut()
@@ -890,6 +956,11 @@ impl TailcatManager {
     /// identity: its ephemeral source port must never reset a creation quota.
     /// Untrusted or malformed tags fall back to the physical peer IP.
     pub fn rate_limit_key(&self, headers: &http::HeaderMap, peer: &std::net::SocketAddr) -> String {
+        // Whoever holds an invitation shares a count with the others who do, never
+        // with the members.
+        if self.came_invited(headers, peer) {
+            return "pipe:invited".into();
+        }
         let authenticated = peer.ip().is_loopback()
             && headers
                 .get(forwarder::PIPE_AUTH_HEADER)
@@ -1168,6 +1239,35 @@ fn identity_owners(keys: &[MemberKeyRecord], key_id: &str) -> Option<BTreeSet<i6
     )
 }
 
+fn new_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+/// The operator's own list of relays, if there is one.
+fn own_relays() -> Option<String> {
+    std::env::var(DERPMAP_ENV).ok().map(|url| url.trim().to_string()).filter(|url| !url.is_empty())
+}
+
+/// The program takes a key for a path only if there is a slash in it, and for a
+/// name of its own otherwise. Windows reads forward slashes as well.
+fn key_argument(path: &Path) -> String {
+    let path = path.display().to_string();
+    format!("--key={}", if cfg!(windows) { path.replace('\\', "/") } else { path })
+}
+
+/// A device's public key in the one spelling the lists use.
+pub fn device_key(typed: &str) -> anyhow::Result<String> {
+    let typed = typed.trim();
+    let material = typed.strip_prefix("nodekey:").unwrap_or(typed);
+    anyhow::ensure!(
+        material.len() == 64 && material.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Device public key must contain 64 hexadecimal digits"
+    );
+    Ok(canonical_key(typed))
+}
+
 fn canonical_key(key: &str) -> String {
     format!(
         "nodekey:{}",
@@ -1239,6 +1339,7 @@ mod lifecycle_tests {
         manager.inner.write().await.binary_version_checked = true;
         let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
         manager.store.save_settings(&settings).unwrap();
+        std::fs::write(manager.store.dir().join("door.private.json"), "{}").unwrap();
         manager
             .store
             .save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)])
@@ -1258,6 +1359,21 @@ mod lifecycle_tests {
         manager.shutdown().await;
     }
 
+    /// The app starts a place shut. What was chosen stays, and one press opens it.
+    #[tokio::test]
+    async fn held_shut_it_stays_switched_on_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        let settings = PersistedSettings { enabled: true, pipe_port: Some(0), invited_port: None };
+        manager.store.save_settings(&settings).unwrap();
+        std::env::set_var(HOLD_ENV, "1");
+        manager.init().await;
+        std::env::remove_var(HOLD_ENV);
+        assert!(!manager.inner.read().await.wanted);
+        assert!(manager.store.load_settings().enabled);
+        manager.shutdown().await;
+    }
+
     /// However close a switch-off follows a switch-on, the listener ends up off.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1272,6 +1388,7 @@ mod lifecycle_tests {
         manager.inner.write().await.binary_version_checked = true;
         let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
         manager.store.save_settings(&settings).unwrap();
+        std::fs::write(manager.store.dir().join("door.private.json"), "{}").unwrap();
         manager
             .store
             .save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)])

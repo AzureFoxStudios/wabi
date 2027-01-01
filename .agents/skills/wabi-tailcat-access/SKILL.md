@@ -8,7 +8,7 @@ description: Use when changing Tailcat private access (core/addons/tailcat), pip
 Family/friend instances reach a home-hosted wabi-server through tailcat's userspace WireGuard
 pipes. Canonical design + spike/E2E evidence: `docs/plans/2026-09-01-tailcat-private-access.md`.
 Host-specific ops handoff record: `docs/deployment/HERMES_TAILCAT_HANDOFF.md`.
-Maturity: see `docs/PROJECT_STATUS.md` (first-time invitation enrollment is not finished).
+Maturity: see `docs/PROJECT_STATUS.md` (first-time invitation enrollment: the server has its half, the apps do not use it yet).
 
 ## Architecture (one paragraph)
 
@@ -16,7 +16,7 @@ Maturity: see `docs/PROJECT_STATUS.md` (first-time invitation enrollment is not 
 manages a `tailcat serve --json --allow=... <pipe_port>` subprocess plus a **loopback tagging
 forwarder** on `pipe_port` (default `server_port + 1`) that proxies to the real server port and
 injects `x-wabi-pipe-auth` (startup-generated secret) + `x-wabi-pipe-client` headers. State lives
-in `<data_dir>/tailcat/{settings.json,keys.json,audit.jsonl}` — file-backed like
+in `<data_dir>/tailcat/{settings.json,keys.json,audit.jsonl,invitations.json,*.private.json}` — file-backed like
 `admin_policies.json`, deliberately NOT wabidb-event-sourced (instance-local ops settings; avoids
 postcard-record dual-decode risk). Registered members and staff (not guests or bots) register
 per-device client pubkeys against their Wabi account (`POST /api/addons/tailcat/keys`); the
@@ -39,7 +39,8 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
    we do not use it).
 7. Clients dial the **pipe port** (`server.tailcat:<pipePort>` from `/connect`), not the public
    server port.
-8. **Private access is for registered members only** (owner's answer 13, 2026-12-11). Key
+8. **Private access is for registered members only** (owner's answer 13, 2026-12-11). Rule 11
+   lets somebody with an invitation as far as making an account, and no further. Key
    registration (`POST /keys`) and `/connect` answer 403 to guests and bots (and to a switched-off
    or missing account), before anything is stored or read; an account whose row cannot be read is
    refused with a server error (500) instead, so those two routes tell a refused caller neither `enabled`, `registered`,
@@ -83,12 +84,35 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
     next re-check; opening the admin view asks for one when it shows an unknown account or an
     unreadable file. `/connect` answers 500 to a member while the file cannot be read, and gives the
     owner the address.
+11. **An invitation can bring its own key, for a door of its own** (`invited.rs`, server half).
+    - `POST /api/invites` takes `doorKey`, the public half of a pair made where the invitation is
+      made, and answers `door: {address, port}`. The private half travels in the message only. It
+      never reaches the server, a log or a URL that is sent anywhere.
+    - That door is a second `tailcat serve` with its own key, port and token. Its `--allow` list has
+      invitations' keys only, the members' list never has one, and `POST /keys` refuses one. So an
+      invitation never restarts the members' listener. Invitations do restart each other's.
+    - It lets through the exact paths of `joining_only` and answers 403 to every other. Add a path
+      only if somebody without an account needs it to join. Registration there always needs an
+      invitation, and staff cannot sign in there.
+    - The key ends with its invitation (time up, taken back, maker no longer owner). Once used it
+      goes on for an hour, and for two minutes after the new member's own device is on the list.
+      Ending it at the sign-up would cut off the answer that says they are in.
+12. **Both listeners keep their address**: each has a saved key (`door.private.json`,
+    `invited.private.json`, made once with `genkey --fixed-region`). Without `--key` the program
+    takes a new address at every start, and whoever had the old one is shut out for good. These
+    files are secrets and belong in backups. Another `WABI_TAILCAT_DERPMAP_URL` means another key.
+    A running client does not come back by itself after the listener started again: it has to dial
+    anew. So open connections are closed right before (`hang_up`), and the client notices at once.
+13. **`WABI_TAILCAT_HOLD=1` keeps private access shut after a start** although it is switched on. The
+    desktop app sets it while the owner lets nobody in: a place starts shut.
 
 ## Where things are
 
 - Manager/subprocess/backoff/addr-capture: `core/addons/tailcat/backend/src/lib.rs`
 - Forwarder (hyper, WS tunneling, token injection): `.../src/forwarder.rs`
 - Persistence/audit: `.../src/store.rs`
+- The door for invitations: `.../src/invited.rs`; which invitations open it:
+  `core/crates/wabi-server/src/invite_door.rs`
 - Routes: `core/crates/wabi-server/src/api/tailcat.rs` (admin-gated via `admin_auth`;
   registered members self-register keys, guests and bots get 403; `/connect` is members-only; it
   gives the address only while the pipe is on and the member holds an allowed, accepted key)
@@ -100,7 +124,8 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
 - Tests: `wabi-tailcat` unit tests, `wabi-server` integration
   `tests/tailcat_private_access_contract.rs` (hardened mock binary),
   `tests/tailcat_owner_filter_contract.rs` (which keys reach the listener),
-  `tests/tailcat_ban_cutoff_contract.rs` (bans, lifts and unreadable files on a running listener)
+  `tests/tailcat_ban_cutoff_contract.rs` (bans, lifts and unreadable files on a running listener),
+  `tests/invite_from_anywhere_contract.rs` (joining with an invitation's key)
 
 ## Desktop client (Tauri) specifics
 

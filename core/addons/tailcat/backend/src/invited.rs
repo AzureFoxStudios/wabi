@@ -1,0 +1,347 @@
+//! The front door: a listener of its own for people who hold an invitation
+//! and have no account yet.
+//!
+//! The members' listener lets in registered devices only, and it cannot say who
+//! is calling. So whoever is invited dials another address. This door knows the
+//! public halves of the keys that came with open invitations, and answers
+//! nothing but what somebody needs who is joining (`joining_only`). It opens
+//! with the first invitation that brings a key and shuts with the last.
+//!
+//! Two listeners also keep an invitation from disturbing anybody: a listener
+//! takes a new list only by starting again, and every client has to dial anew
+//! after that.
+
+use super::*;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+/// An invitation's key, and the unix second its time is up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitedKey {
+    pub public_key: String,
+    pub ends_at: i64,
+}
+
+/// Names the keys that may come in now. Asked at every start of the door, when
+/// one of them runs out, and after `invitations_changed`.
+pub type InvitedKeys =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<InvitedKey>> + Send>> + Send + Sync>;
+
+/// Where an invited friend dials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InvitedAddress {
+    pub address: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Door {
+    /// The list the running listener was started with.
+    allow: BTreeSet<String>,
+    at: Option<InvitedAddress>,
+    error: Option<String>,
+}
+
+pub(super) struct Invited {
+    /// Marks what comes through this door, for the rest of the server.
+    token: String,
+    keys: std::sync::OnceLock<InvitedKeys>,
+    wake: Notify,
+    door: watch::Sender<Door>,
+}
+
+impl Invited {
+    pub(super) fn new() -> Self {
+        Self {
+            token: new_token(),
+            keys: std::sync::OnceLock::new(),
+            wake: Notify::new(),
+            door: watch::channel(Door::default()).0,
+        }
+    }
+}
+
+/// What the door lets through, compared as it is written: a path in any other
+/// spelling, and every other path, is refused here and never reaches the server.
+pub fn joining_only(method: &http::Method, path: &str) -> bool {
+    let wanted = match path {
+        "/api/setup/status" | "/api/public/launch-page" | "/api/addons/tailcat/connect" => {
+            http::Method::GET
+        }
+        "/api/auth/register" | "/api/auth/login" | "/api/addons/tailcat/keys" => http::Method::POST,
+        _ => return false,
+    };
+    // A page asks with OPTIONS first whether it may.
+    *method == wanted || *method == http::Method::OPTIONS
+}
+
+/// How long the program may take to say its address.
+const ADDRESS_WAIT: Duration = Duration::from_secs(15);
+/// How long an invitation that is being made waits for the door. The first one
+/// ever also waits for the door's own key.
+const DOOR_WAIT: Duration = Duration::from_secs(30);
+
+impl TailcatManager {
+    /// Install what names the invitations' keys. Set once; without it the door
+    /// never opens.
+    pub fn set_invited_keys(&self, keys: InvitedKeys) {
+        let _ = self.invited.keys.set(keys);
+    }
+
+    /// An invitation was made, ended or taken back.
+    pub fn invitations_changed(&self) {
+        self.invited.wake.notify_one();
+    }
+
+    /// Whether a request came through the front door.
+    pub fn came_invited(&self, headers: &http::HeaderMap, peer: &SocketAddr) -> bool {
+        peer.ip().is_loopback()
+            && headers
+                .get(forwarder::PIPE_AUTH_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v == self.invited.token)
+    }
+
+    /// Waits until the door lets this key in, and says where to dial.
+    pub async fn invited_address(&self, public_key: &str) -> anyhow::Result<InvitedAddress> {
+        let key = device_key(public_key)?;
+        let mut door = self.invited.door.subscribe();
+        // What failed before this was asked says nothing about now.
+        let mut before = true;
+        let answer = tokio::time::timeout(DOOR_WAIT, async {
+            loop {
+                {
+                    let now = door.borrow_and_update();
+                    if let Some(at) = now.at.as_ref().filter(|_| now.allow.contains(&key)) {
+                        return Ok(at.clone());
+                    }
+                    if let Some(error) = now.error.as_ref().filter(|_| !before) {
+                        anyhow::bail!("{error}");
+                    }
+                }
+                before = false;
+                door.changed().await?;
+            }
+        });
+        answer.await.map_err(|_| anyhow::anyhow!("the relay did not answer in time"))?
+    }
+
+    /// For the admin view: whether the door is open, and what is wrong with it.
+    pub fn invited_status(&self) -> (bool, Option<String>) {
+        let door = self.invited.door.borrow();
+        (door.at.is_some(), door.error.clone())
+    }
+
+    /// Owns the door's listener and forwarder for as long as the server runs.
+    pub(super) async fn invited_task(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        let mut failures = 0u32;
+        while !*shutdown.borrow() {
+            // What was asked for up to now is answered by what is read below.
+            let (allow, until) = self.invited_now().await;
+            if allow.is_empty() {
+                self.invited.door.send_replace(Door::default());
+                failures = 0;
+                tokio::select! {
+                    _ = self.invited.wake.notified() => {}
+                    _ = shutdown.changed() => {}
+                }
+                continue;
+            }
+            let result = tokio::select! {
+                result = self.keep_door(&allow, until, &mut failures) => result,
+                _ = shutdown.changed() => break,
+            };
+            if let Err(error) = result {
+                let delay = Duration::from_secs((1u64 << failures.min(5)).min(30));
+                failures += 1;
+                warn!("[tailcat] the door for invitations is shut ({error}); trying again in {delay:?}");
+                self.invited.door.send_replace(Door {
+                    error: Some(error.to_string()),
+                    ..Door::default()
+                });
+                tokio::select! {
+                    _ = tokio::time::sleep(delay) => {}
+                    _ = self.invited.wake.notified() => {}
+                    _ = shutdown.changed() => {}
+                }
+            }
+        }
+        self.invited.door.send_replace(Door::default());
+    }
+
+    /// The keys that count now, and when the first of them runs out.
+    async fn invited_now(&self) -> (BTreeSet<String>, i64) {
+        let Some(keys) = self.invited.keys.get() else {
+            return (BTreeSet::new(), 0);
+        };
+        if !self.inner.read().await.wanted {
+            return (BTreeSet::new(), 0);
+        }
+        let now = chrono::Utc::now().timestamp();
+        let mut allow = BTreeSet::new();
+        let mut until = i64::MAX;
+        for key in keys().await.into_iter().filter(|key| key.ends_at > now) {
+            // Anything but a whole key would be another word of the program's own.
+            let Ok(public_key) = device_key(&key.public_key) else { continue };
+            allow.insert(public_key);
+            until = until.min(key.ends_at);
+        }
+        (allow, until)
+    }
+
+    /// Holds the door open for this list. Comes back without an error when the
+    /// list may have changed, with one when the door fell shut.
+    async fn keep_door(
+        self: &Arc<Self>,
+        allow: &BTreeSet<String>,
+        until: i64,
+        failures: &mut u32,
+    ) -> anyhow::Result<()> {
+        let key = self.listener_key("invited").await?;
+        let listener = self.invited_listener().await?;
+        let port = listener.local_addr()?.port();
+        let (stop, stopped) = watch::channel(false);
+        let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.server_port);
+        let token = self.invited.token.clone();
+        let forwarder = tokio::spawn(forwarder::run_gated(listener, target, token, Some(joining_only), Arc::default(), stopped));
+        // Ends every open request with the door, whichever way this is left.
+        let shut = Shut(stop);
+
+        let list = allow.iter().cloned().collect::<Vec<_>>().join(",");
+        let mut cmd = self.serve_command(&key, &list, port);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = cmd.spawn().map_err(|e| self.cannot_start(e))?;
+        let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
+        let (say, mut said) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let mut say = Some(say);
+            // Read to the end: a full pipe must never stall the program.
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = serde_json::from_str::<serde_json::Value>(&line).unwrap_or_default();
+                let address = line["listenAddr"].as_str().filter(|address| address.starts_with("tc"));
+                if let Some((say, address)) = address.and_then(|address| Some((say.take()?, address))) {
+                    let _ = say.send(address.to_string());
+                }
+            }
+        });
+        let late = tokio::time::sleep(ADDRESS_WAIT);
+        tokio::pin!(forwarder, late);
+        let mut open = false;
+        loop {
+            let now = chrono::Utc::now().timestamp();
+            // In steps, so that a clock that was set, or a sleep of the computer, is noticed.
+            let wait = Duration::from_secs(until.saturating_sub(now).clamp(1, 60) as u64);
+            tokio::select! {
+                address = &mut said, if !open => {
+                    let Ok(address) = address else { anyhow::bail!("the program ended before it said its address") };
+                    info!("[tailcat] the door for invitations is open for {} of them", allow.len());
+                    open = true;
+                    *failures = 0;
+                    self.invited.door.send_replace(Door {
+                        allow: allow.clone(),
+                        at: Some(InvitedAddress { address, port }),
+                        error: None,
+                    });
+                }
+                _ = &mut late, if !open => anyhow::bail!("the relay did not answer in time"),
+                _ = tokio::time::sleep(wait) => {}
+                _ = self.invited.wake.notified() => {}
+                status = child.wait() => anyhow::bail!("the program ended: {}", status?),
+                _ = &mut forwarder => anyhow::bail!("the forwarder ended"),
+            }
+            let now = self.invited_now().await.0;
+            if now != *allow {
+                self.invited.door.send_replace(Door::default());
+                drop(shut);
+                if !now.is_empty() {
+                    tokio::time::sleep(GOODBYE).await;
+                }
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Ok(());
+            }
+        }
+    }
+
+    /// The same port every time: it stands in the invitations that are out.
+    async fn invited_listener(&self) -> anyhow::Result<tokio::net::TcpListener> {
+        let _change = self.changes.lock().await;
+        let mut settings = self.store.load_settings();
+        let bind = |port| tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+        if let Some(port) = settings.invited_port {
+            return Ok(bind(port).await?);
+        }
+        let beside = match self.pipe_port() {
+            0 => 0,
+            port => [port.saturating_add(1), port.saturating_add(2)]
+                .into_iter()
+                .find(|p| *p != self.server_port && *p != port)
+                .unwrap_or(0),
+        };
+        let listener = match bind(beside).await {
+            Ok(listener) => listener,
+            Err(_) => bind(0).await?,
+        };
+        settings.invited_port = Some(listener.local_addr()?.port());
+        self.store.save_settings(&settings)?;
+        Ok(listener)
+    }
+}
+
+struct Shut(watch::Sender<bool>);
+impl Drop for Shut {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_joining_needs_gets_through() {
+        use http::Method;
+        for (method, path) in [
+            (Method::GET, "/api/setup/status"),
+            (Method::GET, "/api/public/launch-page"),
+            (Method::POST, "/api/auth/register"),
+            (Method::OPTIONS, "/api/auth/register"),
+            (Method::POST, "/api/auth/login"),
+            (Method::POST, "/api/addons/tailcat/keys"),
+            (Method::GET, "/api/addons/tailcat/connect"),
+        ] {
+            assert!(joining_only(&method, path), "{method} {path}");
+        }
+        for (method, path) in [
+            (Method::GET, "/"),
+            (Method::GET, ""),
+            (Method::GET, "*"),
+            (Method::POST, "/api/setup/status"),
+            (Method::HEAD, "/api/setup/status"),
+            (Method::GET, "/api/auth/register"),
+            (Method::GET, "/api/addons/tailcat/keys"),
+            (Method::DELETE, "/api/addons/tailcat/keys"),
+            (Method::POST, "/api/auth/register/"),
+            (Method::POST, "/api//auth/register"),
+            (Method::POST, "/api/auth/%72egister"),
+            (Method::POST, "/api/auth/../auth/register"),
+            (Method::POST, "/api/auth/guest"),
+            (Method::OPTIONS, "/api/messages"),
+        ] {
+            assert!(!joining_only(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn an_invited_request_is_told_apart_only_on_this_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        let mut headers = http::HeaderMap::new();
+        headers.insert(forwarder::PIPE_AUTH_HEADER, manager.invited.token.parse().unwrap());
+        let (here, away) = ("127.0.0.1:9".parse().unwrap(), "192.0.2.1:9".parse().unwrap());
+        assert!(manager.came_invited(&headers, &here) && !manager.came_invited(&headers, &away));
+        assert_eq!(manager.rate_limit_key(&headers, &here), "pipe:invited");
+        headers.insert(forwarder::PIPE_AUTH_HEADER, manager.pipe_auth_token.parse().unwrap());
+        assert!(!manager.came_invited(&headers, &here), "a member");
+    }
+}

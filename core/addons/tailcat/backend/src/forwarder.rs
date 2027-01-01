@@ -15,6 +15,7 @@
 //! Binds 127.0.0.1 only. Websockets (socket.io) tunnel via hyper upgrades.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use http::{header, Request, Response, StatusCode};
@@ -27,10 +28,13 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::copy_bidirectional;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 pub const PIPE_AUTH_HEADER: &str = "x-wabi-pipe-auth";
 pub const PIPE_CLIENT_HEADER: &str = "x-wabi-pipe-client";
+
+/// Says which requests a door lets through; the others never reach the server.
+pub type Gate = fn(&http::Method, &str) -> bool;
 
 type BoxBody = http_body_util::combinators::BoxBody<Bytes, hyper::Error>;
 
@@ -38,6 +42,15 @@ fn empty() -> BoxBody {
     http_body_util::Empty::<Bytes>::new()
         .map_err(|never| match never {})
         .boxed()
+}
+
+fn refused() -> Response<BoxBody> {
+    let said = Bytes::from_static(br#"{"error":"An invitation opens only what joining needs"}"#);
+    Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(http_body_util::Full::new(said).map_err(|never| match never {}).boxed())
+        .expect("static response")
 }
 
 /// Headers that must not be forwarded verbatim between the two HTTP hops,
@@ -63,7 +76,7 @@ pub async fn run(
     listen: SocketAddr,
     target: SocketAddr,
     pipe_auth_token: String,
-    mut shutdown: watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let listener = TcpListener::bind(listen).await?;
     run_listener(listener, target, pipe_auth_token, shutdown).await
@@ -73,6 +86,19 @@ pub async fn run_listener(
     listener: TcpListener,
     target: SocketAddr,
     pipe_auth_token: String,
+    shutdown: watch::Receiver<bool>,
+) -> anyhow::Result<()> {
+    run_gated(listener, target, pipe_auth_token, None, Arc::default(), shutdown).await
+}
+
+/// `run_listener`, for a door that lets only some requests through. `hang_up`
+/// ends every connection that is open and goes on taking new ones.
+pub async fn run_gated(
+    listener: TcpListener,
+    target: SocketAddr,
+    pipe_auth_token: String,
+    gate: Option<Gate>,
+    hang_up: Arc<Notify>,
     mut shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     tracing::info!(
@@ -80,12 +106,18 @@ pub async fn run_listener(
         listener.local_addr()?
     );
     let client: Client<HttpConnector, BoxBody> = Client::builder(TokioExecutor::new()).build_http();
+    // Every connection ends when this is sent, or dropped.
+    let (mut end, mut ended) = watch::channel(false);
     loop {
         tokio::select! {
             _ = shutdown.changed() => {
                 if *shutdown.borrow() {
                     return Ok(());
                 }
+            }
+            _ = hang_up.notified() => {
+                let _ = end.send(true);
+                (end, ended) = watch::channel(false);
             }
             accepted = listener.accept() => {
                 let (stream, peer) = match accepted {
@@ -100,8 +132,8 @@ pub async fn run_listener(
                 // No trailing slash: request paths arrive absolute ("/api/...")
                 // and a "//api/..." double slash 404s in the target router.
                 let target_http = format!("http://{target}");
-                let mut connection_stop = shutdown.clone();
-                let request_stop = shutdown.clone();
+                let mut connection_stop = ended.clone();
+                let request_stop = ended.clone();
                 tokio::spawn(async move {
                     let service = service_fn(move |req| {
                         let client = client.clone();
@@ -109,6 +141,9 @@ pub async fn run_listener(
                         let target_http = target_http.clone();
                         let request_stop = request_stop.clone();
                         async move {
+                            if gate.is_some_and(|open| !open(req.method(), req.uri().path())) {
+                                return Ok(refused());
+                            }
                             Ok::<_, std::convert::Infallible>(
                                 proxy_with_shutdown(client, target_http, token, peer, req, request_stop).await,
                             )
@@ -126,6 +161,7 @@ pub async fn run_listener(
     }
 }
 
+#[cfg(test)]
 async fn proxy(
     client: Client<HttpConnector, BoxBody>,
     target: String,
@@ -300,6 +336,30 @@ mod tests {
             }
         });
         Ok((addr, handle))
+    }
+
+    /// Before the listener behind it starts again: whoever is connected hears
+    /// it at once, and can come straight back.
+    #[tokio::test]
+    async fn hanging_up_ends_what_is_open_and_lets_the_next_one_in() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (target, _target_task) = echo_headers_target().await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let hang_up = Arc::new(Notify::new());
+        let (_stop, stopped) = watch::channel(false);
+        tokio::spawn(run_gated(listener, target, "token".into(), None, hang_up.clone(), stopped));
+        for _ in 0..2 {
+            let mut open = tokio::net::TcpStream::connect(address).await.unwrap();
+            open.write_all(b"GET /x HTTP/1.1\r\nhost: a\r\n\r\n").await.unwrap();
+            let mut answer = [0u8; 12];
+            open.read_exact(&mut answer).await.unwrap();
+            assert_eq!(&answer, b"HTTP/1.1 200");
+            hang_up.notify_one();
+            let mut rest = Vec::new();
+            let end = tokio::time::timeout(std::time::Duration::from_secs(5), open.read_to_end(&mut rest));
+            assert!(end.await.is_ok(), "the connection stayed open");
+        }
     }
 
     #[tokio::test]

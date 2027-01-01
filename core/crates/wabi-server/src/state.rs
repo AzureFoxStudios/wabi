@@ -287,6 +287,8 @@ pub struct AppState {
     /// gated — disabled = no subprocess, zero footprint). See
     /// core/addons/tailcat/backend and docs/plans/2026-09-01-tailcat-private-access.md.
     pub tailcat: Arc<wabi_tailcat::TailcatManager>,
+    /// The invitations that open private access for somebody without an account.
+    pub(crate) invite_door: Arc<crate::invite_door::InviteDoor>,
     /// Parsed profile_media per user (t_55544bc2). The init payload builds a
     /// UserView for every registered user on every socket connect; each used
     /// to serde_json-parse that user's whole layout_json. Cache maps
@@ -821,6 +823,17 @@ impl AppState {
                 Box::pin(async move { *owner.read().await == Some(user_id) })
             }));
         }
+        let invite_door = Arc::new(crate::invite_door::InviteDoor::open(&config.data_dir));
+        {
+            let (door, owner) = (invite_door.clone(), owner_user_id.clone());
+            tailcat.set_invited_keys(Arc::new(move || {
+                let (door, owner) = (door.clone(), owner.clone());
+                Box::pin(async move {
+                    let owner = *owner.read().await;
+                    door.open_keys(owner)
+                })
+            }));
+        }
         // User-defined Lore roles: seed `<data_dir>/lore_roles.json` when
         // missing.
         let lore_roles = LoreRoleStore::open(&config.data_dir);
@@ -924,6 +937,7 @@ impl AppState {
             registration_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             push_store,
             tailcat,
+            invite_door,
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),

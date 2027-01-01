@@ -286,6 +286,11 @@ async fn handle_register(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     Json(req): Json<RegisterRequest>,
 ) -> Result<Json<AuthResponse>> {
+    // The door for invitations is for invitations, also where anybody may sign up.
+    let invited = state.tailcat.came_invited(&headers, &peer);
+    if invited && req.invite_token.is_none() {
+        return Err(AppError::Forbidden("An invite is required to register on this server".into()));
+    }
     // Fresh-server setup window: exactly one account (the owner) may be
     // created, serialized under the setup lock so concurrent first
     // registrations can't interleave with the claim. The claim ignores the
@@ -386,14 +391,15 @@ async fn handle_register(
             Some(token) => {
                 let _grants_guard = super::invites::GRANTS.lock().await;
                 match super::invites::find(&state.config.data_dir, token)? {
-                    Some(link) if link.uses > 1 && state.is_owner(link.made_by).await => Some(link),
+                    // Through the door for invitations everybody seems to come from one place too.
+                    Some(link) if (link.uses > 1 || invited) && state.is_owner(link.made_by).await => Some(link),
                     _ => None,
                 }
             }
             None => None,
         };
         let (key, most) = match &group {
-            Some(link) => (format!("link:{}", link.id), link.uses.saturating_mul(3)),
+            Some(link) => (format!("link:{}", link.id), link.uses.saturating_mul(3).max(if invited { 10 } else { 0 })),
             None => (crate::login_guard::Source::home(&state, &headers, peer), 10),
         };
         if group.is_some() { group_key = Some(key.clone()); }
@@ -442,11 +448,15 @@ async fn handle_register(
     // Asked before the names: where an invitation is needed, somebody without a
     // good one must not learn which names are taken.
     let mut invited_role = None;
+    let mut invitation = None;
     if let Some(token) = req.invite_token.as_deref() {
         // Only the owner makes invitations, and one of a former owner is worth
         // nothing. A handover ends them; this holds also when it could not.
         match super::invites::find(&state.config.data_dir, token)? {
-            Some(link) if state.is_owner(link.made_by).await => invited_role = link.role_id,
+            Some(link) if state.is_owner(link.made_by).await => {
+                invited_role = link.role_id;
+                invitation = Some(link.id);
+            }
             _ => return Err(super::invites::not_usable()),
         }
         // Its role was deleted: what the link was for is gone.
@@ -468,6 +478,10 @@ async fn handle_register(
     if let Some(token) = req.invite_token.as_deref() {
         super::invites::consume(&state.config.data_dir, token)?;
     }
+    if let Some(invitation) = &invitation {
+        state.invite_door.used(invitation);
+        state.tailcat.invitations_changed();
+    }
 
     if let Some(name) = req.community_name.as_deref() {
         super::admin::save_bootstrap_community_name(&state.config.data_dir, name.trim())
@@ -484,6 +498,9 @@ async fn handle_register(
         .create_user(&username, Some(&handle), &password_hash)
         .await?;
     let user_id = user_id_u64 as i64;
+    if let Some(invitation) = &invitation {
+        state.invite_door.joined(invitation, user_id);
+    }
 
     // First registrant on a fresh server automatically becomes the owner.
     let was_first = state
@@ -770,9 +787,12 @@ async fn handle_login(
     };
 
     // An unknown name, a guest, a bot and a switched-off account get the same
-    // answer, after the same work, as a wrong password.
+    // answer, after the same work, as a wrong password. So does staff at the door
+    // for invitations: a stranger with one must not try the owner's password.
+    let invited = state.tailcat.came_invited(&caller.headers, &caller.peer);
     let account = match account {
-        Some(account) if can_sign_in(&state, &account).await => Some(account),
+        Some(account) if can_sign_in(&state, &account).await
+            && (!invited || state.staff_rank(account.user_id as i64).await == Some(0)) => Some(account),
         _ => None,
     };
     let stored = account.as_ref().map(|account| account.password_hash.clone());

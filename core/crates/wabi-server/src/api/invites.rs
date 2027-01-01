@@ -146,6 +146,15 @@ pub(crate) fn find(data: &str, token: &str) -> Result<Option<Invitation>> {
     Ok(load(data)?.grants.into_iter().find(|grant| usable(grant, &hash, now))
         .map(|grant| Invitation { id: grant.id, made_by: grant.created_by, uses: grant.uses, role_id: grant.role_id }))
 }
+/// What the door of private access asks about an invitation.
+pub(crate) struct Standing {
+    pub made_by: i64,
+    pub revoked: bool,
+}
+/// Every invitation that is still listed, by its id.
+pub(crate) fn standing(data: &str) -> Result<std::collections::HashMap<String, Standing>> {
+    Ok(load(data)?.grants.into_iter().map(|grant| (grant.id, Standing { made_by: grant.created_by, revoked: grant.revoked })).collect())
+}
 /// End every unused invitation of this person: they no longer own the server.
 /// Caller holds GRANTS. A damaged list lets nobody in, so there is nothing to
 /// end in it.
@@ -187,6 +196,22 @@ struct Create {
     /// The listed role each of them gets.
     #[serde(default)]
     role_id: Option<String>,
+    /// The public half of a key that came with the invitation. Whoever holds the
+    /// private half can reach what joining needs over private access, from
+    /// anywhere. The private half never comes here.
+    #[serde(default)]
+    door_key: Option<String>,
+}
+/// The key as the lists write it, if private access can let it in.
+async fn door_key(state: &AppState, typed: &str) -> Result<String> {
+    let key = wabi_tailcat::device_key(typed).map_err(|error| AppError::BadRequest(error.to_string()))?;
+    if !state.tailcat.status().await.enabled {
+        return Err(AppError::Conflict("Private access is switched off".into()));
+    }
+    if state.tailcat.keys().iter().any(|device| wabi_tailcat::device_key(&device.public_key).is_ok_and(|held| held == key)) {
+        return Err(AppError::Conflict("This key belongs to a device".into()));
+    }
+    Ok(key)
 }
 async fn owner(state: &Arc<AppState>, headers: &HeaderMap) -> Result<i64> {
     let actor = super::admin::admin_auth(headers, state)
@@ -224,7 +249,11 @@ async fn create(
             return Err(AppError::BadRequest("Choose a role from the current list".into()));
         }
     }
-    let _guard = GRANTS.lock().await;
+    let door_key = match &request.door_key {
+        Some(typed) => Some(door_key(&state, typed).await?),
+        None => None,
+    };
+    let guard = GRANTS.lock().await;
     // Asked again: the server may have been handed over while this waited.
     if !state.is_owner(actor).await {
         return Err(AppError::Forbidden("Owner access required to manage invitations".into()));
@@ -242,6 +271,9 @@ async fn create(
     let token = hex::encode(secret);
     let id = uuid::Uuid::new_v4().to_string();
     let expires = now + i64::from(request.expires_in_hours) * 3600;
+    if let Some(key) = &door_key {
+        state.invite_door.add(&id, key, expires, request.uses == 1)?;
+    }
     registry.grants.push(Grant {
         id: id.clone(),
         digest: digest(&token)?,
@@ -256,6 +288,20 @@ async fn create(
     save(&state.config.data_dir, &registry)?;
     let mut answer = json!({"id":id,"token":token,"expiresAt":expires,"uses":request.uses});
     if let Some(role) = request.role_id { answer["roleId"] = json!(role); }
+    // Somebody may join while this waits for the door.
+    drop(guard);
+    if let Some(key) = &door_key {
+        state.tailcat.invitations_changed();
+        match state.tailcat.invited_address(key).await {
+            Ok(at) => answer["door"] = json!(at),
+            Err(error) => {
+                // Nobody has it yet, and it would not get anybody in.
+                let _guard = GRANTS.lock().await;
+                take_back(&state, &id)?;
+                return Err(AppError::ServiceUnavailable(format!("The way in from other homes did not open: {error}")));
+            }
+        }
+    }
     Ok(Json(answer))
 }
 async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -274,6 +320,11 @@ async fn revoke(
 ) -> Result<Json<Value>> {
     owner(&state, &headers).await?;
     let _guard = GRANTS.lock().await;
+    take_back(&state, &id)?;
+    Ok(Json(json!({"revoked":id})))
+}
+/// Caller holds GRANTS.
+fn take_back(state: &AppState, id: &str) -> Result<()> {
     let mut registry = load(&state.config.data_dir)?;
     let grant = registry
         .grants
@@ -282,7 +333,8 @@ async fn revoke(
         .ok_or_else(|| AppError::BadRequest("Unknown invitation".into()))?;
     grant.revoked = true;
     save(&state.config.data_dir, &registry)?;
-    Ok(Json(json!({"revoked":id})))
+    state.tailcat.invitations_changed();
+    Ok(())
 }
 #[cfg(test)]
 mod tests {

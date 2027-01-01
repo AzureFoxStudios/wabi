@@ -90,6 +90,8 @@ pub const FILES: &[SmallFile] = &[
         |state| crate::api::service_access::file_is_damaged(&at(state, "service_endpoints.json"))),
     file("staff-password-resets-v1.json", "which passwords staff reset", "",
         |state| !crate::api::staff_resets::file_reads(&state.config.data_dir)),
+    file(crate::invite_door::FILE, "which invitations let in somebody from another home",
+        "The next such invitation starts a new one; make the open ones again.", |state| state.invite_door.file_is_damaged()),
     file("tailcat/keys.json", "the devices for private access and which of them are blocked", "",
         |state| state.tailcat.check_keys_readable().is_err()),
     file("upload_closings.json", "which files of deleted messages are still being closed",
