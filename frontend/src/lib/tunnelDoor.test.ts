@@ -110,7 +110,7 @@ const picture = () => { const one = node('img'); one.setAttribute('src', `${DOOR
 const cover = () => node('span', [node('b', ['the butler'])], { class: 'spoiler', 'data-spoiler': 'true' });
 
 test('words that nobody opened stay out of a copy that is made here, as they do when the browser makes it', () => {
-	expect(copied(picture(), node('p', ['the lake']), 'it was ', cover(), ' in the end')).toEqual({ 'text/html': `<img src="${DOOR}/a.png"><p>the lakeit was  in the end`, 'text/plain': 'the lake\nit was in the end' });
+	expect(copied(picture(), node('p', ['the lake']), 'it was ', cover(), ' in the end')).toEqual({ 'text/html': `<img src="${DOOR}/a.png"><p>the lakeit was  in the end`, 'text/plain': 'the lake\n\nit was in the end' });
 	expect(copied(picture(), 'the lake')['text/plain']).toBe('what the browser says');
 });
 
@@ -121,7 +121,9 @@ test('a copy that is made here keeps its lines, the blanks of code and the cells
 		node('div', [node('div', ['K'], { class: 'avatar-placeholder' }), node('p', ['look', node('br'), 'here ', cover()]), '\n', node('pre', [node('code', [code])])]),
 		node('div', [picture(), node('span', ['Download '], { class: 'sr-only' }), node('table', [node('tbody', [row('who', 'key'), row('Iris', ''), row('', 'stone')])]), '\n', node('ul', [node('li', ['one']), '\n', node('li', ['two'])])])
 	)['text/plain'];
-	expect(words).toBe(`look\nhere\n${code}\nwho\tkey\nIris\t\n\tstone\none\ntwo`);
+	expect(words).toBe(`look\nhere\n\n${code}\nwho\tkey\nIris\t\n\tstone\none\ntwo`);
+	// Nothing is left of a paragraph without words, and no empty line stands at either end.
+	expect(copied(node('p', [cover()]), picture(), node('p', ['one']), node('p', [cover()]), node('p', ['two']), node('p', [picture()]))['text/plain']).toBe('one\n\ntwo');
 	// A translation has its line ends in its words.
 	expect(copied(picture(), cover(), node('span', ['one\n\ntwo\nthree']))['text/plain']).toBe('one\n\ntwo\nthree');
 });
@@ -130,7 +132,7 @@ test('a copy that is made here takes along only what the page says, and a clock 
 	const silent = [node('style', ['.row { margin: 0; }']), node('script', ['run()']), ...['audio', 'video'].map((name) => node(name, ['This cannot be played here'])), node('div', [node('button', ['(y)'])], { class: 'message-actions w-tool' })];
 	const line = (name: string, more: string) => node('div', [name, node('time', [more ? '1 January, 12:12' : '12:12'], { class: `timestamp${more}` })]);
 	const words = copied(picture(), cover(), node('time', ['12:12'], { class: 'msg-time' }), line('Iris ', ''), node('div', [node('p', ['the lake']), ...silent]), line('Rose ', ' timestamp--full'))['text/plain'];
-	expect(words).toBe('12:12\nIris\nthe lake\nRose 1 January, 12:12');
+	expect(words).toBe('12:12\nIris\nthe lake\n\nRose 1 January, 12:12');
 });
 
 test('nothing is sent to an old address of a tunnel, until somebody chooses it for a server', async () => {

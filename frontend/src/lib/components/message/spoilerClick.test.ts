@@ -57,7 +57,7 @@ test('what somebody marks to quote it keeps its lines, the blanks of code and th
 		return markedWords(post as unknown as Element);
 	};
 	const code = 'for one in all:\n\n    row(one)';
-	expect(quoted(node('p', ['it was ', cover(false)]), '\n', node('pre', [node('code', [code])]), '\n', node('table', [node('tr', [node('td', ['who']), node('td', ['key'])])]))).toBe(`it was •••\n${code}\nwho\tkey`);
+	expect(quoted(node('p', ['it was ', cover(false)]), '\n', node('pre', [node('code', [code])]), '\n', node('table', [node('tr', [node('td', ['who']), node('td', ['key'])])]))).toBe(`it was •••\n\n${code}\nwho\tkey`);
 	expect(quoted(node('p', ['it was ', cover(true)]))).toBe('what the browser says');
 });
 
