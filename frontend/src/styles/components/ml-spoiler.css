@@ -52,22 +52,25 @@
 		width: min(240px, 100%);
 		min-height: 160px;
 	}
-	/* And it looks like the cover of a picture beside the words (MediaCover.svelte), not like a grey hole. */
-	span.spoiler:where(:not(.revealed):has(img[data-held-src]:not(.emote, .emoji-inline))) {
-		position: relative;
-		background: var(--w-sink);
-		box-shadow: inset 0 0 0 var(--w-bw) var(--w-line);
-	}
-	span.spoiler:where(:not(.revealed):has(img[data-held-src]:not(.emote, .emoji-inline)))::before {
-		content: attr(title);
-		position: absolute;
-		inset: 0;
-		display: grid;
-		place-items: center;
-		padding: 8px;
-		color: var(--w-mute);
-		font: var(--w-t-ui);
-		text-align: center;
+	/* And it looks like the cover of a picture beside the words (MediaCover.svelte), not like a grey hole.
+	   Twice the class: the build writes `:not(img, video)` above in a longer form that would win. */
+	@media (forced-colors: none) {
+		span.spoiler.spoiler:where(:not(.revealed):has(img[data-held-src]:not(.emote, .emoji-inline))) {
+			position: relative;
+			background: var(--w-sink);
+			box-shadow: inset 0 0 0 var(--w-bw) var(--w-line);
+		}
+		span.spoiler.spoiler:where(:not(.revealed):has(img[data-held-src]:not(.emote, .emoji-inline)))::before {
+			content: attr(title);
+			position: absolute;
+			inset: 0;
+			display: grid;
+			place-items: center;
+			padding: 8px;
+			color: var(--w-mute);
+			font: var(--w-t-ui);
+			text-align: center;
+		}
 	}
 	/* Colors forced by the system would write the hidden words in plain text color. */
 	@media (forced-colors: active) {

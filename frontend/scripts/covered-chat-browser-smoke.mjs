@@ -199,6 +199,14 @@ try {
 		await cover.waitFor();
 		assert.deepEqual(await fetchedOf(page, asked, [file]), [], `${file.fileName} waits`);
 		await picture(page, `${file.fileName.slice(0, -4)}-covered`);
+		// Where the page has no paper of its own, it is the same plate as beside the words.
+		if (place !== '.reader-document-body') assert.ok(await cover.evaluate((one) => {
+			const probe = Object.assign(document.createElement('i'), { style: 'background: var(--w-sink)' });
+			one.parentElement.append(probe);
+			const same = getComputedStyle(one).backgroundColor === getComputedStyle(probe).backgroundColor;
+			probe.remove();
+			return same;
+		}), `${place}: a plain dark plate`);
 		const size = await cover.boundingBox();
 		assert.ok(size.width >= 150 && size.height >= 120, `its cover has room: ${JSON.stringify(size)}`);
 		await cover.click({ position: { x: 30, y: 30 } });
