@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::auth_extractor::AuthUser;
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::writing_limits::{self, Words};
 use wabidb::engine::wabi_store::WabiStore;
 
 /// An edit writes the whole work again, so it and a delete take turns: otherwise
@@ -114,13 +115,16 @@ async fn upload_work(
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+            let url = crate::upload_uses::plain_upload_path(&payload.attachment_url);
+            let words = Words { names: vec![&payload.title, &payload.category, &payload.mime_type], body: &payload.caption };
+            writing_limits::admit_entry(&state, auth.user_id, words, &url, None).await?;
             let work_id = state
                 .wdb
                 .upload_gallery_work(
                     &channel_id,
                     &payload.title,
                     &payload.caption,
-                    &crate::upload_uses::plain_upload_path(&payload.attachment_url),
+                    &url,
                     &payload.mime_type,
                     &payload.category,
                     payload.is_wip,
@@ -187,6 +191,9 @@ async fn edit_work(
             require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id, None)
                 .await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+            let words = Words { names: vec![&payload.title, &payload.category], body: &payload.caption };
+            let before = Words { names: vec![&existing.title, &existing.category], body: &existing.caption };
+            writing_limits::admit_entry(&state, auth.user_id, words, &existing.attachment_url, Some(before)).await?;
             state
                 .wdb
                 .edit_gallery_work(
@@ -280,6 +287,7 @@ async fn add_feedback(
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
             resolve_feedback_work(&state, &auth, &channel_id, &work_id).await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+            writing_limits::admit_entry(&state, auth.user_id, Words { names: vec![], body: &payload.comment }, "", None).await?;
             let feedback_id = state
                 .wdb
                 .add_gallery_feedback(
