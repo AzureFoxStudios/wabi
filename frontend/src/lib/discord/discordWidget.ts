@@ -47,6 +47,7 @@ export async function askWidget(guildId: string, signal: AbortSignal, ask: typeo
 	if (!isSnowflake(guildId)) return null;
 	try {
 		const answer = await ask(`https://discord.com/api/guilds/${guildId}/widget.json`, { credentials: 'omit', referrerPolicy: 'no-referrer', signal });
+		if (!answer.ok) void answer.body?.cancel().catch(() => {});
 		if (answer.status === 403 || answer.status === 404) return 'off';
 		return answer.ok ? readWidget(await answer.json()) : null;
 	} catch {

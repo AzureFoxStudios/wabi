@@ -37,7 +37,11 @@ async function call(path: string, method = 'GET', body?: unknown, by: Partial<Re
 	} catch {
 		throw new DiscordError('no_answer');
 	}
-	if (!answer.ok) throw new DiscordError(by[answer.status] ?? ({ 401: 'sign_in', 403: 'sign_in', 404: 'not_set_up', 429: 'busy', 500: 'server_file' } as Record<number, DiscordTrouble>)[answer.status] ?? 'no_answer');
+	if (!answer.ok) {
+		// An answer nobody reads to its end keeps its connection, and a browser has six for a server.
+		void answer.body?.cancel().catch(() => {});
+		throw new DiscordError(by[answer.status] ?? ({ 401: 'sign_in', 403: 'sign_in', 404: 'not_set_up', 429: 'busy', 500: 'server_file' } as Record<number, DiscordTrouble>)[answer.status] ?? 'no_answer');
+	}
 	return answer.json().catch(() => { throw new DiscordError('no_answer'); });
 }
 
