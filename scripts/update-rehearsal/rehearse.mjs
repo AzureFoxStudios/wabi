@@ -17,7 +17,7 @@ import { differences, grouped, named } from './compare.mjs';
 import { Person, pause } from './client.mjs';
 import { notAsPutIn } from './expect.mjs';
 import { fill, moveTo } from './fill.mjs';
-import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
+import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, touched, twoPrograms, workFolder } from './server.mjs';
 import { SPOILERS } from './spoil.mjs';
 import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
@@ -333,8 +333,8 @@ done
 					const tried = await copyHome(left, join(root, `halfway-${which}`)), files = await fingerprints(`${tried}/data`);
 					const server = await open(program, tried);
 					if (server.refusal) {
-						const touched = Object.entries(await fingerprints(`${tried}/data`)).filter(([name, print]) => files[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
-						expect(`${what}: the ${which} version refuses and changes nothing`, !touched.length, touched.join());
+						const changed = await touched(`${tried}/data`, files);
+						expect(`${what}: the ${which} version refuses and changes nothing`, !changed.length, changed.join());
 						seen.push(`${which} refuses`);
 					} else {
 						const { setupRequired } = await (await fetch(`${server.origin}/api/setup/status`)).json();
@@ -387,8 +387,8 @@ done
 		const asItIs = await open(older, home);
 		expect(`back ${title}: the old version does not start on the one file`, Boolean(asItIs.refusal), 'it starts');
 		if (asItIs.origin) await stop(asItIs);
-		const touched = Object.entries(await fingerprints(`${home}/data`)).filter(([name, print]) => files[name] !== print && name !== 'wabidb/.lock').map(([name]) => name);
-		expect(`back ${title}: and changes nothing`, !touched.length, touched.join());
+		const changed = await touched(`${home}/data`, files);
+		expect(`back ${title}: and changes nothing`, !changed.length, changed.join());
 		report.back[title] = { asItIs: asItIs.refusal?.slice(-400) };
 		console.log(`    on the one file the old version says: ${short(asItIs.refusal)}`);
 
@@ -564,8 +564,8 @@ if (wanted.includes('index')) {
 		expect(`${what} the new version does not start`, Boolean(first.refusal), 'it starts');
 		const helps = ['Put the complete folder back from a backup, or from the original. Do not go back to the older version', 'start once with WABIDB_ACCEPT_MISSING_CHANGES=yes'];
 		expect(`${what} it names the file and says what helps`, [hole, ...helps].every(part => first.refusal?.includes(part)), first.refusal);
-		const touched = Object.entries(await fingerprints(`${folder}/data`)).filter(([name, print]) => complete[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
-		expect(`${what} it changes nothing`, !touched.length, touched.join());
+		const changed = await touched(`${folder}/data`, complete);
+		expect(`${what} it changes nothing`, !changed.length, changed.join());
 		console.log(`    ${what} the new version says: ${short(first.refusal)}`);
 
 		// There is no complete copy anywhere, so the last thing it says is done, once. One of the

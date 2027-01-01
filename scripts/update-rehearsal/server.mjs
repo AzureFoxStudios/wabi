@@ -158,5 +158,13 @@ export async function fingerprints(folder) {
 	return list;
 }
 
+// The files that are not as they were `before` (from `fingerprints`), or not there any more. Two
+// kinds change when somebody only looks: a lock names the program that has it, and SQLite writes
+// its index of a write-ahead log (`-shm`) again before it reads the log.
+export async function touched(folder, before) {
+	const now = await fingerprints(folder);
+	return Object.keys({ ...before, ...now }).filter(name => before[name] !== now[name] && !/(\.lock|-shm)$/.test(name));
+}
+
 export const throwAway = home => rm(home, { recursive: true, force: true });
 export const newSecret = () => randomBytes(32).toString('hex');

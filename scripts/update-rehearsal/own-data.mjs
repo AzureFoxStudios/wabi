@@ -18,7 +18,7 @@ import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Person } from './client.mjs';
 import { differences, grouped, named } from './compare.mjs';
-import { argument, fingerprints, newSecret, open, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
+import { argument, fingerprints, newSecret, open, start, stop, throwAway, touched, twoPrograms, workFolder } from './server.mjs';
 import { deletedSince, goBackToTheLog, registerOfUploads, roomsAndPeople, settle, storedDifferences, storedRows } from './stored.mjs';
 import { POLICIES, look, reading } from './view.mjs';
 
@@ -227,8 +227,8 @@ await throwAway(fromLog);
 const untouched = await fingerprints(`${home}/data/wabidb`);
 const wrong = await open(older, home, settings(home));
 if (wrong.refusal) say('the old version refuses the new data'); else { await stop(wrong); finding('the old version starts with the new data'); }
-const touched = Object.entries(await fingerprints(`${home}/data/wabidb`)).filter(([name, print]) => untouched[name] !== print && name !== '.lock').map(([name]) => name);
-if (touched.length) finding(`the old version changed ${touched.join(', ')}`);
+const changed = await touched(`${home}/data/wabidb`, untouched);
+if (changed.length) finding(`the old version changed ${changed.join(', ')}`);
 const newest = await storedRows(home);
 const beforeBack = await copyOf(`${home}/data`, 'back');
 await goBackToTheLog(newer, beforeBack);
