@@ -11,11 +11,10 @@
 
 import { get } from 'svelte/store';
 import { getSocket } from './socketConnection';
+import { getStoredPresence, storePresence, type PresenceState } from './presenceChoice';
 import { currentUser, users, serverMembers } from './socket-manager';
 
-export type PresenceState = 'active' | 'away' | 'busy' | 'invisible';
-
-const PRESENCE_KEY = 'wabi:presence';
+export { getStoredPresence, isPresenceState, type PresenceState } from './presenceChoice';
 
 /// What the rest of the world sees for each self-selected state.
 /// Invisible masks to offline (Discord parity — your own dot goes grey too).
@@ -29,28 +28,6 @@ export function maskedStatus(presence: PresenceState): 'active' | 'away' | 'busy
 			return 'offline';
 		default:
 			return 'active';
-	}
-}
-
-export function isPresenceState(value: unknown): value is PresenceState {
-	return value === 'active' || value === 'away' || value === 'busy' || value === 'invisible';
-}
-
-export function getStoredPresence(): PresenceState {
-	try {
-		const raw = localStorage.getItem(PRESENCE_KEY);
-		if (isPresenceState(raw)) return raw;
-	} catch {
-		// localStorage unavailable (private mode) — default to active
-	}
-	return 'active';
-}
-
-function storePresence(presence: PresenceState): void {
-	try {
-		localStorage.setItem(PRESENCE_KEY, presence);
-	} catch {
-		// ignore
 	}
 }
 

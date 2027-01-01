@@ -67,14 +67,26 @@ export function currentHeading(headings: readonly DocumentHeading[], caret: numb
 
 /** Words as a reader counts them: runs of letters or digits (Markdown markers are not words). */
 export function wordCount(text: string): number {
-	return text.match(/[\p{Letter}\p{Number}][\p{Letter}\p{Number}'’-]*/gu)?.length ?? 0;
+	// Thai, Chinese and their neighbours put no spaces between words, so there the browser says where one ends.
+	const joined = text.match(UNSPACED);
+	let count = 0;
+	if (joined && 'Segmenter' in Intl) {
+		words ??= new Intl.Segmenter(undefined, { granularity: 'word' });
+		for (const run of joined) for (const { isWordLike } of words.segment(run)) if (isWordLike) count += 1;
+		text = text.replace(UNSPACED, ' ');
+	}
+	return count + (text.match(/[\p{Letter}\p{Number}][\p{Letter}\p{Mark}\p{Number}'’-]*/gu)?.length ?? 0);
 }
+let words: Intl.Segmenter | undefined;
+/** Extensions, because the long sound in コーヒー belongs to two scripts. */
+const UNSPACED = /[\p{Script_Extensions=Thai}\p{Script_Extensions=Lao}\p{Script_Extensions=Khmer}\p{Script_Extensions=Myanmar}\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}]+/gu;
 
 const FORMAT_WORDS: Readonly<Record<string, string>> = { markdown: 'Markdown', text: 'Plain text', html: 'HTML', code: 'Code' };
 
 export interface DocumentFacts {
 	words: string;
-	reading: string;
+	/** Nothing to read is null, never 0. */
+	minutes: number | null;
 	edited: string;
 	format: string;
 }
@@ -89,7 +101,7 @@ export function documentFacts(text: string, format: string, editedAt: number, no
 	const sameDay = edited.toDateString() === new Date(now).toDateString();
 	return {
 		words: new Intl.NumberFormat(locale).format(words),
-		reading: words === 0 ? '—' : `${Math.max(1, Math.round(words / 230))} min`,
+		minutes: words === 0 ? null : Math.max(1, Math.round(words / 230)),
 		edited: sameDay
 			? new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(edited)
 			: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(edited),
@@ -97,10 +109,10 @@ export function documentFacts(text: string, format: string, editedAt: number, no
 	};
 }
 
-/** "Started Saturday 19 September" (with the year when it is not this year). */
-export function startedLine(createdAt: number, now: number = Date.now(), locale?: string): string {
+/** "Saturday 19 September" (with the year when it is not this year). */
+export function startedOn(createdAt: number, now: number = Date.now(), locale?: string): string {
 	const date = new Date(createdAt);
 	const thisYear = date.getFullYear() === new Date(now).getFullYear();
 	const words = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', ...(thisYear ? {} : { year: 'numeric' }) }).format(date);
-	return `Started ${words.replaceAll(',', '')}`;
+	return words.replaceAll(',', '');
 }

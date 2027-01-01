@@ -12,9 +12,11 @@
 	import type { Project } from '$lib/business/types';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 
 	export let selectedProject: Project | null = null;
 	export let expandedProjects: Set<string> = new Set();
+	export let projectMenu: (project: Project) => Thing;
 	export let onOpenProjectModal: (project?: Project, parentId?: string) => void = () => {};
 
 	function getSubProjects(parentId: string, all: Project[]): Project[] {
@@ -30,7 +32,7 @@
 
 {#snippet row(project: Project, depth: number, children: Project[])}
 	{@const open = expandedProjects.has(project.id)}
-	<div class="pj-tree__row" class:is-selected={selectedProject?.id === project.id} style:--depth={depth}>
+	<div class="pj-tree__row" class:is-selected={selectedProject?.id === project.id} style:--depth={depth} use:thing={projectMenu(project)}>
 		{#if children.length > 0 && depth < 2}
 			<button
 				type="button"

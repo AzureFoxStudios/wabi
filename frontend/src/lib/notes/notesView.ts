@@ -49,6 +49,8 @@ export function noteSaveWord(status: Status, savedAt: number, locale?: string, n
 			return 'Conflicting changes';
 		case 'failed':
 			return 'Could not save';
+		case 'title':
+			return 'Title not saved';
 		default:
 			return 'Unsaved changes';
 	}

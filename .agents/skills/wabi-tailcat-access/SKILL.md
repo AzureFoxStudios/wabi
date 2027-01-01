@@ -7,7 +7,7 @@ description: Use when changing Tailcat private access (core/addons/tailcat), pip
 
 Family/friend instances reach a home-hosted wabi-server through tailcat's userspace WireGuard
 pipes. Canonical design + spike/E2E evidence: `docs/plans/2026-09-01-tailcat-private-access.md`.
-Host-specific ops handoff record: `docs/deployment/HERMES_TAILCAT_HANDOFF.md`.
+Host-specific ops handoff record: `docs/deployment/HERMES_TAILCAT_HANDOFF.md` in the branch `docs-archive`.
 Maturity: see `docs/PROJECT_STATUS.md` (first-time invitation enrollment is not finished).
 
 ## Architecture (one paragraph)

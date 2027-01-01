@@ -25,7 +25,8 @@ const root = resolve(import.meta.dirname, '..');
 const OUTSIDE_PORT = 47311; // also in src-tauri/tauri.ownpagestest.conf.json
 const OUTSIDE = `http://127.0.0.1:${OUTSIDE_PORT}`;
 const SOURCE = 'https://github.com/AzureFoxStudios/wabi';
-const REFUSED = /only to Wabi's own page/;
+// Wabi's own words, or Tauri's: since 2.11.1 it turns another site away before Wabi is asked.
+const REFUSED = /only to Wabi's own page|not allowed by ACL/;
 const scratch = await mkdtemp(join(tmpdir(), 'wabi-own-pages-'));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 

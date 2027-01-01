@@ -1,0 +1,46 @@
+import { describe, expect, test } from 'bun:test';
+import { groups, merge, nothing, question, type ComputerChat } from './computerChats';
+
+const chat = (key: string, more: Partial<ComputerChat> = {}): ComputerChat => ({ key, title: key, project: 'Garden', machine: null, doing: 'finished', model: 'opus', by: 'claudeAgent', link: 'https://app.t3.codes/', updatedAtMillis: 1, ...more });
+const list = (more = {}) => ({ id: 'L', seen: 1, whole: true, loaded: true, chats: [chat('a'), chat('b')], gone: [], away: [], ...more });
+const said = (position: number, text: string) => ({ position, who: 'ai' as const, text, cut: false, atMillis: 1 });
+const text = (more = {}) => ({ key: 'a', gone: false, loaded: true, reading: 'R', seen: 1, whole: true, messages: [said(2, 'Red')], earlier: true, ...more });
+
+describe('the chats of a computer', () => {
+	test('news goes into what is there, and the next question says what that is', () => {
+		let data = merge(nothing(), { state: 'connected', list: list(), chat: text() }, 'a');
+		expect(question(data, 'a')).toEqual({ list: { list: 'L', seen: 1 }, chat: { key: 'a', reading: 'R', seen: 1, earlier: false } });
+		data = merge(data, { state: 'connected', list: list({ seen: 2, whole: false, chats: [chat('a', { title: 'New' })], gone: ['b'] }), chat: text({ seen: 2, whole: false, messages: [said(1, 'Seeds'), said(2, 'Green')], earlier: false }) }, 'a');
+		expect(data.list.chats.map((row) => row.title)).toEqual(['New']);
+		expect(data.text?.messages.map((message) => message.text)).toEqual(['Seeds', 'Green']);
+		// Read anew on the server: nothing of the earlier reading is mixed in.
+		data = merge(data, { state: 'connected', list: list({ whole: false, chats: [] }), chat: text({ reading: 'S' }) }, 'a');
+		expect(data.text?.messages.map((message) => message.text)).toEqual(['Red']);
+		data = merge(data, { state: 'connected', list: list({ id: 'M' }) }, 'a');
+		expect(data.list.chats.length).toBe(2);
+	});
+	test('an answer about a chat that was left meanwhile is not shown', () => {
+		const data = merge(nothing(), { state: 'connected', list: list(), chat: text() }, 'b');
+		expect(data.text).toBeNull();
+		expect(question(data, null)).toEqual({ list: { list: 'L', seen: 1 } });
+	});
+	test('an answer that was on its way while the page left and came back is not taken for the whole', () => {
+		expect(merge(nothing(), { state: 'connected', list: list({ whole: false, chats: [chat('b')], seen: 7 }) }, null)).toEqual(nothing());
+		const data = merge(nothing(), { state: 'connected', list: list(), chat: text({ whole: false, seen: 7 }) }, 'a');
+		expect(question(data, 'a')).toMatchObject({ chat: { reading: null, seen: 0 } });
+	});
+	test('no computer, and one whose chat is gone', () => {
+		expect(merge(merge(nothing(), { state: 'connected', list: list() }, null), { state: 'none' }, null).list.chats).toEqual([]);
+		expect(merge(nothing(), { state: 'connected', list: list(), chat: { key: 'x', gone: true, loaded: false } }, 'x').text).toMatchObject({ gone: true, messages: [] });
+	});
+	test('who needs the person is on top, and every word of a search counts', () => {
+		const all = [chat('old'), chat('new', { updatedAtMillis: 9 }), chat('asks', { doing: 'asks' }), chat('works', { doing: 'background', machine: 'Zephyr' }), chat('broke', { doing: 'failed', updatedAtMillis: 5 })];
+		expect(groups(all).map((group) => [group.id, group.chats.map((row) => row.key)])).toEqual([['needs_you', ['asks']], ['working', ['works']], ['resting', ['new', 'broke', 'old']]]);
+		expect(groups(all, 'zephyr GARDEN').flatMap((group) => group.chats.map((row) => row.key))).toEqual(['works']);
+	});
+	test('only the week of a whole subscription is shown', () => {
+		const window = (id: string, windowMinutes: number, leftPercent: number | null) => ({ id, windowMinutes, leftPercent, resetsAtMillis: null });
+		const limits = [{ provider: 'claudeAgent', windows: [window('five_hour', 300, 10), window('seven_day_opus', 10080, 20), window('seven_day', 10080, 38.4)] }, { provider: 'codex', windows: [window('secondary', 10080, null)] }];
+		expect(merge(nothing(), { state: 'connected', list: list(), limits }, null).left).toEqual([{ provider: 'claudeAgent', percent: 38 }]);
+	});
+});

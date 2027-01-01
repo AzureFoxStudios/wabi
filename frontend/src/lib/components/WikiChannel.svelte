@@ -49,11 +49,15 @@
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
 	import { parseMessage } from '$lib/markdown';
+	import { writtenText } from '$lib/formulas';
 	import UserPopout from './UserPopout.svelte';
 	import { users as presenceUsers, currentUser as presenceCurrentUser } from '$lib/presenceIdentity';
 	import type { User } from '$lib/socket-types';
 	import { forumAuthors } from '$lib/forumIdentity';
-	import { forumShareItems } from '$lib/forumMenus';
+	import { refActions, refEntry } from '$lib/context-menu/refThing';
+	import { refLink } from '$lib/context-menu/thingLinks';
+	import { openedThing, type Thing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { pendingNav, completePendingNavAfterRender, peekPendingNav, clearPendingNav } from '$lib/pendingNav';
 	import { confirmAction } from '$lib/confirm';
 	import { getServerUrl } from '$lib/serverUrl';
@@ -61,7 +65,7 @@
 	import WikiSourceForm from './WikiSourceForm.svelte';
 	import { afterWikiEdit, indexWikiSources, type WikiSource } from '$lib/wikiEvidence';
 	import { toast } from '$lib/toast';
-	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
+	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, placeWikiLinks, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -242,7 +246,7 @@
 		restoreDraft();
 		creatingPage = false;
 	}
-	const stopAuth = onAuthSessionCleared(retireDraft);
+	const stopAuth = onAuthSessionCleared((server) => { if (server === getServerUrl()) retireDraft(); });
 	const stopContext = groupMembership.onContextChanged(retireDraft);
 	const stopRevocation = groupMembership.onRevoked(({ channelId }) => {
 		if (channelId === draftChannel) retireDraft();
@@ -735,27 +739,68 @@
 	}
 
 	let deletingPage = false;
-	$: canDeletePage = canWrite && !!selectedPage && canDeleteWikiPage(
+	$: mayDelete = (page: WikiPage): boolean => canWrite && canDeleteWikiPage(
 		$presenceCurrentUser,
-		selectedPage,
-		$forumAuthors.get(selectedPage.authorUserId)?.highestRole,
+		page,
+		$forumAuthors.get(page.authorUserId)?.highestRole,
 		$channels.find((channel) => channel.id === effectiveChannel)?.type
 	);
 
-	async function handleDeletePage() {
-		const page = selectedPage;
+	const pageRecord = (page: WikiPage) => ({
+		kind: 'wiki_page' as const,
+		id: page.pageId,
+		slug: page.slug || slugify(page.title),
+		title: page.title,
+		channelId: effectiveChannel || '',
+		subtitle: $forumAuthors.get(page.authorUserId)?.username || undefined,
+		updatedAt: page.updatedAtMicros > 1e14 ? Math.floor(page.updatedAtMicros / 1000) : page.updatedAtMicros
+	});
+
+	/** Edit from the list: whatever is being written is asked about first, and then this page is the one that opens. */
+	function editListed(page: WikiPage) {
+		if (draftOwner?.isSending() || (editMode && !showNewPage && page.pageId === selectedPageId)) return;
+		afterDiscard(() => {
+			openPage(page);
+			void tick().then(() => { if (mounted && selectedPageId === page.pageId) handleEdit(); });
+		});
+	}
+
+	/** The menu of a page in the list. What needs the page open opens it first. */
+	const pageThing = (page: WikiPage, writes: boolean): Thing => ({
+		kind: 'wiki_page',
+		title: page.title,
+		actions: () => {
+			const record = pageRecord(page);
+			// Another page goes only while nothing is being written here: the list loads again after it.
+			const writing = page.pageId !== selectedPageId && holdsPages() ? $_('thing_menu.writing_first') : null;
+			return {
+				...refActions(record),
+				open: () => selectPage(page),
+				copyText: page.body ? `# ${page.title}\n\n${page.body}` : null,
+				edit: writes ? () => editListed(page) : undefined,
+				own: [
+					...(writes ? [{ id: 'subpage', label: $_('wiki.new_subpage'), icon: 'plus', onSelect: () => handleNewChild(page) } satisfies MenuEntry] : []),
+					refEntry(record)
+				],
+				remove: mayDelete(page) ? { label: $_('wiki.delete_page'), off: writing, asks: 'itself', run: () => handleDeletePage(page) } : undefined
+			};
+		}
+	});
+
+	async function handleDeletePage(page = selectedPage) {
+		const open = page?.pageId === selectedPageId;
 		const channel = effectiveChannel;
 		if (!page || !channel || deletingPage || draftOwner?.isSending()) return;
 		const owner = draftOwner;
 		const children = wikiChildPages(allPages, page.pageId).length;
 		const confirmed = await confirmAction({
 			title: $_('wiki.delete_title', { values: { title: page.title } }),
-			body: $_(editIsDirty ? 'wiki.delete_body_unsaved' : 'wiki.delete_body') + (children === 1 ? ` ${$_('wiki.delete_children_one')}` : children ? ` ${$_('wiki.delete_children_many', { values: { count: children } })}` : ''),
+			body: $_(open && editIsDirty ? 'wiki.delete_body_unsaved' : 'wiki.delete_body') + (children === 1 ? ` ${$_('wiki.delete_children_one')}` : children ? ` ${$_('wiki.delete_children_many', { values: { count: children } })}` : ''),
 			confirm: $_('wiki.delete_page'),
 			danger: true
 		});
 		// The answer is for the page that was shown when it was asked.
-		if (!confirmed || !mounted || owner !== draftOwner || effectiveChannel !== channel || selectedPageId !== page.pageId || draftOwner?.isSending()) return;
+		if (!confirmed || !mounted || owner !== draftOwner || effectiveChannel !== channel || (open && selectedPageId !== page.pageId) || draftOwner?.isSending()) return;
 		deletingPage = true;
 		copyError = '';
 		const result = await deleteWikiPage(channel, page);
@@ -795,31 +840,18 @@
 	});
 	$: if (!editMode && !viewRevision && !creatingPage && !deletingPage && saveState !== 'saving' && !isLoading) live?.settled();
 
-	$: shareRecord = selectedPage ? {
-		kind: 'wiki_page' as const,
-		id: selectedPage.pageId,
-		slug: selectedPage.slug || slugify(selectedPage.title),
-		title: selectedPage.title,
-		channelId: effectiveChannel || '',
-		subtitle: $forumAuthors.get(selectedPage.authorUserId)?.username || undefined,
-		updatedAt: selectedPage.updatedAtMicros > 1e14 ? Math.floor(selectedPage.updatedAtMicros / 1000) : selectedPage.updatedAtMicros,
-	} : null;
-
-	// The page's ⋯: its own actions first, then the share actions every object offers.
-	$: pageMenuItems = shareRecord ? [
-		...(canWrite && !viewRevision ? [
-			{ id: 'subpage', label: $_('wiki.new_subpage'), icon: 'plus', onSelect: () => handleNewChild(selectedPage) }
-		] satisfies MenuEntry[] : []),
-		{ id: 'history', label: $_('wiki.history'), icon: 'history', onSelect: handleHistory },
-		{ id: 'citation', label: $_('wiki.copy_citation'), disabled: !!viewRevision, icon: 'quote', onSelect: () => void copyWikiCitation() },
-		{ id: 'reload', label: 'Reload pages', icon: 'refresh', disabled: isLoading || saveState === 'saving', onSelect: () => { if (effectiveChannel) void loadWiki(effectiveChannel); } },
-		{ id: 'share-sep', type: 'separator' },
-		...forumShareItems(shareRecord),
-		...(canDeletePage ? [
-			{ id: 'delete-sep', type: 'separator' },
-			{ id: 'delete', label: $_('wiki.delete_page'), icon: 'trash', danger: true, disabled: deletingPage || saveState === 'saving', onSelect: () => void handleDeletePage() }
-		] satisfies MenuEntry[] : [])
-	] satisfies MenuEntry[] : [];
+	// The open page's ⋯: what it has in the list, and what only the open one can do.
+	$: openPageThing = selectedPage && effectiveChannel ? openedThing(pageThing(selectedPage, canWrite && !viewRevision), (actions) => ({
+		...actions,
+		copyText: viewRevision ? null : actions.copyText,
+		edit: editMode ? undefined : actions.edit,
+		own: [
+			...(actions.own ?? []),
+			{ id: 'history', label: $_('wiki.history'), icon: 'history', onSelect: handleHistory },
+			{ id: 'citation', label: $_('wiki.copy_citation'), disabled: !!viewRevision, icon: 'quote', onSelect: () => void copyWikiCitation() },
+			{ id: 'reload', label: 'Reload pages', icon: 'refresh', disabled: isLoading || saveState === 'saving', onSelect: () => { if (effectiveChannel) void loadWiki(effectiveChannel); } }
+		]
+	})) : null;
 
 	$: insertItems = [
 		{ id: 'insert-source', label: $_('wiki.add_source'), icon: 'link', onSelect: () => void inWriteMode(() => { addingSource = true; }) },
@@ -837,16 +869,16 @@
 		return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 	}
 	function renderWikiBody(markdown: string, target = linkTarget): string {
-		const links: string[] = [];
+		const links: { html: string; written: string }[] = [];
 		const staged = mapWikiLinks(markdown, (title, label) => {
 			const page = target(title);
 			const text = escapeWikiText(label || title);
-			links.push(page
+			links.push({ written: label ? `[[${title}|${label}]]` : `[[${title}]]`, html: page
 				? `<a href="#wikipage-${escapeWikiText(String(page.pageId))}" class="wiki-link">${text}</a>`
-				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${text}</a>`);
+				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${text}</a>` });
 			return `wabiwikilinkx${links.length - 1}x`;
 		});
-		return parseMessage(staged, [], { allowTables: true }).replace(/wabiwikilinkx(\d+)x/g, (_m, i: string) => links[Number(i)] ?? '');
+		return placeWikiLinks(parseMessage(staged, [], { allowTables: true }), links);
 	}
 	let mentionedUser = null as User | null;
 	let mentionAnchor = null as HTMLElement | null;
@@ -922,12 +954,12 @@
 			}
 		});
 		const nodes = [...proseEl.querySelectorAll<HTMLElement>(':scope > :is(h1, h2, h3, h4)')];
-		const ids = headingAnchorIds(nodes.map((node) => node.textContent ?? ''), `wiki-${draftSurface}`);
+		const ids = headingAnchorIds(nodes.map(writtenText), `wiki-${draftSurface}`);
 		nodes.forEach((node, index) => {
 			node.id = ids[index];
 			node.tabIndex = -1;
 		});
-		outlineHeadings = nodes.map((node, index) => ({ id: ids[index], level: Number(node.tagName.slice(1)), text: node.textContent?.trim() ?? '' }));
+		outlineHeadings = nodes.map((node, index) => ({ id: ids[index], level: Number(node.tagName.slice(1)), text: writtenText(node).trim() }));
 		trackSection();
 	}
 
@@ -1047,6 +1079,8 @@
 				activePageId={showNewPage ? null : selectedPageId}
 				onSelect={selectPage}
 				onNewChild={canWrite ? handleNewChild : undefined}
+				pageThing={(page) => pageThing(page, canWrite)}
+				pageHref={(page) => refLink(pageRecord(page)) ?? undefined}
 				searchQuery={wikiSearchQuery}
 				onSearch={(query) => { wikiSearchQuery = query; }}
 				loading={isLoading}
@@ -1123,7 +1157,7 @@
 						</div></div>
 					{/if}
 					<div class="wiki-page">
-						<WikiContents pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={selectPage} onwrite={canWrite ? writeWanted : undefined}>
+						<WikiContents pageThing={(page) => pageThing(page, canWrite)} pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={selectPage} onwrite={canWrite ? writeWanted : undefined}>
 							{#snippet heading()}<h1 class="wiki-start-title" id={`wiki-start-title-${draftSurface}`} tabindex="-1" bind:this={startTitleEl}>{$_('wiki.contents')}</h1>{/snippet}
 						</WikiContents>
 					</div>
@@ -1150,8 +1184,8 @@
 							<Tooltip text={expandedReading ? 'Exit fullscreen' : 'Fullscreen'} placement="bottom">
 								<button type="button" class="w-ibtn" aria-label={expandedReading ? 'Exit fullscreen' : 'Fullscreen'} on:click={toggleReading}><Icon name={expandedReading ? 'collapse' : 'expand'} /></button>
 							</Tooltip>
-							{#if pageMenuItems.length}
-								<Menu class="w-ibtn" label="Page actions" triggerLabel="Page actions" heading={selectedPage.title} align="end" items={pageMenuItems}><Icon name="more" /></Menu>
+							{#if openPageThing}
+								<ThingDots class="w-ibtn" label="Page actions" size={18} thing={openPageThing} />
 							{/if}
 						</div>
 					{/if}
@@ -1278,7 +1312,7 @@
 									<p>{$_('wiki.no_sources')} {canWrite && !viewRevision ? $_('wiki.source_hint') : ''}</p>
 								{/if}
 							</section>
-							{#if !viewRevision}<WikiPageEnd pages={allPages} page={selectedPage} onopen={selectPage} />{/if}
+							{#if !viewRevision}<WikiPageEnd pageThing={(page) => pageThing(page, canWrite)} pages={allPages} page={selectedPage} onopen={selectPage} />{/if}
 						</article>
 						{#if outlineVisible && outlineAt === 'margin'}
 							<aside class="wiki-margin">{@render outlineList(outline, true)}</aside>

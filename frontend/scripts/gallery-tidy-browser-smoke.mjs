@@ -21,7 +21,8 @@ const dots = (page, name) => work(page, name).getByRole('button', { name: `Actio
 const row = (page, name) => page.getByRole('menuitem', { name, exact: true });
 const rows = (page) => page.getByRole('menuitem').allTextContents().then((all) => all.map((text) => text.trim()));
 /** What everybody can do with a work, on its tile and in the viewer. */
-const ANYBODY = ['Open in new tab', 'Copy link', 'Copy reference', 'Download', 'Share to a channel'];
+/** In the order every menu of Wabi has. `mine`: what only whoever added it may do. */
+const offers = (mine = false) => ['Open in a new tab', 'Copy link', 'Copy picture', 'Share to a room…', 'Download', ...(mine ? ['Edit title and caption', 'Mark as spoiler'] : []), 'Copy reference', ...(mine ? ['Remove from gallery'] : [])];
 const question = (page) => page.getByRole('alertdialog');
 const said = (page, text) => page.locator('.w-toast__msg', { hasText: text }).waitFor();
 const add = (page, files) => page.locator('.gallery-channel input[type=file]').setInputFiles(files.map(([name, buffer]) => ({ name, mimeType: name.endsWith('.png') ? 'image/png' : 'application/octet-stream', buffer })));
@@ -83,7 +84,7 @@ try {
 		await viewer(other).waitFor();
 		await dots(page, 'wrong.png').click();
 		await row(page, 'Remove from gallery').waitFor();
-		assert.deepEqual(await rows(page), ['Open', ...ANYBODY, 'Edit title and caption', 'Mark as spoiler', 'Remove from gallery']);
+		assert.deepEqual(await rows(page), ['Open', ...offers(true)]);
 		await picture(page, 'menu');
 		await row(page, 'Remove from gallery').click();
 		await question(page).getByRole('heading', { name: 'Remove “wrong.png” from the gallery?' }).waitFor();
@@ -193,7 +194,7 @@ try {
 		const box = await card(other, 'cliff.png').boundingBox();
 		await card(other, 'cliff.png').click({ button: 'right', position: { x: 60, y: 40 } });
 		await row(other, 'Copy link').waitFor();
-		assert.deepEqual(await rows(other), ['Open', ...ANYBODY]);
+		assert.deepEqual(await rows(other), ['Open', ...offers()]);
 		const menu = await other.getByRole('menu').boundingBox();
 		assert.ok(Math.abs(menu.x - box.x - 60) < 12 && Math.abs(menu.y - box.y - 40) < 12, `the menu is at the pointer: ${JSON.stringify({ box, menu })}`);
 		await other.keyboard.press('Escape');
@@ -222,7 +223,7 @@ try {
 		};
 		await newTab(() => tile.click({ button: 'middle' }));
 		await newTab(() => tile.click({ modifiers: ['ControlOrMeta'] }));
-		await newTab(() => fromMenu('Open in new tab'));
+		await newTab(() => fromMenu('Open in a new tab'));
 		await comesDown(() => fromMenu('Download'));
 
 		const { stepupToken } = await call('/auth/stepup', 'POST', { password: app.password }, mira);
@@ -237,7 +238,7 @@ try {
 		await openRoom(other, 'art');
 		await tile.waitFor();
 		assert.equal((await newTab(() => tile.click({ button: 'middle' }))).searchParams.get('lk'), '1');
-		assert.equal((await newTab(() => fromMenu('Open in new tab'))).searchParams.get('lk'), '1');
+		assert.equal((await newTab(() => fromMenu('Open in a new tab'))).searchParams.get('lk'), '1');
 		await comesDown(() => fromMenu('Download'));
 		// Pressed before the link is there: the tab opens once it is, and never an empty page.
 		let ready;
@@ -304,7 +305,7 @@ try {
 		const box = await viewer(other).locator('.stand').boundingBox();
 		await viewer(other).locator('.stand').click({ button: 'right', position: { x: 80, y: 60 } });
 		await row(other, 'Download').waitFor();
-		assert.deepEqual(await rows(other), ANYBODY);
+		assert.deepEqual(await rows(other), offers());
 		await picture(other, 'viewer-menu');
 		// Something changes in the gallery meanwhile: the menu stays where somebody is about to press.
 		const [{ album, attachment_url }] = await entries(art);
@@ -349,7 +350,7 @@ try {
 		await lid.waitFor();
 		await lid.click({ button: 'right' });
 		await row(other, 'Show spoiler').waitFor();
-		assert.deepEqual(await rows(other), ['Show spoiler', ...ANYBODY]);
+		assert.deepEqual(await rows(other), ['Show spoiler', ...offers().filter((name) => name !== 'Copy picture')]);
 		await other.keyboard.press('Escape');
 		const [tab] = await Promise.all([theirs.waitForEvent('page'), lid.click({ button: 'middle' })]);
 		await viewer(tab).getByRole('button', { name: 'Spoiler. Click to show it', exact: true }).waitFor();
@@ -443,12 +444,41 @@ try {
 		await paste(page, 'behind.png', paintings[4]);
 		await page.waitForTimeout(1500);
 		await hide(false);
+		// Somebody who is in another gallery beside this one means that one.
+		await page.evaluate((data) => {
+			const other = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'gallery-channel', innerHTML: '<button>There</button>' }));
+			// On a button in there, and after a press on an empty spot, which leaves the focus on the page.
+			for (const at of [other.firstChild, document.body]) {
+				const files = new DataTransfer();
+				files.items.add(new File([Uint8Array.from(atob(data), (sign) => sign.charCodeAt(0))], 'beside.png', { type: 'image/png' }));
+				document.activeElement?.blur();
+				at.dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
+				other.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+			}
+			other.remove();
+		}, paintings[4].toString('base64'));
+		await page.waitForTimeout(1500);
 		assert.deepEqual(await works(attic), ['pasted.png']);
 		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
 		await paste(page, 'seen.png', paintings[4]);
 		await card(page, 'seen.png').waitFor();
 		await takeOut(art, 'seen.png');
 		await card(page, 'seen.png').waitFor({ state: 'detached' });
+		// Pressed in the one beside it, then opened another room in the middle: that is where they are now.
+		await page.evaluate(() => {
+			const other = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'beside', className: 'gallery-channel', textContent: 'There' }));
+			other.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+		});
+		await page.getByRole('button', { name: /\battic\b/ }).first().click();
+		await card(page, 'pasted.png').waitFor();
+		await paste(page, 'moved.png', paintings[4]);
+		await card(page, 'moved.png').waitFor();
+		assert.deepEqual(await works(attic), ['moved.png', 'pasted.png']);
+		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
+		await page.evaluate(() => document.getElementById('beside').remove());
+		await takeOut(attic, 'moved.png');
+		await page.getByRole('button', { name: /\bart\b/ }).first().click();
+		await card(page, 'harbour.png').waitFor();
 	});
 
 	await step('two quick presses send one comment', async () => {
@@ -476,7 +506,11 @@ try {
 		await comment(page, 'The light is right');
 		await card(other, 'cliff.png').click();
 		await viewer(other).locator('.lightbox-feedback-comment', { hasText: 'The light is right' }).waitFor();
+		// Somebody who has the same picture open sees it come, and keeps their own half-written words.
+		await viewer(page).locator('.picture__press').click({ position: { x: 200, y: 90 } });
+		await viewer(page).locator('.lightbox-feedback-input').fill('Half a thought');
 		await comment(other, 'Move the hree', 260, 160);
+		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Move the hree' }).waitFor();
 		// Pressing again moves the spot and keeps the words.
 		await viewer(other).locator('.picture__press').click({ position: { x: 60, y: 200 } });
 		await viewer(other).locator('.lightbox-feedback-input').fill('Darker sky');
@@ -499,6 +533,10 @@ try {
 		assert.deepEqual(await comments(other), ['The light is right', 'Darker sky']);
 		assert.equal(await viewer(other).locator('.marker').count(), 2, 'its dot goes with it');
 		await closeViewer(other);
+		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Move the hree' }).waitFor({ state: 'detached' });
+		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Darker sky' }).waitFor();
+		assert.equal(await viewer(page).locator('.lightbox-feedback-input').inputValue(), 'Half a thought');
+		await viewer(page).locator('.lightbox-feedback-input').fill('');
 		await closeViewer(page);
 		await card(page, 'cliff.png').click();
 		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Darker sky' }).waitFor();
@@ -532,6 +570,8 @@ try {
 		await page.locator('.gallery-skipped').getByRole('button', { name: 'Close', exact: true }).click();
 		await zip.waitFor({ state: 'detached' });
 		await page.setViewportSize({ width: 1280, height: 800 });
+		// An upload without an answer keeps trying for a while before it is given up.
+		page.setDefaultTimeout(90_000);
 		let online = false;
 		await page.route('**/api/upload/resumable/init', (route) => (online || !route.request().postData().includes('beach.png') ? route.continue() : route.abort()));
 		await add(page, [['fields.png', paintings[5]], ['sources.zip', Buffer.from('PK')], ['beach.png', paintings[6]], ['song.mp3', Buffer.from('ID3')]]);
@@ -556,11 +596,75 @@ try {
 		await page.unroute('**/api/upload/resumable/init');
 	});
 
+	await step('an upload goes on while somebody looks at something else, and says when it is done', async () => {
+		const before = await works(art), held = [];
+		let sent = 0;
+		await page.route('**/api/upload/resumable/init', async (route) => { sent += 1; await new Promise((go) => held.push(go)); await route.continue(); });
+		const next = async (count) => { while (held.length < count) await page.waitForTimeout(50); held[count - 1](); };
+		await add(page, [['far.png', paintings[5]], ['near.png', paintings[6]]]);
+		const going = page.locator('.gallery-sending');
+		await going.getByText('Uploading: 0 of 2 are in.', { exact: false }).waitFor();
+		await openRoom(page, 'lounge');
+		await page.locator('.gallery-channel').waitFor({ state: 'detached' });
+		await next(1);
+		while (held.length < 2) await page.waitForTimeout(50); // the second one is on its way
+		// Coming back shows how far it is, and the first one is there.
+		await openRoom(page, 'art');
+		await going.getByText('Uploading: 1 of 2 are in.', { exact: false }).waitFor();
+		await card(page, 'far.png').waitFor();
+		await picture(page, 'upload-going-on');
+		// More can come after them.
+		await add(page, [['last.png', paintings[4]]]);
+		await going.getByText('1 of 3', { exact: false }).waitFor();
+		await openRoom(page, 'lounge');
+		await page.locator('.gallery-channel').waitFor({ state: 'detached' });
+		await next(2); await next(3);
+		await said(page, 'All 3 files are in art now.');
+		await page.locator('.w-toast').getByRole('button', { name: 'Open', exact: true }).click();
+		for (const name of ['far.png', 'near.png', 'last.png']) await card(page, name).waitFor();
+		assert.equal(await page.locator('.gallery-uploaded').count(), 0, 'it was said already');
+		assert.equal(sent, 3, 'each file was sent once');
+		// What does not get through waits in its gallery.
+		await page.unroute('**/api/upload/resumable/init');
+		await page.route('**/api/upload/resumable/init', async (route) => { await page.waitForTimeout(500); await route.abort(); });
+		await add(page, [['lost.png', paintings[3]]]);
+		await openRoom(page, 'lounge');
+		await said(page, '0 of 1 files made it into art.');
+		await openRoom(page, 'art');
+		await page.unroute('**/api/upload/resumable/init');
+		await page.locator('.gallery-missed').getByText('lost.png', { exact: true }).waitFor();
+		await page.locator('.gallery-missed').getByRole('button', { name: 'Retry', exact: true }).click();
+		await card(page, 'lost.png').waitFor();
+		// Stop ends one that hangs. It keeps the cover it was meant to have, and a file nobody can add uses up no cover.
+		const cover = page.locator('.gallery-hide [role=switch]').first();
+		const on = (state) => page.locator(`.gallery-hide [role=switch][aria-checked=${state}]`).first().waitFor();
+		await cover.click();
+		await add(page, [['sources.zip', Buffer.from('PK')]]);
+		await page.locator('.gallery-skipped').getByText('sources.zip', { exact: true }).waitFor();
+		await on(true);
+		await page.route('**/api/upload/resumable/init', () => {});
+		await add(page, [['hanging.png', paintings[3]]]);
+		await on(false);
+		await going.getByRole('button', { name: 'Stop', exact: true }).click();
+		await going.waitFor({ state: 'detached' });
+		await page.locator('.gallery-missed').getByText('hanging.png', { exact: true }).waitFor();
+		await on(true);
+		await page.unroute('**/api/upload/resumable/init');
+		await page.locator('.gallery-missed').getByRole('button', { name: 'Retry', exact: true }).click();
+		await page.locator('.gallery-card[aria-label="Spoiler. Click to show it"]').first().waitFor();
+		await on(false);
+		await takeOut(art, 'hanging.png');
+		await page.locator('.gallery-card[aria-label="Spoiler. Click to show it"]').first().waitFor({ state: 'detached' });
+		for (const name of ['far.png', 'near.png', 'last.png', 'lost.png']) { await takeOut(art, name); await card(page, name).waitFor({ state: 'detached' }); }
+		assert.deepEqual(await works(art), before);
+		page.setDefaultTimeout(20_000);
+	});
+
 	let link = '';
 	await step('a copied link opens that work in a new tab, also for somebody else and with an old one', async () => {
 		await dots(page, 'harbour.png').click();
 		await row(page, 'Copy link').click();
-		await said(page, 'Link copied.');
+		await said(page, 'Link copied');
 		link = await page.evaluate(() => navigator.clipboard.readText());
 		assert.match(link, new RegExp(`^${origin}/c/${art}\\?ref=gallery_work%3Aalbum-.+-item-.+$`));
 		for (const context of [mine, theirs]) {
@@ -614,7 +718,7 @@ try {
 		await tab.goto(link);
 		await viewer(tab).waitFor();
 		assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
-		assert.equal(await tab.evaluate(() => localStorage.getItem('wabi.serverUrl')), 'http://127.0.0.1:9');
+		assert.deepEqual(await tab.evaluate(() => ['wabi.serverUrl', 'wabi.nextWindow.serverUrl'].map((key) => localStorage.getItem(key))), ['http://127.0.0.1:9', 'http://127.0.0.1:9']);
 		// This tab stays there, also after a reload.
 		await tab.reload();
 		await tab.locator('.main-content .chat-surface').first().waitFor();
@@ -644,7 +748,7 @@ try {
 		assert.equal(await tab.locator('.gallery-upload, .gallery-hide').count(), 0);
 		await dots(tab, 'cliff.png').click();
 		await row(tab, 'Copy link').waitFor();
-		assert.deepEqual(await rows(tab), ['Open', ...ANYBODY]);
+		assert.deepEqual(await rows(tab), ['Open', ...offers()]);
 		await tab.keyboard.press('Escape');
 		await paste(tab, 'mine.png', paintings[4]);
 		await said(tab, "You're not allowed to add anything here.");
@@ -660,7 +764,7 @@ try {
 		await card(tab, 'beach.png').click();
 		await viewer(tab).getByRole('button', { name: 'More actions', exact: true }).click();
 		await row(tab, 'Copy link').click();
-		await said(tab, 'Link copied.');
+		await said(tab, 'Link copied');
 		await closeViewer(tab);
 		await tab.locator('.gallery-search input').focus();
 		await tab.keyboard.press('ControlOrMeta+v');
@@ -734,6 +838,15 @@ try {
 		await tab.locator('.project-tabs button').first().click();
 		await tab.locator('.gallery-channel').waitFor({ state: 'detached' });
 		await tab.close();
+		// Hearing elsewhere that an upload is done leads back to the Gallery page, and not to the board.
+		await page.route('**/api/upload/resumable/init', async (route) => { await page.waitForTimeout(1500); await route.continue(); });
+		await add(page, [['frieze.png', paintings[4]]]);
+		await openRoom(page, 'lounge');
+		await page.locator('.gallery-channel').waitFor({ state: 'detached' });
+		await said(page, 'Your file is in mural now.');
+		await page.unroute('**/api/upload/resumable/init');
+		await page.locator('.w-toast').getByRole('button', { name: 'Open', exact: true }).click();
+		await card(page, 'frieze.png').waitFor();
 	});
 
 	await step('a link to a removed work or place, and one into a room that is closed to this person, say so', async () => {
@@ -789,7 +902,18 @@ try {
 			await viewer(phone).waitFor();
 			await picture(phone, `phone-viewer-${language}`);
 			assert.deepEqual(await tooSmall(phone, '.viewer'), [], `${language}: the viewer`);
-			if (language !== 'en') { await context.close(); continue; }
+			if (language !== 'en') {
+				await phone.locator('.viewer__acts button').last().tap();
+				await phone.route('**/api/upload/resumable/init', () => {});
+				await add(phone, [['far.png', paintings[5]], ['sources.zip', Buffer.from('PK')], ['near.png', paintings[6]]]);
+				await phone.locator('.gallery-sending').waitFor();
+				assert.ok(await phone.locator('.gallery-sending').evaluate((line) => { const { left, top } = line.getBoundingClientRect(); return line.contains(document.elementFromPoint(left + 4, top + 4)); }), 'also for somebody who scrolled down');
+				assert.deepEqual(await tooSmall(phone, '.gallery-told'), [], `${language}: Stop takes a thumb`);
+				await picture(phone, `phone-uploading-${language}`);
+				assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language}: nor while it uploads`);
+				await context.close();
+				continue;
+			}
 
 			await closeViewer(phone);
 			await card(phone, 'cliff.png').tap();

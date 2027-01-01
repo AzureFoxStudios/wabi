@@ -103,12 +103,7 @@ fn needs_nvidia_explicit_sync_workaround(
     if RENDERING_OVERRIDES.iter().any(|name| env(name).is_some()) {
         return false;
     }
-    let wayland_session =
-        env("WAYLAND_DISPLAY").is_some() || env("XDG_SESSION_TYPE").as_deref() == Some("wayland");
-    // GTK takes the first backend that works; a list led by x11 is an X11 window.
-    let forced_x11 =
-        env("GDK_BACKEND").is_some_and(|backends| backends.split(',').next() == Some("x11"));
-    wayland_session && !forced_x11
+    crate::linux_window::draws_on_wayland(&env)
 }
 
 /// Call first in `run()`, before GTK or any thread exists.
