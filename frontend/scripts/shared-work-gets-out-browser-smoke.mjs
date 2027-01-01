@@ -48,7 +48,11 @@ async function everywhere(page, name, look) {
 		await look(language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
 			await app.resize(page, viewport);
-			const over = await page.locator('.workspace-library, .wabi-workspace').first().evaluate((node) => node.scrollWidth - node.clientWidth);
+			const over = await page.locator('.workspace-library, .wabi-workspace').first().evaluate((node) => node.scrollWidth - node.clientWidth).catch(async (error) => {
+				// Three times by 1 January 2027 the file was gone here, and nobody knows why yet.
+				console.log(`Gone at ${name} ${language}${size}, ${page.url()} shows:`, await page.evaluate(() => document.body.innerText.slice(0, 1500)).catch(String));
+				throw error;
+			});
 			assert(over <= 0, `${name} ${language}${size} is ${over}px too wide`);
 			await app.picture(page, `${name}-${language}${size}`);
 		}
