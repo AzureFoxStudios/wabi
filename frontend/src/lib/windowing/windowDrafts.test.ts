@@ -6,11 +6,12 @@ let realm: string | null = 'mine';
 const { ComposerDraftMemory } = await import('$lib/composerDrafts');
 const memory = () => new ComposerDraftMemory<any>(() => realm);
 const composerDrafts = memory(), forumDrafts = memory(), wikiDrafts = memory();
-mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => realm, composerDrafts, ownWords: (draft: any) => ({ ...draft, reply: null, ...(draft.editing ? { editing: null, text: '' } : {}) }) }));
+mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => realm, composerDrafts, ownWords: (draft: any) => ({ ...draft, reply: null, editing: null, ...(draft.editing?.text === draft.text ? { text: '' } : {}) }) }));
 mock.module('$lib/forumDraftState', () => ({ forumDrafts }));
 mock.module('$lib/wikiDraftState', () => ({ wikiDrafts }));
 const { draftsToMove, hasUnsent, takeDrafts } = await import('./windowDrafts');
 const { enterRoom, leaveRoom } = await import('$lib/historyRuns');
+const { upAlready } = await import('$lib/components/chat/upAlready');
 
 const message = (more = {}) => ({ text: '', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null, ...more });
 const page = (more = {}) => ({ selectedPageId: null, editMode: false, editTitle: '', editBody: '', editSavedTitle: '', editSavedBody: '', showNewPage: false, newPageTitle: '', newPageBody: '', newPageParentId: null, ...more });
@@ -48,13 +49,36 @@ test('a message goes behind the one that is there, with its mentions, reply and 
 	expect(composerDrafts.all()[0].value).toEqual(message({ text: 'First\n\nAt Kiln now', entities: [place(10)], reply: { id: 'm2' }, files: [file] }));
 });
 
+test('words for a GIF go behind the ones there, the chosen album counts, and a file still knows what the server has of it', () => {
+	const known = { upload: { fileUrl: '/uploads/1-plan.txt' }, albums: new Map([[4, { name: 'Summer' }]]) };
+	upAlready.set(file, known as never);
+	const chosen = { createAlbum: true, albumName: 'Summer', album: { id: 4, name: 'Summer' } };
+	at(composerDrafts, message({ gifCaption: 'so tired', files: [file], ...chosen }));
+	const moved = draftsToMove(false)!;
+	// In the other window it is a copy, so another file.
+	const copy = new File(['shelf one'], 'plan.txt');
+	(moved.drafts[0].draft as { files: File[] }).files = [copy];
+	composerDrafts.clear();
+	at(composerDrafts, message({ gifCaption: 'me today' }));
+	expect(takeDrafts(moved)).toBe(true);
+	expect(composerDrafts.all()[0].value).toEqual(message({ gifCaption: 'me today so tired', files: [copy], ...chosen }));
+	expect(upAlready.get(copy)).toEqual(known as never);
+	// An album that is chosen here stays the chosen one, and the same words are not said twice.
+	composerDrafts.clear();
+	at(composerDrafts, message({ gifCaption: 'so tired, me today', createAlbum: true, albumName: 'Autumn', album: null }));
+	expect(takeDrafts(moved)).toBe(true);
+	expect(composerDrafts.all()[0].value).toMatchObject({ gifCaption: 'so tired, me today', albumName: 'Autumn', album: null });
+});
+
 test('out of a live room only words go along that were not said there yet', () => {
 	at(composerDrafts, message({ text: 'mine', reply: { id: 'live_1' } }));
-	at(composerDrafts, message({ text: 'said diff', editing: { id: 'live_2', text: 'said differently' } }), 'dm-right');
+	at(composerDrafts, message({ text: 'said otherwise', editing: { id: 'live_2', text: 'said' } }), 'dm-right');
+	at(composerDrafts, message({ text: 'as it was', reply: { id: 'live_1' }, editing: { id: 'live_3', text: 'as it was' } }), 'tray');
+	const go = () => draftsToMove(false)!.drafts.map(({ draft }: any) => [draft.text, draft.reply?.id, draft.editing?.id]);
 	enterRoom('c1');
-	expect(draftsToMove(false)!.drafts.map(({ surface, draft }: any) => [surface, draft.text, draft.reply])).toEqual([['panel', 'mine', null]]);
+	expect(go()).toEqual([['mine', undefined, undefined], ['said otherwise', undefined, undefined]]);
 	leaveRoom('c1');
-	expect(draftsToMove(false)!.drafts).toHaveLength(2);
+	expect(go()).toEqual([['mine', 'live_1', undefined], ['said otherwise', undefined, 'live_2']]);
 });
 
 test('an answer in the forum too; a wiki page that would push another one out stays where it is', () => {

@@ -3,6 +3,7 @@
  * the memory of one window, so it goes along to the main window when the panel is put back there, and
  * closing the window asks first. Only ever sent to the window this one was opened from.
  */
+import { upAlready, type Up } from '$lib/components/chat/upAlready';
 import { composerDraftRealm, composerDrafts, ownWords, type ComposerDraft } from '$lib/composerDraftState';
 import type { ComposerDraftMemory } from '$lib/composerDrafts';
 import { keepDraftsNow } from '$lib/draftShelf';
@@ -28,10 +29,13 @@ const chat: Kind<ComposerDraft> = {
 	typed: (draft) => Boolean(draft.files.length || draft.gifCaption.trim() || (draft.text.trim() && draft.text !== draft.editing?.text)),
 	join: (here, came) => {
 		const joined = text(here.text, came.text);
+		// One message has one album: the one chosen here, or else the one chosen there.
+		const { createAlbum, albumName, album } = here.createAlbum ? here : came;
 		return {
-			...here, text: joined, gifCaption: here.gifCaption || came.gifCaption,
+			...here, text: joined, gifCaption: oneOfBoth(here.gifCaption, came.gifCaption) ?? `${here.gifCaption} ${came.gifCaption}`,
 			entities: [...here.entities, ...reconcileMessageEntities(came.text, joined, came.entities)],
-			files: [...here.files, ...came.files], spoiler: here.spoiler || came.spoiler, reply: here.reply ?? came.reply
+			files: [...here.files, ...came.files], spoiler: here.spoiler || came.spoiler, reply: here.reply ?? came.reply,
+			createAlbum, albumName, album
 		};
 	}
 };
@@ -59,7 +63,8 @@ type KindName = keyof typeof kinds;
 export interface WindowDrafts {
 	/** Whose they are: the main window may belong to another account by now. */
 	realm: string;
-	drafts: Array<{ kind: KindName; channel: string; surface: string; draft: unknown }>;
+	/** `up`: what the server has already of the files of a message, in their order. */
+	drafts: Array<{ kind: KindName; channel: string; surface: string; draft: unknown; up?: (Up | undefined)[] }>;
 	/** Chosen files that cannot go along: messages between desktop windows are text. */
 	filesLeft: number;
 }
@@ -85,7 +90,7 @@ export function draftsToMove(textOnly: boolean): WindowDrafts | null {
 		return chat.typed(draft) ? [{ ...one, draft }] : [];
 	});
 	if (!realm || !drafts.length) return null;
-	if (!textOnly) return { realm, drafts, filesLeft: 0 };
+	if (!textOnly) return { realm, drafts: drafts.map((one) => (one.kind === 'chat' ? { ...one, up: (one.draft as ComposerDraft).files.map((file) => upAlready.get(file)) } : one)), filesLeft: 0 };
 	let filesLeft = 0;
 	return {
 		realm,
@@ -101,6 +106,7 @@ export function draftsToMove(textOnly: boolean): WindowDrafts | null {
 /** Put what was typed in another window where it is typed here. False when something had to stay there; then all of it did. */
 export function takeDrafts({ realm, drafts }: WindowDrafts): boolean {
 	if (realm !== composerDraftRealm()) return false;
+	for (const { draft, up } of drafts) up?.forEach((known, at) => { if (known) upAlready.set((draft as ComposerDraft).files[at], known); });
 	const moves = drafts.map(({ kind, channel, surface, draft }) => {
 		const { memory, typed, join } = kinds[kind] as Kind<unknown>;
 		return { memory, channel, surface, put: (here: unknown) => (here !== undefined && typed(here) ? join(here, draft) : draft) };

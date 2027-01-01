@@ -49,6 +49,7 @@
 		hasChannelGate,
 		isChatLikeKind,
 		listenOnlySpeakerChoices,
+		liveNumbers,
 		nextTab,
 		persistToggleTab,
 		retentionChoiceFor,
@@ -536,40 +537,18 @@
 	} satisfies ChannelDraft;
 	$: dirty = channelDraftDirty(draft, baseline);
 
-	function parseDurationToMs(input: string): number | null {
-		const trimmed = input.trim().toLowerCase();
-		if (!trimmed) return null;
-		const match = trimmed.match(/^(\d+)\s*(ms|s|m|h|d)?$/);
-		if (!match) return null;
-		const val = parseInt(match[1], 10);
-		const unit = match[2] || 'ms';
-		switch (unit) {
-			case 'ms': return val;
-			case 's': return val * 1000;
-			case 'm': return val * 60 * 1000;
-			case 'h': return val * 60 * 60 * 1000;
-			case 'd': return val * 24 * 60 * 60 * 1000;
-			default: return val;
-		}
-	}
-
-	function parseNumberInput(input: string): number | null {
-		const trimmed = input.trim();
-		if (!trimmed) return null;
-		const val = parseInt(trimmed, 10);
-		return Number.isFinite(val) ? val : null;
+	/** False when a number of a live room cannot be read. Then it is said beside its field, and nothing is saved. */
+	function numbersRead(): boolean {
+		saveError = (liveActive && liveNumbers(tempLiveTtl, tempLiveCap).unclear) || '';
+		if (saveError) activeTab = 'retention';
+		return !saveError;
 	}
 
 	function saveChannelSettings(autoDeleteAfter?: RetentionChoice): void {
-		const liveUpdates: { liveTtlMs?: number; liveCap?: number } = {};
-		if (liveActive) {
-			const ttlMs = parseDurationToMs(tempLiveTtl);
-			if (ttlMs !== null) liveUpdates.liveTtlMs = ttlMs;
-			const cap = parseNumberInput(tempLiveCap);
-			if (cap !== null) liveUpdates.liveCap = cap;
-			// The server takes these two only together with the time itself, also in a room that is live already.
-			if (autoDeleteAfter === undefined && Object.keys(liveUpdates).length > 0) autoDeleteAfter = LIVE_RETENTION;
-		}
+		if (!numbersRead()) return;
+		const liveUpdates = liveActive ? liveNumbers(tempLiveTtl, tempLiveCap) : {};
+		// The server takes these two only together with the time itself, also in a room that is live already.
+		if (autoDeleteAfter === undefined && Object.keys(liveUpdates).length > 0) autoDeleteAfter = LIVE_RETENTION;
 		dispatch('save', { channelId: channel.id, updates: { ...explicitRetentionUpdate(autoDeleteAfter), ...changedSettings(draft, baseline), ...liveUpdates } });
 		setLiveRenderWindow(tempLiveRenderWindow);
 	}
@@ -614,8 +593,7 @@
 	let saveError = '';
 
 	async function handleSave(): Promise<void> {
-		if (saving || !dirty) return;
-		saveError = '';
+		if (saving || !dirty || !numbersRead()) return;
 		if (aiEditable && aiBase !== null && tempAi !== aiBase) {
 			// Someone may have changed the room since this opened. Warn about what is true now.
 			saving = true;
@@ -1233,13 +1211,15 @@
 						<div class="cs-lore">
 							<div class="cs-field">
 								<label class="w-label" for="{uid}-live-ttl">{$_('chset.live_ttl_label')}</label>
-								<input id="{uid}-live-ttl" class="w-field" type="text" bind:value={tempLiveTtl} placeholder="10m" aria-describedby="{uid}-live-ttl-hint" />
+								<input id="{uid}-live-ttl" class="w-field" type="text" bind:value={tempLiveTtl} placeholder="10m" aria-describedby="{uid}-live-ttl-hint" aria-invalid={saveError === 'live_ttl' ? 'true' : undefined} />
 								<p class="w-field-hint cs-hint" id="{uid}-live-ttl-hint">{$_('chset.duration_examples')}</p>
+								{#if saveError === 'live_ttl'}<p class="w-field-error" role="alert"><Icon name="alert" size={14} />{$_('chset.live_ttl_unclear')}</p>{/if}
 							</div>
 							<div class="cs-field">
 								<label class="w-label" for="{uid}-live-cap">{$_('chset.live_cap_label')}</label>
-								<input id="{uid}-live-cap" class="w-field" type="text" inputmode="numeric" bind:value={tempLiveCap} placeholder="1000" aria-describedby="{uid}-live-cap-hint" />
+								<input id="{uid}-live-cap" class="w-field" type="text" inputmode="numeric" bind:value={tempLiveCap} placeholder="1000" aria-describedby="{uid}-live-cap-hint" aria-invalid={saveError === 'live_cap' ? 'true' : undefined} />
 								<p class="w-field-hint cs-hint" id="{uid}-live-cap-hint">{$_('chset.live_cap_hint')}</p>
+								{#if saveError === 'live_cap'}<p class="w-field-error" role="alert"><Icon name="alert" size={14} />{$_('chset.live_cap_unclear')}</p>{/if}
 							</div>
 							<div class="cs-field">
 								<label class="w-label" for="{uid}-live-window">{$_('chset.live_window_label')}</label>

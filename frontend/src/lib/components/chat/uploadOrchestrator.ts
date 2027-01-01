@@ -1,7 +1,8 @@
 import { get } from 'svelte/store';
 import type { MessageEntity } from '$lib/socket';
 import { checkMediaAlbum, createMediaAlbum, listMediaAlbums, type MediaAlbumScopeType } from '$lib/api';
-import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
+import { accountTokenSubject } from '$lib/apiRequest';
+import { getAuthToken } from '$lib/authSession';
 import { composerDraftRealm } from '$lib/composerDraftState';
 import { encryptAttachmentForChannel, getE2eeRoomStatus, storedE2eeRoomStatus, type E2eeAttachmentMeta, type E2eeRoomStatus, type SealedAttachment } from '$lib/e2ee';
 import { E2eeUnansweredError } from '$lib/e2eeSendFailure';
@@ -15,7 +16,8 @@ import {
 } from './uploadResumable';
 import { addSmallCopy } from './smallCopy';
 import { albumIsGone, FileNotSealedError, NoAlbumHereError, readableFileRefused } from './uploadFailure';
-import { albumUploads, answered, statusOf, type Arrived } from '../media-albums/albumUploads';
+import { albumUploads, answered, statusOf } from '../media-albums/albumUploads';
+import { upAlready, type InAlbum, type Up } from './upAlready';
 import { photoPlaceOut, withoutPlace } from '$lib/privacy/photoPlace';
 import type { SmallCopyMeta } from '../../../../../packages/wabi-protocol/src';
 
@@ -35,34 +37,6 @@ const nobodySaid = (error: unknown): boolean => error instanceof E2eeUnansweredE
 /** The keys of small copies travel in the encrypted message, which has a limit (256 KB): with more files than this, none get one. */
 const MOST_SEALED_COPIES = 100;
 
-/** An album that was asked to take a file in, by its name. */
-interface InAlbum {
-	name: string;
-	/** The caption and the cover it lies there with. Null: nobody heard whether it does. */
-	wish: string | null;
-	/** Its entry there, once the server has said which one that is. */
-	entry?: number;
-	/** The server did not let them take it out, and the message waited for them once. */
-	told?: boolean;
-}
-
-/** A file that is on the server, though the message it went up for may never have been sent. */
-interface Up extends Arrived {
-	upload: UploadedFileRecord & { mimeType: string | null };
-	/** Server, account and room it went up for. */
-	room: string;
-	/** Whether its place was taken out first. */
-	placeOut: boolean;
-	/** The copy of before, when it had to go up once more. It may lie in an album. */
-	before?: Up;
-	/** With its small copy, if it gets one. */
-	whole: boolean;
-	albums: Map<number, InAlbum>;
-	/** The new album that was asked for. Without an `id` nobody heard whether it was made. `shown`: the message box goes on with it, so from then on somebody chooses. */
-	album?: { name: string; id?: number; shown?: boolean };
-}
-/** By the file as it was chosen. Another press of send goes on from here: on a weak line everything else would go up twice. */
-const upAlready = new WeakMap<File, Up>();
 /** A file that was sealed and is not up yet, and how far it got. In memory only, until it is up or the chat has another key. */
 const sealedAlready = new WeakMap<File, { place: string; sealed: SealedAttachment; upload: UploadInMemory }>();
 const intoAlbum = albumUploads();
@@ -70,11 +44,49 @@ const intoAlbum = albumUploads();
 /** The server can read its albums. A chat that is encrypted, or waits for it, gets nothing more into one. */
 const keepsNoAlbum = (now: E2eeRoomStatus | null) => Boolean(now?.enabled || now?.pendingDefault);
 
+/** Whose files these are, and for which room. */
+const placeOf = (channelId: string) => JSON.stringify([composerDraftRealm(), channelId]);
+
+/**
+ * The chat is encrypted by now, or waits for it: what these files have in an album comes out of it again, also when they look
+ * at another room meanwhile. The next try asks again for what is still there. What the server does not let them take out holds
+ * the message back once: with the next try it goes, and they hear which copy stays.
+ */
+async function outOfAlbums(files: File[], channelId: string, { signal, onEarlierCopyStays }: Pick<UploadOrchestratorContext, 'signal' | 'onEarlierCopyStays'> = {}): Promise<void> {
+	const room = placeOf(channelId);
+	let stays: string | undefined;
+	let left: [file: string, album: string] | undefined;
+	for (const file of files) {
+		let one = upAlready.get(file);
+		if (one?.room !== room) continue;
+		for (; one; one = one.before) for (const [album, lying] of one.albums) {
+			const out = await intoAlbum.takeOut(album, { fileUrl: one.upload.fileUrl, entry: lying.entry }, { isCurrent: () => placeOf(channelId) === room, signal }).catch((error) => {
+				console.error('[upload] the album still has files of this message', error);
+				throw new NoAlbumHereError(lying.name);
+			});
+			if (out) one.albums.delete(album);
+			else if (lying.told) left ??= [one.upload.fileName, lying.name];
+			else {
+				lying.told = true;
+				stays ??= lying.name;
+			}
+		}
+	}
+	if (stays !== undefined) throw new NoAlbumHereError(stays);
+	if (left) onEarlierCopyStays?.(...left);
+}
+
+/** The message with these files was not posted. If the chat is encrypted by now, or waits for it, nothing of them stays in an album the server can read. */
+export async function notPosted(files: File[], channelId: string): Promise<void> {
+	if (keepsNoAlbum(storedE2eeRoomStatus(channelId))) await outOfAlbums(files, channelId);
+}
+
 /** A new album for these files, or the one an earlier try with them has made. */
-async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: string, name: string, suggested: boolean, up: Up[]): Promise<NonNullable<Up['album']>> {
-	const me = getStoredDbUserId();
-	const find = async (wanted: Up['album']) => (await listMediaAlbums(token, scopeType, scopeId, 200))
-		.find((album) => wanted.id === undefined ? album.name === wanted.name && album.itemCount === 0 && album.createdBy === me : album.id === wanted.id);
+async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: string, name: string, suggested: boolean, up: Up[], signal?: AbortSignal): Promise<NonNullable<Up['album']>> {
+	// By the key of this window: the number the browser keeps belongs to whoever signed in last, in any of its windows.
+	const me = accountTokenSubject(token);
+	const find = async (wanted: Up['album']) => (await listMediaAlbums(token, scopeType, scopeId, 200, signal))
+		.find((album) => wanted.id === undefined ? album.name === wanted.name && album.itemCount === 0 && String(album.createdBy) === me : album.id === wanted.id);
 	const asked = up.find((one) => one.album?.name === name)?.album
 		// Nobody was shown that one: its answer got lost, or they had left the room. The suggested name follows the words,
 		// so it can be another one by now. A name that somebody typed means an album of that name.
@@ -161,48 +173,25 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 	let keyNow = 0;
 	const older = ({ upload }: Up) => (upload.attachmentEncryption?.epoch ?? 0) < keyNow;
 	const e2eeEligible = shouldAttemptE2eeForChannelType(channelType);
-	const roomNow = () => JSON.stringify([composerDraftRealm(), channelId]);
-	const room = roomNow();
-	const placeOut = get(photoPlaceOut);
-	const place = JSON.stringify([room, placeOut]);
+	const room = placeOf(channelId);
 	const progress = (filePct: number) => {
 		const overall = ((completedFiles + filePct / 100) / totalFiles) * 100;
 		onProgress(Math.round(overall), overall);
 	};
 
 	let emptied = false;
-	/**
-	 * The chat is encrypted by now, or waits for it: what these files have in an album comes out of it again, also when they look
-	 * at another room meanwhile. The next try asks again for what is still there. What the server does not let them take out holds
-	 * the message back once: with the next try it goes, and they hear which copy stays.
-	 */
-	const outOfAlbums = async () => {
+	/** Once for a press of send. */
+	const emptyAlbums = async () => {
 		if (emptied) return;
 		emptied = true;
-		let stays: string | undefined;
-		let left: [file: string, album: string] | undefined;
-		for (const file of files) {
-			let one = upAlready.get(file);
-			if (one?.room !== room) continue;
-			for (; one; one = one.before) for (const [album, lying] of one.albums) {
-				const out = await intoAlbum.takeOut(album, { fileUrl: one.upload.fileUrl, entry: lying.entry }, { isCurrent: () => roomNow() === room, signal: ctx.signal }).catch((error) => {
-					console.error('[upload] the album still has files of this message', error);
-					throw new NoAlbumHereError(lying.name);
-				});
-				if (out) one.albums.delete(album);
-				else if (lying.told) left ??= [one.upload.fileName, lying.name];
-				else {
-					lying.told = true;
-					stays ??= lying.name;
-				}
-			}
-		}
-		if (stays !== undefined) throw new NoAlbumHereError(stays);
-		if (left) ctx.onEarlierCopyStays?.(...left);
+		await outOfAlbums(files, channelId, ctx);
 	};
 
 	/** `refused`: the server did not take the readable file a moment ago, because this chat's files have to be encrypted. */
 	const bringUp = async (chosen: File, refused = false): Promise<Up> => {
+		// Asked for each file, in the same moment as `withoutPlace` asks: somebody can change it while the ones before are going up.
+		const placeOut = get(photoPlaceOut);
+		const place = JSON.stringify([room, placeOut]);
 		let up = upAlready.get(chosen);
 		if (up?.room !== room) up = undefined;
 		const before = up;
@@ -224,7 +213,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		// aborts rather than quietly uploading plaintext.
 		if (e2eeEligible) {
 			const encrypted = await untilAnswered(() => encryptAttachmentForChannel(channelId, file, begun?.sealed), nobodySaid, ctx.signal).catch(async (error) => {
-				if (keepsNoAlbum(storedE2eeRoomStatus(channelId))) await outOfAlbums();
+				if (keepsNoAlbum(storedE2eeRoomStatus(channelId))) await emptyAlbums();
 				throw new FileNotSealedError(error);
 			});
 			if (encrypted !== begun?.sealed) {
@@ -232,7 +221,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				begun = undefined;
 			}
 			if (encrypted) {
-				await outOfAlbums();
+				await emptyAlbums();
 				// Albums are server-side indexes containing attachment names/captions. Do
 				// not quietly punch a metadata hole through E2EE; encrypted albums can be a
 				// separate feature later. Said before the first byte goes up, not after the last.
@@ -313,7 +302,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 	const fillAlbum = async (): Promise<string> => {
 		assertCurrent();
 		// Sending can take longer than the sign-in it began with.
-		const made = targetAlbum ? null : await newAlbum(getAuthToken() ?? authToken, albumScopeType, albumScopeId, albumName.trim() || 'Upload', albumNameSuggested, up);
+		const made = targetAlbum ? null : await newAlbum(getAuthToken() ?? authToken, albumScopeType, albumScopeId, albumName.trim() || 'Upload', albumNameSuggested, up, ctx.signal);
 		const album = targetAlbum ?? { id: made.id, name: made.name };
 		if (made && ctx.onAlbumMade?.(album) === true) made.shown = true;
 		const wish = JSON.stringify([messageInput, markAsSpoiler]);
@@ -347,7 +336,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		? await fillAlbum().catch(async (error) => {
 			// Encryption began, or is waited for, since the last file went up: then the server takes nothing more into an album.
 			if (e2eeEligible && statusOf(error) === 403 && keepsNoAlbum(await getE2eeRoomStatus(channelId).catch(() => null))) {
-				await outOfAlbums();
+				await emptyAlbums();
 				throw new NoAlbumHereError();
 			}
 			throw error;

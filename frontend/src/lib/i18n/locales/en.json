@@ -2107,6 +2107,14 @@
         "title": "This server won’t take something in {file}",
         "text": "Until it does, what you change stays on this device and nobody else sees it. Undoing your last steps may help."
       },
+      "hour": {
+        "title": "You’ve written a great deal in the last hour",
+        "text": "Your newest changes wait on this device and go out by themselves in a while. You still see what the others write."
+      },
+      "full": {
+        "title": "This server has no room left",
+        "text": "Tell whoever runs it. Until there is room, your changes wait on this device. You still see what the others write."
+      },
       "protected": {
         "title": "You changed something in a protected range",
         "text": "Undo it, or ask the owner to remove the protection. Until then, what you change stays on this device and nobody else sees it."
@@ -5135,8 +5143,6 @@
     "delete_body": "It is removed for you, on all your devices, and what was in it does not come back. The other person keeps it until they delete it too. If they write again, it stays out of your list until you message them.",
     "delete_body_bot": "It is deleted for good, with everything in it: a bot keeps no copy. This cannot be undone.",
     "delete_confirm": "Delete conversation",
-    "delete_waits": "No connection right now. It is deleted as soon as there is one.",
-    "not_deleted": "The conversation with {name} was not deleted. {reason}",
     "delete_with": "Delete conversation with {name}",
     "leave_title": "Leave {name}",
     "call_failed_perm": "Could not start the call. Check microphone permissions.",
@@ -5169,7 +5175,9 @@
     "filter_all": "All",
     "filter_unread": "Unread",
     "filter_groups": "Groups",
-    "leave_group_gone": "You are no longer in this group."
+    "leave_group_gone": "You are no longer in this group.",
+    "delete_waits": "No connection right now. It is deleted as soon as there is one.",
+    "not_deleted": "The conversation with {name} was not deleted. {reason}"
   },
   "upop": {
     "handle_copied": "Handle copied.",
@@ -10471,7 +10479,9 @@
     "listen_only_speakers_label": "Who can speak when the room is listen-only",
     "listen_only_speakers_hint": "Used only while the room is listen-only, from the next time somebody joins. The owner can always speak.",
     "listen_only_owner_hint": "Only the owner can choose “Only the owner” or change away from it.",
-    "who_change_text_kept": "Name, description{extra}."
+    "who_change_text_kept": "Name, description{extra}.",
+    "live_ttl_unclear": "Write a time like 30s, 10m or 1h.",
+    "live_cap_unclear": "Write a whole number above 0."
   },
   "dmconv": {
     "group_message": "Group message",
@@ -12295,11 +12305,16 @@
     "title_too_long": "A title, address or tag can have at most 300 characters.",
     "too_many_tags": "A post can have at most 100 tags.",
     "body_too_long": "A page or post can have at most 200,000 characters. Divide it into several.",
+    "caption_too_long": "A caption, comment or description can have at most 20,000 characters.",
+    "link_too_long": "A link can have at most 4,000 characters. Upload the file itself instead.",
+    "settings_too_long": "Your settings take up too much room. Remove a layout or a theme of your own.",
     "too_much_written": "You have written or drawn a great deal in the last hour. Wait a while, then save again.",
     "too_many_reviews": "This room already has marks on 1,000 drawings. It can’t keep more.",
+    "notes_full": "Your shared notes take up 10 MB. Delete some of them first.",
     "file_name_too_long": "A file name can have at most 255 characters. Give the file a shorter one, then send it again.",
     "too_many_uploads": "You have 1,000 unfinished uploads. Finish some of them, or wait: each is cleared a day after its last bytes.",
-    "server_full": "This server has no room left for this. Tell whoever runs it."
+    "server_full": "This server has no room left for this. Tell whoever runs it.",
+    "room_keeps_now": "This room keeps its messages now. Send it again if it may be kept."
   },
   "lore_ref": {
     "open": "Open {path} in Project files"

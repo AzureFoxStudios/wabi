@@ -653,6 +653,25 @@ test('nothing said in a live room is ever written down, with a connection or wit
 	} finally { ROOMS.pop(); }
 });
 
+test('said in a live room, and the room keeps its messages by the time it gets there: it stays with the reason. Once more it goes as an ordinary message, and waits like one', async () => {
+	ROOMS.push({ id: 'campfire', type: 'text', name: 'campfire', autoDeleteAfter: 'live' });
+	try {
+		const line = await openPage();
+		await sendMessage('campfire', 'pass the salt');
+		const [live] = line.all('message');
+		line.receive('channel-updated', { channelId: 'campfire', autoDeleteAfter: null });
+		line.receive('message-error', refused(live, { code: 'room_keeps_now', error: 'The English of the server.' }));
+		await settle();
+		expect(rows('campfire')).toMatchObject([{ text: 'pass the salt', deliveryState: 'failed', deliveryError: sendRefusalText({ code: 'room_keeps_now' }) }]);
+		unsentActs('campfire', rows('campfire')[0])!.tryAgain!();
+		await moment();
+		const again = line.all('message')[1];
+		expect(live).toEqual({ ...again, clientMessageId: live.clientMessageId, live: true });
+		expect('live' in again).toBe(false);
+		expect(waiting().map(({ payload }) => payload)).toEqual([again]);
+	} finally { ROOMS.pop(); }
+});
+
 test('no file goes into a live room, also when it went up before the room was set to Live. A GIF lies somewhere else', async () => {
 	ROOMS.push({ id: 'campfire', type: 'text', name: 'campfire', autoDeleteAfter: 'live' });
 	try {

@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 import { addMessages } from 'svelte-i18n';
-import { RoomNotReachedError } from '$lib/channelMembership';
+import { RoomNotReachedError, RoomRefusedError } from '$lib/channelMembership';
 import { setConfirmMount, type ConfirmDialogProps } from '$lib/confirm';
 import { GroupOperationError } from '$lib/groupOperation';
 import { initI18n } from '$lib/i18n';
@@ -93,7 +93,7 @@ test('a group that was not asked, or not by somebody signed in: nothing was chan
 test('somebody who is out of the group already reads that, and it closes here', async () => {
 	say(true);
 	answer = new GroupOperationError('UNAVAILABLE', 'You no longer have access to this group');
-	door = new Error('Conversation membership required');
+	door = new RoomRefusedError('Conversation membership required', 403);
 	await leaveConversation(club);
 	expect(toasts.snapshot().current?.message).toBe('You are no longer in this group.');
 	expect(sent).toEqual(['leave club', 'ask club', 'close club home', 'unpin club']);
@@ -104,14 +104,14 @@ test('the server had trouble of its own and says the same: whoever is still in t
 	answer = new GroupOperationError('UNAVAILABLE', 'You no longer have access to this group');
 	await leaveConversation(club);
 	expect(toasts.snapshot().current?.message).toBe('Could not leave the group. You are still a member.');
-	// Nobody could say.
-	for (const why of [new RoomNotReachedError('Internal server error'), new TypeError('Failed to fetch')]) {
+	// Nobody could say: no answer, something else than an answer, or a no to the sign-in.
+	for (const why of [new RoomNotReachedError('Internal server error'), new TypeError('Failed to fetch'), new Error('Server did not confirm channel membership'), new RoomRefusedError('Authentication required', 401)]) {
 		toasts.clear();
 		door = why;
 		await leaveConversation(club);
 		expect(toasts.snapshot().current?.message).toBe(en.member_ai.unsure);
 	}
-	expect(sent).toEqual(['leave club', 'ask club', 'leave club', 'ask club', 'leave club', 'ask club']);
+	expect(sent).toEqual(Array.from({ length: 5 }, () => ['leave club', 'ask club']).flat());
 });
 
 test('without a connection, on a device that can keep nothing for later, it stays and says that nothing was changed', async () => {

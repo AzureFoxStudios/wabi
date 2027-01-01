@@ -4,6 +4,10 @@ import { API_TIMEOUT_MS, RequestTimeoutError, type RequestWithTimeout } from './
 export class RoomNotReachedError extends Error {
 	constructor(message: string) { super(message); this.name = 'RoomNotReachedError'; }
 }
+/** The server itself said no, and why. */
+export class RoomRefusedError extends Error {
+	constructor(message: string, readonly status: number) { super(message); this.name = 'RoomRefusedError'; }
+}
 /** No answer came. Anything else is an answer, and asking again brings the same one. */
 export const lineFailed = (error: unknown): boolean => error instanceof RequestTimeoutError || error instanceof RoomNotReachedError || error instanceof TypeError;
 /** A no comes with 401, 403 or 404. 408 is a request that took too long to get there, and from 500 up it is the trouble of the server or of something in front of it. */
@@ -65,7 +69,9 @@ export function createChannelMembership(deps: {
 				const words = body?.error || `Cannot open channel (${response.status})`;
 				// A server that ends a sign-in takes the token away here. With the token still there, only its renewal got lost.
 				const renewalLost = response.status === 401 && Boolean(deps.token());
-				throw renewalLost || hadTrouble(response.status) ? new RoomNotReachedError(words) : new Error(words);
+				if (renewalLost || hadTrouble(response.status)) throw new RoomNotReachedError(words);
+				// Without words of its own it is something in front of the server that says no.
+				throw body?.error ? new RoomRefusedError(words, response.status) : new Error(words);
 			}
 			if (body?.joined !== true || body?.channelId !== channelId) {
 				throw new Error('Server did not confirm channel membership');

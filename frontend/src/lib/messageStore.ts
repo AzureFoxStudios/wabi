@@ -229,8 +229,15 @@ export function markChannelAsRead(channelId: string, options: { keepDivider?: bo
 	getSocket()?.emit('mark-channel-as-read', { channelId });
 }
 
-/** A room that is gone for this person counts no more. */
-export function _forgetUnread(channelId: string): void {
+/** A room that is gone for this person counts no more, and a chat that gets its id later begins without its "new" divider. Without a room: all of them. */
+export function _forgetUnread(channelId?: string): void {
+	if (channelId === undefined) {
+		channelUnreadCounts.set({});
+		channelFirstUnread.set({});
+		unreadCount.set(0);
+		return;
+	}
+	forgetFirstUnread(channelId);
 	const { [channelId]: gone, ...rest } = get(channelUnreadCounts);
 	if (gone === undefined) return;
 	channelUnreadCounts.set(rest);
@@ -402,7 +409,9 @@ export async function sendMessage(
 			timestamp: _ts, deliveryState: _state, ...sent } = optimisticMessage;
 		rememberE2eeRead(optimisticMessage, wireText, sent);
 	}
-	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
+	// Whoever wrote it was told that nothing is kept here. A room that keeps its messages by now does not take it.
+	const live = notLater === 'live_offline';
+	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId, ...(live ? { live } : {}) };
 	addOwnRow(channelId, optimisticMessage);
 
 	if (later && (!online || behind)) {
@@ -446,7 +455,7 @@ export async function sendMessage(
 	try { sock!.emit('message', payload); } catch { left = false; }
 	// Written down while it is on its way, never before: a slow disk must not hold a message up.
 	const sentTo = serverKnowsRepeats(sock!) || undefined;
-	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk', group, notLater === 'live_offline') : undefined;
+	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk', group, live) : undefined;
 	noted?.catch((error) => console.warn('[queue] Could not keep what is being sent', error));
 	if (left) return { ok: true, clientMessageId };
 	messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });

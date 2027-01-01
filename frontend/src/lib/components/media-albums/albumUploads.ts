@@ -1,6 +1,8 @@
+import { get } from 'svelte/store';
 import { addMediaAlbumItem, deleteMediaAlbumItem, listMediaAlbumItems, setMediaAlbumItemSpoiler, setMediaAlbumItemWords, type MediaAlbumItem } from '$lib/api';
 import { getAuthToken } from '$lib/authSession';
 import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+import { photoPlaceOut } from '$lib/privacy/photoPlace';
 import { uploadAlbumFile, type UploadedAlbumFile } from './mediaAlbumUpload';
 
 /** The status a failed request ended with; undefined when no answer came. */
@@ -16,6 +18,8 @@ export interface Arrived {
 	upload: UploadedAlbumFile;
 	/** The album that was asked to take it in. Its answer can get lost after it did. */
 	askedIn: number | null;
+	/** Whether photos lost their place when it went up. */
+	placeOut?: boolean;
 }
 
 export interface AlbumEntryWish {
@@ -54,7 +58,14 @@ export function albumUploads() {
 
 	async function put(channelId: string, albumId: number, file: File, wish: AlbumEntryWish = {}): Promise<MediaAlbumItem> {
 		const isCurrent = wish.isCurrent ?? (() => true), until = leaving;
-		const there: Arrived = wish.arrived ?? arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent, leaving.signal), askedIn: null };
+		const before = wish.arrived ? undefined : arrived.get(file);
+		// Photos lose their place from now on, or keep it: it goes up once more, and the copy of before comes out of its album first.
+		if (before && before.placeOut !== get(photoPlaceOut)) {
+			if (before.askedIn !== null) await takeOut(before.askedIn, before.upload, wish);
+			arrived.delete(file);
+		}
+		const placeOut = get(photoPlaceOut);
+		const there: Arrived = wish.arrived ?? arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent, leaving.signal), askedIn: null, placeOut };
 		arrived.set(file, there);
 		// Sending can take longer than a sign-in lasts.
 		const token = getAuthToken();
@@ -62,13 +73,13 @@ export function albumUploads() {
 		const address = plainUploadUrl(there.upload.fileUrl);
 		const entryIn = (album: number) => orStop(entryOf(token, album, address, wish), until);
 		if (there.askedIn !== null) {
-			const before = await entryIn(there.askedIn).catch((error) => {
+			const lying = await entryIn(there.askedIn).catch((error) => {
 				if (statusOf(error) === 404) return undefined; // that album is gone, and what was in it too
 				throw error;
 			});
-			if (before) {
+			if (lying) {
 				// The cover first: it must not wait for the words.
-				const entry = await done(file, before, token, wish, entryIn);
+				const entry = await done(file, lying, token, wish, entryIn);
 				if (wish.caption === undefined || wish.caption.trim() === (entry.caption ?? '').trim() || !isCurrent()) return entry;
 				// It went in with the caption of the first try.
 				return setMediaAlbumItemWords(token, entry.albumId, entry.id, { name: entry.attachmentName, caption: wish.caption.trim() || null }, wish).catch((error) => {

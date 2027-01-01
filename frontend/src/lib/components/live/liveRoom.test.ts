@@ -52,8 +52,9 @@ describe('a room set to Live', () => {
 		expect(composerRetention(undefined, middle, 'tonight', { room: { autoDeleteAfter: 'live' } })).toBe('live');
 		expect(composerRetention(undefined, null, 'tonight', { room: { autoDeleteAfter: 'live' } })).toBe('live');
 		expect(composerRetention(undefined, null, 'hall', { room: { autoDeleteAfter: null } })).toBe('forever');
-		// What the masthead knows of this very room counts first, and nobody guesses.
-		expect(composerRetention(undefined, middle, 'hall', { room: { autoDeleteAfter: '7d' } })).toBe('24h');
+		// The row hears of a change at once. An older server leaves it empty: then the masthead knows, and nobody guesses.
+		expect(composerRetention(undefined, middle, 'hall', { room: { autoDeleteAfter: '7d' } })).toBe('7d');
+		expect(composerRetention(undefined, middle, 'hall', { room: {} })).toBe('24h');
 		expect(composerRetention(undefined, null, 'hall', { room: {} })).toBeNull();
 		expect(composerRetention(undefined, null, 'dm-1', { mastheadSaysIt: true, room: { autoDeleteAfter: '7d' } })).toBeNull();
 	});
