@@ -8137,6 +8137,8 @@
     "create": "Crear invitación",
     "copy": "Copiar invitación",
     "copied": "Copiada",
+    "small": "Para un modelo pequeño que funciona en un ordenador de casa",
+    "small_hint": "La IA recibe entonces una lista corta de herramientas sencillas, con nombres en vez de números. Los modelos pequeños se pierden en la larga.",
     "safe": "Puedes enviarla: no contiene ninguna contraseña.",
     "invite_allow": "Se abrirá tu navegador. Pulsa Permitir.",
     "connected": "Conectada por:",

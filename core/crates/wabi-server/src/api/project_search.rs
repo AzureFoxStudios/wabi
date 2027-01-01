@@ -72,6 +72,10 @@ pub(super) struct Asked {
     /// For a connection that was given a Project's cards and wiki only.
     #[serde(skip)]
     pub(super) without_talk: bool,
+    /// One of the words is enough; the rows then say how many they have. For a small model,
+    /// which asks with words of its own.
+    #[serde(skip)]
+    any_word: bool,
 }
 
 impl Asked {
@@ -84,6 +88,7 @@ impl Asked {
             until_micros: args["untilMicros"].as_i64(),
             everywhere: false,
             without_talk,
+            any_word: args[super::ai_workflow::ANY_WORD] == true,
         })
     }
 
@@ -120,6 +125,11 @@ struct Hit {
     at_micros: i64,
     #[serde(skip)]
     in_title: bool,
+    /// One bit for each word that was found here, and how many those are where that says something.
+    #[serde(skip)]
+    words: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    words_found: Option<u32>,
 }
 
 struct Hunt<'a> {
@@ -145,14 +155,16 @@ impl Hunt<'_> {
         self.asked.since_micros.is_none_or(|since| at >= since) && self.asked.until_micros.is_none_or(|until| at <= until)
     }
 
-    /// Every word has to be somewhere in the title or the texts.
+    /// Every word has to be somewhere in the title or the texts, unless one of them will do.
     fn look(&mut self, room: &Channel, row: Row, texts: &[&str]) -> Option<&mut Hit> {
         if !self.asked.wants(row.kind) || !self.in_time(row.at) {
             return None;
         }
         let title = row.title.to_lowercase();
         let lower: Vec<String> = texts.iter().map(|text| text.to_lowercase()).collect();
-        if !self.words.iter().all(|word| title.contains(word) || lower.iter().any(|text| text.contains(word))) {
+        let here = self.words.iter().enumerate().filter(|(_, word)| title.contains(*word) || lower.iter().any(|text| text.contains(*word))).fold(0u16, |here, (at, _)| here | 1 << at);
+        let found = here.count_ones();
+        if found == 0 || (!self.asked.any_word && found < self.words.len() as u32) {
             return None;
         }
         let shown = lower.iter().position(|text| self.words.iter().any(|word| text.contains(word))).or_else(|| texts.iter().position(|text| !text.trim().is_empty()));
@@ -169,6 +181,8 @@ impl Hunt<'_> {
             author_user_id: row.author,
             at_micros: row.at,
             in_title: self.words.iter().all(|word| title.contains(word)),
+            words: here,
+            words_found: self.asked.any_word.then_some(found),
         });
         self.hits.last_mut()
     }
@@ -266,17 +280,23 @@ async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here:
     if let Some(here) = here.filter(|here| !still.contains(here)) {
         opens(state, auth, member, here).await?;
     }
-    let Hunt { mut hits, messages_left, stopped_early, .. } = hunt;
+    let Hunt { words, mut hits, messages_left, stopped_early, .. } = hunt;
     hits.retain(|hit| still.contains(hit.room_id.as_str()));
-    hits.sort_by(|a, b| b.in_title.cmp(&a.in_title).then(b.at_micros.cmp(&a.at_micros)).then_with(|| a.id.cmp(&b.id)));
+    let anywhere = hits.iter().fold(0, |all, hit| all | hit.words);
+    let nowhere: Vec<_> = words.iter().enumerate().filter(|(at, _)| anywhere & (1 << at) == 0).map(|(_, word)| word).collect();
+    hits.sort_by(|a, b| b.words_found.cmp(&a.words_found).then(b.in_title.cmp(&a.in_title)).then(b.at_micros.cmp(&a.at_micros)).then_with(|| a.id.cmp(&b.id)));
     let total = hits.len();
     hits.truncate(MOST_ROWS);
     if auth.is_guest {
         crate::socketio::name_authors_for_guest(state, auth.user_id, hits.iter().filter_map(|hit| hit.author_user_id.map(|id| id as i64))).await;
     }
-    Ok(json!({
+    let mut out = json!({
         "items": hits, "total": total, "roomsSearched": still.len(), "messagesRead": MOST_MESSAGES - messages_left, "olderMessagesNotRead": stopped_early,
-    }))
+    });
+    if asked.any_word {
+        out["foundNowhere"] = json!(nowhere);
+    }
+    Ok(out)
 }
 
 async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut Hunt<'_>) -> Result<()> {

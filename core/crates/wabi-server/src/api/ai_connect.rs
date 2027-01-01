@@ -11,7 +11,7 @@
 //! and only two kinds of return exist: a program on that person's own
 //! computer, or one of the fixed `WEB_RETURNS`.
 
-use super::{ai_list::{end, give_rights, holder, wake_up, Holder, Rights, Which}, ai_tools, member_ai_connect::{asked_elsewhere, confirm, standing, Standing}};
+use super::{ai_list::{end, give_rights, holder, wake_up, Holder, Rights, Which}, ai_short, ai_tools, member_ai_connect::{asked_elsewhere, confirm, standing, Standing}};
 use crate::{
     ai_connections::{now, AiApp, AiConnections, Approval, Connection, Reach, Session, Tokens, ACCESS_SECONDS},
     auth_extractor::{ensure_human_principal, AuthUser, STEPUP_HEADER},
@@ -20,7 +20,7 @@ use crate::{
     state::AppState,
 };
 use axum::{
-    extract::{DefaultBodyLimit, Form, Path, State},
+    extract::{DefaultBodyLimit, Form, Path, RawQuery, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -37,6 +37,11 @@ use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 /// The scope names an app asks for and is told about. They say what the sign-in
 /// covers; what decides is the connection the address belongs to. The helper in
 /// `helpers/wabi-project` uses the same two pairs.
+/// The address an app names while it signs in. What stands behind a `?` only says which list of tools it wants (`ai_short`).
+fn names_this(resource: &str, connection: &Connection) -> bool {
+    resource.split('?').next() == Some(connection.issuer().as_str())
+}
+
 fn scope(connection: &Connection) -> &'static str {
     match connection.reach {
         Reach::Project(_) => "project:read project:write",
@@ -474,7 +479,7 @@ async fn check(state: &AppState, auth: &AuthUser, id: &str, request: &SignIn) ->
         || request.code_challenge_method != "S256"
         || !challenge_ok
         || request.state.len() > 2048
-        || request.resource.as_ref().is_some_and(|r| *r != connection.issuer())
+        || request.resource.as_ref().is_some_and(|resource| !names_this(resource, &connection))
     {
         return Err(stale());
     }
@@ -738,7 +743,7 @@ pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<Str
     let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let field = |name: &str| form.get(name).map(String::as_str).unwrap_or("");
     let refused = || oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "Sign in again");
-    if form.get("resource").is_some_and(|r| *r != connection.issuer()) {
+    if form.get("resource").is_some_and(|resource| !names_this(resource, &connection)) {
         return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_target", "Wrong connection"));
     }
     match field("grant_type") {
@@ -804,7 +809,7 @@ pub(crate) async fn revoke(State(state): State<Arc<AppState>>, Path(id): Path<St
     Ok(Json(json!({})).into_response())
 }
 
-pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Result<Response> {
+pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<String>, RawQuery(query): RawQuery, headers: HeaderMap, body: axum::body::Bytes) -> Result<Response> {
     state.member_ais.refresh();
     let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
@@ -845,7 +850,8 @@ pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<Strin
         iat: 0,
         is_bot: true,
     };
-    Ok(match ai_tools::answer(state, bot, member, &connection, message).await {
+    let short = ai_short::wanted(query.as_deref(), &connection);
+    Ok(match ai_tools::answer(state, bot, member, &connection, message, short).await {
         Some(reply) => Json(reply).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     })

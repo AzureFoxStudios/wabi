@@ -6,7 +6,7 @@
 	 */
 	import { tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
-	import { aiAppName, reachableFromTheWeb, serverSetupLine, setupLine } from '$lib/aiConnections';
+	import { aiAppName, forSmallModel, reachableFromTheWeb, serverSetupLine, setupLine } from '$lib/aiConnections';
 	import { renameAi, type Ai } from '$lib/aiList';
 	import { isMore, loadBotRooms, saveBotRooms, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason } from '$lib/botRoomAccess';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoomChoices } from '$lib/botRoomList';
@@ -50,9 +50,12 @@
 	/** The pause this owner sets and lifts: the keeper's one for their own AI. */
 	const paused = $derived(keeper ? (keeper.id === me ? keeper.pausedByKeeper : keeper.pausedByOwner) : false);
 	const connection = $derived(ai.kind === 'server' || ai.kind === 'project' ? ai.connections[0] ?? null : null);
+	/** The invite is for an app with a small model in it. An AI of one Project has a list of its own. */
+	let small = $state(false);
+	const canBeSmall = $derived(connection?.app === 'other' && !ai.project);
 	const invite = $derived.by(() => {
 		if (!connection) return '';
-		const { app, url } = connection;
+		const { app } = connection, url = small && canBeSmall ? forSmallModel(connection.url) : connection.url;
 		const [words, line] = ai.project
 			? [$_(`pai.invite_${app}`, { values: { project: ai.project.name } }), setupLine(app, ai.project.name, url)]
 			: [$_(`server_ai.invite_${app}`), serverSetupLine(app, url, ai.name)];
@@ -135,6 +138,10 @@
 {#snippet address()}
 	{#if connection}
 		{#if (connection.app === 'claude' || connection.app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p class="sc-note is-warning">{$_('pai.private_address', { values: { app: aiAppName(connection.app) } })}</p>{/if}
+		{#if canBeSmall}
+			<label class="small"><input type="checkbox" class="w-check" bind:checked={small} aria-describedby="{uid}-small" />{$_('pai.small')}</label>
+			<p id="{uid}-small" class="small-hint">{$_('pai.small_hint')}</p>
+		{/if}
 		<pre>{invite}</pre>
 		<div class="line"><button type="button" class="w-btn" class:w-btn--primary={!ai.people.length} onclick={() => void copy(invite)}>{copied === invite ? $_('pai.copied') : $_('pai.copy')}</button><span>{$_('pai.safe')}</span></div>
 	{/if}
@@ -209,6 +216,8 @@
 	.line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 	.line .w-field { flex: 0 1 18rem; min-width: 0; }
 	.save { margin-top: 6px; }
+	.small { display: flex; align-items: flex-start; gap: 10px; width: fit-content; max-width: 100%; color: var(--w-text); font: var(--w-t-small); cursor: pointer; }
+	.small-hint { padding-inline-start: 28px; }
 	.news { outline: none; }
 	.news:not(:has(p)) { display: none; }
 	.problem, .problem :is(p, li) { color: var(--w-danger); }
@@ -222,7 +231,8 @@
 	pre { margin: 0; padding: 12px 14px; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-md); background: var(--w-sink); color: var(--w-text); font: var(--w-t-small); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 	@media (max-width: 640px) {
 		.settings { padding: 14px 12px 16px; }
-		.line > button { min-height: 44px; }
+		.line > button, .small { min-height: 44px; }
+		.small { align-items: center; }
 		.line .w-field { flex: 1 1 100%; }
 		summary { padding: 12px 0; }
 	}

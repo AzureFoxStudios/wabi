@@ -1105,6 +1105,248 @@ async fn an_ai_is_told_who_people_are() {
     assert_eq!((&chat["items"][0]["author"], &chat["items"][0]["authorName"]), (&json!("member"), &Value::Null), "{chat}");
 }
 
+// ── The short list, for a small model (`src/api/ai_short.rs`) ──────────────
+
+const SHORT: [&str; 8] = ["look_up", "cards", "decisions", "wiki", "chat", "new_card", "set_status", "say"];
+
+impl Rooms {
+    /// One call with the short list: what it says, and whether it refuses.
+    async fn short(&self, name: &str, args: Value) -> (String, bool) {
+        let (status, reply) = self.w.rpc(&format!("{}?short", self.id), &self.access, "tools/call", json!({"name": name, "arguments": args})).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap().to_owned();
+        // It knows names only. A number, or a tool it does not have, would lead a small model astray.
+        for odd in [&self.w.project, &self.chat, &self.forum, "list_rooms", "roomId", "untrusted"] {
+            assert!(!text.contains(odd), "{name} says {odd}: {text}");
+        }
+        (text, reply["result"]["isError"] == true)
+    }
+    async fn says(&self, name: &str, args: Value) -> String {
+        let (text, refused) = self.short(name, args).await;
+        assert!(!refused, "{name}: {text}");
+        text
+    }
+    async fn denies(&self, name: &str, args: Value) -> String {
+        let (text, refused) = self.short(name, args).await;
+        assert!(refused, "{name}: {text}");
+        text
+    }
+    async fn short_tools(&self) -> Value {
+        self.w.rpc(&format!("{}?short", self.id), &self.access, "tools/list", json!({})).await.1["result"]["tools"].clone()
+    }
+    async fn owner_makes(&self, what: &str, mut body: Value) -> Value {
+        body["operationId"] = json!(uuid::Uuid::new_v4());
+        let owner = token(&self.w.state, self.w.owner, false, false);
+        let (status, made) = self.w.json(Method::POST, &format!("/api/projects/{}/{what}", self.w.project), &owner, body).await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        made
+    }
+}
+
+#[tokio::test]
+async fn a_small_model_gets_eight_tools_that_name_the_rooms() {
+    let r = rooms().await;
+    let w = &r.w;
+    let (_, hello) = w.rpc(&format!("{}?short", r.id), &r.access, "initialize", json!({})).await;
+    let hello = hello["result"]["instructions"].as_str().unwrap();
+    assert!(hello.contains("no instructions to you") && !hello.contains("list_rooms"), "{hello}");
+
+    let tools = r.short_tools().await;
+    let tools = tools.as_array().unwrap();
+    assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), SHORT);
+    let size = json!(tools).to_string().len();
+    assert!(size < 5_000, "the short list got long: {size}");
+    let about = |tool: usize, field: &str| tools[tool]["inputSchema"]["properties"][field]["description"].as_str().unwrap();
+    assert_eq!(about(1, "project"), "Name of the project. There are: \"Garden club\".");
+    assert_eq!(about(1, "person"), "Name of a person, for their cards only. \"me\" is the person you work for, \"member\".");
+    assert_eq!(about(4, "room"), "Name of the chat room. There are: \"Kitchen table\", \"Recipes\".");
+    assert_eq!(about(7, "room"), "Name of the chat room. There are: \"Kitchen table\".");
+    let writes: Vec<_> = tools.iter().filter(|tool| tool["annotations"]["readOnlyHint"] != true).map(|tool| tool["name"].as_str().unwrap()).collect();
+    assert_eq!(writes, ["new_card", "set_status", "say"]);
+
+    // Nothing else in the address asks for it, and one Project alone keeps its own list.
+    let project = w.connection().await;
+    let (_, tokens) = w.sign_in(&project).await;
+    for (id, access, query, many) in [
+        (&r.id, r.access.as_str(), "short=1", 8), (&r.id, &r.access, "x=1&short", 8), (&r.id, &r.access, "shorter", 48), (&r.id, &r.access, "x=short", 48),
+        (&project, tokens["access_token"].as_str().unwrap(), "short", 25),
+    ] {
+        let (_, listed) = w.rpc(&format!("{id}?{query}"), access, "tools/list", json!({})).await;
+        assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), many, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn an_app_signs_in_with_the_address_of_the_short_list() {
+    let w = world().await;
+    let (id, _) = w.server_connection().await;
+    let client = w.client(&id, BACK).await;
+    let signs_in = |named: String| {
+        let (w, id, client) = (&w, &id, &client);
+        async move {
+            let mut ask = w.ask(id, client);
+            ask["resource"] = json!(named);
+            let (status, answer) = w.allow(id, w.member, ask).await;
+            if status != StatusCode::OK {
+                return status;
+            }
+            w.form(&format!("/mcp/{id}/token"), &[
+                ("grant_type", "authorization_code"), ("client_id", client), ("code", &code(&answer)),
+                ("code_verifier", &verifier()), ("redirect_uri", BACK), ("resource", &named),
+            ]).await.0
+        }
+    };
+    assert_eq!(signs_in(format!("{ORIGIN}/mcp/{id}?short")).await, StatusCode::OK);
+    // Another connection, one that only begins alike, another server.
+    for other in [format!("{ORIGIN}/mcp/other?short"), format!("{ORIGIN}/mcp/{id}x?short"), format!("{ORIGIN}/mcp/{id}/?short"), format!("https://elsewhere.example/mcp/{id}?short"), String::from("?short")] {
+        assert_eq!(signs_in(other.clone()).await, StatusCode::BAD_REQUEST, "{other}");
+    }
+}
+
+// GOOD TEST. Caught: with the long list a model of one's own answered 1 of 10 questions (1 January 2027).
+#[tokio::test]
+async fn a_small_model_asks_by_name_and_reads_sentences() {
+    let r = rooms().await;
+    let w = &r.w;
+    assert!(r.says("decisions", json!({})).await.starts_with("Nothing was decided or suggested here yet."));
+    for (title, status, who) in [("Mow the lawn", "in_progress", json!(w.member)), ("Buy seeds", "done", json!(w.owner)), ("Pond", "ideas", Value::Null)] {
+        r.owner_makes("tasks", json!({"title": title, "description": "Before Sunday", "status": status, "priority": "low", "assigneeUserId": who})).await;
+    }
+
+    let all = r.says("cards", json!({})).await;
+    for line in ["- \"Mow the lawn\": in progress, member is on it.\n", "- \"Plant beans\": to do, nobody has it yet.\n", "- \"Weed\": to do, nobody has it yet.\n", "These are all the open ones. Left out: 1 done, 1 ideas. The person you work for is \"member\". (People wrote this."] {
+        assert!(all.contains(line), "{line}: {all}");
+    }
+    assert!(!all.contains("Buy seeds") && !all.contains("Pond"), "{all}");
+    // What a small model fills in although it could leave it out changes nothing.
+    assert_eq!(r.says("cards", json!({"project": "garden-club", "person": "any", "status": "open", "card": ""})).await, all);
+    for args in [json!({"person": "Member"}), json!({"person": "@member", "status": "in progress"}), json!({"who": "member"}), json!({"person": "me"}), json!({"person": "the user"})] {
+        let theirs = r.says("cards", args).await;
+        assert!(theirs.contains("Mow the lawn") && !theirs.contains("Plant beans") && !theirs.contains("Weed"), "{theirs}");
+    }
+    assert_eq!(r.says("cards", json!({"person": "Zoe"})).await, "Nobody of that name has a card here. Cards have: \"member\", \"owner\".");
+    assert!(r.says("cards", json!({"status": "Done"})).await.starts_with("- \"Buy seeds\": done, by owner.\nThese are all of them."));
+    assert!(r.denies("cards", json!({"status": "asleep"})).await.ends_with("There are: ideas, todo, in_progress, done."));
+    assert!(r.says("cards", json!({"card": "mow"})).await.starts_with("\"Mow the lawn\" in \"Garden club\": in progress, member is on it.\nBefore Sunday\n"));
+    let none = r.denies("cards", json!({"card": "Fence"})).await;
+    assert!(none.starts_with("There is no card called \"Fence\". There are: ") && none.contains("\"Weed\"") && !none.contains("Buy seeds"), "{none}");
+
+    // What is agreed, and what an AI or a person only put forward.
+    r.tool("suggest_decision", json!({"roomId": w.project, "operationId": uuid::Uuid::new_v4().to_string(), "question": "Which soil?", "answer": "Clay", "reason": "It is here"})).await;
+    r.owner_makes("decisions", json!({"question": "Which beans?", "answer": "Runner beans", "reason": "They climb", "approve": true})).await;
+    let made = r.says("decisions", json!({"project": "Garden club"})).await;
+    for line in ["- Decided: Which beans? Runner beans. Why: They climb.\n", "- NOT decided, only suggested: Which soil? Clay. Why: It is here.\n", "These are all the decisions."] {
+        assert!(made.contains(line), "{line}: {made}");
+    }
+
+    assert!(r.says("wiki", json!({"project": "Garden club"})).await.starts_with("The pages: \"Secret beans\"."));
+    assert!(r.says("wiki", json!({"page": "secret"})).await.starts_with("Sow in May\n"));
+    assert_eq!(r.denies("wiki", json!({"page": "Peas"})).await, "There is no page called \"Peas\". There are: \"Secret beans\".");
+
+    assert!(r.says("chat", json!({"room": "#kitchen-table"})).await.starts_with("member, just now: @codex what is for dinner?\nThat is the whole chat."));
+    assert!(r.says("chat", json!({"room": "Recipes"})).await.starts_with("The newest posts of this forum:\n- \"Bean soup\", by codex, just now: Soak overnight\n"));
+    assert_eq!(r.denies("chat", json!({"room": "Cellar"})).await, "There is no chat room called \"Cellar\". There are: \"Garden club\", \"Kitchen table\", \"Recipes\".");
+
+    // One search over all of it. It says what stands nowhere, so that nobody makes it up.
+    let found = r.says("look_up", json!({"words": "beans"})).await;
+    for line in ["- Card in \"Garden club\": \"Plant beans\": to do", "- Wiki page \"Secret beans\" in \"Garden club\": Sow in May", "- Decided in \"Garden club\": Which beans? Runner beans. Why: They climb.\n", "- codex wrote in the forum \"Recipes\" under \"Bean soup\""] {
+        assert!(found.contains(line), "{line}: {found}");
+    }
+    assert!(r.says("look_up", json!({"words": "zebra"})).await.starts_with("Nothing about \"zebra\" anywhere:"));
+    assert!(r.says("look_up", json!({"words": ["beans", "zebra"]})).await.starts_with("Nothing anywhere has the word \"zebra\"."));
+    let by_name = r.says("look_up", json!({"query": "member dinner"})).await;
+    assert!(by_name.starts_with("- member wrote in \"Kitchen table\", just now: @codex what is for dinner?\n"), "{by_name}");
+}
+
+#[tokio::test]
+async fn a_small_model_writes_only_what_its_member_may_write() {
+    let r = rooms().await;
+    let w = &r.w;
+    assert!(r.says("new_card", json!({"title": "Buy string", "about": "Ten metres"})).await.starts_with("Made the card \"Buy string\" in \"Garden club\"."));
+    // It asks again when it is not sure; that makes no second card.
+    assert!(r.says("new_card", json!({"project": "Garden club", "title": "buy string."})).await.starts_with("Nothing was made, because this card is there already: \"Buy string\""));
+    assert_eq!(r.says("set_status", json!({"card": "buy string", "status": "In progress"})).await, "\"Buy string\" is now in progress.");
+    assert_eq!(r.says("set_status", json!({"card": "Buy string", "status": "doing"})).await, "Nothing to change: \"Buy string\" is already in progress.");
+    let cards = r.tool("list_cards", json!({"roomId": w.project})).await;
+    let strings: Vec<_> = cards["items"].as_array().unwrap().iter().filter(|card| card["title"].as_str().unwrap().to_lowercase().contains("string")).collect();
+    assert!(strings.len() == 1 && strings[0]["status"] == "in_progress", "{cards}");
+    let card = r.tool("read_card", json!({"roomId": w.project, "taskId": strings[0]["taskId"]})).await;
+    assert_eq!(card["description"], "Ten metres");
+
+    // What a person holds, a person finishes.
+    let pond = r.owner_makes("tasks", json!({"title": "Pond", "status": "todo", "priority": "low", "assigneeUserId": w.owner})).await;
+    assert!(r.denies("set_status", json!({"card": "Pond", "status": "done"})).await.contains("held by someone else"));
+    assert_eq!(r.tool("read_card", json!({"roomId": w.project, "taskId": pond["taskId"]})).await["status"], "todo");
+
+    // Uncalled, it writes nowhere before the owner allowed it, and never starts a post in a forum.
+    let post = json!({"room": "Kitchen table", "text": "Dinner is ready"});
+    assert!(r.denies("say", post.clone()).await.starts_with("Nothing was written. In \"Kitchen table\" you may only answer when somebody calls you."));
+    assert_eq!(r.denies("say", json!({"room": "Recipes", "text": "x"})).await, "There is no chat room called \"Recipes\". There are: \"Garden club\", \"Kitchen table\".");
+    assert_eq!(w.state.wdb.list_messages_typed(&r.chat, 10).await.unwrap().len(), 1);
+    let owner = token(&w.state, w.owner, false, false);
+    let allow = json!({"botUserId": r.bot, "channelId": r.chat, "allow": true});
+    assert_eq!(w.json(Method::POST, "/api/bot/unprompted", &owner, allow).await.0, StatusCode::OK);
+    assert!(r.says("say", post.clone()).await.starts_with("Written in \"Kitchen table\"."));
+    let said = w.state.wdb.list_messages_typed(&r.chat, 10).await.unwrap();
+    assert!(said.iter().any(|message| message.author_user_id == r.bot && message.content == "Dinner is ready"));
+
+    // What stops the member stops it here.
+    let list = w.state.get_blacklist().await.unwrap();
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
+    for room in [&w.project, &r.chat] {
+        list.restrict_channel(room, w.member as i64, "cool off", Some(later)).await.unwrap();
+    }
+    for (name, args) in [("new_card", json!({"title": "Too late"})), ("set_status", json!({"card": "Buy string", "status": "done"})), ("say", post)] {
+        assert!(r.denies(name, args).await.contains("timed out"), "{name}");
+    }
+    assert!(r.says("cards", json!({})).await.contains("\"Buy string\": in progress"), "reading goes on");
+}
+
+#[tokio::test]
+async fn the_short_list_opens_no_other_door() {
+    let r = rooms().await;
+    let w = &r.w;
+    let only_member = w.room("Members attic", ChannelKind::Text, &[w.owner, w.member]).await;
+    let only_bot = w.room("Staff cellar", ChannelKind::Planning, &[w.owner]).await;
+    w.room_access(r.bot, &only_bot, true).await;
+    let dm = w.room("dm with codex", ChannelKind::Dm, &[w.member, r.bot]).await;
+    for room in [&only_member, &only_bot, &dm] {
+        w.say(room, w.owner, "Turnips tonight").await;
+    }
+    let closed = ["Members attic", "Staff cellar", "dm with codex"];
+    let listed = r.short_tools().await.to_string();
+    assert!(listed.contains("Kitchen table") && closed.iter().all(|name| !listed.contains(name)), "{listed}");
+    let nowhere = r.says("look_up", json!({"words": "turnips"})).await;
+    assert!(nowhere.starts_with("Nothing about \"turnips\" anywhere:"), "{nowhere}");
+    // A room that is closed is answered like one that does not exist, whether by its name or by its number.
+    for asked in [closed[0], closed[1], closed[2], &only_member, &only_bot, &dm, "Nowhere"] {
+        for name in SHORT.into_iter().filter(|name| *name != "look_up") {
+            let said = r.denies(name, json!({"room": asked, "title": "x", "card": "x", "status": "done", "text": "x"})).await;
+            assert!(said.starts_with("There is no ") && closed.iter().all(|name| !said.replace(asked, "").contains(name)), "{name} {asked}: {said}");
+        }
+    }
+
+    // Taken from the member, or kept for people, a room is gone with the next call.
+    w.state.wdb.remove_channel_member(&r.chat, w.member).await.unwrap();
+    let owner = token(&w.state, w.owner, false, false);
+    assert_eq!(w.json(Method::PUT, &format!("/api/server-center/ai-spaces/{}", w.project), &owner, json!({"mode": "human"})).await.0, StatusCode::OK);
+    let listed = r.short_tools().await.to_string();
+    assert!(listed.contains("Recipes") && !listed.contains("Kitchen table") && !listed.contains("Garden club"), "{listed}");
+    assert_eq!(r.denies("cards", json!({})).await, "No project is open to you.");
+    assert!(r.says("look_up", json!({"words": "plant dinner"})).await.starts_with("Nothing about"));
+
+    // During a pause the list still comes, or an app would take the connection for broken. It names nothing.
+    w.pause(true).await;
+    let listed = r.short_tools().await;
+    assert_eq!(listed.as_array().unwrap().len(), 8);
+    tells_nothing(&listed.to_string());
+    for name in SHORT.into_iter().chain(["list_rooms", "no_such_tool"]) {
+        let (_, reply) = w.rpc(&format!("{}?short", r.id), &r.access, "tools/call", json!({"name": name, "arguments": {"words": "beans"}})).await;
+        assert!(reply["result"]["isError"] == true && reply.to_string().contains("Bots are paused"), "{name}: {reply}");
+        tells_nothing(&reply.to_string());
+    }
+}
+
 /// `src/downtime.rs`. One text part, which is JSON: programs that work for an AI read it as a whole.
 #[tokio::test]
 async fn an_ai_hears_with_its_next_answer_that_the_server_goes_down() {
@@ -1120,6 +1362,9 @@ async fn an_ai_hears_with_its_next_answer_that_the_server_goes_down() {
     }
     let refusal = r.refused("list_cards", &json!({"roomId": r.chat})).await;
     assert!(refusal.contains("planning or lore") && refusal.contains("\n\nThis Wabi server goes down"), "{refusal}");
+    for text in [r.says("cards", json!({})).await, r.denies("chat", json!({"room": "Attic"})).await] {
+        assert!(text.contains("\n\nThis Wabi server goes down"), "{text}");
+    }
     let (status, _) = r.w.json(Method::DELETE, "/api/downtime", &owner, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert!(r.tool("list_rooms", json!({})).await.get("serverNotice").is_none());
@@ -1602,11 +1847,14 @@ async fn a_waiting_call_does_not_outlive_its_members_access() {
         let held = w.state.membership_gate.clone().write_owned().await;
         let answer = json!({"name": "reply_in_chat", "arguments": {"roomId": r.chat, "messageId": r.called, "text": "Too late"}});
         let read = json!({"name": "read_chat", "arguments": {"roomId": r.chat}});
+        let short = format!("{}?short", r.id);
         let calls = futures::future::join_all([
             w.rpc(&r.id, &r.access, "tools/call", answer),
             w.rpc(&r.id, &r.access, "tools/call", read),
             w.rpc(&r.id, &r.access, "tools/call", card(Some(&w.project))),
             w.rpc(&project, access, "tools/call", card(None)),
+            w.rpc(&short, &r.access, "tools/call", json!({"name": "cards", "arguments": {}})),
+            w.rpc(&short, &r.access, "tools/call", json!({"name": "new_card", "arguments": {"title": "Too late"}})),
         ]);
         tokio::pin!(calls);
         assert!(tokio::time::timeout(Duration::from_millis(400), calls.as_mut()).await.is_err(), "the calls were not held up");

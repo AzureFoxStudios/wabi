@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { connectionLabel, aiCanUse, connectedServerAis, createServerAiConnection, reachableFromTheWeb, serverSetupLine, setupLine, type AiSetupDeps } from './aiConnections';
+import { connectionLabel, aiCanUse, connectedServerAis, createServerAiConnection, forSmallModel, reachableFromTheWeb, serverSetupLine, setupLine, type AiSetupDeps } from './aiConnections';
 import en from './i18n/locales/en.json';
 import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
@@ -118,6 +118,7 @@ describe('connecting an AI to the whole server', () => {
 		expect(serverSetupLine('codex', 'http://localhost:3001/mcp/a1')).toBe('codex mcp add wabi-localhost-3001 --url http://localhost:3001/mcp/a1');
 		expect(serverSetupLine('codex', 'https://wabi.example/mcp/a2', 'Rosie')).toBe('codex mcp add wabi-rosie-wabi-example --url https://wabi.example/mcp/a2');
 		expect(serverSetupLine('chatgpt', 'https://wabi.example/mcp/a1')).toBe('https://wabi.example/mcp/a1');
+		expect(serverSetupLine('other', forSmallModel('https://wabi.example/mcp/a1'), 'Rosie')).toBe('https://wabi.example/mcp/a1?short');
 	});
 	test('the texts say the limits, and use the same values in every language', () => {
 		const all = Object.values(en.ai_list).join(' ');

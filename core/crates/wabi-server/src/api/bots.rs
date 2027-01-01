@@ -1257,6 +1257,8 @@ async fn authorize_bot_post<'a>(
 }
 
 const ONLY_A_PERSON: &str = "Only a person's message can trigger a bot post";
+/// The short list (`ai_short`) says this in other words: there it has no `replyTo`.
+pub(super) const ONLY_WHEN_CALLED: &str = "Bot posts must reply (replyTo) to a recent message that @-mentions the bot";
 const NOT_MARKED: &str = "Only a person's message can trigger a bot post here: AIs answer each other only in a room that is marked as an AI space";
 const SWITCHED_OFF: &str = "Only a person's message can trigger a bot post: the server owner has turned off that AIs answer each other";
 
@@ -1355,7 +1357,7 @@ async fn require_trigger<'a>(
         if unprompted {
             return Ok(Call::None);
         }
-        return refuse("Bot posts must reply (replyTo) to a recent message that @-mentions the bot");
+        return refuse(ONLY_WHEN_CALLED);
     };
     // Missing and other-channel triggers get the same answer, so a bot cannot
     // probe which message IDs exist elsewhere. So does one written while the

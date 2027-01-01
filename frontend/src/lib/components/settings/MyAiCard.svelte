@@ -7,7 +7,7 @@
 	 */
 	import { onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
-	import { AI_APPS, aiAppName, reachableFromTheWeb, serverSetupLine, type AiApp } from '$lib/aiConnections';
+	import { AI_APPS, aiAppName, forSmallModel, reachableFromTheWeb, serverSetupLine, type AiApp } from '$lib/aiConnections';
 	import { botRoomLabel } from '$lib/botRoomList';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { confirmAction, promptPassword } from '$lib/confirm';
@@ -50,6 +50,8 @@
 	const computer = $derived(ai.computer);
 	let app = $state<AiApp>(untrack(() => (ai.computer ? 'other' : likelyApp(ai.username))));
 	let addressField = $state<HTMLInputElement | null>(null);
+	/** Another app with a small model in it: same address, with the short list asked for. */
+	let small = $state(false);
 
 	let rooms = $state.raw<MyAiRooms | null>(null);
 	let roomsProblem = $state<'part_failed' | 'part_old' | null>(null);
@@ -63,7 +65,7 @@
 	const works = $derived(status === 'on');
 	const shownApp = (id: string) => (computer ? $_('my_ai.computer_program') : id === 'other' ? $_('my_ai.app_other') : aiAppName(id));
 	const connection = $derived(connections?.find((entry) => entry.app === app) ?? null);
-	const line = $derived(!connection ? '' : computer ? computerLine(connection.url) : serverSetupLine(connection.app, connection.url, ai.username));
+	const line = $derived(!connection ? '' : computer ? computerLine(connection.url) : serverSetupLine(connection.app, small && app === 'other' ? forSmallModel(connection.url) : connection.url, ai.username));
 	const inRooms = $derived(rooms?.open.filter((room) => room.here).length ?? 0);
 	const found = $derived.by(() => {
 		const wanted = search.trim().replace(/^#/, '').toLowerCase();
@@ -353,6 +355,10 @@
 							{#if computer}<li>{$_('my_ai.step_computer_needs')}</li>{/if}
 							<li>
 								{$_(computer ? 'my_ai.step_computer' : `my_ai.step_${app}`)}
+								{#if app === 'other' && !computer}
+									<label class="small"><input type="checkbox" class="w-check" bind:checked={small} aria-describedby="{uid}-small" />{$_('pai.small')}</label>
+									<p id="{uid}-small" class="small-hint">{$_('pai.small_hint')}</p>
+								{/if}
 								<div class="address">
 									<input class="w-field" type="text" readonly value={line} bind:this={addressField} aria-label={say('app_address', { app: shownApp(app) })} onfocus={(event) => event.currentTarget.select()} />
 									<button type="button" class="w-btn" onclick={() => void copy()}>{$_('my_ai.copy')}</button>
@@ -460,6 +466,8 @@
 	ol { display: grid; gap: 8px; margin: 4px 0 12px; padding-inline-start: 1.4em; color: var(--w-text); font: var(--w-t-small); }
 	ol li { min-width: 0; padding-inline-start: 4px; }
 	.address { display: flex; gap: 8px; margin-top: 8px; }
+	.small { display: flex; align-items: flex-start; gap: 10px; width: fit-content; max-width: 100%; margin-top: 8px; cursor: pointer; }
+	.small-hint { padding-inline-start: 28px; }
 	.address input { flex: 1; min-width: 0; font: var(--w-t-mono); }
 	.apps, .closed { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 	.apps li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
@@ -480,6 +488,7 @@
 		.w-check { margin-top: 0; }
 		.pick > :global(.w-seg) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 		.pick > :global(.w-seg > button) { height: 44px; }
+		.small { align-items: center; min-height: 44px; }
 		.address { flex-direction: column; }
 		.address input { flex: none; min-height: 44px; }
 	}

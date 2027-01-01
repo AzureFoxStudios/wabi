@@ -289,6 +289,27 @@ try {
 	await card.getByText('No AI app is connected yet').waitFor();
 	ok('the member signs the app out, and it can do nothing any more');
 
+	// ── A small model on a computer at home ─────────────────────────────────
+	await card.getByRole('button', { name: 'Another app', exact: true }).click();
+	await card.getByRole('button', { name: 'Show the address' }).click();
+	const anyApp = card.getByLabel('Address for Another app');
+	await anyApp.waitFor();
+	const usual = await anyApp.inputValue();
+	const small = card.getByRole('checkbox', { name: 'For a small model that runs on a computer at home' });
+	await small.check();
+	assert.equal(await anyApp.inputValue(), `${usual}?short`);
+	await everywhere(page, '7-small-model');
+	const home = new AiAppClient(await anyApp.inputValue());
+	const back = await done(api(`/ai-connections/${usual.split('/').pop()}/allow`, { token: hana.token, headers: { 'X-Stepup-Token': await api.stepup(hana.token) }, body: Object.fromEntries(new URL(await home.start()).searchParams) }), 'the small model signs in');
+	await home.finish(back.returnUrl);
+	assert.deepEqual((await home.rpc('tools/list')).result.tools.map((tool) => tool.name), ['look_up', 'cards', 'decisions', 'wiki', 'chat', 'new_card', 'set_status', 'say']);
+	const read = (await home.rpc('tools/call', { name: 'chat', arguments: { room: 'beans' } })).result;
+	assert.ok(!read.isError && /: @wren_fixture /.test(read.content[0].text), JSON.stringify(read));
+	assert.equal((await home.rpc('tools/call', { name: 'chat', arguments: { room: 'attic' } })).result.content[0].text, 'There is no chat room called "attic". There are: "beans".');
+	await small.uncheck();
+	assert.equal(await anyApp.inputValue(), usual);
+	ok('a small model gets an address of its own kind: eight tools, and rooms by their names');
+
 	// ── Their own computer, without asking again ────────────────────────────
 	await mine.getByRole('button', { name: 'Connect my computer' }).click();
 	const computer = mine.locator('.ai').nth(1);

@@ -37,6 +37,12 @@ export function connectionLabel(project: string, url: string): string {
 export const serverSetupLine = (app: string, url: string, botName: string = app): string =>
 	setupLine(app, botName.toLowerCase() === app ? new URL(url).host : `${botName} ${new URL(url).host}`, url);
 
+/**
+ * The same address for a small model on a computer at home: the server then gives it a short list
+ * of tools (`src/api/ai_short.rs`). It knows this from the address alone and keeps nothing about it.
+ */
+export const forSmallModel = (url: string): string => `${url}?short`;
+
 /** What to run or paste. The address comes from the server, so it is quoted nowhere else. */
 export function setupLine(app: string, project: string, url: string): string {
 	if (app === 'codex') return `codex mcp add ${connectionLabel(project, url)} --url ${url}`;
