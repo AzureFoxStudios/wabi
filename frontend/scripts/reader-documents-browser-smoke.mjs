@@ -47,7 +47,7 @@ try {
     await writeFile(path.join(fixture,'dmE2eeState.js'),`import {writable} from 'svelte/store';export const e2eeStatusRevision=writable(0);export const roomContentKeepReason=()=>null;`);
     await writeFile(path.join(fixture,'authSession.js'),`
         let storedDbUserId=7;export const getAuthToken=()=> 'token';export const getGuestSessionId=()=>null;
-        export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};
+        export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};export const onSignedOutHere=()=>()=>{};
     `);
     await writeFile(path.join(fixture,'authRefresh.js'),'export const tryRefresh=async()=>false;');
     // No Notes source is used in this chat-source fixture. A mistaken Notes

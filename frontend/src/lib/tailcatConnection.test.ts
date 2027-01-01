@@ -22,12 +22,21 @@ Object.defineProperty(globalThis, 'window', {
 });
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
 
-const { getConfiguredServerUrl, setConfiguredServerUrl } = await import('./serverUrl');
-const { isCurrentTailcatProxy, rememberTailcatConnection, recoverStoppedTailcatConnection, restoreTailcatConnection } =
+const running = { ...await import('./serverUrl') };
+const { getConfiguredServerUrl, setConfiguredServerUrl } = running;
+const { areTunnelAndUsualAddress, isCurrentTailcatProxy, rememberTailcatConnection, recoverStoppedTailcatConnection, restoreTailcatConnection } =
 	await import('./tailcatConnection');
+/** The app starts again: a window decides its server once, and the last one's choice for itself is gone. */
+async function restarted() {
+	sessionStorage.clear();
+	const fresh = await import(`./serverUrl?start=${crypto.randomUUID()}`) as typeof import('./serverUrl');
+	mock.module('./serverUrl', () => fresh);
+	return { ...fresh, ...await import(`./tailcatConnection?start=${crypto.randomUUID()}`) as typeof import('./tailcatConnection') };
+}
 const { clearAuthSession, getAuthToken } = await import('./authSession');
 
 beforeEach(() => {
+	mock.module('./serverUrl', () => running);
 	localStorage.clear();
 	sessionStorage.clear();
 	setConfiguredServerUrl('https://site-a.example', true);
@@ -39,7 +48,17 @@ test('a stopped tunnel restores the remembered server before account bootstrap',
 	expect(await recoverStoppedTailcatConnection(async () => ({ connected: false, proxyPort: null }))).toBe(true);
 	expect(getConfiguredServerUrl()).toBe('https://site-a.example');
 	expect(localStorage.getItem('wabi.tailcat.proxyUrl')).toBeNull();
-	expect(localStorage.getItem('wabi.serverUrlRemember')).toBe('true');
+	expect(localStorage.getItem('wabi.nextWindow.remember')).toBe('true');
+});
+
+test('the tunnel and the address before it are the same community, and nothing else is', () => {
+	const [usual, tunnel] = ['https://site-a.example', 'http://127.0.0.1:41001'];
+	expect(areTunnelAndUsualAddress(tunnel, usual)).toBe(false);
+	rememberTailcatConnection(usual, tunnel);
+	expect([areTunnelAndUsualAddress(tunnel, usual), areTunnelAndUsualAddress(usual, tunnel)]).toEqual([true, true]);
+	for (const [one, other] of [[tunnel, 'https://b.example'], ['https://b.example', usual], ['http://127.0.0.1:41002', usual], [usual, usual], [tunnel, tunnel]]) {
+		expect(areTunnelAndUsualAddress(one, other)).toBe(false);
+	}
 });
 
 test('a live matching tunnel keeps its proxy address', async () => {
@@ -56,18 +75,18 @@ test('a live matching tunnel keeps its proxy address', async () => {
 test('a desktop restart restores the previous address when session storage vanished', async () => {
 	rememberTailcatConnection('https://site-a.example', 'http://127.0.0.1:41005');
 	setConfiguredServerUrl('http://127.0.0.1:41005', false);
-	sessionStorage.clear();
-	expect(getConfiguredServerUrl()).toBeNull();
-	expect(await recoverStoppedTailcatConnection(async () => ({ connected: false, proxyPort: null }))).toBe(true);
-	expect(getConfiguredServerUrl()).toBe('https://site-a.example');
+	const app = await restarted();
+	expect(app.getConfiguredServerUrl()).toBeNull();
+	expect(await app.recoverStoppedTailcatConnection(async () => ({ connected: false, proxyPort: null }))).toBe(true);
+	expect(app.getConfiguredServerUrl()).toBe('https://site-a.example');
 });
 
 test('a live tunnel restores its proxy address when session storage vanished', async () => {
 	rememberTailcatConnection('https://site-a.example', 'http://127.0.0.1:41006');
 	setConfiguredServerUrl('http://127.0.0.1:41006', false);
-	sessionStorage.clear();
-	expect(await recoverStoppedTailcatConnection(async () => ({ connected: true, proxyPort: 41006 }))).toBe(true);
-	expect(getConfiguredServerUrl()).toBe('http://127.0.0.1:41006');
+	const app = await restarted();
+	expect(await app.recoverStoppedTailcatConnection(async () => ({ connected: true, proxyPort: 41006 }))).toBe(true);
+	expect(app.getConfiguredServerUrl()).toBe('http://127.0.0.1:41006');
 });
 
 test('a stale marker cannot move a different selected server', async () => {

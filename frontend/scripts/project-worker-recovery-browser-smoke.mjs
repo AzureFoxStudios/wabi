@@ -25,7 +25,7 @@ const server=await createServer({root,configFile:false,resolve:{alias:{$lib:root
   if(['$lib/authSession','$lib/serverUrl','$lib/presenceIdentity','$lib/api/channelAccess'].includes(name))return '\0recovery-'+name;
  },load(id){
   if(id==='\0recovery-environment')return 'export const browser=true;export const dev=true;export const building=false;';
-  if(id==='\0recovery-$lib/authSession')return 'const listeners=new Set();window.__clearAuth=()=>{window.__token="changed";for(const fn of listeners)fn()};export const getAuthToken=()=>window.__token||"fixture-token";export const onAuthSessionCleared=fn=>{listeners.add(fn);return()=>listeners.delete(fn)};'+renewalAuth;
+  if(id==='\0recovery-$lib/authSession')return 'const listeners=new Set();window.__clearAuth=()=>{window.__token="changed";for(const fn of listeners)fn()};export const getAuthToken=()=>window.__token||"fixture-token";export const onAuthSessionCleared=fn=>{listeners.add(fn);return()=>listeners.delete(fn)};export const onSignedOutHere=onAuthSessionCleared;'+renewalAuth;
   if(id==='\0recovery-$lib/serverUrl')return 'export const getServerUrl=()=>location.origin;'+renewalServer;
   if(id==='\0recovery-$lib/presenceIdentity')return 'import {writable} from "svelte/store";export const currentUser=writable({highestRole:"owner"});';
   if(id==='\0recovery-$lib/api/channelAccess')return 'export const fetchChannel=(channel,url,options)=>fetch(url,options);';
