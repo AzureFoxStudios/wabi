@@ -64,6 +64,8 @@ pub(super) async fn call(
     }
     // Before the key, as in `bots::store_bot_post`: whoever waits for a file never holds one.
     let held = upload::hold_prepared(&state, &bot, member.id, &channel, &ids).await?;
+    // The sign-in may have ended while this waited for the file.
+    member.require_allowed(&state).await?;
     if !held.names().all(is_shown) {
         return Err(AppError::BadRequest(NOT_SHOWN.into()));
     }

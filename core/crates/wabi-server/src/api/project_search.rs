@@ -286,7 +286,17 @@ async fn opens(state: &AppState, auth: &AuthUser, member: Option<i64>, id: &str)
 
 /// `here` is the room that was asked about: if it closes meanwhile, that is the answer. Beside the
 /// rooms stands how many more there would have been.
-async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here: Option<&str>, (rooms, too_many): (&[Channel], usize), asked: &Asked, words: Vec<String>) -> Result<Value> {
+async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here: Option<&str>, rooms: (&[Channel], usize), asked: &Asked, words: Vec<String>) -> Result<Value> {
+    for _ in 0..3 {
+        if let Some(found) = find_once(state, auth, member, here, rooms, asked, words.clone()).await? {
+            return Ok(found);
+        }
+    }
+    Err(AppError::BadRequest("Rooms were closing while this was searched. Please search again".into()))
+}
+
+/// `None` when a room closed meanwhile whose rows had taken the place of others.
+async fn find_once(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here: Option<&str>, (rooms, too_many): (&[Channel], usize), asked: &Asked, words: Vec<String>) -> Result<Option<Value>> {
     let mut hunt = Hunt::new(words, asked, MOST_MESSAGES);
     let mut open = vec![];
     let mut talks = vec![];
@@ -319,8 +329,12 @@ async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here:
     let Hunt { words, mut hits, found, messages_left, stopped_early, .. } = hunt;
     hits.retain(|hit| still.contains(hit.room_id.as_str()));
     let (total, anywhere) = found.iter().filter(|(room, _)| still.contains(room.as_str())).fold((0, 0), |(all, any), (_, (rows, words))| (all + rows, any | words));
+    if hits.len() < total.min(MOST_ROWS) {
+        return Ok(None);
+    }
     let nowhere: Vec<_> = words.iter().enumerate().filter(|(at, _)| anywhere & (1 << at) == 0).map(|(_, word)| word).collect();
     // An AI hears the name of a file. It opens none that somebody posted, so it gets no address either.
+    // (One that stands in a text it can read there whole.)
     if auth.is_bot {
         hits.iter_mut().for_each(|hit| hit.link = None);
     }
@@ -336,7 +350,7 @@ async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here:
     if asked.any_word {
         out["foundNowhere"] = json!(nowhere);
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Everything in a room but its messages. Gives the time before which this account sees nothing there.
@@ -532,6 +546,41 @@ mod tests {
         let ids: Vec<_> = hunt.hits.iter().map(|hit| hit.id.as_str()).collect();
         assert_eq!((ids.len(), &ids[..4]), (MOST_ROWS, &["8", "7", "4999", "4998"][..]));
         assert_eq!([&rooms[0], &rooms[1]].map(|room| hunt.found[&room.channel_id]), [(4_000, 0b011), (1_000, 0b011)]);
+    }
+
+    /// The rows of a busy room push out those of the others. If it closes before the answer, those are
+    /// looked for once more.
+    #[tokio::test]
+    async fn a_room_that_closes_meanwhile_takes_nothing_of_the_others_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::api::blobs::tests::blob_test_state(&dir).await;
+        let id = state.wdb.create_user("mia", None, "x").await.unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let mia = AuthUser { user_id: id as i64, username: "mia".into(), is_guest: false, jti: "test".into(), exp: now + 3600, iat: now, is_bot: false };
+        let mut rooms = vec![];
+        for (name, many) in [("quiet", 3), ("busy", 2 * MOST_ROWS)] {
+            let room = state.wdb.create_channel(name, ChannelKind::Text, id, false).await.unwrap();
+            state.wdb.add_channel_member(&room, id, wabidb::domain::MemberRole::Member).await.unwrap();
+            for at in 0..many {
+                state.wdb.send_message(&room, id, &format!("beans {at}"), false, &[]).await.unwrap();
+            }
+            rooms.push(state.wdb.get_channel(&room).await.unwrap().unwrap());
+        }
+        let asked = Asked::of_tool(&json!({"query": "beans"}), false).unwrap();
+        let find = || find(&state, &mia, None, None, (&rooms, 0), &asked, asked.words().unwrap());
+        let names = |found: &Value| found["items"].as_array().unwrap().iter().map(|hit| hit["roomName"].as_str().unwrap().to_owned()).collect::<std::collections::BTreeSet<_>>();
+        let found = find().await.unwrap();
+        assert_eq!((found["total"].as_u64(), names(&found)), (Some(203), ["busy".to_owned()].into()));
+
+        // It has read everything by then, and waits to ask who may still open what.
+        let members = state.membership_gate.write().await;
+        let search = find();
+        tokio::pin!(search);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(500), search.as_mut()).await.is_err());
+        state.wdb.delete_channel(&rooms[1].channel_id, id).await.unwrap();
+        drop(members);
+        let found = search.await.unwrap();
+        assert_eq!((found["total"].as_u64(), names(&found)), (Some(3), ["quiet".to_owned()].into()));
     }
 
     #[test]

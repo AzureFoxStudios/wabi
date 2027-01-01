@@ -127,11 +127,12 @@ pub(super) async fn prepare(state: Arc<AppState>, bot: AuthUser, member: Member,
 }
 
 /// A command for a Unix shell that sends the file FILE in parts. It ends with an error when one does
-/// not arrive, and leaves the shell it runs in as it is.
+/// not arrive, or when the file is not as long as it was said to be, and leaves the shell it runs in
+/// as it is.
 fn in_parts(put: &str, url: &str, size: u64, part: u64) -> String {
     // `tail` begins to count at 1. It stops with an error when `head` has enough, which some shells
     // are set to take for a failure of the whole line.
-    format!("(at=0; while [ $at -lt {size} ]; do (tail -c +$((at+1)) FILE || :) | head -c {part} | {put} @- \"{url}$at\" || exit 1; at=$((at+{part})); done)")
+    format!("(f=FILE; at=0; [ $(wc -c < \"$f\") -eq {size} ] || {{ echo \"$f does not have the {size} bytes that were announced\" >&2; exit 1; }}; while [ $at -lt {size} ]; do (tail -c +$((at+1)) \"$f\" || :) | head -c {part} | {put} @- \"{url}$at\" || exit 1; at=$((at+{part})); done)")
 }
 
 /// What the AI needs to send the bytes itself.
@@ -168,6 +169,8 @@ pub(super) async fn finish(state: Arc<AppState>, bot: AuthUser, member: Member, 
     }
     // Before the key, as in `bots::store_bot_post`: whoever waits for a file never holds one.
     let held = upload::hold_prepared(&state, &bot, member.id, &channel, &ids).await?;
+    // The sign-in may have ended while this waited for the file.
+    member.require_allowed(&state).await?;
     let credential = bot.admit_current(&state).await?;
     let operation_state = state.clone();
     credential.run(&state, async move {
@@ -226,6 +229,16 @@ mod tests {
                 (_, "") => assert_eq!(said, "ended with 1\n"),
                 _ => assert!(!run.status.success() && said.is_empty(), "{said}"),
             }
+        }
+        // Another file, or one that is still being written: it says so before anything is sent.
+        for (size, name) in [(300_001, "'snow globe.glb'"), (299_999, "'snow globe.glb'"), (300_000, "'no such file'")] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("snow globe.glb"), &bytes).unwrap();
+            let send = in_parts("touch asked; cat", "https://wabi.example/?offset=", size, 100_000).replace("FILE", name);
+            let run = std::process::Command::new("bash").current_dir(dir.path()).args(["-c", &send]).output().unwrap();
+            let said = String::from_utf8_lossy(&run.stderr).into_owned();
+            assert!(!run.status.success() && said.contains(&format!("does not have the {size} bytes")), "{said}");
+            assert!(!dir.path().join("asked").exists());
         }
     }
 }

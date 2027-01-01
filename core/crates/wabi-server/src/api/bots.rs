@@ -1093,14 +1093,25 @@ fn about_the_bot(error: AppError) -> AppError {
     }
 }
 
+fn busy() -> AppError {
+    AppError::ServiceUnavailable("The server is busy; try again in a moment".into())
+}
+
 /// What staff or the member can have taken away while the post waited for the room's other
-/// messages. The AI's key is held meanwhile, so this waits for no key and no sign-in: one
-/// that is ending at this moment has not ended yet.
+/// messages.
 async fn require_still_welcome(state: &AppState, auth: &AuthUser, channel_id: &str, member: Option<Member>) -> Result<()> {
     if let Some(member) = member {
-        if let Some(signed_in) = member.try_require_allowed(state).await {
-            signed_in?;
+        let mut allowed = member.try_require_allowed(state).await;
+        // Whoever signs out at this moment may be waiting for a lock that this post holds, so it
+        // does not wait for them for long.
+        for _ in 0..20 {
+            if allowed.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            allowed = member.try_require_allowed(state).await;
         }
+        allowed.unwrap_or_else(|| Err(busy()))?;
         if member.keeps.is_none() {
             let channel = crate::channel_access::require_participation_but_rules(state, member.id, channel_id).await?;
             crate::channel_access::require_announcement_poster(state, member.id, channel.channel_kind).await?;
@@ -1145,7 +1156,7 @@ async fn lock_and_credential<'a>(
         }
         drop(auth.admit_current(state).await?);
     }
-    Err(AppError::ServiceUnavailable("The server is busy; try again in a moment".into()))
+    Err(busy())
 }
 
 /// Every check a bot post must pass before it is stored: channel access,

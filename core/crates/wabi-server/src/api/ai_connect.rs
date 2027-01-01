@@ -672,11 +672,22 @@ impl Member {
     }
 
     /// `require_allowed` by somebody who holds a lock that others wait for while they
-    /// hold a sign-in. `None`: somebody is signing in or out, so this would wait.
+    /// hold a sign-in. `None`: somebody is signing out everywhere at this moment, so whether
+    /// it is this member would have to be waited for. All else was asked, and is in order.
     pub(super) async fn try_require_allowed(&self, state: &AppState) -> Option<Result<()>> {
-        let ended = !state.ai_connections.try_is_signed_in(self.connection, self.id, self.approved_at)?
-            || state.revocations.try_read().ok()?.is_revoked("ai-session", self.id, self.approved_at);
-        Some(if !ended && self.stands(state).await { Ok(()) } else { Err(AppError::Unauthorized("This sign-in has ended".into())) })
+        let ended = || Some(Err(sign_in_ended()));
+        if !self.is_signed_in(state) || !self.stands(state).await {
+            return ended();
+        }
+        if state.revocations.try_read().ok()?.is_revoked("ai-session", self.id, self.approved_at) {
+            return ended();
+        }
+        Some(Ok(()))
+    }
+
+    /// Its app did not sign out, and the connection is still there.
+    fn is_signed_in(&self, state: &AppState) -> bool {
+        state.ai_connections.is_signed_in(self.connection, self.id, self.approved_at)
     }
 
     /// Everything but the sign-in.
@@ -698,12 +709,12 @@ impl Member {
     /// address now. Not to be called while a bot credential is held: a sign-out
     /// takes the revocations first.
     pub(super) async fn require_allowed(&self, state: &AppState) -> Result<()> {
-        if state.ai_connections.is_signed_in(self.connection, self.id, self.approved_at).await && self.is_allowed(state).await {
-            Ok(())
-        } else {
-            Err(AppError::Unauthorized("This sign-in has ended".into()))
-        }
+        if self.is_signed_in(state) && self.is_allowed(state).await { Ok(()) } else { Err(sign_in_ended()) }
     }
+}
+
+fn sign_in_ended() -> AppError {
+    AppError::Unauthorized("This sign-in has ended".into())
 }
 
 /// A session reaches no further than the member who allowed it does now. For the

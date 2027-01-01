@@ -1445,11 +1445,15 @@ async fn a_room_called_all_is_a_room() {
     }
     assert!(r.denies("say", post).await.starts_with("Nothing was written. In \"All\" you may only answer"));
     // A name that is no project open to the AI changes no card of another one. It may have been one a moment ago.
-    for named in ["All", "none", "Pond"] {
+    for named in [json!("All"), json!("none"), json!("Pond"), json!({"name": "Pond"}), json!(7), json!([{"name": "Pond"}])] {
         let said = r.denies("set_status", json!({"project": named, "card": "Plant beans", "status": "done"})).await;
         assert!(said.ends_with("There are: \"everyone\", \"Garden club\"."), "{named}: {said}");
     }
     assert!(r.says("cards", json!({"card": "Plant beans"})).await.contains("to do"), "nobody touched it");
+    // Left blank is left out.
+    for (blank, status) in [(json!(" "), "done"), (json!([]), "ideas"), (json!(null), "todo")] {
+        assert!(r.says("set_status", json!({"project": blank, "card": "Plant beans", "status": status})).await.starts_with("\"Plant beans\" is now"), "{blank}");
+    }
     assert!(r.says("new_card", json!({"project": "Everyone", "title": "Paint the gate"})).await.starts_with("Made the card \"Paint the gate\" in \"everyone\"."));
     let there = r.says("cards", json!({"project": "everyone"})).await;
     assert!(there.contains("Paint the gate") && !there.contains("Plant beans"), "{there}");
@@ -3161,6 +3165,95 @@ async fn a_large_private_file_keeps_no_other_message_waiting() {
     drop(reading);
     first.await;
     assert_eq!(r.uploads(), 1);
+}
+
+/// An AI that hangs up before it hears that its message went in has written all the same.
+#[tokio::test]
+async fn a_private_message_counts_also_when_the_ai_hangs_up() {
+    use std::time::Duration;
+    let r = rooms().await;
+    let w = &r.w;
+    r.tool("message_my_person", json!({"text": "One"})).await;
+    let turn = wabi_server::channel_access::message_turn(&w.state, &private_chat(w.member, r.bot)).await;
+    let second = r.tool("message_my_person", json!({"text": "Two"}));
+    assert!(tokio::time::timeout(Duration::from_millis(400), second).await.is_err(), "it did not wait for its turn");
+    drop(turn);
+    let counted = || w.state.ai_connections.written_since(r.bot as i64, w.member as i64, 0);
+    for _ in 0..200 {
+        if counted() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(counted(), 2);
+}
+
+/// A post can wait a while for the room's other messages. Somebody who signs out everywhere at that
+/// moment holds the list of who did: a ban is noticed all the same, and nobody waits for long.
+#[tokio::test]
+async fn a_post_that_waited_asks_again_also_while_somebody_signs_out() {
+    use std::time::Duration;
+    let r = rooms().await;
+    let w = &r.w;
+    let answer = json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"});
+    let bans = w.state.get_blacklist().await.unwrap();
+    for (banned, why) in [(false, "could not finish this"), (true, "This connection has ended")] {
+        let turn = wabi_server::channel_access::message_turn(&w.state, &r.chat).await;
+        let post = r.refused("reply_in_chat", &answer);
+        tokio::pin!(post);
+        assert!(tokio::time::timeout(Duration::from_millis(400), post.as_mut()).await.is_err(), "it did not wait for its turn");
+        if banned {
+            bans.add_user(w.member as i64, "test", None).await.unwrap();
+        }
+        let signing_out = w.state.revocations.write().await;
+        drop(turn);
+        let said = tokio::time::timeout(Duration::from_secs(10), post).await.expect("it waited for the sign-out");
+        assert!(said.contains(why), "{said}");
+        drop(signing_out);
+    }
+    bans.remove_user(w.member as i64).await.unwrap();
+    r.tool("reply_in_chat", answer).await;
+    let chat = r.tool("read_chat", json!({"roomId": r.chat})).await.to_string();
+    assert_eq!(chat.matches("Soup").count(), 1, "{chat}");
+}
+
+/// A file is waited for while somebody else uses it, and the sign-in can end in that time.
+#[tokio::test]
+async fn a_sign_in_that_ends_while_its_file_is_waited_for_publishes_nothing() {
+    use std::time::Duration;
+    async fn waits(call: std::pin::Pin<&mut impl std::future::Future<Output = String>>) {
+        if let Ok(said) = tokio::time::timeout(Duration::from_millis(400), call).await {
+            panic!("it did not wait: {said}");
+        }
+    }
+    let r = rooms().await;
+    let w = &r.w;
+    let album = gallery(&r).await;
+    let sign_out = format!("/mcp/{}/revoke", r.id);
+    // Two sign-ins of one member in the same second count as one, so this one goes first.
+    w.form(&sign_out, &[("token", &r.access)]).await;
+    for (tool, room) in [("publish_gallery_file", &album), ("finish_file", &w.project)] {
+        let access = w.sign_in(&r.id).await.1["access_token"].as_str().unwrap().to_owned();
+        let file = w.tool(&r.id, &access, "prepare_file", picture(PNG.len())).await;
+        assert_eq!(put(w, &file, 0, PNG).await.0, StatusCode::OK);
+        let gate = w.state.upload_state.sessions.read().await[file["uploadId"].as_str().unwrap()].write_gate.clone();
+        // First its bytes are looked at, before any lock that others wait for.
+        let used = gate.lock().await;
+        let call = w.refused(&r.id, &access, tool, json!({"roomId": room, "uploadId": file["uploadId"]}));
+        tokio::pin!(call);
+        waits(call.as_mut()).await;
+        let members = w.state.membership_gate.write().await;
+        drop(used);
+        waits(call.as_mut()).await;
+        // Then, with everything asked, it is taken into use.
+        let used = gate.lock().await;
+        drop(members);
+        waits(call.as_mut()).await;
+        w.form(&sign_out, &[("token", &access)]).await;
+        drop(used);
+        assert!(call.await.contains("This connection has ended"), "{tool}");
+        assert_eq!((r.uploads(), w.state.upload_registry.list().await.len()), (0, 0), "{tool}");
+    }
 }
 
 /// A post that a rule stops leaves its pictures for the next try, and two posts at once

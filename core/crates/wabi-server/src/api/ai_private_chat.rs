@@ -16,6 +16,7 @@ use super::{ai_connect::{bot_works, Member}, ai_files, bots, e2ee, messages, upl
 use crate::{
     ai_connections::Reach,
     auth_extractor::AuthUser,
+    channel_access,
     error::{AppError, Result},
     state::AppState,
 };
@@ -115,31 +116,37 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
 /// `args` are those of `message_my_person`.
 pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, args: &Value) -> Result<Value> {
     let chat = chat_id(member.id, bot.user_id);
-    // What takes long about large files, before the lock below, on which the messages of all AIs
-    // wait. What is wrong with one is said by `post_as_bot`, which asks again.
-    let _ = upload::seal_prepared(&state, &bot, member.id, &ai_files::named(args)).await;
+    // What takes long about large files, before the lock below. What is wrong with one is told
+    // after the questions about the chat.
+    let sealed = upload::seal_prepared(&state, &bot, member.id, &ai_files::named(args)).await;
     open(&state, &bot, member, &chat).await?;
     if e2ee::room_blocks_server_content(&state.config.data_dir, &chat)? {
         return Err(AppError::BadRequest(ENCRYPTED.into()));
     }
-    // One at a time, so that messages sent together are counted.
-    static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _writing = WRITING.lock().await;
-    let since = chrono::Utc::now().timestamp_micros() - HOUR_MICROS;
-    let latest = state.wdb.latest_messages(&chat, 50, |message| (message.author_user_id as i64, message.created_at_micros)).await?;
-    let answered = latest.iter().filter(|(author, _)| *author == member.id).map(|(_, at)| *at).max().unwrap_or(0);
-    let unanswered = latest.iter()
-        .filter(|(author, at)| *author == bot.user_id && *at > since.max(answered))
-        .count();
-    let unanswered = unanswered.max(state.ai_connections.written_since(bot.user_id, member.id, since.max(answered)));
-    if unanswered >= UNANSWERED {
-        return Err(AppError::BadRequest(ENOUGH.into()));
-    }
-    let post = bots::BotSendMessageRequest::from_an_ai(chat, args, None);
-    let own = bot.user_id;
-    let Json(sent) = bots::post_as_bot(state.clone(), bot, post, Some(member)).await?;
-    state.ai_connections.note_written(own, member.id, chrono::Utc::now().timestamp_micros());
-    Ok(json!({"messageId": sent.message_id}))
+    sealed?;
+    let post = bots::BotSendMessageRequest::from_an_ai(chat.clone(), args, None);
+    // In a task of its own: an AI that hangs up meanwhile has written all the same, and it counts.
+    tokio::spawn(async move {
+        // One after another in a chat, so that messages sent together are counted.
+        static WRITING: [tokio::sync::Mutex<()>; 64] = [const { tokio::sync::Mutex::const_new(()) }; 64];
+        let _writing = channel_access::gate_of(&WRITING, &chat).lock().await;
+        let since = chrono::Utc::now().timestamp_micros() - HOUR_MICROS;
+        let latest = state.wdb.latest_messages(&chat, 50, |message| (message.author_user_id as i64, message.created_at_micros)).await?;
+        let answered = latest.iter().filter(|(author, _)| *author == member.id).map(|(_, at)| *at).max().unwrap_or(0);
+        let unanswered = latest.iter()
+            .filter(|(author, at)| *author == bot.user_id && *at > since.max(answered))
+            .count();
+        let unanswered = unanswered.max(state.ai_connections.written_since(bot.user_id, member.id, since.max(answered)));
+        if unanswered >= UNANSWERED {
+            return Err(AppError::BadRequest(ENOUGH.into()));
+        }
+        let own = bot.user_id;
+        let Json(sent) = bots::post_as_bot(state.clone(), bot, post, Some(member)).await?;
+        state.ai_connections.note_written(own, member.id, chrono::Utc::now().timestamp_micros());
+        Ok(json!({"messageId": sent.message_id}))
+    })
+    .await
+    .map_err(|error| AppError::Internal(format!("private message task failed: {error}")))?
 }
 
 /// The latest hundred messages, newest first; `None` while there is no chat.

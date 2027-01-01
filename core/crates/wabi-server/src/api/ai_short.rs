@@ -176,6 +176,14 @@ fn given(args: &Value, keys: &[&str]) -> Option<String> {
         (!text.is_empty()).then_some(text)
     })
 }
+/// Something is meant, and `given` cannot read it.
+fn is_no_name(value: &Value) -> bool {
+    match value {
+        Value::Object(_) | Value::Number(_) => true,
+        Value::Array(parts) => parts.iter().any(is_no_name),
+        Value::Null | Value::Bool(_) | Value::String(_) => false,
+    }
+}
 /// How it fills in what can be left out.
 fn says_nothing(text: &str) -> bool {
     matches!(said(text).as_str(), "null" | "none" | "any" | "all" | "everyone" | "everything")
@@ -441,10 +449,10 @@ impl Desk<'_> {
 
     async fn set_status(&self, args: &Value) -> Said {
         // Whatever was given for it has to be a project. It may be called "All" and be closed to this
-        // AI by now, and then this would change the card of another one.
+        // AI by now, and then this would change the card of another one. Left blank means left out.
         let projects = match given(args, &PLACE) {
-            Some(_) => vec![self.place(args, "project", is_project, true)?],
-            None => self.projects(args)?,
+            None if !PLACE.iter().any(|key| is_no_name(&args[*key])) => self.projects(args)?,
+            _ => vec![self.place(args, "project", is_project, true)?],
         };
         let title = given(args, &["card", "title", "name"]).ok_or("Which card? Give its title.")?;
         let asked = given(args, &["status"]).ok_or("Which status? There are: ideas, todo, in_progress, done.")?;
