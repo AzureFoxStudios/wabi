@@ -54,6 +54,18 @@ export function reachableFromTheWeb(url: string): boolean {
 	return url.startsWith('https://') && !/^https:\/\/(localhost|127\.|10\.|192\.168\.|\[)/.test(url);
 }
 
+/**
+ * Where a connection was made, when that is not the address this app uses now: both as people read
+ * them. Null at the same address. Either the server has moved, or it has two addresses.
+ */
+export function madeElsewhere(url: string, origin: string): { at: string; here: string } | null {
+	let made: URL, now: URL;
+	try { [made, now] = [new URL(url), new URL(origin)]; } catch { return null; }
+	if (made.origin === now.origin) return null;
+	// Where only http and https differ, the name alone would say the same twice.
+	return made.host === now.host ? { at: made.origin, here: now.origin } : { at: made.host, here: now.host };
+}
+
 export type AiSetupDeps = {
 	refresh: (origin: string) => Promise<boolean>;
 	token: (origin: string) => string | null;
@@ -65,7 +77,7 @@ export type AiSetupText = { password: string; signIn: string; setup: string };
 type AiRequest = { origin: string; app: AiApp; password: string };
 
 /** An expired sign-in is renewed first, and a refused one is never reported as a wrong password (question 11). */
-async function prove(input: AiRequest, deps: AiSetupDeps, text: AiSetupText): Promise<{ token: string; proof: string }> {
+async function prove(input: Pick<AiRequest, 'origin' | 'password'>, deps: AiSetupDeps, text: AiSetupText): Promise<{ token: string; proof: string }> {
 	const refreshed = await deps.refresh(input.origin).catch(() => false);
 	const token = deps.token(input.origin);
 	if (!token) throw new Error(text.signIn);
@@ -105,6 +117,15 @@ export async function createServerAiConnection(
 		{ ...deps, stepup: async () => proven.proof }
 	);
 	return { connection, rooms };
+}
+
+/**
+ * Give a connection the address the owner uses now. The AI stays the same one, with its name and its
+ * rooms; whoever was signed in at the old address signs in once more.
+ */
+export async function moveAiConnection(input: { id: string; origin: string; password: string }, deps: AiSetupDeps, text: AiSetupText): Promise<AiConnection> {
+	const proven = await prove(input, deps, text);
+	return send(input.origin, `/${encodeURIComponent(input.id)}/move`, { origin: input.origin }, proven, deps, text);
 }
 
 /** Kinds of channel an AI's tools have something to do in. */

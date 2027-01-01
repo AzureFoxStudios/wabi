@@ -947,6 +947,97 @@ async fn a_named_connection_is_an_ai_of_its_own_and_leaves_the_first_alone() {
     assert_eq!(make(json!("Rosie")).await.1["id"], named["id"]);
 }
 
+const NEW: &str = "https://new.example";
+
+impl World {
+    async fn move_to(&self, id: &str, origin: &str) -> (StatusCode, Value) {
+        self.proven(Method::POST, &format!("/api/ai-connections/{id}/move"), json!({"origin": origin})).await
+    }
+}
+
+#[tokio::test]
+async fn an_ai_moves_to_the_servers_new_address_and_stays_who_it_is() {
+    let n = news().await;
+    let (w, id, bot) = (&n.r.w, n.r.id.as_str(), n.r.bot);
+    n.pick(json!({"add": [bot]})).await;
+    w.rights(bot, &n.r.forum, "read").await;
+    let (owner, member) = (token(&w.state, w.owner, false, false), token(&w.state, w.member, false, false));
+    let shown = async || w.json(Method::GET, &format!("/api/bot/channel-access?botUserId={bot}"), &owner, Value::Null).await.1["channels"].clone();
+    let before = shown().await;
+    assert!(before.to_string().contains("\"answer\"") && before.to_string().contains("\"read\""), "{before}");
+
+    // Only the owner, with the password typed just now, and to an address an AI app may use.
+    let path = format!("/api/ai-connections/{id}/move");
+    assert_eq!(w.json(Method::POST, &path, &member, json!({"origin": NEW})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(w.json(Method::POST, &path, &owner, json!({"origin": NEW})).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(w.move_to(id, "http://new.example").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(w.move_to("nothing", NEW).await.0, StatusCode::NOT_FOUND);
+    // Whoever only types its name at the new address is told where it is, and signs nobody out.
+    let named = |app: &str| w.proven(Method::POST, "/api/ai-connections/server", json!({"app": app, "origin": NEW, "name": "Codex"}));
+    let (status, told) = named("codex").await;
+    assert!(status == StatusCode::CONFLICT && told.to_string().contains(ORIGIN), "{told}");
+    let (status, told) = named("claude").await;
+    assert!(status == StatusCode::CONFLICT && told.to_string().contains("has this name already"), "{told}");
+    // To the address it has already: nothing happens.
+    assert_eq!(w.move_to(id, ORIGIN).await.1["id"], json!(id));
+    assert_eq!(w.rpc(id, &n.owner, "ping", json!({})).await.0, StatusCode::OK);
+
+    let (status, moved) = w.move_to(id, NEW).await;
+    assert_eq!((status, &moved["botUserId"], &moved["app"]), (StatusCode::OK, &json!(bot), &json!("codex")), "{moved}");
+    let new = moved["id"].as_str().unwrap();
+    assert!(new != id && moved["url"] == json!(format!("{NEW}/mcp/{new}")), "{moved}");
+    // Every sign-in of the old address has ended, in both places, and the old address is gone.
+    for access in [&n.owner, &n.r.access] {
+        assert_eq!(w.rpc(id, access, "ping", json!({})).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(w.rpc(new, access, "ping", json!({})).await.0, StatusCode::UNAUTHORIZED);
+    }
+    for id in [id, new] {
+        assert!(w.renew(id, &n.r.client, &n.r.refresh).await.0.is_client_error());
+    }
+    assert_eq!(w.move_to(id, NEW).await.0, StatusCode::NOT_FOUND);
+
+    // One AI as before, with its name, its rooms and what it was picked for.
+    assert_eq!(shown().await, before);
+    let ais = w.ais().await;
+    assert_eq!((ais.len(), &ais[0]["name"], &ais[0]["connections"][0]["url"]), (1, &json!("codex"), &moved["url"]), "{ais:?}");
+    let client = w.client(new, BACK).await;
+    let mut ask = w.ask(new, &client);
+    assert!(w.allow(new, w.owner, ask.clone()).await.0.is_client_error(), "the app names the old address");
+    ask["resource"] = moved["url"].clone();
+    let (status, answer) = w.allow(new, w.owner, ask).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, tokens) = w.redeem(new, &client, &code(&answer), &verifier()).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let access = tokens["access_token"].as_str().unwrap();
+    let rooms = w.tool(new, access, "list_rooms", json!({})).await;
+    assert_eq!((&rooms["botName"], &rooms["serverUrl"], &rooms["total"]), (&json!("codex"), &json!(NEW), &json!(4)), "{rooms}");
+    w.tool(new, access, "post_in_chat", n.post("We moved", &[])).await;
+    let receipt = w.tool(new, access, "prepare_file", picture(PNG.len())).await;
+    assert!(receipt["send"].as_str().unwrap().contains(NEW), "a file goes to the new address: {receipt}");
+
+    let log = w.json(Method::GET, &format!("/api/bot/audit?botUserId={bot}&limit=1000"), &owner, json!(null)).await.1;
+    let moves: Vec<_> = log["entries"].as_array().unwrap().iter().filter(|line| line["event"] == "ai_connected").collect();
+    assert!(moves.len() == 1 && moves[0]["actorUserId"] == json!(w.owner), "{log}");
+}
+
+/// Also when it is asked for once more instead of moved.
+#[tokio::test]
+async fn an_ai_of_one_project_keeps_its_account_at_the_new_address() {
+    let w = world().await;
+    let (_, made) = w.create(w.owner, true).await;
+    let (_, tokens) = w.sign_in(made["id"].as_str().unwrap()).await;
+    let accounts = w.state.wdb.list_users().await.unwrap().len();
+    let (status, again) = w.proven(Method::POST, "/api/ai-connections", json!({"channelId": w.project, "app": "codex", "origin": NEW})).await;
+    assert_eq!((status, &again["botUserId"]), (StatusCode::OK, &made["botUserId"]), "{again}");
+    assert_ne!(again["id"], made["id"]);
+    assert_eq!(w.rpc(made["id"].as_str().unwrap(), tokens["access_token"].as_str().unwrap(), "ping", json!({})).await.0, StatusCode::NOT_FOUND);
+    let (status, back) = w.move_to(again["id"].as_str().unwrap(), ORIGIN).await;
+    assert_eq!((status, &back["botUserId"]), (StatusCode::OK, &made["botUserId"]), "{back}");
+    let (_, tokens) = w.sign_in(back["id"].as_str().unwrap()).await;
+    w.tool(back["id"].as_str().unwrap(), tokens["access_token"].as_str().unwrap(), "list_cards", json!({})).await;
+    assert_eq!(w.state.wdb.list_users().await.unwrap().len(), accounts);
+}
+
 #[tokio::test]
 async fn a_name_somebody_has_already_is_not_given_to_the_bot() {
     let w = world().await;

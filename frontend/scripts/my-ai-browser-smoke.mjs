@@ -315,6 +315,25 @@ try {
 	assert.ok((await home.rpc('tools/list')).status >= 400, 'its sign-in is over as well');
 	ok('a small model gets an address of its own kind: eight tools, and rooms by their names');
 
+	// ── The server got another address ──────────────────────────────────────
+	// As if the app had been connected while the server was at the old one.
+	await done(api('/bot/member-ai/connect', { token: hana.token, body: { botUserId: bot, app: 'claude', origin: 'https://old.example' } }), 'an address made elsewhere');
+	await check();
+	await card.getByText(/^Claude: the address is made, .+ · at old\.example$/).waitFor();
+	await card.getByRole('button', { name: 'Claude', exact: true }).click();
+	await card.getByText(`This address was made at old.example, and you are at ${new URL(server.origin).host}.`).waitFor();
+	const atClaude = card.getByLabel('Address for Claude');
+	assert.equal(await atClaude.isVisible(), false, 'the old address is not what to copy now');
+	await everywhere(page, '7-old-address');
+	await card.getByRole('button', { name: 'Make a new address here' }).click();
+	await atClaude.waitFor();
+	assert.ok((await atClaude.inputValue()).startsWith(`${server.origin}/mcp/`));
+	assert.equal(await card.getByText('old.example').count(), 0);
+	await card.getByRole('button', { name: 'Sign Claude out' }).click();
+	await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
+	await card.getByText('No AI app is connected yet').waitFor();
+	ok('an address from before the server moved is said, and a new one is one button away');
+
 	// ── Their own computer, without asking again ────────────────────────────
 	await mine.getByRole('button', { name: 'Connect my computer' }).click();
 	const computer = mine.locator('.ai').nth(1);

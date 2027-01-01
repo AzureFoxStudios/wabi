@@ -34,14 +34,14 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
-/// The scope names an app asks for and is told about. They say what the sign-in
-/// covers; what decides is the connection the address belongs to. The helper in
-/// `helpers/wabi-project` uses the same two pairs.
 /// The address an app names while it signs in. What stands behind a `?` only says which list of tools it wants (`ai_short`).
 fn names_this(resource: &str, connection: &Connection) -> bool {
     resource.split('?').next() == Some(connection.issuer().as_str())
 }
 
+/// The scope names an app asks for and is told about. They say what the sign-in
+/// covers; what decides is the connection the address belongs to. The helper in
+/// `helpers/wabi-project` uses the same two pairs.
 fn scope(connection: &Connection) -> &'static str {
     match connection.reach {
         Reach::Project(_) => "project:read project:write",
@@ -63,6 +63,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/project/{channel_id}", get(list))
         .route("/{id}/review", post(review))
         .route("/{id}/allow", post(allow))
+        .route("/{id}/move", post(move_here))
         .route("/{id}/remove", post(remove))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(state)
@@ -238,13 +239,71 @@ async fn project_for(state: &AppState, reach: &Reach) -> Result<Option<wabidb::d
 
 /// Making a connection needs the owner's password step-up (question 11): it
 /// creates a bot, and for a Project lets it in. Nobody is given the bot's key.
-async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiApp, wanted: Option<String>, reach: Reach, origin: &str) -> Result<Json<Value>> {
+/// What was done for a connection that was asked for.
+enum Made {
+    /// It was there already.
+    Before,
+    /// Its AI has another address now.
+    Moved,
+    New,
+}
+
+/// The owner's own typed password, and the address they use, both checked.
+async fn owners(state: &AppState, auth: &AuthUser, headers: &HeaderMap, origin: &str) -> Result<(String, String)> {
     if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(owner_only());
     }
     let origin = checked_origin(origin)?;
     let stepup = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned)
         .ok_or_else(|| AppError::Unauthorized("Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup".into()))?;
+    Ok((origin, stepup))
+}
+
+/// The server has another address now. The AI stays who it is, with its name, its rooms and
+/// what it was picked for. What was signed in at the old address ends: an address that is
+/// given up can be somebody else's one day, and an AI app would go on sending its sign-in there.
+async fn move_to(state: &AppState, old: &Connection, origin: String, actor: i64) -> Result<Connection> {
+    let moved = Connection { id: AiConnections::new_id(), origin, created_by: actor, created_at: now(), ..old.clone() };
+    if !state.ai_connections.replace(&old.id, moved.clone()).await.map_err(internal)? {
+        return Err(not_connected());
+    }
+    Ok(moved)
+}
+
+fn not_connected() -> AppError {
+    AppError::NotFound("This AI is not connected any more. Connect it again".into())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MoveRequest {
+    /// The address in the owner's address bar.
+    origin: String,
+}
+
+/// Give a connection for a Project or the whole server the address the owner uses now.
+/// A member's own AI gets a new one from its keeper (`member_ai_connect.rs`).
+async fn move_here(State(state): State<Arc<AppState>>, auth: AuthUser, headers: HeaderMap, Path(id): Path<String>, Json(request): Json<MoveRequest>) -> Result<Json<Value>> {
+    let (origin, stepup) = owners(&state, &auth, &headers, &request.origin).await?;
+    let actor = auth.user_id;
+    // As ending an AI, so that the two cannot pass each other.
+    let membership = state.membership_gate.clone().write_owned().await;
+    let (connection, made) = state.owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
+        let _membership = membership;
+        let old = live_connection(&state, &id).await?.filter(|old| old.reach != Reach::OwnAi).ok_or_else(not_connected)?;
+        if old.origin == origin {
+            return Ok((old, Made::Before));
+        }
+        Ok((move_to(&state, &old, origin, actor).await?, Made::Moved))
+    }).await?;
+    if matches!(made, Made::Moved) {
+        state.bot_policy.record(about(&connection, "ai_connected", actor)).await;
+    }
+    Ok(Json(view(&connection)))
+}
+
+async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiApp, wanted: Option<String>, reach: Reach, origin: &str) -> Result<Json<Value>> {
+    let (origin, stepup) = owners(&state, &auth, &headers, origin).await?;
     let dummy = bcrypt::hash(uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
     let actor = auth.user_id;
     // The lock order of bot creation and of a room grant: names, then
@@ -260,9 +319,14 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
             if let Some(name) = &wanted {
                 // Only the one people call by this name. The app's others stay as they are.
                 for old in same_app.drain(..) {
-                    if old.origin == origin && bot_works(&state, &old).await? && bot_username(&state, &old).await?.eq_ignore_ascii_case(name) {
-                        return Ok((old, false));
+                    if !bot_works(&state, &old).await? || !bot_username(&state, &old).await?.eq_ignore_ascii_case(name) {
+                        continue;
                     }
+                    if old.origin == origin {
+                        return Ok((old, Made::Before));
+                    }
+                    // Typing its name does not say that everybody may be signed out at the other address.
+                    return Err(AppError::Conflict(format!("{name} is connected at {}. Its settings in the table of AIs move it here", old.origin)));
                 }
             } else if reach == Reach::WholeServer {
                 // Never start again with a named one because the first does not work.
@@ -273,10 +337,13 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
                     Reach::Project(channel) => crate::channel_access::is_member(&state, old.bot_user_id as i64, channel).await?,
                     Reach::WholeServer | Reach::OwnAi => true,
                 };
-                if old.origin == origin && bot_works(&state, &old).await? && in_place {
-                    return Ok((old, false));
+                if bot_works(&state, &old).await? && in_place {
+                    if old.origin == origin {
+                        return Ok((old, Made::Before));
+                    }
+                    return Ok((move_to(&state, &old, origin, actor).await?, Made::Moved));
                 }
-                // Its bot was disabled, taken out or the address changed: start again.
+                // Its bot was disabled or taken out: start again.
                 state.bot_registry.disable(old.bot_user_id).await?;
                 state.ai_connections.remove(&old.id).await.map_err(internal)?;
             }
@@ -334,18 +401,22 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
                 let _ = state.bot_registry.disable(bot_user_id).await;
                 return Err(error);
             }
-            Ok((connection, true))
+            Ok((connection, Made::New))
         })
         .await;
     drop(grants);
-    let (connection, new) = connection?;
+    let (connection, made) = connection?;
     // The locks are gone: the log may be busy.
-    if new {
-        state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "created").actor(actor)).await;
-        if let Reach::Project(channel) = &connection.reach {
-            state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "channel_granted").channel(channel).actor(actor)).await;
+    match made {
+        Made::Before => {}
+        Made::Moved => state.bot_policy.record(about(&connection, "ai_connected", actor)).await,
+        Made::New => {
+            state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "created").actor(actor)).await;
+            if let Reach::Project(channel) = &connection.reach {
+                state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "channel_granted").channel(channel).actor(actor)).await;
+            }
+            crate::socketio::announce_account(&state, connection.bot_user_id as i64).await;
         }
-        crate::socketio::announce_account(&state, connection.bot_user_id as i64).await;
     }
     Ok(Json(view(&connection)))
 }

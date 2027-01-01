@@ -402,6 +402,10 @@ async fn two_apps_share_one_ai_and_end_apart() {
     assert_eq!(web.tool(&codex, "list_rooms", json!({})).await.unwrap_err(), "404");
     assert!(web.tool(&claude, "list_rooms", json!({})).await.is_ok());
     assert_eq!(list().await.1["connections"].as_array().unwrap().len(), 1);
+    // The owner moves the AIs of the server, and not a member's own.
+    let path = format!("/api/ai-connections/{}/move", claude.id);
+    assert_eq!(web.json(&path, &w.person(w.owner), Some(&stepup(&w, w.owner, 0)), json!({"origin": "https://new.example"})).await.0, 404);
+    assert!(web.tool(&claude, "list_rooms", json!({})).await.is_ok());
     // The server moved: the old address ends, the account and its key stay.
     let keys = std::fs::read(w.file("bots.json")).unwrap();
     let moved = json!({"botUserId": hers.id, "app": "claude", "origin": "https://new.example"});

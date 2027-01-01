@@ -400,6 +400,19 @@ impl AiConnections {
         .await
     }
 
+    /// Put one connection in the place of another and end every session made with the old one.
+    /// False, and nothing changed, when the old one is gone meanwhile.
+    pub async fn replace(&self, id: &str, connection: Connection) -> Result<bool> {
+        let id = id.to_owned();
+        self.change(move |data| {
+            let Some(at) = data.connections.iter().position(|c| c.id == id) else { return Ok(false) };
+            data.sessions.retain(|s| s.connection_id != id);
+            data.connections[at] = connection;
+            Ok(true)
+        })
+        .await
+    }
+
     /// Remove a connection and every session made with it.
     pub async fn remove(&self, id: &str) -> Result<Option<Connection>> {
         let id = id.to_owned();
@@ -660,6 +673,24 @@ mod tests {
         let old = load(serde_json::json!([entry("a", "ch_1"), entry("b", "ch_2")])).unwrap();
         assert_eq!(old.connection("a").await.unwrap().reach, Reach::Project("ch_1".into()));
         assert!(old.reaching(&Reach::WholeServer).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_connection_takes_the_place_of_another_and_ends_its_sign_ins() {
+        let (_dir, store) = kept();
+        store.insert(serde_json::from_value(entry("b", "ch_1")).unwrap()).await.unwrap();
+        let signed_in = store.open(approval()).await.unwrap();
+        let other = store.open(Approval { connection_id: "b".into(), ..approval() }).await.unwrap();
+        let moved = Connection { id: "c".into(), origin: "https://new.example".into(), ..store.connection("a").await.unwrap() };
+        assert!(store.replace("a", moved.clone()).await.unwrap());
+        assert!(!store.replace("a", moved).await.unwrap(), "it is gone already");
+        for store in [&store, &restarted(&store, 0)] {
+            let all = store.reaching(&Reach::Project("ch_1".into())).await;
+            let all: Vec<_> = all.iter().map(|(c, sessions)| (c.id.as_str(), sessions.len())).collect();
+            assert_eq!(all, [("c", 0), ("b", 1)], "the first one stays the first");
+            assert!(store.by_access("a", &signed_in.access).await.is_none() && store.by_access("c", &signed_in.access).await.is_none());
+            assert!(store.by_access("b", &other.access).await.is_some());
+        }
     }
 
     /// What an older server knows of the file: these fields and no others.

@@ -1,7 +1,8 @@
 // The owner's table of AIs, from empty to empty: connect one with +, watch it turn from "nobody signed
 // in yet" to connected, set what it may do in each channel and rename it with …, end it with − and
-// connect it again. The real app in a real browser, a real (disposable) server and a small MCP client
-// that signs in the way an AI app does and tries what it was given.
+// connect it again, and bring one along that was connected at an old address of the server. The real app
+// in a real browser, a real (disposable) server and a small MCP client that signs in the way an AI app
+// does and tries what it was given.
 //
 //   node scripts/ai-list-browser-smoke.mjs
 //
@@ -279,6 +280,46 @@ try {
 	assert.deepEqual((await tiny.rpc('tools/list')).result.tools.map((tool) => tool.name), ['look_up', 'cards', 'decisions', 'wiki', 'chat', 'new_card', 'set_status', 'say']);
 	assert.match((await tiny.rpc('tools/call', { name: 'chat', arguments: { room: 'porch' } })).result.content[0].text, /^neighbour, .+: @claude are the beans up\?/);
 	ok('an invite for a small model: the address says so, and the AI gets the short list');
+	// ---- The server has another address now -----------------------------------------------------------
+	// As if this AI had been connected while the server was at the old one.
+	const proof = { 'X-Stepup-Token': (await api('/api/auth/stepup', owner.accessToken, { password })).stepupToken };
+	const old = await api('/api/ai-connections/server', owner.accessToken, { app: 'codex', name: 'mover', origin: 'https://old.example' }, 'POST', proof);
+	for (const [name, right] of [['garden-news', 'answer'], ['porch', 'read'], ['kitchen', 'unasked']]) await api('/api/bot/ais/rights', owner.accessToken, { botUserId: old.botUserId, channelId: room[name], rights: right }, 'POST', proof);
+	const had = await rights(old.botUserId), here = new URL(base).host;
+	await row('mover').getByText('Whole server · at old.example').waitFor();
+	assert.equal(await row('tiny').getByText('old.example').count(), 0);
+	await row('mover').getByRole('button', { name: 'Settings of mover' }).click();
+	await table.getByText(`mover is connected at old.example, and you are at ${here}. If old.example is gone, move mover here.`).waitFor();
+	await shot('11-old-address');
+	await resizeWindow(page, phone);
+	await page.waitForTimeout(400);
+	await noSideways(page, 'an old address on a phone');
+	await shot('12-phone-old-address');
+	await resizeWindow(page, wide);
+	// Its name typed at the new address moves nothing and says where it is.
+	const typed = await fetch(`${base}/api/ai-connections/server`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.accessToken}`, ...proof }, body: JSON.stringify({ app: 'codex', name: 'mover', origin: base }) });
+	assert.match(`${typed.status} ${(await typed.json()).error}`, /^409 .*mover is connected at https:\/\/old\.example/);
+	await answered(() => table.getByRole('button', { name: `Move it to ${here}` }).click(), 'signed out at once and needs the new invite');
+	await page.waitForTimeout(300);
+	await shot('13-move');
+	await question.locator('input[type="password"]').fill('not it');
+	await page.keyboard.press('Enter');
+	await question.getByText('That password is not right. Nothing was changed.').waitFor();
+	await question.locator('input[type="password"]').fill(password);
+	await page.keyboard.press('Enter');
+	await table.getByText(`mover is at ${here} now.`).waitFor();
+	await shot('14-moved');
+	assert.equal(await table.getByText('old.example').count(), 0);
+	const moved = (await api('/api/bot/ais', owner.accessToken)).ais.find((ai) => ai.name === 'mover');
+	assert.deepEqual([moved.botUserId, await rights(moved.botUserId)], [old.botUserId, had]);
+	await row('mover').getByRole('button', { name: 'Copy invite' }).click();
+	const fresh = (await page.evaluate(() => navigator.clipboard.readText())).match(/https?:\/\/\S+\/mcp\/\S+/)[0];
+	assert(fresh.startsWith(`${base}/mcp/`) && !fresh.endsWith(old.id), fresh);
+	const mover = await connect(fresh, 'neighbour');
+	assert.equal((await mover.tool('list_rooms')).items.find((item) => item.roomId === room.porch).readOnly, true);
+	await row('mover').getByText('neighbour').first().waitFor({ timeout: 5_000 });
+	ok('an AI from the old address of this server moves here with its name and every right it had');
+
 	await other.context().close();
 	assert.deepEqual(errors, []);
 	console.log(JSON.stringify({ passed: passed.length, shots }));

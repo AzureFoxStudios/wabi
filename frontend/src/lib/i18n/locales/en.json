@@ -11549,6 +11549,13 @@
     "invite": "Invite",
     "invite_send": "Use it yourself or send it to someone. As soon as they press Allow, the AI is connected.",
     "invite_more": "Connect it for one more person",
+    "at": "at {address}",
+    "away": "{ai} is connected at {at}, and you are at {here}. If {at} is gone, move {ai} here. It keeps its name and channels. Whoever is signed in with it signs in once more.",
+    "move": "Move it to {here}",
+    "move_title": "Move {ai} to {here}?",
+    "move_body": "Whoever is signed in with it at {at} is signed out at once and needs the new invite.",
+    "move_confirm": "Move it",
+    "moved": "{ai} is at {here} now. Send the new invite to whoever uses it.",
     "signed_in": "Signed in",
     "person": "{name} with {app}, since {date}",
     "pause_hint": "While it is paused it reads and writes nothing."
@@ -12415,6 +12422,8 @@
   "my_ai": {
     "app_address": "Address for {app}",
     "app_again": "To connect it again, or on another computer, use the same address.",
+    "app_away": "This address was made at {at}, and you are at {here}. If {at} is gone, make a new one here and connect once more. {ai} keeps its rooms and settings.",
+    "app_move": "Make a new address here",
     "app_get": "Show the address",
     "app_none": "No AI app is connected yet, so {ai} does nothing.",
     "app_not_yet": "{app}: the address is made, but no app has signed in with it yet",

@@ -534,8 +534,12 @@ each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room
   moment can still finish. A chat answer cannot, when the member is banned or loses the
   room: that is checked under the lock. The next call is always refused.
 - Where members have to accept the server's rules, the member has to, and the bot does not.
-- After Wabi moved to another address, old invites do not work. Disconnect the AI and connect it again under its name: it
-  is the same account, without rooms.
+- After Wabi moved to another address, old invites do not work. The table in **Server Center > AI** then says "at" and the old
+  address in the row. **…** of the AI has **Move it to** the new one (`POST /api/ai-connections/{id}/move` with the new
+  `origin` and the step-up of connecting one): the same account with its name, its rooms and the announcement channels it was
+  picked for. Everybody who was signed in at the old address is signed out and needs the new invite, because a given-up
+  address can be somebody else's one day. A member does the same for their own AI in **Settings › My AI** with **Make a new
+  address here**. A server with two addresses shows the same line, and then nothing has to be done.
 - People who use the same connection share its bot, so their AIs' changes show
   under one name.
 - The separate helper (`helpers/wabi-project`, [guide](PROJECT_PLUGIN.md)) still

@@ -11549,6 +11549,13 @@
     "invite": "Invitación",
     "invite_send": "Úsala tú o envíasela a alguien. En cuanto pulse Permitir, la IA queda conectada.",
     "invite_more": "Conectarla para otra persona",
+    "at": "en {address}",
+    "away": "{ai} está conectada en {at}, y tú estás en {here}. Si {at} ya no existe, pasa a {ai} aquí. Conserva su nombre y sus canales. Quien tenga la sesión iniciada con ella la inicia una vez más.",
+    "move": "Pasarla a {here}",
+    "move_title": "¿Pasar a {ai} a {here}?",
+    "move_body": "Quien tenga la sesión iniciada con ella en {at} queda fuera enseguida y necesita la invitación nueva.",
+    "move_confirm": "Pasarla",
+    "moved": "{ai} está ahora en {here}. Envía la invitación nueva a quien la use.",
     "signed_in": "Con sesión iniciada",
     "person": "{name} con {app}, desde el {date}",
     "pause_hint": "Mientras está en pausa no lee ni escribe nada."
@@ -12415,6 +12422,8 @@
   "my_ai": {
     "app_address": "Dirección para {app}",
     "app_again": "Para conectarla otra vez, o en otro ordenador, usa la misma dirección.",
+    "app_away": "Esta dirección se creó en {at}, y tú estás en {here}. Si {at} ya no existe, crea una nueva aquí y conecta otra vez. {ai} conserva sus salas y ajustes.",
+    "app_move": "Crear una dirección nueva aquí",
     "app_get": "Mostrar la dirección",
     "app_none": "Todavía no hay ninguna aplicación de IA conectada, así que {ai} no hace nada.",
     "app_not_yet": "{app}: la dirección está creada, pero ninguna aplicación ha iniciado sesión con ella todavía",

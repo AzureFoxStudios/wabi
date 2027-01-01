@@ -7,7 +7,7 @@
 	 */
 	import { onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
-	import { AI_APPS, aiAppName, forSmallModel, reachableFromTheWeb, serverSetupLine, type AiApp } from '$lib/aiConnections';
+	import { AI_APPS, aiAppName, forSmallModel, madeElsewhere, reachableFromTheWeb, serverSetupLine, type AiApp } from '$lib/aiConnections';
 	import { botRoomLabel } from '$lib/botRoomList';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { confirmAction, promptPassword } from '$lib/confirm';
@@ -65,6 +65,10 @@
 	const works = $derived(status === 'on');
 	const shownApp = (id: string) => (computer ? $_('my_ai.computer_program') : id === 'other' ? $_('my_ai.app_other') : aiAppName(id));
 	const connection = $derived(connections?.find((entry) => entry.app === app) ?? null);
+	const originOf = (server: string) => new URL(server || location.origin, location.origin).origin;
+	/** Where an address leads, when that is not where the member is: the server may have moved. */
+	const elsewhere = (entry: MyAiConnection) => (isCurrentTailcatProxy() ? null : madeElsewhere(entry.url, originOf(scope().server)));
+	const away = $derived(connection && works ? elsewhere(connection) : null);
 	const line = $derived(!connection ? '' : computer ? computerLine(connection.url) : serverSetupLine(connection.app, small && app === 'other' ? forSmallModel(connection.url) : connection.url, ai.username));
 	const inRooms = $derived(rooms?.open.filter((room) => room.here).length ?? 0);
 	const found = $derived.by(() => {
@@ -187,7 +191,7 @@
 		const work = scope();
 		busy = 'app';
 		note = null;
-		const answer = await work.send('connect', { botUserId: bot, app, origin: new URL(work.server || location.origin, location.origin).origin });
+		const answer = await work.send('connect', { botUserId: bot, app, origin: originOf(work.server) });
 		if (!answer) return;
 		const made = answer.kind === 'ok' ? readConnection(answer.data) : null;
 		if (made) connections = [...(connections ?? []).filter((entry) => entry.app !== made.app), made];
@@ -333,8 +337,9 @@
 					<ul class="apps">
 						{#each connections as entry (entry.id)}
 							{@const name = shownApp(entry.app)}
+							{@const at = elsewhere(entry)?.at}
 							<li>
-								<span>{entry.signedIn.length ? say('app_signed_in', { app: name, date: day(entry.signedIn[0].since * 1000) }) : say('app_not_yet', { app: name })}</span>
+								<span>{entry.signedIn.length ? say('app_signed_in', { app: name, date: day(entry.signedIn[0].since * 1000) }) : say('app_not_yet', { app: name })}{#if at}{' · '}{$_('ai_list.at', { values: { address: at } })}{/if}</span>
 								<button type="button" class="w-btn w-btn--sm" aria-label={say('app_out_name', { app: name })} aria-disabled={busy !== null} onclick={() => void signOut(entry)}>{$_('my_ai.app_out')}</button>
 							</li>
 						{/each}
@@ -348,7 +353,11 @@
 						<Segmented mode="pressed" labelledby="{uid}-pick" options={APPS.map((entry) => ({ value: entry, label: shownApp(entry) }))} bind:value={app} onchange={() => { note = null; }} />
 					</div>{/if}
 					{#if connection}
-						<details open={!connection.signedIn.length}>
+						{#if away}
+							<p class="held" role="note">{say('app_away', away)}</p>
+							<div><button type="button" class="w-btn w-btn--primary" aria-disabled={busy !== null} onclick={() => void makeAddress()}>{$_('my_ai.app_move')}</button></div>
+						{/if}
+						<details open={!connection.signedIn.length && !away}>
 						<summary class="w-disclosure" id="{uid}-steps"><Icon name="chevRight" size={16} />{computer ? $_('my_ai.computer_steps') : say('app_steps', { app: shownApp(app) })}</summary>
 						{#if (app === 'claude' || app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p role="note">{$_('pai.private_address', { values: { app: shownApp(app) } })}</p>{/if}
 						<ol aria-labelledby="{uid}-steps">

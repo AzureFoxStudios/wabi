@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { connectionLabel, aiCanUse, connectedServerAis, createServerAiConnection, forSmallModel, reachableFromTheWeb, serverSetupLine, setupLine, type AiSetupDeps } from './aiConnections';
+import { connectionLabel, aiCanUse, connectedServerAis, createServerAiConnection, forSmallModel, madeElsewhere, moveAiConnection, reachableFromTheWeb, serverSetupLine, setupLine, type AiSetupDeps } from './aiConnections';
 import en from './i18n/locales/en.json';
 import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
@@ -48,6 +48,26 @@ describe('connecting an AI', () => {
 	test('a private address is not offered to web apps', () => {
 		expect(reachableFromTheWeb('https://wabi.example/mcp/a')).toBe(true);
 		for (const url of ['http://192.168.1.2:3001/mcp/a', 'http://localhost:3001/mcp/a', 'https://10.0.0.2/mcp/a']) expect(reachableFromTheWeb(url)).toBe(false);
+	});
+});
+
+describe('a server with another address', () => {
+	test('a connection made elsewhere is named by its host, and by all of it where only that differs', () => {
+		const at = (url: string, origin: string) => madeElsewhere(url, origin);
+		expect(at('https://wabi.example/mcp/a', 'https://wabi.example')).toBeNull();
+		expect(at('https://old.example/mcp/a', 'https://new.example')).toEqual({ at: 'old.example', here: 'new.example' });
+		expect(at('https://wabi.example/mcp/a', 'http://192.168.1.2:3001')).toEqual({ at: 'wabi.example', here: '192.168.1.2:3001' });
+		expect(at('http://wabi.example/mcp/a', 'https://wabi.example')).toEqual({ at: 'http://wabi.example', here: 'https://wabi.example' });
+		expect(at('nonsense', 'https://wabi.example')).toBeNull();
+	});
+	test('moving one sends the new address and a proof, and a refusal says why', async () => {
+		const ask = { id: 'a/1', origin: 'https://wabi.example', password: 'hunter2' };
+		const { deps, sent } = rig();
+		expect((await moveAiConnection(ask, deps, text)).url).toBe('https://wabi.example/mcp/a1');
+		expect(sent.map(({ url, init }) => [url, init.body])).toEqual([['https://wabi.example/api/ai-connections/a%2F1/move', '{"origin":"https://wabi.example"}']]);
+		expect(sent[0].init.headers).toMatchObject({ Authorization: 'Bearer fresh', 'X-Stepup-Token': 'proof' });
+		await expect(moveAiConnection(ask, rig({ stepup: 401 }).deps, text)).rejects.toThrow('WRONG_PASSWORD');
+		await expect(moveAiConnection(ask, rig({ create: 404 }).deps, text)).rejects.toThrow('Nope');
 	});
 });
 
