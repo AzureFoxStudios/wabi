@@ -284,41 +284,50 @@ fn damage(file: PathBuf) {
     std::fs::write(file, bytes).unwrap();
 }
 
-/// Adds one more change to the log of a folder, as the older version wrote it.
-fn add_change(folder: &Path, seq: u64, stream: &str, event_type: &str, payload: &[u8]) {
+/// Adds one more change to the log of a folder, as the older version wrote it. For each
+/// event: its stream, its type and its payload.
+fn add_change(folder: &Path, seq: u64, events: &[(&str, &str, &[u8])]) {
     use aes_gcm::aead::{Aead, KeyInit, Payload};
-    let event = serde_json::json!({ "event_type": event_type, "stream_id": stream, "payload": payload });
-    let event = serde_json::to_vec(&event).unwrap();
-    let hash = crate::stream_identity::stream_id_hash(stream);
+    let (mut places, mut hashes) = (Vec::new(), Vec::new());
+    for (stream, event_type, payload) in events {
+        let event = serde_json::json!({ "event_type": event_type, "stream_id": stream, "payload": payload });
+        let event = serde_json::to_vec(&event).unwrap();
+        let hash = crate::stream_identity::stream_id_hash(stream);
 
-    let mut record = b"WABI".to_vec();
-    record.extend([1, 0, 48, 0, 1, 0, 0, 0]);
-    record.extend(seq.to_le_bytes());
-    record.extend(hash);
-    record.extend((event.len() as u32 + 16).to_le_bytes());
-    record.extend(crc32c::crc32c(&record).to_le_bytes());
-    record.extend([0; 4]);
-    let key = [b"wabi-stream-key-v1", stream.as_bytes(), &ROOT_KEY].concat();
-    let cipher = aes_gcm::Aes256Gcm::new(blake3::hash(&key).as_bytes().into());
-    let mut nonce = [0; 12];
-    nonce[..8].copy_from_slice(&seq.to_le_bytes());
-    let locked = cipher.encrypt(&nonce.into(), Payload { msg: &event, aad: &record }).unwrap();
-    record.extend(&locked);
-    record.resize(record.len().next_multiple_of(16), 0);
-    let events = folder.join("streams/other").join(stream).join("events");
-    std::fs::create_dir_all(&events).unwrap();
-    std::fs::write(events.join("00000001.wseg"), &record).unwrap();
+        let mut record = b"WABI".to_vec();
+        record.extend([1, 0, 48, 0, 1, 0, 0, 0]);
+        record.extend(seq.to_le_bytes());
+        record.extend(hash);
+        record.extend((event.len() as u32 + 16).to_le_bytes());
+        record.extend(crc32c::crc32c(&record).to_le_bytes());
+        record.extend([0; 4]);
+        let key = [b"wabi-stream-key-v1", stream.as_bytes(), &ROOT_KEY].concat();
+        let cipher = aes_gcm::Aes256Gcm::new(blake3::hash(&key).as_bytes().into());
+        let mut nonce = [0; 12];
+        nonce[..8].copy_from_slice(&seq.to_le_bytes());
+        let locked = cipher.encrypt(&nonce.into(), Payload { msg: &event, aad: &record }).unwrap();
+        record.extend(&locked);
+        record.resize(record.len().next_multiple_of(16), 0);
+
+        let file = folder.join("streams/other").join(stream.replace(':', "%3A")).join("events/00000001.wseg");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut written = std::fs::read(&file).unwrap_or_default();
+        places.extend(hash);
+        places.push(6);
+        places.extend(1u64.to_le_bytes());
+        places.extend((written.len() as u32).to_le_bytes());
+        places.extend((record.len() as u32).to_le_bytes());
+        hashes.extend(blake3::hash(&locked).as_bytes());
+        written.extend(&record);
+        std::fs::write(file, written).unwrap();
+    }
 
     let mut entry = [seq.to_le_bytes(), 1_798_000_000_000_000i64.to_le_bytes(), 1u64.to_le_bytes()].concat();
     entry.extend([0; 16 + 16 + 1]);
-    entry.extend(1u32.to_le_bytes());
-    entry.extend(hash);
-    entry.push(6);
-    entry.extend(1u64.to_le_bytes());
-    entry.extend(0u32.to_le_bytes());
-    entry.extend((record.len() as u32).to_le_bytes());
-    entry.extend(1u32.to_le_bytes());
-    entry.extend(blake3::hash(&locked).as_bytes());
+    for part in [places, hashes] {
+        entry.extend((events.len() as u32).to_le_bytes());
+        entry.extend(part);
+    }
     let mut index = [0; 12].to_vec();
     index.extend(crc32c::crc32c(&index).to_le_bytes());
     index.extend((entry.len() as u32).to_le_bytes());
@@ -349,7 +358,7 @@ async fn a_shared_file_too_large_for_the_older_version_comes_along() {
         "value": { "checkpoint": "w".repeat(4_300_000) },
     });
     let payload = serde_json::to_vec(&file).unwrap();
-    add_change(folder.path(), WRITTEN + 1, "workspace-large", workspace::EVENT, &payload);
+    add_change(folder.path(), WRITTEN + 1, &[("workspace-large", workspace::EVENT, &payload)]);
     let record = std::fs::metadata(segment(folder.path(), "workspace-large")).unwrap().len();
     assert!(record > 16 << 20, "{record} bytes are not above the old limit");
 
@@ -1554,6 +1563,46 @@ async fn what_the_saved_tables_have_does_not_need_the_log() {
             (OlderFiles::Stay(told), Some(says)) => assert!(told.contains(says), "{what}: {told}"),
             (said, _) => panic!("{what}: {said:?}"),
         }
+    }
+}
+
+/// A power cut leaves the saved rooms newer than the other tables. A room that was made and
+/// deleted in between is in none of them, and that is no reason to refuse the folder.
+#[tokio::test]
+async fn a_room_made_and_deleted_shortly_before_a_power_cut_is_no_fault() {
+    let (made, gone) = (WRITTEN + 1, WRITTEN + 2);
+    let room = format!("ch_{made:x}");
+    let bytes = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+    let channel = bytes(serde_json::json!({
+        "channel_id": "", "name": "for a moment", "channel_kind": "Text", "owner_user_id": 7,
+        "created_at_micros": 1, "is_active": true,
+    }));
+    let place = bytes(serde_json::json!({ "schemaVersion": 1, "ownerNodeId": "site-a", "replicaNodeIds": [] }));
+    let deleted = bytes(serde_json::json!({ "channel_id": room }));
+    let what_happened = |folder: &Path| {
+        let placed = (room_placement::INIT_STREAM, room_placement::INIT_EVENT, &*place);
+        add_change(folder, made, &[("channels", "channel_created", &channel), placed]);
+        add_change(folder, gone, &[("channels", "channel_deleted", &deleted)]);
+    };
+    // Everything from the log, and with saved rooms that are newer than the other tables.
+    let (log_alone, newer_rooms) = (old("cut_off"), old("cut_off"));
+    without_saved_tables(log_alone.path());
+    remove_model(newer_rooms.path());
+    std::fs::copy(fixture("before_sqlite/stopped").join(MODEL), newer_rooms.path().join(MODEL)).unwrap();
+    change_model(newer_rooms.path(), &format!("UPDATE applied_commit_seq SET seq = {gone}"));
+    for (what, folder) in [("the log alone", log_alone), ("newer rooms", newer_rooms)] {
+        what_happened(folder.path());
+        let engine = match WabiDbEngine::open(config(folder.path())).await {
+            Ok(engine) => Arc::new(engine),
+            Err(error) => panic!("{what}: {error}"),
+        };
+        let mut found = rows(engine.projection_state());
+        let stood = format!("{} {} ", room_placement::INDEX, hex::encode(&room));
+        assert!(found.iter().any(|row| row.starts_with(&stood)), "{what}: the older version keeps this row too");
+        found.retain(|row| !row.starts_with(&stood));
+        assert_same(&found, &expected(), what);
+        assert_eq!(engine.applied_commit_seq(), gone);
+        assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{what}");
     }
 }
 
