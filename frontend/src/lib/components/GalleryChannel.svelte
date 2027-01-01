@@ -1,3 +1,9 @@
+<script context="module" lang="ts">
+	/** The gallery somebody pressed last, or opened in the middle since. A press on an empty spot leaves the focus on the page itself. */
+	let pressedIn: Element | null = null;
+	const galleryAround = (node: unknown): Element | null => node instanceof Element ? node.closest('.gallery-channel') : null;
+</script>
+
 <script lang="ts">
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { isWaiting, plainUploadUrl } from '$lib/fileLinks/uploadLinks';
@@ -11,6 +17,7 @@
 		formatGalleryTime,
 		getCreatorInitial,
 		GALLERY_RECENT_COUNT,
+		isGalleryFile,
 		type GalleryItem,
 		type GalleryCreator,
 	} from '$lib/galleryStore';
@@ -27,7 +34,7 @@
 		loadGallery,
 		look,
 		refresh,
-		uploadGalleryImages,
+		added,
 		setSpoiler,
 		setWords,
 		removeWork,
@@ -56,6 +63,7 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mayOfferItemRemoval } from './media-albums/albumItemRemoval';
 	import { MediaAlbumApiError } from '$lib/api/albums';
+	import { addToGallery, dismissUploads, galleryUploads, onWorkAdded, showUploadsOf, stopUploads, type Wish } from '$lib/galleryUploads';
 	import { findWorkRoom, listedGalleryRef, sharedGalleryRef } from '$lib/galleryRef';
 	import { fileNameOf, labelOf, nameForTitle, titleOf } from '$lib/galleryTitle';
 	import { isGuestAccount } from '$lib/guestAccount';
@@ -114,18 +122,25 @@
 
 	let contentEl: HTMLElement | null = null;
 	let uploadInputElement: HTMLInputElement | null = null;
-	let isUploading = false;
-	/** Which upload this page is showing. One that was left behind says nothing here any more. */
-	let uploadRun = 0;
-	/** Files a gallery cannot show, by name. */
-	let skippedFiles: string[] = [];
-	/** What did not get through, for another try, and whether it was meant as a spoiler. */
-	let missedFiles: File[] = [];
-	let missedAsSpoiler = false;
-	let missedRefused = false;
-	let uploadNoticeText: string | null = null;
-	/** What is added next is a spoiler. Off again after it, like the choice for a message. */
+	// What is on its way here goes on without this page, and any page of this gallery shows it.
+	$: uploads = effectiveChannel ? $galleryUploads[effectiveChannel] : undefined;
+	$: sending = uploads?.sending ?? null;
+	$: missed = uploads?.missed ?? [];
+	$: skipped = uploads?.skipped ?? [];
+	$: isUploading = sending !== null;
+	$: uploadNoticeText = uploads?.ended && uploads.ended.done > 0
+		? $_(uploads.ended.done < uploads.ended.total ? 'gallery.uploaded_some' : uploads.ended.done === 1 ? 'gallery.uploaded_one' : 'gallery.uploaded_other', { values: { count: uploads.ended.done, total: uploads.ended.total } })
+		: null;
+	let stopShowingUploads = () => {};
+	/** What is added next is a spoiler. Off again after it, like the choice for a message, and on again when it did not get in. */
 	let uploadAsSpoiler = false;
+	const missedCovers = (room: string | null) => !!room && !!get(galleryUploads)[room]?.missed.some((wish) => wish.spoiler);
+	let hadMissedCovers = false;
+	$: coversMissed = missed.some((wish) => wish.spoiler);
+	$: if (coversMissed !== hadMissedCovers) {
+		hadMissedCovers = coversMissed;
+		if (coversMissed) uploadAsSpoiler = true;
+	}
 	let isDragOver = false;
 	let dragDepth = 0;
 
@@ -137,6 +152,7 @@
 	const stopMembers = serverMembers.subscribe(() => {
 		refreshCreators();
 	});
+	const stopAdded = onWorkAdded(added);
 
 	function resetChannelState() {
 		lightboxVisible = false;
@@ -147,12 +163,9 @@
 		activeTypeFilter = 'all';
 		activeCreatorFilter = null;
 		if (wanted?.room !== effectiveChannel) wanted = null;
-		isUploading = false;
-		uploadRun += 1;
-		skippedFiles = [];
-		missedFiles = [];
-		uploadNoticeText = null;
-		uploadAsSpoiler = false;
+		stopShowingUploads();
+		stopShowingUploads = loadedChannelId ? showUploadsOf(loadedChannelId, () => !!contentEl?.getClientRects().length) : () => {};
+		uploadAsSpoiler = missedCovers(loadedChannelId);
 		rewording = null;
 		isDragOver = false;
 		dragDepth = 0;
@@ -371,6 +384,8 @@
 	$: if (!preview) takeLink($pendingNav, effectiveChannel);
 	/** Taken at once, whether the list is here or not: as long as it waits, a Project keeps going back to this tab. */
 	function takeLink(link: NavRef | null, room: string | null) {
+		// To the gallery itself: a Project has opened this tab for it, and that was all.
+		if (room && link?.kind === 'gallery') takePendingNav('gallery', room);
 		if (!room || link?.kind !== 'gallery_work' || (link.channelId && link.channelId !== room)) return;
 		takePendingNav('gallery_work', room);
 		wanted = { room, id: link.workId };
@@ -554,7 +569,7 @@
 		const files = input.files ? Array.from(input.files) : [];
 		input.value = '';
 		if (files.length === 0) return;
-		await runGalleryUpload(files);
+		uploadFiles(files);
 	}
 
 	function handleDragEnter(event: DragEvent) {
@@ -583,8 +598,16 @@
 		if (isOwnDrag(event)) return;
 		const files = Array.from(event.dataTransfer?.files || []);
 		if (files.length === 0) return;
-		await runGalleryUpload(files);
+		uploadFiles(files);
 	}
+
+	/** Whoever opens a gallery in the middle is in that one, not in the one they pressed before in the panel beside it. */
+	async function opened(room: typeof effectiveChannel) {
+		await tick();
+		const here = galleryAround(contentEl);
+		if (room && !preview && here?.closest('.main-content') && !here.closest('.right-panel, .right-panel-zone')) pressedIn = here;
+	}
+	$: void opened(effectiveChannel);
 
 	/** Paste images or files from the clipboard into the open gallery (not while typing in a field). */
 	function handlePaste(event: ClipboardEvent) {
@@ -595,10 +618,13 @@
 		// Under a window that lies on top (another gallery's preview, an open picture) nobody would see what they add here.
 		const onTop = [...document.querySelectorAll('[aria-modal="true"]')].filter((dialog) => dialog.getClientRects().length > 0).at(-1);
 		if (onTop && !onTop.contains(contentEl)) return;
+		// With two galleries side by side it goes into the one somebody is in, or was in last.
+		const inside = galleryAround(target) ?? galleryAround(document.activeElement) ?? (pressedIn?.getClientRects().length ? pressedIn : null);
+		if (!onTop && inside && !inside.contains(contentEl)) return;
 		const files = Array.from(event.clipboardData?.files || []);
 		if (files.length === 0) return;
 		event.preventDefault();
-		void runGalleryUpload(files.map(namePastedFile));
+		uploadFiles(files.map(namePastedFile));
 	}
 
 	/** A pasted screenshot arrives as "image.png" every time; give each one its own name. */
@@ -609,53 +635,44 @@
 		return new File([file], `pasted-${stamp}${index ? `-${index + 1}` : ''}.${extension}`, { type: file.type });
 	}
 
-	async function runGalleryUpload(files: File[], spoiler = uploadAsSpoiler) {
+	function upload(wishes: Wish[]) {
 		const room = effectiveChannel;
-		if (!room || isUploading || files.length === 0) return;
+		if (!room || wishes.length === 0) return;
 		if (!mayAdd) {
 			toast($_('gallery.not_uploaded_refused'), { tone: 'error' });
 			return;
 		}
-		const run = ++uploadRun;
-		isUploading = true;
-		skippedFiles = [];
-		missedFiles = [];
-		uploadNoticeText = null;
-		const result = await uploadGalleryImages(room, files, $channels.find((channel) => channel.id === room)?.name, spoiler);
-		if (result.errors.length > 0) console.error('[gallery] upload', result.errors);
-		const total = result.uploaded + result.failed.length;
-		if (run !== uploadRun) {
-			// They went elsewhere meanwhile, and that ends an upload.
-			if (result.failed.length > 0) toast(get(_)('gallery.upload_cut_off', { values: { count: result.uploaded, total } }), { tone: 'error' });
-			return;
-		}
-		isUploading = false;
-		skippedFiles = result.skipped;
-		missedFiles = result.failed;
-		missedAsSpoiler = spoiler;
-		missedRefused = result.refused;
-		if (result.uploaded === 0) return;
-		uploadAsSpoiler = false;
-		uploadNoticeText = result.uploaded < files.length
-			? $_('gallery.uploaded_some', { values: { count: result.uploaded, total: files.length } })
-			: $_(result.uploaded === 1 ? 'gallery.uploaded_one' : 'gallery.uploaded_other', { values: { count: result.uploaded } });
+		addToGallery(room, $channels.find((channel) => channel.id === room)?.name, wishes);
+	}
+	function uploadFiles(files: File[]) {
+		const spoiler = uploadAsSpoiler;
+		upload(files.map((file) => ({ file, spoiler })));
+		if (files.some(isGalleryFile)) uploadAsSpoiler = false;
+	}
+	function retryMissed() {
+		// Each goes with the cover it was meant to have.
+		if (coversMissed) uploadAsSpoiler = false;
+		upload(missed);
 	}
 
 	// What others add appears by itself; the filters, the search and an open picture stay.
 	let live: RoomWatch | undefined;
+	let lookedAt = Date.now();
 	onMount(() => {
 		live = watchRoom({
 			kind: 'gallery',
 			channelId: () => effectiveChannel,
-			busy: () => isUploading || get(galleryLoadingStore),
-			look: async () => !effectiveChannel || refresh(effectiveChannel)
+			// Every file of an upload is a change as well. Its works are here already, so one look a minute is enough for those of others.
+			busy: () => (isUploading && Date.now() - lookedAt < 60_000) || get(galleryLoadingStore),
+			look: async () => { lookedAt = Date.now(); return !effectiveChannel || refresh(effectiveChannel); }
 		});
 		return () => live?.stop();
 	});
 	$: if (!isUploading && !isLoading) live?.settled();
 
 	onDestroy(() => {
-		uploadRun += 1;
+		stopShowingUploads();
+		stopAdded();
 		wanted = null;
 		stopUsers();
 		stopMembers();
@@ -672,7 +689,7 @@
 	});
 </script>
 
-<svelte:window on:paste={handlePaste} />
+<svelte:window on:paste={handlePaste} on:pointerdown|capture={(event) => { pressedIn = galleryAround(event.target) ?? pressedIn; }} />
 
 {#snippet cover(item: GalleryItem, covered: boolean)}
 	{@const kind = kindOf(item)}
@@ -752,11 +769,11 @@
 {/snippet}
 
 {#snippet spoilerChoice()}
-	<label class="gallery-hide" title={$_('gallery.upload_spoiler_hint')}><Switch bind:checked={uploadAsSpoiler} label={$_('gallery.upload_spoiler')} disabled={isUploading} /><span>{$_('gallery.upload_spoiler')}</span></label>
+	<label class="gallery-hide" title={$_('gallery.upload_spoiler_hint')}><Switch bind:checked={uploadAsSpoiler} label={$_('gallery.upload_spoiler')} /><span>{$_('gallery.upload_spoiler')}</span></label>
 {/snippet}
 
 {#snippet addFirst()}
-	<button type="button" class="w-btn w-btn--primary" disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}>{$_('gallery.upload')}</button>{@render spoilerChoice()}
+	<button type="button" class="w-btn w-btn--primary" disabled={!effectiveChannel} on:click={triggerUploadPicker}>{$_('gallery.upload')}</button>{@render spoilerChoice()}
 {/snippet}
 
 <div
@@ -796,24 +813,25 @@
 		{#if mayAdd}
 			<div class="gallery-add">
 				{@render spoilerChoice()}
-				<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
+				<button type="button" class="w-btn w-btn--primary gallery-upload" disabled={!effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
 			</div>
 		{/if}
 	</div>
 	{/if}
 
 	<!-- Above the works and not among them: whoever scrolled down must see it too. -->
-	{#if missedFiles.length > 0 || skippedFiles.length > 0}
+	{#if sending || missed.length > 0 || skipped.length > 0}
 		<div class="gallery-told">
-			{#if missedFiles.length > 0}
-				<Notice class="gallery-missed" title={$_('gallery.not_uploaded')} onretry={missedRefused ? undefined : () => void runGalleryUpload(missedFiles, missedAsSpoiler)} retryLabel={$_('common.retry')} ondismiss={() => (missedFiles = [])} dismissLabel={$_('common.close')}>
-					<span class="gallery-files">{missedFiles.map((file) => file.name).join(', ')}</span>
-					{$_(missedRefused ? 'gallery.not_uploaded_refused' : 'gallery.not_uploaded_text')}
+			{#if sending}<p class="gallery-uploaded gallery-sending"><Icon name="upload" size={16} /><span>{$_(sending.total === 1 ? 'gallery.sending_one' : 'gallery.sending', { values: { count: sending.done, total: sending.total } })}</span><button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-busy={sending.stopping} disabled={sending.stopping} on:click={() => effectiveChannel && stopUploads(effectiveChannel)}>{$_('gallery.stop_upload')}</button></p>{/if}
+			{#if missed.length > 0}
+				<Notice class="gallery-missed" title={$_('gallery.not_uploaded')} onretry={uploads?.refused ? undefined : retryMissed} retryLabel={$_('common.retry')} ondismiss={() => effectiveChannel && dismissUploads(effectiveChannel, 'missed')} dismissLabel={$_('common.close')}>
+					<span class="gallery-files">{missed.map(({ file }) => file.name).join(', ')}</span>
+					{$_(uploads?.refused ? 'gallery.not_uploaded_refused' : 'gallery.not_uploaded_text')}
 				</Notice>
 			{/if}
-			{#if skippedFiles.length > 0}
-				<Notice class="gallery-skipped" tone="warn" title={$_('gallery.not_added')} ondismiss={() => (skippedFiles = [])} dismissLabel={$_('common.close')}>
-					<span class="gallery-files">{skippedFiles.join(', ')}</span>
+			{#if skipped.length > 0}
+				<Notice class="gallery-skipped" tone="warn" title={$_('gallery.not_added')} ondismiss={() => effectiveChannel && dismissUploads(effectiveChannel, 'skipped')} dismissLabel={$_('common.close')}>
+					<span class="gallery-files">{skipped.join(', ')}</span>
 					{$_('gallery.not_added_text')}
 				</Notice>
 			{/if}
@@ -926,7 +944,11 @@
 	.gallery-told { flex: none; display: grid; gap: 8px; padding: 10px var(--w-gutter) 8px; }
 	.gallery-tools + .gallery-told { padding-top: 0; }
 	.gallery-uploaded { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--w-mute); font: var(--w-t-small); }
-	.gallery-uploaded > :global(svg) { color: var(--w-ok); }
+	.gallery-uploaded > :global(svg) { flex: none; color: var(--w-ok); }
+	.gallery-sending { margin: 0; }
+	.gallery-sending > span { min-width: 0; }
+	.gallery-sending > button { flex: none; margin-inline-start: auto; }
+	.gallery-sending > :global(svg) { color: inherit; }
 	/* Every name, also of a whole folder, without pushing the works off the page. */
 	.gallery-files { display: block; max-height: 6em; margin-bottom: 4px; overflow-y: auto; color: var(--w-text); overflow-wrap: anywhere; }
 
@@ -969,6 +991,7 @@
 	@media (pointer: coarse) {
 		.creator-chip { height: 44px; }
 		.gallery-hide { min-height: 44px; }
+		.gallery-sending > button { min-width: 44px; }
 		.gallery-channel :global(.w-seg > button) { min-width: 44px; }
 		/* Room for what a finger can press under the picture, or the strip scrolls up and down as well. */
 		.strip { padding-bottom: 14px; }

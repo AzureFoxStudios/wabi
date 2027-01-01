@@ -2383,7 +2383,7 @@
     "not_uploaded_refused": "No tienes permiso para añadir nada aquí.",
     "not_added": "Esto no se añadió a la galería",
     "not_added_text": "La galería admite imágenes, vídeos, PDF, archivos de texto y modelos 3D (GLB, glTF, OBJ, STL).",
-    "upload_cut_off": "Saliste antes de que terminara la subida. {count} de {total} archivos llegaron a la galería.",
+    "upload_cut_off": "La subida se detuvo. {count} de {total} archivos llegaron a la galería.",
     "ref_copied": "Referencia copiada. Pégala en un mensaje.",
     "work_actions": "Acciones de {name}",
     "edit_words": "Cambiar título y pie de foto",
@@ -2404,7 +2404,13 @@
     "link_gone": "No se encontró esa obra. Seguramente la quitaron.",
     "no_feedback": "Aún no hay comentarios.",
     "photo_coming": "Cargando la imagen completa",
-    "photo_failed": "La imagen completa no se cargó."
+    "photo_failed": "La imagen completa no se cargó.",
+    "sending": "Subiendo: {count} de {total} ya están. Puedes ver otra cosa en Wabi, esto sigue.",
+    "sending_one": "Subiendo. Puedes ver otra cosa en Wabi, esto sigue.",
+    "stop_upload": "Detener",
+    "away_one": "Tu archivo ya está en {gallery}.",
+    "away_all": "Los {count} archivos ya están en {gallery}.",
+    "away_some": "{count} de {total} archivos llegaron a {gallery}."
   },
   "notebook": {
     "blank_title": "Tu cuaderno personal",
