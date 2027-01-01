@@ -4,7 +4,7 @@
 //! server writes these lines: it knows what the community is called and which address it was asked at. They say
 //! nothing that the sign-in page doesn't show to everybody.
 
-use axum::http::{header, HeaderMap};
+use axum::http::HeaderMap;
 
 /// Where `frontend/src/app.html` has room for them.
 const PLACE: &str = "<!-- wabi-link-preview -->";
@@ -59,17 +59,16 @@ pub(crate) fn write_into(page: &str, leads_to: LeadsTo, community: Option<&str>,
     page.replacen(PLACE, &lines.join("\n\t\t"), 1)
 }
 
-/// The address this server was asked at, as far as the request says. Whether it was https only a proxy in front
-/// can tell. Nothing but the letters of an address goes on into the page.
+/// The address this server was asked at, as far as the request says. Whether it was https only a proxy in front can
+/// tell. One that says for whom it asks but not how (a Wabi Anchor, nginx without the line for it) may have asked at
+/// an address inside somebody's home: that stays there, and the link has no picture.
 fn asked_at(headers: &HeaderMap) -> Option<String> {
-    let given = |name| headers.get(name).and_then(|value| value.to_str().ok());
-    let host = given(header::HOST).filter(|host| {
-        !host.is_empty() && host.len() <= 255 && host.bytes().all(|letter| letter.is_ascii_alphanumeric() || b".-:[]".contains(&letter))
-    })?;
-    let https = headers
-        .get("x-forwarded-proto")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .is_some_and(|first| first.trim().eq_ignore_ascii_case("https"));
-    Some(format!("{}://{host}", if https { "https" } else { "http" }))
+    let given = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let how = given("x-forwarded-proto").and_then(|said| said.split(',').next()).map(str::trim);
+    if how.is_none() && headers.contains_key("x-forwarded-for") {
+        return None;
+    }
+    let scheme = if how.is_some_and(|how| how.eq_ignore_ascii_case("https")) { "https" } else { "http" };
+    let address = reqwest::Url::parse(&format!("{scheme}://{}", given("host")?)).ok()?;
+    Some(address.origin().ascii_serialization())
 }

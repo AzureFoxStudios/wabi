@@ -1041,8 +1041,8 @@ async fn serve_static(
             }
             let body = if path == "index.html" {
                 // `/` is the opening page where the community has an address of its own. With something behind
-                // it (`/?invite=…`), it leads into the community.
-                let opening = state.community_path.is_some() && !community && uri.0.query().is_none();
+                // it (`/?invite=…`), it leads into the community. A bare `?` is nothing, as in app.html.
+                let opening = state.community_path.is_some() && !community && uri.0.query().is_none_or(str::is_empty);
                 let leads_to = if opening { LeadsTo::Opening } else { LeadsTo::Community };
                 Bytes::from(composed_index_html(&state, leads_to, &request_headers).await)
             } else {

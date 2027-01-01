@@ -260,52 +260,81 @@ async fn publication_with_unchanged_mtime_cannot_pin_stale_branding() {
 /// for the community it belongs to and with the whole address somebody asked at.
 #[tokio::test]
 async fn a_link_shows_what_it_leads_to() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    write_policies(tmp.path(), serde_json::json!({ "displayName": "Tom & \"Jerry\"" }));
-    let ask = |app: axum::Router, path: &'static str, headers: &'static [(&'static str, &'static str)]| async move {
+    type Headers = &'static [(&'static str, &'static str)];
+    /// The head of the page, which is all that other apps read, and the mark a browser sends with its next request.
+    async fn ask(app: &axum::Router, path: &str, headers: Headers) -> (String, String) {
         let mut request = Request::get(path);
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let mark = response.headers().get("etag").map(|mark| mark.to_str().unwrap().to_owned()).unwrap_or_default();
         let page = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let page = String::from_utf8_lossy(&page).into_owned();
         assert!(!page.contains("wabi-link-preview"), "the place for the lines is filled");
-        page
-    };
-    let says = |page: &str, what: &str, words: &str| page.contains(&format!(r#"<meta property="{what}" content="{words}" />"#));
+        for what in ["og:title", "og:description", "og:image"] {
+            assert!(page.matches(&format!("\"{what}\"")).count() <= 1, "{path}: one {what}, or an app picks the wrong one");
+        }
+        (page.split("</head>").next().unwrap().to_owned(), mark)
+    }
+    let says = |head: &str, what: &str, words: &str| head.contains(&format!(r#"<meta property="{what}" content="{words}" />"#));
     let named = "Tom &amp; &quot;Jerry&quot;";
-    let public: &[(&str, &str)] = &[("host", "wabi.example.org"), ("x-forwarded-proto", "https")];
+    let public: Headers = &[("host", "wabi.example.org"), ("x-forwarded-proto", "https"), ("x-forwarded-for", "203.0.113.7")];
+    let at_home: Headers = &[("host", "192.168.1.20:3001")];
 
+    let tmp = tempfile::TempDir::new().unwrap();
+    write_policies(tmp.path(), serde_json::json!({ "displayName": "Tom & \"Jerry\"" }));
     let app = server_with_community_at(tmp.path(), Some("/den")).await;
     for path in ["/den", "/c/some-room", "/?invite=old"] {
-        let page = ask(app.clone(), path, public).await;
-        assert!(says(&page, "og:title", named), "{path}");
-        assert!(says(&page, "og:image", "https://wabi.example.org/link-preview.jpg"), "{path}");
+        let (head, _) = ask(&app, path, public).await;
+        assert!(says(&head, "og:title", named), "{path}");
+        assert!(says(&head, "og:image", "https://wabi.example.org/link-preview.jpg"), "{path}");
     }
-    let page = ask(app.clone(), "/join", public).await;
-    assert!(says(&page, "og:title", &format!("You&#39;re invited to {named}")));
+    let (head, _) = ask(&app, "/join", public).await;
+    assert!(says(&head, "og:title", &format!("You&#39;re invited to {named}")));
     // The opening page belongs to nobody, also right after the community's own page was asked for.
-    let page = ask(app.clone(), "/", public).await;
-    assert!(says(&page, "og:title", "Wabi: your group, under its own roof"));
-    assert!(!page.contains(&format!("content=\"{named}")));
+    for path in ["/", "/?"] {
+        let (head, _) = ask(&app, path, public).await;
+        assert!(says(&head, "og:title", "Wabi: your group, under its own roof"), "{path}");
+        assert!(!head.contains(&format!("content=\"{named}")), "{path}");
+    }
+    let (status, headers, _) = get(&app, "/link-preview.jpg").await;
+    assert_eq!((status, headers["content-type"].to_str().unwrap()), (StatusCode::OK, "image/jpeg"));
 
-    // Without an address of its own, `/` is the community. At home it is plain http, with a port.
-    let home = tempfile::TempDir::new().unwrap();
-    write_policies(home.path(), serde_json::json!({ "displayName": "Tom & \"Jerry\"" }));
-    let app = fresh_server(home.path()).await;
-    let page = ask(app.clone(), "/", &[("host", "192.168.1.20:3001")]).await;
-    assert!(says(&page, "og:title", named));
-    assert!(says(&page, "og:image", "http://192.168.1.20:3001/link-preview.jpg"));
+    // One server asked at two addresses in turns: everybody gets their own. At home it is plain http, with a port.
+    let (_, mark) = ask(&app, "/den", public).await;
+    for (headers, picture) in [(at_home, "http://192.168.1.20:3001/link-preview.jpg"), (public, "https://wabi.example.org/link-preview.jpg")] {
+        assert!(says(&ask(&app, "/den", headers).await.0, "og:image", picture));
+    }
+    for (headers, answer) in [(at_home, StatusCode::OK), (public, StatusCode::NOT_MODIFIED)] {
+        let mut request = Request::get("/den").header("if-none-match", &mark);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        assert_eq!(app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap().status(), answer);
+    }
+
     // What is no address never gets into the page. Then there is only no picture.
-    let page = ask(app, "/", &[("host", "a\"><script>"), ("x-forwarded-proto", "javascript")]).await;
-    assert!(says(&page, "og:title", named));
-    assert!(!page.contains("og:image") && !page.contains("a\"><script>"));
+    for host in ["a\"><script>", "example.org:abc", "[broken", "example.org:99999"] {
+        let request = Request::get("/den").header("host", host).body(Body::empty()).unwrap();
+        let page = axum::body::to_bytes(app.clone().oneshot(request).await.unwrap().into_body(), usize::MAX).await.unwrap();
+        let page = String::from_utf8_lossy(&page).into_owned();
+        assert!(says(&page, "og:title", named), "{host}");
+        assert!(!page.contains("og:image") && !page.contains(host), "{host}");
+    }
+    let (head, _) = ask(&app, "/den", &[("host", "wabi.example.org"), ("x-forwarded-proto", "javascript")]).await;
+    assert!(says(&head, "og:image", "http://wabi.example.org/link-preview.jpg"));
+    // An Anchor asks at the address inside, and nobody outside gets to read that.
+    let (head, _) = ask(&app, "/den", &[("host", "10.0.0.5:3001"), ("x-forwarded-for", "203.0.113.7")]).await;
+    assert!(says(&head, "og:title", named));
+    assert!(!head.contains("og:image") && !head.contains("10.0.0.5"));
 
+    // Without an address of its own, `/` is the community, and without a name it is Wabi.
     let bare = tempfile::TempDir::new().unwrap();
     let app = fresh_server(bare.path()).await;
-    assert!(says(&ask(app.clone(), "/", public).await, "og:title", "Wabi"));
-    assert!(says(&ask(app, "/join", public).await, "og:title", "You&#39;re invited"));
+    assert!(says(&ask(&app, "/", public).await.0, "og:title", "Wabi"));
+    assert!(says(&ask(&app, "/join", public).await.0, "og:title", "You&#39;re invited"));
 }
 
 /// A script or style this build does not hold is a 404, never the page shell:
