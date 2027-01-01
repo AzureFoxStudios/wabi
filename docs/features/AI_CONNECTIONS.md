@@ -151,7 +151,8 @@ An AI can bring any kind of file that a person can bring, up to 1 GB each: a pic
 drawing, a zip. It takes two steps.
 
 1. `prepare_file` takes the real name of the file with its ending, such as `snow-globe.glb`. The answer holds one command,
-   ready to run, that sends the bytes with `curl`, in parts above 8 MB. An AI that has only its tools, such as a plain chat on
+   ready to run, that sends the bytes with `curl`, in parts above 8 MB. It waits and tries again when it was too fast, and
+   after a broken line the answer says how much has arrived. An AI that has only its tools, such as a plain chat on
    a website, can hand over a text file as `text` instead, up to 40,000 characters: notes, a table, an OBJ model.
 2. One tool uses the file, once:
 

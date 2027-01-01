@@ -131,7 +131,8 @@ fn receipt(prepared: upload::InitUploadResponse, size: u64, origin: &str) -> Res
     let (id, token) = (text("uploadId"), text("uploadToken"));
     let url = format!("{origin}/api/upload/resumable/chunk?uploadId={id}&offset=");
     let part = upload::MAX_RESUMABLE_CHUNK_BYTES as u64;
-    let put = format!("curl -sS --fail-with-body -X PUT -H 'x-upload-token: {token}' -H 'content-type: application/octet-stream' --data-binary");
+    // A fast line meets the limit of requests a second (429). curl waits then and tries again.
+    let put = format!("curl -sS --fail-with-body --retry 5 -X PUT -H 'x-upload-token: {token}' -H 'content-type: application/octet-stream' --data-binary");
     receipt["send"] = json!(if size <= part {
         format!("{put} @FILE '{url}0'")
     } else {
@@ -139,7 +140,7 @@ fn receipt(prepared: upload::InitUploadResponse, size: u64, origin: &str) -> Res
         format!("at=0; while [ $at -lt {size} ]; do tail -c +$((at+1)) FILE | head -c {part} | {put} @- \"{url}$at\" || break; at=$((at+{part})); done")
     });
     if size > part {
-        receipt["ifItStops"] = json!("Run it again, beginning with at= the last uploadedBytes you were told.");
+        receipt["ifItStops"] = json!("Run it again, beginning with at= the last uploadedBytes you were told. If more than that has arrived, the answer says so: go on from there.");
     }
     receipt["chunkUrl"] = json!(url);
     receipt["chunkBytes"] = json!(part);

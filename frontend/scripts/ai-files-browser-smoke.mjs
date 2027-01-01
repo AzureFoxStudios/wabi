@@ -225,9 +225,9 @@ try {
 		assert.ok((await claude.tool('create_thread', { roomId: 'ideas', title: 'A shelf of globes', body: `One for each of us?\n\n${front.markdown}\n\n${globe.markdown}` })).threadId);
 		await openRoom(page, 'ideas');
 		await page.getByText('A shelf of globes').first().click();
-		const text = page.locator('.forum-article-body');
-		await text.locator('img').evaluate((image) => image.decode());
-		const link = text.getByRole('link', { name: 'snow-globe.glb' });
+		// The pictures of a post stand below its words.
+		await page.locator('.forum-files-gallery img').first().evaluate((image) => image.decode());
+		const link = page.locator('.forum-article-body').getByRole('link', { name: 'snow-globe.glb' });
 		await link.hover(); await link.focus();
 		assert.equal(await fetched(page, await link.evaluate((one) => one.href)), hash(model));
 		await picture(page, 'forum');

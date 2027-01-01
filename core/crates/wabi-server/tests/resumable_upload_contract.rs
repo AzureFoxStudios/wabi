@@ -142,9 +142,10 @@ async fn resumable_upload_rejects_gaps_and_overrun_then_publishes_complete_bytes
     .await
     .0
     .is_success());
-    assert!(!chunk_call(&app, upload_id, upload_token, 1, b"cd")
-        .await
-        .is_success());
+    assert_eq!(
+        chunk_call(&app, upload_id, upload_token, 1, b"cd").await,
+        StatusCode::CONFLICT
+    );
     assert!(!chunk_call(&app, upload_id, upload_token, 2, b"cde")
         .await
         .is_success());

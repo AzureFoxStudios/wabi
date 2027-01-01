@@ -2554,6 +2554,9 @@ async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
     let (status, first) = put(&r.w, &receipt, 0, &PNG[..20]).await;
     assert_eq!((status, &first["uploadedBytes"]), (StatusCode::OK, &json!(20)), "{first}");
     assert!(r.refused("publish_gallery_file", &publish(&room, &receipt)).await.contains("not all here yet"), "half a picture");
+    // Its answer may get lost. Sent once more, it says where the file stands.
+    let (status, again) = put(&r.w, &receipt, 0, &PNG[..20]).await;
+    assert!(status == StatusCode::CONFLICT && again["error"].as_str().unwrap().starts_with("20 of the "), "{status} {again}");
     assert_eq!(put(&r.w, &receipt, 20, &PNG[20..]).await.0, StatusCode::OK);
     let done = r.tool("publish_gallery_file", publish(&room, &receipt)).await;
     assert_eq!(done["item"]["caption"], "First harvest", "{done}");
@@ -2798,7 +2801,8 @@ async fn an_ai_has_only_so_much_waiting() {
     let (_, tokens) = r.w.sign_in_as(&r.id, r.w.outsider).await;
     r.w.tool(&r.id, tokens["access_token"].as_str().unwrap(), "prepare_file", large).await;
     // One that does not go through in one piece has a command of its own.
-    assert!(last["send"].as_str().unwrap().contains("while") && last["ifItStops"].is_string(), "{last}");
+    let send = last["send"].as_str().unwrap();
+    assert!(send.contains("while") && send.contains("--retry") && last["ifItStops"].is_string(), "{last}");
 }
 
 // ── Posts that nobody called for, with pictures ─────────────────────────────

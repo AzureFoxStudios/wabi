@@ -511,6 +511,12 @@ async fn append_chunk(
         .get(&query.upload_id)
         .map(|current| current.uploaded_bytes)
         .ok_or_else(|| anyhow::anyhow!("Upload session not found"))?;
+    // The piece before may have arrived and only its answer got lost. A browser asks `init` then, an AI has only this.
+    if query.offset != uploaded_so_far {
+        return Err(crate::error::AppError::Conflict(format!(
+            "{uploaded_so_far} of the {} bytes of this file have arrived. Go on from there", session.file_size
+        )));
+    }
     let end = validated_chunk_end(uploaded_so_far, session.file_size, query.offset, body.len())
         .map_err(anyhow::Error::msg)?;
 
