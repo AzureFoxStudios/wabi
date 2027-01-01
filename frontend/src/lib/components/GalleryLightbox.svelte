@@ -69,7 +69,7 @@
 	} = feedbackSession;
 
 	$: currentItem = items[currentIndex] || null;
-	$: shownId = currentItem?.id;
+	$: shownId = visible ? currentItem?.id : undefined;
 	// Another one stands here now, such as when somebody removed this one: its menu goes with it.
 	$: if (shownId) closeThingMenu();
 	$: isHidden = currentItem !== null && covered(currentItem);
