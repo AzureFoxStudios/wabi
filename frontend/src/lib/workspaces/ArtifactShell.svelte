@@ -311,7 +311,16 @@
 		const sent = { id: reviewId, body: comment, proposal: suggestion ? proposal : null };
 		await session.flush();
 		const arrived = session.review({ action: 'add', id: sent.id, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: sequence } : {}) });
-		await (replyTo ? arrived.catch((e) => unlessGone(e, 'parent_gone')) : arrived);
+		try { await (replyTo ? arrived.catch((e) => unlessGone(e, 'parent_gone')) : arrived); }
+		catch (e) {
+			// Somebody else's took the last place a moment ago. Then the line above the button says so, and how there is room again.
+			if (e instanceof WorkspaceError && e.status === 400) for (let ask = 2; ask; ask--) {
+				// The first may only be a round that had begun before.
+				await session.sync().catch(() => {});
+				if (full) return;
+			}
+			throw e;
+		}
 		const there = session.record.reviews.find((item) => item.id === sent.id);
 		if (there && (there.body !== sent.body || there.proposal !== sent.proposal)) {
 			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
@@ -605,7 +614,7 @@
 							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={sending} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
 						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_(wordingClash === 'unknown' ? 'office.comments.clash_unknown' : 'office.comments.clash')}</p>{/if}
-						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{full === 'open' ? $_('office.comments.full_open', { values: { max: stillOpen($sessionState.reviews) } }) : $_('office.comments.full', { values: { max: $sessionState.reviews.length } })}{#if full === 'kept' && canDelete}{' '}{$_('office.comments.full_delete')}{/if}</p>{/if}
+						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="status">{full === 'open' ? $_('office.comments.full_open', { values: { max: stillOpen($sessionState.reviews) } }) : $_('office.comments.full', { values: { max: $sessionState.reviews.length } })}{#if full === 'kept' && canDelete}{' '}{$_('office.comments.full_delete')}{/if}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
