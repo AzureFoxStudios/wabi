@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { onAuthSessionCleared } from '$lib/authSession';
 import { insideRoom } from '$lib/historyRuns';
@@ -272,6 +272,11 @@ export function openReaderSurface(): void {
 
 export function clearReaderSelection(): void {
 	readerSelection.set(null);
+}
+
+/** What was said in a live room is not read on once the visit is over. */
+export function closeReaderPost(roomId: string): void {
+	if (get(readerSelection)?.post?.roomId === roomId) readerSelection.set(null);
 }
 
 export function openReaderDocument(

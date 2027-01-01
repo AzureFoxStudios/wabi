@@ -1144,6 +1144,9 @@ fn office_work_route(method: &Method, path: &str) -> bool {
     )
 }
 
+/// Anybody can ask here, also without an account. Names and a password are short.
+const MAX_SIGN_IN_BODY_BYTES: usize = 64 * 1024;
+
 /// Raw file routes must accept JSON files under the file/transport budget.
 /// Match registered route templates and methods, never attacker-selected paths.
 fn raw_file_body_route(method: &Method, path: &str) -> bool {
@@ -1183,21 +1186,26 @@ async fn json_body_budget_middleware(
         .unwrap_or("");
     let method = request.method();
     // These routes have a small body contract regardless of Content-Type.
-    let small_route = (method == Method::POST && path.starts_with("/api/auth/"))
+    let sign_in = method == Method::POST && path.starts_with("/api/auth/");
+    let small_route = sign_in
         || (method == Method::PUT && path == "/api/whiteboard/boards/{board_id}/document");
-    let office_work = office_work_route(method, path);
-    let budget = if office_work { MAX_OFFICE_BODY_BYTES } else { MAX_JSON_BODY_BYTES };
     let ordinary_json = path.starts_with("/api/")
         && !raw_file_body_route(method, path)
         && json_content_type(request.headers());
     if small_route || ordinary_json {
+        let (most, refusal) = if sign_in {
+            (MAX_SIGN_IN_BODY_BYTES, "Request body exceeds 64 KiB limit")
+        } else if office_work_route(method, path) {
+            (MAX_OFFICE_BODY_BYTES, "Request body exceeds 17 MiB limit")
+        } else {
+            (MAX_JSON_BODY_BYTES, "Request body exceeds 2 MiB limit")
+        };
         if request
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
-            .is_some_and(|length| length > budget)
+            .is_some_and(|length| length > most)
         {
-            let refusal = if office_work { "Request body exceeds 17 MiB limit" } else { "Request body exceeds 2 MiB limit" };
             return (StatusCode::PAYLOAD_TOO_LARGE, refusal).into_response();
         }
         // Wrap now: a later route-local DefaultBodyLimit must not increase
@@ -1208,7 +1216,7 @@ async fn json_body_budget_middleware(
             // wrappers. Flatten existing wrappers before making one fresh
             // Body, preserving the original limit or transport error and all
             // frames. A later route-local limit can add the second wrapper.
-            Body::new(Limited::new(body, budget).map_err(|mut error| {
+            Body::new(Limited::new(body, most).map_err(|mut error| {
                 loop {
                     match error.downcast::<axum::Error>() {
                         Ok(inner) => error = inner.into_inner(),
@@ -1422,9 +1430,10 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(build_cors_layer())
         .layer(axum::middleware::from_fn(build_files_are_the_same_for_all))
-        // Compress JS/CSS/JSON/SVG responses (br preferred, gzip fallback).
-        // The SPA bundle ships multi-MB chunks; this cuts them ~4-5x on the wire.
-        .layer(CompressionLayer::new())
+        // Answers and files are packed while they go out. With gzip: Brotli makes them hardly
+        // smaller at this speed and holds several MB for each until the last byte is taken. The
+        // build's own files are there in Brotli already (`embedded_immutable_asset`).
+        .layer(CompressionLayer::new().no_br())
         .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)

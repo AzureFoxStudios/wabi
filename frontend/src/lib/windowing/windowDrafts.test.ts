@@ -6,7 +6,7 @@ let realm: string | null = 'mine';
 const { ComposerDraftMemory } = await import('$lib/composerDrafts');
 const memory = () => new ComposerDraftMemory<any>(() => realm);
 const composerDrafts = memory(), forumDrafts = memory(), wikiDrafts = memory();
-mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => realm, composerDrafts, ownWords: (draft: any) => ({ ...draft, reply: null, ...(draft.editing ? { editing: null, text: '' } : {}) }) }));
+mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => realm, composerDrafts, ownWords: (draft: any) => ({ ...draft, reply: null, editing: null, ...(draft.editing?.text === draft.text ? { text: '' } : {}) }) }));
 mock.module('$lib/forumDraftState', () => ({ forumDrafts }));
 mock.module('$lib/wikiDraftState', () => ({ wikiDrafts }));
 const { draftsToMove, hasUnsent, takeDrafts } = await import('./windowDrafts');
@@ -72,11 +72,13 @@ test('words for a GIF go behind the ones there, the chosen album counts, and a f
 
 test('out of a live room only words go along that were not said there yet', () => {
 	at(composerDrafts, message({ text: 'mine', reply: { id: 'live_1' } }));
-	at(composerDrafts, message({ text: 'said diff', editing: { id: 'live_2', text: 'said differently' } }), 'dm-right');
+	at(composerDrafts, message({ text: 'said otherwise', editing: { id: 'live_2', text: 'said' } }), 'dm-right');
+	at(composerDrafts, message({ text: 'as it was', reply: { id: 'live_1' }, editing: { id: 'live_3', text: 'as it was' } }), 'tray');
+	const go = () => draftsToMove(false)!.drafts.map(({ draft }: any) => [draft.text, draft.reply?.id, draft.editing?.id]);
 	enterRoom('c1');
-	expect(draftsToMove(false)!.drafts.map(({ surface, draft }: any) => [surface, draft.text, draft.reply])).toEqual([['panel', 'mine', null]]);
+	expect(go()).toEqual([['mine', undefined, undefined], ['said otherwise', undefined, undefined]]);
 	leaveRoom('c1');
-	expect(draftsToMove(false)!.drafts).toHaveLength(2);
+	expect(go()).toEqual([['mine', 'live_1', undefined], ['said otherwise', undefined, 'live_2']]);
 });
 
 test('an answer in the forum too; a wiki page that would push another one out stays where it is', () => {

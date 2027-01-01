@@ -97,7 +97,7 @@
 <script lang="ts">
 	import SuggestionList from '$lib/suggestions/SuggestionList.svelte';
 	import { searchCompletions } from '$lib/suggestions/providers';
-	import { onMount, tick, untrack, type Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
 	import { tablesAsText } from '$lib/messageTables';
@@ -133,6 +133,7 @@
 		type Message
 	} from '$lib/socket';
 	import { NO_ROOM_YET, askAsMember } from '$lib/channelStore';
+	import { roomRetention } from '$lib/retentionDisplay';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { showToast } from '$lib/toast';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
@@ -188,7 +189,9 @@
 	const glyph = $derived(channelGlyph(kind));
 
 	// ---------------------------------------------------------------- privacy summary (fail closed)
-	let privacySummary = $state<ChannelPrivacySummary | null>(null);
+	let askedSummary = $state<ChannelPrivacySummary | null>(null);
+	/** How long messages are kept is in the room's row, which hears of a change at once. An older server says it only here. */
+	const privacySummary = $derived(askedSummary && { ...askedSummary, retention: roomRetention(channel) ?? askedSummary.retention });
 	let privacyRequestKey = '';
 	let privacyRequest = 0;
 	$effect(() => {
@@ -203,7 +206,7 @@
 	async function refreshPrivacySummary(id: string, requestKey: string): Promise<void> {
 		const ticket = ++privacyRequest;
 		const current = () => ticket === privacyRequest && `${get(activeServerUrl)}|${channelId}` === requestKey;
-		privacySummary = null;
+		askedSummary = null;
 		const server = get(activeServerUrl);
 		if (!getAuthToken(server)) return;
 		try {
@@ -217,7 +220,7 @@
 			});
 			if (!response?.ok) return;
 			const value = await response.json();
-			if (current()) privacySummary = value;
+			if (current()) askedSummary = value;
 		} catch {
 			// Privacy labels fail closed by disappearing; never invent a policy.
 		}
@@ -227,7 +230,7 @@
 		// Before the list of rooms arrives there is only the stand-in, which the server does not know.
 		if (!channelId || (channelId === NO_ROOM_YET && !channel)) {
 			privacyRequestKey = '';
-			privacySummary = null;
+			askedSummary = null;
 			return;
 		}
 		const key = `${$activeServerUrl}|${channelId}`;
@@ -270,23 +273,16 @@
 		return () => watch.dispose();
 	});
 
-	onMount(() => {
-		const live = getSocket();
-		const onChannelUpdated = (payload: { channelId?: string; autoDeleteAfter?: unknown }) => {
-			if (payload?.channelId !== channelId || !('autoDeleteAfter' in payload)) return;
-			requestPrivacySummary(true);
-		};
+	$effect(() => {
+		// After a lost connection this is another one.
+		const live = $socket;
 		const onPolicyUpdated = () => {
 			// Policy changes are not silent: refresh the visible contract now and say so.
 			requestPrivacySummary(true);
 			showToast($_('chat_header.policy_changed'), 'info');
 		};
-		live?.on('channel-updated', onChannelUpdated);
 		live?.on('privacy-policy-updated', onPolicyUpdated);
-		return () => {
-			live?.off('channel-updated', onChannelUpdated);
-			live?.off('privacy-policy-updated', onPolicyUpdated);
-		};
+		return () => live?.off('privacy-policy-updated', onPolicyUpdated);
 	});
 
 	// ---------------------------------------------------------------- display chips (words, no emoji)

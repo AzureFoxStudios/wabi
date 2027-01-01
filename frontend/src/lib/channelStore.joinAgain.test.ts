@@ -92,6 +92,17 @@ test('asking again by hand, or a new connection, ends the older wish', async () 
 	expect(fakeSocket.sent).toEqual([]);
 });
 
+test('two views that open a room at the same moment ask for its messages once. One that comes later asks anew', async () => {
+	await Promise.all([joinChannel('room'), joinChannel('room')]);
+	expect(fakeSocket.sent).toEqual(['room']);
+	await joinChannel('room');
+	expect(fakeSocket.sent).toEqual(['room', 'room']);
+	// So does everybody on a new connection.
+	fakeSocket = make();
+	await joinChannel('room');
+	expect(fakeSocket.sent).toEqual(['room']);
+});
+
 test('a room that is deleted while Wabi waits is not asked for again, and nobody hears about it', async () => {
 	channels.set([{ id: 'room', name: 'room', createdAt: 0, type: 'text' }]);
 	answers = [new RequestTimeoutError(), new Error('Channel room not found')];

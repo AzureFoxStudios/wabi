@@ -40,7 +40,7 @@ import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow, placePage } from './historyWindow';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
-import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _keepTyped, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
+import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _didNotOpen, _isDeleting, _keepTyped, _saidLive, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
@@ -53,7 +53,6 @@ import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
 	_acceptsSnapshot, _snapshotApplied, _acceptsNewMessage, _noteHistoryChange, _historyCleared, boundHistory
 } from './messagePagination';
-import { markNotOpened } from './roomsNotOpened';
 import { _forgetPins, _notePin, _pinsLoaded, _setPins, loadPins } from './channelPins';
 import { isRenderableMessage } from '$lib/displayEnhancements';
 import { mergeServerEmotes, removeServerEmote, clearServerEmotes, type ServerEmote } from './emoji-store';
@@ -314,6 +313,7 @@ export class SocketManager {
 		if (this.messagesOf !== null && this.messagesOf !== owner) {
 			_forgetHistory();
 			_forgetPins();
+			_forgetUnread();
 		}
 		this.messagesOf = owner;
 	}
@@ -865,6 +865,7 @@ export class SocketManager {
 				}
 			}
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
+			for (const room of nextChannels) if (room.autoDeleteAfter !== undefined) _saidLive('time', room.id);
 			channels.set(nextChannels.map((room) => _keepTyped(room.id, room)));
 			_updatePinnedChannels();
 			// A DM deleted on another device while this one was away, or a room that was deleted or closed for
@@ -1198,6 +1199,13 @@ export class SocketManager {
 			}
 			const channelId = payload.channelId;
 			const message = scopedMessageCorrelation(payload.message);
+			const own = isOwnMessage(message, get(currentUser));
+			_aiSeenMessage(channelId, message, own);
+			// Nobody here is inside: it is counted, and its words go nowhere. What this person wrote there still finds its own row.
+			if (!own && passedBy(channelId)) {
+				if (get(currentChannel) !== channelId) _incrementUnreadCount(channelId, message.id);
+				return;
+			}
 			_noteArrival(channelId, message.id);
 			_dropOwnBelowGap(channelId, message.clientMessageId);
 			const at = (rows: Message[]) => rows.findIndex((candidate) => isSameMessageRow(candidate, message));
@@ -1213,8 +1221,7 @@ export class SocketManager {
 			}));
 			// Also for a message of our own, which was drawn as it was written.
 			boundHistory(channelId);
-			_aiSeenMessage(channelId, message, isOwnMessage(message, get(currentUser)));
-			if (inserted && !isOwnMessage(message, get(currentUser)) && get(currentChannel) !== channelId) {
+			if (inserted && !own && get(currentChannel) !== channelId) {
 				_incrementUnreadCount(channelId, message.id);
 			}
 			if (passedBy(channelId)) _letGoOfLiveRoom(channelId);
@@ -1299,6 +1306,7 @@ export class SocketManager {
 				...(payload.forceSpoiler != null ? { forceSpoiler: payload.forceSpoiler } : {}),
 				...('autoDeleteAfter' in payload ? { autoDeleteAfter: payload.autoDeleteAfter ?? null } : {})
 			});
+			if ('autoDeleteAfter' in payload) _saidLive('time', id);
 			channels.update((list) => list.map((ch) => (ch.id === id ? { ...ch, ...now } : ch)));
 			// Renames propagate to live call session labels too.
 			if (typeof payload?.name === 'string' && payload.name.trim()) {
@@ -1359,7 +1367,7 @@ export class SocketManager {
 		// The toast comes from SURFACED_SOCKET_ERRORS; this undoes the refused batch on screen.
 		on('reorder-channels-error', () => rejectPendingReorder());
 
-		on('join-error', (payload: { channelId?: string }) => { if (payload?.channelId) markNotOpened(payload.channelId); });
+		on('join-error', (payload: { channelId?: string }) => { if (payload?.channelId) _didNotOpen(payload.channelId); });
 
 		on('edit-error', (payload: { messageId?: string; code?: string; error?: string }) => {
 			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);
