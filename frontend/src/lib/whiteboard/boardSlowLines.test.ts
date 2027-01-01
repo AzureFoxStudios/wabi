@@ -121,6 +121,71 @@ test('whoever does not know of a new layer does not move what lies on it', async
 	}
 });
 
+const sketched = (board: Any) => board.elements.filter(({ id }: Any) => id.startsWith('ben')).map(({ layerId }: Any) => layerId);
+/** Ben draws on a layer he has just made, and goes on so that his save waits. Ann opens the board too late to hear of the layer. */
+const lateForLayer = async () => {
+	const { all, ann, ben, carl } = await three();
+	ann.leave();
+	await all.pass(100);
+	const sketch = ben.app.boardStore.addLayer({ name: 'Sketch' }).id;
+	await all.pass(1000);
+	ann.open();
+	await all.pass(500);
+	return { all, ann, ben, carl, sketch };
+};
+
+test('whoever opens the board between a new layer and its save leaves what lies on it there', async () => {
+	const { all, ann, ben, carl, sketch } = await lateForLayer();
+	for (let nth = 0; nth < 14; nth++) {
+		ben.app.boardStore.addElement(rect(`ben ${nth}`, { layerId: sketch }));
+		await all.pass(1000);
+		if (nth === 2) ann.app.boardStore.updateElement('ben 0', { x: 5 });
+		if (nth === 8) { carl.app.boardStore.addElement(rect('his')); carl.app.flushSnapshotSave(BOARD); }
+		if (nth === 10) { ann.app.boardStore.addElement(rect('hers')); ann.app.flushSnapshotSave(BOARD); }
+	}
+	await all.pass();
+	ann.app.boardStore.updateElement('hers', { x: 5 });
+	await all.pass();
+	for (const board of [all.board, ann.board(), ben.board(), carl.board()]) {
+		expect(sketched(board)).toEqual(Array(14).fill(sketch));
+		expect([board.layers.length, board.elements.find(({ id }: Any) => id === 'ben 0').x]).toEqual([2, 5]);
+	}
+});
+
+test('what is saved for somebody whose connection broke lies on their new layer when they are back', async () => {
+	const { all, ann, ben, carl, sketch } = await lateForLayer();
+	ben.app.boardStore.addElement(rect('ben 0', { layerId: sketch }));
+	await all.pass(200);
+	carl.app.boardStore.addElement(rect('his'));
+	carl.app.flushSnapshotSave(BOARD);
+	await all.pass(200);
+	ben.disconnect();
+	// Carl knows the layer and goes as well, so that Ann is the one who saves for Ben.
+	carl.disconnect();
+	await all.pass(20_000);
+	expect(sketched(all.board)).toEqual([sketch]);
+	await carl.connect();
+	await ben.connect();
+	await all.pass();
+	for (const board of [all.board, ann.board(), ben.board(), carl.board()]) expect([sketched(board), board.layers.length]).toEqual([[sketch], 2]);
+});
+
+test('what somebody paints on a layer that nobody has saved yet stays when their connection breaks for a moment', async () => {
+	const { all, ann, ben } = await three();
+	const { id } = ben.app.boardStore.addRasterLayer('Paint');
+	await all.pass(300);
+	expect(ann.paintLayer().id).toBe(id);
+	// Ben goes before his save.
+	ben.disconnect();
+	await ann.stroke(20, 20, '#ff0000');
+	ann.disconnect();
+	await all.pass(4000);
+	await ann.connect();
+	await all.pass();
+	expect(ann.screen(id).size).toBeGreaterThan(0);
+	expect(all.board.layers.find((layer: Any) => layer.id === id)?.assetId).toBeTruthy();
+});
+
 test('what was drawn and erased again before it was saved does not come back from somebody who missed that', async () => {
 	const { all, ann, ben, carl } = await three();
 	carl.app.boardStore.addElement(rect('his'));

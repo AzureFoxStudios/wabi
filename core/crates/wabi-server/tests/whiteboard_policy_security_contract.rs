@@ -597,6 +597,13 @@ async fn things_without_a_name_get_one_and_can_be_changed() {
     let again = json!({"version":5, "elements":[{"x":1}], "layers":[]});
     assert_eq!(put_document(&app, &state, owner, &board, again).await.0, StatusCode::OK);
     assert_eq!(saved(&state, &board).await["elements"][0]["id"], "unnamed-0");
+    // The names count: with them it is too large.
+    let many = json!({"version":6, "elements":vec![json!({}); 150_000], "layers":[]});
+    assert!(many.to_string().len() < 1_000_000);
+    assert_eq!(put_document(&app, &state, owner, &board, many.clone()).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    anna.emit("whiteboard:snapshot", json!({"boardId":board, "document":many})).await;
+    assert_eq!(anna.event("whiteboard:error").await["code"], "PAYLOAD_TOO_LARGE");
+    assert_eq!(saved(&state, &board).await["version"], 6);
 }
 
 /// What a save of a change may do is what a save of the whole board may do, and every refusal names the save.

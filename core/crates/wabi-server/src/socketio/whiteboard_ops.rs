@@ -439,6 +439,11 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
     doc["version"] = json!(new_version);
 
     let serialized = serde_json::to_string(&doc).unwrap_or_default();
+    // The names it got make it longer.
+    if serialized.len() > WHITEBOARD_MAX_DOCUMENT_BYTES {
+        whiteboard_board_error(&socket, &board_id, "PAYLOAD_TOO_LARGE", "Board document exceeds 2MB limit");
+        return;
+    }
     if let Err((code, message)) = room_for_save(&state, user_id, &board_id, serialized.len()).await {
         whiteboard_board_error(&socket, &board_id, code, message);
         return;
