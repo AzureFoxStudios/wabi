@@ -12,7 +12,7 @@ globalThis.document = { documentElement: root, getElementById: () => ({ textCont
 globalThis.getComputedStyle = (() => ({ getPropertyValue: () => '' })) as unknown as typeof getComputedStyle;
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false }));
 let server = 'https://a.test';
-mock.module('$lib/serverUrl', () => ({ getServerUrl: () => server, normalizeServerUrl: (url: string) => url, resolveServerUrl: () => ({ url: server }) }));
+mock.module('$lib/serverUrl', () => ({ getServerUrl: () => server, goesToNobody: () => false, normalizeServerUrl: (url: string) => url, resolveServerUrl: () => ({ url: server }) }));
 /** What each server keeps, and whether it can be reached. */
 const kept: Record<string, Record<string, unknown>> = {};
 let reachable = true;
