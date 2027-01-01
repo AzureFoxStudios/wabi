@@ -19,8 +19,11 @@ const step = async (what, act) => {
 
 const card = (page) => page.locator('.street-card');
 const openMap = async (page) => {
-	await page.evaluate(async () => (await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map'));
-	await page.locator('.map-host .maplibregl-canvas').first().waitFor({ timeout: 60_000 });
+	await page.evaluate(async () => {
+		(await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel();
+		(await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map');
+	});
+	await page.locator('.map-host .maplibregl-canvas').waitFor({ timeout: 60_000 });
 };
 /** What the map keeps: the middle of it as it was left. */
 const kept = (page, what) => page.evaluate((what) => JSON.parse(Object.entries(localStorage).find(([key]) => key.startsWith(`wabi:map-${what}:v1:`))?.[1] ?? 'null'), what);
@@ -112,7 +115,7 @@ try {
 		await press(page, 150, -60);
 		await card(page).getByRole('heading', { name: 'Canal Road' }).waitFor();
 		assert.equal(await card(page).locator('p').first().textContent(), 'Street');
-		await press(page, 150, 60);
+		await press(page, 150, 15);
 		await card(page).getByRole('heading', { name: 'This spot' }).waitFor();
 		await card(page).getByText('Near Canal Road').waitFor();
 	});
@@ -133,8 +136,10 @@ try {
 		const menu = page.getByRole('menu');
 		await menu.getByRole('menuitem', { name: 'Google Maps' }).waitFor();
 		const [other] = await Promise.all([desk.context.waitForEvent('page'), (async () => { await desk.context.route(/google\.com/, (route) => route.fulfill({ body: 'another map' })); await menu.getByRole('menuitem', { name: 'Google Maps' }).click(); })()]);
+		await other.waitForURL(/google/);
 		assert.match(other.url(), /google\.com\/maps\/search\/Boat%20Noodles\/@13\.756300,100\.501800,/);
 		await other.close();
+		await page.bringToFront();
 	});
 	await step('computer: the right button has the menu of the spot', async () => {
 		const { page } = desk;

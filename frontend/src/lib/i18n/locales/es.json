@@ -10089,7 +10089,6 @@
     "near": "Cerca de {street}",
     "give_or_take": "{distance} arriba o abajo",
     "put_in_chat": "Poner en el chat",
-    "in_the_box": "Está en el cuadro de mensaje. Aún no se ha enviado.",
     "not_in_chat": "No llegó al cuadro de mensaje. Prueba otra vez.",
     "copied_for_chat": "Copiado. Pégalo en un chat.",
     "a_spot": "Un punto en el mapa",

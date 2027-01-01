@@ -10089,7 +10089,6 @@
     "near": "Near {street}",
     "give_or_take": "Give or take {distance}",
     "put_in_chat": "Put in chat",
-    "in_the_box": "It's in the message box. Not sent yet.",
     "not_in_chat": "That didn't get into the message box. Try again.",
     "copied_for_chat": "Copied. Paste it into a chat.",
     "a_spot": "A spot on the map",

@@ -230,7 +230,6 @@
 		choosing = false;
 		if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
 		openChannel(channelId);
-		toast($_('street_map.in_the_box'));
 	}
 	const places = $derived(card ? elsewhere(spotOf(card), navigator.userAgent, isTauriRuntime()).map(({ id, href }) => ({
 		id, label: $_(`street_map.on_${id}`), icon: 'externalLink' as const, keepCase: true,
@@ -547,6 +546,7 @@
 		flex: 1;
 		height: 100%;
 		min-height: 320px;
+		container: street-map / size;
 		background: var(--w-sink);
 	}
 	.map-host {
@@ -741,7 +741,16 @@
 		pointer-events: none;
 	}
 
+	/* Low, as in a panel beside the chat: the wheel, two fingers and + - zoom there too. */
+	@container street-map (max-height: 480px) {
+		.map-host :global(.maplibregl-ctrl-group:not(.own-controls)) {
+			display: none;
+		}
+	}
 	@media (pointer: coarse) {
+		.map-status {
+			inset-block-start: 76px;
+		}
 		.vector-stage :global(.maplibregl-ctrl-group button) {
 			width: 44px;
 			height: 44px;
