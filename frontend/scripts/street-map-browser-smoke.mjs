@@ -322,7 +322,7 @@ try {
 			await openMap(page);
 			const size = page.viewportSize();
 			await tilt(page, true);
-			for (const width of page === phone.page ? [size.width, 320] : [size.width, 1000, 800]) for (const open of [true, false]) {
+			for (const width of page === phone.page ? [size.width, 320] : [size.width, 1000, 900, 800]) for (const open of [true, false]) {
 				await page.setViewportSize({ ...size, width });
 				if (open) {
 					await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: 'Old Station' }), TOWN.station.at);
@@ -336,6 +336,11 @@ try {
 						return other.width && other.left < box.right && other.right > box.left && other.top < box.bottom && other.bottom > box.top;
 					}));
 				});
+				const hidden = open && await page.evaluate(() => {
+					const card = document.querySelector('.street-card').getBoundingClientRect(), names = document.querySelector('.maplibregl-ctrl-attrib').getBoundingClientRect();
+					return names.left < card.right && names.right > card.left && names.top < card.bottom && names.bottom > card.top;
+				});
+				assert.ok(!hidden, `${width}px wide: the card lies on the names of the map's makers`);
 				await app.picture(page, `map-3d-${width}-${open ? 'card' : 'bare'}`);
 				assert.deepEqual(under, [], `${width}px wide${open ? ', with a card' : ''}`);
 			}

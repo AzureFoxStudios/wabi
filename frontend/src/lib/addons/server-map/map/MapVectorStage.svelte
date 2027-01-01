@@ -556,7 +556,7 @@
 	};
 </script>
 
-<div class="vector-stage" class:low={stageHeight > 0 && stageHeight < 480} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} style:--card-height={card || asking ? `${cardHeight + 12}px` : '0px'} style:--card-room={(card || asking) && stageWidth <= 560 ? `${cardHeight + 12}px` : '0px'}>
+<div class="vector-stage" class:low={stageHeight > 0 && stageHeight < 480} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} style:--card-height={card || asking ? `${cardHeight + 12}px` : '0px'} style:--card-room={(card || asking) && stageWidth <= 800 ? `${cardHeight + 12}px` : '0px'}>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div bind:this={host} class="map-host" class:asking={asking || placingPin} tabindex="0" role="application" use:thing={tilted ? null : underPointer} oncontextmenucapture={openMenu} ontouchstartcapture={notePress} onmousedowncapture={notePress} onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
 	<p class="sr-only" role="status">{asking ? [$_(asking === 'home' ? 'street_map.ask_home' : 'street_map.ask_me'), ...questionLines].filter(Boolean).join('. ') : card ? [title, ...lines].filter(Boolean).join('. ') : ''}</p>
