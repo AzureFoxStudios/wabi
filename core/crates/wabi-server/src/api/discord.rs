@@ -660,8 +660,8 @@ async fn places(auth: AuthUser, State(state): State<Arc<AppState>>, Json(mut bod
                     if !link.guilds.iter().any(|guild| guild.id == new.guild_id) {
                         return Err(bad("That channel is in a server that is not in this list"));
                     }
-                    match link.places.iter_mut().find(|place| place.channel_id == new.channel_id) {
-                        Some(place) => *place = new,
+                    match link.places.iter().position(|place| place.channel_id == new.channel_id) {
+                        Some(at) => link.places[at] = new,
                         None if link.places.len() >= MAX_PLACES => return Err(bad("Too many channels in one list")),
                         None => link.places.push(new),
                     }

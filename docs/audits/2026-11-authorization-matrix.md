@@ -152,12 +152,12 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/conversation_bots.rs:150` | API | `/conversation-bot-workspace` | `/{channel_id}` | GET/PUT | `read, change` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/conversation_notes.rs:52` | API | `/conversation-notes` | `/{channel_id}` | GET/POST | `list_notes, create_note` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/conversation_notes.rs:53` | API | `/conversation-notes` | `/{channel_id}/{note_id}` | PUT/DELETE | `update_note, delete_note` | AuthUser bearer, membership gate, gate |
-| `core/crates/wabi-server/src/api/discord.rs:66` | API | `/discord` | `/status` | GET | `status` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/discord.rs:67` | API | `/discord` | `/link/start` | POST | `start` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/discord.rs:68` | API | `/discord` | `/link/callback` | GET | `callback` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/discord.rs:69` | API | `/discord` | `/link/complete` | POST | `complete` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/discord.rs:70` | API | `/discord` | `/places` | PUT | `places` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/discord.rs:71` | API | `/discord` | `/unlink` | POST | `unlink` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/discord.rs:70` | API | `/discord` | `/status` | GET | `status` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/discord.rs:71` | API | `/discord` | `/link/start` | POST | `start` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/discord.rs:72` | API | `/discord` | `/link/callback` | GET | `callback` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/discord.rs:73` | API | `/discord` | `/link/complete` | POST | `complete` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/discord.rs:74` | API | `/discord` | `/places` | PUT | `places` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/discord.rs:75` | API | `/discord` | `/unlink` | POST | `unlink` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/downtime.rs:23` | API | `/downtime` | `/` | PUT/DELETE | `announce, call_off` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/e2ee.rs:350` | API | `/e2ee` | `/devices` | GET/POST | `list_my_devices, register_device` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/e2ee.rs:351` | API | `/e2ee` | `/devices/{device_id}` | DELETE | `revoke_device` | AuthUser bearer |
