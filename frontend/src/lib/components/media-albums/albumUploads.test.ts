@@ -6,13 +6,15 @@ type Entry = { id: string; albumId: string; attachmentUrl: string; attachmentNam
 let inAlbum: Record<string, Entry[]>;
 let sent: string[];
 let asked: string[];
-/** What the next request to add ends with. `lost`: the server did it, and nobody hears. */
-let ending: 'ok' | 'lost' | number;
+/** What the next request to add ends with. `lost`: the server did it, and nobody hears. `late`: nor did anybody wait for the end of it. */
+let ending: 'ok' | 'lost' | 'late' | number;
 let looking: 'ok' | 'down' | number;
+/** The status that taking out is answered with; 0 when nobody answers. */
+let taking: 'ok' | number;
 /** A server from before single spoilers takes a file in uncovered, and knows no way to cover it. */
 let old: boolean;
 /** Covering works, and nobody hears. */
-let coverLost: boolean;
+let coverLost: boolean | number;
 /** The status a change of words is refused with. */
 let wordsEnd: number;
 const failed = (status?: number) => Object.assign(new Error('no'), status === undefined ? {} : { status });
@@ -31,14 +33,14 @@ mock.module('$lib/api', () => ({
 		if (typeof ending === 'number') throw failed(ending);
 		const entry = { id: `item_${asked.length}`, albumId: album, attachmentUrl: payload.attachmentUrl.split('?')[0], attachmentName: payload.attachmentName, caption: payload.caption, spoiler: !old && payload.spoiler === true };
 		(inAlbum[album] ??= []).push(entry);
-		if (ending === 'lost') throw failed();
+		if (ending === 'lost' || ending === 'late') throw failed(ending === 'late' ? 408 : undefined);
 		return entry;
 	},
 	setMediaAlbumItemSpoiler: async (_token: string, album: string, item: string, spoiler: boolean) => {
 		if (old) throw failed(404);
 		const entry = inAlbum[album].find((one) => one.id === item)!;
 		entry.spoiler = spoiler;
-		if (coverLost) throw failed();
+		if (coverLost) throw failed(coverLost === true ? undefined : coverLost);
 		return entry;
 	},
 	setMediaAlbumItemWords: async (_token: string, album: string, item: string, words: { name: string; caption: string | null }) => {
@@ -47,10 +49,13 @@ mock.module('$lib/api', () => ({
 		const at = inAlbum[album].findIndex((one) => one.id === item);
 		return (inAlbum[album][at] = { ...inAlbum[album][at], attachmentName: words.name, caption: words.caption ?? undefined });
 	},
-	deleteMediaAlbumItem: async (_token: string, album: string, item: string) => { inAlbum[album] = inAlbum[album].filter((one) => one.id !== item); },
+	deleteMediaAlbumItem: async (_token: string, album: string, item: string) => {
+		if (taking !== 'ok') throw failed(taking || undefined);
+		inAlbum[album] = inAlbum[album].filter((one) => one.id !== item);
+	},
 	listMediaAlbumItems: async (_token: string, album: string) => {
 		if (looking !== 'ok') throw failed(looking === 'down' ? undefined : looking);
-		return { items: [...(inAlbum[album] ?? [])] };
+		return { items: (inAlbum[album] ?? []).map((one) => ({ ...one })) };
 	}
 }));
 const { albumUploads, answered } = await import('./albumUploads');
@@ -58,7 +63,7 @@ const file = new File(['x'], 'lake.png', { type: 'image/png' });
 const [boats, nets] = ['alb_boats', 'alb_nets'] as unknown as number[];
 
 describe('putting a file into an album', () => {
-	beforeEach(() => { inAlbum = {}; sent = []; asked = []; ending = 'ok'; looking = 'ok'; old = false; coverLost = false; wordsEnd = 0; });
+	beforeEach(() => { inAlbum = {}; sent = []; asked = []; ending = looking = taking = 'ok'; old = false; coverLost = false; wordsEnd = 0; });
 
 	test('it goes in with its words and its cover', async () => {
 		const entry = await albumUploads().put('room', boats, file, { caption: 'At dawn', spoiler: true });
@@ -66,10 +71,12 @@ describe('putting a file into an album', () => {
 		expect(asked).toEqual(['alb_boats lake.png “At dawn” covered']);
 	});
 
-	test('a lost answer is looked up before anybody is told that it failed', async () => {
-		ending = 'lost';
-		expect((await albumUploads().put('room', boats, file)).id).toBe('item_1' as never);
-		expect([sent.length, asked.length]).toEqual([1, 1]);
+	test('a lost answer is looked up before anybody is told that it failed, also when the server did not wait for its own', async () => {
+		for (const how of ['lost', 'late'] as const) {
+			[inAlbum, sent, asked, ending] = [{}, [], [], how];
+			expect((await albumUploads().put('room', boats, file)).id).toBe('item_1' as never);
+			expect([sent.length, asked.length]).toEqual([1, 1]);
+		}
 	});
 
 	test('when nobody can look either, another try finds it and adds nothing twice', async () => {
@@ -151,14 +158,33 @@ describe('putting a file into an album', () => {
 	});
 
 	test('a cover whose answer got lost is looked up too, and nothing is taken out for it', async () => {
-		const uploads = albumUploads();
-		ending = 'lost';
-		looking = 'down';
-		await expect(uploads.put('room', boats, file)).rejects.toThrow('no');
-		looking = 'ok';
-		coverLost = true;
-		expect((await uploads.put('room', boats, file, { spoiler: true })).spoiler).toBe(true);
-		expect(inAlbum.alb_boats.length).toBe(1);
+		for (const how of [true, 408]) {
+			const uploads = albumUploads();
+			[inAlbum, ending, looking, coverLost] = [{}, 'lost', 'down', how];
+			await expect(uploads.put('room', boats, file)).rejects.toThrow('no');
+			looking = 'ok';
+			expect((await uploads.put('room', boats, file, { spoiler: true })).spoiler).toBe(true);
+			expect(inAlbum.alb_boats.length).toBe(1);
+		}
+	});
+
+	test('a copy comes out of its album, or stays because the server says so. Without such an answer nobody takes it for done', async () => {
+		const uploads = albumUploads(), copy = { fileUrl: '/uploads/1-lake.png?sig=old' };
+		const { id } = await uploads.put('room', boats, file);
+		for (const status of [0, 408, 429, 500]) {
+			taking = status;
+			await expect(uploads.takeOut(boats, copy)).rejects.toThrow('no');
+		}
+		taking = 403;
+		expect([await uploads.takeOut(boats, copy), inAlbum.alb_boats.length]).toEqual([false, 1]);
+		// Known already: nobody has to look for it.
+		[taking, looking] = ['ok', 'down'];
+		expect([await uploads.takeOut(boats, { ...copy, entry: id }), inAlbum.alb_boats]).toEqual([true, []]);
+		// Gone is gone: the copy, or its whole album.
+		for (const now of ['ok', 404] as const) {
+			looking = now;
+			expect(await uploads.takeOut(boats, copy)).toBe(true);
+		}
 	});
 
 	test('whoever is on another server by then sends no more requests with the old key', async () => {
@@ -175,7 +201,7 @@ describe('putting a file into an album', () => {
 
 	test('only a no of the server counts as one, not a yes that arrived broken', () => {
 		expect([400, 403, 404, 429].map((status) => answered(failed(status)))).toEqual([true, true, true, true]);
-		expect([200, 201, 500, 502, undefined].map((status) => answered(failed(status)))).toEqual([false, false, false, false, false]);
+		expect([200, 201, 408, 500, 502, undefined].map((status) => answered(failed(status)))).toEqual([false, false, false, false, false, false]);
 	});
 
 	test('nothing goes in for somebody who left before the file had arrived', async () => {

@@ -18,7 +18,7 @@ mock.module('$lib/api', () => ({
 }));
 mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
 let sealing: Error | null = null;
-mock.module('$lib/e2ee', () => ({ encryptAttachmentForChannel: async () => { if (sealing) throw sealing; return null; } }));
+mock.module('$lib/e2ee', () => ({ encryptAttachmentForChannel: async () => { if (sealing) throw sealing; return null; }, getE2eeRoomStatus: unused, storedE2eeRoomStatus: () => null }));
 addMessages('en', en as never);
 init({ fallbackLocale: 'en', initialLocale: 'en' });
 (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -98,5 +98,7 @@ describe('a photo that did not get through says why', () => {
 		expect(asked).toEqual(['init']);
 		// On their way into an album, and an encrypted chat has none: sending them again is enough.
 		expect(uploadFailureText(new NoAlbumHereError())).toBe(en.chat_composer.encrypted_meanwhile);
+		// Some of them could not be taken out of it again: which album that is.
+		expect(uploadFailureText(new NoAlbumHereError('By the lake'))).toBe(en.chat_composer.album_still_open.replace('{album}', 'By the lake'));
 	});
 });
