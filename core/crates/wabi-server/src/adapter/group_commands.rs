@@ -110,7 +110,7 @@ impl WdbAdapter {
             || id.len() > 128
             || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
             || name.trim().is_empty()
-            || name.len() > 100
+            || name.chars().count() > 100
             || name.chars().any(char::is_control)
             || members.len() < 2
             || members.len() > 256

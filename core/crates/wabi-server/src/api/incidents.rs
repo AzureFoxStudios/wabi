@@ -152,22 +152,14 @@ async fn update_incident(
                 .await?;
             }
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
-            state
-                .wdb
-                .update_incident(
-                    &channel_id,
-                    &incident_id,
-                    payload.title.as_deref().unwrap_or(&existing.title),
-                    payload
-                        .description
-                        .as_deref()
-                        .unwrap_or(&existing.description),
-                    payload.severity.as_deref().unwrap_or(&existing.severity),
-                    payload.status.as_deref().unwrap_or(&existing.status),
-                    payload.assigned_user_id.or(existing.assigned_user_id),
-                    auth.user_id as u64,
-                )
-                .await?;
+            let change = wabidb::domain::IncidentUpdate {
+                title: payload.title,
+                description: payload.description,
+                severity: payload.severity,
+                status: payload.status,
+                assigned_user_id: payload.assigned_user_id.map(Some),
+            };
+            state.wdb.update_incident(&channel_id, &incident_id, change, auth.user_id as u64).await?;
             let incident = state
                 .wdb
                 .get_incident(&channel_id, &incident_id)

@@ -686,6 +686,17 @@ pub struct Incident {
     pub is_deleted: bool,
 }
 
+/// What a change of an incident says anew. `None`: that stays.
+#[derive(Debug, Clone, Default)]
+pub struct IncidentUpdate {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub severity: Option<String>,
+    pub status: Option<String>,
+    /// `Some(None)`: nobody is on it any more.
+    pub assigned_user_id: Option<Option<u64>>,
+}
+
 impl From<crate::projections::incidents::IncidentRecord> for Incident {
     fn from(r: crate::projections::incidents::IncidentRecord) -> Self {
         Self {

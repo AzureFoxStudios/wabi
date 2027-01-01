@@ -961,25 +961,22 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         let _ = socket.emit("channel-settings-error", &json!({ "channelId": channel_id, "error": "Choose another description" }));
         return;
     }
-    let mut row = serde_json::Map::new();
-    row.insert("channel_id".to_string(), json!(channel_id.clone()));
+    let mut patch = serde_json::Map::new();
     if let Some(name) = settings.get("name").and_then(|v| v.as_str()) {
-        row.insert("name".to_string(), json!(name));
+        patch.insert("name".to_string(), json!(name));
     }
-    if let Some(desc) = settings.get("description").and_then(|v| v.as_str()) {
-        row.insert("description".to_string(), json!(desc));
+    if let Some(description) = settings.get("description").and_then(|v| v.as_str()) {
+        patch.insert("description".to_string(), json!(crate::upload_uses::plain_upload_text(description)));
     }
-    if let Some(force_spoiler) = settings.get("forceSpoiler").and_then(|v| v.as_bool()) {
-        row.insert("force_spoiler".to_string(), json!(force_spoiler));
+    if let Some(force) = settings.get("forceSpoiler").and_then(|v| v.as_bool()) {
+        patch.insert("force_spoiler".to_string(), json!(force));
     }
     if let Some(pos) = settings.get("position").and_then(|v| v.as_i64()) {
-        row.insert("position".to_string(), json!(pos as i32));
+        patch.insert("position".to_string(), json!(pos as i32));
     }
-    if let Some(parent) = settings.get("parentId").and_then(|v| v.as_str()) {
-        row.insert("parent_id".to_string(), json!(parent));
-    }
-    if settings.get("parentId").and_then(|v| v.as_null()).is_some() {
-        row.insert("parent_id".to_string(), json!(serde_json::Value::Null));
+    // `null` takes the room out of its folder.
+    if let Some(parent) = settings.get("parentId").filter(|parent| parent.is_string() || parent.is_null()) {
+        patch.insert("parent_id".to_string(), parent.clone());
     }
 
     // REST and realtime settings share exact persistence and validation.
@@ -1010,37 +1007,18 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         }
     }
 
-    if let Err(e) = state.app.wdb.ingest_event("channel", "update_settings", &json!({ "row": row.clone() })).await {
+    let saved = match patch.is_empty() {
+        true => Ok(()),
+        false => state.app.wdb.update_channel(&channel_id, &Value::Object(patch.clone()), caller_id as u64).await,
+    };
+    if let Err(e) = saved {
         warn!("[sio] update-channel-settings failed: {}", e);
-        let _ = socket.emit("channel-settings-error", &json!({ "error": "Failed to update settings" }));
+        let _ = socket.emit("channel-settings-error", &json!({ "channelId": channel_id, "error": "Failed to update settings" }));
         return;
     }
-
-    // Mirror the patch into the `channels` projection so flags like
-    // `force_spoiler` persist and survive reload. Only fields that were
-    // actually present in the request are included.
-    let mut patch = serde_json::Map::new();
-    patch.insert("channel_id".to_string(), json!(channel_id.clone()));
-    if let Some(name) = settings.get("name").and_then(|v| v.as_str()) {
-        patch.insert("name".to_string(), json!(name));
-    }
-    if let Some(desc) = settings.get("description").and_then(|v| v.as_str()) {
-        patch.insert("description".to_string(), json!(desc));
-    }
-    if let Some(force) = settings.get("forceSpoiler").and_then(|v| v.as_bool()) {
-        patch.insert("force_spoiler".to_string(), json!(force));
-    }
-    if let Some(pos) = settings.get("position").and_then(|v| v.as_i64()) {
-        patch.insert("position".to_string(), json!(pos as i32));
-    }
-    if let Some(parent) = settings.get("parentId").and_then(|v| v.as_str()) {
-        patch.insert("parent_id".to_string(), json!(parent));
-    }
-    if settings.get("parentId").and_then(|v| v.as_null()).is_some() {
-        patch.insert("parent_id".to_string(), json!(serde_json::Value::Null));
-    }
-    if let Err(e) = state.app.wdb.ingest_event("channel", "update", &json!({ "row": patch })).await {
-        warn!("[sio] update-channel settings projection merge failed: {}", e);
+    let line = json!({"channelId": channel_id, "changed": patch.keys().collect::<Vec<_>>(), "changedBy": caller_id});
+    if let Err(e) = state.app.wdb.ingest_event("channel", "update_settings", &line).await {
+        warn!("[sio] a change of channel settings is not in the list of what staff did: {}", e);
     }
     drop(tree);
     if let (true, Some(seen)) = (relink_membership.is_some(), &seen) {
@@ -1057,8 +1035,8 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         "channelId": channel_id,
         "id": channel_id,
     });
-    for key in ["name", "description", "forceSpoiler"] {
-        if let Some(value) = settings.get(key) { payload[key] = value.clone(); }
+    for (key, field) in [("name", "name"), ("description", "description"), ("forceSpoiler", "force_spoiler")] {
+        if let Some(value) = patch.get(field) { payload[key] = value.clone(); }
     }
     if settings.get("autoDeleteAfter").is_some() { payload["autoDeleteAfter"] = json!(auto_delete_after); }
     let _ = socket.emit("channel-settings-updated", &payload);

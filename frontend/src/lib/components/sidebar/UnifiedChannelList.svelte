@@ -127,15 +127,8 @@
 	 * top-level `$:` derivation; the template only reads the precomputed values (map lookups),
 	 * so join/leave/unread/speaking events always re-render.
 	 */
-	$: bookmarkedIds = (() => {
-		const userId = $currentUser?.id;
-		const ids = new Set<string>();
-		if (!userId) return ids;
-		for (const channel of channels) if (channel.pinnedBy?.includes(userId)) ids.add(channel.id);
-		return ids;
-	})();
-	// Read the store itself: isServerChannelMuted() indexes the store object, not its value, so it
-	// never sees a mute (see the package handoff).
+	$: bookmarkedIds = new Set($activeServerSettings.bookmarkedChannelIds);
+	// Read the store itself: isServerChannelMuted() answers once and does not follow a change.
 	$: mutedIds = new Set($activeServerSettings.mutedChannelIds ?? []);
 	$: nsfwTagsOn = $displayEnhancementSettingsStore.betterNsfwTagEnabled;
 	$: selectedChannelId = $currentChannel;

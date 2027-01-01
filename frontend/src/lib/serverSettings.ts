@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import { derived, writable, type Readable } from 'svelte/store';
+import { derived, get, writable, type Readable } from 'svelte/store';
 
 import { normalizeServerUrl, resolveServerUrl } from '$lib/serverUrl';
 
@@ -24,6 +24,8 @@ export interface ServerSettings {
 	unspoilAll: boolean;
 	/** Channel IDs muted on this server only (your view). */
 	mutedChannelIds: string[];
+	/** Channels with your star in the list. */
+	bookmarkedChannelIds: string[];
 }
 
 export type ServerSettingsState = Record<string, ServerSettings>;
@@ -33,7 +35,8 @@ const SERVER_SETTINGS_KEY = 'wabi.serverSettings';
 const DEFAULT_SERVER_SETTINGS: ServerSettings = {
 	spoilAll: false,
 	unspoilAll: false,
-	mutedChannelIds: []
+	mutedChannelIds: [],
+	bookmarkedChannelIds: []
 };
 
 const DEFAULT_STATE: ServerSettingsState = {};
@@ -48,7 +51,8 @@ function sanitizeServerSettings(value: unknown): ServerSettings {
 	return {
 		spoilAll: candidate.spoilAll === true,
 		unspoilAll: candidate.unspoilAll === true,
-		mutedChannelIds: sanitizeStringArray(candidate.mutedChannelIds)
+		mutedChannelIds: sanitizeStringArray(candidate.mutedChannelIds),
+		bookmarkedChannelIds: sanitizeStringArray(candidate.bookmarkedChannelIds)
 	};
 }
 
@@ -102,17 +106,7 @@ if (browser) {
 export function getServerSettings(serverUrl: string = getActiveServerUrl()): ServerSettings {
 	const normalized = normalizeServerUrl(serverUrl);
 	if (!normalized) return { ...DEFAULT_SERVER_SETTINGS };
-	const stored = serverSettings[normalized];
-	return { ...DEFAULT_SERVER_SETTINGS, ...(stored ?? {}) };
-}
-
-/** True if the server has any non-default (user-set) settings. */
-export function serverHasSettings(serverUrl: string = getActiveServerUrl()): boolean {
-	const normalized = normalizeServerUrl(serverUrl);
-	if (!normalized) return false;
-	const settings = serverSettings[normalized];
-	if (!settings) return false;
-	return settings.spoilAll !== false || settings.unspoilAll !== false;
+	return { ...DEFAULT_SERVER_SETTINGS, ...get(serverSettings)[normalized] };
 }
 
 /**
@@ -128,15 +122,10 @@ export function updateServerSetting<K extends keyof ServerSettings>(
 	if (!normalizedServerUrl) return;
 
 	serverSettings.update((state) => {
-		const current = state[normalizedServerUrl] ?? { ...DEFAULT_SERVER_SETTINGS };
-		const next: ServerSettings = { ...current, [key]: value };
-
-		if (next.spoilAll === false && next.unspoilAll === false && next.mutedChannelIds.length === 0) {
-			const nextState = { ...state };
-			delete nextState[normalizedServerUrl];
-			return nextState;
-		}
-		return { ...state, [normalizedServerUrl]: next };
+		const next: ServerSettings = { ...DEFAULT_SERVER_SETTINGS, ...state[normalizedServerUrl], [key]: value };
+		const { [normalizedServerUrl]: _before, ...others } = state;
+		const empty = !next.spoilAll && !next.unspoilAll && next.mutedChannelIds.length === 0 && next.bookmarkedChannelIds.length === 0;
+		return empty ? others : { ...others, [normalizedServerUrl]: next };
 	});
 }
 
@@ -176,35 +165,27 @@ export const activeServerUnspoilAll: Readable<boolean> = derived(
 	($activeServerSettings): boolean => $activeServerSettings.unspoilAll === true
 );
 
-// --- Per-server channel mutes ---
+// --- Per-server channel lists: what is muted, and what has a star ---
 
 export function isServerChannelMuted(channelId: string, serverUrl: string = getActiveServerUrl()): boolean {
-	const normalized = normalizeServerUrl(serverUrl);
-	if (!normalized) return false;
-	return serverSettings[normalized]?.mutedChannelIds?.includes(channelId) === true;
+	return getServerSettings(serverUrl).mutedChannelIds.includes(channelId);
+}
+
+/** Puts a channel on one of the lists, or takes it off. */
+function keepOnList(list: 'mutedChannelIds' | 'bookmarkedChannelIds', channelId: string, on: boolean, serverUrl: string): void {
+	const id = channelId.trim();
+	if (!id) return;
+	const others = getServerSettings(serverUrl)[list].filter((known) => known !== id);
+	updateServerSetting(list, on ? [...others, id] : others, serverUrl);
 }
 
 export function toggleServerMutedChannelId(channelId: string, serverUrl: string = getActiveServerUrl()): void {
-	const normalizedChannel = channelId.trim();
-	if (!normalizedChannel) return;
-	const normalizedServerUrl = normalizeServerUrl(serverUrl);
-	if (!normalizedServerUrl) return;
+	keepOnList('mutedChannelIds', channelId, !isServerChannelMuted(channelId.trim(), serverUrl), serverUrl);
+}
 
-	serverSettings.update((state) => {
-		const current = state[normalizedServerUrl] ?? { ...DEFAULT_SERVER_SETTINGS };
-		const nextMuted = current.mutedChannelIds.includes(normalizedChannel)
-			? current.mutedChannelIds.filter((id) => id !== normalizedChannel)
-			: [...current.mutedChannelIds, normalizedChannel];
-
-		const next: ServerSettings = { ...current, mutedChannelIds: nextMuted };
-
-		if (next.spoilAll === false && next.unspoilAll === false && next.mutedChannelIds.length === 0) {
-			const nextState = { ...state };
-			delete nextState[normalizedServerUrl];
-			return nextState;
-		}
-		return { ...state, [normalizedServerUrl]: next };
-	});
+/** A star for a channel in the list. It is yours alone, and stays on this device like a mute. */
+export function bookmarkChannel(channelId: string, on: boolean, serverUrl: string = getActiveServerUrl()): void {
+	keepOnList('bookmarkedChannelIds', channelId, on, serverUrl);
 }
 
 export function clearServerMutedChannelIds(serverUrl: string = getActiveServerUrl()): void {

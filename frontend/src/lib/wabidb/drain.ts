@@ -21,6 +21,7 @@ const DRAIN_DISPATCH: Record<string, string> = {
 	'toggle-pin-message': 'toggle-pin-message',
 	'add-reaction': 'add-emoji-reaction',
 	'remove-reaction': 'remove-emoji-reaction',
+	// Left by an older version. Bookmarks stay on the device now, and the server ignores these.
 	'pin-channel': 'pin-channel',
 	'unpin-channel': 'unpin-channel',
 	'update-profile': 'update-profile',

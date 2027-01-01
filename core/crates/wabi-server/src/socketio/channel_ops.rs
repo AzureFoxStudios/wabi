@@ -69,52 +69,6 @@ async fn on_create_thread(socket: SocketRef, data: Value, state: SioState, io: S
     }
 }
 
-#[allow(dead_code)]
-async fn on_pin_channel(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
-        Some(id) => id.to_string(),
-        None => return,
-    };
-
-    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "pin-channel-error").await else { return; };
-    let user_id = identity.user_id;
-
-    if let Err(e) = state.app.wdb.ingest_event("channel", "pin", &json!({
-        "channelId": channel_id,
-        "userId": user_id,
-    })).await {
-        warn!("[sio] pin-channel failed: {}", e);
-        let _ = socket.emit("pin-channel-error", &json!({"error": "Failed to pin channel"}));
-        return;
-    }
-
-    let _ = socket.emit("channel-pinned", &json!({"channelId": channel_id}));
-    let _ = io.to(format!("user-{user_id}")).emit("channel-pinned", &json!({"channelId": channel_id})).await;
-}
-
-#[allow(dead_code)]
-async fn on_unpin_channel(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
-        Some(id) => id.to_string(),
-        None => return,
-    };
-
-    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "unpin-channel-error").await else { return; };
-    let user_id = identity.user_id;
-
-    if let Err(e) = state.app.wdb.ingest_event("channel", "unpin", &json!({
-        "channelId": channel_id,
-        "userId": user_id,
-    })).await {
-        warn!("[sio] unpin-channel failed: {}", e);
-        let _ = socket.emit("unpin-channel-error", &json!({"error": "Failed to unpin channel"}));
-        return;
-    }
-
-    let _ = socket.emit("channel-unpinned", &json!({"channelId": channel_id}));
-    let _ = io.to(format!("user-{user_id}")).emit("channel-unpinned", &json!({"channelId": channel_id})).await;
-}
-
 /// Classify a reorder batch: whether every id and parent is a shared channel,
 /// and which Voice rooms would gain or lose a Voice parent.
 #[allow(dead_code)]

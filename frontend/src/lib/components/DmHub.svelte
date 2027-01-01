@@ -30,6 +30,7 @@
   import { E2EE_MESSAGE_PREFIX } from '$lib/e2ee';
   import { leaveSelectedGroupChannels } from '$lib/dmGroupBatch';
   import { livePresenceForUser } from '$lib/dmPresentation';
+  import { pinnedDmIdsStore } from '$lib/pinDms';
 
   import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
   import { _ } from '$lib/i18n';
@@ -102,11 +103,10 @@
    * the same millisecond need a deterministic tie-break, and seq gives
    * that for free — directly analogous to Discord's last_message_id snowflake.
    */
-  function sortDms(a: Channel, b: Channel, messagesByChannel: Record<string, Message[]>): number {
+  function sortDms(a: Channel, b: Channel, messagesByChannel: Record<string, Message[]>, pinned: string[]): number {
     // 1. Pinned first
-    const aPinned = ((a as any).pinnedBy?.length ?? 0) > 0 ? 1 : 0;
-    const bPinned = ((b as any).pinnedBy?.length ?? 0) > 0 ? 1 : 0;
-    if (aPinned !== bPinned) return bPinned - aPinned;
+    const [aPinned, bPinned] = [pinned.includes(a.id), pinned.includes(b.id)];
+    if (aPinned !== bPinned) return aPinned ? -1 : 1;
 
     // 2. Last timestamp desc (most recent first)
     const aMsgs = messagesByChannel[a.id] || [];
@@ -128,7 +128,7 @@
   // inside helper functions did not refresh previews or conversation ordering.
   $: dmChannels = ($channels || [])
     .filter((ch: Channel) => ch.type === "dm" || ch.type === "group")
-    .sort((a, b) => sortDms(a, b, $channelMessages));
+    .sort((a, b) => sortDms(a, b, $channelMessages, $pinnedDmIdsStore));
   $: groupChannels = dmChannels.filter((channel) => channel.type === 'group');
   $: selectedGroups = groupChannels.filter((channel) => selectedGroupIds.includes(channel.id));
 

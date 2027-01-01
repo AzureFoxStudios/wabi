@@ -6,7 +6,7 @@ mod room_news_server;
 use axum::http::StatusCode;
 use room_news_server::Server;
 use serde_json::{json, Value};
-use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
+use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::audit::AuditProjection};
 
 /// What an account is told about where a room stands: the list, the room itself and
 /// the first live state.
@@ -157,4 +157,28 @@ async fn a_renamed_room_stays_in_its_folder_and_a_side_room_with_its_voice_room(
         owner.event("channel-settings-updated").await;
         assert_eq!(s.state.wdb.get_channel(&room).await.unwrap().unwrap().parent_id, None);
     }
+}
+
+/// The address of a file carries a key for the person who reads it. A description is read
+/// by everybody, so it is kept and sent on without that key. And the list of what staff
+/// did says who changed what, but not what they wrote: that goes with the room.
+#[tokio::test]
+async fn a_description_is_kept_without_keys_and_the_staff_list_without_its_words() {
+    let s = Server::start().await;
+    let room = s.room("room", ChannelKind::Text).await;
+    let (mut owner, mut member) = (s.connect(s.owner).await, s.connect(s.member).await);
+    let key = format!("lk=1&le=5&lu=7&lsi=ab&li=1&ls={}", "0c".repeat(32));
+    let settings = json!({"description": format!("Start at /uploads/map.png?{key}"), "forceSpoiler": true});
+    owner.emit("update-channel-settings", json!({"channelId": room, "settings": settings})).await;
+    let plain = json!("Start at /uploads/map.png");
+    for (client, event) in [(&mut owner, "channel-settings-updated"), (&mut member, "channel-updated")] {
+        let told = client.event(event).await;
+        assert_eq!((&told["description"], &told["forceSpoiler"]), (&plain, &json!(true)), "{told}");
+    }
+    let kept = s.state.wdb.get_channel(&room).await.unwrap().unwrap();
+    assert_eq!((json!(kept.description), kept.force_spoiler), (plain, true));
+
+    let line = AuditProjection::recent(s.state.wdb.engine().projection_state(), 1).unwrap().remove(0);
+    assert_eq!(line.event_type, "channel_settings_updated");
+    assert_eq!(line.payload, json!({"channel_id": room, "changed": ["description", "force_spoiler"], "assigned_by": s.owner}));
 }

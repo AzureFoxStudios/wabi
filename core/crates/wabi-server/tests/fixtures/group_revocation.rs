@@ -554,12 +554,6 @@ async fn revoked_devices_cannot_write_via_adjacent_private_socket_surfaces() {
             "create-thread-error",
             json!({"parentChannelId":id,"name":"intrusion"}),
         ),
-        ("pin-channel", "pin-channel-error", json!({"channelId":id})),
-        (
-            "unpin-channel",
-            "unpin-channel-error",
-            json!({"channelId":id}),
-        ),
         (
             "update-channel-settings",
             "channel-settings-error",

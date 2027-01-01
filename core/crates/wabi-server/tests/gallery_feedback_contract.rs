@@ -240,11 +240,15 @@ async fn real_gallery_work_feedback_still_supported() {
     let app = create_api_router(state.clone()).with_state(state.clone());
     let token = jwt(&state, member);
     let path = format!("/gallery/{channel}/works/{work}/feedback");
-    let (status, body) = request(&app, Method::POST, &path, &token, feedback_payload("Great")).await;
+    // The address of a file with the key of whoever copied it: the key is nobody else's business.
+    let key = format!("lk=1&le=5&lu=7&lsi=ab&li=1&ls={}", "0c".repeat(32));
+    let comment = feedback_payload(&format!("Like /uploads/other.png?{key}"));
+    let (status, body) = request(&app, Method::POST, &path, &token, comment).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = request(&app, Method::GET, &path, &token, json!(null)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["feedback"].as_array().unwrap().len(), 1);
+    assert_eq!(body["feedback"][0]["comment"], "Like /uploads/other.png");
 }
 
 /// Whoever kept the address of a removed work finds nothing there, its author included.

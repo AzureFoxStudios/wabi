@@ -631,7 +631,7 @@
 	function moreTrigger(): HTMLElement | null {
 		return moreButton?.querySelector<HTMLElement>('button') ?? null;
 	}
-	const isBookmarked = $derived(Boolean($currentUser?.id && channel?.pinnedBy?.includes($currentUser.id)));
+	const isBookmarked = $derived($activeServerSettings.bookmarkedChannelIds.includes(channelId));
 	// The store value, not the helper: the mute label must follow the sidebar's MUTED word.
 	const muted = $derived($activeServerSettings.mutedChannelIds?.includes(channelId) === true);
 	const moreItems = $derived.by<MenuEntry[]>(() => {

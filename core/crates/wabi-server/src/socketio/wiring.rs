@@ -806,22 +806,6 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 }
             });
 
-            socket.on("pin-channel", {
-                let s = state.clone(); let io = io.clone();
-                move |socket: SocketRef, Data(data): Data<Value>| {
-                    let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "pin-channel", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_pin_channel(socket, data, s, io).await })
-                }
-            });
-
-            socket.on("unpin-channel", {
-                let s = state.clone(); let io = io.clone();
-                move |socket: SocketRef, Data(data): Data<Value>| {
-                    let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "unpin-channel", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_unpin_channel(socket, data, s, io).await })
-                }
-            });
-
             socket.on("reorder-channels", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {

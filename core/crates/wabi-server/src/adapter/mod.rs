@@ -52,6 +52,8 @@ pub struct WdbAdapter {
     pub(crate) project_run_write: tokio::sync::Mutex<()>,
     project_task_write: tokio::sync::Mutex<()>,
     wiki_write: tokio::sync::Mutex<()>,
+    /// A change of an incident reads its record and writes it back whole.
+    incident_write: tokio::sync::Mutex<()>,
     /// Edit, delete and pin each read a message record and write it back
     /// whole; without this one of two at the same moment would undo the other.
     /// A room has its turn at one of these (`message_writes`), so rooms do not
@@ -83,7 +85,45 @@ impl WdbAdapter {
     pub fn now_in(&self, channel_id: &str) -> i64 {
         now_micros().max(self.clock_floor.get().map_or(0, |floor| floor(channel_id)))
     }
+
+    /// One change of an incident. Only what it names is written over, and it counts from the
+    /// moment when it is its turn: somebody else may have changed the rest just before.
+    async fn change_incident(
+        &self, channel_id: &str, incident_id: &str, (command, event): (&str, &str),
+        change: wabidb::domain::IncidentUpdate, actor_user_id: u64,
+    ) -> Result<()> {
+        use crate::upload_uses::plain_upload_text;
+        use wabidb::projections::incidents::{encode_record, IncidentProjection};
+        let _turn = self.incident_write.lock().await;
+        let mut record = IncidentProjection::get_incident(self.engine.projection_state(), channel_id, incident_id)?
+            .ok_or_else(|| WabiError::NotFound { what: format!("incident {incident_id}") })?;
+        let now = now_micros();
+        if let Some(title) = change.title {
+            record.title = plain_upload_text(&title);
+        }
+        if let Some(description) = change.description {
+            record.description = plain_upload_text(&description);
+        }
+        if let Some(severity) = change.severity {
+            record.severity = severity;
+        }
+        if let Some(assigned) = change.assigned_user_id {
+            record.assigned_user_id = assigned;
+        }
+        if let Some(status) = change.status {
+            // When it was over: the first time, until it is open again.
+            let before = record.resolved_at_micros.filter(|_| record.status == RESOLVED);
+            record.resolved_at_micros = (status == RESOLVED).then(|| before.unwrap_or(now));
+            record.status = status;
+        }
+        record.updated_at_micros = now;
+        self.run(actor_user_id, command, channel_id.to_string(), event, encode_record(&record), true).await?;
+        Ok(())
+    }
 }
+
+/// The status of an incident that is over.
+const RESOLVED: &str = "resolved";
 
 fn changes_roster(event_type: &str) -> bool {
     matches!(
@@ -203,6 +243,7 @@ impl WdbAdapter {
             project_run_write: tokio::sync::Mutex::new(()),
             project_task_write: tokio::sync::Mutex::new(()),
             wiki_write: tokio::sync::Mutex::new(()),
+            incident_write: tokio::sync::Mutex::new(()),
             message_rewrite: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
             pin_lists: Default::default(),
             payment_write: tokio::sync::Mutex::new(()),
@@ -1623,15 +1664,18 @@ impl WabiStore for WdbAdapter {
                 )
                 .await?;
             }
+            // Who changed which settings of a room. What they wrote is kept with the room
+            // only, so that it goes when the room goes.
             ("channel", "update_settings") => {
-                let row = &payload["row"];
-                let channel_id = row.get("channel_id").and_then(|v| v.as_str()).unwrap_or("");
+                let channel_id = payload["channelId"].as_str().unwrap_or("");
+                let changed_by = payload["changedBy"].as_u64().unwrap_or(0);
                 let pl = serde_json::json!({
                     "channel_id": channel_id,
-                    "settings": row,
+                    "changed": payload["changed"],
+                    "assigned_by": changed_by,
                 });
                 self.run(
-                    0,
+                    changed_by,
                     "ingest_channel_update_settings",
                     format!("channel_settings:{}", channel_id),
                     "channel_settings_updated",
@@ -1640,35 +1684,11 @@ impl WabiStore for WdbAdapter {
                 )
                 .await?;
             }
-            ("channel", "update") => {
-                // Merge a partial channel update into the `channels` index
-                // (used for force_spoiler, name, description, position, parent_id).
-                // The projection (`channel_updated`) applies only the provided fields.
-                let row = &payload["row"];
-                let channel_id = row.get("channel_id").and_then(|v| v.as_str()).unwrap_or("");
-                // A field that was not sent stays out: a null parent_id means
-                // "take the room out of its folder".
-                let mut pl = serde_json::json!({ "channel_id": channel_id });
-                for field in ["name", "description", "force_spoiler", "position", "parent_id"] {
-                    if let Some(value) = row.get(field) {
-                        pl[field] = value.clone();
-                    }
-                }
-                self.run(
-                    0,
-                    "ingest_channel_update",
-                    format!("channels:{}", channel_id),
-                    "channel_updated",
-                    Self::payload_json(&pl)?,
-                    false,
-                )
-                .await?;
-            }
-            // Unknown entity/op pairs are silently logged but not persisted.
-            // This matches WDB compat behavior — unknown events were
-            // dropped by the WDB bridge's reducer.
             _ => {
-                tracing::debug!("ingest_event: unhandled ({}, {})", entity, op);
+                return Err(WabiError::Validation {
+                    command: "ingest_event".into(),
+                    reason: format!("nothing saves ({entity}, {op})"),
+                });
             }
         }
         Ok(())
@@ -2632,88 +2652,14 @@ impl WabiStore for WdbAdapter {
     }
 
     async fn update_incident(
-        &self,
-        channel_id: &str,
-        incident_id: &str,
-        title: &str,
-        description: &str,
-        severity: &str,
-        status: &str,
-        assigned_user_id: Option<u64>,
-        _actor_user_id: u64,
+        &self, channel_id: &str, incident_id: &str, change: wabidb::domain::IncidentUpdate, actor_user_id: u64,
     ) -> Result<()> {
-        let title = &crate::upload_uses::plain_upload_text(title);
-        let description = &crate::upload_uses::plain_upload_text(description);
-        use wabidb::projections::incidents::{self, encode_record, IncidentRecord};
-        let state = self.engine.projection_state();
-        let existing =
-            incidents::IncidentProjection::get_incident(&state, channel_id, incident_id)?;
-        let now = now_micros();
-        let record = match existing {
-            Some(r) => IncidentRecord {
-                title: title.to_string(),
-                description: description.to_string(),
-                severity: severity.to_string(),
-                status: status.to_string(),
-                assigned_user_id,
-                updated_at_micros: now,
-                ..r
-            },
-            None => IncidentRecord {
-                incident_id: incident_id.to_string(),
-                channel_id: channel_id.to_string(),
-                title: title.to_string(),
-                description: description.to_string(),
-                severity: severity.to_string(),
-                status: status.to_string(),
-                reporter_user_id: 0,
-                assigned_user_id,
-                created_at_micros: now,
-                updated_at_micros: now,
-                resolved_at_micros: None,
-                is_deleted: false,
-            },
-        };
-        let payload = encode_record(&record);
-        self.run(
-            0,
-            "update_incident",
-            channel_id.to_string(),
-            "incident_updated",
-            payload,
-            true,
-        )
-        .await?;
-        Ok(())
+        self.change_incident(channel_id, incident_id, ("update_incident", "incident_updated"), change, actor_user_id).await
     }
 
-    async fn resolve_incident(
-        &self,
-        channel_id: &str,
-        incident_id: &str,
-        actor_user_id: u64,
-    ) -> Result<()> {
-        use wabidb::projections::incidents::{self, encode_record};
-        let state = self.engine.projection_state();
-        if let Some(mut record) =
-            incidents::IncidentProjection::get_incident(&state, channel_id, incident_id)?
-        {
-            let now = now_micros();
-            record.status = "resolved".to_string();
-            record.resolved_at_micros = Some(now);
-            record.updated_at_micros = now;
-            let payload = encode_record(&record);
-            self.run(
-                actor_user_id,
-                "resolve_incident",
-                channel_id.to_string(),
-                "incident_resolved",
-                payload,
-                true,
-            )
-            .await?;
-        }
-        Ok(())
+    async fn resolve_incident(&self, channel_id: &str, incident_id: &str, actor_user_id: u64) -> Result<()> {
+        let change = wabidb::domain::IncidentUpdate { status: Some(RESOLVED.into()), ..Default::default() };
+        self.change_incident(channel_id, incident_id, ("resolve_incident", "incident_resolved"), change, actor_user_id).await
     }
 
     // ================================================================
@@ -3419,7 +3365,7 @@ impl WabiStore for WdbAdapter {
             work_id: work_id.to_string(),
             channel_id: channel_id.to_string(),
             author_user_id,
-            comment: comment.to_string(),
+            comment: crate::upload_uses::plain_upload_text(comment),
             x_percent,
             y_percent,
             created_at_micros: now,
@@ -3758,24 +3704,24 @@ impl WdbAdapter {
     }
 }
 
-/// What is saved when somebody changes their account. An empty name and an
-/// empty password say that these stay: with the ones of `current`, a change of
-/// the profile that was held up would undo a new password.
+/// What is saved when somebody changes their account. What is empty or not there
+/// stays as it is: with the one of `current`, a change that was held up would undo
+/// the one that came before it.
 fn changed_account(current: User, updates: wabidb::domain::UserUpdate) -> wabidb::projections::users::UserRecord {
     wabidb::projections::users::UserRecord {
         user_id: current.user_id,
         username: updates.username.unwrap_or_default(),
         handle: current.handle,
-        color: updates.color.unwrap_or(current.color),
+        color: updates.color.unwrap_or_default(),
         password_hash: updates.password_hash.unwrap_or_default(),
         is_registered: current.is_registered,
         is_active: current.is_active,
         created_at_micros: current.created_at_micros,
         last_seen_micros: current.last_seen_micros,
-        profile_picture: updates.profile_picture.or(current.profile_picture),
-        username_font: updates.username_font.or(current.username_font),
-        bio: updates.bio.or(current.bio),
-        status_message: updates.status_message.or(current.status_message),
+        profile_picture: updates.profile_picture,
+        username_font: updates.username_font,
+        bio: updates.bio,
+        status_message: updates.status_message,
     }
 }
 
@@ -3805,6 +3751,43 @@ mod delayed_change_tests {
         assert_eq!(user.password_hash, "new-password-hash", "profile writes must never carry a credential replacement");
         assert_eq!(user.username, "new-login-name", "a bio-only patch must not restore a stale login name");
         assert_eq!(user.bio.as_deref(), Some(bio));
+    }
+
+    #[tokio::test]
+    async fn a_change_that_was_held_up_undoes_nothing_of_the_one_before_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(folder.path()).await.unwrap();
+        let uid = store.create_user("two-at-once", None, "password-hash").await.unwrap();
+        let before = store.get_user(uid).await.unwrap().unwrap();
+        let held_up = changed_account(before, UserUpdate { bio: Some("held up".into()), ..Default::default() });
+        store.update_user(uid, UserUpdate {
+            color: Some("#123456".into()),
+            profile_picture: Some("/uploads/new.png".into()),
+            username_font: Some("serif".into()),
+            status_message: Some("here".into()),
+            ..Default::default()
+        }).await.unwrap();
+        let payload = wabidb::projections::users::encode_record(&held_up);
+        store.run(uid, "update_user", format!("user:{uid}"), "user_updated", payload, true).await.unwrap();
+
+        let user = store.get_user(uid).await.unwrap().unwrap();
+        assert_eq!(user.bio.as_deref(), Some("held up"));
+        assert_eq!(user.color, "#123456");
+        let others = [&user.profile_picture, &user.username_font, &user.status_message].map(|field| field.as_deref());
+        assert_eq!(others, [Some("/uploads/new.png"), Some("serif"), Some("here")]);
+    }
+
+    /// A caller who got the name of a change wrong hears of it. Before, it was told "saved".
+    #[tokio::test]
+    async fn what_nothing_saves_is_not_called_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(folder.path()).await.unwrap();
+        let before = store.engine().applied_commit_seq();
+        for (entity, op) in [("channel", "pin"), ("channel", "update"), ("", "")] {
+            let answer = store.ingest_event(entity, op, &serde_json::json!({"row": {"channel_id": "ch_1"}})).await;
+            assert!(matches!(answer, Err(WabiError::Validation { .. })), "{entity} {op}: {answer:?}");
+        }
+        assert_eq!(store.engine().applied_commit_seq(), before);
     }
 }
 

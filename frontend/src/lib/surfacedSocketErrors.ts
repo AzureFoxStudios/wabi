@@ -5,9 +5,8 @@
 export const SURFACED_SOCKET_ERRORS = [
 	'create-thread-error',
 	'reorder-channels-error',
-	'pin-channel-error',
+	'channel-settings-error',
 	'reaction-error',
-	'unpin-channel-error',
 	'ban-error',
 	'kick-error',
 	'group-error',

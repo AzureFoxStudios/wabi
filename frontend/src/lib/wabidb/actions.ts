@@ -16,8 +16,6 @@ export const QUEUE_ACTION = {
 	KICK_GROUP_MEMBER: 'kick-group-member',
 	ADD_GROUP_MEMBER: 'add-group-member',
 	UPDATE_GROUP_AVATAR: 'update-group-avatar',
-	PIN_CHANNEL: 'pin-channel',
-	UNPIN_CHANNEL: 'unpin-channel',
 	UPDATE_PROFILE: 'update-profile',
 	DELETE_DM: 'delete-dm',
 	MESSAGE: 'message',

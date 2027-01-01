@@ -256,8 +256,8 @@
 	let ownProfilePopoutAnchor: HTMLElement | null = null;
 
 	function openOwnProfilePopout(event: CustomEvent<{ anchor: HTMLElement | null }>) { if (!$currentUser) return; ownProfilePopoutAnchor = event.detail?.anchor ?? null; showOwnProfilePopout = true; }
-	// Read the per-server mute list from the store value (isServerChannelMuted() indexes the
-	// store object itself, so it never sees a mute).
+	// Read the per-server mute list from the store: isServerChannelMuted() answers once and
+	// does not follow a change.
 	$: mutedChannelIds = new Set<string>($activeServerSettings.mutedChannelIds ?? []);
 	function isChannelLocallyMuted(id: string) { return mutedChannelIds.has(id); }
 	/** Muted channels hidden by the "hide muted" setting; the open channel always stays listed. */
@@ -1081,7 +1081,7 @@
 		}
 	}
 	function closeContextMenu() { showContextMenu = false; contextMenuChannel = null; }
-	function isChannelBookmarked(ch: Channel) { return !!$currentUser?.id && (ch.pinnedBy?.includes($currentUser.id) ?? false); }
+	function isChannelBookmarked(ch: Channel) { return $activeServerSettings.bookmarkedChannelIds.includes(ch.id); }
 	function toggleChannelBookmark(ch: Channel) { isChannelBookmarked(ch) ? unpinChannel(ch.id) : pinChannel(ch.id); }
 
 	// Built when the menu opens; the reactive inputs are passed in so a mute or follow change
