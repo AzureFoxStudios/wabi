@@ -173,12 +173,13 @@ is missing or cannot be read may have been deleted by it, so that is only said.
   tables have a change that the index does not name.
 - One is not, and the log is not whole either: refused, see below. With the setting, the side
   with more messages is used as a whole.
-- The index does not name it, and it is not there either, although it has events and is not
-  one of the last 32 in its place: the version before went on without it. (Its next file of
-  the index gets the number after the highest one there is. So when the newest file is lost,
-  no number is missing.) The move goes on, names the first of them at every start, and
-  everybody is signed out. It is not refused: changes that failed at several starts one after
-  the other, with a full disk, look the same.
+- The index does not name it, and it is not there either, although it has events: the version
+  before went on without it. (Its next file of the index gets the number after the highest one
+  there is. So when the newest file is lost, no number is missing.) The move goes on, names the
+  first of them at every start, and everybody is signed out. It is not refused: changes that
+  failed at several starts one after the other, with a full disk, look the same. The last 32 in
+  one place are left out here, because they can be the ones of a power cut, unless a file of the
+  index is certainly missing there.
 
 What is missing in the log matters only when it is newer than the saved tables. Then:
 

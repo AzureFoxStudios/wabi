@@ -468,7 +468,9 @@ impl Log {
     ) -> Result<()> {
         for gap in gaps {
             let changes: Vec<_> = streams.unnamed.range(gap.first..=gap.last).collect();
-            let is_hole = self.holes.iter().any(|hole| hole.before == Some(gap.last + 1));
+            // Numbers in front of it can be missing that were given to a change that failed.
+            let next = self.commits.get(self.commits.partition_point(|commit| commit.seq <= gap.last));
+            let is_hole = next.is_some_and(|next| self.holes.iter().any(|hole| hole.before == Some(next.seq)));
             let stopped = if is_hole { 0 } else { MOST_AT_ONCE as usize };
             for (at, (seq, places)) in changes.iter().enumerate() {
                 let events = places.iter().map(|place| self.event_at(**seq, *place)).collect();

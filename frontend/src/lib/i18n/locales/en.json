@@ -6467,7 +6467,7 @@
     "waiting": "Waiting for a fresh server health snapshot.",
     "no_measure": "This server has not supplied health measurements. A successful connection alone does not confirm database health.",
     "disk_full_note": "The server's disk is full. Messages and changes are not saved until there is room; reading still works. Make room, and it goes on by itself, without a restart. Everything saved before is safe.",
-    "older_files_note": "Maybe not everything came along when this server moved into its new database. So its old files stay in wabidb/before-sqlite until you delete them, and what people delete is still in there. Look whether messages are missing. The server says:"
+    "older_files_note": "Something does not look right with this server's data. So its old files from before the new database stay in wabidb/before-sqlite until you delete them, and what people delete is still in there. Look whether messages are missing. The server says:"
   },
   "lore_compare": {
     "label": "Artwork version comparison",
@@ -7355,7 +7355,7 @@
     "code_too_old": "That invitation is too old now. Make a new one.",
     "problem_clipboard": "Wabi can't see what you copied. Paste it into the field.",
     "computer_says": "What the computer says",
-    "older_files": "Maybe not everything came along when your place moved into its new database. So its old files stay until you delete them (wabidb/before-sqlite in the data folder), and what people delete is still in there. Look whether messages are missing.",
+    "older_files": "Something does not look right with the data of your place. So its old files from before the new database stay until you delete them (wabidb/before-sqlite in the data folder), and what people delete is still in there. Look whether messages are missing.",
     "help_same_wifi": "The phone has to be on the same Wi-Fi as this computer. The guest Wi-Fi and mobile data don't work.",
     "have_servers": "I already run servers",
     "make_text": "It runs on this computer. Friends on your Wi-Fi can get in while Wabi is running here. From another house it doesn't work yet.",

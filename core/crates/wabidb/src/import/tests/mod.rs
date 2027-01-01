@@ -1919,6 +1919,85 @@ async fn what_the_older_version_went_on_without_is_told() {
     assert_eq!(engine.older_files_stay(), None, "somebody deleted them");
 }
 
+/// The same for what is no message: a password, an account, a room, and an order to empty one.
+#[tokio::test]
+async fn everything_that_can_be_asked_is_told_when_it_was_lost() {
+    type Written<'a> = (&'a str, &'a str, Vec<u8>);
+    let bytes = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+    let account = |user_id, password_hash: String| {
+        let user = crate::tests::golden_records::user();
+        users::encode_record(&users::UserRecord { user_id, password_hash, ..user })
+    };
+    let (new_password, same_password) = (account(8, "new".into()), crate::tests::golden_records::user().password_hash);
+    let gone = crate::projections::user_deletion::encode_payload(&crate::domain::UserDeleted { user_id: 64 });
+    let room = serde_json::json!({
+        "channel_id": "", "name": "lost", "channel_kind": "Text", "owner_user_id": 7, "created_at_micros": 1, "is_active": true,
+    });
+    let emptied = serde_json::json!({ "channelId": "ch_general", "clearedAtMicros": 1 });
+    // What is lost, and a later change which makes it right that the tables do not have it.
+    let cases: [(Written, Option<Written>); 4] = [
+        (("user:8", "user_updated", new_password), Some(("user:8", "user_updated", account(8, same_password)))),
+        (("users", "user_registered", account(0, "new".into())), Some(("users", "user_deleted", gone))),
+        (
+            ("channels", "channel_created", bytes(room)),
+            Some(("channels", "channel_deleted", bytes(serde_json::json!({ "channel_id": "ch_40" })))),
+        ),
+        (("ch_general", "channel_messages_cleared", bytes(emptied)), None),
+    ];
+    for (lost, later) in &cases {
+        // How many changes without a name come after it, and which one is the later change. The
+        // last 32 can be the ones of a power cut: those are no loss, but they can explain one.
+        for (more, place) in [(32, None), (0, None), (32, Some(96)), (32, Some(97))] {
+            if place.is_some() && later.is_none() {
+                continue;
+            }
+            let (what, dir, next) = (format!("{}, {more} more, {place:?}", lost.1), old("stopped"), 65 + more);
+            for seq in 64..=next {
+                if seq == next {
+                    (4..=4 + more as u32).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+                }
+                let change = if seq == 64 { Some(lost) } else { later.as_ref().filter(|_| place == Some(seq)) };
+                match change {
+                    Some((stream, event_type, payload)) => add_change(dir.path(), seq, &[(stream, event_type, payload)]),
+                    None if seq == next => add_change(dir.path(), seq, &[("tally.a", "tally.added", br#""a=1""#)]),
+                    None => add_message(dir.path(), seq),
+                }
+            }
+            saved_with(dir.path(), next);
+            let engine = Arc::new(open(dir.path()).await);
+            assert_same(&rows(engine.projection_state()), &expected(), &what);
+            let is_lost = more > 0 && place.is_none();
+            assert_eq!(engine.must_sign_everybody_out().unwrap(), is_lost, "{what}");
+            let told = why(forget(&engine).await.unwrap());
+            let says = format!("change 64 ({}) is in the log (streams), but neither in its index nor", lost.1);
+            assert_eq!(told.contains(&says), is_lost, "{what}: {told}");
+            assert!(told.contains("does not name"), "{what}: {told}");
+        }
+    }
+}
+
+/// Where a file of the index is gone, all of its changes were confirmed, the last ones too.
+/// So it is when the number behind them was given to a change that failed.
+#[tokio::test]
+async fn the_last_changes_of_a_lost_file_count_too() {
+    let dir = old("stopped");
+    let last = changes(dir.path(), |event| {
+        event.event_type == "message_created"
+            && messages::decode_record(&event.payload).is_ok_and(|record| record.message_id == "m-last")
+    })[0];
+    assert!(last > WRITTEN - 32);
+    add_change(dir.path(), WRITTEN + 2, &[("tally.a", "tally.added", br#""a=1""#)]);
+    (0..=3).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+    for table in ["messages", "message_versions"] {
+        change_model(dir.path(), &format!("DELETE FROM {table} WHERE message_id = 'm-last'"));
+    }
+    saved_with(dir.path(), WRITTEN + 2);
+    let engine = Arc::new(open(dir.path()).await);
+    assert!(engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains(&format!("change {last} (message_created) is in the log (streams), but neither")), "{told}");
+}
+
 /// A power cut left a change that nobody got an answer to. That is no loss, also when
 /// everything has to come from the log.
 #[tokio::test]

@@ -14,7 +14,9 @@
 //!
 //! Then it asks about the changes that have events and no name in the index. A power cut leaves
 //! such changes, and nobody ever got an answer to them. So does a file of the index that is
-//! lost. What the tables have of them was confirmed, and the index has lost it.
+//! lost. What the tables have of them was confirmed, and the index has lost it. What the tables
+//! do not have is lost, unless it is one of the last ones in its place: those can be the ones
+//! from a power cut.
 //!
 //! Most folders have tables that are right and a log that may be damaged, and the tables are
 //! all that is needed then. So whatever cannot be read here is left out, and is no doubt.
@@ -31,7 +33,6 @@ use crate::store::ProjectionState;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-#[derive(Default)]
 pub(super) struct Looked {
     /// The first change that is not in the tables although they say so, and its type.
     pub(super) missed: Option<(u64, String)>,
@@ -56,7 +57,7 @@ pub(super) fn look(
     streams: &Streams,
     gaps: &[Gap],
 ) -> Result<Looked> {
-    let mut look = Look::new(state, there);
+    let (mut look, mut unreadable) = (Look::new(state, there), None);
     let (mut last_unreadable, newest) = (0, log.newest());
     let (mut told, last) = (Instant::now(), there.tables.max(there.own));
     log.each_commit(1..=last, |seq, events| {
@@ -64,7 +65,7 @@ pub(super) fn look(
             Ok(()) => {}
             Err(WabiError::Corrupt { location, detail }) => {
                 last_unreadable = seq;
-                look.looked.unreadable.get_or_insert_with(|| format!("{location}: {detail}"));
+                unreadable.get_or_insert_with(|| format!("{location}: {detail}"));
             }
             Err(error) => return Err(error),
         }
@@ -74,49 +75,54 @@ pub(super) fn look(
         }
         Ok(())
     })?;
-    let mut unnamed = Look::new(state, there);
+    // What a change deleted or replaced that the index does name is right to be gone.
+    let mut unnamed = Look { deleted: std::mem::take(&mut look.deleted), ..Look::new(state, there) };
     log.each_unnamed(streams, gaps, |may_be_stopped, events| {
-        let missed = unnamed.looked.missed.clone();
-        match unnamed.ask_all(events) {
+        // One that a power cut stopped is no loss. But it can be in the tables all the same, and
+        // have deleted or replaced something.
+        let mut stopped = Look::new(state, there);
+        let look = if may_be_stopped { &mut stopped } else { &mut unnamed };
+        match look.ask_all(events) {
             Ok(()) | Err(WabiError::Corrupt { .. }) => {}
             Err(error) => return Err(error),
         }
-        if may_be_stopped {
-            unnamed.looked.missed = missed;
-        }
+        unnamed.has_exactly |= stopped.has_exactly;
+        unnamed.gone.retain(|what, (seq, _)| !stopped.is_deleted_after(what, *seq));
+        unnamed.passwords.retain(|user_id, _| !stopped.passwords.contains_key(user_id));
         Ok(())
     })?;
+    unnamed
+        .passwords
+        .retain(|user_id, password| look.passwords.get(user_id).is_none_or(|named| named.seq < password.seq));
 
-    let Look { mut looked, gone, cleared, passwords, .. } = look;
-    (looked.unnamed, looked.index_lacks_some) = (unnamed.looked.missed, unnamed.has_exactly);
     // From this change on none is missing. One that is can have deleted a room or an account,
     // or have been the next password.
     let whole_from = if newest < last { u64::MAX } else { log.whole_from(gaps).max(last_unreadable) };
-    let (gone, perhaps): (Vec<_>, Vec<_>) = gone.into_values().partition(|(seq, _)| *seq >= whole_from);
-    looked.perhaps = perhaps.into_iter().min();
-    let mut missed = looked.missed.into_iter().chain(gone).collect::<Vec<_>>();
-    for (user_id, Password { seq, event_type, hash }) in passwords {
-        // An account that is not there is one of the above, or was deleted.
-        let Some(row) = state.get("users", &users::encode_key(user_id))?.filter(|_| seq >= whole_from) else { continue };
-        if users::decode_record(&row).is_ok_and(|row| blake3::hash(row.password_hash.as_bytes()) != hash) {
-            missed.push((seq, event_type));
-        }
-    }
-    for (channel_id, mut changes) in cleared {
-        changes.sort_unstable();
-        let change = MessagesProjection::not_cleared(state, &channel_id, &changes)?;
-        missed.extend(change.map(|seq| (seq, "channel_messages_cleared".to_owned())));
-    }
-    looked.missed = missed.into_iter().min();
-    Ok(looked)
+    let (gone, perhaps): (BTreeMap<_, _>, BTreeMap<_, _>) =
+        std::mem::take(&mut look.gone).into_iter().partition(|(_, (seq, _))| *seq >= whole_from);
+    look.gone = gone;
+    look.passwords.retain(|_, password| password.seq >= whole_from);
+    Ok(Looked {
+        perhaps: perhaps.into_values().min(),
+        index_lacks_some: unnamed.has_exactly,
+        unreadable,
+        messages: look.messages,
+        missed: look.first_missed()?,
+        unnamed: unnamed.first_missed()?,
+    })
 }
 
 struct Look<'a> {
     state: &'a ProjectionState,
     there: There,
-    looked: Looked,
+    /// How many messages the changes have.
+    messages: u64,
+    /// The first change of a message or of a list of members that its row does not have.
+    missed: Option<(u64, String)>,
     /// Rooms and accounts that are not in the tables, with the change that made them.
     gone: BTreeMap<What, (u64, String)>,
+    /// The last change that deleted each of them.
+    deleted: BTreeMap<What, u64>,
     /// The changes that deleted all messages in a channel.
     cleared: BTreeMap<String, Vec<u64>>,
     /// The last password of each account.
@@ -143,8 +149,10 @@ impl<'a> Look<'a> {
         Self {
             state,
             there,
-            looked: Looked::default(),
+            messages: 0,
+            missed: None,
             gone: BTreeMap::new(),
+            deleted: BTreeMap::new(),
             cleared: BTreeMap::new(),
             passwords: BTreeMap::new(),
             has_exactly: false,
@@ -161,7 +169,7 @@ impl<'a> Look<'a> {
         let (in_tables, in_own) = (seq <= self.there.tables, seq <= self.there.own);
         match &*event.event_type {
             "message_created" => {
-                self.looked.messages += 1;
+                self.messages += 1;
                 if in_own {
                     self.message(event, &MessagesProjection::created(event)?)?;
                 }
@@ -176,34 +184,31 @@ impl<'a> Look<'a> {
             }
             "channel_created" if in_own => {
                 let room = ChannelProjection::created(event)?.channel_id;
-                if ChannelProjection::stored_record(state, &room)?.is_none() {
-                    self.gone.insert(What::Room(room), (seq, event.event_type.clone()));
-                }
+                let is_there = ChannelProjection::stored_record(state, &room)?.is_some();
+                self.made(event, What::Room(room), is_there);
             }
             "user_registered" | "user_updated" if in_tables => {
-                let (record, event_type) = (users::decode_record(&event.payload)?, event.event_type.clone());
-                let is_new = event_type == "user_registered";
+                let record = users::decode_record(&event.payload)?;
+                let is_new = event.event_type == "user_registered";
                 let user_id = if is_new { seq } else { record.user_id };
-                if is_new && state.get("users", &users::encode_key(seq))?.is_some() {
-                    self.has_exactly = true;
-                } else if is_new {
-                    self.gone.insert(What::Account(seq), (seq, event_type.clone()));
+                if is_new {
+                    self.made(event, What::Account(seq), state.get("users", &users::encode_key(seq))?.is_some());
                 }
                 // An update without one leaves the password as it is.
                 let is_last = self.passwords.get(&user_id).is_none_or(|known| known.seq <= seq);
-                if is_last && !record.password_hash.is_empty() {
-                    let hash = blake3::hash(record.password_hash.as_bytes());
+                if is_last && !record.password_hash.is_empty() && !self.is_deleted_after(&What::Account(user_id), seq) {
+                    let (event_type, hash) = (event.event_type.clone(), blake3::hash(record.password_hash.as_bytes()));
                     self.passwords.insert(user_id, Password { seq, event_type, hash });
                 }
             }
             "channel_deleted" => {
                 if let Some(room) = ChannelProjection::deleted(event)? {
-                    self.gone.remove(&What::Room(room));
+                    self.was_deleted(What::Room(room), seq);
                 }
             }
             "user_deleted" => {
                 let user_id = user_deletion::decode_payload(&event.payload)?.user_id;
-                self.gone.remove(&What::Account(user_id));
+                self.was_deleted(What::Account(user_id), seq);
                 // A late `user_updated` can make the row again, without a password.
                 self.passwords.remove(&user_id);
             }
@@ -223,7 +228,43 @@ impl<'a> Look<'a> {
     fn note(&mut self, event: &DurableEvent, last: u64) {
         self.has_exactly |= last == event.commit_seq;
         if last < event.commit_seq {
-            self.looked.missed.get_or_insert_with(|| (event.commit_seq, event.event_type.clone()));
+            self.missed.get_or_insert_with(|| (event.commit_seq, event.event_type.clone()));
         }
+    }
+
+    /// A change that made a room or an account. Nobody has to have a deleted one.
+    fn made(&mut self, event: &DurableEvent, what: What, is_there: bool) {
+        self.has_exactly |= is_there;
+        if !is_there && !self.is_deleted_after(&what, event.commit_seq) {
+            self.gone.insert(what, (event.commit_seq, event.event_type.clone()));
+        }
+    }
+
+    fn was_deleted(&mut self, what: What, seq: u64) {
+        self.gone.remove(&what);
+        let last = self.deleted.entry(what).or_default();
+        *last = seq.max(*last);
+    }
+
+    fn is_deleted_after(&self, what: &What, seq: u64) -> bool {
+        self.deleted.get(what).is_some_and(|last| *last > seq)
+    }
+
+    /// The first change that the tables do not have.
+    fn first_missed(self) -> Result<Option<(u64, String)>> {
+        let mut missed = self.missed.into_iter().chain(self.gone.into_values()).collect::<Vec<_>>();
+        for (user_id, Password { seq, event_type, hash }) in self.passwords {
+            // An account that is not there is one of the above, or was deleted.
+            let Some(row) = self.state.get("users", &users::encode_key(user_id))? else { continue };
+            if users::decode_record(&row).is_ok_and(|row| blake3::hash(row.password_hash.as_bytes()) != hash) {
+                missed.push((seq, event_type));
+            }
+        }
+        for (channel_id, mut changes) in self.cleared {
+            changes.sort_unstable();
+            let change = MessagesProjection::not_cleared(self.state, &channel_id, &changes)?;
+            missed.extend(change.map(|seq| (seq, "channel_messages_cleared".to_owned())));
+        }
+        Ok(missed.into_iter().min())
     }
 }

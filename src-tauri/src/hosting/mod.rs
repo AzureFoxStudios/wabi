@@ -571,7 +571,12 @@ async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
         server_id: settings.map(|s| s.server_id),
         community_name,
         log_directory: root.join("logs").display().to_string(),
-        older_files: host.child.as_ref().and_then(|_| host.older_files.get().cloned()),
+        // Somebody can have deleted them since the server said it.
+        older_files: host
+            .child
+            .as_ref()
+            .and_then(|_| host.older_files.get().cloned())
+            .filter(|_| root.join("data/wabidb/before-sqlite").exists()),
     })
 }
 
