@@ -1,7 +1,7 @@
-import type { Accepted, EditPayload, MessagePayload, QueueChange, QueuedAction, QueueFilter } from '../types';
+import type { Accepted, DeletePayload, EditPayload, MessagePayload, QueueChange, QueuedAction, QueueFilter } from '../types';
 import { QueueDB } from './db';
 import { groupMembership } from '$lib/groupAccess';
-import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR, isWriting } from './groupPolicy';
+import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, KEPT_DELETE, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR, isKeptDelete, isWriting } from './groupPolicy';
 import { PATIENT_RECEIPT_MS, UNCONFIRMED_MESSAGE, type MessageSettlement } from '$lib/messageDelivery';
 
 const MAX_QUEUE_SIZE = 10000;
@@ -13,11 +13,13 @@ type News = { left?: string; accepted?: Accepted } | null;
 
 const isWaiting = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt === undefined;
 
-/** What people write goes by a name of its own, so that its row, its entry and the server's answer find each
+/** What waits for an answer goes by a name of its own, so that its row, its entry and the server's answer find each
  * other. A message has one edit at most: a newer one takes the place of the last. */
 function nameOf({ type, payload }: NewAction): string | undefined {
 	if (MESSAGE_QUEUE_ACTIONS.has(type)) return (payload as MessagePayload).clientMessageId;
-	return type === 'edit-message' ? `edit:${groupMembership.realm()}:${(payload as EditPayload).messageId}` : undefined;
+	const realm = groupMembership.realm();
+	if (type === 'edit-message') return `edit:${realm}:${(payload as EditPayload).messageId}`;
+	return type === 'delete-message' && realm ? `${KEPT_DELETE}${realm}:${(payload as DeletePayload).messageId}` : undefined;
 }
 
 export class QueueManager {
@@ -70,13 +72,10 @@ export class QueueManager {
 		const id = nameOf(action) || crypto.randomUUID();
 		const record = this._serialize(this.owned(action, group), id);
 
-		let size = await this.db.getSize();
-		if (size >= MAX_QUEUE_SIZE) {
+		if (await this.db.getSize() >= MAX_QUEUE_SIZE) {
 			await this.db.prune();
-			size = await this.db.getSize();
-			if (size >= MAX_QUEUE_SIZE) {
-				await this.db.trimToSize(MAX_QUEUE_SIZE - 1);
-			}
+			await this.db.trimToSize(MAX_QUEUE_SIZE - 1);
+			if (await this.db.getSize() >= MAX_QUEUE_SIZE) throw new Error('This device holds too much that has not been sent');
 		}
 
 		await this.db.put(`${action.scopeId}:${id}`, record);
@@ -140,24 +139,38 @@ export class QueueManager {
 		await (attempted ? this.note(action, group) : this.enqueue(action, group));
 	}
 
-	/** The server has an edit, or its writer gave it up. `refused`: it stays, with the reason. Only the one with these words. */
-	async settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void> {
+	/** The server has an edit, or its writer gave it up: that gives it back. `refused`: it stays, with the reason. Only the one with these words. */
+	async settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<QueuedAction | null> {
 		const realm = groupMembership.realm();
 		const matches = (item: QueuedAction) => {
 			const { messageId, newText } = (item.payload ?? {}) as Partial<EditPayload>;
 			return item.type === 'edit-message' && item.authority?.realm === realm && messageId === payload.messageId && newText === payload.newText;
 		};
-		if (!realm) return;
+		if (!realm) return null;
 		await this.noting.get(nameOf({ scopeId: 'corechat', type: 'edit-message', payload })!)?.catch(() => {});
 		let settled = false;
+		let taken: QueuedAction | null = null;
 		for (const item of await this.listQueue()) {
 			if (!matches(item)) continue;
 			const key = `${item.scopeId}:${item.id}`;
-			settled = (refused
-				? await this.update(key, current => matches(current) ? { ...current, ...refused, status: 'failed', deliveryOutcome: 'rejected', retryable: false } : null)
-				: Boolean(await this.take(key, matches))) || settled;
+			if (refused) settled = await this.update(key, current => matches(current) ? { ...current, ...refused, status: 'failed', deliveryOutcome: 'rejected', retryable: false } : null) || settled;
+			else taken = await this.take(key, matches) ?? taken;
 		}
-		if (settled) this.changed();
+		if (settled || taken) this.changed();
+		return taken;
+	}
+
+	/** Somebody took a message away. Of that only its id is kept here, until the server has answered. `attempted`: it leaves over a live connection right now. */
+	async keepDelete(payload: DeletePayload, attempted: boolean): Promise<void> {
+		const action: NewAction = { scopeId: 'corechat', type: 'delete-message', payload };
+		await (attempted ? this.note(action) : this.enqueue(action));
+	}
+	/** The server has answered: the message is gone, or it stays. */
+	async settleDelete(messageId: string): Promise<void> {
+		const name = nameOf({ scopeId: 'corechat', type: 'delete-message', payload: { messageId } });
+		if (!name) return;
+		await this.noting.get(name)?.catch(() => {});
+		if (await this.take(`corechat:${name}`, isKeptDelete)) this.changed();
 	}
 
 	async listQueue(filter?: QueueFilter): Promise<QueuedAction[]> {

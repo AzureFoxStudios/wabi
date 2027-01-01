@@ -12,10 +12,10 @@
 import { derived, get, writable, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
-import type { MessagePayload, QueueChange, QueuedAction } from './wabidb/types';
+import type { DeletePayload, MessagePayload, QueueChange, QueuedAction } from './wabidb/types';
 import { getWabiDB, openWabiDB } from './wabidb';
 import { drainOutboundQueue } from './wabidb/drain';
-import { groupQueueDecision, MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
+import { groupQueueDecision, isKeptDelete, MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
 import { ensureChannelMembership } from './api/channelAccess';
 import { onAuthSessionCleared } from './authSession';
 import { notReached } from './channelMembership';
@@ -25,7 +25,7 @@ import { connected as lineStands } from './socketConnectionState';
 import { atLiveDoor, channels, joinChannel, roomsOnScreen, whenWordsWait } from './channelStore';
 import { groupMembership } from './groupAccess';
 import { currentUser } from './presenceStore';
-import { inRuns, roomsInView, runsOf } from './historyRuns';
+import { findRow, inRuns, roomsInView, runsOf } from './historyRuns';
 import { isLocalRow, isStoredRow } from './historyWindow';
 import {
 	isOwnMessage, mayGoAgain, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, UNCONFIRMED_MESSAGE, type MessageFailure, type MessageReceiptKey, type MessageSettlement
@@ -38,7 +38,7 @@ import { keepsMessages } from './retentionDisplay';
 import { refusalReason, sendRefusalText } from './limitRefusal';
 import { _editsGoOn, _editsWait, _editsWithoutRoom, _openEditsWait, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
-	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenEarlierWaits, whenUnanswered, _accepted, _howKept, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
+	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenEarlierWaits, whenUnanswered, _accepted, _askedToDelete, _howKept, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
 
 /** How long is waited for what, in milliseconds. */
@@ -69,9 +69,13 @@ const isAccountOwned = (action: QueuedAction, realm: string): boolean =>
 	Boolean(of(action)?.channelId && of(action).clientMessageId);
 /** Sent, and nobody knows whether it arrived. */
 const isUndecided = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt !== undefined && !isUnderWay(of(action));
-/** This tab sent it a moment ago and still waits for the answer, or is just putting it right. */
+/** This tab sent it a moment ago and still waits for the answer, or is just putting it right or sending it once more. */
 const isUnderWay = (key: { channelId: string; clientMessageId?: string }): boolean =>
-	mending.has(key.clientMessageId ?? '') || messageDeliveries.has(getSocket() ?? {}, key as MessageReceiptKey);
+	[mending, goingAgain].some((ids) => ids.has(key.clientMessageId ?? '')) || messageDeliveries.has(getSocket() ?? {}, key as MessageReceiptKey);
+/** Somebody deleted a message, and this line has not been asked to. `here`: as in `read`. What another tab asks a server for, it has just asked for. */
+const waitsToDelete = (action: QueuedAction, here: boolean): boolean => isKeptDelete(action) && action.status === 'pending' &&
+	action.authority?.realm === groupMembership.realm() && (here || action.attemptedAt === undefined) &&
+	!_askedToDelete(getSocket() ?? {}, (action.payload as DeletePayload).messageId);
 
 // ---------------------------------------------------------------- the queue, and the rows that show it
 
@@ -102,8 +106,10 @@ async function read(here: boolean): Promise<void> {
 		if (action.status !== 'failed' || known?.status === 'failed' || mending.has(clientMessageId)) continue;
 		tellOf(channelId, clientMessageId, action.deliveryOutcome === 'unknown' ? null : inWords(action.reason, action.error));
 	}
-	// Written in another tab, or put back. Nobody else may be left to send it, and this line can.
-	if (get(connected) && now.some((action) => action.status === 'pending' && action.attemptedAt === undefined)) void drainOutboundQueue();
+	// Written in another tab, or put back, or written down only when its line was gone. Nobody else may be left to send it, and this line can.
+	if (get(connected) && (now.some((action) => action.status === 'pending' && action.attemptedAt === undefined) || all.some((action) => waitsToDelete(action, here)))) {
+		void drainOutboundQueue();
+	}
 	lookAfterOthers();
 }
 
@@ -112,7 +118,7 @@ export function followUnsentMessages(): () => void {
 	whenUnanswered(nobodyAnswered);
 	whenEarlierWaits(goesFirst);
 	whenDeleting(_withoutItsEdit);
-	whenWordsWait({ wait: (channelId) => unanswered(channelId).length > 0 || _editsWait(channelId), noWay: noRoom });
+	whenWordsWait({ wait: waitsFor, noWay: noRoom });
 	whenOpenWordsWait({ wait: (channelId) => openWordsWait(channelId) || _openEditsWait(channelId), goOn, noWay: notInside });
 	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
 	const readAll = async (here: boolean) => (await Promise.all([read(here), _readEdits(here)]))[1];
@@ -130,11 +136,20 @@ export function followUnsentMessages(): () => void {
 			onAuthSessionCleared((server) => void db.signedOut(server).catch(failed))];
 		start();
 	}).catch(failed);
-	return () => { over = true; stop.forEach((end) => end()); };
+	return () => {
+		over = true;
+		stop.forEach((end) => end());
+		// Whoever sits here next has nothing to do with it, and the label in the corner counts on.
+		reading++;
+		readFor = undefined;
+		clearTimeout(others);
+		kept.set([]);
+	};
 }
 
 const NOBODY_KNOWS = { deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined } satisfies Partial<Message>;
 const WAITS = { deliveryState: 'queued', deliveryOutcome: undefined, deliveryError: undefined } satisfies Partial<Message>;
+const ON_ITS_WAY = { deliveryState: 'sending', deliveryOutcome: undefined, deliveryError: undefined } satisfies Partial<Message>;
 /** What a row says about its message. */
 function stateOf(action: QueuedAction): Partial<Message> {
 	if (action.status === 'failed' && !mending.has(of(action).clientMessageId)) {
@@ -142,8 +157,7 @@ function stateOf(action: QueuedAction): Partial<Message> {
 			: { deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: sendRefusalText({ code: action.reason }) ?? action.error };
 	}
 	if (action.attemptedAt === undefined) return WAITS;
-	return isUndecided(action) && Date.now() - action.attemptedAt > ANSWER_MS
-		? NO_ANSWER_YET : { deliveryState: 'sending', deliveryOutcome: undefined, deliveryError: undefined };
+	return isUndecided(action) && Date.now() - action.attemptedAt > ANSWER_MS ? NO_ANSWER_YET : ON_ITS_WAY;
 }
 
 function rowOf(action: QueuedAction): Message {
@@ -219,7 +233,7 @@ const goesFirst = (channelId: string): boolean => turns.has(channelId) || keptIn
 	action.status === 'pending' && !isUnderWay(of(action)) &&
 	(action.attemptedAt === undefined || _goesAgain(action) || (Boolean(action.sentTo) && serverKnowsRepeats(getSocket() ?? {}) === undefined)));
 
-/** What is waited for before the room of a message is asked. A later try begins this anew. */
+/** What is waited for before the room of a message is asked, or a room once more. A later try begins this anew. */
 const asking = new Map<string, ReturnType<typeof setTimeout>>();
 /**
  * No answer came. Over a line that still stands it goes again at once, where that can be. When that brings nothing
@@ -236,6 +250,18 @@ function nobodyAnswered({ channelId, clientMessageId }: MessageReceiptKey, sock:
 		if (!stands() || !unanswered(channelId).includes(clientMessageId)) return;
 		if (atLiveDoor(channelId)) noRoom(channelId);
 		else void joinChannel(channelId);
+	}, patience.ask));
+}
+
+const waitsFor = (channelId: string): boolean => unanswered(channelId).length > 0 || _editsWait(channelId);
+/** The server was asked for a room and did not give it. What only that room can tell is asked for again later, if it may come then. */
+export function _roomNotGiven(channelId: string, error = ''): void {
+	if (!/could not be loaded|authentication required/i.test(error)) { noRoom(channelId); return; }
+	const sock = getSocket();
+	clearTimeout(asking.get(channelId));
+	asking.set(channelId, setTimeout(() => {
+		asking.delete(channelId);
+		if (getSocket() === sock && get(connected) && waitsFor(channelId)) void joinChannel(channelId);
 	}, patience.ask));
 }
 
@@ -295,13 +321,17 @@ export function _roomArrived(channelId: string, stored: Message[], before: Messa
 	for (const action of keptIn(channelId)) if (!arrived.has(of(action).clientMessageId)) place(action);
 
 	// After a restart the server has its messages, but not the names they were given here. Then the same
-	// words, by the same person, at that time are the message. One that has a name here is another one.
+	// words, by the same person, at that time are the message. One that has a name here is another one, and
+	// so is one from long after the last try.
 	const named = new Set(before.filter((message) => isStoredRow(message) && message.clientMessageId).map((message) => message.id));
 	const nameless = stored.filter((message) => !message.clientMessageId && !named.has(message.id) && isOwnMessage(message, get(currentUser)));
-	const sentAt = new Map(keptIn(channelId).map((action) => [of(action).clientMessageId, action.attemptedAt]));
+	const entries = new Map(keptIn(channelId).map((action) => [of(action).clientMessageId, action]));
 	for (const row of openRows(channelId)) {
-		const at = sentAt.get(String(row.clientMessageId)) ?? row.timestamp;
-		const found = nameless.findIndex((message) => message.timestamp >= at - CLOCKS_MS && isTheSame(message, row));
+		const entry = entries.get(String(row.clientMessageId));
+		const at = entry?.attemptedAt ?? row.timestamp;
+		const last = (entry?.again ?? at) + SETTLED_MS;
+		const found = nameless.findIndex((message) =>
+			message.timestamp >= at - CLOCKS_MS && message.timestamp <= last + CLOCKS_MS && isTheSame(message, row));
 		if (found >= 0) {
 			const [{ id }] = nameless.splice(found, 1);
 			channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => rows.some((message) => message.id === row.id)
@@ -519,16 +549,22 @@ function takesItsPlace(channelId: string, id: string, clientMessageId: string): 
 	}));
 }
 
-/** Send it once more, as a new message at the end of the room. When that fails it stays as it was. Null: nothing to do. */
+/**
+ * Send it once more, as a new message at the end of the room. When that fails it stays as it was. Null: nothing to do.
+ * Until it is known how it can go it says that it is on its way: nobody can take it back in the middle of that.
+ */
 export async function sendAgain(channelId: string, row: Message, byItself?: { group?: string }): Promise<SendMessageResult | null> {
 	const old = String(row.clientMessageId ?? row.id);
 	if (goingAgain.has(old) || !canBeRead(row)) return null;
 	goingAgain.add(old);
+	const { deliveryState, deliveryOutcome, deliveryError } = row;
+	const paint = (state: Partial<Message>) => { if (!byItself) _updateOptimisticMessage(channelId, (message) => message.id === row.id, state); };
+	paint(ON_ITS_WAY);
 	let result: SendMessageResult | null = null;
 	// What was sealed is never sent open. Files that went up before the conversation was encrypted lie open: those are attached anew.
 	const sealed = isE2eeEnvelopeText(wireTextOf(row));
 	try { result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>), { filesFromElsewhere: !sealed, sealed, byItself }); }
-	finally { if (!result?.ok) goingAgain.delete(old); }
+	finally { if (!result?.ok) { goingAgain.delete(old); paint({ deliveryState, deliveryOutcome, deliveryError }); } }
 	if (!result.ok) return result;
 	// Before anything else is waited for: the server can answer at once.
 	if (byItself) {
@@ -542,11 +578,14 @@ export async function sendAgain(channelId: string, row: Message, byItself?: { gr
 
 /**
  * Take it out of the room and off this device. Returns the way back, or null when it is just being
- * sent and cannot be held any more.
+ * sent and cannot be held any more. Undefined when it is not here any more: somebody has taken it already.
  */
-export async function takeUnsent(channelId: string, row: Message): Promise<null | (() => void)> {
+export async function takeUnsent(channelId: string, row: Message): Promise<null | undefined | (() => void)> {
+	const clientMessageId = String(row.clientMessageId ?? row.id);
+	if (isUnderWay({ channelId, clientMessageId })) return null;
 	const onlyWaiting = row.deliveryState === 'queued';
-	const taken = await getWabiDB()?.takeMessage(channelId, String(row.clientMessageId ?? row.id), { onlyWaiting }).catch(() => null) ?? null;
+	const taken = await getWabiDB()?.takeMessage(channelId, clientMessageId, { onlyWaiting }).catch(() => null) ?? null;
+	if (!taken && !findRow(get(channelMessages), channelId, String(row.id))) return undefined;
 	if (onlyWaiting && !taken) return null;
 	_removeOptimisticMessage(channelId, String(row.id));
 	return () => {

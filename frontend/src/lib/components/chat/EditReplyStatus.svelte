@@ -6,6 +6,7 @@
 	import type { Message } from '$lib/socket';
 
 	export let editingMessage: Message | null = null;
+	/** Only an id when it is not loaded here. */
 	export let replyingTo: Message | null = null;
 	/** The channel hides every message. */
 	export let roomCovered = false;
@@ -13,6 +14,7 @@
 	export let onCancelReply: () => void;
 	$: state = replyingTo ? quoteState(replyingTo, $isCovered, roomCovered) : 'open';
 	$: words = quotedWords(replyingTo?.text);
+	$: loaded = replyingTo?.type !== undefined;
 </script>
 
 {#if editingMessage}
@@ -26,8 +28,8 @@
 {:else if replyingTo}
 	<div class="reply-bar">
 		<div class="reply-info">
-			<span class="reply-label">{$_('chat.compose.replying_to', { values: { user: replyingTo.user } })}</span>
-			<span class="reply-preview">
+			<span class="reply-label">{loaded ? $_('chat.compose.replying_to', { values: { user: replyingTo.user || $_('messages.unknown_user') } }) : $_('chat.compose.replying_to_earlier')}</span>
+			{#if loaded}<span class="reply-preview">
 				{#if state === 'sealed'}
 					{$_('messages.opening_encrypted')}
 				{:else if state === 'covered'}
@@ -41,7 +43,7 @@
 				{:else}
 					{$_('chat.compose.attachment')}
 				{/if}
-			</span>
+			</span>{/if}
 		</div>
 		<button type="button" class="cancel-reply" aria-label={$_('common.cancel')} title={$_('common.cancel')} on:click={onCancelReply}><Icon name="x" size={14} /></button>
 	</div>

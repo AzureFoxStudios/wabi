@@ -17,6 +17,12 @@ export const MESSAGE_QUEUE_OWNERSHIP_ERROR = 'Not sent automatically: this messa
 
 /** What people write: a message, and a correction of one. */
 export const isWriting = (type: string): boolean => MESSAGE_QUEUE_ACTIONS.has(type) || type === 'edit-message';
+/** When this device holds too much. Never what people write, and never that they took something away. */
+export const mayBeThrownAway = (type: string): boolean => !isWriting(type) && type !== 'delete-message';
+
+/** How a delete is called that stays until the server has answered. One of a guest, or from an earlier Wabi, has no such name: it is gone from here once it has left. */
+export const KEPT_DELETE = 'delete:';
+export const isKeptDelete = ({ type, id }: Pick<QueuedAction, 'type' | 'id'>): boolean => type === 'delete-message' && id.startsWith(KEPT_DELETE);
 
 function isUnownedMessage(action: Pick<QueuedAction, 'type' | 'authority'>): boolean {
   const realm = action.authority?.realm;
@@ -46,6 +52,8 @@ export function groupQueueDecision(action: QueuedAction, membership: GroupMember
   if (!group) return 'send';
   if (!action.authority?.membershipRevision) return 'reject';
   if (!membership.ready()) return 'defer';
+  // Taking a message away shows nobody anything, whoever came or went since.
+  if (action.type === 'delete-message') return membership.revision(id as string) !== null ? 'send' : 'reject';
   return membership.revision(id) === action.authority.membershipRevision ? 'send' : 'reject';
 }
 import type { QueuedAction } from '../types';

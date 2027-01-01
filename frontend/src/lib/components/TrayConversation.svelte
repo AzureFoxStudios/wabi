@@ -90,10 +90,10 @@
 		} finally { transaction.finish(); }
 	}
 
-	/** An unsent message comes back into this field, behind what stands there. False when it does not fit. */
+	/** An unsent message comes back into this field, behind what stands there. False when it does not fit, or when there is no field while sending is paused. */
 	function takeBack(_channelId: string, words: string): boolean {
 		const next = text.trim() ? `${text.trim()} ${words}` : words;
-		if (next.length > maxLength) return false;
+		if (!canSend || next.length > maxLength) return false;
 		text = next;
 		void tick().then(() => field?.focus());
 		return true;

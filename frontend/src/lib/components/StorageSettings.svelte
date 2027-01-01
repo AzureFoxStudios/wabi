@@ -38,8 +38,10 @@
   const failed = $derived(actions.filter((action) => action.status === 'failed'));
   const pending = $derived(actions.length - failed.length);
   const canRetry = $derived(failed.some((action) => action.retryable !== false && action.attemptedAt === undefined));
+  const notSaved = $derived(Object.keys($refusedEdits).length);
   const queueWords = $derived([
     $unsentMessages.length ? $_('storage_settings.messages_here', { values: { count: $unsentMessages.length } }) : '',
+    notSaved ? $_('storage_settings.edits_here', { values: { count: notSaved } }) : '',
     failed.length
       ? (failed.length === 1 ? $_('storage_settings.failed_one', { values: { count: failed.length } }) : $_('storage_settings.failed_many', { values: { count: failed.length } }))
       : pending

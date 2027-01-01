@@ -30,7 +30,11 @@ mock.module('./e2ee', () => ({
 }));
 
 const { deleteMessage } = await import('./messageStore');
-const { editMessage, editPatience, forgetRefusedEdit, putBackRefusedEdit, refusedEdits, rememberTypedEdit, typedEdit } = await import('./messageEdits');
+const links = await import('./messageLinks');
+/** Messages that somebody was led to. */
+const ledTo: string[][] = [];
+mock.module('./messageLinks', () => ({ ...links, openMessage: (...where: string[]) => { ledTo.push(where); } }));
+const { editMessage, editPatience, forgetRefusedEdit, refusedEdits, rememberTypedEdit, typedEdit } = await import('./messageEdits');
 const { refusedEditActs, unsentActs } = await import('./unsentActions');
 const { clearAuthSession, getAuthToken, setAuthToken } = await import('./authSession');
 const { groupMembership } = await import('./groupAccess');
@@ -189,6 +193,74 @@ test('a room nobody has open is fetched for the edit that waits there', async ()
 	expect(left('c1')).toMatchObject({ words: 'after', reason: "You can't write in this room." });
 });
 
+/** What the app asks for when a message is further back than what comes of its room, and the server's answer. */
+const looks = (line: Line) => line.all('load-history').filter(({ requestId }) => String(requestId).startsWith('edit:'));
+const found = (line: Line, ...messages: any[]) => line.receive('history-loaded', { channelId: 'hall', requestId: looks(line).at(-1).requestId, messages, hasMore: true, hasNewer: true });
+
+test('written without a connection, to a message too old to be among the latest: it is looked up first, and goes out only when nobody has changed it since', async () => {
+	for (const [now, sent, reason] of [
+		['before', ['m1: after'], undefined],
+		['from my phone', [], 'The message was changed on another device meanwhile.'],
+		['after', [], undefined]
+	] as const) {
+		await openPage([mine('m1', 'before')]);
+		await lose();
+		await editMessage('hall', 'm1', 'after');
+		const line = await back();
+		line.receive('channel-messages', hall(mine('m9', 'much later')));
+		line.receive('channel-messages', hall(mine('m9', 'much later')));
+		expect(edits(line)).toEqual([]);
+		expect(looks(line)).toMatchObject([{ channelId: 'hall', aroundMessageId: 'm1', limit: 1 }]);
+		found(line, mine('m1', now));
+		await settle();
+		expect(edits(line)).toEqual([...sent]);
+		expect(left()?.reason).toBe(reason);
+		if (sent.length) says(line, 'after');
+		await settle();
+		expect(kept.size).toBe(reason ? 1 : 0);
+	}
+});
+
+test('nobody says what an old message is now: the edit goes out as it is', async () => {
+	for (const answer of [
+		(line: Line) => line.receive('history-error', { channelId: 'hall', requestId: looks(line)[0].requestId, code: 'failed', error: 'English.' }),
+		(line: Line) => found(line),
+		() => {}
+	]) {
+		await openPage([mine('m1', 'before')]);
+		await lose();
+		await editMessage('hall', 'm1', 'after');
+		let line = await back();
+		// The line goes in the middle of it: the next one is asked anew.
+		line.receive('channel-messages', hall());
+		await lose();
+		line = await back();
+		expect(looks(line)).toEqual([]);
+		line.receive('channel-messages', hall());
+		expect([looks(line).length, edits(line)]).toEqual([1, []]);
+		answer(line);
+		await until(() => edits(line).length > 0);
+		await moment();
+		expect([looks(line).length, edits(line)]).toEqual([1, ['m1: after']]);
+	}
+});
+
+test('“Show” leads to the message itself, which can stand far above what is on the screen', async () => {
+	ROOMS.push({ id: 'dm-1-2', type: 'dm', name: 'dm', members: ['user-1', 'user-2'] });
+	sealing.key = 0;
+	try {
+		for (const room of ['hall', 'dm-1-2']) {
+			const line = await openPage();
+			channelMessages.update((all) => ({ ...all, [room]: [mine('m1', 'before')] }));
+			ledTo.length = 0;
+			await editMessage(room, 'm1', 'after');
+			refuses(line);
+			toasts.snapshot().current!.onAction!();
+			expect(ledTo).toEqual([[room, 'm1']]);
+		}
+	} finally { sealing.key = 1; ROOMS.pop(); }
+});
+
 test('a refusal that stands under a message on the screen is not said again over it', async () => {
 	for (const [id, covered, said] of [['m1', false, 0], ['m1', true, 1], ['', false, 1]] as const) {
 		Object.assign(drawn, { id, covered });
@@ -228,12 +300,17 @@ test('refused: the message is as it was, and the edit stays beside it until its 
 	expect(again).toBe('after');
 	expect(acts.copy).toBeFunction();
 	expect(acts.tryAgain).toBeUndefined();
-	const edit = left();
 	acts.discard!();
 	await settle();
 	expect([left(), kept.size]).toEqual([undefined, 0]);
 	expect(told()).toEqual(['Edit discarded.']);
-	putBackRefusedEdit(edit);
+	// Its writer did not mean that: it is back, and not only for as long as the page is open.
+	toasts.snapshot().current!.onAction!();
+	expect(left()).toMatchObject({ words: 'after', reason: MUTED });
+	await settle();
+	expect([...kept.values()]).toMatchObject([{ status: 'failed', reason: 'muted' }]);
+	await load();
+	await settle();
 	expect(left()).toMatchObject({ words: 'after', reason: MUTED });
 
 	// A new one takes its place.

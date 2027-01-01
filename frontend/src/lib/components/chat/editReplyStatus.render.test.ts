@@ -15,6 +15,11 @@ test('it shows the first words', () => {
 	expect(strip({ text: 'Soup at seven?' })).toContain('Soup at seven?');
 });
 
+test('a message that is not loaded here: it says that much, and makes nothing up', () => {
+	expect(strip({ user: undefined, type: undefined })).toBe('Replying to an earlier message');
+	expect(strip({ user: '', text: 'Soup at seven?' })).toContain('Soup at seven?');
+});
+
 test('a spoiler stays a spoiler', () => {
 	expect(strip({ text: 'The butler did it', isSpoiler: true })).toMatch(/Spoiler$/);
 	expect(strip({ text: 'The butler did it', isSpoiler: true })).not.toContain('butler');

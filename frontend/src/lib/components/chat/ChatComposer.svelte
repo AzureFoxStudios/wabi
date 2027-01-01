@@ -3,8 +3,7 @@
 
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
 	import { composerDrafts, type ComposerDraft } from '$lib/composerDraftState';
-	import { isUnsentRow } from '$lib/messageStore';
-	import { unsentActs } from '$lib/unsentActions';
+	import { lastWritten } from '$lib/unsentActions';
 	import { sendComposerBatch } from '$lib/composerSendBatch';
 	import { captureDraft, settleComposerEdit, settleComposerExtra, settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
 	import { captureGroupAccess } from '$lib/groupAccess';
@@ -385,13 +384,16 @@ import type { MediaAlbum } from '$lib/api';
 		if (!waiting || waiting.channelId !== effectiveChannel || postingBlocked || editingMessage) return;
 		untrack(() => {
 			const next = appendHandoffText(messageInput, waiting.text, composerInputMaxLength ?? 0);
-			if (next === null) { dismissComposerHandoff(waiting.id); if (!waiting.returned) showToast($_('chat_composer.reference_too_long'), 'error'); return; }
-			if (takeComposerHandoff(waiting.id, effectiveChannel) === null) return;
 			const { replyTo, entities = [] } = waiting.returned ?? {};
+			// What stands here answers another message. Together, one of the two would go to the wrong place.
+			const elsewhere = Boolean(replyTo && replyingTo && replyingTo.id !== replyTo && (messageInput.trim() || selectedFiles.length));
+			if (next === null || elsewhere) { dismissComposerHandoff(waiting.id); if (!waiting.returned) showToast($_('chat_composer.reference_too_long'), 'error'); return; }
+			if (takeComposerHandoff(waiting.id, effectiveChannel) === null) return;
 			const at = next.length - waiting.text.length;
 			composerEntities = [...reconcileMessageEntities(messageInput, next, composerEntities), ...entities.map(entity => ({ ...entity, start: entity.start + at, end: entity.end + at }))];
 			messageInput = next; previousComposerInput = next;
-			replyingTo ??= ($channelMessages[effectiveChannel] ?? []).find((message: Message) => message.id === replyTo) ?? null;
+			// The message it answers can be too far back to be loaded here.
+			if (replyTo) replyingTo = ($channelMessages[effectiveChannel] ?? []).find((message: Message) => message.id === replyTo) ?? { id: replyTo } as Message;
 			textareaElement?.focus();
 		});
 	});
@@ -400,7 +402,7 @@ import type { MediaAlbum } from '$lib/api';
 	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked || refusesFiles()) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
 	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; suggestions?.close(); textareaElement?.focus(); }
 	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
-		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; if (isUnsentRow(last) && last.deliveryState !== 'sending') { unsentActs(effectiveChannel, last)?.edit?.(); return; } editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
+		const last = lastWritten(effectiveChannel, messages.filter((m: Message) => isOwnMessage(m, $currentUser))); if (last?.edit) last.edit(); else if (last) { editingMessage = last.row; messageInput = last.row.text; composerEntities = []; previousComposerInput = messageInput; } }
 	function syncComposerEntities() { composerEntities = reconcileMessageEntities(previousComposerInput, messageInput, composerEntities); previousComposerInput = messageInput; }
 	function resetComposerEntityState() { composerEntities = []; previousComposerInput = messageInput; }
 	function resolveOutgoingPlaceEntities(text: string): MessageEntity[] { if (!composerEntities.length || !text) return []; return rebaseMessageEntitiesForText(text, composerEntities); }

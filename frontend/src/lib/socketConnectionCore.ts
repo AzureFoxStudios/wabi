@@ -38,8 +38,8 @@ import { messageDeliveries, noteKnowsRepeats, parseMessageAcceptance, parseMessa
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow, placePage, unsentLast } from './historyWindow';
-import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _wentAgain } from './unsentMessages';
-import { _editRefused, _messageEdited, _messageWithEditGone, _roomOfEdits } from './messageEdits';
+import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _roomNotGiven, _wentAgain } from './unsentMessages';
+import { _editRefused, _messageEdited, _messageOfEdit, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
@@ -48,7 +48,7 @@ import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _accepted, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
+import { channelMessages, openEnvelopes, _accepted, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, _deleteAnswered, _deleteRefused, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
 import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
@@ -1166,7 +1166,7 @@ export class SocketManager {
 			channelId?: string; requestId?: string; messages?: Message[]; hasMore?: boolean; hasNewer?: boolean
 		}) => {
 			const channelId = payload?.channelId;
-			if (!channelId || !_awaitsHistory(channelId, payload.requestId)) return;
+			if (!channelId || _messageOfEdit(payload) || !_awaitsHistory(channelId, payload.requestId)) return;
 			const incoming = dedupeMessagesKeepOrder(
 				(Array.isArray(payload.messages) ? payload.messages : []).map(scopedMessageCorrelation)
 			);
@@ -1187,6 +1187,7 @@ export class SocketManager {
 			if (Array.isArray(payload.messages)) void _pinsLoaded(payload.channelId, payload.messages.filter(isRenderableMessage));
 		});
 		on('history-error', (payload: { channelId?: string; requestId?: string; code?: string; error?: string }) => {
+			if (_messageOfEdit({ requestId: payload?.requestId })) return;
 			if (payload?.channelId) _refuseHistoryRequest(payload.channelId, payload.requestId, payload.code);
 			console.warn('[socket] history-error', payload?.channelId, payload?.error);
 		});
@@ -1249,6 +1250,7 @@ export class SocketManager {
 			if (!payload?.channelId || !payload.messageId) return;
 			forgetFilesOfMessage(payload.channelId, payload.messageId);
 			settlePendingDelete(payload.messageId);
+			_deleteAnswered(sock, payload.messageId);
 			_removeOptimisticMessage(payload.channelId, payload.messageId);
 			_messageWithEditGone(payload.channelId, payload.messageId);
 			_noteHistoryChange(payload.channelId, payload.messageId, 'gone');
@@ -1259,7 +1261,8 @@ export class SocketManager {
 			if (!payload?.channelId) return;
 			const channelId = payload.channelId;
 			forgetMediaCopies();
-			channelMessages.update((state) => inRuns(state, runsOf(channelId), () => []));
+			// What this person could not send is no history.
+			channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => rows.filter(isLocalRow)));
 			_historyCleared(channelId);
 			_setPins(channelId, []);
 		});
@@ -1344,16 +1347,20 @@ export class SocketManager {
 		// The toast comes from SURFACED_SOCKET_ERRORS; this undoes the refused batch on screen.
 		on('reorder-channels-error', () => rejectPendingReorder());
 
-		on('join-error', (payload: { channelId?: string }) => { if (payload?.channelId) markNotOpened(payload.channelId); });
+		on('join-error', (payload: { channelId?: string; error?: string }) => {
+			if (!payload?.channelId) return;
+			markNotOpened(payload.channelId);
+			_roomNotGiven(payload.channelId, payload.error);
+		});
 
 		on('edit-error', (payload: { messageId?: string; channelId?: string; code?: string; error?: string; until?: string }) => {
 			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);
 			if (!_editRefused(payload ?? {})) surfaceSocketError('edit-error', { error: editRefusalText(payload) ?? payload?.error });
 		});
 
-		on('delete-error', (payload: { messageId?: string; error?: string }) => {
+		on('delete-error', (payload: { messageId?: string; channelId?: string; code?: string; error?: string }) => {
 			console.warn('[socket] delete-error', payload?.messageId, payload?.error);
-			if (!payload?.messageId || !rejectPendingDelete(payload.messageId, payload.error)) surfaceSocketError('delete-error', payload);
+			if (!_deleteRefused(sock, payload ?? {})) surfaceSocketError('delete-error', payload);
 		});
 
 		on('message-edited', (payload: { channelId?: string; messageId?: string; newText?: string }) => {

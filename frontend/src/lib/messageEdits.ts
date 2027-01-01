@@ -57,6 +57,8 @@ interface Edit extends EditPayload {
 	sealing: boolean;
 	/** The connection over which it could go out, but nobody has said yet whether open words still may (openWords.ts). */
 	ready: object | null;
+	/** Its message is further back than what comes of a room, so it is looked up alone: over which connection, and the name of that question until there is an answer. */
+	look?: { over: object; asked: string | null };
 	/** It went out once, or nobody knows. Then the server may have its words. */
 	left: boolean;
 	/** The queue holds it. */
@@ -213,18 +215,26 @@ async function wordsIn({ channelId, messageId, newText }: EditPayload): Promise<
 	return opened && sealedBesideWords(opened) ? opened.text : null;
 }
 
-/** Its writer has dealt with it, or wrote a new one. */
-export function forgetRefusedEdit(messageId: string): void {
+/** Its writer has dealt with it, or wrote a new one. Returns the way back, for whoever did not mean that. */
+export function forgetRefusedEdit(messageId: string): () => void {
 	const edit = get(refused)[messageId];
-	if (!edit) return;
+	if (!edit) return () => {};
 	drop(messageId);
-	void getWabiDB()?.settleEdit(payloadOf(edit)).catch(warn);
+	const db = getWabiDB();
+	const taken: Promise<QueuedAction | null> = db ? db.settleEdit(payloadOf(edit)).catch((error) => { warn(error); return null; }) : Promise.resolve(null);
+	return () => {
+		// A newer one has taken its place.
+		if (get(refused)[messageId] || underWay.has(messageId)) return;
+		const back = { ...edit, kept: false };
+		put(back);
+		void taken.then(async (entry) => {
+			if (!entry) return;
+			await db!.putBack(entry);
+			refused.update((all) => all[messageId]?.newText === back.newText ? { ...all, [messageId]: { ...all[messageId], kept: true } } : all);
+		}).catch(warn);
+	};
 }
 const drop = (messageId: string): void => refused.update(({ [messageId]: _gone, ...rest }) => rest);
-/** Its writer did not mean that. It stays for as long as the page is open. */
-export function putBackRefusedEdit(edit: RefusedEdit): void {
-	if (!get(refused)[edit.messageId]) put({ ...edit, kept: false });
-}
 
 /** Said by the app shell, which knows names and places. */
 let tell: (edit: RefusedEdit) => void = () => {};
@@ -395,33 +405,56 @@ const codeOf = (error = ''): string | undefined =>
 
 /** Messages of a room came from the server, its `latest` or older ones. That tells what it has. */
 export function _roomOfEdits(channelId: string, stored: Message[], latest: boolean): void {
-	const sock = line();
 	for (const edit of [...underWay.values()]) {
 		if (edit.channelId !== channelId) continue;
 		const there = stored.find((message) => message.id === edit.messageId);
-		if (there && wireTextOf(there) === edit.newText) { saved(edit); continue; }
-		if (there) edit.before = standing(keepE2eeRead(edit.before, there));
-		else if (!latest) continue;
-		if (edit.sealing) continue;
-		if (!sock) { show(edit); continue; }
-		if (edit.over === sock) {
-			// It went out over this connection. The room can be older than that, unless it was asked after a long wait.
-			if (!edit.asked) show(edit);
-			else if (there) refuse(edit, { code: 'no_answer' });
-			else if (latest) {
-				// Too old to be among the latest. This device is in the room now, and hears the answer to another try.
-				if (edit.again) refuse(edit, { code: 'no_answer' });
-				else { edit.again = true; leave(edit, sock); }
-			}
-			continue;
-		}
-		const action = { type: 'edit-message', payload: payloadOf(edit), authority: edit.authority } as QueuedAction;
-		const decision = edit.authority ? groupQueueDecision(action, groupMembership) : 'send';
-		if (decision === 'reject') refuse(edit, { code: queueRejectionCode(action, groupMembership) });
-		else if (there && edit.was && !edit.was.includes(wireTextOf(there))) refuse(edit, { code: 'edited_elsewhere' });
-		else if (decision === 'send') leave(edit, sock);
-		else show(edit);
+		if (there || latest) decide(edit, there);
 	}
+}
+
+/** What becomes of an edit, now that the server has said something. `there`: its message as the server has it. Without that it is too old to be among the latest. */
+function decide(edit: Edit, there?: Message): void {
+	const sock = line();
+	if (there && wireTextOf(there) === edit.newText) return saved(edit);
+	if (there) edit.before = standing(keepE2eeRead(edit.before, there));
+	if (edit.sealing) return;
+	if (!sock) return show(edit);
+	if (edit.over === sock) {
+		// It went out over this connection. The room can be older than that, unless it was asked after a long wait.
+		if (!edit.asked) show(edit);
+		else if (there || edit.again) refuse(edit, { code: 'no_answer' });
+		// This device is in the room now, and hears the answer to another try.
+		else { edit.again = true; leave(edit, sock); }
+		return;
+	}
+	const action = { type: 'edit-message', payload: payloadOf(edit), authority: edit.authority } as QueuedAction;
+	const decision = edit.authority ? groupQueueDecision(action, groupMembership) : 'send';
+	if (decision === 'reject') refuse(edit, { code: queueRejectionCode(action, groupMembership) });
+	else if (there && edit.was && !edit.was.includes(wireTextOf(there))) refuse(edit, { code: 'edited_elsewhere' });
+	else if (decision !== 'send') show(edit);
+	else if (there || !edit.was) leave(edit, sock);
+	else if (edit.look?.over !== sock) lookFor(edit, sock);
+	else if (edit.look.asked) show(edit);
+	else leave(edit, sock);
+}
+
+let looks = 0;
+/** Somebody can have changed it on another device since. Nobody says what it is now: then the edit goes out as it is. */
+function lookFor(edit: Edit, sock: NonNullable<ReturnType<typeof line>>): void {
+	const requestId = `edit:${++looks}:${edit.messageId}`;
+	edit.look = { over: sock, asked: requestId };
+	sock.emit('load-history', { requestId, channelId: edit.channelId, aroundMessageId: edit.messageId, limit: 1 });
+	show(edit);
+	clearTimeout(edit.timer);
+	edit.timer = setTimeout(() => _messageOfEdit({ requestId }), editPatience.ask);
+}
+/** The answer to that, or none. False when it was not asked here. */
+export function _messageOfEdit({ requestId, messages }: { requestId?: string; messages?: Message[] }): boolean {
+	const edit = [...underWay.values()].find(({ look }) => look?.asked && look.asked === requestId);
+	if (!edit) return false;
+	edit.look!.asked = null;
+	if (edit.look!.over === line()) decide(edit, messages?.find((message) => message.id === edit.messageId));
+	return true;
 }
 
 /** Rooms with an edit that has not gone out over this connection. It waits for them. */

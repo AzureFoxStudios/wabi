@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, sockets, told, until, waiting } from '../../test/lineFixture';
+import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, sockets, toasts, told, until, waiting } from '../../test/lineFixture';
 
 const { sendMessage } = await import('./messageStore');
 const { messageDeliveries } = await import('./messageDelivery');
@@ -8,7 +8,8 @@ const { askingAgain } = await import('./channelStore');
 const { editMessage, refusedEdits } = await import('./messageEdits');
 const { editRefusalText, sendRefusalText } = await import('./limitRefusal');
 const { composerHandoff, takeComposerHandoff } = await import('./composerHandoff');
-const { editUnsent, unsentActs } = await import('./unsentActions');
+const { editUnsent, lastWritten, unsentActs } = await import('./unsentActions');
+const { startUnsentMessages } = await import('./unsentNotice');
 const { patience, takeUnsent, unsentMessages, unsentRow, waitingMessages } = await import('./unsentMessages');
 const { latestStored } = await import('./historyWindow');
 const { disableScope, enableScope, getScopeState } = await import('./wabidb/scopes/registry');
@@ -212,6 +213,60 @@ test('a server that was started anew has forgotten the names messages had here: 
 	expect([...kept.values()]).toHaveLength(1);
 });
 
+test('the same words from long after the last try are another message', async () => {
+	await openPage();
+	await sendMessage('hall', 'ok');
+	await lose();
+	const line = await back();
+	line.receive('channel-messages', hall());
+	await moment();
+	expect(rows()).toMatchObject([{ text: 'ok', ...MAYBE_LOST }]);
+	line.receive('channel-messages', hall(mine('m1', 'ok', { timestamp: Date.now() + 3 * 60 * 60_000 })));
+	expect(rows()).toMatchObject([{ id: 'm1' }, { text: 'ok', ...MAYBE_LOST }]);
+	expect(kept.size).toBe(1);
+	line.receive('channel-messages', hall(mine('m2', 'ok')));
+	await settle();
+	expect(rows()).toMatchObject([{ id: 'm2' }]);
+	expect(kept.size).toBe(0);
+});
+
+test('somebody clears the room: what was not sent is no history, and stays', async () => {
+	const line = await openPage([mine('m0', 'earlier')]);
+	await sendMessage('hall', 'hello');
+	line.receive('message-error', refused(line.all('message')[0]));
+	await settle();
+	line.receive('channel-messages-cleared', { channelId: 'hall' });
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'failed', deliveryError: 'Not sent: You are muted here.' }]);
+});
+
+test('the server does not give the room that could tell: its writer decides. When that may pass, it is asked again', async () => {
+	const line = await openPage();
+	const asked = () => line.all('join-channel').filter((room) => room === 'hall').length;
+	for (const [error, again, state] of [['Messages could not be loaded', 1, NOT_KNOWN], ['access denied', 0, MAYBE_LOST]] as const) {
+		channelMessages.set({ hall: [] });
+		await sendMessage('hall', 'hello');
+		messageDeliveries.unconfirm(line);
+		await moment();
+		const before = asked();
+		line.receive('join-error', { channelId: 'hall', error });
+		await settle();
+		expect(rows()).toMatchObject([state]);
+		await moment();
+		expect(asked() - before).toBe(again);
+		kept.clear();
+	}
+});
+
+test('whoever leaves the app leaves nothing behind that is counted on', async () => {
+	await openPage();
+	await lose();
+	await sendMessage('hall', 'hello');
+	await settle();
+	expect(get(waitingMessages)).toBe(1);
+	startUnsentMessages()();
+	expect([get(waitingMessages), kept.size]).toEqual([0, 1]);
+});
+
 test('the group changed while a message waited: it stays with the reason, and goes out when its writer says so', async () => {
 	const trip = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
 	ROOMS.push(trip);
@@ -249,6 +304,88 @@ test('once more is a new message with the same content. A second press sends not
 	expect(second).toEqual({ ...first, clientMessageId: second.clientMessageId });
 	expect(rows()).toMatchObject([{ id: 'm0' }, { replyTo: 'm0', isSpoiler: true, entities, deliveryState: 'sending' }]);
 	expect([...kept.keys()]).toEqual([`corechat:${second.clientMessageId}`]);
+});
+
+test('while it is being looked up how it can go once more, nobody can take it back: it goes', async () => {
+	const dm = 'dm-1-2';
+	ROOMS.push({ id: dm, type: 'dm', name: 'dm', members: ['user-1', 'user-2'] });
+	const answers = fetch;
+	try {
+		const line = await openPage();
+		channelMessages.update((all) => ({ ...all, [dm]: [] }));
+		await sendMessage(dm, 'hello');
+		line.receive('message-error', refused(line.all('message')[0]));
+		await settle();
+		const [before] = rows(dm);
+		expect(before).toMatchObject({ text: 'hello', deliveryState: 'failed' });
+		toasts.clear();
+		let goOn!: () => void;
+		const held = new Promise<void>((done) => { goOn = done; });
+		globalThis.fetch = (async (input: string, init?: RequestInit) => {
+			if (String(input).includes('/api/e2ee/')) await held;
+			return answers(input, init);
+		}) as typeof fetch;
+		unsentActs(dm, before)!.tryAgain!();
+		await settle();
+		expect(line.all('message')).toHaveLength(1);
+		expect(rows(dm)).toMatchObject([{ text: 'hello', deliveryState: 'sending' }]);
+		expect(rows(dm)[0].deliveryError).toBeUndefined();
+		expect(unsentActs(dm, rows(dm)[0])).toBeNull();
+		// Pressed in the moment before the buttons were gone.
+		unsentActs(dm, before)!.remove!();
+		await editUnsent(dm, before, () => { throw new Error('nothing comes back'); });
+		await settle();
+		expect(told()).toEqual(['It is on its way already.']);
+		goOn();
+		await until(() => line.all('message').length > 1);
+		await settle();
+		expect(line.all('message')).toHaveLength(2);
+		expect(rows(dm)).toMatchObject([{ text: 'hello', deliveryState: 'sending' }]);
+	} finally { globalThis.fetch = answers; ROOMS.pop(); }
+});
+
+test('two quick presses are one', async () => {
+	const line = await openPage();
+	const refuse = async (text: string) => {
+		await sendMessage('hall', text);
+		line.receive('message-error', refused(line.all('message').at(-1)));
+		await settle();
+		toasts.clear();
+		return rows().at(-1)!;
+	};
+	const words: string[] = [];
+	const soup = await refuse('soup');
+	const into = (_room: string, text: string) => Boolean(words.push(text));
+	await Promise.all([editUnsent('hall', soup, into), editUnsent('hall', soup, into)]);
+	// And one more, from a place that has not noticed yet.
+	await editUnsent('hall', soup, into);
+	expect([words, rows(), told()]).toEqual([['soup'], [], []]);
+
+	const acts = unsentActs('hall', await refuse('bread'))!;
+	acts.remove!();
+	acts.remove!();
+	await settle();
+	expect([rows(), told()]).toEqual([[], ['Message removed.']]);
+	toasts.snapshot().current!.onAction!();
+	await settle();
+	expect(rows()).toMatchObject([{ text: 'bread', deliveryState: 'failed' }]);
+	expect(kept.size).toBe(1);
+});
+
+test('the Up key opens the last message that is in the room. One that was not sent comes first only when it was written later, and when its words can go back into the box', () => {
+	const at = (id: string, timestamp: number, more = {}) => mine(id, id, { timestamp, ...more });
+	const notSent = { deliveryState: 'failed', deliveryOutcome: 'rejected' };
+	const words = (timestamp: number) => at('optimistic:words', timestamp, notSent);
+	const photo = at('optimistic:photo', 40, { ...notSent, fileUrl: '/api/uploads/cat.png' });
+	const sent = at('m1', 20);
+	const opens = (...own: any[]) => { const last = lastWritten('hall', own); return last && [last.row.id, Boolean(last.edit)]; };
+	expect(opens(sent, photo)).toEqual(['m1', false]);
+	expect(opens(sent, words(10))).toEqual(['m1', false]);
+	expect(opens(sent, words(30))).toEqual(['optimistic:words', true]);
+	expect(opens(sent, words(30), photo)).toEqual(['optimistic:words', true]);
+	expect(opens(sent, at('optimistic:going', 50, { deliveryState: 'sending' }))).toEqual(['optimistic:going', false]);
+	expect(opens({ ...sent, deliveryState: 'queued' }, photo)).toEqual(['m1', false]);
+	expect([opens(photo), opens()]).toEqual([null, null]);
 });
 
 test('when it cannot go once more either, it stays as it was', async () => {

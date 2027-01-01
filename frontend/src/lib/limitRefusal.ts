@@ -67,3 +67,10 @@ export function editRefusalText(answer: unknown): string | null {
 	const reason = refusalReason(answer);
 	return reason && get(_)('delivery.edit_not_saved', { values: { reason } });
 }
+
+/** The same for a delete: the message stands there again. For most of it only the server's own sentence exists. */
+export function deleteRefusalText(answer: unknown): string {
+	const reason = refusalReason(answer) ?? (answer as { error?: string } | null)?.error ?? '';
+	try { return get(_)('delivery.not_deleted', { values: { reason } }).trim(); }
+	catch { return reason; }
+}

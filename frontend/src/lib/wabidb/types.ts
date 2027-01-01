@@ -23,7 +23,9 @@ export interface WabiDB {
 	noteSentTo(clientMessageId: string, sentTo: string): Promise<void>;
 	signedOut(server: string): Promise<void>;
 	keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string): Promise<void>;
-	settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void>;
+	settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<QueuedAction | null>;
+	keepDelete(payload: DeletePayload, attempted: boolean): Promise<void>;
+	settleDelete(messageId: string): Promise<void>;
 	takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null>;
 	putBack(action: QueuedAction): Promise<void>;
 	onChange(listener: QueueChange): () => void;
@@ -125,6 +127,12 @@ export interface EditPayload {
 	channelId: string;
 	messageId: string;
 	newText: string;
+}
+
+/** A message that its writer, or somebody who looks after the room, took away. */
+export interface DeletePayload {
+	channelId: string;
+	messageId: string;
 }
 
 export interface QueueFilter {

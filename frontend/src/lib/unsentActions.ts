@@ -3,10 +3,10 @@ import { get } from 'svelte/store';
 import { _ } from './i18n';
 import { copyAndSay } from './clipboard';
 import { returnToComposer, type ReturnedMessage } from './composerHandoff';
-import { forgetRefusedEdit, putBackRefusedEdit, type RefusedEdit } from './messageEdits';
+import { forgetRefusedEdit, type RefusedEdit } from './messageEdits';
 import { showToast, toast } from './toast';
 import { canBeRead, sendAgain, takeUnsent } from './unsentMessages';
-import type { SendMessageResult } from './messageStore';
+import { isUnsentRow, type SendMessageResult } from './messageStore';
 import type { Message } from './socket-types';
 
 export interface UnsentActs {
@@ -45,18 +45,40 @@ async function tryAgain(channelId: string, row: Message): Promise<void> {
 	if (result?.ok === false && !result.told) showToast(say(result.reason === 'files_stay' ? 'delivery.why_e2ee_attachment_invalid' : 'chat_composer.message_not_sent'), 'error');
 }
 
-export async function editUnsent(channelId: string, row: Message, takeBack: TakeBack = returnToComposer): Promise<void> {
-	const putBack = await takeUnsent(channelId, row);
-	if (!putBack) { toast(say('delivery.on_its_way')); return; }
+/** Just being taken out of its room: a second press does nothing. */
+const taking = new Set<string>();
+/** Takes it out, and gives the way back to `then`. */
+async function take(channelId: string, row: Message, then: (putBack: () => void) => unknown): Promise<void> {
+	const id = String(row.clientMessageId ?? row.id);
+	if (taking.has(id)) return;
+	taking.add(id);
+	try {
+		const putBack = await takeUnsent(channelId, row);
+		if (putBack) await then(putBack);
+		else if (putBack === null) toast(say('delivery.on_its_way'));
+	} finally { taking.delete(id); }
+}
+
+export const editUnsent = (channelId: string, row: Message, takeBack: TakeBack = returnToComposer): Promise<void> => take(channelId, row, async (putBack) => {
 	if (await takeBack(channelId, row.text, { replyTo: row.replyTo, entities: row.entities })) return;
 	putBack();
 	showToast(say('delivery.box_closed'), 'error');
-}
+});
 
-async function removeUnsent(channelId: string, row: Message): Promise<void> {
-	const putBack = await takeUnsent(channelId, row);
-	if (putBack) toast(say('delivery.removed'), { action: say('delivery.undo'), onAction: putBack });
-	else toast(say('delivery.on_its_way'));
+const removeUnsent = (channelId: string, row: Message): Promise<void> => take(channelId, row, (putBack) =>
+	toast(say('delivery.removed'), { action: say('delivery.undo'), onAction: putBack }));
+
+/**
+ * What the Up key opens in a room, among this person's rows there: the last message that is in the room or just going
+ * there. One that was not sent stands behind it for as long as nobody deals with it. It comes first only when it was
+ * written later and its words can go back into the box: then `edit` does that.
+ */
+export function lastWritten(channelId: string, own: readonly Message[]): { row: Message; edit?: () => void } | null {
+	const acts = (row: Message) => isUnsentRow(row) ? unsentActs(channelId, row) : null;
+	const there = own.findLast((row) => !acts(row));
+	const unsent = own.findLast((row) => acts(row)?.edit);
+	if (unsent && (!there || unsent.timestamp > there.timestamp)) return { row: unsent, edit: acts(unsent)!.edit };
+	return there ? { row: there } : null;
 }
 
 /** The same for an edit that was not taken. `open`: where its words can be worked on again. */
@@ -66,8 +88,8 @@ export function refusedEditActs(edit: RefusedEdit, open?: (words: string) => voi
 		edit: words !== null && open ? () => open(words) : undefined,
 		copy: words !== null ? () => void copyAndSay(words) : undefined,
 		discard: () => {
-			forgetRefusedEdit(edit.messageId);
-			toast(say('delivery.edit_discarded'), { action: say('delivery.undo'), onAction: () => putBackRefusedEdit(edit) });
+			const putBack = forgetRefusedEdit(edit.messageId);
+			toast(say('delivery.edit_discarded'), { action: say('delivery.undo'), onAction: putBack });
 		}
 	};
 }

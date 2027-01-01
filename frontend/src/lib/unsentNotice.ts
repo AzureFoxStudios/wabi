@@ -8,6 +8,7 @@ import { currentUser } from './presenceStore';
 import { copyAndSay } from './clipboard';
 import { roomsInView } from './historyRuns';
 import { whenEditRefused, type RefusedEdit } from './messageEdits';
+import { openMessage } from './messageLinks';
 import { askForPlace, type WabiNavTarget } from './pwa/deepLink';
 import { toast } from './toast';
 import { followUnsentMessages, whenNotSent } from './unsentMessages';
@@ -15,19 +16,19 @@ import { userLookup } from './userLookupStore';
 
 /** One way per place, so that five messages into one room are one toast. */
 const ways = new Map<string, () => void>();
-function wayTo(target: WabiNavTarget): () => void {
+function wayTo(target: WabiNavTarget | { channelId: string; messageId: string }): () => void {
 	const name = JSON.stringify(target);
-	const way = ways.get(name) ?? (() => askForPlace(target));
+	const way = ways.get(name) ?? ('kind' in target ? () => askForPlace(target) : () => openMessage(target.channelId, target.messageId));
 	ways.set(name, way);
 	return way;
 }
 
-/** What the room of an unsent message is called, and the way there, to one message in it if that is what it is about. Null when it is gone. */
+/** What the room of an unsent message is called, and the way there, to one message in it if that is what it is about: it can stand far back. Null when it is gone. */
 export function roomOfUnsent(channelId: string, messageId?: string): { name: string; show: () => void } | null {
 	const channel = get(channels).find((entry) => entry.id === channelId);
 	return channel ? {
 		name: roomName(channel, get(currentUser), get(userLookup)),
-		show: wayTo(isPrivateConversationType(channel.type) ? { kind: 'dm', channelId } : { kind: 'channel', channelId, ...(messageId ? { messageId } : {}) })
+		show: wayTo(messageId ? { channelId, messageId } : { kind: isPrivateConversationType(channel.type) ? 'dm' : 'channel', channelId })
 	} : null;
 }
 

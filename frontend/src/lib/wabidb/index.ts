@@ -1,4 +1,4 @@
-import type { EditPayload, MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueueChange, QueuedAction, QueueFilter, StorageReport, Query } from './types';
+import type { DeletePayload, EditPayload, MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueueChange, QueuedAction, QueueFilter, StorageReport, Query } from './types';
 import { initScopeRegistry, registerScope, enableScope, disableScope, listScopes } from './scopes/registry';
 import { QueueManager } from './queue/manager';
 import type { MessageSettlement } from '$lib/messageDelivery';
@@ -81,7 +81,9 @@ class WabiDBImpl implements WabiDB {
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> { return this.queue.noteSentTo(clientMessageId, sentTo); }
 	async signedOut(server: string): Promise<void> { return this.queue.signedOut(server); }
 	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string): Promise<void> { return this.queue.keepEdit(payload, was, attempted, group); }
-	async settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void> { return this.queue.settleEdit(payload, refused); }
+	async settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<QueuedAction | null> { return this.queue.settleEdit(payload, refused); }
+	async keepDelete(payload: DeletePayload, attempted: boolean): Promise<void> { return this.queue.keepDelete(payload, attempted); }
+	async settleDelete(messageId: string): Promise<void> { return this.queue.settleDelete(messageId); }
 	async takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null> {
 		return this.queue.takeMessage(channelId, clientMessageId, options);
 	}

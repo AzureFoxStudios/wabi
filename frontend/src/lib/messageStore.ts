@@ -17,7 +17,8 @@ import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from '
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import { isOwnMessage, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, type MessageAcceptance, type MessageReceiptKey } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
-import { sendRefusalText } from './limitRefusal';
+import type { DeletePayload } from './wabidb/types';
+import { deleteRefusalText, sendRefusalText } from './limitRefusal';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, knownReadable, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
@@ -515,6 +516,37 @@ export function rejectPendingDelete(messageId: string, error?: string): boolean 
 	return true;
 }
 
+/** What each connection was asked to delete: the room of each message, or null once the server has answered. */
+const askedToDelete = new WeakMap<object, Map<string, string | null>>();
+export const _askedToDelete = (sock: object, messageId: string): boolean => askedToDelete.get(sock)?.has(messageId) ?? false;
+/** Without an answer the next connection is asked again (wabidb/drain.ts). What is gone stays gone. */
+export function _askToDelete(sock: NonNullable<ReturnType<typeof getSocket>>, { channelId, messageId }: DeletePayload): void {
+	askedToDelete.set(sock, (askedToDelete.get(sock) ?? new Map<string, string | null>()).set(messageId, channelId));
+	sock.emit('delete-message', { channelId, messageId });
+}
+/** The server has answered. Nothing of it waits here any more. */
+export function _deleteAnswered(sock: object, messageId: string): void {
+	if (!_askedToDelete(sock, messageId)) return;
+	askedToDelete.get(sock)!.set(messageId, null);
+	void getWabiDB()?.settleDelete(messageId).catch((error) => console.warn('[queue] Could not record the answer to a delete', error));
+}
+/**
+ * The server did not delete a message (`delete-error`). One that it does not find is gone already, and that is what was
+ * asked for. Without a message it means the whole room. False when nothing of that was asked here.
+ */
+export function _deleteRefused(sock: object, answer: { messageId?: string; channelId?: string; code?: string; error?: string }): boolean {
+	const { messageId, channelId, error = '' } = answer;
+	const asked = messageId ? [messageId] : [...askedToDelete.get(sock) ?? []].filter(([, room]) => room === channelId).map(([id]) => id);
+	const ours = asked.filter((id) => pendingDeletes.has(id) || _askedToDelete(sock, id));
+	const words = deleteRefusalText(messageId ? answer : { code: 'access_denied' });
+	for (const id of ours) {
+		if (/^message not found/i.test(error)) { forgetFilesOfMessage(channelId ?? '', id); settlePendingDelete(id); }
+		else if (!rejectPendingDelete(id, words)) showToast(words, 'error');
+		_deleteAnswered(sock, id);
+	}
+	return ours.length > 0;
+}
+
 /** What else is known of a message its writer removes. Set by unsentMessages.ts, which imports this module. */
 let letGo: (messageId: string) => void = () => {};
 export function whenDeleting(forget: typeof letGo): void { letGo = forget; }
@@ -528,12 +560,12 @@ export async function deleteMessage(channelId: string, messageId: string): Promi
 	rememberPendingDelete(channelId, messageId);
 	removeOptimisticMessage(channelId, messageId);
 	letGo(messageId);
-	if (db && !online) {
-		settlePendingDelete(messageId);
-		await db.enqueue({ scopeId: 'corechat', type: 'delete-message', payload: { channelId, messageId } });
-		return;
+	if (online) _askToDelete(sock, { channelId, messageId });
+	try { await db?.keepDelete({ channelId, messageId }, Boolean(online)); }
+	catch (error) {
+		console.warn('[queue] Could not keep a delete:', error);
+		if (!online) rejectPendingDelete(messageId, deleteRefusalText({ code: 'not_kept' }));
 	}
-	sock!.emit('delete-message', { channelId, messageId });
 }
 
 export async function togglePinMessage(channelId: string, messageId: string): Promise<void> {

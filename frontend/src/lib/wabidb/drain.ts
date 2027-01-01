@@ -2,15 +2,15 @@ import { get } from 'svelte/store';
 import { getWabiDB } from './index';
 import { getSocket } from '$lib/socketConnection';
 import { connected } from '$lib/socket';
-import { groupQueueDecision, queueRejectionCode, queueRejectionReason } from './queue/groupPolicy';
+import { groupQueueDecision, isKeptDelete, queueRejectionCode, queueRejectionReason } from './queue/groupPolicy';
 import { groupMembership } from '$lib/groupAccess';
-import { _updateOptimisticMessage, _trackMessageDelivery } from '$lib/messageStore';
+import { _askedToDelete, _askToDelete, _trackMessageDelivery, _updateOptimisticMessage } from '$lib/messageStore';
 import { messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
 import { _goesAgain, _noteRepeat, _putRightIn, _roomKeeps, _sealFirst } from '$lib/unsentMessages';
 import { askAbout, wayOf } from '$lib/openWords';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
-import type { MessagePayload, QueuedAction } from './types';
+import type { DeletePayload, MessagePayload, QueuedAction } from './types';
 
 /** An edit is not among them: it goes out when its room is here again, because the message may have been changed since (messageEdits.ts). */
 const DRAIN_DISPATCH: Record<string, string> = {
@@ -128,6 +128,12 @@ async function drainOnce(): Promise<void> {
 			continue;
 		}
 		try {
+			if (isKeptDelete(action)) {
+				// It stays until the server has answered: the line can go while it is on its way.
+				const payload = action.payload as DeletePayload;
+				if (!_askedToDelete(sock, payload.messageId)) _askToDelete(sock, payload);
+				continue;
+			}
 			sock.emit(eventName, action.payload);
 			await db.markSynced(action.id);
 		} catch { break; }
