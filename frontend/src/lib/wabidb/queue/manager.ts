@@ -1,6 +1,7 @@
 import type { Accepted, DeletePayload, EditPayload, MessagePayload, QueueChange, QueuedAction, QueueFilter } from '../types';
 import { QueueDB } from './db';
 import { groupMembership } from '$lib/groupAccess';
+import { getServerUrl } from '$lib/serverUrl';
 import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, KEPT_DELETE, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR, isKeptDelete, isWriting } from './groupPolicy';
 import { PATIENT_RECEIPT_MS, UNCONFIRMED_MESSAGE, type MessageSettlement } from '$lib/messageDelivery';
 
@@ -91,7 +92,7 @@ export class QueueManager {
 		const revision = typeof channelId === 'string' && groupMembership.tracks(channelId)
 			? groupMembership.revision(channelId) : undefined;
 		if (revision === null) throw new Error('You no longer have access to this group');
-		return { ...action, authority: realm ? { realm, membershipRevision: revision && (group ?? revision) } : undefined };
+		return { ...action, server: getServerUrl(), authority: realm ? { realm, membershipRevision: revision && (group ?? revision) } : undefined };
 	}
 
 	/** One thing after the other for each entry. */

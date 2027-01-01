@@ -28,7 +28,7 @@ const { connected, socket } = await import('./socketConnectionState');
 const { currentUser, users } = await import('./presenceIdentity');
 const { activeTransfers, incomingFileOffers, sameNetworkOnly, transferHistory } = await import('./fileTransfers');
 const { stubStrip } = await import('./layoutStoreStates');
-const { activeServerUrl } = await import('./serverUrl');
+const { getServerUrl } = await import('./serverUrl');
 const { expressionScope } = await import('./stickers/preferences');
 const { toasts } = await import('./toast');
 const { changeTransferSettings } = await import('./transferSettings');
@@ -36,7 +36,7 @@ const transport = await import('./p2pFileTransfer');
 const { cancelTransfer, handleP2PAnswer, handleP2PIceCandidate, handleP2PIncomingOffer, handleP2PRefused, pauseTransfer, restartTransfer, resumeTransfer } = transport;
 
 const KAI = { id: 'user-2', name: 'kai' };
-const HOME = get(activeServerUrl);
+const HOME = getServerUrl();
 const MIRA = { id: 'socket-1', dbUserId: 1, username: 'mira' } as never;
 const kaiIsHere = () => users.set([{ id: 'socket-2', dbUserId: 2, username: 'kai', status: 'active' } as never]);
 const send = (file: File, options?: { nameless?: boolean }) => transport.sendFileP2P(KAI, file, options);
@@ -858,20 +858,14 @@ test('an offer takes its place on the rail, where it is found after its line is 
 	expect(get(stubStrip)).toEqual(['users', 'dms', 'transfers']);
 });
 
-test('signed out of is the server this line goes to, whichever another tab has chosen meanwhile', () => {
-	socket.set({ id: 'socket-1', connected: true, emit: () => {}, on: () => {}, io: { uri: 'https://other.example/' } });
-	offer('waiting');
-	clearAuthSession(HOME);
-	expect(listed()).toEqual(['plan.txt']);
-	clearAuthSession('https://other.example');
-	expect(listed()).toEqual([]);
-});
-
-test('who signs out in this tab has hung up before: nothing of theirs stays, whichever server another tab has chosen meanwhile', async () => {
+test('signed out of is the server of this window, also when the line has hung up before', async () => {
 	await received('on the disk');
 	offer('waiting');
 	socket.set(null);
+	// Another window signs out of its own server.
 	clearAuthSession('https://other.example');
+	expect([get(activeTransfers).length, listed().length, get(transferHistory).length]).toEqual([1, 1, 1]);
+	clearAuthSession(HOME);
 	expect([get(activeTransfers), get(incomingFileOffers), get(transferHistory)]).toEqual([[], [], []]);
 });
 
@@ -879,7 +873,7 @@ test('signing out stops what runs and leaves no names behind, but only here', as
 	await received('on the disk');
 	const { pc, channel } = await sending(file('x'.repeat(100)));
 	offer('waiting');
-	// Another tab signs out of another server, and that is heard in this one too.
+	// Another window signs out of another server, and that is heard in this one too.
 	clearAuthSession('https://elsewhere.example');
 	expect([get(activeTransfers).length, listed().length, get(transferHistory).length]).toEqual([2, 1, 1]);
 	clearAuthSession(HOME);

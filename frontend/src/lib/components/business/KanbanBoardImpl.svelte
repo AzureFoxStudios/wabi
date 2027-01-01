@@ -43,6 +43,8 @@
 		tasksByLane,
 		type BoardFilters,
 		type BoardSummary,
+		plannerOpenRequest,
+		takePlannerOpenRequest,
 		type SummaryFilter
 	} from '$lib/business/plannerBoard';
 	import { confirmAction } from '$lib/confirm';
@@ -124,9 +126,14 @@
 		// Shared one-shot directory fetch (also used by calendar/TaskPanel).
 		ensurePlannerDirectory();
 		void tick().then(updateScrollHints);
+		const stopOpening = plannerOpenRequest.subscribe((request) => {
+			const asked = request && takePlannerOpenRequest('task');
+			const todo = asked && $todos.find((item) => item.id === asked.id);
+			if (todo) openEditModal(todo);
+		});
 		const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => updateScrollHints());
 		if (observer && kanbanBoard) observer.observe(kanbanBoard);
-		return () => observer?.disconnect();
+		return () => { stopOpening(); observer?.disconnect(); };
 	});
 
 	// Mirror the shared directory into the assignee picker's legacy shape.

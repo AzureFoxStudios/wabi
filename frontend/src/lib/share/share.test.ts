@@ -116,11 +116,21 @@ describe('what another app shares in', () => {
 		const saved = new Map<string, string>();
 		const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } };
 		const first = item({ id: 'first' }), later = item({ id: 'later' });
-		expect(claimShared([first], 'server 1', storage)).toEqual({ mine: [first], others: [] });
+		expect(claimShared([first], 'server 1', storage)).toEqual({ mine: [first], others: [], waiting: [] });
 		// The page looks before the items are read, too.
 		claimShared([], 'server 2', storage);
-		expect(claimShared([first, later], 'server 2', storage)).toEqual({ mine: [later], others: [first] });
-		expect(claimShared([later], 'server 2', storage)).toEqual({ mine: [later], others: [] });
+		expect(claimShared([first, later], 'server 2', storage)).toEqual({ mine: [later], others: [first], waiting: [] });
+		expect(claimShared([later], 'server 2', storage)).toEqual({ mine: [later], others: [], waiting: [] });
+	});
+
+	test('what an account of another server has seen waits there and is not deleted', () => {
+		const saved = new Map<string, string>();
+		const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } };
+		const first = item({ id: 'first' });
+		claimShared([first], 'https://a.example 1', storage);
+		// The same account number, but another server.
+		expect(claimShared([first], 'https://b.example 1', storage)).toEqual({ mine: [], others: [], waiting: [first] });
+		expect(claimShared([first], 'https://a.example 1', storage)).toEqual({ mine: [first], others: [], waiting: [] });
 	});
 
 	test('a message box takes all of it or gives it back', () => {

@@ -85,6 +85,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		mobileNavDestination,
 		nextMobileBackSurface,
 		reconcileMobileSurfaceStack,
+		roomOnStage,
 		shouldRenderMobileNavigation,
 		sidebarFlowWidth,
 		sumUnreadCommunityCount,
@@ -695,14 +696,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// ---------------------------------------------------------------- phone root navigation (§8.12)
 	// Each destination puts its place on screen and closes what covered the stage. The nav marks
 	// the destination from what is actually showing (mobileNavDestination), not from the last tap.
-	$: mobileNavActive = mobileNavDestination({
+	$: navPlace = {
 		channelsOpen: $layoutStore.showMobileChannels,
 		youOpen: youPageShown,
 		settingsOpen: showSettings,
 		activeView,
 		workspaceView: $activeWorkspaceView,
 		conversationOpen: Boolean($layoutStore.centerDmChannelId)
-	});
+	};
+	$: mobileNavActive = mobileNavDestination(navPlace);
 	$: mobileNavCounts = {
 		channelsUnread: communityUnread,
 		dmsUnread: totalUnreadDMs,
@@ -997,10 +999,13 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		showToast(voiceRemovedText(detail.channelId, $channels, $_), 'info', 12000);
 	}
 
-	// The room on screen was closed to this person: without a word it would look like a jump.
-	function announceClosedRoom(event: Event): void {
-		const { name, deleted } = (event as CustomEvent<{ name: string; deleted?: boolean }>).detail;
-		showToast($_(deleted ? 'server.room_deleted' : 'server.room_closed_to_you', { values: { room: name } }), 'info', 12000);
+	// The open room is gone: without a word it would look like a jump. What is in the middle now shows a moment later.
+	async function announceClosedRoom(event: Event): Promise<void> {
+		const { name, deleted, another } = (event as CustomEvent<{ name: string; deleted: boolean; another: boolean }>).detail;
+		await tick();
+		const jumped = another && $centerPanelView !== 'admin' && roomOnStage(navPlace);
+		const words = deleted ? (jumped ? 'server.room_deleted' : 'server.room_gone') : jumped ? 'server.room_closed_to_you' : 'server.room_closed';
+		showToast($_(words, { values: { room: name } }), 'info', 12000);
 	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.

@@ -11,14 +11,20 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
+	import PhotoInSteps from './ui/PhotoInSteps.svelte';
+	import PhotoProgress from './ui/PhotoProgress.svelte';
 	import Menu from './ui/Menu.svelte';
 	import SpoilerCover from './ui/SpoilerCover.svelte';
 	import ContextMenu, { type MenuAnchor, type MenuEntry } from './context-menu/ContextMenu.svelte';
+	import ZoomButtons from './ui/ZoomButtons.svelte';
 	import { confirmAction, isConfirmOpen } from '$lib/confirm';
 	import { openShareModal } from '$lib/shareStore';
-	import { galleryRef } from '$lib/galleryRef';
+	import { sharedGalleryRef } from '$lib/galleryRef';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { listedPicture } from '$lib/listedPicture';
+	import { guessGalleryMediaKind } from '$lib/galleryFilter';
 	import { uncover } from '$lib/spoilers';
+	import { createPictureZoom } from '$lib/zoom/pictureZoom';
 	import {
 		createGalleryFeedbackSession,
 		shouldClearFeedbackDraft,
@@ -43,6 +49,8 @@
 	export let workId: string | null = null;
 	/** Whether a work is still under its spoiler cover for this person. */
 	export let covered: (item: GalleryItem) => boolean = () => false;
+	/** Whether it has to stay covered where it is shared to. */
+	export let coveredOutside: (item: GalleryItem) => boolean = () => false;
 	/** What can be done with a work: the same list as on its tile, without Open. */
 	export let workActions: (item: GalleryItem) => MenuEntry[] = () => [];
 	/** Works that are being taken out of the gallery right now. */
@@ -71,8 +79,8 @@
 	} = feedbackSession;
 
 	$: currentItem = items[currentIndex] || null;
-	$: shareRecord = currentItem ? galleryRef(currentItem, channelId || '') : null;
 	$: isHidden = currentItem !== null && covered(currentItem);
+	$: shareRecord = currentItem ? sharedGalleryRef(currentItem, channelId || '', coveredOutside(currentItem)) : null;
 	$: currentCreator = currentItem?.creator
 		? creators.find((c) => c.dbUserId === currentItem?.creator?.dbUserId) || null
 		: null;
@@ -81,7 +89,14 @@
 
 	// A clip plays on its own controls, so there is no spot to press: what people say is about the
 	// whole of it. The server keeps a spot with every comment, so a clip's is always its middle.
-	$: isClip = !!currentItem?.attachmentMime?.startsWith('video/');
+	const isVideo = (item: GalleryItem) => guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'video';
+	$: isClip = currentItem !== null && isVideo(currentItem);
+
+	/** Looking closely at the picture on screen. The next one is whole again. */
+	const zoom = createPictureZoom();
+	/** How far the picture itself is, behind its small copy. */
+	let stage: 'coming' | 'here' | 'failed' = 'coming';
+	$: canZoom = currentItem !== null && !isHidden && !isClip;
 
 	$: feedbackMode = !!(channelId && workId);
 	// Feedback identity follows the work on screen. Internal navigation moves
@@ -175,6 +190,7 @@
 		// top of the viewer (a menu, a question, the share window) has the keys to itself.
 		const at = e.target instanceof HTMLElement && e.target !== document.body ? e.target : null;
 		if (isConfirmOpen() || (at && (!at.closest('.viewer') || at.closest('input, textarea, video')))) return;
+		if (canZoom && zoom.key(e)) { e.preventDefault(); return; }
 		if (e.key === 'ArrowLeft') navigate(-1);
 		if (e.key === 'ArrowRight') navigate(1);
 	}
@@ -195,16 +211,30 @@
 		}
 	}
 
-	function handleMediaClick(e: MouseEvent) {
-		const target = e.currentTarget as HTMLElement;
-		if (!feedbackMode || !target) return;
-		const rect = target.getBoundingClientRect();
-		// Enter and Space press the button without a pointer: the marker goes in the middle.
-		const byKey = e.detail === 0 && e.clientX === 0 && e.clientY === 0;
-		const x = byKey ? 50 : ((e.clientX - rect.left) / rect.width) * 100;
-		const y = byKey ? 50 : ((e.clientY - rect.top) / rect.height) * 100;
+	let pressEl: HTMLElement | null = null;
+	let standEl: HTMLElement | null = null;
+	/** Where it was pressed counts now; the marker is set once it is no double tap, if the same work is still there. */
+	function handleMediaPress(e: MouseEvent) {
+		if (!feedbackMode || !pressEl?.contains(e.target as Node)) return;
+		const spot = spotAt(e.clientX, e.clientY), work = activeWorkId;
+		return () => { if (visible && work === activeWorkId) placeMarker(spot); };
+	}
+	/** Enter and Space press without a pointer: the marker goes in the middle of what is seen. */
+	function placeMarkerByKey() {
+		const seen = standEl?.getBoundingClientRect();
+		if (seen && feedbackMode && pressEl) placeMarker(spotAt(seen.left + seen.width / 2, seen.top + seen.height / 2));
+	}
+	/** A place on the screen as one in the picture, in percent. */
+	function spotAt(left: number, top: number): { x: number; y: number } {
+		const rect = pressEl!.getBoundingClientRect();
+		const share = (part: number, whole: number) => Math.min(100, Math.max(0, (part / whole) * 100));
+		// Nothing of the picture is here yet, so there is no better place than its middle.
+		if (!rect.width || !rect.height) return { x: 50, y: 50 };
+		return { x: share(left - rect.left, rect.width), y: share(top - rect.top, rect.height) };
+	}
+	function placeMarker(spot: { x: number; y: number }) {
 		// Words already typed stay: pressing again only moves the spot they are about.
-		pendingMarker = { x, y };
+		pendingMarker = spot;
 		activeMarkerId = null;
 		// The field is only writable once there is a marker to attach the words to.
 		void tick().then(() => composerEl?.focus());
@@ -245,6 +275,7 @@
 
 	function handleSidebarItemClick(fb: GalleryFeedback) {
 		activeMarkerId = activeMarkerId === fb.feedbackId ? null : fb.feedbackId;
+		if (activeMarkerId && canZoom) zoom.show(fb.xPercent, fb.yPercent);
 	}
 
 	/** Works whose comment is on its way: a second press must not send it twice. */
@@ -301,10 +332,10 @@
 {/if}
 
 {#snippet media(item: GalleryItem)}
-	{#if item.attachmentMime?.startsWith('video/')}
+	{#if isVideo(item)}
 		<video src={shownUrl(item.attachmentUrl)} controls autoplay><track kind="captions" /></video>
 	{:else}
-		<img src={shownUrl(item.attachmentUrl)} alt={item.attachmentName} />
+		{#key item.id}<PhotoInSteps small={shownUrl(listedPicture(item.attachmentUrl, item))} full={shownUrl(item.attachmentUrl)} alt={item.attachmentName} bind:stage />{/key}
 	{/if}
 {/snippet}
 
@@ -312,6 +343,7 @@
 	{@const item = currentItem}
 	<MediaViewer name={isHidden ? $_('gallery.spoiler') : item.attachmentName} {facts} onclose={close}>
 		{#snippet actions()}
+			{#if canZoom}<ZoomButtons {zoom} />{/if}
 			{#if shareRecord}
 				{@const record = shareRecord}
 				<button type="button" class="w-ibtn" aria-label={$_('gallery.share')} title={$_('gallery.share')} on:click={() => openShareModal(record)}><Icon name="share" /></button>
@@ -324,22 +356,23 @@
 			{/if}
 		{/snippet}
 
-		<div class="stand" class:stand--leaving={leaving.has(item.id)} aria-busy={leaving.has(item.id)} role="group" on:contextmenu|preventDefault={openMenu} on:dragstart={markOwnDrag}>
+		<div class="stand" bind:this={standEl} use:zoom.frame={{ onpress: handleMediaPress }} class:stand--leaving={leaving.has(item.id)} aria-busy={leaving.has(item.id)} role="group" on:contextmenu|preventDefault={openMenu} on:dragstart={markOwnDrag}>
 			{#if isHidden}
 				<button type="button" class="picture picture--hidden" aria-label={$_('gallery.show_spoiler')} on:click={() => uncover(item.id)}>
 					<SpoilerCover on hug>
-						{#if isClip}<video src={shownUrl(item.attachmentUrl)} muted preload="metadata" playsinline><track kind="captions" /></video>{:else}<img src={shownUrl(item.attachmentUrl)} alt="" />{/if}
+						{#if isClip}<video src={shownUrl(item.attachmentUrl)} muted preload="metadata" playsinline><track kind="captions" /></video>{:else}<img src={shownUrl(listedPicture(item.attachmentUrl, item))} alt="" />{/if}
 					</SpoilerCover>
 				</button>
 			{:else if feedbackMode && !isClip}
-				<div class="picture">
+				<div class="picture" use:zoom.picture={item.id}>
 					<div
 						class="picture__press"
+						bind:this={pressEl}
 						role="button"
 						tabindex="0"
 						aria-label={$_('gallery.place_marker_on_media')}
-						on:click={handleMediaClick}
-						on:keydown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); event.currentTarget.click(); } }}
+						on:click={(event) => { if (event.detail === 0) placeMarkerByKey(); }}
+						on:keydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); placeMarkerByKey(); } }}
 					>{@render media(item)}</div>
 					{#if feedbackList.length > 0 || pendingMarker}
 						<div class="lightbox-markers">
@@ -357,10 +390,13 @@
 						</div>
 					{/if}
 				</div>
-			{:else}
+			{:else if isClip}
 				<div class="picture">{@render media(item)}</div>
+			{:else}
+				<div class="picture" use:zoom.picture={item.id}>{@render media(item)}</div>
 			{/if}
 		</div>
+		{#if canZoom}<PhotoProgress bind:stage />{/if}
 		{#if items.length > 1}
 			<button type="button" class="w-ibtn step step--back" on:click={() => navigate(-1)} aria-label={$_('gallery.previous')} title={$_('gallery.previous')}><Icon name="chevLeft" /></button>
 			<button type="button" class="w-ibtn step step--on" on:click={() => navigate(1)} aria-label={$_('gallery.next')} title={$_('gallery.next')}><Icon name="chevRight" /></button>
@@ -381,7 +417,7 @@
 				<p class="quiet quiet--hidden">{$_('gallery.spoiler_hides')}</p>
 			{:else if feedbackMode}
 				<div class="feedback" tabindex="-1" bind:this={feedbackEl}>
-					<header><h3>{countKnown ? $_('gallery.feedback_count', { values: { count: feedbackList.length } }) : $_('gallery.feedback')}</h3>{#if !isClip}<span>{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}</span>{/if}</header>
+					<header><h3>{countKnown ? $_('gallery.feedback_count', { values: { count: feedbackList.length } }) : $_('gallery.feedback')}</h3></header>
 					{#if feedbackError}<div class="fault"><Notice title={$_(FAULTS[feedbackError])} onretry={(feedbackError === 'load' || (feedbackError !== 'session' && !countKnown)) && channelId && activeWorkId ? () => void feedbackSession.load(channelId, activeWorkId) : undefined} retryLabel={$_('common.retry')} /></div>{/if}
 					<div class="notes">
 						{#if feedbackLoading && feedbackList.length === 0}
@@ -389,7 +425,7 @@
 						{:else if !countKnown}
 							<!-- Said above. Nobody knows yet whether there are any. -->
 						{:else if feedbackList.length === 0}
-							<p class="quiet">{isClip ? $_('gallery.empty_clip') : pendingMarker ? $_('gallery.empty_type_comment') : $_('gallery.empty_click_marker')}</p>
+							<p class="quiet">{$_(isClip ? 'gallery.empty_clip' : 'gallery.no_feedback')}</p>
 						{:else}
 							{#each feedbackList as fb, idx (fb.feedbackId)}
 								{@const author = feedbackAuthors.get(fb.authorUserId) || creators.find((c) => c.dbUserId === fb.authorUserId)}
@@ -444,11 +480,13 @@
 	.picture--hidden { margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
 	.picture--hidden:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.picture__press { cursor: crosshair; }
+	/* Nothing in it can be marked as text while a hand moves it. */
+	.stand { user-select: none; -webkit-user-select: none; }
 	.picture__press:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 
 	/* The layer never takes a press meant for the picture; the saved markers on it do. */
 	.lightbox-markers { position: absolute; inset: 0; pointer-events: none; }
-	.marker { position: absolute; display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; margin: 0; padding: 0; border: 2px solid var(--w-bg); border-radius: var(--w-avr); background: var(--w-text); color: var(--w-bg); font: 600 calc(11px * var(--w-fs)) / 1 var(--w-mono); translate: -50% -50%; cursor: pointer; pointer-events: auto; }
+	.marker { position: absolute; display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; margin: 0; padding: 0; border: 2px solid var(--w-bg); border-radius: var(--w-avr); background: var(--w-text); color: var(--w-bg); font: 600 calc(11px * var(--w-fs)) / 1 var(--w-mono); translate: -50% -50%; scale: calc(1 / var(--closer, 1)); cursor: pointer; pointer-events: auto; }
 	/* Small enough to leave the picture visible; the finger gets more than it sees. */
 	@media (pointer: coarse) { .marker::after { content: ''; position: absolute; inset: -12px; } }
 	.marker.active { background: var(--w-accent); color: var(--w-on-accent); }
@@ -471,8 +509,7 @@
 	.feedback { display: flex; flex: 1; flex-direction: column; min-height: 0; outline: none; }
 	.feedback header { display: flex; flex: none; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
 	.feedback h3 { flex: none; margin: 0; font: var(--w-t-label); }
-	.feedback header span { text-align: end; }
-	.feedback header span, .quiet { color: var(--w-mute); font: var(--w-t-small); }
+	.quiet { color: var(--w-mute); font: var(--w-t-small); }
 	.quiet { margin: 0; padding: 4px 16px; }
 	.quiet--hidden { padding-block: 14px; }
 	.fault { padding: 0 16px 8px; }

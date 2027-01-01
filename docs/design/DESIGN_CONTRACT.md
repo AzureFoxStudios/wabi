@@ -346,6 +346,8 @@ All primitives live in `styles/controls-kit.css` (controls) and the new `styles/
   - What doesn't fit is left out. What the person may not do is left out too; what only a setting blocks is grey and says why. A menu gives no right the server doesn't give.
   - Its address is a real link, so the wheel button and Ctrl work. A signed `/uploads/` address is a key and never the link.
   - Text fields, marked text, links inside written text and Shift + right button keep the browser's own menu.
+  - What is open has ⋯ on top with the same menu, without "Open" (`openedThing`): nothing hangs on a long press alone. In a dialog with Save and Cancel (`BaseModal menu`, `thingInForm`) it only takes the thing elsewhere, because the fields and buttons there change it.
+  - A project card has an address anybody in the room can use. Notes and My Planner live in one browser, so they get "Open in a new tab" and no "Copy link", and the desktop app has neither (`thingLinks.ts`). An address that opens nothing says the same whether the thing is private or was never there.
   - A new kind needs one line, `use:thing={{ kind, title, actions }}` (`lib/context-menu/`), its name in `things.ts` and its place in `things.fixture.ts`. `right-click-browser-smoke.mjs` holds the list of what stands in each menu; `thingMenus.guard.test.ts` finds lists without one.
 
 ### 7.5 Segmented `.w-seg`

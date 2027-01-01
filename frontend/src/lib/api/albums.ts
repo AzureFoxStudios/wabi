@@ -84,6 +84,26 @@ async function answered(res: Response, what: 'album' | 'item', failed: string): 
 	return found;
 }
 
+/** What ends the waiting: Stop, or whoever asked is gone. */
+interface WhileWanted { signal?: AbortSignal; isCurrent?: () => boolean }
+
+/** A sign-in belongs to one server and one account. Says whether both are still the ones from when this was called. */
+function sameSession(): () => boolean {
+	const server = getApiBase();
+	const account = getStoredDbUserId(server);
+	return () => getApiBase() === server && getStoredDbUserId(server) === account;
+}
+
+/** With `wanted`, a request the server has no time for is sent again, as long as it is still wanted and this sign-in still counts. Without it the first answer stands. */
+async function send(ask: () => Promise<Response>, wanted?: WhileWanted): Promise<Response> {
+	if (!wanted) return ask();
+	const same = sameSession();
+	return whenServerHasTime(async () => {
+		if (wanted.signal?.aborted || wanted.isCurrent?.() === false || !same()) throw new Error('Upload context changed');
+		return ask();
+	}, wanted.signal);
+}
+
 export function normalizeAlbumItem(raw: any): MediaAlbumItem {
 	return {
 		id: raw?.id,
@@ -183,15 +203,16 @@ export async function createMediaAlbum(
 export async function listMediaAlbumItems(
 	token: string,
 	albumId: number,
-	limit = 300
+	limit = 300,
+	wanted?: WhileWanted
 ): Promise<{ album: MediaAlbum; items: MediaAlbumItem[] }> {
 	const params = new URLSearchParams({ limit: String(limit) });
-	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items?${params.toString()}`, {
+	const res = await send(() => fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items?${params.toString()}`, {
 		method: 'GET',
 		headers: {
 			Authorization: `Bearer ${token}`
 		}
-	});
+	}), wanted);
 	const { album, items } = await answer(res, 'Failed to list media album items');
 	if (!Array.isArray(items)) throw new MediaAlbumApiError('Invalid list of media album items', res.status);
 	return { album: normalizeAlbum(album), items: items.map(normalizeAlbumItem) };
@@ -209,58 +230,50 @@ export async function addMediaAlbumItem(
 		caption?: string | null;
 		spoiler?: boolean;
 	},
-	/** Asked before every try: Stop, or whoever asked is gone. */
-	wanted: { signal?: AbortSignal; isCurrent?: () => boolean } = {}
+	wanted: WhileWanted = {}
 ): Promise<MediaAlbumItem> {
-	// This sign-in belongs to this server and account: a later try must not take it to another one.
-	const server = getApiBase();
-	const account = getStoredDbUserId(server);
+	const same = sameSession();
 	// Many pictures at once are added one after the other, fast enough to meet the server's limit.
-	const res = await whenServerHasTime(async () => {
-		if (wanted.signal?.aborted || wanted.isCurrent?.() === false || getApiBase() !== server || getStoredDbUserId(server) !== account) {
-			throw new Error('Upload context changed');
-		}
-		return fetchWithTimeout(`${server}/api/albums/${albumId}/items`, {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${token}`,
-				'Content-Type': 'application/json'
-			},
-			body: JSON.stringify(payload)
-		});
-	}, wanted.signal);
+	const res = await send(() => fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items`, {
+		method: 'POST',
+		headers: {
+			Authorization: `Bearer ${token}`,
+			'Content-Type': 'application/json'
+		},
+		body: JSON.stringify(payload)
+	}), wanted);
 	const item = normalizeAlbumItem(await answered(res, 'item', 'Failed to add media album item'));
 	if (payload.spoiler && !item.spoiler) {
 		// A server from before single spoilers ignores the wish: better no picture than a bare one.
-		if (getApiBase() === server && getStoredDbUserId(server) === account) await deleteMediaAlbumItem(token, albumId, item.id).catch(() => {});
+		if (same()) await deleteMediaAlbumItem(token, albumId, item.id, {}).catch(() => {});
 		throw new Error('This server cannot cover a single picture yet, so it was not added.');
 	}
 	return item;
 }
 
 /** Cover one picture as a spoiler, or uncover it, for everybody. */
-export async function setMediaAlbumItemSpoiler(token: string, albumId: number, itemId: number, spoiler: boolean): Promise<MediaAlbumItem> {
-	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/${itemId}/spoiler`, {
+export async function setMediaAlbumItemSpoiler(token: string, albumId: number, itemId: number, spoiler: boolean, wanted?: WhileWanted): Promise<MediaAlbumItem> {
+	const res = await send(() => fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/${itemId}/spoiler`, {
 		method: 'PUT',
 		headers: {
 			Authorization: `Bearer ${token}`,
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify({ spoiler })
-	});
+	}), wanted);
 	return normalizeAlbumItem(await answered(res, 'item', 'Failed to change the spoiler mark'));
 }
 
 /** Another name and caption for an entry of one's own. An empty caption takes it away. */
-export async function setMediaAlbumItemWords(token: string, albumId: number, itemId: number, words: { name: string; caption: string | null }): Promise<MediaAlbumItem> {
-	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/${itemId}/words`, {
+export async function setMediaAlbumItemWords(token: string, albumId: number, itemId: number, words: { name: string; caption: string | null }, wanted?: WhileWanted): Promise<MediaAlbumItem> {
+	const res = await send(() => fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/${itemId}/words`, {
 		method: 'PUT',
 		headers: {
 			Authorization: `Bearer ${token}`,
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify({ attachmentName: words.name, caption: words.caption })
-	});
+	}), wanted);
 	return normalizeAlbumItem(await answered(res, 'item', 'Failed to change the title and caption'));
 }
 
@@ -288,12 +301,12 @@ export async function deleteMediaAlbum(token: string, albumId: number): Promise<
 	if (!res.ok) await answer(res, 'Failed to delete media album');
 }
 
-export async function deleteMediaAlbumItem(token: string, albumId: number, itemId: number): Promise<void> {
-	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/${itemId}`, {
+export async function deleteMediaAlbumItem(token: string, albumId: number, itemId: number, wanted?: WhileWanted): Promise<void> {
+	const res = await send(() => fetchWithTimeout(`${getApiBase()}/api/albums/${albumId}/items/${itemId}`, {
 		method: 'DELETE',
 		headers: {
 			Authorization: `Bearer ${token}`
 		}
-	});
+	}), wanted);
 	if (!res.ok) await answer(res, 'Failed to delete media album item');
 }

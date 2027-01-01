@@ -120,14 +120,25 @@ group removal retire them. Resumable upload hints use a v2 server/account-scoped
 key; old unowned hints remain untouched and are not adopted. Upload work rechecks
 its captured editor/realm/group before continuing after awaits.
 
+Every entry says which server it is for (`server`, the one of its window, see
+`serverUrl.ts`). The drain leaves everything for another server alone, also what a guest
+left waiting, who has no `authority`. An older entry with neither fails with
+`NO_SERVER_QUEUE_ERROR`: nobody can tell any more where it belonged.
+
 Records contain `id/type/scopeId/status/createdAt/payload` plus optional
-`retriedAt/error/retryable/authority/attemptedAt/sentTo/kept/unwritten/deliveryOutcome/reason/was`. These are client IndexedDB
+`server/retriedAt/error/retryable/authority/attemptedAt/sentTo/kept/unwritten/deliveryOutcome/reason/was`. These are client IndexedDB
 records, not Rust postcard records. `reason` is a code; its words come from `limitRefusal.ts`
 (`delivery.why_*`), so a reason kept here is read in the language of today. Preserve `key: scopeId + ':' + id` on every
 write: passing a separate put argument does not satisfy an inline keyPath.
 
 A browser may close the database at any time, for example while the app is in the
 background. `QueueDB.run` opens it anew and does the whole transaction once more.
+
+What is done with one entry happens one after the other (`inTurn` in `queue/manager.ts`):
+its answer can be faster than the disk. When the disk takes nothing more, what leaves over
+a live connection leaves all the same and is held in the memory of the page (`unwritten`,
+"on its way"); once it is refused or has to wait, it is written down after all. What would
+have to wait and cannot be written down is refused, and its writer is told.
 
 Resolve writes on **transaction completion**, not request success.
 `QueueDB.updateAction` does read-modify-write in a single transaction;
@@ -158,7 +169,9 @@ connection there is written down like anywhere else, or it would be gone with th
 
 A room keeps the order in which things were written: while an earlier message stays here
 for the moment, a later one waits behind it (`held` in the drain, `goesFirst` and `turns` in
-`unsentMessages.ts`). Messages for other rooms do not wait for that.
+`unsentMessages.ts`). Messages for other rooms do not wait for that. Two windows of one
+account take turns: what comes after a message that another one has just sent stays behind
+it for up to `OTHER_TAB_MS`.
 
 ### An attempt without an answer
 
@@ -204,7 +217,10 @@ holds what the server may have had. An edit goes out when its room is here again
 message was changed elsewhere meanwhile, it is kept back and stands beside the message. It
 counts as saved only by `message-edited` or by the room itself. An edit may go out twice,
 because that changes nothing. A message that is not among the latest of its room is looked
-up alone first (`load-history` with `aroundMessageId`, limit 1).
+up alone first (`load-history` with `aroundMessageId`, limit 1). One that another window
+has just sent is left to that window for `PATIENT_RECEIPT_MS`. While the message itself is
+being deleted its edit is put aside, and it comes back if the server refuses the delete
+(`whenDeleting` in `messageStore.ts`).
 
 ### Deletes
 
@@ -212,7 +228,8 @@ up alone first (`load-history` with `aroundMessageId`, limit 1).
 every room, a live one too, and whatever "Send chat messages later" says: a message that
 somebody took away must not come back with the next page. It stays until `message-deleted`
 or `delete-error`, and is asked once over each connection (`_askToDelete`). A message that
-the server does not find counts as deleted. In a group it only needs its writer to be in it
+the server does not find counts as deleted; one it could not look up does not
+(`message_missing` in `socketio/shared.rs`). In a group it only needs its writer to be in it
 still, whoever came or went since. One of a guest has no realm and goes the old way: gone
 from here once it has left.
 

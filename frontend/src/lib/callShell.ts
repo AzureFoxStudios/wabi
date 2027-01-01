@@ -11,6 +11,7 @@
  */
 import { derived, writable, type Readable } from 'svelte/store';
 import type { IconName } from './components/ui/icons';
+import type { CallSession } from './callSessionTypes';
 import type { ConnectionLifecycleState } from './callingTypes';
 
 /** "1 person" / "8 people" (the header count, §8.5). */
@@ -50,6 +51,21 @@ export function sessionConnectionState(
 		default:
 			return 'connected';
 	}
+}
+
+/**
+ * How the call in the window is connected. A room that is only listened to, and a group whose
+ * voices go over the server, have that in their own session. The shared state also hears every
+ * direct connection in a group: between two homes none of them ever stands, and nobody misses it.
+ */
+export function shownConnectionState(
+	session: Pick<CallSession, 'kind' | 'lifecycle' | 'transport'> | null | undefined,
+	shared: ConnectionLifecycleState,
+	isInCall: boolean
+): ConnectionLifecycleState {
+	const own = session?.kind === 'channel' ? !isInCall
+		: session?.kind === 'group' && (session.transport === 'wabidb' || session.transport === 'sfu');
+	return own ? sessionConnectionState(session?.lifecycle) : shared;
 }
 
 export type VoiceStateWord = 'Speaking' | 'Muted' | 'Listening';

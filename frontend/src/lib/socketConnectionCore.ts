@@ -15,7 +15,7 @@ import type { Socket } from 'socket.io-client';
 import { browser } from '$app/environment';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
-import { getServerUrl, normalizeServerUrl } from './serverUrl';
+import { getServerUrl, normalizeServerUrl, resolveServerUrl, stillInUse } from './serverUrl';
 import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared } from './authSession';
 import { authRejectionOutcome } from './authRejection';
 import { getRefreshToken, tryRefresh } from './api/authRefresh';
@@ -41,7 +41,7 @@ import { byItsTime, isLocalRow, placePage, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _roomNotGiven, _wentAgain } from './unsentMessages';
 import { _editRefused, _messageEdited, _messageOfEdit, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
-import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
+import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _keepTyped, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
@@ -80,9 +80,13 @@ function letGoOf(channelId: string): void {
 	_forgetUnread(channelId);
 }
 
-/** The room in the middle is gone, and another one is there. The shell says why; this module raises no toasts. */
-function sayRoomGone(room: Channel | undefined, deleted = false): void {
-	if (room && room.type !== 'dm' && room.type !== 'group' && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: room.name, deleted } }));
+const isRoom = (room: Channel | undefined): room is Channel => Boolean(room) && !['dm', 'group', 'category'].includes(room!.type ?? '');
+
+/** The open room is gone. `next` takes its place; empty, or a private chat, when no room is left. The shell says it; this module raises no toasts. */
+function sayRoomGone(room: Channel | undefined, next: string, deleted = false): void {
+	if (!isRoom(room) || typeof window === 'undefined') return;
+	const another = isRoom(get(channels).find(({ id }) => id === next));
+	window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: room.name, deleted, another } }));
 }
 
 /** Stable identity for message list rows. Prefer server id once accepted. */
@@ -342,7 +346,9 @@ export class SocketManager {
 
 	// ==================== PUBLIC API ====================
 
+	/** The connection to this window's server. One that still goes to another server is nobody's to send on. */
 	getSocket(): Socket | null {
+		if (this.currentServerUrl && normalizeServerUrl(resolveServerUrl().url) !== this.currentServerUrl) return null;
 		return this.socketInstance;
 	}
 
@@ -640,8 +646,7 @@ export class SocketManager {
 			this.lossTold = false;
 			// Drain any queued outbound actions now that we're connected.
 			drainOutboundQueue();
-			const connectedUrl = normalizeServerUrl(getServerUrl()) || this.currentServerUrl;
-			this.currentServerUrl = connectedUrl;
+			stillInUse();
 			if (this.currentServerUrl) {
 				this.reconnect.primeFailoverCandidates(this.currentServerUrl);
 				void this.reconnect.refreshFailoverCandidates(this.currentServerUrl);
@@ -882,7 +887,7 @@ export class SocketManager {
 				}
 			}
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
-			channels.set(nextChannels);
+			channels.set(nextChannels.map((room) => _keepTyped(room.id, room)));
 			_updatePinnedChannels();
 			// A DM deleted on another device while this one was away, or a room that was deleted or closed for
 			// this person: it is not in the list any more, so nothing of it may stay on the screen either.
@@ -905,7 +910,7 @@ export class SocketManager {
 			// After a lost connection the open room stays open. The remembered one is where to begin, and all tabs share it.
 			const open = inUse && known(active) ? active
 				: known(remembered) ? remembered! : known(active) ? active : nextChannels.length > 0 ? landingRoom(nextChannels) : '';
-			if (open && wasOpen && !known(wasOpen.id)) sayRoomGone(wasOpen);
+			if (wasOpen && !known(wasOpen.id) && Array.isArray(payload?.channels)) sayRoomGone(wasOpen, open);
 			moveOnTo(open);
 			// And every other room that is on screen, private chats above all: what came while the connection
 			// was down is not in it, and nothing would say so.
@@ -1009,14 +1014,14 @@ export class SocketManager {
 							).catch(error => console.warn('[Socket] Could not close revoked voice channel:', error));
 						}
 					}
-					channels.set(visible.map(channel => roomOverKnown(previous.get(channel.id), channel)));
+					channels.set(visible.map(channel => roomOverKnown(previous.get(channel.id), _keepTyped(channel.id, channel))));
 					for (const id of roomsHere()) if (!allowed.has(id)) letGoOf(id);
 					channelMessages.update(current => withoutRooms(current, id => !allowed.has(id)));
 					_updatePinnedChannels();
 					const active = get(currentChannel);
 					if (!allowed.has(active)) {
 						const next = visible.find(channel => channel.type !== 'category')?.id ?? '';
-						if (next) sayRoomGone(previous.get(active));
+						sayRoomGone(previous.get(active), next);
 						moveOnTo(next);
 						if (next) joinChannel(next);
 					} else if (active && reloadOpenRoom) joinChannel(active);
@@ -1049,8 +1054,8 @@ export class SocketManager {
 				gone.add(revoked);
 				letGoOf(revoked);
 				if (get(currentChannel) === revoked) {
-					sayRoomGone(old);
 					const next = get(channels).find(channel => channel.type !== 'category')?.id ?? '';
+					sayRoomGone(old, next);
 					moveOnTo(next);
 					if (next) joinChannel(next);
 				}
@@ -1302,21 +1307,13 @@ export class SocketManager {
 		on('channel-updated', (payload: any) => {
 			const id = payload?.channelId || payload?.id;
 			if (!id) return;
-			channels.update((list) =>
-				list.map((ch) =>
-					ch.id === id
-						? {
-								...ch,
-								...(payload.name != null ? { name: payload.name } : {}),
-								...(payload.description != null ? { description: payload.description } : {}),
-								...(payload.forceSpoiler != null ? { forceSpoiler: payload.forceSpoiler } : {}),
-								...('autoDeleteAfter' in (payload || {})
-									? { autoDeleteAfter: payload.autoDeleteAfter ?? null }
-									: {})
-						  }
-						: ch
-				)
-			);
+			const now = _keepTyped(id, {
+				...(payload.name != null ? { name: payload.name } : {}),
+				...(payload.description != null ? { description: payload.description } : {}),
+				...(payload.forceSpoiler != null ? { forceSpoiler: payload.forceSpoiler } : {}),
+				...('autoDeleteAfter' in payload ? { autoDeleteAfter: payload.autoDeleteAfter ?? null } : {})
+			});
+			channels.update((list) => list.map((ch) => (ch.id === id ? { ...ch, ...now } : ch)));
 			// Renames propagate to live call session labels too.
 			if (typeof payload?.name === 'string' && payload.name.trim()) {
 				backfillCallSessionChannelNames([{ id, name: payload.name }]);
@@ -1348,7 +1345,7 @@ export class SocketManager {
 			if (removed.has(active)) {
 				const next = landingRoom(get(channels));
 				// Whoever deletes a room knows it.
-				if (next && !_isDeleting(deletedId)) sayRoomGone(wasOpen, true);
+				if (!_isDeleting(deletedId)) sayRoomGone(wasOpen, next, true);
 				moveOnTo(next);
 				if (next) joinChannel(next);
 			}

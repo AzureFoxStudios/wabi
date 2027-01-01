@@ -5,10 +5,10 @@ import { uploadAlbumFile, type UploadedAlbumFile } from './mediaAlbumUpload';
 
 /** The status a failed request ended with; undefined when no answer came. */
 export const statusOf = (error: unknown): number | undefined => (error as { status?: number } | null)?.status;
-/** The server itself said no. Anything else may have been done all the same, and only the answer got lost. */
+/** The server itself said no. Anything else may have been done all the same, and only the answer got lost: also at 408, where nobody waited for the end of it. */
 export const answered = (error: unknown): boolean => {
 	const status = statusOf(error) ?? 0;
-	return status >= 400 && status < 500;
+	return status >= 400 && status < 500 && status !== 408;
 };
 
 /** A file the server has, and how far it is on its way into an album. */
@@ -30,8 +30,11 @@ export interface AlbumEntryWish {
 	signal?: AbortSignal;
 }
 
-const entryOf = async (token: string, album: number, address: string) =>
-	(await listMediaAlbumItems(token, album, 500)).items.find((item) => plainUploadUrl(item.attachmentUrl) === address);
+/** What lets a request go again while the server has no time for it. */
+type WhileWanted = Pick<AlbumEntryWish, 'isCurrent' | 'signal'>;
+
+const entryOf = async (token: string, album: number, address: string, wanted: WhileWanted) =>
+	(await listMediaAlbumItems(token, album, 500, wanted)).items.find((item) => plainUploadUrl(item.attachmentUrl) === address);
 
 /** Puts files into albums. A second try sends nothing the server has already, and adds it only once. */
 export function albumUploads() {
@@ -47,7 +50,7 @@ export function albumUploads() {
 		const token = getAuthToken();
 		if (!token || !isCurrent()) throw new Error(`Uploaded ${file.name}, but nobody waits for it any more; it is in no album`);
 		const address = plainUploadUrl(there.upload.fileUrl);
-		const entryIn = (album: number) => entryOf(token, album, address);
+		const entryIn = (album: number) => entryOf(token, album, address, wish);
 		if (there.askedIn !== null) {
 			const before = await entryIn(there.askedIn).catch((error) => {
 				if (statusOf(error) === 404) return undefined; // that album is gone, and what was in it too
@@ -58,7 +61,7 @@ export function albumUploads() {
 				const entry = await done(file, before, token, wish, entryIn);
 				if (wish.caption === undefined || wish.caption.trim() === (entry.caption ?? '').trim() || !isCurrent()) return entry;
 				// It went in with the caption of the first try.
-				return setMediaAlbumItemWords(token, entry.albumId, entry.id, { name: entry.attachmentName, caption: wish.caption.trim() || null }).catch((error) => {
+				return setMediaAlbumItemWords(token, entry.albumId, entry.id, { name: entry.attachmentName, caption: wish.caption.trim() || null }, wish).catch((error) => {
 					if ([404, 405].includes(statusOf(error) ?? 0)) return entry; // a server from before words could be changed
 					arrived.set(file, there); // so that another try finds it again
 					throw error;
@@ -75,7 +78,7 @@ export function albumUploads() {
 				attachmentMime: wish.mime === undefined ? there.upload.mimeType : wish.mime,
 				...(wish.caption ? { caption: wish.caption } : {}),
 				...(wish.spoiler ? { spoiler: true } : {})
-			}, { isCurrent, signal: wish.signal }), token, wish, entryIn);
+			}, wish), token, wish, entryIn);
 		} catch (error) {
 			// Look before saying that it failed.
 			const entry = answered(error) || !isCurrent() ? undefined : await entryIn(albumId).catch(() => undefined);
@@ -90,14 +93,14 @@ export function albumUploads() {
 			const stillHere = () => { if (wish.isCurrent?.() === false) throw new Error('Stopped: they went elsewhere'); };
 			stillHere();
 			try {
-				entry = await setMediaAlbumItemSpoiler(token, entry.albumId, entry.id, true);
+				entry = await setMediaAlbumItemSpoiler(token, entry.albumId, entry.id, true, wish);
 			} catch (error) {
 				stillHere();
 				// Without an answer it can be covered all the same. When nobody can look, the next try does.
 				const now = answered(error) ? entry : await entryIn(entry.albumId);
 				if (!now?.spoiler) {
 					stillHere();
-					if (now) await deleteMediaAlbumItem(token, now.albumId, now.id);
+					if (now) await deleteMediaAlbumItem(token, now.albumId, now.id, wish);
 					throw error;
 				}
 				entry = now;
@@ -107,19 +110,21 @@ export function albumUploads() {
 		return entry;
 	}
 
-	/** Takes an earlier copy out of an album. */
-	async function takeOut(albumId: number, fileUrl: string, isCurrent: () => boolean = () => true): Promise<void> {
+	/**
+	 * Takes the copy at this address out of an album; its `entry` need not be looked for when it is known.
+	 * True when it is out, false when the server does not let them. Everything else is thrown: then another try asks again.
+	 */
+	async function takeOut(albumId: number, copy: { fileUrl: string; entry?: number }, wanted: WhileWanted = {}): Promise<boolean> {
 		const token = getAuthToken();
-		const stillHere = () => { if (!token || !isCurrent()) throw new Error('Stopped: they went elsewhere'); };
-		stillHere();
+		if (!token) throw new Error('Stopped: nobody is signed in');
 		try {
-			const entry = await entryOf(token, albumId, plainUploadUrl(fileUrl));
-			stillHere();
-			if (entry) await deleteMediaAlbumItem(token, albumId, entry.id);
+			const entry = copy.entry ?? (await entryOf(token, albumId, plainUploadUrl(copy.fileUrl), wanted))?.id;
+			if (entry !== undefined) await deleteMediaAlbumItem(token, albumId, entry, wanted);
+			return true;
 		} catch (error) {
-			// Somebody else took it out, or the server does not allow it. Without an answer the next try looks again.
-			if (!answered(error)) throw error;
-			console.warn('[albums] the earlier copy stays where it is', error);
+			if (statusOf(error) === 403) return false;
+			if (statusOf(error) === 404) return true; // somebody else took it out, or deleted the album
+			throw error;
 		}
 	}
 

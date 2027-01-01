@@ -634,6 +634,68 @@ async fn prewrite_validation_auth_access_and_mute_denials_are_correlated_rejecti
         .all(Vec::is_empty));
 }
 
+/// The room closes for somebody while their message waits for its turn. The refusal names the
+/// message, or their app would go on waiting for an answer.
+#[tokio::test]
+async fn a_message_that_loses_its_room_while_it_waits_is_refused_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, writer_id, room) = seed(&state).await;
+    let mut writer = Client::connect(&router(&state), &token(&state, writer_id)).await;
+    let turn = wabi_server::channel_access::message_turn(&state, &room).await;
+    writer.emit("message", json!({"channelId": room, "clientMessageId": "waits", "text": "hello"})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    state.get_blacklist().await.unwrap().restrict_channel(&room, writer_id as i64, "test", None).await.unwrap();
+    drop(turn);
+    let refusal = writer.event("message-error").await;
+    assert_eq!(
+        [&refusal["channelId"], &refusal["clientMessageId"], &refusal["code"], &refusal["outcome"]],
+        [room.as_str(), "waits", "access_denied", "rejected"]
+    );
+    writer.assert_no_delivery().await;
+    assert!(state.wdb.list_messages_typed(&room, 10).await.unwrap().is_empty());
+}
+
+/// "Not found" tells an app that a message is gone, and it lets go of what somebody wanted to
+/// change. A lookup that failed must not say that.
+#[tokio::test]
+async fn a_lookup_that_fails_does_not_say_that_the_message_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (writer_id, _, room) = seed(&state).await;
+    let mut writer = Client::connect(&router(&state), &token(&state, writer_id)).await;
+    writer.emit("message", json!({"channelId": room, "clientMessageId": "c1", "text": "hello"})).await;
+    let id = writer.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    // The same id in a second room, as old data may have it: nobody can say which of them is meant.
+    let other = state.wdb.create_channel("Other", ChannelKind::Text, writer_id, false).await.unwrap();
+    state.wdb.send_message_with_extras(&other, writer_id, "its twin", false, &[], Default::default(), id.clone()).await.unwrap();
+    assert!(state.wdb.get_message_typed(&id).await.is_err());
+
+    for (message, code, error) in [
+        ("nowhere", json!(null), "Message not found in channel"),
+        (id.as_str(), json!("authorization_unavailable"), "The message could not be looked up. Nothing was changed."),
+    ] {
+        for (event, refused, more) in [
+            ("delete-message", "delete-error", json!({})),
+            ("edit-message", "edit-error", json!({"newText": "other words"})),
+            ("toggle-pin-message", "pin-error", json!({})),
+            ("add-emoji-reaction", "reaction-error", json!({"emojiId": "1F44D"})),
+            ("remove-emoji-reaction", "reaction-error", json!({"emojiId": "1F44D"})),
+        ] {
+            let mut request = more;
+            request["channelId"] = json!(room);
+            request["messageId"] = json!(message);
+            writer.emit(event, request).await;
+            let answer = writer.event(refused).await;
+            assert_eq!((&answer["messageId"], &answer["code"], &answer["error"]), (&json!(message), &code, &json!(error)), "{event}");
+        }
+    }
+    for (place, text) in [(&room, "hello"), (&other, "its twin")] {
+        let there = state.wdb.list_messages_typed(place, 10).await.unwrap();
+        assert_eq!(there.iter().map(|message| message.content.as_str()).collect::<Vec<_>>(), [text]);
+    }
+}
+
 #[tokio::test]
 async fn http_send_refuses_a_channel_muted_member_without_writing() {
     async fn post(app: &Router, token: &str, channel: &str, content: &str) -> StatusCode {

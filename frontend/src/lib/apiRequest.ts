@@ -100,6 +100,8 @@ export function createApiRequester(dependencies: {
 	base: () => string;
 	session: (server: string) => ApiRequestSession;
 	refresh: (server: string) => Promise<boolean>;
+	/** The key was given out by another server than the one this address belongs to. */
+	isKeyOfAnotherServer?: (token: string, url: string) => boolean;
 	onSessionCleared?: (listener: (server: string) => void) => () => void;
 	retryDelays?: number[];
 }) {
@@ -110,6 +112,8 @@ export function createApiRequester(dependencies: {
 		const destination = apiRequestScope(url, dependencies.base());
 		const headers = new Headers(init.headers);
 		const authorization = headers.get('Authorization');
+		const key = /^Bearer (.+)$/i.exec(authorization ?? '')?.[1];
+		if (key && dependencies.isKeyOfAnotherServer?.(key, destination.url)) throw new ApiRequestSessionChangedError();
 		const origin = authorization && destination.server ? dependencies.session(destination.server) : null;
 		const subject = accountTokenSubject(origin?.token ?? null);
 		const ownsCredential = Boolean(origin?.token && authorization === `Bearer ${origin.token}`);

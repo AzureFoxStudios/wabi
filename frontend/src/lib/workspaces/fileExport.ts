@@ -46,7 +46,7 @@ export function download(name:string,source:string|Blob,type='application/json')
     if(exporter.busy)return;
     const saving=onAndroid()?saveToComputer(name,typeof source==='string'?new Blob([source],{type}):source):exporter.save(name,source,type);
     void saving.catch(()=>{
-        workspaceExportState.set({phase:'error',message:'Export could not start. Your workspace remains available.'});
+        workspaceExportState.set({phase:'error',message:'failed'});
     });
 }
 export function dismissExportStatus(){if(!exporter.busy)workspaceExportState.set({phase:'idle',message:''});}

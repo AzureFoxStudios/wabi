@@ -17,7 +17,7 @@ const LIMITS = {
 	'a page of its own, on top (the largest)': { files: 12, kB: 90 }
 };
 /** Pages somebody may open first, with nothing loaded yet. The others open out of the app. */
-const OWN_PAGES = /\/src\/routes\/(?:join|host|privacy|terms|connect-ai)\//;
+const OWN_PAGES = /\/src\/routes\/(?:join|opening|host|privacy|terms|connect-ai)\//;
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const text = (path) => readFileSync(root + path, 'utf8');
@@ -69,10 +69,14 @@ if (!door.size || !app.size || !groups['a page of its own, on top (the largest)'
 const push = withImports(holding(/\/src\/lib\/pwa\/pushClient\.ts$/));
 if (!push.size || [...push].some((file) => app.has(file))) problems.push('src/lib/pwa/pushClient.ts is one of the app\'s own files (or gone): import it only where it is used.');
 if (holding(/\/src\/lib\/components\/LayoutRouter\.svelte$/).some((file) => door.has(file))) problems.push('The sign-in page loads the app behind it.');
-// An invitation opens on a phone with nothing loaded yet: the page asks for all of its files at once.
-const invitation = withImports(holding(/\/src\/routes\/join\/\+page\.svelte$/)), asked = new Set([...frame, ...visit.join.map(plain)]);
-for (const file of invitation) if (!asked.has(file)) problems.push(`index.html does not ask for a file of the invitation page at once: ${file}`);
-if (!invitation.size || !(visit.size?.join > 0 && visit.size.app > 0 && visit.languages.en.size > 0)) problems.push('index.html does not know how big the files of an invitation are (scripts/build.mjs).');
+if (holding(/\/src\/lib\/wabidbVideoLane\.ts$/).some((file) => door.has(file))) problems.push('The sign-in page loads what only a call needs (src/lib/wabidbVideoLane.ts). The screens take their stores from pictureStreams.ts and pictureTrouble.ts.');
+// An invitation and the opening page open on a phone with nothing loaded yet: they ask for all of their files at once.
+for (const [name, files] of [['invitation', visit.join], ['opening page', visit.opening]]) {
+	const needed = withImports(holding(name === 'invitation' ? /\/src\/routes\/join\/\+page\.svelte$/ : /\/src\/routes\/opening\/\+page\.svelte$/)), asked = new Set([...frame, ...files.map(plain)]);
+	for (const file of needed) if (!asked.has(file)) problems.push(`index.html does not ask for a file of the ${name} at once: ${file}`);
+	if (!needed.size) problems.push(`No file holds the ${name}: this check no longer finds what it should measure.`);
+}
+if (!(visit.size?.join > 0 && visit.size.opening > 0 && visit.size.app > 0 && visit.languages.en.size > 0)) problems.push('index.html does not know how big the files of a first page are (scripts/build.mjs).');
 
 // Every text the sign-in page can name has to be in the part of the language file it comes with.
 const catalog = JSON.parse(text('src/lib/i18n/locales/en.json'));

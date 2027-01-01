@@ -43,14 +43,16 @@
 	import { confirmAction } from '$lib/confirm';
 	import { occurrencesForRange } from '$lib/business/calendarOccurrences';
 	import { buildCalendarEventData } from '$lib/business/calendarForm';
-	import { dateWords } from '$lib/business/plannerBoard';
+	import { dateWords, plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
 	import { openPlannerTasksPanel, tasksListShown } from '$lib/business/plannerTasksPanel';
 	import { cardSaved, plannerTasks } from '$lib/business/projectDeadlines';
-	import { isProjectTask, type ProjectTask } from '$lib/business/projectCalendar';
+	import { dayField, isProjectTask, type ProjectTask } from '$lib/business/projectCalendar';
 	import { tickProjectTask } from '$lib/business/projectTaskTick';
 	import { thing } from '$lib/context-menu/thing';
-	import type { Thing } from '$lib/context-menu/openThing';
+	import { thingInForm, type Thing } from '$lib/context-menu/openThing';
 	import { taskThing } from '$lib/business/plannerThings';
+	import { ownTab } from '$lib/context-menu/thingLinks';
+	import { dayOf } from '$lib/forumReferences';
 	import ProjectCardEditor from './ProjectCardEditor.svelte';
 	import { fitDayLines } from './calendarFit';
 	import {
@@ -99,7 +101,18 @@
 		ensurePlannerDirectory();
 		// "Today" moves on at midnight without a reload.
 		const timer = setInterval(() => (now = Date.now()), 60_000);
-		return () => clearInterval(timer);
+		const stopOpening = plannerOpenRequest.subscribe((request) => {
+			const asked = request && takePlannerOpenRequest('event', 'day');
+			if (!asked) return;
+			const event = asked.what === 'event' ? $calendarEvents.find((item) => item.id === asked.id) : null;
+			const day = event ? new Date(event.startDate) : dayOf(asked.id);
+			if (!day) return;
+			currentMonth = new Date(day.getFullYear(), day.getMonth(), 1);
+			activeDay = day;
+			if (event) openEditModal(event);
+			else openDayModal(day);
+		});
+		return () => { clearInterval(timer); stopOpening(); };
 	});
 
 	// Host "New ▾ → event" trigger
@@ -286,6 +299,7 @@
 		title: event.title,
 		actions: () => ({
 			open: () => openEditModal(event),
+			newTab: ownTab('event', event.id),
 			copyText: [event.title, [fullDateFormat.format(new Date(event.startDate)), event.allDay ? '' : formatTime(event.startDate)].filter(Boolean).join(', '), event.description?.trim()].filter(Boolean).join('\n'),
 			remove: isReadOnly ? undefined : { label: $_('cal.delete_btn'), asks: 'itself', run: () => handleDelete(event.id) }
 		})
@@ -295,6 +309,7 @@
 		title: fullDateFormat.format(day),
 		actions: () => ({
 			open: { label: $_('thing_menu.open_day'), run: () => openDayModal(day) },
+			newTab: ownTab('day', dayField(day)),
 			own: isReadOnly ? [] : [{ id: 'add', label: $_('cal.add_event_label'), icon: 'plus', onSelect: () => openAddModal(day) }]
 		})
 	});
@@ -716,6 +731,7 @@
 <!-- Event Modal -->
 {#if showEventModal}
 	<CalendarEventModal
+		menu={editingEvent && thingInForm(eventThing(editingEvent))}
 		{editingEvent}
 		bind:formTitle
 		bind:formDescription
@@ -740,6 +756,7 @@
 <!-- Day Detail Modal: its task rows open the task (the prop keeps its old name). -->
 {#if showDayModal}
 	<CalendarDayModal
+		menu={thingInForm(dayThing(new Date($selectedDate)))}
 		{selectedDayEvents}
 		modalDayTasks={tasksOn(new Date($selectedDate), taskMap)}
 		{isReadOnly}

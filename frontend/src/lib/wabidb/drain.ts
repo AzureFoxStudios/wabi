@@ -2,7 +2,7 @@ import { get } from 'svelte/store';
 import { getWabiDB } from './index';
 import { getSocket } from '$lib/socketConnection';
 import { connected } from '$lib/socket';
-import { groupQueueDecision, isKeptDelete, queueRejectionCode, queueRejectionReason } from './queue/groupPolicy';
+import { groupQueueDecision, isKeptDelete, NO_SERVER_QUEUE_ERROR, queueRejectionCode, queueRejectionReason } from './queue/groupPolicy';
 import { groupMembership } from '$lib/groupAccess';
 import { _askedToDelete, _askToDelete, _notDeleted, _trackMessageDelivery, _updateOptimisticMessage } from '$lib/messageStore';
 import { messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
@@ -105,6 +105,9 @@ async function drainOnce(): Promise<void> {
 				} else await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
 				continue;
 			}
+			// Without an account only the address says whose it is.
+			if (!action.authority && !action.server) { await db.markFailed(action.id, NO_SERVER_QUEUE_ERROR, false); continue; }
+			if (!action.authority && action.server !== server) continue;
 			if (!eventName) continue;
 			if (eventName === 'message') {
 				const payload = action.payload as MessagePayload;

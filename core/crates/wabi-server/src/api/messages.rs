@@ -343,6 +343,7 @@ async fn send_message(
             state.live_sent.make_room(msgs, cap as usize);
             msgs.push(view.clone());
             state.live_sent.remember(&message_id, created_at_micros / 1000);
+            state.latest_bytes.added(&mut session, &req.channel_id, crate::event_budget::Weight::bytes(&view));
         }
         drop(turn);
         drop(retention_guard);

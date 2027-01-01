@@ -1,6 +1,6 @@
 # This is Wabi — architecture overview for AI agents
 
-The distilled mental model of the Wabi system, so you can work on it without deep-scanning the codebase. Facts verified against source (2026-08-06). Companion to `AGENTS.md` at the repo root.
+The distilled mental model of the Wabi system, so you can work on it without deep-scanning the codebase. Checked against the source on 2026-08-06 as a whole, single parts later. Companion to `AGENTS.md` at the repo root.
 
 ---
 
@@ -95,7 +95,7 @@ fix the separate attachment/rich-metadata reconstruction gaps; see the
 
 - **Owner bootstrap**: `setupRequired` gates ONLY on `owner_user_id` (WabiDB OwnerProjection via `claim_owner`/`get_owner_user_id`). First registration after a wipe creates the owner. Legacy `server_owner.json` was a boot-migration shim (user-id only) — code path removed.
 - **Registered vs guest**: a user row with EMPTY `password_hash` is a guest; the wire exposes `is_registered: Option<bool>` (`UserView`, `crates/wabi-core/src/workspace/mod.rs` → generated `isRegistered?: boolean | null`). `handle_login` uses the same empty-hash discriminator.
-- **Friends candidate (2026-09-25)**: a versioned JSON relationship event replaces one server-local account pair's pending/accepted state in `friend_relationships`. Only the pair can read or change its request; accepting a request does not grant channel access. Retained DM history pages use channel-scoped message IDs and the durable time index. See the [candidate contract](../plans/2026-09-25-friends-and-dm-rebuild.md).
+- **Friends**: a versioned JSON relationship event replaces one server-local account pair's pending/accepted state in `friend_relationships`. Only the pair can read or change its request; accepting a request does not grant channel access. Retained DM history pages use channel-scoped message IDs and the durable time index. See the [candidate contract](../plans/2026-09-25-friends-and-dm-rebuild.md).
 - **Admin registry**: UI merges `$serverMembers` + `$users` (online wins, keyed `dbUserId ?? id`) — `AdminWorkspace.svelte` + `settings/AdminSettingsTab.svelte`. The People panel does the same.
 - **Admin endpoints** (`/api/admin`): policies (get/save by key), compression config/metrics, runtime guardrails, payment blocks, dashboard stats, revoke user/all/token, transfer-ownership, recovery-codes, `users/reset-password` (bcrypt → `update_user(password_hash)` → `revoke_user` → `{success:true}`), `users/clear-login-lockout` (forgets the wrong passwords counted for an account, `login_guard.rs`; same rank rule as the reset, never one's own).
 - **Login-bounce gotcha**: legacy `revocations.json` `users: [id]` is a permanent ban (login mints JWT but endpoints 401 "token revoked"). Live fix: clear the array + restart. Code fix: per-user `iat` floor; login clears the legacy entry. Probe `POST /api/auth/login` then `GET /api/user/me` before blaming the frontend.
@@ -210,9 +210,9 @@ compatibility and the unimplemented native repository-recovery boundary.
 | Frontend components | `frontend/src/lib/components/` (`admin/`, `business/`, `settings/`, `sidebar/`, …) |
 | Design tokens | `frontend/src/styles/tokens.css` |
 | Frontend WabiDB client | `frontend/src/lib/wabidb/` |
-| Plans / handoffs | `docs/plans/`, `docs/HANDOFF-hermes.md` |
+| Plans / handoffs | `docs/plans/` |
 
-### Timed retention query (Tim release branch, not yet merged)
+### Timed retention query
 
 The Authority's full sweep runs once per minute, while channels with a five-second, thirty-second or one-minute policy generation are checked each second. It selects up to 1,000 undeleted expired records per channel and policy generation from `messages_by_channel_time`, bounding the indexed creation-time range before applying the batch limit. Recent traffic and older messages from a forever-retained generation therefore cannot hide expired records. The existing commit-sequence suffix resolves edit/delete versions before counting candidates. This adds no events, record fields, indexes or postcard migration. Timestamps use the existing nonnegative Unix-microsecond ordering.
 

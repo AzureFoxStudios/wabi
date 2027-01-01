@@ -7,6 +7,8 @@ let uploadedNames: string[] = [];
 let sealed: File[] = [];
 
 mock.module('$lib/e2ee', () => ({
+	getE2eeRoomStatus: async () => ({ enabled: true }),
+	storedE2eeRoomStatus: () => ({ enabled: true }),
 	encryptAttachmentForChannel: async (_channelId: string, file: File) => {
 		encryptCalls += 1;
 		sealed.push(file);
@@ -42,6 +44,7 @@ mock.module('./uploadResumable', () => ({
 
 let copied: Record<string, unknown>[] = [];
 mock.module('./smallCopy', () => ({
+	makeSmallCopy: async () => null,
 	addSmallCopy: async (photo: Record<string, unknown>) => { copied.push(photo); return { width: 9, height: 6 }; }
 }));
 

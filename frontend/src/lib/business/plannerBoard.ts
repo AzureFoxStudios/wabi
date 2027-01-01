@@ -4,11 +4,34 @@
  *
  * Nothing here touches the DOM or the stores' persistence; components pass plain data in.
  */
+import { get, writable, type Readable } from 'svelte/store';
 import type { KanbanColumn, Todo, TodoStatus } from './types';
 
 const DAY = 24 * 60 * 60 * 1000;
 
 export * from './plannerView';
+
+// ---------- something of the Planner that an address names (ownThings.ts) ----------
+
+export interface PlannerOpenRequest {
+	what: 'task' | 'event' | 'day';
+	id: string;
+}
+
+const openRequest = writable<PlannerOpenRequest | null>(null);
+/** The Planner goes to the view that shows it, and that view takes the request and opens the thing. */
+export const plannerOpenRequest: Readable<PlannerOpenRequest | null> = { subscribe: openRequest.subscribe };
+
+export function requestPlannerOpen(what: PlannerOpenRequest['what'], id: string): void {
+	openRequest.set({ what, id });
+}
+
+export function takePlannerOpenRequest(...what: PlannerOpenRequest['what'][]): PlannerOpenRequest | null {
+	const current = get(openRequest);
+	if (!current || !what.includes(current.what)) return null;
+	openRequest.set(null);
+	return current;
+}
 
 // ---------- lanes ----------
 

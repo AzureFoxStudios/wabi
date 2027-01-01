@@ -18,8 +18,8 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 	file: ({ lore }) => files(lore),
 	folder: ({ lore }) => files(lore),
 	note: async () => {
-		const [{ notebookOwner }, { LocalNotebook }] = await Promise.all([import('$lib/notes/scope'), import('$lib/notes/db')]);
-		const book = new LocalNotebook(get(notebookOwner).owner!);
+		const [{ captureNotebookOwner }, { LocalNotebook }] = await Promise.all([import('$lib/notes/scope'), import('$lib/notes/db')]);
+		const book = new LocalNotebook(await captureNotebookOwner());
 		if (!(await book.list()).length) await book.create('Shopping', 'Milk and rice.');
 		return { component: import('$lib/components/NotesWorkspace.svelte') };
 	},
@@ -61,13 +61,15 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 			draft: [{ key: 'steam:620', title: 'Portal 2', platform: 'PC', tags: [], note: '', rotation: false, favorite: false, invitations: true, visibility: 'server' }]
 		}
 	}),
-	place: () => ({
-		component: import('$lib/addons/server-map/map/MapPlaceSidebar.svelte'),
-		props: {
+	place: async () => {
+		const { placeThing } = await import('$lib/addons/server-map/map/placeThing');
+		const nothing = () => {};
+		return { component: import('$lib/addons/server-map/map/MapPlaceSidebar.svelte'), props: {
+			placeMenu: (place: Parameters<typeof placeThing>[0]) => placeThing(place, { open: nothing, edit: nothing, remove: nothing }),
 			variant: 'full', searchQuery: '', loading: false, loadError: '', canManagePlaces: true, activePlace: null, editorMode: 'view', normalizedQuery: '',
 			visiblePlaces: [{ id: 'p1', slug: 'pier', name: 'The pier', aliases: [], lat: null, lon: null, mapRotation: 0, poiThemePreset: 'classic', mapLayers: [], pois: [], tags: [] }]
-		}
-	})
+		} };
+	}
 };
 
 async function files(lore: string): Promise<Shown> {

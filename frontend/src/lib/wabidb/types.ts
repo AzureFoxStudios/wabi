@@ -73,6 +73,8 @@ export interface BlobMeta {
 }
 
 export interface QueuedAction {
+	/** The server it was written for. For a guest, who has no realm, nothing else says so. */
+	server?: string;
 	id: string;
 	type: string;
 	payload: unknown;

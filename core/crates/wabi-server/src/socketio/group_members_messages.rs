@@ -53,8 +53,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": "room_not_local", "error": "This room cannot be changed through this node."}));
         return;
     }
-    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
-        let _ = socket.emit("edit-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
+    if let Some(missing) = message_missing(&state, identity.user_id, &channel_id, &message_id).await {
+        let _ = socket.emit("edit-error", &missing);
         return;
     }
     let my_user_id = identity.user_id;
@@ -205,6 +205,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             m["isEdited"] = json!(true);
             if let Some(message) = m.as_object_mut() { message.remove("entities"); }
             if e2ee { m["encrypted"] = json!(true); }
+            let bytes = crate::event_budget::Weight::bytes(&*m);
+            state.app.latest_bytes.added(&mut session, &channel_id, bytes);
         }
     }
 
@@ -228,9 +230,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
 /// owner or an admin, and only a message of their own or of an author they
 /// strictly outrank, or may act on as a peer (`peer`).
 async fn pin_refusal(state: &SioState, user_id: i64, channel_id: &str, message_id: &str, peer: Option<crate::state::PeerAction>) -> Option<Value> {
-    if !message_in_channel(state, user_id, channel_id, message_id).await {
-        return Some(json!({"messageId": message_id, "error": "Message not found in channel"}));
-    }
+    if let Some(missing) = message_missing(state, user_id, channel_id, message_id).await { return Some(missing); }
     let channel_lookup = state.app.wdb.get_channel(channel_id).await;
     let is_private_conversation = matches!(&channel_lookup, Ok(Some(channel)) if crate::channel_access::is_conversation(channel.channel_kind));
     let known_community = matches!(&channel_lookup, Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind));

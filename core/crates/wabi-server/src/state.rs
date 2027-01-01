@@ -60,6 +60,8 @@ pub struct ComposedIndexCache {
     /// Whether the cached body carries an injected brand (fast-path key).
     pub has_custom_brand: bool,
     pub body: Vec<u8>,
+    /// The page of `/` where the community has an address of its own: the same without a name on it.
+    pub opening: Option<Vec<u8>>,
 }
 
 const BOTS_UNKNOWN: u8 = 0;
@@ -102,6 +104,7 @@ pub struct AppState {
     #[allow(dead_code)]
     pub channels: RwLock<ChannelManager>,
     pub session_messages: SessionMessages,
+    pub latest_bytes: crate::latest_messages::LatestBytes,
     /// channel_id -> auto-delete duration in milliseconds (None/0 = off).
     /// In-memory for full preset support (5s..90d); also mirrored to WDB days when >= 1d.
     pub channel_auto_delete_ms: Arc<RwLock<HashMap<String, u64>>>,
@@ -242,6 +245,7 @@ pub struct AppState {
     pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
     /// What each account wrote in wikis and forums in the last hour.
     pub writing_budget: crate::writing_limits::WritingBudget,
+    pub document_budget: crate::writing_limits::WritingBudget,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -299,6 +303,8 @@ pub struct AppState {
     /// mtime — admin rebrands are picked up on the next request without
     /// explicit invalidation.
     pub composed_index: tokio::sync::RwLock<Option<ComposedIndexCache>>,
+    /// `/test` where the community's page has an address of its own. See `community_path`.
+    pub community_path: Option<String>,
     /// The last renewal of each sign-in, for an answer that got lost. Runtime-only.
     pub(crate) renewals: crate::lost_renewals::LostRenewals,
     /// Port of the loopback-only operator door (owner's answer 44), set once
@@ -838,6 +844,7 @@ impl AppState {
                 channel_broadcasts: std::collections::HashMap::new(),
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
+            latest_bytes: Default::default(),
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::RwLock::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
@@ -899,6 +906,7 @@ impl AppState {
             member_ais,
             bot_write_budget: Default::default(),
             writing_budget: Default::default(),
+            document_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
@@ -923,6 +931,7 @@ impl AppState {
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
+            community_path: crate::community_path::from_env(),
             renewals: Default::default(),
             operator_port: std::sync::OnceLock::new(),
             downtime: Default::default(),

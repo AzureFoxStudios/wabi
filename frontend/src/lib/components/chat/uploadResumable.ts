@@ -33,6 +33,9 @@ export type UploadFileResumableResult = {
 	attachmentStorage?: AttachmentStorageMetadata;
 };
 
+/** There is no room left on the disk of the server. */
+const FULL = 507;
+
 const KIB = 1024;
 const FIRST_PIECE = 64 * KIB;
 const SMALLEST_PIECE = 16 * KIB;
@@ -104,19 +107,21 @@ function getUploadAuthHeaders(includeJsonContentType = false): Record<string, st
 	return headers;
 }
 
-/** The server does not take the file and says why. `answer` also holds the code and the end of a mute or time-out. */
+/** The server does not take the file and says why, in the reader's language (limits) or in its own words (guests, room rules). `answer` also holds the code and the end of a mute or time-out. */
 export class UploadRefusedError extends Error {
-	readonly status = 403;
-	constructor(readonly answer: { error: string; code?: string; until?: string | null }) {
-		super(answer.error);
+	constructor(readonly answer: { error?: string; code?: string; until?: string | null }, readonly status = 403, words = answer.error) {
+		super(words);
 		this.name = 'UploadRefusedError';
 	}
 }
 
-/** A refusal in the server's own words (guests, room rules). Every failure keeps its status. */
+/** What the server said to a file it did not take. Every failure keeps its status. */
 async function uploadRefusal(response: Response, fallback: string): Promise<Error & { status: number }> {
-	const payload = response.status === 403 ? await response.json().catch(() => null) : null;
-	return typeof payload?.error === 'string' && payload.error.trim() ? new UploadRefusedError(payload)
+	const payload = await response.json().catch(() => null);
+	// Without this part of the app the server's English says it too.
+	const limit = typeof payload?.code === 'string' ? await import('$lib/limitRefusal').then((known) => known.limitRefusalText(payload), () => null) : null;
+	const spoken = (response.status === 403 || payload?.code) && typeof payload?.error === 'string' && payload.error.trim() ? payload.error : null;
+	return limit || spoken ? new UploadRefusedError(payload, response.status, limit || spoken)
 		: Object.assign(new Error(fallback), { status: response.status });
 }
 
@@ -197,8 +202,8 @@ export async function uploadFileResumable(
 				response = await ask();
 				// Read here, because an answer can also break off in the middle.
 				if (response.ok) return { response, answer: await response.json() };
-				// From 502 on it is the proxy or the host that speaks, not Wabi.
-				if (![408, 429].includes(response.status) && response.status < 502 && !renewLater && !noAnswer(response.status)) return { response };
+				// From 502 on it is the proxy or the host that speaks, not Wabi, except about its full disk.
+				if (![408, 429].includes(response.status) && (response.status < 502 || response.status === FULL) && !renewLater && !noAnswer(response.status)) return { response };
 			} catch (error) {
 				failure = error;
 			}

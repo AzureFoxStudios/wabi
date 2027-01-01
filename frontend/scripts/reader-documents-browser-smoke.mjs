@@ -22,7 +22,7 @@ try {
         'src/lib/components/ReaderIcon.svelte','src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/readerPdf.ts', 'src/lib/bookFile.ts', 'src/lib/ask.ts', 'src/lib/confirm.ts', 'src/lib/components/ConfirmDialog.svelte', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts','src/lib/components/readerTabHelpers.ts',
         'src/lib/components/readerDocumentTools.ts','src/lib/components/readerCode.css',
         'src/lib/readerWorkspace.ts','src/lib/historyRuns.ts','src/lib/readerDocuments.ts','src/lib/readerDocumentScope.ts','src/lib/readerKept.ts',
-        'src/lib/readerLibrary.ts','src/lib/readerCode.ts','src/lib/prism.ts', 'src/lib/prismGrammars.ts','src/lib/privacy/remoteMedia.ts',
+        'src/lib/readerLibrary.ts','src/lib/listOfAllWindows.ts','src/lib/readerCode.ts','src/lib/prism.ts', 'src/lib/prismGrammars.ts','src/lib/privacy/remoteMedia.ts',
         'src/lib/workspaces/bridge.ts',
         'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
 		'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts', 'src/lib/flow/fences.ts',
@@ -47,7 +47,7 @@ try {
     await writeFile(path.join(fixture,'dmE2eeState.js'),`import {writable} from 'svelte/store';export const e2eeStatusRevision=writable(0);export const roomContentKeepReason=()=>null;`);
     await writeFile(path.join(fixture,'authSession.js'),`
         let storedDbUserId=7;export const getAuthToken=()=> 'token';export const getGuestSessionId=()=>null;
-        export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};
+        export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};export const onSignedOutHere=()=>()=>{};
     `);
     await writeFile(path.join(fixture,'authRefresh.js'),'export const tryRefresh=async()=>false;');
     // No Notes source is used in this chat-source fixture. A mistaken Notes
@@ -57,7 +57,7 @@ try {
     await writeFile(path.join(fixture,'notesBridge.js'),`export const parseReaderNoteSource=()=>null;`);
     await writeFile(path.join(fixture,'notesWorkspace.js'),`export const openNotesSurface=()=>{throw new Error('Unexpected Notes navigation');};`);
     // The menus have a check of their own: right-click-browser-smoke.mjs.
-    await writeFile(path.join(fixture,'thing.js'),'export const thing=()=>({update(){},destroy(){}});export const pictureThing=()=>null;');
+    await writeFile(path.join(fixture,'thing.js'),'export const thing=()=>({update(){},destroy(){}});export const pictureThing=()=>null;export const openedThing=(thing)=>thing;export default ()=>{};');
     await writeFile(path.join(fixture,'main.js'),`
         import {mount} from 'svelte';import {get} from 'svelte/store';
         import Reader from ${file('src/lib/components/ReaderTab.svelte')};
@@ -78,7 +78,7 @@ try {
         };
     `);
     await writeFile(path.join(fixture,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,#app{height:100%;width:100%;margin:0}body{background:#101221;font-family:system-ui}:root{--text-secondary:#d8dbea;--surface-base:#e7e1d2;--text-warning:#ffcc44;--font-sans:system-ui;--accent:#7774e7}</style></head><body><div id="app"></div><script type="module" src="/main.js"></script></body></html>');
-    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/messageLinks':'messageLinks.js','$lib/context-menu/thing':'thing.js','$lib/context-menu/pictureThing':'thing.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/api/authRefresh':'authRefresh.js','$lib/fileLinks/uploadLinkStore':'uploadLinkStore.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js','$lib/flow/show':'flowShow.js','$lib/privacy/contentEgress':'contentEgress.js','$lib/dm/dmE2eeState':'dmE2eeState.js' };
+    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/messageLinks':'messageLinks.js','$lib/context-menu/thing':'thing.js','$lib/context-menu/pictureThing':'thing.js','$lib/context-menu/openThing':'thing.js','$lib/context-menu/ThingDots.svelte':'thing.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/api/authRefresh':'authRefresh.js','$lib/fileLinks/uploadLinkStore':'uploadLinkStore.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js','$lib/flow/show':'flowShow.js','$lib/privacy/contentEgress':'contentEgress.js','$lib/dm/dmE2eeState':'dmE2eeState.js' };
     server=await createServer({configFile:false,root:fixture,plugins:[svelte({configFile:false})],resolve:{dedupe:['svelte'],alias:[...Object.entries(overrides).map(([find,name])=>({find,replacement:path.join(fixture,name)})),{find:'$lib',replacement:path.join(fixture,'src/lib')}]},cacheDir:path.join(fixture,'.vite'),optimizeDeps:{entries:['main.js','src/**/*.{ts,svelte}'],rolldownOptions:{tsconfig:false}},server:{host:'127.0.0.1',port:0,fs:{allow:[frontend]}},logLevel:'warn'});
     await server.listen();const origin=server.resolvedUrls.local[0];
     browser=await chromium.launch({headless:false,executablePath:process.env.READER_CHROMIUM_PATH,args:['--no-sandbox']});

@@ -18,6 +18,7 @@
 	import Icon from './ui/Icon.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
 	import { thing, type Thing } from '$lib/context-menu/thing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { openHere } from '$lib/context-menu/thingLinks';
 
 	export let pages: WikiPage[] = [];
@@ -169,6 +170,7 @@
 	{@const parent = node.children.length > 0}
 	{@const open = parent && !collapsed.has(pageId)}
 	{@const active = pageId === activePageId}
+	{@const itself = pageThing?.(node.page) ?? null}
 	<!-- The row is the treeitem; its sub-pages are its group. The chevron is a pointer target for
 	     open/close only; the keys above do the same from the row. -->
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -183,7 +185,7 @@
 		aria-expanded={parent ? open : undefined}
 		aria-label={node.page.title}
 		tabindex={pageId === tabStop ? 0 : -1}
-		use:thing={pageThing?.(node.page) ?? null}
+		use:thing={itself}
 		on:click|stopPropagation={() => {
 			focusId = pageId;
 			onSelect(node.page);
@@ -213,6 +215,7 @@
 					on:click|stopPropagation={() => onNewChild?.(node.page)}
 				><Icon name="plus" size={14} /></span>
 			{/if}
+			{#if itself}<ThingDots thing={itself} over />{/if}
 		</span>
 		{#if open}
 			<ul role="group" class="wiki-tree-group">
@@ -269,12 +272,14 @@
 		<ul class="wiki-results">
 			{#each results as result (result.page.pageId)}
 				{@const parent = byId.get(result.page.parentPageId)}
-				<li use:thing={pageThing?.(result.page) ?? null}>
+				{@const itself = pageThing?.(result.page) ?? null}
+				<li use:thing={itself}>
 					<a href={pageHref(result.page)} tabindex="0" data-thing-link aria-current={activePageId === result.page.pageId ? 'page' : undefined} on:click={(event) => openHere(event, () => onSelect(result.page))}>
 						{#if parent}<span class="wiki-result-parent">{parent.title}</span>{/if}
 						<span class="wiki-result-title">{@render highlighted(result.page.title)}</span>
 						{#if result.excerpt}<span class="wiki-result-excerpt">{@render highlighted(result.excerpt)}</span>{/if}
 					</a>
+					{#if itself}<ThingDots thing={itself} over />{/if}
 				</li>
 			{/each}
 		</ul>

@@ -146,6 +146,14 @@ describe('the colophon never claims encryption that is not happening', () => {
 		expect(composer).toContain("showToast($_(result.reason === 'files_stay' ? 'chat_composer.encrypted_meanwhile' : 'chat_composer.uploaded_not_sent'), 'error');");
 	});
 
+	test('what may still be in an album is said as well: an earlier copy, and files of a chat that is encrypted by now, also after Stop', () => {
+		expect(composer).toContain("onEarlierCopyStays: (file, album) => showToast($_('chat_composer.earlier_copy_stays', { values: { file, album } }), 'warning', 12000)");
+		expect(composer).toContain('else if (!(error instanceof NoAlbumHereError) && (stop.signal.aborted || error instanceof NotSent))');
+		// What it says is about the last try: it goes when the files are on their way again.
+		expect(composer).toContain('uploadNotice = toast(uploadFailureText(error), {');
+		expect(composer).toMatch(/isUploading = true;\s+uploadNotice\?\.dismiss\(\);/);
+	});
+
 	test('the composer reads DM status display-only: no enable, rekey or server-readable choice from here', () => {
 		expect(composer).toContain("import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';");
 		expect(composer).not.toMatch(/prepareNewConversationEncryption|turnOnE2ee|rekeyE2ee|chooseServerReadable|enableE2eeRoom|allowServerReadableRoom/);

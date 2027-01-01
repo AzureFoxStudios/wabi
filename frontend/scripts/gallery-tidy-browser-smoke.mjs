@@ -360,6 +360,21 @@ try {
 		await lid.waitFor({ state: 'detached' });
 	});
 
+	await step('a room that covers everything: whoever looked under a cover passes on no name', async () => {
+		const { id, channel } = await call('/channels', 'POST', { name: 'vault', channel_type: 'gallery', force_spoiler: true }, mira);
+		await openRoom(page, 'vault');
+		await page.locator('.gallery-channel input[type=file]').setInputFiles([{ name: 'the-butler.png', mimeType: 'image/png', buffer: paintings[1] }]);
+		await page.locator('.works .gallery-card[aria-label="Spoiler. Click to show it"]').click();
+		await dots(page, 'the-butler.png').click();
+		await row(page, 'Copy reference').click();
+		const copied = await page.evaluate(() => navigator.clipboard.readText());
+		assert.match(copied, /item-/);
+		assert.doesNotMatch(copied, /butler/);
+		await openRoom(page, 'art');
+		await card(page, 'harbour.png').waitFor();
+		await call(`/channels/${id ?? channel.id}`, 'DELETE', undefined, mira);
+	});
+
 	await step('a removal that does not get through leaves the work and says so', async () => {
 		await page.route('**/api/albums/**', (route) => (route.request().method() === 'DELETE' ? route.abort() : route.continue()));
 		await dots(page, 'harbour.png').click();
@@ -599,7 +614,7 @@ try {
 		await tab.goto(link);
 		await viewer(tab).waitFor();
 		assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
-		assert.equal(await tab.evaluate(() => localStorage.getItem('wabi.serverUrl')), 'http://127.0.0.1:9');
+		assert.deepEqual(await tab.evaluate(() => ['wabi.serverUrl', 'wabi.nextWindow.serverUrl'].map((key) => localStorage.getItem(key))), ['http://127.0.0.1:9', 'http://127.0.0.1:9']);
 		// This tab stays there, also after a reload.
 		await tab.reload();
 		await tab.locator('.main-content .chat-surface').first().waitFor();

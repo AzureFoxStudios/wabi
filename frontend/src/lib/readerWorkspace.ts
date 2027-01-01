@@ -4,6 +4,7 @@ import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { onAuthSessionCleared } from '$lib/authSession';
 import { insideRoom } from '$lib/historyRuns';
 import type { KeepReason } from '$lib/privacy/contentEgress';
+import { getServerUrl } from '$lib/serverUrl';
 import { inferReaderCodeLanguage, isReaderCodeFile } from '$lib/readerCode';
 import { BookError } from '$lib/readerEpub';
 
@@ -230,7 +231,8 @@ function inferReaderFormat(fileName: string): ReaderDocumentFormat {
 const readerSelection = writable<ReaderDocumentSelection | null>(null);
 const readerHistory = writable<ReaderDocumentSelection[]>([]);
 // What somebody read is not for the next person on this device.
-onAuthSessionCleared(() => {
+onAuthSessionCleared((server) => {
+	if (server !== getServerUrl()) return;
 	readerSelection.set(null);
 	readerHistory.set([]);
 	void import('$lib/readerPdf').then(({ closePdf }) => closePdf()).catch(() => {});

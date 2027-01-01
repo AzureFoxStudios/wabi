@@ -36,6 +36,8 @@ class Book {
 	left = false;
 	/** It carries content credentials, which hold only as long as nobody changes the file. */
 	signed = false;
+	/** So many bytes that belong to nothing are skipped while looking for the blocks of a JPEG, in the whole file. */
+	strays = 1024 * 1024;
 	private window = new Uint8Array(0);
 	private from = 0;
 	constructor(readonly file: Blob) {}
@@ -147,7 +149,8 @@ function* matches(words: string, kind: RegExp): Generator<[from: number, length:
 		let end = from + all.length;
 		if (tag && !all.endsWith('/>')) {
 			const close = `</${tag}`;
-			let at = never.has(tag) ? -1 : words.indexOf(close, end);
+			// Nobody forgets a hundred different ends. Such a text only wants to keep us busy.
+			let at = never.has(tag) || never.size > 100 ? -1 : words.indexOf(close, end);
 			while (at >= 0 && !/[\s>]/.test(words[at + close.length] ?? '>')) at = words.indexOf(close, at + 1);
 			if (at < 0) { never.add(tag); continue; }
 			end = words.indexOf('>', at) + 1;
@@ -222,9 +225,10 @@ const OWNER_TAGS = [0xa430, 0xa431, 0xa435, 0xc62f, 0x013c];
 
 /**
  * `whole`: the file itself is this block (TIFF, DNG, NEF, …). Raw converters need the maker's notes
- * there, so those stay. Otherwise nothing shows them. Only Apple's are needed for its HDR pictures.
+ * there and in the finished JPEG inside it, so those stay (`notes`). Otherwise nothing shows them.
+ * Only Apple's are needed for its HDR pictures.
  */
-async function exif(view: View, whole = false): Promise<void> {
+async function exif(view: View, whole = false, notes = whole): Promise<void> {
 	if (view.size < 8) return;
 	const head = await view.read(0, 8), little = word(head, 0, 2) === 'II';
 	if (!little && word(head, 0, 2) !== 'MM') return;
@@ -267,7 +271,7 @@ async function exif(view: View, whole = false): Promise<void> {
 			} else if (OWNER_TAGS.includes(tag)) {
 				gone.add(spot);
 				if (size > 4 && size <= 64 * 1024 && inside(entry)) view.clear(where, size);
-			} else if (tag === MAKER_NOTE && !whole && size > 4 && inside(entry)) {
+			} else if (tag === MAKER_NOTE && !notes && size > 4 && inside(entry)) {
 				if (size >= 9 && word(await view.read(where, 9), 0, 9) === 'Apple iOS') continue;
 				gone.add(spot);
 				view.clear(where, size);
@@ -276,7 +280,7 @@ async function exif(view: View, whole = false): Promise<void> {
 				const at = tag === 0x002e ? where : value;
 				if ((tag !== 0x0111 || size <= 4) && at + 3 <= view.size) await each(async () => {
 					const start = await view.read(at, 3);
-					if (start[0] === 0xff && start[1] === 0xd8 && start[2] === 0xff) await jpegHead(view.slice(at));
+					if (start[0] === 0xff && start[1] === 0xd8 && start[2] === 0xff) await jpegHead(view.slice(at), true);
 				});
 			} else if (tag === 0x8769) queue.push(value);
 			else if (tag === 0x014a && inside(entry)) {
@@ -304,15 +308,24 @@ async function exif(view: View, whole = false): Promise<void> {
 
 const EXIF_HEAD = 'Exif\0\0', XMP_HEAD = 'http://ns.adobe.com/xap/1.0/\0', XMP_MORE = 'http://ns.adobe.com/xmp/extension/\0', PHOTOSHOP_HEAD = 'Photoshop 3.0\0';
 
-/** The blocks before the picture. Gives where the picture begins. */
-async function jpegHead(view: View): Promise<number> {
+/** The blocks before the picture. Gives from where on nobody has looked yet. `notes`: the maker's notes stay. */
+async function jpegHead(view: View, notes = false): Promise<number> {
 	const more: View[] = [], adobe: View[] = [], credentials: View[] = [];
-	let at = 2;
+	let at = 2, stray: number | undefined;
 	while (at + 4 <= view.size) {
 		const head = await view.read(at, 4), kind = head[1];
-		if (head[0] !== 0xff) break;
+		if (head[0] !== 0xff || kind === 0) {
+			// Something between two blocks. Readers go on to the next 0xFF, so a place behind it counts.
+			stray ??= at;
+			const some = await view.read(at + 1, Math.min(256, view.size - at - 1)), next = some.indexOf(0xff);
+			const far = 1 + (next < 0 ? some.length : next);
+			if ((view.book.strays -= far) < 0) break;
+			at += far;
+			continue;
+		}
 		if (kind === 0xff) { at += 1; continue; }
-		if (kind === 0xda || kind === 0xd9) break;
+		// 0xD8: here begins another picture, and `behind` finds that one.
+		if (kind === 0xda || kind === 0xd9 || kind === 0xd8) break;
 		if (kind === 0x01 || (kind >= 0xd0 && kind <= 0xd7)) { at += 2; continue; }
 		const length = u16(head, 2);
 		if (length < 2 || at + 2 + length > view.size) break;
@@ -320,11 +333,11 @@ async function jpegHead(view: View): Promise<number> {
 		if (kind === 0xe1 || kind === 0xe6 || kind === 0xed || kind === 0xeb) {
 			const start = word(await block.read(0, Math.min(block.size, 40)), 0, 40);
 			const body = (head: string, skip = 0) => block.slice(head.length + skip);
-			if (kind === 0xeb) { if (block.size > 8) credentials.push(block.slice(8)); }
+			if (kind === 0xeb) { if (block.size > 8 && start.startsWith('JP')) credentials.push(block.slice(8)); }
 			// The settings of a GoPro, with its serial number.
 			else if (kind === 0xe6) { if (start.startsWith('GoPro\0')) block.clear(6, block.size - 6); }
 			else if (kind === 0xed) { if (start.startsWith(PHOTOSHOP_HEAD)) adobe.push(body(PHOTOSHOP_HEAD)); }
-			else if (start.startsWith(EXIF_HEAD)) await each(() => exif(body(EXIF_HEAD)));
+			else if (start.startsWith(EXIF_HEAD)) await each(() => exif(body(EXIF_HEAD), false, notes));
 			else if (start.startsWith(XMP_HEAD)) await each(() => text(body(XMP_HEAD)));
 			else if (start.startsWith(XMP_MORE) && block.size > XMP_MORE.length + 40) more.push(body(XMP_MORE, 40));
 		}
@@ -336,7 +349,7 @@ async function jpegHead(view: View): Promise<number> {
 	if (adobe.length) await each(() => photoshop(joined(adobe)));
 	if (credentials.length) view.book.signed = true;
 	if (credentials.length) await each(() => text(joined(credentials)));
-	return at;
+	return stray ?? at;
 }
 
 /**
@@ -405,6 +418,7 @@ async function png(view: View): Promise<void> {
 				const book = new Book(new Blob([bytes as BlobPart]));
 				await each(() => look(new View(book, [{ at: 0, length: bytes.length }])));
 				if (book.place) view.book.place = true;
+				if (book.left) view.book.left = true;
 				return { place: book.place, bytes: book.patches.length ? new Uint8Array(await book.result().arrayBuffer()) : null };
 			};
 			let better: Uint8Array | null = null, drop = false;
@@ -476,10 +490,12 @@ async function gif(view: View): Promise<void> {
 
 const XMP_ID = 'be7acfcb97a942e89c71999491e3afac', CREDENTIALS_ID = 'd8fec3d61b0e483c92975828877ec481';
 const PLACE_KEY = /location|gps|latitude|longitude/i;
-/** `GPMF` and `CAME` are the settings and the serial number of a GoPro. */
-const PLACE_BOXES = ['\xa9xyz', 'loci'], OWNER_BOXES = ['GPMF', 'CAME'];
+/** The settings of a GoPro and the serial numbers of camera and lens. */
+const PLACE_BOXES = ['\xa9xyz', 'loci'], OWNER_BOXES = ['GPMF', 'CAME', 'LENS'];
 /** Tracks beside the picture in which cameras and drones write where they are: GoPro, Android, DJI, Sony. */
 const PLACE_TRACKS = ['gpmd', 'camm', 'djmd', 'dbgi', 'rtmd'];
+/** A GoPro's note about itself, with its serial number. */
+const OWNER_TRACK = 'fdsc';
 
 type Box = { kind: string; at: number; head: number; size: number; body: View };
 
@@ -646,10 +662,10 @@ async function track(view: View, file: View, inPieces: boolean): Promise<void> {
 	if (!parts.stsd) return;
 	const about = await parts.stsd.read(0, Math.min(parts.stsd.size, 64 * 1024)), kind = word(about, 12);
 	const words = ['tx3g', 'text', 'sbtl'].includes(kind);
-	if (!words && !PLACE_TRACKS.includes(kind) && !(kind === 'mebx' && PLACE_KEY.test(latin.decode(about)))) return;
+	if (!words && kind !== OWNER_TRACK && !PLACE_TRACKS.includes(kind) && !(kind === 'mebx' && PLACE_KEY.test(latin.decode(about)))) return;
 
 	const runs = await samples(parts);
-	if (!runs) { if (!words) view.book.place = view.book.left = true; return; }
+	if (!runs) { if (!words && kind !== OWNER_TRACK) view.book.place = view.book.left = true; return; }
 	if (words) {
 		// Subtitles, unless they are where a drone was.
 		const first = runs[0] && runs[0].at + runs[0].length <= file.size ? latin.decode(await file.read(runs[0].at, Math.min(runs[0].length, 4096))) : '';
@@ -658,9 +674,12 @@ async function track(view: View, file: View, inPieces: boolean): Promise<void> {
 	const inside = runs.filter((run) => run.at + run.length <= file.size);
 	const ends = await Promise.all([...inside.slice(0, 1), ...inside.slice(-1)].map((run) => file.read(run.at, Math.min(run.length, WINDOW))));
 	// Taken out before, for example by the one who sent it here.
-	if (ends.length && ends.every((bytes) => bytes.every((byte) => byte === 0))) return;
-	view.book.place = true;
-	if (!inside.length && inPieces) view.book.left = true;
+	if (!inPieces && ends.length && ends.every((bytes) => bytes.every((byte) => byte === 0))) return;
+	if (kind !== OWNER_TRACK) {
+		view.book.place = true;
+		// The rest of it is listed in the pieces of the film, and those are not read.
+		if (inPieces) view.book.left = true;
+	}
 	for (const run of inside) file.clear(run.at, run.length);
 }
 
@@ -671,7 +690,7 @@ async function samples(parts: Record<string, View>): Promise<{ at: number; lengt
 	const [sizes, groups, chunks] = [await stsz.read(0, stsz.size), await stsc.read(0, stsc.size), await stco.read(0, stco.size)];
 	const same = u32(sizes, 4), count = Math.min(u32(sizes, 8), same ? Infinity : (sizes.length - 12) >> 2), step = parts.stco ? 4 : 8;
 	const runs: { at: number; length: number }[] = [];
-	const chunkCount = Math.min(u32(chunks, 4), (chunks.length - 8) / step), groupCount = Math.min(u32(groups, 4), (groups.length - 8) / 12);
+	const chunkCount = Math.min(u32(chunks, 4), Math.floor((chunks.length - 8) / step)), groupCount = Math.min(u32(groups, 4), Math.floor((groups.length - 8) / 12));
 	for (let chunk = 0, group = 0, sample = 0; chunk < chunkCount && sample < count; chunk += 1) {
 		while (group + 1 < groupCount && u32(groups, 8 + (group + 1) * 12) <= chunk + 1) group += 1;
 		const some = Math.min(groupCount ? u32(groups, 8 + group * 12 + 4) : 0, count - sample);
@@ -709,6 +728,11 @@ export async function takePlaceOut(file: Blob): Promise<WithoutPlace> {
 			// Older MOV files begin with the film itself.
 			else if (['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'pnot'].includes(word(head, 4))) await boxes(view);
 			else if (['II', 'MM'].includes(word(head, 0, 2))) await exif(view, true);
+			else if (word(head, 0, 8) === 'FUJIFILM') {
+				// The raw photo of a Fuji says where it was taken only in the finished JPEG inside it.
+				const jpeg = view.slice(u32(await view.read(84, 4), 0));
+				if (u16(await jpeg.read(0, 2), 0) === 0xffd8) await jpegHead(jpeg, true);
+			}
 		});
 	}
 	if (book.signed && !book.place) return { blob: null, place: false, left: false };

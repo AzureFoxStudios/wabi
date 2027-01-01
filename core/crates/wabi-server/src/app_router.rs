@@ -815,7 +815,10 @@ mod theme_color_tests {
 ///
 /// Fail-open by design: a missing token (stale embedded build) or unreadable
 /// policy serves the raw embedded shell with default Wabi branding.
-async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
+///
+/// `at_root`: for `/` itself. Where the community has an address of its own (`community_path`), that is the
+/// opening page, and its title, icon and colour stay Wabi's.
+async fn composed_index_html(state: &Arc<AppState>, at_root: bool) -> Vec<u8> {
     use std::sync::atomic::{AtomicBool, Ordering};
     static TOKEN_WARNED: AtomicBool = AtomicBool::new(false);
 
@@ -828,7 +831,7 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
         let cached = state.composed_index.read().await;
         if let Some(cache) = cached.as_ref() {
             if cache.policy == policy && cache.has_custom_brand == has_custom_brand {
-                return cache.body.clone();
+                return cache.opening.as_ref().filter(|_| at_root).unwrap_or(&cache.body).clone();
             }
         }
     }
@@ -839,6 +842,10 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
     };
 
     let mut html = raw;
+    if let Some(path) = &state.community_path {
+        html = html.replacen("/*__WABI_PLACE__*/null", &format!("\"{path}\""), 1);
+    }
+    let mut opening = None;
     if let Some(brand_json) = brand_json {
         const TOKEN: &str = "/*__WABI_SERVER_BRAND__*/null";
         if html.contains(TOKEN) {
@@ -848,6 +855,8 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
                 "boot-brand token missing from embedded index.html (stale frontend build?) — serving unbranded"
             );
         }
+
+        opening = state.community_path.is_some().then(|| html.clone().into_bytes());
 
         let name = policy
             .get("displayName")
@@ -884,12 +893,14 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
     }
 
     let body = html.into_bytes();
+    let answer = opening.as_ref().filter(|_| at_root).unwrap_or(&body).clone();
     *state.composed_index.write().await = Some(ComposedIndexCache {
         policy,
         has_custom_brand,
-        body: body.clone(),
+        body,
+        opening,
     });
-    body
+    answer
 }
 
 /// Where the build puts files whose name changes with their content.
@@ -983,11 +994,13 @@ async fn serve_static(
     request_headers: HeaderMap,
 ) -> axum::response::Response {
     let path = uri.0.path().trim_start_matches('/');
-    let path = if path.is_empty() || path == "/" {
-        "index.html"
-    } else {
-        path
-    };
+    // The community's own address is as much its first page as "/": asked for at every start, and mostly
+    // the one the browser has.
+    let community = state
+        .community_path
+        .as_deref()
+        .is_some_and(|home| uri.0.path().trim_end_matches('/').eq_ignore_ascii_case(home));
+    let path = if path.is_empty() || community { "index.html" } else { path };
 
     // Cache policy: the SPA entry (index.html) must be revalidated on every
     // load so rapid redeploys never strand a client on a stale chunk graph.
@@ -1026,7 +1039,8 @@ async fn serve_static(
                     .into_response();
             }
             let body = if path == "index.html" {
-                Bytes::from(composed_index_html(&state).await)
+                // With something behind it (`/?invite=…`), `/` leads into the community.
+                Bytes::from(composed_index_html(&state, !community && uri.0.query().is_none()).await)
             } else {
                 embedded_bytes(content)
             };
@@ -1077,7 +1091,7 @@ async fn serve_static(
             // non-root navigations.
             let mut response = (
                 [(CONTENT_TYPE, "text/html"), (CACHE_CONTROL, "no-cache")],
-                composed_index_html(&state).await,
+                composed_index_html(&state, false).await,
             )
                 .into_response();
             // The Allow page grants access with one press: no other site may
@@ -1113,6 +1127,22 @@ async fn refuse_operator_paths(request: Request, next: axum::middleware::Next) -
 }
 
 const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// A shared document, sheet or presentation holds 12 MB, pictures included. Written as
+/// text in JSON that is a third more.
+const MAX_OFFICE_BODY_BYTES: usize = 17 * 1024 * 1024;
+
+/// The routes that take work into a shared file: a new file, changes to one, a suggested wording.
+fn office_work_route(method: &Method, path: &str) -> bool {
+    matches!(
+        (method, path),
+        (
+            &Method::POST,
+            "/api/workspace/artifacts"
+                | "/api/workspace/artifacts/{id}/sync"
+                | "/api/workspace/artifacts/{id}/reviews"
+        )
+    )
+}
 
 /// Raw file routes must accept JSON files under the file/transport budget.
 /// Match registered route templates and methods, never attacker-selected paths.
@@ -1155,6 +1185,8 @@ async fn json_body_budget_middleware(
     // These routes have a small body contract regardless of Content-Type.
     let small_route = (method == Method::POST && path.starts_with("/api/auth/"))
         || (method == Method::PUT && path == "/api/whiteboard/boards/{board_id}/document");
+    let office_work = office_work_route(method, path);
+    let budget = if office_work { MAX_OFFICE_BODY_BYTES } else { MAX_JSON_BODY_BYTES };
     let ordinary_json = path.starts_with("/api/")
         && !raw_file_body_route(method, path)
         && json_content_type(request.headers());
@@ -1163,10 +1195,10 @@ async fn json_body_budget_middleware(
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
-            .is_some_and(|length| length > MAX_JSON_BODY_BYTES)
+            .is_some_and(|length| length > budget)
         {
-            return (StatusCode::PAYLOAD_TOO_LARGE, "Request body exceeds 2 MiB limit")
-                .into_response();
+            let refusal = if office_work { "Request body exceeds 17 MiB limit" } else { "Request body exceeds 2 MiB limit" };
+            return (StatusCode::PAYLOAD_TOO_LARGE, refusal).into_response();
         }
         // Wrap now: a later route-local DefaultBodyLimit must not increase
         // this budget. The outer transport limit remains wrapped underneath,
@@ -1176,7 +1208,7 @@ async fn json_body_budget_middleware(
             // wrappers. Flatten existing wrappers before making one fresh
             // Body, preserving the original limit or transport error and all
             // frames. A later route-local limit can add the second wrapper.
-            Body::new(Limited::new(body, MAX_JSON_BODY_BYTES).map_err(|mut error| {
+            Body::new(Limited::new(body, budget).map_err(|mut error| {
                 loop {
                     match error.downcast::<axum::Error>() {
                         Ok(inner) => error = inner.into_inner(),
@@ -1283,11 +1315,15 @@ async fn api_time_limit_middleware(
     }
 }
 
-/// Whether the body is a file, or a form with one.
+/// Whether the body is a file, a form with one, or as large as one: pictures in a shared presentation.
 pub(crate) fn carries_a_file(request: &Request) -> bool {
     let raw = request.extensions().get::<MatchedPath>()
         .is_some_and(|path| raw_file_body_route(request.method(), path.as_str()));
-    raw || request.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
+    let large_work = request.extensions().get::<MatchedPath>()
+        .is_some_and(|path| office_work_route(request.method(), path.as_str()))
+        && request.headers().get(header::CONTENT_LENGTH).and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
+            .is_some_and(|length| length > TimeLimit::PACE);
+    raw || large_work || request.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("multipart/form-data"))
 }
 

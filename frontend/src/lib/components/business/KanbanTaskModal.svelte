@@ -22,6 +22,8 @@
 	import { formatFileLinks, laneLabel, parseFileLinks } from '$lib/business/plannerBoard';
 	import { _ } from '$lib/i18n';
 	import BaseModal from '$lib/components/BaseModal.svelte';
+	import { thingInForm } from '$lib/context-menu/openThing';
+	import { taskThing } from '$lib/business/plannerThings';
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -159,6 +161,7 @@
 	note={isReadOnly ? $_('kanban_task.read_only_note') : ''}
 	initialFocus={FIELD_SELECTOR[initialField]}
 	panelClass="planner-task-dialog"
+	menu={editingTodo && thingInForm(taskThing(editingTodo, { open: () => {} }))}
 >
 	<form id="planner-task-form" class="ptd-form" on:submit|preventDefault={submit} novalidate use:watchScroll>
 		<div class="ptd-field">

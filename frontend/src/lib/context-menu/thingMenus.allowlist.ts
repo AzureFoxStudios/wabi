@@ -52,5 +52,6 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/workspaces/ArtifactLibrary.svelte: shared', why: later },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: entry.children', why: goes },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: outline', why: goes },
-	{ where: 'routes/host/+page.svelte: others', why: 'Before anybody is signed in: one row, one thing to do.' }
+	{ where: 'routes/host/+page.svelte: others', why: 'Before anybody is signed in: one row, one thing to do.' },
+	{ where: 'routes/opening/+page.svelte: $savedServers', why: 'Before anybody is signed in: one row, one thing to do.' }
 ];

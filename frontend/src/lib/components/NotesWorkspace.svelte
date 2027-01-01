@@ -28,13 +28,14 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import WritingEditor from './WritingEditor.svelte';
 	import Icon from './ui/Icon.svelte';
-	import Menu from './ui/Menu.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { openedThing } from '$lib/context-menu/openThing';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { downloadThing, shareFile } from '$lib/context-menu/thingActs';
+	import { ownTab } from '$lib/context-menu/thingLinks';
 	import { _ } from '$lib/i18n';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -288,18 +289,20 @@
 			const { title, text } = open ?? note;
 			const bytes = () => new Blob([`# ${title}\n\n${text}`], { type: 'text/markdown' });
 			const inTrash = note.trashedAt !== null;
+			const reader: MenuEntry = { id: 'reader', label: $_('thing_menu.reader_copy'), icon: 'bookOpen', onSelect: () => book && openReaderDocument(title, text, 'markdown', 'notes', undefined, readerNoteSourceId(book.owner.scopeId, note.id)) };
 			return {
 				open: () => openNote(note.id),
+				newTab: ownTab('note', note.id),
 				copyText: noteWritingText(text) || null,
 				share: shareFile(`${title}.md`, bytes),
 				download: () => downloadThing(`${title}.md`, bytes),
 				...(inTrash ? {
-					own: [{ id: 'restore', label: $_('notebook.restore_note'), icon: 'undo', onSelect: () => void changeListed(note.id, 'restore') }],
+					own: [{ id: 'restore', label: $_('notebook.restore_note'), icon: 'undo', onSelect: () => void changeListed(note.id, 'restore') }, reader],
 					remove: { label: $_('notebook.delete_permanently'), asks: 'itself', run: () => changeListed(note.id, 'delete') }
 				} : {
 					rename: () => renameNote(note.id),
 					pin: { pinned: note.pinned, run: () => changeListed(note.id, 'pin') },
-					own: [{ id: 'reader', label: $_('thing_menu.reader_copy'), icon: 'bookOpen', onSelect: () => book && openReaderDocument(title, text, 'markdown', 'notes', undefined, readerNoteSourceId(book.owner.scopeId, note.id)) }],
+					own: [reader],
 					remove: { label: $_('thing_menu.to_trash'), asks: 'undo', run: () => changeListed(note.id, 'trash') }
 				})
 			};
@@ -470,22 +473,22 @@
 	onDestroy(() => { if (ownsHeader) clearStageHeader(HEADER_OWNER); });
 
 	// ---- the open note's ⋯ ----
-	const noteMenu = $derived.by<MenuEntry[]>(() => {
-		const draft = $draftStore;
-		if (!draft || !editor) return [];
-		const inTrash = draft.note.trashedAt !== null;
-		const colorIndex = noteColorIndex(draft.note.color, NOTE_COLORS);
-		const items: MenuEntry[] = [
-			{ id: 'pin', label: draft.note.pinned ? 'Unpin' : 'Pin to the top', icon: 'pin', disabled: locked, onSelect: () => void changeNote('pin') },
-			...(hasDrawing ? [] : [{ id: 'draw', label: 'Add a drawing', icon: 'pencil' as const, disabled: locked || inkOpen, onSelect: () => openInk('pen') }]),
-			{ id: 'download', label: 'Download as Markdown', icon: 'download', onSelect: () => editor && download('note.md', editor.downloadText()) },
-			{ id: 'reader', label: 'Open a copy in Reader', icon: 'bookOpen', onSelect: () => book && openReaderDocument(draft.title, draft.text, 'markdown', 'notes', undefined, readerNoteSourceId(book.owner.scopeId, draft.note.id)) },
-			{ id: 'color-kicker', type: 'kicker', label: 'Color' },
-			{ id: 'color-none', label: 'No color', role: 'menuitemradio', checked: colorIndex < 0, disabled: locked, onSelect: () => void changeNote('pin', '') },
-			...NOTE_COLORS.map((color, index): MenuEntry => ({ id: `color-${index}`, label: NOTE_COLOR_NAMES[index] ?? `Color ${index + 1}`, role: 'menuitemradio', checked: colorIndex === index, disabled: locked, onSelect: () => void changeNote('pin', color) }))
-		];
-		if (!inTrash) items.push({ id: 'trash-sep', type: 'separator' }, { id: 'trash', label: 'Move to Trash', icon: 'trash', danger: true, disabled: locked, onSelect: () => void changeNote('trash') });
-		return items;
+	const openNoteThing = (note: NotebookNote): Thing => openedThing(noteThing(note), (actions) => {
+		if (note.trashedAt !== null) return actions;
+		const colorIndex = noteColorIndex(note.color, NOTE_COLORS);
+		return {
+			...actions,
+			own: [
+				...(hasDrawing ? [] : [{ id: 'draw', label: 'Add a drawing', icon: 'pencil', disabled: locked || inkOpen, onSelect: () => openInk('pen') } satisfies MenuEntry]),
+				...(actions.own ?? [])
+			],
+			choices: [{
+				id: 'color', label: 'Color', options: [
+					{ id: 'none', label: 'No color', checked: colorIndex < 0, run: () => changeNote('pin', '') },
+					...NOTE_COLORS.map((color, index) => ({ id: String(index), label: NOTE_COLOR_NAMES[index] ?? `Color ${index + 1}`, checked: colorIndex === index, run: () => changeNote('pin', color) }))
+				]
+			}]
+		};
 	});
 </script>
 
@@ -589,7 +592,7 @@
 									<button type="button" aria-pressed={!reading} disabled={inkOpen} onclick={() => { reading = false; }}>{$_('notebook.write')}</button>
 									<button type="button" aria-pressed={reading} disabled={inkOpen} onclick={() => { reading = true; }}>{$_('notebook.read')}</button>
 								</div>
-								<Menu class="w-ibtn" label={$_('panels.note_actions')} triggerLabel={$_('panels.note_actions')} heading={$draftStore.title || 'Note'} align="end" items={noteMenu}><Icon name="more" /></Menu>
+								<ThingDots class="w-ibtn" label={$_('panels.note_actions')} size={18} thing={openNoteThing($draftStore.note)} />
 							</div>
 							{#if draftProblem}
 								<div class="note-notices note-notices--editor">

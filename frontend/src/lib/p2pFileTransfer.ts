@@ -36,7 +36,7 @@ import { addStub, openRightPanel } from './layoutStoreRightPanel';
 import { hasPeerConnection } from './mediaCapabilities';
 import { gathered } from './peerConnectionReady';
 import { users } from './presenceIdentity';
-import { activeServerUrl, normalizeServerUrl } from './serverUrl';
+import { getServerUrl } from './serverUrl';
 import { isAndroidApp, openAndroidShareSheet } from './share/androidShare';
 import type { User } from './socket-types';
 import { connected, socket } from './socketConnectionState';
@@ -250,12 +250,9 @@ users.subscribe(() => {
 
 /** A new line to the server. What was said last may have got lost with the old one, and a server that was restarted knows no offer any more. */
 let heard: unknown;
-/** The server that line goes to. Another tab can choose another one, for this tab too, and the line stays where it is. */
-let here: string | null = null;
 socket.subscribe((next) => {
 	if (next === heard) return;
 	heard = next;
-	if (next) here = normalizeServerUrl(next.io?.uri ?? get(activeServerUrl));
 	// Its first word once it knows this device: said earlier, an offer would have no name on it.
 	next?.on?.('init', () => {
 		for (const wait of waits.values()) wait.again?.();
@@ -716,9 +713,8 @@ export function restartTransfer(id: string): void {
 
 /** Names of files and people are not for the next person on this device, and nothing goes on without them. */
 onAuthSessionCleared((server) => {
-	// Another tab can sign out of another server, and that is heard here too. Who signs out in this one has
-	// hung up before, and that always counts: the server it names is the one another tab may have chosen since.
-	if (here && get(socket) && server !== here) return;
+	// Another window can sign out of another server, and that is heard here too.
+	if (server !== getServerUrl()) return;
 	// Newest first: no place that gets free is given to one that is over in a moment.
 	for (const id of [...runs.keys()].reverse()) cancelTransfer(id);
 	for (const { id } of get(incomingFileOffers)) unlist(id);

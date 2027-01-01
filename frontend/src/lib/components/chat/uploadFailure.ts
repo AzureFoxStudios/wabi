@@ -16,7 +16,8 @@ export class FileNotSealedError extends Error {
 
 /** The pictures were on their way into an album, and the chat is encrypted by now: the server can read its albums, so there are none there. */
 export class NoAlbumHereError extends Error {
-	constructor() {
+	/** `stillIn`: the name of the album that some of them are still in, because they could not be taken out again. */
+	constructor(readonly stillIn?: string) {
 		super('An encrypted chat has no albums');
 		this.name = 'NoAlbumHereError';
 	}
@@ -42,7 +43,7 @@ const unanswered = (error: unknown): boolean =>
 /** Why files did not go up, in words for a toast. The error itself is logged by the caller, never shown. */
 export function uploadFailureText(error: unknown): string {
 	if (error instanceof FileNotSealedError) return encryptionFailureText(error.why, 'message');
-	if (error instanceof NoAlbumHereError) return get(_)('chat_composer.encrypted_meanwhile');
+	if (error instanceof NoAlbumHereError) return error.stillIn === undefined ? get(_)('chat_composer.encrypted_meanwhile') : get(_)('chat_composer.album_still_open', { values: { album: error.stillIn } });
 	if (error instanceof UploadRefusedError) return refusalReason(error.answer) ?? error.message;
 	if (albumIsGone(error)) return get(_)('chat_composer.album_gone');
 	return get(_)(unanswered(error) ? 'chat_composer.upload_no_answer' : 'chat_composer.upload_failed');

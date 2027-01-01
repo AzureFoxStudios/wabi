@@ -1,7 +1,7 @@
 # Wabi Privacy and Operator Responsibility
 
 **Status:** current product/privacy boundary  
-**Updated:** 2026-09-26
+**Updated:** 2026-12-31
 **Not legal advice.** Laws and operator obligations vary by jurisdiction.
 
 Wabi's privacy model starts with **self-hosting and explicit trust boundaries**, not with the claim that the server cannot see anything.
@@ -13,7 +13,7 @@ A Wabi community chooses its own server and operator instead of being required t
 - Wabi does not require a central Wabi account or global identity service.
 - Independent Wabi servers do not federate or share account databases.
 - The server operator controls the instance and its durable data.
-- New DMs/groups in the Tim rollout start **encryption-pending**, then can use experimental encrypted text after participant device keys are ready. Server-readable fallback requires each sender's explicit choice; earlier rooms keep their previous policy.
+- New DMs/groups start **encryption-pending**, then can use experimental encrypted text after participant device keys are ready. Server-readable fallback requires each sender's explicit choice; earlier rooms keep their previous policy.
 - This flow is **not independently verified E2EE or an operator-blind guarantee**.
 - Retention and confidentiality are separate. “Deleted later” or “not written to disk” does not mean “hidden from the server.”
 - Optional proxies, tunnels, DERP relays, media services, external tools, and plugins add their own trust boundaries.
@@ -51,9 +51,9 @@ The current Authority deletion path appends a `message_deleted` event that hides
 
 The upload registry also stores filenames revoked from the `/uploads/` capability URL path. A malformed registry blocks startup rather than forgetting those revocations, and the server reports a revocation only after its registry update is saved. A missing registry blocks Authority startup when the uploads directory is nonempty; an empty fresh installation can still start. This is an access denial, not erasure of file bytes or cached copies. In `main` since 24 December 2026 (built 23 December 2026) deleting a message closes the files its author uploaded with it in the same way, if nothing else uses them, and the owner can require a sign-in or a signed link that runs out for every file. The longest life of a link is the owner's choice too: 1 to 168 hours, 12 unless changed, a guest's 24 at most, and each link lasts at least half of it. A signed link works for whoever holds it, and room membership is not checked ([details](SECURITY-MODEL.md#who-can-open-an-uploaded-file)). Restore `upload_registry.json` with the matching upload tree; do not delete or replace a damaged registry to resume service. See the [local persistence check](testing/UPLOAD_REVOCATION_RECOVERY_2026-09-27.md).
 
-Experimental encryption leaves some things visible to whoever runs the server: who is in a conversation, when messages are sent, and sizes. With small previews of photos (on the branch `claude/photo-previews`, not in `main` yet) also which files are photos and how large each preview is. The app says this before such a photo is sent and in the panel behind the privacy label.
+Experimental encryption leaves some things visible to whoever runs the server: who is in a conversation, when messages are sent, and sizes. With small previews of photos (in `main` since 28 December 2026) also which files are photos and how large each preview is. The app says this before such a photo is sent and in the panel behind the privacy label.
 
-Photos and films lose the place they were taken before they leave the device, in every conversation, room, gallery, board and profile (`frontend/src/lib/privacy/photoPlace.ts`; on by default, one switch per device in Settings, Privacy & security). The place is overwritten in the file, together with serial numbers, the owner's name in the camera and the maker's private notes where these formats have a field for them; the picture is not saved anew. Raw photos keep the maker's notes, because converters need them, so a serial number can still be in there. Content credentials (C2PA) no longer hold once a place was taken out; a signed picture without one is not touched. It covers JPEG, PNG, WebP, GIF, HEIC, AVIF, TIFF and the raw formats built on it, MP4, MOV and 3GP. It does not read Matroska/WebM, AVI, AVCHD, CR3, PDF or what some dashcams hide between the pieces of a film, does not cover the terminal client or files sent by a program through the API, and cannot hide what is to be seen in the picture. Files, Lore and the journal on the device keep a file byte by byte. What was sent before still has its place.
+Photos and films lose the place they were taken before they leave the device, in every conversation, room, gallery, board and profile (`frontend/src/lib/privacy/photoPlace.ts`; on by default, one switch per device in Settings, Privacy & security). The place is overwritten in the file, together with serial numbers, the owner's name in the camera and the maker's private notes where these formats have a field for them; the picture is not saved anew. Raw photos keep the maker's notes, because converters need them, so a serial number can still be in there. Content credentials (C2PA) no longer hold once a place was taken out; a signed picture without one is not touched. It covers JPEG, PNG, WebP, GIF, HEIC, AVIF, TIFF and the raw formats built on it, Fuji's RAF, MP4, MOV and 3GP. It does not read Matroska/WebM, AVI, AVCHD, CR3, PDF or what some dashcams hide between the pieces of a film, does not cover the terminal client or files sent by a program through the API, and cannot hide what is to be seen in the picture. Files, Lore and the journal on the device keep a file byte by byte. What was sent before still has its place.
 
 Only a correctly implemented end-to-end encrypted path can remove the server operator from the content-confidentiality boundary.
 
@@ -78,7 +78,7 @@ unencrypted rooms as **server-readable** and encrypted rooms as
 
 ### New-room experimental behavior and limits
 
-The Tim rollout records a pending-encryption policy in
+The server records a pending-encryption policy in
 `e2ee_state.json` before a new DM or group is created. A message in that room
 cannot be stored as plaintext while pending. When every participant has opened
 an updated Wabi client and registered a device, a participant client can wrap
@@ -115,7 +115,7 @@ client (`frontend/src/lib/privacy/contentEgress.ts`) treats content as kept on t
 message is one this client itself decrypted, failed to decrypt or sent with experimental
 encryption (a marker set locally; message fields from the server are not trusted for this), or
 when it is in a DM or group whose encryption is enabled, pending, or not yet known. For kept
-content the web client enforces, and tests in a real browser (`scripts/kept-content-browser-smoke.mjs`):
+content the web client enforces, and tests in a real browser (`frontend/scripts/kept-content-browser-smoke.mjs`):
 
 - no server link previews (`/api/url-preview`, `/api/image-proxy`);
 - images and Spotify or watch-queue players hosted elsewhere load only after the member clicks
@@ -191,7 +191,7 @@ Lore, optional CAD conversion helpers, future game/service integrations, and sim
 
 ### Plugins
 
-Runtime backend plugins are operator-installed code. Checksums, signatures, scanning, audit logs, and declared permissions reduce risk, but until the sandbox/permission boundary is independently proven, do not treat an arbitrary backend plugin as hostile code that Wabi can safely contain.
+Today's server loads no plugins made by others. The add-ons that exist are part of Wabi; one that talks to an outside service adds that service to the people you trust.
 
 ## What a visitor can read before signing in
 
