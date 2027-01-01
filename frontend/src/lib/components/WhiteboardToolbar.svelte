@@ -2,6 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import { onDestroy, tick } from 'svelte';
 	import { renderToString } from 'katex';
+	import 'katex/dist/katex.min.css';
 	import {
 		boardStore,
 		activeTool,

@@ -1,5 +1,5 @@
 // References as they stand in a link: no document has to be open to read one. The app takes only this file with it at
-// the start; anchors.ts finds the place in a document and brings yjs (40 kB).
+// the start; anchors.ts finds the place in a document and brings yjs.
 /** Bounded references. Quotes are private review context, never part of a URL. */
 export type Anchor =
     | {v:1;kind:'text';start:number[];end:number[];quote:string;length:number}

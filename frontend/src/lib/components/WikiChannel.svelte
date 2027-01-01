@@ -49,6 +49,7 @@
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
 	import { parseMessage } from '$lib/markdown';
+	import { writtenText } from '$lib/formulas';
 	import UserPopout from './UserPopout.svelte';
 	import { users as presenceUsers, currentUser as presenceCurrentUser } from '$lib/presenceIdentity';
 	import type { User } from '$lib/socket-types';
@@ -922,12 +923,12 @@
 			}
 		});
 		const nodes = [...proseEl.querySelectorAll<HTMLElement>(':scope > :is(h1, h2, h3, h4)')];
-		const ids = headingAnchorIds(nodes.map((node) => node.textContent ?? ''), `wiki-${draftSurface}`);
+		const ids = headingAnchorIds(nodes.map(writtenText), `wiki-${draftSurface}`);
 		nodes.forEach((node, index) => {
 			node.id = ids[index];
 			node.tabIndex = -1;
 		});
-		outlineHeadings = nodes.map((node, index) => ({ id: ids[index], level: Number(node.tagName.slice(1)), text: node.textContent?.trim() ?? '' }));
+		outlineHeadings = nodes.map((node, index) => ({ id: ids[index], level: Number(node.tagName.slice(1)), text: writtenText(node).trim() }));
 		trackSection();
 	}
 
