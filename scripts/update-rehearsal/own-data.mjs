@@ -120,8 +120,8 @@ async function whichDoors(owner, rooms, ids) {
 	return [...new Set(list)];
 }
 
-/** Says how a start went, not what is stored. The new version has another number of its last change and a field more. */
-const OF_THIS_START = /^\/api\/(addons\/tailcat\/\w+ \| body\.(pipe|server)Port|admin\/stats \| body\.extra\.health\.(appliedCommitSeq|diskFull))$/;
+/** Says how a start went, not what is stored. The new version has another number of its last change and two fields more. */
+const OF_THIS_START = /^\/api\/(addons\/tailcat\/\w+ \| body\.(pipe|server)Port|admin\/stats \| body\.extra\.health\.(appliedCommitSeq|diskFull|olderFilesStay))$/;
 /** What a value is, without what it says. */
 const kind = value => value === undefined ? 'nothing' : typeof value === 'string' ? `a text of ${value.length}` : typeof value === 'object' && value ? `an object of ${Object.keys(value).length}` : String(value);
 function comparePictures(title, world, before, after, changesAnyway = new Set()) {
