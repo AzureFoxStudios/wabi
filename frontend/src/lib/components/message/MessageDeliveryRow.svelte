@@ -8,12 +8,15 @@
 		deliveryState,
 		deliveryOutcome,
 		deliveryError,
+		words = null,
 		acts = null
 	}: {
 		ownMessage: boolean;
 		deliveryState?: Message['deliveryState'];
 		deliveryOutcome?: Message['deliveryOutcome'];
 		deliveryError?: string;
+		/** What did not get through, for an edit: the message above still has its old words. */
+		words?: string | null;
 		/** What its writer can do with it while the server does not have it. */
 		acts?: UnsentActs | null;
 	} = $props();
@@ -39,6 +42,7 @@
 	>
 		{statusText}
 	</div>
+	{#if words}<p class="message-delivery-words">{words}</p>{/if}
 	{#if acts}
 		<div class="message-delivery-acts">
 			{#if acts.tryAgain}<button type="button" class="w-btn w-btn--sm" onclick={acts.tryAgain}>{$_('delivery.try_again')}</button>{/if}
@@ -58,6 +62,19 @@
 		font: var(--w-t-small);
 		overflow-wrap: anywhere;
 		text-wrap: pretty;
+	}
+	.message-delivery-words {
+		display: -webkit-box;
+		overflow: hidden;
+		margin-block: 4px 8px;
+		padding-inline-start: 12px;
+		border-inline-start: 2px solid var(--w-line-strong);
+		color: var(--w-text);
+		font: var(--w-t-chat);
+		overflow-wrap: anywhere;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
 	}
 	.message-delivery-acts {
 		display: flex;

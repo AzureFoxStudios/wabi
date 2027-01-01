@@ -380,6 +380,7 @@
 				deliveryState="failed"
 				deliveryOutcome="rejected"
 				deliveryError={$_('delivery.edit_not_saved', { values: { reason: refusedEdit.reason } })}
+				words={refusedEdit.words}
 				acts={refusedEditActs(refusedEdit, canEdit ? (words) => onEditAgain(message, words) : undefined)}
 			/>
 		{/if}
