@@ -24,6 +24,7 @@
 		getDirectionsMeta,
 		hasOwnCover,
 		attachmentCover,
+		filesOf,
 		filesToAskFor,
 		isLocalDirectionsMessage,
 		parseAlbumAnnouncement,
@@ -32,7 +33,7 @@
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
 	import { isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
-	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, holdPictures, holdPieces, pieceKey, plainHtml, shownWords } from '$lib/hiddenWords';
+	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, holdPictures, holdPieces, pieceKey, plainHtml, shownWords, typesCover } from '$lib/hiddenWords';
 	import { pickedAfter, type FilteredPiece } from '$lib/chatEnhancements';
 	import {
 		deletedAlbumNames,
@@ -157,7 +158,7 @@
 	$: openedClass = effectiveSpoiler ? 'spoiler revealed' : '';
 	// Any other file says its name and a card what it is about, so the cover takes their place.
 	$: coveredWhole = covered && (albumAnnouncement !== null || message.type === 'role_gate'
-		|| (message.type === 'file' && !(message.files?.length ? message.files : [message]).every((file) => hasOwnCover(file, contentOnDevice))));
+		|| (message.type === 'file' && !filesOf(message).every((file) => hasOwnCover(file, contentOnDevice))));
 
 	// Words between ||marks|| open piece by piece (hiddenWords.ts). A message that its writer or its
 	// room covers as a whole opens whole: one press, not two.
@@ -173,7 +174,7 @@
 	$: drawnCovers = hides && !isLongReaderMessage && !asPost ? coversIn(parseMessage(messageText, picked, drawing)) : 0;
 	// Where the covers are not the pieces of the words one by one, none counts as open.
 	$: pieceOpen = (piece: number, count: number) => count === drawnCovers && !pieceCovered(piece);
-	$: readable = hides ? shownWords(messageText, picked, pieceOpen) : { text: messageText, entities: picked };
+	$: readable = !allShown && typesCover(messageText) ? { text: '', entities: [] } : hides ? shownWords(messageText, picked, pieceOpen) : { text: messageText, entities: picked };
 	// A translation has covers of its own: another language may say it in another order, so an open piece of the
 	// message opens none of them, and neither does one of an earlier translation. Where it lost the marks, or has
 	// more of them, one cover lies over all of it. With everything open in the message, nothing is hidden here.

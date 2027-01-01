@@ -29,10 +29,12 @@
 		if (event.key !== 'Enter' && event.key !== ' ') return;
 		event.preventDefault();
 		const cover = event.currentTarget as HTMLElement;
-		const place = cover.parentElement;
+		const place = cover.parentElement, message = cover.closest('.message-content');
 		cover.click();
 		await tick();
-		if (cover.isConnected || !place?.isConnected) return;
+		if (cover.isConnected) return;
+		// One from another server asks first, and that question may stand where all files of the message stood.
+		if (!place?.isConnected) return message?.querySelector<HTMLElement>('.remote-media-gate__load')?.focus();
 		// An encrypted picture takes a moment to open. Its place is there at once.
 		const opened = place.querySelector<HTMLElement>(`[data-covers="${CSS.escape(covers)}"]`) ?? place;
 		// A film takes the keyboard by itself, and keeps its place in the order.

@@ -113,11 +113,22 @@ describe('a covered picture', () => {
 		// Both the file of the message and a list, of which only one is drawn.
 		const both = row({ ...kept, id: 'both', ...far, files: [picture] });
 		expect([loads(both), both.includes('remote-media-gate')]).toEqual([false, true]);
+		// Its own file is no picture: it says its name, so the cover takes the place of all of it.
+		const paper = { fileUrl: 'https://pictures.example/plan.pdf', fileName: 'the plan.pdf', fileSize: 1 };
+		for (const message of [{ ...paper, files: [picture] }, { ...paper, files: [picture, { ...picture, fileUrl: '/uploads/two.png' }] }, { ...picture, files: [paper] }])
+			expect(row({ ...kept, id: 'paper', isSpoiler: true, ...message })).not.toMatch(/the plan|pictures\.example/);
 		// An opened album draws its files without covers of their own.
 		const album = { ...kept, id: 'album', isSpoiler: true, text: 'Shared 2 photos in album "Trip"', files: [far, { ...far, fileUrl: 'https://pictures.example/b.png' }] };
 		expect(row(album)).not.toContain('pictures.example');
 		uncover('album');
 		expect([loads(row(album)), row(album).includes('remote-media-gate')]).toEqual([false, true]);
+	});
+
+	test('no card of a link tells what a cover holds that was typed as HTML', () => {
+		const text = (typed: string) => row({ id: 'typed', type: 'text', text: typed });
+		const lake = 'https://pictures.example/lake.png';
+		expect(text(lake)).toContain('embedded-image');
+		expect(text(`who was it: <span class="spoiler">![x](${lake})</span>`)).not.toContain('embedded-image');
 	});
 
 	test('a GIF, here or on another server, waits without its address', async () => {

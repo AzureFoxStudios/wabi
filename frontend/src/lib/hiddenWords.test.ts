@@ -279,7 +279,11 @@ test('a cover typed as HTML holds its pictures back too, and only its own', () =
 	// However its tag is written, and neither in an open one nor in one that only sounds like it.
 	const picture = '<img src="/a.png">', held = '<img data-held-src="/a.png">';
 	expect(holdUnderCovers(`<span data-spoiler="true" class="x spoiler">${picture}<span>${picture}</span>${picture}</span>${picture}`))
-		.toBe(`<span data-spoiler="true" class="x spoiler">${held}<span>${held}</span>${held}</span>${picture}`);
+		.toBe(`${COVER}${held}<span>${held}</span>${held}</span>${picture}`);
+	// One press opens it, with one that stands in it, and brings its pictures and no others.
+	const two = holdUnderCovers(`<span class="spoiler">${picture}${COVER}${picture}</span>${picture}</span><span class="spoiler">${picture}</span>`);
+	expect(two).toBe(`${COVER}${held}<span>${held}</span>${held}</span>${COVER}${held}</span>`);
+	expect(dressCovers(two, 'm', (piece) => (piece ? 'closed' : 'open'), '').split(picture).length - 1).toBe(3);
 	for (const other of ['no-spoiler', 'spoiler revealed']) expect(holdUnderCovers(`<span class="${other}">${picture}</span>`)).toBe(`<span class="${other}">${picture}</span>`);
 });
 

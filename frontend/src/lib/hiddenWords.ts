@@ -543,18 +543,24 @@ export const holdPictures = (html: string): string => moveAddress(html, 'src', H
 const showPictures = (html: string): string => moveAddress(html, HELD_SRC, 'src');
 
 const SPAN_OR_PICTURE = /<(?:(\/)?span|img)\b(?:[^>"]|"[^"]*")*>/gi;
+/** Somebody typed the tag of a cover. What is in it is no piece of the words, so what hangs below a message cannot know it. */
+export const typesCover = (text: string): boolean => /<span\b[^>]*\bspoiler\b/i.test(text);
 /**
  * A cover can also be typed as HTML, and then `putPieces` never saw what is in it. For a cleaned page, where
- * every tag is closed: the pictures under each cover are held back, whoever put it there.
+ * every tag is closed: each cover gets the tag that ours have, whoever put it there, and the pictures under it
+ * are held back. One in another one is none of its own: a single press opens all of it.
  */
 export function holdUnderCovers(html: string): string {
-	if (!/<span\b[^>]*\bspoiler\b/i.test(html)) return html;
+	if (!typesCover(html)) return html;
 	let depth = 0, cover = 0;
 	return html.replace(SPAN_OR_PICTURE, (tag: string, closes?: string) => {
 		if (/^<img/i.test(tag)) return cover > 0 ? holdPictures(tag) : tag;
-		if (closes) { if (depth === cover) cover = 0; depth--; }
-		else { depth++; if (cover === 0 && /\sclass="(?:[^"]*\s)?spoiler[\s"]/.test(tag) && !/\srevealed[\s"]/.test(tag)) cover = depth; }
-		return tag;
+		if (closes) { if (depth-- === cover) cover = 0; return tag; }
+		depth++;
+		if (!/\sclass="(?:[^"]*\s)?spoiler[\s"]/.test(tag) || /\srevealed[\s"]/.test(tag)) return tag;
+		if (cover > 0) return '<span>';
+		cover = depth;
+		return COVER;
 	});
 }
 
