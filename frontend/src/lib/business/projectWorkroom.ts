@@ -2,7 +2,7 @@
  * The workroom of a project: who says they are at work, who offers a card, and what nobody knows.
  * What somebody said stays apart from what is guessed; this file guesses nothing.
  */
-import { idOf, sendChange, sendNew, TakenBack } from './projectRefusal';
+import { idOf, sameWords, sendChange, sendNew, TakenBack } from './projectRefusal';
 import { ask, myId, type CardLine, type HandoverState } from './projectWorkflow';
 
 export const DOINGS = ['working', 'needs_person', 'waiting', 'free'] as const;
@@ -40,7 +40,7 @@ export const offerNow = async (channelId: string, id: string) => {
 };
 export interface Offer { taskId: string; toUserId?: number; done: string; left: string }
 export const offerHolds = (row: Handover, offer: Offer): boolean =>
-	row.taskId === offer.taskId && row.toUserId === (offer.toUserId ?? null) && row.done === offer.done && row.left === offer.left;
+	sameWords([row.taskId, row.toUserId, row.done, row.left], [offer.taskId, offer.toUserId, offer.done, offer.left]);
 export const offerCard = (channelId: string, { operationId, ...offer }: Offer & { operationId: string }, correct = true): Promise<Handover> => sendNew(
 	correct,
 	() => ask<Handover>(channelId, 'handovers', { operationId, ...offer }),

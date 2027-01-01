@@ -2,6 +2,7 @@
  * Automations of a project: when something happens, one card is made. The server decides who may turn
  * one on and does the work; this holds the shapes, the requests, and the small sums a form needs.
  */
+import { plainUploadText } from '$lib/fileLinks/uploadLinks';
 import { ArrivedBefore, idOf, sameWords, sendChange, sendNew, WorkflowError } from './projectRefusal';
 import { cardNow } from './projectCardApi';
 import { ask } from './projectWorkflow';
@@ -25,11 +26,18 @@ export type RuleWords = { name: string; trigger: RuleTrigger; card: RuleCard };
 
 /** What the server takes: questions in a form and characters in one, and all answers together on one card. */
 export const MOST_QUESTIONS = 20, QUESTION_LENGTH = 200, ANSWERS_LENGTH = 32_000;
-/** How much the card made from these answers would hold, its own text included. */
-export const answersLength = (rule: Rule, answers: string[]): number => {
+/** These answers as the server puts them on a card. */
+const answersText = (rule: Rule, answers: string[]): string => {
 	const questions = rule.trigger.kind === 'form' ? rule.trigger.questions : [];
-	const given = answers.flatMap((answer, index) => (answer.trim() ? [`**${questions[index]?.label ?? ''}**\n${answer.trim()}`] : []));
-	return [...[rule.card.description, ...given].filter(Boolean).join('\n\n')].length;
+	return answers.flatMap((answer, index) => (answer.trim() ? [`**${questions[index]?.label ?? ''}**\n${answer.trim()}`] : [])).join('\n\n');
+};
+/** How much the card made from these answers would hold, its own text included. */
+export const answersLength = (rule: Rule, answers: string[]): number => [...[rule.card.description, answersText(rule, answers)].filter(Boolean).join('\n\n')].length;
+/** The card says these answers, and no others. It is made as the server makes it (project_rules.rs): a long text goes on in the notes. */
+export const answersHold = (rule: Rule, card: { description: string; notes: string }, answers: string[]): boolean => {
+	const first = answers.find((answer) => answer.trim())?.trim().split('\n')[0] ?? '';
+	const all = plainUploadText([rule.card.description.replaceAll('{title}', () => first), answersText(rule, answers)].filter(Boolean).join('\n\n'));
+	return all.startsWith(card.description) && all.slice(card.description.length).trimStart() === card.notes;
 };
 
 const at = (rule: Rule) => `automations/${encodeURIComponent(rule.ruleId)}`;

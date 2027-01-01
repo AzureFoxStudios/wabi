@@ -6,7 +6,7 @@
 import { idOf, sameWords } from './projectRefusal';
 import { cardChanged, cardHolds, cardNow } from './projectCardApi';
 import { reviewHolds, reviewNow, roundArrived, verdictArrived, type Review, type ReviewWork, type VerdictKind } from './projectReviews';
-import { answersRun, ruleChanged, ruleHolds, ruleNow, type Rule, type RuleWords } from './projectRules';
+import { answersHold, answersRun, ruleChanged, ruleHolds, ruleNow, type Rule, type RuleWords } from './projectRules';
 import { decisionHolds, decisionNow, myId, type Decision, type NewDecision } from './projectWorkflow';
 import { fetchWorkroom, offerHolds, offerNow, type Doing, type Handover, type Offer } from './projectWorkroom';
 import type { cardFields, ProjectCard } from './sharedCards';
@@ -25,7 +25,7 @@ export type Sent = { unsure?: boolean } & (
 	| { what: 'verdict'; id: string; round: number; before: number; verdict: VerdictKind; note: string }
 	| { what: 'rule'; words: RuleWords }
 	| { what: 'rule-change'; id: string; revision: number; words: RuleWords }
-	| { what: 'answers'; id: string; answers: string[] }
+	| { what: 'answers'; id: string; revision: number; answers: string[] }
 	| { what: 'offer'; offer: Offer }
 	| { what: 'state'; state: Doing; note: string; taskId?: string }
 );
@@ -56,18 +56,24 @@ export async function whatArrived(channelId: string, sent: Sent, operationId: st
 		case 'state': return when((await fetchWorkroom(channelId)).people.find((one) => one.userId === myId() && !one.byAi), (me) => sameWords([me.state, me.note, me.taskId], [sent.state, sent.note, sent.taskId]));
 	}
 	const there = await thereAs(channelId, sent, operationId);
-	// Only these words went out under this number. Whatever somebody has made of it since, they arrived. But
-	// nobody has touched revision 1: with other words in it, it is from another window.
-	if (!there || (!sent.unsure && (sent.what === 'answers' || (there as Partial<Review>).revision !== 1))) return there;
+	if (!there) return null;
+	if (sent.what === 'answers') return await theseArrived(channelId, there as Rule, operationId, sent) ? there : null;
+	// Only these words went out from here under this number. Whatever somebody has made of it since, they arrived.
+	// But nobody has touched revision 1: with other words in it, it is from another window.
+	const itself = sent.what !== 'decision' || (there as Decision).decisionId === idOf('decision', operationId);
+	if (!sent.unsure && !(itself && (there as Partial<Review>).revision === 1)) return there;
 	switch (sent.what) {
 		case 'card': return when(there as ProjectCard, (card) => cardHolds(card, sent.fields));
 		case 'decision': return when(there as Decision, (row) => decisionHolds(row, sent.words));
 		case 'review': return when(there as Review, (row) => reviewHolds(row, sent.work));
 		case 'rule': return when(there as Rule, (rule) => ruleHolds(rule, sent.words));
 		case 'offer': return when(there as Handover, (row) => offerHolds(row, sent.offer));
-		// The server tells only that some answers arrived.
-		case 'answers': return null;
 	}
+}
+/** The form tells only that some answers arrived. Which ones says the card they made, until somebody changes it or the form. */
+async function theseArrived(channelId: string, rule: Rule, operationId: string, { answers, revision, unsure }: Extract<Sent, { what: 'answers' }>): Promise<boolean> {
+	const id = answersRun(rule, operationId)?.taskId, card = id ? await cardNow(channelId, id) : undefined;
+	return card?.revision === 1 && rule.revision === revision ? answersHold(rule, card, answers) : !unsure;
 }
 /** A change to something that is there. Sent again it would be there twice: the server knows it by no number. */
 export const wouldDouble = (sent: Sent): boolean => sent.what === 'round' || sent.what === 'verdict' || sent.what === 'card-change' || sent.what === 'rule-change';

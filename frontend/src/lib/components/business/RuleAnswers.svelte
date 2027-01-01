@@ -28,7 +28,7 @@
 	const over = $derived(answersLength(rule, words.answers) - ANSWERS_LENGTH);
 	function send(): void {
 		const answers = [...words.answers];
-		onsend(() => draft.send({ what: 'answers', id: rule.ruleId, answers }, ({ operationId, unsure }) => fillIn(channelId, rule, operationId, answers, unsure)));
+		onsend(() => draft.send({ what: 'answers', id: rule.ruleId, revision: rule.revision, answers }, ({ operationId, unsure }) => fillIn(channelId, rule, operationId, answers, unsure)));
 	}
 	async function cancel(): Promise<void> {
 		if (!(await mayDiscard(draft.written))) return;

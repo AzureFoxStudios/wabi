@@ -75,6 +75,14 @@ export interface KeptWords<T> {
  */
 export interface By<R = unknown> { operationId: string; correct: boolean; unsure: boolean; onto: R | null }
 
+/** The numbers this window made. Under one of another window nothing new goes out: the two could say different things. */
+const made = new Set<string>();
+const newNumber = (): string => {
+	const number = crypto.randomUUID();
+	made.add(number);
+	return number;
+};
+
 /** The forms that are open right now, by room and place. */
 const open = new Map<string, Set<(saved: unknown) => void>>();
 const nameOf = (channelId: string, place: string): string => JSON.stringify([channelId, place]);
@@ -111,9 +119,8 @@ export function keepWords<T extends object>(channelId: string, place: string, wo
 	const owner = projectDrafts.open(channelId, captureGroupAccess(channelId), place);
 	const before = (owner.initial?.words ?? null) as T | null;
 	let sent = before ? owner.initial!.sent : null;
-	// Another window can have the same draft open. Under one number the thing saved last would pass for the
-	// other, so only a draft that went out keeps its number: that is how a lost answer is found.
-	let operationId = sent ? owner.initial!.operationId : crypto.randomUUID();
+	// Only a draft that went out keeps its number: that is how a lost answer is found.
+	let operationId = sent ? owner.initial!.operationId : newNumber();
 	/** The words that went out. Null: nobody here knows them, for others were typed since. */
 	let said = sent && !owner.initial!.since ? JSON.stringify(before) : null;
 	// What is typed over a draft from before can be something else altogether.
@@ -135,7 +142,7 @@ export function keepWords<T extends object>(channelId: string, place: string, wo
 	};
 	$effect(save);
 	$effect(() => deviceFull.subscribe(() => { kept = projectDrafts.keeps(channelId); }));
-	const anew = () => { operationId = crypto.randomUUID(); sent = null; said = null; correct = true; };
+	const anew = () => { operationId = newNumber(); sent = null; said = null; correct = true; };
 	const settle = (done = JSON.stringify(words())) => {
 		settled = done;
 		anew();
@@ -155,7 +162,7 @@ export function keepWords<T extends object>(channelId: string, place: string, wo
 		news();
 	});
 	async function send<R>(asked: Sent, run: (by: By<R>) => Promise<R>): Promise<R> {
-		const now = JSON.stringify(words());
+		const now = JSON.stringify(words()), looked = sent !== null;
 		if (sent && wouldDouble(sent)) {
 			const earlier = sent, found = await whatArrived(channelId, earlier, operationId);
 			if (found && sameSent(earlier, asked)) {
@@ -164,12 +171,16 @@ export function keepWords<T extends object>(channelId: string, place: string, wo
 			}
 			// It did arrive, and this is something else: that goes onto what the earlier one left.
 			if (found) { base = onlyMine(earlier, found) ? found : null; sent = null; said = null; }
-		} else if (sent && !correct && sent.what !== 'state' && !sameSent(sent, asked)) {
-			// Typed over a draft from before. Another window can have the same one, so these words get a number of their own.
-			const arrived = await thereAs(channelId, sent, operationId);
-			anew();
-			if (arrived) { save(); throw new ArrivedBefore(); }
+		} else if (sent && !correct && sent.what !== 'state' && !(sameSent(sent, asked) && (made.has(operationId) || sent.what === 'answers'))) {
+			// A draft from before, or from another window that may still be at it. What is there already the server
+			// gives again under the same number. Everything else gets a number of its own. The same answers keep theirs:
+			// the server compares them itself, and the page sees only the last few of a form.
+			const same = sameSent(sent, asked), there = await thereAs(channelId, sent, operationId);
+			if (!same || !there) anew();
+			if (!same && there) { save(); throw new ArrivedBefore(); }
 		}
+		// Meanwhile another form here may have taken the draft over. Then that one sends it.
+		if (looked && !owner.current()) throw new Error('This draft is open in another form now');
 		const onto = base ? sentOnto(asked, base) : null, number = operationId, earlier = { sent, said };
 		const next: Sent = { ...(onto ?? asked), unsure: !!earlier.sent && (!!earlier.sent.unsure || !sameSent(earlier.sent, asked)) };
 		sent = next;

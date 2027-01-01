@@ -49,10 +49,19 @@ test('a suggestion is not what somebody saved as agreed', async () => {
 });
 test('answers to a form: their card was made, unless nobody can say which answers made it', async () => {
 	there.automations = { automations: [{ ruleId: 'r', runs: [{ cause: `form:${id}`, outcome: 'made' }] }] };
-	expect(await whatArrived('room', { what: 'answers', id: 'r', answers: ['a'] }, number)).not.toBeNull();
-	expect(await whatArrived('room', { what: 'answers', id: 'r', answers: ['a'], unsure: true }, number)).toBeNull();
+	expect(await whatArrived('room', { what: 'answers', id: 'r', revision: 1, answers: ['a'] }, number)).not.toBeNull();
+	expect(await whatArrived('room', { what: 'answers', id: 'r', revision: 1, answers: ['a'], unsure: true }, number)).toBeNull();
+	// As long as nobody has touched the card, it says which ones.
+	const trigger = { kind: 'form', questions: [{ label: 'What?' }, { label: 'Who?' }, { label: 'When?' }] };
+	there.automations = { automations: [{ ruleId: 'r', revision: 1, trigger, card: { description: 'About {title}:' }, runs: [{ cause: `form:${id}`, outcome: 'made', taskId: 't' }] }] };
+	there.tasks = { tasks: [{ taskId: 't', revision: 1, description: 'About The tap:\n\n**What?**\nThe tap', notes: '**When?**\nToday' }] };
+	expect(await whatArrived('room', { what: 'answers', id: 'r', revision: 1, answers: ['The tap ', '', 'Today'], unsure: true }, number)).not.toBeNull();
+	// Somebody has changed the form since: then the card can't be compared with it.
+	expect(await whatArrived('room', { what: 'answers', id: 'r', revision: 2, answers: ['The sink', '', ''] }, number)).not.toBeNull();
+	expect(await whatArrived('room', { what: 'answers', id: 'r', revision: 2, answers: ['The tap', '', 'Today'], unsure: true }, number)).toBeNull();
+	for (const answers of [['The sink', '', 'Today'], ['tap', '', 'Today'], ['Thetap', '', 'Today'], ['The tap', 'Today', ''], ['', '', 'Today']]) expect(await whatArrived('room', { what: 'answers', id: 'r', revision: 1, answers }, number)).toBeNull();
 	there.automations = { automations: [{ ruleId: 'r', runs: [{ cause: `form:${id}`, outcome: 'too_many' }] }] };
-	expect(await whatArrived('room', { what: 'answers', id: 'r', answers: ['a'] }, number)).toBeNull();
+	expect(await whatArrived('room', { what: 'answers', id: 'r', revision: 1, answers: ['a'] }, number)).toBeNull();
 });
 test('without an answer nobody knows', async () => {
 	await expect(whatArrived('room', { what: 'card', fields: { title: 'x' } as never }, number)).rejects.toBeDefined();

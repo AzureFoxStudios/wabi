@@ -333,6 +333,22 @@ try {
 	await card.getByRole('button', { name: 'Save card' }).click();
 	await card.waitFor({ state: 'detached' });
 	await second.getByText('Not sent yet: Empty the gutter').waitFor({ state: 'detached' });
+	// The first window's try never arrives, and the second one sends that draft. What is written over it then is a card of its own.
+	await page.route('**/tasks', (route) => (route.request().method() === 'POST' ? route.abort('connectionreset') : route.continue()));
+	await newCard(page);
+	await card.locator('#card-title').fill('Prune the roses');
+	await card.getByRole('button', { name: 'Save card' }).click();
+	await card.getByText('The server didn’t answer', { exact: false }).waitFor();
+	await page.waitForTimeout(600);
+	await newCard(second);
+	assert.equal(await cardIn(second).locator('#card-title').inputValue(), 'Prune the roses');
+	await cardIn(second).getByRole('button', { name: 'Save card' }).click();
+	await cardIn(second).waitFor({ state: 'detached' });
+	await page.unroute('**/tasks');
+	await card.locator('#card-title').fill('Clean the oven');
+	await card.getByRole('button', { name: 'Save card' }).click();
+	await card.waitFor({ state: 'detached' });
+	assert.deepEqual((await list('tasks')).tasks.map((one) => one.title).filter((one) => /roses|oven/.test(one)).sort(), ['Clean the oven', 'Prune the roses']);
 	// The same, and the first window has no signal. Pressed again, corrected or reloaded it still is a card of its own.
 	for (const [theirs, mine, then] of [['Wax the skis', 'Fill the kettle', 'again'], ['Sweep the yard', 'Feed the cat', 'Feed the cats'], ['Mend the fence', 'Wash the car', 'reload']]) {
 		await newCard(page);
