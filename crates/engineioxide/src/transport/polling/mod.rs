@@ -1,11 +1,11 @@
 //! The polling transport module handles polling, post and init requests
 use std::sync::Arc;
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use futures_util::StreamExt;
 use http::{Request, Response, StatusCode};
 use http_body::Body;
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 
 use engineioxide_core::Sid;
 
@@ -17,6 +17,7 @@ use crate::{
     packet::{OpenPacket, Packet},
     service::{ProtocolVersion, TransportType},
     transport::polling::payload::Payload,
+    visitor::Queue,
     DisconnectReason,
 };
 
@@ -129,6 +130,15 @@ where
     Ok(http_response(StatusCode::OK, socket.queue.body(data), has_binary)?)
 }
 
+/// What a request brought counts until all of it was read.
+struct Arriving(Arc<Queue>);
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        self.0.remove(usize::MAX);
+    }
+}
+
 /// Handle http polling post request
 ///
 /// Split the body into packets and send them to the internal socket
@@ -150,10 +160,36 @@ where
         return Err(Error::TransportMismatch);
     }
 
+    // One at a time: a client waits for the answer before it sends again. Another one waits here
+    // with nothing of it read.
+    let _only = tokio::select! {
+        only = socket.sending.lock() => only,
+        _ = socket.over.cancelled() => return Err(Error::UnknownSessionID(sid)),
+    };
+    let arriving = Arriving(socket.arriving.clone());
+    let body = body.map(|body| {
+        body.map_frame(|frame| {
+            if let Some(data) = frame.data_ref() {
+                arriving.0.add(data.remaining());
+            }
+            frame
+        })
+    });
     let packets = payload::decoder(body, protocol, engine.config.max_payload);
     futures_util::pin_mut!(packets);
 
-    while let Some(packet) = packets.next().await {
+    loop {
+        let packet = tokio::select! {
+            biased;
+            _ = socket.arriving.over.cancelled() => {
+                socket.close(DisconnectReason::TransportError);
+                return Err(Error::PayloadTooLarge);
+            }
+            packet = packets.next() => packet,
+            // Nobody hears the rest.
+            _ = socket.over.cancelled() => return Err(Error::UnknownSessionID(sid)),
+        };
+        let Some(packet) = packet else { break };
         match packet {
             Ok(Packet::Close) => {
                 #[cfg(feature = "tracing")]
@@ -201,10 +237,17 @@ mod tests {
     use std::time::Duration;
 
     use engineioxide_core::Str;
-    use http_body_util::BodyExt;
+    use futures_util::stream::unfold;
+    use http_body::Frame;
+    use http_body_util::StreamBody;
+    use tokio::{sync::mpsc, time::sleep};
 
     use super::*;
-    use crate::{config::EngineIoConfig, socket::Socket};
+    use crate::{
+        config::EngineIoConfig,
+        socket::Socket,
+        visitor::{Account, Visitor},
+    };
 
     #[derive(Debug)]
     struct Handler;
@@ -242,5 +285,65 @@ mod tests {
         let answer = answer.expect("waits for good").unwrap().unwrap().into_body();
         assert_eq!(answer.collect().await.unwrap().to_bytes(), "1", "the goodbye");
         assert!(engine.get_socket(session.id).is_none() && session.is_closed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_request_at_a_time_sends_and_counts_until_it_is_read() {
+        let engine = Arc::new(EngineIo::new(Arc::new(Handler), EngineIoConfig::default()));
+        let version = ProtocolVersion::V4;
+        let account = Arc::new(Account::new(100, 1, |_| ()));
+        let connect = || {
+            let visitor = Visitor::default();
+            assert!(visitor.sign_in(&account, 9));
+            let mut opened = Request::new(()).into_parts().0;
+            opened.extensions.insert(visitor);
+            engine.create_session(
+                version,
+                TransportType::Polling,
+                opened,
+                #[cfg(feature = "v3")]
+                false,
+            )
+        };
+        // Its bytes come when they are sent here, and it ends when the sender goes.
+        let post = |sid| {
+            let (bytes, come) = mpsc::unbounded_channel::<Bytes>();
+            let come = unfold(come, |mut come| async move {
+                let bytes = come.recv().await?;
+                Some((Ok::<_, std::convert::Infallible>(Frame::data(bytes)), come))
+            });
+            let request = Request::new(StreamBody::new(Box::pin(come)));
+            let answer = post_req::<_, Full<Bytes>, _>(engine.clone(), version, sid, request);
+            (bytes, tokio::spawn(answer))
+        };
+        let text = |bytes| Bytes::from("4".repeat(bytes));
+        let second = Duration::from_secs(1);
+
+        let session = connect();
+        let (one, first) = post(session.id);
+        let (other, next) = post(session.id);
+        one.send(text(40)).unwrap();
+        other.send(text(50)).unwrap();
+        sleep(second).await;
+        assert_eq!(account.waiting(), 40, "the next one waits");
+        drop(one);
+        assert!(first.await.unwrap().is_ok());
+        sleep(second).await;
+        assert_eq!(account.waiting(), 50);
+        other.send(text(51)).unwrap();
+        assert!(next.await.unwrap().is_err(), "101 are too many");
+        assert!(engine.get_socket(session.id).is_none());
+        assert_eq!(account.waiting(), 0);
+
+        // When the session ends, so do they, whatever still comes.
+        let session = connect();
+        let (_one, first) = post(session.id);
+        let (_other, next) = post(session.id);
+        sleep(second).await;
+        engine.close_session(session.id, DisconnectReason::TransportClose);
+        for request in [first, next] {
+            let answer = tokio::time::timeout(second, request).await;
+            assert!(answer.expect("waits for good").unwrap().is_err());
+        }
     }
 }

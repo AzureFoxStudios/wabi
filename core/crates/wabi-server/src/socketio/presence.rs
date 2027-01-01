@@ -1070,6 +1070,9 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             return;
         }
     };
+    if is_live {
+        all = crate::latest_messages::newest_to_send(all, PAGE_BYTES);
+    }
     attach_reactions(&state, &socket, &mut all).await;
     answered(&socket, &all);
     let payload = json!({ "channelId": channel_id, "messages": all, "hasMore": has_more });
@@ -1099,6 +1102,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             .unwrap_or_default();
         drop(session);
         let Ok(msgs) = crate::message_content::views_since(&state.app, cutoff, &channel_id, msgs).await else { return; };
+        let msgs = crate::latest_messages::newest_to_send(msgs, PAGE_BYTES);
         answered(&socket, &msgs);
         let snap = json!({ "channelId": channel_id.clone(), "messages": msgs });
         let _ = socket.emit("live-buffer-snapshot", &snap);

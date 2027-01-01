@@ -227,6 +227,9 @@ where
     /// Held by the websocket that wants to become the transport.
     takes_over: Arc<Mutex<()>>,
 
+    /// Held by the polling request that sends something.
+    pub(crate) sending: Mutex<()>,
+
     /// Channel to send [`PacketBuf`] to the connection
     ///
     /// It is used and managed by the [`EngineIo`](crate::engine) struct depending on the transport type
@@ -248,7 +251,7 @@ where
     internal_tx: mpsc::Sender<PacketBuf>,
     /// How much waits in it.
     pub(crate) queue: Arc<Queue>,
-    /// What a websocket brought that is no whole message yet.
+    /// What came in and is no whole message yet.
     pub(crate) arriving: Arc<Queue>,
 
     /// Internal channel to receive Pong [`Packets`](Packet) (v4 protocol) or Ping (v3 protocol) in the heartbeat job
@@ -306,6 +309,7 @@ where
             transport: AtomicU8::new(transport as u8),
             upgrading: AtomicBool::new(false),
             takes_over: Arc::default(),
+            sending: Mutex::default(),
 
             internal_rx: Mutex::new(internal_rx),
             internal_tx,
@@ -664,6 +668,7 @@ where
             transport: AtomicU8::new(TransportType::Websocket as u8),
             upgrading: AtomicBool::new(false),
             takes_over: Arc::default(),
+            sending: Mutex::default(),
 
             internal_rx: Mutex::new(PeekableReceiver::new(internal_rx)),
             internal_tx,

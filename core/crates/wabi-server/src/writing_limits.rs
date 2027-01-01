@@ -332,6 +332,6 @@ mod tests {
         assert!(budget.take(2, BYTES_AN_HOUR, BYTES_AN_HOUR, start), "another account has its own");
         assert!(!budget.take(2, 1, BYTES_AN_HOUR, start));
         assert!(budget.take(1, BYTES_AN_HOUR, BYTES_AN_HOUR, start + HOUR));
-        assert_eq!(budget.0.lock().unwrap().len(), 1, "what is over is forgotten");
+        assert_eq!(budget.1.lock().unwrap().len(), 1, "what is over is forgotten");
     }
 }

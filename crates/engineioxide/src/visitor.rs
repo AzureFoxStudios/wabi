@@ -32,8 +32,8 @@ pub struct Account {
 }
 
 impl Account {
-    /// `most_waiting`: so many bytes may wait to be sent. The connection that gets above that ends,
-    /// and `full` is called with the `id`.
+    /// `most_waiting`: so many bytes may wait to be sent. The connection that gets above that ends
+    /// if more than a hundredth of it is its own, and `full` is called with the `id`.
     pub fn new(most_waiting: usize, id: i64, full: fn(i64)) -> Self {
         Self {
             connections: AtomicUsize::new(0),
@@ -140,7 +140,9 @@ impl Queue {
         if let Some((account, mine)) = &mut *counted {
             *mine += bytes;
             let all = account.waiting.fetch_add(bytes, Ordering::Relaxed) + bytes;
-            if all > account.most_waiting && !self.over.is_cancelled() {
+            // One that holds next to nothing goes on: it would end for what others let wait.
+            let much = account.most_waiting / 100;
+            if all > account.most_waiting && *mine > much && !self.over.is_cancelled() {
                 self.over.cancel();
                 (account.full)(account.id);
             }
@@ -278,6 +280,10 @@ mod tests {
         assert!(!queues[1].over.is_cancelled());
         queues[1].add(1);
         assert!(queues[1].over.is_cancelled() && !queues[0].over.is_cancelled());
+        let small = Queue::new(Some(visitors[0].clone()));
+        small.add(1);
+        assert!(!small.over.is_cancelled(), "it holds next to nothing");
+        drop(small);
         queues[0].remove(1_000);
         assert_eq!(account.waiting(), 41);
         // Also when the visitor is gone before what waited.

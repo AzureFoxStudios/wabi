@@ -6,6 +6,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use bytes::Bytes;
 use futures_util::{
     stream::{SplitSink, SplitStream},
     SinkExt, StreamExt, TryStreamExt,
@@ -17,8 +18,15 @@ use tokio::{
 };
 use tokio_tungstenite::{
     tungstenite::{
+        self,
         handshake::derive_accept_key,
-        protocol::{Role, WebSocketConfig},
+        protocol::{
+            frame::{
+                coding::{Data, OpCode},
+                Frame,
+            },
+            Role, WebSocketConfig,
+        },
         Message,
     },
     WebSocketStream,
@@ -42,6 +50,30 @@ use crate::{
 
 /// How long a websocket may stay open after its session has ended.
 const WS_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The websocket library keeps the room that the longest frame took, so a long message goes out
+/// in several. Whoever reads it gets one message.
+const FRAME_BYTES: usize = 64 * 1024;
+
+async fn feed<S>(
+    tx: &mut SplitSink<WebSocketStream<S>, Message>,
+    mut kind: Data,
+    mut message: Bytes,
+) -> Result<(), tungstenite::Error>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    loop {
+        let piece = message.split_to(FRAME_BYTES.min(message.len()));
+        let last = message.is_empty();
+        tx.feed(Message::Frame(Frame::message(piece, OpCode::Data(kind), last)))
+            .await?;
+        if last {
+            return Ok(());
+        }
+        kind = Data::Continue;
+    }
+}
 
 /// Create a response for websocket upgrade
 fn ws_response<B>(ws_key: &HeaderValue) -> Result<Response<ResponseBody<B>>, http::Error> {
@@ -288,9 +320,9 @@ where
                             let mut buff = Vec::with_capacity(bin.len() + 1);
                             buff.push(0x04);
                             buff.extend(bin);
-                            tx.feed(Message::Binary(buff.into())).await
+                            feed(&mut tx, Data::Binary, buff.into()).await
                         } else {
-                            tx.feed(Message::Binary(bin)).await
+                            feed(&mut tx, Data::Binary, bin).await
                         }
                     }
                     Packet::Close => {
@@ -304,7 +336,7 @@ where
                     Packet::Noop => Ok(()),
                     _ => {
                         let packet: String = $item.try_into().unwrap();
-                        tx.feed(Message::Text(packet.into())).await
+                        feed(&mut tx, Data::Text, packet.into()).await
                     }
                 };
                 if let Err(_e) = res {
@@ -439,7 +471,6 @@ mod tests {
         Mutex,
     };
 
-    use bytes::Bytes;
     use engineioxide_core::Str;
     use tokio::{
         io::{duplex, AsyncReadExt, AsyncWriteExt, DuplexStream},
@@ -545,6 +576,37 @@ mod tests {
         let last = heard.windows(11).any(|part| part == b"4last words");
         assert!(last, "what was said last still arrives");
         assert_eq!(heard[heard.len() - 2..], [0x88, 0], "and the goodbye");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_long_message_goes_out_in_pieces() {
+        async fn frame(client: &mut DuplexStream) -> (u8, Vec<u8>) {
+            let kind = client.read_u8().await.unwrap();
+            let len = match client.read_u8().await.unwrap() {
+                126 => client.read_u16().await.unwrap() as usize,
+                127 => client.read_u64().await.unwrap() as usize,
+                short => short as usize,
+            };
+            let mut bytes = vec![0; len];
+            client.read_exact(&mut bytes).await.unwrap();
+            (kind, bytes)
+        }
+        let engine = engine();
+        let (mut client, _running) = connect(&engine, None, 4096);
+        assert_eq!(frame(&mut client).await.0, 0x80 | TEXT, "the hello");
+        let text = "ภ".repeat(50_000);
+        for said in [text.as_str(), "short"] {
+            socket(&engine).emit(said.to_owned()).unwrap();
+        }
+        let mut pieces = vec![];
+        for _ in 0..4 {
+            pieces.push(frame(&mut client).await);
+        }
+        let heads: Vec<_> = pieces.iter().map(|(kind, bytes)| (*kind, bytes.len())).collect();
+        let rest = 1 + text.len() - 2 * FRAME_BYTES;
+        assert_eq!(heads, [(TEXT, FRAME_BYTES), (0, FRAME_BYTES), (0x80, rest), (0x80 | TEXT, 6)]);
+        let whole: Vec<u8> = pieces.into_iter().take(3).flat_map(|(_, bytes)| bytes).collect();
+        assert_eq!(whole, format!("4{text}").into_bytes());
     }
 
     #[tokio::test(start_paused = true)]

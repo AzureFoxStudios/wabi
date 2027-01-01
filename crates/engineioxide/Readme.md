@@ -7,7 +7,7 @@ and change how a connection is set up, so taking them is a step of its own. When
 
 | What | Since when upstream |
 |---|---|
-| The size of a websocket message and of a frame has a limit (`ws_max_message_size`, 8 MiB) | 0.17.7 |
+| The size of a websocket message and of a frame has a limit (`ws_max_message_size`, 3 MB) | 0.17.7 |
 | Memory for a message grows with what has arrived, not with what was announced (`tokio-tungstenite` 0.29) | 0.17 |
 | When a session ends, its websocket ends too, 10 seconds later at most | 0.17.2, 0.18 |
 | The change from polling to a websocket has a time limit, as long as a client waits for a ping (45 seconds, upstream takes 10), so that a weak line gets its time. When it breaks before the client has stopped polling, the session goes on over polling, heartbeat included. When the websocket only falls silent, or the client had already stopped, the client misses a ping and connects anew, as before | 0.17.4, 0.18 |
@@ -17,6 +17,8 @@ and change how a connection is set up, so taking them is a step of its own. When
 | A session that has ended takes nothing in and gives nothing out, and leaves neither a polling request nor the server's shutdown waiting | only here |
 | Only one websocket at a time may take over a session | only here, the JavaScript server does it too |
 | A websocket takes in 100 kB before somebody signs in on it. An account has so many connections, and so many bytes may wait on them, both ways and until they are sent (`visitor.rs`, the numbers are in `live_accounts.rs` of `wabi-server`) | only here |
+| One polling request at a time sends something; the next one waits, and when the session ends, both end. What they bring counts like the rest | only here, the JavaScript server refuses the second one |
+| A long message goes out in frames of 64 KiB, because the websocket library keeps the room of the longest | only here |
 | A polling request at the end of an upgrade can't stop the websocket's writer | 0.17.9 |
 | A packet that begins with a letter of several bytes is refused, without a panic | 0.17.9 |
 

@@ -80,10 +80,45 @@ fn keep_newest(messages: &mut Vec<Value>, most: usize) -> usize {
     bytes
 }
 
+/// The newest of these that take no more than `most` bytes when they are sent, but at least one.
+pub(crate) fn newest_to_send(mut messages: Vec<Value>, most: usize) -> Vec<Value> {
+    /// Counts what would be written.
+    struct Sent(usize);
+    impl std::io::Write for Sent {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut sent = Sent(0);
+    let mut kept = 0;
+    for message in messages.iter().rev() {
+        if serde_json::to_writer(&mut sent, message).is_err() || (sent.0 > most && kept > 0) {
+            break;
+        }
+        kept += 1;
+    }
+    messages.drain(..messages.len() - kept);
+    messages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_newest_are_sent_and_counted_as_they_go_out() {
+        let messages: Vec<_> = (0..10).map(|n| json!({ "id": n, "text": "\u{1}".repeat(100) })).collect();
+        let ids = |most| newest_to_send(messages.clone(), most).iter().map(|message| message["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids(2_000), [7, 8, 9], "one is written as 600 and a little more");
+        assert_eq!(ids(1), [9]);
+        assert_eq!(ids(1_000_000).len(), 10);
+        assert!(newest_to_send(vec![], 1).is_empty());
+    }
 
     fn add(held: &LatestBytes, rooms: &mut Rooms, room: &str, n: usize) {
         let message = json!({ "id": n, "text": "a".repeat(1_000) });

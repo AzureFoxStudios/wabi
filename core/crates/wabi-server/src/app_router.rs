@@ -1430,9 +1430,10 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(build_cors_layer())
         .layer(axum::middleware::from_fn(build_files_are_the_same_for_all))
-        // Compress JS/CSS/JSON/SVG responses (br preferred, gzip fallback).
-        // The SPA bundle ships multi-MB chunks; this cuts them ~4-5x on the wire.
-        .layer(CompressionLayer::new())
+        // Answers and files are packed while they go out. With gzip: Brotli makes them hardly
+        // smaller at this speed and holds several MB for each until the last byte is taken. The
+        // build's own files are there in Brotli already (`embedded_immutable_asset`).
+        .layer(CompressionLayer::new().no_br())
         .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)

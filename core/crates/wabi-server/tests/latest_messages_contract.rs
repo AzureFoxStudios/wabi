@@ -158,3 +158,29 @@ async fn messages_and_changes_to_them_have_an_hour_of_their_own() {
     assert_eq!(anna.ask("edit-message", edit, &answers).await.0, "message-edited");
     assert_eq!(s.call("POST", "/messages", s.anna, web).await.0, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_live_room_opens_with_its_newest_messages() {
+    let s = Server::start().await;
+    let hall = hall(&s).await;
+    s.state.channel_auto_delete_label.write().await.insert(hall.clone(), "live".into());
+    let mut anna = s.socket(s.anna).await;
+    let mut last = Value::Null;
+    for _ in 0..30 {
+        // Written as six bytes each.
+        last = send(&mut anna, &hall, json!({"text": "\u{1}".repeat(20_000)})).await.1["messageId"].clone();
+    }
+    assert_eq!(kept(&s, &hall).await.len(), 30);
+    let mut ben = s.socket(s.ben).await;
+    for (event, data, answer) in [
+        ("join-channel", json!(hall), "channel-messages"),
+        ("join-channel", json!(hall), "live-buffer-snapshot"),
+        ("sync-newer", json!({"channelId": hall}), "sync-newer-result"),
+    ] {
+        let (_, opened) = ben.ask(event, data, &[answer]).await;
+        let messages = opened["messages"].as_array().unwrap();
+        assert!((10..20).contains(&messages.len()), "{answer}: {}", messages.len());
+        assert!(opened.to_string().len() < 2_200_000);
+        assert_eq!(messages.last().unwrap()["id"], last);
+    }
+}

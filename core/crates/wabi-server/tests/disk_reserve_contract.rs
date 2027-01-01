@@ -54,8 +54,10 @@ async fn files_leave_room_on_the_disk() {
     assert_eq!(refusal(begin(&s, 4, Some(&begun["uploadId"])).await), full);
     assert_eq!(refusal(raw("POST", "/blobs/upload", "text/plain", "bytes".into()).await), full);
     assert_eq!(refusal(raw("POST", "/upload-profile-media", form, picture.into()).await), full);
-    // Settings are stored whole with every change.
-    assert_eq!(refusal(s.call("PUT", "/user/layout", s.anna, json!({"layoutJson": "{\"railSide\":\"left\"}"})).await), full);
+    // Settings are stored whole with every change. Usual ones are small, like a message.
+    let large = json!({"themes": "a".repeat(140_000)}).to_string();
+    assert_eq!(refusal(s.call("PUT", "/user/layout", s.anna, json!({"layoutJson": large})).await), full);
+    assert_eq!(s.call("PUT", "/user/layout", s.anna, json!({"layoutJson": "{\"railSide\":\"left\"}"})).await.0, StatusCode::OK);
     // People write on.
     let hall = s.state.wdb.create_channel("hall", ChannelKind::Text, s.owner, false).await.unwrap();
     s.state.wdb.add_channel_member(&hall, s.anna, MemberRole::Member).await.unwrap();
