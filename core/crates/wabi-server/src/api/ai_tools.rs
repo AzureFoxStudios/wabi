@@ -18,6 +18,7 @@ use crate::{
 use axum::{extract::{Path, Query, State}, Extension, Json};
 use serde_json::{json, Value};
 use std::sync::Arc;
+use wabidb::engine::wabi_store::WabiStore;
 
 const TOOLS: &str = include_str!("../../assets/ai_connect/tools.json");
 const INSTRUCTIONS: &str = include_str!("../../assets/ai_connect/instructions.txt");

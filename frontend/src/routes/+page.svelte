@@ -47,6 +47,7 @@
 	import { startUiSize } from '$lib/uiSize';
 	import { initializeAnimationPassSettings } from '$lib/animationPass';
 	import { refreshCommunityRoster } from '$lib/communityRoster';
+	import { coverAll } from '$lib/spoilers';
 	import { startupMark, startupMeasure, startupScheduleReport } from '$lib/startupProfiler';
 	import { _, currentLocale, loadAllMessages } from '$lib/i18n';
 	import { brandName } from '$lib/branding';
@@ -600,6 +601,7 @@
 	/** Back to the sign-in page. The caller has dealt with what is stored. */
 	function leaveApp() {
 		disconnect();
+		coverAll();
 		syncFollowNotificationPoller(false);
 		void stopDesktopHelperService(true);
 		loggedIn = false;

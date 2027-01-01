@@ -146,10 +146,9 @@ try {
     await close();
     assert.equal(await card.getAttribute('aria-label'), 'Spoiler. Click to show it');
     assert.doesNotMatch(await tile.evaluate(node => node.outerHTML.replace(/src="[^"]*"/g, '')), /study-3/);
-    const blurred = () => card.locator('img').evaluate(image => getComputedStyle(image).filter);
-    assert.match(await blurred(), /blur\((2\d|[3-9]\d)/); await shot('12-spoiler-grid');
+    assert.equal(await card.locator('img').count(), 0, 'the picture is not there before a press'); await shot('12-spoiler-grid');
     await card.click();
-    assert.equal(await blurred(), 'none'); assert.equal(await viewer.count(), 0, 'the first press only shows it');
+    await card.locator('img').waitFor(); assert.equal(await viewer.count(), 0, 'the first press only shows it');
     await card.click(); await viewer.locator('.lightbox-feedback-input').waitFor(); await more.click();
     // The answer first: right after the click the stand-in may not have been asked yet.
     await Promise.all([page.waitForResponse(answer => answer.url().endsWith('/spoiler')), page.getByRole('menuitem', { name: 'Remove spoiler', exact: true }).click()]);

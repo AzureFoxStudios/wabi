@@ -45,6 +45,10 @@ async function open(name, viewport = { width: 1280, height: 860 }) {
 	await tab.locator('input[autocomplete="username"]').first().fill(name);
 	await tab.locator('input[type="password"]').first().fill(password);
 	await tab.keyboard.press('Enter');
+	await enterProject(tab);
+	return tab;
+}
+async function enterProject(tab) {
 	await waitForAppShell(tab);
 	const tabs = tab.locator('.project-tabs');
 	for (let tries = 0; tries < 6 && !(await tabs.isVisible()); tries++) {
@@ -54,7 +58,6 @@ async function open(name, viewport = { width: 1280, height: 860 }) {
 		await tabs.waitFor({ timeout: 3000 }).catch(() => {});
 	}
 	await tabs.waitFor();
-	return tab;
 }
 import { view } from './project-view.mjs';
 const fits = async (tab, what) => {
@@ -109,6 +112,30 @@ try {
 	await fits(phone, '.search');
 	await phone.screenshot({ path: `${shots}/2-phone.png` });
 	ok('somebody else finds nothing of a room that is closed to them, also on a phone');
+
+	// Somebody who hides everything on this device: what was said and the files wait under their cover here too.
+	const { album } = await api('/api/albums', owner, { scopeType: 'channel', scopeId: room, name: 'Tiles' });
+	await api(`/api/albums/${album.id}/items`, owner, { attachmentUrl: '/uploads/made-up-tile.png', attachmentName: 'sage green tile.png', attachmentMime: 'image/png' });
+	const asked = [];
+	phone.on('request', (request) => { if (request.url().includes('/uploads/made-up-tile')) asked.push(request.url()); });
+	const files = phone.locator('.search');
+	const again = async (words) => { await files.getByLabel('Search this project').fill(words); await phone.keyboard.press('Enter'); };
+	await phone.evaluate(() => {
+		const kept = JSON.parse(localStorage.getItem('wabi.displayEnhancements.settings') ?? '{}');
+		localStorage.setItem('wabi.displayEnhancements.settings', JSON.stringify({ ...kept, spoilerAllMessagesEnabled: true }));
+	});
+	await phone.reload();
+	await enterProject(phone);
+	await phone.getByRole('button', { name: 'Search project', exact: true }).click();
+	await again('sage green tile');
+	await files.getByText('Found: 1').waitFor();
+	await files.locator('li').getByText('spoiler', { exact: false }).waitFor();
+	assert.equal(await files.locator('li').getByText('tile').count(), 0);
+	await phone.waitForTimeout(600);
+	assert.deepEqual(asked, []);
+	assert.equal(await files.locator('li img').count(), 0);
+	await phone.screenshot({ path: `${shots}/3-hidden.png` });
+	ok('a file that is covered here is found without its name, and nothing of it is fetched');
 
 	assert.deepEqual(errors, []);
 	console.log(`${passed.length} checks passed; pictures in ${shots}`);
