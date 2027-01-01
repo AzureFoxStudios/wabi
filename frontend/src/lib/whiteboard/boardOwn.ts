@@ -79,8 +79,8 @@ export const wouldLose = (own: OwnChanges, board: SharedBoard): boolean =>
 /**
  * `board` is as the server has it, with this person's changes on it, and `changed` is what differs. How others can have
  * seen a thing is kept until a save is confirmed. So is what they saw differently and was changed back here: they can
- * still have it on screen, and would save it like that. `live`: somebody can also have missed that what this person drew
- * was erased again, so that is said as well.
+ * still have it on screen, and would save it like that. `live`, or when it was sent before: somebody can also have missed
+ * that what this person drew was erased again.
  */
 export function stillTold(own: OwnChanges, mine: SharedBoard, board: SharedBoard, changed: OwnChanges, live = false): OwnChanges {
 	const next = new Map(changed);
@@ -88,7 +88,7 @@ export function stillTold(own: OwnChanges, mine: SharedBoard, board: SharedBoard
 		const now = thing(board, key), known = next.get(key);
 		if (known) next.set(key, { ...known, told });
 		else if (told?.some(({ is }) => !alike(is, now)) && !thing(mine, key) === !now) next.set(key, { was: now, at, told });
-		else if (live && !was && !now && !thing(mine, key)) next.set(key, { was, at, told });
+		else if ((live || told?.length) && !was && !now && !thing(mine, key)) next.set(key, { was, at, told });
 	}
 	return next;
 }
