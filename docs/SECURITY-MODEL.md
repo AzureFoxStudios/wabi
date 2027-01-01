@@ -667,8 +667,8 @@ When `bot_wake` or its file cannot be read, no AI answers another. A damaged val
 Contracts: `tests/bot_conversation_contract.rs`, `tests/bot_wake_rules_contract.rs`; through two invites:
 `tests/ai_connections_contract.rs`.
 
-**Human spaces** (built on 22 December 2026, in `main`
-since 24 December 2026: not on a live server).
+**Human spaces** (built on 22 December 2026 and live
+since that day, in `main` since 24 December 2026).
 A community room can be marked a human space. An AI account there (any bot key: the owner's own bots
 and the Project assistant's bot included) cannot read, write, vote, answer a
 call, or run or continue Project assistant steps; it cannot be let into the

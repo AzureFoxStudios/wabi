@@ -34,15 +34,15 @@ On a phone it runs in the browser:
 
 **Got an invitation from a friend?** Open the link in your browser, that's all. Or get the app, press **I have an invitation** and paste the link.
 
-**[Download the current build](https://github.com/AzureFoxStudios/wabi/releases/tag/dev)** and pick the file for your computer. The version number in the names changes all the time, so go by the ending:
+Pick the file for your computer. All of them, with their dates, are on the [download page](https://github.com/AzureFoxStudios/wabi/releases/tag/dev).
 
-| You have | Take the file that ends in | How well it's tried |
+| You have | Take | How well it's tried |
 |---|---|---|
-| Windows | `_x64-setup.exe` | Tested on Windows 11, by one person so far. It isn't signed, so Windows may warn you: press **More info**, then **Run anyway**. |
-| Debian, Ubuntu, Mint | `.deb` | Best tried of all of them. You can't record voice messages in it (a browser can), and on Mint it can't share your screen. |
-| Fedora and relatives | `.rpm` | Same app as the `.deb`, tried less. On Bazzite or a Steam Deck the browser is easier. |
-| Mac | `.app.tar.gz` | Can be older than the others, and nobody has tried it. |
-| Android | `.apk` | A test build. The browser is the better choice for now. |
+| Windows | [`Wabi-windows-setup.exe`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-windows-setup.exe) | Tested on Windows 11, by one person so far. It isn't signed, so Windows may warn you: press **More info**, then **Run anyway**. |
+| Debian, Ubuntu, Mint | [`Wabi-linux.deb`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-linux.deb) | Best tried of all of them. You can't record calls or voice messages in it (a browser can), and on Mint it can't share your screen. |
+| Fedora and relatives | [`Wabi-linux.rpm`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-linux.rpm) | Same app as the `.deb`, but nobody has told us yet how this file does. On Bazzite or a Steam Deck the browser is easier. |
+| Mac | `Wabi.app.tar.gz`, on the download page | Can be older than the others, and nobody has tried it. |
+| Android | [`Wabi-android-arm64-debug.apk`](https://github.com/AzureFoxStudios/wabi/releases/download/dev/Wabi-android-arm64-debug.apk) | A test build. To install a newer one you have to remove the old one first, and that deletes what is only on the phone, the keys of encrypted chats too. The browser is the better choice for now. |
 | iPhone, iPad | no file | Open your group's address in Safari and add it to the home screen. |
 
 **Leave the `.AppImage` alone for now:** it has no microphone and no sound, and it crashes when a video plays.
@@ -79,7 +79,7 @@ cd wabi
 docker compose up -d --build
 ```
 
-The first build takes ten minutes or more. Then open **http://localhost:3001** and make your account. **The first account owns the server**, so do it right away. The same screens ask who may join. If you leave that open, anybody who can reach the address can sign up. You can change it later in **Settings › Admin › Who can join**.
+The first build takes ten minutes or more. Then open **http://localhost:3001** and make your account. **The first account owns the server**, so do it right away. The same screens ask who may join. If you leave that open, anybody who can reach the address can sign up. You can change it later in **Settings › Admin › Who can join**. The rest of the set-up waits in Admin until you want it.
 
 **On a rented server,** a stranger could get there before you. So before you start it, write this line into a file called `.env` in the `wabi` folder:
 
@@ -110,7 +110,7 @@ Without Docker, or from source: [Install](docs/deployment/INSTALL.md).
 | | |
 |---|---|
 | Rooms, private chats, groups, roles, forum, wiki, gallery | Works |
-| Project boards, whiteboards, notes, reader, 3D viewer, maps | Works. The whiteboard is still getting a lot of repairs |
+| Project boards, whiteboards, notes, reader, 3D viewer, maps | Works. Nobody has tried the whiteboard with a real pen yet |
 | Calls, camera, screen sharing | Works. On a weak line, calls over the server drop the picture before the voice. A direct call between two people doesn't do that yet, so switch the cameras off there. Big calls still need work |
 | Encryption of private chats | Experimental, [see below](#who-can-read-what) |
 | Documents, spreadsheets, presentations | Preview. Keep a copy of anything you can't lose |

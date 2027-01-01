@@ -2,6 +2,8 @@
 
 Read this before making non-trivial changes. The canonical product maturity boundary is `docs/PROJECT_STATUS.md`; the deeper code mental model is `docs/architecture/overview.md`. What Wabi is for, and the three questions to ask of any change, are in `docs/VISION.md`.
 
+For design intent and proposed AI participation rules, read [docs/DESIGN_DIRECTION.md](docs/DESIGN_DIRECTION.md). Check implementation and deployment separately.
+
 ## What Wabi is
 
 Wabi is a FOSS, self-hosted **communication and collaborative-workspace app for small communities**. The normal deployment is one Rust **Authority** server with an embedded SvelteKit frontend and embedded event-sourced **WabiDB** storage engine.
