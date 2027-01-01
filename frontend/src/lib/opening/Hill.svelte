@@ -154,9 +154,14 @@
 		}
 	}
 	@media (min-width: 1180px) {
+		/* To the right of the words, and no end of the drawing is ever inside the window. */
+		.hill {
+			--wide: 2400px;
+			--mid: min(64%, max(0.54 * var(--wide), 54%));
+		}
 		.art {
-			left: 64%;
-			width: 2400px;
+			left: var(--mid);
+			width: max(var(--wide), 100% + 20px);
 		}
 		.art svg :global(.op-star) {
 			display: inline;
@@ -168,17 +173,21 @@
 			width: 144px;
 			height: 144px;
 		}
+		/* Over the dip in the hill, which lies to the right of the houses. */
 		.known .moon {
 			top: 84px;
-			left: min(64% + 200px, 100% - 170px);
+			left: min(var(--mid) + 308px, 100% - 170px);
 			width: 84px;
 			height: 84px;
 		}
 	}
 	/* A laptop with little height. */
 	@media (min-width: 1180px) and (max-height: 800px) {
-		.art {
-			width: 1700px;
+		.hill {
+			--wide: 1700px;
+		}
+		.art svg :global(.op-star) {
+			display: none;
 		}
 		.moon {
 			top: 104px;
@@ -188,20 +197,36 @@
 			height: 100px;
 		}
 		.known .moon {
-			top: 52px;
+			top: 60px;
 			right: auto;
-			left: min(64% + 120px, 100% - 370px);
+			left: calc(var(--mid) + 206px);
 		}
 		.p2 span {
 			transform: translateX(calc(-50% + 20px));
 		}
 	}
-	@media (min-width: 1900px) {
+	/* A tablet that lies on its side, and half a window. */
+	@media (min-width: 760px) and (max-width: 1179px) and (max-height: 800px) {
 		.art {
-			width: 3000px;
+			left: 64%;
+			width: 1600px;
 		}
 		.moon {
-			left: calc(64% + 362px);
+			top: 74px;
+			right: var(--pad);
+			width: 78px;
+			height: 78px;
+		}
+		.p2 span {
+			transform: translateX(calc(-50% + 20px));
+		}
+	}
+	@media (min-width: 1900px) and (min-height: 801px) {
+		.hill:not(.known) {
+			--wide: 3000px;
+		}
+		.moon {
+			left: calc(var(--mid) + 362px);
 			width: 170px;
 			height: 170px;
 		}
@@ -216,11 +241,11 @@
 	@media (max-height: 520px) and (max-width: 1179px) {
 		.hill:not(.known) .art {
 			left: 68%;
-			width: max(1080px, 128vw);
+			width: max(900px, 128vw);
 		}
 		.known .art {
-			left: 54.1667%;
-			width: 100vw;
+			left: 54%;
+			width: calc(100% + 20px);
 		}
 		.moon,
 		.home,

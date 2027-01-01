@@ -3,6 +3,7 @@
 // - "/" is the opening page and names no server; "/test" is the community, with its name on the tab;
 // - what it tells below the way in: down to "a place of your own" and back up without leaving "/", every picture
 //   is there, it holds still when told to, speaks another language, and a look tried on stays on this page;
+// - from a small phone to a very wide screen: the field is on the first screen, no words lie on the moon or a house;
 // - an address, a wrong address, this very address and the last word of a place here;
 // - somebody who was there before finds the place in the list, and one press leads back in;
 // - an old link to a message and an invitation from before still open the community, which then shows its address;
@@ -113,6 +114,26 @@ try {
 		await atPlace(page);
 		await signIn(page).waitFor();
 		assert.equal(await ground(), before, 'the community keeps its look');
+		await context.close();
+	}
+	{
+		const { context, page } = await device();
+		await page.goto(origin);
+		await heading(page).waitFor();
+		await page.evaluate(() => document.fonts.ready);
+		for (const [width, height] of [[340, 640], [390, 844], [844, 390], [640, 360], [760, 600], [820, 1180], [1024, 600], [1133, 670], [1180, 746], [1366, 625], [1440, 900], [1536, 730], [1920, 950], [2560, 1300], [3440, 1300]]) {
+			await page.setViewportSize({ width, height });
+			assert.deepEqual(await page.evaluate(() => {
+				const wrong = [], box = (node) => node.getBoundingClientRect(), edge = document.documentElement.clientWidth;
+				const words = [...document.querySelectorAll('.say h1, .say p')].flatMap((node) => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()]; });
+				const scenery = [...document.querySelectorAll('#op-ring, .hill .art svg > g:has(.op-roof)')].map(box).filter(({ width }) => width);
+				if (words.some((line) => scenery.some((one) => line.left < one.right && line.right > one.left && line.top < one.bottom && line.bottom > one.top))) wrong.push('words lie on the moon or on a house');
+				for (const drawing of ['.hill .art', '.land']) if (box(document.querySelector(drawing)).left > 0 || box(document.querySelector(drawing)).right < edge) wrong.push(`${drawing} ends inside the window`);
+				for (const [hill, sky] of [['.hill .op-a', '.scene'], ['.land .op-a', '.land']]) if (box(document.querySelector(hill)).top < box(document.querySelector(sky)).top) wrong.push(`the top of ${hill} is cut off`);
+				if (innerHeight > 380 && box(document.querySelector('#address')).bottom > innerHeight) wrong.push('the field is below the first screen');
+				return wrong;
+			}), [], `${width} x ${height}`);
+		}
 		await context.close();
 	}
 	{

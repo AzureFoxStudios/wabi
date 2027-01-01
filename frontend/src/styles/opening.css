@@ -106,10 +106,12 @@ path.op-star { stroke: var(--star); stroke-width: 4; }
 	overflow-x: clip;
 	font: 400 calc(16px * var(--w-fs)) / var(--open) var(--w-sans);
 }
-/* A look with letters of its own for titles has wide ones: the first words still fit beside the moon. */
-@media (max-width: 759px) {
-	:root[style*='--w-serif'] .opening { --h1: clamp(32px, 9.4vw, 44px); }
-}
+/* Some looks have title letters that run wider or narrower than Wabi's own: the headline still breaks at the
+   same words and ends beside the moon. Thai has letters of its own in most of them. */
+:root:not([data-script='thai'])[data-char='riso'] .opening { --fit: 0.86; }
+:root:not([data-script='thai'])[data-char='spire'] .opening { --fit: 0.9; }
+:root:not([data-script='thai'])[data-char='ember'] .opening { --fit: 1.1; }
+:root:not([data-script='thai']):is([data-char='grunge'], [data-char='storm'], [data-char='nganwat']) .opening { --fit: 1.2; }
 /* Thai has marks above and below its letters. */
 :root[data-script='thai'] .opening {
 	--tight: 1.4;
@@ -128,7 +130,7 @@ path.op-star { stroke: var(--star); stroke-width: 4; }
 	text-wrap: balance;
 }
 .opening h1 {
-	font-size: calc(var(--h1) * var(--w-fs));
+	font-size: calc(var(--h1) * var(--fit, 1) * var(--w-fs));
 	line-height: var(--tight);
 	letter-spacing: -0.01em;
 }

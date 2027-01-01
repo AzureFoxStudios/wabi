@@ -42,7 +42,7 @@
 				<div class="buttons">
 					{#each DOWNLOADS as { name, file, for: whose } (file)}<a class="w-btn" class:w-btn--primary={whose === system} href="{FILES}/{file}">{$_(name)}</a>{/each}
 				</div>
-				<p class="small">{$_('opening_story.windows_warns')} <a class="word" href="{REPOSITORY}#get-the-app">{$_('opening_story.how_tried')}</a></p>
+				<p class="small pair"><span>{$_('opening_story.windows_warns')}</span> <a class="word" href="{REPOSITORY}#get-the-app">{$_('opening_story.how_tried')}</a></p>
 			</div>
 			<div class="read">
 				<h3>{$_('opening_story.far_title')}</h3>
@@ -137,6 +137,12 @@
 	.ways .small {
 		font-size: calc(15px * var(--w-fs));
 	}
+	.pair {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		column-gap: 0.5em;
+	}
 	.buttons {
 		display: flex;
 		flex-wrap: wrap;
@@ -167,14 +173,15 @@
 		.dawn {
 			--sun: 150px;
 			--x: 9%;
-			--y: 196px;
+			--y: clamp(196px, 12.5vw, max(240px, 9.4vw));
 			min-height: 560px;
 			/* The last line stays above the hill, which is higher on a wider page. */
 			padding: 112px 0 max(262px, 16vw);
 		}
+		/* In a very wide window it grows, so that it never ends inside it. */
 		.land {
-			width: calc(100% + 25vw);
-			height: 400px;
+			width: max(100%, min(125vw, 2400px));
+			height: max(400px, 16vw);
 		}
 		.ways {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -191,17 +198,21 @@
 	@media (min-width: 760px) and (max-height: 800px) {
 		.dawn {
 			--sun: 110px;
-			--y: 128px;
+			--y: max(128px, 9.4vw);
 			min-height: 340px;
 			padding: 48px 0 max(174px, 13.5vw);
 		}
 		.land {
 			width: 100%;
-			height: 290px;
+			height: max(290px, 16vw);
 		}
 	}
 	/* There the drawing is wider than the page, and its low side belongs under the words. */
 	@media (min-width: 760px) and (max-width: 1179px) and (max-height: 800px) {
+		.dawn {
+			--y: 19.5vw;
+			padding-bottom: max(190px, 19vw);
+		}
 		.land {
 			width: calc(100% + 60vw);
 		}

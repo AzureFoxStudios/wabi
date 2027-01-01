@@ -94,9 +94,12 @@
 				{@const label = $_(motion.held ? 'opening_page.move_again' : 'opening_page.hold_still')}
 				<button type="button" class="hold" title={label} aria-label={label} onclick={() => (motion.held = !motion.held)}><Icon name={motion.held ? 'play' : 'pause'} /></button>
 			{/if}
-			<select class="language" aria-label={$_('join_page.language')} value={$currentLocale} onchange={(event) => void setAppLocale(event.currentTarget.value)}>
-				{#each languages as { code, label } (code)}<option value={code} lang={code}>{label}</option>{/each}
-			</select>
+			<span class="language">
+				<select aria-label={$_('join_page.language')} value={$currentLocale} onchange={(event) => void setAppLocale(event.currentTarget.value)}>
+					{#each languages as { code, label } (code)}<option value={code} lang={code}>{label}</option>{/each}
+				</select>
+				<Icon name="chevDown" size={16} />
+			</span>
 		</div>
 		<div class="say wrap">
 			{#if known}
@@ -192,15 +195,27 @@
 		cursor: pointer;
 	}
 	.language {
-		min-height: 44px;
+		position: relative;
+		display: flex;
+		align-items: center;
 		margin-inline-end: -4px;
-		padding: 0 4px;
+	}
+	/* Without the browser's own box: that one is grey in some. */
+	.language select {
+		appearance: none;
+		min-height: 44px;
+		padding: 0 26px 0 6px;
 		border: 0;
 		border-radius: var(--radius-md);
 		background: none;
 		color: inherit;
 		font: 500 calc(16px * var(--w-fs)) / 1.5 var(--w-sans);
 		cursor: pointer;
+	}
+	.language > :global(svg) {
+		position: absolute;
+		right: 4px;
+		pointer-events: none;
 	}
 	/* Some browsers paint the open list in the colours of its lines. */
 	.language option {
@@ -359,6 +374,10 @@
 		.say {
 			padding-top: 30px;
 		}
+		/* It ends beside the moon (Hill.svelte), also in letters that run wide. */
+		.say h1 {
+			max-width: calc(93vw - 164px - var(--pad));
+		}
 		.say p {
 			margin-top: 16px;
 			line-height: 1.6;
@@ -372,6 +391,9 @@
 		.ask {
 			max-width: 620px;
 		}
+	}
+	/* Two columns where a name has the room for it: in between, the field stands beside the list. */
+	@media (min-width: 760px) and (max-width: 900px), (min-width: 1180px) {
 		.many .places {
 			display: grid;
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -398,6 +420,9 @@
 		}
 		.say {
 			padding-top: 52px;
+		}
+		.say h1 {
+			max-width: calc(min(64vw + 250px, 100vw - 230px) - var(--out));
 		}
 		.say p {
 			max-width: 520px;
@@ -449,9 +474,36 @@
 			padding-top: 12px;
 		}
 	}
-	@media (min-width: 1900px) {
+	/* The same on a tablet that lies on its side, and in half a window. */
+	@media (min-width: 760px) and (max-width: 1179px) and (max-height: 800px) {
+		.opening {
+			--h1: 4.7vw;
+		}
+		.say {
+			padding-top: 8px;
+		}
+		.say h1 {
+			max-width: calc(100vw - 2 * var(--pad) - 118px);
+		}
+		.say p {
+			max-width: 26em;
+			margin-top: 12px;
+		}
 		.scene {
-			min-height: 740px;
+			min-height: clamp(392px, 100svh - 204px, 560px);
+			padding-bottom: 150px;
+		}
+		.scene.known {
+			min-height: 372px;
+		}
+	}
+	/* As high as the hill in it, which grows with the window. */
+	@media (min-width: 1900px) and (min-height: 801px) {
+		.scene {
+			min-height: max(740px, 24vw);
+		}
+		.scene.known {
+			min-height: max(510px, 20vw);
 		}
 	}
 	/* A phone on its side, or a page that somebody has enlarged: the way in comes before the hill. */
@@ -465,10 +517,11 @@
 		.say p {
 			max-width: 23em;
 		}
-		.scene,
+		.scene:not(.known),
 		.scene.known {
 			min-height: 0;
-			padding-bottom: 64px;
+			/* In a narrow one the words reach over to the houses, so those stand lower. */
+			padding-bottom: max(64px, 156px - 10vw);
 		}
 		.say::before {
 			display: none;
