@@ -1,6 +1,10 @@
 <!--
 	What `/` shows on a server whose community has an address of its own (lib/place.ts). It belongs to no
 	server in particular, so it names none, except the places this browser has been to.
+
+	The first screen is the way in: the places somebody has, or the field. What Wabi is stands below it,
+	in lib/opening. Nothing here may put anything behind the "/": with a word or a # behind it, it is an
+	old link into the community, and loading it again would open that instead.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -14,27 +18,42 @@
 	import { serverHostLabel } from '$lib/serverSwitcherLabels';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { initializeTheme } from '$lib/theme/initTheme';
+	import Hill, { HOUSES } from '$lib/opening/Hill.svelte';
+	import { motion, show } from '$lib/opening/motion.svelte';
+	import Story from '$lib/opening/Story.svelte';
+	import { storyWords } from '$lib/opening/words';
 	import '../../styles/public-pages.css';
+	import '../../styles/opening.css';
 
-	const APP = 'https://github.com/AzureFoxStudios/wabi/releases/tag/dev';
-	const GUIDE = 'https://github.com/AzureFoxStudios/wabi/blob/main/docs/deployment/SELF-HOST-GUIDE.md';
+	storyWords('en');
+	$effect(() => storyWords($currentLocale));
 
 	onMount(() => {
 		void initializeTheme(false);
+		const forget = motion.watch();
 		// A pressed notification brings the tab to the front that was used last. When it is this one, what
 		// the notification is about opens in the community.
-		return listenForServiceWorkerNavigation(({ kind, ...about }) => {
+		const unlisten = listenForServiceWorkerNavigation(({ kind, ...about }) => {
 			const words = Object.entries({ wabiNav: kind, ...about }).filter((entry): entry is [string, string] => typeof entry[1] === 'string');
 			useServerForDestination('/');
 			location.assign(`/?${new URLSearchParams(words)}`);
 		});
+		return () => {
+			forget();
+			unlisten();
+		};
 	});
 
 	const languages = getAvailableLocales();
 	let typed = $state('');
 	let problem = $state<'address' | 'here' | null>(null);
 	let field: HTMLInputElement;
+	let main: HTMLElement;
 	let noPicture = $state<string[]>([]);
+
+	const known = $derived($savedServers.length > 0);
+	/** More places than houses on the hill: then it makes room, and nobody gets a sign. */
+	const many = $derived($savedServers.length > HOUSES.length);
 
 	/** The place on this very server has an address of its own; another server is found at its first page. */
 	const addressOf = (server: SavedServerView) => (new URL(server.url).origin === location.origin ? location.origin + homePath() : server.url);
@@ -55,6 +74,10 @@
 		event.preventDefault();
 		openSavedServer(server);
 	}
+	function skip(event: MouseEvent) {
+		event.preventDefault();
+		main.focus();
+	}
 </script>
 
 <svelte:head>
@@ -62,132 +85,160 @@
 	<meta name="description" content={$_('opening_page.lede')} />
 </svelte:head>
 
-<div class="public-page">
-	<a class="public-skip" href="#main-content">{$_('error_page.skip')}</a>
-	<header class="public-header">
-		<span class="public-home"><span class="public-mark" aria-hidden="true"></span><span>Wabi</span></span>
-		<select class="w-field language" aria-label={$_('join_page.language')} value={$currentLocale} onchange={(event) => void setAppLocale(event.currentTarget.value)}>
-			{#each languages as { code, label } (code)}<option value={code}>{label}</option>{/each}
-		</select>
+<div class="public-page opening" class:still={!motion.runs}>
+	<a class="public-skip" href="#main-content" onclick={skip}>{$_('error_page.skip')}</a>
+	<header class="scene" class:known class:many>
+		<div class="public-header wrap">
+			<span class="public-home"><span class="public-mark" aria-hidden="true"></span><span>Wabi</span></span>
+			{#if motion.welcome}
+				{@const label = $_(motion.held ? 'opening_page.move_again' : 'opening_page.hold_still')}
+				<button type="button" class="hold" title={label} aria-label={label} onclick={() => (motion.held = !motion.held)}><Icon name={motion.held ? 'play' : 'pause'} /></button>
+			{/if}
+			<select class="language" aria-label={$_('join_page.language')} value={$currentLocale} onchange={(event) => void setAppLocale(event.currentTarget.value)}>
+				{#each languages as { code, label } (code)}<option value={code} lang={code}>{label}</option>{/each}
+			</select>
+		</div>
+		<div class="say wrap">
+			{#if known}
+				<h1>{$_('opening_page.where_to')}</h1>
+			{:else}
+				<h1>{$_('opening_page.headline')}</h1>
+				<p class="read">{$_('opening_page.lede')}</p>
+			{/if}
+		</div>
+		<Hill {known} small={many} signs={many ? [] : $savedServers.map((server) => ({ name: server.effectiveName, href: addressOf(server), open: (event) => open(event, server) }))} />
 	</header>
 
-	<main class="public-reading" id="main-content" tabindex="-1" aria-labelledby="page-title">
-		<h1 id="page-title">{$_('opening_page.where_to')}</h1>
-		<p class="public-lede">{$_('opening_page.lede')}</p>
-		<p>{$_('opening_page.no_center')}</p>
-
-		{#if $savedServers.length}
-			<h2>{$_('opening_page.your_places')}</h2>
-			<ul class="places">
-				{#each $savedServers as server (server.url)}
-					<li><a href={addressOf(server)} onclick={(event) => open(event, server)}>
-						{#if server.effectiveIconUrl && !noPicture.includes(server.url)}
-							<img class="face" src={server.effectiveIconUrl} alt="" onerror={() => noPicture.push(server.url)} />
-						{:else}<span class="face" aria-hidden="true">{Array.from(server.effectiveName)[0]?.toLocaleUpperCase()}</span>{/if}
-						<span class="name">{server.effectiveName}</span>
-						<span class="address">{serverHostLabel(addressOf(server))}</span>
-						<Icon name="chevRight" />
-					</a></li>
-				{/each}
-			</ul>
-			<h2>{$_('opening_page.elsewhere')}</h2>
-		{/if}
-		<form novalidate onsubmit={go} class:first={!$savedServers.length}>
-			<label class="w-label" for="address">{$_('opening_page.address_label')}</label>
-			<div class="row">
-				<input class="w-field" id="address" bind:this={field} bind:value={typed} oninput={() => (problem = null)} placeholder="wabi.example.org" inputmode="url" enterkeyhint="go" autocomplete="url" autocapitalize="none" spellcheck="false" aria-invalid={!!problem || undefined} aria-describedby="address-foot" />
-				<button class="w-btn w-btn--primary">{$_('opening_page.go')}</button>
+	<main id="main-content" tabindex="-1" bind:this={main}>
+		<div class="arrive wrap" class:known class:many>
+			{#if known}
+				<nav aria-labelledby="your-places">
+					<h2 id="your-places">{$_('opening_page.your_places')}</h2>
+					<ul class="places">
+						{#each $savedServers as server, at (server.url)}
+							<li><a href={addressOf(server)} onclick={(event) => open(event, server)}>
+								{#if server.effectiveIconUrl && !noPicture.includes(server.url)}
+									<img class="face" src={server.effectiveIconUrl} alt="" onerror={() => noPicture.push(server.url)} />
+								{:else if many}<span class="face" aria-hidden="true">{Array.from(server.effectiveName)[0]?.toLocaleUpperCase()}</span>
+								{:else}<svg class="face" viewBox={HOUSES[at].view} preserveAspectRatio="xMidYMax slice" aria-hidden="true"><use href={HOUSES[at].id} /></svg>{/if}
+								<span class="words"><span class="name">{server.effectiveName}</span>
+								<span class="address">{serverHostLabel(addressOf(server))}</span></span>
+								<Icon name="chevRight" />
+							</a></li>
+						{/each}
+					</ul>
+				</nav>
+			{/if}
+			<div class="ask">
+				{#if !known}<h2>{$_('opening_page.where_to')}</h2>{/if}
+				<form novalidate onsubmit={go}>
+					<label class="w-label" for="address">{$_('opening_page.address_label')}</label>
+					<div class="row">
+						<input class="w-field" id="address" bind:this={field} bind:value={typed} oninput={() => (problem = null)} placeholder="wabi.example.org" inputmode="url" enterkeyhint="go" autocomplete="url" autocapitalize="none" spellcheck="false" aria-invalid={!!problem || undefined} aria-describedby="address-foot" />
+						<button class="w-btn w-btn--primary">{$_('opening_page.go')}</button>
+					</div>
+					<p class:w-field-foot={problem} id="address-foot">
+						{#if problem}<span class="w-field-error" role="alert"><Icon name="alert" />{problem === 'here'
+							? $_('opening_page.problem_here', { values: { example: `${location.host}/name` } })
+							: $_('opening_page.problem_address', { values: { example: 'wabi.example.org' } })}</span>{/if}
+					</p>
+				</form>
+				<button type="button" class="word" onclick={() => show('own')}>{$_('opening_page.no_address')}</button>
 			</div>
-			<p class="w-field-foot" id="address-foot">
-				{#if problem}<span class="w-field-error" role="alert"><Icon name="alert" />{problem === 'here'
-					? $_('opening_page.problem_here', { values: { example: `${location.host}/name` } })
-					: $_('opening_page.problem_address', { values: { example: 'wabi.example.org' } })}</span>{/if}
-			</p>
-		</form>
-
-		<h2>{$_('opening_page.own_title')}</h2>
-		<p>{$_('opening_page.own_text')}</p>
-		<div class="row own">
-			<a class="w-btn" href={APP}>{$_('opening_page.get_app')}</a>
-			<a class="w-btn w-btn--quiet" href={GUIDE}>{$_('opening_page.on_server')}</a>
 		</div>
-
-		<footer class="public-footer">
-			<p>{$_('opening_page.alpha')}</p>
-			<nav class="public-nav" aria-label={$_('error_page.project_info')}>
-				<a href="/privacy">{$_('error_page.privacy')}</a>
-				<a href="/terms">{$_('error_page.terms')}</a>
-				<a href="https://github.com/AzureFoxStudios/wabi">{$_('error_page.source_code')}</a>
-			</nav>
-		</footer>
+		<Story />
 	</main>
 </div>
 <ItRuns />
 
 <style>
+	.scene {
+		position: relative;
+		isolation: isolate;
+		overflow: hidden;
+		padding-bottom: min(57vw, 330px);
+		background: var(--sky);
+	}
+	.scene.known {
+		min-height: min(103vw, 480px);
+	}
+	.scene :focus-visible {
+		outline-color: var(--w-text);
+	}
 	.public-header {
 		flex-direction: row;
 		align-items: center;
-		padding-block: 8px;
+		justify-content: flex-start;
+		gap: 4px;
+		width: auto;
+		height: 56px;
+		padding-block: 0;
+		border: 0;
+	}
+	.public-home {
+		margin-inline-end: auto;
+		font-size: calc(20px * var(--w-fs));
+	}
+	.hold {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		color: inherit;
+		cursor: pointer;
 	}
 	.language {
-		width: auto;
 		min-height: 44px;
+		margin-inline-end: -4px;
+		padding: 0 4px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: var(--sky);
+		color: inherit;
+		font: 500 calc(16px * var(--w-fs)) / 1.5 var(--w-sans);
+		cursor: pointer;
 	}
-	.places {
-		margin: 0;
-		padding: 0;
-		list-style: none;
+	.say {
+		padding-top: 10px;
 	}
-	.places li + li {
-		border-top: var(--w-bw, 1px) solid var(--w-line);
-	}
-	.places a {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		min-height: 56px;
-		text-decoration: none;
-	}
-	.places a > :global(svg) {
-		flex: none;
-		color: var(--w-mute);
-	}
-	.face {
-		display: grid;
-		flex: none;
-		place-items: center;
-		width: 32px;
-		height: 32px;
-		border-radius: 8px;
-		object-fit: cover;
-		background: var(--w-lift);
-		color: var(--w-mute);
-		font: var(--w-t-label);
-	}
-	.name {
-		min-width: 0;
-		font: var(--w-t-subhead);
-		overflow-wrap: anywhere;
-	}
-	.address {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		color: var(--w-mute);
-		font: var(--w-t-mono);
-		text-align: end;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	@media (hover: hover) {
-		.places a:hover .name {
-			text-decoration: underline;
-			text-underline-offset: 4px;
+	/* The lines beside the moon are shorter. */
+	@media (max-width: 759px) {
+		.say::before {
+			content: '';
+			float: right;
+			width: calc(min(22vw, 88px) + 8px);
+			height: 90px;
+		}
+		.say h1 {
+			text-wrap: wrap;
+		}
+		.scene.many {
+			min-height: 0;
+			padding-bottom: 104px;
+		}
+		.many .say::before {
+			display: none;
 		}
 	}
-	.first {
-		margin-top: 40px;
+	.say p {
+		max-width: 31em;
+		margin-top: 12px;
+		line-height: 1.53;
+	}
+
+	main {
+		outline: none;
+	}
+	.arrive {
+		padding-block: 6px 20px;
+	}
+	.ask h2 {
+		margin-bottom: 6px;
+		font-size: calc(26px * var(--w-fs));
 	}
 	.row {
 		display: flex;
@@ -196,20 +247,229 @@
 	.row .w-field {
 		flex: 1;
 		min-width: 0;
-		min-height: 44px;
+		min-height: 48px;
+		padding-inline: 14px;
+		font-size: calc(16px * var(--w-fs));
 	}
 	.row .w-btn {
-		min-height: 44px;
+		min-height: 48px;
+		padding-inline: 18px;
+		font-size: calc(16px * var(--w-fs));
 	}
-	.own {
-		flex-wrap: wrap;
-		margin-top: 16px;
+
+	nav {
+		margin-bottom: 14px;
 	}
-	.public-reading .public-footer {
-		flex-wrap: wrap;
-		gap: 4px 24px;
+	nav h2 {
+		margin-bottom: 2px;
+		font-size: calc(19px * var(--w-fs));
+		line-height: 1.5;
 	}
-	.public-reading .public-footer p {
-		font: var(--w-t-small);
+	.places li {
+		border-top: var(--w-bw, 1px) solid var(--w-line);
+	}
+	.places li:last-child {
+		border-bottom: var(--w-bw, 1px) solid var(--w-line);
+	}
+	.places a {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		min-height: 58px;
+		padding-block: 5px;
+		color: var(--w-text);
+		text-decoration: none;
+	}
+	.places a > :global(svg:last-child) {
+		flex: none;
+		color: var(--w-mute);
+	}
+	.face {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 44px;
+		height: 40px;
+		border-radius: 3px;
+		background: linear-gradient(to top, var(--hill-b) 24%, var(--sky) 0);
+		object-fit: cover;
+		font: var(--w-t-subhead);
+	}
+	img.face {
+		width: 40px;
+		margin-inline: 2px;
+		border-radius: 8px;
+		background: none;
+	}
+	.words {
+		flex: 1;
+		min-width: 0;
+	}
+	/* The end of an address tells two places on one server apart, so it is never cut off. */
+	.name,
+	.address {
+		display: -webkit-box;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow-wrap: anywhere;
+	}
+	.name {
+		font: 600 calc(17px * var(--w-fs)) / 1.3 var(--w-serif);
+	}
+	.address {
+		color: var(--w-mute);
+		font: 400 calc(13px * var(--w-fs)) / 1.4 var(--w-mono);
+	}
+	:global(:root[data-script='thai']) .name {
+		line-height: 1.55;
+	}
+	@media (hover: hover) {
+		.places a:hover .name {
+			text-decoration: underline;
+			text-decoration-thickness: 1px;
+			text-underline-offset: 4px;
+		}
+	}
+	.many .places a {
+		min-height: 52px;
+	}
+
+	/* A small phone: the field still stands on the first screen, also where the words are longer. */
+	@media (max-width: 759px) and (max-height: 700px) {
+		.scene:not(.known) {
+			padding-bottom: 46vw;
+		}
+		.say p {
+			font-size: calc(16px * var(--w-fs));
+			line-height: 1.5;
+		}
+	}
+
+	@media (min-width: 760px) {
+		.public-header {
+			height: 72px;
+		}
+		.say {
+			padding-top: 30px;
+		}
+		.say p {
+			margin-top: 16px;
+			line-height: 1.6;
+		}
+		.scene.known {
+			min-height: 540px;
+		}
+		.arrive {
+			padding-block: 14px 32px;
+		}
+		.ask {
+			max-width: 620px;
+		}
+		.many .places {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			column-gap: 40px;
+		}
+		.many .places li:nth-last-child(2):nth-child(odd) {
+			border-bottom: var(--w-bw, 1px) solid var(--w-line);
+		}
+	}
+	@media (min-width: 901px) {
+		.arrive.known {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+			column-gap: 72px;
+		}
+		.known .ask {
+			padding-top: 26px;
+		}
+	}
+	@media (min-width: 1180px) {
+		.scene {
+			min-height: clamp(456px, 100svh - 176px, 620px);
+			padding-bottom: 170px;
+		}
+		.say {
+			padding-top: 52px;
+		}
+		.say p {
+			max-width: 520px;
+			font-size: calc(19px * var(--w-fs));
+		}
+		.scene.known {
+			min-height: 510px;
+		}
+		.arrive {
+			padding-block: 22px 40px;
+		}
+		/* A stranger has the whole width: the question, the field and the way to a place of one's own stand in one line. */
+		.arrive:not(.known) .ask {
+			display: grid;
+			grid-template-columns: max-content minmax(0, 640px) 1fr;
+			align-items: end;
+			column-gap: 32px;
+			max-width: none;
+		}
+		.arrive:not(.known) h2 {
+			margin: 0;
+			font-size: calc(40px * var(--w-fs));
+			line-height: calc(48px * var(--w-fs));
+		}
+		.arrive:not(.known) form {
+			position: relative;
+		}
+		.arrive:not(.known) #address-foot {
+			position: absolute;
+			top: 100%;
+		}
+		.arrive:not(.known) .word {
+			justify-self: end;
+			min-height: 48px;
+		}
+	}
+	/* A laptop with little height: the field still stands on the first screen. */
+	@media (min-width: 1180px) and (max-height: 800px) {
+		.say {
+			padding-top: 8px;
+		}
+		.scene {
+			padding-bottom: 92px;
+		}
+		.scene.known {
+			min-height: 372px;
+		}
+		.arrive {
+			padding-top: 12px;
+		}
+	}
+	@media (min-width: 1900px) {
+		.scene {
+			min-height: 740px;
+		}
+	}
+	/* A phone on its side, or a page that somebody has enlarged: the way in comes before the hill. */
+	@media (max-height: 520px) and (max-width: 1179px) {
+		.public-header {
+			height: 52px;
+		}
+		.say {
+			padding-top: 0;
+		}
+		.say p {
+			max-width: 23em;
+		}
+		.scene,
+		.scene.known {
+			min-height: 0;
+			padding-bottom: 64px;
+		}
+		.say::before {
+			display: none;
+		}
+		.opening {
+			--h1: 32px;
+		}
 	}
 </style>
