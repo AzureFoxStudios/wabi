@@ -35,6 +35,7 @@ await writeFile(entry, `
 import { mount } from 'svelte';
 import { parseMessage } from '${posix(lib)}/markdown';
 import { renderReaderHtml } from '${posix(lib)}/components/readerTabHelpers';
+import { renderPost } from '${posix(lib)}/posts/postHtml';
 import MessageContent from '${posix(lib)}/components/message/MessageContent.svelte';
 import { initI18n } from '${posix(lib)}/i18n';
 import { markE2eeObserved } from '${posix(lib)}/e2eeEnvelope';
@@ -57,7 +58,7 @@ function mountMessage(message, channel, kept) {
 	target.dataset.probe = 'message';
 	return target;
 }
-window.wabiRender = { parseMessage, renderReaderHtml, mountMessage };
+window.wabiRender = { parseMessage, renderReaderHtml, renderPost, mountMessage };
 `);
 
 const appStub = 'export const browser = true; export const dev = false; export const building = false; export const version = "test";'
@@ -153,6 +154,9 @@ const READER_PROBES = {
 };
 // BLOCKER 1 payloads: a fileUrl that string concatenation onto the server URL turned into another host.
 const URL_TRICKS = ['.evil.test/pixel.png', '.file-dot-host.evil.test/pixel.png', 'file-bare-suffix.evil.test/pixel.png', '-file-dash-suffix.evil.test/pixel.png', ':8443/pixel.png'];
+// A picture in the words of a link, in the open and among hidden words.
+const IN_LINK = '[![the boathouse](https://t.example.net/in-link.png)](https://plans.example.net/)';
+const HIDDEN_IN_LINK = '[||the key, ![the lamp](https://t.example.net/hidden-in-link.png) and the butler||](https://plans.example.net/)';
 const DM = { id: 'dm-1', type: 'dm', name: 'iris' };
 const TEXT = { id: 'general', type: 'text', name: 'general' };
 
@@ -273,7 +277,7 @@ try {
 	// --- real message component: kept vs ordinary ----------------------------------------------
 	{
 		const { page, seen } = await openPage();
-		await page.evaluate(([tricks, DM, TEXT]) => {
+		await page.evaluate(([tricks, DM, TEXT, inLink, hiddenInLink]) => {
 			const mount = window.wabiRender.mountMessage;
 			for (const fileUrl of tricks) {
 				mount({ type: 'file', text: 'Shared: a.png', fileUrl, fileName: 'a.png', fileSize: 1 }, DM, true);
@@ -287,7 +291,14 @@ try {
 			mount({ type: 'emoji', emojiUrl: 'https://t.example.net/kept-emoji.png', emojiName: 'e' }, DM, true);
 			mount({ text: 'https://t.example.net/kept-link.mp4 https://t.example.net/kept-link.png ![i](https://t.example.net/kept-md.png)' }, DM, true);
 			mount({ type: 'file', text: 'Shared: x.png', fileUrl: 'https://gate.example.net/x.png', fileName: 'x.png', fileSize: 1 }, DM, true).classList.add('gated');
-		}, [URL_TRICKS, DM, TEXT]);
+			mount({ text: inLink }, DM, true).classList.add('in-link');
+			mount({ text: hiddenInLink }, DM, true).classList.add('in-link');
+			const reader = document.createElement('div');
+			reader.dataset.probe = 'message';
+			reader.className = 'in-link';
+			reader.innerHTML = window.wabiRender.renderPost(hiddenInLink, [], '', { remoteMedia: false }).body;
+			document.getElementById('out').append(reader);
+		}, [URL_TRICKS, DM, TEXT, IN_LINK, HIDDEN_IN_LINK]);
 		await pokeMedia(page);
 		await page.waitForTimeout(1500);
 		const keptSeen = [...new Set(seen)];
@@ -298,20 +309,29 @@ try {
 		await page.waitForTimeout(800);
 		const afterClick = [...new Set(seen)].filter((url) => isRequestTo(url, 'gate.example.net'));
 		const keptHasPlayer = await page.evaluate(() => Boolean(document.querySelector('[data-probe="message"] video, [data-probe="message"] audio')));
-		results.messageKept = { seen: keptSeen, remoteElements: keptRemoteElements, beforeClick, afterClick, keptHasPlayer };
+		// The links of each, and what can be read while nobody opened a cover.
+		const inLink = await page.evaluate(() => [...document.querySelectorAll('.in-link')].map((probe) => {
+			const words = probe.querySelector('.markdown-content') ?? probe;
+			const links = [...words.querySelectorAll('a')].map((link) => [link.getAttribute('href'), link.textContent]);
+			words.querySelectorAll('.spoiler:not(.revealed)').forEach((cover) => cover.remove());
+			return { links, open: words.textContent.trim() };
+		}));
+		results.messageKept = { seen: keptSeen, remoteElements: keptRemoteElements, beforeClick, afterClick, keptHasPlayer, inLink };
 		await page.close();
 	}
 	{
 		// Control: the same HLS upload and remote media in a shared channel do reach other hosts.
 		const { page, seen } = await openPage();
-		await page.evaluate(([DM, TEXT]) => {
+		await page.evaluate(([DM, TEXT, inLink]) => {
 			const mount = window.wabiRender.mountMessage;
 			mount({ type: 'file', text: 'Shared: clip.mp4', fileUrl: '/uploads/hls-control.mp4', fileName: 'clip.mp4', fileSize: 5 }, TEXT, false);
 			mount({ type: 'gif', gifUrl: '//t.example.net/control.gif', text: '' }, TEXT, false);
-		}, [DM, TEXT]);
+			mount({ text: inLink }, TEXT, false);
+		}, [DM, TEXT, IN_LINK]);
 		await pokeMedia(page);
 		await page.waitForTimeout(2500);
-		results.messageControl = { seen: [...new Set(seen)] };
+		const picturesInLink = await page.evaluate(() => document.querySelectorAll('a[href="https://plans.example.net/"] img').length);
+		results.messageControl = { seen: [...new Set(seen)], picturesInLink };
 		await page.close();
 	}
 	{
@@ -370,6 +390,11 @@ assert.equal(kept.keptHasPlayer, false, 'kept messages: no audio/video player, s
 assert.deepEqual(kept.beforeClick, [], 'gate: nothing from the attachment host before the click');
 assert.ok(kept.afterClick.some((url) => isRequestTo(url, 'gate.example.net', '/x.png')), 'gate: the click loads the attachment');
 assert.ok(control.seen.some((url) => isRequestTo(url, 't.example.net', '/control.gif')), 'control: an ordinary GIF loads from its host');
+assert.equal(control.picturesInLink, 1, 'control: an ordinary message shows the picture in the words of a link');
+const link = (words) => [['https://plans.example.net/', words]];
+const hidden = { links: link('the key, the lamp (image) and the butler'), open: '' };
+assert.deepEqual(kept.inLink, [{ links: link('the boathouse (image)'), open: 'the boathouse (image)' }, hidden, hidden],
+	'kept messages: a picture in the words of a link is words there, and hidden ones stay under their cover, in the Reader too');
 if (hlsSupported) {
 	assert.ok(control.seen.some((url) => isRequestTo(url, 'control.segments.test')), 'control: an ordinary same-origin .mp4 that is an HLS playlist pulls segments from another host');
 } else {
