@@ -119,6 +119,13 @@ export async function start(program, home, options) {
 	return server;
 }
 
+/** What the new version says at every start when something may be missing in the older files. It says so a moment after the start, so this can wait. */
+export async function aboutTheMove(server, tries = 0) {
+	const told = () => server.output().split('\n').find(line => line.startsWith('Wabi: The files of the older version')) ?? '';
+	for (; tries > 0 && !told(); tries--) await pause(100);
+	return told();
+}
+
 /** The good way: SIGTERM, as Ctrl+C and `docker compose stop` do. Returns how long it took. */
 export async function stop(server) {
 	// In its first instants a server does not listen for the signal yet and ends as in a crash.

@@ -6,6 +6,7 @@ use super::schema::{self, ReadSql, TableSql};
 use super::{connection, content, lock, sql_error, Shared};
 use crate::error::{Result, WabiError};
 use rusqlite::{params, Connection};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,16 @@ struct Writing {
     made: Vec<(Box<str>, Arc<TableSql>)>,
     /// Text was removed that must not stay in the write-ahead log either.
     erased: bool,
+    /// See [`ProjectionState::note_removed`]: 16 bytes for every row.
+    removed: Option<HashSet<[u8; 16]>>,
+}
+
+fn number_of(table: &str, key: &[u8]) -> [u8; 16] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(table.as_bytes()).update(&[0]).update(key);
+    let mut number = [0; 16];
+    hash.finalize_xof().fill(&mut number);
+    number
 }
 
 impl std::fmt::Debug for ProjectionState {
@@ -132,7 +143,7 @@ impl ProjectionState {
     }
 
     pub(super) fn writer(sql: Connection, shared: Arc<Shared>) -> Self {
-        Self { side: Side::Writer(Mutex::new(Writing { sql, made: Vec::new(), erased: false })), shared }
+        Self { side: Side::Writer(Mutex::new(Writing { sql, made: Vec::new(), erased: false, removed: None })), shared }
     }
 
     pub(super) fn readers(path: PathBuf, shared: Arc<Shared>) -> Self {
@@ -230,6 +241,9 @@ impl ProjectionState {
     /// Remove a row. `false`: there was none.
     pub fn remove(&self, table: &str, key: &[u8]) -> Result<bool> {
         self.write_with(|writing| {
+            if let Some(removed) = &mut writing.removed {
+                removed.insert(number_of(table, key));
+            }
             let Some(table) = writing.table(table, &self.shared) else { return Ok(false) };
             writing
                 .sql
@@ -237,6 +251,31 @@ impl ProjectionState {
                 .and_then(|mut statement| statement.execute(params![key]))
                 .map(|rows| rows > 0)
                 .map_err(sql_error)
+        })
+    }
+
+    /// Remove a row of a table with columns of its own. `false`: there was none.
+    pub(crate) fn remove_row_of(&self, table: Table, key: &[u8]) -> Result<bool> {
+        self.write_with(|writing| {
+            if let Some(removed) = &mut writing.removed {
+                removed.insert(number_of(table.name(), key));
+            }
+            rows::delete_row(&writing.sql, table, key).map(|rows| rows > 0)
+        })
+    }
+
+    /// Note every row that is removed from now on, also when it is not there. Only the move of
+    /// the data of an older version needs it.
+    pub(crate) fn note_removed(&self) -> Result<()> {
+        self.write_with(|writing| {
+            writing.removed = Some(HashSet::new());
+            Ok(())
+        })
+    }
+
+    pub(crate) fn was_removed(&self, table: &str, key: &[u8]) -> Result<bool> {
+        self.write_with(|writing| {
+            Ok(writing.removed.as_ref().is_some_and(|removed| removed.contains(&number_of(table, key))))
         })
     }
 

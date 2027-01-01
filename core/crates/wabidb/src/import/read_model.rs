@@ -3,6 +3,7 @@
 //! rows itself. The old file is opened for reading only.
 
 use crate::error::Result;
+use crate::store::rows::{self, Table};
 use crate::store::{at_rest, prepare_sqlite, schema::MAX_COMMIT_SEQ, sql_error};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
@@ -43,15 +44,25 @@ pub(super) fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("projections").join("read-model.sqlite3")
 }
 
+fn open(path: &Path) -> Result<rusqlite::Result<Connection>> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+    prepare_sqlite();
+    Ok(Connection::open_with_flags(at_rest(path)?, flags))
+}
+
+/// Hands every row of a table to `each`: its key and its record.
+pub(super) fn each_row(data_dir: &Path, table: Table, mut each: impl FnMut(&[u8], &[u8]) -> Result<()>) -> Result<()> {
+    let sql = open(&path(data_dir))?.map_err(sql_error)?;
+    rows::scan(&sql, table, &[], None, false, |key, record| each(key, record).map(|()| true))
+}
+
 pub(super) fn look(data_dir: &Path) -> Result<Found> {
     let path = path(data_dir);
     if !path.try_exists()? {
         return Ok(Found::Nothing);
     }
     let unusable = |newest, why: String| Ok(Found::Unusable { newest, why });
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
-    prepare_sqlite();
-    let sql = match Connection::open_with_flags(at_rest(&path)?, flags) {
+    let sql = match open(&path)? {
         Ok(sql) => sql,
         Err(error) => return unusable(0, error.to_string()),
     };

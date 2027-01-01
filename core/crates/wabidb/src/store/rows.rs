@@ -237,9 +237,9 @@ pub(crate) fn put_channel(sql: &Connection, key: &[u8], record: &[u8]) -> Result
     )
 }
 
-/// Remove a channel. Returns the number of rows removed.
-pub(crate) fn delete_channel(sql: &Connection, key: &[u8]) -> Result<usize> {
-    delete(sql, "DELETE FROM channels WHERE key = ?1", params![key])
+/// Remove the row with a key. Returns the number of rows removed.
+pub(super) fn delete_row(sql: &Connection, table: Table, key: &[u8]) -> Result<usize> {
+    delete(sql, &format!("DELETE FROM {} WHERE key = ?1", table.name()), params![key])
 }
 
 /// Insert or replace a channel member. `user_id` is the account number the
@@ -272,11 +272,6 @@ pub(crate) fn scan_members_of_user(
         }
     }
     Ok(())
-}
-
-/// Remove a channel member. Returns the number of rows removed.
-pub(crate) fn delete_channel_member(sql: &Connection, key: &[u8]) -> Result<usize> {
-    delete(sql, "DELETE FROM channel_members WHERE key = ?1", params![key])
 }
 
 /// Insert or replace the number of the latest change of a channel's members.

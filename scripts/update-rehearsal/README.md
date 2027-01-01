@@ -34,7 +34,7 @@ Two more, for once in a while:
 ```bash
 # The first visit in a browser on a slowed line.
 node scripts/update-rehearsal/first-visit.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW
-# Would the rehearsal notice a loss? Damages copies on purpose and wants each to be reported.
+# Would the rehearsal notice a loss? Damages copies on purpose: NEW has to put it right, or the rehearsal has to report it.
 node scripts/update-rehearsal/spoil-all.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --keep FOLDER
 ```
 

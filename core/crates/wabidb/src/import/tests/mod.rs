@@ -4,7 +4,8 @@
 //!   ordinary end, `cut_off` the same one as a power cut leaves it: its saved
 //!   tables are older than its messages, and those are older than its log. Both
 //!   hold the same changes, and `expected.txt` has every row as that version had
-//!   it. `make_fixture.rs.txt` says how they were made.
+//!   it. `make_fixture.rs.txt` says how they were made. `event_types.txt` has every
+//!   kind of event that it knew.
 //! - `pre_versioning_records`: a version from the summer of 2026 ([`old_records`]).
 
 mod old_records;
@@ -85,6 +86,16 @@ fn kept(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     found
 }
 
+/// Versions before September 2026 did not know these events, and kept of each kind the last one.
+fn forget_the_mutes(folder: &Path) {
+    change_snapshot(folder, |json| {
+        let tables = json["indexes"].as_array_mut().unwrap();
+        tables.retain(|table| !["mutes", "deafens", "events"].contains(&table[0].as_str().unwrap()));
+        let last = ["user_muted", "user_deafened"].map(|kind| serde_json::json!({"key": hex::encode(kind), "value": "7b7d"}));
+        tables.push(serde_json::json!(["events", last]));
+    });
+}
+
 /// As if the server had run on enough days.
 async fn forget(engine: &Arc<WabiDbEngine>) -> Result<OlderFiles> {
     let mut said = OlderFiles::None;
@@ -99,6 +110,14 @@ async fn forget(engine: &Arc<WabiDbEngine>) -> Result<OlderFiles> {
 fn why(said: OlderFiles) -> String {
     let OlderFiles::Stay(why) = said else { panic!("they do not stay: {said:?}") };
     why
+}
+
+/// What is told about saved rows that the log knows better.
+fn not_used(rows: u64, table: &str) -> String {
+    format!(
+        "{rows} row(s) of the saved tables (projections) say something else than the log, and were not used, the \
+         first in {table}"
+    )
 }
 
 /// Every row: its table, then the columns in hex, as in `expected.txt`.
@@ -361,6 +380,55 @@ fn forget_count(index: &Path) {
     std::fs::write(index, bytes).unwrap();
 }
 
+/// Take one entry out of the middle of a file of the index, as if that change had failed.
+fn take_out(index: &Path, entry: usize) {
+    let bytes = std::fs::read(index).unwrap();
+    let end_of = |entries| {
+        cut(index, entries);
+        let end = std::fs::metadata(index).unwrap().len() as usize;
+        std::fs::write(index, &bytes).unwrap();
+        end
+    };
+    let (from, to) = (end_of(entry - 1), end_of(entry));
+    std::fs::write(index, [&bytes[..from], &bytes[to..]].concat()).unwrap();
+    forget_count(index);
+}
+
+/// Numbers were given to changes that are nowhere. So perhaps the log is not the whole one.
+fn lack_perhaps_some(folder: &Path) {
+    std::fs::write(folder.join(folder::MANIFEST), r#"{"highest_commit_seq": 500}"#).unwrap();
+}
+
+/// The log goes on after a number that nobody knows anything about, in the next file of its
+/// index. So it may lack a change, and nothing says that it does.
+fn skip_a_number(folder: &Path, newest: u64) {
+    add_change(folder, newest + 2, &[("ch_general", "of.no.version", b"?")]);
+}
+
+/// The two ways of the move for a folder in which nothing is wrong: everything from a log that
+/// has every change, or the saved tables and then the log. And the last change in it.
+const WAYS: [(&str, Change, u64); 2] = [
+    ("the whole log", |_| {}, WRITTEN),
+    ("perhaps not the whole log", |folder| skip_a_number(folder, WRITTEN), WRITTEN + 2),
+];
+
+/// Neither of the two ways finds a fault in this folder.
+async fn no_fault_in(folder: &Path, newest: u64) -> Arc<WabiDbEngine> {
+    let other = tempfile::tempdir().unwrap();
+    copy(folder, other.path());
+    skip_a_number(other.path(), newest);
+    assert_eq!(forget(&Arc::new(open(other.path()).await)).await.unwrap(), OlderFiles::Deleted);
+
+    let engine = Arc::new(open(folder).await);
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    engine
+}
+
+/// The older version went on for a while without what the log had up to this change.
+fn note_as_lost(folder: &Path, up_to: u64) {
+    std::fs::write(folder.join("global/incomplete-log.json"), format!(r#"{{"incomplete_below": {up_to}}}"#)).unwrap();
+}
+
 /// Let a file of the index say that it had this many entries.
 fn say_count(index: &Path, entries: u32) {
     let mut bytes = std::fs::read(index).unwrap();
@@ -477,7 +545,7 @@ async fn a_shared_file_too_large_for_the_older_version_comes_along() {
 
 #[tokio::test]
 async fn every_row_arrives_whatever_is_left_of_the_older_files() {
-    let shapes: [(&str, Change); 12] = [
+    let shapes: [(&str, Change); 14] = [
         ("all files", |_| {}),
         ("without the saved tables", |folder| std::fs::remove_file(folder.join(SNAPSHOT)).unwrap()),
         ("without the messages", remove_model),
@@ -491,11 +559,20 @@ async fn every_row_arrives_whatever_is_left_of_the_older_files() {
             std::fs::remove_file(folder.join(format!("{MODEL}-wal"))).unwrap();
         }),
         ("the messages are in the layout of another version", |folder| {
-            change_model(folder, "UPDATE read_model_meta SET generation = 5; DELETE FROM messages");
+            assert!(!read_model::GENERATIONS.contains(&3));
+            change_model(folder, "UPDATE read_model_meta SET generation = 3; DELETE FROM messages");
         }),
         ("the older version wanted to build the messages again", |folder| {
             change_model(folder, "DELETE FROM messages");
             std::fs::write(folder.join("projections/read-model.rebuild"), "").unwrap();
+        }),
+        ("the messages do not say with which change they end", |folder| {
+            change_model(folder, "DELETE FROM applied_commit_seq WHERE projection = 'channels'");
+        }),
+        ("the saved tables are from before albums had a way by their id", |folder| {
+            change_snapshot(folder, |json| {
+                json["indexes"].as_array_mut().unwrap().retain(|table| table[0] != albums::ID_INDEX);
+            });
         }),
         ("without the manifest", |folder| std::fs::remove_file(folder.join(folder::MANIFEST)).unwrap()),
         // `Value` sorts them: the number of the last change comes after the rows.
@@ -525,14 +602,18 @@ async fn every_row_arrives_whatever_is_left_of_the_older_files() {
     let expected = expected();
     for folder in FOLDERS {
         for (shape, change) in shapes {
-            let dir = old(folder);
-            change(dir.path());
-            let engine = match WabiDbEngine::open(config(dir.path())).await {
-                Ok(engine) => engine,
-                Err(error) => panic!("{folder}, {shape}: {error}"),
-            };
-            assert_same(&rows(engine.projection_state()), &expected, &format!("{folder}, {shape}"));
-            assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{folder}, {shape}");
+            for (way, prepare, newest) in WAYS {
+                let (dir, what) = (old(folder), format!("{folder}, {shape}, {way}"));
+                change(dir.path());
+                prepare(dir.path());
+                let engine = match WabiDbEngine::open(config(dir.path())).await {
+                    Ok(engine) => Arc::new(engine),
+                    Err(error) => panic!("{what}: {error}"),
+                };
+                assert_same(&rows(engine.projection_state()), &expected, &what);
+                assert_eq!(send(&engine, "the next one").await.unwrap(), newest + 1, "{what}");
+                assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{what}");
+            }
         }
     }
 }
@@ -541,15 +622,18 @@ async fn every_row_arrives_whatever_is_left_of_the_older_files() {
 /// what older ones wrote.
 #[tokio::test]
 async fn every_record_that_came_over_can_be_read() {
-    let dir = old(FOLDERS[0]);
-    let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    assert_eq!(crate::inspect::unreadable(dir.path()).unwrap(), Vec::<String>::new());
-    let known = |table: &str, key: &[u8], value: &[u8]| {
-        let keys_only = table == crate::projections::albums::ID_INDEX;
-        assert!(keys_only || record_of(table, key, value).is_some(), "what is in the table {table}?");
-        Ok(true)
-    };
-    engine.projection_state().for_each_index_row(known).unwrap();
+    for (way, prepare, _) in WAYS {
+        let dir = old(FOLDERS[0]);
+        prepare(dir.path());
+        let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
+        assert_eq!(crate::inspect::unreadable(dir.path()).unwrap(), Vec::<String>::new(), "{way}");
+        let known = |table: &str, key: &[u8], value: &[u8]| {
+            let keys_only = table == crate::projections::albums::ID_INDEX;
+            assert!(keys_only || record_of(table, key, value).is_some(), "what is in the table {table}?");
+            Ok(true)
+        };
+        engine.projection_state().for_each_index_row(known).unwrap();
+    }
 }
 
 /// After an ordinary end the two files hold everything, and damage in the log is
@@ -566,7 +650,8 @@ async fn a_server_that_was_stopped_needs_no_log() {
         ("without the events", |folder| std::fs::remove_dir_all(folder.join("streams")).unwrap()),
         ("a damaged event", |folder| damage(segment(folder, "ch_general"))),
         ("a log that lost its beginning", |folder| {
-            std::fs::write(folder.join("global/incomplete-log.json"), r#"{"incomplete_below": 9}"#).unwrap();
+            lose_the_beginning(folder);
+            note_as_lost(folder, 36);
         }),
     ];
     for (what, change) in changes {
@@ -844,8 +929,14 @@ async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
             std::fs::remove_dir_all(folder.join(part)).unwrap();
         }
     };
-    let shapes: [(&str, Change); 3] = [("stopped", |_| {}), ("cut_off", |_| {}), ("stopped", without_a_log)];
-    for (folder, change) in shapes {
+    let [(_, the_whole_log, newest), (_, perhaps_not, later)] = WAYS;
+    let shapes: [(&str, Change, u64); 4] = [
+        ("stopped", the_whole_log, newest),
+        ("cut_off", the_whole_log, newest),
+        ("cut_off", perhaps_not, later),
+        ("stopped", without_a_log, newest),
+    ];
+    for (folder, change, newest) in shapes {
         let disk = FakeDisk::new();
         copy(&fixture("before_sqlite").join(folder), disk.path());
         change(disk.path());
@@ -857,7 +948,7 @@ async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
         assert!(disk.fsyncs() > before + 10);
         for cut in before..=disk.fsyncs() {
             let left = disk.after_power_cut(cut);
-            let what = format!("{folder}, {}", disk.moment(cut));
+            let what = format!("{folder}, up to {newest}, {}", disk.moment(cut));
             let some_are_away = !folder::in_the_way(left.path()).is_empty();
             assert!(!some_are_away || folder::note(left.path()).is_some(), "{what}: nobody knows what these are");
             let engine = match WabiDbEngine::open(config(left.path())).await {
@@ -865,13 +956,13 @@ async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
                 Err(error) => panic!("{what}: {error}"),
             };
             assert_same(&rows(engine.projection_state()), &expected, &what);
-            assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{what}");
+            assert_eq!(send(&engine, "the next one").await.unwrap(), newest + 1, "{what}");
             assert!(!left.path().join("streams").exists() && !left.path().join("global").exists(), "{what}");
             let kept = kept(left.path());
             assert!(older_files.iter().all(|(path, bytes)| kept.get(path) == Some(bytes)), "{what}: {:?}", kept.keys());
             drop(engine);
             let engine = Arc::new(open(left.path()).await);
-            assert_eq!(engine.applied_commit_seq(), WRITTEN + 1, "{what}");
+            assert_eq!(engine.applied_commit_seq(), newest + 1, "{what}");
             let said = forget(&engine).await.unwrap();
             if have_a_log {
                 assert_eq!(said, OlderFiles::Deleted, "{what}");
@@ -910,8 +1001,10 @@ async fn a_power_cut_while_the_older_files_are_deleted_leaves_none_for_good() {
 #[test]
 fn a_full_disk_leaves_the_older_files_as_they_were() {
     let handlers = crate::engine::handlers::all(&[]).unwrap();
-    for folder in FOLDERS {
+    for (folder, (way, prepare, _)) in FOLDERS.into_iter().flat_map(|folder| WAYS.map(|way| (folder, way))) {
         let dir = old(folder);
+        prepare(dir.path());
+        let folder = format!("{folder}, {way}");
         let before = files(dir.path());
         let start = Start {
             data_dir: dir.path(),
@@ -937,7 +1030,7 @@ fn a_full_disk_leaves_the_older_files_as_they_were() {
         }
         assert!(pages > 30, "{folder}: it was full at {pages} different moments only");
         let database = store::open(dir.path(), || Ok(())).unwrap();
-        assert_same(&rows(&database.readers), &expected(), folder);
+        assert_same(&rows(&database.readers), &expected(), &folder);
     }
 }
 
@@ -1011,8 +1104,8 @@ async fn the_older_files_stay_when_the_database_is_damaged() {
     assert_eq!(kept(dir.path()), files(&fixture("before_sqlite/stopped")));
 }
 
-/// Nothing is wrong with the file, but a page of the wiki in it cannot be read. Also when
-/// it was so before the move already: a later version may read it, there or here.
+/// Nothing is wrong with the file, but a page of the wiki in it cannot be read. A later
+/// version may read it, there or here.
 #[tokio::test]
 async fn the_older_files_stay_when_a_row_cannot_be_read() {
     const NONSENSE: &str = "UPDATE wiki_pages SET v = x'00' WHERE rowid = (SELECT min(rowid) FROM wiki_pages)";
@@ -1027,11 +1120,18 @@ async fn the_older_files_stay_when_a_row_cannot_be_read() {
     assert!(engine.is_healthy());
     assert_eq!(kept(dir.path()), files(&fixture("before_sqlite/stopped")));
 
-    let dir = old("stopped");
-    change_snapshot(dir.path(), |json| rows_of(json, "wiki_pages")[0]["value"] = "00".into());
-    let engine = Arc::new(open(dir.path()).await);
-    assert_eq!(crate::inspect::unreadable(dir.path()).unwrap().len(), 1);
-    assert!(why(forget(&engine).await.unwrap()).contains("cannot be read"));
+    // It was so before the move already. The log has the page; without it the row stays as it is.
+    for (log_is_whole, unreadable) in [(true, 0), (false, 1)] {
+        let dir = old("stopped");
+        change_snapshot(dir.path(), |json| rows_of(json, "wiki_pages")[0]["value"] = "00".into());
+        if !log_is_whole {
+            std::fs::remove_file(index(dir.path(), 0)).unwrap();
+        }
+        let engine = Arc::new(open(dir.path()).await);
+        assert_eq!(crate::inspect::unreadable(dir.path()).unwrap().len(), unreadable);
+        let told = why(forget(&engine).await.unwrap());
+        assert_eq!(told.contains(&not_used(1, "wiki_pages")), log_is_whole, "{told}");
+    }
 }
 
 /// They belong to somebody else, or the disk does not let go of them.
@@ -1066,7 +1166,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
         the older version with this one: it can leave out messages without a word. When there is no other copy, or \
         when that one says the same, start once with WABIDB_ACCEPT_MISSING_CHANGES=yes";
     const THE_OLDER_VERSION: &str = "Start the older version once more";
-    let cases: [Case; 29] = [
+    let cases: [Case; 31] = [
         // A copy that broke off, and the tables that would know better are not there.
         (
             "cut_off",
@@ -1163,7 +1263,23 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
         (
             "cut_off",
             "the log lost more than the saved tables have",
-            |folder| std::fs::write(folder.join("global/incomplete-log.json"), r#"{"incomplete_below": 45}"#).unwrap(),
+            |folder| {
+                lose_the_beginning(folder);
+                note_as_lost(folder, 45);
+            },
+            "the changes up to 45 are missing",
+            NO_OTHER_COPY,
+        ),
+        // So few that it could have been a power cut, but the older version knew better.
+        (
+            "cut_off",
+            "what the log had lost is still not there",
+            |folder| {
+                without_saved_tables(folder);
+                cut(&index(folder, 0), 30);
+                forget_count(&index(folder, 0));
+                note_as_lost(folder, 45);
+            },
             "the changes up to 45 are missing",
             NO_OTHER_COPY,
         ),
@@ -1210,6 +1326,17 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
              global there and start again",
         ),
         (
+            "stopped",
+            "nobody owns the server, and the saved tables say something else than the log",
+            |folder| {
+                take_out(&index(folder, 0), 10);
+                change_snapshot(folder, |json| rows_of(json, "server_meta").clear());
+                change_account(folder, 8, |user| user.username = "an earlier name".into());
+            },
+            "nobody owns this server in what is there",
+            "If this server never got as far as a first member",
+        ),
+        (
             "cut_off",
             "the list of changes to leave out cannot be read",
             |folder| std::fs::write(folder.join("global/quarantine.json"), "[4]").unwrap(),
@@ -1242,12 +1369,10 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
         ),
         (
             "stopped",
-            "mutes from a version that did not know them",
+            "mutes from a version that did not know them, and perhaps not the whole log",
             |folder| {
-                change_snapshot(folder, |json| {
-                    let row = serde_json::json!({"key": hex::encode("user_muted"), "value": "7b7d"});
-                    json["indexes"].as_array_mut().unwrap().push(serde_json::json!(["events", [row]]));
-                });
+                forget_the_mutes(folder);
+                lack_perhaps_some(folder);
             },
             "it holds mutes from a version that did not know them yet",
             THE_OLDER_VERSION,
@@ -1504,12 +1629,19 @@ async fn a_change_that_was_taken_out_does_not_come_back() {
             && messages::decode_record(&event.payload).is_ok_and(|record| record.message_id == "m-last")
     });
     let list = format!(r#"{{"version": 1, "commit_seqs": [{}]}}"#, last[0]);
-    std::fs::write(dir.path().join("global/quarantine.json"), list).unwrap();
+    std::fs::write(dir.path().join("global/quarantine.json"), &list).unwrap();
     let engine = open(dir.path()).await;
     let mut wanted = expected();
     wanted.retain(|row| !row.contains(&hex::encode("m-last")));
     assert_eq!(wanted.len(), expected().len() - 2);
     assert_same(&rows(engine.projection_state()), &wanted, "without m-last");
+
+    // It was in the saved tables by then, so the older version went on with it.
+    let dir = old("stopped");
+    std::fs::write(dir.path().join("global/quarantine.json"), &list).unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "with m-last");
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
 }
 
 /// A change had a number, was never confirmed and is in no file. Its number may
@@ -1668,18 +1800,10 @@ async fn files_of_the_index_that_a_power_cut_left_empty_are_no_loss() {
 #[tokio::test]
 async fn a_change_that_failed_is_no_reason_for_doubt() {
     let dir = old("cut_off");
-    let index = index(dir.path(), 0);
-    let bytes = std::fs::read(&index).unwrap();
-    let whole = bytes.len();
-    cut(&index, 9);
-    let from = std::fs::metadata(&index).unwrap().len() as usize;
-    std::fs::write(&index, &bytes).unwrap();
-    cut(&index, 10);
-    let to = std::fs::metadata(&index).unwrap().len() as usize;
-    std::fs::write(&index, [&bytes[..from], &bytes[to..whole]].concat()).unwrap();
-    forget_count(&index);
-    let engine = Arc::new(open(dir.path()).await);
-    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    // Change 62, which is in no table.
+    take_out(&index(dir.path(), 3), 11);
+    let engine = no_fault_in(dir.path(), WRITTEN).await;
+    assert_same(&rows(engine.projection_state()), &expected(), "without it");
 }
 
 /// What the log has lost does not matter when it was before the saved tables. The older files
@@ -1753,17 +1877,26 @@ async fn a_room_made_and_deleted_shortly_before_a_power_cut_is_no_fault() {
     change_model(newer_rooms.path(), &format!("UPDATE applied_commit_seq SET seq = {gone}"));
     for (what, folder) in [("the log alone", log_alone), ("newer rooms", newer_rooms)] {
         what_happened(folder.path());
-        let engine = match WabiDbEngine::open(config(folder.path())).await {
-            Ok(engine) => Arc::new(engine),
-            Err(error) => panic!("{what}: {error}"),
-        };
-        let mut found = rows(engine.projection_state());
-        let stood = format!("{} {} ", room_placement::INDEX, hex::encode(&room));
-        assert!(found.iter().any(|row| row.starts_with(&stood)), "{what}: the older version keeps this row too");
-        found.retain(|row| !row.starts_with(&stood));
-        assert_same(&found, &expected(), what);
-        assert_eq!(engine.applied_commit_seq(), gone);
-        assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{what}");
+        for may_lack_one in [false, true] {
+            let (dir, mut newest) = (tempfile::tempdir().unwrap(), gone);
+            copy(folder.path(), dir.path());
+            if may_lack_one {
+                skip_a_number(dir.path(), gone);
+                newest += 2;
+            }
+            let what = format!("{what}, up to {newest}");
+            let engine = match WabiDbEngine::open(config(dir.path())).await {
+                Ok(engine) => Arc::new(engine),
+                Err(error) => panic!("{what}: {error}"),
+            };
+            let mut found = rows(engine.projection_state());
+            let stood = format!("{} {} ", room_placement::INDEX, hex::encode(&room));
+            assert!(found.iter().any(|row| row.starts_with(&stood)), "{what}: the older version keeps this row too");
+            found.retain(|row| !row.starts_with(&stood));
+            assert_same(&found, &expected(), &what);
+            assert_eq!(engine.applied_commit_seq(), newest, "{what}");
+            assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{what}");
+        }
     }
 }
 
@@ -1870,11 +2003,21 @@ async fn who_has_no_other_copy_gets_what_can_be_read() {
     }
 }
 
-/// The number in a saved file can be wrong. Then the log is whole, mostly, and everything
-/// comes from there. The older files stay.
+/// The number in a saved file can be wrong. Then everything comes from the log. When that has
+/// every change, what the saved tables lack is not worth a word, only what they say differently.
+/// When nobody can be sure of the log, the operator is told what was missing.
 #[tokio::test]
 async fn saved_tables_without_what_they_say_are_not_used() {
-    let cases: [(&str, &str, Change, &str); 16] = [
+    /// What is told when the log has every change.
+    enum Told {
+        Nothing,
+        /// A row of this table says something else.
+        NotUsed(&'static str),
+        /// It does not have all of them here.
+        Missing,
+    }
+    use Told::*;
+    let cases: [(&str, &str, Change, &str, Told); 16] = [
         (
             "cut_off",
             "a message is missing",
@@ -1883,12 +2026,14 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 change_model(folder, &format!("DELETE FROM messages {there}; DELETE FROM message_versions {there}"));
             },
             "change 14 (message_created)",
+            Nothing,
         ),
         (
             "cut_off",
             "a message that was deleted is there again",
             |folder| as_it_was_written(folder, "m-deleted"),
             "change 38 (message_deleted)",
+            NotUsed("messages"),
         ),
         (
             "cut_off",
@@ -1898,18 +2043,21 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 change_model(folder, &format!("UPDATE messages SET record = ({other}) WHERE message_id = 'm-edited'"));
             },
             "change 14 (message_created)",
+            NotUsed("messages"),
         ),
         (
             "stopped",
             "a message from before everything in its room was deleted is there again",
             |folder| as_it_was_written(folder, "m-cleared-1"),
             "change 53 (channel_messages_cleared)",
+            NotUsed("messages"),
         ),
         (
             "cut_off",
             "a room is missing",
             |folder| change_model(folder, "DELETE FROM channels WHERE key = CAST('ch_2' AS BLOB)"),
             "change 2 (channel_created)",
+            Nothing,
         ),
         (
             "cut_off",
@@ -1919,6 +2067,7 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 change_model(folder, "DELETE FROM channels WHERE key = CAST('ch_2' AS BLOB)");
             },
             "change 2 (channel_created)",
+            Nothing,
         ),
         (
             "cut_off",
@@ -1928,12 +2077,14 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 change_model(folder, &format!("UPDATE channel_membership_versions SET record = {eleven}"));
             },
             "change 51 (channel_member_removed)",
+            Nothing,
         ),
         (
             "cut_off",
             "nothing says which change the list of a room is from",
             |folder| change_model(folder, "DELETE FROM channel_membership_versions WHERE key = CAST('ch_general' AS BLOB)"),
             "change 11 (channel_members_changed)",
+            Nothing,
         ),
         (
             "stopped",
@@ -1945,6 +2096,7 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 });
             },
             "change 8 (user_registered)",
+            Nothing,
         ),
         (
             "stopped",
@@ -1958,9 +2110,10 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 });
             },
             "change 8 (user_registered)",
+            NotUsed("users"),
         ),
-        ("stopped", "an account that was deleted is there again", bring_back_the_account, "change 52 (user_deleted)"),
-        ("stopped", "a room that was deleted is there again", bring_back_the_room, "change 61 (channel_deleted)"),
+        ("stopped", "an account that was deleted is there again", bring_back_the_account, "change 52 (user_deleted)", Nothing),
+        ("stopped", "a room that was deleted is there again", bring_back_the_room, "change 61 (channel_deleted)", Nothing),
         (
             "stopped",
             "an account that was deleted is there again, and later the power went",
@@ -1972,6 +2125,7 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 saved_with(folder, 65);
             },
             "change 52 (user_deleted)",
+            Missing,
         ),
         // The next person to sign up would own the server.
         (
@@ -1979,6 +2133,7 @@ async fn saved_tables_without_what_they_say_are_not_used() {
             "nobody owns the server",
             |folder| change_snapshot(folder, |json| rows_of(json, "server_meta").clear()),
             "change 10 (owner_claimed)",
+            Nothing,
         ),
         // What a start left that got no further could have been a new owner, but never none.
         (
@@ -1992,6 +2147,7 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 saved_with(folder, 65);
             },
             "change 10 (owner_claimed)",
+            Missing,
         ),
         (
             "stopped",
@@ -2002,21 +2158,226 @@ async fn saved_tables_without_what_they_say_are_not_used() {
                 });
             },
             "change 10 (owner_claimed)",
+            NotUsed("server_meta"),
         ),
     ];
-    for (folder, what, change, says) in cases {
-        let dir = old(folder);
+    for (folder, what, change, says, when_whole) in &cases {
+        for perhaps_not_whole in [false, true] {
+            let dir = old(folder);
+            change(dir.path());
+            if perhaps_not_whole {
+                lack_perhaps_some(dir.path());
+            }
+            let engine = match WabiDbEngine::open(config(dir.path())).await {
+                Ok(engine) => Arc::new(engine),
+                Err(error) => panic!("{what}: {error}"),
+            };
+            assert_same(&rows(engine.projection_state()), &expected(), what);
+            assert!(!engine.must_sign_everybody_out().unwrap(), "{what}");
+            let said = forget(&engine).await.unwrap();
+            match when_whole {
+                Nothing if !perhaps_not_whole => assert_eq!(said, OlderFiles::Deleted, "{what}"),
+                NotUsed(table) if !perhaps_not_whole => {
+                    let told = why(said);
+                    assert!(told.contains(&not_used(1, table)), "{what}: {told}");
+                }
+                _ => {
+                    let told = why(said);
+                    assert!(told.contains(&format!("{says} is not in the saved tables")), "{what}: {told}");
+                    assert!(told.contains("Everything came from the log"), "{what}: {told}");
+                }
+            }
+        }
+    }
+}
+
+/// A file of the index was gone, and the older version went on without it. Then somebody put it
+/// back. What had come after the tables were saved and was in that file is not in them, and they
+/// say nothing about it. The log has all of it.
+#[tokio::test]
+async fn what_the_older_version_left_out_for_a_while_comes_from_the_log() {
+    let (dir, before) = (old("stopped"), old("cut_off"));
+    note_as_lost(dir.path(), 36);
+    let mut reactions = Vec::new();
+    change_snapshot(before.path(), |json| reactions.clone_from(rows_of(json, "reactions")));
+    change_snapshot(dir.path(), |json| {
+        for lost in ["user_badges", "rbac_roles", "wiki_pages"] {
+            rows_of(json, lost).pop().unwrap();
+        }
+        // The same in other bytes, and the way to an album that is not there.
+        rows_of(json, "server_meta")[0]["value"] = hex::encode(r#"{ "owner_user_id": 7 }"#).into();
+        let gone = serde_json::json!({ "key": hex::encode("alb_gone"), "value": "00" });
+        rows_of(json, "album_by_id").push(gone);
+        // Taken back by change 39, and by the deletion of an account.
+        *rows_of(json, "reactions") = reactions;
+        let mut layout = rows_of(json, "user_layouts")[0].clone();
+        layout["key"] = hex::encode(crate::projections::layouts::encode_key(9)).into();
+        rows_of(json, "user_layouts").push(layout);
+    });
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "everything");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+
+    // One of the changes in the log cannot be read. So nobody can tell what the tables lack.
+    let dir = old("stopped");
+    note_as_lost(dir.path(), 36);
+    damage(segment(dir.path(), "emotes"));
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "the saved tables");
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("ran for a while without a part of its log") && told.contains("change 4"), "{told}");
+}
+
+/// The same happened to what an account, a room or a message says now. That is told, because
+/// nothing else shows that there were two answers.
+#[tokio::test]
+async fn saved_rows_that_say_something_else_are_told() {
+    let cases: [(&str, Change, u64, &str); 4] = [
+        (
+            "earlier names of two accounts",
+            |folder| [7, 8].iter().for_each(|id| change_account(folder, *id, |user| user.username = "before".into())),
+            2,
+            "users",
+        ),
+        (
+            "what a page said before",
+            |folder| change_snapshot(folder, |json| {
+                let pages = rows_of(json, "wiki_pages");
+                let other = pages[1]["value"].clone();
+                pages[0]["value"] = other;
+            }),
+            1,
+            "wiki_pages",
+        ),
+        (
+            "the settings that a room had",
+            |folder| change_model(
+                folder,
+                "UPDATE channels SET record = CAST(replace(CAST(record AS TEXT), 'lobby', 'general') AS BLOB)",
+            ),
+            1,
+            "channels",
+        ),
+        (
+            "what a message said before",
+            |folder| as_it_was_written(folder, "m-edited"),
+            1,
+            "messages",
+        ),
+    ];
+    for (what, change, rows_told, table) in cases {
+        let dir = old("stopped");
         change(dir.path());
-        let engine = match WabiDbEngine::open(config(dir.path())).await {
-            Ok(engine) => Arc::new(engine),
-            Err(error) => panic!("{what}: {error}"),
-        };
+        let engine = Arc::new(open(dir.path()).await);
         assert_same(&rows(engine.projection_state()), &expected(), what);
         assert!(!engine.must_sign_everybody_out().unwrap(), "{what}");
         let told = why(forget(&engine).await.unwrap());
-        assert!(told.contains(&format!("{says} is not in the saved tables")), "{what}: {told}");
-        assert!(told.contains("Everything came from the log"), "{what}: {told}");
+        assert!(told.contains(&not_used(rows_told, table)), "{what}: {told}");
     }
+}
+
+/// The log seems to have every change, and the saved tables have something that none of them
+/// made. So it is not the whole log, and they are used, with a word.
+#[tokio::test]
+async fn what_only_the_saved_tables_have_stays() {
+    // How many rows there are then which the fixture does not have. No later change of `cut_off`
+    // touches them.
+    let cases: [(&str, Change, &str, usize); 6] = [
+        ("who owns the server", |folder| take_out(&index(folder, 0), 10), "server_meta", 0),
+        (
+            "a page",
+            |folder| change_snapshot(folder, |json| {
+                let mut page = rows_of(json, "wiki_pages")[0].clone();
+                page["key"] = hex::encode("one more").into();
+                rows_of(json, "wiki_pages").push(page);
+            }),
+            "wiki_pages",
+            1,
+        ),
+        (
+            "a room",
+            |folder| change_model(
+                folder,
+                "INSERT INTO channels SELECT CAST('ch_more' AS BLOB), record FROM channels WHERE key = CAST('ch_2' AS BLOB)",
+            ),
+            "channels",
+            1,
+        ),
+        (
+            "a member",
+            |folder| change_model(
+                folder,
+                "INSERT INTO channel_members SELECT CAST('ch_more' AS BLOB), user_id, record FROM channel_members \
+                 WHERE user_id = 7 LIMIT 1",
+            ),
+            "channel_members",
+            1,
+        ),
+        (
+            "a message",
+            |folder| for (table, columns) in [("messages", "author_user_id, record"), ("message_versions", "record")] {
+                change_model(
+                    folder,
+                    &format!(
+                        "INSERT INTO {table} (key, channel_id, message_id, {columns}) \
+                         SELECT CAST(key || x'00' AS BLOB), channel_id, 'm-more', {columns} FROM {table} \
+                         WHERE message_id = 'm-edited'"
+                    ),
+                );
+            },
+            "messages",
+            2,
+        ),
+        (
+            "a later list of members",
+            |folder| change_model(
+                folder,
+                "UPDATE channel_membership_versions SET record = x'ff00000000000000' WHERE key = CAST('ch_group' AS BLOB)",
+            ),
+            "channel_membership_versions",
+            1,
+        ),
+    ];
+    for folder in FOLDERS {
+        for (what, change, table, more) in cases {
+            let dir = old(folder);
+            change(dir.path());
+            let engine = match WabiDbEngine::open(config(dir.path())).await {
+                Ok(engine) => Arc::new(engine),
+                Err(error) => panic!("{folder}, {what}: {error}"),
+            };
+            let found = rows(engine.projection_state());
+            let added: Vec<_> = found.difference(&expected()).cloned().collect();
+            assert_eq!(added.len(), more, "{folder}, {what}: {added:?}");
+            assert!(more == 0 || added.iter().any(|row| row.starts_with(table)), "{folder}, {what}: {added:?}");
+            assert!(!engine.must_sign_everybody_out().unwrap(), "{folder}, {what}");
+            let told = why(forget(&engine).await.unwrap());
+            let says = format!("1 row(s) of the saved tables (projections) are not from any change in the log, the first in {table}");
+            assert!(told.contains(&says), "{folder}, {what}: {told}");
+        }
+    }
+}
+
+/// A version that did not know mutes yet kept only that there had been one. The log has it.
+#[tokio::test]
+async fn mutes_that_an_older_version_did_not_know_come_from_the_log() {
+    let dir = old("stopped");
+    forget_the_mutes(dir.path());
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "with who is deafened");
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+}
+
+/// A server that nobody started for a while can have a change of every kind in its log that a
+/// version with a log could write. `event_types.txt` has all of them, so none may go from here.
+#[test]
+fn every_kind_of_change_is_still_known() {
+    let handlers = crate::engine::handlers::all(&[]).unwrap();
+    let kinds = std::fs::read_to_string(fixture("before_sqlite/event_types.txt")).unwrap();
+    assert!(kinds.lines().count() > 90);
+    let unknown: Vec<_> = kinds.lines().filter(|kind| handlers.get(kind).is_none()).collect();
+    assert!(unknown.is_empty(), "the move would leave out what these changes did: {unknown:?}");
 }
 
 /// Somebody deleted an account, and something that was still under way wrote to it. Then it is
@@ -2031,8 +2392,7 @@ async fn an_account_that_came_back_without_a_password_is_no_fault() {
     add_change(dir.path(), 65, &[("user:8", "user_updated", &late)]);
     saved_with(dir.path(), 65);
     change_snapshot(dir.path(), |json| rows_of(json, "users")[1]["value"] = hex::encode(&late).into());
-    let engine = Arc::new(open(dir.path()).await);
-    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+    no_fault_in(dir.path(), 65).await;
 }
 
 /// Somebody else owned the server by then. Whoever gets in with a code of their own owns it
@@ -2046,9 +2406,8 @@ async fn an_owner_who_came_back_with_a_code_is_no_fault() {
     add_change(dir.path(), 65, &with_a_code);
     saved_with(dir.path(), 65);
     change_account(dir.path(), 7, |user| user.password_hash = "new".into());
-    let engine = Arc::new(open(dir.path()).await);
+    let engine = no_fault_in(dir.path(), 65).await;
     assert_eq!(owner::OwnerProjection::get_owner(engine.projection_state()).unwrap(), Some(7));
-    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
 }
 
 /// The older version had lost the newest files of its index, and went on with the same number
@@ -2327,7 +2686,9 @@ async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
     let whole = log_alone(None);
     let whole = rows(open(whole.path()).await.projection_state());
     assert_same(&rows(engine.projection_state()), &whole, "the index is whole again");
-    assert!(why(forget(&engine).await.unwrap()).contains("is not in the saved tables"));
+    // A page, an album, a thread and two friends have changed since.
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains(&not_used(4, "friend_relationships")), "{told}");
 
     // And without it.
     std::fs::remove_file(index(dir.path(), 1)).unwrap();
@@ -2407,7 +2768,7 @@ async fn changes_after_the_saved_tables_are_missed_also_when_nothing_else_is() {
 /// over without it, also when the log could not give them any more.
 #[tokio::test]
 async fn saved_messages_of_earlier_versions_come_over_without_what_was_deleted() {
-    for generation in [4, 5] {
+    for (generation, log_is_whole) in [(4, false), (5, false), (4, true), (5, true)] {
         let dir = old("stopped");
         let model = sqlite_file(&dir.path().join(MODEL));
         for id in ["m-edited", "m-deleted"] {
@@ -2435,10 +2796,15 @@ async fn saved_messages_of_earlier_versions_come_over_without_what_was_deleted()
         }
         model.execute("UPDATE read_model_meta SET generation = ?1", [generation]).unwrap();
         drop(model);
-        std::fs::remove_file(index(dir.path(), 1)).unwrap();
+        if !log_is_whole {
+            std::fs::remove_file(index(dir.path(), 1)).unwrap();
+        }
         let engine = Arc::new(open(dir.path()).await);
         assert_same(&rows(engine.projection_state()), &expected(), &format!("generation {generation}"));
-        assert!(why(forget(&engine).await.unwrap()).contains("00000001.widx is missing"));
+        match forget(&engine).await.unwrap() {
+            OlderFiles::Deleted => assert!(log_is_whole),
+            said => assert!(why(said).contains("00000001.widx is missing") && !log_is_whole),
+        }
     }
     // Rows of a version before those are not copied.
     let dir = old("stopped");
@@ -2624,16 +2990,17 @@ impl DomainProjection for Tally {
 #[tokio::test]
 async fn the_events_of_a_module_come_over() {
     let tally = DomainModule { id: "tally", version: 1, event_types: &["tally.added"], projection: Arc::new(Tally) };
-    for folder in FOLDERS {
-        let dir = old(folder);
+    for (folder, (way, prepare, _)) in FOLDERS.into_iter().flat_map(|folder| WAYS.map(|way| (folder, way))) {
+        let (dir, what) = (old(folder), format!("{folder}, {way}"));
+        prepare(dir.path());
         for _start in 0..2 {
             let modules = vec![tally.clone()];
             let engine = WabiDbEngine::open_with_modules(config(dir.path()), "node-1".into(), modules).await.unwrap();
             let total = engine.domain_reader("tally").unwrap().get("totals", b"a").unwrap();
-            assert_eq!(total, Some(42u64.to_be_bytes().to_vec()), "{folder}");
+            assert_eq!(total, Some(42u64.to_be_bytes().to_vec()), "{what}");
             let mut found = rows(engine.projection_state());
             found.retain(|row| !row.starts_with(domain_modules::INDEX_PREFIX));
-            assert_same(&found, &expected(), folder);
+            assert_same(&found, &expected(), &what);
         }
     }
 }
@@ -2654,10 +3021,14 @@ async fn votes_that_counted_every_press_are_counted_again() {
             json["indexes"].as_array_mut().unwrap().retain(|table| table[0] != "forum_votes");
         });
     }
-    let dir = old("stopped");
-    count_every_press(dir.path());
-    let engine = open(dir.path()).await;
-    assert_same(&rows(engine.projection_state()), &expected(), "counted again");
+    for (way, prepare, _) in WAYS {
+        let dir = old("stopped");
+        count_every_press(dir.path());
+        prepare(dir.path());
+        let engine = Arc::new(open(dir.path()).await);
+        assert_same(&rows(engine.projection_state()), &expected(), way);
+        assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted, "{way}");
+    }
 
     // Without the events nobody can count again. The posts stay as they are.
     let dir = old("stopped");

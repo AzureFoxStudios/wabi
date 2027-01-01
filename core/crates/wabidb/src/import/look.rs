@@ -1,4 +1,6 @@
-//! Whether the saved tables have what they say they have.
+//! Whether the saved tables have what they say they have, when a part of the log is missing.
+//! A log that has every change is the better witness, and then this is not asked
+//! ([`super::witness`]).
 //!
 //! Each of the two files names the last change that is in it, and that can be wrong. The older
 //! version read its log up to the first number that was missing. What came after that was not
@@ -19,8 +21,8 @@
 //! does not have everything that the tables have ([`Seen`]). What the tables do not have is
 //! lost, unless it is one of the last ones in its place: those can be the ones from a power cut.
 //!
-//! Most folders have tables that are right and a log that may be damaged, and the tables are
-//! all that is needed then. So whatever cannot be read here is left out, and is no doubt.
+//! In most of these folders the tables are right and the log is damaged, and the tables are all
+//! that is needed then. So whatever cannot be read here is left out, and is no doubt.
 
 use super::log::{Gap, Log, Streams};
 use super::{describe, is_own, say_how_far, There};

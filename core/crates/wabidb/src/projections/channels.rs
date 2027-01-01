@@ -212,7 +212,7 @@ impl ChannelProjection {
     /// Remove the channel row from the `channels` table.
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let Some(channel_id) = Self::deleted(event)? else { return Ok(()) };
-        state.write(|conn| rows::delete_channel(conn, channel_id.as_bytes())).map(drop)
+        state.remove_row_of(Table::Channels, channel_id.as_bytes()).map(drop)
     }
 
     /// The id of the channel that a `channel_updated` event changes, empty when it names none,
@@ -304,7 +304,7 @@ pub fn insert_raw_for_tests(state: &ProjectionState, channel_id: &str, record: &
 /// Test support: the counterpart of [`insert_raw_for_tests`].
 #[doc(hidden)]
 pub fn remove_raw_for_tests(state: &ProjectionState, channel_id: &str) -> Result<()> {
-    state.write(|conn| rows::delete_channel(conn, channel_id.as_bytes())).map(drop)
+    state.remove_row_of(Table::Channels, channel_id.as_bytes()).map(drop)
 }
 
 impl QueryableProjection for ChannelProjection {

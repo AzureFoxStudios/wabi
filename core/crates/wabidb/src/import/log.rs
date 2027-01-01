@@ -126,6 +126,16 @@ impl Log {
         self.commits.last().map_or(0, |commit| commit.seq)
     }
 
+    /// Whether the index names every change up to this one. A number that is missing in the
+    /// middle of a file was given to a change that failed; between two files nobody can tell.
+    pub(super) fn names_all_up_to(&self, seq: u64) -> bool {
+        let follows = |pair: &[Commit]| {
+            let [before, next] = pair else { return true };
+            before.seq >= seq || next.seq == before.seq + 1 || next.file == before.file
+        };
+        self.first() == Some(1) && self.newest() >= seq && self.commits.windows(2).all(follows)
+    }
+
     /// The highest number of a change that the operator had left out; 0 when there is none.
     pub(super) fn last_left_out(&self) -> u64 {
         self.left_out.last().copied().unwrap_or(0)

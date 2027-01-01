@@ -132,7 +132,7 @@ so most rows stay as they were:
 ## 5. A folder of an older version
 
 The first start brings it over, once (`core/crates/wabidb/src/import`). It fills
-`wabi.sqlite3.new`, compares every row that was saved in a table with the old files, checks
+`wabi.sqlite3.new`, compares it with every row that was saved in a table, checks
 the new file, syncs it and only then gives it its name. Until that moment the old files are
 not touched: after a power cut, with a full disk, or when something cannot be read, they are
 what they were (tests in `import::tests`:
@@ -141,12 +141,43 @@ what they were (tests in `import::tests`:
 `a_full_disk_leaves_the_older_files_as_they_were`,
 `what_cannot_come_over_whole_is_refused_and_stays_as_it_was`).
 
-Messages, channels and members come out of `projections/read-model.sqlite3`, all other
-tables out of `projections/snapshot.json`. After an ordinary end both have everything. After
-any other, the changes that are newer come from the log, as the version before did it at
-every start. Files of that read model from 12 November 2026 on are used. Until 28 December
-they kept every version of an edited message and the text of deleted ones; that is erased
-after it was compared (test: `saved_messages_of_earlier_versions_come_over_without_what_was_deleted`).
+That version had three things: the log, messages, channels and members in
+`projections/read-model.sqlite3`, and all other tables in `projections/snapshot.json`.
+
+**When the log has every change, everything comes from it.** That is so when its index names
+all of them, from the first to the last one that any of the files knows, when none was left out
+on purpose, and when every one can be read. (A number that is missing in the middle of an index
+file was given to a change that failed. Between two files nobody can tell, and such a log does
+not count as whole.) The two files with saved tables are witnesses then (`import/witness.rs`).
+Each says which change is the last one in it, and when the new tables are at that change, every
+saved row is looked for in them:
+
+- It is there and says the same. Fields count, not bytes: older versions wrote some rows
+  differently.
+- It is not there, and a change in the log removed it. Nothing is said about that.
+- It is there and says something else. The log is right, and the server says so at every start.
+- It is not there, and no change removed it. So this is not the whole log, whatever its index
+  says. The saved tables are used as below, and the server says so at every start.
+
+What only the log has is not worth a word. It is there because the version before could lose
+changes in its tables without noticing: it read its log up to a file that was missing, went on,
+and when somebody put that file back, only the log was whole again. Most rows do not say which
+change they are from, so nothing but the whole log shows that a page, a role or the name of a
+room is missing. On 28 backups of a server that had been in use for months, both gave the same
+rows, field by field, except for four that the version before had forgotten to remove.
+
+(tests: `what_the_older_version_left_out_for_a_while_comes_from_the_log`,
+`saved_rows_that_say_something_else_are_told`, `what_only_the_saved_tables_have_stays`,
+`mutes_that_an_older_version_did_not_know_come_from_the_log`,
+`every_kind_of_change_is_still_known`)
+
+**Everything from here on is about a folder whose log lacks something, or may lack something.**
+Then the two files are copied as they are, and every row is compared with them byte by byte.
+After an ordinary end both have everything. After any other, the changes that are newer come
+from the log, as the version before did it at every start. Files of that read model from
+12 November 2026 on are used. Until 28 December they kept every version of an edited message and
+the text of deleted ones; that is erased after it was compared (test:
+`saved_messages_of_earlier_versions_come_over_without_what_was_deleted`).
 
 A copy that is not whole is noticed. That version wrote the events of a change into
 `streams` first and its entry into `global/commit-index` afterwards, and its own start does
@@ -165,16 +196,18 @@ of members this change or a later one, is the room or the account there, or is i
 last word about it was that it is deleted, does the account have the last password, does the
 last one who got the server own it? The rows of the other tables say nothing that could be
 asked. It takes about 40 µs for each change. A change that cannot be read is no doubt here:
-most folders have tables that are right. When a room or an account does not fit, and a later
+most folders have tables that are right. Only when the version before noted that it had run
+without a part of its log (`global/incomplete-log.json`), and that part is back, the server says
+that nobody could compare the two. When a room or an account does not fit, and a later
 change is missing or cannot be read, that one may be the reason, so it is only said. A server
 that somebody owned is never without an owner again, so an owner who is missing is always a
 fault.
 
 - All are there: the tables are used.
-- One is not, and the log is whole as far as anybody can see: everything comes from the log.
-  The server says so at every start, and the old files stay. The log is not whole when the
-  tables have a change that the index does not name, or when nobody can tell whether they have
-  it: most events leave nothing behind that could be asked.
+- One is not, and nothing that the tables have is missing in the log as far as anybody can see:
+  everything comes from the log. The server says so at every start, and the old files stay.
+  Something is missing there when the tables have a change that the index does not name, or when
+  nobody can tell whether they have it: most events leave nothing behind that could be asked.
 - One is not, and the log is not whole either: refused, see below. With the setting, the side
   with more messages is used as a whole.
 - The index does not name it, and it is not there either, although it has events: the version

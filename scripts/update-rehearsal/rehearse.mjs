@@ -18,7 +18,7 @@ import { Person, pause } from './client.mjs';
 import { notAsPutIn } from './expect.mjs';
 import { fill, moveTo } from './fill.mjs';
 import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, touched, twoPrograms, workFolder } from './server.mjs';
-import { SPOILERS } from './spoil.mjs';
+import { SPOILERS as BESIDE, SPOILERS_TABLES } from './spoil.mjs';
 import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
 import { filesDifferences, goBackToTheLog, inOneFile, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences } from './stored.mjs';
@@ -32,7 +32,7 @@ const PARTS = ['update', 'killed', 'snapshot', 'back', 'index', 'restore', 'encr
 const wanted = (argument('--only') ?? PARTS.join()).split(',');
 for (const part of wanted) assert.ok(PARTS.includes(part), `--only knows ${PARTS.join(', ')}; not ${part}`);
 const messages = Number(argument('--messages') ?? 100_000);
-const spoiler = argument('--spoil'), backSpoiler = argument('--spoil-back');
+const SPOILERS = { ...BESIDE, ...SPOILERS_TABLES }, spoiler = argument('--spoil'), backSpoiler = argument('--spoil-back');
 assert.ok(!backSpoiler || SPOILERS[backSpoiler], '--spoil-back takes the same names as --spoil');
 assert.ok(!spoiler || SPOILERS[spoiler], `--spoil knows ${Object.keys(SPOILERS).join(', ')}`);
 const root = await workFolder('wabi-update-rehearsal-');
@@ -558,7 +558,8 @@ if (wanted.includes('index')) {
 	// as if they had everything before it.
 	const used = await copyHome(home, join(root, 'index-used'));
 	await write(used, texts[3]);
-	// And somebody can have found the file again after that.
+	// And somebody can have found the file again after that. Then the log is whole, and only the
+	// saved tables lack something.
 	const whole = await copyHome(used, join(root, 'index-whole'));
 	await writeFile(`${index(whole)}/${hole}`, lost);
 
@@ -592,9 +593,7 @@ if (wanted.includes('index')) {
 	const again = 'with the file put back after the old version went on';
 	for (let turn = 1; turn <= 2; turn++) {
 		const server = await start(newer, whole), { there, told } = await look_(server, owner(server));
-		expect(`${again} everything is there`, there === 'true,true,true,true', there);
-		expect(`${again} it says that the saved tables were wrong`, told.includes('is not in the saved tables (projections), although they say so'), told || 'nothing');
-		if (turn === 1) console.log(`    ${again} the new version says: ${short(told)}`);
+		expect(`${again} everything is there, and nobody has to do anything`, there === 'true,true,true,true' && !told, `${there} ${told}`);
 		await stop(server);
 	}
 	await throwAway(whole);
