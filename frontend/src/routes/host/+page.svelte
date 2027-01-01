@@ -374,6 +374,7 @@
 		{@const places = mine || others.length > 0}
 		<header><h1 tabindex="-1">{places ? $_('host_page.nav_mine') : $_('host_page.start_title')}</h1></header>
 		<Trouble problem={trouble} />
+		<Trouble problem={host?.olderFiles ? { text: 'host_page.older_files', detail: host.olderFiles } : null} />
 		{#if places}
 			<ul class="community-list">
 				{#if mine}<li>

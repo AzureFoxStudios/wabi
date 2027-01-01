@@ -315,6 +315,55 @@ pub(super) fn difference(sql: &Connection, old: &str) -> Result<Option<String>> 
     Ok((now != before).then(|| format!("there were {before} messages, and now there are {now}")))
 }
 
+/// The number of the last change that a message has in a file of the old form, and its
+/// record. `None` when it is not there, or when its two rows do not say the same: that is
+/// what a file looks like that was copied while it changed.
+fn latest(old: &Connection, room: &str, id: &str) -> Result<Option<(u64, Vec<u8>)>> {
+    let mut found = None::<(u64, Vec<u8>)>;
+    (|| -> rusqlite::Result<()> {
+        let mut statement = old.prepare_cached(
+            "SELECT version.key, latest.record FROM messages AS latest JOIN message_versions AS version \
+             ON version.record = latest.record \
+             WHERE latest.key = ?1 AND version.channel_id = ?2 AND version.message_id = ?3",
+        )?;
+        let mut rows = statement.query(params![key(room, id), room, id])?;
+        while let Some(row) = rows.next()? {
+            let (key, record): (Vec<u8>, Vec<u8>) = (row.get(0)?, row.get(1)?);
+            let seq = place_in(&key, room).map(|(_, seq)| seq);
+            if let Some(seq) = seq.filter(|seq| found.as_ref().is_none_or(|(last, _)| last < seq)) {
+                found = Some((seq, record));
+            }
+        }
+        Ok(())
+    })()
+    .map_err(sql_error)?;
+    Ok(found)
+}
+
+pub(super) fn last_change(old: &Connection, room: &str, id: &str) -> Result<Option<u64>> {
+    Ok(latest(old, room, id)?.map(|(seq, _)| seq))
+}
+
+/// The first of the changes that deleted everything in a room which left a message there: one
+/// that is older, and not deleted. `changes` are in order.
+pub(super) fn not_cleared(old: &Connection, room: &str, changes: &[u64]) -> Result<Option<u64>> {
+    let ids: Vec<String> = old
+        .prepare_cached("SELECT DISTINCT message_id FROM message_versions WHERE channel_id = ?1")
+        .and_then(|mut statement| statement.query_map([room], |row| row.get(0))?.collect())
+        .map_err(sql_error)?;
+    let mut found = None::<u64>;
+    for id in ids {
+        let Some((last, record)) = latest(old, room, &id)? else { continue };
+        let next = changes.get(changes.partition_point(|change| *change <= last)).copied();
+        let is_first = next.is_some_and(|next| found.is_none_or(|found| next < found));
+        // One that cannot be read is no doubt.
+        if is_first && decode(&record).is_ok_and(|message| !message.is_deleted) {
+            found = next;
+        }
+    }
+    Ok(found)
+}
+
 /// Write the messages of the database `here` into two tables of the old form.
 pub(super) fn write(here: &Connection, old: &Connection) -> Result<()> {
     let mut messages = old
@@ -398,6 +447,16 @@ pub(crate) fn unreadable(sql: &Connection, mut cannot_be_read: impl FnMut(String
 /// was after the change.
 pub(super) struct FromTheLog;
 
+/// The message that a `message_created` change brings.
+pub(super) fn created(event: &DurableEvent) -> Result<OldMessage> {
+    let mut message = decode(&event.payload)?;
+    // The first versions left it to the number of the change.
+    if message.message_id.trim().is_empty() {
+        message.message_id = format!("msg_{:x}", event.commit_seq);
+    }
+    Ok(message)
+}
+
 impl Projection for FromTheLog {
     fn event_type(&self) -> &str {
         CREATED
@@ -411,11 +470,7 @@ impl Projection for FromTheLog {
         if event.event_type == CLEARED {
             return clear(event, state);
         }
-        let mut message = decode(&event.payload)?;
-        // The first versions left it to the number of the change.
-        if event.event_type == CREATED && message.message_id.trim().is_empty() {
-            message.message_id = format!("msg_{:x}", event.commit_seq);
-        }
+        let mut message = if event.event_type == CREATED { created(event)? } else { decode(&event.payload)? };
         message.is_deleted |= event.event_type == DELETED;
         state.write(|sql| store(sql, message, event.commit_seq))
     }

@@ -1,7 +1,7 @@
 # Fresh Install
 
 **Status:** canonical clean single-Authority install  
-**Updated:** 2026-12-22
+**Updated:** 2026-12-31
 
 Start with one boring Wabi Authority on localhost. Do **not** begin by enabling old mesh/STDB settings, tunnels, or every optional media helper at once.
 
@@ -34,7 +34,9 @@ Open:
 http://localhost:3001
 ```
 
-Create the first/owner account.
+Create the first account. It owns the server. The same screens ask who may join and how long rooms keep messages: 24 hours unless you choose something else.
+
+On a rented server do this before anybody else can: put `WABI_PORT_OUT=127.0.0.1:3001` into `.env` before the first start, run `ssh -L 3001:localhost:3001 you@your-server` on your own computer and open the address above there.
 
 ## 2. Verify the Authority before adding anything else
 
@@ -58,8 +60,7 @@ The default host state lives under:
 
 - `data/wabi-server/` — WabiDB and persisted core secrets;
 - `data/wabi-server/uploads/` — default uploaded files;
-- `uploads/` — the separate mounted location used when `WABI_UPLOADS_DIR=/app/uploads` is explicitly configured;
-- `plugins/` — runtime plugins, if you use them.
+- `uploads/` — the separate mounted location used when `WABI_UPLOADS_DIR=/app/uploads` is explicitly configured.
 
 Before the server becomes important, read [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md) and take a baseline stopped-server backup.
 
@@ -80,8 +81,7 @@ Do not copy old STDB/mesh environment blocks from historical deployment notes in
 In particular:
 
 - do not enable legacy `WABI_MESH_ENABLED` as a path to HA;
-- make [backups](BACKUP_AND_RECOVERY.md); Wabi does not copy its database to a second server;
-- keep plugin mode disabled if you do not need runtime plugins.
+- make [backups](BACKUP_AND_RECOVERY.md); Wabi does not copy its database to a second server.
 
 ## 5. Choose one access path
 

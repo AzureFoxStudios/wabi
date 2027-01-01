@@ -245,17 +245,12 @@ impl Projection for RoomPlacementProjection {
                 });
             }
             let init = decode_initialization(&event.payload)?;
-            let channel_id = format!("ch_{:x}", event.commit_seq);
-            // The channel comes from the same command, just before this event.
-            if super::channels::ChannelProjection::stored_record(state, &channel_id)?.is_none() {
-                return Err(WabiError::Corrupt {
-                    location: INDEX.into(),
-                    detail: "room placement initialization has no created channel".into(),
-                });
-            }
+            // The channel comes from the same command, as `preflight_command` demands. Whether
+            // it is there is not asked here: while older files move, the channels can be newer
+            // than this table, and the room deleted since.
             let placement = RoomPlacementRecord {
                 schema_version: 1,
-                channel_id,
+                channel_id: format!("ch_{:x}", event.commit_seq),
                 epoch: 1,
                 owner_node_id: init.owner_node_id,
                 replica_node_ids: init.replica_node_ids,
@@ -404,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn initialization_requires_created_channel_in_same_ordered_commit() {
+    fn initialization_names_the_room_of_its_change_and_comes_once() {
         let state = ProjectionState::new();
         let projection = RoomPlacementProjection;
         let mut initial = DurableEvent {
@@ -418,8 +413,6 @@ mod tests {
             })
             .unwrap(),
         };
-        assert!(projection.apply(&initial, &state).is_err());
-        crate::projections::channels::insert_raw_for_tests(&state, "ch_7", b"{}").unwrap();
         initial.stream_id = "wrong".into();
         assert!(projection.apply(&initial, &state).is_err());
         initial.stream_id = INIT_STREAM.into();
