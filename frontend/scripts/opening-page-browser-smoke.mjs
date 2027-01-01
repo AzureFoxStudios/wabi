@@ -256,14 +256,25 @@ try {
 	await page.evaluate((channelId) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'wabi-navigate', payload: { kind: 'channel', channelId } } })), room);
 	await atPlace(page);
 	await waitForAppShell(page);
-	// Another tab has gone to another place since: what is pressed is what opens.
+	// Another tab has gone to another place since, and new tabs start there. This one still opens its own.
+	const elsewhere = 'https://other-community.invalid', nextWindow = () => page.evaluate(() => localStorage.getItem('wabi.nextWindow.serverUrl'));
 	await page.goto(origin);
 	await known.waitFor();
-	await page.evaluate(() => { sessionStorage.removeItem('wabi.serverUrlOfTab'); localStorage.setItem('wabi.serverUrl', 'https://other-community.invalid'); localStorage.setItem('wabi.serverUrlRemember', 'true'); });
+	await page.evaluate((server) => { localStorage.setItem('wabi.nextWindow.serverUrl', server); localStorage.setItem('wabi.nextWindow.remember', 'true'); }, elsewhere);
 	await known.click();
 	await atPlace(page);
 	await waitForAppShell(page);
-	assert.equal(await page.evaluate(() => localStorage.getItem('wabi.serverUrl')), origin);
+	assert.equal(await nextWindow(), elsewhere);
+	// In a new tab, what is pressed is what opens.
+	const later = await context.newPage();
+	await later.goto(origin);
+	await heading(later).waitFor();
+	assert.equal(await later.evaluate(() => sessionStorage.getItem('wabi.serverUrlOfTab')), elsewhere);
+	await later.locator('.places a').filter({ hasText: `${host}/test` }).click();
+	await atPlace(later);
+	await waitForAppShell(later);
+	assert.equal(await nextWindow(), origin);
+	await later.close();
 
 	// An old link to a message, and one that a notification opens.
 	await page.goto(origin);
