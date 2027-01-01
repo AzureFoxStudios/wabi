@@ -83,7 +83,7 @@
 			<p class="strip"><Icon name="voice" size={16} />{$_('opening_story.room_loud')}<em></em>{#each inTheLoudRoom as who (who)}<Face {who} size={26} talks={talks === who} />{/each}</p>
 		</div>
 		<ul class="log times" bind:this={log}>
-			<Line who="leo" time={$_('opening_story.yesterday')} says={$_('opening_story.general_0')} waits={whole || !yesterday} />
+			{#if motion.welcome}<Line who="leo" time={$_('opening_story.yesterday')} says={$_('opening_story.general_0')} waits={whole || !yesterday} quiet />{/if}
 			{#each TALK as line, index (index)}
 				<Line
 					who={line.who}

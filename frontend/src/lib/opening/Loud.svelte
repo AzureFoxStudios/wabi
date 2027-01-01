@@ -33,7 +33,7 @@
 		<div class="screen"><Raft /><p aria-hidden="true"><Icon name="screen" size={14} />{CREW.mira.name}</p></div>
 		<ul>
 			{#each PEOPLE as who (who)}
-				<li class:waits={who === 'theo' && !complete}><Face {who} size="var(--face)" talks={talks === who} /><span>{CREW[who].name}</span></li>
+				<li class:waits={who === 'theo' && !complete} aria-hidden={(who === 'theo' && !complete) || undefined}><Face {who} size="var(--face)" talks={talks === who} /><span>{CREW[who].name}</span></li>
 			{/each}
 		</ul>
 	</div>
@@ -141,11 +141,12 @@
 	}
 	.next {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 10px;
 		min-height: 54px;
 		margin-top: 22px;
-		padding: 0 16px;
+		padding: 10px 16px;
 		border-top: 1px solid var(--w-line);
 		font: var(--w-t-label);
 	}
@@ -175,7 +176,7 @@
 		}
 		.name,
 		.next {
-			padding: 0 24px;
+			padding-inline: 24px;
 		}
 		.screen {
 			margin: 0 24px;

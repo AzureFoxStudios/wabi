@@ -16,13 +16,15 @@
 		waits?: boolean;
 		/** The three dots, before the words. */
 		types?: boolean;
+		/** Only for the eye, which sees it go. Nobody is read a message that isn't there any more. */
+		quiet?: boolean;
 		/** A picture above the words. */
 		children?: Snippet;
 	}
-	let { who, time, says, role, to, marks = [], waits = false, types = false, children }: Props = $props();
+	let { who, time, says, role, to, marks = [], waits = false, types = false, quiet = false, children }: Props = $props();
 </script>
 
-<li class:waits class:types style:--ink="var({CREW[who].ink})">
+<li class:waits class:types aria-hidden={quiet || undefined} style:--ink="var({CREW[who].ink})">
 	<Face {who} size="var(--face)" />
 	<p class="by"><b>{CREW[who].name}</b>{#if role}<i>{role}</i>{/if}<time>{time}</time></p>
 	{@render children?.()}
