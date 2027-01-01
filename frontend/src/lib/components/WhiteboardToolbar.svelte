@@ -266,7 +266,11 @@
 	/** Pressing beside it closes it, and so does Escape, which then does nothing else. */
 	function leaveMore(event: PointerEvent | KeyboardEvent) {
 		if (!moreOpen) return;
-		if (!('key' in event)) moreOpen = !!moreCard?.contains(event.target as Node) || !!moreButton?.contains(event.target as Node);
+		if (!('key' in event)) {
+			moreOpen = !!moreCard?.contains(event.target as Node) || !!moreButton?.contains(event.target as Node);
+			// On the board it does nothing else: no dot of the pen, and no text field.
+			if (!moreOpen && event.target instanceof HTMLCanvasElement) event.preventDefault();
+		}
 		else if (event.key === 'Escape') { event.stopPropagation(); moreOpen = false; moreButton?.focus(); }
 	}
 	$: hasOptions = !readOnly && (hasInk || hasBrush || hasFlow || $selection.size >= 2 || fontPickerVisible);
@@ -315,7 +319,7 @@
 		type="button"
 		class="w-ibtn wb-tool"
 		aria-pressed={$activeTool === tool.id}
-		on:click={() => { moreOpen = false; setTool(tool.id); }}
+		on:click={() => { if (moreOpen) moreButton?.focus(); moreOpen = false; setTool(tool.id); }}
 		disabled={off}
 		aria-label={$_(tool.labelKey)}
 		title="{$_(tool.labelKey)}{tool.shortcut ? ` (${tool.shortcut})` : ''}{off ? ' — ' + $_('wb.view_only_disabled') : ''}"

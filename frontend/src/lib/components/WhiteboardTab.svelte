@@ -501,7 +501,7 @@
 				<Menu items={fileItems} label={$_('wb.save_as')} class="w-btn w-btn--quiet" align="end" disabled={exportBusy} data-wb-action="files"><Icon name="download" size={16} /><span>{$_('wb.save_as')}</span></Menu>
 			{/if}
 			<details class="wb-paper">
-				<summary class="w-btn w-btn--quiet"><Icon name="note" size={16} /><span>{$_('wb.paper')}</span></summary>
+				<summary class="w-btn w-btn--quiet" aria-label={$_('wb.paper')} title={$_('wb.paper')}><Icon name="note" size={16} /><span>{$_('wb.paper')}</span></summary>
 				<div class="wb-paper__sheet">
 					<div class="w-kicker">{$_('wb.paper_hint')}</div>
 					<div class="wb-paper__row"><span>{$_('wb.background')}</span><Select ariaLabel={$_('wb.paper_background')} options={paperColors} placeholder={paperColor} align="end" bind:value={paperColor} /></div>

@@ -1,3 +1,4 @@
+import { onAuthSessionCleared } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { get } from 'svelte/store';
 import { fetchPicture, isFileOf } from './boardFiles';
@@ -44,6 +45,12 @@ let copied: { carried: string; words: string } | null = null;
 let newest = false;
 /** Something else may be in the clipboard by now. */
 export const copiedElsewhere = (): void => { newest = false; };
+// Whoever signs in next on this page gets nothing of it.
+onAuthSessionCleared(() => {
+	copied = null;
+	newest = false;
+	taken = { board: 0, pictures: new Set() };
+});
 
 /** The answer is what it took. Nothing: nothing is selected, and the clipboard stays as it is. */
 export function putInClipboard(clipboard: Pick<DataTransfer, 'setData'>, board: string, state: Parameters<typeof chosen>[0]): string[] {

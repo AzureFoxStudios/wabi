@@ -60,7 +60,7 @@ describe('a picture that could not be uploaded', () => {
 
 describe('a new picture lands where one can see it', () => {
 	const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
-	const placed = (picture: ReturnType<typeof box>, ...others: ReturnType<typeof box>[]) => { stepAside(picture, others); return picture; };
+	const placed = (picture: ReturnType<typeof box>, ...others: ReturnType<typeof box>[]) => { stepAside(picture, others, { zoom: 1, width: 1280, height: 800 }); return picture; };
 	const layer = (id: string, order: number, more = {}) => ({ ...createDefaultWhiteboardLayer(1), id, order, ...more }) as WhiteboardLayer;
 	const pasted = (id: string, order: number) => layer(id, order, { kind: 'reference', locked: true });
 	const thing = (layerId: string, more = {}) => ({ id: layerId, layerId, type: 'rect', fillColor: '#ff0000', opacity: 1, ...box(0, 0, 500, 500), ...more }) as unknown as BoardElement;
@@ -81,21 +81,36 @@ describe('a new picture lands where one can see it', () => {
 		expect(placed(box(100, 100, 480, 360), ...many).x).toBeLessThan(100 + 480);
 	});
 
+	test('on a phone as well, however far somebody has zoomed in or out', () => {
+		for (const zoom of [0.1, 1, 3, 8]) {
+			const seen = { zoom, width: 390, height: 640 }, there: ReturnType<typeof box>[] = [];
+			for (let nth = 0; nth < 12; nth++) {
+				const next = box(39 / zoom, 164 / zoom, 312 / zoom, 312 / zoom);
+				stepAside(next, there, seen);
+				there.push(next);
+			}
+			const left = there.map(({ x }) => Math.round(x * zoom));
+			expect([zoom, ...left.slice(0, 4)]).toEqual([zoom, 39, 71, 103, 135]);
+			// More than half of it shows.
+			expect(Math.max(...left)).toBeLessThanOrEqual(390 - 156);
+		}
+	});
+
 	test('over the pictures before it, and under what is drawn', () => {
 		const layers = [pasted('old', -2), pasted('older', -3), layer('main', 0), layer('more', 1)];
-		const order = orderForNew(small, [thing('old', { type: 'image' })], layers);
+		const order = orderForNew(small, [thing('old', { type: 'image' })], layers, 1);
 		expect(order).toBeGreaterThan(-2);
 		expect(order).toBeLessThan(0);
-		expect(orderForNew(small, [], [layer('main', 0)])).toBeLessThan(0);
+		expect(orderForNew(small, [], [layer('main', 0)], 1)).toBeLessThan(0);
 	});
 	test('and over everything when a drawing would hide it', () => {
 		const layers = [layer('main', 0), layer('sketch', 5)];
-		expect(orderForNew(small, [thing('main')], layers)).toBeGreaterThan(5);
-		for (const seen of [thing('main', { fillColor: 'transparent' }), thing('main', { opacity: 0.4 }), thing('main', { width: 120 })]) expect(orderForNew(small, [seen], layers)).toBeLessThan(0);
-		expect(orderForNew(small, [thing('main')], [layer('main', 0, { visible: false }), layer('sketch', 5)])).toBeLessThan(0);
+		expect(orderForNew(small, [thing('main')], layers, 1)).toBeGreaterThan(5);
+		for (const seen of [thing('main', { fillColor: 'transparent' }), thing('main', { opacity: 0.4 }), thing('main', { width: 120 })]) expect(orderForNew(small, [seen], layers, 1)).toBeLessThan(0);
+		expect(orderForNew(small, [thing('main')], [layer('main', 0, { visible: false }), layer('sketch', 5)], 1)).toBeLessThan(0);
 	});
 	test('and no order comes out twice, which would leave it to the clock', () => {
-		expect(orderForNew(small, [], [pasted('old', 0), layer('main', 0)])).toBeLessThan(0);
+		expect(orderForNew(small, [], [pasted('old', 0), layer('main', 0)], 1)).toBeLessThan(0);
 	});
 
 	test('as large as the screen allows, and in the shape it has', () => {

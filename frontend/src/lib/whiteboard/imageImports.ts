@@ -104,16 +104,19 @@ export async function uploadWhiteboardImage(boardId: string, file: File): Promis
 }
 
 type Box = Pick<ImageElement, 'x' | 'y' | 'width' | 'height'>;
-/** How far a picture lies aside of one that has its place, so that both can be taken. */
+/** How far a picture lies aside of one that has its place, so that both can be taken. In pixels of the screen. */
 const STEP = 32;
+/** How much of the board one sees. */
+export interface Seen { zoom: number; width: number; height: number }
 
 /** Whether `one` covers `other`, but for a little at its sides. */
-const covers = (one: Box, other: Box): boolean => one.x < other.x + STEP && one.y < other.y + STEP &&
-	one.x + one.width > other.x + other.width - STEP && one.y + one.height > other.y + other.height - STEP;
+const covers = (one: Box, other: Box, step: number): boolean => one.x < other.x + step && one.y < other.y + step &&
+	one.x + one.width > other.x + other.width - step && one.y + one.height > other.y + other.height - step;
 
-/** Moves a new picture aside while one like it is in its place. It goes no further than `most` steps, for it has to be on screen. */
-export function stepAside(picture: Box, others: Box[], most = 8): void {
-	for (let nth = 0; nth < most && others.some((one) => covers(one, picture) && covers(picture, one)); nth++) { picture.x += STEP; picture.y += STEP; }
+/** Moves a new picture aside while one like it is in its place. Its middle stays on screen, and it goes eight steps at most. */
+export function stepAside(picture: Box, others: Box[], { zoom, width, height }: Seen): void {
+	const step = STEP / zoom, most = Math.min(8, Math.floor(Math.min(width, height) / 2 / STEP));
+	for (let nth = 0; nth < most && others.some((one) => covers(one, picture, step) && covers(picture, one, step)); nth++) { picture.x += step; picture.y += step; }
 }
 
 const isSolid = (el: BoardElement): boolean => (el.opacity ?? 1) > 0.95 && (el.type === 'image' || el.type === 'code' || (el.type === 'rect' && !!el.fillColor && el.fillColor !== 'transparent'));
@@ -122,11 +125,11 @@ const isSolid = (el: BoardElement): boolean => (el.opacity ?? 1) > 0.95 && (el.t
  * Where in the pile the layer of something new goes: over what was put on the board like this before, and under what is
  * drawn, so that one can draw on it. When a thing there would cover it, over everything: it has to be seen.
  */
-export function orderForNew(box: Box, elements: BoardElement[], layers: WhiteboardLayer[]): number {
+export function orderForNew(box: Box, elements: BoardElement[], layers: WhiteboardLayer[], zoom: number): number {
 	const pile = sortWhiteboardLayers(layers), above = pile.findIndex(({ kind }) => kind === 'content');
 	if (!pile.length) return 0;
 	const top = pile[pile.length - 1].order + 1, shown = new Set(pile.slice(Math.max(0, above)).filter(({ visible, opacity }) => visible !== false && opacity > 0.95).map(({ id }) => id));
-	if (above < 0 || elements.some((el) => shown.has(el.layerId) && isSolid(el) && covers(el, box))) return top;
+	if (above < 0 || elements.some((el) => shown.has(el.layerId) && isSolid(el) && covers(el, box, STEP / zoom))) return top;
 	if (above === 0) return pile[0].order - 1;
 	const between = (pile[above - 1].order + pile[above].order) / 2;
 	return between > pile[above - 1].order && between < pile[above].order ? between : pile[0].order - 1;

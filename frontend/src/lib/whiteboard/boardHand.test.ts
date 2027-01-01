@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { copiedElsewhere, copyByButton, forBoard, pasteByButton, putInClipboard, takeFromClipboard } from './boardClipboard';
+import { clearAuthSession } from '$lib/authSession';
 import { boxesOnBoard, nextZoom, someInView, viewOfAll, zoomedTo } from './boardFit';
 import { mayErase } from './boardElements';
 import { boardStore, setPatchListener } from './boardStore';
@@ -303,6 +304,9 @@ describe('copying', () => {
 			expect(await found()).toEqual(['words']);
 			boardStore.clearSelection();
 			expect([copyByButton('hand', get(boardStore)), await found()]).toEqual([[], ['words']]);
+			// Whoever signs in next gets nothing of it.
+			clearAuthSession();
+			expect(await found()).toBe(null);
 		} finally {
 			if (before) Object.defineProperty(globalThis, 'navigator', before); else delete (globalThis as Any).navigator;
 		}

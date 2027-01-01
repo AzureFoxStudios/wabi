@@ -35,6 +35,7 @@
 	import { createHands, FINGER_STARTS, firstToMove, HALF_MS, isEraserEnd } from '$lib/whiteboard/boardHands';
 	import { zoomGestures } from '$lib/zoom/gestures';
 	import type { Step } from '$lib/zoom/view';
+	import Icon from './ui/Icon.svelte';
 	import WhiteboardSelectionBar from './WhiteboardSelectionBar.svelte';
 	import './WhiteboardCanvas.css';
 
@@ -70,8 +71,8 @@
 	let dpr = 1;
 	let animFrameId = 0;
 	let currentInteraction: ToolInteraction | null = null;
-	/** Whose interaction it is, since when, where it is, and what could be undone before it. */
-	let hand = { pointer: -1, since: 0, at: null as ToolPointerEvent | null, undo: null as unknown };
+	/** Whose interaction it is, with which tool, since when, where it began and where it is, and what could be undone and was selected before it. */
+	let hand = { pointer: -1, tool: '', since: 0, from: null as ToolPointerEvent | null, at: null as ToolPointerEvent | null, undo: [] as Parameters<typeof boardStore.undoSince>[0], selection: new Set<string>() };
 	/** A finger that is down and has not done anything yet: a second one can still come. */
 	let held: PointerEvent | null = null;
 	const hands = createHands();
@@ -398,7 +399,10 @@
 	}
 	function handlePointerDown(e: PointerEvent) {
 		const touch = e.pointerType === 'touch';
-		if (textEditing || (touch && hands.resting())) return;
+		// It has to be heard when it leaves, also beside the window and where it may not draw.
+		if (e.pointerType === 'pen' && e.isTrusted) try { interactionCanvas.setPointerCapture(e.pointerId); } catch { /* it has left already */ }
+		// A press that closed a card of the tools was for that.
+		if (e.defaultPrevented || textEditing || (touch && hands.resting())) return;
 		containerEl?.focus();
 		// Words marked elsewhere would stay so, and be what Ctrl+C takes.
 		window.getSelection()?.removeAllRanges();
@@ -419,8 +423,8 @@
 		else begin(e);
 	}
 	function begin(e: PointerEvent) {
-		const at = makeToolEvent(e);
-		hand = { pointer: e.pointerId, since: performance.now(), at, undo: get(boardStore).undoStack };
+		const at = makeToolEvent(e), { undoStack, selection: selected } = get(boardStore);
+		hand = { pointer: e.pointerId, tool: '', since: performance.now(), from: at, at, undo: undoStack, selection: selected };
 		if (e.button === 1) {
 			e.preventDefault();
 			const panHandler = getToolHandler('pan');
@@ -442,6 +446,7 @@
 			if (hidden || locked || lockPixels) return setImportError(whyNotOn(hidden ? editingLayer : { ...editingLayer, visible: true }));
 		}
 		const handler = getToolHandler(toolType);
+		hand.tool = toolType;
 		currentInteraction = handler.onPointerDown(at);
 		// Pen/eraser only mutate the base canvas mid-stroke on RASTER layers
 		// (same condition createPenTool/createEraserTool use to pick their
@@ -487,7 +492,11 @@
 		if (first) begin(first);
 	}
 	function handlePointerUp(e: PointerEvent) {
-		if (held?.pointerId === e.pointerId) startHeld();
+		if (held?.pointerId === e.pointerId) {
+			startHeld();
+			// A stroke so short that it had not begun yet is one all the same.
+			if (hand.tool === 'pen') currentInteraction?.onPointerMove(makeToolEvent(e));
+		}
 		if (currentInteraction && e.pointerId === hand.pointer) endInteraction(makeToolEvent(e));
 	}
 	function handlePointerCancel(e: PointerEvent) {
@@ -508,9 +517,19 @@
 	function letGo() {
 		held = null;
 		if (!currentInteraction) return;
-		const half = performance.now() - hand.since < HALF_MS;
-		endInteraction(half && currentInteraction.getPreview() ? null : hand.at);
-		if (half && get(boardStore).undoStack !== hand.undo) boardStore.undo();
+		const half = performance.now() - hand.since < HALF_MS, { tool, from, at, undo, selection: selected } = hand;
+		// A press that stays where it is places a flow part when the finger leaves. It has not left.
+		const waits = tool === 'flow' && Math.hypot(at!.screenX - from!.screenX, at!.screenY - from!.screenY) <= 12;
+		endInteraction(waits || (half && currentInteraction.getPreview()) ? null : at);
+		if (!half) return;
+		// This hand may have done nothing yet. What is older stays.
+		boardStore.undoSince(undo);
+		if (tool === 'select') { const there = new Set(get(boardStore).elements.map(({ id }) => id)); boardStore.select([...selected].filter((id) => there.has(id))); }
+	}
+	/** The next board gets nothing of what a hand does on this one. */
+	function otherBoard(): void {
+		held = null;
+		if (currentInteraction) endInteraction(rasterStrokeActive ? hand.at : null);
 	}
 	function dataTransferHasImages(dataTransfer: DataTransfer | null): boolean {
 		if (!dataTransfer) return false;
@@ -559,7 +578,7 @@
 			const state = get(boardStore);
 			boardStore.asOneStep(() => {
 				const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640);
-				stepAside(imageEl, state.elements.filter((element) => element.type === 'image'));
+				stepAside(imageEl, state.elements.filter((element) => element.type === 'image'), { zoom: state.viewport.zoom, width: canvasWidth || 960, height: canvasHeight || 640 });
 				const { layerId } = resolveImportLayer(nextImport, imageEl);
 				const zIndex = 1 + state.elements.filter((element) => element.layerId === layerId).reduce((max, element) => Math.max(max, element.zIndex), 0);
 				boardStore.placeImport({ ...imageEl, layerId, zIndex });
@@ -747,7 +766,7 @@
 		if (state.layers.length >= MAX_WHITEBOARD_LAYERS) {
 			return resolveWritableWhiteboardLayerId(state.layers, state.activeLayerId);
 		}
-		const created = boardStore.addLayer({ name, kind: 'reference', visible: true, locked: true, opacity: 1, order: orderForNew(box, state.elements, state.layers) });
+		const created = boardStore.addLayer({ name, kind: 'reference', visible: true, locked: true, opacity: 1, order: orderForNew(box, state.elements, state.layers, state.viewport.zoom) });
 		return created.id;
 	}
 
@@ -790,6 +809,11 @@
 		if (!taken.length) return;
 		e.preventDefault();
 		if (cut && !readOnly) boardStore.deleteElements(taken);
+	}
+
+	/** A button somewhere else on the page may have copied something, and nobody says so. */
+	function pressed(event: PointerEvent | KeyboardEvent): void {
+		if (!('key' in event) ? !pressedAt(event.target) : ['Enter', ' '].includes(event.key) && !forThisBoard(event)) copiedElsewhere();
 	}
 
 	function copySelected(): void {
@@ -890,7 +914,7 @@
 		if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); }
 	});
 	const unsubFontsLoaded = onFontsLoaded(() => requestRender());
-	$: if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); boardOpened(); }
+	$: if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); boardOpened(); otherBoard(); }
 	onDestroy(() => {
 		closed = true;
 		copiedElsewhere();
@@ -910,7 +934,7 @@
 	}
 </script>
 
-<svelte:window on:blur={copiedElsewhere} on:pointerup|capture={hands.left} on:pointercancel|capture={hands.left} on:pointerdown|capture={(event) => pressedAt(event.target)} on:keydown={handleKeyDown} on:keyup={handleKeyUp} on:copy={handleCopy} on:cut={(event) => handleCopy(event, true)} on:paste={handlePaste} />
+<svelte:window on:blur={copiedElsewhere} on:pointerup|capture={hands.left} on:pointercancel|capture={hands.left} on:pointerdown|capture={pressed} on:keydown|capture={pressed} on:keydown={handleKeyDown} on:keyup={handleKeyUp} on:copy={handleCopy} on:cut={(event) => handleCopy(event, true)} on:paste={handlePaste} />
 
 <div class="whiteboard-canvas-container" bind:this={containerEl} role="region" aria-label={$_('wb.canvas_label')} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop} tabindex="-1">
 	<canvas bind:this={baseCanvas} class="whiteboard-layer base-layer"></canvas>
@@ -925,7 +949,7 @@
 	{#if importPreviewCards.length > 0 || importError || isDragHover || fingerMoves}
 		<div class="whiteboard-import-hud">
 			{#if isDragHover}<div class="whiteboard-import-overlay" role="status" aria-live="polite"><div>{$_('wb.drop_images')}</div></div>{/if}
-			{#if fingerMoves}<div class="whiteboard-import-overlay" role="status"><div>{$_('wb.finger_moves')}</div></div>{/if}
+			{#if fingerMoves}<div class="whiteboard-import-overlay" role="status"><div>{$_('wb.finger_moves')} <Icon name="note" size={16} /></div></div>{/if}
 			{#if importError}<div class="whiteboard-import-overlay is-error" role="alert"><div>{importError}</div></div>{/if}
 			{#if importPreviewCards.length > 0}
 				<div class="whiteboard-import-queue" role="status" aria-live="polite">

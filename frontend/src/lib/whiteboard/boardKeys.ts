@@ -3,7 +3,7 @@ let pressedHere = true;
 /** What had the focus when the board was opened. A button in the sidebar keeps it, and the keys are for the board all the same. */
 let openedFrom: EventTarget | null = null;
 export const boardOpened = (): void => { [pressedHere, openedFrom] = [true, typeof document === 'undefined' ? null : document.activeElement]; };
-export const pressedAt = (at: EventTarget | null): void => { pressedHere = onBoard(at); };
+export const pressedAt = (at: EventTarget | null): boolean => pressedHere = onBoard(at);
 const onBoard = (at: EventTarget | null): boolean => at instanceof Element && !!at.closest('.whiteboard-shell');
 
 /** For the keys that do something in every other part of the page as well: scroll, copy, paste. Next to the board there can be a chat. */

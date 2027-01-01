@@ -116,6 +116,31 @@ try {
 		await until(things, (all) => all.length === 1 && all[0].text === 'hello', 'a tap still writes');
 	});
 
+	await check('a second finger that comes a moment later takes back what the first one did, and nothing older', async () => {
+		const add = (id, x) => store((board, [id, x]) => board.addElement({ id, type: 'rect', x, y: 180, width: 60, height: 60, rotation: 0, zIndex: 1, layerId: board.getSnapshotDocument().activeLayerId, opacity: 1, strokeColor: '#cc0000', strokeWidth: 4, fillColor: '#ffcccc', borderRadius: 0, createdBy: '', updatedAt: Date.now(), locked: false }), [id, x]);
+		const names = async () => (await things()).map(({ id }) => id).sort();
+		const late = async ([x, y], to = [x + 20, y]) => {
+			await touch('touchStart', [x, y, 0]);
+			await touch('touchMove', [...to, 0]);
+			await touch('touchStart', [...to, 0], [300, 500, 1]);
+			for (let step = 1; step <= 5; step++) await touch('touchMove', [...to, 0], [300, 500 + step * 8, 1]);
+			await touch('touchEnd');
+			await pause(60);
+		};
+		for (const name of ['Eraser', 'Pen', 'Select']) {
+			await wipe();
+			await add('a', 40);
+			await add('b', 160);
+			await tool(name);
+			await late([60, 420]);
+			assert.deepEqual(await names(), ['a', 'b'], `${name} on empty paper`);
+			await store((board) => board.setViewport({ x: 0, y: 0, zoom: 1 }));
+			if (name === 'Pen') continue;
+			await late([180, 200]);
+			assert.deepEqual((await things()).map(({ id, x }) => [id, x]).sort(), [['a', 40], ['b', 160]], `${name} on a box`);
+		}
+	});
+
 	await check('on a paint layer as well', async () => {
 		await wipe();
 		await store((board) => { const layer = board.ensureLayer({ id: 'paint', name: 'Paint', kind: 'custom', mode: 'raster', visible: true, locked: false, opacity: 1 }); board.setActiveLayerId(layer.id); });
@@ -205,10 +230,17 @@ try {
 			await more.getByRole('button', { name: 'Rect' }).tap();
 			await more.waitFor({ state: 'detached' });
 			assert.equal(await rail.getByRole('button', { name: 'More tools' }).getAttribute('aria-pressed'), 'true');
-			await tool('More tools');
-			await page.touchscreen.tap(box.x + 60, box.y + 120);
-			await more.waitFor({ state: 'detached' });
+			// The tap that closes the card leaves no dot, and the next one does.
+			await wipe();
 			await tool('Pen');
+			for (const dots of [0, 1]) {
+				if (!dots) await tool('More tools');
+				await pen('mousePressed', [60, 120]);
+				await pen('mouseReleased', [60, 120]);
+				await more.waitFor({ state: 'detached' });
+				await pause(200);
+				assert.equal((await things()).length, dots, `${dots} dots`);
+			}
 		}
 		await page.setViewportSize({ width: 1280, height: 800 });
 		await pause(300);

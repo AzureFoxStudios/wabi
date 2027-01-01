@@ -670,14 +670,14 @@ function tellStep(changes: Difference[]): void {
 	notifyPatch('replace', { document: null });
 }
 
-/** One step of this person back, or done again. One that changes nothing, since others changed or erased the same, is passed over. */
-function take(way: Way): void {
+/** One step of this person back, or done again. One that changes nothing, since others changed or erased the same, is passed over. `stays` is not touched. */
+function take(way: Way, stays?: ReadonlySet<Step>): void {
 	// The stroke that is being painted would come on top of what goes, and nothing could be done again.
 	if (get(lookOnly) || _painting()) return;
 	const [from, to] = way === 'undo' ? ['undoStack', 'redoStack'] as const : ['redoStack', 'undoStack'] as const;
 	for (;;) {
 		const s = get(activeStore()), step = s[from].at(-1);
-		if (!step) return;
+		if (!step || stays?.has(step)) return;
 		const move = (now: BoardState, taken?: Step) => ({ [from]: s[from].slice(0, -1), ...(taken && { [to]: withStep(now[to], taken) }) });
 		if (!('changes' in step)) {
 			const there = s.layers.some(({ id }) => id === step.layerId);
@@ -705,6 +705,8 @@ function take(way: Way): void {
 
 const undo = (): void => take('undo');
 const redo = (): void => take('redo');
+/** Only what was done since `before`, the steps there were then. */
+const undoSince = (before: Step[]): void => take('undo', new Set(before));
 
 let _painting = (): boolean => false;
 /** Says whether somebody has the pen down on a paint layer. */
@@ -911,6 +913,7 @@ export const boardStore = {
 	panBy,
 	zoomTo,
 	undo,
+	undoSince,
 	redo,
 	getDocument,
 	getSnapshotDocument,
