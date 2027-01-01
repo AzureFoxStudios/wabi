@@ -1,32 +1,23 @@
 <!-- The gallery "sketches". In the tower one window goes dark once somebody looks, like somebody forgot it. -->
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
-	import { clockwork, CREW, watchSight } from './crew';
+	import { clockwork, CREW } from './crew';
 	import Face from './Face.svelte';
-	import { motion } from './motion.svelte';
+	import { motion, plays } from './motion.svelte';
 	import cat from './pictures/cat.webp';
 	import lanterns from './pictures/lanterns.webp';
 	import lightOut from './pictures/light-out.webp';
 	import spring from './pictures/spring.webp';
 	import tower from './pictures/tower.webp';
 
-	let first: HTMLElement;
-	let seen = $state(false);
 	let out = $state(false);
 	const switched = clockwork([[1500, () => (out = true)]], false);
-
-	onMount(() => watchSight(first, (now) => (seen = now)));
-	$effect(() => {
-		if (seen && motion.runs) switched.go();
-		return switched.stop;
-	});
 </script>
 
 <div class="window">
 	<p class="whose"><Face who="sofia" size={24} /><b>{CREW.sofia.name}</b><small>{$_('opening_story.works', { values: { count: 4 } })}</small></p>
 	<ul>
-		<li class="first" class:out={out || !motion.runs} bind:this={first}>
+		<li class="first" class:out={out || !motion.runs} {@attach plays(switched)}>
 			<img src={tower} width="1200" height="750" loading="lazy" decoding="async" alt={$_('opening_story.alt_tower')} />
 			<img class="dark" src={lightOut} width="78" height="78" loading="lazy" decoding="async" alt="" />
 		</li>

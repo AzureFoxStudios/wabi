@@ -21,7 +21,7 @@
 		<svg class="land" viewBox="0 0 2400 520" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
 			<path class="op-a" d="M0 300c160-8 380-32 620-74 200-34 360-76 540-78 200-2 360 66 560 98 210 34 470 4 680-30v304H0z"/><path class="op-b" d="M0 372c220-4 460-16 700-46 160-20 280-42 430-44 200-2 350 38 550 48 240 12 520-24 720-38v228H0z"/><g class="op-far"><use href="#op-pine" transform="translate(1016 296)scale(.42)"/><use href="#op-pine" transform="translate(1034 292)scale(.58)"/><use href="#op-pine" transform="translate(1500 300)scale(.5)"/><use href="#op-pine" transform="translate(1520 304)scale(.36)"/><use href="#op-pine" transform="translate(1790 334)scale(.5)"/><use href="#op-pine" transform="translate(1812 334)scale(.7)"/></g><path class="op-c" d="M0 462c200-6 460-14 700-24 120-5 200-8 280-8h500c160 0 320 10 520 2 160-6 300-18 400-22v110H0z"/><path class="op-way" d="M1116 430h38c-2 20-30 30-58 44-38 18-78 27-128 31 44-10 78-21 106-39 24-15 38-22 42-36z"/><g transform="translate(985 177)scale(.8)"><path class="op-lamp op-new" d="M196 206h12l5 26h-22z"/><path class="op-post" d="M76 316l4-12h17l4 12zM226 316l4-12h17l4 12zM306 316l4-12h17l4 12zM386 316l4-12h17l4 12zM466 316l4-12h17l4 12zM322 304v-108h-8v108zM402 304v-108h-8v108zM482 304v-108h-8v108zM234 200h252v-8h-252zM238 258h240v-4h-240zM92 304v-108h-8v108zM242 304v-108h-8v108zM82 200h162v-8h-162zM166 196v-92h-6v92zM89 252l150-54l-2-4l-150 54zM79 209l87-106l-6-6l-87 106zM160 103l87 106l6-6l-87-106zM241 102l87 106l4-4l-87-106zM321 102l87 106l4-4l-87-106zM400 102l87 106l6-4l-87-106zM158 104h252v-8h-252zM194 140h240v-4h-240zM224 176h240v-4h-240z"/><path class="op-shade" d="M508 315l-44-166l-4 2l44 166zM530 315l-44-166l-4 2l44 166zM502 302h22v-4h-22zM496 280h22v-4h-22zM490 258h22v-4h-22zM484 236h22v-4h-22zM478 214h22v-4h-22zM473 192h22v-4h-22zM467 170h22v-4h-22zM8 316l6-10h56l-6 10z"/><path class="op-post" d="M14 306l8-8h44l-6 8z"/></g><g class="op-tree"><use href="#op-pine" transform="translate(716 442)scale(.8)"/><use href="#op-fir" transform="translate(748 442)scale(1.3)"/><use href="#op-pine" transform="translate(786 440)scale(.7)"/><use href="#op-pine" transform="translate(912 434)scale(.6)"/><use href="#op-fir" transform="translate(1590 434)scale(1.4)"/><use href="#op-pine" transform="translate(1630 436)scale(.95)"/><use href="#op-pine" transform="translate(1880 440)scale(.8)"/><use href="#op-fir" transform="translate(1914 440)scale(1.2)"/></g></svg>
 		<div class="wrap">
-			<p class="when">{$_('opening_story.tomorrow')}</p>
+			<p class="when">{$_('opening_story.morning')}</p>
 			<h2 id="own" tabindex="-1">{$_('opening_story.own_title')}</h2>
 			<p class="read">{$_('opening_story.own_1')}</p>
 			<p class="read">{$_('opening_story.alpha')}</p>
@@ -49,6 +49,7 @@
 				<h3>{$_('opening_story.far_title')}</h3>
 				<p>{$_('opening_story.far_1')}</p>
 				<p>{$_('opening_story.far_2')}</p>
+				<p>{$_('opening_story.far_3')}</p>
 				<div class="buttons"><a class="w-btn" href={GUIDE}>{$_('opening_story.far_button')}</a></div>
 			</div>
 			<div class="read">
@@ -84,8 +85,10 @@
 	.when {
 		font: 400 calc(20px * var(--w-fs)) / 1.5 var(--w-mono);
 	}
+	/* The link of the first screen leads here, and the line above belongs to it. */
 	h2 {
 		margin-top: 6px;
+		scroll-margin-top: 64px;
 	}
 	.dawn .read {
 		max-width: 25em;

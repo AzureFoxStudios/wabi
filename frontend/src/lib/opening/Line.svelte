@@ -132,6 +132,7 @@
 		background: var(--w-mute);
 		box-shadow: 11px 0 var(--w-mute), 22px 0 var(--w-mute);
 		animation: dots 0.7s ease-in-out infinite alternate;
+		animation-play-state: var(--run, running);
 	}
 	@keyframes dots {
 		from { opacity: 0.3; }

@@ -77,12 +77,19 @@ try {
 		// With a word behind the "/" it would be an old link into the community, and loading it again would open that.
 		await page.getByRole('button', { name: 'No address? Make a place of your own', exact: true }).click();
 		await inWindow(page, '#own');
-		if (viewport === WIDE) assert.equal(await page.evaluate(() => {
-			const evening = document.querySelector('.stop.crew');
-			scrollTo({ top: evening.getBoundingClientRect().top + scrollY + 200, behavior: 'instant' });
-			return Math.round(evening.querySelector('.clock').getBoundingClientRect().top);
-		}), 28, 'the time stays in sight while one reads');
-		await page.getByRole('button', { name: 'Up to the field', exact: true }).click();
+		if (viewport === WIDE) {
+			assert.equal(await page.evaluate(() => {
+				const evening = document.querySelector('.stop.crew');
+				scrollTo({ top: evening.getBoundingClientRect().top + scrollY + 200, behavior: 'instant' });
+				return Math.round(evening.querySelector('.clock').getBoundingClientRect().top);
+			}), 28, 'the time stays in sight while one reads');
+			// The evening is played once somebody looks. At its end every line is there and Theo has walked in.
+			for (const [look, there] of [['.stop.crew .log', '.stop.crew .log > li:last-child:not(.waits, .types)'], ['.stop.loud .window', '.stop.loud li:last-child:not(.waits)']]) {
+				await page.locator(look).evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+				await page.locator(there).waitFor();
+			}
+		}
+		await page.getByRole('button', { name: 'Enter the address', exact: true }).click();
 		await inWindow(page, '#address');
 		assert.equal(await page.evaluate(() => document.activeElement.id), 'address');
 		assert.equal(page.url(), `${origin}/`);
@@ -100,9 +107,16 @@ try {
 		const before = await ground();
 		await page.getByRole('button', { name: 'Riso Zine', exact: true }).click();
 		assert.notEqual(await ground(), before, 'the whole page tries the look on');
-		// What follows the reader down the page isn't moving by itself.
-		const moving = () => page.evaluate(() => document.getAnimations().filter((one) => one.playState === 'running' && one.timeline === document.timeline).map((one) => one.animationName ?? one.transitionProperty));
-		assert.notDeepEqual(await moving(), []);
+		// Out of sight nothing moves, and that empties no phone. What follows the reader down the page isn't moving by itself.
+		const movesAt = async (selector, names) => {
+			await page.locator(selector).evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+			await waitForState(page, (wanted) => {
+				const moving = document.getAnimations().filter((one) => one.playState === 'running' && one.timeline === document.timeline).map((one) => one.animationName?.split('-').at(-1) ?? one.transitionProperty);
+				return [...new Set(moving)].sort().join() === wanted;
+			}, names);
+		};
+		await movesAt('.hall .cat', 'light,tail');
+		await movesAt('.ways', '');
 		await page.getByRole('button', { name: 'Stop everything moving', exact: true }).click();
 		await page.getByRole('button', { name: 'Let it move', exact: true }).waitFor();
 		await waitForState(page, () => !document.getAnimations().some((one) => one.playState === 'running' && one.timeline === document.timeline));
@@ -169,6 +183,19 @@ try {
 		await context.close();
 	}
 
+	{
+		// The same place saved twice: once as it was, once as its address reads in the browser.
+		const { context, page } = await device();
+		await page.addInitScript((urls) => localStorage.setItem('wabi.savedServers.v1', JSON.stringify({
+			entries: urls.map((url, order) => ({ url, localAlias: null, folderId: null, order, firstConnectedAt: 1, lastConnectedAt: 9 - order, lastUsername: 'theo', lastDbUserId: 1, hasRegisteredSession: true, hasGuestSession: false, frontendMetadata: null, launchPageBranding: null })),
+			folders: []
+		})), [origin, place]);
+		await page.goto(origin);
+		await heading(page).waitFor();
+		assert.deepEqual(await page.locator('.places a').evaluateAll((links) => links.map((link) => link.href)), [place, place]);
+		await context.close();
+	}
+
 	// ---- somebody who is signed in
 	const { context, page } = await device();
 	await context.addInitScript(({ person, scope }) => {
@@ -207,10 +234,14 @@ try {
 	await page.evaluate((channelId) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'wabi-navigate', payload: { kind: 'channel', channelId } } })), room);
 	await atPlace(page);
 	await waitForAppShell(page);
+	// Another tab has gone to another place since: what is pressed is what opens.
 	await page.goto(origin);
+	await known.waitFor();
+	await page.evaluate(() => { sessionStorage.removeItem('wabi.serverUrlOfTab'); localStorage.setItem('wabi.serverUrl', 'https://other-community.invalid'); localStorage.setItem('wabi.serverUrlRemember', 'true'); });
 	await known.click();
 	await atPlace(page);
 	await waitForAppShell(page);
+	assert.equal(await page.evaluate(() => localStorage.getItem('wabi.serverUrl')), origin);
 
 	// An old link to a message, and one that a notification opens.
 	await page.goto(origin);
@@ -253,7 +284,9 @@ try {
 		const list = await fetch('/precache-manifest.json').then((response) => response.json());
 		const name = (await caches.keys()).find((key) => key.startsWith('app-assets-'));
 		const shell = (await caches.keys()).find((key) => key.startsWith('shell-cache-'));
-		return Boolean(navigator.serviceWorker.controller && name && (await (await caches.open(name)).keys()).length === list.assets.length && shell && await (await caches.open(shell)).match('/'));
+		// The worker also keeps what the page asked for besides, so the list has to be in there, not be all there is.
+		const kept = name ? (await (await caches.open(name)).keys()).map(({ url }) => new URL(url).pathname) : [];
+		return Boolean(navigator.serviceWorker.controller && list.assets.every((path) => kept.includes(path)) && shell && await (await caches.open(shell)).match('/'));
 	}, null, { timeout: 120_000, interval: 500 });
 	await page.waitForTimeout(2500); // the page has told the worker that it runs
 	await context.setOffline(true);

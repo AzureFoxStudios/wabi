@@ -3,6 +3,7 @@
 	import type { Snippet } from 'svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
+	import { rests } from './motion.svelte';
 
 	interface Props {
 		/** Which arrangement of words and window. */
@@ -17,7 +18,7 @@
 	let { kind, time, icon, room, lead, text, children }: Props = $props();
 </script>
 
-<section class="stop {kind}">
+<section class="stop {kind}" {@attach rests}>
 	<p class="clock"><time>{time}</time><span class="tag brushed"><Icon name={icon} size={16} />{room}</span></p>
 	<h2 class="lead">{lead}</h2>
 	<div class="show">{@render children()}</div>
@@ -87,14 +88,12 @@
 		:global(.stop) + .stop {
 			margin-top: 128px;
 		}
-		.crew .text,
 		.loud .text,
 		.sketches .text {
 			display: grid;
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 			gap: 48px;
 		}
-		.crew .text p,
 		.loud .text p,
 		.sketches .text p {
 			margin: 0;

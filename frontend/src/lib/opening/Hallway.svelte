@@ -1,6 +1,7 @@
 <!-- Mira's hallway, where the cable ends: the box that all of it runs on, and what that means. -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { rests } from './motion.svelte';
 
 	let { time }: { time: string } = $props();
 	const FACTS = [
@@ -10,7 +11,7 @@
 	];
 </script>
 
-<section class="hall">
+<section class="hall" {@attach rests}>
 	<div class="wrap cable">
 		<div class="now">
 			<p class="clock"><time>{time}</time><span class="tag">{$_('opening_story.hall')}</span></p>

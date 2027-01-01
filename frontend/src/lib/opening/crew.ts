@@ -26,8 +26,13 @@ export type Who = keyof typeof CREW;
 /** What is on an evening: [how long to wait, what happens then]. */
 export type Step = [wait: number, then: () => void];
 
+export interface Clockwork {
+	go: () => void;
+	stop: () => void;
+}
+
 /** Runs the steps one after another, `again` and again or once. Stopped, it goes on later where it was. */
-export function clockwork(steps: Step[], again = true): { go: () => void; stop: () => void } {
+export function clockwork(steps: Step[], again = true): Clockwork {
 	let at = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const next = () => {
@@ -42,11 +47,4 @@ export function clockwork(steps: Step[], again = true): { go: () => void; stop: 
 		go: () => { if (timer === undefined && at < steps.length) next(); },
 		stop: () => { clearTimeout(timer); timer = undefined; }
 	};
-}
-
-/** Tells whether an element is in the middle of the window. Every window has one, also where a page that somebody has enlarged never fits in. */
-export function watchSight(element: Element, tell: (seen: boolean) => void): () => void {
-	const eyes = new IntersectionObserver((entries) => tell(entries.at(-1)!.isIntersecting), { rootMargin: '-45% 0px' });
-	eyes.observe(element);
-	return () => eyes.disconnect();
 }

@@ -12,6 +12,7 @@
 	import Hallway from './Hallway.svelte';
 	import Handbook from './Handbook.svelte';
 	import Loud from './Loud.svelte';
+	import { rests } from './motion.svelte';
 	import Stop from './Stop.svelte';
 	import Street from './Street.svelte';
 	import Tomorrow from './Tomorrow.svelte';
@@ -39,8 +40,8 @@
 </section>
 
 <div class="evening cable">
-	<svg class="house" viewBox="1266 346 200 225" aria-hidden="true"><use href="#op-smoke" /><use href="#op-house-1" /></svg>
-	<Stop kind="crew" time={at(20, 52)} icon="hash" room={$_('opening_story.room_general')} lead={$_('opening_story.crew_title')} text={[$_('opening_story.crew_1'), $_('opening_story.crew_2')]}>
+	<svg class="house" viewBox="1266 346 200 225" aria-hidden="true" {@attach rests}><use href="#op-smoke" /><use href="#op-house-1" /></svg>
+	<Stop kind="crew" time={at(20, 52)} icon="hash" room={$_('opening_story.room_general')} lead={$_('opening_story.crew_title')} text={[$_('opening_story.crew_2')]}>
 		<General {at} />
 	</Stop>
 	<Stop kind="art" time={at(21, 24)} icon="hash" room={$_('opening_story.room_art')} lead={$_('opening_story.art_title')} text={[$_('opening_story.art_1'), $_('opening_story.art_2')]}>

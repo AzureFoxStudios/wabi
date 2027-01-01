@@ -1,17 +1,16 @@
 <!--
 	The room #general, as Wabi shows it. The whole talk is there from the start. Only where motion is
-	welcome does yesterday's line go out, its 24 hours are over, and do the last lines arrive one after the
-	other, once, when somebody looks; then they stay.
+	welcome do the last lines arrive one after the other, once, when somebody looks. And what Mira isn't
+	meant to read goes out just before she comes: its 24 hours are over.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
-	import { clockwork, CREW, watchSight, type Who } from './crew';
+	import { clockwork, CREW, type Who } from './crew';
 	import Face from './Face.svelte';
 	import Line from './Line.svelte';
-	import { motion } from './motion.svelte';
+	import { motion, plays } from './motion.svelte';
 
 	let { at }: { at: (hour: number, minute: number) => string } = $props();
 
@@ -27,8 +26,6 @@
 	const ROOMS: [icon: IconName, name: string][] = [['megaphone', 'opening_story.room_news'], ['hash', 'opening_story.room_general'], ['hash', 'opening_story.room_games']];
 	const GAME: [icon: IconName, name: string][] = [['hash', 'opening_story.room_art'], ['book', 'opening_story.room_handbook'], ['image', 'opening_story.room_sketches']];
 
-	let log: HTMLElement;
-	let seen = $state(false);
 	/** How far the evening is. All of it, unless it is being played. */
 	let lines = $state(4);
 	let marks = $state(0);
@@ -43,22 +40,14 @@
 
 	const arrives = (line: number) => () => { typing = null; lines = line + 1; };
 	const evening = clockwork([
-		[900, () => (yesterday = false)],
-		[1100, () => (typing = 4)], [1500, arrives(4)],
+		[1500, () => (typing = 4)], [1500, arrives(4)],
 		[800, () => (typing = 5)], [2000, arrives(5)], [900, () => (marks = 1)], [700, () => (marks = 2)],
-		[600, () => (typing = 6)], [1400, arrives(6)],
+		[600, () => (yesterday = false)], [900, () => (typing = 6)], [1400, arrives(6)],
 		[1300, () => (amaraIsIn = true)], [200, () => (over = true)]
 	], false);
 	/** Somebody always talks, and Leo writes something and thinks better of it. */
 	const voices = clockwork([[2600, () => (talks = null)], [700, () => (talks = 'amara')], [1900, () => (talks = 'mira')], [2400, () => (talks = null)], [1100, () => (talks = 'amara')]]);
 	const leo = clockwork([[7000, () => (leoTypes = over)], [2600, () => (leoTypes = false)]]);
-
-	onMount(() => watchSight(log, (now) => (seen = now)));
-	$effect(() => {
-		const all = [evening, voices, leo];
-		if (seen && motion.runs) for (const one of all) one.go();
-		return () => { for (const one of all) one.stop(); };
-	});
 </script>
 
 <div class="window">
@@ -82,7 +71,7 @@
 			<p class="tabs"><span>{$_('opening_story.tab_chat')}</span><span>{$_('opening_story.tab_files')}</span><span>{$_('opening_story.tab_calls')}</span><span>{$_('opening_story.tab_notes')}</span></p>
 			<p class="strip"><Icon name="voice" size={16} />{$_('opening_story.room_loud')}<em></em>{#each inTheLoudRoom as who (who)}<Face {who} size={26} talks={talks === who} />{/each}</p>
 		</div>
-		<ul class="log times" bind:this={log}>
+		<ul class="log times" {@attach plays(evening, voices, leo)}>
 			{#if motion.welcome}<Line who="leo" time={$_('opening_story.yesterday')} says={$_('opening_story.general_0')} waits={whole || !yesterday} quiet />{/if}
 			{#each TALK as line, index (index)}
 				<Line

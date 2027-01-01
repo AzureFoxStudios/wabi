@@ -14,7 +14,7 @@
 	import { listenForServiceWorkerNavigation } from '$lib/pwa/deepLink';
 	import ItRuns from '$lib/pwa/ItRuns.svelte';
 	import { openSavedServer, savedServers, type SavedServerView } from '$lib/savedServers';
-	import { useServerForDestination } from '$lib/serverUrl';
+	import { resolveServerUrl, useServerForDestination } from '$lib/serverUrl';
 	import { serverHostLabel } from '$lib/serverSwitcherLabels';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { initializeTheme } from '$lib/theme/initTheme';
@@ -25,7 +25,6 @@
 	import '../../styles/public-pages.css';
 	import '../../styles/opening.css';
 
-	storyWords('en');
 	$effect(() => storyWords($currentLocale));
 
 	onMount(() => {
@@ -56,7 +55,7 @@
 	const many = $derived($savedServers.length > HOUSES.length);
 
 	/** The place on this very server has an address of its own; another server is found at its first page. */
-	const addressOf = (server: SavedServerView) => (new URL(server.url).origin === location.origin ? location.origin + homePath() : server.url);
+	const addressOf = (server: SavedServerView) => (server.url === location.origin ? location.origin + homePath() : server.url);
 
 	function go(event: SubmitEvent) {
 		event.preventDefault();
@@ -68,11 +67,14 @@
 			location.assign(to!);
 		}
 	}
-	/** It opens here, where this browser is signed in. In a new tab it opens at its own address. */
-	function open(event: MouseEvent, server: SavedServerView) {
+	/**
+	 * It opens here, where this browser is signed in. In a new tab it opens at its own address. Another tab may
+	 * have gone to another place since this page was loaded, so which one is open is asked now.
+	 */
+	function open(event: MouseEvent, { url }: SavedServerView) {
 		if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
-		openSavedServer(server);
+		openSavedServer({ url, isActive: resolveServerUrl().url === url });
 	}
 	function skip(event: MouseEvent) {
 		event.preventDefault();
@@ -325,17 +327,18 @@
 		flex: 1;
 		min-width: 0;
 	}
-	/* The end of an address tells two places on one server apart, so it is never cut off. */
 	.name,
 	.address {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	/* Only a name is cut off. The end of an address tells two places on one server apart. */
+	.name {
 		display: -webkit-box;
 		overflow: hidden;
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
-		overflow-wrap: anywhere;
-	}
-	.name {
 		font: 600 calc(17px * var(--w-fs)) / 1.3 var(--w-serif);
 	}
 	.address {

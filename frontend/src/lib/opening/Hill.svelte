@@ -13,6 +13,8 @@
 </script>
 
 <script lang="ts">
+	import { rests } from './motion.svelte';
+
 	interface Sign {
 		name: string;
 		href: string;
@@ -28,7 +30,7 @@
 	let { known = false, small = false, signs = [] }: Props = $props();
 </script>
 
-<div class="hill" class:known class:small>
+<div class="hill" class:known class:small {@attach rests}>
 	<svg class="moon" viewBox="0 0 144 144" aria-hidden="true"><g id="op-ring"><path class="op-moon" d="M34 138c1-2 5-5 3-10-2-5-12-11-17-18-5-6-11-13-13-21-3-8-4-17-3-26 1-8 4-17 8-24 4-7 11-14 17-19 7-5 15-9 23-10 8-2 17-3 25-2 7 2 15 4 22 8 7 4 14 8 19 14 5 6 10 13 13 20 3 7 5 15 5 23 0 8-2 17-5 24-3 7-8 14-14 19-6 5-13 9-20 12-8 2-19 2-23 2-4 0-3-1 0-2 3-2 14-4 20-7 5-3 11-8 15-13 4-5 7-10 10-16 2-6 4-13 5-19 0-6 0-13-2-20-2-6-6-12-10-17-4-6-10-10-16-13-6-3-14-4-20-4-7 0-14 1-20 3-6 3-11 7-16 11-5 4-9 9-12 15-3 5-4 12-6 18-1 6-1 12 0 19 1 6 3 13 6 19 2 7 9 17 10 22 1 6-3 10-4 12z"/><path class="op-sky op-stroke" d="M13 55c4-5 11-22 20-29 8-7 21-13 32-14 11-1 24 1 34 6 10 5 20 20 25 24M37 30c2-2 9-6 14-8 5-2 11-4 16-4 6 0 11 0 17 1 5 2 12 6 15 7M55 10c5 0 19-2 27-1 9 2 18 5 25 10 7 5 14 12 18 19 5 8 7 21 9 25M126 91c-2 3-5 10-8 14-3 4-7 8-11 11-5 3-9 6-14 8-5 2-13 3-15 3M119 112c-1 1-6 6-9 8-4 3-8 5-11 7-4 1-8 3-12 4-4 0-11 1-13 1"/><path class="op-moon op-stroke" d="M62 4c3 0 13-1 18 0 6 1 12 2 18 5 5 2 10 5 15 9 4 3 10 10 12 12M96 30c1 2 6 5 8 7 3 3 5 6 7 9 2 3 4 6 5 9 1 4 2 9 2 11"/></g><path class="op-star op-stroke" d="M-26 150h0M60 176h0"/><path class="op-star op-twinkle op-stroke" d="M158 164h0"/></svg>
 	<div class="art">
 		<svg viewBox="0 0 2400 640" aria-hidden="true"><defs><path id="op-pine" d="M0-100L6-78L3-80L11-54L5-57L13-31L7-34L21-8L2-6L2 4L-2 4L-2-6L-16-6L-7-32L-16-30L-5-56L-11-53L-3-80L-6-76z"/><path id="op-fir" d="M0-100L5-83L2-85L9-64L4-66L13-45L6-48L16-26L7-29L21-8L2-6L2 4L-2 4L-2-6L-20-6L-7-28L-15-25L-6-47L-13-44L-4-65L-10-62L-2-84L-5-81z"/></defs><path class="op-star op-twinkle op-stroke" d="M1240 75h0"/><path class="op-star op-stroke" d="M1390 40h0M1460 120h0M1555 60h0M1800 60h0M1960 40h0M2120 80h0"/>
@@ -53,7 +55,7 @@
 			<path class="op-ground" d="M0 632c83 0 350 0 500-2 150-2 292-7 400-8 108-1 167 7 250 4 83-3 158-16 250-20 92-4 200 2 300-2 100-4 183-19 300-20 117-1 333 13 400 16V660H0z"/>
 		</svg>
 		<div aria-hidden="true">
-			{#each signs as { name, href, open }, at (href)}
+			{#each signs as { name, href, open }, at}
 				<a class="home p{at + 1}" tabindex="-1" {href} onclick={open}><span>{name}</span></a>
 			{/each}
 		</div>
@@ -116,7 +118,8 @@
 		bottom: calc(100% + 2px);
 		left: 50%;
 		overflow: hidden;
-		max-width: 124px;
+		/* On a narrow phone the second one would run out of the window. */
+		max-width: min(124px, 39vw - 28px);
 		padding: 2px 8px 3px;
 		border: 1px solid var(--w-line-strong);
 		border-radius: 3px;

@@ -1,33 +1,23 @@
 <!-- The voice room "Loud Room", as Theo has it: Mira shares her screen, he walks in when somebody looks, and listens to the Lounge as well. -->
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { clockwork, CREW, watchSight, type Who } from './crew';
+	import { clockwork, CREW, type Who } from './crew';
 	import Face from './Face.svelte';
-	import { motion } from './motion.svelte';
+	import { motion, plays } from './motion.svelte';
 	import Raft from './Raft.svelte';
 
 	const PEOPLE: Who[] = ['mira', 'jun', 'amara', 'theo'];
 	const LOUNGE: Who[] = ['nora', 'leo', 'iris'];
-	let box: HTMLElement;
-	let seen = $state(false);
 	let came = $state(false);
 	let talks = $state<Who | null>('amara');
 	const complete = $derived(came || !motion.runs);
 
 	const arrival = clockwork([[1100, () => (came = true)]], false);
 	const voices = clockwork([[2600, () => (talks = null)], [700, () => (talks = 'jun')], [1900, () => (talks = 'mira')], [2400, () => (talks = null)], [1100, () => (talks = 'leo')], [1700, () => (talks = 'amara')]]);
-
-	onMount(() => watchSight(box, (now) => (seen = now)));
-	$effect(() => {
-		const all = [arrival, voices];
-		if (seen && motion.runs) for (const one of all) one.go();
-		return () => { for (const one of all) one.stop(); };
-	});
 </script>
 
-<div class="window" bind:this={box}>
+<div class="window" {@attach plays(arrival, voices)}>
 	<p class="name"><em></em><b>{$_('opening_story.room_loud')}</b><small>{$_('opening_story.people', { values: { count: complete ? 4 : 3 } })}</small></p>
 	<div class="call">
 		<div class="screen"><Raft /><p aria-hidden="true"><Icon name="screen" size={14} />{CREW.mira.name}</p></div>
