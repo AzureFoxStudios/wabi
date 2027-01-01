@@ -8,6 +8,7 @@
  import { glance, closeGlance, openGlance, openWebsiteGlance } from '$lib/glance';
  import { navigateToRef } from '$lib/navigateToRef';
  import { forumShareNavigation } from '$lib/forumReferences';
+ import { isSpotLink } from '$lib/mapSpot';
  import { getServerUrl } from '$lib/serverUrl';
  import { channels, channelMessages, joinChannel } from '$lib/socket';
  import { onSignedOutHere } from '$lib/authSession';
@@ -94,6 +95,7 @@
     if (node.dataset.refKind === 'gallery_work') ref = {kind:'gallery_work',workId:id};
    }
    if (node instanceof HTMLAnchorElement) ref = forumShareNavigation(node.href, getServerUrl() || location.origin) || ref;
+   if (ref?.kind === 'spot' || (node instanceof HTMLAnchorElement && isSpotLink(node.href))) return;
    const opened = ref ? openGlance(ref) : node instanceof HTMLAnchorElement && openWebsiteGlance(node.href, node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || undefined);
    if (opened || ref) {event.preventDefault();event.stopImmediatePropagation();}
   }

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { waitForState } from './office-state-wait.mjs';
+import { pretendMap } from './pretend-map.mjs';
 import { startApp } from './signed-in-page.mjs';
 
 const LANES = ['Move to:', 'Ideas', 'To do', 'In progress', 'Done'];
@@ -36,7 +37,9 @@ const MENUS = {
 	gif: ['Send', 'Open in a new tab', '-', 'Copy link'],
 	emote: ['Use', '-', 'Add to favorites'],
 	game: ['Open', '-', 'View on Steam', 'Join'],
-	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
+	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete'],
+	spot: ['Open in a new tab', '-', 'Copy link', 'Put in chat', '-', 'Save for me', 'Measure from here', 'Home is here', 'Open in Google Maps', 'Open in OpenStreetMap'],
+	spot_list: ['Open', '-', 'Put in chat', '-', 'Rename', '-', 'Delete list']
 };
 const COLORS = ['Color:', 'No color', 'Theme color', 'Green', 'Amber', 'Red', 'Blue', 'Gray'];
 /**
@@ -97,6 +100,7 @@ try {
 			if (path.endsWith('/files')) return route.fulfill({ json: ['plan.md', 'pictures/heron.png'].map((name) => ({ path: name, size: 12, status: 'clean', etag: name })) });
 			return route.fulfill({ json: { channel_id: 9065, repo_name: 'files', created_by: 1, created_at: 1, class: 'native' } });
 		});
+		await pretendMap(page);
 		await page.route(/\/api\/url-preview/, (route) => route.fulfill({ json: { title: 'The grey heron', description: 'A bird', kind: 'article' } }));
 		await page.route(/api\.giphy\.com/, (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { data: [{ id: 'g1', title: 'A heron lands', images: { fixed_height: { url: 'https://media.giphy.com/g1.gif' }, fixed_height_small: { url: 'https://media.giphy.com/g1s.gif' } } }], meta: { status: 200, msg: 'OK', response_id: 'r1' }, pagination: { total_count: 1, count: 1, offset: 0 } } }));
 		await page.route(/media\.giphy\.com/, (route) => route.fulfill({ body: picture, contentType: 'image/png' }));
@@ -221,8 +225,8 @@ try {
 			assert.equal(await page.locator('#things [data-forum-row]').count(), 1, 'the list still stands here');
 		});
 		// What takes a thing away for good asks first, and doing nothing keeps it. A note only goes to the
-		// Trash, a spreadsheet takes back whatever goes; for a place the map around the list asks.
-		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && !['place', 'sheet', 'cell', 'chart'].includes(kind))) await right(`${kind}: the question before it goes`, async () => {
+		// Trash, a spreadsheet takes back whatever goes, a list of spots comes back with Undo; for a place the map around the list asks.
+		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && !['place', 'spot_list', 'sheet', 'cell', 'chart'].includes(kind))) await right(`${kind}: the question before it goes`, async () => {
 			const thing = await show(page, kind);
 			await thing.click({ button: 'right', ...(kind === 'day_entry' ? { position: { x: 6, y: 6 } } : {}) });
 			await page.getByRole('menuitem', { name: MENUS[kind].at(-1), exact: true }).click();
@@ -407,6 +411,8 @@ try {
 		await thing.scrollIntoViewIfNeeded();
 		const box = await thing.boundingBox();
 		if (['day', 'day_entry'].includes(kind)) await hold(box.x + 6, box.y + 6);
+		// Over the top of the map lies its search field.
+		else if (kind === 'spot') await hold(box.x + box.width / 2, box.y + box.height / 2);
 		else await hold(box.x + Math.min(box.width / 2, 90), box.y + Math.min(box.height / 2, 24));
 		const rows = entries(await menu(phone));
 		await phone.waitForTimeout(350);

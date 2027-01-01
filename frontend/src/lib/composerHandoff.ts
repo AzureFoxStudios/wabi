@@ -4,10 +4,12 @@ import { Told } from './workspaces/said';
 export interface ComposerHandoff { id: string; channelId: string; text: string; isCurrent: () => boolean; }
 export const composerHandoff = writable<ComposerHandoff | null>(null);
 
+/** So much text, in characters, can be handed to a message box at once. */
+export const MAX_HANDOFF = 8192;
 /** A one-shot insertion, not a send operation. Existing text and attachments remain owned by the composer. */
 export function stageComposerHandoff(channelId: string, text: string, isCurrent: () => boolean): void {
     if (!isCurrent()) throw new Told('The account or server changed before opening chat.', 'office.discuss.other_account');
-    if (!channelId || !text.trim() || text.length > 8192) throw new Error('Invalid or oversized chat reference.');
+    if (!channelId || !text.trim() || text.length > MAX_HANDOFF) throw new Error('Invalid or oversized chat reference.');
     const pending = get(composerHandoff);
     if (pending?.isCurrent()) throw new Told('A reference is already waiting in chat. Insert or dismiss it before opening another.', 'office.discuss.waiting');
     composerHandoff.set({ id: crypto.randomUUID(), channelId, text, isCurrent });

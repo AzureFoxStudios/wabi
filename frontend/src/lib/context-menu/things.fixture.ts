@@ -83,6 +83,19 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 			draft: [{ key: 'steam:620', title: 'Portal 2', platform: 'PC', tags: [], note: '', rotation: false, favorite: false, invitations: true, visibility: 'server' }]
 		}
 	}),
+	spot: async () => {
+		// Home and a last view, or the map would ask for them first.
+		const { keepView } = await import('$lib/addons/server-map/map/streetMemory');
+		keepView({ latitude: 13.7563, longitude: 100.5018, zoom: 16 });
+		return { component: import('$lib/addons/server-map/map/MapVectorStage.svelte'), at: ':has(.maplibregl-canvas)' };
+	},
+	spot_list: () => {
+		const nothing = () => {};
+		return { component: import('$lib/addons/server-map/map/SavedSpots.svelte'), props: {
+			pins: [], lists: [{ id: 'l1', name: 'Lunch', pins: [] }], language: 'en', pinThing: nothing, onpin: nothing, onlist: nothing, onnewlist: nothing,
+			listThing: () => ({ kind: 'spot_list', title: 'Lunch', actions: () => ({ open: nothing, share: { label: 'Put in chat', run: nothing }, rename: nothing, remove: { label: 'Delete list', asks: 'undo', run: nothing } }) })
+		} };
+	},
 	place: async () => {
 		const { placeThing } = await import('$lib/addons/server-map/map/placeThing');
 		const nothing = () => {};
