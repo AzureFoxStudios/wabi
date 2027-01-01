@@ -170,7 +170,7 @@
   },
   {
     "name": "list_reviews",
-    "description": "Work of this Project that waits for a look or had one, latest first: what to look at, what was checked, and what people and AIs said. Only state approved means a person approved the current round. Checks are what whoever asked says they did, not something Wabi ran.",
+    "description": "Work of this Project that waits for a look or had one, latest first: what to look at, what was checked, and what people and AIs said. Only state approved means a person approved the current round. A withdrawn one with wentInWith was taken over, and that says with what. Checks are what whoever asked says they did, not something Wabi ran.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -336,6 +336,40 @@
         "expectedRevision",
         "verdict",
         "note"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "end_review",
+    "description": "End a review you asked for yourself, so that nobody waits for it any more. If the work was taken over, say with what in wentInWith, for example commit 1a2b3c4; without it the review counts as taken back. That is not an approval. While a person wants changes, wentInWith is refused: bring the work back with ask_for_review first. No automatic retry on conflict.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "reviewId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "wentInWith": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "reviewId",
+        "expectedRevision"
       ],
       "additionalProperties": false
     },

@@ -402,4 +402,12 @@ async fn two_deletions_are_two_lines_in_the_history() {
         assert!(history.as_array().unwrap().iter().any(|line| line["message"] == name && line["hash"].as_str().is_some_and(|hash| !hash.is_empty())), "{history}");
     }
     assert_ne!(r.get("/manifest").await["headRevision"], "");
+    // Newest first. The store has them in the order of their revision ids.
+    for n in 0..6 {
+        assert_eq!(r.send(&owner, json!({"message": format!("step {n}")}), &[("c.txt", &format!("c{n}"))]).await.0, 200);
+    }
+    let words = |list: &Value| list.as_array().unwrap().iter().map(|line| line["message"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let steps = ["step 5", "step 4", "step 3", "step 2", "step 1", "step 0"];
+    assert_eq!(words(&r.get("/history").await), [&steps[..], &["without b", "without a", "start"]].concat());
+    assert_eq!(words(&r.get("/history/c.txt").await), steps);
 }

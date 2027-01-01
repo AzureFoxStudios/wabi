@@ -283,6 +283,40 @@ async fn an_ai_brings_work_and_advises_and_only_a_person_approves() {
     assert_eq!(all["reviews"], json!([gone]));
 }
 
+/// Work that went in waits for nobody any more, and says with what it went in. What a person
+/// wants changed stops that.
+#[tokio::test]
+async fn a_review_ends_with_what_the_work_went_in_with() {
+    let w = world().await;
+    let (maker, helper) = (w.bot("maker", &[&w.project]).await, w.bot("helper", &[&w.project]).await);
+    let hana = w.person(w.hana);
+    let end = |who: &str, row: &Value, with: &str| {
+        let (path, who) = (format!("/projects/{}/reviews/{}/withdraw", w.project, row["reviewId"].as_str().unwrap()), who.to_owned());
+        let (body, w) = (json!({"expectedRevision": row["revision"], "wentInWith": with}), &w);
+        async move { w.call(Method::POST, &path, &who, body).await }
+    };
+    let (_, row) = ask_review(&w, &maker.key, json!({})).await;
+    assert_eq!(row.get("wentInWith"), None);
+    assert_eq!(end(&helper.key, &row, "commit 1a2b3c4").await.0, 403, "not its work");
+    assert_eq!(end(&maker.key, &row, " ").await.0, 400);
+    assert_eq!(end(&maker.key, &row, &"x".repeat(201)).await.0, 400);
+
+    let (_, asked) = say(&w, &hana, &row, "request_changes", "It needs a door").await;
+    let (status, no) = end(&maker.key, &asked, "commit 1a2b3c4").await;
+    assert_eq!(status, 403, "a person stopped it: {no}");
+    let (_, second) = again(&w, &maker.key, &asked).await;
+    let (status, went) = end(&maker.key, &second, "commit 1a2b3c4").await;
+    assert_eq!((status, &went["state"], &went["wentInWith"]), (200, &json!("withdrawn"), &json!("commit 1a2b3c4")), "{went}");
+    assert_eq!(end(&maker.key, &went, "commit 5d6e7f8").await.0, 409, "it is over");
+    assert_eq!(say(&w, &hana, &went, "approve", "").await.0, 409);
+
+    let w = w.restart().await;
+    let (_, all) = w.call(Method::GET, &format!("/projects/{}/reviews", w.project), &hana, Value::Null).await;
+    assert_eq!(all["reviews"], json!([went]));
+    let (_, third) = again(&w, &maker.key, &went).await;
+    assert_eq!((&third["state"], third.get("wentInWith")), (&json!("open"), None), "a new round has not gone in");
+}
+
 #[tokio::test]
 async fn a_review_points_at_something_that_can_be_opened_safely() {
     let w = world().await;

@@ -19,6 +19,8 @@ export interface Review {
 	items: ReviewItem[]; checks: ReviewCheck[]; taskId: string | null;
 	askedByUserId: number; askedByAi: boolean; round: number; verdicts: Verdict[];
 	createdAtMicros: number; updatedAtMicros: number; revision: number;
+	/** What the work was taken over with, such as "commit 1a2b3c4". The state is `withdrawn` then. */
+	wentInWith?: string;
 }
 export interface ReviewWork { title: string; kind: ReviewKind; summary: string; items: ReviewItem[]; checks: ReviewCheck[]; taskId?: string }
 

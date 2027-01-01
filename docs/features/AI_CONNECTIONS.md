@@ -22,20 +22,21 @@ To end one, press **−** beside it in Server Center › AI ([the table](#which-
 Claude and ChatGPT on the web open the address from their own servers, so they
 need a Wabi with a public https address. Codex also works with a private one.
 
-**Taking up work** (in `main` since 28 December 2026). Both kinds of invite also have fifteen
+**Taking up work** (in `main` since 28 December 2026). Both kinds of invite also have sixteen
 tools for work that others began. `catch_up` tells what moved since a moment the AI names. `next_cards` lists the
 cards it could start now and leaves out those that wait for others, are blocked, need a decision or are held by
 somebody else. `wait_on_card` says that one card needs another finished first. `list_decisions` marks what is
 agreed (`holds`), and `suggest_decision` puts an answer to a person. No tool can agree with a decision.
 `ask_for_review` puts work before people with links, a Lore file with revision and lines, and what was and was not
 checked; with `reviewId` it brings the same work back changed. `list_reviews` shows the queue. `comment_on_review`
-gives an AI's opinion of somebody else's work, which counts as advice: only a person approves.
+gives an AI's opinion of somebody else's work, which counts as advice: only a person approves. `end_review` ends a review the AI asked
+for itself, and `wentInWith` says what the work went in with, such as a commit. While a person wants changes, that is refused.
 `check_in` says what the AI is doing for the next ten minutes, `workroom` shows who else said so and which cards are
 offered, and `hand_over` and `answer_handover` pass a card on with what is done and what is left.
 `search` finds what was written, with the room and time of each hit. `list_automations` shows the rules that make cards,
 and `suggest_automation` proposes one, which does nothing until a person turns it on. An invite
 for one Project does not get the Project's forum threads in `catch_up`. The separate helper program does not have
-these fifteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
+these sixteen tools yet. See [Project workspace](PROJECT_WORKSPACE.md).
 
 ## Which AIs are there
 
@@ -106,7 +107,7 @@ channel is made all the same and the owner reads why.
 | In a room it reaches | Tools |
 |---|---|
 | Cards (Projects) | `project_brief`, `list_cards`, `read_card`, `create_card`, `claim_card`, `update_card` |
-| Taking up work (Projects) | `catch_up`, `next_cards`, `wait_on_card`, `list_decisions`, `suggest_decision`, `list_reviews`, `ask_for_review`, `comment_on_review`, `workroom`, `check_in`, `hand_over`, `answer_handover`, `search`, `list_automations`, `suggest_automation` |
+| Taking up work (Projects) | `catch_up`, `next_cards`, `wait_on_card`, `list_decisions`, `suggest_decision`, `list_reviews`, `ask_for_review`, `comment_on_review`, `end_review`, `workroom`, `check_in`, `hand_over`, `answer_handover`, `search`, `list_automations`, `suggest_automation` |
 | Wiki pages | `list_wiki` lists or searches; `read_wiki` gives the text, its web sources, its history or an earlier version; `create_wiki` and `update_wiki` write and move pages |
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one; `nothing_to_add` shows that it read one and will not answer |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |

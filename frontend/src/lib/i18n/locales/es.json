@@ -12152,6 +12152,8 @@
     "rv_state_approved": "Aprobado",
     "rv_state_changes_requested": "Pide cambios",
     "rv_state_withdrawn": "Retirado",
+    "rv_closed": "Cerradas",
+    "rv_went_in": "Entró con {with}",
     "rv_round": "Ronda {n}",
     "rv_asked_by": "De {name}, {date}",
     "rv_revision": "revisión {revision}",
