@@ -256,6 +256,58 @@ async fn publication_with_unchanged_mtime_cannot_pin_stale_branding() {
     assert!(!after.contains("<title>First identity</title>"));
 }
 
+/// Other apps show a link with a name, a line and a picture. They run no scripts, so the page has to come with them,
+/// for the community it belongs to and with the whole address somebody asked at.
+#[tokio::test]
+async fn a_link_shows_what_it_leads_to() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    write_policies(tmp.path(), serde_json::json!({ "displayName": "Tom & \"Jerry\"" }));
+    let ask = |app: axum::Router, path: &'static str, headers: &'static [(&'static str, &'static str)]| async move {
+        let mut request = Request::get(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        let page = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let page = String::from_utf8_lossy(&page).into_owned();
+        assert!(!page.contains("wabi-link-preview"), "the place for the lines is filled");
+        page
+    };
+    let says = |page: &str, what: &str, words: &str| page.contains(&format!(r#"<meta property="{what}" content="{words}" />"#));
+    let named = "Tom &amp; &quot;Jerry&quot;";
+    let public: &[(&str, &str)] = &[("host", "wabi.example.org"), ("x-forwarded-proto", "https")];
+
+    let app = server_with_community_at(tmp.path(), Some("/den")).await;
+    for path in ["/den", "/c/some-room", "/?invite=old"] {
+        let page = ask(app.clone(), path, public).await;
+        assert!(says(&page, "og:title", named), "{path}");
+        assert!(says(&page, "og:image", "https://wabi.example.org/link-preview.jpg"), "{path}");
+    }
+    let page = ask(app.clone(), "/join", public).await;
+    assert!(says(&page, "og:title", &format!("You&#39;re invited to {named}")));
+    // The opening page belongs to nobody, also right after the community's own page was asked for.
+    let page = ask(app.clone(), "/", public).await;
+    assert!(says(&page, "og:title", "Wabi: your group, under its own roof"));
+    assert!(!page.contains(&format!("content=\"{named}")));
+
+    // Without an address of its own, `/` is the community. At home it is plain http, with a port.
+    let home = tempfile::TempDir::new().unwrap();
+    write_policies(home.path(), serde_json::json!({ "displayName": "Tom & \"Jerry\"" }));
+    let app = fresh_server(home.path()).await;
+    let page = ask(app.clone(), "/", &[("host", "192.168.1.20:3001")]).await;
+    assert!(says(&page, "og:title", named));
+    assert!(says(&page, "og:image", "http://192.168.1.20:3001/link-preview.jpg"));
+    // What is no address never gets into the page. Then there is only no picture.
+    let page = ask(app, "/", &[("host", "a\"><script>"), ("x-forwarded-proto", "javascript")]).await;
+    assert!(says(&page, "og:title", named));
+    assert!(!page.contains("og:image") && !page.contains("a\"><script>"));
+
+    let bare = tempfile::TempDir::new().unwrap();
+    let app = fresh_server(bare.path()).await;
+    assert!(says(&ask(app.clone(), "/", public).await, "og:title", "Wabi"));
+    assert!(says(&ask(app, "/join", public).await, "og:title", "You&#39;re invited"));
+}
+
 /// A script or style this build does not hold is a 404, never the page shell:
 /// a browser that stored the shell under a script's address could not load
 /// that screen again.

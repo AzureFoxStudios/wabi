@@ -57,6 +57,7 @@ pub(crate) mod helper_client;
 pub mod jobs;
 pub mod latest_messages;
 pub mod lan;
+pub(crate) mod link_preview;
 pub mod listener;
 pub mod login_guard;
 pub(crate) mod lost_renewals;

@@ -9758,9 +9758,6 @@
     "float_pad": "Hacer flotar el bloc sobre la página"
   },
   "layout": {
-    "meta_desc": "Comunicación y colaboración de código abierto y autoalojadas para comunidades pequeñas, con chat, llamadas, espacios de trabajo compartidos y revisión creativa.",
-    "meta_title": "Wabi — habla, crea y trabaja en equipo",
-    "meta_img_alt": "Interfaz del espacio de comunicación de Wabi",
     "update_title": "Wabi tiene una actualización",
     "update_text": "Termina o copia cualquier borrador no enviado y luego recarga para obtener las últimas correcciones.",
     "update_aria": "Actualización de Wabi disponible",

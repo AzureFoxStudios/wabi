@@ -9758,9 +9758,6 @@
     "float_pad": "Float the scratchpad over the page"
   },
   "layout": {
-    "meta_desc": "Open-source, self-hosted communication and collaboration for small communities, with chat, calls, shared workspaces, and creative review.",
-    "meta_title": "Wabi — talk, create, and work together",
-    "meta_img_alt": "Wabi communication workspace interface",
     "update_title": "Wabi has an update",
     "update_text": "Finish or copy any unsent draft, then reload for the latest fixes.",
     "update_aria": "Wabi update available",

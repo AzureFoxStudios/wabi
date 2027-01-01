@@ -401,20 +401,6 @@ function isLocalPreviewHost(): boolean {
 	});
 </script>
 
-<svelte:head>
-	<meta name="description" content="{$_('layout.meta_desc')}" />
-	<meta property="og:site_name" content="Wabi" />
-	<meta property="og:type" content="website" />
-	<meta property="og:title" content="{$_('layout.meta_title')}" />
-	<meta property="og:description" content="{$_('layout.meta_desc')}" />
-	<meta property="og:image" content="https://wabi.chat/screenshot-wide.png" />
-	<meta property="og:image:alt" content="{$_('layout.meta_img_alt')}" />
-	<meta name="twitter:card" content="summary_large_image" />
-	<meta name="twitter:title" content="{$_('layout.meta_title')}" />
-	<meta name="twitter:description" content="{$_('layout.meta_desc')}" />
-	<meta name="twitter:image" content="https://wabi.chat/screenshot-wide.png" />
-</svelte:head>
-
 <svelte:window on:keydown={handlePaletteShortcut} on:keydown|capture={bufferPaletteKey} />
 
 <DesktopTitlebar />
