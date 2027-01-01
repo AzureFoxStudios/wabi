@@ -558,7 +558,8 @@ try {
 		assert.ok(!line.asked.some((address) => address.includes('/pretend/')), 'nobody knows where the pieces are');
 		const asked = line.asked.length;
 		line.broken = false;
-		await page.locator('.map-status').getByRole('button').click();
+		// It asks again by itself too, and may be faster than this press.
+		await page.locator('.map-status').getByRole('button').click({ timeout: 3000 }).catch(() => {});
 		await page.locator('.map-status').waitFor({ state: 'detached' });
 		await until(async () => line.asked.slice(asked), (again) => ['/planet', '/sprites/', '/pretend/'].every((one) => again.some((address) => address.includes(one))), 'it asked for all of them');
 		await page.waitForTimeout(1000);
@@ -603,6 +604,21 @@ try {
 			return { names, left };
 		});
 		assert.deepEqual(all, { names: ['Own,Old', 'Own,Old'], left: null });
+		// A guest has no number, and another name after the next connection: the pins stay where they are.
+		const guest = await page.evaluate(async () => {
+			const memory = await import('/src/lib/addons/server-map/map/streetMemory.ts'), auth = await import('/src/lib/authSession.ts');
+			const server = (await import('/src/lib/serverUrl.ts')).getServerUrl(), number = auth.getStoredDbUserId(server);
+			const nobody = `wabi:map-waypoints:v1:${encodeURIComponent(server)}:offline`;
+			localStorage.setItem(nobody, JSON.stringify([{ id: 'old', name: 'Old', latitude: 2, longitude: 2, height: 0 }]));
+			auth.setStoredDbUserId(null, server);
+			const gone = auth.getStoredDbUserId(server);
+			memory.pins();
+			auth.setStoredDbUserId(number, server);
+			const left = localStorage.getItem(nobody);
+			localStorage.removeItem(nobody);
+			return { gone, left: JSON.parse(left ?? 'null')?.length, back: auth.getStoredDbUserId(server) === number };
+		});
+		assert.deepEqual(guest, { gone: null, left: 1, back: true });
 	});
 	await step('Spanish and Thai fit', async () => {
 		for (const { page } of [desk, phone]) for (const language of ['es', 'th', 'en']) {

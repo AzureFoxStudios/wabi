@@ -556,17 +556,16 @@
 		const key = event.key.toLowerCase();
 		if (key === 'enter') { event.preventDefault(); tap({ x: host.clientWidth / 2, y: host.clientHeight / 2 }, 14); return; }
 		if (key === 'escape' && (asking || measuring || card || list)) { event.preventDefault(); event.stopPropagation(); if (asking) stopAsking(); else if (measuring) stopMeasuring(); else if (card) show(null); else closeList(); return; }
-		if (!tilted) {
-			// On the canvas MapLibre does this; here is where the keyboard stands after a card.
-			const way: Record<string, [number, number]> = { arrowleft: [-100, 0], arrowright: [100, 0], arrowup: [0, -100], arrowdown: [0, 100] };
-			if (event.target !== host) return;
-			if (way[key]) map.panBy(way[key], { duration: calm() ? 0 : 200 });
-			else if (key === '+' || key === '=') map.zoomIn();
-			else if (key === '-') map.zoomOut();
-			else return;
+		// On the canvas MapLibre does this; here is where the keyboard stands after a card.
+		const way: Record<string, [number, number]> = { arrowleft: [-100, 0], arrowright: [100, 0], arrowup: [0, -100], arrowdown: [0, 100] };
+		if (event.target === host && (way[key] || ['+', '=', '-'].includes(key))) {
 			event.preventDefault();
+			if (way[key]) map.panBy(way[key], { duration: calm() ? 0 : 200 });
+			else if (key === '-') map.zoomOut();
+			else map.zoomIn();
 			return;
 		}
+		if (!tilted) return;
 		const step = event.shiftKey ? 90 : 35;
 		const offsets: Record<string, [number, number]> = { w: [0, -step], s: [0, step], a: [-step, 0], d: [step, 0] };
 		if (offsets[key]) { event.preventDefault(); map.panBy(offsets[key], { duration: 0 }); }

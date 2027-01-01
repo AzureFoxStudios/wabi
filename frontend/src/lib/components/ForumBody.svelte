@@ -122,8 +122,8 @@ import { thing } from '$lib/context-menu/thing';
   }
   if (target.dataset.placeId) ref = { kind: 'place', placeId: target.dataset.placeId, layerId: target.dataset.placeLayerId, poiId: target.dataset.placePoiId };
   if (target instanceof HTMLAnchorElement) ref = forumShareNavigation(target.href, getServerUrl() || location.origin);
-  if (ref) { event.preventDefault(); event.stopPropagation(); try { if (event.altKey) { if (!openGlance(ref)) navigationError = 'Preview unavailable for this reference.'; return; } await navigateToRef(ref); } catch { navigationError = 'Could not open this reference. Try again.'; } return; }
-  if (event.altKey && target instanceof HTMLAnchorElement && openWebsiteGlance(target.href)) { event.preventDefault(); event.stopPropagation(); return; }
+  if (ref) { event.preventDefault(); event.stopPropagation(); try { if (event.altKey && ref.kind !== 'spot') { if (!openGlance(ref)) navigationError = 'Preview unavailable for this reference.'; return; } await navigateToRef(ref); } catch { navigationError = 'Could not open this reference. Try again.'; } return; }
+  if (event.altKey && target instanceof HTMLAnchorElement && !isSpotLink(target.href) && openWebsiteGlance(target.href)) { event.preventDefault(); event.stopPropagation(); return; }
   if (target.classList.contains('mention-token')) {
    const name = target.textContent?.replace(/^@/, '').trim().toLowerCase();
    const user = [...$forumAuthors.values()].find(item => item.username.toLowerCase() === name || item.handle?.toLowerCase() === name);
