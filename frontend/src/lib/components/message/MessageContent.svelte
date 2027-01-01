@@ -33,7 +33,7 @@
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
 	import { isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
-	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, holdPictures, holdPieces, pieceKey, plainHtml, shownWords, typesCover } from '$lib/hiddenWords';
+	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, holdPictures, holdPieces, pieceKey, plainHtml, shownWords, typedCover } from '$lib/hiddenWords';
 	import { pickedAfter, type FilteredPiece } from '$lib/chatEnhancements';
 	import {
 		deletedAlbumNames,
@@ -174,20 +174,20 @@
 	$: drawnCovers = hides && !isLongReaderMessage && !asPost ? coversIn(parseMessage(messageText, picked, drawing)) : 0;
 	// Where the covers are not the pieces of the words one by one, none counts as open.
 	$: pieceOpen = (piece: number, count: number) => count === drawnCovers && !pieceCovered(piece);
-	$: typedCover = !allShown && typesCover(messageText);
-	$: readable = typedCover ? { text: '', entities: [] } : hides ? shownWords(messageText, picked, pieceOpen) : { text: messageText, entities: picked };
+	$: coverTyped = !allShown && typedCover(messageText) !== null;
+	$: readable = coverTyped ? { text: '', entities: [] } : hides ? shownWords(messageText, picked, pieceOpen) : { text: messageText, entities: picked };
 	// A translation has covers of its own: another language may say it in another order, so an open piece of the
 	// message opens none of them, and neither does one of an earlier translation. Where it lost the marks, or has
 	// more of them, one cover lies over all of it. With everything open in the message, nothing is hidden here.
 	$: pieces = showTranslation && messageText.includes('||') ? countPieces(messageText, picked) : 0;
 	// With a cover that was typed as a tag nobody can say which of its words that one held.
-	$: coversWords = pieces > 0 || (showTranslation && typedCover);
-	$: readAll = allShown || (!typedCover && drawnCovers === pieces && !Array.from({ length: pieces }).some((_piece, piece) => pieceCovered(piece)));
+	$: coversWords = pieces > 0 || (showTranslation && coverTyped);
+	$: readAll = allShown || (!coverTyped && drawnCovers === pieces && !Array.from({ length: pieces }).some((_piece, piece) => pieceCovered(piece)));
 	$: openTranslation = !coversWords ? '' : plainHtml(shownWords(translatedText ?? '', [], () => true).text);
 	$: translationCovers = !coversWords ? '' : coverName(`${message.id}/translation`, translatedText ?? '');
 	$: translation = !coversWords ? plainHtml(translatedText ?? '')
 		: readAll ? openTranslation
-		: !typedCover && countPieces(translatedText ?? '') === pieces ? dress(coveredText(translatedText ?? ''), translationCovers)
+		: !coverTyped && countPieces(translatedText ?? '') === pieces ? dress(coveredText(translatedText ?? ''), translationCovers)
 		: dress(coveredHtml(openTranslation), `${translationCovers}/all`);
 
 	// The name of an album and the words of a role gate stand on a card, each piece under the cover it has in the message.

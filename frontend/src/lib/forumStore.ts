@@ -7,7 +7,7 @@ import { groupMembership } from './groupAccess';
 import { limitRefusalText } from './limitRefusal';
 import type { User } from './socket-types';
 import { forumAuthors } from './forumIdentity';
-import { holdPieces, veiled } from './hiddenWords';
+import { holdPieces, typedCover, veiled } from './hiddenWords';
 import { labelsAsSaved, labelsOf, sameLabel, type ForumLabel } from './forumLabels';
 import { readForumExtras, type ForumExtras } from './forumExtras';
 
@@ -168,7 +168,7 @@ export function createForumWorkspace() {
 		return body ? `${body}\n\n${markdown}` : markdown;
 	}
 
-	/** A picture between ||marks|| is not among them: it stays in the text, under its cover. */
+	/** A picture between ||marks||, or under a cover typed as a tag, is not among them: it stays in the text, under its cover. */
 	function extractForumAttachments(body: string): ForumAttachment[] {
 		const out: ForumAttachment[] = [];
 		if (!body) return out;
@@ -190,11 +190,14 @@ export function createForumWorkspace() {
 		// Global regexes carry lastIndex between calls — reset before use or
 		// alternating calls skip matches (images silently vanish on refresh).
 		FORUM_IMAGE_MARKDOWN_RE.lastIndex = 0;
-		const { held, whole } = holdPieces(body);
-		return whole(held
-			.replace(FORUM_IMAGE_MARKDOWN_RE, (found: string, _name?: string, url?: string) => (url === undefined ? found : ''))
-			.replace(/\n{3,}/g, '\n\n')
-			.trim());
+		const strip = (part: string): string => {
+			const { held, whole } = holdPieces(part);
+			return whole(held
+				.replace(FORUM_IMAGE_MARKDOWN_RE, (found: string, _name?: string, url?: string) => (url === undefined ? found : ''))
+				.replace(/\n{3,}/g, '\n\n'));
+		};
+		const typed = typedCover(body);
+		return (typed ? strip(body.slice(0, typed.from)) + body.slice(typed.from, typed.to) + strip(body.slice(typed.to)) : strip(body)).trim();
 	}
 
 	function resolveForumFileUrl(url: string): string {

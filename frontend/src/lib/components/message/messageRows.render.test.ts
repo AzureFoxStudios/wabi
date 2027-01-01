@@ -128,7 +128,8 @@ describe('a covered picture', () => {
 		const text = (typed: string) => row({ id: 'typed', type: 'text', text: typed });
 		const lake = 'https://pictures.example/lake.png';
 		expect(text(lake)).toContain('embedded-image');
-		expect(text(`who was it: <span class="spoiler">![x](${lake})</span>`)).not.toContain('embedded-image');
+		for (const tag of ['<span class="spoiler">', '<span title="a > b < c" class="spoiler">'])
+			expect(text(`who was it: ${tag}![x](${lake})</span>`)).not.toContain('embedded-image');
 	});
 
 	test('a GIF, here or on another server, waits without its address', async () => {

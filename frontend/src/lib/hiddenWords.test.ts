@@ -5,7 +5,7 @@ import { expect, mock, test } from 'bun:test';
 mock.module('dompurify', () => ({ default: { sanitize: (html: string, { ALLOWED_TAGS }: { ALLOWED_TAGS: string[] }) =>
 	html.replace(/<\/?([a-z]\w*)(?:"[^"]*"|[^">])*>/gi, (tag, name) => (ALLOWED_TAGS.includes(name.toLowerCase()) ? tag : '')) } }));
 const { parseMessage } = await import('./markdown');
-const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPictures, holdPieces, holdUnderCovers, pieceLines, putPieces, shownWords, takePieces, veiled } = await import('./hiddenWords');
+const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPictures, holdPieces, holdUnderCovers, pieceLines, putPieces, shownWords, takePieces, typedCover, veiled } = await import('./hiddenWords');
 
 const words = (html: string) => html.replace(/<[^>]+>/g, '');
 
@@ -290,6 +290,8 @@ test('a cover typed as HTML holds its pictures back too, and only its own', () =
 	// An excerpt leaves its words out.
 	expect(veiled('it was <span class="spoiler">the <span>old</span> butler</span>, so')).toBe('it was •••, so');
 	expect(veiled("it was <SPAN title='x' class=spoiler>the butler")).toBe('it was •••');
+	expect(veiled('<span title="a > b < c" class="spoiler">the butler</span>')).toBe('•••');
+	expect(typedCover('a <span title="x">plain</span> word')).toBeNull();
 	expect(veiled('a <span>plain</span> word')).toBe('a <span>plain</span> word');
 	for (const other of ['no-spoiler', 'spoiler revealed']) expect(holdUnderCovers(`<span class="${other}">${picture}</span>`)).toBe(`<span class="${other}">${picture}</span>`);
 });
@@ -313,6 +315,9 @@ test('a list of what changed knows in every line what is hidden', () => {
 		['It was ', '||Rose||', ' and ', '||Lamp||', ''], ['`a || b || c`'], ['', '||```', ''], ['', 'the key', ''], ['', '```||', ' x'], [''], ['end']
 	]);
 	expect(pieceLines('a\nb')).toEqual([['a'], ['b']]);
+	expect(pieceLines('||a|| <span class="spoiler">Rose\nLamp</span> and ||b||')).toEqual([
+		['', '||a||', ' ', '<span class="spoiler">Rose', ''], ['', 'Lamp</span>', ' and ', '||b||', '']
+	]);
 });
 
 /** What a list shows of each text. The message has a cover for every ••• in it. */

@@ -419,17 +419,26 @@ export function shownWords(
 	};
 }
 
-/** Somebody typed the tag of a cover. What is in it is no piece of the words, so what hangs below a message cannot know it. */
-const TYPED_COVER = /<span\b[^<]*\bspoiler\b/i;
-export const typesCover = (text: string): boolean => TYPED_COVER.test(text);
+/** A tag with what its quotes hold, and as far as it goes where one of them has no end. */
+const SPAN_TAG = /<span\b(?:"[^"]*"|'[^']*'|[^>"'])*/gi;
+/**
+ * Where somebody typed a cover as a tag: from there to the last tag that could end it. What is in it is no piece
+ * of the words, so what hangs below a message cannot know it.
+ */
+export function typedCover(text: string): { from: number; to: number } | null {
+	if (!/spoiler/i.test(text)) return null;
+	const tags = [...text.matchAll(SPAN_TAG)].filter(([tag]) => /\bspoiler\b/i.test(tag)).map(({ index }) => index);
+	const loose = text.search(/<span\b[^<]*\bspoiler\b/i);
+	const from = Math.min(...tags, loose < 0 ? Infinity : loose);
+	if (from === Infinity) return null;
+	const end = text.toLowerCase().lastIndexOf('</span>');
+	return { from, to: end > from ? end + '</span>'.length : text.length };
+}
 
-/** A text for a quote, a list or a search, with ••• for what it hides. A cover that was typed as a tag goes to the last one that could end it. */
+/** A text for a quote, a list or a search, with ••• for what it hides. */
 export function veiled(text: string): string {
-	const from = text.search(TYPED_COVER);
-	if (from >= 0) {
-		const end = text.toLowerCase().lastIndexOf('</span>');
-		text = `${text.slice(0, from)}•••${end > from ? text.slice(end + 7) : ''}`;
-	}
+	const typed = typedCover(text);
+	if (typed) text = `${text.slice(0, typed.from)}•••${text.slice(typed.to)}`;
 	return shownWords(text, [], () => false, '•••').text;
 }
 
@@ -468,10 +477,9 @@ export function holdPieces(text: string): { held: string; whole: (part: string) 
 
 /** The lines of a text as typed, for a list of what changed: each in turns what stands open and what is hidden, open first. */
 export function pieceLines(text: string): string[][] {
-	const { plain, asTyped } = takeSigns(text);
 	const lines = [['']];
 	const add = (words: string, hidden: boolean): string => {
-		asTyped(words).split('\n').forEach((part, index) => {
+		words.split('\n').forEach((part, index) => {
 			if (index > 0) lines.push(['']);
 			const line = lines[lines.length - 1];
 			if (hidden) line.push(part, '');
@@ -479,7 +487,16 @@ export function pieceLines(text: string): string[][] {
 		});
 		return '';
 	};
-	mapPieces(plain, ({ typed }) => add(typed, true), (words) => add(words, false));
+	const read = (part: string) => {
+		const { plain, asTyped } = takeSigns(part);
+		mapPieces(plain, ({ typed }) => add(asTyped(typed), true), (words) => add(asTyped(words), false));
+	};
+	const typed = typedCover(text);
+	read(typed ? text.slice(0, typed.from) : text);
+	if (typed) {
+		add(text.slice(typed.from, typed.to), true);
+		read(text.slice(typed.to));
+	}
 	return lines;
 }
 
