@@ -1,5 +1,5 @@
 /** Two of the pictures in the room are covered. Sofia has not pressed yet. */
-export const look = { as: 'sofia' };
+export const look = { as: 'sofia', width: 1600 };
 export default async ({ page, open, world }) => {
 	const { albums } = await world.ask(`/albums?scopeType=channel&scopeId=${world.rooms.sketches}`, 'sofia', undefined, 'GET');
 	const { items } = await world.ask(`/albums/${albums[0].id}/items`, 'sofia', undefined, 'GET');
