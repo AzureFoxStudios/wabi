@@ -44,9 +44,17 @@ Unless `CARGO_TARGET_DIR` overrides the destination, bundles are under `src-taur
 | Windows | NSIS setup `.exe`, `.msi` | Install/upgrade, WebView2, permissions, notifications and real calls |
 | macOS | `.app`, `.dmg` | Existing build path; hardware, signing/notarization remain unvalidated |
 
+### Where the finished files are, and what is wrong with them
+
+The [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) gets new Linux and Windows files after a merge into `main`; the Mac file can be older. On 1 January 2027:
+
+- **The AppImage has no microphone and no sound, and it ends when a video plays.** The `.deb` does not have this. Point people to the `.deb` or `.rpm`.
+- One person has tried the Windows app, on Windows 11 ([#575](https://github.com/AzureFoxStudios/wabi/pull/575)). Nobody has tried the Mac app.
+- The Android file is a debug build with a new throw-away key each time. It cannot be installed over the one before.
+
 ### Mac: not checked on pull requests
 
-Ronin switched the Mac off for pull requests on 28 December 2026. It is to be fixed later.
+The owner switched the Mac off for pull requests on 28 December 2026. It is to be fixed later.
 
 - **Why:** GitHub has too few Macs. In the 30 days before, 42 of 155 Mac builds on pull requests never got one, and each of those turned the whole run red. The builds that did run found no mistake that only a Mac has.
 - **What still runs:** `main`, release tags and runs started by hand build the Mac app as before.

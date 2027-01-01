@@ -41,7 +41,6 @@ For a normal Docker/Podman deployment, the important host paths are:
 | `data/wabi-server/uploads/` or explicitly configured `uploads/` | Default uploads are inside the data directory. Preserve the external path too when `WABI_UPLOADS_DIR=/app/uploads` is configured; bytes are not reconstructed from events |
 | `.env` | Only if you use externally managed secrets/configuration; treat it as sensitive |
 | `wabi.config` | Operator-friendly launch configuration when you use `scripts/launch.sh` |
-| `plugins/` | Installed runtime plugin packages/configuration if plugin mode is used |
 | optional helper config/certs | TURN, reverse-proxy, tunnel, or other operator-managed files needed by your deployment |
 
 **Keep the root key with the data.** It is the file `wabidb/root_key`, or `WABIDB_ROOT_KEY` when you set that; then keep it in a safe place of its own. The database can be read without it, but it is who your server is: see [the wrong root key](#the-wrong-root-key).
