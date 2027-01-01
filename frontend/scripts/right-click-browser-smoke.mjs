@@ -166,6 +166,18 @@ try {
 			}
 		});
 
+		// A head of the table is its whole row or column, and the menu has nothing about the other.
+		await right('a row and a column of a sheet', async () => {
+			await show(page, 'cell');
+			for (const [head, rows] of [
+				['th[data-head-row]', ['Cut', 'Copy', '-', 'Insert row above', 'Insert row below', '-', 'Clear contents', '-', 'Delete row']],
+				['th[data-head-col]', ['Cut', 'Copy', '-', 'Insert column left', 'Insert column right', '-', 'Fill down', 'Clear contents', '-', 'Delete column']]
+			]) {
+				await page.locator(`#things ${head}`).nth(1).click({ button: 'right' });
+				assert.deepEqual(await menu(page), rows, head);
+				await close(page);
+			}
+		});
 		// Shift keeps the browser's own menu, and so does a text field.
 		await right('the browser’s own menu', async () => {
 			const thing = await show(page, 'wiki_page');
