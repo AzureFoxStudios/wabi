@@ -1,5 +1,7 @@
 # 🐧 Tauri Desktop App
 
+> **History.** The first desktop build, version 0.1.0. How it is built today: [BUILD-NATIVE.md](../deployment/BUILD-NATIVE.md).
+
 **Status:** ✅ Build complete  
 **Version:** 0.1.0  
 **Platform:** Linux (x86_64)

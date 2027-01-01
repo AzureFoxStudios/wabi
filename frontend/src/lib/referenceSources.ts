@@ -7,9 +7,10 @@ import { get } from 'svelte/store';
 import { authSessionGeneration, getAuthToken } from './authSession';
 import { channels } from './channelStore';
 import { groupMembership } from './groupAccess';
-import { galleryRef } from './galleryRef';
+import { listedGalleryRef } from './galleryRef';
 import { objectRefStore, registerObjectRef, slugify, unregisterObjectRef, type ObjectRefRecord } from './objectRefRegistry';
 import { getServerUrl } from './serverUrl';
+import { isCovered, isCoveredForAll } from './spoilers';
 
 export type ReferenceSection = 'w' | 'f' | 'g' | 'c';
 type ObjectSection = Exclude<ReferenceSection, 'c'>;
@@ -64,7 +65,11 @@ async function readRoom(section: ObjectSection, channelId: string): Promise<Obje
 	try {
 		await gallery.loadGallery(channelId);
 		if (get(gallery.galleryErrorStore)) return null;
-		return get(gallery.galleryItemsStore).map((item) => galleryRef(item, channelId));
+		const roomToo = get(channels).find((channel) => channel.id === channelId)?.forceSpoiler === true;
+		return get(gallery.galleryItemsStore).map((item) => {
+			const forOthers = get(isCoveredForAll)(item.spoiler, roomToo);
+			return listedGalleryRef(item, channelId, forOthers || get(isCovered)(item.id, item.spoiler, roomToo), forOthers);
+		});
 	} finally { gallery.dispose(); }
 }
 

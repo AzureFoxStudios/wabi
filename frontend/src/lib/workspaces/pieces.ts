@@ -3,11 +3,20 @@
  * after a no everything goes together, without what was taken back in the meantime.
  */
 import * as Y from 'yjs';
+import type { Scope } from './bridge';
+import { askCounts } from './textLimits';
 
 /** A weak line carries this much in the seconds a server waits for it. */
 export const PORTION = 96 * 1024;
-/** More than this, written as text, is over the 2 MiB a server reads of one request. */
-export const FULL = 1_500_000;
+/** One request to a server from before it counted characters: it reads 2 MiB of text. */
+const FULL = 1_500_000;
+/** What a shared file may hold altogether, in one request to a newer server. */
+const WHOLE_FILE = 12 * 1024 * 1024;
+/** How much a request may carry. The server is asked only when that makes a difference. */
+export async function room(scope: Scope, pending: Record<string, Uint8Array>): Promise<number> {
+	if (Object.values(pending).reduce((sum, { length }) => sum + length, 0) <= FULL) return FULL;
+	return await askCounts(scope).catch(() => null) === 'characters' ? WHOLE_FILE : FULL;
+}
 
 function joined(parts: Uint8Array[]): Uint8Array {
 	const whole = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -50,28 +59,38 @@ export function inPieces(update: Uint8Array): Uint8Array[] {
 		...values, index === pieces.length - 1 ? removed : nothingRemoved
 	]));
 }
-/** Everything the server doesn't have, as the file stands now: what was put in and taken out again travels empty. */
-function asItStands(whole: Uint8Array, pending: Uint8Array): Uint8Array {
+/** What shows in a file. What waits in it for something that never came stays out: nobody sees it, and no server takes it. */
+function shown<T>(update: Uint8Array, use: (doc: Y.Doc) => T): T {
 	const doc = new Y.Doc();
 	try {
-		Y.applyUpdate(doc, whole);
+		Y.applyUpdate(doc, update);
+		doc.store.pendingStructs = null;
+		doc.store.pendingDs = null;
+		return use(doc);
+	} finally { doc.destroy(); }
+}
+/** All that shows in a file, or what of it a server in this state lacks. */
+export const settled = (update: Uint8Array, state?: Uint8Array) => shown(update, (doc) => Y.encodeStateAsUpdate(doc, state));
+/** Everything the server doesn't have, as the file stands now: what was put in and taken out again travels empty. */
+function asItStands(whole: Uint8Array, pending: Uint8Array): Uint8Array {
+	return shown(whole, (doc) => {
 		const known = Y.decodeStateVector(Y.encodeStateVector(doc));
 		for (const [client, clock] of Y.parseUpdateMeta(pending).from) known.set(client, clock);
 		const update = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(known));
 		return update.length < pending.length ? update : pending;
-	} finally { doc.destroy(); }
+	});
 }
 /**
  * The changes that go out next, in the order they were made. `together`: all of them, as far as one request
  * holds them. The server takes or refuses them as one, so an undo has to travel with what it undoes.
  */
-export function load({ update, pending }: { update: Uint8Array; pending: Record<string, Uint8Array> }, together: boolean): { ids: string[]; update: Uint8Array } {
+export function load({ update, pending }: { update: Uint8Array; pending: Record<string, Uint8Array> }, together: boolean, full: number): { ids: string[]; update: Uint8Array } {
 	const all = Object.keys(pending);
 	if (together) {
 		const standing = asItStands(update, Y.mergeUpdates(Object.values(pending)));
-		if (standing.length <= FULL) return { ids: all, update: standing };
+		if (standing.length <= full) return { ids: all, update: standing };
 	}
 	let bytes = 0;
-	const ids = all.filter((id, index) => { bytes += pending[id].length; return !index || bytes <= (together ? FULL : PORTION); });
+	const ids = all.filter((id, index) => { bytes += pending[id].length; return !index || bytes <= (together ? full : PORTION); });
 	return { ids, update: Y.mergeUpdates(ids.map((id) => pending[id])) };
 }

@@ -93,7 +93,7 @@ impl TrustedProxyConfig {
 
     /// An IPv4 address may arrive as IPv6 (`::ffff:127.0.0.1`) where one
     /// socket serves both.
-    fn trusts(&self, ip: IpAddr) -> bool {
+    pub(crate) fn trusts(&self, ip: IpAddr) -> bool {
         let same = ip.to_canonical();
         self.proxies.iter().any(|net| net.contains(&ip) || net.contains(&same))
     }
