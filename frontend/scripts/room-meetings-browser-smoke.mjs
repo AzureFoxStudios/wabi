@@ -206,6 +206,8 @@ try {
 	assert.match(await hop.innerText(), /Lounge/, 'where somebody already is');
 	await hop.click();
 	await desk.getByRole('group', { name: 'Voice: Lounge' }).waitFor({ timeout: 30_000 });
+	await desk.getByRole('group', { name: 'Voice: Lounge' }).getByText('Connecting').waitFor({ state: 'hidden', timeout: 30_000 });
+	await desk.waitForTimeout(1500);
 	await app.picture(desk, 'meeting-hopped-in');
 	await app.picture(hand, 'meeting-phone-hopped-in');
 	ok('both are in the voice room, one from the meeting and one with "Hop in now"');
