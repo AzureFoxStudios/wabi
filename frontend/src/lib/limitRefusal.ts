@@ -11,12 +11,18 @@ const LIMITS = new Set([
 	'file_name_too_long', 'too_many_uploads', 'server_full'
 ]);
 
+/** The key of the sentence for such a refusal. Null for any other. */
+export function limitRefusalKey(answer: unknown): string | null {
+	const code = (answer as { code?: unknown } | null)?.code;
+	return typeof code === 'string' && LIMITS.has(code) ? `limit_refusal.${code}` : null;
+}
+
 /** Such a refusal in the reader's language. Null for any other: the server's own words are shown. */
 export function limitRefusalText(answer: unknown): string | null {
-	const code = (answer as { code?: unknown } | null)?.code;
-	if (typeof code !== 'string' || !LIMITS.has(code)) return null;
+	const key = limitRefusalKey(answer);
+	if (!key) return null;
 	try {
-		return get(_)(`limit_refusal.${code}`);
+		return get(_)(key);
 	} catch {
 		// The language is not set up yet: the server's English sentence says the same.
 		return null;

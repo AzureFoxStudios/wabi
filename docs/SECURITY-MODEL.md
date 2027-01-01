@@ -1011,7 +1011,7 @@ Built from 25 December 2026 on. The limits for reports, wikis, forums and the le
 | All wikis and forums together | 20 MB an hour for each account; a small save counts as 10,000 bytes, and an edit counts the text it replaces too | the owner and admins |
 | Albums, galleries, incidents and new groups | They count with those 20 MB. A caption, comment or description has 20,000 characters, a link 4,000 | the owner and admins, from the 20 MB |
 | Messages, edits, pins and keys for a room | 50 MB an hour for each account, all rooms together | the owner and admins |
-| Shared documents, sheets and presentations | 100 MB an hour go in, and 2 GB an hour are stored whole again. Taking access back goes on after that, and on a full disk, for 200 MB more | the owner and admins |
+| Shared documents, sheets and presentations | 100 MB an hour go in, and 2 GB an hour are stored whole again, also when a presentation starts in a channel. Taking access back goes on after that, and on a full disk, for 200 MB more | the owner and admins |
 | Layout, theme and profile | 256 KB, and 50 MB an hour | nobody |
 | Signals in calls | 20 MB an hour | the owner and admins |
 | Encryption keys | 20 new devices an hour, and the keys of all rooms of an account grow by 2 MB an hour | nobody |

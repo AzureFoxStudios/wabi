@@ -90,19 +90,22 @@ export function editText(text:Y.Text,value:string,origin:unknown){
     text.doc!.transact(()=>{if(endOld>start)text.delete(start,endOld-start);if(endNew>start)text.insert(start,value.slice(start,endNew));},origin);
 }
 /** Why work isn't going out, or isn't being kept. ArtifactShell has the words for each. */
-export type Trouble='refused'|'protected'|'readonly'|'later'|'signin'|'gone'|'changed'|'device';
+export type Trouble='refused'|'hour'|'full'|'protected'|'readonly'|'later'|'signin'|'gone'|'changed'|'device';
 /** `error` is what the server or the browser said: for the log, not for the screen. */
 interface Problem {trouble:Trouble;error:unknown;}
 export interface SessionState {tick:number;status:string;waiting:Waiting|null;trouble:Trouble|null;error:unknown;meta:Meta|null;reviews:Review[];drafts:Record<string,PrivateDraft>;}
 interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolean;/** What the server has, if asked for it. */state?:string;}
 /** Only the owner writes in a frozen file, and they decide when the others see it. */
 const mayWrite=(meta:Meta|null)=>!meta||meta.role==='owner'||meta.role==='editor'&&meta.mode==='live';
+/** Somebody's hour is used up, or the disk. The line is fine, so what others write still comes in, and the same goes in later. */
+const FULL:Record<string,Trouble>={too_much_written:'hour',server_full:'full'};
+const fullness=(error:unknown):Trouble|undefined=>error instanceof WorkspaceError&&error.code?FULL[error.code]:undefined;
 /** One question to the server: what is new there? With `send`, changes go along. */
 async function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
     // Many pieces on a fast line: "too many requests" only means "in a moment".
     const ask=async(body:Record<string,unknown>)=>{
         for(let again=0;;again++)try{return await request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...body},undefined,signal);}
-        catch(error){if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));}
+        catch(error){if(!(error instanceof WorkspaceError)||error.status!==429||fullness(error)||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));}
     };
     if(!send)return ask({});
     // Another window may store more meanwhile. That isn't part of what goes out here.
@@ -119,12 +122,12 @@ function sameFile(record:LocalArtifact,response:SyncResponse){if(response.meta.i
 /** What would go out, and under which rules. */
 const offerOf=({pending,meta}:LocalArtifact)=>JSON.stringify([Object.keys(pending),meta!.role,meta!.generation,meta!.protectedRanges]);
 /** The server understood and said no. Asking the same again changes nothing. */
-const answered=(error:unknown)=>error instanceof WorkspaceError&&error.status>=400&&error.status<500&&![408,425,429].includes(error.status);
+const answered=(error:unknown)=>!!fullness(error)||error instanceof WorkspaceError&&error.status>=400&&error.status<500&&![408,425,429].includes(error.status);
 /** It read these changes and doesn't want them. */
-const refused=(error:unknown)=>answered(error)&&![401,404,409].includes((error as WorkspaceError).status);
+const refused=(error:unknown)=>answered(error)&&!fullness(error)&&![401,404,409].includes((error as WorkspaceError).status);
 const tooLate=(error:unknown)=>error instanceof WorkspaceError&&error.status===409;
 /** Pauses between two questions to the server, in milliseconds. */
-const SOON=1200,HIDDEN=6000,LONGEST=30_000,SAME_AGAIN=5*60_000;
+const SOON=1200,HIDDEN=6000,LONGEST=30_000,ROOM_AGAIN=60_000,SAME_AGAIN=5*60_000;
 /**
  * Changes this server said no to. It takes or refuses them as one, so they wait together, and the others'
  * changes keep coming in meanwhile. `offer` is what was sent and under which rules: the same goes out again
@@ -133,8 +136,8 @@ const SOON=1200,HIDDEN=6000,LONGEST=30_000,SAME_AGAIN=5*60_000;
 interface Refusal extends Problem {offer:string;wait:number;next:number;again:number;}
 const liveSessions=new Map<string,ArtifactSession>();
 const openings=new Map<string,Promise<ArtifactSession>>();
-/** The last offer of each file that its server said no to, and until when a closed file keeps it to itself. */
-const turnedDown=new Map<string,{offer:string;until:number}>();
+/** The last offer of each file that its server said no to, and until when a closed file keeps it to itself. `full`: it only had no room. */
+const turnedDown=new Map<string,{offer:string;until:number;full:boolean}>();
 /** Every window hears what another one stored. */
 const COMMITTED='wabi-workspace-committed';
 const channel=()=>typeof BroadcastChannel==='undefined'?null:new BroadcastChannel(COMMITTED);
@@ -269,7 +272,7 @@ export class ArtifactSession {
             const ready=()=>Object.keys(file().pending).length>0&&this.editable&&(this.record.meta!.mode==='live'||publish);
             // `look`: somebody froze the file, opened it up again or published from another device. How it stands now comes first.
             // `together`: a piece was refused, and what makes it right may be in the next one.
-            let sending=false,look=false,together=!!this.refusal;
+            let sending=false,look=false,together=!!this.refusal&&!fullness(this.refusal.error);
             for(let late=0;;){
                 const what=file(),offer=offerOf(what);
                 const held=!asked&&!!this.refusal&&Date.now()<(offer===this.refusal.offer?this.refusal.again:this.refusal.next);
@@ -294,13 +297,13 @@ export class ArtifactSession {
     private failed(error:unknown,asked:boolean,offer:string|null){
         if(error instanceof DOMException&&error.name==='AbortError')return;
         const status=error instanceof WorkspaceError?error.status:0,meta=this.record.meta!;
-        const trouble:Trouble=!answered(error)?'later':status===401?'signin':status===404?'gone':status===409?'changed':status!==403?'refused':
+        const full=fullness(error),trouble:Trouble=full?full:!answered(error)?'later':status===401?'signin':status===404?'gone':status===409?'changed':status!==403?'refused':
             meta.role==='editor'&&this.record.kind==='sheets'&&meta.protectedRanges?.length?'protected':'readonly';
-        if(offer!==null&&['refused','protected','readonly'].includes(trouble)&&meta.mode==='live'){
-            const wait=Math.min(LONGEST,(this.refusal?.wait??SOON/2)*2),now=Date.now(),again=now+SAME_AGAIN;
+        if(offer!==null&&['refused','protected','readonly','hour','full'].includes(trouble)&&meta.mode==='live'){
+            const wait=Math.min(LONGEST,(this.refusal?.wait??SOON/2)*2),now=Date.now(),again=now+(full?ROOM_AGAIN:SAME_AGAIN);
             // Too much at once only becomes more with the next change.
-            this.refusal={offer,trouble,error,wait,next:status===413?again:now+wait,again};
-            turnedDown.set(this.record.key,{offer,until:again});
+            this.refusal={offer,trouble,error,wait,next:status===413||full?again:now+wait,again};
+            turnedDown.set(this.record.key,{offer,until:again,full:!!full});
         }else this.failures++;
         // A lost question or two on a weak line is no news; the next one is on its way. So is a new sign-in.
         if(!['later','signin'].includes(trouble)||asked||this.failures>2)this.problem={trouble,error};
@@ -394,8 +397,8 @@ async function deliver(scope:Scope,id:string):Promise<void>{
     let record=await readLocal(scope,id);
     if(!record||waits(record)!=='unsent'){noteWaiting(scope.scopeId,id,false);return;}
     // After a no, or in a frozen file, how things stand now comes first: the owner may have changed their mind.
-    let together=turnedDown.has(k);
-    for(let look=!maySend(record.meta!)||together,late=0;;){
+    const before=turnedDown.get(k);let together=!!before&&!before.full;
+    for(let look=!maySend(record.meta!)||!!before,late=0;;){
         const offer=offerOf(record),known=turnedDown.get(k);
         if(!look&&known?.offer===offer&&Date.now()<known.until)return;
         const next=look?null:load(record,together,await room(scope,record.pending)),more=!!next&&next.ids.length<Object.keys(record.pending).length;
@@ -404,7 +407,7 @@ async function deliver(scope:Scope,id:string):Promise<void>{
         catch(error){
             if(!look&&tooLate(error)&&late++<3){look=true;continue;}
             if(more&&!together&&refused(error)){together=true;continue;}
-            if(!look&&answered(error)&&(error as WorkspaceError).status!==401)turnedDown.set(k,{offer,until:Date.now()+SAME_AGAIN});
+            if(!look&&answered(error)&&(error as WorkspaceError).status!==401)turnedDown.set(k,{offer,until:Date.now()+(fullness(error)?ROOM_AGAIN:SAME_AGAIN),full:!!fullness(error)});
             throw error;
         }
         record=await persist({...record,title:look||more?record.title:response.meta.title,update:Y.mergeUpdates([record.update,from64(response.delta)]),meta:response.meta,reviews:response.reviews},{},next?.ids??[]);

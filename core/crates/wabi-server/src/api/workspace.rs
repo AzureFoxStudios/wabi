@@ -513,8 +513,8 @@ async fn sync_artifact(
     if result.changed&&payload.update.is_some(){
         artifact.sequence=artifact.sequence.checked_add(1).ok_or_else(||bad("Sequence exhausted"))?;artifact.updated_at=now();artifact.title=result.title;
         let update=payload.update.unwrap();
-        crate::writing_limits::admit_document(&state.app,auth.user_id,update.len()).await?;
         if !result.anew&&fits_behind(&artifact,&update){
+            crate::writing_limits::admit_document(&state.app,auth.user_id,update.len()).await?;
             row=state.app.wdb.workspace_append(auth.user_id as u64,WorkspaceDelta{key:row.key.clone(),expected_revision:row.revision,update:update.clone(),title:artifact.title.clone(),sequence:artifact.sequence,updated_at:artifact.updated_at}).await?;artifact.updates.push(update);
         }else{artifact.checkpoint=result.snapshot;artifact.updates.clear();row=save(&state,&row,&artifact,auth.user_id as u64).await?;tell_lost(&artifact,result.lost);}
     }
@@ -683,7 +683,7 @@ async fn review(
                 }
             }
             let mut lost = 0;
-            let done = ["resolve", "reject"].contains(&payload.action.as_str());
+            let done = ["resolve", "reject", "delete"].contains(&payload.action.as_str());
             if payload.action == "add" {
                 if let Some(previous) = artifact
                     .reviews

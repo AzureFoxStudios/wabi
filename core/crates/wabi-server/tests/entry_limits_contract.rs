@@ -257,6 +257,7 @@ async fn a_shared_file_counts_whole_when_it_is_stored_whole() {
     // Taking something back goes on: a comment is done, somebody may do less.
     fine(s.call("POST", &format!("{file}/reviews"), s.anna, json!({"action": "resolve", "id": said})).await);
     refused(s.call("POST", &format!("{file}/reviews"), s.anna, json!({"action": "reopen", "id": said})).await, "too_much_written");
+    fine(s.call("POST", &format!("{file}/reviews"), s.anna, json!({"action": "delete", "id": said})).await);
     fine(share(3, "viewer").await);
     refused(share(4, "commenter").await, "too_much_written");
     s.state.taking_back_budget.write_for_tests(s.anna, 199_000_000);

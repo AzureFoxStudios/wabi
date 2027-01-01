@@ -2097,6 +2097,14 @@
         "title": "Este servidor no acepta algo de {file}",
         "text": "Mientras tanto, lo que cambies se queda en este dispositivo y nadie más lo ve. Deshacer tus últimos pasos puede ayudar."
       },
+      "hour": {
+        "title": "Has cambiado muchísimo durante la última hora",
+        "text": "Tus últimos cambios esperan en este dispositivo y se enviarán solos dentro de un rato. Sigues viendo lo que escriben los demás."
+      },
+      "full": {
+        "title": "En este servidor no queda sitio",
+        "text": "Avisa a quien lo administra. Hasta que haya sitio, tus cambios esperan en este dispositivo. Sigues viendo lo que escriben los demás."
+      },
       "protected": {
         "title": "Cambiaste algo en un rango protegido",
         "text": "Deshazlo o pide al propietario que quite la protección. Hasta entonces, lo que cambies se queda en este dispositivo y nadie más lo ve."

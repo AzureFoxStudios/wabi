@@ -83,7 +83,7 @@ function builds(file: Y.Doc, update: Uint8Array) {
 }
 /** A server with one file: it takes an update or refuses all of it, like the real one. */
 const server = {
-	doc: new Y.Doc(), meta: {} as Meta, refuses: 0, answers: 0, asked: [] as { at: number; update: boolean; keepalive?: boolean }[],
+	doc: new Y.Doc(), meta: {} as Meta, refuses: 0, code: undefined as string | undefined, answers: 0, asked: [] as { at: number; update: boolean; keepalive?: boolean }[],
 	/** What the owner does from another device. */
 	freeze() { Object.assign(server.meta, { mode: 'snapshot', generation: server.meta.generation + 1 }); server.meta.revision++; },
 	resume() { Object.assign(server.meta, { mode: 'live', generation: server.meta.generation + 1 }); server.meta.revision++; },
@@ -99,7 +99,7 @@ const server = {
 		else server.asked.push({ at: clock.now, update: !!update, keepalive: init.keepalive });
 		if (server.answers === -1) throw new TypeError('Failed to fetch');
 		if (server.answers) return answer(server.answers, { error: 'The words of the server' });
-		if (update && server.refuses) return answer(server.refuses, { error: 'Workbook contains an unsupported field' });
+		if (update && server.refuses) return answer(server.refuses, { error: 'Workbook contains an unsupported field', code: server.code });
 		if (update && !url.endsWith('/artifacts')) {
 			if (!['owner', 'editor'].includes(meta.role)) return answer(403, { error: 'Editing is not permitted' });
 			if (generation !== meta.generation) return answer(409, { error: 'Editing mode changed' });
@@ -144,7 +144,7 @@ afterAll(() => {
 let session: Session;
 beforeEach(() => {
 	server.doc.destroy();
-	Object.assign(server, { doc: new Y.Doc(), refuses: 0, answers: 0, asked: [] });
+	Object.assign(server, { doc: new Y.Doc(), refuses: 0, code: undefined, answers: 0, asked: [] });
 	server.meta = { id: '', kind: 'sheets', format: 'native', title: 'Budget', mode: 'live', generation: 1, accessRevision: 1, sequence: 1, revision: 1, ownerUserId: 1, role: 'owner', grants: null, channelId: null, channelRole: 'viewer', updatedAt: 0, protectedRanges: [] };
 	Object.assign(disk, { full: false, stores: {} });
 	Object.assign(browser, { online: true, hidden: false });
@@ -265,6 +265,24 @@ describe('work a server refuses', () => {
 		for (let second = 0; second < 120; second++) { type('b', String(second)); await clock.pass(1000); }
 		expect(server.piles()).toBe(1);
 	});
+	for (const [status, code, trouble] of [[429, 'too_much_written', 'hour'], [507, 'server_full', 'full']] as const) {
+		test(`${code}: what others write still arrives, and the work goes out by itself when there is room`, async () => {
+			await shared();
+			Object.assign(server, { refuses: status, code });
+			type('a');
+			await clock.pass(5000);
+			server.write('b', 'theirs');
+			await clock.pass(2000);
+			expect(session.data.get('b')).toBe('theirs');
+			expect(state()).toMatchObject({ trouble, status: 'Needs attention' });
+			for (let second = 0; second < 40; second++) { type('c', String(second)); await clock.pass(1000); }
+			expect(server.piles()).toBe(1);
+			server.refuses = 0;
+			await clock.pass(MINUTE);
+			expect(onServer()).toEqual({ a: 'mine', b: 'theirs', c: '39' });
+			expect(state()).toMatchObject({ trouble: null, error: null, status: 'Synced to this server' });
+		});
+	}
 	test('a protected range: it goes out when the owner removes the protection', async () => {
 		await shared();
 		const range: ProtectedRange = { id: 'range', sheetId: 'sheet', rows: ['row'], columns: ['column'], label: '' };
@@ -944,6 +962,21 @@ describe('files somebody closed too early', () => {
 		// Nobody touches anything any more, and the connection stands.
 		connected.set(true);
 		await clock.pass(6000);
+		server.refuses = 0;
+		await clock.pass(16 * MINUTE);
+		expect(onServer()).toEqual({ a: 'mine' });
+		expect(waitingFiles('account')).toEqual([]);
+	});
+	for (const [status, code] of [[429, 'too_much_written'], [507, 'server_full']] as const) test(`${code}: a closed file waits too, and then goes out`, async () => {
+		await shared('document');
+		type('a');
+		Object.assign(server, { refuses: status, code });
+		await session.close();
+		await clock.pass(1000);
+		uninstall = installOutbox();
+		connected.set(true);
+		await clock.pass(6000);
+		expect(server.piles()).toBe(1);
 		server.refuses = 0;
 		await clock.pass(16 * MINUTE);
 		expect(onServer()).toEqual({ a: 'mine' });
