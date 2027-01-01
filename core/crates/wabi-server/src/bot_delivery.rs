@@ -383,6 +383,7 @@ mod tests {
             root_key: [0u8; 32],
             allow_init: true,
             accept_unmatched_root_key: false,
+            accept_missing_changes: false,
             numbers_in_use: Vec::new(),
         };
         let engine = WdbAdapter::open_with_config(config).await.unwrap();

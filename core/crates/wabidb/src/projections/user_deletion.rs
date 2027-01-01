@@ -31,31 +31,29 @@ impl Projection for UserDeletionProjection {
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let user_id = decode_payload(&event.payload)?.user_id;
-
-        // 1. The account row.
-        state.remove("users", &encode_user_key(user_id))?;
-
-        state.remove(crate::projections::game_profiles::INDEX, &user_id.to_be_bytes())?;
-
-        // The saved layout, which also holds the profile banner and overlay.
-        state.remove("user_layouts", &crate::projections::layouts::encode_key(user_id))?;
-
-        // 2. Channel memberships across all channels.
-        crate::projections::channel_members::remove_user(state, user_id, event.commit_seq)?;
-
-        // 3. DM identities: every device bundle under the BE user prefix.
-        let prefix = user_id.to_be_bytes().to_vec();
-        let mut identity_keys: Vec<Vec<u8>> = Vec::new();
-        state.prefix_scan("dm_identities", &prefix, |key, _value| {
-            identity_keys.push(key.to_vec());
-        })?;
-        for key in &identity_keys {
-            state.remove("dm_identities", key)?;
-        }
-
-        Ok(())
+        remove_account(state, user_id)?;
+        crate::projections::channel_members::remove_user(state, user_id, event.commit_seq)
     }
 
+}
+
+/// Everything of an account but its memberships.
+pub(crate) fn remove_account(state: &ProjectionState, user_id: u64) -> Result<()> {
+    state.remove("users", &encode_user_key(user_id))?;
+    state.remove(crate::projections::game_profiles::INDEX, &user_id.to_be_bytes())?;
+    // The saved layout, which also holds the profile banner and overlay.
+    state.remove("user_layouts", &crate::projections::layouts::encode_key(user_id))?;
+
+    // DM identities: every device bundle under the BE user prefix.
+    let prefix = user_id.to_be_bytes().to_vec();
+    let mut identity_keys: Vec<Vec<u8>> = Vec::new();
+    state.prefix_scan("dm_identities", &prefix, |key, _value| {
+        identity_keys.push(key.to_vec());
+    })?;
+    for key in &identity_keys {
+        state.remove("dm_identities", key)?;
+    }
+    Ok(())
 }
 
 /// Versioned durable layout of the `user_deleted` payload; see

@@ -31,13 +31,20 @@ pub(super) struct Log {
     /// Changes that the operator told the server to leave out
     /// (`global/quarantine.json`).
     left_out: BTreeSet<u64>,
-    /// What in the index itself shows that a part of it is missing. Most files do not
+    /// Where the index itself shows that a part of it is missing. Most files do not
     /// say how many entries they had; see [`Log::gaps`].
-    pub(super) incomplete: Option<String>,
+    pub(super) holes: Vec<Hole>,
     /// A file of the index without anything in it.
     pub(super) emptied: Option<String>,
     root_key: [u8; 32],
     open: HashMap<PathBuf, File>,
+}
+
+/// A part of the index is missing, or cannot be read.
+pub(super) struct Hole {
+    pub(super) what: String,
+    /// The next change that is there again; none is `u64::MAX`.
+    pub(super) before: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -78,13 +85,11 @@ pub(super) enum KeyFits {
 
 impl Log {
     pub(super) fn open(data_dir: &Path, root_key: &[u8; 32]) -> Result<Self> {
-        let (mut commits, mut places) = (Vec::new(), Vec::new());
-        let (incomplete, emptied) = read_index(&data_dir.join("global").join("commit-index"), |file, entry| {
-            let (seq, at, named) = read_entry(entry)?;
-            commits.push(Commit { seq, at, first: places.len(), events: named.len() as u32, file });
-            places.extend(named);
-            Ok(())
-        })?;
+        let Index { mut commits, places, holes, emptied } = read_index(&data_dir.join("global").join("commit-index"))?;
+        let holes = holes
+            .into_iter()
+            .map(|(what, entries)| Hole { what, before: commits.get(entries).map_or(u64::MAX, |commit| commit.seq) })
+            .collect();
         // They are in order already. If a number is there twice, the later entry
         // counts, as it always did.
         commits.sort_by_key(|commit| commit.seq);
@@ -97,7 +102,7 @@ impl Log {
             places,
             streams: find_streams(&data_dir.join("streams")),
             left_out: read_left_out(data_dir)?,
-            incomplete,
+            holes,
             emptied,
             root_key: *root_key,
             open: HashMap::new(),
@@ -120,20 +125,21 @@ impl Log {
         last.map(|commit| commit.at).filter(|at| LatestTime::PLAUSIBLE.contains(at)).max()
     }
 
-    /// Every change, in order, with its number and its events. An event that is
-    /// missing or damaged is an error.
-    pub(super) fn each_commit(&mut self, mut each: impl FnMut(u64, Vec<DurableEvent>) -> Result<()>) -> Result<()> {
-        for index in 0..self.commits.len() {
+    /// Every change after `after`, in order, with its number and its events; or with what is
+    /// wrong when one of them is missing or damaged.
+    pub(super) fn each_commit(
+        &mut self,
+        after: u64,
+        mut each: impl FnMut(u64, Result<Vec<DurableEvent>>) -> Result<()>,
+    ) -> Result<()> {
+        for index in self.commits.partition_point(|commit| commit.seq <= after)..self.commits.len() {
             let Commit { seq, first, events: count, .. } = self.commits[index];
             if self.left_out.contains(&seq) {
                 tracing::warn!("change {seq} is left out, as global/quarantine.json says");
                 continue;
             }
-            let mut events = Vec::with_capacity(count as usize);
-            for place in first..first + count as usize {
-                events.push(self.event_at(seq, self.places[place])?);
-            }
-            each(seq, events)?;
+            let places = first..first + count as usize;
+            each(seq, places.map(|place| self.event_at(seq, self.places[place])).collect())?;
         }
         Ok(())
     }
@@ -225,6 +231,11 @@ impl Log {
     }
 }
 
+/// With the name of the file, which the system does not say.
+fn cannot_read(file: &Path, error: std::io::Error) -> WabiError {
+    std::io::Error::new(error.kind(), format!("{}: {error}", file.display())).into()
+}
+
 fn unreadable(seq: u64, why: &str) -> WabiError {
     WabiError::Corrupt { location: format!("the log, change {seq}"), detail: why.into() }
 }
@@ -292,7 +303,7 @@ fn read_record(open: &mut HashMap<PathBuf, File>, path: PathBuf, place: &Place) 
         let file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(cannot_read(&path, error)),
         };
         if open.len() == MOST_OPEN {
             open.clear();
@@ -301,11 +312,10 @@ fn read_record(open: &mut HashMap<PathBuf, File>, path: PathBuf, place: &Place) 
     }
     let file = open.get_mut(&path).expect("it was put there above");
     let mut bytes = vec![0; place.length as usize];
-    file.seek(SeekFrom::Start(u64::from(place.offset)))?;
-    match file.read_exact(&mut bytes) {
+    match file.seek(SeekFrom::Start(u64::from(place.offset))).and_then(|_| file.read_exact(&mut bytes)) {
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(cannot_read(&path, error)),
     }
     let end = HEADER + u32::from_le_bytes(field(&bytes, 36)) as usize;
     let whole = header_is_whole(&bytes)
@@ -534,75 +544,101 @@ const SEALED: u16 = 1;
 /// write began. In a finished file it is how many there are.
 const COUNT_IS_SAVED: u16 = 2;
 
-/// Hands every entry of the index to `each`, with the number of its file and without its
-/// length and checksum. Returns what shows that entries are missing: the older version
-/// numbered the files one after the other and never deleted one, and the ones from the
-/// end of December 2026 on, or from an ordinary end, say how many entries they had. And
-/// what perhaps shows it: a file with nothing in it. That version saved the head of a file
-/// before the first entry. When the power went in between, or the disk was full, nothing is
-/// missing; when a copy broke off, something is.
-fn read_index(
-    folder: &Path,
-    mut each: impl FnMut(u32, &[u8]) -> Result<()>,
-) -> Result<(Option<String>, Option<String>)> {
-    let (mut missing, mut emptied) = (None, None);
-    for (expected, (number, path)) in (0..).zip(numbered(folder, "widx")?) {
-        if number != expected && missing.is_none() {
-            missing = Some(format!("global/commit-index/{expected:08}.widx is missing, and later files are there"));
-        }
-        let data = std::fs::read(&path)?;
-        if data.len() < FILE_HEADER {
-            emptied = emptied.or_else(|| Some(format!("global/commit-index/{number:08}.widx")));
-            continue;
-        }
-        let fewer = read_index_file(&path, &data, |entry| each(number as u32, entry))?;
-        missing = missing.or(fewer);
-    }
-    Ok((missing, emptied))
+/// What the files of the index say, in their order.
+#[derive(Default)]
+struct Index {
+    commits: Vec<Commit>,
+    places: Vec<Place>,
+    /// What shows that entries are missing, and how many there are in front of them. The
+    /// older version numbered the files one after the other and never deleted one, and the
+    /// ones from the end of December 2026 on, or from an ordinary end, say how many entries
+    /// they had.
+    holes: Vec<(String, usize)>,
+    /// What perhaps shows it: a file with nothing in it. That version saved the head of a
+    /// file before the first entry. When the power went in between, or the disk was full,
+    /// nothing is missing; when a copy broke off, something is.
+    emptied: Option<String>,
 }
 
-/// The file has its head.
-fn read_index_file(path: &Path, data: &[u8], mut each: impl FnMut(&[u8]) -> Result<()>) -> Result<Option<String>> {
-    // A header that is damaged itself is not believed when it says that the file
-    // was not finished.
-    let flags = u16::from_le_bytes(field(data, 6));
-    let believed = crc32c::crc32c(&data[..12]).to_le_bytes() == field(data, 12);
-    let unfinished = believed && flags & SEALED == 0;
-    let counted = (believed && flags & (SEALED | COUNT_IS_SAVED) != 0).then(|| u32::from_le_bytes(field(data, 8)) as usize);
-    let (mut at, mut entries) = (FILE_HEADER, 0);
-    // A finished file ends with 32 bytes that are shorter than any entry.
-    while at + 4 + SHORTEST_ENTRY + 4 <= data.len() {
-        let length = u32::from_le_bytes(field(data, at)) as usize;
-        let end = at + 4 + length;
-        let whole = length >= SHORTEST_ENTRY
-            && end + 4 <= data.len()
-            && crc32c::crc32c(&data[at + 4..end]).to_le_bytes() == field(data, end);
-        if whole {
-            each(&data[at + 4..end])?;
-            entries += 1;
-            at = end + 4;
-            continue;
+/// The older version itself stops reading at the first number that is missing, without a
+/// word: what comes after it is gone there.
+fn read_index(folder: &Path) -> Result<Index> {
+    let (mut index, mut expected) = (Index::default(), 0);
+    for (number, path) in numbered(folder, "widx")? {
+        if number != expected {
+            index.hole(format!("{} is missing, and later files are there", index_name(expected)));
         }
-        // What a power cut leaves behind was never confirmed to anybody. It is
-        // empty space, an entry that goes on past the end of the file, or one with
-        // a piece that never reached the disk.
-        let empty = data[at..].iter().all(|byte| *byte == 0);
-        let plausible = (SHORTEST_ENTRY..=LONGEST_ENTRY).contains(&length);
-        let cut_off = unfinished && plausible && end + 4 > data.len();
-        let half_written = unfinished
-            && counted.is_some_and(|saved| entries >= saved)
-            && has_empty_sector(data, at, if plausible { end + 4 } else { at + 4 });
-        if empty || cut_off || half_written {
-            tracing::warn!("{}: the last write was not finished; it is left out", path.display());
-            break;
+        expected = number + 1;
+        let data = std::fs::read(&path).map_err(|error| cannot_read(&path, error))?;
+        if data.len() < FILE_HEADER {
+            index.emptied.get_or_insert_with(|| index_name(number));
+        } else {
+            index.read_file(number, &data);
         }
-        return Err(WabiError::Corrupt {
-            location: path.display().to_string(),
-            detail: format!("the entry at {at} is damaged"),
-        });
     }
-    let missing = counted.filter(|counted| entries < *counted);
-    Ok(missing.map(|counted| format!("{} had {counted} entries and has {entries}", path.display())))
+    Ok(index)
+}
+
+fn index_name(number: u64) -> String {
+    format!("global/commit-index/{number:08}.widx")
+}
+
+impl Index {
+    fn hole(&mut self, what: String) {
+        self.holes.push((what, self.commits.len()));
+    }
+
+    /// The file has its head.
+    fn read_file(&mut self, number: u64, data: &[u8]) {
+        // A header that is damaged itself is not believed when it says that the file
+        // was not finished.
+        let flags = u16::from_le_bytes(field(data, 6));
+        let believed = crc32c::crc32c(&data[..12]).to_le_bytes() == field(data, 12);
+        let unfinished = believed && flags & SEALED == 0;
+        let counted =
+            (believed && flags & (SEALED | COUNT_IS_SAVED) != 0).then(|| u32::from_le_bytes(field(data, 8)) as usize);
+        let (mut at, mut entries) = (FILE_HEADER, 0);
+        // A finished file ends with 32 bytes that are shorter than any entry.
+        while at + 4 + SHORTEST_ENTRY + 4 <= data.len() {
+            let length = u32::from_le_bytes(field(data, at)) as usize;
+            let end = at + 4 + length;
+            let whole = length >= SHORTEST_ENTRY
+                && end + 4 <= data.len()
+                && crc32c::crc32c(&data[at + 4..end]).to_le_bytes() == field(data, end);
+            let entry = if whole { read_entry(&data[at + 4..end]) } else { None };
+            entries += 1;
+            if let Some((seq, time, places)) = entry {
+                let (first, events) = (self.places.len(), places.len() as u32);
+                self.commits.push(Commit { seq, at: time, first, events, file: number as u32 });
+                self.places.extend(places);
+                at = end + 4;
+                continue;
+            }
+            // What a power cut leaves behind was never confirmed to anybody. It is
+            // empty space, an entry that goes on past the end of the file, or one with
+            // a piece that never reached the disk.
+            let empty = data[at..].iter().all(|byte| *byte == 0);
+            let plausible = (SHORTEST_ENTRY..=LONGEST_ENTRY).contains(&length);
+            let cut_off = unfinished && plausible && end + 4 > data.len();
+            let half_written = unfinished
+                && counted.is_some_and(|saved| entries > saved)
+                && has_empty_sector(data, at, if plausible { end + 4 } else { at + 4 });
+            if empty || cut_off || half_written {
+                entries -= 1;
+                tracing::warn!("{}: the last write was not finished; it is left out", index_name(number));
+                break;
+            }
+            self.hole(format!("the entry at {at} of {} is damaged", index_name(number)));
+            if !plausible || end + 4 > data.len() {
+                // Nobody knows where the next one begins.
+                return;
+            }
+            at = end + 4;
+        }
+        if let Some(counted) = counted.filter(|counted| entries < *counted) {
+            self.hole(format!("{} had {counted} entries and has {entries}", index_name(number)));
+        }
+    }
 }
 
 /// Whether a part of `from..to` was never written: new space in a file is zeros
@@ -615,15 +651,9 @@ fn has_empty_sector(data: &[u8], from: usize, to: usize) -> bool {
     })
 }
 
-/// The number of a change, its time and the places of its events.
-fn read_entry(entry: &[u8]) -> Result<(u64, i64, Vec<Place>)> {
-    read_entry_or_none(entry).ok_or_else(|| WabiError::Corrupt {
-        location: "the index of the log".into(),
-        detail: "an entry does not have the length it says".into(),
-    })
-}
-
-fn read_entry_or_none(entry: &[u8]) -> Option<(u64, i64, Vec<Place>)> {
+/// The number of a change, its time and the places of its events. `None`: it does not have
+/// the length it says.
+fn read_entry(entry: &[u8]) -> Option<(u64, i64, Vec<Place>)> {
     fn take<'a>(rest: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
         let (taken, left) = rest.split_at_checked(length)?;
         *rest = left;
