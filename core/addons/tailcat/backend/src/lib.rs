@@ -54,6 +54,13 @@ pub const HOLD_ENV: &str = "WABI_TAILCAT_HOLD";
 /// looks. So they are closed first, and this is how long the program has to say so.
 const GOODBYE: Duration = Duration::from_millis(150);
 
+/// A listener that ended sooner than this did not work: the next one waits
+/// longer, so that a program that cannot run is not started again and again.
+const WORKED: Duration = Duration::from_secs(60);
+
+/// How long a stopping server waits for both listeners to end.
+const LAST_WAIT: Duration = Duration::from_secs(3);
+
 /// Refusal when the accounts behind a device key changed between a caller's
 /// rank check and the write.
 pub const KEYS_CHANGED: &str = "Device keys changed; reload and try again";
@@ -165,7 +172,8 @@ pub struct TailcatManager {
     rebounce: Notify,
     tasks: tokio::sync::OnceCell<()>,
     shutdown_tx: std::sync::OnceLock<watch::Sender<bool>>,
-    shutdown_done: Notify,
+    /// What keeps the two listeners, for `shutdown` to wait for.
+    keepers: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     changes: Mutex<()>,
     forwarder: Mutex<Option<(watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
     key_owner_check: std::sync::OnceLock<KeyOwnerCheck>,
@@ -204,7 +212,7 @@ impl TailcatManager {
             rebounce: Notify::new(),
             tasks: tokio::sync::OnceCell::new(),
             shutdown_tx: std::sync::OnceLock::new(),
-            shutdown_done: Notify::new(),
+            keepers: std::sync::Mutex::default(),
             changes: Mutex::new(()),
             forwarder: Mutex::new(None),
             key_owner_check: std::sync::OnceLock::new(),
@@ -339,11 +347,11 @@ impl TailcatManager {
         self.stop_forwarder().await;
         if let Some(tx) = self.shutdown_tx.get() {
             let _ = tx.send(true);
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                self.shutdown_done.notified(),
-            )
-            .await;
+            let keepers = std::mem::take(&mut *self.keepers.lock().unwrap_or_else(|e| e.into_inner()));
+            let until = tokio::time::Instant::now() + LAST_WAIT;
+            for keeper in keepers {
+                let _ = tokio::time::timeout_at(until, keeper).await;
+            }
         }
     }
 
@@ -360,8 +368,11 @@ impl TailcatManager {
                     )
                     .await;
                 }
-                tokio::spawn(Self::invited_task(self.clone(), rx.clone()));
-                tokio::spawn(Self::monitor_task(self.clone(), rx));
+                let keepers = [
+                    tokio::spawn(Self::invited_task(self.clone(), rx.clone())),
+                    tokio::spawn(Self::monitor_task(self.clone(), rx)),
+                ];
+                self.keepers.lock().unwrap_or_else(|e| e.into_inner()).extend(keepers);
             })
             .await;
     }
@@ -496,6 +507,9 @@ impl TailcatManager {
     async fn monitor_task(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         let mut child: Option<Child> = None;
         let mut consecutive_failures: u32 = 0;
+        // Listeners in a row that ended too soon, and when this one began.
+        let mut ended_early: u32 = 0;
+        let mut began = std::time::Instant::now();
         loop {
             if *shutdown.borrow() {
                 if let Some(mut c) = child.take() {
@@ -538,6 +552,7 @@ impl TailcatManager {
                 match started {
                     Ok(c) => {
                         child = Some(c);
+                        began = std::time::Instant::now();
                         consecutive_failures = 0;
                     }
                     Err(e) => {
@@ -579,22 +594,28 @@ impl TailcatManager {
                     // port changes).
                 }
                 status = c.wait() => {
-                    match status {
-                        Ok(code) => {
-                            warn!("[tailcat] listener exited: {code}");
-                            let msg = format!("listener exited: {code}");
-                            self.set_running(false, Some(msg)).await;
-                        }
-                        Err(e) => {
-                            self.set_running(false, Some(e.to_string())).await;
-                        }
+                    let error = match status {
+                        Ok(code) => format!("listener exited: {code}"),
+                        Err(e) => e.to_string(),
+                    };
+                    if began.elapsed() >= WORKED {
+                        ended_early = 0;
                     }
-                    self.inner.write().await.address = None;
+                    let delay = Duration::from_secs((1u64 << ended_early.min(5)).min(30));
+                    if ended_early <= 5 {
+                        warn!("[tailcat] {error}; starting it again in {delay:?}");
+                    }
+                    ended_early += 1;
+                    self.set_running(false, Some(error)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(delay) => {},
+                        _ = self.rebounce.notified() => {},
+                        _ = shutdown.changed() => {},
+                    }
                 }
             }
         }
         self.set_running(false, None).await;
-        self.shutdown_done.notify_one();
     }
 
     fn cannot_start(&self, error: std::io::Error) -> anyhow::Error {
@@ -632,8 +653,15 @@ impl TailcatManager {
             }
         };
         let path = self.store.dir().join(file);
-        if path.is_file() {
-            return Ok(path);
+        match std::fs::read(&path) {
+            Ok(saved) if serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&saved).is_ok() => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            // Never replaced by itself: with another key everybody is shut out.
+            _ => anyhow::bail!(
+                "The key of this server's private address cannot be read: {}. Put it back from a backup. Without one, move the file away: \
+                 the server then gets a new address, and everybody has to connect again",
+                path.display()
+            ),
         }
         std::fs::create_dir_all(self.store.dir())?;
         // Made beside it and moved, so that half a key never stands there.
@@ -644,7 +672,7 @@ impl TailcatManager {
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
         let made = tokio::time::timeout(Duration::from_secs(20), cmd.status()).await;
         let result = match made {
-            Ok(Ok(status)) if status.success() && fresh.is_file() => std::fs::rename(&fresh, &path).map_err(Into::into),
+            Ok(Ok(status)) if status.success() && fresh.is_file() => keep_for_good(&fresh, &path).map_err(Into::into),
             Ok(Err(error)) => Err(self.cannot_start(error)),
             _ => Err(anyhow::anyhow!("No relay could be reached to make this server's private address. Is the internet connection on?")),
         };
@@ -927,6 +955,16 @@ impl TailcatManager {
         inner.address.clone()
     }
 
+    /// Whether the listener runs, has an address and lets in a device of this account.
+    pub async fn lets_in(&self, user_id: i64) -> bool {
+        let keys = self.keys_for_access().await.0;
+        let inner = self.inner.read().await;
+        let Some(running) = inner.running_allow.as_deref().filter(|_| inner.address.is_some()) else {
+            return false;
+        };
+        keys.iter().any(|k| k.user_id == user_id && running.split(',').any(|key| key == canonical_key(&k.public_key)))
+    }
+
     pub async fn status(&self) -> StatusSnapshot {
         self.probe_binary_version().await;
         let keys = self.store.try_load_keys();
@@ -986,7 +1024,11 @@ impl TailcatManager {
             return;
         }
         match address {
-            Some(address) => inner.address = Some(address),
+            Some(address) => {
+                inner.address = Some(address);
+                // Somebody who just joined may have their own way in now.
+                self.invitations_changed();
+            }
             None => {
                 inner.last_error =
                     Some("listener started but produced no address within 10s".into())
@@ -1250,6 +1292,17 @@ fn own_relays() -> Option<String> {
     std::env::var(DERPMAP_ENV).ok().map(|url| url.trim().to_string()).filter(|url| !url.is_empty())
 }
 
+/// Gives a finished file its name, so that it is still there after a power cut.
+fn keep_for_good(fresh: &Path, path: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).open(fresh)?.sync_all()?;
+    std::fs::rename(fresh, path)?;
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        std::fs::File::open(folder)?.sync_all()?;
+    }
+    Ok(())
+}
+
 /// The program takes a key for a path only if there is a slash in it, and for a
 /// name of its own otherwise. Windows reads forward slashes as well.
 fn key_argument(path: &Path) -> String {
@@ -1357,6 +1410,20 @@ mod lifecycle_tests {
         assert!(inner.running_allow.as_deref().is_some_and(|keys| keys.contains(&"b".repeat(64))));
         drop(inner);
         manager.shutdown().await;
+    }
+
+    /// A saved key that cannot be read is never replaced and never retried in a
+    /// rush: with another key everybody who has the address is shut out.
+    #[tokio::test]
+    async fn a_damaged_key_stays_and_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        std::fs::create_dir_all(manager.store.dir()).unwrap();
+        let file = manager.store.dir().join("door.private.json");
+        std::fs::write(&file, "half a k").unwrap();
+        let said = manager.listener_key("door").await.unwrap_err().to_string();
+        assert!(said.contains("door.private.json") && said.contains("backup"), "{said}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "half a k");
     }
 
     /// The app starts a place shut. What was chosen stays, and one press opens it.

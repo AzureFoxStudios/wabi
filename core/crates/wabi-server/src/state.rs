@@ -825,10 +825,16 @@ impl AppState {
         }
         let invite_door = Arc::new(crate::invite_door::InviteDoor::open(&config.data_dir));
         {
-            let (door, owner) = (invite_door.clone(), owner_user_id.clone());
+            let (door, owner, members) = (invite_door.clone(), owner_user_id.clone(), Arc::downgrade(&tailcat));
             tailcat.set_invited_keys(Arc::new(move || {
-                let (door, owner) = (door.clone(), owner.clone());
+                let (door, owner, members) = (door.clone(), owner.clone(), members.upgrade());
                 Box::pin(async move {
+                    // Their own way in works: the key from the message may end.
+                    if let Some(members) = members {
+                        for user_id in door.moving_in() {
+                            if members.lets_in(user_id).await { door.has_own_device(user_id); }
+                        }
+                    }
                     let owner = *owner.read().await;
                     door.open_keys(owner)
                 })

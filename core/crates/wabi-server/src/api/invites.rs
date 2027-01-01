@@ -272,7 +272,7 @@ async fn create(
     let id = uuid::Uuid::new_v4().to_string();
     let expires = now + i64::from(request.expires_in_hours) * 3600;
     if let Some(key) = &door_key {
-        state.invite_door.add(&id, key, expires, request.uses == 1)?;
+        state.invite_door.add(&id, key, expires, request.uses == 1, actor)?;
     }
     registry.grants.push(Grant {
         id: id.clone(),

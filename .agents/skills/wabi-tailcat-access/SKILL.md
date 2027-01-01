@@ -95,12 +95,16 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
       only if somebody without an account needs it to join. Registration there always needs an
       invitation, and staff cannot sign in there.
     - The key ends with its invitation (time up, taken back, maker no longer owner). Once used it
-      goes on for an hour, and for two minutes after the new member's own device is on the list.
-      Ending it at the sign-up would cut off the answer that says they are in.
+      goes on for an hour. Once the members' listener has an address and runs with the new member's
+      own device (`lets_in`), two minutes are left. A registered device alone is not enough: that
+      listener may not run. Ending it at the sign-up would cut off the answer that says they are in.
+    - A list that cannot be read shuts the door, shows in `invitedError`, and is read again with
+      growing pauses. It is never taken for "no invitations".
 12. **Both listeners keep their address**: each has a saved key (`door.private.json`,
     `invited.private.json`, made once with `genkey --fixed-region`). Without `--key` the program
     takes a new address at every start, and whoever had the old one is shut out for good. These
     files are secrets and belong in backups. Another `WABI_TAILCAT_DERPMAP_URL` means another key.
+    A damaged one is never replaced by itself: a new key shuts everybody out, so a person decides.
     A running client does not come back by itself after the listener started again: it has to dial
     anew. So open connections are closed right before (`hang_up`), and the client notices at once.
 13. **`WABI_TAILCAT_HOLD=1` keeps private access shut after a start** although it is switched on. The

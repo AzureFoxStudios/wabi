@@ -333,9 +333,6 @@ async fn register_key(
                 AppError::BadRequest(message)
             }
         })?;
-    if state.invite_door.has_own_device(auth.user_id) {
-        state.tailcat.invitations_changed();
-    }
     let owner_access = state.tailcat.key_owner_access(record.user_id).await;
     Ok(Json(key_view(&record, owner_access)))
 }

@@ -85,15 +85,21 @@ impl InviteDoor {
     }
 
     /// Call it before the invitation itself is saved: without one it opens nothing.
-    pub(crate) fn add(&self, invitation: &str, public_key: &str, ends_at: i64, for_one: bool) -> Result<()> {
+    /// Caller holds GRANTS.
+    pub(crate) fn add(&self, invitation: &str, public_key: &str, ends_at: i64, for_one: bool, owner: i64) -> Result<()> {
         let now = chrono::Utc::now().timestamp();
+        let invitations = invites::standing(&self.data_dir)?;
+        let counts = |key: &Entry| key.counts(now, invitations.get(&key.invitation), Some(owner));
         // A damaged list opens nothing, so nothing is lost by a new one.
         self.list.update_or_replace(|list| {
-            list.keys.retain(|key| key.ends_at > now);
+            // One that was taken back stays listed until its time is up: it stands in
+            // a message, so `knows` has to go on refusing it as a device. It takes no
+            // room, and the invitation it belongs to can be made again.
+            list.keys.retain(|key| key.ends_at > now && (key.public_key != public_key || key.used || counts(key)));
             if list.keys.iter().any(|key| key.public_key == public_key) {
                 return Err(AppError::Conflict("This key belongs to another invitation".into()));
             }
-            if list.keys.len() >= MOST_KEYS {
+            if list.keys.iter().filter(|key| counts(key)).count() >= MOST_KEYS {
                 return Err(AppError::Conflict("Too many open invitations. Take one back first".into()));
             }
             list.keys.push(Entry { invitation: invitation.into(), public_key: public_key.into(), ends_at, for_one, used: false, joined_user_id: None });
@@ -115,37 +121,45 @@ impl InviteDoor {
         self.change(|key| key.invitation == invitation && key.for_one, |key| key.joined_user_id = Some(user_id));
     }
 
-    /// This account's own device is let in now. Answers whether a key ends sooner.
-    pub(crate) fn has_own_device(&self, user_id: i64) -> bool {
+    /// Who joined with an invitation for one and may still need its key.
+    pub(crate) fn moving_in(&self) -> Vec<i64> {
         let until = chrono::Utc::now().timestamp() + AFTER_OWN_DEVICE;
-        self.change(|key| key.joined_user_id == Some(user_id) && key.ends_at > until, |key| key.ends_at = until)
+        let list = self.list.get().unwrap_or_default();
+        list.keys.iter().filter(|key| key.ends_at > until).filter_map(|key| key.joined_user_id).collect()
+    }
+
+    /// This account's own device is let in now, so the key ends soon.
+    pub(crate) fn has_own_device(&self, user_id: i64) {
+        let until = chrono::Utc::now().timestamp() + AFTER_OWN_DEVICE;
+        self.change(|key| key.joined_user_id == Some(user_id) && key.ends_at > until, |key| key.ends_at = until);
     }
 
     /// Never fails the caller: a key that cannot be changed ends at its old time.
-    fn change(&self, which: impl Fn(&Entry) -> bool, how: impl Fn(&mut Entry)) -> bool {
+    fn change(&self, which: impl Fn(&Entry) -> bool, how: impl Fn(&mut Entry)) {
         if !self.list.get().is_ok_and(|list| list.keys.iter().any(&which)) {
-            return false;
+            return;
         }
         let changed = self.list.update(|list| list.keys.iter_mut().filter(|key| which(key)).for_each(how));
-        if let Err(error) = &changed {
+        if let Err(error) = changed {
             tracing::warn!(%error, "the key of an invitation keeps the time it had");
         }
-        changed.is_ok()
     }
 
-    /// The keys that open the door now. A list that cannot be read opens nothing.
-    pub(crate) fn open_keys(&self, owner: Option<i64>) -> Vec<wabi_tailcat::InvitedKey> {
-        let Ok(list) = self.list.get() else { return Vec::new() };
+    /// The keys that open the door now. A list that cannot be read opens nothing,
+    /// and the door asks again.
+    pub(crate) fn open_keys(&self, owner: Option<i64>) -> anyhow::Result<Vec<wabi_tailcat::InvitedKey>> {
+        let list = self.list.get().map_err(|error| anyhow::anyhow!("{error}"))?;
         if list.keys.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let Ok(invitations) = invites::standing(&self.data_dir) else { return Vec::new() };
+        let invitations = invites::standing(&self.data_dir).map_err(|error| anyhow::anyhow!("{error}"))?;
         let now = chrono::Utc::now().timestamp();
-        list.keys
+        Ok(list
+            .keys
             .iter()
             .filter(|key| key.counts(now, invitations.get(&key.invitation), owner))
             .map(|key| wabi_tailcat::InvitedKey { public_key: key.public_key.clone(), ends_at: key.ends_at })
-            .collect()
+            .collect())
     }
 }
 
@@ -155,6 +169,15 @@ mod tests {
 
     fn entry() -> Entry {
         Entry { invitation: "a".into(), public_key: "k".into(), ends_at: 100, for_one: true, used: false, joined_user_id: None }
+    }
+
+    /// The list of invitations, each made by account 1.
+    fn invitations(dir: &std::path::Path, ids: &[&str], revoked: bool) {
+        // Private access has made it by then.
+        std::fs::create_dir_all(dir.join("tailcat")).unwrap();
+        let grants: Vec<_> = ids.iter().map(|id| serde_json::json!({"id": id, "digest": "", "createdBy": 1,
+            "expiresAt": i64::MAX, "consumed": false, "revoked": revoked})).collect();
+        std::fs::write(dir.join("join-invites-v1.json"), serde_json::json!({"version": 1, "grants": grants}).to_string()).unwrap();
     }
 
     #[test]
@@ -180,13 +203,12 @@ mod tests {
     #[test]
     fn a_used_key_goes_on_for_an_hour_and_ends_soon_after_the_own_device() {
         let dir = tempfile::tempdir().unwrap();
-        // Private access has made it by then.
-        std::fs::create_dir(dir.path().join("tailcat")).unwrap();
+        invitations(dir.path(), &["one", "group"], false);
         let door = InviteDoor::open(dir.path().to_str().unwrap());
         let now = chrono::Utc::now().timestamp();
-        door.add("one", "nodekey:a", now + 9 * AFTER_JOINING, true).unwrap();
-        door.add("group", "nodekey:b", now + 9 * AFTER_JOINING, false).unwrap();
-        assert!(door.add("two", "nodekey:a", now + 60, true).is_err(), "one key, one invitation");
+        door.add("one", "nodekey:a", now + 9 * AFTER_JOINING, true, 1).unwrap();
+        door.add("group", "nodekey:b", now + 9 * AFTER_JOINING, false, 1).unwrap();
+        assert!(door.add("two", "nodekey:a", now + 60, true, 1).is_err(), "one key, one invitation");
         let ends = |n: usize| door.list.get().unwrap().keys[n].ends_at - now;
         for invitation in ["one", "group"] {
             door.used(invitation);
@@ -194,11 +216,36 @@ mod tests {
         }
         assert!((AFTER_JOINING..AFTER_JOINING + 5).contains(&ends(0)));
         assert_eq!(ends(1), 9 * AFTER_JOINING, "others still come in with a link for a group");
-        assert!(!door.has_own_device(8));
-        assert!(door.has_own_device(7));
+        door.has_own_device(8);
+        assert_eq!(door.moving_in(), [7], "another account's device changes nothing");
+        door.has_own_device(7);
+        assert!(door.moving_in().is_empty());
         assert!((AFTER_OWN_DEVICE..AFTER_OWN_DEVICE + 5).contains(&ends(0)));
         assert_eq!(ends(1), 9 * AFTER_JOINING);
         assert!(door.knows("nodekey:a") && !door.knows("nodekey:c"));
+    }
+
+    #[test]
+    fn one_that_was_taken_back_takes_no_room_and_never_becomes_a_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let ids: Vec<String> = (0..MOST_KEYS).map(|n| n.to_string()).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        invitations(dir.path(), &ids, false);
+        let door = InviteDoor::open(dir.path().to_str().unwrap());
+        let ends = chrono::Utc::now().timestamp() + 60;
+        for id in &ids {
+            door.add(id, &format!("nodekey:{id}"), ends, true, 1).unwrap();
+        }
+        assert!(door.add("more", "nodekey:more", ends, true, 1).is_err(), "the list is full");
+        invitations(dir.path(), &ids, true);
+        door.add("more", "nodekey:more", ends, true, 1).unwrap();
+        assert!(door.knows("nodekey:0"), "it still stands in a message");
+        door.add("again", "nodekey:0", ends, true, 1).unwrap();
+        // The list of invitations cannot be read for a moment: nothing opens, and it is said.
+        std::fs::write(dir.path().join("join-invites-v1.json"), "broken").unwrap();
+        assert!(door.open_keys(Some(1)).is_err());
+        invitations(dir.path(), &["again"], false);
+        assert_eq!(door.open_keys(Some(1)).unwrap().len(), 1);
     }
 
     #[test]
@@ -207,10 +254,10 @@ mod tests {
         std::fs::create_dir(dir.path().join("tailcat")).unwrap();
         std::fs::write(dir.path().join(FILE), "broken").unwrap();
         let door = InviteDoor::open(dir.path().to_str().unwrap());
-        assert!(door.file_is_damaged() && door.open_keys(Some(1)).is_empty());
+        assert!(door.file_is_damaged() && door.open_keys(Some(1)).is_err());
         door.used("one");
         assert!(door.file_is_damaged(), "a mere note never writes over it");
-        door.add("one", "nodekey:a", chrono::Utc::now().timestamp() + 60, true).unwrap();
+        door.add("one", "nodekey:a", chrono::Utc::now().timestamp() + 60, true, 1).unwrap();
         assert!(!door.file_is_damaged() && door.knows("nodekey:a"));
     }
 }

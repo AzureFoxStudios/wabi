@@ -215,8 +215,17 @@ Measured with the real program (0.4.0) between two homes, over a relay:
 - A client contacts the server before it listens. Dialled in the first moments after the door opened, that
   contact can get lost, and the program does not repeat it: dial again after a few seconds.
 
-After this update the address of an existing server changes once more, the last time. The desktop
-app asks for it whenever it connects.
+After this update the address of an existing server changes once more. Then it stays as long as the
+saved key and the relay setting stay. The desktop app asks the server for the address, so it needs
+another way there to get the new one; somebody who only comes over private access gets it from the host.
+
+Known limits:
+
+- On Windows a command line holds 32,767 characters, and the list of devices travels in it: about 440
+  devices. More than that and the listener does not start; Server Center shows the system's message.
+- The first start of each listener writes its key. A live backup that runs in that moment finds its
+  list of files changed, ends with an error and has to be started again. It happens twice in the life
+  of a server.
 
 ### Cross-NAT punch results (2026-09-02, ironin → Tim — REAL second network)
 

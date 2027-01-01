@@ -22,9 +22,10 @@ pub struct InvitedKey {
 }
 
 /// Names the keys that may come in now. Asked at every start of the door, when
-/// one of them runs out, and after `invitations_changed`.
+/// one of them runs out, and after `invitations_changed`. An error shuts the
+/// door, and it is asked again a little later.
 pub type InvitedKeys =
-    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Vec<InvitedKey>> + Send>> + Send + Sync>;
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<Vec<InvitedKey>>> + Send>> + Send + Sync>;
 
 /// Where an invited friend dials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -77,8 +78,9 @@ pub fn joining_only(method: &http::Method, path: &str) -> bool {
 /// How long the program may take to say its address.
 const ADDRESS_WAIT: Duration = Duration::from_secs(15);
 /// How long an invitation that is being made waits for the door. The first one
-/// ever also waits for the door's own key.
-const DOOR_WAIT: Duration = Duration::from_secs(30);
+/// ever also waits for the door's own key. A request is given up after 30
+/// seconds: by then the invitation has to be handed over or taken back.
+const DOOR_WAIT: Duration = Duration::from_secs(20);
 
 impl TailcatManager {
     /// Install what names the invitations' keys. Set once; without it the door
@@ -136,24 +138,26 @@ impl TailcatManager {
         let mut failures = 0u32;
         while !*shutdown.borrow() {
             // What was asked for up to now is answered by what is read below.
-            let (allow, until) = self.invited_now().await;
-            if allow.is_empty() {
-                self.invited.door.send_replace(Door::default());
-                failures = 0;
-                tokio::select! {
-                    _ = self.invited.wake.notified() => {}
-                    _ = shutdown.changed() => {}
+            let result = match self.invited_now().await {
+                Ok((allow, _)) if allow.is_empty() => {
+                    self.invited.door.send_replace(Door::default());
+                    failures = 0;
+                    tokio::select! {
+                        _ = self.invited.wake.notified() => {}
+                        _ = shutdown.changed() => {}
+                    }
+                    continue;
                 }
-                continue;
-            }
-            let result = tokio::select! {
-                result = self.keep_door(&allow, until, &mut failures) => result,
-                _ = shutdown.changed() => break,
+                Ok((allow, until)) => self.keep_door(&allow, until, &mut failures, &mut shutdown).await,
+                Err(error) => Err(error),
             };
             if let Err(error) = result {
                 let delay = Duration::from_secs((1u64 << failures.min(5)).min(30));
+                // A list that stays damaged stands like this for days.
+                if failures <= 5 {
+                    warn!("[tailcat] the door for invitations is shut ({error}); trying again in {delay:?}");
+                }
                 failures += 1;
-                warn!("[tailcat] the door for invitations is shut ({error}); trying again in {delay:?}");
                 self.invited.door.send_replace(Door {
                     error: Some(error.to_string()),
                     ..Door::default()
@@ -169,34 +173,38 @@ impl TailcatManager {
     }
 
     /// The keys that count now, and when the first of them runs out.
-    async fn invited_now(&self) -> (BTreeSet<String>, i64) {
+    async fn invited_now(&self) -> anyhow::Result<(BTreeSet<String>, i64)> {
         let Some(keys) = self.invited.keys.get() else {
-            return (BTreeSet::new(), 0);
+            return Ok(Default::default());
         };
         if !self.inner.read().await.wanted {
-            return (BTreeSet::new(), 0);
+            return Ok(Default::default());
         }
         let now = chrono::Utc::now().timestamp();
         let mut allow = BTreeSet::new();
         let mut until = i64::MAX;
-        for key in keys().await.into_iter().filter(|key| key.ends_at > now) {
+        for key in keys().await?.into_iter().filter(|key| key.ends_at > now) {
             // Anything but a whole key would be another word of the program's own.
             let Ok(public_key) = device_key(&key.public_key) else { continue };
             allow.insert(public_key);
             until = until.min(key.ends_at);
         }
-        (allow, until)
+        Ok((allow, until))
     }
 
     /// Holds the door open for this list. Comes back without an error when the
-    /// list may have changed, with one when the door fell shut.
+    /// list may have changed or the server stops, with one when the door fell shut.
     async fn keep_door(
         self: &Arc<Self>,
         allow: &BTreeSet<String>,
         until: i64,
         failures: &mut u32,
+        shutdown: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<()> {
-        let key = self.listener_key("invited").await?;
+        let key = tokio::select! {
+            key = self.listener_key("invited") => key?,
+            _ = shutdown.changed() => return Ok(()),
+        };
         let listener = self.invited_listener().await?;
         let port = listener.local_addr()?.port();
         let (stop, stopped) = watch::channel(false);
@@ -224,7 +232,8 @@ impl TailcatManager {
             }
         });
         let late = tokio::time::sleep(ADDRESS_WAIT);
-        tokio::pin!(forwarder, late);
+        let worked = tokio::time::sleep(WORKED);
+        tokio::pin!(forwarder, late, worked);
         let mut open = false;
         loop {
             let now = chrono::Utc::now().timestamp();
@@ -235,7 +244,6 @@ impl TailcatManager {
                     let Ok(address) = address else { anyhow::bail!("the program ended before it said its address") };
                     info!("[tailcat] the door for invitations is open for {} of them", allow.len());
                     open = true;
-                    *failures = 0;
                     self.invited.door.send_replace(Door {
                         allow: allow.clone(),
                         at: Some(InvitedAddress { address, port }),
@@ -243,21 +251,25 @@ impl TailcatManager {
                     });
                 }
                 _ = &mut late, if !open => anyhow::bail!("the relay did not answer in time"),
+                _ = &mut worked, if open && *failures > 0 => *failures = 0,
                 _ = tokio::time::sleep(wait) => {}
                 _ = self.invited.wake.notified() => {}
+                _ = shutdown.changed() => {}
                 status = child.wait() => anyhow::bail!("the program ended: {}", status?),
                 _ = &mut forwarder => anyhow::bail!("the forwarder ended"),
             }
-            let now = self.invited_now().await.0;
-            if now != *allow {
+            let now = if *shutdown.borrow() { Ok(Default::default()) } else { self.invited_now().await };
+            if !now.as_ref().is_ok_and(|(now, _)| now == allow) {
                 self.invited.door.send_replace(Door::default());
                 drop(shut);
-                if !now.is_empty() {
+                if now.as_ref().is_ok_and(|(now, _)| !now.is_empty()) {
                     tokio::time::sleep(GOODBYE).await;
                 }
                 let _ = child.start_kill();
                 let _ = child.wait().await;
-                return Ok(());
+                // The next one takes the same port.
+                let _ = tokio::time::timeout(Duration::from_secs(1), &mut forwarder).await;
+                return now.map(|_| ());
             }
         }
     }

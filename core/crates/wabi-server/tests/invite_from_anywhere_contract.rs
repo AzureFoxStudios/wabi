@@ -2,7 +2,9 @@
 //! opens private access for what joining needs, and nothing else.
 //!
 //! The stand-in program carries nothing, so the tests call where its listener
-//! would hand over: the port that stands in the invitation.
+//! would hand over: the port that stands in the invitation. It is a shell script,
+//! so this runs on Linux and macOS only.
+#![cfg(unix)]
 
 #[path = "fixtures/fake_tailcat.rs"]
 mod fake_tailcat;
@@ -66,11 +68,21 @@ impl Home {
         self.web.get(format!("http://127.0.0.1:{port}/api/setup/status")).send().await.is_ok()
     }
     async fn shuts(&self, port: u16, why: &str) {
-        for _ in 0..50 {
-            if !self.is_open(port).await { return; }
+        // It stays shut: one refusal could be a listener that starts anew.
+        let mut shut = 0;
+        for _ in 0..80 {
+            shut = if self.is_open(port).await { 0 } else { shut + 1 };
+            if shut == 20 { return; }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         panic!("the door for invitations stayed open: {why}");
+    }
+    async fn opens(&self, port: u16) {
+        for _ in 0..150 {
+            if self.is_open(port).await { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the door for invitations stayed shut");
     }
     fn starts(&self, which: &str) -> Vec<String> {
         std::fs::read_to_string(format!("{}{which}", self.log.display())).unwrap_or_default().lines().map(str::to_owned).collect()
@@ -171,18 +183,30 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     // Their own device goes on the members' list; the key from the message never does.
     let device = |digit: char| json!({"publicKey": key(digit), "label": "laptop"});
     assert_eq!(home.post(door, "/api/addons/tailcat/keys", friend, device('b')).await.0, StatusCode::BAD_REQUEST);
+    // As long as the members' listener does not run, the way back in stays.
+    let list = || serde_json::from_slice::<Value>(&std::fs::read(data.join("tailcat/invitations.json")).unwrap()).unwrap();
+    let left = || list()["keys"].as_array().unwrap().last().unwrap()["endsAt"].as_i64().unwrap() - chrono::Utc::now().timestamp();
+    std::fs::write(tmp.path().join("members-fail"), "").unwrap();
     assert_eq!(home.post(door, "/api/addons/tailcat/keys", friend, device('c')).await.0, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let tries = home.starts("").len() - members_before;
+    assert!((1..=3).contains(&tries), "a listener that ends at once is started again with growing pauses: {tries} times");
+    assert!(left() > 3000, "the key of the message goes on until the own device works: {} s", left());
+    std::fs::remove_file(tmp.path().join("members-fail")).unwrap();
     let mut at = Value::Null;
-    for _ in 0..50 {
+    for _ in 0..150 {
         at = home.get(door, "/api/addons/tailcat/connect", friend).await.1;
         if at["address"].is_string() && home.starts("").last().unwrap().contains(&key('c')) { break; }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(at["address"], "tcMOCKADDRESS1234567890", "{at}");
+    assert!(home.starts("").last().unwrap().contains(&key('c')), "the friend's device is on the members' list");
     assert!(!home.starts("").iter().any(|args| args.contains(&key('b'))), "the members' door knows no invitation");
-    let list = || serde_json::from_slice::<Value>(&std::fs::read(data.join("tailcat/invitations.json")).unwrap()).unwrap();
-    let left = list()["keys"].as_array().unwrap().last().unwrap()["endsAt"].as_i64().unwrap() - chrono::Utc::now().timestamp();
-    assert!((1..=120).contains(&left), "the key of the message ends soon after: {left} s");
+    for _ in 0..50 {
+        if left() <= 120 { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!((1..=120).contains(&left()), "the key of the message ends soon after: {} s", left());
 
     // A second one: the port stays, the switch shuts the door at once, and taking it back ends it.
     let (status, second) = home.post(home.server, "/api/invites", owner, invite('d')).await;
@@ -193,6 +217,17 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     state.tailcat.set_enabled(true, owner_id).await.unwrap();
     state.tailcat.invited_address(&key('d')).await.unwrap();
     assert!(home.is_open(door).await);
+
+    // The list of invitations cannot be read for a while: shut, said, and open again by itself.
+    let invitations = data.join("join-invites-v1.json");
+    let whole = std::fs::read(&invitations).unwrap();
+    std::fs::write(&invitations, "broken").unwrap();
+    state.tailcat.invitations_changed();
+    home.shuts(door, "the list of invitations cannot be read").await;
+    let answer = home.get(home.server, "/api/addons/tailcat/status", owner).await.1;
+    assert!(answer["invitedError"].is_string(), "{answer}");
+    std::fs::write(&invitations, whole).unwrap();
+    home.opens(door).await;
     for id in [&invitation["id"], &second["id"]] {
         let path = format!("/api/invites/{}", id.as_str().unwrap());
         assert_eq!(home.ask(home.server, Method::DELETE, &path, owner, None).await.0, StatusCode::OK);
@@ -200,5 +235,10 @@ async fn a_friend_from_another_home_joins_with_the_invitation_alone() {
     home.shuts(door, "every invitation was taken back").await;
     let answer = home.get(home.server, "/api/addons/tailcat/status", owner).await.1;
     assert_eq!((answer["invitedRunning"].clone(), answer["invitedError"].clone()), (json!(false), Value::Null));
+
+    // A server that stops takes this door with it: the next one needs the port.
+    assert_eq!(home.post(home.server, "/api/invites", owner, invite('e')).await.0, StatusCode::OK);
+    assert!(home.is_open(door).await);
     state.tailcat.shutdown().await;
+    assert!(!home.is_open(door).await);
 }

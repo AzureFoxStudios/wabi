@@ -6,7 +6,8 @@
 //! - `serve` writes its arguments into `args_log`, one line a start, says an
 //!   address and sleeps. The listener for members says it in the file it was
 //!   given; the one for invitations on its output, and its arguments go into
-//!   `<args_log>.invited`.
+//!   `<args_log>.invited`. While a file named `members-fail` stands beside the
+//!   program, the one for members ends at once.
 //!
 //! It also holds the program's own rule that flags come before the rest, so a
 //! wrong order fails here and not just in the field.
@@ -42,6 +43,7 @@ if [ "$1" = "serve" ]; then
   done
   if [ -n "$TAILCAT_ADDR_FILE" ]; then
     echo "$@" >> "ARGS_LOG"
+    [ -e "$(dirname "$0")/members-fail" ] && exit 1
     printf 'tcMOCKADDRESS1234567890' > "$TAILCAT_ADDR_FILE"
   else
     echo "$@" >> "ARGS_LOG.invited"
