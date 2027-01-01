@@ -3,12 +3,12 @@ import { _ } from './i18n';
 
 /**
  * What the server does not take because it is too long or too much, by the code in its answer
- * (message_content.rs, writing_limits.rs, whiteboard_policy.rs, conversation_notes.rs and upload_limits.rs). Each has its words under `limit_refusal`.
+ * (message_content.rs, writing_limits.rs, whiteboard_policy.rs, conversation_notes.rs, upload_limits.rs and upload_share.rs). Each has its words under `limit_refusal`.
  */
 const LIMITS = new Set([
 	'message_too_long', 'encrypted_message_too_long', 'send_too_large',
 	'title_too_long', 'too_many_tags', 'body_too_long', 'caption_too_long', 'link_too_long', 'settings_too_long', 'too_much_written', 'too_many_reviews', 'notes_full',
-	'file_name_too_long', 'too_many_uploads', 'server_full'
+	'file_name_too_long', 'too_many_uploads', 'server_full', 'own_files_full', 'own_files_full_kept'
 ]);
 
 /** The key of the sentence for such a refusal. Null for any other. */

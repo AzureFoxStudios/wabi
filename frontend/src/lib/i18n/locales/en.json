@@ -11856,6 +11856,14 @@
     "unsure": "It is not clear whether this was saved. The switch shows what the server says now.",
     "changed": "Last changed by {name}, {when}"
   },
+  "disk_share": {
+    "title": "How much one person can fill",
+    "hint": "The files of one person, and of their AIs, take up at most this much of the disk’s free room, so there is always some left for everybody else. What the server keeps free for itself is not part of it. Above it their next file is refused, and what they sent before stays. The owner and admins have no limit, and each of their AIs has a share of its own.",
+    "label": "Percent of the free room",
+    "range": "A whole number from 1 to 100. Usual is {usual}.",
+    "damaged": "The saved number makes no sense, so {usual} counts until the owner saves a new one.",
+    "unsure": "It is not clear whether this was saved. Load this page again to see what counts."
+  },
   "upload_links": {
     "title": "How files open",
     "truth": "Anyone signed in who has a file's address can open it, and a signed link opens the file for whoever holds it until it runs out. Rooms are not checked. Whoever runs the server can read stored files.",
@@ -12025,6 +12033,7 @@
     "rule_ai_room_writes": "Writes a minute in forums, wikis, cards, notes, whiteboards, albums and galleries, for each AI in one room",
     "rule_bot_blob_downloads": "Bots can download a file by its fingerprint",
     "rule_erase_deleted_message_files": "Erase the files of deleted messages from the disk",
+    "rule_upload_share": "Most of the free disk one person can fill, in percent",
     "rule_bot_activity_log": "Private chats in the owner's bot log",
     "value_bot_activity_log_masked": "Shown only as “a private chat”",
     "value_bot_activity_log_shown": "Shown with their ids",
@@ -12223,7 +12232,9 @@
     "notes_full": "Your shared notes take up 10 MB. Delete some of them first.",
     "file_name_too_long": "A file name can have at most 255 characters. Give the file a shorter one, then send it again.",
     "too_many_uploads": "You have 1,000 unfinished uploads. Finish some of them, or wait: each is cleared a day after its last bytes.",
-    "server_full": "This server has no room left for this. Tell whoever runs it."
+    "server_full": "This server has no room left for this. Tell whoever runs it.",
+    "own_files_full": "With this, your files would take up more of this server’s disk than one person can have. A smaller one may still fit, and nothing you sent before is lost. For more room, delete messages with files you don’t need any more, or ask the owner.",
+    "own_files_full_kept": "With this, your files would take up more of this server’s disk than one person can have. A smaller one may still fit, and nothing you sent before is lost. Deleting messages frees nothing on this server, so ask its owner for room."
   },
   "lore_ref": {
     "open": "Open {path} in Project files"

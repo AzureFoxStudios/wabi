@@ -474,6 +474,21 @@
       "youMayChange": true
     },
     {
+      "default": 50,
+      "group": "safety",
+      "home": "admin:storage",
+      "id": "upload_share",
+      "range": [
+        1,
+        100
+      ],
+      "state": "ok",
+      "value": 50,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
       "blockedBy": [
         "statement_only"
       ],

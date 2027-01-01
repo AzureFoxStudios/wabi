@@ -11856,6 +11856,14 @@
     "unsure": "No está claro si se guardó. El interruptor muestra lo que dice ahora el servidor.",
     "changed": "Último cambio: {name}, {when}"
   },
+  "disk_share": {
+    "title": "Cuánto puede llenar una persona",
+    "hint": "Los archivos de una persona y de sus IA ocupan como mucho esta parte del espacio libre del disco, así siempre queda algo para los demás. Lo que el servidor reserva para sí no cuenta. Por encima se rechaza su siguiente archivo, y lo que envió antes se queda. El propietario y los administradores no tienen límite, y cada una de sus IA tiene su propia parte.",
+    "label": "Porcentaje del espacio libre",
+    "range": "Un número entero del 1 al 100. Lo habitual es {usual}.",
+    "damaged": "El número guardado no tiene sentido, así que vale {usual} hasta que el propietario guarde otro.",
+    "unsure": "No está claro si se ha guardado. Vuelve a cargar esta página para ver qué vale."
+  },
   "upload_links": {
     "title": "Cómo se abren los archivos",
     "truth": "Cualquiera que haya iniciado sesión y tenga la dirección de un archivo puede abrirlo, y un enlace firmado abre el archivo a quien lo tenga hasta que caduque. No se comprueban las salas. Quien administra el servidor puede leer los archivos guardados.",
@@ -12025,6 +12033,7 @@
     "rule_ai_room_writes": "Escrituras por minuto en foros, wikis, tarjetas, notas, pizarras, álbumes y galerías, por cada IA en una sala",
     "rule_bot_blob_downloads": "Los bots pueden descargar un archivo por su huella",
     "rule_erase_deleted_message_files": "Borrar del disco los archivos de los mensajes eliminados",
+    "rule_upload_share": "Lo máximo del disco libre que puede llenar una persona, en porcentaje",
     "rule_bot_activity_log": "Chats privados en el registro de bots del propietario",
     "value_bot_activity_log_masked": "Aparecen solo como «un chat privado»",
     "value_bot_activity_log_shown": "Aparecen con su identificador",
@@ -12223,7 +12232,9 @@
     "notes_full": "Tus notas compartidas ocupan 10 MB. Borra antes algunas.",
     "file_name_too_long": "El nombre de un archivo puede tener como máximo 255 caracteres. Ponle uno más corto y vuelve a enviarlo.",
     "too_many_uploads": "Tienes 1.000 subidas sin terminar. Termina algunas o espera: cada una se borra un día después de recibir sus últimos datos.",
-    "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra."
+    "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra.",
+    "own_files_full": "Con esto, tus archivos ocuparían más disco de este servidor del que puede tener una persona. Puede que uno más pequeño aún quepa, y no se pierde nada de lo que enviaste antes. Para tener más sitio, elimina mensajes con archivos que ya no necesites o pídeselo al propietario.",
+    "own_files_full_kept": "Con esto, tus archivos ocuparían más disco de este servidor del que puede tener una persona. Puede que uno más pequeño aún quepa, y no se pierde nada de lo que enviaste antes. En este servidor eliminar mensajes no libera espacio, así que pide sitio a su propietario."
   },
   "lore_ref": {
     "open": "Abrir {path} en los archivos del proyecto"

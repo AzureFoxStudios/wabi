@@ -506,7 +506,8 @@
 		} catch (err) {
 			if (isCurrent()) {
 				console.warn('[wiki] image upload failed', err);
-				copyError = 'The image could not be uploaded. Your page is unchanged.';
+				// The server has no room, or this person's share of it is full: the message says which.
+				copyError = err instanceof Error && (err as { status?: number }).status === 507 ? err.message : 'The image could not be uploaded. Your page is unchanged.';
 			}
 		} finally {
 			if (isCurrent()) {

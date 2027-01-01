@@ -12,7 +12,7 @@ use std::{
 
 use axum::http::StatusCode;
 
-use crate::{error::{AppError, Result}, state::AppState};
+use crate::{api::upload::UploadSession, error::{AppError, Result}, state::AppState};
 
 /// As long as a file name can be on the usual systems.
 pub const MAX_NAME_CHARS: usize = 255;
@@ -80,11 +80,8 @@ fn fits(free: u64, total: u64, coming: u64) -> bool {
     free.checked_sub(reserve(total)).is_some_and(|rest| rest >= coming)
 }
 
-/// Whether so many more bytes fit into this folder and leave the reserve free. The error has the
-/// kind of a full disk, so both are told in the same words. A disk that does not say how much
-/// room it has is written to as before.
-pub async fn require_room(folder: &Path, coming: u64) -> io::Result<()> {
-    static SAID: AtomicBool = AtomicBool::new(false);
+/// Free and total bytes of the disk this folder is on. `None` when it does not say.
+async fn measure(folder: &Path) -> io::Result<Option<(u64, u64)>> {
     let folder = folder.to_path_buf();
     let measured = tokio::task::spawn_blocking(move || {
         // A folder that is made with its first file is on the disk of the one around it.
@@ -93,8 +90,35 @@ pub async fn require_room(folder: &Path, coming: u64) -> io::Result<()> {
     })
         .await
         .map_err(io::Error::other)?;
-    let Ok((free, total)) = measured else { return Ok(()) };
-    if total == 0 || fits(free, total, coming) {
+    Ok(measured.ok().filter(|(_, total)| *total > 0))
+}
+
+static ROOM_FOR_TESTS: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// Tests only, for the whole process: so much is free for files. `u64::MAX` measures again.
+#[doc(hidden)]
+pub fn room_for_tests(bytes: u64) {
+    ROOM_FOR_TESTS.store(bytes, Ordering::Release);
+}
+
+/// What files can still fill here: the free bytes above the reserve. `None` when the disk does not say.
+pub(crate) async fn free_room(folder: &Path) -> io::Result<Option<u64>> {
+    match ROOM_FOR_TESTS.load(Ordering::Acquire) {
+        u64::MAX => Ok(measure(folder).await?.map(|(free, total)| free.saturating_sub(reserve(total)))),
+        bytes => Ok(Some(bytes)),
+    }
+}
+
+/// Whether so many more bytes fit into this folder and leave the reserve free. The error has the
+/// kind of a full disk, so both are told in the same words. A disk that does not say how much
+/// room it has is written to as before.
+pub async fn require_room(folder: &Path, coming: u64) -> io::Result<()> {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if coming > ROOM_FOR_TESTS.load(Ordering::Acquire) {
+        return Err(io::Error::new(io::ErrorKind::StorageFull, "the disk is nearly full"));
+    }
+    let Some((free, total)) = measure(folder).await? else { return Ok(()) };
+    if fits(free, total, coming) {
         SAID.store(false, Ordering::Release);
         return Ok(());
     }
@@ -102,6 +126,24 @@ pub async fn require_room(folder: &Path, coming: u64) -> io::Result<()> {
         tracing::warn!(free, reserve = reserve(total), "a file was refused: the disk is nearly full, and the database needs the rest");
     }
     Err(io::Error::new(io::ErrorKind::StorageFull, "the disk is nearly full"))
+}
+
+/// Forget this unfinished upload and remove its bytes, unless it is busy, or no longer `as_it_was`.
+pub(crate) async fn give_up(state: &AppState, session: &UploadSession, as_it_was: impl Fn(&UploadSession) -> bool) -> bool {
+    // Bytes are arriving, or it is being finished.
+    let Ok(_gate) = session.write_gate.try_lock() else { return false };
+    // Its publication may be saved although finishing it failed. The next start needs the bytes then.
+    if state.upload_registry.get(&format!("{}{}", session.upload_id, session.extension)).await.is_some() {
+        return false;
+    }
+    let mut sessions = state.upload_state.sessions.write().await;
+    if !sessions.get(&session.upload_id).is_some_and(as_it_was) {
+        return false;
+    }
+    sessions.remove(&session.upload_id);
+    drop(sessions);
+    remove(&session.temp_path).await;
+    true
 }
 
 /// Remove unfinished uploads for which nothing came in `after`, and the files an earlier run of the
@@ -117,19 +159,7 @@ pub async fn clear_unfinished(state: &AppState, after: Duration, serving: bool) 
         .cloned()
         .collect();
     for session in idle {
-        // Bytes are arriving, or it is being finished.
-        let Ok(_gate) = session.write_gate.try_lock() else { continue };
-        // Its publication may be saved although finishing it failed. The next start needs the bytes then.
-        if state.upload_registry.get(&format!("{}{}", session.upload_id, session.extension)).await.is_some() {
-            continue;
-        }
-        let mut sessions = state.upload_state.sessions.write().await;
-        if sessions.get(&session.upload_id).is_none_or(|now| now.last_used.elapsed() < after) {
-            continue;
-        }
-        sessions.remove(&session.upload_id);
-        drop(sessions);
-        cleared += usize::from(remove(&session.temp_path).await);
+        cleared += usize::from(give_up(state, &session, |now| now.last_used.elapsed() >= after).await);
     }
 
     let mut staged = match tokio::fs::read_dir(PathBuf::from(&state.config.uploads_dir).join(".tmp")).await {

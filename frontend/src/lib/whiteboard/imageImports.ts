@@ -1,3 +1,4 @@
+import { limitRefusalText } from '$lib/limitRefusal';
 import { getServerUrl } from '$lib/serverUrl';
 import { withoutPlace } from '$lib/privacy/photoPlace';
 import { signIn } from './boardFiles';
@@ -39,10 +40,10 @@ async function readImageDimensions(file: File): Promise<{ width: number; height:
 	});
 }
 
-/** The server was away or busy, and has not said no to this picture. */
+/** The server was away or busy, and has not said no to this picture. 507 is a no: there is no room for it. */
 export function mayWorkLater(error: unknown): boolean {
 	const { status } = error as { status?: number };
-	return error instanceof TypeError || (status !== undefined && (status >= 500 || status === 408 || status === 429));
+	return error instanceof TypeError || (status !== undefined && ((status >= 500 && status !== 507) || status === 408 || status === 429));
 }
 
 /** The server takes no larger ones. */
@@ -65,9 +66,9 @@ export async function uploadWhiteboardImage(boardId: string, file: File): Promis
 	const payload = await response.json().catch(() => ({}));
 	if (!response.ok) {
 		throw Object.assign(new Error(
-			typeof payload?.error === 'string' && payload.error.trim().length > 0
+			limitRefusalText(payload) ?? (typeof payload?.error === 'string' && payload.error.trim().length > 0
 				? payload.error
-				: `Upload failed (${response.status})`
+				: `Upload failed (${response.status})`)
 		), { status: response.status });
 	}
 

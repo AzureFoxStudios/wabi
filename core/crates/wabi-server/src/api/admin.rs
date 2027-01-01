@@ -790,6 +790,7 @@ fn policy_default(key: &str) -> Value {
         "member_ai_placement" => json!({ "membersMayPlace": true }),
         "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
         "bot_surface_limits" => json!(crate::bot_surface_limits::Limits::DEFAULT),
+        crate::upload_share::KEY => json!(crate::upload_share::Share::DEFAULT),
         "safety_rules_for_admins" => json!({ "mode": "skip" }),
         "guest_profile_images" => json!({ "guestImagesAllowed": true }),
         "call_helper_machines" => json!({ "adminsMayAdd": true }),
@@ -876,6 +877,7 @@ fn strict_policies(actor: i64, at: &str) -> serde_json::Map<String, Value> {
         ("member_ai_placement", json!({ "membersMayPlace": false })),
         ("ai_conversation_limits", json!(crate::bot_conversation::Limits::STRICT)),
         ("bot_surface_limits", json!(crate::bot_surface_limits::Limits::STRICT)),
+        (crate::upload_share::KEY, json!(crate::upload_share::Share::DEFAULT)),
         ("safety_rules_for_admins", json!({ "mode": "block" })),
         ("guest_profile_images", json!({ "guestImagesAllowed": false })),
         ("call_helper_machines", json!({ "adminsMayAdd": false })),
@@ -1054,6 +1056,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "member_ai_placement"
             | "ai_conversation_limits"
             | "bot_surface_limits"
+            | "upload_share"
             | "safety_rules_for_admins"
             | "guest_profile_images"
             | "guest_default_media"
@@ -1750,7 +1753,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "erase_deleted_message_files" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "erase_deleted_message_files" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | crate::upload_share::KEY | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -2068,6 +2071,21 @@ async fn save_policy(
             return policy_unavailable(&error);
         }
         tracing::info!(actor, %value, "limits for what AIs write outside chat saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == crate::upload_share::KEY {
+        // One field and no other.
+        let exact = input.config.as_object().is_some_and(|fields| fields.len() == 1);
+        let Some(share) = crate::upload_share::Share::read(&input.config).filter(|_| exact) else {
+            return json_error(StatusCode::BAD_REQUEST, "Send percent from 1 to 100");
+        };
+        let mut value = json!(share);
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %value, "how much of the free disk one person can fill saved");
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "safety_rules_for_admins" {

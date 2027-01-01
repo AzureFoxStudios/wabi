@@ -152,6 +152,7 @@ in `blockedByCodes`:
 | `plain_upload_links` | `on` | `admin_policies.json#upload_links` | `policy` | the owner | `admin:storage` |
 | `upload_link_lifetime` | `12` | `admin_policies.json#upload_links` | `policy` | the owner | `admin:storage` |
 | `erase_deleted_message_files` | `off` | `admin_policies.json#erase_deleted_message_files` | `deleted_message_files_are_erased` | the owner | `admin:storage` |
+| `upload_share` | `50` | `admin_policies.json#upload_share` | `current` | the owner | `admin:storage` |
 | `analytics` | `off` | `server_center.json#privacy.analyticsMode` | `rules_overview` | the owner and admins | `admin:privacy` |
 | `external_processing` | `none` | `server_center.json#privacy.externalProcessing` | `rules_overview` | the owner and admins | `admin:privacy` |
 | `bots_paused` | `running` | `admin_policies.json#bots_paused` | `bots_paused` | the owner | `admin:ai` |

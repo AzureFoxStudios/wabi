@@ -30,7 +30,7 @@ const bySelf = [
 const STAFF = /^(owner|admin_one|admin_two|moderator)$/, ADMINS = /^(owner|admin_one|admin_two)$/, MEMBERS = /^(owner|admin_|moderator|member_(?!08))/, SIGNED_IN = /^(owner|admin_|moderator|member_(?!08)|guest|bot_helper|bot_news)/;
 const NEW_DOORS = [
 	[/^\/api\/admin\/server-rules$/, ADMINS], [/^\/api\/admin\/users\/name-clashes$/, /^owner$/],
-	[/^\/api\/admin\/policies\/(channel_deletion|account_names|guest_access_opening|bot_wake|member_ai_placement|ai_conversation_limits|bot_surface_limits|safety_rules_for_admins|call_helper_machines|report_handling|reference_desk_visibility|upload_links|erase_deleted_message_files)$/, ADMINS],
+	[/^\/api\/admin\/policies\/(channel_deletion|account_names|guest_access_opening|bot_wake|member_ai_placement|ai_conversation_limits|bot_surface_limits|upload_share|safety_rules_for_admins|call_helper_machines|report_handling|reference_desk_visibility|upload_links|erase_deleted_message_files)$/, ADMINS],
 	[/^\/api\/admin\/recovery-codes$/, /^owner$/], [/^\/api\/bot\/list$/, /^owner$/], [/^\/api\/addons\/lore\/my-access$/, MEMBERS],
 	[/^\/api\/bot\/keys-after-handover$/, /^owner$/], [/^\/api\/bot\/member-ai\/requests$/, /^owner$/], [/^\/api\/bot\/member-ai\/mine$/, MEMBERS], [/^\/api\/bot\/member-ai\/(audit|rooms|connections)(\?botUserId=<id>)?$/, /^member_01$/], [/^\/api\/bot\/may-answer$/, /^$/], [/^\/api\/bot\/sponsors$/, MEMBERS],
 	[/^\/api\/channels\/(ai-states|<room>\/ai-accounts)$/, SIGNED_IN], [/^\/api\/conversation-bot-workspace\//, MEMBERS], [/^\/api\/file-offers\/me$/, MEMBERS],

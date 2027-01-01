@@ -179,8 +179,9 @@ impl IntoResponse for AppError {
                 StatusCode::INSUFFICIENT_STORAGE => "ServerFull",
                 _ => "BadRequest",
             };
-            // An hour that is used up is in the log already, with the account (`WritingBudget`).
-            if status != StatusCode::TOO_MANY_REQUESTS {
+            // These are in the log already, with the account: an hour that is used up (`WritingBudget`)
+            // and a full share of the disk (`upload_share`).
+            if status != StatusCode::TOO_MANY_REQUESTS && !code.starts_with("own_files_full") {
                 crate::limit_log::reached(code, None);
             }
             return (status, Json(json!({ "error": message, "type": error_type, "code": code }))).into_response();

@@ -73,6 +73,11 @@ pub struct IncomingBlob {
 const BETWEEN_LOOKS: u64 = 8 * 1024 * 1024;
 
 impl IncomingBlob {
+    /// So much has come.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
     pub async fn write(&mut self, part: &[u8]) -> Result<(), BlobRegistryError> {
         let coming = part.len() as u64;
         if coming > self.room {
@@ -299,6 +304,14 @@ impl BlobRegistry {
             .filter(|m| !m.deleted)
             .cloned()
             .collect()
+    }
+
+    /// What the files of these accounts take up, each counted by `counts`. Their bytes stay when one is deleted.
+    pub async fn bytes_of(&self, whose: impl Fn(i64) -> bool, counts: impl Fn(u64) -> u64) -> u64 {
+        let guard = self.inner.read().await;
+        guard.blobs.values()
+            .filter(|meta| meta.uploaded_by.as_deref().and_then(|by| by.parse::<i64>().ok()).is_some_and(&whose))
+            .fold(0, |sum, meta| sum.saturating_add(counts(meta.size)))
     }
 
     /// Soft-delete a blob.

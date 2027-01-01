@@ -1,5 +1,6 @@
 import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 import { getAuthToken } from '$lib/authSession';
+import { limitRefusalText } from '$lib/limitRefusal';
 import { getServerUrl } from '$lib/serverUrl';
 import { downscaleImageFile } from '$lib/imageResize';
 import { withoutPlace } from '$lib/privacy/photoPlace';
@@ -118,9 +119,9 @@ async function fetchProfilePictureBlobViaProxy(sourceUrl: string): Promise<Blob>
 
 	if (!response.ok) {
 		throw new Error(
-			typeof payload?.error === 'string' && payload.error.trim().length > 0
+			limitRefusalText(payload) ?? (typeof payload?.error === 'string' && payload.error.trim().length > 0
 				? payload.error
-				: `Failed to proxy source profile picture (${response.status}).`
+				: `Failed to proxy source profile picture (${response.status}).`)
 		);
 	}
 
@@ -168,9 +169,9 @@ export async function uploadProfilePictureFile(file: File): Promise<string> {
 		const payload = await response.json().catch(() => ({}));
 		if (!response.ok) {
 			throw new Error(
-				typeof payload?.error === 'string' && payload.error.trim().length > 0
+				limitRefusalText(payload) ?? (typeof payload?.error === 'string' && payload.error.trim().length > 0
 					? payload.error
-					: `Profile picture upload failed (${response.status}).`
+					: `Profile picture upload failed (${response.status}).`)
 			);
 		}
 

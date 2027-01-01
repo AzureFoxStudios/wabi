@@ -47,7 +47,7 @@ describe('a picture that could not be uploaded', () => {
 	test('may work later when the server was away or busy, and not when it said no', async () => {
 		expect(await upload(() => Promise.reject(new TypeError('Failed to fetch')))).toBe(true);
 		for (const status of [408, 429, 500, 503]) expect(await upload(async () => new Response(null, { status }))).toBe(true);
-		for (const status of [400, 403, 413]) expect(await upload(async () => Response.json({ error: 'no' }, { status }))).toBe(false);
+		for (const status of [400, 403, 413, 507]) expect(await upload(async () => Response.json({ error: 'no' }, { status }))).toBe(false);
 	});
 	test('is not even sent when it is larger than the server takes', async () => {
 		let sent = 0;

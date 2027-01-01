@@ -22,7 +22,7 @@ use serde_json::{json, Map, Value};
 use std::{path::Path, sync::Arc};
 
 use super::{addons, auth, boosters, payments, server_center, user, workspace};
-use crate::{addon_switches::env_override, state::{AppState, SafetyAdminMode}, upload_links};
+use crate::{addon_switches::env_override, state::{AppState, SafetyAdminMode}, upload_links, upload_share};
 
 const POLICIES: &str = "admin_policies.json";
 const CENTER: &str = "server_center.json";
@@ -384,6 +384,10 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     rows.push(Rule::new("safety", "erase_deleted_message_files", "admin_policies.json#erase_deleted_message_files", "admin:storage")
         .on_off(false, erased == Some(true))
         .read_as(policies.switch("erase_deleted_message_files", "eraseFromDisk"))
+        .owner_only());
+    rows.push(Rule::new("safety", "upload_share", "admin_policies.json#upload_share", "admin:storage")
+        .number(upload_share::Share::DEFAULT.percent, upload_share::current(data_dir).await.percent, 100)
+        .read_as(policies.reading(upload_share::KEY, |saved| upload_share::Share::read(saved).is_some()))
         .owner_only());
     let center = center.ok();
     rows.push(statement("analytics", "server_center.json#privacy.analyticsMode", &["off", "local_aggregate"],

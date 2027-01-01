@@ -65,6 +65,13 @@ pub struct UploadMeta {
     pub created_at: DateTime<Utc>,
 }
 
+/// What a file takes on the disk. A `closed` one can have been erased.
+pub(crate) struct FileSize {
+    pub name: String,
+    pub size: u64,
+    pub closed: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct UploadRegistryData {
     files: HashMap<String, UploadMeta>,
@@ -310,6 +317,15 @@ impl UploadRegistry {
         let mut all: Vec<UploadMeta> = guard.files.values().cloned().collect();
         all.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         all
+    }
+
+    /// Every file these accounts uploaded, also closed and erased ones.
+    pub(crate) async fn sizes_of(&self, whose: impl Fn(i64) -> bool) -> Vec<FileSize> {
+        let guard = self.inner.read().await;
+        guard.files.values()
+            .filter(|meta| meta.uploader_id.is_some_and(&whose))
+            .map(|meta| FileSize { closed: guard.revoked.contains(&meta.filename), name: meta.filename.clone(), size: meta.size })
+            .collect()
     }
 
     /// List all recorded files belonging to a channel.

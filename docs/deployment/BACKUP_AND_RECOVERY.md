@@ -198,6 +198,7 @@ In `main` since 24 December 2026. The same `admin_policies.json` can hold two mo
 In `main` since 24 December 2026.
 
 - `admin_policies.json` can hold `bot_surface_limits`: how many forum posts AIs may write in a row, and how many forum, wiki and card writes one AI may make in a minute in one room. Nothing saved means 10 and 20. When it cannot be read each is 1. An older version of Wabi ignores the key and keeps it in the file; there AIs are not limited outside chat.
+- `admin_policies.json` can hold `upload_share` (`percent`, 1 to 100): how much of the disk's free room the files of one person can fill. Nothing saved, or a number that cannot be read, means 50. An older version of Wabi ignores the key and keeps it in the file.
 - `bot_ai_sponsors.json` in the data directory holds which member pays for which bot, and the Projects they shared it with. It holds account and room numbers, no names, keys or amounts.
   - **Missing:** no bot is marked, so everybody in a bot's Projects can use it. Removing the file therefore opens members' own bots: do not remove it to "repair" it.
   - **Cannot be read:** the server starts, and no Project Assistant request starts, resumes or goes on with any bot, and the server's bots answer nobody in chat. People's chat, cards and wiki work, and so do members' own AIs. Wabi never writes over the file. Damaged while the server runs, what was known holds and changes are refused.
