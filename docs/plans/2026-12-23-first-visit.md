@@ -103,7 +103,7 @@ Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to th
 
 ## What guards it
 
-- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open.
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
 - `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
 - `frontend/scripts/invitation-weak-signal-browser-smoke.mjs`, with the other browser checks: an invitation whose files come slowly, one whose stylesheets each get lost three times or are gone from the server, and one with a lost script.
 - A server test for the compressed files and their headers.
@@ -134,6 +134,6 @@ The styles of every element were compared between both versions on 19 screens at
 
 - A real phone, Firefox, Safari, the packaged desktop app, a real proxy (nginx, Caddy, a tunnel).
 - Guest sign-in, a custom brand in the browser, sheets, documents and the whiteboard with real files, each page of Admin.
-- The sign-in page still carries the code for the live connection and calls, roughly 100 kB. Taking it out means changing how the first page, the layout and the sign-in form share it.
+- The sign-in page still carries the code for the live connection. Taking it out means changing how the first page, the layout and the sign-in form share it. What carries a call left it on 1 January 2027: 39 of its 423 kB, which come with the app now. On the line like one bar of signal from above, in the middle of three runs each, the form is there after 54.6 s instead of 57.7 s, and somebody who signs in at once can write after 144.1 s instead of 140.9 s: nothing won for them, but the calls no longer fill up the sign-in page when they grow.
 - When a file never arrives and never fails, the person stays on the sign-in page without a word. Not compared with the old version.
 - With all browser storage blocked, Wabi does not start. The same before.

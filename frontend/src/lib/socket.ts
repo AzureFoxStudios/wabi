@@ -21,10 +21,6 @@ import { getSocket, connected } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
 import { loadOlderHistory } from './messagePagination';
 import { awaitDmCreation, awaitDmDeletion, normalizeCreateDmTargetId, type DeleteDmResult } from './dmEntry';
-import {
-	joinVoiceChannel as joinCallVoiceChannel,
-	leaveVoiceChannel as leaveCallVoiceChannel
-} from './calling_impl_core';
 
 // Re-export everything from the new socket manager
 
@@ -35,17 +31,22 @@ export class socketManager {
 export const dmPanelSignal = writable<{ channelId: string; otherUser: User } | null>(null);
 export { emojis } from './emoji-store';
 
+/** The sign-in page needs this file as well. What carries a call is a tenth of that page's weight, so it comes with the app. */
+const calls = () => import('./calling_impl_core');
+
 export async function joinVoiceChannel(channelId: string) {
+	const { joinVoiceChannel: join } = await calls();
 	const sock = getSocket();
 	if (!sock) throw new Error('Socket is not connected');
-	return joinCallVoiceChannel(sock, channelId);
+	return join(sock, channelId);
 }
 
 export async function leaveVoiceChannel(channelId?: string) {
+	const { leaveVoiceChannel: leave } = await calls();
 	const sock = getSocket();
 	if (!sock) throw new Error('Socket is not connected');
 	if (!channelId) return;
-	return leaveCallVoiceChannel(sock, channelId);
+	return leave(sock, channelId);
 }
 
 export function retryDecryptLoadedDmMessages() { console.warn('[stub] retryDecryptLoadedDmMessages'); }
