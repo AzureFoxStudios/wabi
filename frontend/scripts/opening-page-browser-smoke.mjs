@@ -169,12 +169,17 @@ try {
 		await page.evaluate((server) => {
 			localStorage.setItem('wabi.serverUrl', server);
 			localStorage.setItem('wabi.serverUrlRemember', 'true');
+			sessionStorage.clear();
 		}, remembered);
+		// Like a new window: it starts on the remembered one.
+		await page.goto(origin);
+		await heading(page).waitFor();
+		assert.equal(await page.evaluate(() => sessionStorage.getItem('wabi.serverUrlOfTab')), remembered);
 		await type(page, 'test');
 		await atPlace(page);
 		await signIn(page).waitFor();
 		assert.equal(await page.evaluate(() => sessionStorage.getItem('wabi.serverUrlOfTab')), origin);
-		assert.equal(await page.evaluate(() => localStorage.getItem('wabi.serverUrl')), remembered);
+		assert.equal(await page.evaluate(() => localStorage.getItem('wabi.nextWindow.serverUrl')), remembered);
 		await waitForState(page, (name) => document.title.includes(name), NAME);
 		// Loading it again stays there, and the way back leads to the opening page.
 		await page.reload();

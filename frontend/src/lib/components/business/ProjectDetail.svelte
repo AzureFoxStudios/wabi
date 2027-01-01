@@ -29,11 +29,13 @@
 	import { hasEstimates, progressWords, projectPath, projectStatus } from '$lib/business/plannerProjects';
 	import { toast } from '$lib/toast';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { taskThing } from '$lib/business/plannerThings';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
-	import Menu from '$lib/components/ui/Menu.svelte';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { openedThing } from '$lib/context-menu/openThing';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
-	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import GanttChart from './GanttChart.svelte';
 	import ProjectOverview from './ProjectOverview.svelte';
 	import PlannerTaskDialog from './PlannerTaskDialog.svelte';
@@ -41,6 +43,7 @@
 	export let selectedProject: Project;
 	export let isReadOnly = false;
 	export let onOpenProjectModal: (project?: Project, parentId?: string) => void = () => {};
+	export let projectMenu: (project: Project) => Thing;
 	export let onDeleteProject: (project: Project) => void = () => {};
 	export let onOpenSprintModal: (sprint?: Sprint) => void = () => {};
 	export let onSelectProject: (project: Project) => void = () => {};
@@ -159,11 +162,12 @@
 	$: maxScope = burnChartData.length ? Math.max(...burnChartData.map((d) => d.totalPoints), 1) : 1;
 
 	// ── ⋯ project actions ──
-	$: moreItems = [
-		{ id: 'edit', label: $_('project_detail.edit_project'), icon: 'pencil', disabled: isReadOnly, hint: isReadOnly ? $_('project_detail.read_only_here') : undefined, onSelect: () => onOpenProjectModal(selectedProject) },
-		{ id: 'sep', type: 'separator', label: '' },
-		{ id: 'delete', label: $_('project_detail.delete_project'), icon: 'trash', danger: true, disabled: isReadOnly, onSelect: () => onDeleteProject(selectedProject) }
-	] satisfies MenuEntry[];
+	$: readOnlyHere = { off: $_('project_detail.read_only_here') };
+	$: openProjectThing = openedThing(projectMenu(selectedProject), (actions) => (isReadOnly ? {
+		...actions,
+		edit: readOnlyHere,
+		remove: { label: $_('project_detail.delete_project'), asks: 'itself', run: () => {}, ...readOnlyHere }
+	} : actions));
 
 	// ── tasks on the Board ──
 	let dialogTodo: Todo | null = null;
@@ -226,14 +230,12 @@
 			<button type="button" class="w-btn" on:click={() => onOpenSprintModal()} disabled={isReadOnly} title={isReadOnly ? $_('project_detail.read_only_sprints') : undefined}>
 				<Icon name="plus" size={16} />{$_('planner.new_sprint')}
 			</button>
-			<Menu label={$_('project_detail.project_actions')} triggerLabel={$_('project_detail.project_actions')} class="w-ibtn" align="end" heading={selectedProject.name} items={moreItems}>
-				<Icon name="more" />
-			</Menu>
+			<ThingDots class="w-ibtn" label={$_('project_detail.project_actions')} size={18} thing={openProjectThing} />
 		</div>
 	</div>
 
 	{#if detailView === 'overview'}
-		<ProjectOverview project={selectedProject} {onSelectProject} />
+		<ProjectOverview {projectMenu} project={selectedProject} {onSelectProject} />
 	{:else if detailView === 'board'}
 		<!-- This project's tasks by lane; a title opens the task, the checkbox completes it. -->
 		<div class="pj-board">
@@ -245,7 +247,7 @@
 							{#each lane.tasks as task (task.id)}
 								{@const due = dueLabel(task)}
 								{@const mark = task.status === 'done' ? null : priorityMark(task.priority)}
-								<li class="pj-row" class:is-done={task.status === 'done'}>
+								<li class="pj-row" class:is-done={task.status === 'done'} use:thing={taskThing(task, { open: () => (dialogTodo = task), readOnly: isReadOnly })}>
 									{#if task.status === 'done'}
 										<Icon name="check" size={16} class="pj-row__done" />
 									{:else}

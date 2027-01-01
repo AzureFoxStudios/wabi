@@ -318,10 +318,11 @@ describe('deleting a wiki page', () => {
 	});
 	test('the page menu has it, behind a confirmation', () => {
 		const source = readFileSync(join(import.meta.dir, 'components', 'WikiChannel.svelte'), 'utf8');
-		const handler = source.slice(source.indexOf('async function handleDeletePage'), source.indexOf('$: shareRecord'));
+		const handler = source.slice(source.indexOf('async function handleDeletePage'), source.indexOf('$: openPageThing'));
 		expect(handler.indexOf('await confirmAction(')).toBeGreaterThan(-1);
 		expect(handler.indexOf('await confirmAction(')).toBeLessThan(handler.indexOf('await deleteWikiPage('));
-		expect(source).toContain('...(canDeletePage ? [');
+		expect(source).toMatch(/remove: mayDelete\(page\) \? \{[^}]*asks: 'itself', run: \(\) => handleDeletePage\(page\)/);
+		expect(source).toContain('openedThing(pageThing(selectedPage');
 	});
 });
 

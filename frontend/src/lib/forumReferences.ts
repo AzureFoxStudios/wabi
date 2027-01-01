@@ -1,5 +1,5 @@
 import type { MessageEntity } from './socket-types';
-import type { NavRef } from './pendingNav';
+import type { NavRef, OwnKind } from './pendingNav';
 import type { ObjectRefRecord } from './objectRefRegistry';
 
 /** Resolve copied object tokens only when unambiguous; never interpret code as navigation. */
@@ -26,6 +26,13 @@ export function loreLineRange(raw: string | null | undefined): { lines?: { start
 const isId = (id: string | null | undefined): id is string => /^[a-zA-Z0-9_-]{1,128}$/.test(id ?? '');
 const isWorkId = (id: string | null): id is string => /^album-[a-zA-Z0-9_-]{1,128}-item-[a-zA-Z0-9_-]{1,128}$/.test(id ?? '');
 
+/** A day is `2026-12-31`, and one that is in the calendar. */
+export function dayOf(id: string): Date | null {
+ const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(id); if (!match) return null;
+ const [year, month, day] = match.slice(1).map(Number), date = new Date(year, month - 1, day);
+ return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
+}
+
 export function wikiNavigation(q: URLSearchParams) {
  const channelId = q.get('channelId'), pageId = q.get('pageId');
  if (q.get('wabiNav') !== 'wiki_page' || !isId(channelId) || !isId(pageId)) return null;
@@ -46,10 +53,12 @@ export function readShareLink(url: URL) {
  if (!/^\/c(?:\/|$)/.test(url.pathname)) return null;
  const ref = forumShareNavigation(url.href, url.origin);
  if (ref?.kind === 'place') return /^[a-zA-Z0-9._-]{1,128}$/.test(ref.placeId ?? '') ? {kind: ref.kind, placeId: ref.placeId} : null;
+ if (ref?.kind === 'own') return isId(ref.id) && (ref.what !== 'day' || dayOf(ref.id)) ? ref : null;
  if (!ref || !('channelId' in ref) || !isId(ref.channelId)) return null;
  const {channelId} = ref;
  if (ref.kind === 'gallery_work') return isWorkId(ref.workId) ? {kind: ref.kind, channelId, workId: ref.workId} : null;
  if (ref.kind === 'forum_post') return isId(ref.postId) ? {kind: ref.kind, channelId, postId: ref.postId} : null;
+ if (ref.kind === 'project_card') return isId(ref.taskId) ? {kind: ref.kind, channelId, taskId: ref.taskId} : null;
  if (ref.kind === 'wiki_page') return isId(ref.pageId) ? {kind: ref.kind, channelId, pageId: ref.pageId} : null;
  return null;
 }
@@ -69,7 +78,9 @@ export function forumShareNavigation(href: string, server: string): NavRef | nul
    case 'forum_post': return { kind, postId: id, channelId };
    case 'wiki_page': return { kind, pageId: id, channelId };
    case 'gallery_work': return { kind, workId: id, channelId };
+   case 'project_card': return { kind, taskId: id, channelId };
    case 'place': return { kind, placeId: id };
+   case 'note': case 'task': case 'event': case 'day': case 'project': case 'journal': return { kind: 'own', what: kind satisfies OwnKind, id };
    default: return null;
   }
  } catch { return null; }

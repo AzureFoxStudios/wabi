@@ -39,6 +39,7 @@ globals.fetch = async () => { throw new Error('a borrowing window never asks the
 
 const auth = await import('./authSession');
 const refresh = await import('./api/authRefresh');
+const { setConfiguredServerUrl } = await import('./serverUrl');
 
 let asked: Array<Record<string, unknown>> = [];
 let lent: { token: string | null; ended?: boolean; guest?: boolean };
@@ -56,8 +57,7 @@ beforeEach(() => {
 	win.listeners.clear();
 	(sessionStorage as unknown as Storage).clear();
 	(localStorage as unknown as Storage).clear();
-	localStorage.setItem('wabi.serverUrl', SERVER);
-	localStorage.setItem('wabi.serverUrlRemember', 'true');
+	setConfiguredServerUrl(SERVER, true);
 	const main = new FakeWindow();
 	main.postMessage = (data: unknown) => {
 		const message = (data as Record<string, Record<string, unknown>>)['wabi-window'];
