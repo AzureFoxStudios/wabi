@@ -104,8 +104,9 @@ async function colours(page, canvas) {
 		return { green: green * 400 / data.length, brown: brown * 400 / data.length };
 	}, image);
 }
-/** The globe is there and drawn. It takes a moment after the canvas. */
-async function seesGlobe(page, inside, where) {
+/** The globe is there and drawn. In a message somebody presses first: a model can be large. */
+async function seesGlobe(page, inside, where, press = 'Load preview') {
+	if (press) await inside.getByRole('button', { name: press, exact: true }).click();
 	const canvas = inside.locator('canvas').first();
 	await canvas.waitFor();
 	let seen;
@@ -199,7 +200,7 @@ try {
 			const viewer = page.locator('.models').filter({ visible: true }).last();
 			await viewer.getByRole('button', { name: 'Inspect', exact: true }).and(page.locator(':enabled')).waitFor();
 			assert.ok((await viewer.innerText()).includes(name), name);
-			if (name === 'snow-globe.glb') await seesGlobe(page, viewer, 'opened from the Gallery');
+			if (name === 'snow-globe.glb') await seesGlobe(page, viewer, 'opened from the Gallery', null);
 		}
 		await picture(page, 'gallery-model-open');
 	});

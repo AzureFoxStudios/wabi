@@ -144,8 +144,8 @@ try {
 	assert.match((await client.tool('reply_in_chat', { roomId: room['Kitchen table'], messageId: plain.id, text: 'Hi' })).refused, /@-mention/);
 	assert((await client.tool('reply_in_chat', { roomId: room['Kitchen table'], messageId: said.id, text: 'Bean soup' })).messageId);
 	ok('one sign-in works on cards, a wiki page, a forum thread and an answer in chat, in three rooms');
-	const nowhere = (await client.tool('read_chat', { roomId: 'ch_999999' })).refused;
-	for (const closed of ['Cellar', 'Diary']) assert.equal((await client.tool('read_chat', { roomId: room[closed] })).refused, nowhere);
+	const nowhere = async () => (await client.tool('read_chat', { roomId: 'ch_999999' })).refused; // it names the rooms that are open now
+	for (const closed of ['Cellar', 'Diary']) assert.equal((await client.tool('read_chat', { roomId: room[closed] })).refused, await nowhere());
 	ok('a staff room and a human space answer like a room that does not exist');
 
 	// The member's own app, open while their AI writes to them for the first time.
@@ -222,7 +222,7 @@ try {
 		await panel.getByText('Saved.', { exact: true }).waitFor();
 		await panel.getByRole('button', { name: '#Kitchen table: Off' }).waitFor();
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-rooms.png` }); throw error; }
-	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, nowhere);
+	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, await nowhere());
 	ok('a room the owner takes away is closed at the next call');
 
 	// A new channel: one box in the form it is made with.
