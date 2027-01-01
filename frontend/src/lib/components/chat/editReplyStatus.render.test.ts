@@ -1,8 +1,9 @@
 /** The strip above the field names the message you answer. It must not say what that message hides. */
-import { expect, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import { registerSvelteServerPlugin } from '../../../../test/svelteServerPlugin';
 
 registerSvelteServerPlugin();
+mock.module('$lib/addonInventory', () => ({ hasAddonCapability: async () => false }));
 (await import('$lib/i18n')).initI18n();
 const { render } = await import('svelte/server');
 const { default: EditReplyStatus } = await import('./EditReplyStatus.svelte');
