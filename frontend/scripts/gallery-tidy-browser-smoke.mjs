@@ -561,7 +561,7 @@ try {
 	await step('a copied link opens that work in a new tab, also for somebody else and with an old one', async () => {
 		await dots(page, 'harbour.png').click();
 		await row(page, 'Copy link').click();
-		await said(page, 'Link copied.');
+		await said(page, 'Link copied');
 		link = await page.evaluate(() => navigator.clipboard.readText());
 		assert.match(link, new RegExp(`^${origin}/c/${art}\\?ref=gallery_work%3Aalbum-.+-item-.+$`));
 		for (const context of [mine, theirs]) {
@@ -661,7 +661,7 @@ try {
 		await card(tab, 'beach.png').click();
 		await viewer(tab).getByRole('button', { name: 'More actions', exact: true }).click();
 		await row(tab, 'Copy link').click();
-		await said(tab, 'Link copied.');
+		await said(tab, 'Link copied');
 		await closeViewer(tab);
 		await tab.locator('.gallery-search input').focus();
 		await tab.keyboard.press('ControlOrMeta+v');
