@@ -213,7 +213,7 @@ test('an answer that is being written goes out piece by piece, and never beside 
 	// It is whole: that goes out at once, and nothing of the half one with it.
 	last = { ...last, status: 'completed', text: 'Rather corn.' };
 	const { pages } = await it.bring(); assert.equal(pages[0].messages[0].text, 'Rather corn.');
-	assert.deepEqual(it.growing(50_000).growing, [[null, 'thinking']].map(([position, now]) => ({ key: 'here|a', position, from: 0, text: '', doing: now }))); it.took(wanted, []);
+	assert.deepEqual(it.growing(50_000).growing, [[null, 'thinking']].map(([position, now]) => ({ key: 'here|a', position, from: 0, after: '', text: '', doing: now }))); it.took(wanted, []);
 	// Without words yet: what it does, and never with what.
 	last = null; doing = { type: 'command_execution', status: 'running', text: 'curl -H secret' };
 	await next(); assert.deepEqual(await next(), [[null, 0, '', 'command']]);

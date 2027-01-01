@@ -217,7 +217,7 @@ export class Reader {
 		return brought;
 	}
 
-	async page(open, { threadId, env, projectId }, room, alone, read) {
+	async page(open, { threadId, env, projectId }, room, alone, read = { over: false }) {
 		const place = { threadId, ...(env ? { environmentId: env } : {}) };
 		const forward = open.before === null && open.after !== null;
 		let from = open.after, messages = [], thread, earlier = null, writes = null;
@@ -291,7 +291,7 @@ export class Reader {
 	growing(most) {
 		this.giving = new Map(); this.grew = 0;
 		if (!this.grows) return {};
-		if (this.quiet) return { quiet: true }; // Says nothing about it: what Wabi shows stays.
+		if (this.quiet) { this.giving = new Map(this.gave); return { quiet: true }; } // Says nothing about it: what Wabi shows stays.
 		let room = Math.min(most, ROOM * this.part - this.carried);
 		const growing = (this.wanted?.open ?? []).flatMap(({ key }) => {
 			const now = this.now.get(key), had = this.gave.get(key);
