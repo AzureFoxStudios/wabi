@@ -220,9 +220,13 @@ mock.module('../src/lib/addonInventory', () => ({ hasAddonCapability: () => fals
 const { setConfiguredServerUrl } = await import('../src/lib/serverUrl');
 const { setAuthToken, setStoredDbUserId } = await import('../src/lib/authSession');
 const { setAudioProcessingMode } = await import('../src/lib/mediaRuntime');
-setConfiguredServerUrl(SERVER, false);
-setAuthToken(`header.${btoa(JSON.stringify({ sub: String(ME), exp: 4102444800 }))}.fixture`);
-setStoredDbUserId(ME);
+/** Who uses this page, and which server. */
+export function signIn(account = ME, server = SERVER): void {
+	setConfiguredServerUrl(server, false);
+	setAuthToken(`header.${btoa(JSON.stringify({ sub: String(account), exp: 4102444800 }))}.fixture`);
+	setStoredDbUserId(account);
+}
+signIn();
 setAudioProcessingMode('studio');
 const { addMessages, init } = await import('svelte-i18n');
 addMessages('en', (await import('../src/lib/i18n/locales/en.json')).default);
@@ -239,6 +243,8 @@ export function lose(socket: FixtureSocket): void {
 	callSocketDisconnected(socket as never);
 	socket.receive('disconnect', 'transport close');
 }
+/** And it lets go of that socket. Until it makes the next one it has none at all. */
+export function letGo(socket: FixtureSocket): void { lose(socket); socketNow = null; }
 /** A new socket is there and the server has said hello. */
 export async function reconnect(uri = SERVER): Promise<FixtureSocket> {
 	const socket = connect(uri);

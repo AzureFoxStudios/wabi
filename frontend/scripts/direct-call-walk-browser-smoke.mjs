@@ -10,7 +10,7 @@ import { callWalk, startCallLab, until } from './call-lab.mjs';
 
 const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'auto';
 const lab = await startCallLab(chromium, { mode });
-const { step, person, state, quiet, ringing, decline, reconnects, silenced, end } = callWalk(lab, mode);
+const { step, person, state, quiet, ringing, decline, reconnects, between, silenced, end } = callWalk(lab, mode);
 /** Another tab of the same person, signed in the same way. */
 const secondTab = (one) => person(one.name, { account: one.account });
 
@@ -81,6 +81,18 @@ try {
 	await step('hanging up, each side', async () => {
 		await bob.hangUp(); await lab.ended(ann, bob);
 		await lab.connect(bob, ann); await bob.hangUp(); await lab.ended(ann, bob);
+	});
+	await step('for a moment the app has no connection at all: giving up, declining and hanging up count at once', async () => {
+		const gone = (one, why) => state(one, { inCall: false, session: null, incoming: null, outgoing: null, microphone: 0 }, why);
+		await ann.ring(bob); await ringing(bob, ann);
+		await between(ann, '.incoming-call-modal .reject-btn'); await gone(ann, 'after giving up');
+		await lab.ended(ann); await quiet(bob, 'after ann gave up'); await ann.ready();
+		await ann.ring(bob); await ringing(bob, ann);
+		await between(bob, '.incoming-call-modal .reject-btn'); await gone(bob, 'after declining');
+		await bob.ready(); await lab.ended(ann); await quiet(bob, 'after declining, with a connection again');
+		await lab.connect(ann, bob);
+		await between(ann, '.docked-leave, .call-dock [data-call-leave]'); await gone(ann, 'after hanging up');
+		await lab.ended(ann, bob); await ann.ready();
 	});
 	await step('both ring each other at the same moment: nobody is stuck', async () => {
 		// Both are told, or the slower one sees the other's ring in place of the own call and can answer it.

@@ -507,6 +507,14 @@ export function callWalk(lab, mode) {
 			stop();
 			return pauses;
 		}, declines),
+		/** The app lets go of a connection on which the server was silent for too long. For a moment it has none at all, and in that moment they press this. */
+		between: (one, button) => one.page.evaluate(async (button) => {
+			const { socketManager, getSocket } = await import('/src/lib/socketConnection.ts');
+			socketManager.destroySocket(); socketManager.scheduleReconnect();
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			if (getSocket()) throw new Error('the app has a connection already');
+			[...document.querySelectorAll(button)].at(-1).click();
+		}, button),
 		/** Out of the app: the sign-in page is there, and nothing of the call goes on behind it. */
 		silenced: async (one) => {
 			await one.page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();

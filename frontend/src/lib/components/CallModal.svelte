@@ -545,12 +545,12 @@
 	}
 
 	function handleReject() {
-		if (!$incomingCall || !$socket) return;
+		if (!$incomingCall) return;
 		rejectCall($socket, $incomingCall.userId, { channelId: $incomingCall.channelId });
 	}
 
 	function handleCancelOutgoing() {
-		if (!$outgoingCall || !$socket) return;
+		if (!$outgoingCall) return;
 		cancelOutgoingCall($socket);
 	}
 
@@ -561,10 +561,8 @@
 			// recording guard and supports offline voice-intent cancellation.
 			if (!(await leaveViewedCall(stageSession))) return;
 		} else {
-			if (!($socket || getSocket()) || !(await confirmLeaveWhileRecording())) return;
-			const sock = $socket || getSocket();
-			if (!sock) return;
-			endCall(sock);
+			if (!(await confirmLeaveWhileRecording())) return;
+			endCall($socket || getSocket());
 		}
 		hatchOpen = false;
 		pinnedTileIds = [];

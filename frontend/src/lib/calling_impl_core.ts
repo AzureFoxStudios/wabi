@@ -854,28 +854,33 @@ async function flushIceCandidateQueue(key: string): Promise<void> {
 
 const serverOf = (socket: Socket) => (socket.io as unknown as { uri?: string } | undefined)?.uri;
 
-/** The app makes a new socket at each reconnect: this is the one to the same server that works now. */
-function liveSocket(socket: Socket): Socket {
-	if (socket.connected) return socket;
+/** The app makes a new socket at each reconnect: this is the one to the same server that works now. In between it has none at all, `null`. */
+function liveSocket(socket: Socket): Socket;
+function liveSocket(socket: Socket | null): Socket | null;
+function liveSocket(socket: Socket | null): Socket | null {
+	if (socket?.connected) return socket;
 	const now = getSocket();
-	return now?.connected && serverOf(now) === serverOf(socket) ? now : socket;
+	return now?.connected && (!socket || serverOf(now) === serverOf(socket)) ? now : socket;
 }
 
-/** That a direct call is over, or the screen shown in it, said while nothing was connected. The next connection to that server says it. */
-let endsUnsaid: { event: string; data: object; server: string | undefined; at: number }[] = [];
+/**
+ * That a direct call is over, or the screen shown in it, said while nothing was connected. The next connection says it, when the
+ * same person is signed in to the same server. `realm` is both (groupMembership).
+ */
+let endsUnsaid: { event: string; data: object; realm: string | null; at: number }[] = [];
 const END_UNSAID_MS = 60_000;
 
-function sayItIsOver(socket: Socket, event: 'call-cancel' | 'call-end' | 'stop-screen-share', data: object): void {
+function sayItIsOver(socket: Socket | null, event: 'call-cancel' | 'call-end' | 'stop-screen-share', data: object): void {
 	const out = liveSocket(socket);
-	if (out.connected) out.emit(event, data);
-	else endsUnsaid.push({ event, data, server: serverOf(socket), at: Date.now() });
+	if (out?.connected) out.emit(event, data);
+	else endsUnsaid.push({ event, data, realm: groupMembership.realm(), at: Date.now() });
 }
 
 function sayWhatIsOver(socket: Socket): void {
-	const waiting = endsUnsaid;
+	const waiting = endsUnsaid, here = groupMembership.realm();
 	endsUnsaid = [];
-	for (const { event, data, server, at } of waiting) {
-		if (server === serverOf(socket) && Date.now() - at < END_UNSAID_MS) socket.emit(event, data);
+	for (const { event, data, realm, at } of waiting) {
+		if (realm && realm === here && Date.now() - at < END_UNSAID_MS) socket.emit(event, data);
 	}
 }
 
@@ -3108,30 +3113,30 @@ export async function answerCall(
 }
 
 /** Say no to the call that rang here. */
-function decline(socket: Socket, ring: IncomingCall | null, callerId: string, { channelId, reason }: { channelId?: string; reason?: string }) {
+function decline(socket: Socket | null, ring: IncomingCall | null, callerId: string, { channelId, reason }: { channelId?: string; reason?: string }) {
 	const ringId = ring?.userId === callerId && ring.channelId === channelId ? ring.ringId : undefined;
 	// It can get lost: a connection that looks alive may be gone already. Then the next hello still lists the ring.
 	noteDecline(groupMembership.realm(), ringId);
-	liveSocket(socket).emit('call-reject', { callerId, channelId, ringId, reason });
+	liveSocket(socket)?.emit('call-reject', { callerId, channelId, ringId, reason });
 }
 
-export function rejectCall(socket: Socket, callerId: string, { channelId }: { channelId?: string } = {}) {
+export function rejectCall(socket: Socket | null, callerId: string, { channelId }: { channelId?: string } = {}) {
 	const ring = get(incomingCall);
 	if (channelId && groupCallRun?.channelId === channelId) {
 		// It was answered here a moment ago. Leaving it takes the ring away.
-		socket.emit('group-call-leave', { channelId });
+		socket?.emit('group-call-leave', { channelId });
 		revokeGroupCall(channelId);
 	}
 	decline(socket, ring, callerId, { channelId });
 	incomingCall.set(null);
 }
 
-export function cancelOutgoingCall(socket: Socket) {
+export function cancelOutgoingCall(socket: Socket | null) {
 	outgoingRingDeadline.clear();
 	const pending = get(outgoingCall);
 	if (pending) {
 		if (pending.scope === 'group' && pending.channelId) {
-			socket.emit('call-cancel', { channelId: pending.channelId });
+			socket?.emit('call-cancel', { channelId: pending.channelId });
 		} else if (pending.targetUserId) {
 			sayItIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
 		}
@@ -3372,11 +3377,12 @@ export function stopGroupCallRingingTarget(socket: Socket, stableUserId: string)
 	maybeDismissEmptyPendingGroupCall();
 }
 
-export function endCall(socket: Socket) {
+/** `socket` is null while the app makes a new connection: the call ends here all the same. */
+export function endCall(socket: Socket | null) {
 	outgoingRingDeadline.clear();
 	const groupId = groupCallRun?.channelId ?? get(activeGroupCall)?.id;
 	if (groupId) {
-		if (socket.connected) socket.emit('group-call-leave', { channelId: groupId });
+		if (socket?.connected) socket.emit('group-call-leave', { channelId: groupId });
 		revokeGroupCall(groupId);
 		playCallActionSound('leave');
 		return;
@@ -3402,19 +3408,19 @@ export function endCall(socket: Socket) {
 	// If this is a channel voice call, explicitly leave/unsubscribe server-side.
 	if (endingMode === 'channel') {
 		if (endingVoiceChannelId) {
-			socket.emit('voice-channel-leave', { channelId: endingVoiceChannelId });
+			socket?.emit('voice-channel-leave', { channelId: endingVoiceChannelId });
 		}
 		for (const channelId of endingListeningChannels) {
-			socket.emit('voice-channel-unsubscribe', { channelId });
+			socket?.emit('voice-channel-unsubscribe', { channelId });
 		}
 	} else if (endingMode === 'group' && endingGroupCall?.id && get(isInCall)) {
-		socket.emit('group-call-leave', { channelId: endingGroupCall.id });
+		socket?.emit('group-call-leave', { channelId: endingGroupCall.id });
 		// Leaving the group call on a channel must also leave that channel
 		// server-side (primary or listen-only). Otherwise the roster chip stays
 		// stuck for every other client, with no UI affordance left to remove it.
 		if (endingVoiceChannelId === endingGroupCall.id || endingListeningChannels.includes(endingGroupCall.id)) {
-			socket.emit('voice-channel-leave', { channelId: endingGroupCall.id });
-			socket.emit('voice-channel-unsubscribe', { channelId: endingGroupCall.id });
+			socket?.emit('voice-channel-leave', { channelId: endingGroupCall.id });
+			socket?.emit('voice-channel-unsubscribe', { channelId: endingGroupCall.id });
 		}
 	}
 

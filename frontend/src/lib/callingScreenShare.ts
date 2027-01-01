@@ -68,7 +68,7 @@ export type ScreenShareDeps = {
 	) => Promise<void>;
 	syncSpatialAudioGraph: () => void;
 	/** Says it over this connection, or over the next one to the same server. */
-	sayItIsOver: (socket: Socket, event: 'stop-screen-share', data: object) => void;
+	sayItIsOver: (socket: Socket | null, event: 'stop-screen-share', data: object) => void;
 };
 
 let deps: ScreenShareDeps | null = null;

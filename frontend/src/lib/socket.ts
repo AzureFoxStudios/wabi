@@ -41,12 +41,10 @@ export async function joinVoiceChannel(channelId: string) {
 	return join(sock, channelId);
 }
 
+/** Also while the app makes a new connection and has none just now: then it does not go back into the room with it. */
 export async function leaveVoiceChannel(channelId?: string) {
 	const { leaveVoiceChannel: leave } = await calls();
-	const sock = getSocket();
-	if (!sock) throw new Error('Socket is not connected');
-	if (!channelId) return;
-	return leave(sock, channelId);
+	if (channelId) await leave(getSocket(), channelId);
 }
 
 export function retryDecryptLoadedDmMessages() { console.warn('[stub] retryDecryptLoadedDmMessages'); }
