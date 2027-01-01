@@ -152,10 +152,8 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("socketio/game_ops.rs", "require_game_participation", ContributionHelper, "its callers are listed here"),
     ("socketio/group_members_messages.rs", "on_edit_message", CheckedAfter, "require_announcement_poster follows in the same fn"),
     ("socketio/whiteboard_ops.rs", "on_whiteboard_cursor", Contribution, "adds or changes something others in the room see"),
-    ("socketio/whiteboard_ops.rs", "on_whiteboard_patch", Contribution, "adds or changes something others in the room see"),
-    ("socketio/whiteboard_ops.rs", "on_whiteboard_patch", Contribution, "adds or changes something others in the room see"),
-    ("socketio/whiteboard_ops.rs", "on_whiteboard_snapshot", Contribution, "adds or changes something others in the room see"),
-    ("socketio/whiteboard_ops.rs", "on_whiteboard_snapshot", Contribution, "adds or changes something others in the room see"),
+    ("socketio/whiteboard_ops.rs", "admit_drawing", Contribution, "adds or changes something others in the room see"),
+    ("socketio/whiteboard_ops.rs", "admit_drawing", Contribution, "adds or changes something others in the room see"),
 ];
 
 fn ident(c: char) -> bool {

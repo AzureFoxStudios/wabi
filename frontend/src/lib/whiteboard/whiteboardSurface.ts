@@ -2,6 +2,7 @@ import { derived, writable } from 'svelte/store';
 import { onAuthSessionCleared } from '$lib/authSession';
 import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 import { currentChannel } from '$lib/socket';
+import type { UploadedWhiteboardImage } from './imageImports';
 
 export type ChatSurface = 'messages' | 'whiteboard';
 export type WhiteboardImportLayerMode = 'content' | 'reference' | 'background';
@@ -14,6 +15,8 @@ export interface PendingWhiteboardImport {
 	createdAt: number;
 	layerMode?: WhiteboardImportLayerMode;
 	layerId?: string;
+	/** On its way to the server, or there. It stays here until the picture is on the board. */
+	upload?: Promise<UploadedWhiteboardImage>;
 }
 
 function createId(): string {

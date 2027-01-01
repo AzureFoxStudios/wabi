@@ -102,6 +102,7 @@ pub mod network_health;
 
 pub mod service_access;
 
+pub(crate) mod whiteboard_change;
 pub mod whiteboard_policy;
 pub mod workspace;
 pub(crate) mod workspace_crdt;
