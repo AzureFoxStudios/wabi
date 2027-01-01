@@ -1,4 +1,5 @@
 import { changedFields, pick, type Difference, type Thing } from './boardOwn';
+import { layerAllowsErasing } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { createDefaultWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayers, onSavedPicture, othersPainted, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
@@ -101,20 +102,23 @@ export function takeStep({ changes, layerId: before }: DrawnStep, board: Board &
 		if (now && was && is) layers.set(id, back(now, was, is, () => true));
 		else if (!now && was && !is) layers.set(id, onSavedPicture(was as unknown as WhiteboardLayer, board.saved));
 	}
+	// Locked since by somebody: then it stays, with what is on it.
+	const locked = of('layers').some(({ id, was, is }) => !was && layers.has(id) && !layerAllowsErasing(layers.get(id)) && layerAllowsErasing(is as unknown as WhiteboardLayer));
 	for (const { id, was, is } of of('elements')) {
 		const now = elements.get(id);
+		if (!was && locked) continue;
 		if (!was) elements.delete(id);
 		// Erased by somebody else, or there again.
 		if (!was || !now === !!is) continue;
 		const alone = (field: string) => BY_THEMSELVES.includes(field) || (now?.type !== 'stroke' && ['x', 'y', 'angle'].includes(field));
 		const next = now ? back(now, was, is!, alone) : was as unknown as BoardElement;
-		// The layer it was on can be gone.
-		if (next !== now) elements.set(id, layers.has(next.layerId) ? next : { ...next, layerId: now?.layerId ?? layerToDrawOn([...layers.values()], '') } as BoardElement);
+		// The layer it was on can be gone. Something that comes back is on it again when that does.
+		if (next !== now) elements.set(id, !now || layers.has(next.layerId) ? next : { ...next, layerId: now.layerId } as BoardElement);
 	}
 	for (const { id, was, is } of of('layers')) {
 		const now = layers.get(id), used = [...elements.values()].some(({ layerId }) => layerId === id);
 		// A layer goes again, unless somebody else has put something on it.
-		if (!was && now && layers.size > 1 && !used && !othersPainted(now, is as Partial<WhiteboardLayer>)) layers.delete(id);
+		if (!was && now && !locked && layers.size > 1 && !used && !othersPainted(now, is as Partial<WhiteboardLayer>)) layers.delete(id);
 	}
 	const [was, is] = changes.get('board') ?? [];
 	// They stay on the layer they are on, except when the one they were on then comes back.

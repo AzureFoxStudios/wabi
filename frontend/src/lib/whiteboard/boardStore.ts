@@ -81,6 +81,8 @@ export interface BoardState {
 	ownAt: number;
 	/** The layers of the saved board this one goes on from, which is that of `version`. */
 	saved: WhiteboardLayer[];
+	/** Paint layers that were in a saved board and are not in this one, as they were last. Somebody can take back that they went. */
+	savedBefore: WhiteboardLayer[];
 	/** That saved board itself, as the server has it. A save says what is different from it. */
 	server: WhiteboardDocument | null;
 	/** What others changed live and nobody has saved yet, and when it was heard last. */
@@ -116,6 +118,7 @@ function defaultState(): BoardState {
 		erased: new Map(),
 		ownAt: 0,
 		saved: [],
+		savedBefore: [],
 		server: null,
 		heard: new Map(),
 		opened: false,
@@ -264,6 +267,12 @@ function underOwn(s: BoardState, painted: string[]): BoardState['heard'] {
 	return new Map([...s.heard].filter(([key]) => used.has(key) || (key.startsWith('layers:') && s.own.has(key))));
 }
 
+function gonePaint({ saved, savedBefore }: BoardState, now: WhiteboardLayer[]): WhiteboardLayer[] {
+	const known = new Map([...savedBefore, ...saved].filter(({ assetId }) => assetId).map((layer) => [layer.id, layer]));
+	for (const { id } of now) known.delete(id);
+	return [...known.values()];
+}
+
 /** Whether everybody would see the same on both. */
 const sameBoards = (one: WhiteboardDocument, other: WhiteboardDocument): boolean => !differences(sharedIn(one), sharedIn(other)).length;
 
@@ -318,6 +327,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			erased,
 			ownAt: s.ownAt + 1,
 			saved: theirLayers,
+			savedBefore: sameBoard ? gonePaint(s, theirLayers) : [],
 			server: doc,
 			heard,
 			isDirty: own.size > 0
@@ -732,7 +742,7 @@ function take(way: Way, stays?: ReadonlySet<Step>): void {
 			if (there) return;
 			continue;
 		}
-		const board = { ...s, ...takeStep(step, s) }, changes = differences(s, board);
+		const board = { ...s, ...takeStep(step, { ...s, saved: [...s.saved, ...s.savedBefore] }) }, changes = differences(s, board);
 		if (!changes.length) {
 			activeStore().update((now) => ({ ...now, ...move(now) }));
 			continue;
@@ -842,7 +852,7 @@ function confirmSaved(boardId: string, saved: WhiteboardDocument, through: numbe
 		const own = confirmOwn(s.own, { elements: saved.elements.map(fromTransportElement), layers: saved.layers ?? [], canvasBgColor: saved.canvasBgColor, policy: saved.policy ?? s.policy }, through);
 		// A picture that somebody else made without the saved one can have come meanwhile.
 		const layers = s.layers.map((layer) => onSavedPicture(layer, saved.layers ?? []));
-		return { ...s, own, isDirty: own.size > 0, saved: saved.layers ?? [], server: saved, layers };
+		return { ...s, own, isDirty: own.size > 0, saved: saved.layers ?? [], savedBefore: gonePaint(s, saved.layers ?? []), server: saved, layers };
 	});
 	showPictures(boardId, get(getStore(boardId)).layers);
 }

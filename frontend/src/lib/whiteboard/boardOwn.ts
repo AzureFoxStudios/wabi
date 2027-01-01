@@ -64,8 +64,10 @@ export function noteOwn(own: OwnChanges, before: SharedBoard, after: SharedBoard
 	return next;
 }
 
-/** What this person erased of others before it was in a saved board, and how it was. Its owner's save can still bring it. */
-export type Erased = Map<string, Thing>;
+/** What this person erased of others before it was in a saved board, how it was and when. Its owner's save can still bring it. */
+export type Erased = Map<string, { was: Thing; at: number }>;
+/** After that it was not on its way any more: somebody put it back. */
+const STILL_COMING_MS = 60_000;
 
 /** `erased` after these changes of this person. `own` has them too, and `saved` is the board as the server has it. */
 export function noteErased(erased: Erased, own: OwnChanges, changes: Difference[], saved: { elements?: object[]; layers?: object[] } | null): Erased {
@@ -76,7 +78,7 @@ export function noteErased(erased: Erased, own: OwnChanges, changes: Difference[
 		if (is) next.delete(key);
 		else if (was) {
 			stored ??= new Set((['elements', 'layers'] as const).flatMap((list) => (saved?.[list] ?? []).map((one) => `${list}:${(one as { id?: string }).id}`)));
-			if (!stored.has(key)) next.set(key, was);
+			if (!stored.has(key)) next.set(key, { was, at: Date.now() });
 		}
 	}
 	return next;
@@ -86,10 +88,10 @@ export function noteErased(erased: Erased, own: OwnChanges, changes: Difference[
 export function eraseAgain(own: OwnChanges, erased: Erased, saved: SharedBoard, at: number): { own: OwnChanges; erased: Erased } {
 	if (!erased.size) return { own, erased };
 	const there = new Set([...saved.elements.map(({ id }) => `elements:${id}`), ...saved.layers.map(({ id }) => `layers:${id}`)]);
-	const came = [...erased].filter(([key]) => there.has(key));
+	const waiting = [...erased].filter(([, { at }]) => Date.now() - at < STILL_COMING_MS), came = waiting.filter(([key]) => there.has(key));
 	return {
-		own: came.length ? new Map([...own, ...came.filter(([key]) => !own.has(key)).map(([key, was]): [string, { was: Thing; at: number }] => [key, { was, at }])]) : own,
-		erased: new Map([...erased].filter(([key]) => !there.has(key)))
+		own: came.length ? new Map([...own, ...came.filter(([key]) => !own.has(key)).map(([key, { was }]): [string, { was: Thing; at: number }] => [key, { was, at }])]) : own,
+		erased: new Map(waiting.filter(([key]) => !there.has(key)))
 	};
 }
 

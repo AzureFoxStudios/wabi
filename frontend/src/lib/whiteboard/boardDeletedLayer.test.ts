@@ -98,7 +98,7 @@ test('what somebody drew on it that had not arrived yet stays, and is on it agai
 		const known = 'late' in lies(all.people[0].board());
 		hers.deleteLayer('sketch');
 		await all.pass();
-		// An older page puts it on the lowest layer.
+		// Saved by a page that saves whole boards it may lie on the lowest layer.
 		const may = who === 'ben' ? ['sketch'] : ['sketch', 'low'], on = () => boards(all).map((board) => lies(board).late);
 		if (on().some((layer) => known ? layer : !may.includes(layer))) wrong.push(`${who} ${seed}: ${on()}`);
 		hers.undo();
@@ -115,7 +115,7 @@ test('when only the news that the layer is gone arrives, or an older page delete
 	await all.pass(1000);
 	expect([names(ben.board()), lies(ben.board())['on sketch']]).toEqual([['low', 'high'], 'sketch']);
 	await everywhere(all, (board) => expect(lies(board)).toEqual({ 'on low': 'low', 'on high': 'high' }));
-	// That page puts everything on the lowest layer and says no more than that the layer is gone. Its save never comes.
+	// A page from before says no more than that the layer is gone. Its save never comes.
 	all.loses = () => false;
 	all.people[2].app.emitLayerDeletePatch(BOARD, 'high');
 	await all.pass(30_000);
@@ -164,6 +164,75 @@ test('what is drawn before the board has arrived lies on one of its layers', asy
 	await everywhere(all, (board) => expect(lies(board).early).toBe('sketch'));
 });
 
+test('what was moved to another layer before it was deleted stays, also while whoever moved it goes on drawing', async () => {
+	const { all, stores: [hers, his] } = await open(['ann', 'ben', 'old carl']);
+	his.select(['on sketch']);
+	his.assignSelectionToLayer('high');
+	for (let nth = 0; nth < 5; nth++) {
+		his.addElement(rect(`more ${nth}`, 'low'));
+		await all.pass(1000);
+	}
+	expect(all.board.version).toBe(1);
+	hers.deleteLayer('sketch');
+	await everywhere(all, (board) => expect(lies(board)).toMatchObject({ 'on sketch': 'high', 'more 4': 'low' }));
+});
+
+test('what somebody erased on a layer that is gone since is on it again when both come back', async () => {
+	const { all, stores: [hers, his] } = await open(['ann', 'ben']);
+	his.deleteElements(['on sketch']);
+	await all.pass();
+	hers.deleteLayer('sketch');
+	await all.pass();
+	his.undo();
+	await everywhere(all, (board) => expect(lies(board)['on sketch']).toBe('sketch'));
+	his.setActiveLayerId('high');
+	his.duplicateElements(['on sketch']);
+	expect(Object.entries(lies(his.getSnapshotDocument())).find(([id]) => !id.startsWith('on '))?.[1]).toBe('high');
+	hers.undo();
+	await everywhere(all, (board) => expect([names(board), lies(board)['on sketch']]).toEqual([['low', 'sketch', 'high'], 'sketch']));
+});
+
+test('a layer that somebody locked after it came back does not go again', async () => {
+	const { all, stores: [hers, his] } = await open(['ann', 'ben']);
+	hers.deleteLayer('sketch');
+	hers.undo();
+	await all.pass();
+	his.setLayerLocked('sketch', true);
+	await all.pass();
+	hers.redo();
+	await everywhere(all, (board) => expect([names(board).length, lies(board)['on sketch']]).toEqual([3, 'sketch']));
+});
+
+test('a paint layer comes back with what somebody had painted there before they left', async () => {
+	for (const wait of [0, 10, 30, 100, 300]) {
+		const { all, people: [ann, ben], stores: [hers] } = await open(['ann', 'ben'], { message: 20, upload: 50 }, 1 + wait);
+		const { id } = hers.addRasterLayer('Paint');
+		await ann.stroke(100, 100, '#ff0000');
+		await all.pass();
+		ben.app.boardStore.setActiveLayerId(id);
+		await ben.stroke(200, 200, '#00ff00');
+		ben.leave();
+		await all.pass(wait);
+		hers.deleteLayer(id);
+		await all.pass();
+		hers.undo();
+		await all.pass();
+		expect([wait, ann.screen(id).size]).toEqual([wait, 48]);
+	}
+});
+
+test('what its owner puts back long after somebody erased it stays', async () => {
+	const { all, people: [, ben], stores: [hers, his] } = await open(['ann', 'ben']);
+	his.addElement(rect('bens', 'sketch'));
+	await all.pass(300);
+	hers.deleteLayer('sketch');
+	await all.pass(90_000);
+	// Nobody hears of it before it is saved, as with a backup.
+	all.loses = (_, event, { patch }) => event === 'whiteboard:patch' && patch.op === 'create';
+	ben.app.boardStore.addElement(rect('bens', 'low'));
+	await everywhere(all, (board) => expect(lies(board).bens).toBe('low'));
+});
+
 /** Ann deletes layers and takes that back, the others draw on whatever layer they see. The answer is what is wrong at the end. */
 async function play(seed: number, who: string[], lines: Lines, breaks: boolean): Promise<string[]> {
 	const { all, people, stores: [hers] } = await open(who, lines, seed, Array.from({ length: 5 }, (_, nth) => ({ id: `layer ${nth}`, name: `${nth}` })));
@@ -204,7 +273,7 @@ async function play(seed: number, who: string[], lines: Lines, breaks: boolean):
 	for (const [index, board] of boards(all).entries()) {
 		const by = index ? people[index - 1].name : 'the server', on = lies(board), lost = [...there].filter(([id]) => !(id in on)).map(([id]) => id);
 		if (lost.length) found.push(`${by} lacks ${lost}`);
-		// An older page puts what lies on no layer on the lowest one.
+		// A page that saves whole boards can have put what lies on no layer on the lowest one.
 		const moved = old ? [] : [...there].filter(([id, layer]) => id in on && on[id] !== layer);
 		if (moved.length) found.push(`${by} has on another layer ${moved}`);
 		const gone = [...layers].filter((id) => !names(board).includes(id));

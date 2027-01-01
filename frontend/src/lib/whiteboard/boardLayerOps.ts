@@ -4,7 +4,7 @@ import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { createDefaultWhiteboardLayer, createLayerId, createRasterWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayer, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
 
-type PatchType = 'delete' | 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'replace';
+type PatchType = 'update' | 'delete' | 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'replace';
 type PatchListener = (type: PatchType, payload: unknown) => void;
 
 export interface BoardState {
@@ -241,15 +241,19 @@ export function assignSelectionToLayer(
 ): BoardState {
 	const targetLayerId = resolveWhiteboardLayerId(state.layers, layerId);
 	if (!layerAllowsNewContent(state.layers.find(layer => layer.id === targetLayerId))) return state;
-	const selectionIds = [...state.selection].filter(id => { const element = state.elements.find(element => element.id === id); return element && layerAllowsUpdate(state.layers.find(layer => layer.id === element.layerId), { layerId: targetLayerId }); });
-	if (selectionIds.length === 0) return state;
+	// Said at once: whoever deletes the layer it was on would otherwise delete it too.
+	const moving = new Set([...state.selection].filter(id => { const element = state.elements.find(element => element.id === id); return element && layerAllowsUpdate(state.layers.find(layer => layer.id === element.layerId), { layerId: targetLayerId }); }));
+	if (moving.size === 0) return state;
 	const next: BoardState = {
 		...state,
 		elements: state.elements.map((element) =>
-			selectionIds.includes(element.id) ? { ...element, layerId: targetLayerId, updatedAt: Date.now() } : element
+			moving.has(element.id) ? { ...element, layerId: targetLayerId, updatedAt: Date.now() } : element
 		),
 		isDirty: true
 	};
-	if (patchListener) patchListener('replace', { document: null });
+	if (patchListener) {
+		for (const { id, layerId } of state.elements) if (moving.has(id) && layerId !== targetLayerId) patchListener('update', { id, changes: { layerId: targetLayerId } });
+		patchListener('replace', { document: null });
+	}
 	return next;
 }

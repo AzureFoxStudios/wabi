@@ -74,6 +74,8 @@ try {
 
 	await erase.click();
 	await ann.getByText('“Layer 2” is deleted with everything on it. Undo brings it back.').waitFor();
+	// The message is there, and not halfway on its way in.
+	await ann.waitForTimeout(600);
 	await app.picture(ann, 'whiteboard-delete-layer');
 	await until([ann, ben], less, 'it is gone with everything on it, for both');
 	assert.notEqual(await look(ben), before, 'and nobody sees it any more');

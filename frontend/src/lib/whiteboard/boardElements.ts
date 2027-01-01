@@ -236,7 +236,8 @@ function addCopies(
 export function duplicateElements(state: BoardState, ids: string[], patchListener: PatchListener | null): BoardState {
 	// Links between two copied parts come along.
 	const from = state.elements.filter((el) => ids.includes(el.id) || isFlowLink(el)).sort((a, b) => a.zIndex - b.zIndex);
-	return addCopies(state, from, 20, 20, ({ layerId }) => resolveWhiteboardLayerId(state.layers, layerId), patchListener);
+	const there = new Set(state.layers.map(({ id }) => id)), drawn = layerToDrawOn(state.layers, state.activeLayerId);
+	return addCopies(state, from, 20, 20, ({ layerId }) => there.has(layerId) ? layerId : drawn, patchListener);
 }
 
 /** What was copied, here or on another board, on the layer this person draws on. */
