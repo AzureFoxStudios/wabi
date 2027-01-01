@@ -3,6 +3,7 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false, version: 'test' }));
 mock.module('$lib/groupAccess', () => ({ groupMembership: { realm: () => null, tracks: () => false, revision: () => null } }));
+mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://one.example' }));
 
 /** As much of IndexedDB as the queue needs. What is stored outlives the connection to it. */
 const stored = new Map<string, any>();

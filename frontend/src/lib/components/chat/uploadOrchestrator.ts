@@ -231,10 +231,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				sealedAlready.delete(chosen);
 				begun = undefined;
 			}
-			if (encrypted) await outOfAlbums();
-			// Not before that: what lies in an album comes out again, also when they look at another room by now.
-			assertCurrent();
 			if (encrypted) {
+				await outOfAlbums();
 				// Albums are server-side indexes containing attachment names/captions. Do
 				// not quietly punch a metadata hole through E2EE; encrypted albums can be a
 				// separate feature later. Said before the first byte goes up, not after the last.
@@ -250,6 +248,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				// It was encrypted a moment ago, so this answer opens no file.
 				throw new FileNotSealedError(new E2eeUnansweredError(null));
 			}
+			// Not before that: what lies in an album comes out again, also when they look at another room by now.
+			assertCurrent();
 		}
 		// Up already, but readable or for the keys of before: this message needs it as the chat is now.
 		if (up?.upload.attachmentEncryption?.epoch !== attachmentEncryption?.epoch) up = undefined;
