@@ -172,7 +172,12 @@ try {
 	await b.waitForFunction(() => document.querySelector('.cm-content')?.getAttribute('contenteditable') === 'false', undefined, { timeout: 30_000 });
 	// Ben may only read by now. His own words he can still take away.
 	const may = async (role) => {
-		const { body } = await app.api(`/workspace/artifacts/${file.id}/sync`, { token: anna.token, body: { vector: '' } });
+		// The editor can be closed for a moment for other reasons, so the server says when it is frozen: that changes the sharing, too.
+		let body;
+		for (const end = Date.now() + 30_000; body?.meta.mode !== 'snapshot'; await b.waitForTimeout(50)) {
+			assert(Date.now() < end, 'the file was never frozen');
+			({ body } = await app.api(`/workspace/artifacts/${file.id}/sync`, { token: anna.token, body: { vector: '' } }));
+		}
 		const done = await app.api(`/workspace/artifacts/${file.id}/access`, { token: anna.token, body: { expectedRevision: body.meta.accessRevision, grants: { ...body.meta.grants, [ben.id]: role }, channelId: null, channelRole: 'viewer', mode: 'snapshot' } });
 		assert.equal(done.status, 200, JSON.stringify(done.body));
 	};
