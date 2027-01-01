@@ -332,6 +332,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 - Work that takes longer than ten minutes gets one line, "Still working on it". When nothing has happened for a while, the program
   asks Wabi every five seconds instead of every three.
 - Several questions of the AI in your own chat are asked one after another, and the answers go to T3 Code together.
+  Each says that it was given in Wabi, so that the AI does not take it for one typed in T3 Code. A question that takes only its exact options has no room for that and is answered in T3 Code.
 - **Your computer** in the DMs shows the same chats as a list, who needs you on top, and reads one beside it. This is what holds there:
   - The program asks once, at setup, which projects may show (all, some, none). `wabi-t3.mjs show` changes it. Until it was
     asked, none is shown. A new choice holds from the next call on, also while the program runs: Wabi first drops the old list. A chat that is not on the list cannot be read through Wabi, whoever asks.

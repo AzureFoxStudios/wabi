@@ -168,6 +168,11 @@ export function pick({ options = [], multiSelect }, text) {
 	if (!one && options.length && numbers) return null;
 	return one ? value(one) : text;
 }
+/** T3 Code does not tell the AI that an answer came through its tools. So the answer says it: some things need the person in T3 Code itself. */
+const FROM_WABI = '(answered in Wabi, not in T3 Code)';
+const marked = (answers) => Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, Array.isArray(answer) ? [...answer, FROM_WABI] : `${answer} ${FROM_WABI}`]));
+/** One that takes only its own options word for word has no room for that. */
+const exact = ({ allowCustomAnswer, options = [] }) => allowCustomAnswer === false || options.some((option) => option.value !== undefined && option.value !== option.label);
 const plain = (title) => title.replace(/[[\]\\\n]/g, ' ');
 /** T3 Code's word "waiting" is about work in the background, not about the person. */
 const doing = (thread) => thread.waitingForInput || thread.pendingRequestCount ? 'waits for you' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'waits for something in the background' : thread.status === 'failed' ? 'ended with an error' : 'finished';
@@ -469,6 +474,7 @@ export class Bridge {
 			this.say(`It has just asked something, so I did not pass that on. Please answer this first:\n\n${ask(questions, 0)}`);
 			return true;
 		}
+		if (questions.some(exact)) { this.say('This question takes only its exact options, so I cannot say with the answer that it came from Wabi. Please answer it in T3 Code.'); return true; }
 		const answers = { ...state.form?.answers };
 		const open = () => questions.findIndex((question) => !Object.hasOwn(answers, question.id));
 		const now = questions[open()];
@@ -484,7 +490,7 @@ export class Bridge {
 		// Written down first: when no word comes back, nobody may say that they were not sent.
 		const before = state.form;
 		state.form = { id: requestId, answers: before?.answers ?? {}, sending: true }; save(state);
-		try { await this.t3.tool('t3_pending_request', { action: 'respond', threadId, requestId, answers }); } catch (error) {
+		try { await this.t3.tool('t3_pending_request', { action: 'respond', threadId, requestId, answers: marked(answers) }); } catch (error) {
 			if (error.refused) { state.form = before; save(state); }
 			throw error;
 		}
