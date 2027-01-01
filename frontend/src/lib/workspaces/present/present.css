@@ -580,6 +580,7 @@
 	color: var(--w-faint);
 }
 .present-proposal {
+	container: proposal / inline-size;
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
@@ -594,6 +595,15 @@
 	gap: 14px;
 	padding-top: 16px;
 	border-top: var(--w-bw) solid var(--w-line);
+}
+/* The window stands outside the stage, so it goes by its own width. */
+@container proposal (max-width: 479.98px) {
+	.present-proposal__item {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.present-proposal__thumb {
+		grid-column: 1 / -1;
+	}
 }
 .present-proposal__thumb {
 	display: block;
@@ -703,12 +713,6 @@
 	}
 	.present-show__fit {
 		padding: 16px;
-	}
-	.present-proposal__item {
-		grid-template-columns: minmax(0, 1fr) auto;
-	}
-	.present-proposal__thumb {
-		grid-column: 1 / -1;
 	}
 }
 

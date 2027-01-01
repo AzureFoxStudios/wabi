@@ -74,7 +74,11 @@
 		position: relative;
 		z-index: 1;
 		min-width: 0;
-		max-height: 100%;
+		/* Thai marks stand above the line box. The room for them is outside the layout, so nothing moves. */
+		box-sizing: border-box;
+		margin-block: -2cqw;
+		padding-block: 2cqw;
+		max-height: calc(100% + 4cqw);
 		overflow: hidden;
 	}
 	h1 {
@@ -124,6 +128,7 @@
 	.image-slide .slide-text {
 		position: absolute;
 		inset: auto 4% 3%;
+		margin: 0;
 		padding: 1.2%;
 		background: color-mix(in srgb, var(--slide-paper) 91%, transparent);
 	}

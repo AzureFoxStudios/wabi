@@ -52,6 +52,32 @@ try {
 	const editor = page.locator('.wabi-workspace').first(), menu = page.getByRole('menu').last(), dialog = page.getByRole('dialog').last();
 	const press = (language, key) => page.getByRole('button', { name: s(language, key), exact: true }).first().click();
 
+	// ---- Thai letters keep their marks: nothing of a slide's text is cut off ----
+	const thai = await page.evaluate(async () => {
+		const [{ captureScope }, { createArtifact }, { initialize }] = await Promise.all([import('/src/lib/workspaces/bridge.ts'), import('/src/lib/workspaces/session.ts'), import('/src/lib/workspaces/present/model.ts')]);
+		const file = await createArtifact(await captureScope(), 'present', 'ชื่อ', (doc) => initialize(doc.getMap('data'), 'ที่นี่ชื่ออะไรดี', 'ปู่ชื่ออะไร ที่นี่มีผู้ใหญ่กี่คน'));
+		const { id } = file; await file.close(); return id;
+	});
+	await go(['present', { id: thai }]);
+	const slide = page.locator('.present-board .audience-slide').first(), cut = [];
+	const whole = async (what) => {
+		await page.evaluate(() => document.fonts.ready); await page.mouse.move(2, 2); await page.waitForTimeout(400);
+		const shown = await slide.screenshot({ animations: 'disabled' });
+		await slide.evaluate((node) => { for (const box of node.querySelectorAll('.slide-text, .object')) box.style.overflow = 'visible'; });
+		const all = await slide.screenshot({ animations: 'disabled' });
+		await slide.evaluate((node) => { for (const box of node.querySelectorAll('.slide-text, .object')) box.style.overflow = ''; });
+		if (!shown.equals(all)) cut.push(what);
+	};
+	await slide.waitFor();
+	for (const layout of ['title', 'text', 'quote']) {
+		await page.getByLabel(s('en', 'slide_layout'), { exact: true }).selectOption(layout);
+		await whole(layout); await app.picture(page, `thai-marks-${layout}`);
+	}
+	await press('en', 'preset_use'); await page.locator('.designer-stage .scene').waitFor();
+	await whole('by hand'); await app.picture(page, 'thai-marks-by-hand');
+	assert.deepEqual(cut, [], 'the slide cuts off the marks above Thai letters');
+	console.log('- Thai letters with all their marks');
+
 	// ---- The editor ----
 	await go(['present', { id: deck }]);
 	await page.locator('.present-film').waitFor();
@@ -127,6 +153,7 @@ try {
 	await each(async (language, size) => {
 		await page.locator('.workspace-library input[type=file]').first().setInputFiles({ name: 'old.pptx', mimeType: 'application/octet-stream', buffer: Buffer.from('not a zip at all') });
 		await page.locator('.workspace-notice, .w-notice').getByText(s(language, 'no_powerpoint'), { exact: true }).waitFor();
+		if (!size) assert.equal(await page.locator('.stage-a__name').innerText(), say(language, 'places.present'), 'the name above the page');
 		await looks('slides-refused', page.locator('.w-notice').first(), language, size);
 	});
 	console.log('- a file it cannot open');
