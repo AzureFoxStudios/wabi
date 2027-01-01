@@ -19,7 +19,7 @@
 	import Trouble from './Trouble.svelte';
 
 	let { host = $bindable(), busy, slow, stopStarting, problem, run, enter, invite, openWifi, signIn }: {
-		host: HostStatus; busy: boolean; slow: boolean; stopStarting: () => void; problem: Problem | null;
+		host: HostStatus; busy: boolean; slow: boolean; stopStarting: () => Promise<boolean>; problem: Problem | null;
 		run: (action: () => Promise<void>) => Promise<void>;
 		enter: () => void; invite: () => void; openWifi: () => void;
 		signIn: (name: string, password: string) => Promise<void>;
@@ -93,13 +93,15 @@
 			else if (action === 'local') { host = await hostCommand<HostStatus>('host_sharing', { lan: false, confirm: true }); made = null; }
 			else if (action === 'stop') host = await hostCommand<HostStatus>('host_stop');
 			else host = await hostCommand<HostStatus>('host_restart');
+			// The copy is there, whatever went wrong after it.
+			if (action === 'backup') message = 'host_page.msg_snapshot_saved';
 			if (host.error) throw new Error(host.error);
-			message = action === 'backup' ? 'host_page.msg_snapshot_saved' : action === 'restore' ? 'host_page.msg_snapshot_restored' : '';
+			if (action === 'restore') message = 'host_page.msg_snapshot_restored';
 		});
 		starting = false;
 		copying = false;
 	}
-	const stopIt = () => { stopping = true; stopStarting(); };
+	const stopIt = async () => { stopping = true; if (!(await stopStarting())) stopping = false; };
 	/** Not one of the things that wait for each other: the app itself ends a start that is going on. */
 	const quit = () => { stopping = true; doing = 'host_page.busy_quitting'; void hostCommand('host_quit').catch(() => (doing = '')); };
 </script>

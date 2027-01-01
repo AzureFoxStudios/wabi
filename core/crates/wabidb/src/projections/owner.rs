@@ -14,6 +14,14 @@ pub struct OwnerRecord {
 
 pub const OWNER_KEY: &[u8] = b"owner";
 
+/// What an `owner_claimed` event says.
+pub(crate) fn decode(payload: &[u8]) -> Result<OwnerRecord> {
+    serde_json::from_slice(payload).map_err(|e| crate::error::WabiError::Corrupt {
+        location: "owner projection".into(),
+        detail: format!("owner decode failed: {e}"),
+    })
+}
+
 pub struct OwnerProjection;
 
 impl Projection for OwnerProjection {
@@ -26,12 +34,7 @@ impl Projection for OwnerProjection {
     }
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let rec: OwnerRecord = serde_json::from_slice(&event.payload).map_err(|e| {
-            crate::error::WabiError::Corrupt {
-                location: "owner projection".into(),
-                detail: format!("owner decode failed: {e}"),
-            }
-        })?;
+        let rec = decode(&event.payload)?;
         let value = serde_json::to_vec(&rec).map_err(|e| crate::error::WabiError::Corrupt {
             location: "owner projection".into(),
             detail: format!("owner encode failed: {e}"),

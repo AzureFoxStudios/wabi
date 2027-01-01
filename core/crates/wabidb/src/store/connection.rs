@@ -68,27 +68,38 @@ pub(super) fn open_for_writing(path: &Path) -> Result<Connection> {
     Ok(sql)
 }
 
-/// For filling a new file. Nothing can be taken back and nothing waits for the
-/// disk, which makes it many times faster: when something goes wrong, the file is
-/// thrown away. Another database can be attached by a name with options (a URI).
-pub(crate) fn open_to_fill(path: &Path) -> Result<Connection> {
+/// For filling a new file. Nothing waits for the disk, which makes it many times faster:
+/// when something goes wrong, the file is thrown away. Another database can be attached by a
+/// name with options (a URI).
+///
+/// Without `with_undo` nothing can be taken back, and SQLite does not say so: `ROLLBACK TO`
+/// answers that all is well, and leaves the rows changed.
+pub(crate) fn open_to_fill(path: &Path, with_undo: bool) -> Result<Connection> {
     prepare_sqlite();
     make_new_private(path)?;
     let flags =
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
-    Connection::open_with_flags(path, flags)
+    let wanted = if with_undo { "memory" } else { "off" };
+    let (sql, journal) = Connection::open_with_flags(path, flags)
         .and_then(|sql| {
             prepare_writer(&sql)?;
-            sql.pragma_update(None, "journal_mode", "OFF")?;
+            let journal: String = sql.pragma_update_and_check(None, "journal_mode", wanted, |row| row.get(0))?;
             sql.pragma_update(None, "synchronous", "OFF")?;
             sql.pragma_update(None, "cache_size", -FILLING_CACHE_KIB)?;
             #[cfg(test)]
             if let Some(pages) = ROOM_FOR_PAGES.get() {
                 sql.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(()))?;
             }
-            Ok(sql)
+            Ok((sql, journal))
         })
-        .map_err(sql_error)
+        .map_err(sql_error)?;
+    if with_undo && journal != wanted {
+        return Err(WabiError::Database {
+            fault: DatabaseFault::Other,
+            detail: format!("{} cannot be filled: no change in it could be taken back ({journal})", path.display()),
+        });
+    }
+    Ok(sql)
 }
 
 #[cfg(test)]

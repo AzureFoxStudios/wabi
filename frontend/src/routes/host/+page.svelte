@@ -116,8 +116,8 @@
 		await refresh();
 	}
 
-	/** Whoever waits for a start needs a way out of it. The start gives up then, and `run` tidies up. */
-	const stopStarting = () => void hostCommand('host_stop').catch(() => {});
+	/** Whoever waits for a start needs a way out of it. The start gives up then, and `run` tidies up. `false`: the app did not do it. */
+	const stopStarting = () => hostCommand('host_stop').then(() => true, () => false);
 
 	let asking = false;
 	/** It ran while this page was open, so "Wabi was shut down" is not why it is closed. */

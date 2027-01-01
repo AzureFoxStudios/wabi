@@ -25,6 +25,10 @@ let slowStart = null;
 /** A stop waits until a backup is copied. */
 let stopWaitsFor = null;
 let stopArrives = () => {};
+/** The app refuses the next stop. */
+let refuseStop = false;
+/** What the app says after a stop that needed force. */
+let forcedStop = null;
 let refuseOwner = false, wrongPassword = false;
 let firstQr;
 /** Who has an account on this computer's own place, as its server says it. */
@@ -43,7 +47,7 @@ async function native(name, args) {
   if(name === 'host_lan_addresses') return [...lanAddresses];
   if(slowStart && ['host_start','host_restart','host_sharing','host_backup'].includes(name)) { await new Promise(stopped=>{slowStart=stopped;});slowStart=null;
     // The copy is done by then: the app answers with it, and the community stays closed.
-    if(name === 'host_backup') { host.backupIds=['stopped-fixture'];return {...host}; }
+    if(name === 'host_backup') { host.backupIds=['stopped-fixture'];host.error=forcedStop;return {...host}; }
     throw new Error('Stopped while it was starting. The data is kept.'); }
   if(name === 'host_start' || name === 'host_restart') {
     if(failStart) { host.error='Port is already in use. Close the other application and retry; your data is preserved.'; throw new Error(host.error); }
@@ -52,7 +56,7 @@ async function native(name, args) {
     if(wrongPassword) throw new Error('Invalid username or password');
     if(args.register) { lastAccount=args;assert.equal(owned,false); owned=true;host.setupRequired=false;host.communityName=args.communityName; }
     return account;
-  } else if(name === 'host_stop') { stopArrives();await stopWaitsFor;slowStart?.();host.running=false;host.ready=false;host.setupRequired=null; }
+  } else if(name === 'host_stop') { if(refuseStop){refuseStop=false;throw new Error('not now');}stopArrives();await stopWaitsFor;slowStart?.();host.running=false;host.ready=false;host.setupRequired=null; }
   else if(name === 'host_sharing') { assert.equal(owned,true);assert.equal(args.confirm,true);host.sharing=args.lan?'lan':'local'; }
   else if(name === 'host_invite') { assert.equal(owned,true); if(refuseOwner)throw new Error('Owner access required to manage invitations'); if(invitationGate){invitationGate.started();await invitationGate.wait;} return {token:'ab'.repeat(32),expiresAt:inviteExpiresAtOverride ?? Math.floor(Date.now()/1000)+86400}; }
   else if(name === 'host_backup') { assert.equal(args.confirm,true);host.backupIds=['snapshot-fixture']; }
@@ -290,13 +294,22 @@ try {
     await settings();await button('Open it to the Wi-Fi').click();await title('Open it to your Wi-Fi?');
     slowStart=()=>{};await button('Let friends in').click();await stopIt();assert.equal(host.sharing,'local');
     await settings();await button('Backup').first().click();slowStart=()=>{};await button('Continue').click();
-    const stops=calls('host_stop'),line=page.locator('.community-busy');let copied;stopWaitsFor=new Promise(done=>{copied=done;});const stopArrived=new Promise(done=>{stopArrives=done;});
-    await line.getByRole('button',{name:'Stop',exact:true}).click();await line.filter({hasText:'still copying, it finishes that first'}).waitFor();
+    let stops=calls('host_stop');const line=page.locator('.community-busy');let copied;stopWaitsFor=new Promise(done=>{copied=done;});const stopArrived=new Promise(done=>{stopArrives=done;});
+    const stop=line.getByRole('button',{name:'Stop',exact:true}),says=line.filter({hasText:'still copying, it finishes that first'});
+    refuseStop=true;await stop.click();await page.waitForTimeout(300);assert.equal(await says.count(),0,'nothing stops, so nobody promises it');
+    await stop.click();await says.waitFor();stops+=1;
     await stopArrived;assert.equal(calls('host_stop'),stops+1);assert.equal(await line.getByRole('button').count(),0);
     copied();stopWaitsFor=null;await line.waitFor({state:'detached'});
     await page.getByRole('status').filter({hasText:'Snapshot saved'}).waitFor();assert.equal(await page.getByRole('alert').count(),0);
     assert.equal(host.running,false);await page.getByText('Closed',{exact:true}).waitFor();
     Object.assign(host,{running:true,ready:true,setupRequired:false,error:null,backupIds:[]});
+  });
+  await check('When the stop after a backup needed force, the page says both',async()=>{
+    await settings();await button('Backup').first().click();slowStart=()=>{};forcedStop='The server needed a forced stop. Restart and check recovery.';await button('Continue').click();
+    await page.locator('.community-busy').getByRole('button',{name:'Stop',exact:true}).click();
+    await page.getByRole('status').filter({hasText:'Snapshot saved'}).waitFor();
+    await page.getByRole('alert').getByRole('button',{name:'What the computer says'}).click();await page.getByText('needed a forced stop').waitFor();
+    forcedStop=null;Object.assign(host,{running:true,ready:true,setupRequired:false,error:null,backupIds:[]});
   });
   await check('Restart uses one native operation and keeps community identity',async()=>{
     await settings();const identity=host.serverId;await button('Restart').click();await button('Continue').click();await page.locator('.community-busy').waitFor({state:'hidden'});await page.waitForFunction(()=>!document.querySelector('main button:disabled'));assert.equal(calls('host_restart'),1);assert.equal(host.serverId,identity);

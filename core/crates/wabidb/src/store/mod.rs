@@ -218,8 +218,9 @@ fn open_or_begin(path: &Path, may_begin: impl FnOnce() -> Result<()>) -> Result<
 
 /// An empty database in a new file, for filling it before anybody else knows
 /// it. Until the caller has synced the file, a power cut leaves nothing of it.
-pub(crate) fn make(path: &Path) -> Result<Opened> {
-    let sql = connection::open_to_fill(path)?;
+/// `with_undo`: [`ProjectionState::undo`] will be needed.
+pub(crate) fn make(path: &Path, with_undo: bool) -> Result<Opened> {
+    let sql = connection::open_to_fill(path, with_undo)?;
     schema::create(&sql)?;
     let shared = Shared::new(0);
     let writer = ProjectionState::writer(sql, Arc::clone(&shared));

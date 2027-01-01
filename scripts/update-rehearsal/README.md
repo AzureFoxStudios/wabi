@@ -80,7 +80,8 @@ Do not measure how long a start takes that way, and never the speed.
    move**, and both programs are started on what is there then: that is this community
    or a refusal, never an empty server. And a copy **without a file of the index** has to
    be refused with advice that works, also after OLD went on with it. When the file is put
-   back after that, everything has to be there.
+   back after that, everything has to be there. A file of the index that a power cut left
+   empty is no loss, and the move must not take it for one.
 5. **Restores** the backup with the commands of the runbook, read out of the runbook. Then
    the **encrypted backups**, stopped and live, and a planned move: made by one version,
    unpacked and started by the other. OLD has to refuse what NEW made.

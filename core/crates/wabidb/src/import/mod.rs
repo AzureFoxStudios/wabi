@@ -53,7 +53,7 @@ use crate::projections::{
 };
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, schema, sql_error, Opened, ProjectionState, MAX_COMMIT_SEQ};
-use log::{Gap, KeyFits, Log, Streams, MOST_AT_ONCE};
+use log::{Gap, KeyFits, Log, Streams};
 use read_model::Found;
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -152,7 +152,8 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     );
     let made = make(start, &unfinished).and_then(|holds| {
         std::fs::File::options().write(true).open(&unfinished)?.sync_all()?;
-        folder::put_log_away(data_dir)?;
+        let moved_at = store::look_at_rest(&unfinished, |sql| schema::read_about::<i64>(sql, IMPORTED_AT))?;
+        folder::put_log_away(data_dir, moved_at.unwrap_or(0))?;
         std::fs::rename(&unfinished, &database)?;
         Ok(holds)
     });
@@ -325,7 +326,7 @@ pub(crate) fn forget(data_dir: &Path, state: &ProjectionState) -> Result<OlderFi
             "{rows} row(s) of the database cannot be read, the first ones in {table}. Perhaps they still can be there"
         )));
     }
-    folder::delete_kept(data_dir)?;
+    folder::delete_kept(data_dir, moved_at.unwrap_or(0))?;
     Ok(OlderFiles::Deleted)
 }
 
@@ -604,14 +605,14 @@ fn look_for_doubt(log: &Log, streams: &Streams, gaps: &[Gap], manifest: &Manifes
             log.lacks_some_after(saved.whole_up_to, hole),
         );
     }
-    if let Some(file) = &log.emptied {
-        doubt.note(format!("there is nothing in {file}, a file of the index of the log"), false);
+    if let Some(file) = log.empty_file() {
+        doubt.note(format!("there is no change in {file}, a file of the index of the log"), false);
     }
     if let (Some(Gap { first, .. }), Some(Gap { last, .. })) = (gaps.first(), gaps.last()) {
         let changes: u64 = gaps.iter().map(|gap| gap.changes).sum();
         doubt.note(
             format!("the index of the log does not name {changes} change(s) from {first} to {last}"),
-            gaps.iter().any(|gap| gap.changes > MOST_AT_ONCE && gap.last > saved.whole_up_to),
+            gaps.iter().any(|gap| gap.is_loss() && gap.last > saved.whole_up_to),
         );
     }
     if let (Some(known), Some(first)) = (manifest.first, log.first()) {
@@ -717,8 +718,13 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
         Found::Usable { newest, .. } | Found::Unusable { newest, .. } => *newest,
     };
     let streams = log.look_at_streams(data_dir);
+    let noted = noted_as_lost(data_dir);
+    let known_as_lost =
+        [noted.as_ref().ok().copied().flatten(), manifest.incomplete_below, header.incomplete_log_below];
+    let log_lost = known_as_lost.into_iter().flatten().max().unwrap_or(0);
     let found = log.newest().max(header.watermark).max(model_newest);
-    let newest = found.max(manifest.highest).max(streams.highest);
+    // Every number that a change has had, whatever became of it: none is given to another one.
+    let newest = [manifest.highest, streams.highest, log_lost, log.last_left_out()].into_iter().fold(found, u64::max);
     if newest > MAX_COMMIT_SEQ {
         let why = format!("a file says that the last change has the number {newest}, which cannot be");
         return Err(cannot(why, FROM_A_BACKUP));
@@ -743,14 +749,11 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
         (Found::Usable { newest, .. }, None) => There { tables: header.watermark, own: *newest },
         (_, None) => There { tables: header.watermark, own: 0 },
     };
-    let noted = noted_as_lost(data_dir);
-    let known_as_lost =
-        [noted.as_ref().ok().copied().flatten(), manifest.incomplete_below, header.incomplete_log_below];
     let saved = Saved {
         newest: header.watermark.max(model_newest),
         // What a module did is in the log alone.
         whole_up_to: if start.modules.is_empty() { there.tables.min(there.own) } else { 0 },
-        log_lost: known_as_lost.into_iter().flatten().max().unwrap_or(0),
+        log_lost,
         log_lost_perhaps: noted.err(),
     };
     let mut doubt = look_for_doubt(&log, &streams, &gaps, &manifest, &saved);
@@ -770,7 +773,8 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
         return Err(incomplete(lost));
     }
 
-    let new = store::make(unfinished)?;
+    // Only then a change is taken back.
+    let new = store::make(unfinished, start.accept_missing_changes)?;
     if there.own > 0 {
         new.writer.read(|sql| read_model::copy(sql, data_dir))?;
         check(new.writer.read(|sql| read_model::difference(sql, data_dir))?)?;
@@ -790,7 +794,7 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
     let looked = look::look(&new.writer, &mut log, there, &streams, &gaps)?;
     if let Some((change, event_type)) = looked.perhaps {
         let what = format!("change {change} ({event_type}) is not in the saved tables (projections)");
-        doubt.note(format!("{what}, and one that is missing or cannot be read may have deleted it again"), false);
+        doubt.note(format!("{what}, and one that is missing or cannot be read may have undone it"), false);
     }
     // The older version has gone on without it. It can also be one that nobody ever got an
     // answer to, when the disk was full at several starts. So this refuses nothing.
@@ -801,7 +805,8 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
     if let Some((change, event_type)) = looked.missed {
         let what = format!("change {change} ({event_type}) is not in the saved tables (projections), although they say so");
         let without_them = look_for_doubt(&log, &streams, &gaps, &manifest, &Saved { whole_up_to: 0, ..saved });
-        let has_lost = looked.index_lacks_some.then(|| "its index does not name all changes that they have".to_owned());
+        let has_lost =
+            looked.index_lacks_some.then(|| "its index does not name all changes that they have, or may have".to_owned());
         let Some(also) = without_them.lost.into_iter().next().or(looked.unreadable).or(has_lost) else {
             let why = format!("{what}. Everything came from the log");
             return Ok(Filled::Again(Mistrust { why, is_lost: false }));
@@ -837,7 +842,7 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
             }
             other => other,
         })?;
-        if let Some(Gap { first, last, changes }) = left_out {
+        if let Some(LeftOut { first, last, changes }) = left_out {
             let why = "cannot be read, or do not fit without the missing ones, and were left out";
             doubt.lost.insert(0, format!("{changes} change(s) from {first} to {last} {why}"));
         }
@@ -994,6 +999,13 @@ struct There {
     own: u64,
 }
 
+/// The changes that did not come over, and how many they are.
+struct LeftOut {
+    first: u64,
+    last: u64,
+    changes: u64,
+}
+
 /// Bring the tables to the newest change. Returns what was left out, when the operator said
 /// that a change may be left out which cannot be read, or does not fit without another one.
 /// `some_are_lost`: it is certain that earlier ones are missing.
@@ -1003,11 +1015,11 @@ fn from_the_log(
     log: &mut Log,
     there: There,
     some_are_lost: bool,
-) -> Result<Option<Gap>> {
+) -> Result<Option<LeftOut>> {
     domain_modules::prepare(state, start.modules)?;
     let mut unknown = HashMap::<String, u64>::new();
     let (mut told, mut changes) = (std::time::Instant::now(), 0u64);
-    let (newest, mut left_out) = (log.newest(), None::<Gap>);
+    let (newest, mut left_out) = (log.newest(), None::<LeftOut>);
     let after = if start.modules.is_empty() { there.tables.min(there.own) } else { 0 };
     log.each_commit(after + 1..=u64::MAX, |seq, events| {
         let one = start.accept_missing_changes.then(|| state.begin_one()).transpose()?;
@@ -1027,8 +1039,8 @@ fn from_the_log(
             (Err(WabiError::Corrupt { location, detail }), Some(one)) => {
                 state.undo(one)?;
                 tracing::warn!("left out: {location}: {detail}");
-                let (first, changes) = left_out.map_or((seq, 0), |gap| (gap.first, gap.changes));
-                left_out = Some(Gap { first, last: seq, changes: changes + 1 });
+                let all = left_out.get_or_insert(LeftOut { first: seq, last: seq, changes: 0 });
+                (all.last, all.changes) = (seq, all.changes + 1);
             }
             (applied, _) => applied?,
         }
@@ -1046,6 +1058,14 @@ fn from_the_log(
     Ok(left_out)
 }
 
+/// Whether its events change the messages, the rooms or the lists of members, which the older
+/// version kept in a file of their own.
+fn is_own(event_type: &str) -> bool {
+    const OWN: [&dyn Projection; 3] =
+        [&messages::MessagesProjection, &channels::ChannelProjection, &channel_members::ChannelMembersProjection];
+    OWN.iter().any(|projection| projection.event_types().contains(&event_type))
+}
+
 /// `false`: nothing takes events of this type.
 fn apply(
     start: &Start,
@@ -1054,8 +1074,6 @@ fn apply(
     there: There,
     some_are_lost: bool,
 ) -> Result<bool> {
-    const OWN: [&dyn Projection; 3] =
-        [&messages::MessagesProjection, &channels::ChannelProjection, &channel_members::ChannelMembersProjection];
     let (in_tables, in_own) = (event.commit_seq <= there.tables, event.commit_seq <= there.own);
     // The rows of a module are made from its events at every new version of it.
     if let Some(module) = start.modules.iter().find(|module| module.event_types.contains(&&*event.event_type)) {
@@ -1073,8 +1091,7 @@ fn apply(
         }
         return Ok(true);
     }
-    let is_own = OWN.iter().any(|projection| projection.event_types().contains(&&*event.event_type));
-    if if is_own { !in_own } else { !in_tables } {
+    if if is_own(&event.event_type) { !in_own } else { !in_tables } {
         if some_are_lost {
             go_on_without(state, event)?;
         }

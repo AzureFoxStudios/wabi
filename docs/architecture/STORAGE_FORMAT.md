@@ -161,25 +161,29 @@ above all others, and both files were saved with that one, without everything fr
 A file that was copied while the server wrote to it can be new in one place and old in another.
 So the move reads the log once from its beginning and asks the tables (`import/look.rs`): does
 the message have this change or a later one, were the messages before it cleared, has the list
-of members this change or a later one, is the room or the account there, or deleted later, does
-the account have the last password? The rows of the other tables say nothing that could be
+of members this change or a later one, is the room or the account there, or is it gone when the
+last word about it was that it is deleted, does the account have the last password, does the
+last one who got the server own it? The rows of the other tables say nothing that could be
 asked. It takes about 40 µs for each change. A change that cannot be read is no doubt here:
-most folders have tables that are right. A missing room or account from before a change that
-is missing or cannot be read may have been deleted by it, so that is only said.
+most folders have tables that are right. When a room or an account does not fit, and a later
+change is missing or cannot be read, that one may be the reason, so it is only said. A server
+that somebody owned is never without an owner again, so an owner who is missing is always a
+fault.
 
 - All are there: the tables are used.
 - One is not, and the log is whole as far as anybody can see: everything comes from the log.
   The server says so at every start, and the old files stay. The log is not whole when the
-  tables have a change that the index does not name.
+  tables have a change that the index does not name, or when nobody can tell whether they have
+  it: most events leave nothing behind that could be asked.
 - One is not, and the log is not whole either: refused, see below. With the setting, the side
   with more messages is used as a whole.
 - The index does not name it, and it is not there either, although it has events: the version
   before went on without it. (Its next file of the index gets the number after the highest one
   there is. So when the newest file is lost, no number is missing.) The move goes on, names the
   first of them at every start, and everybody is signed out. It is not refused: changes that
-  failed at several starts one after the other, with a full disk, look the same. The last 32 in
-  one place are left out here, because they can be the ones of a power cut, unless a file of the
-  index is certainly missing there.
+  failed at several starts one after the other, with a full disk, look the same. The last ones
+  in one place are left out here, as many as a power cut can have stopped (see below), unless
+  the index has certainly lost something there.
 
 What is missing in the log matters only when it is newer than the saved tables. Then:
 
@@ -187,11 +191,17 @@ What is missing in the log matters only when it is newer than the saved tables. 
   one place. The move goes on, says what it found at every start, and the old files stay until
   somebody deletes them. An event that is cut off at the end of its file does not count:
   it was never confirmed to anybody.
+- It began a new file of the index at the first write after a start, and did so after the
+  events were written. So a file without any change in it is what a power cut leaves at that
+  moment, or a full disk, and every such file stands for 32 changes more.
 - More than that between two files of the index, before the first or after the last one, a
-  number missing in the names of its files, a damaged entry, a place that the disk cannot
-  read, or a log that begins later than it did: a part of it is gone. (Or so many changes
-  failed one after the other, while the disk was full for example. The two look the same.)
-  The move is refused.
+  number missing in the names of its files, a file without a change and no event beside it
+  although numbers are missing there, a damaged entry, a place that the disk cannot read, or a
+  log that begins later than it did: a part of it is gone. (Or so many changes failed one after
+  the other, while the disk was full for example. The two look the same.) The move is refused.
+- The index ends before the saved tables do, and there are events from after its end: they are
+  asked for in the tables like the others. No power cut explains them, because that version
+  saved its tables after the index.
 - An event that an entry names is missing or damaged: refused.
 - With `WABIDB_ACCEPT_MISSING_CHANGES=yes` the move goes on in these cases as well. A
   change that cannot be read, or does not fit without another one, is left out as a whole,
@@ -218,6 +228,9 @@ What is missing in the log matters only when it is newer than the saved tables. 
 `changes_after_the_saved_tables_are_missed_also_when_nothing_else_is`,
 `later_changes_do_without_the_lost_ones`, `the_account_of_the_owner_has_to_arrive`,
 `changes_do_not_go_missing_without_a_word`, `who_has_no_other_copy_gets_what_can_be_read`,
+`files_of_the_index_that_a_power_cut_left_empty_are_no_loss`,
+`what_came_after_the_end_of_the_index_is_asked_for_too`,
+`an_owner_who_came_back_with_a_code_is_no_fault`, `nothing_stays_of_a_change_that_is_left_out`,
 `nothing_makes_an_empty_server_of_an_older_folder`, `a_change_that_failed_is_no_reason_for_doubt`,
 `saved_tables_without_their_log_come_over_with_a_word`,
 `an_older_folder_without_a_change_is_not_taken_for_a_new_server`; in `wabi-server/tests`
@@ -225,11 +238,17 @@ What is missing in the log matters only when it is newer than the saved tables. 
 `auth_revocation_recovery_contract.rs::a_move_with_losses_signs_everybody_out_once`; and the
 part `index` of `scripts/update-rehearsal` with both programs.)
 
+The next change gets a number above every one that the old files know of: the last one in the
+index and in the tables, an event that the index does not name, `highest_commit_seq` of the
+manifest, the changes that the version before noted as lost, and the ones an operator had left
+out (test: `a_number_that_was_used_is_not_used_again`).
+
 The old files then go into `before-sqlite/`, with a note that says from which move they
 are. The server deletes them when it has run on ten different days since: a computer that
 is off most of the time gets as many chances to notice something as one that always runs,
 and a clock that is wrong for a day costs nothing. Before that it reads every page and
-every row of the database once more. It deletes only what it put there itself, and nothing
+every row of the database once more. It deletes only what it put there itself: a file whose
+name was taken already has the number of the move behind it. And it deletes nothing
 when the note is missing or belongs to another move, when something may have been missing,
 or when the database is damaged or has a row that cannot be read (tests:
 `only_the_files_this_database_was_made_from_are_deleted`,

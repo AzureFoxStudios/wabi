@@ -599,6 +599,23 @@ if (wanted.includes('index')) {
 	}
 	await throwAway(whole);
 
+	// A start that got no further than to an empty file of the index, because the power went.
+	const interrupted = 'after a start that was cut off';
+	await write(newest, texts[0]);
+	const empty = `${String(Number((await readdir(index(newest))).sort().at(-1).slice(0, 8)) + 1).padStart(8, '0')}.widx`;
+	await writeFile(`${index(newest)}/${empty}`, '');
+	await write(newest, texts[1]);
+	const cut = await copyHome(newest, join(root, 'index-cut'));
+	await rm(`${cut}/data/wabidb/projections`, { recursive: true });
+	for (let turn = 1; turn <= 2; turn++) {
+		const server = await start(newer, cut), { there, told } = await look_(server, owner(server));
+		expect(`${interrupted} everything is there, and nobody signs in again`, there === 'true,true,false,false', there);
+		expect(`${interrupted} it names the empty file`, told.includes(`there is no change in global/commit-index/${empty}`), told || 'nothing');
+		if (turn === 1) console.log(`    ${interrupted} the new version says: ${short(told)}`);
+		await stop(server);
+	}
+	await throwAway(cut);
+
 	// The newest file is lost, with more in it than a power cut can hide. The old version gives
 	// its number to the next one, so nothing is missing in the names.
 	const without = 'without the newest file, after the old version went on';
@@ -606,7 +623,7 @@ if (wanted.includes('index')) {
 	const evening = (await readdir(index(newest))).sort().at(-1);
 	await rm(`${index(newest)}/${evening}`);
 	await rm(`${newest}/data/wabidb/projections`, { recursive: true });
-	await write(newest, texts[0]);
+	await write(newest, texts[2]);
 	expect(`${without} no name is missing`, (await readdir(index(newest))).sort().at(-1) === evening, evening);
 	let signIn;
 	for (let turn = 1; turn <= 2; turn++) {
@@ -616,7 +633,7 @@ if (wanted.includes('index')) {
 		expect(`${without} everybody signs in again, once`, status === (signIn ? 200 : 401), `start ${turn} answers ${status}`);
 		signIn ??= (await person.signIn()).token;
 		const { there, told } = await look_(server, person);
-		expect(`${without} everything else is there`, there === 'true,false,false,false', there);
+		expect(`${without} everything else is there`, there === 'true,true,true,false', there);
 		expect(`${without} it names a change that is missing`, told.includes('but neither in its index nor in the saved tables'), told || 'nothing');
 		if (turn === 1) console.log(`    ${without} the new version says: ${short(told)}`);
 		await stop(server);
