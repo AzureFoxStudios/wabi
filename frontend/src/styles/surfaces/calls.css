@@ -195,8 +195,9 @@
 	left: 6px;
 	bottom: 6px;
 	display: inline-flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px;
+	gap: 0 4px;
 	max-width: calc(100% - 12px);
 	padding: 0 6px;
 	overflow: hidden;
@@ -205,13 +206,21 @@
 	background: color-mix(in srgb, var(--w-bg) 80%, transparent);
 	color: var(--w-text);
 	font: var(--w-t-caption);
-	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 .call-tile__label > svg {
 	flex: none;
 	width: 12px;
 	height: 12px;
+}
+.call-tile__label > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* Why the picture is not what it should be; on a small tile it stands under the name. */
+.call-tile__label > .call-tile__why {
+	color: var(--w-mute);
+	white-space: normal;
 }
 
 /* ---------- avatar stamps (§7.12) ---------- */

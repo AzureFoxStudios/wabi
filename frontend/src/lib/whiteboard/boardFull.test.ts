@@ -257,6 +257,18 @@ describe.each([['', false], [', on an older server', true]] as const)('what the 
 		expect(ann.now('boardRefused')).toBe(null);
 	});
 
+	test('because it is too much for now is saved later by itself', async () => {
+		const { all, ann, ben } = await annAndBen([10]);
+		all.refuses = 'too_much_written';
+		add(ann, 'one');
+		await all.pass(20_000);
+		expect(ann.now('boardRefused')).toBe('too_much_written');
+		all.refuses = '';
+		await all.pass(150_000);
+		for (const board of [all.board, ann.board(), ben.board()]) expect(ids(board)).toEqual(['old 0', 'one']);
+		expect([ann.asksBeforeClosing(), ann.now('boardRefused')]).toEqual([false, null]);
+	});
+
 	test('is no longer said once nothing of it is left', async () => {
 		const { all, ann, ben } = await annAndBen([10]);
 		ann.app.boardStore.updateElement('old 0', { x: 5 });
