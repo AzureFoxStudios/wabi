@@ -10,7 +10,7 @@ export function historyOf(page, box = '.messages') {
 	const rows = () => page.evaluate((box) => {
 		const found = document.querySelector(box);
 		const top = found.getBoundingClientRect().top;
-		return [...found.querySelectorAll('[data-message-id]')].map((row) => ({ id: row.dataset.messageId, top: row.getBoundingClientRect().top - top, words: row.innerText }));
+		return [...found.querySelectorAll('[data-message-id]')].map((row) => ({ id: row.dataset.messageId, top: row.getBoundingClientRect().top - top, bottom: row.getBoundingClientRect().bottom - top, words: row.innerText }));
 	}, box);
 	const inView = async () => {
 		const height = await page.evaluate((box) => document.querySelector(box).clientHeight, box);

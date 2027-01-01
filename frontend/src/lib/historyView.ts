@@ -73,6 +73,8 @@ function createHistoryView(options: HistoryViewOptions): HistoryView {
 				const above = rowsIn(container).findLast((row) => row.getBoundingClientRect().bottom <= edge);
 				if (above) seen.push({ id: idOf(above), top: above.getBoundingClientRect().top - edge });
 			}
+			// The very first row shows its name only until another comes in above it, and is less high then.
+			const first = rowsIn(container)[0]?.dataset.messageId;
 			// The browser's own anchoring would move the rows a second time.
 			container.style.overflowAnchor = 'none';
 			const put = () => {
@@ -80,7 +82,8 @@ function createHistoryView(options: HistoryViewOptions): HistoryView {
 				const now = new Map(rowsIn(container).map((row) => [idOf(row), row]));
 				// The first of them that is still there: the one above it may just have been removed.
 				// One that begins above the edge may change its height there, unseen, so it comes last.
-				const kept = seen.find((row) => row.top >= 0 && now.has(row.id)) ?? seen.find((row) => now.has(row.id));
+				const there = seen.filter((row) => now.has(row.id));
+				const kept = there.find((row) => row.top >= 0 && row.id !== first) ?? there.find((row) => row.top >= 0) ?? there[0];
 				if (!kept) return;
 				const moved = now.get(kept.id)!.getBoundingClientRect().top - edge - kept.top;
 				if (moved) container.scrollTop += moved;
