@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
-import { openWorkspace, skipOwnerSetup, WORKSPACES } from './smoke-shell.mjs';
+import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
 const MOST = 32;
@@ -55,7 +55,6 @@ const HERE = [410, 110, 160, 100];
 try {
 	const people = [await app.api.register('owner_fixture'), await app.api.register('member_fixture')];
 	const [ann, ben] = await Promise.all(people.map(async (person) => app.tab(await app.device({ deviceScaleFactor: 1 }), person)));
-	await skipOwnerSetup(ann);
 	for (const page of [ann, ben]) await openBoard(page);
 	const panel = await openLayers(ann);
 	const [vector, paint] = [panel.getByRole('button', { name: '+ Vector' }), panel.getByRole('button', { name: '+ Paint' })];
