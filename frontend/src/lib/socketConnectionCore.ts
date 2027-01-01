@@ -37,7 +37,7 @@ import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefus
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
-import { isLocalRow } from './historyWindow';
+import { isLocalRow, placePage } from './historyWindow';
 import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
@@ -52,6 +52,7 @@ import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
 	_acceptsSnapshot, _snapshotApplied, _acceptsNewMessage, _noteHistoryChange, _historyCleared, boundHistory
 } from './messagePagination';
+import { markNotOpened } from './roomsNotOpened';
 import { _forgetPins, _notePin, _pinsLoaded, _setPins, loadPins } from './channelPins';
 import { isRenderableMessage } from '$lib/displayEnhancements';
 import { mergeServerEmotes, removeServerEmote, clearServerEmotes, type ServerEmote } from './emoji-store';
@@ -118,21 +119,15 @@ function dedupeMessagesKeepOrder(items: Message[]): Message[] {
 	return out;
 }
 
-function mergeHistoryMessages(existing: Message[], incoming: Message[]): Message[] {
-	const merged = [...existing];
-	for (const message of incoming) {
-		const index = merged.findIndex((candidate) => isSameMessageRow(candidate, message));
-		if (index >= 0) merged[index] = mergeMessageRow(merged[index], message);
-		else merged.push(message);
-	}
-	merged.sort((left, right) => {
-		const time = (Number(left.timestamp) || 0) - (Number(right.timestamp) || 0);
-		if (time) return time;
-		const sequence = (Number((left as Message & { commitSeq?: number }).commitSeq) || 0) -
-			(Number((right as Message & { commitSeq?: number }).commitSeq) || 0);
-		return sequence;
+export function mergeHistoryMessages(existing: Message[], incoming: Message[], older = false): Message[] {
+	const held = [...existing], shared = new Set<number>();
+	const page = incoming.map((message) => {
+		const index = held.findIndex((candidate) => isSameMessageRow(candidate, message));
+		if (index < 0) return message;
+		shared.add(index);
+		return (held[index] = mergeMessageRow(held[index], message));
 	});
-	return dedupeMessagesKeepOrder(merged);
+	return dedupeMessagesKeepOrder(placePage(held, shared, page, older));
 }
 
 /** Collapse list items that would crash Svelte keyed {#each} blocks. */
@@ -952,14 +947,15 @@ export class SocketManager {
 			const token = getAuthToken(server);
 			if (!token) return;
 			const known = new Set(get(channels).map(channel => channel.id));
+			const again = () => {
+				if (retry) setTimeout(() => { if (request === channelListRequest && currentConnection()) refreshAccessibleChannels(reloadOpenRoom, false); }, 2000 + Math.random() * 3000);
+			};
 			void fetch(`${server}/api/channels`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
 				.then(async response => {
 					if (request !== channelListRequest || !currentConnection()) return;
 					if (!response.ok) {
 						// Everyone asks at about the same moment; behind one shared address the limit refuses some.
-						if (retry && (response.status === 429 || response.status >= 500)) {
-							setTimeout(() => { if (request === channelListRequest && currentConnection()) refreshAccessibleChannels(reloadOpenRoom, false); }, 2000 + Math.random() * 3000);
-						}
+						if (response.status === 429 || response.status >= 500) again();
 						return;
 					}
 					const data = await response.json();
@@ -984,7 +980,7 @@ export class SocketManager {
 						currentChannel.set(next); persistLastChannel(next);
 						if (next) joinChannel(next);
 					} else if (active && reloadOpenRoom) joinChannel(active);
-				}).catch(() => {});
+				}).catch(again);
 		};
 		// Someone made a room this person may see. Only the list changes.
 		// Spread over a short moment, and one request for several new rooms.
@@ -1245,6 +1241,12 @@ export class SocketManager {
 			_setPins(channelId, []);
 		});
 
+		// Also for a conversation that nobody has open here: what this device knew of it no longer holds.
+		on('e2ee-room-updated', (payload: { channelId?: string; enabled?: boolean }) => {
+			const id = payload?.enabled && payload.channelId;
+			if (id) void import('./dm/dmE2eeState').then(({ encryptionIsOn }) => encryptionIsOn(id)).catch(() => {});
+		});
+
 		on('channel-updated', (payload: any) => {
 			const id = payload?.channelId || payload?.id;
 			if (!id) return;
@@ -1318,6 +1320,8 @@ export class SocketManager {
 
 		// The toast comes from SURFACED_SOCKET_ERRORS; this undoes the refused batch on screen.
 		on('reorder-channels-error', () => rejectPendingReorder());
+
+		on('join-error', (payload: { channelId?: string }) => { if (payload?.channelId) markNotOpened(payload.channelId); });
 
 		on('edit-error', (payload: { messageId?: string; code?: string; error?: string }) => {
 			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);

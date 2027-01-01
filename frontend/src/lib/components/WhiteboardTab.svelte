@@ -16,6 +16,7 @@
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { profileOsReducedMotion } from '$lib/profileAppearance';
 	import { commitUnsentLayers, paintHeld } from '$lib/whiteboard/rasterLayers';
+	import { limitRefusalText } from '$lib/limitRefusal';
 	import { composerPostingBlocked } from './chat/composerPrivacy';
 	import { boardRoleAllowsDrawing } from '$lib/whiteboard/boardRoleAccess';
 	import { recognizeStrokes } from '$lib/whiteboard/mathRecognition';
@@ -114,7 +115,7 @@
 		READ_ONLY: 'look_only', ANNOUNCEMENT_STAFF_ONLY: 'staff', ENCRYPTED_CONVERSATION: 'encrypted'
 	};
 	const FOR_GOOD = ['READ_ONLY', 'ANNOUNCEMENT_STAFF_ONLY'];
-	$: why = (code: string) => $_(`wb.why_${WHY[code] ?? 'failed'}`);
+	$: why = (code: string) => limitRefusalText({ code }) ?? $_(`wb.why_${WHY[code] ?? 'failed'}`);
 
 	$: desktopRequired = $boardSyncError === 'DESKTOP_REQUIRED';
 	$: roleCanDraw = boardRoleAllowsDrawing($policy, $currentUser)

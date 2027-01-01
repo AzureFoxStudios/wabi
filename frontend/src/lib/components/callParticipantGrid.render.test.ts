@@ -1,14 +1,18 @@
 /** Somebody in the call whose media is not there is told apart from somebody who is just quiet. */
 import { expect, mock, test } from 'bun:test';
-import { readable } from 'svelte/store';
+import { readable, writable } from 'svelte/store';
 import { registerSvelteServerPlugin } from '../../../test/svelteServerPlugin';
 
 registerSvelteServerPlugin();
 // The whole call engine, for one flag.
 mock.module('$lib/calling', () => ({ isMuted: readable(false) }));
+const troubles = writable(new Map<string, string>()), overServer = writable(new Map<string, MediaStream>());
+const state = { ...await import('$lib/callingVideoState') };
+mock.module('$lib/callingVideoState', () => ({ ...state, selectedPictureTrouble: troubles, selectedRemoteVideo: overServer }));
 (await import('$lib/i18n')).initI18n();
 const { render } = await import('svelte/server');
 const { default: Grid } = await import('./CallParticipantGrid.svelte');
+const { activeGroupCall } = await import('$lib/callingStateStores');
 
 const stream = {} as MediaStream;
 const tile = (id: string, extra: object = {}) => ({ id: `avatar:${id}`, participantId: id, label: id, kind: 'avatar', stream, isLocal: false, isMuted: false, ...extra });
@@ -30,3 +34,40 @@ for (const [name, template, heroes] of [['the room', 'floating-bubbles', []], ['
 		expect(count(stage([tile('theo'), tile('nora', { stream: null, listed: true })], template, [...heroes]))).toBe(0);
 	});
 }
+
+test('a picture that a weak line made small, still or took away says so, one\'s own too', () => {
+	const people = [
+		tile('user-2', { id: 'video:user-2', kind: 'video' }), tile('3', { id: 'video:3', kind: 'video' }),
+		tile('user-4'), tile('user-5', { id: 'share:user-5', kind: 'screen' }), tile('local', { id: 'video:local', kind: 'video', isLocal: true })
+	];
+	expect(stage(people, 'grid')).not.toContain('Weak connection');
+	troubles.set(new Map([['user-2:camera', 'still'], ['user-3:camera', 'gone'], ['user-4:camera', 'off'], ['user-5:screen', 'small'], ['own:camera', 'small']]));
+	const html = stage(people, 'grid').split('<article').slice(1);
+	troubles.set(new Map());
+	const [two, three, four, screen, own] = html;
+	expect(two).toContain('Weak connection: still picture');
+	expect(two).not.toMatch(/<video[^>]* hidden/);
+	expect(three).toContain('No picture is coming');
+	expect(three).toMatch(/<video[^>]* hidden/); // not the last picture
+	expect(three).toContain('class="stamp');
+	expect(four).toContain('Weak connection: no picture');
+	expect(screen).toContain('Weak connection<');
+	expect(own).toContain('Weak connection<');
+});
+
+test('in a group: a camera that comes straight from the other computer stays, however weak the way through the server is', () => {
+	const bob = [tile('user-2', { id: 'video:user-2', kind: 'video' })];
+	const good = (html: string) => /<video(?![^>]* hidden)/.test(html) && !html.includes('class="stamp') && !html.includes('class="away');
+	activeGroupCall.set({ id: 'team', name: 'Team' });
+	for (const trouble of ['small', 'still', 'off', 'gone']) {
+		troubles.set(new Map([['user-2:camera', trouble]]));
+		overServer.set(new Map([['user-2:camera', {} as MediaStream]]));
+		expect(good(stage(bob, 'grid'))).toBe(true);
+		overServer.set(new Map([['user-2:camera', stream]])); // the one on the screen is the one over the server
+		expect(good(stage(bob, 'grid'))).toBe(false);
+	}
+	overServer.set(new Map());
+	activeGroupCall.set(null); // two people have one way, and what is said is about that one
+	expect(good(stage(bob, 'grid'))).toBe(false);
+	troubles.set(new Map());
+});

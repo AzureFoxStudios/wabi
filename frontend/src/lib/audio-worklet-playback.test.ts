@@ -20,6 +20,7 @@ function processor() {
 	return {
 		messages,
 		push: (pcm: Float32Array) => instance.port.onmessage?.({ data: { pcm } }),
+		tell: (data: object) => instance.port.onmessage?.({ data }),
 		render: (frames: number) => {
 			const output = new Float32Array(frames).fill(99);
 			instance.process([], [[output]]);
@@ -179,6 +180,21 @@ describe('actual relay playback processor', () => {
 		p.push(new Float32Array(9600));
 		p.render(4800);
 		expect(last()).toMatchObject({ gaps: 1, cutSamples: 0 });
+	});
+
+	test.each([['a thin voice', 120, 0], ['the usual one', 40, ms(500)]])('%s from a line with a second of nothing now and then', (_name, pieceMs, cut) => {
+		const p = processor(), output = new Float32Array(QUANTUM), piece = ms(pieceMs), waiting: Float32Array[] = [];
+		p.tell({ type: 'pieces', ms: pieceMs });
+		let made = 0;
+		for (let now = 0; now < 60 * RATE; now += QUANTUM) {
+			for (; made + piece <= now; made += piece) waiting.push(new Float32Array(piece).fill((made / RATE) % 3 < 2 ? 0.5 : 0));
+			// It comes back after a second with all that was said meanwhile.
+			if ((now / RATE) % 10 < 9) for (const pcm of waiting.splice(0)) p.push(pcm);
+			p.play(output);
+		}
+		const { cutSamples, buffered } = p.messages.at(-1);
+		if (cut) expect(cutSamples).toBeGreaterThan(cut); else expect(cutSamples).toBe(0);
+		expect(buffered).toBeLessThanOrEqual(ms(480 + 360 + 120)); // it caught up in the pauses
 	});
 
 	test('after a stall it skips ahead to the reserve and keeps the latest audio', () => {

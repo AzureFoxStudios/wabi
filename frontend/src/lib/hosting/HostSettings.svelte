@@ -1,0 +1,160 @@
+<!--
+	Everything about the place on this computer that somebody who only wants to talk never needs:
+	stopping it, other ways in, copies, where the data lies.
+-->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+	import { clearAuthToken, getAuthToken } from '$lib/authSession';
+	import BaseModal from '$lib/components/BaseModal.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import { restoreHostedSnapshot } from '$lib/desktopHostFlow';
+	import { hostCommand, readStoredSignIn } from '$lib/desktopHosting';
+	import { makeInvitation } from '$lib/hostInvites';
+	import { _, currentLocale } from '$lib/i18n';
+	import InviteCode from './InviteCode.svelte';
+	import OwnerSignIn from './OwnerSignIn.svelte';
+	import { PlainProblem, type Problem } from './plainProblem';
+	import { hostState, type HostStatus } from './status';
+	import Trouble from './Trouble.svelte';
+
+	let { host = $bindable(), busy, problem, run, enter, invite, openWifi, signIn }: {
+		host: HostStatus; busy: boolean; problem: Problem | null;
+		run: (action: () => Promise<void>) => Promise<void>;
+		enter: () => void; invite: () => void; openWifi: () => void;
+		signIn: (name: string, password: string) => Promise<void>;
+	} = $props();
+
+	let doing = $state('');
+	let message = $state('');
+	let asked = $state<'stop' | 'restart' | 'local' | 'backup' | 'restore' | null>(null);
+	let snapshot = $state('');
+	let guestAddress = $state('');
+	let hours = $state(24);
+	let made = $state<{ link: string; until: number } | null>(null);
+	let tooOld = $state(false);
+	let fold = $state<'' | 'owner' | 'outside' | 'details'>('');
+	let looked = $state(0);
+	/** The server said that this sign-in is not the owner's, or too old. */
+	let refused = $state(false);
+
+	const life = $derived(hostState(host));
+	const ready = $derived(host.ready && host.setupRequired === false);
+	const ownerToken = $derived.by(() => { void looked; return host.localUrl ? getAuthToken(host.localUrl) : null; });
+	const open = (which: typeof fold) => { fold = fold === which ? '' : which; };
+
+	// Once, at the opening: read again after a restore, it would bring back the sign-in the restore has just ended.
+	onMount(() => { if (host.localUrl) void readStoredSignIn(host.localUrl).then(() => looked++); });
+	$effect(() => {
+		if (!made) return;
+		const timer = setTimeout(() => { made = null; tooOld = true; }, made.until - Date.now());
+		return () => clearTimeout(timer);
+	});
+	async function work(what: string, action: () => Promise<void>) {
+		doing = what;
+		message = '';
+		await run(action);
+		doing = '';
+		looked++;
+	}
+	const makeLink = () => work('host_page.busy_creating_invite', async () => {
+		const server = guestAddress.trim();
+		makeInvitation(server, 'a'.repeat(64)); // is this an address a friend can use at all?
+		if (server.startsWith('http:') && host.sharing !== 'lan') throw new PlainProblem('host_page.err_enable_lan_addr');
+		const here = host.localUrl ?? '';
+		await readStoredSignIn(here);
+		await ensureFreshAccessToken(here).catch(() => false);
+		const token = getAuthToken(here);
+		if (!token) { fold = 'owner'; throw new PlainProblem('host_page.owner_text'); }
+		made = null;
+		tooOld = false;
+		const invitation = await hostCommand<{ token: string; expiresAt: number }>('host_invite', { token, expiresInHours: Number(hours) }).catch((cause: unknown) => {
+			if (!String(cause).includes('Owner access required')) throw cause;
+			refused = true;
+			fold = 'owner';
+			throw new PlainProblem('host_page.problem_not_owner');
+		});
+		made = { link: makeInvitation(server, invitation.token), until: invitation.expiresAt * 1000 };
+	});
+	async function confirmed() {
+		const action = asked;
+		asked = null;
+		await work('host_page.busy_updating', async () => {
+			if (action === 'backup') host = await hostCommand<HostStatus>('host_backup', { confirm: true });
+			else if (action === 'restore') { host = await restoreHostedSnapshot(hostCommand, snapshot, host.localUrl, clearAuthToken); made = null; fold = 'owner'; }
+			else if (action === 'local') { host = await hostCommand<HostStatus>('host_sharing', { lan: false, confirm: true }); made = null; }
+			else if (action === 'stop') host = await hostCommand<HostStatus>('host_stop');
+			else host = await hostCommand<HostStatus>('host_restart');
+			if (host.error) throw new Error(host.error);
+			message = action === 'backup' ? 'host_page.msg_snapshot_saved' : action === 'restore' ? 'host_page.msg_snapshot_restored' : '';
+		});
+	}
+</script>
+
+{#snippet disclosure(which: typeof fold, label: string)}
+	<button type="button" class="w-disclosure" aria-expanded={fold === which} aria-controls={fold === which ? `fold-${which}` : undefined} onclick={() => open(which)}><Icon name="chevRight" size={16} />{label}</button>
+{/snippet}
+
+<header><h1 tabindex="-1">{$_('host_page.settings_title')}</h1><p>{host.communityName || $_('host_page.community_on_computer')}</p></header>
+<Trouble {problem} />
+{#if message}<div class="w-notice w-notice--info" role="status"><Icon name="info" /><p class="w-notice__text">{$_(message)}</p></div>{/if}
+{#if doing}<p class="community-busy" role="status"><span class="w-loadline" aria-hidden="true"></span>{$_(doing)}…</p>{/if}
+
+<section class="community-section" aria-labelledby="computer-title"><h2 id="computer-title">{$_('host_page.host_on_computer')}</h2>
+	<p>{$_(life === 'failed' ? 'host_page.state_failed' : life === 'starting' ? 'host_page.state_starting' : life === 'stopped' ? 'host_page.state_closed' : host.sharing === 'lan' ? 'host_page.lan_enabled_desc' : 'host_page.local_only_desc')}</p>
+	<div class="row actions">
+		<button class="w-btn w-btn--primary" disabled={busy} onclick={enter}>{$_('host_page.go_in')}</button>
+		<button class="w-btn" disabled={busy || !host.running} onclick={() => (asked = 'stop')}>{$_('host_page.stop')}</button>
+		<button class="w-btn" disabled={busy || !host.running} onclick={() => (asked = 'restart')}>{$_('host_page.restart')}</button>
+		<button class="w-btn" disabled={busy} onclick={() => work('host_page.busy_quitting', async () => { await hostCommand('host_quit'); })}>{$_('host_page.quit_app')}</button>
+	</div>
+	<p class="small">{$_('host_page.close_window')} {$_('host_page.sleep_note')} {$_('host_page.quit_note')}</p>
+</section>
+
+<section class="community-section" aria-labelledby="sharing-title"><h2 id="sharing-title">{$_('host_page.access_title')}</h2>
+	{#if !ready}<p>{$_('host_page.settings_need_start')}</p>
+	{:else}
+		<div class="row actions">
+			<button class="w-btn" disabled={busy} onclick={invite}>{$_('host_page.invite_friend')}</button>
+			<button class="w-btn" disabled={busy} onclick={() => host.sharing === 'lan' ? (asked = 'local') : openWifi()}>{host.sharing === 'lan' ? $_('host_page.turn_off_lan') : $_('host_page.enable_lan')}</button>
+		</div>
+		<p class="small">{$_('host_page.lan_warning')}</p>
+		<form onsubmit={(event) => { event.preventDefault(); void makeLink(); }}>
+			<label class="w-label" for="share-address">{$_('host_page.guest_address')}</label><input class="w-field" id="share-address" type="url" bind:value={guestAddress} disabled={busy} required placeholder="https://" autocomplete="off" />
+			<p class="small">{$_('host_page.guest_hint')}</p>
+			<label class="w-label" for="expiry">{$_('host_page.expiry_label')}</label><select class="w-field" id="expiry" bind:value={hours} disabled={busy}><option value={1}>{$_('host_page.expires_1h')}</option><option value={24}>{$_('host_page.expires_24h')}</option><option value={168}>{$_('host_page.expires_7d')}</option></select>
+			<div class="actions"><button class="w-btn" disabled={busy}>{$_('host_page.create_one_use')}</button></div>
+		</form>
+		{#if tooOld}<p role="status">{$_('host_page.code_too_old')}</p>{/if}
+		{#if made}<InviteCode link={made.link} /><p class="small">{$_('host_page.code_until', { values: { time: new Date(made.until).toLocaleString($currentLocale ?? undefined) } })}</p>{/if}
+		{#if !ownerToken || refused}
+			{@render disclosure('owner', $_('host_page.signin_summary'))}
+			{#if fold === 'owner'}<div class="w-disclosure__body" id="fold-owner"><OwnerSignIn disabled={busy} onsubmit={async (name, password) => { await run(async () => { await signIn(name, password); refused = false; }); looked++; }} /></div>{/if}
+		{/if}
+	{/if}
+	{@render disclosure('outside', $_('host_page.connect_title'))}
+	{#if fold === 'outside'}<div class="w-disclosure__body" id="fold-outside"><p>{$_('host_page.connect_1')}</p><p>{$_('host_page.connect_2')}</p><p>{$_('host_page.connect_3')}</p></div>{/if}
+</section>
+
+<section class="community-section" aria-labelledby="data-title"><h2 id="data-title">{$_('host_page.data_title')}</h2><p>{$_('host_page.data_accounts')}</p><code>{host.dataDirectory}</code>
+	<div class="row actions">
+		<button class="w-btn" disabled={busy} onclick={() => work('host_page.busy_opening_folder', async () => { await hostCommand('host_open_folder'); })}>{$_('host_page.open_folder')}</button>
+		<button class="w-btn" disabled={busy} onclick={() => (asked = 'backup')}>{$_('host_page.backup')}</button>
+	</div>
+	<p class="small">{$_('host_page.backup_note')} {$_('host_page.recovery_1')} <strong>{$_('host_page.stop')}</strong>{$_('host_page.recovery_2')} <strong>{$_('host_page.recovery_3')}</strong> {$_('host_page.recovery_4')} <code>host.json</code>, <code>data</code> {$_('host_page.and')} <code>backups</code>. {$_('host_page.snapshot_note')}</p>
+	{#if host.backupIds.length}
+		<label class="w-label" for="snapshot">{$_('host_page.saved_snapshots')}</label><select class="w-field" id="snapshot" bind:value={snapshot}><option value="">{$_('host_page.choose_snapshot')}</option>{#each host.backupIds as id (id)}<option value={id}>{id}</option>{/each}</select>
+		<div class="actions"><button class="w-btn" disabled={busy || !snapshot} onclick={() => (asked = 'restore')}>{$_('host_page.restore_snapshot')}</button></div><p class="small">{$_('host_page.restore_note')}</p>
+	{/if}
+	{@render disclosure('details', $_('host_page.connection_details'))}
+	{#if fold === 'details'}<div class="w-disclosure__body" id="fold-details"><p>{$_('host_page.address_here')} <code>{host.localUrl || $_('host_page.assigned_when_started')}</code></p><p>{$_('host_page.server_identity')} <code>{host.serverId || $_('host_page.created_first_start')}</code></p><p>{$_('host_page.logs')} <code>{host.logDirectory}</code></p><p>{$_('host_page.build')} <code>{host.buildRevision}</code>{host.testBuild ? ` · ${$_('host_page.isolated_test')}` : ''}</p></div>{/if}
+</section>
+
+{#if asked}
+	<BaseModal isOpen onClose={() => (asked = null)} showCloseButton={false} title={asked === 'restore' ? $_('host_page.modal_restore') : $_('host_page.modal_pause')}>
+		<div class="confirmation">
+			<p>{asked === 'restore' ? $_('host_page.confirm_restore') : asked === 'backup' ? $_('host_page.confirm_backup') : asked === 'stop' ? $_('host_page.confirm_stop') : $_('host_page.confirm_restart')}</p>
+			<div class="row actions"><button class="w-btn w-btn--primary" onclick={confirmed}>{$_('host_page.continue')}</button><button class="w-btn" onclick={() => (asked = null)}>{$_('host_page.cancel')}</button></div>
+		</div>
+	</BaseModal>
+{/if}
