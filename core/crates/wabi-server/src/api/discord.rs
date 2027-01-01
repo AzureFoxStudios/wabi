@@ -675,14 +675,11 @@ async fn places(auth: AuthUser, State(state): State<Arc<AppState>>, Json(mut bod
 }
 
 /// Forget this person's own link, and nobody else's. Works without a Discord application too, and never
-/// has to wait: whoever wants out gets out. With nothing to forget, nothing is written.
+/// has to wait: whoever wants out gets out.
 async fn unlink(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
     let uid = account(&state, &auth).await?;
     state.discord_pending.lock().await.flows.retain(|_, flow| flow.owner != uid);
-    let uid = uid.to_string();
-    if state.discord_links.get().map_err(file_trouble)?.links.contains_key(&uid) {
-        state.discord_links.update(|links| links.links.remove(&uid)).map_err(file_trouble)?;
-    }
+    state.discord_links.update(|links| links.links.remove(&uid.to_string())).map_err(file_trouble)?;
     Ok(Json(answer(None)))
 }
 
