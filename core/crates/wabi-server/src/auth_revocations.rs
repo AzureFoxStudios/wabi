@@ -170,7 +170,7 @@ pub(crate) async fn apply_restore_sign_out(
         None => {}
     }
     tracing::warn!(
-        "[auth] {} found in {data_dir}: every account was signed out after a restore or sign-in key rotation; sign-ins made before {} no longer count",
+        "[auth] {} found in {data_dir}: every account was signed out after a restore, a sign-in key rotation, or a move of older data with changes missing; sign-ins made before {} no longer count",
         crate::instance_archive::RESTORE_SIGN_OUT_MARKER,
         crate::instance_archive::readable_time(report.floor)
     );

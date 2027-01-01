@@ -2,6 +2,7 @@
 //! channels and channel members, as they were after one change. Keys and values
 //! are hex. The file can be large, so it is read row by row.
 
+use super::log;
 use crate::error::{Result, WabiError};
 use serde::de::{DeserializeSeed, Deserializer, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::collections::BTreeMap;
@@ -40,7 +41,7 @@ fn read(path: &Path, rows: Option<Each<'_>>) -> Result<Option<Header>> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(log::cannot_read(path, error)),
     };
     let mut json = serde_json::Deserializer::from_reader(BufReader::with_capacity(1 << 18, file));
     let mut state = State { rows, failed: None };
@@ -48,7 +49,7 @@ fn read(path: &Path, rows: Option<Each<'_>>) -> Result<Option<Header>> {
     match (read, state.failed) {
         (_, Some(error)) => Err(error),
         (Ok(header), None) => Ok(Some(header)),
-        (Err(error), None) if error.is_io() => Err(std::io::Error::from(error).into()),
+        (Err(error), None) if error.is_io() => Err(log::cannot_read(path, error.into())),
         (Err(error), None) => Err(WabiError::Corrupt {
             location: path.display().to_string(),
             detail: format!("it cannot be read: {error}"),

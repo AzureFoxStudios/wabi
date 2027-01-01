@@ -7345,7 +7345,7 @@
     "problem_rooms": "Cada canal necesita un nombre, y puede haber 12 como mucho.",
     "problem_not_owner": "Esa no es la cuenta del propietario, o la sesión ha caducado. Inicia sesión como propietario.",
     "servers_alone_text": "La guía para Docker y Linux se abre en tu navegador. Está en inglés.",
-    "problem_start": "No ha arrancado. No se ha perdido nada. Vuelve a intentarlo y, si no sirve, reinicia el ordenador.",
+    "problem_start": "No ha arrancado. Todo sigue como estaba. Vuelve a intentarlo y, si no sirve, reinicia el ordenador.",
     "code_until": "Para una sola persona, hasta el {time}.",
     "qr_alt_address": "Código QR con la dirección nueva",
     "go_in": "Abrir",

@@ -7,9 +7,13 @@ use crate::store::{at_rest, schema::MAX_COMMIT_SEQ, sql_error};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 
-/// The layout and the content the last version with a log wrote. A file with
-/// other numbers holds the same rows in another form.
-pub(super) const LAYOUT: (i64, i64) = (3, 6);
+/// The layout of the last versions with a log, since 12 November 2026.
+pub(super) const LAYOUT: i64 = 3;
+/// How those versions filled it. The ones before the last one kept every version of a message
+/// that was edited, and what a deleted one had said
+/// (`MessagesProjection::erase_what_was_replaced`). Everything else is the same. A file with
+/// another number holds something else, and its rows come from the log.
+pub(super) const GENERATIONS: std::ops::RangeInclusive<i64> = 4..=6;
 
 /// The tables, with all their columns.
 pub(super) const TABLES: [(&str, &[&str]); 5] = [
@@ -24,8 +28,12 @@ pub(super) const TABLES: [(&str, &[&str]); 5] = [
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Found {
     Nothing,
-    /// Whole, and it holds every change up to this one.
-    Usable { newest: u64 },
+    /// Whole, and it says that it holds every change up to this one.
+    Usable {
+        newest: u64,
+        /// It also has what was edited out or deleted.
+        keeps_replaced: bool,
+    },
     /// Not to be used, with the reason. It says that it holds the changes up to
     /// this one; 0 when it does not even say that.
     Unusable { newest: u64, why: String },
@@ -58,13 +66,15 @@ pub(super) fn look(data_dir: &Path) -> Result<Found> {
             Ok((row.get(0)?, row.get(1)?))
         })
         .optional();
-    match layout {
-        Ok(Some(LAYOUT)) => {}
-        Ok(other) => return unusable(newest, format!("its layout is {other:?}, not {LAYOUT:?}")),
+    let generation = match layout {
+        Ok(Some((LAYOUT, generation))) if GENERATIONS.contains(&generation) => generation,
+        Ok(other) => return unusable(newest, format!("its layout is {other:?}, not {LAYOUT} with {GENERATIONS:?}")),
         Err(error) => return unusable(newest, error.to_string()),
-    }
-    match sql.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)) {
-        Ok(found) if found == "ok" => Ok(Found::Usable { newest }),
+    };
+    // It compares the rows with the indexes too, which shows most files that were copied
+    // while the server wrote to them.
+    match sql.query_row("PRAGMA integrity_check(1)", [], |row| row.get::<_, String>(0)) {
+        Ok(found) if found == "ok" => Ok(Found::Usable { newest, keeps_replaced: generation < *GENERATIONS.end() }),
         Ok(found) => unusable(newest, found),
         Err(error) => unusable(newest, error.to_string()),
     }
