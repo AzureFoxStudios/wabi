@@ -22,8 +22,8 @@ test('an event is heard over every connection that comes, and never over one tha
 	expect(heard).toEqual([1, 2]);
 });
 
-test('the channel header hears of a new lifetime or privacy rule also after a reconnect', () => {
+test('the channel header hears of a new privacy rule also after a reconnect. A new lifetime comes with the row of its room', () => {
 	const header = readFileSync(new URL('components/chat/ChatHeader.svelte', import.meta.url), 'utf8');
-	for (const event of ['channel-updated', 'privacy-policy-updated']) expect(header).toContain(`onServerEvent('${event}'`);
+	for (const part of ["onServerEvent('privacy-policy-updated'", 'roomRetention(channel)']) expect(header).toContain(part);
 	expect(header).not.toMatch(/\?\.on\('/);
 });

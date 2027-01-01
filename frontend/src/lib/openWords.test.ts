@@ -168,9 +168,11 @@ test('it went out open, no answer came, and the chat gets encrypted: it never go
 	const line = await knowsReadable();
 	await sendMessage(DM, 'hello');
 	says[DM] = 'silent';
+	expect(wayOf(DM, 'hello')).toBe('go');
 	line.receive('e2ee-room-updated', { channelId: DM, enabled: true });
-	await moment();
+	// From this moment on, whatever else of the app still has to be loaded for it.
 	expect(wayOf(DM, 'hello')).toBe('ask');
+	await moment();
 	await lose();
 	const next = await back();
 	await moment(20);
