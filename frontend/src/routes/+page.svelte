@@ -361,7 +361,6 @@
 				// The app before anybody has picked a server: the sign-in page asks for one. A sign-in and
 				// drafts kept from before stay as they are.
 				loggedIn = false;
-				syncFollowNotificationPoller(false);
 			} else if (hasLoggedInBefore && !browserRemembersSignIn()) {
 				// Returning user but offline — enter reconnect mode.
 				// Don't show login. Stay in boot shell with retry.
