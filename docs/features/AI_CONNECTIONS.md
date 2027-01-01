@@ -342,7 +342,11 @@ The member's AIs, their own and the shared ones they signed in to, then have the
     The list holds 250 chats at most and says how many more there are. Of one chat 600 messages or 400 KB are held.
     Whoever runs the server could read along while it is open, and the page says so.
   - Only you get them. No AI does, not yours either: `list_coding_sessions` is another list, and no order can name one of these chats.
-  - What an AI is still writing is not passed on. A message comes when it is finished.
+  - An answer shows while it is being written, in the chat that is open, and a line says what the chat does: thinks, writes, runs a
+    command, works on files, looks something up, uses a tool. Never which command or file. Only the new piece goes over the line, a page asks one thing
+    at a time, and the finished message takes the place of the growing one. What is not finished is in memory only, like the rest.
+    T3 Code hands answers out in whole paragraphs. Somebody who set it there to show an answer when it is done gets it that way here too.
+    It needs the newest program on the computer; with an older one a message comes when it is finished.
   - Words from a chat are shown as plain text: no pictures, no links of theirs.
   - The list sends only what changed, about every eight seconds while somebody looks.
 - **Writing into a chat from there** is a choice of its own. After the projects that may show, the program asks which of them you

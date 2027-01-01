@@ -16,6 +16,9 @@ const GRACE = 120_000; // A linked machine that is silent this long is named, an
 const READING = 6000; // For all texts of one call together: orders must not wait for a chat.
 const REST = 30_000;
 const LATER = Symbol('later');
+/** What a chat does right now, in one word. Never what it does it with: a command can hold a secret. */
+const NOW = { assistant_message: 'writing', command_execution: 'command', file_change: 'files', file_search: 'search', web_search: 'search', dynamic_tool: 'tool', subagent: 'tool' };
+const size = (text) => [...text].length; // As Wabi counts.
 
 export const RUNNING = new Set(['preparing', 'queued', 'starting', 'running']);
 /** T3 Code hands out a message while it is still being written, and marks it. */
@@ -86,13 +89,17 @@ export class Reader {
 	constructor({ shown, t3, log, SignedOut }) {
 		Object.assign(this, { shown, t3, log, SignedOut, show: null });
 		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.turns = new Map(); this.part = 1; this.carried = 0; this.skip = false; this.unsure();
+		// Of the open chats: the answer that is being written, what Wabi has of it, and what it gets with this call.
+		this.now = new Map(); this.gave = new Map(); this.giving = new Map(); this.grows = false;
 	}
 	/** Nobody knows what arrived: the next names are a whole list again. */
 	unsure() { this.base = null; this.sent = new Map(); this.sentAway = null; this.partly = false; }
 	/** Wabi did not take it: nobody looks, as far as is known, until it says so again. */
 	refused() { this.unsure(); this.wanted = null; this.answered.clear(); }
 	/** The call broke off. The next one goes without chats, so that orders and answers get through, and then with less of them. */
-	lost() { this.unsure(); if (this.carried > LEAST) { this.skip = true; this.part = Math.max(LEAST / ROOM, this.part / 4); } }
+	lost() { this.unsure(); this.gave.clear(); if (this.carried > LEAST) { this.skip = true; this.part = Math.max(LEAST / ROOM, this.part / 4); } }
+	/** Words are being written in a chat that somebody reads. */
+	get grown() { return [...this.now.values()].some(({ position }) => position !== null); }
 	get active() { return Date.now() >= this.restUntil && (!!this.wanted?.looking || !!this.wanted?.open.length); }
 	/** Somebody looks at an empty page. */
 	get due() { return this.active && !this.blind && !!this.show && (!this.base || this.partly || this.wanted.open.some((open) => !this.answered.has(open.key) || (open.before !== null && !open.trouble))); }
@@ -172,7 +179,7 @@ export class Reader {
 		const turn = ({ key }) => this.turns.get(key) ?? 0;
 		for (const open of this.wanted.open.slice(0, 3).sort((a, b) => turn(a) - turn(b))) {
 			const row = this.rows.get(open.key);
-			if (!row) continue; // Not on the list: not read, whoever asks.
+			if (!row) { this.now.delete(open.key); continue; } // Not on the list: not read, whoever asks.
 			const machine = row.thread.env ?? 'here', left = until - Date.now();
 			let page;
 			try {
@@ -187,6 +194,7 @@ export class Reader {
 				const rests = this.rests.get(machine) > Date.now();
 				if (!error.refused && !rests && left < READING * 0.75) continue; // The others took the time, that says nothing about this one.
 				if (!error.refused && !rests) this.rests.set(machine, Date.now() + REST);
+				this.now.delete(open.key);
 				const trouble = error.refused ? 'refused' : 'no_answer'; // The app has the words.
 				page = trouble === open.trouble && open.before === null ? null : { key: open.key, messages: [], before: open.before, earlier: null, question: open.question, trouble };
 			}
@@ -202,15 +210,16 @@ export class Reader {
 	async page(open, { threadId, env, projectId }, room, alone) {
 		const place = { threadId, ...(env ? { environmentId: env } : {}) };
 		const forward = open.before === null && open.after !== null;
-		let from = open.after, messages = [], thread, earlier = null;
+		let from = open.after, messages = [], thread, earlier = null, writes = null;
 		const mine = new Map(); // Written in Wabi: shown there as the person's, without the line for the chat.
 		for (let tries = 0; tries < 5; tries++) {
 			const got = await this.t3.tool('t3_thread_read', { ...place, maxCharsPerItem: 20_000, limit: PAGE, ...(forward ? { afterPosition: from } : open.before !== null ? { beforePosition: open.before } : {}) });
 			({ thread } = got);
-			if (thread.projectId !== undefined && thread.projectId !== projectId) return null; // Moved: the next list says whether it may be shown.
+			if (thread.projectId !== undefined && thread.projectId !== projectId) { this.now.delete(open.key); return null; } // Moved: the next list says whether it may be shown.
 			const items = [...got.items].sort((a, b) => a.position - b.position);
 			// Up to the first one that is still being written: what comes after it follows when it is whole.
 			const half = items.findIndex((item) => !written(item) && item.runId === thread.activeRunId);
+			writes = items[half] ?? null;
 			messages = items.slice(0, half < 0 ? undefined : half).filter((item) => ['user_message', 'assistant_message'].includes(item.type) && item.text?.trim()).map((item) => {
 				const own = item.type === 'user_message' && item.messageId ? this.own?.(item, open.key) : null, line = own ? head(own.by, own.number) : '';
 				if (own) mine.set(item.position, own.number);
@@ -238,9 +247,38 @@ export class Reader {
 			}
 			kept.push(message); room -= size;
 		}
+		if (open.before === null) await this.grow(open.key, place, thread, forward && kept.length < messages.length ? null : writes);
 		for (const { position } of kept) if (mine.has(position)) this.mine.push({ key: open.key, position, number: mine.get(position) });
 		if (!kept.length && question === open.question && !open.trouble && earlier === null) return null;
 		return { key: open.key, messages: forward ? kept : kept.reverse(), before: open.before, earlier, question, trouble: null };
+	}
+	/** T3 Code gives an answer out while it is written, in whole paragraphs or not at all, as the person set it there. */
+	async grow(key, place, thread, item) {
+		if (!this.grows) return;
+		const text = item?.type === 'assistant_message' ? clip(item.text, 20_000).trim() : '';
+		let doing = null;
+		if (thread.activeRunId && !thread.pendingRequestCount) {
+			doing = text ? 'writing' : 'thinking';
+			if (!text) try {
+				const { items } = await this.t3.tool('t3_thread_read', { ...place, view: 'activity', limit: 1, maxCharsPerItem: 1 });
+				if (items[0] && !written(items[0])) doing = NOW[items[0].type] ?? 'thinking';
+			} catch (error) { if (error instanceof this.SignedOut) throw error; }
+		}
+		if (text || doing) this.now.set(key, { position: text ? item.position : null, text, doing }); else this.now.delete(key);
+	}
+	/** For one call: only what Wabi does not have yet, so one call never waits behind another. */
+	growing(room) {
+		this.giving = new Map();
+		if (!this.grows) return {};
+		return { growing: (this.wanted?.open ?? []).flatMap(({ key }) => {
+			const now = this.now.get(key), had = this.gave.get(key);
+			if (!now) return [];
+			const on = had && had.position === now.position && now.text.startsWith(had.text) ? had.text : '';
+			const part = { key, position: now.position, from: size(on), text: now.text.slice(on.length), doing: now.doing };
+			if ((room -= bytes(part)) < 0) return [];
+			this.giving.set(key, now);
+			return [part];
+		}) };
 	}
 	async asks(place) {
 		const { requestIds } = await this.t3.tool('t3_pending_request', { action: 'list', ...place });
@@ -250,7 +288,11 @@ export class Reader {
 	}
 
 	/** What Wabi answered to it. An older Wabi says nothing about chats. */
-	took(answer) {
+	took(answer, missing) {
+		// An older Wabi says nothing about it, and gets nothing. Of those it names it lacks the beginning.
+		this.grows = Array.isArray(missing);
+		this.gave = new Map([...this.giving].filter(([key]) => this.grows && !missing.includes(key)));
+		for (const key of this.now.keys()) if (!answer?.open?.some((open) => open.key === key)) this.now.delete(key);
 		// The line took a big one: more again next time.
 		if (this.carried > this.room / 2) this.part = Math.min(1, this.part * 2);
 		if (answer?.error) { if (this.refusal !== answer.error) this.log('Wabi does not take the chats:', answer.error); this.refusal = answer.error; this.refused(); this.restUntil = Date.now() + 60_000; return; }

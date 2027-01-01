@@ -35,13 +35,13 @@ export class Writer {
 	get busy() { return this.jobs.size > 0; }
 
 	/** What goes along with the chats. */
-	bring() {
+	bring(room = 50_000) {
 		const open = (this.reader.wanted?.open ?? []).map(({ key }) => key);
 		this.asked = Date.now();
 		this.telling = [...this.jobs.values()].filter((job) => job.outcome);
 		return {
 			may: open.filter((key) => { const row = this.reader.rows.get(key); return row && this.may(row.thread); }),
-			outcomes: this.telling.map((job) => job.outcome), mine: this.reader.mine ?? [],
+			outcomes: this.telling.map((job) => job.outcome), mine: this.reader.mine ?? [], ...this.reader.growing(room),
 		};
 	}
 	/** What Wabi answered. An older Wabi says nothing about it. */

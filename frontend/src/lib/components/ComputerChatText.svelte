@@ -29,6 +29,7 @@
 		const start = text?.messages[0]?.position;
 		void text?.question;
 		void words.length;
+		void text?.growing;
 		untrack(() => {
 			const older = first !== undefined && start !== undefined && start < first;
 			first = start;
@@ -43,7 +44,8 @@
 	const asks = (words: string) => words === '?permission' || words === '?elsewhere' ? $_(`computer_chats.asks_${words.slice(1)}`) : words;
 	/** On a phone the chat has a step of its own in the history. The button takes that step back too. */
 	const back = () => { if ($layoutStore.isMobile && history.state?.wabiMobileSurface === 'computer-chat') history.back(); else openComputerChat(null); };
-	const who = (message: ChatMessage) => message.who === 'person' ? $_('computer_chats.you') : message.who === 'other' ? $_('computer_chats.someone') : limitName(chat?.by ?? '') || 'AI';
+	const ai = $derived(limitName(chat?.by ?? '') || 'AI');
+	const who = (message: ChatMessage) => message.who === 'person' ? $_('computer_chats.you') : message.who === 'other' ? $_('computer_chats.someone') : ai;
 	const mine = (message: ChatMessage) => text?.mine.includes(message.position) === true;
 	const became = ({ stage, why }: WrittenWords) => stage !== 'refused' ? $_(`computer_chats.words_${stage}`)
 		: why && !REASONS.includes(why) ? $_('computer_chats.why_other', { values: { text: why } }) : $_(`computer_chats.why_${why ?? 'away'}`);
@@ -107,8 +109,16 @@
 						{#if message.cut}<p class="note">{$_('computer_chats.cut')}</p>{/if}
 					</article>
 				{:else}
-					<p class="note">{$_('computer_chats.no_words')}</p>
+					{#if !text.growing}<p class="note">{$_('computer_chats.no_words')}</p>{/if}
 				{/each}
+				<!-- Not read out while it grows: the whole message is. -->
+				{#if text.growing?.text}
+					<article data-who="ai" data-growing>
+						<p class="who"><b>{ai}</b></p>
+						<p class="words">{text.growing.text}</p>
+					</article>
+				{/if}
+				{#if text.growing?.doing && $computerData.state === 'connected'}<p class="note now"><span aria-hidden="true"></span>{$_(`computer_chats.now_${text.growing.doing}`)}</p>{/if}
 				{#each words as one (one.own)}
 					<article data-who="person" data-words={one.stage}>
 						<p class="who"><b>{$_('computer_chats.you_here')}</b> <time>{at(one.atMillis)}</time></p>
@@ -166,6 +176,10 @@
 	time { color: var(--w-mute); font: var(--w-t-micro); font-variant-numeric: tabular-nums; }
 	.words { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 	.note { color: var(--w-mute); font: var(--w-t-small); }
+	.now { display: flex; align-items: center; gap: 8px; }
+	.now span { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--w-accent); animation: now 1.4s ease-in-out infinite; }
+	@keyframes now { 50% { opacity: 0.25; } }
+	@media (prefers-reduced-motion: reduce) { .now span { animation: none; } }
 	.earlier { justify-self: start; }
 	.asks { padding: 14px 16px; border: var(--w-bw) solid var(--w-line-strong); border-radius: var(--radius-md); }
 	.asks .note { margin-top: 8px; }

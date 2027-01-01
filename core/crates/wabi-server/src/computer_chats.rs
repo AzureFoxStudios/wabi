@@ -5,7 +5,8 @@
 //!
 //! The computer sends names only while the member looks at the list, and the text of a chat
 //! only while they have it open. All of it is in memory: a text is dropped soon after its
-//! chat is closed, the names when the server restarts.
+//! chat is closed, the names when the server restarts. An answer that is still being written
+//! comes in pieces (`Growing`) and goes when the whole message is here.
 //!
 //! The member can write into a chat they have open, when the computer says that this chat may
 //! be written to. The computer fetches those words and sends them on, marked as coming from
@@ -111,7 +112,7 @@ pub struct Names {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Page {
     pub key: String,
-    /// Whole messages only. What is still being written stays on the computer.
+    /// Whole messages only. What is still being written comes as `Growing`.
     pub messages: Vec<Message>,
     /// Set when it is what came before this position.
     #[serde(default)]
@@ -187,6 +188,47 @@ pub struct Said {
     /// Messages of these pages that were written here.
     #[serde(default)]
     pub mine: Vec<Mine>,
+    /// What open chats are writing or doing right now. One that is not named does nothing.
+    #[serde(default)]
+    pub growing: Vec<Growing>,
+}
+/// An answer that is not finished. It is shown, in memory only, and the whole message takes its place.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Growing {
+    pub key: String,
+    /// Where the message will stand. None: no words yet.
+    pub position: Option<i64>,
+    /// So many characters of it are here already; `text` goes on from there.
+    pub from: usize,
+    pub text: String,
+    pub doing: Option<Now>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Now {
+    Writing,
+    Command,
+    Files,
+    Search,
+    Tool,
+    /// Also what a newer program calls by a word that is not known here.
+    #[serde(other)]
+    Thinking,
+}
+struct Grows {
+    /// Another one when the text does not go on from what was there.
+    id: u64,
+    position: Option<i64>,
+    text: String,
+    doing: Option<Now>,
+}
+/// How much of a growing answer a page has.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Grown {
+    pub id: u64,
+    pub length: usize,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +279,8 @@ pub struct Opened {
     /// The person wants what came before.
     #[serde(default)]
     pub earlier: bool,
+    #[serde(default)]
+    pub grown: Option<Grown>,
 }
 
 struct Open {
@@ -257,11 +301,35 @@ struct Open {
     may: bool,
     /// Positions of messages that were written here.
     mine: BTreeSet<i64>,
+    growing: Option<Grows>,
+    grown: u64,
 }
 
 impl Open {
     fn new(now: i64) -> Self {
-        Self { id: uuid::Uuid::new_v4().to_string(), until: now + LOOKING_SECONDS, counter: 0, messages: BTreeMap::new(), earlier: false, wants_earlier: false, loaded: false, full: false, question: None, trouble: None, may: false, mine: BTreeSet::new() }
+        Self { id: uuid::Uuid::new_v4().to_string(), until: now + LOOKING_SECONDS, counter: 0, messages: BTreeMap::new(), earlier: false, wants_earlier: false, loaded: false, full: false, question: None, trouble: None, may: false, mine: BTreeSet::new(), growing: None, grown: 0 }
+    }
+    /// The whole message is here: nothing that was still growing is kept or shown beside it.
+    fn is_past(&self, position: Option<i64>) -> bool {
+        position.is_some_and(|position| self.messages.keys().next_back().is_some_and(|newest| *newest >= position))
+    }
+    /// Whether anything is different now, or that the beginning of it is missing here.
+    fn grow(&mut self, growing: Option<Growing>) -> Result<bool, ()> {
+        let Some(now) = growing.filter(|now| !self.is_past(now.position)) else { return Ok(self.growing.take().is_some()) };
+        if !self.loaded { return Err(()); }
+        let old = self.growing.as_ref().filter(|old| old.position == now.position);
+        let mut text = match old {
+            _ if now.from == 0 => String::new(),
+            Some(old) if old.text.chars().count() == now.from => old.text.clone(),
+            _ => return Err(()),
+        };
+        text.push_str(&now.text);
+        cut(&mut text, MAX_TEXT);
+        if old.is_some_and(|old| old.text == text && old.doing == now.doing) { return Ok(false); }
+        let id = old.filter(|old| text.starts_with(&old.text)).map(|old| old.id);
+        if id.is_none() { self.grown += 1; }
+        self.growing = Some(Grows { id: id.unwrap_or(self.grown), position: now.position, text, doing: now.doing });
+        Ok(true)
     }
     fn too_long(&self) -> bool {
         self.messages.len() >= MAX_MESSAGES || self.messages.values().map(|(_, message)| message.text.len()).sum::<usize>() >= MAX_CHARS
@@ -300,6 +368,7 @@ impl Open {
             self.messages.pop_first();
             (self.earlier, self.full) = (true, true);
         }
+        if self.growing.as_ref().is_some_and(|growing| self.is_past(growing.position)) { (self.growing, changed) = (None, true); }
         if changed { self.counter = next; }
         changed
     }
@@ -550,8 +619,12 @@ impl ComputerChats {
             // Those that arrived are named, so that the page does not show its own copy of them.
             let words: Vec<Value> = desk.words.iter().filter(|words| words.key == opened.key && (words.stage.is_open() || now - words.at <= SHOW_SECONDS))
                 .map(|words| json!({"number": words.number, "own": words.own, "arrived": words.arrived, "text": if words.arrived { "" } else { words.text.as_str() }, "stage": words.stage, "why": words.why, "atMillis": words.at * 1000})).collect();
+            let growing = open.growing.as_ref().map(|growing| {
+                let from = opened.grown.as_ref().filter(|has| has.id == growing.id && has.length <= growing.text.chars().count()).map_or(0, |has| has.length);
+                json!({"id": growing.id, "from": from, "text": growing.text.chars().skip(from).collect::<String>(), "doing": growing.doing})
+            });
             out["chat"] = json!({
-                "writes": desk.writes, "may": open.may, "mine": open.mine, "words": words,
+                "growing": growing, "writes": desk.writes, "may": open.may, "mine": open.mine, "words": words,
                 "key": opened.key, "gone": false, "reading": open.id, "seen": open.counter, "whole": !same, "loaded": open.loaded, "messages": messages,
                 "earlier": open.earlier, "full": open.full, "loadingEarlier": open.wants_earlier, "question": open.question, "trouble": open.trouble,
             });
@@ -560,18 +633,22 @@ impl ComputerChats {
     }
 
     /// What the computer says about writing, after `bring`: gives it the words to send on, and
-    /// whether somebody who looks has news. `None`: its program cannot write.
-    pub fn write(&self, member: i64, said: Option<Said>, now: i64) -> (Vec<Order>, bool) {
+    /// whether somebody who looks has news. Last the chats whose growing answer it has to send from
+    /// the start. `None`: its program cannot write.
+    pub fn write(&self, member: i64, said: Option<Said>, now: i64) -> (Vec<Order>, bool, Vec<String>) {
         self.with(member, now, |desk| {
             let could = std::mem::replace(&mut desk.writes, said.is_some());
             let mut news = could != desk.writes;
             let Some(said) = said else {
-                for open in desk.open.values_mut() { open.may = false; }
-                return (vec![], news && desk.looked_until > now);
+                for open in desk.open.values_mut() { (open.may, open.growing) = (false, None); }
+                return (vec![], news && desk.looked_until > now, vec![]);
             };
+            let (mut growing, mut missing) = (said.growing, vec![]);
             for (key, open) in &mut desk.open {
                 let may = said.may.contains(key);
                 news |= std::mem::replace(&mut open.may, may) != may;
+                let at = growing.iter().position(|growing| growing.key == *key);
+                match open.grow(at.map(|at| growing.swap_remove(at))) { Ok(new) => news |= new, Err(()) => missing.push(key.clone()) }
             }
             for outcome in said.outcomes {
                 // A late answer still says more than none.
@@ -594,7 +671,7 @@ impl ComputerChats {
                 words.stage = Stage::Handed;
                 Order { age: now - words.at, number: words.number.clone(), key: words.key.clone(), by: words.by.clone(), text: words.text.clone() }
             }).collect() } else { vec![] };
-            (orders, news && desk.looked_until > now)
+            (orders, news && desk.looked_until > now, missing)
         })
     }
 
@@ -797,7 +874,7 @@ mod tests {
         assert_eq!(desk.look(1, &Has::default(), Some(&open("a")), 10)["chat"]["may"], true);
         let number = say("one", "Go on", 10).unwrap();
         assert_eq!((say("one", "Go on", 11), say("one", "Stop", 11)), (Ok(number.clone()), Err("other")));
-        let (orders, _) = desk.write(1, may(&["a"]), 11);
+        let (orders, ..) = desk.write(1, may(&["a"]), 11);
         assert_eq!(orders, [Order { number: number.clone(), key: "a".into(), by: "ann".into(), text: "Go on".into(), age: 1 }]);
         assert_eq!(desk.write(1, may(&["a"]), 12).0.len(), 1, "again, until the computer says what became of it");
         let said = |said: Value| desk.write(1, Some(serde_json::from_value(said).unwrap()), 13);
@@ -825,6 +902,39 @@ mod tests {
             assert_eq!(anew.say(member, "ann", "a", "one", "Go on", 15).unwrap() == number, member == 1);
         }
         assert_eq!(desk.find(1, &number, 11 + KEEP_SECONDS), None);
+    }
+
+    #[test]
+    fn an_answer_grows_piece_by_piece_and_the_whole_one_takes_its_place() {
+        let desk = ComputerChats::default();
+        let grow = |growing: Value| desk.write(1, Some(serde_json::from_value(json!({"may": [], "growing": growing})).unwrap()), 10);
+        let part = |from: usize, text: &str| json!([{"key": "a", "position": 7, "from": from, "text": text, "doing": "writing"}]);
+        let look = |grown: Value| desk.look(1, &Has::default(), Some(&serde_json::from_value(json!({"key": "a", "grown": grown})).unwrap()), 10)["chat"]["growing"].clone();
+        desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 10).unwrap();
+        assert_eq!(look(Value::Null), Value::Null);
+        assert_eq!(grow(part(0, "Too early")).2, ["a"], "before the chat's first page");
+        desk.bring(1, page("a", vec![(4, "Red")], Some(false)), 10).unwrap();
+        assert!(grow(json!([{"key": "a", "position": null, "from": 0, "text": "", "doing": "juggling"}])).1);
+        assert_eq!(look(Value::Null)["doing"], "thinking", "a word from a newer program");
+        // Thai has more than one byte to a character: both sides count characters.
+        assert_eq!((grow(part(0, "ถั่ว")).1, grow(part(0, "ถั่ว")).1), (true, false));
+        let first = look(Value::Null);
+        assert_eq!((&first["from"], &first["text"]), (&json!(0), &json!("ถั่ว")));
+        assert!(grow(part(4, " and peas")).1);
+        let has = json!({"id": first["id"], "length": 4});
+        assert_eq!(look(has.clone()), json!({"id": first["id"], "from": 4, "text": " and peas", "doing": "writing"}), "only what is new");
+        assert_eq!(grow(part(99, "!")).2, ["a"], "a piece got lost");
+        assert!(grow(part(0, "Rather")).1);
+        assert_eq!((&look(has.clone())["from"], &look(has)["text"]), (&json!(0), &json!("Rather")), "T3 Code wrote it anew");
+        // The whole message: nothing half beside it, and a late piece does not come back.
+        desk.bring(1, page("a", vec![(7, "Rather corn.")], None), 10).unwrap();
+        assert_eq!(look(Value::Null), Value::Null);
+        grow(part(6, " la"));
+        assert_eq!(look(Value::Null), Value::Null);
+        // Closed, and nothing of it is kept.
+        grow(json!([{"key": "a", "position": 9, "from": 0, "text": "Next", "doing": "writing"}]));
+        desk.close(1, "a", 10);
+        assert_eq!(look(Value::Null), Value::Null);
     }
 
     #[test]

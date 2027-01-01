@@ -1,7 +1,7 @@
 // "Your computer" in the DMs, in the real app and with an empty server of its own: the real
 // program for the computer reads a pretend T3 Code (two machines, made-up chats), and its owner
 // finds, reads and leaves chats at the width of a computer and of a phone. Also: news comes by
-// itself, a half-written answer stays away, markup in a chat stays text and loads nothing, every
+// itself, an answer grows while it is written, markup in a chat stays text and loads nothing, every
 // language, a computer that keeps its chats to itself, and another member who sees none of it. And
 // writing: only where the computer allows it, once on a line that breaks off, and what T3 Code refuses.
 import assert from 'node:assert/strict';
@@ -91,7 +91,7 @@ try {
 		while (calling) {
 			const answer = await program.tool('sync_computer', { report, chats: await reader.bring(), words: writer.bring() });
 			assert.ok(!answer.refused, answer.refused);
-			reader.took(answer.chats);
+			reader.took(answer.chats, answer.growing);
 			writer.took(answer.words);
 			await writer.send();
 			await new Promise((next) => { setTimeout(next, reader.due || writer.due ? 300 : 700); });
@@ -126,8 +126,15 @@ try {
 	await text(page).getByText('Who may take the last tomatoes?').waitFor();
 	assert.ok((await text(page).innerText()).includes(`![x](${PICTURE}) <img src="${PICTURE}">`), 'markup is words');
 	assert.equal(await text(page).locator('article a, article img').count(), 0);
-	assert.doesNotMatch(await text(page).innerText(), /Half a sent/);
-	assert.deepEqual(await text(page).locator('article').last().evaluate((node) => node.dataset.who), 'ai');
+	// What is still being written stands below, and grows. Only the new piece goes over the line.
+	const grows = text(page).locator('article[data-growing]'), pieces = [];
+	page.on('response', async (response) => { if (response.url().endsWith('/my-computer/look')) { const piece = (await response.json().catch(() => null))?.chat?.growing; if (piece) pieces.push(piece); } });
+	await grows.getByText('Half a sent').waitFor();
+	assert.equal(await text(page).locator('article:not([data-growing])', { hasText: 'Half a sent' }).count(), 0);
+	words.board[42].text = 'Half a sentence.\n\nAnd the next one.';
+	await grows.getByText('And the next one.').waitFor();
+	assert.equal(await grows.locator('.words').innerText(), 'Half a sentence.\n\nAnd the next one.');
+	assert.ok(pieces.some(({ from, text }) => from === 11 && text === 'ence.\n\nAnd the next one.'), JSON.stringify(pieces));
 	assert.equal(await text(page).locator('article[data-who="other"]').count(), 1);
 	const scroll = text(page).locator('.scroll');
 	const fromEnd = () => scroll.evaluate((node) => Math.round(node.scrollHeight - node.scrollTop - node.clientHeight));
@@ -136,7 +143,7 @@ try {
 	assert.equal(await text(page).getByRole('link', { name: 'Open in T3 Code' }).getAttribute('href'), 'https://app.t3.codes/threads/env-1/board');
 	await text(page).getByText("Server-readable while it's open · not saved in Wabi").waitFor();
 	await app.picture(page, '1-computer');
-	ok('a chat: plain words, what it asks, nothing half-written, and nothing loaded from outside');
+	ok('a chat: plain words, what it asks, an answer that grows, and nothing loaded from outside');
 
 	// What came before stays above, and what one reads stays in its place.
 	await scroll.evaluate((node) => { node.scrollTop = 0; });
@@ -151,10 +158,27 @@ try {
 	assert.equal(await text(page).getByRole('button', { name: 'Show earlier messages' }).count(), 0);
 	await scroll.evaluate((node) => { node.scrollTop = node.scrollHeight; });
 
+	// A slow line, and an answer that grows faster than it carries: one question at a time, so nothing queues up before the whole answer.
+	const looks = '**/api/my-computer/look', slow = 1500;
+	let under = 0, most = 0, asks = 0;
+	const over = (request) => { if (request.url().endsWith('/my-computer/look')) under -= 1; };
+	await page.waitForTimeout(1000);
+	await page.route(looks, async (route) => { asks += 1; most = Math.max(most, under += 1); await new Promise((next) => setTimeout(next, slow)); await route.continue(); });
+	page.on('requestfinished', over); page.on('requestfailed', over);
+	for (let n = 0; n < 30; n++) { words.board[42].text += ` Piece ${n}.`; await page.waitForTimeout(200); }
 	// News, by itself: the answer is whole now, and somewhere else a chat has ended.
 	words.board[42] = { position: 43, type: 'assistant_message', text: 'A whole sentence.' };
 	Object.assign(here[1], { status: 'completed', updatedAt: ago(0) });
+	const ended = Date.now();
 	await text(page).getByText('A whole sentence.').waitFor();
+	// At worst one question was on its way, then its own goes; and the computer calls every 0.7 s.
+	assert.ok(Date.now() - ended < 2 * slow + 2500, `the whole answer took ${Date.now() - ended} ms`);
+	assert.equal(most, 1, 'one question on the line at a time');
+	assert.ok(asks <= 8, `${asks} questions for 30 pieces`);
+	page.off('requestfinished', over); page.off('requestfailed', over);
+	await page.unroute(looks, { behavior: 'wait' });
+	ok('a slow line: the pieces never hold up the whole answer');
+	assert.equal(await grows.count(), 0, 'the whole message takes its place');
 	await page.waitForTimeout(300);
 	assert.ok(await fromEnd() < 5, 'it follows the newest words');
 	await list(page).locator('h3', { hasText: /Working/i }).getByText('1').waitFor({ timeout: 30_000 });
@@ -252,6 +276,13 @@ try {
 	}
 	await app.setLanguage(phone, 'en');
 	await app.picture(phone, '3-phone-list');
+	words.water.push({ position: words.water.length + 1, type: 'assistant_message', status: 'running', runId: 'now', text: 'The weeks after that, as far as people answered:\n\n- Mia and Ben: the second and the third\n- Tom: the fourth, when somebody lends him a can' });
+	await list(phone).locator('[data-chat="here|water"]').click();
+	await text(phone).locator('article[data-growing]').getByText('Mia and Ben').waitFor();
+	await text(phone).locator('.now').waitFor();
+	await app.picture(phone, '6-phone-grows');
+	await phone.goBack();
+	await list(phone).waitFor();
 	await phone.goBack();
 	await phone.locator('.dm-hub-computer').waitFor();
 	assert.equal(await list(phone).count(), 0, 'and back once more to the DMs');

@@ -144,10 +144,10 @@ export class Desk {
 		this.warn(limits);
 		const sent = this.updates.slice(0, 50);
 		const report = { computerId: this.set.computerId, projects: this.projects.slice(0, 50), sessions: this.sessions.slice(0, 100), limits, updates: sent };
-		const brought = await this.reader.bring(Buffer.byteLength(JSON.stringify(report)));
-		let requests, chats, words;
+		const spent = Buffer.byteLength(JSON.stringify(report)), brought = await this.reader.bring(spent);
+		let requests, chats, words, growing;
 		try {
-			({ requests, chats, words } = await this.wabi.tool('sync_computer', { report, chats: brought, words: this.writer.bring() }));
+			({ requests, chats, words, growing } = await this.wabi.tool('sync_computer', { report, chats: brought, words: this.writer.bring(250_000 - spent - this.reader.carried) }));
 		} catch (error) {
 			if (!error.refused) { this.reader.lost(); throw error; }
 			this.reader.refused();
@@ -157,7 +157,7 @@ export class Desk {
 			requests = [];
 			return this.follow(limits);
 		}
-		this.reader.took(chats);
+		this.reader.took(chats, growing);
 		this.writer.took(words);
 		this.refusal = null;
 		this.updates.splice(0, sent.length);

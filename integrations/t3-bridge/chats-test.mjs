@@ -196,3 +196,26 @@ test('two calls at once renew a sign-in once', async () => {
 		await Promise.all([it.tool('a'), it.tool('b')]); assert.equal(renewed, 1);
 	} finally { globalThis.fetch = real; }
 });
+
+test('an answer that is being written goes out piece by piece, and never beside the whole one', async () => {
+	let last = { position: 4, type: 'assistant_message', status: 'running', runId: 'r', text: 'ถั่ว' }, doing = null, run = 'r';
+	const t3 = one(() => [row('a')], { t3_thread_read: ({ view, afterPosition }) => view === 'activity' ? { items: [doing] } : ({ thread: { projectId: 'p', activeRunId: run }, items: last && !(afterPosition >= last.position) ? [last] : [], hasMore: false }) });
+	const it = reader(t3), wanted = wants({ list: 'L', open: [open({ after: 3 })] });
+	const next = async (missing = []) => { await it.bring(); const { growing } = it.growing(50_000); it.took(wanted, missing); return growing?.map(({ from, text, doing, position }) => [position, from, text, doing]); };
+	it.took(wanted); assert.equal(await next(undefined), undefined, 'an older Wabi is told nothing');
+	it.took(wanted, []); assert(!it.grown);
+	assert.deepEqual(await next(), [[4, 0, 'ถั่ว', 'writing']]); assert(it.grown);
+	last.text = 'ถั่ว and peas'; assert.deepEqual(await next(), [[4, 4, ' and peas', 'writing']]);
+	assert.deepEqual(await next(['here|a']), [[4, 13, '', 'writing']]);
+	assert.deepEqual(await next(), [[4, 0, 'ถั่ว and peas', 'writing']], 'Wabi lost the beginning');
+	last.text = 'Rather'; assert.deepEqual(await next(), [[4, 0, 'Rather', 'writing']], 'written anew');
+	last.text = 'Rather corn'; await it.bring(); it.growing(50_000); it.lost(); it.skip = false; assert.deepEqual(await next(), [[4, 0, 'Rather corn', 'writing']], 'the call broke off');
+	// It is whole: that goes out at once, and nothing of the half one with it.
+	last = { ...last, status: 'completed', text: 'Rather corn.' };
+	const { pages } = await it.bring(); assert.equal(pages[0].messages[0].text, 'Rather corn.');
+	assert.deepEqual(it.growing(50_000).growing, [[null, 'thinking']].map(([position, now]) => ({ key: 'here|a', position, from: 0, text: '', doing: now }))); it.took(wanted, []);
+	// Without words yet: what it does, and never with what.
+	last = null; doing = { type: 'command_execution', status: 'running', text: 'curl -H secret' };
+	assert.deepEqual(await next(), [[null, 0, '', 'command']]);
+	run = null; assert.deepEqual(await next(), []);
+});

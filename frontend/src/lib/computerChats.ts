@@ -13,6 +13,8 @@ export type ChatMessage = { position: number; who: 'person' | 'other' | 'ai'; te
 /** What became of words that were written here. `sending` and `lost` are about the way to Wabi, the others come from there. */
 export type WordsStage = 'sending' | 'lost' | 'waiting' | 'handed' | 'sent' | 'unsure' | 'refused';
 export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number; /** It is among the messages now. */ arrived?: boolean; /** An answer about it got lost, so it may have arrived. */ doubt?: boolean; /** When Wabi said that it has them. */ takenMillis?: number };
+/** An answer that is not finished: only what there is of it, and what the chat does right now. */
+export type Growing = { id: number; text: string; doing: 'writing' | 'thinking' | 'command' | 'files' | 'search' | 'tool' | null };
 export type OpenText = {
 	key: string; gone: boolean; loaded: boolean; messages: ChatMessage[];
 	/** There is more before the first one, on the computer. */
@@ -27,6 +29,7 @@ export type OpenText = {
 	mine: number[];
 	/** Written here, and not among the messages yet. */
 	words: WrittenWords[];
+	growing?: Growing | null;
 };
 export type ComputerState = 'connected' | 'silent' | 'away' | 'paused' | 'hidden' | 'old' | 'none';
 export type ComputerData = {
@@ -42,17 +45,22 @@ export function question(data: ComputerData, open: string | null, earlier = fals
 	const text = data.text?.key === open ? data.text : null;
 	return {
 		list: { list: data.list.id, seen: data.list.seen },
-		...(open ? { chat: { key: open, reading: text?.reading ?? null, seen: text?.seen ?? 0, earlier } } : {})
+		...(open ? { chat: { key: open, reading: text?.reading ?? null, seen: text?.seen ?? 0, earlier, ...(text?.growing ? { grown: { id: text.growing.id, length: [...text.growing.text].length } } : {}) } } : {})
 	};
 }
 
 type Answer = {
 	state: ComputerState; lastSeenMillis?: number | null;
 	list?: { id: string; seen: number; whole: boolean; loaded: boolean; chats: ComputerChat[]; gone: string[]; away: string[]; more?: number };
-	chat?: { key: string; gone: boolean; loaded: boolean; reading?: string; seen?: number; whole?: boolean; messages?: ChatMessage[]; earlier?: boolean; loadingEarlier?: boolean; full?: boolean; question?: string | null; trouble?: string | null; may?: boolean; mine?: number[]; words?: WrittenWords[] };
+	chat?: { key: string; gone: boolean; loaded: boolean; reading?: string; seen?: number; whole?: boolean; messages?: ChatMessage[]; earlier?: boolean; loadingEarlier?: boolean; full?: boolean; question?: string | null; trouble?: string | null; may?: boolean; mine?: number[]; words?: WrittenWords[]; growing?: (Growing & { from: number }) | null };
 	limits?: { provider: string; windows: AiLimitWindow[] }[];
 };
 
+/** Only the new piece comes. One that goes on from something this page does not have is left out, and comes whole next time. */
+function grown(old: Growing | null | undefined, now: (Growing & { from: number }) | null | undefined): Growing | null {
+	if (!now || (now.from > 0 && old?.id !== now.id)) return null;
+	return { id: now.id, doing: now.doing, text: now.from ? [...(old?.text ?? '')].slice(0, now.from).join('') + now.text : now.text };
+}
 /** Puts what is new into what is there. `open`: the chat that is open now, which may be another one than when it was asked. */
 export function merge(data: ComputerData, answer: Answer, open: string | null): ComputerData {
 	if (answer.state === 'none' || !answer.list) return { ...nothing(), state: answer.state };
@@ -71,7 +79,7 @@ export function merge(data: ComputerData, answer: Answer, open: string | null): 
 			text = {
 				key: chat.key, gone: false, loaded: chat.loaded, messages: [...messages.values()].sort((a, b) => a.position - b.position),
 				earlier: chat.earlier === true, loadingEarlier: chat.loadingEarlier === true, full: chat.full === true, question: chat.question ?? null, trouble: chat.trouble ?? null, reading: chat.reading, seen: chat.seen ?? 0,
-				may: chat.may === true, mine: chat.mine ?? [], words: chat.words ?? []
+				may: chat.may === true, mine: chat.mine ?? [], words: chat.words ?? [], growing: grown(text?.growing, chat.growing)
 			};
 		}
 	}

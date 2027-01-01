@@ -547,6 +547,7 @@ export class Bridge {
 	pace() {
 		if (this.desk.updates.length || this.desk.writer.due) return 500;
 		if (this.desk.reader.due) return 700;
+		if (this.desk.reader.grown) return 1000;
 		if (this.state.run || this.desk.reader.active || this.desk.writer.busy || this.busyUntil > Date.now()) return 2000;
 		return Date.now() - this.busyUntil < QUIET || this.state.dispatch.jobs.some((job) => !job.over) ? 3000 : 5000;
 	}

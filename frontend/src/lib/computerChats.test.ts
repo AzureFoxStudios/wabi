@@ -79,3 +79,14 @@ test('a copy that Wabi took and does not know any more is not on its way for goo
 	const sending = { ...words, stage: 'sending' as const, takenMillis: undefined };
 	expect(stillOurs([sending], [], 5_000_000, 5_000_000)).toEqual([sending]);
 });
+
+test('a growing answer is put together from its pieces', () => {
+	const grows = (from: number, text: string, id = 1) => ({ id, from, text, doing: 'writing' as const });
+	let data = merge(nothing(), { state: 'connected', list: list(), chat: text({ growing: grows(0, 'ถั่ว') }) }, 'a');
+	expect(question(data, 'a')).toMatchObject({ chat: { grown: { id: 1, length: 4 } } });
+	data = merge(data, { state: 'connected', list: list(), chat: text({ whole: false, messages: [], growing: grows(4, ' 🌱 peas') }) }, 'a');
+	expect(data.text?.growing?.text).toBe('ถั่ว 🌱 peas');
+	expect(question(data, 'a')).toMatchObject({ chat: { grown: { length: 11 } } });
+	expect(merge(data, { state: 'connected', list: list(), chat: text({ growing: grows(5, 'x', 2) }) }, 'a').text?.growing).toBeNull();
+	expect(merge(data, { state: 'connected', list: list(), chat: text() }, 'a').text?.growing).toBeNull();
+});
