@@ -122,7 +122,7 @@ export function isEncryptedImageAttachment(attachment: {
 	);
 }
 
-/** A covered message shows a picture or a film as a blur. Any other file would say its name. */
+/** In a covered message each picture and each film has a plate of its own (MediaCover.svelte). Any other file waits with the message. */
 export function hasOwnCover(file: Partial<FileAttachment>, kept: boolean): boolean {
 	if (isEncryptedAttachment(file)) return isEncryptedImageAttachment(file);
 	return isImage(file.fileName) || (!kept && isVideo(file.fileName));

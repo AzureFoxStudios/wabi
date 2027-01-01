@@ -59,6 +59,19 @@ test('a link in hidden words shows its card once they are open, and not before',
 	}
 });
 
+test('a picture in hidden words is loaded once they are open, and one beside them at once', () => {
+	const { draw } = message('||one ![](/uploads/1.png)|| and ![](/uploads/2.png) and ||three ![](/uploads/3.png)||');
+	const loads = () => [...draw().matchAll(/ src="[^"]*\/uploads\/(\d)\.png/g)].map(([, name]) => name).join('');
+	expect(loads()).toBe('2');
+	uncover(keyOf(draw(), 1));
+	expect(loads()).toBe('23');
+	// The writer or the room covers all of it: then none.
+	const whole = message('||one ![](/uploads/1.png)|| and ![](/uploads/2.png)', { isSpoiler: true });
+	expect(whole.draw()).not.toContain(' src=');
+	uncover(whole.id);
+	expect(whole.draw().match(/ src="/g)?.length).toBe(2);
+});
+
 test('each piece opens on its own, and a link beside them keeps its card', () => {
 	const { draw } = message(`||one ${LINK}/1|| and ${LINK}/2 and ||three ${LINK}/3||`);
 	expect(cards(draw())).toBe(1);

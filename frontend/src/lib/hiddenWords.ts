@@ -406,11 +406,30 @@ export function putPieces(html: string, draw: (piece: number, inLink: boolean) =
 		}
 		const words = draw(Number(piece), open.a > 0);
 		if (words === undefined) return found;
-		const covered = `${COVER}${words}</span>`;
+		const covered = `${COVER}${holdPictures(words)}</span>`;
 		if (!/^<p(?:re)?\b/i.test(words)) return before + covered + behind;
 		// A block ends the paragraph it begins in, and every cover that began there: this one has to begin after it.
 		return open.p > 0 ? `</p>${covered}<p>` : covered;
 	});
+}
+
+/** Where a picture in hidden words keeps its address, so that the browser does not load it before they are open. */
+export const HELD_SRC = 'data-held-src';
+const PICTURE_TAG = /<img\b(?:[^>"]|"[^"]*")*>/gi;
+const ATTRIBUTE = /\s([^\s=>"]+)="[^"]*"/g;
+const moveAddress = (html: string, from: string, to: string): string => html.replace(PICTURE_TAG, (tag) =>
+	tag.replace(ATTRIBUTE, (found, name: string) => (name === from ? ` ${to}${found.slice(1 + from.length)}` : found)));
+
+/** Cleaned words as they stand under a cover, and as they stand once they are open. */
+export const holdPictures = (html: string): string => moveAddress(html, 'src', HELD_SRC);
+const showPictures = (html: string): string => moveAddress(html, HELD_SRC, 'src');
+
+/** The same on a page that opens its hidden words where they stand. */
+export function loadHeld(opened: Element): void {
+	for (const picture of opened.querySelectorAll(`img[${HELD_SRC}]`)) {
+		picture.setAttribute('src', picture.getAttribute(HELD_SRC)!);
+		picture.removeAttribute(HELD_SRC);
+	}
 }
 
 /** How many covers a drawn message has. */
@@ -450,13 +469,14 @@ export type PieceState = 'closed' | 'open' | 'covered' | 'shown';
  * own press.
  */
 export function dressCovers(html: string, messageId: string, stateOf: (piece: number) => PieceState, label: string): string {
-	let piece = 0;
-	return html.replaceAll(COVER, () => {
+	const [before, ...pieces] = html.split(COVER);
+	return before + pieces.map((words, piece) => {
 		const state = stateOf(piece);
-		const covers = `data-spoiler="true" data-covers="${inAttribute(pieceKey(messageId, piece++))}"`;
-		if (state === 'shown') return '<span class="spoiler revealed" data-spoiler="false">';
-		if (state === 'open') return `<span class="spoiler revealed" ${covers} tabindex="-1">`;
-		if (state === 'covered') return `<span class="spoiler" ${covers}>`;
-		return `<span class="spoiler" ${covers} role="button" tabindex="0" title="${inAttribute(label)}" aria-label="${inAttribute(label)}">`;
-	});
+		const covers = `data-spoiler="true" data-covers="${inAttribute(pieceKey(messageId, piece))}"`;
+		// Only pictures of this piece are held back here: those behind it, outside any cover, never were.
+		if (state === 'shown') return `<span class="spoiler revealed" data-spoiler="false">${showPictures(words)}`;
+		if (state === 'open') return `<span class="spoiler revealed" ${covers} tabindex="-1">${showPictures(words)}`;
+		if (state === 'covered') return `<span class="spoiler" ${covers}>${words}`;
+		return `<span class="spoiler" ${covers} role="button" tabindex="0" title="${inAttribute(label)}" aria-label="${inAttribute(label)}">${words}`;
+	}).join('');
 }

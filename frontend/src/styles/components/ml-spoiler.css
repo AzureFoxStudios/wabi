@@ -18,14 +18,7 @@
 	.spoiler:not(img, video) * {
 		visibility: hidden;
 	}
-	.spoiler:is(img, video) {
-		filter: blur(20px);
-		cursor: pointer;
-	}
-
-
 	.spoiler.spoiler.revealed {
-		filter: none;
 		background: var(--w-sink);
 		color: inherit;
 		cursor: default;
@@ -53,6 +46,11 @@
 	}
 	span.spoiler img:not(.emote, .emoji-inline) {
 		margin: 0;
+	}
+	/* The picture itself is not loaded before a press, so nobody knows its size yet: the room of one never seen (photoSpace.ts). */
+	span.spoiler:not(.revealed):has(img[data-held-src]:not(.emote, .emoji-inline)) {
+		width: min(240px, 100%);
+		min-height: 160px;
 	}
 	/* Colors forced by the system would write the hidden words in plain text color. */
 	@media (forced-colors: active) {

@@ -61,18 +61,20 @@ describe('a covered picture', () => {
 	const picture = { fileUrl: '/uploads/1.png', fileName: 'who-did-it.png', fileSize: 1 }, other = { fileUrl: '/uploads/2.png', fileName: 'lake.png', fileSize: 1 };
 	const film = { fileUrl: '/uploads/3.mp4', fileName: 'who-did-it.mp4', fileSize: 1 };
 
-	test('says no name anywhere until somebody opens it, and then only its own', async () => {
+	test('is not in the page until somebody opens it, no name of it either, and then only that one', async () => {
 		const { uncover } = await import('$lib/spoilers');
 		const messages = [{ ...picture }, { files: [picture, other] }, { ...film }, { files: [film, other] }, { ...sealed }];
 		for (const [at, files] of messages.entries()) {
 			const message = { id: `covered-${at}`, type: 'file', isSpoiler: true, ...files };
 			const closed = row(message);
 			expect({ at, name: /who-did-it|lake/.exec(closed)?.[0] }).toEqual({ at, name: undefined });
-			// An encrypted one is not there yet. What stands in its place says no name either.
-			if (at === 4) continue;
-			if (at < 2) expect(closed).toContain('alt="Spoiler"');
+			// Nothing that could load: no picture, no film, and no encrypted one on its way.
+			expect(closed).not.toMatch(/<img|<video|<source|e2ee-loading/);
+			expect(closed).toContain('aria-label="Spoiler. Click to show it"');
 			uncover(/data-covers="([^"]*)"/.exec(closed)![1]);
 			const open = row(message);
+			if (at === 4) { expect(open).toContain('e2ee-loading'); continue; }
+			expect(open.match(/<(?:img|video)/g)?.length).toBe(1);
 			expect(open).toContain('spoiler revealed');
 			expect(open.includes('lake')).toBe(false);
 			if (at !== 3) expect(open).toContain('who-did-it');
@@ -84,7 +86,15 @@ describe('a covered picture', () => {
 		const emoji = { type: 'emoji', emojiName: 'butler', emojiUrl: '/uploads/b.png' };
 		expect(row(emoji)).toContain('alt="butler"');
 		expect(row(emoji, SPOILER_ROOM)).not.toContain('butler');
-		expect(row(emoji, SPOILER_ROOM)).toContain('alt="Spoiler"');
+		expect(row(emoji, SPOILER_ROOM)).not.toContain('<img');
+	});
+
+	test('a GIF, here or on another server, waits without its address', async () => {
+		const { uncover } = await import('$lib/spoilers');
+		const gif = { id: 'gif', type: 'gif', gifUrl: '/uploads/butler.gif', isSpoiler: true };
+		expect(row(gif)).not.toMatch(/butler|<img/);
+		uncover('gif/gif');
+		expect(row(gif)).toMatch(/<img[^>]* src="[^"]*\/uploads\/butler\.gif/);
 	});
 });
 

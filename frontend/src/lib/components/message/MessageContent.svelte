@@ -11,6 +11,8 @@
 	import type { Channel, FileAttachment, Message } from '$lib/socket';
 	import StickerPlayer from './StickerPlayer.svelte';
 	import MessageFileContent from './MessageFileContent.svelte';
+	import MediaCover from './MediaCover.svelte';
+	import { photoBox } from './photoSpace';
 	import MessageLinkEmbeds from './MessageLinkEmbeds.svelte';
 	import LongMessagePreview from './LongMessagePreview.svelte';
 	import AnnouncementPost from './AnnouncementPost.svelte';
@@ -28,7 +30,7 @@
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
 	import { isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
-	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, pieceKey, plainHtml, shownWords } from '$lib/hiddenWords';
+	import { countPieces, coveredHtml, coveredText, coverName, coversIn, dressCovers, holdPictures, pieceKey, plainHtml, shownWords } from '$lib/hiddenWords';
 	import {
 		deletedAlbumNames,
 		isAlbumDeletedByNameSet
@@ -139,9 +141,12 @@
 	$: cover = covered
 		? { 'data-spoiler': 'true', 'data-covers': message.id, 'data-word': $_('gallery.spoiler'), role: 'button', tabindex: 0, title: $_('gallery.show_spoiler'), 'aria-label': $_('gallery.show_spoiler') }
 		: {};
-	// A picture that is a message says its name only once it is open.
+	// A picture that is a message is drawn, and loaded, only once it is open.
+	$: gifCover = `${message.id}/gif`;
+	$: gifCovered = $isCovered(gifCover, effectiveSpoiler);
 	$: emoteCover = `${message.id}/emote`;
 	$: emoteCovered = $isCovered(emoteCover, effectiveSpoiler);
+	$: openedClass = effectiveSpoiler ? 'spoiler revealed' : '';
 	// Any other file says its name and a card what it is about, so the cover takes their place.
 	$: coveredWhole = covered && (albumAnnouncement !== null || message.type === 'role_gate'
 		|| (message.type === 'file' && !(message.files?.length ? message.files : [message]).every((file) => hasOwnCover(file, contentOnDevice))));
@@ -151,8 +156,10 @@
 	$: allShown = $activeServerUnspoilAll || (Boolean(message.isSpoiler || currentChannelRecord?.forceSpoiler) && !covered);
 	$: covers = coverName(message.id, messageText ?? '');
 	$: pieceCovered = (piece: number, name = covers) => $isCovered(pieceKey(name, piece), true);
-	$: dress = (html: string, name = covers) => dressCovers(html, name, (piece) =>
+	$: dressed = (html: string, name = covers) => dressCovers(html, name, (piece) =>
 		allShown ? 'shown' : covered ? 'covered' : pieceCovered(piece, name) ? 'closed' : 'open', $_('gallery.show_spoiler'));
+	// Under the cover of the whole message no picture is loaded either, hidden on its own or not.
+	$: dress = (html: string, name = covers) => (covered ? holdPictures(dressed(html, name)) : dressed(html, name));
 	// What is still covered has nothing below the message either: no card of a link, a page or a game.
 	$: hides = !allShown && messageText.includes('||');
 	$: drawnCovers = hides && !isLongReaderMessage && !isAnnouncementPost ? coversIn(parseMessage(messageText, message.entities || [], drawing)) : 0;
@@ -401,12 +408,14 @@
 		</div>
 	{:else if message.type === 'gif' && message.gifUrl}
 		<div class="gif-message-block">
-			{#if contentOnDevice && !isWabiServerMediaUrl(message.gifUrl)}
+			{#if gifCovered}
+				<MediaCover covers={gifCover} width={photoBox('').width} ratio={photoBox('')['aspect-ratio']} />
+			{:else if contentOnDevice && !isWabiServerMediaUrl(message.gifUrl)}
 				<RemoteMediaGate url={message.gifUrl}>
-					<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
+					<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {openedClass}" data-covers={effectiveSpoiler ? gifCover : undefined} data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 				</RemoteMediaGate>
 			{:else}
-				<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
+				<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {openedClass}" data-covers={effectiveSpoiler ? gifCover : undefined} data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 			{/if}
 				{#if messageText}
 					<!-- svelte-ignore a11y-no-static-element-interactions -->
@@ -479,18 +488,20 @@
 			</div>
 		{/if}
 	{:else if sentAsEmote && message.emojiUrl}
-		{#if contentOnDevice && !isWabiServerMediaUrl(message.emojiUrl)}
-			<RemoteMediaGate url={message.emojiUrl}>
-				<img src={shownUrl(message.emojiUrl)} alt={emoteCovered ? $_('gallery.spoiler') : message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" class:revealed={effectiveSpoiler && !emoteCovered} data-covers={effectiveSpoiler ? emoteCover : undefined} data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
-			</RemoteMediaGate>
-		{:else if sticker && isWabiServerMediaUrl(message.emojiUrl)}
+		{#if sticker && isWabiServerMediaUrl(message.emojiUrl)}
 			{#key JSON.stringify([message.clientMessageId || message.id, message.emojiName, message.emojiUrl, effectiveSpoiler])}
 				<StickerPlayer name={message.emojiName} address={message.emojiUrl} spoiled={effectiveSpoiler}
 					messageKey={JSON.stringify([currentChannel, message.userId, message.clientMessageId || message.id])}
 					timestamp={message.timestamp} />
 			{/key}
+		{:else if emoteCovered}
+			<MediaCover covers={emoteCover} class="emoji-large {sticker ? 'is-sticker' : ''}" ratio="1" emotes={sticker ? undefined : 1} word={sticker} />
+		{:else if contentOnDevice && !isWabiServerMediaUrl(message.emojiUrl)}
+			<RemoteMediaGate url={message.emojiUrl}>
+				<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {openedClass}" data-covers={effectiveSpoiler ? emoteCover : undefined} data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
+			</RemoteMediaGate>
 		{:else}
-			<img src={shownUrl(message.emojiUrl)} alt={emoteCovered ? $_('gallery.spoiler') : message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {effectiveSpoiler ? 'spoiler' : ''}" class:revealed={effectiveSpoiler && !emoteCovered} data-covers={effectiveSpoiler ? emoteCover : undefined} data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
+			<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {sticker ? 'is-sticker' : ''} {openedClass}" data-covers={effectiveSpoiler ? emoteCover : undefined} data-emotes={sticker ? undefined : 1} data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 		{/if}
 	{:else if isLongReaderMessage && !showTranslation}
 	<!-- A translated long message shows as clamped plain text below; the Reader renders markdown. -->

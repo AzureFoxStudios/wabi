@@ -5,7 +5,7 @@ import { expect, mock, test } from 'bun:test';
 mock.module('dompurify', () => ({ default: { sanitize: (html: string, { ALLOWED_TAGS }: { ALLOWED_TAGS: string[] }) =>
 	html.replace(/<\/?([a-z]\w*)(?:"[^"]*"|[^">])*>/gi, (tag, name) => (ALLOWED_TAGS.includes(name.toLowerCase()) ? tag : '')) } }));
 const { parseMessage } = await import('./markdown');
-const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPieces, pieceLines, putPieces, shownWords, takePieces, veiled } = await import('./hiddenWords');
+const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPictures, holdPieces, pieceLines, putPieces, shownWords, takePieces, veiled } = await import('./hiddenWords');
 
 const words = (html: string) => html.replace(/<[^>]+>/g, '');
 
@@ -259,6 +259,20 @@ test('a cover says which one it is, and only what can be pressed is a button', (
 		+ '<span class="spoiler revealed" data-spoiler="true" data-covers="m&#34;1/1" tabindex="-1">b</span></p>');
 	expect(dressCovers(html, 'm', () => 'shown', '')).not.toContain('data-spoiler="true"');
 	expect(dressCovers(html, 'm', () => 'covered', '')).not.toContain('role=');
+});
+
+test('a picture under a cover keeps its address where no browser loads it, until the cover opens', () => {
+	// What an author writes in the words of a picture is not an address of it.
+	const picture = '<img src="/uploads/a.png" alt="my src= src=" title="x > y">';
+	const html = putPieces(`<p>${drawnPlace(0)} ${picture} ${drawnPlace(1)}</p>`, () => `<em>see</em> ${picture}`);
+	const held = picture.replace(' src="/', ' data-held-src="/');
+	expect(html).toBe(`<p>${COVER}<em>see</em> ${held}</span> ${picture} ${COVER}<em>see</em> ${held}</span></p>`);
+	const dressed = dressCovers(html, 'm', (piece) => (piece ? 'closed' : 'open'), '');
+	expect(dressed.split(picture).length - 1).toBe(2);
+	expect(dressed.split(held).length - 1).toBe(1);
+	expect(dressed.lastIndexOf(held)).toBeGreaterThan(dressed.lastIndexOf(picture));
+	expect(holdPictures(html)).not.toContain('<img src');
+	expect(holdPictures(holdPictures(html))).toBe(holdPictures(html));
 });
 
 test('a list of what changed knows in every line what is hidden', () => {
