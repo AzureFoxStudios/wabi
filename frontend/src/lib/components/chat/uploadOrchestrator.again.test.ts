@@ -294,12 +294,13 @@ describe('encryption that begins, or gets a new key, while files are going up', 
 		expect([sent.length, albums[0].entries.length]).toEqual([3, 3]);
 		expect(keys(await press(chat))).toEqual([1, 1, 1]);
 		expect(albums.map(pictures)).toEqual([[]]);
-		// Nobody may take them out: then that is said once, and the message goes with the next press.
-		[files, epoch] = [photos(), null];
+		// The server does not let them take anything out. The next press tries again too, and then the message goes, and they hear what stays.
+		[files, epoch, asked] = [photos(), null, []];
 		await press(lake);
 		[epoch, refused] = [1, new Set(['take'])];
 		expect(await noAlbum(press(chat))).toBe('Summer');
 		expect(keys(await press(chat))).toEqual([1, 1, 1]);
+		expect([asked.filter((what) => what === 'take out').length, stays]).toEqual([6, ['lake.png in Summer']]);
 	});
 
 	test('a chat that waits for its encryption, or a device without a key: no file goes up, and the album is empty again all the same', async () => {

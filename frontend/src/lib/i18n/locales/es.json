@@ -7054,7 +7054,7 @@
     "gif_not_sent": "No se pudo enviar ni poner en cola el GIF. Tu borrador no ha cambiado.",
     "uploaded_not_sent": "Los archivos se subieron, pero no se pudo enviar ni poner en cola el mensaje. Tu borrador sigue disponible.",
     "encrypted_meanwhile": "Este chat se cifró mientras se subían tus archivos. No se publicó nada. Envíalo de nuevo y los archivos se subirán cifrados.",
-    "album_still_open": "Este chat se cifró mientras se subían tus archivos. El mensaje no salió, pero sus archivos siguen en el álbum «{album}», sin cifrar. Sácalos de allí.",
+    "album_still_open": "Este chat se cifró mientras se subían tus archivos. El mensaje no salió, pero sus archivos siguen en el álbum «{album}», sin cifrar. Envíalo de nuevo y Wabi intentará sacarlos otra vez.",
     "album_sign_in": "Inicia sesión con una cuenta registrada para convertir las subidas de varias fotos en un álbum.",
     "album_scope": "No se puede determinar el ámbito del álbum para esta subida.",
     "album_gone": "Ese álbum ya no existe, así que no se publicó nada. Tus archivos esperan aquí. Elige otro álbum o envíalos sin álbum.",

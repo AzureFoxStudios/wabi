@@ -186,6 +186,8 @@ import type { MediaAlbum } from '$lib/api';
 	// from the bytes the server already holds (uploadResumable keeps its resume hint).
 	let uploadStop: AbortController | null = null;
 	let uploadStopState: 'none' | 'ready' | 'stopping' = $state('none');
+	/** Why the last try did not get through. It goes when they send the files again. */
+	let uploadNotice: ToastHandle | null = null;
 	// The pictures that arrive while they upload (lib/uploadArrival). It is told what
 	// happens and never waited for; when it has nothing to show, the bar below is all there is.
 	const arrival = createArrivalRun();
@@ -870,6 +872,7 @@ import type { MediaAlbum } from '$lib/api';
 		const suggested = nameForAlbum(submitted.text, submitted.spoiler);
 		const albumName = submitted.albumName.trim() || suggested;
 		isUploading = true;
+		uploadNotice?.dismiss();
 		goingUp = submitted.files;
 		goingWords = submitted.text;
 		uploadStatusLabel = get(_)('chat.upload.uploading');
@@ -881,7 +884,7 @@ import type { MediaAlbum } from '$lib/api';
 		try {
 			const captionEntities = resolveOutgoingPlaceEntities(caption.text);
 			for (let again = false; ; again = true) {
-				const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: roomType, dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName, albumNameSuggested: albumName === suggested, albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, onAlbumMade: album => goOnInAlbum(album, submitted.albumName), onEarlierCopyStays: (file, album) => showToast($_('chat_composer.earlier_copy_stays', { values: { file, album } }), 'warning'), getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
+				const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: roomType, dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName, albumNameSuggested: albumName === suggested, albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, onAlbumMade: album => goOnInAlbum(album, submitted.albumName), onEarlierCopyStays: (file, album) => showToast($_('chat_composer.earlier_copy_stays', { values: { file, album } }), 'warning', 12000), getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
 				if (!operationCurrent()) return;
 				if (stop.signal.aborted) throw new Error('Upload stopped');
 				// The files are on the server and the message is being handed off: nothing is left to stop.
@@ -917,7 +920,7 @@ import type { MediaAlbum } from '$lib/api';
 			// Also after Stop: an album of a chat that is encrypted by now may still have some of them.
 			else if (!(error instanceof NoAlbumHereError) && (stop.signal.aborted || error instanceof NotSent)) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
 			else {
-				console.error('Upload error:', error); showToast(uploadFailureText(error), 'error');
+				console.error('Upload error:', error); uploadNotice = toast(uploadFailureText(error), { tone: 'error', timeout: error instanceof NoAlbumHereError && error.stillIn ? 12000 : 6000 });
 				if (albumIsGone(error)) void loadUploadAlbums();
 				// An encrypted chat has no albums: the next press sends them without.
 				if (error instanceof NoAlbumHereError) { noAlbum(); recheckRoomPrivacy(); }

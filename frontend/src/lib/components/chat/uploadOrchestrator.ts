@@ -38,6 +38,8 @@ interface InAlbum {
 	wish: string | null;
 	/** Its entry there, once the server has said which one that is. */
 	entry?: number;
+	/** The server did not let them take it out, and the message waited for them once. */
+	told?: boolean;
 }
 
 /** A file that is on the server, though the message it went up for may never have been sent. */
@@ -111,7 +113,7 @@ export interface UploadOrchestratorContext {
 	targetAlbum: { id: number; name: string } | null;
 	/** The new album is there. The files may still not get into it, and then the next try goes into this one. True: whoever sends them sees it as the chosen one now. */
 	onAlbumMade?: (album: { id: number; name: string }) => boolean | void;
-	/** A photo went up once more without its place, and the server does not let them take the copy of before out of the album. Said once for an album. */
+	/** A file goes up once more, and the server does not let them take the copy of before out of its album. Said once for a press of send. */
 	onEarlierCopyStays?: (file: string, album: string) => void;
 	getCompressionMetadata: (file: File) => UploadVideoCompressionMetadata | undefined;
 	/** `exact` is the same percentage before rounding: a third of three files is one whole file. */
@@ -164,25 +166,35 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		onProgress(Math.round(overall), overall);
 	};
 
+	let emptied = false;
 	/**
 	 * The chat is encrypted by now, or waits for it: what these files have in an album comes out of it again, also when they look
-	 * at another room meanwhile. Without an answer the next try asks again. What the server does not let them take out is said once.
+	 * at another room meanwhile. The next try asks again for what is still there. What the server does not let them take out holds
+	 * the message back once: with the next try it goes, and they hear which copy stays.
 	 */
 	const outOfAlbums = async () => {
+		if (emptied) return;
+		emptied = true;
 		let stays: string | undefined;
+		let left: [file: string, album: string] | undefined;
 		for (const file of files) {
 			let one = upAlready.get(file);
 			if (one?.room !== room) continue;
-			for (; one; one = one.before) for (const [album, { name, entry }] of one.albums) {
-				const out = await intoAlbum.takeOut(album, { fileUrl: one.upload.fileUrl, entry }, { isCurrent: () => roomNow() === room, signal: ctx.signal }).catch((error) => {
+			for (; one; one = one.before) for (const [album, lying] of one.albums) {
+				const out = await intoAlbum.takeOut(album, { fileUrl: one.upload.fileUrl, entry: lying.entry }, { isCurrent: () => roomNow() === room, signal: ctx.signal }).catch((error) => {
 					console.error('[upload] the album still has files of this message', error);
-					throw new NoAlbumHereError(name);
+					throw new NoAlbumHereError(lying.name);
 				});
-				one.albums.delete(album);
-				if (!out) stays ??= name;
+				if (out) one.albums.delete(album);
+				else if (lying.told) left ??= [one.upload.fileName, lying.name];
+				else {
+					lying.told = true;
+					stays ??= lying.name;
+				}
 			}
 		}
 		if (stays !== undefined) throw new NoAlbumHereError(stays);
+		if (left) ctx.onEarlierCopyStays?.(...left);
 	};
 
 	/** `refused`: the server did not take the readable file a moment ago, because this chat's files have to be encrypted. */
