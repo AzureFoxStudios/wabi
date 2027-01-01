@@ -63,8 +63,9 @@ try {
 		const Plain = window.Image;
 		window.Image = function (...size) {
 			const image = new Plain(...size);
-			const open = value => document.querySelector('.upload-arrival__over') ? setTimeout(open, 50, value) : set.call(image, value);
-			Object.defineProperty(image, 'src', { get: () => get.call(image), set: value => { window.pictureIsOpening = true; open(value); } });
+			const animated = () => Boolean(document.querySelector('.upload-arrival__over'));
+			const open = value => animated() ? setTimeout(open, 50, value) : set.call(image, value);
+			Object.defineProperty(image, 'src', { get: () => get.call(image), set: value => { window.pictureIsOpening ||= animated(); open(value); } });
 			return image;
 		};
 	});

@@ -6,11 +6,23 @@ import { waitForState } from './office-state-wait.mjs';
 
 /** `box` is the selector of the part that scrolls. */
 export function historyOf(page, box = '.messages') {
-	/** The rows drawn: id, words, and where they stand. */
+	/** The rows drawn: id, words, and where they stand; `begins` is the first line of the message itself, below the name. */
 	const rows = () => page.evaluate((box) => {
 		const found = document.querySelector(box);
 		const top = found.getBoundingClientRect().top;
-		return [...found.querySelectorAll('[data-message-id]')].map((row) => ({ id: row.dataset.messageId, top: row.getBoundingClientRect().top - top, bottom: row.getBoundingClientRect().bottom - top, words: row.innerText }));
+		const firstLine = (row) => {
+			const texts = document.createTreeWalker(row.querySelector('.message-body') ?? row, NodeFilter.SHOW_TEXT);
+			while (texts.nextNode()) if (texts.currentNode.data.trim() && !texts.currentNode.parentElement.closest('.message-header')) {
+				const line = document.createRange();
+				line.selectNodeContents(texts.currentNode);
+				return line.getClientRects()[0]?.top ?? NaN;
+			}
+			return NaN;
+		};
+		return [...found.querySelectorAll('[data-message-id]')].map((row) => {
+			const box = row.getBoundingClientRect();
+			return { id: row.dataset.messageId, top: box.top - top, bottom: box.bottom - top, begins: firstLine(row) - top, words: row.innerText };
+		});
 	}, box);
 	const inView = async () => {
 		const height = await page.evaluate((box) => document.querySelector(box).clientHeight, box);

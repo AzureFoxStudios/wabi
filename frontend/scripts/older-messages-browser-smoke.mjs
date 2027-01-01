@@ -115,7 +115,8 @@ try {
 		// 1. A page comes in above while somebody reads, further down or waiting at the very top: nothing under their eyes moves.
 		// The room before has to be gone: the place in this one is lost when it goes.
 		await page.waitForFunction(() => document.querySelectorAll('.messages > .messages-pane').length === 1);
-		for (const top of [460, 0]) {
+		for (const [top, edited] of [[460, false], [0, false], [0, true]]) {
+			const what = `${name}, read from ${top}${edited ? ', edited meanwhile' : ''}`;
 			await loaded(long);
 			await pages(page, 'hold');
 			await view.scrollTo(500);
@@ -123,22 +124,39 @@ try {
 			assert.equal(await page.locator('.load-more-btn').innerText(), 'Loading…');
 			if (top) await app.picture(page, `${name}-loading`);
 			await scrollBy(top - 500);
-			assert.equal(await page.evaluate(() => document.querySelector('.messages').scrollTop), top, `${name}: the place to read from`);
+			assert.equal(await page.evaluate(() => document.querySelector('.messages').scrollTop), top, `${what}: the place to read from`);
 			const before = await inView();
-			const drawnBefore = await rows();
-			assert.equal(before.some((row) => row.id === drawnBefore[0].id), !top, `${name}: the first row is in view only at the top`);
+			const drawn = await rows();
+			const [first] = drawn;
+			assert.equal(before.some((row) => row.id === first.id), !top, `${what}: the first row is in view only at the top`);
+			// The first message gets longer in the same moment the page comes in.
+			if (edited) await runInPage(page, async ({ room, id }) => {
+				const socket = (await import('/src/lib/socketConnection.ts')).getSocket();
+				const { channelMessages } = await import('/src/lib/messageStore.ts');
+				const key = (await import('/src/lib/historyRuns.ts')).runsOf(room).at(-1);
+				const real = socket.onevent;
+				socket.onevent = function (packet) {
+					if (packet.data[0] === 'history-loaded') {
+						socket.onevent = real;
+						channelMessages.update((all) => ({ ...all, [key]: all[key].map((row) => (row.id === id ? { ...row, text: `${row.text}\nand more\nand more` } : row)) }));
+					}
+					return real.call(this, packet);
+				};
+			}, { room: long, id: first.id });
 			await pages(page, 'pass');
-			await page.waitForFunction((count) => document.querySelectorAll('.messages [data-message-id]').length > count, drawnBefore.length);
+			await page.waitForFunction((count) => document.querySelectorAll('.messages [data-message-id]').length > count, drawn.length);
 			await page.waitForTimeout(200);
 			const after = new Map((await rows()).map((row) => [row.id, row]));
-			for (const row of before) {
-				// The first row loses the name above its words; the words stay.
-				for (const edge of row.id === drawnBefore[0].id ? ['bottom'] : ['top', 'bottom']) {
-					const now = after.get(row.id)[edge];
-					assert.ok(Math.abs(now - row[edge]) <= 2, `${name}, read from ${top}: ${row.words.slice(0, 20)} moved from ${row[edge]} to ${now} (${edge})`);
+			const now = after.get(first.id);
+			assert.ok(now.begins - now.top < first.begins - first.top - 10, `${what}: the first row has lost the name above its words`);
+			if (edited) assert.ok(now.bottom - now.begins > first.bottom - first.begins + 20, `${what}: it got longer`);
+			for (const row of edited ? [first] : before) {
+				for (const edge of edited ? ['begins'] : row.id === first.id ? ['begins', 'bottom'] : ['top', 'begins', 'bottom']) {
+					const moved = after.get(row.id)[edge] - row[edge];
+					assert.ok(Math.abs(moved) <= 2, `${what}: ${row.words.split('\n').at(-1).slice(0, 20)} moved by ${moved} (${edge})`);
 				}
 			}
-			await everyRowOnce(`${name}, a page back from ${top}`);
+			await everyRowOnce(`${what}, a page back`);
 		}
 
 		// 2. On to the beginning, by keyboard. The room says when it is there, and holds only a part.

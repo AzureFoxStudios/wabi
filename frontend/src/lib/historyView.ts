@@ -24,6 +24,9 @@ function rowsIn(container: HTMLElement): HTMLElement[] {
 	return [...(pane ?? container).querySelectorAll<HTMLElement>('[data-message-id]')];
 }
 const idOf = (row: HTMLElement) => row.dataset.messageId ?? '';
+/** Where a message's own words begin: below the name, which only the first of several by one person shows. */
+const wordsOf = (row: HTMLElement) =>
+	(row.querySelector('.message-body > :not(.message-header, .grouped-deletion-meta)') ?? row).getBoundingClientRect().top;
 
 /** The rows on screen, from the first one that shows, with their distance to the top edge. */
 function inView(container: HTMLElement): { id: string; top: number }[] {
@@ -73,7 +76,8 @@ function createHistoryView(options: HistoryViewOptions): HistoryView {
 				const above = rowsIn(container).findLast((row) => row.getBoundingClientRect().bottom <= edge);
 				if (above) seen.push({ id: idOf(above), top: above.getBoundingClientRect().top - edge });
 			}
-			const first = rowsIn(container)[0]?.dataset.messageId;
+			const first = rowsIn(container)[0];
+			const begins = first && { id: idOf(first), words: wordsOf(first) - container.getBoundingClientRect().top };
 			// The browser's own anchoring would move the rows a second time.
 			container.style.overflowAnchor = 'none';
 			const put = () => {
@@ -82,12 +86,13 @@ function createHistoryView(options: HistoryViewOptions): HistoryView {
 				const now = new Map(rows.map((row) => [idOf(row), row]));
 				// The first of them that is still there: the one above it may just have been removed.
 				// One that begins above the edge may change its height there, unseen, so it comes last.
-				const there = seen.filter((row) => now.has(row.id));
-				// The very first row shows its name only until another comes in above it, and is less high from then on.
-				const lost = rows[0]?.dataset.messageId === first ? undefined : first;
-				const kept = there.find((row) => row.top >= 0 && row.id !== lost) ?? there.find((row) => row.top >= 0) ?? there[0];
+				const kept = seen.find((row) => row.top >= 0 && now.has(row.id)) ?? seen.find((row) => now.has(row.id));
 				if (!kept) return;
-				const moved = now.get(kept.id)!.getBoundingClientRect().top - edge - kept.top;
+				const row = now.get(kept.id)!;
+				// The very first row may lose its name when another comes in above it: then its words stay where they are, not its edge.
+				const moved = kept.id === begins?.id && rows[0] !== row
+					? wordsOf(row) - edge - begins.words
+					: row.getBoundingClientRect().top - edge - kept.top;
 				if (moved) container.scrollTop += moved;
 			};
 			return () => overNextFrames(container, put, () => { container.style.overflowAnchor = ''; });
