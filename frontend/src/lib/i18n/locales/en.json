@@ -8507,6 +8507,7 @@
     "answer": "Answer",
     "own_words": "Or in your own words",
     "own_only": "Your answer",
+    "own_more": "And anything else",
     "pick_several": "You can pick several.",
     "pick_least": "Pick at least {count}.",
     "optional": "You can skip this one.",

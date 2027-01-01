@@ -14,6 +14,7 @@
 
 	const pick = (question: ChatQuestion, now: { label: string } | { own: string }) =>
 		computerPicks.update((all) => ({ ...all, [form.id]: { ...all[form.id], [question.id]: pickFor(question, all[form.id]?.[question.id], now) } }));
+	const ownWords = ({ options, several }: ChatQuestion) => !options.length ? 'own_only' : several ? 'own_more' : 'own_words';
 	function send(event: SubmitEvent): void {
 		event.preventDefault();
 		if (!ready) return;
@@ -35,7 +36,7 @@
 				</label>
 			{/each}
 			<textarea class="w-field" rows="1" maxlength="4000" value={picks[question.id]?.own ?? ''} oninput={(event) => pick(question, { own: event.currentTarget.value })}
-				placeholder={$_(question.options.length ? 'computer_chats.own_words' : 'computer_chats.own_only')} aria-label="{question.text}: {$_(question.options.length ? 'computer_chats.own_words' : 'computer_chats.own_only')}"></textarea>
+				placeholder={$_(`computer_chats.${ownWords(question)}`)} aria-label="{question.text}: {$_(`computer_chats.${ownWords(question)}`)}"></textarea>
 		</fieldset>
 	{/each}
 	<button type="submit" class="w-btn w-btn--primary" disabled={!ready}>{$_('computer_chats.answer')}</button>

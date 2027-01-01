@@ -8507,6 +8507,7 @@
     "answer": "Responder",
     "own_words": "O con tus propias palabras",
     "own_only": "Tu respuesta",
+    "own_more": "Y algo más",
     "pick_several": "Puedes elegir varias.",
     "pick_least": "Elige al menos {count}.",
     "optional": "Esta puedes saltártela.",
