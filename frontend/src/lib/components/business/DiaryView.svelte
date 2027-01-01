@@ -1,3 +1,8 @@
+<script module lang="ts">
+	/** The day somebody was writing at when they went to another view: coming back, they go on there. */
+	let wentAway: number | null = null;
+</script>
+
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	/**
@@ -13,13 +18,15 @@
 	 *
 	 * Svelte 4 (`export let`) — matches the business tree.
 	 */
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { get } from 'svelte/store';
 	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
 	import { parseMessage } from '$lib/markdown';
 	import { journalCodeBlock } from '$lib/business/journalFormatting';
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
@@ -38,6 +45,8 @@
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { ownTab } from '$lib/context-menu/thingLinks';
 	import { plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
+	import { capturePlannerSession, plannerStorage } from '$lib/business/deviceStorage';
+	import { draftOf, dropDraft, journalDrafts, keepDraft, sameWords, wordsOf, type JournalWords } from '$lib/business/journalDrafts';
 	import { DAY_MS, sameDay, startOfDay } from '$lib/business/plannerCalendar';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import SignatureRow from './SignatureRow.svelte';
@@ -64,6 +73,32 @@
 		lastAddSignal = addSignal;
 		goToToday();
 		startEditing();
+	}
+
+	// ── what isn't saved yet ──
+	/** Whose Planner this is. Words written in one never show up in another. */
+	const planner = () => { try { return capturePlannerSession().session.scope; } catch { return null; } };
+	/** The form as the day gave it: only what differs from that is kept. */
+	let untouched: JournalWords | null = null, began: number | null = null;
+	let writingIn: string | null = null;
+	const formWords = (): JournalWords => ({ content: formContent, tags: formTags, isPrivate: formIsPrivate, images: formImages, signatures: draftSignatures });
+	function keep(day: Date, words: JournalWords) {
+		const scope = planner();
+		if (!scope || scope !== writingIn) return;
+		const at = startOfDay(day).getTime();
+		if (untouched && sameWords(words, untouched)) dropDraft(scope, at);
+		else keepDraft({ ...words, scope, day: at, began });
+	}
+	$: if (isEditing && selectedDate) keep(selectedDate, { content: formContent, tags: formTags, isPrivate: formIsPrivate, images: formImages, signatures: draftSignatures });
+	function forget(day: number | Date) {
+		const scope = planner();
+		if (scope) dropDraft(scope, startOfDay(day).getTime());
+	}
+	$: waiting = isReadOnly ? [] : (void $plannerStorage, $journalDrafts.filter((draft) => draft.scope === planner()).sort((a, b) => b.day - a.day));
+	function goOn(day: number) {
+		selectedDate = new Date(day);
+		loadEntry();
+		void startEditing();
 	}
 
 	// Form state
@@ -253,6 +288,18 @@
 			resetForm();
 		}
 		isEditing = false;
+		untouched = formWords();
+		began = entry?.updatedAt ?? null;
+		writingIn = planner();
+		const draft = !isReadOnly && writingIn ? draftOf(writingIn, startOfDay(selectedDate).getTime()) : undefined;
+		if (!draft) return;
+		const words = wordsOf(draft, entry);
+		formContent = words.content;
+		formTags = words.tags;
+		formIsPrivate = words.isPrivate;
+		formImages = words.images;
+		draftSignatures = words.signatures;
+		isEditing = true;
 	}
 
 	// Another tab may have written, changed or deleted this day: whoever only reads sees that.
@@ -278,6 +325,7 @@
 	}
 
 	function cancelEditing() {
+		if (selectedDate) forget(selectedDate);
 		loadEntry();
 	}
 
@@ -300,6 +348,7 @@
 		} else {
 			addDiaryEntry(entryData);
 		}
+		forget(selectedDate);
 
 		loadEntry();
 	}
@@ -314,6 +363,7 @@
 			edit: isReadOnly ? undefined : () => selectEntry(entry, true),
 			remove: isReadOnly ? undefined : { label: $_('diary.delete_entry'), asks: 'itself', run: async () => {
 				if (!await askDelete(new Date(entry.date))) return;
+				forget(entry.date);
 				deleteDiaryEntry(entry.id);
 				if (currentEntry?.id !== entry.id) return;
 				currentEntry = null;
@@ -337,6 +387,7 @@
 	async function handleDelete() {
 		if (!currentEntry || !selectedDate) return;
 		if (!await askDelete(selectedDate) || !currentEntry) return;
+		forget(selectedDate);
 		deleteDiaryEntry(currentEntry.id);
 		currentEntry = null;
 		resetForm();
@@ -348,11 +399,16 @@
 		if (edit) void startEditing();
 	}
 
+	onDestroy(() => { wentAway = isEditing && selectedDate ? startOfDay(selectedDate).getTime() : null; });
+	onMount(() => {
+		if (!selectedDate && !get(plannerOpenRequest) && waiting.some((draft) => draft.day === wentAway)) goOn(wentAway!);
+		wentAway = null;
+	});
+
 	onMount(() => plannerOpenRequest.subscribe((request) => {
 		const asked = request && takePlannerOpenRequest('journal');
 		const entry = asked && $diaryEntries.find((item) => item.id === asked.id);
-		// What is being written stays where it is.
-		if (entry && !isEditing) selectEntry(entry);
+		if (entry) selectEntry(entry);
 	}));
 
 	function writeToday() {
@@ -420,6 +476,12 @@
 					</div>
 				{/if}
 			</header>
+
+			{#each waiting as draft (draft.day)}
+				<Notice tone="info" icon="pencil" title={$_('diary.not_saved', { values: { date: kickerDate.format(new Date(draft.day)) } })} class="jr-notice">
+					{#snippet actions()}<button type="button" class="w-btn w-btn--sm" on:click={() => goOn(draft.day)}>{$_('diary.go_on')}</button>{/snippet}
+				</Notice>
+			{/each}
 
 			{#if sortedEntries.length === 0}
 				<EmptyState

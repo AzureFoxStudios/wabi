@@ -7503,6 +7503,8 @@
     "err_clear": "No se pudo borrar la referencia de pago"
   },
   "diary": {
+    "not_saved": "Sin guardar todavía: {date}",
+    "go_on": "Seguir escribiendo",
     "new_entry": "Nueva entrada",
     "write": "Escribir",
     "preview": "Vista previa",

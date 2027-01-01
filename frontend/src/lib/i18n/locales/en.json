@@ -7503,6 +7503,8 @@
     "err_clear": "Failed to clear payment reference"
   },
   "diary": {
+    "not_saved": "Not saved yet: {date}",
+    "go_on": "Go on writing",
     "new_entry": "New entry",
     "write": "Write",
     "preview": "Preview",
