@@ -753,8 +753,9 @@ async fn words_from_wabi_reach_the_computer_and_only_the_members_ais_can_look_th
 
     let (_, said) = say(hana(), "here|garden", "one", " Go on ").await;
     let number = said["number"].as_str().unwrap().to_owned();
-    assert_eq!(say(hana(), "here|garden", "one", "Go on").await.1, said, "sent twice on a weak line");
-    let got = sync(json!({"may": ["here|garden"]})).await.unwrap();
+    assert_eq!(say(hana(), "here|garden", "one", "Go on").await.1, json!({"number": number, "stage": "waiting", "why": null}), "sent twice on a weak line");
+    let mut got = sync(json!({"may": ["here|garden"]})).await.unwrap();
+    assert!((0..60).contains(&got["words"][0].as_object_mut().unwrap().remove("age").unwrap().as_i64().unwrap()), "how old it is");
     assert_eq!(got["words"], json!([{"number": number, "key": "here|garden", "by": w.state.wdb.get_user(w.hana).await.unwrap().unwrap().username, "text": "Go on"}]));
     assert_eq!(sync(json!({"may": ["here|garden"], "outcomes": [{"number": number, "stage": "sent"}]})).await.unwrap()["words"], json!([]));
 
