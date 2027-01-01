@@ -4,10 +4,12 @@ import { API_TIMEOUT_MS, RequestTimeoutError, type RequestWithTimeout } from './
 export class RoomNotReachedError extends Error {
 	constructor(message: string) { super(message); this.name = 'RoomNotReachedError'; }
 }
+/** No answer came. Anything else is an answer, and asking again brings the same one. */
+export const lineFailed = (error: unknown): boolean => error instanceof RequestTimeoutError || error instanceof RoomNotReachedError || error instanceof TypeError;
 const TOO_BUSY = new Set([429, 502, 503, 504]);
 
 /** The answer has begun, but on a dead line its end may never come. */
-function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
+export function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
 	let timer: ReturnType<typeof setTimeout>;
 	return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RequestTimeoutError()), ms); })]).finally(() => clearTimeout(timer));
 }

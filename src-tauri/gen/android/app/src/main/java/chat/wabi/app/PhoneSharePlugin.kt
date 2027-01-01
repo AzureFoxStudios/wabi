@@ -14,6 +14,7 @@ import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import app.tauri.Logger
 import app.tauri.annotation.ActivityCallback
@@ -45,7 +46,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Wabi's page reaches these only through the commands in src/phone_share.rs.
  */
 @TauriPlugin
-class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
+class PhoneSharePlugin(@Volatile private var activity: Activity) : Plugin(activity) {
+  // Tauri keeps this plugin until the process ends, while Android may throw the window away and make a
+  // new one. So the threads stay, and the window in front is the one to ask.
   /** One thread, so a question about what is waiting is answered after the copying before it. */
   private val worker = Executors.newSingleThreadExecutor()
   /** The other app's part of a copy, which may never answer. */
@@ -60,12 +63,11 @@ class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
     receive(activity.intent)
   }
 
-  override fun onNewIntent(intent: Intent) = receive(intent)
-
-  override fun onDestroy() {
-    // What was handed over is still copied.
-    worker.shutdown()
-    reader.shutdown()
+  override fun onResume(activity: AppCompatActivity) {
+    this.activity = activity
+    // Every share comes along here, in a new window or in the one that is open: Android pauses the
+    // window before it hands one over. MainActivity takes out what an earlier window had.
+    receive(activity.intent)
   }
 
   private fun receive(intent: Intent?) {

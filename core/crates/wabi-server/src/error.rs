@@ -45,6 +45,10 @@ pub enum AppError {
     #[allow(dead_code)]
     NotFound(String),
 
+    /// It was there once: somebody deleted it.
+    #[error("Gone: {0}")]
+    Gone(&'static str),
+
     #[error("Conflict: {0}")]
     Conflict(String),
 
@@ -185,6 +189,7 @@ impl IntoResponse for AppError {
             Self::PasswordChecksBusy => "PasswordChecksBusy",
             Self::Forbidden(_) | Self::Restricted { .. } => "Forbidden",
             Self::NotFound(_) => "NotFound",
+            Self::Gone(_) => "Gone",
             Self::Conflict(_) => "Conflict",
             Self::Incomplete(_) => "Incomplete",
             Self::TooLarge(_) => "TooLarge",
@@ -209,6 +214,7 @@ impl IntoResponse for AppError {
             AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.clone()),
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
+            AppError::Gone(msg) => (StatusCode::GONE, (*msg).into()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
             AppError::Incomplete(msg) => (StatusCode::FAILED_DEPENDENCY, msg.to_string()),
             AppError::TooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),

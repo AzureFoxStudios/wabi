@@ -24,7 +24,7 @@ async function readPanelPersistenceState(page) {
 			mode: get(state.rightPanelMode),
 			mobile: get(state.isMobile),
 			runtime: describe(get(state.layoutState)),
-			local: describe(JSON.parse(localStorage.getItem('wabi:dock-layout:remote:v1') || 'null')?.state),
+			local: describe(JSON.parse(localStorage.getItem(Object.keys(localStorage).find((key) => key.startsWith('wabi:dock-layout:remote:v1:')) ?? '') || 'null')?.state),
 			serverStatus: remote.status,
 			server: describe(container?.layout ?? container)
 		};

@@ -2,7 +2,7 @@ import { writable } from 'svelte/store';
 import { browser } from '$app/environment';
 import { notebookOwner } from '../notes/scope';
 import { isPersonalWorkspace, personalPlannerOwner, personalWorkspace } from './personalWorkspace';
-import { plannerPersistence } from './persistence';
+import { plannerPersistence, type PlannerPersistence } from './persistence';
 import { PlannerSession, type PlannerOwner } from './session';
 import { getBusinessDataSnapshot, applyBusinessDataSnapshot } from './snapshot';
 import { hydratePlanner, setPlannerAdmission } from './writeGate';
@@ -30,6 +30,50 @@ function apply(data: BusinessDataSnapshot) {
 	try { hydratePlanner(() => applyBusinessDataSnapshot(structuredClone(data))); }
 	finally { applying = false; }
 }
+/** Tells the other tabs of this browser that the Planner was saved. */
+const news = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('wabi:planner:saved:v1');
+const saving: PlannerPersistence = {
+	read: (scope) => plannerPersistence.read(scope),
+	drafts: (scope) => plannerPersistence.drafts(scope),
+	async write(scope, revision, data, draftId) {
+		const next = await plannerPersistence.write(scope, revision, data, draftId);
+		news?.postMessage({ scope });
+		return next;
+	}
+};
+/** Somebody writes, or a form holds a copy of something here: saving that would put the old words over the new ones. */
+const busy = () => !!document.activeElement?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')
+	|| !!document.querySelector('[aria-modal="true"], dialog[open], [data-holds-planner]');
+let behind = false, later: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Another tab saved: take that over as soon as nobody is busy here and nothing waits to be saved. What
+ * is saved here first is put together with it (mergePlanner.ts).
+ */
+async function catchUp(): Promise<void> {
+	if (later) { clearTimeout(later); later = null; }
+	const captured = session, ticket = epoch;
+	if (!behind || !captured || captured.error) { behind = false; return; }
+	const wait = () => { behind = true; later ??= setTimeout(() => { later = null; void catchUp(); }, 1000); };
+	if (captured.dirty || busy()) return wait();
+	behind = false;
+	const record = await plannerPersistence.read(captured.scope).catch(() => null);
+	if (!record || session !== captured || epoch !== ticket || !owner?.isCurrent() || record.revision <= captured.revision) return;
+	if (busy() || !captured.adopt(record)) return wait();
+	apply(captured.data);
+	publish();
+}
+/** What another tab saved, also while a form is open: for one that compares before it saves. */
+export async function latestPlanner(): Promise<void> {
+	const captured = session, ticket = epoch;
+	if (!captured || !(await captured.flush())) return;
+	const record = await plannerPersistence.read(captured.scope).catch(() => null);
+	if (!record || session !== captured || epoch !== ticket || !owner?.isCurrent() || !captured.adopt(record)) return;
+	apply(captured.data);
+	publish();
+}
+function lookAgain(): void { behind = true; void catchUp(); }
+/** Shows what two windows changed at the same time, unless this account is not the one on screen any more. */
+const joinedHere = (scope: string) => (data: BusinessDataSnapshot): void => { if (session?.scope === scope && owner?.isCurrent()) apply(data); };
 function changed() {
 	if (applying || isPersistSuppressed() || !session || !owner?.isCurrent()) return;
 	session.edit(getBusinessDataSnapshot());
@@ -59,13 +103,15 @@ async function switchOwner(next: PlannerOwner | null) {
 	try {
 		const scope = next.scopeId.replace(/^notebook:/, 'planner:');
 		const existing = retained.get(scope);
-		const record = existing?.dirty ? null : await plannerPersistence.read(scope);
+		// What still waits to be saved is newer than the device. It stays so when that save ends while this one looks.
+		const waiting = existing?.dirty ? existing : null;
+		const record = waiting ? null : await plannerPersistence.read(scope);
 		const drafts = await plannerPersistence.drafts(scope).catch(error => {
-			if (existing?.dirty) return [];
+			if (waiting) return [];
 			throw error;
 		});
 		if (ticket !== epoch || !next.isCurrent()) return;
-		session = existing?.dirty ? existing : new PlannerSession(scope, record?.data ?? empty(), record?.revision ?? 0, plannerPersistence, publish);
+		session = waiting ?? new PlannerSession(scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish, joinedHere(scope));
 		retained.set(scope, session);
 		apply(session.data);
 		let legacy = false;
@@ -90,7 +136,8 @@ export function reloadFromStorage(): void {
 	setPersistFlush(changed);
 	connectOwner();
 	window.addEventListener('pagehide', () => { void flushBusinessStorage(); });
-	document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void flushBusinessStorage(); });
+	document.addEventListener('visibilitychange', () => { void (document.visibilityState === 'hidden' ? flushBusinessStorage() : !activePersonal && lookAgain()); });
+	news?.addEventListener('message', (event) => { if (event.data?.scope === session?.scope) lookAgain(); });
 	window.addEventListener('beforeunload', event => {
 		if ([...retained.values()].some(s => s.dirty)) { event.preventDefault(); event.returnValue = ''; }
 	});
@@ -135,7 +182,7 @@ export async function keepDraftAndReload(): Promise<void> {
 	if (!captured.isCurrent()) return;
 	// Download is explicit; conflicts also have independent durable recovery copies.
 	retained.delete(captured.session.scope);
-	session = new PlannerSession(captured.session.scope, record?.data ?? empty(), record?.revision ?? 0, plannerPersistence, publish);
+	session = new PlannerSession(captured.session.scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish, joinedHere(captured.session.scope));
 	retained.set(session.scope, session); apply(session.data);
 	plannerStorage.update(s => ({ ...s, error: null })); publish();
 }

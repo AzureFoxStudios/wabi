@@ -183,21 +183,21 @@ const LINK_IN_TAG = new RegExp(`wabiwikilink${OURS}(\\d+)x`, 'g');
 /**
  * Draws a page and its [[links]]: `draw` makes safe HTML of the Markdown, and after that `link` puts the
  * tag around the words of each link, because parseMessage reads "#wikipage-…" as a room. A link in the
- * words of another link would end that one and the cover of hidden words with it, and in a tag it would
- * end the tag, so there it is words alone.
+ * words of another link would end that one and the cover of hidden words with it, so there it is words alone.
+ * In a tag, as in the address of a link, it would end the tag: there it stays as it was written.
  */
 export function drawWikiLinks(markdown: string, draw: (staged: string) => string, link: (title: string, words: string) => string): string {
-	const links: { title: string; words: string; plain: string }[] = [];
+	const links: { title: string; words: string; written: string }[] = [];
 	const staged = mapWikiLinks(markdown, (title, label) => {
 		const said = label || title;
-		links.push({ title, words: mapPieces(said, ({ words }) => `${COVER}${escapeWikiText(words)}</span>`, escapeWikiText), plain: escapeWikiText(veiled(said)) });
+		links.push({ title, words: mapPieces(said, ({ words }) => `${COVER}${escapeWikiText(words)}</span>`, escapeWikiText), written: escapeWikiText(veiled(`[[${label ? `${title}|${label}` : title}]]`)) });
 		return `wabiwikilink${OURS}${links.length - 1}x`;
 	});
 	let inLink = false;
 	return draw(staged).replace(TAG_OR_LINK, (found: string, tag?: string, index?: string) => {
 		if (tag) {
 			if (tag.toLowerCase() === 'a') inLink = !found.startsWith('</');
-			return found.replace(LINK_IN_TAG, (typed, at) => links[at]?.plain ?? typed);
+			return found.replace(LINK_IN_TAG, (typed, at) => links[at]?.written ?? typed);
 		}
 		const at = links[Number(index)];
 		return !at ? found : inLink ? at.words : link(at.title, at.words);

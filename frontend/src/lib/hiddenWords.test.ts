@@ -392,7 +392,7 @@ test('a formula or a name in the address of a link stays what was typed', () => 
 	expect(parseMessage('![a $x$ b](https://example.com/a.png)')).toContain('alt="a $x$ b"');
 	const picked = [{ kind: 'user', targetId: 'mira', label: 'mira', displayText: '@mira', start: 20, end: 25 }] as never[];
 	expect(href(parseMessage('https://example.com/@mira/page', picked))).toBe('https://example.com/@mira/page');
-	expect(parseMessage('it is $abc$')).toContain('class="katex"');
+	expect(parseMessage('it is $abc$')).toContain('<wabi-math class="is-coming">abc</wabi-math>');
 });
 
 test('words copied out of a covered message keep a cover on every line, and a block of code stays whole', () => {

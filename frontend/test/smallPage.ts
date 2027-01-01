@@ -15,7 +15,7 @@ export class SmallElement {
 	}
 	matches(selector: string): boolean {
 		const classes = (this.attributes.class ?? '').split(' ');
-		return selector.split(/,\s*/).some((one) => [...one.matchAll(/:not\(\.([\w-]+)\)|\.([\w-]+)|\[([\w-]+)="([^"]*)"\]|(\w+|\*)/g)]
+		return selector.split(/,\s*/).some((one) => [...one.matchAll(/:not\(\.([\w-]+)\)|\.([\w-]+)|\[([\w-]+)="([^"]*)"\]|([\w-]+|\*)/g)]
 			.every(([, not, has, name, value, tag]) => (not ? !classes.includes(not) : has ? classes.includes(has) : name ? this.attributes[name] === value : tag === '*' || tag === this.localName)));
 	}
 	querySelectorAll(selector: string): SmallElement[] {

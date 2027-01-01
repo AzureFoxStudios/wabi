@@ -236,7 +236,7 @@ A **look** gives a theme a material: its own title face, corners, selected row, 
 
 ### 5.3 Status marks
 
-Status is a 6–7px dot or a 12–14px glyph *plus a word*. Never a colored frame, stripe or left bar. One exception, asked for by the owner: while the app is offline there is a 4px `--w-danger` line across the top of the window and the corner badge turns solid red and says "Offline". A lost connection gets 4 seconds to come back first (`effects/connectionBadgeStatus.ts`). It covers no text and takes no clicks. Away = `--w-warn` dot; offline = hollow ring (`--w-faint` 1.5px); busy = `--w-danger` dot.
+Status is a 6–7px dot or a 12–14px glyph *plus a word*. Never a colored frame, stripe or left bar. One exception, asked for by the owner: while the app is offline there is a 4px `--w-danger` line across the top of the window and the corner badge turns solid red and says "Offline". On a server at a home address (plain http, private IPv4) a second line says what it may be: the computer is off, or this device is not on its Wi-Fi. A lost connection gets 4 seconds to come back first (`effects/connectionBadgeStatus.ts`). It covers no text and takes no clicks. Away = `--w-warn` dot; offline = hollow ring (`--w-faint` 1.5px); busy = `--w-danger` dot.
 
 ### 5.4 Required `roles.ts` changes (land first)
 
@@ -337,6 +337,20 @@ All primitives live in `styles/controls-kit.css` (controls) and the new `styles/
   - `role=menu` / `menuitemradio` / `menuitemcheckbox`; arrows, Home/End, typeahead; Esc returns focus to the trigger.
 - **Phones:** menus open as bottom sheets (§7.13) with 52px rows.
 - Built on the existing `lib/components/context-menu/ContextMenu.svelte`; one component serves right-click and button menus.
+- **The menu of a thing** (a file, a page, a date, a person, a picture: whatever a row or a card stands for). Right button, long press, the menu key or Shift+F10, and the three dots where there is room all open the same menu, in one order:
+  1. Open · Open in a new tab · Open in a window · Open beside
+  2. Copy link · Copy picture · Copy text · Share · Download
+  3. Edit · Rename · Move · Pin · its own entries, then lists to pick from ("Move to")
+  4. Report
+  5. Remove or delete: last, `--w-danger`, and it asks first unless it can be brought back
+  - What doesn't fit is left out. What the person may not do is left out too; what only a setting blocks is grey and says why. A menu gives no right the server doesn't give.
+  - Its address is a real link, so the wheel button and Ctrl work. A signed `/uploads/` address is a key and never the link.
+  - Text fields, marked text, links inside written text and Shift + right button keep the browser's own menu.
+  - What is open has ⋯ on top with the same menu, without "Open" (`openedThing`): nothing hangs on a long press alone. In a dialog with Save and Cancel (`BaseModal menu`, `thingInForm`) it only takes the thing elsewhere, because the fields and buttons there change it.
+  - A project card has an address anybody in the room can use. Notes and My Planner live in one browser, so they get "Open in a new tab" and no "Copy link", and the desktop app has neither (`thingLinks.ts`). An address that opens nothing says the same whether the thing is private or was never there.
+  - In Sheets the cell, the head of a row or column, the tab and the chart are things too. Several selected rows or columns stay selected, and the menu then has only what goes for all of them.
+  - Two fingers never open a menu: they zoom and scroll.
+  - A new kind needs one line, `use:thing={{ kind, title, actions }}` (`lib/context-menu/`), its name in `things.ts` and its place in `things.fixture.ts`. `right-click-browser-smoke.mjs` holds the list of what stands in each menu; `thingMenus.guard.test.ts` finds lists without one.
 
 ### 7.5 Segmented `.w-seg`
 Track `--w-bg2`, hairline, 2px padding, radius `--radius-md + 2px`. Options 26px tall, padding 0 12, `--w-t-label-sm`, `--w-mute`, radius `--radius-inner`. Selected = paper (§5.2). 2–5 options only; more use a select. `role=radiogroup` + `aria-checked`, or `aria-pressed` for view switches. Focus ring inset.
@@ -441,13 +455,13 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 
 | State | Glyph | Desktop words | Phone short sentence |
 |---|---|---|---|
-| Server-readable | Open lock | **Server-readable** · The server operator can read messages in this channel. | The operator can read this channel. |
+| Server-readable | Open lock | **Server-readable** · Whoever runs this server can read the messages in this channel. | Whoever runs this server can read it all. |
 | Server-readable by choice | Open lock | **Server-readable by choice** · You chose to send without encryption in this conversation. | You chose server-readable. |
 | Encryption pending | Hourglass | **Encryption pending** · Messages wait for everyone's devices. You can choose to send server-readable instead. | Waiting for devices. |
 | Experimental encryption | Closed lock | **Experimental encryption** · Not independently verified. | Not independently verified. |
 | Checking | Hourglass | **Checking privacy…** | Checking… |
 
-  On phones the state word plus the short sentence stay visible; never a bare glyph. In DMs "this channel" becomes "this conversation".
+  On phones the state word plus the short sentence stay visible; never a bare glyph. In DMs "this channel" becomes "this conversation"; the short sentence says "it all" in both.
 - **One state source:** `lib/privacy/privacyState.ts` exports `privacyStateFor({ channel, encryptSend, dmMode, policy })` → one of the states above. It produces only states the branch can actually derive (today: Server-readable from plaintext, Experimental encryption from `encryptSend`, Server-readable by choice when the sender turned encryption off in a room whose policy is encrypted, Encryption pending when the room policy reports pending devices, Checking while the policy request is in flight). It never infers encryption from retention. The composer, the DM header seal chip, the thread list chips and the palette all render from it (`PrivacyBadge.svelte`, variants `colophon | chip | popover`). The current composer label "End-to-end encrypted" is replaced by "Experimental encryption".
 - **Privacy popover** (click the colophon): title = state word with glyph; body: what the operator can read; facts `Room` (`#general · Common Ground`), `Kept` ("Until someone deletes them", "24 hours", "Live only · not saved"), `Encryption` ("Only for DMs and groups" in community channels; "Experimental · not independently verified" in encrypted rooms); footer link "How privacy works in Wabi" (opens `/privacy`).
 
@@ -694,7 +708,7 @@ Office tools are an **integration candidate, not a deployed feature**. Every ent
 
 | Word (as rendered) | Component | Where | `title` / tooltip (verbatim) |
 |---|---|---|---|
-| `PREVIEW` | `.w-tag--mat` | Folio after the Office group (once); office editor crumb; Documents/Sheets/Present library titles; More menu and palette rows ("preview" hint in lowercase mono inside menus); phone Workspaces sheet group "OFFICE · PREVIEW"; gate kicker | "Integration candidate, not a deployed feature" |
+| `PREVIEW` | `.w-tag--mat` | Folio after the Office group (once); office editor crumb; Documents/Sheets/Present library titles; More menu and palette rows ("preview" hint in lowercase mono inside menus); phone Workspaces sheet group "OFFICE · PREVIEW"; gate kicker | "Still a preview: something may change or go wrong" |
 | `OPTIONAL ADD-ON · PREVIEW` | kicker | Sheets/Present gate; Settings › Add-ons rows | same |
 | `EXPERIMENTAL` | `.w-tag--mat` | Volunteer boost card; experimental call transports if exposed | "Experimental: not a production guarantee" |
 | "off on this device" | menu/palette hint (`--w-t-micro`) | Sheets/Present when the add-on is off | — |
@@ -705,7 +719,7 @@ Never: "Beta", "New", "NEW!" badges on features, "Available now", "Coming soon",
 
 | Situation | Exact words |
 |---|---|
-| Community channel or older room without encryption | "Server-readable" · "The server operator can read messages in this channel." |
+| Community channel or older room without encryption | "Server-readable" · "Whoever runs this server can read the messages in this channel." |
 | Sender chose plaintext fallback | "Server-readable by choice" |
 | New DM/group before devices are ready | "Encryption pending" · "Messages wait for everyone's devices. You can choose to send server-readable instead." |
 | Encrypted (new rooms, experimental) | "Experimental encryption" · "Not independently verified." |

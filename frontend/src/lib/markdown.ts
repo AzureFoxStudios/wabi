@@ -5,10 +5,9 @@ import { marked, Marked, Renderer, Tokenizer, type TokenizerAndRendererExtension
 import Prism from '$lib/prism';
 import DOMPurify from 'dompurify';
 import { neutralizeRemoteMediaHtml } from '$lib/privacy/remoteMedia';
-import katex from 'katex';
-// Phase 4 boot optimization: these stylesheets ship with THIS module (off the
+import { placeFormulas } from './formulas';
+// Phase 4 boot optimization: this stylesheet ships with THIS module (off the
 // login boot path) instead of +layout.svelte's eager graph.
-import 'katex/dist/katex.min.css';
 import '$lib/prism-theme.css';
 import { emojis } from './emoji-store';
 import { builtInEmojiUrl } from './builtInEmoji';
@@ -16,7 +15,7 @@ import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
 import { readTable } from './messageTables';
-import { BLOCK, holdsPlace, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip, type Formula } from './hiddenWords';
+import { BLOCK, holdsPlace, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip } from './hiddenWords';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -327,27 +326,6 @@ function selfMention(name: string, reader?: string): string {
 	return reader && (mentionsEverybody(name) || name.toLowerCase() === reader.toLowerCase()) ? ' mention-token-self' : '';
 }
 
-/** Each formula drawn where its word stands. `typed` is the way back to what somebody typed. */
-function renderMath(html: string, math: Formula[], typed: (part: string) => string): string {
-	const drawn = new Map(math.map(({ token, tex, displayMode }) => {
-		const source = typed(tex);
-		let rendered: string;
-		try {
-			rendered = katex.renderToString(source, {
-				throwOnError: false,
-				displayMode,
-				output: 'html',
-				strict: 'ignore'
-			});
-		} catch {
-			rendered = `<code class="katex-error">${escapeHtml(source)}</code>`;
-		}
-		return [token, rendered] as const;
-	}));
-	// KaTeX injects AFTER DOMPurify so inline styles/spans are not stripped
-	return html.replace(STAND_IN, (token) => drawn.get(token) ?? token);
-}
-
 /** A tag, also one that somebody typed. No tag holds another one, so that very many `<` are looked at once each. */
 const TAG = /<\/?[a-z][^<>"]*(?:"[^"]*"[^<>"]*)*>/gi;
 
@@ -576,19 +554,20 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	const clean = pieces.length === 0 ? around : putPieces(around, (piece, inLink) =>
 		(pieces[piece] === undefined ? undefined : draw(pieces[piece], blocks.has(piece) ? undefined : tagsInPiece(inLink))));
 
+	// The formulas go in AFTER sanitize; they draw themselves (formulas.ts)
+	const withMath = placeFormulas(clean, math.map(({ token, tex, displayMode }) => ({ token, tex: asTyped(tex), displayMode, source: asTyped(token) })), STAND_IN);
+
 	// Content kept on the device: on the parsed, sanitized DOM, anything that would fetch from
 	// another host becomes a link (a regex before sanitizing can be bypassed by the parser).
-	const kept = remoteImages ? clean : neutralizeRemoteMediaHtml(clean, { noAudioVideo: true });
-
-	// 4) Inject trusted KaTeX HTML AFTER sanitize (keeps styles; no FORBID_ATTR widen)
-	const withMath = math.length > 0 ? renderMath(kept, math, asTyped) : kept;
+	// Last of all: what looks like a formula in the address of a picture is part of that address.
+	const kept = remoteImages ? withMath : neutralizeRemoteMediaHtml(withMath, { noAudioVideo: true });
 
 	// "5 minutes ago" goes stale, so it is worked out again each time.
 	if (!/<t:-?\d+:R>/.test(cacheKey)) {
-		markdownRenderCache.set(cacheKey, withMath);
+		markdownRenderCache.set(cacheKey, kept);
 		pruneMarkdownRenderCache();
 	}
-	return withMath;
+	return kept;
 }
 
 /**

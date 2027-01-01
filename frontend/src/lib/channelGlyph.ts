@@ -31,3 +31,7 @@ const NO_MESSAGES = new Set(['category', 'wiki', 'forum', 'gallery', 'voice', 'r
 export function takesMessages(type: string | null | undefined, highestRole: string | null | undefined): boolean {
 	return !NO_MESSAGES.has(type ?? '') && !composerPostingBlocked(type, highestRole);
 }
+
+/** Rooms that take messages some other way than through a message box, where something waits to be sent. */
+const NO_MESSAGE_BOX = new Set(['category', 'planning', 'lore']);
+export const hasMessageBox = (type: string | null | undefined): boolean => !NO_MESSAGE_BOX.has(type ?? '');

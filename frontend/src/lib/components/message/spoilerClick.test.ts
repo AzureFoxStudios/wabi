@@ -39,6 +39,15 @@ test('a link is called by what stands readable on it, and the page stays as it i
 	expect(readableText(link(true))).toBe('Rose, the butler');
 });
 
+test('a formula is called by what was written, also once it is drawn and beside a cover', () => {
+	// A copy of the element does not know how it was written: only the one on the page does.
+	const drawn = () => Object.assign(new SmallElement('wabi-math', {}, ['x2']), { tex: 'x^2' });
+	const heading = (...more: (SmallElement | string)[]) => new SmallElement('h2', {}, ['The ', drawn(), ...more]) as unknown as Element;
+	expect(readableText(heading(' rule'))).toBe('The x^2 rule');
+	const cover = new SmallElement('span', { class: 'spoiler', 'data-spoiler': 'true' }, ['the butler ', drawn()]);
+	expect(readableText(heading(' of ', cover))).toBe('The x^2 of •••');
+});
+
 test('a page that is linked in open words too is no secret, and another thing with its number is another thing', () => {
 	const chip = (refKind: string, refId: string, closed: boolean) => ({ dataset: { refKind, refId }, closest: () => (closed ? {} : null) });
 	const chips = [chip('wiki_page', '1', true), chip('wiki_page', '1', false), chip('gallery_work', '2', true), chip('wiki_page', '2', false), chip('forum_post', '3', true)];
