@@ -224,6 +224,12 @@ small.md-subtext strong {
 	min-width: 11em;
 }
 
+/* A picture among the words is no wider than they are. */
+.markdown-content img {
+	max-width: 100%;
+	height: auto;
+}
+
 /* Uploaded emotes stand in the line like a letter, in chat and wherever else a message is drawn
    (wiki, journal, Reader), so they come before the rules that make a picture a block of its own. */
 :root img:is(.emote, .emoji-inline) {
