@@ -233,12 +233,12 @@ try {
 			await card(page).getByRole('heading', { name: 'Grandma’s' }).waitFor();
 			await card(page).getByText(`Restaurant · ${TOWN.noodles.english}`).waitFor();
 			await tap(bar.getByRole('button', { name: 'Saved' }));
-			await page.locator('.map-panel').getByText('Saturday').waitFor();
+			await page.locator('.map-drop').getByText('Saturday').waitFor();
 			await app.picture(page, `map-${name}-saved`);
 			const words = await page.locator('.vector-stage').innerText();
 			assert.ok(!/\b(id|slug|poi|latitude|longitude)\b/i.test(words), words);
 			// The list goes and comes back; its spots stay.
-			const row = page.locator('.map-panel li').filter({ hasText: 'Saturday' });
+			const row = page.locator('.map-drop li').filter({ hasText: 'Saturday' });
 			await row.getByRole('button', { name: /Saturday/ }).first().focus();
 			await page.keyboard.press('ContextMenu');
 			await page.getByRole('menuitem', { name: 'Delete list' }).click();

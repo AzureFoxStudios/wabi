@@ -98,7 +98,10 @@ test('the names on the map are found without accents, in both writings, the clos
 	expect(names('ก๋วยเตี๋ยว')).toEqual(['Boat Noodles']);
 	expect(names('กวยเตียว')).toEqual(['Boat Noodles']);
 	expect(names('COFFEE')).toEqual(['Café Near', 'Café Far']);
-	// "e" stands in "coffee" too, and would list every shop there is.
+	// By what it is, the closest comes first, also before one that has the word in its name.
+	expect(namesHere(town({ poi: [at(0.004, { class: 'restaurant', name: 'Coffee Kitchen' }), at(0.003, { class: 'cafe', name: 'Coffee World' }), at(0.001, { class: 'cafe', name: 'Joe’s' })] }), 'coffee', 'en', words).map(({ name }) => name)).toEqual(['Joe’s', 'Coffee World', 'Coffee Kitchen']);
+	// "f" stands in "coffee" too, and would list every shop there is.
+	expect(names('f')).toEqual(['Café Near', 'Café Far']);
 	expect(names('z')).toEqual([]);
 	expect(names(' ')).toEqual([]);
 });

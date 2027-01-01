@@ -200,8 +200,8 @@ try {
 			assert.equal(await page.locator('#things [data-forum-row]').count(), 1, 'the list still stands here');
 		});
 		// What takes a thing away for good asks first, and doing nothing keeps it. A note only goes to the
-		// Trash; for a place the map around the list asks.
-		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && kind !== 'place')) await right(`${kind}: the question before it goes`, async () => {
+		// Trash, a list of spots comes back with Undo, and for a place the map around the list asks.
+		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && !['place', 'spot_list'].includes(kind))) await right(`${kind}: the question before it goes`, async () => {
 			const thing = await show(page, kind);
 			await thing.click({ button: 'right', ...(kind === 'day_entry' ? { position: { x: 6, y: 6 } } : {}) });
 			await page.getByRole('menuitem', { name: MENUS[kind].at(-1), exact: true }).click();
@@ -373,6 +373,8 @@ try {
 		await thing.scrollIntoViewIfNeeded();
 		const box = await thing.boundingBox();
 		if (['day', 'day_entry'].includes(kind)) await hold(box.x + 6, box.y + 6);
+		// Over the top of the map lies its search field.
+		else if (kind === 'spot') await hold(box.x + box.width / 2, box.y + box.height / 2);
 		else await hold(box.x + Math.min(box.width / 2, 90), box.y + Math.min(box.height / 2, 24));
 		const rows = entries(await menu(phone));
 		await phone.waitForTimeout(350);

@@ -57,8 +57,9 @@ export function namesHere(map: Pick<VectorMap, 'getStyle' | 'querySourceFeatures
 		if (!name) continue;
 		const names = [name, local, properties.name, properties['name:en'], properties['name:latin'], properties.ref].filter((one): one is string => typeof one === 'string' && one !== '').map(plain);
 		const kind = kindOf(layer, properties), byName = matchRank(typed, names);
-		// One letter that stands somewhere in a word is no match.
-		const rank = Number.isFinite(byName) ? byName : layer === 'poi' && typed.length > 1 && byKind(kind) < 2 ? 3 : Infinity;
+		const ofKind = layer === 'poi' && typed.length > 1 ? byKind(kind) : Infinity;
+		// Whoever types "pharmacy" wants the one around the corner, whatever it is called.
+		const rank = byName === 0 ? 0 : ofKind === 0 ? 1 : Number.isFinite(byName) ? byName : ofKind === 1 ? 3 : Infinity;
 		if (!Number.isFinite(rank)) continue;
 		const at = nearest(geometry, middle);
 		if (!at) continue;

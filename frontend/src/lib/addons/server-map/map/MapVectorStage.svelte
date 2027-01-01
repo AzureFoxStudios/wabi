@@ -719,7 +719,7 @@
 			<button type="button" class="w-ibtn w-ibtn--sm" aria-expanded={panel === 'look'} aria-label={$_('street_map.tools')} title={$_('street_map.tools')} onclick={() => (panel = panel === 'look' ? null : 'look')}><Icon name="layers" size={18} /></button>
 			{#if panel}
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-				<section class="map-panel" aria-label={$_(panel === 'saved' ? 'street_map.saved_spots' : 'street_map.tools')} onkeydown={(event) => { if (event.key !== 'Escape' || event.defaultPrevented) return; event.preventDefault(); event.stopPropagation(); panel = null; host.focus({ preventScroll: true }); }}>
+				<section class="map-drop" aria-label={$_(panel === 'saved' ? 'street_map.saved_spots' : 'street_map.tools')} onkeydown={(event) => { if (event.key !== 'Escape' || event.defaultPrevented) return; event.preventDefault(); event.stopPropagation(); panel = null; host.focus({ preventScroll: true }); }}>
 					{#if panel === 'saved'}
 						<SavedSpots {pins} {lists} language={speech} {pinThing} {listThing} onpin={openPin} onlist={(one) => void openList(one)} onnewlist={() => void newList()} />
 					{:else}
@@ -840,7 +840,7 @@
 		border-radius: calc(var(--radius-md) + 3px);
 		background: var(--w-bg);
 	}
-	.map-panel {
+	.map-drop {
 		position: absolute;
 		inset-block-start: calc(100% + 8px);
 		inset-inline: 0;

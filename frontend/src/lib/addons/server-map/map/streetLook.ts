@@ -17,6 +17,9 @@ export function roadColour(id: string, look: Look): string {
 	return /trunk|primary|secondary|tertiary|road_link|bridge_link|tunnel_link/.test(id) ? look.major : look.road;
 }
 
+/** White runways and borders would glare at night. */
+const LINES: Record<string, keyof Look> = { aeroway: 'road', boundary: 'rail', waterway: 'water' };
+
 /** The sign with a road's number brings its own colours: white letters on it would be an empty box. */
 const isRoadSign = (layer: LayerSpecification): boolean => layer.type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('"ref"') && !!layer.layout?.['icon-image'];
 
@@ -26,9 +29,11 @@ export function paintLook(map: VectorMap, name: string, buildings: number): void
 		if (layer.id.startsWith('wabi-') && layer.id !== 'wabi-buildings') continue;
 		const source = 'source-layer' in layer ? layer['source-layer'] : '';
 		if (layer.type === 'background') map.setPaintProperty(layer.id, 'background-color', look.land);
+		else if (layer.type === 'fill' && layer.paint?.['fill-pattern']) map.setPaintProperty(layer.id, 'fill-opacity', name === 'moonlight' ? 0.1 : 0.8);
 		else if (layer.type === 'fill') {
 			map.setPaintProperty(layer.id, 'fill-color', source === 'water' ? look.water : source === 'building' ? look.building : source === 'park' || source === 'landcover' ? look.park : look.land);
 		} else if (layer.type === 'line' && source === 'transportation') map.setPaintProperty(layer.id, 'line-color', roadColour(layer.id, look));
+		else if (layer.type === 'line' && LINES[source ?? '']) map.setPaintProperty(layer.id, 'line-color', look[LINES[source ?? '']]);
 		else if (layer.type === 'symbol' && layer.layout?.['text-field'] && !isRoadSign(layer)) {
 			map.setPaintProperty(layer.id, 'text-color', look.text);
 			map.setPaintProperty(layer.id, 'text-halo-color', look.land);

@@ -107,8 +107,8 @@
 </div>
 
 <style>
+	/* What it finds hangs under the whole bar it stands in. */
 	.map-search {
-		position: relative;
 		flex: 1;
 		min-width: 0;
 	}
@@ -120,7 +120,7 @@
 	.found {
 		position: absolute;
 		inset-block-start: calc(100% + 8px);
-		inset-inline: -4px;
+		inset-inline: 0;
 		z-index: 5;
 		max-height: min(420px, 55dvh);
 		padding: 8px;
@@ -159,7 +159,7 @@
 		white-space: nowrap;
 	}
 	.hint {
-		max-width: 130px;
+		max-width: 180px;
 		overflow: hidden;
 		color: var(--w-mute);
 		font: var(--w-t-small);
