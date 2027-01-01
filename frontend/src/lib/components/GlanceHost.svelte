@@ -144,7 +144,7 @@
    <div class="glance-page" bind:this={page} onscroll={scrolled} use:followGrowth={() => Boolean(historyKey) && atEnd}>
     {#if loading}<p role="status">{$_('glance.loading')}</p>{/if}
     {#if error}<p role="alert">{error}</p>{/if}
-    {#if Component && channel?.type === 'text' && !messages.length}<p role="status">{$_(answered ? 'chan_sidebar.no_recent_messages' : !$connected ? 'messages.not_here_yet' : notOpened ? 'messages.did_not_open' : 'chan_sidebar.loading_recent')}</p>
+    {#if Component && channel?.type === 'text' && !messages.length}<p role="status">{$_(!$connected ? 'messages.not_here_yet' : answered ? 'chan_sidebar.no_recent_messages' : notOpened ? 'messages.did_not_open' : 'chan_sidebar.loading_recent')}</p>
     {:else if Component}{#key $glance}{#if channel?.type === 'text'}<Component {...props} {messages} {historyKey} />{:else}<Component {...props} />{/if}{/key}
     {:else if $glance && 'url' in $glance}
      {#if mediaKind === 'image'}<div class="glance-media"><img src={shownUrl($glance.url)} alt={title} onerror={() => error = $_('glance.err_image')} /></div>

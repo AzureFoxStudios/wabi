@@ -33,6 +33,10 @@ function lets(...replies: (() => Promise<Response>)[]): void {
 	globalThis.fetch = ((input: unknown) => String(input) !== `${SERVER}/api/channels/tonight/join` ? answer(input as string)
 		: (replies.length > 1 ? replies.shift()! : replies[0])()) as typeof fetch;
 }
+/** The rooms the server lists when it is asked for them. */
+function lists(rooms: object[]): void {
+	globalThis.fetch = ((input: unknown) => String(input) === `${SERVER}/api/channels` ? Promise.resolve(Response.json({ channels: rooms })) : answer(input as string)) as typeof fetch;
+}
 const yes = async () => Response.json({ joined: true, channelId: 'tonight' });
 const no = async () => Response.json({ error: 'This room is closed to you' }, { status: 403 });
 const busy = async () => Response.json({}, { status: 503 });
@@ -315,20 +319,19 @@ test('the open room is gone: its reader hears why another one is there. Whoever 
 	const porch = { ...ROOMS[0], id: 'porch', name: 'the porch' };
 	// While the line was away, so nobody can say whether it was deleted or closed.
 	socket = await arrive([porch, ROOMS[1]]);
-	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false }]]);
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false, another: true }]]);
 	// Another room is missing, or none.
 	socket = await arrive([porch]);
 	socket = await arrive([porch, ...ROOMS]);
 	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', []]);
 	socket.receive('channel-deleted', { channelId: 'porch' });
-	expect([get(currentChannel), closed.splice(0)]).toEqual(['hall', [{ name: 'the porch', deleted: true }]]);
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['hall', [{ name: 'the porch', deleted: true, another: true }]]);
 	// A role was taken from them: the new list leaves the room out.
 	socket = await arrive([porch, ...ROOMS]);
-	globalThis.fetch = ((input: unknown) => String(input) === `${SERVER}/api/channels`
-		? Promise.resolve(Response.json({ channels: [porch, ROOMS[1]] })) : answer(input as string)) as typeof fetch;
+	lists([porch, ROOMS[1]]);
 	socket.receive('channel-access-policy-updated', undefined);
 	await until(() => get(currentChannel) !== 'hall');
-	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false }]]);
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false, another: true }]]);
 	switchChannel('hall');
 	// The live connection is often faster than the answer to the request.
 	socket = await arrive([porch, ...ROOMS]);
@@ -336,6 +339,27 @@ test('the open room is gone: its reader hears why another one is there. Whoever 
 	socket.receive('channel-deleted', { channelId: 'hall' });
 	await done;
 	expect([get(currentChannel), closed]).toEqual(['porch', []]);
+});
+
+test('their last room is gone: they hear it, and nobody claims that another one is shown', async () => {
+	const kai = { ...ROOMS[0], id: 'dm-user-1-user-2', name: 'Kai', type: 'dm' };
+	for (const left of [[], [kai]]) {
+		lists(left);
+		const ways: [() => unknown, boolean][] = [
+			[() => socket.receive('channel-access-revoked', { channelId: 'hall' }), false],
+			[() => socket.receive('channel-access-policy-updated', undefined), false],
+			[() => socket.receive('channel-deleted', { channelId: 'hall' }), true],
+			[() => arrive(left), false]
+		];
+		for (const [goes, deleted] of ways) {
+			socket = await arrive([ROOMS[0], ...left]);
+			switchChannel('hall');
+			closed.length = 0;
+			await goes();
+			await until(() => get(currentChannel) !== 'hall');
+			expect([get(currentChannel), closed]).toEqual([left[0]?.id ?? '', [{ name: 'hall', deleted, another: false }]]);
+		}
+	}
 });
 
 test('the rules of a voice room stand after a lost connection, until they have been asked for anew', async () => {

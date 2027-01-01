@@ -11734,7 +11734,9 @@
   },
   "server": {
     "room_closed_to_you": "You no longer have access to “{room}”, so another room is shown.",
-    "room_deleted": "“{room}” was deleted, so another room is shown."
+    "room_closed": "You no longer have access to “{room}”.",
+    "room_deleted": "“{room}” was deleted, so another room is shown.",
+    "room_gone": "“{room}” was deleted."
   },
   "audience_ws": {
     "to_decks": "Go to presentations"

@@ -111,6 +111,12 @@ export function mobileNavDestination(place: MobileNavPlace): MobileNavDestinatio
 	return 'chat';
 }
 
+/** Is a room in the middle, and not a private chat, Server home or a tool? It counts as there under an open drawer or Settings. */
+export function roomOnStage(place: MobileNavPlace): boolean {
+	return ['messages', 'whiteboard'].includes(place.workspaceView)
+		&& mobileNavDestination({ ...place, channelsOpen: false, settingsOpen: false }) === 'chat';
+}
+
 export interface MobileNavCounts {
 	/** Unread messages in community channels. */
 	channelsUnread: number;

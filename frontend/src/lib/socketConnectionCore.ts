@@ -78,9 +78,13 @@ function letGoOf(channelId: string): void {
 	_forgetUnread(channelId);
 }
 
-/** The room in the middle is gone, and another one is there. The shell says why; this module raises no toasts. */
-function sayRoomGone(room: Channel | undefined, deleted = false): void {
-	if (room && room.type !== 'dm' && room.type !== 'group' && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: room.name, deleted } }));
+const isRoom = (room: Channel | undefined): room is Channel => Boolean(room) && !['dm', 'group', 'category'].includes(room!.type ?? '');
+
+/** The open room is gone. `next` takes its place; empty, or a private chat, when no room is left. The shell says it; this module raises no toasts. */
+function sayRoomGone(room: Channel | undefined, next: string, deleted = false): void {
+	if (!isRoom(room) || typeof window === 'undefined') return;
+	const another = isRoom(get(channels).find(({ id }) => id === next));
+	window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: room.name, deleted, another } }));
 }
 
 /** Stable identity for message list rows. Prefer server id once accepted. */
@@ -880,7 +884,7 @@ export class SocketManager {
 			// After a lost connection the open room stays open. The remembered one is where to begin, and all tabs share it.
 			const open = inUse && known(active) ? active
 				: known(remembered) ? remembered! : known(active) ? active : nextChannels.length > 0 ? landingRoom(nextChannels) : '';
-			if (open && wasOpen && !known(wasOpen.id)) sayRoomGone(wasOpen);
+			if (wasOpen && !known(wasOpen.id) && Array.isArray(payload?.channels)) sayRoomGone(wasOpen, open);
 			moveOnTo(open);
 			// And every other room that is on screen, private chats above all: what came while the connection
 			// was down is not in it, and nothing would say so.
@@ -990,7 +994,7 @@ export class SocketManager {
 					const active = get(currentChannel);
 					if (!allowed.has(active)) {
 						const next = visible.find(channel => channel.type !== 'category')?.id ?? '';
-						if (next) sayRoomGone(previous.get(active));
+						sayRoomGone(previous.get(active), next);
 						moveOnTo(next);
 						if (next) joinChannel(next);
 					} else if (active && reloadOpenRoom) joinChannel(active);
@@ -1023,8 +1027,8 @@ export class SocketManager {
 				gone.add(revoked);
 				letGoOf(revoked);
 				if (get(currentChannel) === revoked) {
-					sayRoomGone(old);
 					const next = get(channels).find(channel => channel.type !== 'category')?.id ?? '';
+					sayRoomGone(old, next);
 					moveOnTo(next);
 					if (next) joinChannel(next);
 				}
@@ -1331,7 +1335,7 @@ export class SocketManager {
 			if (removed.has(active)) {
 				const next = landingRoom(get(channels));
 				// Whoever deletes a room knows it.
-				if (next && !_isDeleting(deletedId)) sayRoomGone(wasOpen, true);
+				if (!_isDeleting(deletedId)) sayRoomGone(wasOpen, next, true);
 				moveOnTo(next);
 				if (next) joinChannel(next);
 			}
