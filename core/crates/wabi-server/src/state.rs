@@ -1740,6 +1740,14 @@ impl AppState {
         self.update_revocations(|guard| Some(crate::auth_revocations::global_floor(guard))).await
     }
 
+    /// End what was signed in before this moment (unix seconds) and nothing else. Does not go
+    /// past the accounts' own cutoffs as the one above does: those would take newer sign-ins along.
+    pub async fn revoke_tokens_before(&self, before: u64) -> wabidb::error::Result<()> {
+        use wabidb::projections::auth_revocations::Operation;
+        // An earlier sign-out that reaches further stays as it is.
+        self.update_revocations(move |guard| (before > guard.epoch).then_some(Operation::GlobalFloor { epoch: before })).await
+    }
+
     /// `is_token_revoked` for the whole of a session, refresh or step-up token,
     /// asked where such a token is first accepted.
     pub(crate) async fn is_session_token_refused(&self, claims: &crate::auth_extractor::JwtClaims, sub: i64) -> bool {
