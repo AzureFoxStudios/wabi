@@ -124,7 +124,8 @@ fn redirect_allowed(raw: &str) -> bool {
 
 fn at_home(host: &str) -> bool {
     match host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        // 100.64.0.0/10 as well: private access gives such addresses.
+        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
         Ok(IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80,
         Err(_) => !host.contains('.') || [".local", ".lan", ".home.arpa", ".internal"].iter().any(|end| host.ends_with(end)),
     }
@@ -897,10 +898,10 @@ mod tests {
 
     #[test]
     fn discord_may_come_back_to_https_or_to_an_address_at_home() {
-        for good in ["https://wabi.example/api/discord/link/callback", "http://localhost:3000/x", "http://127.0.0.1/x", "http://192.168.1.20:3000/x", "http://[::1]:3000/x", "http://attic.local/x", "http://attic:3000/x"] {
+        for good in ["https://wabi.example/api/discord/link/callback", "http://localhost:3000/x", "http://127.0.0.1/x", "http://192.168.1.20:3000/x", "http://100.64.0.1/x", "http://100.127.255.254:3000/x", "http://[::1]:3000/x", "http://attic.local/x", "http://attic:3000/x"] {
             assert!(redirect_allowed(good), "{good}");
         }
-        for bad in ["http://wabi.example/x", "http://8.8.8.8/x", "http://192.168.1.20.evil.example/x", "https://u:p@wabi.example/x", "https://wabi.example/x?a=1", "https://wabi.example/x#a", "ftp://attic.local/x", "", "wabi.example"] {
+        for bad in ["http://wabi.example/x", "http://8.8.8.8/x", "http://100.63.255.255/x", "http://100.128.0.1/x", "http://192.168.1.20.evil.example/x", "https://u:p@wabi.example/x", "https://wabi.example/x?a=1", "https://wabi.example/x#a", "ftp://attic.local/x", "", "wabi.example"] {
             assert!(!redirect_allowed(bad), "{bad}");
         }
     }
