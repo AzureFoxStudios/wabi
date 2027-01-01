@@ -35,6 +35,8 @@ async function everywhere(page, name, look) {
 			await app.picture(page, `${name}-${language}${size}`);
 		}
 		await page.setViewportSize({ width: 1280, height: 900 });
+		// The scratchpad beside it changes its words along.
+		await page.locator('.scratch-status').getByText(words[language].locality.saved_on_device, { exact: true }).waitFor({ timeout: 10_000 });
 	}
 	await app.setLanguage(page, 'en');
 }
