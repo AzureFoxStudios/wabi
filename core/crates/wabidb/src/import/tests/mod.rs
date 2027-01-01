@@ -22,11 +22,12 @@ use crate::store::writer::LatestTime;
 use crate::store::{ON_A_NETWORK_SHARE, ROOM_FOR_PAGES};
 #[cfg(target_os = "linux")]
 use crate::tests::fake_disk::FakeDisk;
-use crate::tests::{command, config, event, open, ROOT_KEY};
+use crate::tests::{command, config, event, numbered, numbers_in, open, ROOT_KEY};
 use rusqlite::{params, types::ValueRef};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// How many changes `before_sqlite` holds.
 const WRITTEN: u64 = 63;
@@ -541,6 +542,67 @@ async fn a_shared_file_too_large_for_the_older_version_comes_along() {
     let row = engine.projection_state().get(workspace::INDEX, key.as_bytes()).unwrap().unwrap();
     let row = serde_json::from_slice::<serde_json::Value>(&row).unwrap();
     assert!(row == file, "the file is not what was saved");
+}
+
+/// A row goes through the new file in every state it ever had. Of what was deleted, edited out
+/// or replaced before the move, the new files keep nothing.
+#[tokio::test]
+async fn what_was_gone_before_the_move_is_in_no_new_file() {
+    use crate::projections::workspace;
+    const MESSAGES: usize = 3_000;
+    const SHARED: usize = 400;
+    const EDITED: usize = 50_000;
+    const FILE: usize = 60_000;
+    let message = |kind, n: usize, text: String| {
+        let (room, id) = (format!("ch_{:02}", n % 40), blake3::hash(&n.to_le_bytes()).to_hex());
+        let record = crate::projections::message_lookup::tests::record(&room, &format!("msg_{}", &id[..32]));
+        let is_deleted = kind == "message_deleted";
+        let record = messages::MessageRecord { encrypted_body_ref: text, is_deleted, ..record };
+        (room, kind, messages::encode_record(&record))
+    };
+    let shared = |n: usize, revision, text: String| {
+        let (key, value) = (format!("artifact:{n}"), serde_json::json!({ "checkpoint": text.repeat(1 + n % 20) }));
+        let row = workspace::WorkspaceRecord { schema: 1, key, revision, owner_user_id: 1, value };
+        (format!("workspace-{n}"), workspace::EVENT, serde_json::to_vec(&row).unwrap())
+    };
+    let folder = old("stopped");
+    let mut seq = WRITTEN;
+    // One event in each room, so that rows come in the middle of the tables.
+    let mut write = |events: Vec<(String, &str, Vec<u8>)>| {
+        let events: Vec<_> = events.iter().map(|(stream, kind, bytes)| (stream.as_str(), *kind, bytes.as_slice())).collect();
+        seq += 1;
+        add_change(folder.path(), seq, &events);
+    };
+    let all: Vec<usize> = (0..MESSAGES).collect();
+    for some in all.chunks(40) {
+        write(some.iter().map(|&n| message("message_created", n, numbered(n))).collect());
+    }
+    for some in all.chunks(40) {
+        let changed = some.iter().filter(|n| *n % 3 > 0).map(|&n| match n % 3 {
+            1 => message("message_deleted", n, numbered(n)),
+            _ => message("message_edited", n, numbered(EDITED + n)),
+        });
+        write(changed.collect());
+    }
+    for some in all[..SHARED].chunks(40) {
+        write(some.iter().map(|&n| shared(n, 1, numbered(FILE + n))).collect());
+        write(some.iter().filter(|n| *n % 2 > 0).map(|&n| shared(n, 2, String::new())).collect());
+    }
+    let mut stay: BTreeSet<usize> = (0..SHARED).step_by(2).map(|n| FILE + n).collect();
+    stay.extend((0..MESSAGES).filter(|n| n % 3 != 1).map(|n| if n % 3 == 0 { n } else { EDITED + n }));
+
+    let engine = open(folder.path()).await;
+    assert_eq!(engine.applied_commit_seq(), seq);
+    let found = || numbers_in(folder.path());
+    let left = found().difference(&stay).count();
+    assert!(left > 0, "SQLite left nothing behind, so this test shows nothing");
+    engine.look_at_pages_now();
+    let until = Instant::now() + Duration::from_secs(20);
+    while found() != stay {
+        let now = found().difference(&stay).count();
+        assert!(Instant::now() < until, "{now} of {left} are still there");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test]

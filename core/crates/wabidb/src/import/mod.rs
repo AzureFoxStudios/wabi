@@ -1,6 +1,6 @@
 //! Brings the data of older versions into the database.
 //!
-//! Until the end of 2026 Wabi kept every change in an encrypted log (`log`).
+//! Until January 2027 Wabi kept every change in an encrypted log (`log`).
 //! Messages, channels and channel members were in a SQLite file (`read_model`)
 //! beside it, and all other tables in a file that was written now and then and
 //! at an ordinary end (`snapshot`). The first start on such a folder makes one

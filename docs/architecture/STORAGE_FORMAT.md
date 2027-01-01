@@ -9,7 +9,7 @@ settings, keys) is in
 A statement about what the engine does ends with the test that shows it. The tests
 are in `core/crates/wabidb/src`.
 
-Until the end of 2026 the engine kept an encrypted log of events with files beside
+Until January 2027 the engine kept an encrypted log of events with files beside
 it. That format is described in this file at the Git tag `before-sqlite`. §5 says
 what happens to such a folder, and [ADR-0004](ADR-0004-one-sqlite-database.md) why
 it was given up.

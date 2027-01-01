@@ -33,7 +33,7 @@ The label is about who has checked it and what an operator who cheats could do. 
 
 The full threat model is ADR-0002 §2.
 
-**Conversations that are not encrypted** stand readable in the server's database, and the database is not encrypted on the disk (one SQLite file since the turn of the year 2026/27). Whoever has the disk or a backup reads them. That is a different matter from the encryption described here, and the older versions were no better: their log was encrypted, but the key lay beside it, and a second file held the same messages readable.
+**Conversations that are not encrypted** stand readable in the server's database, and the database is not encrypted on the disk (one SQLite file since January 2027). Whoever has the disk or a backup reads them. That is a different matter from the encryption described here, and the older versions were no better: their log was encrypted, but the key lay beside it, and a second file held the same messages readable.
 
 ## What is enforced and tested
 
