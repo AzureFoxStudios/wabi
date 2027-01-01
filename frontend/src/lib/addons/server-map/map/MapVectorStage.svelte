@@ -96,6 +96,8 @@
 	let measuring = $state<On[] | null>(null);
 	let openedList = $state('');
 	const list = $derived(lists.find(({ id }) => id === openedList) ?? null);
+	const speech = $derived(($locale ?? 'en').split('-')[0]);
+	const wayOf = (spots: On[]): string => (spots.length > 1 ? $_('street_map.straight', { values: { distance: farWords(lengthOf(spots), speech) } }) : '');
 	const listSpots = $derived(list ? spotsOf(list, pins) : []);
 	const listLines = $derived([[$_('street_map.spots', { values: { count: listSpots.length } }), wayOf(listSpots)].filter(Boolean).join(' · '), listSpots.length < 2 ? $_('street_map.fill_list') : '']);
 	let panel = $state<'saved' | 'look' | null>(null);
@@ -106,7 +108,6 @@
 	const pinAt = (from: Card): MapWaypoint | undefined => pins.find(({ id }) => id === from.pin) ?? pins.find((pin) => Math.abs(pin.latitude - from.latitude) < 2e-5 && Math.abs(pin.longitude - from.longitude) < 2e-5);
 	const pinOfCard = $derived(card && pinAt(card));
 	const inLists = $derived(pinOfCard ? lists.filter((one) => one.pins.includes(pinOfCard.id)) : []);
-	const speech = $derived(($locale ?? 'en').split('-')[0]);
 	const word = $derived(card?.kind ? $_(`street_map.kinds.${card.kind}`) : '');
 	const title = $derived(!card ? '' : card.name || $_(`street_map.is_${card.of}`));
 	const near = $derived(card?.near ? $_('street_map.near', { values: { street: card.near } }) : '');
@@ -118,7 +119,6 @@
 		card.of === 'home' || card.of === 'pin' ? $_('street_map.only_here') : ''
 	]);
 	const questionLines = $derived([why, found ? $_('street_map.home_found') : closer ? $_('street_map.tap_closer') : asking === 'home' ? $_('street_map.tap_home') : why ? '' : $_('street_map.tap_me'), asking === 'home' ? $_('street_map.only_here') : '']);
-	const wayOf = (spots: On[]): string => (spots.length > 1 ? $_('street_map.straight', { values: { distance: farWords(lengthOf(spots), speech) } }) : '');
 	const cardOpen = $derived(Boolean(card || asking || measuring || list));
 	const measureTitle = $derived(!measuring?.length ? $_('street_map.measure_first') : measuring.length === 1 ? $_('street_map.measure_next') : farWords(lengthOf(measuring), speech));
 	const measureLines = $derived(measuring && measuring.length > 1 ? [$_('street_map.measured')] : []);
