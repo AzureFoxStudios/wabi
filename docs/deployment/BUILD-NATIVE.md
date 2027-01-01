@@ -50,7 +50,7 @@ Unless `CARGO_TARGET_DIR` overrides the destination, bundles are under `src-taur
 
 The [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) gets new Linux and Windows files after a merge into `main`; the Mac file can be older. On 1 January 2027:
 
-- **The AppImage has no microphone and no sound, and it ends when a video plays.** The `.deb` does not have this. Point people to the `.deb` or `.rpm`.
+- **Point people to the `.deb` or `.rpm`.** The AppImage has no camera, and some videos of phones play in it without sound or not at all, see [Media parts of the AppImage](#media-parts-of-the-appimage). Files from before this was written have no microphone and no sound either, and end when a video plays.
 - One person has tried the Windows app, on Windows 11 ([#575](https://github.com/AzureFoxStudios/wabi/pull/575)). Nobody has tried the Mac app.
 - The Android file is a debug build with a new throw-away key each time. It cannot be installed over the one before.
 
