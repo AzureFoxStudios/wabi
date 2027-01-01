@@ -130,17 +130,18 @@ async fn moving_asks_again_and_an_answer_for_the_old_time_does_not_count() {
     assert_eq!(answer(&w, &milo, &moved, "yes", json!({})).await.0, 200);
 
     // Pressed first, sent last: the later press stays.
-    let (_, now) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": HOUR})).await;
-    assert_eq!(who_comes(&now)[1], (w.milo, "yes"));
+    let (_, row) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": HOUR})).await;
+    assert_eq!(who_comes(&row)[1], (w.milo, "yes"));
     // Yes, then a no without a signal, then yes again on the computer: the no comes in last and does not win.
-    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    let no_pressed = now();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     answer(&w, &milo, &moved, "yes", json!({})).await;
-    let (_, now) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": 30})).await;
-    assert_eq!(who_comes(&now)[1], (w.milo, "yes"));
+    let (_, row) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": now() - no_pressed})).await;
+    assert_eq!(who_comes(&row)[1], (w.milo, "yes"));
     // From the future, as if that device's clock ran backwards: it counts as pressed now.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let (_, now) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": -HOUR})).await;
-    assert_eq!(who_comes(&now)[1], (w.milo, "no"));
+    let (_, row) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": -HOUR})).await;
+    assert_eq!(who_comes(&row)[1], (w.milo, "no"));
 }
 
 #[tokio::test]

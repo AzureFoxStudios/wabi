@@ -72,12 +72,12 @@ fn has_meetings(room: &Channel) -> Result<()> {
     Ok(())
 }
 
-/// The rule for deleting somebody's message in a community room.
+/// Whoever made it, or staff of a higher rank. The switch that lets admins act on other admins doesn't reach this.
 async fn may_change(state: &AppState, user_id: i64, made_by: u64) -> bool {
     let made_by = made_by as i64;
     made_by == user_id
         || (state.is_admin(user_id).await || state.has_role(user_id, "Moderator").await)
-            && (state.outranks(user_id, made_by).await || state.outranks_or_peer(crate::state::PeerAction::CommunityContent, user_id, made_by).await)
+            && state.outranks(user_id, made_by).await
 }
 
 /// As one reader sees them: with what they may do, and without a voice room that is
