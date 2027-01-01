@@ -149,12 +149,7 @@ export function blueprintFromDiscord(template: DiscordTemplate, { everybody = ''
 	const say = (code: DiscordRemark['code'], name: string) => void found.set(code, [...(found.get(code) ?? []), name]);
 
 	const roleNames = new Set(taken.map(same)), names = new Map<string, string>();
-	for (const role of template.roles) {
-		const was = plain(role.name) || 'Role', name = free(was, 40, roleNames);
-		names.set(role.id, name);
-		if (name !== was) say('renamed', `${was} → ${name}`);
-		if (role.rights & POWER) say('power', name);
-	}
+	for (const role of template.roles) names.set(role.id, free(plain(role.name) || 'Role', 40, roleNames));
 	const key = (role: DiscordRole) => `r${template.roles.indexOf(role) + 1}`;
 	const ordinary = template.roles.filter((role) => !(role.rights & POWER));
 	const opened = new Set<DiscordRole>();
@@ -220,7 +215,12 @@ export function blueprintFromDiscord(template: DiscordTemplate, { everybody = ''
 
 	const used = new Set(rooms.flatMap((room) => (room.access?.who === 'role' ? [room.access.role] : [])));
 	const unused = template.roles.filter((role) => role !== common && !used.has(key(role)));
-	const roles = template.roles.filter((role) => used.has(key(role)) || (idle && unused.includes(role))).map((role) => ({ key: key(role), name: names.get(role.id)!, selfAssignable: false, hidden: used.has(key(role)) }));
+	const roles = template.roles.filter((role) => used.has(key(role)) || (idle && unused.includes(role))).map((role) => {
+		const was = plain(role.name) || 'Role', name = names.get(role.id)!;
+		if (name !== was) say('renamed', `${was} → ${name}`);
+		if (role.rights & POWER) say('power', name);
+		return { key: key(role), name, selfAssignable: false, hidden: used.has(key(role)) };
+	});
 	return {
 		blueprint: { version: BLUEPRINT_VERSION, name: cut(plain(template.name), 80) || 'Discord', roles, rooms },
 		look: [...found].map(([code, about]) => ({ code, names: about })),

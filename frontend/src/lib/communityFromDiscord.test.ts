@@ -123,6 +123,8 @@ describe('from a template to a plan', () => {
 		const channels = [channel(1, 0, 'crew', null, hidden(1))];
 		expect(move(channels, [crew, role(2, 'Blue')]).idle).toEqual(['Blue']);
 		expect(move(channels, [crew, role(2, 'Blue')], { idle: false }).blueprint.roles.map((one) => one.name)).toEqual(['Crew']);
+		// Then nothing is said about them either.
+		expect(move(channels, [crew, mod], { idle: false, taken: ['Mod'] }).look).toEqual([]);
 	});
 
 	test('rights beyond 32 bits are read from the text, a server without its first role is refused', () => {

@@ -69,6 +69,30 @@ A power cut at any point therefore leaves rooms closed, never open. Going on fin
 - No roster import, no yearly move of classes, no saved templates on the server. A finished blueprint can be saved as a file and opened again. The room and role keys are kept in the journal only while a set-up runs.
 - **Going back to an older version:** an older server does not start with more than 16 listed roles in `server_center.json`, and it does not know the marker, so it would show unfinished rooms. Finish or take back a set-up first, and go back only with the backup from before the update.
 
+## Moving in from Discord
+
+The third way in the same panel: the owner pastes the link of a Discord server template. Their own browser asks Discord once (`GET https://discord.com/api/guilds/templates/<code>`, no key, no cookies), `frontend/src/lib/communityFromDiscord.ts` turns the answer into a blueprint, and from there it is the path above. Wabi's server never talks to Discord for it. Discord learns the address of that browser and which template it asked for.
+
+A template holds categories, channels, topics, roles and who may see what. It holds no message, no member and no emoji, and neither colours of roles nor slow mode have a place in a blueprint.
+
+Nothing opens further than it was, except what the owner is told:
+
+| In Discord | Here |
+|---|---|
+| everybody sees it | members (not guests) |
+| one ordinary role opens it | that role, shown only to its holders and staff |
+| several ordinary roles open it | moderators, and the owner is asked to pick |
+| only roles with power over others | moderators; only administrators: admins |
+| the role everybody gets on coming in opens it | members, once the owner names that role |
+| age-restricted | moderators, and it is named |
+| one role is shut out of an open channel | members, and it is named: a blueprint cannot shut somebody out |
+| text channel that its people only read | announcement room |
+| stage, media channel | voice room, forum |
+
+A role's rights are never taken along: "Moderator" from Discord is only a name here until the owner makes somebody moderator. Pasting the same link again adds everything a second time; roles get " 2" behind their name.
+
+`community-from-discord-browser-smoke.mjs` walks through it with an invented server (`discord-template-fixture.mjs`).
+
 ## Coming in
 
 **First start.** With the owner account come the starter rooms and how long rooms keep messages (24 hours unless changed). "Plan them first" makes no rooms; the first-time set-up opens next, and its first part is the plan above. The second screen offers Open, Invite only and Closed.
