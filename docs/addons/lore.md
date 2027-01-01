@@ -427,6 +427,13 @@ Tests: `core/crates/wabi-server/tests/lore_change_set_contract.rs` with a stand-
 **A project that follows a Git repository:** `scripts/lore_from_git.py` brings a project to an exact commit through this
 route, sends only what changed, and stops when somebody changed the project meanwhile.
 
+To keep it in step, start once with `--begin`. Look at `--dry-run --names` before that: files that Git doesn't have are
+removed unless `--keep` names them. From then on, run it every few minutes or after every merge with the same `--state`
+file, and fetch the repository first, because the script doesn't. Up to 30 waiting commits of the branch (a merge counts as
+one, not the commits inside it) go in one by one, each as a change of its own; more than 30 go in as one. When the project is
+at that commit already, nothing is sent, and exit code 3 still tells when somebody changed the project. So nobody else
+should write to the project's own branch.
+
 **Work on such a project:** `scripts/lore_review.py send` puts a Git commit onto a review branch of its own, and `take`
 makes a Git commit out of it again: the bytes come from Lore, author, time and words from the commit that was sent.
 Nothing is merged inside Lore, so the project's own branch only ever follows Git. Links and program marks stay in Git;

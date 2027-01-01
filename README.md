@@ -38,8 +38,8 @@ On a phone it runs in the browser:
 
 | You have | Take the file that ends in | How well it's tried |
 |---|---|---|
-| Windows | `_x64-setup.exe` | Nobody has tried it on a real Windows PC yet, only automatic checks have. It isn't signed, so Windows may warn you. |
-| Debian, Ubuntu, Mint | `.deb` | Best tried of all of them. |
+| Windows | `_x64-setup.exe` | Tested on Windows 11, by one person so far. It isn't signed, so Windows may warn you: press **More info**, then **Run anyway**. |
+| Debian, Ubuntu, Mint | `.deb` | Best tried of all of them. You can't record voice messages in it (a browser can), and on Mint it can't share your screen. |
 | Fedora and relatives | `.rpm` | Same app as the `.deb`, tried less. On Bazzite or a Steam Deck the browser is easier. |
 | Mac | `.app.tar.gz` | Can be older than the others, and nobody has tried it. |
 | Android | `.apk` | A test build. The browser is the better choice for now. |
@@ -58,6 +58,8 @@ Ignore what GitHub calls "Latest" on the right. That one is from January 2026.
 **Messages disappear after 24 hours unless you say otherwise.** With Docker the first screen asks how long to keep them. In the app, set it in each room's settings.
 
 ### With the app, for people on your Wi-Fi
+
+Tried on Linux. Nobody has told us yet how this goes on a real Windows PC or a Mac.
 
 1. Open Wabi and press **Make a place for your friends**.
 2. Give it a name, pick your own name and a password, and press **Make it**.
@@ -89,7 +91,9 @@ WABI_PORT_OUT=127.0.0.1:3001
 
 Start it, run `ssh -L 3001:localhost:3001 you@your-server` on your own PC, and open http://localhost:3001 there.
 
-There is no database to set up. Everything your server knows is in the `data` folder. Stop the server before you copy it, and [keep the keys with it](docs/deployment/BACKUP_AND_RECOVERY.md): without them a backup is worthless.
+There is no database to set up. Everything your server knows is in the `data` folder. For a [backup](docs/deployment/BACKUP_AND_RECOVERY.md), stop the server with `docker compose stop` and copy the whole folder, because the keys are in it too. If you wrote keys into `.env` yourself, copy that as well: without the keys a backup is worthless.
+
+**A newer Wabi:** make a backup, then run `git pull` and `docker compose up -d --build` in the `wabi` folder. [More about upgrades](docs/deployment/FRESH_INSTALL.md#9-upgrades).
 
 ### So friends outside can get in
 
@@ -109,7 +113,7 @@ Without Docker, or from source: [Install](docs/deployment/INSTALL.md).
 |---|---|
 | Rooms, private chats, groups, roles, forum, wiki, gallery | Works |
 | Project boards, whiteboards, notes, reader, 3D viewer, maps | Works. The whiteboard is still getting a lot of repairs |
-| Calls, camera, screen sharing | Works. Bad connections and big calls still need work |
+| Calls, camera, screen sharing | Works. On a weak line, calls over the server drop the picture before the voice. A direct call between two people doesn't do that yet, so switch the cameras off there. Big calls still need work |
 | Encryption of private chats | Experimental, [see below](#who-can-read-what) |
 | Documents, spreadsheets, presentations | Preview. Keep a copy of anything you can't lose |
 | Your own place from the desktop app | New. Tried on Linux, not yet on a real Windows PC or Mac |
@@ -138,7 +142,7 @@ So join places run by people you trust. The details are in [Privacy](docs/PRIVAC
 
 - **Something broke, or a button is in a stupid place?** [Open an issue](https://github.com/AzureFoxStudios/wabi/issues). Say what you did, what happened, and on which device.
 - **You have a Windows PC, a Mac or an Android phone?** Just trying the app and telling us what happened helps a lot.
-- **You found a security hole?** Don't write the details into a public issue. Open one that only says you found something, and we'll find a private way to talk.
+- **You found a security hole?** Don't write it into a public issue. Use [Report a vulnerability](https://github.com/AzureFoxStudios/wabi/security/advisories/new) instead. Only we see that.
 - **You want to write code?** Start with [how it's built](docs/architecture/overview.md) and [AGENTS.md](AGENTS.md), which holds the rules for people and AIs.
 
 The server is one Rust program with its own database, WabiDB, inside. The app is Svelte, and the desktop app wraps it with Tauri. There's a [terminal client](core/crates/wabi-tui/README.md) too. All documents: [docs](docs/README.md).
