@@ -31,7 +31,8 @@ const key = (name: string) => `${name}.${btoa(JSON.stringify({ sub: '7' }))}.x`;
 const A1 = key('A1'), A2 = key('A2');
 const { getAuthToken, setAuthToken, setStoredDbUserId } = await import('../authSession');
 const { getRefreshToken, setRefreshToken, signInIsOver } = await import('./authRefresh');
-const { getUserSettings, saveUserSettings } = await import('./auth');
+const { getUserSettings, login, saveUserSettings } = await import('./auth');
+const { noAnswer } = await import('../signingIn');
 const { fetchThemePreferences, saveThemePreferences } = await import('../theme/themeApi');
 const { authStore } = await import('../authStore');
 
@@ -96,4 +97,14 @@ test('a renewal waits longer than a hole of 15 seconds, because its answer still
 		expect(await tryRefresh(BASE)).toBe(true);
 	} finally { globalThis.setTimeout = real; }
 	expect(Math.max(...waits)).toBeGreaterThanOrEqual(45_000);
+});
+
+test('an answer to a sign-in that breaks off counts as none, a wrong one does not', async () => {
+	const say = new TextEncoder().encode('{"accessToken":');
+	const sent = (end: (body: ReadableStreamDefaultController) => void) => stubFetch(async () =>
+		new Response(new ReadableStream({ start(body) { body.enqueue(say); }, pull: end }), { headers: { 'Content-Type': 'application/json' } }));
+	sent((body) => body.error(new TypeError('network error')));
+	expect(noAnswer(await login('nora', 'made-up words').catch((error) => error))).toBe(true);
+	sent((body) => body.close());
+	expect(noAnswer(await login('nora', 'made-up words').catch((error) => error))).toBe(false);
 });

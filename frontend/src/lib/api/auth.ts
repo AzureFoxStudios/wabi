@@ -79,8 +79,8 @@ export async function login(username: string, password: string): Promise<AuthRes
 		const account = await res.json();
 		keepDeviceProof(account, server);
 		return account;
-	} catch {
-		throw new Error('Invalid response from server during login');
+	} catch (error) {
+		throw error instanceof SyntaxError ? new Error('Invalid response from server during login') : new RequestTimeoutError();
 	}
 }
 
