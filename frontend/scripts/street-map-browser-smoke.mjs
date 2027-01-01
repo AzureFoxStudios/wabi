@@ -170,6 +170,7 @@ try {
 			await app.picture(page, `map-${name}-search`);
 			await search.press('Enter');
 			await card(page).getByRole('heading', { name: 'Old Station' }).waitFor();
+			assert.ok(await page.locator('.map-host').evaluate((node) => node.contains(document.activeElement)), 'the keyboard goes on from the map');
 			// By what it is, and by the sign at the door.
 			for (const typed of ['noodles', 'food', 'ก๋วย']) {
 				await search.fill(typed);
@@ -181,6 +182,7 @@ try {
 			await search.fill('qqq');
 			await page.getByText(/^Nothing called that here/).waitFor();
 			const before = context.pages().length;
+			if (!touch) await page.getByRole('option', { name: 'Look on Google Maps' }).hover();
 			await search.press('Enter');
 			await page.waitForTimeout(500);
 			assert.equal(context.pages().length, before, 'Enter alone does not leave Wabi');
@@ -211,15 +213,22 @@ try {
 			await card(page).getByRole('button', { name: 'More for Canal Road' }).click();
 			await page.getByRole('menuitem', { name: 'Move up' }).click();
 			await card(page).getByText('3 spots · 250 m in a straight line').waitFor();
+			// From far out the links still go to the door.
+			await page.evaluate(async (view) => (await import('/src/lib/mapSpot.ts')).askedSpot.set(view), { latitude: 13.7, longitude: 100.5, zoom: 5, name: '' });
+			await still();
+			await card(page).getByRole('button', { name: 'Close' }).click();
 			await tap(card(page).getByRole('button', { name: 'Put in chat' }));
 			await page.getByRole('radio', { name: 'lunch' }).check({ force: true });
 			await page.locator('.w-dialog__foot').getByRole('button', { name: 'Put in chat' }).click();
 			const text = await until(() => field(page).inputValue(), (text) => text.startsWith('Saturday'), 'it waits in the message box');
+			assert.deepEqual([...text.matchAll(/ref=spot#[^,]+,[^,]+,(\d+)/g)].map(([, zoom]) => +zoom >= 16), [true, true, true], text);
 			assert.equal(text.split('\n').filter((line) => /^\d\. \[.+\]\(.+ref=spot#/.test(line)).length, 3, text);
 			await field(page).fill('');
 			await openMap(page);
 		});
 		await step(`${name}: a spot of one’s own is found by its name`, async () => {
+			await page.evaluate(([longitude, latitude]) => import('/src/lib/mapSpot.ts').then(({ askedSpot }) => askedSpot.set({ latitude, longitude, zoom: 17, name: '' })), TOWN.noodles.at);
+			await still();
 			await search.fill('noodles');
 			await tap(page.getByRole('group', { name: 'Yours' }).getByRole('option', { name: /Boat Noodles/ }));
 			await card(page).getByText('In Saturday').waitFor();
@@ -227,11 +236,24 @@ try {
 			await page.getByRole('menuitem', { name: 'Rename' }).click();
 			await ask('Name of the spot', 'Grandma’s');
 			await card(page).getByRole('heading', { name: 'Grandma’s' }).waitFor();
+			// The name somebody gave stays here; another map is asked for the sign at the door.
+			const google = async () => {
+				await context.route(/google\.com/, (route) => route.fulfill({ body: 'another map' }));
+				await card(page).getByRole('button', { name: 'Open elsewhere' }).click();
+				const [other] = await Promise.all([context.waitForEvent('page'), page.getByRole('menuitem', { name: 'Google Maps' }).click()]);
+				await other.waitForURL(/google/);
+				const address = decodeURIComponent(other.url());
+				await other.close();
+				await page.bringToFront();
+				assert.match(address, /\/Boat Noodles\/@/);
+			};
+			await google();
 			await card(page).getByRole('button', { name: 'Close' }).click();
 			await search.fill('grandma');
 			await tap(page.getByRole('option', { name: /^Grandma/ }));
 			await card(page).getByRole('heading', { name: 'Grandma’s' }).waitFor();
 			await card(page).getByText(`Restaurant · ${TOWN.noodles.english}`).waitFor();
+			await google();
 			await tap(bar.getByRole('button', { name: 'Saved' }));
 			await page.locator('.map-drop').getByText('Saturday').waitFor();
 			await app.picture(page, `map-${name}-saved`);
@@ -262,6 +284,14 @@ try {
 			const far = await until(() => card(page).locator('h3').textContent(), (title) => / m$/.test(title), 'how far it is');
 			assert.ok(Math.abs(Number.parseInt(far, 10) - 130) <= 10, far);
 			await app.picture(page, `map-${name}-measure`);
+			// Home's own sign is a spot like any other while somebody measures.
+			const homeBefore = await kept(page, 'home');
+			const moveHome = (to) => page.evaluate(async (to) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(to), to);
+			await moveHome({ latitude: TOWN.noodles.at[1], longitude: TOWN.noodles.at[0], zoom: 17 });
+			await tap(page.locator('.mark--home'));
+			await card(page).getByRole('heading', { name: /^2[567]0 m$/ }).waitFor();
+			await moveHome(homeBefore);
+			await tap(card(page).getByRole('button', { name: 'Take back' }));
 			await tap(card(page).getByRole('button', { name: 'Take back' }));
 			await card(page).getByRole('heading', { name: 'Tap the next one' }).waitFor();
 			await tap(card(page).getByRole('button', { name: 'Done' }));

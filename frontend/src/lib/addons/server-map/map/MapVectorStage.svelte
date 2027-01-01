@@ -15,7 +15,7 @@
 	import { hasMessageBox } from '$lib/channelGlyph';
 	import { openChannel } from '$lib/channelNavigation';
 	import { currentChannel } from '$lib/channelStore';
-	import { composerHandoff, dismissComposerHandoff, stageComposerHandoff } from '$lib/composerHandoff';
+	import { composerHandoff, dismissComposerHandoff, MAX_HANDOFF, stageComposerHandoff } from '$lib/composerHandoff';
 	import ChannelPickerDialog from '$lib/components/ChannelPickerDialog.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
@@ -39,7 +39,7 @@
 	import MapSearch from './MapSearch.svelte';
 	import { waypointVolumes, type MapWaypoint } from './mapWaypoints';
 	import SavedSpots from './SavedSpots.svelte';
-	import { asLine, farWords, lengthOf, MAX_LISTS, metresBetween, moved, spotsOf, type On, type SpotList } from './spotLists';
+	import { asLine, farWords, lengthOf, MAX_LISTS, metresBetween, moved, spotsOf, withSpot, type On, type SpotList } from './spotLists';
 	import StreetCard from './StreetCard.svelte';
 	import { LOOKS, paintLook } from './streetLook';
 	import { changed, home, keepHome, keepLists, keepPins, keepView, lastView, lists as keptLists, pins as keptPins, world, watchOtherWindows, type MapView } from './streetMemory';
@@ -97,6 +97,7 @@
 	let openedList = $state('');
 	const list = $derived(lists.find(({ id }) => id === openedList) ?? null);
 	const listSpots = $derived(list ? spotsOf(list, pins) : []);
+	const listLines = $derived([[$_('street_map.spots', { values: { count: listSpots.length } }), wayOf(listSpots)].filter(Boolean).join(' · '), listSpots.length < 2 ? $_('street_map.fill_list') : '']);
 	let panel = $state<'saved' | 'look' | null>(null);
 	let cardHeight = $state(0);
 	let stageWidth = $state(0);
@@ -133,8 +134,9 @@
 
 	/** The button that was pressed goes with its card: the keyboard goes on from the map. */
 	function keepFocus(): void {
-		if (document.activeElement?.closest('.street-card') && host?.parentElement?.contains(document.activeElement)) host.focus({ preventScroll: true });
+		if (document.activeElement?.closest('.street-card, .map-bar') && host?.parentElement?.contains(document.activeElement)) host.focus({ preventScroll: true });
 	}
+	function closePanel(): void { if (panel) keepFocus(); panel = null; }
 	function show(next: Card | null): void {
 		if (!next || !card) keepFocus();
 		if (next) measuring = null;
@@ -169,7 +171,7 @@
 	const cardOf = (pin: MapWaypoint): Card => ({ latitude: pin.latitude, longitude: pin.longitude, name: pin.name, local: '', kind: '', near: '', of: 'pin', pin: pin.id });
 	const showPin = (pin: MapWaypoint): void => show(cardOf(pin));
 	function openPin(pin: MapWaypoint): void {
-		endQuestion(); panel = null;
+		endQuestion(); closePanel();
 		go({ ...pin, zoom: Math.max(CLOSE_ZOOM, map?.getZoom() ?? 0) });
 		showPin(pin);
 	}
@@ -182,8 +184,9 @@
 		const seen = thingAt(map, map.project([card.longitude, card.latitude]), 14, language());
 		// Home and "You are here" have no name of the map's, and get none.
 		const same = Boolean(card.name) && Boolean(seen.name) && [seen.name, seen.local].includes(card.name);
-		if (same) card = { ...card, name: seen.name, local: seen.local, kind: seen.kind, near: seen.near, sent: false };
-		else if (card.of === 'pin' && seen.name && !STRETCHES.has(seen.kind) && metresBetween(seen, card) < 25) card = { ...card, kind: seen.kind, near: seen.near, local: seen.name, sign: seen.name };
+		if (same) card = { ...card, name: seen.name, local: seen.local, kind: seen.kind, near: seen.near, sign: seen.name, sent: false };
+		// Kept from the shop itself, it lies where the shop's sign does; beside it, it is something else.
+		else if (card.of === 'pin' && seen.name && !STRETCHES.has(seen.kind) && metresBetween(seen, card) < 3) card = { ...card, kind: seen.kind, near: seen.near, local: seen.name, sign: seen.name };
 		else if (!card.near) {
 			const near = seen.near || (seen.kind === 'street' && map.getZoom() >= 14 ? seen.name : '');
 			if (near) card = { ...card, near };
@@ -202,7 +205,7 @@
 	function ask(what: 'home' | 'me'): void {
 		endQuestion();
 		show(null);
-		panel = null; measuring = null;
+		closePanel(); measuring = null;
 		asking = what;
 		closer = (map?.getZoom() ?? 0) < HOME_ZOOM;
 	}
@@ -263,7 +266,7 @@
 
 	// ---- passing a spot on ----
 	/** Close enough that whoever opens it sees the same shop. */
-	const spotOf = (from: Card): MapSpot => ({ latitude: from.latitude, longitude: from.longitude, zoom: Math.max(from.kind && from.near ? CLOSE_ZOOM : 1, map?.getZoom() ?? CLOSE_ZOOM), name: from.name });
+	const spotOf = (from: Card): MapSpot => ({ latitude: from.latitude, longitude: from.longitude, zoom: Math.max(from.of === 'pin' || (from.kind && from.near) ? CLOSE_ZOOM : 1, map?.getZoom() ?? CLOSE_ZOOM), name: from.name });
 	/** Somebody's home and where they stand keep those words for themselves: others read which street it is at. */
 	const wordsFor = (from: Card): string => from.name || (from.near ? $_('street_map.near', { values: { street: from.near } }) : $_('street_map.a_spot'));
 
@@ -279,7 +282,11 @@
 	}
 	const putInChat = (from: Card): void => send(wordsFor(from), messageFor(from));
 	/** The name, and under it each spot with a link of its own. */
-	const listInChat = (one: SpotList): void => send(one.name, [spotName(one.name), ...spotsOf(one, pins).map((pin, at) => `${at + 1}. ${messageFor(cardOf(pin))}`)].join('\n'));
+	function listInChat(one: SpotList): void {
+		const text = [spotName(one.name), ...spotsOf(one, pins).map((pin, at) => `${at + 1}. ${messageFor(cardOf(pin))}`)].join('\n');
+		if (text.length > MAX_HANDOFF) toast($_('street_map.list_too_long'), { tone: 'error' });
+		else send(one.name, text);
+	}
 	const nameOf = (channel: Channel): string => (channel.type === 'dm' && getDMOtherUser(channel, $currentUser, $userLookup)?.username) || channel.name;
 	async function putInto(channelId: string): Promise<void> {
 		if (!sending) return;
@@ -308,11 +315,13 @@
 		updatePins();
 		return kept;
 	}
+	const pinsFull = () => toast($_('street_map.pins_full', { values: { count: MAX_PINS } }), { tone: 'error' });
+	const listsFull = () => toast($_('street_map.lists_full', { values: { count: MAX_LISTS } }), { tone: 'error' });
 	/** The pin of this spot, a new one if there was none. */
 	function keep(from: Card): MapWaypoint | null {
 		const kept = pinAt(from);
 		if (kept) return kept;
-		if (pins.length >= MAX_PINS) { toast($_('street_map.pins_full', { values: { count: MAX_PINS } }), { tone: 'error' }); return null; }
+		if (pins.length >= MAX_PINS) { pinsFull(); return null; }
 		const pin: MapWaypoint = { id: crypto.randomUUID(), name: wordsFor(from), latitude: from.latitude, longitude: from.longitude, height: 0 };
 		if (!changePins((now) => [...now, pin])) return null;
 		if (card === from) card = { ...from, pin: pin.id };
@@ -322,13 +331,14 @@
 	function removePin(pin: MapWaypoint): void {
 		changePins((now) => now.filter(({ id }) => id !== pin.id));
 		if (card?.pin === pin.id) show(null);
-		toast($_('street_map.pin_gone'), { action: $_('settings_cmd.undo'), onAction: () => changePins((now) => [...now, pin]) });
+		toast($_('street_map.pin_gone'), { action: $_('settings_cmd.undo'), onAction: () => { if (keptPins().length < MAX_PINS) changePins((now) => [...now, pin]); else pinsFull(); } });
 	}
 	async function renamePin(pin: MapWaypoint): Promise<void> {
 		const name = (await askText({ title: $_('street_map.pin_name'), value: pin.name, maxLength: 80, confirm: $_('common.save'), cancel: $_('common.cancel') }))?.trim();
 		if (!name) return;
 		changePins((now) => now.map((one) => (one.id === pin.id ? { ...one, name } : one)));
-		if (card?.pin === pin.id) card = { ...card, name };
+		// Its sign stays what other maps are asked for; the given name stays here.
+		if (card && pinAt(card)?.id === pin.id) card = { ...card, name, sign: card.sign ?? card.name, local: card.local || (card.kind ? card.name : '') };
 	}
 	/** Only the 3D view shows it: how high the pin stands over the ground. */
 	async function liftPin(pin: MapWaypoint): Promise<void> {
@@ -345,7 +355,7 @@
 	}
 	const changeList = (id: string, change: (now: SpotList) => SpotList): boolean => changeLists((now) => now.map((one) => (one.id === id ? change(one) : one)));
 	async function newList(from?: Card): Promise<void> {
-		if (lists.length >= MAX_LISTS) { toast($_('street_map.lists_full', { values: { count: MAX_LISTS } }), { tone: 'error' }); return; }
+		if (lists.length >= MAX_LISTS) { listsFull(); return; }
 		const name = (await askText({ title: $_('street_map.list_name'), maxLength: 80, confirm: $_('street_map.make_list'), cancel: $_('common.cancel') }))?.trim();
 		if (!name) return;
 		const pin = from && keep(from);
@@ -355,7 +365,7 @@
 	}
 	async function openList(one: SpotList): Promise<void> {
 		endQuestion(); show(null);
-		panel = null; measuring = null; openedList = one.id;
+		closePanel(); measuring = null; openedList = one.id;
 		await tick();
 		showAll(spotsOf(one, pins));
 	}
@@ -371,11 +381,11 @@
 	}
 	function addTo(one: SpotList, from: Card): void {
 		const pin = keep(from);
-		if (!pin || !changeList(one.id, (now) => ({ ...now, pins: [...now.pins.filter((id) => id !== pin.id), pin.id] }))) return;
+		if (!pin || !changeList(one.id, (now) => withSpot(now, pin.id, pins))) return;
 		if (one.id === openedList) show(null);
 		else toast($_('street_map.added_to', { values: { name: one.name } }));
 	}
-	const takeOut = (one: SpotList, pin: string): void => { changeList(one.id, (now) => ({ ...now, pins: now.pins.filter((id) => id !== pin) })); };
+	const takeOut = (one: SpotList, pin: string): void => { keepFocus(); changeList(one.id, (now) => ({ ...now, pins: now.pins.filter((id) => id !== pin) })); };
 	async function renameList(one: SpotList): Promise<void> {
 		const name = (await askText({ title: $_('street_map.list_name'), value: one.name, maxLength: 80, confirm: $_('common.save'), cancel: $_('common.cancel') }))?.trim();
 		if (name) changeList(one.id, (now) => ({ ...now, name }));
@@ -384,7 +394,7 @@
 		const at = lists.findIndex(({ id }) => id === one.id);
 		if (openedList === one.id) closeList();
 		changeLists((now) => now.filter(({ id }) => id !== one.id));
-		toast($_('street_map.list_gone'), { action: $_('settings_cmd.undo'), onAction: () => changeLists((now) => now.toSpliced(Math.max(0, at), 0, one)) });
+		toast($_('street_map.list_gone'), { action: $_('settings_cmd.undo'), onAction: () => { if (keptLists().length < MAX_LISTS) changeLists((now) => now.toSpliced(Math.max(0, at), 0, one)); else listsFull(); } });
 	}
 	function closeList(): void { keepFocus(); openedList = ''; }
 	const listThing = (one: SpotList): Thing => ({
@@ -407,7 +417,7 @@
 	// ---- measuring ----
 	function measure(from?: On): void {
 		endQuestion(); show(null);
-		panel = null; openedList = '';
+		closePanel(); openedList = '';
 		measuring = from ? [{ latitude: from.latitude, longitude: from.longitude }] : [];
 	}
 	function stopMeasuring(): void { keepFocus(); measuring = null; }
@@ -441,7 +451,7 @@
 		const here = map && ready ? namesHere(map, typed, language(), wordsOf)
 			// A shop that is kept stands there once, as one's own.
 			.filter((one) => !mine.some((pin) => pin.name === one.name && metresBetween(pin, one) < 25))
-			.map((one, at): Hit => ({ id: `here-${at}-${one.name}`, title: one.name, hint: `${$_(`street_map.kinds.${one.kind}`)} · ${farWords(one.metres, speech)}`, icon: 'map', run: () => openNamed(one) })) : [];
+			.map((one): Hit => ({ id: `here-${one.name}-${one.kind}-${one.latitude.toFixed(5)}-${one.longitude.toFixed(5)}`, title: one.name, hint: `${$_(`street_map.kinds.${one.kind}`)} · ${farWords(one.metres, speech)}`, icon: 'map', run: () => openNamed(one) })) : [];
 		const around = map && map.getZoom() >= 8 ? map.getCenter().wrap() : null;
 		const away = searchElsewhere(typed, around && { latitude: around.lat, longitude: around.lng }).map(({ id, href }): Hit => ({ id, title: $_('street_map.look_on', { values: { name: $_(`street_map.on_${id}`) } }), hint: '', icon: 'externalLink', outside: true, run: () => thingWorld().newTab(href) }));
 		return [{ id: 'own', label: $_('street_map.yours'), hits: own }, { id: 'here', label: $_('street_map.here'), hits: here }, { id: 'away', label: $_('street_map.open_elsewhere'), hits: away }].filter(({ hits }) => hits.length);
@@ -581,6 +591,8 @@
 		map.addLayer({ id: 'wabi-waypoint-3d', type: 'fill-extrusion', source: 'wabi-waypoint-volumes', paint: { 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-color': '#f59e0b', 'fill-extrusion-opacity': 0.95 } });
 		updatePins(); recolor(); drawReach();
 		ready = true; error = '';
+		// A list that was opened before there was a map to show it on.
+		if (list && !card && !asking) showAll(listSpots);
 	}
 
 	// ---- opening it ----
@@ -590,7 +602,7 @@
 		keepView({ latitude: lat, longitude: lng, zoom: map.getZoom() });
 	}
 	function openSpot(spot: MapSpot): void {
-		endQuestion(); panel = null;
+		endQuestion(); closePanel();
 		go(spot);
 		show({ latitude: spot.latitude, longitude: spot.longitude, name: spot.name, local: '', kind: '', near: '', of: 'spot', sent: true });
 	}
@@ -709,12 +721,12 @@
 <div class="vector-stage" class:low={stageHeight > 0 && stageHeight < 480} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} style:--card-room={(card || asking || measuring || list) && stageWidth <= 560 ? `${cardHeight + 12}px` : '0px'}>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div bind:this={host} class="map-host" class:asking={asking || measuring} tabindex="0" role="application" use:thing={tilted ? null : underPointer} oncontextmenucapture={openMenu} ontouchstartcapture={notePress} onmousedowncapture={notePress} onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
-	<p class="sr-only" role="status">{asking ? [$_(asking === 'home' ? 'street_map.ask_home' : 'street_map.ask_me'), ...questionLines].filter(Boolean).join('. ') : measuring ? [measureTitle, ...measureLines].filter(Boolean).join('. ') : card ? [title, ...lines].filter(Boolean).join('. ') : ''}</p>
+	<p class="sr-only" role="status">{asking ? [$_(asking === 'home' ? 'street_map.ask_home' : 'street_map.ask_me'), ...questionLines].filter(Boolean).join('. ') : measuring ? [measureTitle, ...measureLines].filter(Boolean).join('. ') : card ? [title, ...lines].filter(Boolean).join('. ') : list ? [list.name, ...listLines].filter(Boolean).join('. ') : ''}</p>
 	<LoadLine active={busy && !error} label={$_('map_stage.loading_street')} style="position:absolute;inset:0 0 auto;z-index:4" />
 
 	{#if !glance}
 		<div class="map-bar">
-			<MapSearch {find} {beat} note={$_('street_map.nothing_here')} onopen={() => (panel = null)} />
+			<MapSearch {find} {beat} note={$_(ready ? 'street_map.nothing_here' : 'street_map.not_loaded')} onopen={() => (panel = null)} onpick={() => host.focus({ preventScroll: true })} />
 			<button type="button" class="w-btn w-btn--sm w-btn--quiet" aria-expanded={panel === 'saved'} onclick={() => (panel = panel === 'saved' ? null : 'saved')}>{$_('street_map.saved_spots')}</button>
 			<button type="button" class="w-ibtn w-ibtn--sm" aria-expanded={panel === 'look'} aria-label={$_('street_map.tools')} title={$_('street_map.tools')} onclick={() => (panel = panel === 'look' ? null : 'look')}><Icon name="layers" size={18} /></button>
 			{#if panel}
@@ -742,7 +754,7 @@
 			<button type="button" aria-label={$_('street_map.is_home')} title={$_('street_map.is_home')} onclick={goHome}><Icon name="home" size={18} /></button>
 		</div>
 		<div bind:this={marks.spot} class="mark mark--spot" aria-hidden="true"><svg viewBox="0 0 30 38" width="30" height="38"><path d="M15 37C15 37 2 23 2 14a13 13 0 0 1 26 0c0 9-13 23-13 23z" /><circle cx="15" cy="14" r="4.5" /></svg></div>
-		<button bind:this={marks.home} type="button" class="mark mark--home" aria-label={$_('street_map.is_home')} onclick={(event) => { event.stopPropagation(); if (!asking) goHome(); }}><Icon name="home" size={16} /></button>
+		<button bind:this={marks.home} type="button" class="mark mark--home" aria-label={$_('street_map.is_home')} onclick={(event) => { event.stopPropagation(); if (measuring && homeView) measuring = [...measuring, { latitude: homeView.latitude, longitude: homeView.longitude }]; else if (!asking) goHome(); }}><Icon name="home" size={16} /></button>
 		<div bind:this={marks.me} class="mark mark--me" aria-hidden="true"></div>
 	</div>
 
@@ -785,7 +797,7 @@
 			{/snippet}
 		</StreetCard>
 	{:else if list}
-		<StreetCard title={list.name} lines={[[$_('street_map.spots', { values: { count: listSpots.length } }), wayOf(listSpots)].filter(Boolean).join(' · '), listSpots.length < 2 ? $_('street_map.fill_list') : '']} bind:height={cardHeight} onclose={closeList}>
+		<StreetCard title={list.name} lines={listLines} bind:height={cardHeight} onclose={closeList}>
 			{#snippet dots()}{#if list}<ThingDots thing={listThing(list)} />{/if}{/snippet}
 			{#snippet body()}
 				{#if list && listSpots.length}<ol class="stops">

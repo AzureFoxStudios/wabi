@@ -15,7 +15,7 @@ export function waypointVolumes(pins: MapWaypoint[]): FeatureCollection<Polygon>
    const radius = head ? 3 : 0.4;
    const dy = radius / 111320;
    const dx = dy / Math.cos(pin.latitude * Math.PI / 180);
-   features.push({ type: 'Feature', properties: { name: pin.name, base: head ? pin.height : 0, top: head ? pin.height + 4 : pin.height, head }, geometry: { type: 'Polygon', coordinates: [[[pin.longitude-dx,pin.latitude-dy],[pin.longitude+dx,pin.latitude-dy],[pin.longitude+dx,pin.latitude+dy],[pin.longitude-dx,pin.latitude+dy],[pin.longitude-dx,pin.latitude-dy]]] } });
+   features.push({ type: 'Feature', properties: { id: pin.id, name: pin.name, base: head ? pin.height : 0, top: head ? pin.height + 4 : pin.height, head }, geometry: { type: 'Polygon', coordinates: [[[pin.longitude-dx,pin.latitude-dy],[pin.longitude+dx,pin.latitude-dy],[pin.longitude+dx,pin.latitude+dy],[pin.longitude-dx,pin.latitude+dy],[pin.longitude-dx,pin.latitude-dy]]] } });
   }
  }
  return { type: 'FeatureCollection', features };

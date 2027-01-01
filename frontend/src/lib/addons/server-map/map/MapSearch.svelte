@@ -1,19 +1,22 @@
 <!--
 	The one search field of the map. What it finds comes from `find`, which looks on this device only. A row
-	that leaves Wabi has to be chosen: the Enter key alone never takes it.
+	that leaves Wabi has to be pressed, or chosen with the arrow keys: the Enter key alone never takes it, also
+	not when the mouse happens to lie there.
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { Hit, Section } from './streetSearch';
 
-	let { find, note, beat = 0, onopen }: {
+	let { find, note, beat = 0, onopen, onpick }: {
 		find: (typed: string) => Section[];
 		/** Said when nothing on this device was found. */
 		note: string;
 		/** Goes up when the map has learned more, so that an open list is right again. */
 		beat?: number;
 		onopen: () => void;
+		/** The field is done: whoever has it puts the focus where the answer shows. */
+		onpick: () => void;
 	} = $props();
 
 	const id = $props.id();
@@ -38,11 +41,18 @@
 		clearTimeout(wait);
 		wait = setTimeout(() => { asked = text; chosen = null; }, 150);
 	}
+	/** What stands in the field counts at once, without the little wait for more letters. */
+	function now(): void {
+		clearTimeout(wait);
+		if (asked === text && open) return;
+		asked = text; chosen = null; open = true;
+		onopen();
+	}
 	function pick(hit: Hit | undefined): void {
 		if (!hit) return;
 		open = false;
 		// The keyboard of a phone goes away and the map is there again.
-		if (!hit.outside) { text = hit.title; asked = ''; field?.blur(); }
+		if (!hit.outside) { text = hit.title; asked = ''; onpick(); }
 		hit.run();
 	}
 	function clear(): void {
@@ -54,13 +64,15 @@
 		if (event.isComposing) return;
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			if (asked !== text || !open) { clearTimeout(wait); asked = text; chosen = null; open = true; onopen(); }
+			now();
 			pick(hits[at]);
 		} else if (event.key === 'Escape') {
 			if (!open && !text) return;
 			event.preventDefault(); event.stopPropagation();
 			if (open && asked) open = false; else clear();
-		} else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && hits.length) {
+		} else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			now();
+			if (!hits.length) return;
 			event.preventDefault();
 			chosen = hits[(at + (event.key === 'ArrowDown' ? 1 : at < 0 ? 0 : -1) + hits.length) % hits.length].id;
 			requestAnimationFrame(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
@@ -93,7 +105,7 @@
 							{@const here = hits.indexOf(hit)}
 							<!-- The field owns the keyboard; the rows answer the pointer. -->
 							<!-- svelte-ignore a11y_click_events_have_key_events -->
-							<div id={`${id}-${here}`} class="row" role="option" tabindex="-1" aria-selected={here === at} onpointermove={() => { if (chosen !== hit.id) chosen = hit.id; }} onclick={() => pick(hit)}>
+							<div id={`${id}-${here}`} class="row" role="option" tabindex="-1" aria-selected={here === at} onpointermove={() => { if (chosen !== hit.id && !hit.outside) chosen = hit.id; }} onclick={() => pick(hit)}>
 								<Icon name={hit.icon} size={16} />
 								<span class="name">{hit.title}</span>
 								{#if hit.hint}<span class="hint">{hit.hint}</span>{/if}
@@ -150,6 +162,7 @@
 		font: var(--w-t-ui);
 		cursor: pointer;
 	}
+	.row:hover,
 	.row[aria-selected='true'] {
 		background: var(--w-raise);
 	}

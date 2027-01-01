@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { asLine, farWords, lengthOf, metresBetween, moved, normalizeLists, spotsOf } from './spotLists';
+import { asLine, farWords, lengthOf, metresBetween, moved, normalizeLists, spotsOf, withSpot } from './spotLists';
 
 const pin = (id: string, latitude = 0, longitude = 0) => ({ id, name: id, latitude, longitude, height: 0 });
 const pins = [pin('a'), pin('b'), pin('c')];
@@ -7,9 +7,16 @@ const pins = [pin('a'), pin('b'), pin('c')];
 test('a list keeps its order, and passes over a spot that is gone', () => {
 	const list = { id: 'l', name: 'Lunch', pins: ['c', 'gone', 'a'] };
 	expect(spotsOf(list, pins).map(({ id }) => id)).toEqual(['c', 'a']);
-	expect(moved(list, 'a', -1, pins).pins).toEqual(['a', 'c']);
+	// The one that is gone keeps its place, for when it comes back.
+	expect(moved(list, 'a', -1, pins).pins).toEqual(['a', 'gone', 'c']);
 	expect(moved(list, 'a', 1, pins)).toBe(list);
 	expect(moved(list, 'gone', 1, pins)).toBe(list);
+});
+
+test('a full list forgets the spots that are gone, not the new one', () => {
+	const gone = Array.from({ length: 99 }, (_unused, n) => `gone-${n}`);
+	expect(withSpot({ id: 'l', name: 'L', pins: ['a', ...gone] }, 'b', pins).pins).toEqual(['a', 'b']);
+	expect(withSpot({ id: 'l', name: 'L', pins: ['a', 'gone'] }, 'a', pins).pins).toEqual(['gone', 'a']);
 });
 
 test('whatever lies in the storage, only lists come out', () => {

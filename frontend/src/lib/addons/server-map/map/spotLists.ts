@@ -5,13 +5,15 @@ export interface SpotList { id: string; name: string; /** Pins by number. One th
 export interface On { latitude: number; longitude: number }
 
 export const MAX_LISTS = 50;
+/** As many as there can be pins. */
+const MAX_SPOTS = 100;
 
 export function normalizeLists(value: unknown): SpotList[] {
 	if (!Array.isArray(value)) return [];
 	return value.slice(0, MAX_LISTS).flatMap((list) => {
 		if (!list || typeof list.id !== 'string' || typeof list.name !== 'string' || !Array.isArray(list.pins)) return [];
 		const pins: string[] = list.pins.filter((pin: unknown) => typeof pin === 'string');
-		return [{ id: list.id.slice(0, 80), name: list.name.slice(0, 80), pins: [...new Set(pins)].slice(0, 100) }];
+		return [{ id: list.id.slice(0, 80), name: list.name.slice(0, 80), pins: [...new Set(pins)].slice(0, MAX_SPOTS) }];
 	});
 }
 
@@ -20,10 +22,15 @@ export const spotsOf = (list: SpotList, pins: MapWaypoint[]): MapWaypoint[] =>
 
 /** Puts one spot a place earlier or later, past those that are gone. */
 export function moved(list: SpotList, pin: string, by: -1 | 1, pins: MapWaypoint[]): SpotList {
-	const ids = spotsOf(list, pins).map(({ id }) => id), at = ids.indexOf(pin), to = at + by;
-	if (at < 0 || to < 0 || to >= ids.length) return list;
-	[ids[at], ids[to]] = [ids[to], ids[at]];
-	return { ...list, pins: ids };
+	const there = spotsOf(list, pins).map(({ id }) => id), other = there[there.indexOf(pin) + by];
+	if (!there.includes(pin) || !other) return list;
+	return { ...list, pins: list.pins.map((id) => (id === pin ? other : id === other ? pin : id)) };
+}
+
+/** With this spot at its end. The numbers of spots that are gone make room when it gets full. */
+export function withSpot(list: SpotList, pin: string, pins: MapWaypoint[]): SpotList {
+	const before = list.pins.filter((id) => id !== pin);
+	return { ...list, pins: [...(before.length < MAX_SPOTS ? before : before.filter((id) => pins.some((one) => one.id === id))), pin] };
 }
 
 /** In metres, over the ground as the crow flies. */
