@@ -126,6 +126,13 @@ test('a copy that is made here keeps its lines, the blanks of code and the cells
 	expect(copied(picture(), cover(), node('span', ['one\n\ntwo\nthree']))['text/plain']).toBe('one\n\ntwo\nthree');
 });
 
+test('a copy that is made here takes along only what the page says, and a clock once', () => {
+	const silent = [node('style', ['.row { margin: 0; }']), node('script', ['run()']), ...['audio', 'video'].map((name) => node(name, ['This cannot be played here'])), node('div', [node('button', ['(y)'])], { class: 'message-actions w-tool' })];
+	const line = (name: string, more: string) => node('div', [name, node('time', [more ? '1 January, 12:12' : '12:12'], { class: `timestamp${more}` })]);
+	const words = copied(picture(), cover(), node('time', ['12:12'], { class: 'msg-time' }), line('Iris ', ''), node('div', [node('p', ['the lake']), ...silent]), line('Rose ', ' timestamp--full'))['text/plain'];
+	expect(words).toBe('12:12\nIris\nthe lake\nRose 1 January, 12:12');
+});
+
 test('nothing is sent to an old address of a tunnel, until somebody chooses it for a server', async () => {
 	useDoor({ ...door(), origin: 'http://127.0.0.1:42000' });
 	for (const send of [() => view.fetch(`${DOOR}/api/x`), async () => new view.XMLHttpRequest().open('GET', `${DOOR}/x`), async () => new view.WebSocket('ws://127.0.0.1:41000/')]) {

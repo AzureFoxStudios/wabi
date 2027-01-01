@@ -1,7 +1,11 @@
 /** Hidden words that nobody has opened there. */
 export const CLOSED = '.spoiler[data-spoiler="true"]:not(.revealed)';
-/** What a browser does not copy or only reads out: the letter in place of a picture, a word for a screen reader. */
-const NO_WORDS = '.avatar-placeholder, .sr-only';
+/**
+ * What is no word of the page: rules, what a player says where it cannot play, the letter in place of a
+ * picture, a word for a screen reader, the keys that come up under the pointer. And the clock in the name
+ * line, which says the same as the one in the margin: a row shows only one of them.
+ */
+const NO_WORDS = 'style, script, audio, video, .avatar-placeholder, .sr-only, .message-actions, .timestamp:not(.timestamp--full)';
 const BLOCK = /^(?:article|blockquote|div|dd|dl|dt|figcaption|figure|h[1-6]|li|ol|p|pre|section|table|tr|ul)$/;
 
 /**
