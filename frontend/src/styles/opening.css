@@ -1,6 +1,6 @@
 /* The opening page (routes/opening): a hill at night where every group has a house, and below it one
    evening in one of them. Every colour is mixed from the look the page wears, so it follows all of them.
-   `--lit` is the only warm one, and it always means that a light is on.
+   At night `--lit` is the only warm one, and it always means that a light is on. Then the sun comes up.
    Here is what several parts share. What only one of them needs stands with it in lib/opening. */
 
 /* The page itself scrolls, not a box in it: a phone's bars get out of the way, and "back" finds the spot again. */
@@ -42,8 +42,9 @@ html:has(.opening) .opening {
 	--moon: color-mix(in srgb, var(--w-text) 88%, var(--sky));
 	--lit: var(--w-warn);
 	--post: color-mix(in srgb, var(--w-text) 30%, var(--sky));
-	--dawn: color-mix(in srgb, #e2774c 52%, var(--sky));
-	--early: color-mix(in srgb, #9c4c5a 46%, var(--sky));
+	/* The yellow and the red of the look, mixed by their hue: that gives an orange, where a plain mix gives a brown. */
+	--dawn: color-mix(in srgb, color-mix(in oklch, var(--w-warn) 40%, var(--w-danger)) 46%, var(--sky));
+	--early: color-mix(in srgb, var(--w-danger) 26%, var(--sky));
 }
 /* In a light look it is the same hill at dusk, with snow on it. */
 :root[data-mode='light'] .opening,
@@ -65,8 +66,8 @@ html:has(.opening) .opening {
 	--moon: var(--w-sink);
 	--lit: color-mix(in srgb, var(--w-warn) 70%, var(--w-bg));
 	--post: var(--wall);
-	--dawn: color-mix(in srgb, #f39a6b 55%, var(--w-bg));
-	--early: color-mix(in srgb, #e9a3a0 40%, color-mix(in srgb, var(--sky) 50%, var(--w-bg)));
+	--dawn: color-mix(in srgb, color-mix(in oklch, var(--w-warn) 45%, var(--w-danger)) 28%, var(--w-bg));
+	--early: color-mix(in srgb, var(--w-danger) 12%, color-mix(in srgb, var(--sky) 50%, var(--w-bg)));
 }
 
 /* The drawings. No rule here names what is around it: such a rule doesn't reach the houses that are drawn a second time with <use>. */
