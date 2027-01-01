@@ -129,7 +129,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/wiki.rs", "delete_page", Removal, "the author or higher staff deletes a page"),
     ("api/wiki.rs", "update_page", Contribution, "adds or changes something others in the room see"),
     ("api/workspace.rs", "require_edit_participation", ContributionHelper, "its callers are listed here"),
-    ("api/workspace.rs", "review", Contribution, "adds or changes something others in the room see"),
+    ("api/workspace.rs", "review", Contribution, "adds or changes something others in the room see; only who deletes their own comment passes without it"),
     ("api/workspace.rs", "set_access", Contribution, "adds or changes something others in the room see"),
     ("api/workspace.rs", "set_protection", Contribution, "adds or changes something others in the room see"),
     ("api/workspace.rs", "sync_artifact", Contribution, "adds or changes something others in the room see"),

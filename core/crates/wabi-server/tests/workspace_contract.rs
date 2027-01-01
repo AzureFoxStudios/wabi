@@ -1718,3 +1718,179 @@ async fn endless_maps_in_maps_can_be_deleted_again() {
     assert!(matches!(status, StatusCode::OK | StatusCode::BAD_REQUEST), "{answer}");
     assert_eq!(body(&opened(&app, &id, &token).await.1), "Original คน 🙂");
 }
+
+/// A shared document with four people in it: the owner, an editor and two who may only comment.
+async fn commented(state: &Arc<AppState>, app: &Router) -> (String, [String; 4]) {
+    let mut people = vec![];
+    for name in ["comment-owner", "comment-editor", "comment-anna", "comment-ben"] {
+        people.push(state.wdb.create_user(name, None, "hash").await.unwrap());
+    }
+    let tokens = [0, 1, 2, 3].map(|at| jwt(state, people[at]));
+    let id = uuid::Uuid::new_v4().to_string();
+    let (status, made) = request(app, Method::POST, "/workspace/artifacts", &tokens[0], json!({"id":id,"kind":"document","format":"markdown","mode":"live","update":encoded(&document())})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let grants = json!({people[1].to_string():"editor",people[2].to_string():"commenter",people[3].to_string():"commenter"});
+    let (status, shared) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &tokens[0], json!({"expectedRevision":1,"grants":grants,"channelId":null,"channelRole":"viewer","mode":"live"})).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    (id, tokens)
+}
+async fn reviewed(app: &Router, id: &str, token: &str, action: Value) -> (StatusCode, Value) {
+    request(app, Method::POST, &format!("/workspace/artifacts/{id}/reviews"), token, action).await
+}
+async fn comment(app: &Router, id: &str, token: &str, text: &str, parent: Option<&str>) -> String {
+    let new = uuid::Uuid::new_v4().to_string();
+    let mut action = json!({"action":"add","id":new,"kind":"comment","body":text});
+    if let Some(parent) = parent {
+        action["parentId"] = json!(parent);
+    }
+    let (status, answer) = reviewed(app, id, token, action).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    new
+}
+fn left(answer: &Value) -> Vec<&str> {
+    answer["reviews"].as_array().unwrap().iter().map(|review| review["body"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn a_comment_goes_with_its_answers_when_its_writer_or_the_owner_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (id, [owner, editor, anna, ben]) = commented(&state, &app).await;
+    let first = comment(&app, &id, &anna, "first", None).await;
+    let other = comment(&app, &id, &ben, "other", None).await;
+    let own = comment(&app, &id, &anna, "own answer", Some(&first)).await;
+    let answer = comment(&app, &id, &ben, "answer", Some(&own)).await;
+    let deeper = comment(&app, &id, &editor, "answer to the answer", Some(&answer)).await;
+
+    // Neither an editor nor somebody who comments takes away what another one wrote.
+    for token in [&editor, &ben] {
+        let (status, refused) = reviewed(&app, &id, token, json!({"action":"delete","id":first,"answers":[own,answer,deeper]})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    }
+    // Answers go only when the person knew of each of them, their own from another device too.
+    for known in [json!(null), json!([]), json!([own, answer]), json!([answer, deeper]), json!([own, answer, other])] {
+        let (status, refused) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":known})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{known}: {refused}");
+    }
+    let (_, all) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &anna, json!({"vector":""})).await;
+    assert_eq!(left(&all).len(), 5, "{all}");
+
+    let (status, gone) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first,"answers":[own,answer,deeper]})).await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_eq!(left(&gone), ["other"]);
+    assert!(gone["meta"]["revision"].as_u64() > all["meta"]["revision"].as_u64(), "the others hear of it");
+    assert_eq!(gone["meta"]["sequence"], all["meta"]["sequence"], "the document itself is as it was");
+    // The answer to it got lost, and it is asked for again.
+    let (status, again) = reviewed(&app, &id, &anna, json!({"action":"delete","id":first})).await;
+    assert_eq!((status, left(&again)), (StatusCode::OK, vec!["other"]));
+    assert_eq!(again["meta"]["revision"], gone["meta"]["revision"], "nothing was written for it");
+    // Whoever still sees it hears that it is gone, and not that the file is.
+    for action in [json!({"action":"resolve","id":first}), json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"Too late","parentId":first})] {
+        let (status, gone) = reviewed(&app, &id, &owner, action).await;
+        assert_eq!((status, &gone["type"]), (StatusCode::GONE, &json!("Gone")), "{gone}");
+    }
+    assert_eq!(reviewed(&app, &id, &anna, json!({"action":"delete","id":other,"answers":vec![other.clone(); 501]})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(reviewed(&app, &id, &ben, json!({"action":"delete","id":other,"answers":vec![other.clone(); 501]})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(again["meta"]["reviewDelete"], true, "the page knows from here that the server can do it");
+    // The owner takes away what somebody else wrote.
+    let (status, empty) = reviewed(&app, &id, &owner, json!({"action":"delete","id":other})).await;
+    assert_eq!((status, left(&empty)), (StatusCode::OK, vec![]), "{empty}");
+
+    // Who may only read by now still takes their own away, and nothing else.
+    let (last, kept) = (comment(&app, &id, &ben, "last", None).await, comment(&app, &id, &anna, "kept", None).await);
+    let (_, now) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &owner, json!({"vector":""})).await;
+    let mut grants = now["meta"]["grants"].clone();
+    for role in grants.as_object_mut().unwrap().values_mut() {
+        *role = json!("viewer");
+    }
+    let (status, shared) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &owner, json!({"expectedRevision":now["meta"]["accessRevision"],"grants":grants,"channelId":null,"channelRole":"viewer","mode":"live"})).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    for refused in [json!({"action":"delete","id":kept}), json!({"action":"resolve","id":last}), json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"Too late"})] {
+        assert_eq!(reviewed(&app, &id, &ben, refused).await.0, StatusCode::FORBIDDEN);
+    }
+    let (status, rest) = reviewed(&app, &id, &ben, json!({"action":"delete","id":last})).await;
+    assert_eq!((status, left(&rest)), (StatusCode::OK, vec!["kept"]), "{rest}");
+}
+
+/// Somebody is muted in the room a file is shared in, or only staff write there. Their own words they can still take away.
+#[tokio::test]
+async fn who_cannot_write_in_the_room_still_deletes_their_own_comment() {
+    use wabidb::domain::{ChannelKind, MemberRole};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let boss = state.wdb.create_user("room-boss", None, "hash").await.unwrap();
+    let anna = state.wdb.create_user("room-anna", None, "hash").await.unwrap();
+    let ben = state.wdb.create_user("room-ben", None, "hash").await.unwrap();
+    *state.owner_user_id.write().await = Some(boss as i64);
+    let [tb, ta, tn] = [boss, anna, ben].map(|user| jwt(&state, user));
+    for kind in [ChannelKind::Text, ChannelKind::Announcement] {
+        let room = state.wdb.create_channel(&format!("room-{kind:?}").to_lowercase(), kind, boss, false).await.unwrap();
+        for (user, role) in [(boss, MemberRole::Owner), (anna, MemberRole::Member), (ben, MemberRole::Member)] {
+            state.wdb.add_channel_member(&room, user, role).await.unwrap();
+        }
+        // The file is Anna's. She shares it with Ben, both write, and then the room goes along with it.
+        let id = uuid::Uuid::new_v4().to_string();
+        let (status, made) = request(&app, Method::POST, "/workspace/artifacts", &ta, json!({"id":id,"kind":"document","format":"markdown","mode":"live","update":encoded(&document())})).await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        let share = |revision: u64, channel: Value| json!({"expectedRevision":revision,"grants":{ben.to_string():"commenter",boss.to_string():"editor"},"channelId":channel,"channelRole":"viewer","mode":"live"});
+        let path = format!("/workspace/artifacts/{id}/access");
+        assert_eq!(request(&app, Method::POST, &path, &ta, share(1, Value::Null)).await.0, StatusCode::OK);
+        let hers = comment(&app, &id, &ta, "hers", None).await;
+        let his = comment(&app, &id, &tn, "his", None).await;
+        let other = comment(&app, &id, &tb, "the boss's", None).await;
+        if kind == ChannelKind::Text {
+            assert_eq!(request(&app, Method::POST, &path, &ta, share(2, json!(room))).await.0, StatusCode::OK);
+            for user in [anna, ben] {
+                state.wdb.mute_user(&room, boss, user, i64::MAX).await.unwrap();
+            }
+        } else {
+            in_room(&state, &id, &room).await;
+        }
+        for (token, own) in [(&tn, &his), (&ta, &hers)] {
+            assert_eq!(reviewed(&app, &id, token, json!({"action":"resolve","id":own})).await.0, StatusCode::FORBIDDEN);
+            // Also the owner of the file takes away only their own while they can't write there.
+            assert_eq!(reviewed(&app, &id, token, json!({"action":"delete","id":other})).await.0, StatusCode::FORBIDDEN);
+            let (status, gone) = reviewed(&app, &id, token, json!({"action":"delete","id":own})).await;
+            assert_eq!(status, StatusCode::OK, "{gone}");
+        }
+        let (status, rest) = reviewed(&app, &id, &tb, json!({"action":"resolve","id":other})).await;
+        assert_eq!((status, left(&rest)), (StatusCode::OK, vec!["the boss's"]), "{rest}");
+    }
+}
+/// As if the file had been shared there by somebody who may: a member can't put it into an Announcement room.
+async fn in_room(state: &Arc<AppState>, id: &str, room: &str) {
+    let row = state.wdb.workspace_get(&format!("artifact:{id}")).unwrap().unwrap();
+    let mut value = row.value.clone();
+    value["channelId"] = json!(room);
+    let owner = value["ownerUserId"].as_u64().unwrap();
+    state.wdb.workspace_put(owner, &row.key, row.revision, owner, value).await.unwrap();
+}
+
+#[tokio::test]
+async fn comments_that_are_dealt_with_make_room_for_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (id, [owner, _, anna, _]) = commented(&state, &app).await;
+    let talk = comment(&app, &id, &anna, "talk", None).await;
+    comment(&app, &id, &anna, "answer", Some(&talk)).await;
+    for at in 2..200 {
+        comment(&app, &id, &anna, &format!("open {at}"), None).await;
+    }
+    let add = || json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"one more"});
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::BAD_REQUEST, "200 are open");
+    // A talk that is dealt with counts no more, with its answers.
+    assert_eq!(reviewed(&app, &id, &owner, json!({"action":"resolve","id":talk})).await.0, StatusCode::OK);
+    for _ in 0..2 {
+        let (status, answer) = reviewed(&app, &id, &anna, add()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::BAD_REQUEST, "200 are open again");
+    // So does one that is deleted.
+    let (_, all) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &anna, json!({"vector":""})).await;
+    assert_eq!(left(&all).len(), 202);
+    assert_eq!(reviewed(&app, &id, &anna, json!({"action":"delete","id":all["reviews"][5]["id"]})).await.0, StatusCode::OK);
+    assert_eq!(reviewed(&app, &id, &anna, add()).await.0, StatusCode::OK);
+}

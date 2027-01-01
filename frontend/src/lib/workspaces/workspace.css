@@ -315,6 +315,9 @@
 	padding-bottom: 16px;
 	border-bottom: var(--w-bw) solid var(--w-line);
 }
+.workspace-reviews__composer > .w-btn {
+	justify-self: start;
+}
 .workspace-reviews__context {
 	display: flex;
 	flex-wrap: wrap;
@@ -369,6 +372,15 @@ textarea.workspace-reviews__field--tall {
 .workspace-review__meta {
 	color: var(--w-faint);
 	font: var(--w-t-small);
+}
+/* What an answer is for, in one line. */
+.workspace-review__to {
+	margin: 4px 0 0;
+	overflow: hidden;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .workspace-review__anchor {
 	margin: 6px 0 0;

@@ -2148,6 +2148,7 @@
       "document_import": "This text is too long for one document: it has {count, number} characters, and {max, number} fit. Split it into smaller files.",
       "wording": "The wording you suggest is {over, plural, one {# character} other {# characters}} too long.",
       "wordings": "This document holds as many suggested wordings as fit. Write a comment instead, or make a private copy and change that.",
+      "wordings_delete": "There is room again once an old suggestion is deleted.",
       "slide_import": "This presentation can’t be opened. The {part, select, title {title} other {text}} of slide {number} is {over, plural, one {# character} other {# characters}} too long."
     },
     "frame": {
@@ -2251,7 +2252,6 @@
       "removed": "{place} · no longer there",
       "kind_comment": "comment",
       "kind_suggestion": "suggested wording",
-      "kind_reply": "reply",
       "state_open": "open",
       "state_resolved": "resolved",
       "state_accepted": "applied",
@@ -2262,6 +2262,13 @@
       "outdated": "The document has changed since this wording was suggested, so it can’t be applied any more. Copy what you want to keep from it, or ask for a new one.",
       "send_anyway": "Send it like this",
       "full": "This file has {max, number} comments, and no more fit, resolved ones included. What you wrote here is kept on this device.",
+      "full_open": "{max, number} comments are still open here, and no more fit. Once some are resolved or deleted, there is room again. What you wrote here is kept on this device.",
+      "full_delete": "Once some are deleted, there is room again.",
+      "delete_title": "Delete this comment?",
+      "delete_answers": "{count, plural, one {The reply from {names} goes too.} other {The # replies from {names} go too.}} You can’t undo this.",
+      "delete_yes": "Delete comment",
+      "gone": "That comment was deleted in the meantime.",
+      "parent_gone": "The comment you were replying to was deleted.",
       "clash_unknown": "Wabi can’t tell what the others changed since you began this. It is exactly as you wrote it, so compare it with the document before you send it."
     },
     "reference": {

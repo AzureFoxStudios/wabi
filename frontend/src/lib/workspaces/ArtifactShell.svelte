@@ -23,6 +23,7 @@
 	import { askCounts, bytes, DOCUMENT_TEXT, SUGGESTED_WORDINGS, tooMany } from './textLimits';
 	import { setWorkspaceAddonEnabled } from './addonState';
 	import { together } from './wordings';
+	import { answersTo, fullOf, stillOpen } from './comments';
 	import { compactStatus } from './officeStatus';
 	import { officeKeyAction, keyTarget } from './officeKeys';
 	import { shortcutsFor } from './officeShortcuts';
@@ -78,7 +79,7 @@
 
 	const sessionState = session.state;
 	const HEADER_OWNER = 'office-editor';
-	const KNOWN = new Set(['comment', 'suggestion', 'reply', 'open', 'resolved', 'accepted', 'rejected']);
+	const KNOWN = new Set(['comment', 'suggestion', 'open', 'resolved', 'accepted', 'rejected']);
 	const tool = $derived(session.record.kind === 'document' ? 'documents' : session.record.kind);
 	const toolName = $derived($_(`places.${tool}`));
 	/** "this spreadsheet", for the sentences about syncing. */
@@ -103,10 +104,15 @@
 	const references = $derived.by(() => { $sessionState.tick; return Object.fromEntries($sessionState.reviews.map((item) => [item.id, describeAnchor(session.doc, item.anchor)])); });
 	const stagedReviews = $derived(Object.entries($sessionState.drafts).filter(([, draft]) => draft.kind === 'review'));
 	const draftCount = $derived(Object.keys($sessionState.drafts).length);
+	/** Also an answer under a resolved one: somebody isn't done with it. */
 	const openReviews = $derived($sessionState.reviews.filter((item) => item.state === 'open').length);
-	/** The server keeps so many comments with one file, resolved ones included. */
-	const MOST_COMMENTS = 200;
-	const full = $derived($sessionState.reviews.length >= MOST_COMMENTS);
+	/** An older server can't delete comments and refuses to be asked. */
+	const canDelete = $derived($sessionState.meta?.reviewDelete === true);
+	/** The server takes no more comments for this file, and why. */
+	const full = $derived(fullOf($sessionState.reviews, canDelete ? 'open' : 'all'));
+	const comments = $derived(new Map($sessionState.reviews.map((item) => [item.id, item])));
+	/** What is written here answers a comment that somebody deleted since. */
+	const parentGone = $derived(!!replyTo && !comments.has(replyTo));
 	const selectedReference = $derived.by(() => { $sessionState.tick; return describeAnchor(session.doc, selectionAnchor); });
 	const isOwner = $derived(!$sessionState.meta || $sessionState.meta.role === 'owner');
 	const isAdmin = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
@@ -299,12 +305,13 @@
 			const over = tooMany(proposal, DOCUMENT_TEXT, await askCounts(session.scope));
 			if (over) throw new Said($_('office.limits.wording', { values: { over } }));
 		}
-		if ($sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings'));
+		if ($sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings') + (canDelete ? ` ${$_('office.limits.wordings_delete')}` : ''));
 	}
 	async function sendReview(sequence: number | null) {
 		const sent = { id: reviewId, body: comment, proposal: suggestion ? proposal : null };
 		await session.flush();
-		await session.review({ action: 'add', id: sent.id, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: sequence } : {}) });
+		const arrived = session.review({ action: 'add', id: sent.id, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: sequence } : {}) });
+		await (replyTo ? arrived.catch((e) => unlessGone(e, 'parent_gone')) : arrived);
 		const there = session.record.reviews.find((item) => item.id === sent.id);
 		if (there && (there.body !== sent.body || there.proposal !== sent.proposal)) {
 			// It had arrived before, only the answer got lost, and what was corrected since isn't in it.
@@ -319,9 +326,46 @@
 		await session.flush();
 		if (alive) resetComposer();
 	}
+	/** Somebody deleted the comment this was about. Everything else is for others to say. */
+	async function unlessGone(e: unknown, gone = 'gone'): Promise<never> {
+		if (!(e instanceof WorkspaceError) || e.status !== 410) throw e;
+		await session.sync().catch(() => {});
+		throw new Said($_(`office.comments.${gone}`));
+	}
+	const onComment = (id: string, action: string) => session.review({ action, id }).catch((e) => unlessGone(e));
+	const mine = (item: Review) => item.authorUserId === Number($currentUser?.dbUserId);
+	/** With the answers under it. What others wrote there goes only after a question that names them, and only what stood there when it was asked. So does an answer of their own that came from another device meanwhile. */
+	async function deleteComment(id: string) {
+		const own = new Set(answersTo(session.record.reviews, id).filter(mine).map((item) => item.id)), agreed = new Set<string>();
+		for (let left = 3; ; left--) {
+			const answers = answersTo(session.record.reviews, id), others = answers.filter((item) => !own.has(item.id));
+			if (others.some((item) => !agreed.has(item.id))) {
+				const names = new Intl.ListFormat($dateLocale, { type: 'conjunction' }).format(new Set(others.map((item) => item.authorName)));
+				if (!(await confirmAction({
+					title: $_('office.comments.delete_title'),
+					body: $_('office.comments.delete_answers', { values: { count: others.length, names } }),
+					confirm: $_('office.comments.delete_yes'),
+					cancel: $_('common.cancel'),
+					danger: true
+				}))) return;
+				for (const item of others) agreed.add(item.id);
+			}
+			if (!alive) return;
+			try { await session.review({ action: 'delete', id, answers: answers.map((item) => item.id) }); break; }
+			catch (e) {
+				// An answer came since. What was under way already may still be from before it.
+				if (!left || !alive || !(e instanceof WorkspaceError) || e.status !== 409) throw e;
+				try {
+					await session.sync();
+					if (answersTo(session.record.reviews, id).length <= answers.length) await session.sync();
+				} catch { throw e; }
+			}
+		}
+		if (alive && parentGone && !comment && !proposal) await clearComposer();
+	}
 	/** A wording is for one text. Once that changed, applying it would take away what was written since. */
 	async function applyWording(id: string) {
-		try { await session.review({ action: 'accept', id }); }
+		try { await onComment(id, 'accept'); }
 		catch (e) { throw e instanceof WorkspaceError && e.status === 409 ? new Said($_('office.comments.outdated')) : e; }
 	}
 	function restoreReview(id: string, draft: PrivateDraft) {
@@ -547,7 +591,7 @@
 				{#if $sessionState.meta?.role !== 'viewer'}
 					<div class="workspace-reviews__composer">
 						{#if replyTo}
-							<p class="workspace-reviews__context">{$_('office.comments.reply_to', { values: { name: recipientName(String($sessionState.reviews.find((item) => item.id === replyTo)?.authorUserId || '')) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={sending} onclick={() => { replyTo = null; stageReview(); }}>{$_('office.comments.new_thread')}</button></p>
+							<p class="workspace-reviews__context">{parentGone ? $_('office.comments.parent_gone') : $_('office.comments.reply_to', { values: { name: recipientName(String($sessionState.reviews.find((item) => item.id === replyTo)?.authorUserId || '')) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={sending} onclick={() => { replyTo = null; stageReview(); }}>{$_('office.comments.new_thread')}</button></p>
 						{/if}
 						{#if reviewAnchor}
 							<p class="workspace-reviews__context">{$_('office.comments.on', { values: { place: placeName(describeAnchor(session.doc, reviewAnchor)) } })}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!!replyTo || sending} onclick={() => { reviewAnchor = null; stageReview(); }}>{$_('office.comments.whole')}</button></p>
@@ -561,19 +605,20 @@
 							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={sending} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
 						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_(wordingClash === 'unknown' ? 'office.comments.clash_unknown' : 'office.comments.clash')}</p>{/if}
-						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{$_('office.comments.full', { values: { max: MOST_COMMENTS } })}</p>{/if}
+						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{full === 'open' ? $_('office.comments.full_open', { values: { max: stillOpen($sessionState.reviews) } }) : $_('office.comments.full', { values: { max: $sessionState.reviews.length } })}{#if full === 'kept' && canDelete}{' '}{$_('office.comments.full_delete')}{/if}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(clearComposer)}>{$_('office.comments.discard')}</button>
 							{/if}
-							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || full || (!comment.trim() && !suggestion)} onclick={() => run(sendIt)}>{wordingClash ? $_('office.comments.send_anyway') : $_('office.comments.send')}</button>
+							<button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={busy || !!full || parentGone || (!comment.trim() && !suggestion)} onclick={() => run(sendIt)}>{wordingClash ? $_('office.comments.send_anyway') : $_('office.comments.send')}</button>
 						</div>
 					</div>
 				{/if}
 				{#each $sessionState.reviews as item (item.id)}
 					<article class="workspace-review">
-						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta"> · {word(item.parentId ? 'reply' : item.kind, 'kind')} · {word(item.state, 'state')}</span></p>
+						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta">{#if !item.parentId}{' · '}{word(item.kind, 'kind')}{/if}{#if !item.parentId || item.state !== 'open'}{' · '}{word(item.state, 'state')}{/if}</span></p>
+						{#if item.parentId && comments.has(item.parentId)}{@const to = comments.get(item.parentId)!}<p class="workspace-review__to">{$_('office.comments.reply_to', { values: { name: to.authorName } })}{#if to.body}: {[...to.body.slice(0, 300)].slice(0, 140).join('')}{/if}</p>{/if}
 						{#if item.anchor}
 							<button type="button" class="workspace-review__anchor" disabled={!onanchor || references[item.id]?.missing} onclick={() => onanchor?.(item.anchor!)}>{references[item.id]?.missing ? $_('office.comments.removed', { values: { place: placeName(references[item.id]) } }) : placeName(references[item.id])}</button>
 							{#if references[item.id]?.quote}<blockquote class="workspace-review__quote">{references[item.id].quote}</blockquote>{/if}
@@ -585,10 +630,11 @@
 							{#if editable}
 								{#if item.kind === 'suggestion' && item.state === 'open'}
 									<button type="button" class="w-btn w-btn--sm" disabled={busy || $sessionState.meta?.mode !== 'live'} onclick={() => run(() => applyWording(item.id))}>{$_('office.comments.apply')}</button>
-									<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => session.review({ action: 'reject', id: item.id }))}>{$_('office.comments.reject')}</button>
+									<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => onComment(item.id, 'reject'))}>{$_('office.comments.reject')}</button>
 								{/if}
-								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => session.review({ action: item.state === 'resolved' ? 'reopen' : 'resolve', id: item.id }))}>{item.state === 'resolved' ? $_('office.comments.reopen') : $_('office.comments.resolve')}</button>
+								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => onComment(item.id, item.state === 'resolved' ? 'reopen' : 'resolve'))}>{item.state === 'resolved' ? $_('office.comments.reopen') : $_('office.comments.resolve')}</button>
 							{/if}
+							{#if canDelete && ($sessionState.meta?.role === 'owner' || mine(item))}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => deleteComment(item.id))}>{$_('common.delete')}</button>{/if}
 						</div>
 					</article>
 				{:else}
