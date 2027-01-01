@@ -376,7 +376,9 @@ try {
 		await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: 'Disconnect', exact: true }).click();
 		await stage(page).getByRole('heading', { name: "Discord isn't set up here" }).waitFor();
 		assert.equal((await call('/discord/status', null, owner)).body.linked, false);
-		assert.equal((await call('/discord/status', null, robin)).body.linked, true, 'only their own');
+		// Robin signed out above, so this takes a new sign-in.
+		const back = (await call('/auth/login', { username: 'robin', password: PASSWORD })).body;
+		assert.equal((await call('/discord/status', null, back)).body.linked, true, 'only their own');
 	});
 
 	assert.deepEqual(errors, [], 'errors in the page');
