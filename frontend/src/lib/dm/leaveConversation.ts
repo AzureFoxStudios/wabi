@@ -62,6 +62,7 @@ export async function leaveConversation(channel: Channel): Promise<void> {
 		if (result.queued) {
 			if (get(selectedDmChannelId) === channel.id) layoutStore.closeRightDm();
 			if (get(centerDmChannelId) === channel.id) layoutStore.closeCenterDm();
+			showToast(words('dm.delete_waits'), 'info');
 		}
 	}
 	setPinnedDm(channel.id, false);

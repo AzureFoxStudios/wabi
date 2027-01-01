@@ -32,7 +32,7 @@ export function limitRefusalText(answer: unknown): string | null {
 const REASONS = new Set([
 	'access_denied', 'authentication_required', 'timed_out', 'muted', 'rules_ack_required', 'announcement_staff_only',
 	'e2ee_required', 'e2ee_attachment_invalid', 'rate_limited',
-	'left_group', 'group_changed', 'signed_out', 'no_account', 'needs_account', 'not_kept', 'live_offline', 'later_off',
+	'left_group', 'group_changed', 'signed_out', 'no_account', 'needs_account', 'not_kept', 'live_offline', 'live_no_files', 'later_off',
 	'no_answer', 'edited_elsewhere', 'message_gone'
 ]);
 /** Nothing was decided about the message: the server could not look it up. */

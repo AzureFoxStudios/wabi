@@ -1,8 +1,9 @@
-/** A message or an edit that did not reach its room: its writer is told, and can go there. */
+/** A message or an edit that did not reach its room, or a chat that was not deleted: whoever did it is told, and can go there. */
 import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { _ } from './i18n';
 import { channels } from './channelStore';
+import { whenChatStays } from './dm/deletedLater';
 import { isPrivateConversationType } from './privacy/privacyState';
 import { roomName } from './pickableRooms';
 import { currentUser } from './presenceStore';
@@ -81,9 +82,15 @@ export function sayEditNotSaved({ channelId, messageId, words, reason, gone }: R
 	toast(text, { tone: 'error', timeout: 10_000, ...act });
 }
 
+export function sayChatStays(channelId: string, reason: string): void {
+	const room = roomOfUnsent(channelId);
+	if (room) toast(get(_)('dm.not_deleted', { values: { name: room.name, reason } }), { tone: 'error', timeout: 10_000, action: get(_)('panels.show'), onAction: room.show });
+}
+
 /** For the app shell: rooms show what is kept on this device, and nobody has to look for a message that failed. */
 export function startUnsentMessages(): () => void {
 	whenNotSent((...what) => void sayNotSent(...what));
 	whenEditRefused(sayEditNotSaved);
+	whenChatStays(sayChatStays);
 	return followUnsentMessages();
 }

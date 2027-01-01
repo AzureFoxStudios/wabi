@@ -653,6 +653,19 @@ test('nothing said in a live room is ever written down, with a connection or wit
 	} finally { ROOMS.pop(); }
 });
 
+test('no file goes into a live room, also when it went up before the room was set to Live. A GIF lies somewhere else', async () => {
+	ROOMS.push({ id: 'campfire', type: 'text', name: 'campfire', autoDeleteAfter: 'live' });
+	try {
+		const line = await openPage();
+		const picture = { fileUrl: '/uploads/a.png', fileName: 'a.png' };
+		for (const files of [picture, { files: [picture, picture] }]) {
+			expect(await sendMessage('campfire', 'look', 'file', files)).toEqual({ ok: false, reason: 'live', told: true });
+		}
+		expect([line.all('message'), rows('campfire'), told()]).toEqual([[], [], [sendRefusalText({ code: 'live_no_files' })!]]);
+		expect(await sendMessage('campfire', 'look', 'gif', { gifUrl: 'https://gifs.example/soup.gif' })).toMatchObject({ ok: true });
+	} finally { ROOMS.pop(); }
+});
+
 test('nobody knows how long a room keeps its messages, so it may be a live one: what is on its way there is not written down, what waits for a connection is', async () => {
 	ROOMS.push({ id: 'shed', type: 'text', name: 'shed', autoDeleteAfter: undefined });
 	try {

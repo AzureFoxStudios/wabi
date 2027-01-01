@@ -139,6 +139,8 @@ test('without a connection it closes here, wherever it was open, and no other ch
 	centerDmChannelId.set('dm-kai');
 	await leaveConversation(kai);
 	expect([get(selectedDmChannelId), get(centerDmChannelId)]).toEqual(['dm-lena', null]);
+	// It is still in the list, so that has to be said.
+	expect(toasts.snapshot().current?.message).toBe(en.dm.delete_waits);
 });
 
 test('the row says what it does to this chat', () => {

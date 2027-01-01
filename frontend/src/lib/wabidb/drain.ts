@@ -6,7 +6,9 @@ import { groupQueueDecision, isKeptDelete, NO_SERVER_QUEUE_ERROR, queueRejection
 import { groupMembership } from '$lib/groupAccess';
 import { _askedToDelete, _askToDelete, _notDeleted, _trackMessageDelivery, _updateOptimisticMessage } from '$lib/messageStore';
 import { messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
-import { _goesAgain, _noteRepeat, _putRightIn, _roomKeeps, _sealFirst } from '$lib/unsentMessages';
+import { _filesStay, _goesAgain, _noteRepeat, _putRightIn, _roomKeeps, _sealFirst } from '$lib/unsentMessages';
+import { _deleteChat } from '$lib/dm/deletedLater';
+import { sendRefusalText } from '$lib/limitRefusal';
 import { askAbout, wayOf } from '$lib/openWords';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
@@ -68,6 +70,8 @@ async function drainOnce(): Promise<void> {
 	const pending = (await db.listQueue({ status: 'pending' })).sort((a, b) => writtenAt(a) - writtenAt(b));
 	/** Rooms where a message stays here for the moment. What was written there after it stays behind it. */
 	const held = new Set<string>();
+	/** Rooms with a message that the server has not confirmed yet. */
+	const open = new Set<string>();
 	/** One tab sends what waits in a room, one after the other: over two connections the server could get them in another order. */
 	const otherTabIsAtIt = (channelId: string): void => {
 		held.add(channelId);
@@ -90,6 +94,7 @@ async function drainOnce(): Promise<void> {
 			// It may have reached the server already, from here, from another tab or before the page was loaded
 			// again. A server that posts it only once gets it again. For any other, unsentMessages.ts finds out what became of it.
 			const again = eventName === 'message' && action.attemptedAt !== undefined;
+			if (eventName === 'message' && action.authority?.realm === realm) open.add(room!);
 			if (again && db.isElsewhere(action)) {
 				if (action.authority?.realm === realm && db.isElsewhere(action, OTHER_TAB_MS)) otherTabIsAtIt(room!);
 				continue;
@@ -119,6 +124,10 @@ async function drainOnce(): Promise<void> {
 				// `init` says what this server can do, and starts the queue once more.
 				const sentTo = serverKnowsRepeats(sock);
 				if (sentTo === undefined || held.has(channelId) || _putRightIn(channelId) || mustAsk(payload)) continue;
+				if (_filesStay(payload)) {
+					await db.markFailed(action.id, sendRefusalText({ code: 'live_no_files' }) ?? UNCONFIRMED_MESSAGE, false, 'live_no_files');
+					continue;
+				}
 				// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
 				// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
 				if (again) {
@@ -154,6 +163,12 @@ async function drainOnce(): Promise<void> {
 				// It stays until the server has answered: the line can go while it is on its way.
 				const payload = action.payload as DeletePayload;
 				if (!_askedToDelete(sock, payload.messageId)) _askToDelete(sock, payload);
+				continue;
+			}
+			if (eventName === 'delete-dm') {
+				// What was written there before goes first. What was written since waits until the chat is gone, or it would go with it.
+				if (!open.has(room!) && serverKnowsRepeats(sock) !== undefined && !db.isElsewhere(action)) await _deleteChat(sock, action, current);
+				held.add(room!);
 				continue;
 			}
 			sock.emit(eventName, action.payload);

@@ -40,6 +40,7 @@ import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { byItsTime, isLocalRow, placePage, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _roomNotGiven, _wentAgain } from './unsentMessages';
+import { _chatAnswered } from './dm/deletedLater';
 import { _editRefused, _messageEdited, _messageOfEdit, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _keepTyped, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
@@ -1128,6 +1129,7 @@ export class SocketManager {
 
 		on('dm-error', (payload: { error?: string; channelId?: string }) => {
 			console.warn('[socket] dm-error', payload?.channelId, payload?.error);
+			if (payload?.channelId) _chatAnswered(sock, payload.channelId, payload.error ?? '');
 		});
 
 		/** Drop a DM this account deleted: from the lists, from memory and from the screen. */
@@ -1142,6 +1144,7 @@ export class SocketManager {
 			const id = payload?.channelId;
 			if (!id) return;
 			dropDm(id);
+			_chatAnswered(sock, id);
 			// A new chat of the same people gets the same id, and starts without this one's pin.
 			void import('./pinDms').then(({ setPinnedDm }) => setPinnedDm(id, false)).catch(() => {});
 		});

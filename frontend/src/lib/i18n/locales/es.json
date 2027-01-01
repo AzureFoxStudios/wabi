@@ -5135,6 +5135,8 @@
     "delete_body": "Se quita para ti, en todos tus dispositivos, y lo que contenía no vuelve. La otra persona la conserva hasta que también la elimine. Si vuelve a escribir, seguirá fuera de tu lista hasta que tú le escribas.",
     "delete_body_bot": "Se elimina definitivamente, con todo su contenido: un bot no guarda copia. Esta acción no se puede deshacer.",
     "delete_confirm": "Eliminar conversación",
+    "delete_waits": "Ahora no hay conexión. Se eliminará en cuanto vuelva.",
+    "not_deleted": "No se eliminó la conversación con {name}. {reason}",
     "delete_with": "Eliminar conversación con {name}",
     "leave_title": "Salir de {name}",
     "call_failed_perm": "No se pudo iniciar la llamada. Revisa los permisos del micrófono.",
@@ -12283,6 +12285,7 @@
     "why_no_account": "No pertenece a ninguna cuenta de este servidor.",
     "why_needs_account": "Solo quien ha iniciado sesión puede escribir sin conexión.",
     "why_live_offline": "No hay conexión, y nada de lo que se dice en una sala en vivo se guarda para después.",
+    "why_live_no_files": "En una sala en vivo no se guarda nada, pero el servidor se quedaría con el archivo.",
     "why_later_off": "No hay conexión, y “Enviar mensajes de chat más tarde” está desactivado en Ajustes › Almacenamiento."
   },
   "limit_refusal": {

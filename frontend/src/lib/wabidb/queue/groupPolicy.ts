@@ -19,7 +19,7 @@ export const NO_SERVER_QUEUE_ERROR = 'Not sent: nobody can tell any more which s
 /** What people write: a message, and a correction of one. */
 export const isWriting = (type: string): boolean => MESSAGE_QUEUE_ACTIONS.has(type) || type === 'edit-message';
 /** When this device holds too much. Never what people write, and never that they took something away. */
-export const mayBeThrownAway = (type: string): boolean => !isWriting(type) && type !== 'delete-message';
+export const mayBeThrownAway = (type: string): boolean => !isWriting(type) && type !== 'delete-message' && type !== 'delete-dm';
 
 /** How a delete is called that stays until the server has answered. One of a guest, or from an earlier Wabi, has no such name: it is gone from here once it has left. */
 export const KEPT_DELETE = 'delete:';

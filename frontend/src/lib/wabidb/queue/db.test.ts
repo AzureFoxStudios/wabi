@@ -89,18 +89,18 @@ test('what was asked comes back once, and only when all of it is written', async
 
 test('too much on this device: what somebody wrote or took away stays, whoever it was, and there is no room for more', async () => {
 	const words = { type: 'send-message', status: 'failed', authority: { realm: '["https://other.example","9"]' }, payload: { channelId: 'hall', clientMessageId: 'w', text: 'my only copy' } };
-	const mine = [entry('w', words), entry('e', { type: 'edit-message' }), entry('d', { type: 'delete-message' })];
+	const mine = [entry('w', words), entry('e', { type: 'edit-message' }), entry('d', { type: 'delete-message' }), entry('c', { type: 'delete-dm' })];
 	const queue = new QueueDB();
 	for (const kept of [...mine, entry('old'), entry('new', { createdAt: Date.now() })]) stored.set(kept.key, kept);
 	expect(await queue.prune()).toBe(1);
-	expect(ids()).toEqual(['w', 'e', 'd', 'new']);
-	await queue.trimToSize(3);
-	expect(ids()).toEqual(['w', 'e', 'd']);
+	expect(ids()).toEqual(['w', 'e', 'd', 'c', 'new']);
+	await queue.trimToSize(4);
+	expect(ids()).toEqual(['w', 'e', 'd', 'c']);
 	await queue.trimToSize(1);
-	expect(ids()).toEqual(['w', 'e', 'd']);
+	expect(ids()).toEqual(['w', 'e', 'd', 'c']);
 
 	// The limit of the queue itself: the oldest of the rest makes room, and without any of the rest nothing is taken.
-	for (let n = 0; n < 9_996; n++) stored.set(`corechat:m${n}`, entry(`m${n}`, words));
+	for (let n = 0; n < 9_995; n++) stored.set(`corechat:m${n}`, entry(`m${n}`, words));
 	stored.set('corechat:r', entry('r', { createdAt: Date.now() - DAY }));
 	const manager = new QueueManager();
 	await manager.enqueue({ scopeId: 'corechat', type: 'add-reaction', payload: {} });
@@ -109,5 +109,5 @@ test('too much on this device: what somebody wrote or took away stays, whoever i
 	stored.set('corechat:last', entry('last', words));
 	await expect(manager.enqueue({ scopeId: 'corechat', type: 'add-reaction', payload: {} })).rejects.toThrow();
 	expect(stored.size).toBe(10_000);
-	expect(ids().slice(0, 3)).toEqual(['w', 'e', 'd']);
+	expect(ids().slice(0, 4)).toEqual(['w', 'e', 'd', 'c']);
 });

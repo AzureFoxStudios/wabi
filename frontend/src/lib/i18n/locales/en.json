@@ -5135,6 +5135,8 @@
     "delete_body": "It is removed for you, on all your devices, and what was in it does not come back. The other person keeps it until they delete it too. If they write again, it stays out of your list until you message them.",
     "delete_body_bot": "It is deleted for good, with everything in it: a bot keeps no copy. This cannot be undone.",
     "delete_confirm": "Delete conversation",
+    "delete_waits": "No connection right now. It is deleted as soon as there is one.",
+    "not_deleted": "The conversation with {name} was not deleted. {reason}",
     "delete_with": "Delete conversation with {name}",
     "leave_title": "Leave {name}",
     "call_failed_perm": "Could not start the call. Check microphone permissions.",
@@ -12283,6 +12285,7 @@
     "why_no_account": "It doesn't belong to an account on this server.",
     "why_needs_account": "Only somebody who is signed in can write without a connection.",
     "why_live_offline": "There is no connection, and nothing said in a live room is kept for later.",
+    "why_live_no_files": "Nothing said in a live room is saved, but the server would keep the file.",
     "why_later_off": "There is no connection, and “Send chat messages later” is off in Settings › Storage."
   },
   "limit_refusal": {

@@ -377,6 +377,24 @@ test('a room that is live by now, or of which nobody knows: only the run of the 
 	}
 });
 
+test('its room was set to Live while a file waited, or was on its way: the server would keep it there, so it does not go. Words do', async () => {
+	for (const wasSent of [false, true]) {
+		ROOMS.splice(2, 1, { ...CAMPFIRE, autoDeleteAfter: null });
+		await openPage();
+		if (!wasSent) await lose();
+		await sendMessage('campfire', 'the plan', 'file', { fileUrl: '/uploads/plan.pdf', fileName: 'plan.pdf' });
+		await sendMessage('campfire', 'only words');
+		if (wasSent) await lose();
+		ROOMS[2].autoDeleteAfter = 'live';
+		expect([wasSent, texts(await back())]).toEqual([wasSent, ['only words']]);
+		await moment();
+		expect([...kept.values()].filter(({ status }) => status === 'failed').map(({ payload, reason }) => [payload.text, reason]))
+			.toEqual([['the plan', wasSent ? 'unconfirmed' : 'live_no_files']]);
+		expect(told()).toEqual([wasSent ? 'Your message to campfire may not have arrived.'
+			: 'Not sent to campfire: Nothing said in a live room is saved, but the server would keep the file.']);
+	}
+});
+
 test('the group changed since, or the chat is encrypted by now: it does not go again, and nobody claims that it did not arrive', async () => {
 	const trip = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
 	const chat = { id: 'dm-1-2', type: 'dm', name: 'dm', members: ['user-1', 'user-2'] };
