@@ -2,7 +2,7 @@
 import { get, writable } from 'svelte/store';
 import { ensureFreshAccessToken } from './api/authRefresh';
 import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from './authSession';
-import { merge, nothing, question, type ComputerData, type WrittenWords } from './computerChats';
+import { inTurns, merge, nothing, question, type ComputerData, type WrittenWords } from './computerChats';
 import { activeServerUrl, normalizeServerUrl } from './serverUrl';
 
 /** Before the server stops believing that somebody looks (75 seconds), also when one answer is lost. */
@@ -90,24 +90,26 @@ export function lookAtComputer(): () => void {
 const change = (key: string, own: string, how: (words: WrittenWords) => WrittenWords | null) =>
 	computerSaid.update((all) => ({ ...all, [key]: (all[key] ?? []).flatMap((words) => words.own === own ? how(words) ?? [] : words) }));
 /** Gives words to Wabi. On a line that breaks off it asks again with the same number, and that is one message. */
-async function give(key: string, { own, text }: WrittenWords): Promise<void> {
-	const account = authSessionGeneration(server()), at = server();
+async function give(key: string, { own, text }: WrittenWords, still: () => boolean): Promise<void> {
 	for (let tries = 0; tries < 4; tries++) {
 		if (tries) await new Promise((next) => setTimeout(next, 1500 * tries));
-		if (at !== server() || account !== authSessionGeneration(at)) return;
+		if (!still()) return;
+		// Gone from here when Wabi showed that it has them: an answer got lost, and they did not.
+		const words = get(computerSaid)[key]?.find((words) => words.own === own);
+		if (!words) return;
 		const answer = await ask('/say', { key, own, text }).catch(() => null);
-		if (typeof answer?.refused === 'string') { change(key, own, (words) => ({ ...words, stage: 'refused', why: answer.refused as string })); return; }
+		if (typeof answer?.refused === 'string') { change(key, own, (words) => (words.doubt ? { ...words, stage: 'unsure', why: null } : { ...words, stage: 'refused', why: answer.refused as string })); return; }
 		if (answer) {
 			change(key, own, (words) => ({ ...words, stage: 'waiting' }));
 			void askComputer();
 			return;
 		}
+		change(key, own, (words) => ({ ...words, doubt: true }));
 	}
 	change(key, own, (words) => ({ ...words, stage: 'lost' }));
 }
-/** One after another in each chat, so that they arrive in the order they were written. */
-const queues = new Map<string, Promise<void>>();
-const inTurn = (key: string, words: WrittenWords) => { queues.set(key, (queues.get(key) ?? Promise.resolve()).then(() => give(key, words)).catch(() => undefined)); };
+const turns = inTurns(() => { const at = server(), account = authSessionGeneration(at); return () => at === server() && account === authSessionGeneration(at); });
+const inTurn = (key: string, words: WrittenWords) => turns.add(key, (still) => give(key, words, still));
 export function writeToComputer(key: string, text: string): void {
 	// Not `randomUUID`: a server at home can be on plain http, where there is none.
 	const own = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -154,7 +156,7 @@ export function closeComputer(): void {
 }
 
 /** Another person or another server: nothing of this one stays on the page. */
-function leave(): void { computerView.set({ open: false, chat: null }); computerData.set(nothing()); computerDrafts.set({}); computerSaid.set({}); computerPutAway.set([]); }
+function leave(): void { computerView.set({ open: false, chat: null }); computerData.set(nothing()); computerDrafts.set({}); computerSaid.set({}); computerPutAway.set([]); turns.clear(); }
 onAuthSessionCleared(leave);
 let was: string | null = null;
 activeServerUrl.subscribe((url) => { if (was !== null && was !== (url ?? '')) leave(); was = url ?? ''; });

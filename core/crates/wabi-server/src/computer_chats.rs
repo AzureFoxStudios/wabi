@@ -10,10 +10,11 @@
 //! The member can write into a chat they have open, when the computer says that this chat may
 //! be written to. The computer fetches those words and sends them on, marked as coming from
 //! Wabi and with a number. The chat can look the number up (`find`), so the words stay here
-//! for a day, in memory too.
+//! for a day at most, in memory too.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, sync::Mutex};
 
 /// The page asks again before this is over. Then nobody is looking any more.
@@ -157,7 +158,8 @@ impl Stage {
 /// What the member wrote into a chat from here.
 #[derive(Debug, Clone)]
 struct Words {
-    /// Made up here, and nobody can guess it. The chat gets it with the words and looks them up by it.
+    /// Made from `own`, which nobody can guess: after a restart of the server the same message has
+    /// the same number, and T3 Code takes it only once. The chat looks the words up by it.
     number: String,
     /// Made up by the page: the same one again is the same message.
     own: String,
@@ -210,6 +212,8 @@ pub struct Order {
     pub key: String,
     pub by: String,
     pub text: String,
+    /// Seconds since it was written: a computer that slept in between does not send it late.
+    pub age: i64,
 }
 
 /// What the page has already, so that it gets only what is new.
@@ -328,6 +332,10 @@ impl Default for Desk {
 }
 
 impl Desk {
+    fn said(&self, key: &str, own: &str, text: &str) -> Option<Result<String, &'static str>> {
+        let same = self.words.iter().find(|words| words.own == own)?;
+        Some(if same.key == key && same.text == text { Ok(same.number.clone()) } else { Err("other") })
+    }
     fn tidy(&mut self, now: i64) {
         self.open.retain(|_, open| open.until > now);
         self.words.retain(|words| now - words.at <= KEEP_SECONDS);
@@ -408,6 +416,12 @@ pub struct WantedText {
 
 fn id(text: &str) -> bool {
     !text.is_empty() && text.len() <= 500 && !text.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+fn number_of(member: i64, own: &str) -> String {
+    let hash = Sha256::digest(format!("words from Wabi|{member}|{own}"));
+    let mut half = [0; 16];
+    half.copy_from_slice(&hash[..16]);
+    uuid::Uuid::from_bytes(half).to_string()
 }
 fn cut(text: &mut String, most: usize) -> bool {
     let long = text.chars().count() > most;
@@ -578,23 +592,26 @@ impl ComputerChats {
             }
             let orders = if desk.shown { desk.words.iter_mut().filter(|words| words.stage.is_open()).map(|words| {
                 words.stage = Stage::Handed;
-                Order { number: words.number.clone(), key: words.key.clone(), by: words.by.clone(), text: words.text.clone() }
+                Order { age: now - words.at, number: words.number.clone(), key: words.key.clone(), by: words.by.clone(), text: words.text.clone() }
             }).collect() } else { vec![] };
             (orders, news && desk.looked_until > now)
         })
     }
 
+    /// What `say` answered about these words, also when nothing new can be written now.
+    pub fn said(&self, member: i64, key: &str, own: &str, text: &str, now: i64) -> Option<Result<String, &'static str>> {
+        self.with(member, now, |desk| desk.said(key, own, text))
+    }
+
     /// The member writes into a chat they have open. Gives the number of the words, or why not in one word.
     pub fn say(&self, member: i64, by: &str, key: &str, own: &str, text: &str, now: i64) -> Result<String, &'static str> {
         self.with(member, now, |desk| {
-            if let Some(same) = desk.words.iter().find(|words| words.own == own) {
-                return if same.key == key && same.text == text { Ok(same.number.clone()) } else { Err("other") };
-            }
+            if let Some(same) = desk.said(key, own, text) { return same; }
             if desk.state(now) != "connected" || !desk.writes { return Err("away"); }
             let Some(chat) = desk.chats.get(key).and_then(|row| row.1.as_ref()).filter(|_| desk.open.get(key).is_some_and(|open| open.may)) else { return Err("not_allowed") };
             if desk.words.iter().filter(|words| words.stage.is_open()).count() >= MAX_WAITING { return Err("too_many"); }
             let words = Words {
-                number: uuid::Uuid::new_v4().to_string(), own: own.into(), key: key.into(), title: chat.title.clone(), link: chat.link.clone(), text: text.into(), by: by.into(),
+                number: number_of(member, own), own: own.into(), key: key.into(), title: chat.title.clone(), link: chat.link.clone(), text: text.into(), by: by.into(),
                 at: now, stage: Stage::Waiting, why: None, arrived: false,
             };
             let number = words.number.clone();
@@ -778,7 +795,7 @@ mod tests {
         let number = say("one", "Go on", 10).unwrap();
         assert_eq!((say("one", "Go on", 11), say("one", "Stop", 11)), (Ok(number.clone()), Err("other")));
         let (orders, _) = desk.write(1, may(&["a"]), 11);
-        assert_eq!(orders, [Order { number: number.clone(), key: "a".into(), by: "ann".into(), text: "Go on".into() }]);
+        assert_eq!(orders, [Order { number: number.clone(), key: "a".into(), by: "ann".into(), text: "Go on".into(), age: 1 }]);
         assert_eq!(desk.write(1, may(&["a"]), 12).0.len(), 1, "again, until the computer says what became of it");
         let said = |said: Value| desk.write(1, Some(serde_json::from_value(said).unwrap()), 13);
         assert!(said(json!({"may": ["a"], "outcomes": [{"number": number, "stage": "sent"}]})).1);
@@ -793,6 +810,17 @@ mod tests {
         let found = desk.find(1, &number, 14).unwrap();
         assert_eq!((&found["text"], &found["writtenBy"], &found["writtenFor"]["title"]), (&json!("Go on"), &json!("ann"), &json!("Beans")));
         assert_eq!(desk.find(2, &number, 14), None);
+        // Asked again after the server owner paused it: what became of it counts.
+        desk.pause(1, 14);
+        assert_eq!((desk.said(1, "a", "one", "Go on", 14), desk.said(1, "a", "new", "Go on", 14)), (Some(Ok(number.clone())), None));
+        // The server was restarted: the same message has the same number, and nobody else's has it.
+        let anew = ComputerChats::default();
+        for member in [1, 2] {
+            anew.bring(member, names(None, vec![chat("a", "Beans")], vec![]), 15).unwrap();
+            anew.look(member, &Has::default(), Some(&open("a")), 15);
+            anew.write(member, may(&["a"]), 15);
+            assert_eq!(anew.say(member, "ann", "a", "one", "Go on", 15).unwrap() == number, member == 1);
+        }
         assert_eq!(desk.find(1, &number, 11 + KEEP_SECONDS), None);
     }
 

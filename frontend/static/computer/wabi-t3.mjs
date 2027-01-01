@@ -170,9 +170,11 @@ export function pick({ options = [], multiSelect }, text) {
 }
 /** T3 Code does not tell the AI that an answer came through its tools. So the answer says it: some things need the person in T3 Code itself. */
 const FROM_WABI = '(answered in Wabi, not in T3 Code)';
-const marked = (answers) => Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, Array.isArray(answer) ? [...answer, FROM_WABI] : `${answer} ${FROM_WABI}`]));
+const marked = (answers) => Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, `${[answer].flat().join(', ')} ${FROM_WABI}`]));
 /** One that takes only its own options word for word has no room for that. */
 const exact = ({ allowCustomAnswer, options = [] }) => allowCustomAnswer === false || options.some((option) => option.value !== undefined && option.value !== option.label);
+/** A field for a number, a date or an address takes nothing beside it, and T3 Code does not say which ones are. */
+const bare = (text) => /^([-+]?[\d.,:/TZ-]*\d[\d.,:/TZ-]*|true|false|[^\s@]+@[^\s@]+|[a-z][a-z\d+.-]*:\/\/\S+)$/i.test(text);
 const plain = (title) => title.replace(/[[\]\\\n]/g, ' ');
 /** T3 Code's word "waiting" is about work in the background, not about the person. */
 const doing = (thread) => thread.waitingForInput || thread.pendingRequestCount ? 'waits for you' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'waits for something in the background' : thread.status === 'failed' ? 'ended with an error' : 'finished';
@@ -485,6 +487,7 @@ export class Bridge {
 		}
 		const picked = pick(now, text);
 		if (picked === null) { this.say(`${text} is not one of the numbers above. If you mean the number itself, put a word with it.`); return true; }
+		if (!now.options?.length && bare(text.trim())) { this.say('This may go into a field that takes only a number, a date or an address, and then I cannot say with it that it came from Wabi. If the question wants words, put a word with it. Otherwise please answer in T3 Code.'); return true; }
 		answers[now.id] = picked;
 		if (open() >= 0) { state.form = { id: requestId, answers }; save(state); this.say(ask(questions, open())); return true; }
 		// Written down first: when no word comes back, nobody may say that they were not sent.

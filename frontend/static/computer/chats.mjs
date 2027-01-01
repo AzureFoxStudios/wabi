@@ -212,7 +212,7 @@ export class Reader {
 			// Up to the first one that is still being written: what comes after it follows when it is whole.
 			const half = items.findIndex((item) => !written(item) && item.runId === thread.activeRunId);
 			messages = items.slice(0, half < 0 ? undefined : half).filter((item) => ['user_message', 'assistant_message'].includes(item.type) && item.text?.trim()).map((item) => {
-				const own = item.type === 'user_message' && item.messageId ? this.own?.(item.messageId) : null, line = own ? head(own.by, own.number) : '';
+				const own = item.type === 'user_message' && item.messageId ? this.own?.(item, open.key) : null, line = own ? head(own.by, own.number) : '';
 				if (own) mine.set(item.position, own.number);
 				return {
 					position: item.position, who: item.type === 'assistant_message' ? 'ai' : item.createdBy === 'user' ? 'person' : 'other',
@@ -291,7 +291,7 @@ export async function chooseShown(shown, t3, SignedOut, ask) {
 	const show = await choose('Which projects? Enter for all, numbers with commas, or "none": ', 'all');
 	let into = null;
 	if (show) {
-		console.log('\nYou can also write into these chats from Wabi. That is an order to the AI there, so whoever gets into your Wabi account, or runs that server, could give it one too. What you write stays in the memory of the server for a day, where your own AIs can look it up.');
+		console.log('\nYou can also write into these chats from Wabi. That is an order to the AI there, so whoever gets into your Wabi account, or runs that server, could give it one too. What you write stays in the memory of the server for a day at most, where your own AIs can look it up.');
 		into = await choose('Which projects may you write to? Enter for none, "all" for all that are shown, or numbers with commas: ', 'none');
 		// Only out of those that are shown.
 		if (Array.isArray(into)) into = into.filter((project) => shows(show, { projectId: project.id, env: project.env }));

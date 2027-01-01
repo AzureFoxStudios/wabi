@@ -352,11 +352,13 @@ The member's AIs, their own and the shared ones they signed in to, then have the
     the program signs in at T3 Code, and for a linked machine in that link too. The program's key can then do what those chats
     can. T3 Code's refusal is shown with the way out.
   - The words wait in the server's memory until the computer fetches them, 15 minutes at most. After that they are not sent, and
-    the page says so. Sent twice on a weak line, they are one message. A restart of the server drops what was still waiting.
+    the page says so. Sent twice on a weak line, they are one message, also when
+    the server was restarted in between: the number comes from the page's own number for the message. The computer counts the 15 minutes
+    too. A restart of the server drops what was still waiting.
   - They reach the chat through T3 Code's tools. So T3 Code marks them as not typed there, and they begin with a line that says
     who wrote them in Wabi and under which number. Anybody could write such a line. The chat looks the number up with
     `read_my_persons_words`, for which its AI needs its own connection to this Wabi server. It gets the words, when they were written and for which chat.
-    Only the AIs of that same member get an answer, for a day, and it rests on that member's sign-in and on whoever runs the server.
+    Only the AIs of that same member get an answer, for a day at most (only the newest 200 messages or 1 MB are kept), and it rests on that member's sign-in and on whoever runs the server.
     The answer says how far it counts: for everyday things. Deleting, money and keys need the person in T3 Code itself.
   - A question or a request for permission is still answered in T3 Code.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.

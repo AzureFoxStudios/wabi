@@ -110,7 +110,15 @@ test('several questions are asked one after another and answered together', asyn
 	await bridge.take('1, 9'); assert.match(all.at(-1), /not one of the numbers/); all.pop();
 	await bridge.take('1, 3'); assert.equal(all.at(-1), 'Question 3 of 3\nWhen?'); assert.equal(sent().length, 0);
 	await assert.rejects(bridge.take('Monday')); await bridge.take('Tuesday');
-	assert.deepEqual(sent().at(-1)[1].answers, { a: 'Beans (answered in Wabi, not in T3 Code)', c: ['Pot', 'Roof', '(answered in Wabi, not in T3 Code)'], d: 'Tuesday (answered in Wabi, not in T3 Code)' }); assert.equal(bridge.state.form, null);
+	assert.deepEqual(sent().at(-1)[1].answers, { a: 'Beans (answered in Wabi, not in T3 Code)', c: 'Pot, Roof (answered in Wabi, not in T3 Code)', d: 'Tuesday (answered in Wabi, not in T3 Code)' }); assert.equal(bridge.state.form, null);
+});
+test('an answer that may belong into a field for a number is left to T3 Code', async () => {
+	const t3 = door({ t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : action === 'read' ? { questions: [{ id: 'a', question: 'How many?', options: [] }] } : {} });
+	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', asked: 'q' }, door({}), t3), all = said(bridge);
+	const sent = () => t3.calls.filter(([, args]) => args.action === 'respond');
+	for (const text of ['42', '-1.5', '2027-01-02', 'true', 'ann@example.org', 'https://example.org/a']) { await bridge.take(text); assert.match(all.at(-1), /answer in T3 Code/, text); }
+	assert.equal(sent().length, 0);
+	await bridge.take('42 pots'); assert.equal(sent()[0][1].answers.a, '42 pots (answered in Wabi, not in T3 Code)');
 });
 test('a message written before the question was seen is not taken as its answer; answers to a question that is gone are not sent on', async () => {
 	let pending = ['q'];

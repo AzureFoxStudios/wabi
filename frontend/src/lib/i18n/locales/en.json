@@ -8517,7 +8517,7 @@
     "you_here": "You, from Wabi",
     "write": "Write to this chat",
     "send": "Send",
-    "readable_write": "while it's open · what you write is kept for a day, so the chat can look it up",
+    "readable_write": "while it's open · what you write is kept for a day at most, so the chat can look it up",
     "words_sending": "Sending…",
     "words_waiting": "On its way to your computer…",
     "words_handed": "On its way to your computer…",

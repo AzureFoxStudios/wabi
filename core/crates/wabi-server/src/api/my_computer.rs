@@ -111,6 +111,10 @@ async fn say(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): Js
     if text.is_empty() || text.chars().count() > MAX_SAID || asked.own.is_empty() || asked.own.len() > 64 {
         return Err(AppError::BadRequest("Invalid message.".into()));
     }
+    // Sent again because the answer got lost: what became of it then counts, not how things stand now.
+    if let Some(Ok(number)) = state.computer_chats.said(auth.user_id, &asked.key, &asked.own, text, crate::ai_connections::now()) {
+        return Ok(Json(json!({"number": number})));
+    }
     if !matches!(place(&state, auth.user_id).await?, Some((_, true))) {
         return Ok(Json(json!({"refused": "away"})));
     }

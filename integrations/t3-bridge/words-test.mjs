@@ -99,8 +99,10 @@ test('a T3 Code that says no is told in a word; one that is silent keeps the ord
 	answer = new Error('no line'); it.writer.took([order('n6')]); await it.writer.send();
 	// T3 Code took it the first time, and only the answer got lost: a refusal now does not mean that it never arrived.
 	it.writer.rests.clear(); answer = refused('Thread runs above this caller'); await it.writer.send(); assert.equal(it.writer.bring().outcomes[0].stage, 'unsure'); it.writer.took([]);
-	answer = null; it.writer.took([order('n8')]); it.writer.jobs.get('n8').since = 0; const before = it.sent.length; await it.writer.send();
+	answer = null; it.writer.took([order('n8')]); it.writer.jobs.get('n8').until = 0; const before = it.sent.length; await it.writer.send();
 	assert.deepEqual([it.writer.bring().outcomes[0].why, it.sent.length], ['late', before], 'the computer slept: not sent hours later'); it.writer.took([]);
+	// Fetched shortly before Wabi gives it up, and the line broke: not five more minutes from then on.
+	it.writer.took([{ ...order('n9'), age: 840 }]); assert(it.writer.jobs.get('n9').until <= Date.now() + 60_000); await it.writer.send(); it.writer.bring(); it.writer.took([]);
 	answer = new SignedOut('over'); it.writer.took([order('n7')]); await assert.rejects(it.writer.send(), SignedOut);
 });
 
@@ -116,4 +118,27 @@ test('writing is a choice of its own on the computer, and off unless it is made'
 		assert.deepEqual(await after('1', '2'), { show: [{ id: 'p', title: 'Garden' }], told: false }, 'what is not shown cannot be written to');
 		assert.deepEqual(await after('none'), { show: null, told: false }, 'nothing shown, nothing to write to');
 	} finally { console.log = say; }
+});
+
+test('a linked machine that lost its answer has not refused, and the same number is tried again', async () => {
+	let answer = refused('The linked environment did not answer');
+	const it = setup({ send: () => { if (answer) throw answer; } });
+	it.reader.rows.set('far|a', { thread: { threadId: 'a', projectId: 'p', env: 'far' }, chat: {} });
+	it.writer.took([order('n1', 'x', 'far|a')]); await it.writer.send(); assert(!it.writer.due);
+	answer = refused('No answer. The call may still have run.'); it.writer.took([order('n2')]); await it.writer.send(); assert(!it.writer.due, 'here too');
+	answer = null; it.writer.rests.clear(); await it.writer.send();
+	assert.deepEqual(it.writer.bring().outcomes.map(({ stage }) => stage), ['sent', 'sent']);
+	answer = refused('Thread runs above this caller'); it.writer.took([order('n3', 'x', 'far|a')]); await it.writer.send();
+	assert.deepEqual(it.writer.bring().outcomes.map(({ stage, why }) => [stage, why]), [['refused', 'rights']]);
+});
+
+test('words that are in the chat before the answer of T3 Code came are the person\'s all the same, once', async () => {
+	const it = setup(), { reader, writer, sent } = it;
+	writer.took([order('n1')]); await writer.send();
+	it.state.written = [{ number: 'n1', by: 'ann', key: 'here|a' }]; reader.mine = [];
+	const read = () => reader.page({ key: 'here|a', after: null, before: null, question: null, trouble: null }, { threadId: 'a', projectId: 'p' }, 50_000, true);
+	assert.equal((await read()).messages[0].text, 'Go on'); assert.deepEqual(reader.mine, [{ key: 'here|a', position: 1, number: 'n1' }]);
+	writer.took([]); writer.took([order('n1')]); await writer.send(); assert.deepEqual([sent.length, writer.bring().outcomes[0].stage], [1, 'sent']);
+	// The same line in another chat is only somebody's copy.
+	it.state.written = [{ number: 'n1', by: 'ann', key: 'here|b' }]; reader.mine = []; await read(); assert.deepEqual(reader.mine, []);
 });

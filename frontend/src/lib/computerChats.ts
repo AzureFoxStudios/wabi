@@ -12,7 +12,7 @@ export type ComputerChat = { key: string; title: string; project: string; machin
 export type ChatMessage = { position: number; who: 'person' | 'other' | 'ai'; text: string; cut: boolean; atMillis: number };
 /** What became of words that were written here. `sending` and `lost` are about the way to Wabi, the others come from there. */
 export type WordsStage = 'sending' | 'lost' | 'waiting' | 'handed' | 'sent' | 'unsure' | 'refused';
-export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number; /** It is among the messages now. */ arrived?: boolean };
+export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number; /** It is among the messages now. */ arrived?: boolean; /** An answer about it got lost, so it may have arrived. */ doubt?: boolean };
 export type OpenText = {
 	key: string; gone: boolean; loaded: boolean; messages: ChatMessage[];
 	/** There is more before the first one, on the computer. */
@@ -99,4 +99,19 @@ export function groups(chats: ComputerChat[], find = ''): ChatGroup[] {
 		.sort((a, b) => b.updatedAtMillis - a.updatedAtMillis || a.title.localeCompare(b.title));
 	const of = (id: ChatGroup['id'], ...doing: ChatDoing[]): ChatGroup => ({ id, chats: shown.filter((chat) => doing.includes(chat.doing)) });
 	return [of('needs_you', 'asks'), of('working', 'working', 'background'), of('resting', 'failed', 'finished')].filter((group) => group.chats.length);
+}
+
+/**
+ * What is written goes out one after another in each chat, in the order it was written. Who writes is
+ * settled when it is written and not when its turn comes: somebody else may be signed in by then.
+ */
+export function inTurns(who: () => () => boolean) {
+	const queues = new Map<string, Promise<void>>();
+	return {
+		add(key: string, work: (still: () => boolean) => Promise<void>): void {
+			const still = who();
+			queues.set(key, (queues.get(key) ?? Promise.resolve()).then(() => (still() ? work(still) : undefined)).catch(() => undefined));
+		},
+		clear: () => queues.clear()
+	};
 }

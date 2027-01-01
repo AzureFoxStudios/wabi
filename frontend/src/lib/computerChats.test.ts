@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { groups, merge, onTheWay, nothing, question, type ComputerChat } from './computerChats';
+import { groups, merge, inTurns, onTheWay, nothing, question, type ComputerChat } from './computerChats';
 
 const chat = (key: string, more: Partial<ComputerChat> = {}): ComputerChat => ({ key, title: key, project: 'Garden', machine: null, doing: 'finished', model: 'opus', by: 'claudeAgent', link: 'https://app.t3.codes/', updatedAtMillis: 1, ...more });
 const list = (more = {}) => ({ id: 'L', seen: 1, whole: true, loaded: true, chats: [chat('a'), chat('b')], gone: [], away: [], ...more });
@@ -53,4 +53,19 @@ describe('the chats of a computer', () => {
 		const limits = [{ provider: 'claudeAgent', windows: [window('five_hour', 300, 10), window('seven_day_opus', 10080, 20), window('seven_day', 10080, 38.4)] }, { provider: 'codex', windows: [window('secondary', 10080, null)] }];
 		expect(merge(nothing(), { state: 'connected', list: list(), limits }, null).left).toEqual([{ provider: 'claudeAgent', percent: 38 }]);
 	});
+});
+
+test('words that wait for their turn do not go out in the name of whoever signs in meanwhile', async () => {
+	let account = 1;
+	let free = () => {};
+	const went: string[] = [], turns = inTurns(() => { const mine = account; return () => mine === account; });
+	turns.add('a', async () => { went.push('first'); await new Promise<void>((done) => { free = done; }); });
+	turns.add('a', async () => { went.push('second'); });
+	await Promise.resolve(); await Promise.resolve();
+	account = 2;
+	turns.clear();
+	turns.add('a', async () => { went.push('of the next one'); });
+	free();
+	await new Promise((next) => setTimeout(next));
+	expect(went).toEqual(['first', 'of the next one']);
 });
