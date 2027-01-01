@@ -188,6 +188,9 @@
 	min-width: 0;
 	padding-top: 24px;
 }
+.admin-workbench .admin-setup-waits {
+	margin-bottom: 24px;
+}
 .admin-workbench .admin-read-error {
 	max-width: 1040px;
 	box-sizing: border-box;
