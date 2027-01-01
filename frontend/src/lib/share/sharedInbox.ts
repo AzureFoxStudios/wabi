@@ -52,7 +52,13 @@ async function inInbox<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore
 
 export const keepShared = (item: SharedItem): Promise<unknown> => inInbox('readwrite', (store) => store.put(item));
 export const dropShared = (id: string): Promise<unknown> => inInbox('readwrite', (store) => store.delete(id));
-export const dropAllShared = (): Promise<unknown> => inInbox('readwrite', (store) => store.clear());
+/** At a sign-out: everything, except what an account of another server has seen. That waits for it. */
+export const dropAllShared = (server: string): Promise<unknown> => inInbox('readwrite', (store) => {
+	const owners = readOwners(localStorage);
+	const all = store.getAllKeys();
+	all.onsuccess = () => { for (const id of all.result) if (serverOf(owners[String(id)] ?? server) === server) store.delete(id); };
+	return all;
+});
 
 /** What is waiting, oldest first, and how many were thrown away because they were too old or too many. */
 export async function waitingShared(now = Date.now()): Promise<{ items: SharedItem[]; lost: number }> {
@@ -70,20 +76,27 @@ export function sortShared(all: SharedItem[], now: number): { keep: SharedItem[]
 
 const OWNERS = 'wabi_shared_owners';
 
+/** An owner is `<server> <account number>`. */
+const serverOf = (owner: string): string => owner.split(' ')[0];
+
 function readOwners(storage: Pick<Storage, 'getItem'>): Record<string, string> {
 	try { return JSON.parse(storage.getItem(OWNERS) ?? '{}') ?? {}; } catch { return {}; }
 }
 
 /**
  * Whose a waiting share is: nobody's until it was shown, then the account's that saw it. Somebody
- * else who signs in on this device never gets it. Kept beside the files, so they are not written again.
+ * else who signs in on this device never gets it: on the same server it goes (`others`), and what an
+ * account of another server has seen waits for that account (`waiting`). Kept beside the files, so
+ * they are not written again.
  */
-export function claimShared(items: SharedItem[], me: string, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage): { mine: SharedItem[]; others: SharedItem[] } {
+export function claimShared(items: SharedItem[], me: string, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage): { mine: SharedItem[]; others: SharedItem[]; waiting: SharedItem[] } {
 	const owners = readOwners(storage);
 	const mine = items.filter(({ id }) => (owners[id] ?? me) === me);
 	const known = [...Object.entries(owners), ...items.filter(({ id }) => !(id in owners)).map(({ id }) => [id, me])].slice(-50);
 	try { storage.setItem(OWNERS, JSON.stringify(Object.fromEntries(known))); } catch { /* no storage: it stays nobody's */ }
-	return { mine, others: items.filter((item) => !mine.includes(item)) };
+	const notMine = items.filter((item) => !mine.includes(item));
+	const here = ({ id }: SharedItem) => serverOf(owners[id]) === serverOf(me);
+	return { mine, others: notMine.filter(here), waiting: notMine.filter((item) => !here(item)) };
 }
 
 /** Title, text and address in one text, each said once: many apps repeat the address inside the text. */

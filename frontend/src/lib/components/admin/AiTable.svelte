@@ -11,7 +11,7 @@
 	import { ago, aiState, disconnectAi, loadAis, type Ai, type AiList } from '$lib/aiList';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
-	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+	import { authSessionGeneration, getAuthToken, onSignedOutHere } from '$lib/authSession';
 	import type { BotRoomDeps, BotRoomFailure } from '$lib/botRoomAccess';
 	import { confirmAction } from '$lib/confirm';
 	import { askAndDecide } from '$lib/ownerAiDecision';
@@ -68,7 +68,7 @@
 	function clear(): void { epoch += 1; list = null; adding = false; busy = false; openId = null; fresh = null; note = null; }
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
 	onMount(() => onAiListNews(() => void hear()));
-	onMount(() => onAuthSessionCleared(clear));
+	onMount(() => onSignedOutHere(clear));
 	// "Used 5 minutes ago" grows older by itself. This asks nobody.
 	onMount(() => { const clock = setInterval(() => (now = Date.now() / 1000), 30_000); return () => clearInterval(clock); });
 	onDestroy(clear);

@@ -9,7 +9,11 @@
  *   player, YouTube watch queue). For content that stays on the device an image, Spotify player or
  *   watch-queue embed waits for an explicit click (`directNeedsClick`), because loading it tells
  *   that host the link was opened; audio, video and models are not embedded at all.
+ *
+ * A spot on the map gets nothing: its name is in the message, and where somebody is going is no
+ * question for a server.
  */
+import { isSpotLink } from '$lib/mapSpot';
 import { isSpotifyUrl } from '$lib/spotifyControls';
 import { extractUrls, getMediaType, isYouTubeUrl } from './messageItemUtils';
 
@@ -63,7 +67,7 @@ export function planLinkEmbed(url: string, index: number, context: LinkEmbedCont
 
 export function planLinkEmbeds(text: string, context: LinkEmbedContext): LinkEmbedPlan[] {
 	if (!text) return [];
-	return extractUrls(text).map((url, index) => planLinkEmbed(url, index, context));
+	return extractUrls(text).filter((url) => !isSpotLink(url)).map((url, index) => planLinkEmbed(url, index, context));
 }
 
 /** Load the LinkPreview component only when some link in this message will use it. */

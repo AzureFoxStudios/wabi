@@ -7,6 +7,7 @@
 	import { bundledSticker } from '$lib/stickers/catalog';
 	import EmptyState from '../ui/EmptyState.svelte';
 	import Icon from '../ui/Icon.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 	import EmojiPicture from './EmojiPicture.svelte';
 
 	interface Props {
@@ -55,6 +56,15 @@
 		scroll = grid.scrollTop;
 		if (keyboard) focusCell(selected);
 	}
+
+	const emoteThing = (emoji: Emoji, name: string, at: number, section: string): Thing => ({
+		kind: 'emote',
+		title: name,
+		actions: () => ({
+			open: { label: $_(stickerMode ? 'thing_menu.send' : 'thing_menu.use'), icon: stickerMode ? 'send' : 'smile', run: () => choose(at) },
+			own: [{ id: 'favorite', label: $_(stars.has(emoji.id) ? 'emoji_ui.unfavorite' : 'emoji_ui.favorite'), icon: 'star', onSelect: () => void favorite(emoji, section) }]
+		})
+	});
 
 	const stars = $derived(new Set(favoriteIds));
 
@@ -168,7 +178,7 @@
 		{@const starred = stars.has(emoji.id)}
 		{@const sound = stickerMode && bundledSticker(emoji.name, emoji.url)?.track}
 		{@const isTone = tones?.shown.has(emoji.id)}
-		<div class="emoji-cell" class:tone={isTone} style:height={pitch - gap + 'px'}>
+		<div class="emoji-cell" use:thing={editFavorites ? null : emoteThing(emoji, name, at, cell.section.id)} class:tone={isTone} style:height={pitch - gap + 'px'}>
 			<button type="button" class="emoji-btn" class:active={selected === at} data-index={at} id={id + '-' + at}
 				tabindex={at === tabIndex ? 0 : -1}
 				onclick={() => choose(at)} onkeydown={event => handleKey(event, at)}

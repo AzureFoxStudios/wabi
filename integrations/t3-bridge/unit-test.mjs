@@ -6,6 +6,8 @@ import { join } from 'node:path';
 const box = mkdtempSync(join(tmpdir(), 'wabi-t3-'));
 process.env.WABI_T3_STATE = join(box, 's.json'); process.env.T3CODE_HOME = box;
 const { Bridge, split } = await import('../../frontend/static/computer/wabi-t3.mjs');
+const { Shown } = await import('../../frontend/static/computer/chats.mjs');
+const choice = new Shown(join(box, 'shown.json')); choice.write('all');
 const refused = (text) => Object.assign(new Error(text), { refused: true });
 const door = (tools) => ({ calls: [], async tool(name, args) { this.calls.push([name, args]); return tools[name](args); } });
 const base = () => ({ project: { id: 'p', title: 'P' }, started: true, seen: ['old'] });
@@ -137,6 +139,36 @@ test('another chat is read and never written to', async () => {
 	await bridge.take('!open'); assert.match(all.at(-1), /^\[Garden\]/);
 	await bridge.take('!back'); assert.equal(bridge.state.look, null);
 	assert(t3.calls.every(([name, args]) => ['t3_thread_wait', 't3_thread_read'].includes(name) || (name === 't3_pending_request' && args.action !== 'respond')));
+});
+test('a project that was left out is out of reach: in the list, for reading, and when it was open already', async () => {
+	const t3 = door({ t3_environment_links: () => ({ links: [{ environmentId: 'z', label: 'Zephyr', status: 'expired' }] }), t3_thread_list: () => ({ threads: [row('beans', { projectId: 'garden' }), row('letter', { projectId: 'private' }), row('mine', { projectId: 'private' })] }),
+		t3_thread_read: ({ threadId }) => ({ thread: { title: threadId, projectId: threadId === 'moved' ? 'private' : 'garden', status: 'completed', link: '' }, items: [{ position: 1, type: 'assistant_message', text: `Words of ${threadId}` }] }) });
+	const bridge = new Bridge({ ...base(), thread: 'mine' }, door({}), t3), all = said(bridge);
+	try {
+		choice.write([{ id: 'garden', title: 'Garden' }]);
+		await bridge.take('!chats'); assert.deepEqual(bridge.state.list.map((chat) => chat.id), ['beans', 'mine']); assert.doesNotMatch(all.at(-1), /letter|Zephyr/);
+		await bridge.take('!open 1'); assert.match(all.at(-1), /Words of beans/);
+		bridge.state.list = [{ id: 'letter', title: 'Letter', project: 'private' }, { id: 'moved', title: 'Moved', project: 'garden' }, { id: 'older', title: 'From an older list' }];
+		t3.calls.length = 0;
+		for (const number of [1, 3]) { await bridge.take(`!open ${number}`); assert.match(all.at(-1), /not shown in Wabi/); }
+		assert.equal(t3.calls.length, 0, 'not even read');
+		await bridge.take('!open 2'); assert.match(all.at(-1), /not shown in Wabi/); assert.doesNotMatch(all.join(), /Words of moved/); assert.equal(bridge.state.look, null);
+		for (const text of ['Water them', '!model', '!effort high', '!status']) {
+			t3.calls.length = 0; bridge.state.look = { id: 'letter', title: 'Letter', project: 'private' };
+			await bridge.take(text); assert.match(all.at(-1), /not shown in Wabi any more[\s\S]*sent nothing/); assert.equal(t3.calls.length, 0); assert.doesNotMatch(all.at(-1), /Letter/);
+		}
+		// Moved while it is open: T3 Code is asked, and nothing is changed.
+		for (const text of ['!model haiku', '!effort high', '!status']) {
+			t3.calls.length = 0; bridge.state.look = { id: 'moved', title: 'Moved', project: 'garden' };
+			await bridge.take(text); assert.match(all.at(-1), /not shown in Wabi any more/); assert.deepEqual(t3.calls.map(([name]) => name), ['t3_thread_read']); assert.equal(bridge.state.look, null);
+		}
+		// The person always hears in which chat they are.
+		bridge.state.look = { id: 'letter', title: 'Letter', project: 'private' };
+		await bridge.take('!limits'); assert.match(all.at(-2), /back in your own chat/);
+		bridge.state.look = { id: 'beans', title: 'Beans', project: 'garden' };
+		await bridge.take('!open 1'); assert.match(all.at(-1), /in your own chat with me/); assert.equal(bridge.state.look, null);
+		t3.calls.length = 0; choice.write(null); await bridge.take('!chats'); assert.match(all.at(-1), /shows none of its chats/); assert.equal(t3.calls.length, 0);
+	} finally { choice.write('all'); }
 });
 test('a message that is still being written is not shown', async () => {
 	const items = [{ position: 1, type: 'user_message', createdBy: 'user', text: 'Plant beans' }, { position: 2, type: 'assistant_message', text: 'Whole words' }, { position: 3, type: 'assistant_message', status: 'running', text: 'Half a sent' }];
