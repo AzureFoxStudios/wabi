@@ -757,7 +757,9 @@ up. The lists on the screen are keyed by person, and Svelte stops drawing when a
 comes twice. So `voiceRoster.ts` makes people out of connections: everybody is there
 once and goes with their last connection. Of the two words for a leave only
 `voice-channel-user-left` names the connection, so the app goes by that one and passes
-over `voice-channel-left`. A picture belongs to the connection it comes over
+over `voice-channel-left`. Whoever left while this app had no connection is in no such
+word: `init` names every room with somebody in it, and its list takes the place of the
+old one (`_setVoiceRooms`). A picture belongs to the connection it comes over
 (`cameOver` in `wabidbVideoLane.ts`): it goes with that one, and those over another one
 stay.
 

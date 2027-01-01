@@ -434,6 +434,11 @@ export function _setActiveVoiceChannel(channel: string | { id: string; name?: st
 const changeVoiceRoom = (channelId: string, change: (people: VoiceChannelParticipant[]) => VoiceChannelParticipant[]): void =>
 	voiceChannelMembers.update((rooms) => ({ ...rooms, [channelId]: change(rooms[channelId] ?? []) }));
 
+/** Who is in the voice rooms, as the server tells it once when a connection begins. It leaves out a room with nobody in it: nothing known from before stays. */
+export function _setVoiceRooms(rooms: Record<string, unknown>): void {
+	voiceChannelMembers.set(Object.fromEntries(Object.entries(rooms).flatMap(([id, members]) => Array.isArray(members) ? [[id, peopleIn(members)]] : [])));
+}
+
 /** Returns the people in it: the server lists connections, and a person can have more than one. */
 export function _setVoiceChannelMembers(channelId: string, members: VoiceChannelParticipant[]): VoiceChannelParticipant[] {
 	const people = peopleIn(members);

@@ -92,6 +92,13 @@ describe('one person with two connections in a voice room', () => {
 		expect(entry()).toEqual(over('computer', ann, { profilePicture: '/ann.webp' }) as never);
 	});
 
+	test('a new connection, and the server names other rooms than before: nobody stands in one that is empty by now', () => {
+		const socket = online(over('ann'));
+		expect(entry()).toBeDefined();
+		socket.receive('init', { channels: [], users: [], serverMembers: [], voiceState: { hall: [over('cat', 'user-3')] } });
+		expect(Object.entries(get(voiceChannelMembers)).map(([id, who]) => [id, who.map(({ userId }) => userId)])).toEqual([['hall', ['user-3']]]);
+	});
+
 	test('joining fails here while the phone is in the room', async () => {
 		const socket = online(over('phone', me));
 		socket.refuses = 'channel:room';

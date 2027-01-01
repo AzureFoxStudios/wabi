@@ -157,6 +157,7 @@ import {
 	_setRoleDefinitions,
 	_setBadgeCatalog,
 	_setUserBadges,
+	_setVoiceRooms,
 	_setVoiceChannelMembers,
 	_updateVoiceChannelMember,
 	_removeVoiceChannelMember,
@@ -930,11 +931,7 @@ export class SocketManager {
 				if (channel.type === 'dm' || channel.type === 'group') loadDmPreview(channel.id);
 			}
 
-			for (const [channelId, members] of Object.entries(payload?.voiceState || {})) {
-				if (Array.isArray(members)) {
-					_setVoiceChannelMembers(channelId, members as any[]);
-				}
-			}
+			if (payload?.voiceState) _setVoiceRooms(payload.voiceState);
 
 			console.log('[SocketManager] Init received:', {
 				channels: nextChannels.length,
