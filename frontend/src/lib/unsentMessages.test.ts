@@ -323,6 +323,19 @@ test('removed, and put back while there is still time', async () => {
 	expect(rows()).toHaveLength(1);
 });
 
+test('put back while there is a line: it leaves at once', async () => {
+	await openPage();
+	await lose();
+	await sendMessage('hall', 'hello');
+	const putBack = await takeUnsent('hall', rows()[0]);
+	const line = await back();
+	expect(line.all('message')).toEqual([]);
+	putBack!();
+	await settle();
+	expect(line.all('message')).toMatchObject([{ channelId: 'hall', text: 'hello' }]);
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'sending' }]);
+});
+
 test('what was done in another tab shows here too', async () => {
 	await openPage();
 	await lose();
@@ -393,6 +406,26 @@ test('whoever turned sending later off has nothing kept, and is told why a messa
 			expect(told()).toEqual([sendRefusalText({ code: 'later_off' })!]);
 		}
 	} finally { enableScope('corechat'); ROOMS.pop(); }
+});
+
+test('nothing is kept for whoever turned that off, and nobody has the room open: what was not sent, or may not have arrived, is told all the same, once', async () => {
+	try {
+		const line = await openPage();
+		Object.assign(getScopeState('corechat')!, { enabled: false });
+		await sendMessage('attic', 'one');
+		line.receive('message-error', refused(line.all('message')[0]));
+		await settle();
+		expect(told()).toEqual(['Not sent to attic: You are muted here.']);
+		await sendMessage('attic', 'two');
+		line.receive('message-error', refused(line.all('message')[1], { code: 'persistence_unconfirmed', outcome: 'unknown' }));
+		await moment();
+		line.receive('channel-messages', { channelId: 'attic', messages: [] });
+		await moment();
+		line.receive('channel-messages', { channelId: 'attic', messages: [] });
+		await moment();
+		expect(told()).toEqual(['Not sent to attic: You are muted here.', 'Your message to attic may not have arrived.']);
+		expect(kept.size).toBe(0);
+	} finally { enableScope('corechat'); }
 });
 
 test('what waits is counted and can be read outside its room; one on its way does not count as waiting', async () => {

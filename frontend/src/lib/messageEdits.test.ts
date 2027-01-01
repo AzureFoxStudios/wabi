@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { arrive, back, channelMessages, drawn, hangUp, kept, device, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, silence, SERVER, toasts, told, waiting } from '../../test/lineFixture';
+import { arrive, back, channelMessages, drawn, hangUp, kept, device, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, silence, SERVER, toasts, told, until, waiting } from '../../test/lineFixture';
 import type { Message } from './socket-types';
 
 /** Private chats seal here with a paper envelope: what is inside can be read in the test, never by the app. */
@@ -36,6 +36,7 @@ const { clearAuthSession, getAuthToken, setAuthToken } = await import('./authSes
 const { groupMembership } = await import('./groupAccess');
 const { closeRun, historyRun, openRun } = await import('./historyRuns');
 const { disableScope, enableScope } = await import('./wabidb/scopes/registry');
+const { QueueManager } = await import('./wabidb/queue/manager');
 editPatience.say = editPatience.ask = 0;
 
 type Line = Awaited<ReturnType<typeof openPage>>;
@@ -418,6 +419,22 @@ test('done in another tab: it shows here too, and nobody is told twice', async (
 	await moment(30);
 	expect(left()).toBeUndefined();
 	otherTab.close();
+});
+
+test('written in another tab that has no connection: it goes out from here, as soon as the room has said what it has', async () => {
+	const line = await openPage([mine('m1', 'before')]);
+	line.receive('channel-messages', hall(mine('m1', 'before')));
+	const joined = line.all('join-channel').length;
+	const otherTab = new QueueManager();
+	otherTab.onChange(() => {});
+	await otherTab.keepEdit({ channelId: 'hall', messageId: 'm1', newText: 'after' }, ['before'], false);
+	await until(() => line.all('join-channel').length > joined);
+	expect([line.all('join-channel').length - joined, row('m1')?.text, edits(line)]).toEqual([1, 'after', []]);
+	line.receive('channel-messages', hall(mine('m1', 'before')));
+	expect(edits(line)).toEqual(['m1: after']);
+	says(line, 'after');
+	await settle();
+	expect([row('m1')?.deliveryState, kept.size]).toEqual([undefined, 0]);
 });
 
 test('a sealed message: only its envelope goes out and is kept, with its photo and its answer inside', async () => {

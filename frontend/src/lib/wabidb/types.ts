@@ -16,7 +16,9 @@ export interface WabiDB {
 	markSynced(actionId: string): Promise<void>;
 	markFailed(actionId: string, error: string, retryable?: boolean, reason?: string): Promise<void>;
 	claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean>;
+	claimRepeat(actionId: string): Promise<boolean>;
 	releaseMessage(actionId: string): Promise<void>;
+	isElsewhere(action: QueuedAction): boolean;
 	noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string): Promise<void>;
 	noteSentTo(clientMessageId: string, sentTo: string): Promise<void>;
 	signedOut(server: string): Promise<void>;
@@ -24,7 +26,7 @@ export interface WabiDB {
 	settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void>;
 	takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null>;
 	putBack(action: QueuedAction): Promise<void>;
-	onChange(listener: (here: boolean) => void): () => void;
+	onChange(listener: QueueChange): () => void;
 	retryFailed(): Promise<void>;
 	getUsage(): Promise<StorageReport>;
 	estimateDownload(scopeId: string, items: string[]): Promise<number>;
@@ -85,6 +87,8 @@ export interface QueuedAction {
 	attemptedAt?: number;
 	/** The server it went to, if that one recognises a message it already has. Without it, it never goes again by itself (`mayGoAgain`). */
 	sentTo?: string;
+	/** When it last went once more by itself, from whichever tab. */
+	again?: number;
 	/** When it was sent, the room was known to keep what is written there (`keepsMessages`). Without it, it goes again only into a room that keeps nothing. */
 	kept?: boolean;
 	/** Sent into a room that keeps nothing, or of which nobody knows: it stays in the memory of this page. */
@@ -96,6 +100,16 @@ export interface QueuedAction {
 	/** For an edit: what the server may have had when it was written, as it goes over the wire. More than one when earlier edits were not answered yet. */
 	was?: string[];
 }
+
+/** A message that the server has now, and what it is called there. `realm`: whose it is. */
+export interface Accepted {
+	realm: string;
+	channelId: string;
+	clientMessageId: string;
+	messageId: string;
+	timestamp: number;
+}
+export type QueueChange = (here: boolean, accepted?: Accepted) => void;
 
 /** What a message in the queue holds: exactly what goes out, sealed where the room is sealed. */
 export interface MessagePayload {

@@ -78,7 +78,7 @@ async function drainOnce(): Promise<void> {
 		// It may have reached the server already, from here, from another tab or before the page was loaded
 		// again. A server that posts it only once gets it again. For any other, unsentMessages.ts finds out what became of it.
 		const again = eventName === 'message' && action.attemptedAt !== undefined;
-		if (again && !_goesAgain(action)) continue;
+		if (again && (db.isElsewhere(action) || !_goesAgain(action))) continue;
 		const decision = groupQueueDecision(action, groupMembership);
 		if (decision === 'defer') continue;
 		if (decision === 'reject') {
@@ -96,10 +96,12 @@ async function drainOnce(): Promise<void> {
 			// `init` says what this server can do, and starts the queue once more.
 			const sentTo = serverKnowsRepeats(sock);
 			if (sentTo === undefined || held.has(channelId) || _putRightIn(channelId) || mustAsk(payload)) continue;
-			if (!again) {
+			// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
+			// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
+			if (again) {
+				if (!await db.claimRepeat(action.id) || !current() || !_goesAgain(action) || mustAsk(payload)) continue;
+			} else {
 				if (!await db.claimMessage(action.id, sentTo || undefined, _roomKeeps(channelId))) continue;
-				// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
-				// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
 				const still = groupQueueDecision(action, groupMembership);
 				if (authSessionGeneration(server) !== generation) {
 					await db.markFailed(action.id, 'Not sent: signed out before it was sent.', false, 'signed_out');

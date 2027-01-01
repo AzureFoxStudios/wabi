@@ -37,7 +37,7 @@ import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefus
 import { messageDeliveries, noteKnowsRepeats, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
-import { isLocalRow, isStoredRow, placePage, unsentLast } from './historyWindow';
+import { isLocalRow, placePage, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _wentAgain } from './unsentMessages';
 import { _editRefused, _messageEdited, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
@@ -48,7 +48,7 @@ import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
+import { channelMessages, openEnvelopes, _accepted, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
 import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
@@ -1228,32 +1228,11 @@ export class SocketManager {
 			messageDeliveries.settle(sock, payload);
 			_noteArrival(payload.channelId, payload.messageId);
 			_dropOwnBelowGap(payload.channelId, payload.clientMessageId);
-			const patch: Partial<Message> = {
-				id: payload.messageId,
-				timestamp: payload.timestamp,
-				deliveryState: undefined,
-				deliveryError: undefined,
-				deliveryOutcome: undefined
-			};
-			_updateOptimisticMessage(
-				payload.channelId,
-				(message) => message.clientMessageId === payload.clientMessageId && isOwnMessage(message, get(currentUser)) &&
-					(!isStoredRow(message) || message.id === payload.messageId),
-				patch
-			);
-			// Sent a second time, it may have come with the room's messages already: then it stands here twice.
-			// The server's row has its place among the others and everything that happened to it since.
-			channelMessages.update((state) => inRuns(state, runsOf(payload.channelId), (rows) => {
-				const [first, ...more] = rows.filter((row) => row.id === payload.messageId);
-				if (!more.length) return rows;
-				const kept = [first, ...more].find((row) => row.clientMessageId !== payload.clientMessageId) ?? first;
-				return rows.filter((row) => row === kept || row.id !== payload.messageId)
-					.map((row) => (row === kept ? { ...row, clientMessageId: payload.clientMessageId } : row));
-			}));
+			_accepted(payload);
 			// Written in a live room and left before the server had it: nothing keeps it here now.
 			if (passedBy(payload.channelId)) _letGoOfLiveRoom(payload.channelId);
 			const db = getWabiDB();
-			void db?.settleMessageReceipt(payload.channelId, payload.clientMessageId, realm, { status: 'synced' })
+			void db?.settleMessageReceipt(payload.channelId, payload.clientMessageId, realm, { status: 'synced', as: { messageId: payload.messageId, timestamp: payload.timestamp } })
 				.catch(error => console.warn('[queue] Could not record message acceptance', error));
 		});
 		on('message-error', (raw: unknown) => {

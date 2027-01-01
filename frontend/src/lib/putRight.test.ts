@@ -1,7 +1,7 @@
 /** The server refuses a message for a reason the app can do something about. It does it, once, and says nothing. */
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { back, channelMessages, kept, lose, mine, openPage, ROOMS, row, rows, settle, told, waiting } from '../../test/lineFixture';
+import { back, channelMessages, device, kept, lose, mine, moment, openPage, ROOMS, row, rows, server, settle, told, waiting } from '../../test/lineFixture';
 import type { Message } from './socket-types';
 
 /** Private rooms seal here with a paper envelope: what is inside can be read in the test, never by the app. */
@@ -35,6 +35,7 @@ mock.module('./e2ee', () => ({
 }));
 
 const { sendMessage } = await import('./messageStore');
+const { QueueManager } = await import('./wabidb/queue/manager');
 
 /** What was asked of the server beside the connection, and what it says when somebody wants into a room. */
 let asked: string[] = [];
@@ -50,7 +51,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const DM = { id: 'dm-1-2', type: 'dm', name: 'dm', members: ['user-1', 'user-2'] };
 const GROUP = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
 beforeEach(() => {
-	seals = {}; forgotten = []; asked = [];
+	seals = {}; forgotten = []; asked = []; server.run = undefined;
 	entering = () => json({ joined: true, channelId: 'attic' });
 	ROOMS.splice(2, ROOMS.length, { ...DM }, { ...GROUP, members: [...GROUP.members] });
 });
@@ -62,6 +63,13 @@ const refuses = (line: Line, message: Sent, code: string) =>
 	line.receive('message-error', { channelId: message.channelId, clientMessageId: message.clientMessageId, code, outcome: 'rejected', error: 'English.' });
 const takes = (line: Line, message: Sent, messageId = 'm1') =>
 	line.receive('message-accepted', { channelId: message.channelId, clientMessageId: message.clientMessageId, messageId, timestamp: Date.now() });
+/** Until the way back is called, the channel does not open. */
+function holdTheDoor(): () => void {
+	let letGo = () => {};
+	const until = new Promise<void>((go) => { letGo = go; });
+	entering = () => until.then(() => json({ joined: true, channelId: 'attic' }));
+	return letGo;
+}
 /** Written without a line, and now there is one. */
 async function waited(channelId: string, ...texts: string[]): Promise<Line> {
 	await openPage();
@@ -143,12 +151,72 @@ test('the line goes in the middle of it: the message waits again, and goes with 
 	}
 });
 
-test('two of them keep their order', async () => {
+test('two of them keep their order, and what is written in the middle of it comes after them', async () => {
 	const line = await waited('attic', 'first', 'second');
+	const letGo = holdTheDoor();
 	for (const message of sent(line)) refuses(line, message, 'access_denied');
 	await settle();
-	expect(sent(line).map(({ text }) => text)).toEqual(['first', 'second', 'first', 'second']);
-	expect(rows('attic').map(({ text }) => text)).toEqual(['first', 'second']);
+	await sendMessage('attic', 'third');
+	expect(sent(line).map(({ text }) => text)).toEqual(['first', 'second']);
+	letGo();
+	await settle();
+	expect(sent(line).map(({ text }) => text)).toEqual(['first', 'second', 'first', 'second', 'third']);
+	expect(rows('attic').map(({ text, deliveryState }) => [text, deliveryState])).toEqual([['first', 'sending'], ['second', 'sending'], ['third', 'sending']]);
+});
+
+test('two of them, and the line goes with the first: both wait again, and go in their order over the next one', async () => {
+	const line = await waited('attic', 'first', 'second');
+	const letGo = holdTheDoor();
+	for (const message of sent(line)) refuses(line, message, 'access_denied');
+	await settle();
+	await lose();
+	letGo();
+	await settle();
+	expect(rows('attic').map(({ text, deliveryState }) => [text, deliveryState])).toEqual([['first', 'queued'], ['second', 'queued']]);
+	const next = await back();
+	expect(sent(next).map(({ text }) => text)).toEqual(['first', 'second']);
+	expect(told()).toEqual([]);
+});
+
+test('that the server refused it is written down before anything else, so no other tab sends it again. Its row and its writer hear nothing of that', async () => {
+	server.run = 'one';
+	const line = await waited('attic', 'hello up there');
+	const [first] = sent(line);
+	const letGo = holdTheDoor();
+	refuses(line, first, 'access_denied');
+	await settle();
+	expect([...kept.values()]).toMatchObject([{ status: 'failed', deliveryOutcome: 'rejected', reason: 'access_denied' }]);
+	expect(rows('attic')).toMatchObject([{ text: 'hello up there', deliveryState: 'sending' }]);
+	expect(await new QueueManager().claimRepeat(first.clientMessageId)).toBe(false);
+	letGo();
+	await settle();
+	expect(sent(line)).toHaveLength(2);
+	expect([...kept.values()].map(({ payload }) => payload.clientMessageId)).toEqual([sent(line)[1].clientMessageId]);
+	expect([rows('attic').length, told()]).toEqual([1, []]);
+});
+
+test('another tab sent it once more before the refusal was heard here: that one may be there, so no new one goes out beside it', async () => {
+	server.run = 'one';
+	const line = await waited('attic', 'hello up there');
+	const [first] = sent(line);
+	expect(await new QueueManager().claimRepeat(first.clientMessageId)).toBe(true);
+	refuses(line, first, 'access_denied');
+	await settle();
+	expect(sent(line)).toHaveLength(1);
+	expect(rows('attic')).toMatchObject([{ text: 'hello up there', deliveryState: 'failed', deliveryOutcome: 'unknown' }]);
+	expect([...kept.values()]).toMatchObject([{ status: 'failed', deliveryOutcome: 'unknown' }]);
+	expect(told()).toEqual(['Your message to attic may not have arrived.']);
+});
+
+test('the device cannot write it down: nothing is put right, and its writer reads why', async () => {
+	const line = await waited('attic', 'hello up there');
+	device.during = () => { throw new Error('The disk is gone.'); };
+	refuses(line, sent(line)[0], 'access_denied');
+	await moment();
+	device.during = null;
+	expect(sent(line)).toHaveLength(1);
+	expect(rows('attic')).toMatchObject([{ text: 'hello up there', deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: "Not sent: You can't write in this room." }]);
+	expect(told()).toEqual(["Not sent to attic: You can't write in this room."]);
 });
 
 test('sealed with keys that no longer hold: it is sealed anew with everything in it, once', async () => {

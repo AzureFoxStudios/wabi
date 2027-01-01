@@ -12,7 +12,7 @@
 import { derived, get, writable, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
-import type { MessagePayload, QueuedAction } from './wabidb/types';
+import type { MessagePayload, QueueChange, QueuedAction } from './wabidb/types';
 import { getWabiDB, openWabiDB } from './wabidb';
 import { drainOutboundQueue } from './wabidb/drain';
 import { groupQueueDecision, MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
@@ -38,7 +38,7 @@ import { keepsMessages } from './retentionDisplay';
 import { refusalReason, sendRefusalText } from './limitRefusal';
 import { _editsGoOn, _editsWait, _editsWithoutRoom, _openEditsWait, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
-	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenUnanswered, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
+	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenEarlierWaits, whenUnanswered, _accepted, _howKept, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
 
 /** How long is waited for what, in milliseconds. */
@@ -98,40 +98,50 @@ async function read(here: boolean): Promise<void> {
 	for (const action of now) place(action);
 	if (news) for (const action of now) {
 		const known = before.find((earlier) => earlier.id === action.id);
-		if (action.status === 'failed' && known?.status !== 'failed') tellOf(action);
+		const { channelId, clientMessageId } = of(action);
+		if (action.status !== 'failed' || known?.status === 'failed' || mending.has(clientMessageId)) continue;
+		tellOf(channelId, clientMessageId, action.deliveryOutcome === 'unknown' ? null : inWords(action.reason, action.error));
 	}
+	// Written in another tab, or put back. Nobody else may be left to send it, and this line can.
+	if (get(connected) && now.some((action) => action.status === 'pending' && action.attemptedAt === undefined)) void drainOutboundQueue();
 	lookAfterOthers();
 }
 
 /** Follow the queue from now on. Returns the way to stop. */
 export function followUnsentMessages(): () => void {
 	whenUnanswered(nobodyAnswered);
+	whenEarlierWaits(goesFirst);
 	whenDeleting(_withoutItsEdit);
 	whenWordsWait({ wait: (channelId) => unanswered(channelId).length > 0 || _editsWait(channelId), noWay: noRoom });
 	whenOpenWordsWait({ wait: (channelId) => openWordsWait(channelId) || _openEditsWait(channelId), goOn, noWay: notInside });
 	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
+	const readAll = async (here: boolean) => (await Promise.all([read(here), _readEdits(here)]))[1];
 	/** Signed in just now, or the page is new: the rooms can be here before the queue has been read. */
-	const readAll = (here: boolean) => Promise.all([read(here), _readEdits(here)]);
 	const start = () => void readAll(false).then(() => _askAboutUnanswered()).catch(failed);
+	const changed: QueueChange = (here, accepted) => {
+		if (accepted && accepted.realm === groupMembership.realm()) _accepted(accepted);
+		void readAll(here).then((rooms) => rooms.forEach((channelId) => _askAboutUnanswered(channelId))).catch(failed);
+	};
 	let over = false;
 	let stop: Array<() => void> = [];
 	void openWabiDB().then((db) => {
 		if (over) return;
-		stop = [db.onChange((here) => void readAll(here).catch(failed)), groupMembership.onContextChanged(start), connected.subscribe(_repaintEdits),
+		stop = [db.onChange(changed), groupMembership.onContextChanged(start), connected.subscribe(_repaintEdits),
 			onAuthSessionCleared((server) => void db.signedOut(server).catch(failed))];
 		start();
 	}).catch(failed);
 	return () => { over = true; stop.forEach((end) => end()); };
 }
 
+const NOBODY_KNOWS = { deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined } satisfies Partial<Message>;
+const WAITS = { deliveryState: 'queued', deliveryOutcome: undefined, deliveryError: undefined } satisfies Partial<Message>;
 /** What a row says about its message. */
 function stateOf(action: QueuedAction): Partial<Message> {
-	if (action.status === 'failed') {
-		return action.deliveryOutcome === 'unknown'
-			? { deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined }
+	if (action.status === 'failed' && !mending.has(of(action).clientMessageId)) {
+		return action.deliveryOutcome === 'unknown' ? NOBODY_KNOWS
 			: { deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: sendRefusalText({ code: action.reason }) ?? action.error };
 	}
-	if (action.attemptedAt === undefined) return { deliveryState: 'queued', deliveryOutcome: undefined, deliveryError: undefined };
+	if (action.attemptedAt === undefined) return WAITS;
 	return isUndecided(action) && Date.now() - action.attemptedAt > ANSWER_MS
 		? NO_ANSWER_YET : { deliveryState: 'sending', deliveryOutcome: undefined, deliveryError: undefined };
 }
@@ -177,7 +187,8 @@ function place(action: QueuedAction): void {
 	const next = stateOf(action);
 	// The row can know more than the queue: this tab sends, and hears an answer, before that is written down.
 	const ahead = next.deliveryState === 'queued' ? isUnderWay(of(action)) : next.deliveryState === 'sending' && row.deliveryState === 'failed';
-	if (isLocalRow(row) && row.deliveryState !== next.deliveryState && !ahead) _updateOptimisticMessage(channelId, (message) => message.id === row.id, next);
+	const same = row.deliveryState === next.deliveryState && (next.deliveryState !== 'failed' || row.deliveryOutcome === next.deliveryOutcome);
+	if (isLocalRow(row) && !same && !ahead) _updateOptimisticMessage(channelId, (message) => message.id === row.id, next);
 }
 
 // ---------------------------------------------------------------- an answer that never came
@@ -203,6 +214,10 @@ export function _goesAgain(action: QueuedAction): boolean {
 }
 const goesAgain = ({ channelId, clientMessageId }: MessageReceiptKey): boolean =>
 	keptIn(channelId).some((action) => of(action).clientMessageId === clientMessageId && _goesAgain(action));
+/** Something written there before goes out by itself and has not left over this line: it waits, is being put right, or goes once more. Before `init` nobody knows whether it does. */
+const goesFirst = (channelId: string): boolean => turns.has(channelId) || keptIn(channelId).some((action) =>
+	action.status === 'pending' && !isUnderWay(of(action)) &&
+	(action.attemptedAt === undefined || _goesAgain(action) || (Boolean(action.sentTo) && serverKnowsRepeats(getSocket() ?? {}) === undefined)));
 
 /** What is waited for before the room of a message is asked. A later try begins this anew. */
 const asking = new Map<string, ReturnType<typeof setTimeout>>();
@@ -228,8 +243,11 @@ let others: ReturnType<typeof setTimeout> | undefined;
 /** Another tab sent them, and it may be closed by now. Once nobody waits for an answer any more, this one finds out what became of them. */
 function lookAfterOthers(): void {
 	clearTimeout(others);
-	const left = get(kept).filter(isUndecided).map((action) => action.attemptedAt! + PATIENT_RECEIPT_MS - Date.now()).filter((time) => time > 0);
-	if (left.length) others = setTimeout(() => { if (get(connected)) { void drainOutboundQueue(); _askAboutUnanswered(); } }, Math.min(...left));
+	const left = get(kept).filter(isUndecided).map((action) => (action.again ?? action.attemptedAt!) + PATIENT_RECEIPT_MS - Date.now()).filter((time) => time > 0);
+	if (left.length) others = setTimeout(() => {
+		if (get(connected)) { void drainOutboundQueue(); _askAboutUnanswered(); }
+		lookAfterOthers();
+	}, Math.min(...left));
 }
 
 /** The rows of a room nobody knows the end of: they may stand in it already, or never have arrived. */
@@ -237,9 +255,12 @@ const openRows = (channelId: string): Message[] => (get(channelMessages)[channel
 	isLocalRow(row) && (row.deliveryOutcome === 'unknown' || row.deliveryState === 'sending') &&
 	!isUnderWay({ channelId, clientMessageId: row.clientMessageId }));
 
-function settle(channelId: string, clientMessageId: string | null | undefined, result: MessageSettlement, realm = groupMembership.realm()): void {
-	if (clientMessageId) void getWabiDB()?.settleMessageReceipt(channelId, clientMessageId, realm, result)
-		.catch((error) => console.warn('[queue] Could not record what became of a message', error));
+/** What became of a message is written down. Gives back how it stands on this device then; null when nothing of it is here. */
+const written = async (channelId: string, clientMessageId: string, result: MessageSettlement, realm = groupMembership.realm()) =>
+	await getWabiDB()?.settleMessageReceipt(channelId, clientMessageId, realm, result) ?? null;
+const notWritten = (error: unknown): null => { console.warn('[queue] Could not record what became of a message', error); return null; };
+function settle(channelId: string, clientMessageId: string | null | undefined, result: MessageSettlement): void {
+	if (clientMessageId) void written(channelId, clientMessageId, result).catch(notWritten);
 }
 
 /** The message itself came from the server. That is an answer too. */
@@ -303,9 +324,12 @@ function notConfirmed(channelId: string, clientMessageId: string | null | undefi
 	staysUnconfirmed(channelId, clientMessageId);
 }
 function staysUnconfirmed(channelId: string, clientMessageId: string): void {
-	_updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isLocalRow(message) && message.deliveryState === 'sending',
-		{ deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined });
-	settle(channelId, clientMessageId, { status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown', reason: 'unconfirmed' });
+	const open = openRows(channelId).some((row) => row.clientMessageId === clientMessageId && row.deliveryState === 'sending');
+	const known = keptIn(channelId).some((action) => of(action).clientMessageId === clientMessageId);
+	_updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isLocalRow(message) && message.deliveryState === 'sending', NOBODY_KNOWS);
+	void written(channelId, clientMessageId, { status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown', reason: 'unconfirmed' }).catch(notWritten)
+		// Only its row knew of it. Of any other, `read` tells.
+		.then((stands) => { if (open && !known && !stands) tellOf(channelId, clientMessageId, null); });
 }
 
 /** The messages of a room of which only the room can tell what became of them, by the names they have here. */
@@ -362,12 +386,12 @@ function notInside(channelId: string): void {
 
 // ---------------------------------------------------------------- refused
 
-/** Being put right just now: its row says that it is on its way. */
+/** Being put right just now: its row says that it is on its way, whatever the queue says of it. */
 const mending = new Set<string>();
 /** Sent again by the app itself. When that is refused too, its writer decides. */
 const mended = new Set<string>();
-/** One after the other in each room, so that they stay in the order they were written in. */
-const turns = new Map<string, Promise<void>>();
+/** One after the other in each room, so that they stay in the order they were written in. True when one waits again: then those after it do too. */
+const turns = new Map<string, Promise<boolean>>();
 /** What was written there later waits until this is through (wabidb/drain.ts). */
 export const _putRightIn = (channelId: string): boolean => turns.has(channelId);
 
@@ -378,62 +402,86 @@ export const _putRightIn = (channelId: string): boolean => turns.has(channelId);
 const canPutRight = ({ channelId, clientMessageId, reason }: MessageFailure): boolean => !mended.has(clientMessageId) && (reason === 'e2ee_required' ||
 	(reason === 'access_denied' && get(channels).some((channel) => channel.id === channelId && !isPrivateConversationType(channel.type))));
 
-/** The server did not take a message. So it is not there, and sending it once more doubles nothing. */
+/**
+ * The server did not take a message. So it is not there, and sending it once more doubles nothing. That is written
+ * down before anything else: from then on no other tab sends it again by itself, and no page that is loaded after this one.
+ */
 export function _messageRefused(failure: MessageFailure): void {
 	const { channelId, clientMessageId } = failure;
 	const realm = groupMembership.realm();
+	const wording = (reason?: string) => (reason !== failure.reason && sendRefusalText({ code: reason })) || failure.error;
+	const refuse = (reason = failure.reason) => written(channelId, clientMessageId, { status: 'failed', error: wording(reason), outcome: 'rejected', reason }, realm);
+	const itsRow = (message: Message) => message.clientMessageId === clientMessageId && isOwnMessage(message, get(currentUser)) && Boolean(message.deliveryState);
+	const paint = (patch: Partial<Message>) => _updateOptimisticMessage(channelId, itsRow, patch);
 	const stays = (reason = failure.reason) => {
-		const error = (reason !== failure.reason && sendRefusalText({ code: reason })) || failure.error;
-		_updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isOwnMessage(message, get(currentUser)) && Boolean(message.deliveryState),
-			{ deliveryState: 'failed', deliveryError: error, deliveryOutcome: 'rejected' });
-		settle(channelId, clientMessageId, { status: 'failed', error, outcome: 'rejected', reason }, realm);
+		const open = get(channelMessages)[channelId]?.some(itsRow);
+		paint({ deliveryState: 'failed', deliveryError: wording(reason), deliveryOutcome: 'rejected' });
+		void refuse(reason).catch(notWritten).then((stands) => {
+			// It went once more from another tab meanwhile, so it may be there.
+			if (stands === 'unknown') paint(NOBODY_KNOWS);
+			if (stands || open) tellOf(channelId, clientMessageId, stands === 'unknown' ? null : inWords(reason, wording(reason)));
+		});
 	};
 	if (!canPutRight(failure)) return stays();
 	mending.add(clientMessageId);
-	const turn = (turns.get(channelId) ?? Promise.resolve()).then(() => putRight(failure)).catch((error) => {
+	const noted = refuse();
+	const turn: Promise<boolean> = Promise.allSettled([noted, turns.get(channelId)]).then(async ([, before]): Promise<End> => {
+		// Where that cannot be written down, or another tab has sent it once more, a new one could stand there beside it.
+		if (await noted === 'unknown') return { stays: failure.reason };
+		return putRight(failure, before.status === 'fulfilled' && before.value === true);
+	}).catch((error): End => {
 		console.warn('[unsent] Could not put a message right', error);
-		return failure.reason;
-	}).then((reason) => {
+		return { stays: failure.reason };
+	}).then((end) => {
 		mending.delete(clientMessageId);
-		if (reason) stays(reason);
-		if (turns.get(channelId) !== turn) return;
-		turns.delete(channelId);
-		void drainOutboundQueue();
+		if (end.stays) stays(end.stays);
+		else if (end.waits) paint(WAITS);
+		if (turns.get(channelId) === turn) {
+			turns.delete(channelId);
+			void drainOutboundQueue();
+		}
+		return end.waits ?? false;
 	});
 	turns.set(channelId, turn);
 }
 
-/** Null when it is on its way again, or waits again. Otherwise why it stays. */
-async function putRight({ channelId, clientMessageId, reason = 'refused' }: MessageFailure): Promise<string | null> {
+/** How it ended: with neither of these it is on its way again. `stays`: why. */
+type End = { waits?: boolean; stays?: string };
+/** `behind`: one that was written there before it waits again. */
+async function putRight({ channelId, clientMessageId, reason = 'refused' }: MessageFailure, behind: boolean): Promise<End> {
 	const sock = getSocket();
 	const sameSession = _sameSession();
-	const action = keptIn(channelId).find((one) => of(one).clientMessageId === clientMessageId);
+	const realm = groupMembership.realm();
+	const action = realm === null ? undefined : (await getWabiDB()?.listQueue() ?? [])
+		.find((one) => isAccountOwned(one, realm) && of(one).channelId === channelId && of(one).clientMessageId === clientMessageId);
 	const row = get(channelMessages)[channelId]?.find((message) => message.clientMessageId === clientMessageId) ?? (action && await unsentRow(action));
-	if (!row) return reason;
+	if (!row) return { stays: reason };
 	const wire = wireTextOf(row);
 	const sealed = isE2eeEnvelopeText(wire);
-	/** The line went in the middle of it, or nobody said how the conversation stands: it waits, and all of this starts anew after that. */
-	const waits = async (): Promise<boolean> => {
-		const known = getSocket() === sock && get(connected) && wayOf(channelId, wire) !== 'ask';
-		if (known || !action || action.unwritten || !sameSession()) return false;
-		mending.delete(clientMessageId);
+	const lineWent = () => getSocket() !== sock || !get(connected);
+	/** It waits in its old place, and all of this starts anew after that. Not where nothing may wait. */
+	const waitsAgain = async (): Promise<boolean> => {
+		if (!action || (await _howKept(channelId)).notLater || !sameSession()) return false;
 		await getWabiDB()?.releaseMessage(action.id);
 		return true;
 	};
+	if (behind && await waitsAgain()) return { waits: true };
 	const group = groupMembership.tracks(channelId) ? action?.authority?.membershipRevision ?? sealedForGroup(wire) : undefined;
 	// Nobody knows for whom it was written. Then only its writer can send it again.
-	if (group === undefined && groupMembership.tracks(channelId)) return reason;
+	if (group === undefined && groupMembership.tracks(channelId)) return { stays: reason };
 	if (reason === 'access_denied') {
 		try { await ensureChannelMembership(channelId); }
-		catch (error) { return await waits() ? null : notReached(error) ? 'no_answer' : reason; }
+		catch (error) { return lineWent() && await waitsAgain() ? { waits: true } : { stays: notReached(error) ? 'no_answer' : reason }; }
 	} else if (!sealed) forgetReadable(channelId);
-	if (!sameSession()) return reason;
+	if (!sameSession()) return { stays: reason };
+	if (lineWent() && await waitsAgain()) return { waits: true };
 	const result = await sendAgain(channelId, row, { group });
 	if (result?.ok === false) {
-		if (result.reason === 'files_stay') return 'e2ee_attachment_invalid';
-		if (result.reason === 'group_changed') return 'group_changed';
-	} else if (result) return null;
-	return await waits() ? null : reason;
+		if (result.reason === 'files_stay') return { stays: 'e2ee_attachment_invalid' };
+		if (result.reason === 'group_changed') return { stays: 'group_changed' };
+	} else if (result) return {};
+	// The line went in the middle of it, or nobody said how the conversation stands.
+	return (lineWent() || wayOf(channelId, wire) === 'ask') && await waitsAgain() ? { waits: true } : { stays: reason };
 }
 
 /** Open words that waited here while the conversation was encrypted: they are sealed before they go. */
@@ -444,12 +492,16 @@ export function _sealFirst({ channelId, clientMessageId }: MessagePayload): void
 // ---------------------------------------------------------------- telling, and what its writer can do
 
 /** Shown to whoever does not have the room open. Set by the app shell, which knows names and places. */
-let tell: (action: QueuedAction, reason: string | null) => void = () => {};
+let tell: (channelId: string, reason: string | null) => void = () => {};
 export function whenNotSent(say: typeof tell): void { tell = say; }
-function tellOf(action: QueuedAction): void {
-	if (!roomsInView().includes(of(action).channelId)) {
-		tell(action, action.deliveryOutcome === 'unknown' ? null : refusalReason({ code: action.reason }) ?? action.error?.replace(/^Not sent: /, '') ?? '');
-	}
+const inWords = (code: string | undefined, error = ''): string => refusalReason({ code }) ?? error.replace(/^Not sent: /, '');
+/** Told once, by the name of the message. */
+const toldOf = new Set<string>();
+/** `reason`: null when nobody knows whether it arrived. */
+function tellOf(channelId: string, clientMessageId: string, reason: string | null): void {
+	if (toldOf.has(clientMessageId) || roomsInView().includes(channelId)) return;
+	toldOf.add(clientMessageId);
+	tell(channelId, reason);
 }
 
 /** Being sent once more: a second press does nothing, and the old try is not put back. */
@@ -457,6 +509,15 @@ const goingAgain = new Set<string>();
 
 /** False for a sealed one that this device cannot open: what its row says then is not what was written. */
 export const canBeRead = (row: Message): boolean => sealedBesideWords(row) !== null;
+
+/** The new row goes where the old one stands: something can have been written after it. */
+function takesItsPlace(channelId: string, id: string, clientMessageId: string): void {
+	channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => {
+		const next = rows.find((message) => message.clientMessageId === clientMessageId);
+		return next && rows.some((message) => message.id === id)
+			? rows.filter((message) => message !== next).map((message) => (message.id === id ? next : message)) : rows;
+	}));
+}
 
 /** Send it once more, as a new message at the end of the room. When that fails it stays as it was. Null: nothing to do. */
 export async function sendAgain(channelId: string, row: Message, byItself?: { group?: string }): Promise<SendMessageResult | null> {
@@ -470,7 +531,10 @@ export async function sendAgain(channelId: string, row: Message, byItself?: { gr
 	finally { if (!result?.ok) goingAgain.delete(old); }
 	if (!result.ok) return result;
 	// Before anything else is waited for: the server can answer at once.
-	if (byItself && !result.queuedOffline) mended.add(result.clientMessageId);
+	if (byItself) {
+		mended.add(result.clientMessageId);
+		takesItsPlace(channelId, String(row.id), result.clientMessageId);
+	}
 	_removeOptimisticMessage(channelId, String(row.id));
 	if (!await getWabiDB()?.takeMessage(channelId, old).catch(() => null)) goingAgain.delete(old);
 	return result;

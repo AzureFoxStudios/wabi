@@ -478,14 +478,15 @@ export function _forgetEdits(): void {
 	typed.clear();
 	refused.set({});
 }
-/** Edits kept on this device, from before the page was loaded or from another tab. `here`: this tab changed the queue. */
-export async function _readEdits(here: boolean): Promise<void> {
+/** Edits kept on this device, from before the page was loaded or from another tab. `here`: this tab changed the queue. Returns the rooms of those that are new here. */
+export async function _readEdits(here: boolean): Promise<string[]> {
 	const turn = ++reading;
 	const realm = groupMembership.realm();
 	if (owner !== undefined && owner !== realm) _forgetEdits();
 	owner = realm;
 	const all = realm ? (await getWabiDB()?.listQueue() ?? []).filter((action) => action.type === 'edit-message' && action.status !== 'synced' && action.authority?.realm === realm) : [];
-	if (turn !== reading || groupMembership.realm() !== realm) return;
+	if (turn !== reading || groupMembership.realm() !== realm) return [];
+	const rooms = new Set<string>();
 	const holds = ({ messageId, newText }: EditPayload) => all.some(({ payload }) => (payload as EditPayload).messageId === messageId && (payload as EditPayload).newText === newText);
 	for (const action of all.sort((a, b) => a.createdAt - b.createdAt)) {
 		const payload = payloadOf(action.payload as EditPayload);
@@ -506,9 +507,11 @@ export async function _readEdits(here: boolean): Promise<void> {
 			if (row && wireTextOf(row) === newText) { void getWabiDB()?.settleEdit(payload).catch(warn); continue; }
 			show(begin({ ...payload, words, shown: { text: newText, isEdited: true, entities: undefined, ...(words === null ? { encrypted: true } : {}) } },
 				action.authority?.membershipRevision, { was: action.was, left: true, kept: true }));
+			rooms.add(payload.channelId);
 		}
 	}
 	// Another tab has seen to these.
 	for (const edit of [...underWay.values()]) if (edit.kept && !holds(edit)) { end(edit); paint(edit, NOTHING_UNDER_WAY); }
 	if (!here) for (const edit of Object.values(get(refused))) if (edit.kept && !holds(edit)) drop(edit.messageId);
+	return [...rooms];
 }

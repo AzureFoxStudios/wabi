@@ -12,7 +12,6 @@ import { askForPlace, type WabiNavTarget } from './pwa/deepLink';
 import { toast } from './toast';
 import { followUnsentMessages, whenNotSent } from './unsentMessages';
 import { userLookup } from './userLookupStore';
-import type { MessagePayload, QueuedAction } from './wabidb/types';
 
 /** One way per place, so that five messages into one room are one toast. */
 const ways = new Map<string, () => void>();
@@ -32,8 +31,8 @@ export function roomOfUnsent(channelId: string, messageId?: string): { name: str
 	} : null;
 }
 
-export function sayNotSent(action: QueuedAction, reason: string | null): void {
-	const room = roomOfUnsent((action.payload as MessagePayload).channelId);
+export function sayNotSent(channelId: string, reason: string | null): void {
+	const room = roomOfUnsent(channelId);
 	const words = room
 		? get(_)(reason ? 'delivery.not_sent_to' : 'delivery.unconfirmed_to', { values: { room: room.name, reason: reason ?? '' } })
 		: get(_)(reason ? 'delivery.not_sent' : 'delivery.unconfirmed_gone', { values: { reason: reason ?? '' } });

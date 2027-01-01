@@ -1,7 +1,7 @@
 /** A message whose answer never came goes again by itself, to a server that posts it only once. */
 import { beforeEach, expect, mock, setSystemTime, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { arrive, back, channelMessages, greet, kept, load, lose, ME, mine, moment, openPage, reach, ROOMS, row, rows, server, SERVER, settle, told, waiting } from '../../../test/lineFixture';
+import { arrive, back, channelMessages, device, greet, kept, load, lose, ME, mine, moment, openPage, reach, ROOMS, row, rows, server, SERVER, settle, told, until, waiting } from '../../../test/lineFixture';
 
 /** Conversations that are encrypted by now. */
 let sealed: string[] = [];
@@ -13,6 +13,7 @@ const { askingAgain } = await import('../channelStore');
 const { messageDeliveries, PATIENT_RECEIPT_MS } = await import('../messageDelivery');
 const { sendMessage } = await import('../messageStore');
 const { getWabiDB } = await import('./index');
+const { QueueManager } = await import('./queue/manager');
 const { patience, unsentMessages, waitingMessages } = await import('../unsentMessages');
 patience.ask = patience.late = 0;
 
@@ -23,6 +24,9 @@ const texts = (line: Line) => sent(line).map(({ text }) => text);
 const takes = (line: Line, { channelId, clientMessageId } = sent(line)[0], messageId = 'm1') =>
 	line.receive('message-accepted', { channelId, clientMessageId, messageId, timestamp: Date.now() });
 const NOBODY_KNOWS = { deliveryState: 'failed', deliveryOutcome: 'unknown' };
+/** Another tab of the same browser. */
+const otherTab = () => { const tab = new QueueManager(); tab.onChange(() => {}); return tab; };
+const FROM_THERE = { channelId: 'hall', text: 'from there', type: 'text' as const, clientMessageId: 'optimistic:hall:1:there' };
 const CAMPFIRE = { id: 'campfire', type: 'text', name: 'campfire', autoDeleteAfter: 'live' };
 beforeEach(() => { server.run = 'one'; sealed = []; ROOMS.splice(2); });
 
@@ -177,6 +181,70 @@ test('another tab sent it and was closed: once nobody waits for the answer any m
 	takes(line);
 	await settle();
 	expect([rows().map(({ id }) => id), kept.size]).toEqual([['m1'], 0]);
+});
+
+test('another tab has just sent it and waits for the answer: this one leaves it alone for as long as that takes', async () => {
+	await openPage();
+	await otherTab().noteAttempt(FROM_THERE, 'one', true);
+	await until(() => rows().length > 0);
+	expect(rows()).toMatchObject([{ text: 'from there', deliveryState: 'sending' }]);
+	await lose();
+	expect(texts(await back())).toEqual([]);
+	for (const entry of kept.values()) entry.attemptedAt -= PATIENT_RECEIPT_MS;
+	await lose();
+	expect(texts(await back())).toEqual(['from there']);
+});
+
+test('another tab hears that the server has a message: it stands here too then, under the name it has there', async () => {
+	await openPage();
+	const tab = otherTab();
+	await tab.noteAttempt(FROM_THERE, 'one', true);
+	await until(() => rows().length > 0);
+	await tab.settleMessageReceipt('hall', FROM_THERE.clientMessageId, waiting()[0].authority.realm, { status: 'synced', as: { messageId: 'm1', timestamp: 5 } });
+	await until(() => row('m1') !== undefined);
+	await moment();
+	expect(rows()).toMatchObject([{ id: 'm1', text: 'from there', timestamp: 5 }]);
+	expect([row('m1')?.deliveryState, kept.size]).toEqual([undefined, 0]);
+});
+
+test('written in another tab that has no connection: this one has, and sends it, once', async () => {
+	const line = await openPage();
+	await otherTab().enqueue({ scopeId: 'corechat', type: 'send-message', payload: FROM_THERE });
+	await until(() => sent(line).length > 0);
+	await moment();
+	expect(texts(line)).toEqual(['from there']);
+	expect(rows()).toMatchObject([{ text: 'from there', deliveryState: 'sending' }]);
+});
+
+test('what is written before the server has said what it can do comes after what still has to leave there. Other rooms do not wait for that', async () => {
+	for (const withALine of [false, true]) {
+		await openPage();
+		if (!withALine) await lose();
+		await sendMessage('hall', 'first');
+		await settle();
+		await load({ hall: [] });
+		const line = await reach();
+		await sendMessage('hall', 'second');
+		await sendMessage('attic', 'elsewhere');
+		expect(texts(line)).toEqual(['elsewhere']);
+		await greet(line);
+		expect(texts(line)).toEqual(['elsewhere', 'first', 'second']);
+		expect(rows().map(({ text }) => text)).toEqual(['first', 'second']);
+	}
+});
+
+test('it cannot be kept here to come after the others: it leaves at once, better out of turn than not at all', async () => {
+	await openPage();
+	await lose();
+	await sendMessage('hall', 'first');
+	await load({ hall: [] });
+	const line = await reach();
+	device.full = true;
+	expect(await sendMessage('hall', 'second')).toMatchObject({ ok: true });
+	expect([texts(line), told()]).toEqual([['second'], []]);
+	device.full = false;
+	await greet(line);
+	expect(texts(line)).toEqual(['second', 'first']);
 });
 
 test('the server posted two messages under one name: both stand here, and a late answer changes neither', async () => {

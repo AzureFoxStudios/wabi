@@ -1,4 +1,4 @@
-import type { EditPayload, MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from './types';
+import type { EditPayload, MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueueChange, QueuedAction, QueueFilter, StorageReport, Query } from './types';
 import { initScopeRegistry, registerScope, enableScope, disableScope, listScopes } from './scopes/registry';
 import { QueueManager } from './queue/manager';
 import type { MessageSettlement } from '$lib/messageDelivery';
@@ -74,7 +74,9 @@ class WabiDBImpl implements WabiDB {
 	}
 
 	async claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean> { return this.queue.claimMessage(actionId, sentTo, kept); }
+	async claimRepeat(actionId: string): Promise<boolean> { return this.queue.claimRepeat(actionId); }
 	async releaseMessage(actionId: string): Promise<void> { return this.queue.releaseMessage(actionId); }
+	isElsewhere(action: QueuedAction): boolean { return this.queue.isElsewhere(action); }
 	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string): Promise<void> { return this.queue.noteAttempt(payload, sentTo, kept, group); }
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> { return this.queue.noteSentTo(clientMessageId, sentTo); }
 	async signedOut(server: string): Promise<void> { return this.queue.signedOut(server); }
@@ -84,9 +86,9 @@ class WabiDBImpl implements WabiDB {
 		return this.queue.takeMessage(channelId, clientMessageId, options);
 	}
 	async putBack(action: QueuedAction): Promise<void> { return this.queue.putBack(action); }
-	onChange(listener: (here: boolean) => void): () => void { return this.queue.onChange(listener); }
+	onChange(listener: QueueChange): () => void { return this.queue.onChange(listener); }
 
-	async settleMessageReceipt(channelId: string, clientMessageId: string, realm: string | null, result: MessageSettlement): Promise<void> {
+	async settleMessageReceipt(channelId: string, clientMessageId: string, realm: string | null, result: MessageSettlement): Promise<QueuedAction['deliveryOutcome'] | null> {
 		return this.queue.settleMessageReceipt(channelId, clientMessageId, realm, result);
 	}
 

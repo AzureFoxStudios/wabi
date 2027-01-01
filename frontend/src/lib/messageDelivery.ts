@@ -28,7 +28,8 @@ export const mayGoAgain = (socket: object, sent: { attemptedAt?: number; sentTo?
 export type MessageReceiptKey = { channelId: string; clientMessageId: string };
 export type MessageAcceptance = MessageReceiptKey & { messageId: string; timestamp: number };
 export type MessageFailure = MessageReceiptKey & { outcome: 'rejected' | 'unknown'; error: string; reason?: string };
-export type MessageSettlement = { status: 'synced' } | { status: 'failed'; error: string; outcome: 'rejected' | 'unknown'; reason?: string };
+/** `as`: what the message is called on the server, where its answer said so. */
+export type MessageSettlement = { status: 'synced'; as?: { messageId: string; timestamp: number } } | { status: 'failed'; error: string; outcome: 'rejected' | 'unknown'; reason?: string };
 
 type CorrelatedMessage = { id?: string; userId?: string; senderStableId?: string; clientMessageId?: string };
 function sender(message: CorrelatedMessage): string | null {

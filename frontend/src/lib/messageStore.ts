@@ -15,7 +15,7 @@ import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, type MessageReceiptKey } from './messageDelivery';
+import { isOwnMessage, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, type MessageAcceptance, type MessageReceiptKey } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { sendRefusalText } from './limitRefusal';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, knownReadable, prepareIncomingE2eeMessage } from './e2ee';
@@ -24,7 +24,7 @@ import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { isLiveRetention } from '../../../shared/messageRetention.js';
 import { keepsMessages } from './retentionDisplay';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
-import { unsentLast } from './historyWindow';
+import { isStoredRow, unsentLast } from './historyWindow';
 import { showToast } from './toast';
 import { E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
 
@@ -320,7 +320,10 @@ export async function sendMessage(
 	const later = notLater ? null : db;
 	const sock = getSocket();
 	const online = !waits && Boolean(sock && get(connected) && sock.connected !== false);
-	if (!online && !db) return { ok: false, reason: 'no_socket' };
+	/** What was written there before has not left yet. So this one goes after it, through the queue. */
+	const behind = online && later !== null && !byItself && earlierWaits(channelId);
+	// The one it replaces is still here, and waits in its place (unsentMessages.ts).
+	if (!online && (!db || byItself)) return { ok: false, reason: 'no_socket' };
 	if (!online && notLater) {
 		tell(sendRefusalText({ code: notLater }) ?? 'Not sent.');
 		return { ok: false, reason: 'no_socket', told };
@@ -373,7 +376,7 @@ export async function sendMessage(
 	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
 	addOwnRow(channelId, optimisticMessage);
 
-	if (later && !online) {
+	if (later && (!online || behind)) {
 		const server = normalizeServerUrl(getServerUrl());
 		const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 		let sessionCurrent = true;
@@ -394,15 +397,18 @@ export async function sendMessage(
 					if (canUpdate() && get(connected)) return drainOutboundQueue();
 				}).catch(error => console.warn('[queue] Could not dispatch newly queued message', error));
 			}
-			return { ok: true, clientMessageId, queuedOffline: true };
+			return { ok: true, clientMessageId, ...(online ? {} : { queuedOffline: true }) };
 		} catch (error) {
-			// Whoever sent it still has the words and the files: a row here would only repeat them.
 			console.warn('[queue] Could not keep a message for later:', error);
 			if (!canUpdate()) return { ok: false, reason: 'queue_failed' };
-			removeOptimisticMessage(channelId, clientMessageId);
-			const code = error instanceof Error && error.message === MESSAGE_QUEUE_OWNERSHIP_ERROR ? 'needs_account' : 'not_kept';
-			tell(sendRefusalText({ code }) ?? 'Not sent.');
-			return { ok: false, reason: 'queue_failed', told };
+			// With a connection it leaves all the same: better out of turn than not at all.
+			if (!online || getSocket() !== sock || !get(connected)) {
+				// Whoever sent it still has the words and the files: a row here would only repeat them.
+				removeOptimisticMessage(channelId, clientMessageId);
+				const code = error instanceof Error && error.message === MESSAGE_QUEUE_OWNERSHIP_ERROR ? 'needs_account' : 'not_kept';
+				tell(sendRefusalText({ code }) ?? 'Not sent.');
+				return { ok: false, reason: 'queue_failed', told };
+			}
 		} finally { unsubscribe(); }
 	}
 
@@ -419,12 +425,30 @@ export async function sendMessage(
 	return noted && sentTo ? { ok: true, clientMessageId } : { ok: false, reason: 'no_socket' };
 }
 
+/** The server has a message of this person: its row gets the name and the time it has there. */
+export function _accepted({ channelId, clientMessageId, messageId, timestamp }: MessageAcceptance): void {
+	updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isOwnMessage(message, get(currentUser)) &&
+		(!isStoredRow(message) || message.id === messageId),
+		{ id: messageId, timestamp, deliveryState: undefined, deliveryError: undefined, deliveryOutcome: undefined });
+	// Sent a second time, it may have come with the room's messages already: then it stands here twice.
+	// The server's row has its place among the others and everything that happened to it since.
+	channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => {
+		const [first, ...more] = rows.filter((row) => row.id === messageId);
+		if (!more.length) return rows;
+		const kept = [first, ...more].find((row) => row.clientMessageId !== clientMessageId) ?? first;
+		return rows.filter((row) => row === kept || row.id !== messageId).map((row) => (row === kept ? { ...row, clientMessageId } : row));
+	}));
+}
+
 /** On its way, and nobody has answered: whether it arrived is being found out. */
 export const NO_ANSWER_YET = { deliveryState: 'sending', deliveryOutcome: 'unknown', deliveryError: undefined } satisfies Partial<Message>;
 
 /** Finds out what became of a message without an answer. Set by unsentMessages.ts, which imports this module. */
 let lookFor: (message: MessageReceiptKey, sock: object) => void = () => {};
 export function whenUnanswered(look: typeof lookFor): void { lookFor = look; }
+/** Whether something that was written in a room before still has to leave. Set by unsentMessages.ts too. */
+let earlierWaits: (channelId: string) => boolean = () => false;
+export function whenEarlierWaits(ask: typeof earlierWaits): void { earlierWaits = ask; }
 
 /** The server answers in time, or whether the message arrived has to be found out. */
 export function _trackMessageDelivery(sock: object, channelId: string, clientMessageId: string): void {

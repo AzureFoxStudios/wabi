@@ -1,13 +1,15 @@
-import type { EditPayload, MessagePayload, QueuedAction, QueueFilter } from '../types';
+import type { Accepted, EditPayload, MessagePayload, QueueChange, QueuedAction, QueueFilter } from '../types';
 import { QueueDB } from './db';
 import { groupMembership } from '$lib/groupAccess';
 import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR, isWriting } from './groupPolicy';
-import type { MessageSettlement } from '$lib/messageDelivery';
+import { PATIENT_RECEIPT_MS, UNCONFIRMED_MESSAGE, type MessageSettlement } from '$lib/messageDelivery';
 
 const MAX_QUEUE_SIZE = 10000;
 const MAX_FAILED_AGE_MS = 24 * 60 * 60 * 1000;
 
 type NewAction = Omit<QueuedAction, 'id' | 'status' | 'createdAt'>;
+/** What the other tabs hear beside the fact that something changed: it left over the line of this one, or the server has it. */
+type News = { left?: string; accepted?: Accepted } | null;
 
 const isWaiting = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt === undefined;
 
@@ -20,8 +22,10 @@ function nameOf({ type, payload }: NewAction): string | undefined {
 
 export class QueueManager {
 	private db: QueueDB;
-	private listeners = new Set<(here: boolean) => void>();
+	private listeners = new Set<QueueChange>();
 	private otherTabs: BroadcastChannel | null = null;
+	/** What left over the line of another tab. That one waits for the answer. */
+	private elsewhere = new Set<string>();
 	/** Attempts still being written down: their answer can be faster than the disk. */
 	private noting = new Map<string, Promise<void>>();
 	/** What must never be written down, by its key. It goes with this page, and no other tab knows of it. */
@@ -31,20 +35,28 @@ export class QueueManager {
 		this.db = new QueueDB();
 	}
 
-	/** Hear about every change of the queue. `here`: this tab made it. */
-	onChange(listener: (here: boolean) => void): () => void {
+	/** Hear about every change of the queue. `here`: this tab made it. `accepted`: another one heard that the server has a message. */
+	onChange(listener: QueueChange): () => void {
 		if (!this.otherTabs && typeof BroadcastChannel !== 'undefined') {
 			this.otherTabs = new BroadcastChannel('wabi-queue');
-			this.otherTabs.onmessage = () => this.tell(false);
+			this.otherTabs.onmessage = ({ data }: MessageEvent<News>) => {
+				if (data?.left) this.elsewhere.add(data.left);
+				this.tell(false, data?.accepted);
+			};
 			(this.otherTabs as { unref?: () => void }).unref?.();
 		}
 		this.listeners.add(listener);
 		return () => { this.listeners.delete(listener); };
 	}
-	private tell(here: boolean): void { for (const listener of this.listeners) listener(here); }
-	private changed(): void {
+	private tell(here: boolean, accepted?: Accepted): void { for (const listener of this.listeners) listener(here, accepted); }
+	private changed(news: News = null): void {
+		if (news?.left) this.elsewhere.delete(news.left);
 		this.tell(true);
-		this.otherTabs?.postMessage(null);
+		this.otherTabs?.postMessage(news);
+	}
+	/** Another tab sent it and may still hear the answer. After that time nobody does (messageDelivery.ts). */
+	isElsewhere({ id, again, attemptedAt = 0 }: QueuedAction): boolean {
+		return this.elsewhere.has(id) && Date.now() - (again ?? attemptedAt) < PATIENT_RECEIPT_MS;
 	}
 
 	/** `group`: the membership number it was written for, where that was taken down before now. */
@@ -119,7 +131,7 @@ export class QueueManager {
 		const noted = this.put(this._serialize(owned, id));
 		this.noting.set(id, noted);
 		try { await noted; } finally { if (this.noting.get(id) === noted) this.noting.delete(id); }
-		this.changed();
+		this.changed({ left: id });
 	}
 
 	/** An edit, until the server has it. `attempted`: it leaves over a live connection right now. */
@@ -183,14 +195,25 @@ export class QueueManager {
 	async claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean> {
 		const key = await this.keyOf(actionId);
 		const claimed = key !== null && await this.update(key, current => isWaiting(current) ? { ...current, attemptedAt: Date.now(), sentTo, kept } : null);
-		if (claimed) this.changed();
+		if (claimed) this.changed({ left: actionId });
 		return claimed;
 	}
 
-	/** The line was gone between the claim and the sending. Nothing has left this device, so it waits again. */
+	/** It goes once more. Not when the server refused it meanwhile, or has it, as another tab heard. */
+	async claimRepeat(actionId: string): Promise<boolean> {
+		const key = await this.keyOf(actionId);
+		const claimed = key !== null && await this.update(key, current => current.status === 'pending' && current.sentTo ? { ...current, again: Date.now() } : null);
+		if (claimed) this.changed({ left: actionId });
+		return claimed;
+	}
+
+	/** The line was gone between the claim and the sending, or the server refused it for something that is put right by now. Nothing of it is there, so it waits again. */
 	async releaseMessage(actionId: string): Promise<void> {
 		const key = await this.keyOf(actionId);
-		if (key && await this.update(key, current => current.status === 'pending' ? { ...current, attemptedAt: undefined, sentTo: undefined, kept: undefined } : null)) this.changed();
+		if (key && await this.update(key, current => current.status !== 'pending' && current.deliveryOutcome !== 'rejected' ? null : {
+			...current, status: 'pending', attemptedAt: undefined, sentTo: undefined, kept: undefined, again: undefined,
+			error: undefined, reason: undefined, deliveryOutcome: undefined, retryable: undefined
+		})) this.changed();
 	}
 
 	/** Its writer takes it back. `onlyWaiting`: not when it may be on its way already. */
@@ -232,10 +255,11 @@ export class QueueManager {
 		for (const item of await this.listQueue({ status: 'synced' })) await this.db.delete(`${item.scopeId}:${item.id}`);
 	}
 
-	async settleMessageReceipt(channelId: string, clientMessageId: string, realm: string | null, result: MessageSettlement): Promise<void> {
+	/** What became of a message that was sent. Returns how it stands here now; null when nothing of it is here. */
+	async settleMessageReceipt(channelId: string, clientMessageId: string, realm: string | null, result: MessageSettlement): Promise<QueuedAction['deliveryOutcome'] | null> {
 		// A bare client ID must not settle another account/channel's queue, or an
 		// offline intent which has never been submitted. Capture realm at receipt.
-		if (!realm) return;
+		if (!realm) return null;
 		const matches = (item: QueuedAction) => {
 			const payload = item.payload as { channelId?: string; clientMessageId?: string } | null;
 			return (item.type === 'send-message' || item.type === 'message') && item.authority?.realm === realm &&
@@ -243,19 +267,29 @@ export class QueueManager {
 		};
 		await this.noting.get(clientMessageId)?.catch(() => {});
 		let settled = false;
+		let stands = null as QueuedAction['deliveryOutcome'] | null;
 		for (const item of await this.listQueue()) {
 			if (!matches(item)) continue;
 			const key = `${item.scopeId}:${item.id}`;
 			// The server has it. Gone from here, no later word about it can bring it back.
-			if (result.status === 'synced') settled = Boolean(await this.take(key, matches)) || settled;
-			else settled = await this.update(key, current => {
+			if (result.status === 'synced') { settled = Boolean(await this.take(key, matches)) || settled; continue; }
+			settled = await this.update(key, current => {
 				if (!matches(current) || current.status === 'synced') return null;
-				// A late timeout must not replace a correlated rejection.
-				if (current.status !== 'pending' && !(current.deliveryOutcome === 'unknown' && result.outcome === 'rejected')) return null;
-				return { ...current, status: 'failed', error: result.error, reason: result.reason, deliveryOutcome: result.outcome, retryable: false };
+				const next = this.refused(current, result);
+				stands = (next ?? current).deliveryOutcome ?? 'rejected';
+				return next;
 			}) || settled;
 		}
-		if (settled) this.changed();
+		if (settled) this.changed(result.status === 'synced' && result.as ? { accepted: { realm, channelId, clientMessageId, ...result.as } } : null);
+		return stands;
+	}
+	/** Null when that says nothing new. A refusal is stronger than doubt, never the other way round. */
+	private refused(current: QueuedAction, { outcome, error, reason }: Extract<MessageSettlement, { status: 'failed' }>): QueuedAction | null {
+		// It went once more from another tab: that one may be there, whatever the server says about the first.
+		if (outcome === 'rejected' && current.again !== undefined) { outcome = 'unknown'; error = UNCONFIRMED_MESSAGE; reason = 'unconfirmed'; }
+		const news = current.status === 'pending' || (outcome === 'rejected' && (current.deliveryOutcome === 'unknown' ||
+			(current.deliveryOutcome === 'rejected' && current.reason !== reason)));
+		return news ? { ...current, status: 'failed', error, reason, deliveryOutcome: outcome, retryable: false } : null;
 	}
 
 	async retryFailed(): Promise<void> {
