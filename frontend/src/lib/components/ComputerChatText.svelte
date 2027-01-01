@@ -83,7 +83,7 @@
 		</div>
 		{#if chat}
 			<div class="about">
-				<span class="doing">{$_(`computer_chats.doing_${chat.doing}`)} · {chat.project}{chat.machine ? ` · ${$_('computer_chats.on_machine', { values: { name: chat.machine } })}` : ''} · {chat.model}</span>
+				<span class="doing">{$_(`computer_chats.doing_${text?.growing?.doing ? 'working' : chat.doing}`)} · {chat.project}{chat.machine ? ` · ${$_('computer_chats.on_machine', { values: { name: chat.machine } })}` : ''} · {chat.model}</span>
 				<a class="w-btn w-btn--sm" href={chat.link} target="_blank" rel="noopener noreferrer">{$_('computer_chats.open_t3')}<Icon name="externalLink" size={14} /></a>
 			</div>
 		{/if}

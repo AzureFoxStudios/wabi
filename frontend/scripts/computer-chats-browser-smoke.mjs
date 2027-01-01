@@ -134,9 +134,9 @@ try {
 	words.board[42].text = 'Half a sentence.\n\nAnd the next one.';
 	await grows.getByText('And the next one.').waitFor();
 	assert.equal(await grows.locator('.words').innerText(), 'Half a sentence.\n\nAnd the next one.');
-	const only = () => pieces.some(({ from, text }) => from === 11 && text === 'ence.\n\nAnd the next one.');
-	for (let n = 0; n < 50 && !only(); n++) await page.waitForTimeout(100);
-	assert.ok(only(), JSON.stringify(pieces));
+	const justIt = () => pieces.some(({ from, text }) => from === 11 && text === 'ence.\n\nAnd the next one.');
+	for (let n = 0; n < 50 && !justIt(); n++) await page.waitForTimeout(100);
+	assert.ok(justIt(), JSON.stringify(pieces));
 	assert.equal(await text(page).locator('article[data-who="other"]').count(), 1);
 	const scroll = text(page).locator('.scroll');
 	const fromEnd = () => scroll.evaluate((node) => Math.round(node.scrollHeight - node.scrollTop - node.clientHeight));
@@ -280,9 +280,10 @@ try {
 	}
 	await app.setLanguage(phone, 'en');
 	await app.picture(phone, '3-phone-list');
-	words.water.push({ position: words.water.length + 1, type: 'assistant_message', status: 'running', runId: 'now', text: 'The weeks after that, as far as people answered:\n\n- Mia and Ben: the second and the third\n- Tom: the fourth, when somebody lends him a can' });
+	words.water.push({ position: words.water.length + 1, type: 'assistant_message', status: 'running', runId: 'now', text: 'The weeks after that, as far as people answered:\n\n- Ben: the second and the third\n- Milo: the fourth, when somebody lends him a can' });
 	await list(phone).locator('[data-chat="here|water"]').click();
-	await text(phone).locator('article[data-growing]').getByText('Mia and Ben').waitFor();
+	await text(phone).locator('article[data-growing]').getByText('the second and the third').waitFor();
+	assert.match(await text(phone).innerText(), /Working/, 'the list says it a little later, the head does not wait for it');
 	await text(phone).locator('.now').waitFor();
 	await app.picture(phone, '6-phone-grows');
 	await phone.goBack();
