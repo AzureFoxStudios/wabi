@@ -3,11 +3,13 @@
 //
 // - whiteboard:join      → load doc, enforce policy, join room wb:<boardId>
 // - whiteboard:leave      → leave room
-// - whiteboard:snapshot   → size + version check, persist, fan out, ack
+// - whiteboard:snapshot   → the whole board: size + version check, persist, fan out, ack
+// - whiteboard:save       → only what changed: put into the stored board, persist, fan out, ack
 // - whiteboard:patch      → size + op check, fan out (except sender), ack
 // - whiteboard:cursor     → ephemeral fan out (except sender)
 
 use crate::api::whiteboard::{WHITEBOARD_MAX_DOCUMENT_BYTES, WHITEBOARD_MAX_LIVE_PAYLOAD_BYTES};
+use crate::api::whiteboard_change;
 use std::sync::{Mutex, OnceLock};
 
 // ---------------------------------------------------------------------------
@@ -35,6 +37,7 @@ pub(crate) fn whiteboard_versions() -> &'static Mutex<HashMap<String, u64>> {
 /// forever (the map is insert-only otherwise).
 pub(crate) fn remove_board_version(board_id: &str) {
     whiteboard_versions().lock().unwrap().remove(board_id);
+    whiteboard_change::touched().forget(board_id);
 }
 
 /// Resolve the current version for a board: in-memory map first, then the
@@ -173,6 +176,116 @@ fn doc_version(doc: &Value) -> u64 {
     doc.get("version").and_then(|v| v.as_u64()).unwrap_or(0)
 }
 
+/// The board as it is handed out, and its version. A change is measured against exactly this.
+/// The caller holds the board's gate.
+async fn board_as_given(state: &SioState, board_id: &str) -> crate::error::Result<(Value, u64)> {
+    let stored = match state.app.wdb.get_whiteboard_doc(board_id).await? {
+        Some(raw) => serde_json::from_str::<Value>(&raw).ok(),
+        None => None,
+    };
+    let document = stored.unwrap_or_else(|| default_document(board_id));
+    let version = doc_version(&document);
+    let document = crate::api::whiteboard_policy::without_foreign_files(whiteboard_change::with_names(normalize_document(document, board_id)));
+    Ok((crate::api::whiteboard_policy::without_private_rule(&state.app, board_id, document).await, version))
+}
+
+/// The boards whose saves this connection takes as only what changed. The room `wb:<board>` alone says
+/// who may still hear of a board; this only says in which form.
+#[derive(Clone, Default)]
+struct TakesChanges(std::sync::Arc<Mutex<HashSet<String>>>);
+
+fn takes_changes(socket: &SocketRef, board_id: &str) -> bool {
+    socket.extensions.get::<TakesChanges>().is_some_and(|boards| boards.0.lock().unwrap().contains(board_id))
+}
+
+fn set_takes_changes(socket: &SocketRef, board_id: &str, takes: bool) {
+    let boards = match socket.extensions.get::<TakesChanges>() {
+        Some(boards) => boards,
+        None if !takes => return,
+        None => {
+            let boards = TakesChanges::default();
+            socket.extensions.insert(boards.clone());
+            boards
+        }
+    };
+    let mut boards = boards.0.lock().unwrap();
+    if takes { boards.insert(board_id.to_owned()); } else { boards.remove(board_id); }
+}
+
+/// May this person save or draw here now? Holds what has to stay as it is until the save is done or
+/// the change is passed on. None: `refuse` was told why not.
+struct Admitted<'a> {
+    identity: SocketIdentity,
+    _encryption_policy: Option<tokio::sync::RwLockReadGuard<'a, ()>>,
+    _board: tokio::sync::MutexGuard<'a, ()>,
+}
+
+async fn admit_drawing<'a>(
+    socket: &SocketRef,
+    state: &'a SioState,
+    board_id: &str,
+    refuse: &(dyn Fn(&str, &str) + Send + Sync),
+) -> Option<Admitted<'a>> {
+    let identity = resolve_identity(socket, state).await?;
+    let user_id = identity.user_id;
+    if user_id <= 0 {
+        refuse("UNAUTHORIZED", "Authentication required");
+        return None;
+    }
+    // Refuse a non-member before it can wait on the channel's publication
+    // gate; the check under the gate stays as the recheck.
+    if !can_open_board(state, user_id, board_id).await {
+        refuse("UNAUTHORIZED", "No channel membership");
+        return None;
+    }
+    let channel = match crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(board_id)).await {
+        Ok(channel) => channel,
+        Err(error) => {
+            let (code, message) = match error {
+                crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Read and acknowledge") =>
+                    ("RULES_REQUIRED", "Read and acknowledge this server's rules before editing"),
+                crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Only moderators and above") =>
+                    ("ANNOUNCEMENT_STAFF_ONLY", "Only moderators and above can draw in announcement channels"),
+                crate::error::AppError::Restricted { .. } =>
+                    ("RESTRICTED", "You can watch this board but cannot draw here right now"),
+                _ => ("ACCESS_DENIED", "This board is unavailable to your account"),
+            };
+            refuse(code, message);
+            return None;
+        }
+    };
+    // The encryption-policy lock, then the board gate: the order of a message
+    // send. The other way round, a save and a send in one DM waited for each
+    // other for ever, and every other message on the server with them.
+    // Held through persistence (a save) or the relay (patch).
+    let encryption_policy =
+        match crate::api::e2ee::admit_readable_text(&state.app, &channel, user_id, "Whiteboards").await {
+            Ok(guard) => guard,
+            Err(error) => {
+                refuse("ENCRYPTED_CONVERSATION", &error.to_string());
+                return None;
+            }
+        };
+    let board = crate::api::whiteboard_policy::write_gate(&state.app, board_id).lock().await;
+    // What was true before the wait is asked again.
+    if !can_open_board(state, user_id, board_id).await
+        || crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(board_id)).await.is_err()
+    {
+        refuse("UNAUTHORIZED", "No channel membership");
+        return None;
+    }
+    Some(Admitted { identity, _encryption_policy: encryption_policy, _board: board })
+}
+
+/// The server's own limits: a full disk, and how much one person may write in an hour.
+/// Otherwise the code and the words for who wanted to save.
+async fn room_for_save(state: &SioState, user_id: i64, board_id: &str, bytes: usize) -> Result<(), (&'static str, &'static str)> {
+    crate::api::whiteboard_policy::admit_save(&state.app, user_id, board_id, bytes).await.map_err(|error| match error {
+        crate::error::AppError::TooMuch { code, message, .. } => (code, message),
+        _ => ("PERSIST_ERROR", "The board could not be saved"),
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -211,23 +324,14 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
 
     // Join must not restore a stale version-map entry across a completed save.
     // Load the persisted document, or fall back to a fresh default.
-    let (document, version) = match state.app.wdb.get_whiteboard_doc(&board_id).await {
-        Ok(Some(raw)) => match serde_json::from_str::<Value>(&raw) {
-            Ok(doc) => {
-                let v = doc_version(&doc);
-                (doc, v)
-            }
-            Err(_) => (default_document(&board_id), 0),
-        },
-        Ok(None) => (default_document(&board_id), 0),
+    let (document, version) = match board_as_given(&state, &board_id).await {
+        Ok(board) => board,
         Err(e) => {
             warn!("[whiteboard] load failed for {}: {}", board_id, e);
             whiteboard_board_error(&socket, &board_id, "NOT_FOUND", "Failed to load board document");
             return;
         }
     };
-    let document = crate::api::whiteboard_policy::without_foreign_files(normalize_document(document, &board_id));
-    let document = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
 
     // Policy enforcement.
     let access = document
@@ -257,6 +361,8 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         && crate::api::whiteboard_policy::can_draw(&state.app, user_id, &document).await;
 
     let room = format!("wb:{}", board_id);
+    let changes = data.get("changes") == Some(&json!(true));
+    set_takes_changes(&socket, &board_id, changes);
     let _ = socket.join(room);
     whiteboard_versions()
         .lock()
@@ -269,7 +375,8 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         "document": document,
         // `flowRuns`: this server passes on who plays a flow map. An app that does not find it
         // here must not send one, because an unknown change is refused like a forbidden one.
-        "capability": { "read": true, "write": write, "flowRuns": true },
+        // `changes`: it takes `whiteboard:save`, and tells this app of others' saves as `whiteboard:saved`.
+        "capability": { "read": true, "write": write, "flowRuns": true, "changes": changes, "maxBytes": WHITEBOARD_MAX_DOCUMENT_BYTES },
     }));
 }
 
@@ -280,6 +387,7 @@ async fn on_whiteboard_leave(socket: SocketRef, data: Value, _state: SioState) {
     };
     let room = format!("wb:{}", board_id);
     let _ = socket.leave(room);
+    set_takes_changes(&socket, &board_id, false);
     let _ = socket.emit("whiteboard:left", &json!({ "boardId": board_id }));
 }
 
@@ -303,56 +411,9 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
         return;
     }
 
-    // Auth + membership.
-    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
-    let user_id = identity.user_id;
-    if user_id <= 0 {
-        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "Authentication required");
-        return;
-    }
-    // Refuse a non-member before it can wait on the channel's publication
-    // gate; the check under the gate stays as the recheck.
-    if !can_open_board(&state, user_id, &board_id).await {
-        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
-        return;
-    }
-    let channel = match crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await {
-        Ok(channel) => channel,
-        Err(error) => {
-            let (code, message) = match error {
-                crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Read and acknowledge") =>
-                    ("RULES_REQUIRED", "Read and acknowledge this server's rules before editing"),
-                crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Only moderators and above") =>
-                    ("ANNOUNCEMENT_STAFF_ONLY", "Only moderators and above can draw in announcement channels"),
-                crate::error::AppError::Restricted { .. } =>
-                    ("RESTRICTED", "You can watch this board but cannot draw here right now"),
-                _ => ("ACCESS_DENIED", "This board is unavailable to your account"),
-            };
-            whiteboard_board_error(&socket, &board_id, code, message);
-            return;
-        }
-    };
-    // The encryption-policy lock, then the board gate: the order of a message
-    // send. The other way round, a save and a send in one DM waited for each
-    // other for ever, and every other message on the server with them.
-    // Held through persistence (snapshot) or the relay (patch).
-    let _encryption_policy =
-        match crate::api::e2ee::admit_readable_text(&state.app, &channel, user_id, "Whiteboards").await {
-            Ok(guard) => guard,
-            Err(error) => {
-                whiteboard_board_error(&socket, &board_id, "ENCRYPTED_CONVERSATION", &error.to_string());
-                return;
-            }
-        };
-    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
-    // What was true before the wait is asked again.
-    if !can_open_board(&state, user_id, &board_id).await
-        || crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await.is_err()
-    {
-        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
-        return;
-    }
-
+    let refuse = |code: &str, message: &str| whiteboard_board_error(&socket, &board_id, code, message);
+    let Some(admitted) = admit_drawing(&socket, &state, &board_id, &refuse).await else { return };
+    let user_id = admitted.identity.user_id;
     if let Err(error) = crate::api::whiteboard_policy::require_write(&state.app, user_id, &board_id, Some(&document)).await {
         whiteboard_board_error(&socket, &board_id, "READ_ONLY", &error.to_string());
         return;
@@ -373,16 +434,17 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
 
     // Bump, persist, update map, fan out to the room except sender, ack sender.
     let new_version = client_version + 1;
-    let document = crate::api::whiteboard_policy::without_foreign_files(document);
+    let document = crate::api::whiteboard_policy::without_foreign_files(whiteboard_change::with_names(document));
     let mut doc = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
     doc["version"] = json!(new_version);
 
     let serialized = serde_json::to_string(&doc).unwrap_or_default();
-    if let Err(error) = crate::api::whiteboard_policy::admit_save(&state.app, user_id, &board_id, serialized.len()).await {
-        let (code, message) = match error {
-            crate::error::AppError::TooMuch { code, message, .. } => (code, message),
-            _ => ("PERSIST_ERROR", "The board could not be saved"),
-        };
+    // The names it got make it longer.
+    if serialized.len() > WHITEBOARD_MAX_DOCUMENT_BYTES {
+        whiteboard_board_error(&socket, &board_id, "PAYLOAD_TOO_LARGE", "Board document exceeds 2MB limit");
+        return;
+    }
+    if let Err((code, message)) = room_for_save(&state, user_id, &board_id, serialized.len()).await {
         whiteboard_board_error(&socket, &board_id, code, message);
         return;
     }
@@ -414,6 +476,87 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
     }
 }
 
+/// Saves only what changed: `{ boardId, saveId, base, change }`. `base` is the version the change was measured
+/// against. When others saved other things since, it goes in; when they touched the same thing, nothing of it does,
+/// and the app puts its change on top of theirs. Every answer names `saveId`.
+async fn on_whiteboard_save(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
+    let Some(board_id) = data.get("boardId").and_then(Value::as_str).map(|id| id.trim().to_string()).filter(|id| !id.is_empty()) else { return };
+    let save_id = data.get("saveId").and_then(Value::as_str).filter(|id| id.len() <= 200).unwrap_or_default().to_string();
+    let refuse = |code: &str, message: &str| {
+        let _ = socket.emit("whiteboard:error", &json!({
+            "boardId": board_id, "saveId": save_id, "code": code, "message": message, "maxBytes": WHITEBOARD_MAX_DOCUMENT_BYTES,
+        }));
+    };
+    let (Some(base), Some(change)) = (data.get("base").and_then(Value::as_u64), data.get("change").filter(|change| whiteboard_change::is_change(change))) else {
+        return refuse("INVALID_CHANGE", "This change of a board cannot be read");
+    };
+    if serde_json::to_vec(change).map_or(usize::MAX, |raw| raw.len()) > WHITEBOARD_MAX_DOCUMENT_BYTES {
+        return refuse("PAYLOAD_TOO_LARGE", "Board document exceeds 2MB limit");
+    }
+    let Some(admitted) = admit_drawing(&socket, &state, &board_id, &refuse).await else { return };
+    let user_id = admitted.identity.user_id;
+
+    let board = match board_as_given(&state, &board_id).await {
+        Ok((board, _)) => board,
+        Err(e) => {
+            warn!("[whiteboard] load failed for {}: {}", board_id, e);
+            return refuse("NOT_FOUND", "Failed to load board document");
+        }
+    };
+    let current = current_version(&state, &board_id).await;
+    let clean = crate::api::whiteboard_policy::without_foreign_files(change.clone());
+    let differs = clean != *change;
+    let next = whiteboard_change::apply(board.clone(), &clean);
+    // Without a board to look at, what would be refused anyway is refused for that reason first.
+    if let Err(error) = crate::api::whiteboard_policy::require_write(&state.app, user_id, &board_id, Some(next.as_ref().unwrap_or(&board))).await {
+        return refuse("READ_ONLY", &error.to_string());
+    }
+    let keys = whiteboard_change::keys(&clean);
+    let conflict = || refuse("VERSION_CONFLICT", &format!("Version mismatch: client {base}, server {current}"));
+    let Some(since) = whiteboard_change::touched().since(&board_id, base, current) else { return conflict() };
+    let Some(mut next) = next else { return conflict() };
+    let both: HashSet<String> = keys.intersection(&since).cloned().collect();
+    if whiteboard_change::differ(&both, &board, &next) {
+        return conflict();
+    }
+
+    let version = current + 1;
+    next["version"] = json!(version);
+    let serialized = serde_json::to_string(&next).unwrap_or_default();
+    if serialized.len() > WHITEBOARD_MAX_DOCUMENT_BYTES {
+        return refuse("PAYLOAD_TOO_LARGE", "Board document exceeds 2MB limit");
+    }
+    if let Err((code, message)) = room_for_save(&state, user_id, &board_id, serialized.len()).await {
+        return refuse(code, message);
+    }
+    if let Err(e) = state.app.wdb.put_whiteboard_doc(&board_id, &serialized).await {
+        warn!("[whiteboard] save failed for {}: {}", board_id, e);
+        return refuse("NOT_FOUND", "Failed to persist board document");
+    }
+    whiteboard_versions().lock().unwrap().insert(board_id.clone(), version);
+    whiteboard_change::touched().note(&board_id, version, keys);
+
+    // Apps that know it hear only the change, older ones the whole board.
+    let room = format!("wb:{}", board_id);
+    let mut told = vec![socket.id.to_string()];
+    let mut older = false;
+    for other in io.to(room.clone()).except(socket.id.clone()).sockets() {
+        if !takes_changes(&other, &board_id) {
+            older = true;
+            continue;
+        }
+        let _ = other.emit("whiteboard:saved", &json!({ "boardId": board_id, "version": version, "change": clean }));
+        told.push(other.id.to_string());
+    }
+    if older {
+        let _ = io.to(room).except(told).emit("whiteboard:snapshot", &json!({ "boardId": board_id, "document": next })).await;
+    }
+    let mut answer = json!({ "boardId": board_id, "patchId": null, "saveId": save_id, "version": version });
+    // What was kept is not quite what was sent. The app asks for the board then.
+    if differs { answer["differs"] = json!(true); }
+    let _ = socket.emit("whiteboard:ack", &answer);
+}
+
 async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let board_id = match data.get("boardId").and_then(|v| v.as_str()) {
         Some(id) => id.trim().to_string(),
@@ -431,56 +574,9 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
         return;
     }
 
-    // Auth + membership.
-    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
-    let user_id = identity.user_id;
-    if user_id <= 0 {
-        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "Authentication required");
-        return;
-    }
-    // Refuse a non-member before it can wait on the channel's publication
-    // gate; the check under the gate stays as the recheck.
-    if !can_open_board(&state, user_id, &board_id).await {
-        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
-        return;
-    }
-    let channel = match crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await {
-        Ok(channel) => channel,
-        Err(error) => {
-            let (code, message) = match error {
-                crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Read and acknowledge") =>
-                    ("RULES_REQUIRED", "Read and acknowledge this server's rules before editing"),
-                crate::error::AppError::Forbidden(ref reason) if reason.starts_with("Only moderators and above") =>
-                    ("ANNOUNCEMENT_STAFF_ONLY", "Only moderators and above can draw in announcement channels"),
-                crate::error::AppError::Restricted { .. } =>
-                    ("RESTRICTED", "You can watch this board but cannot draw here right now"),
-                _ => ("ACCESS_DENIED", "This board is unavailable to your account"),
-            };
-            whiteboard_board_error(&socket, &board_id, code, message);
-            return;
-        }
-    };
-    // The encryption-policy lock, then the board gate: the order of a message
-    // send. The other way round, a save and a send in one DM waited for each
-    // other for ever, and every other message on the server with them.
-    // Held through persistence (snapshot) or the relay (patch).
-    let _encryption_policy =
-        match crate::api::e2ee::admit_readable_text(&state.app, &channel, user_id, "Whiteboards").await {
-            Ok(guard) => guard,
-            Err(error) => {
-                whiteboard_board_error(&socket, &board_id, "ENCRYPTED_CONVERSATION", &error.to_string());
-                return;
-            }
-        };
-    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
-    // What was true before the wait is asked again.
-    if !can_open_board(&state, user_id, &board_id).await
-        || crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await.is_err()
-    {
-        whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
-        return;
-    }
-
+    let refuse = |code: &str, message: &str| whiteboard_board_error(&socket, &board_id, code, message);
+    let Some(admitted) = admit_drawing(&socket, &state, &board_id, &refuse).await else { return };
+    let user_id = admitted.identity.user_id;
     if let Err(error) = crate::api::whiteboard_policy::require_write(&state.app, user_id, &board_id, None).await {
         whiteboard_board_error(&socket, &board_id, "READ_ONLY", &error.to_string());
         return;
@@ -499,7 +595,7 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
     if patch.get("op").and_then(Value::as_str) == Some("flow:run") {
         let username = match state.connected_users.read().await.get(&socket.id.to_string()) {
             Some(user) => user.username.clone(),
-            None => identity.username.clone(),
+            None => admitted.identity.username.clone(),
         };
         if let Some(fields) = patch.as_object_mut() {
             fields.insert("by".into(), json!(username));

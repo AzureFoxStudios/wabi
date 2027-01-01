@@ -96,6 +96,7 @@ export {
 	renameSavedServerFolder,
 	reorderSavedServerRailItem,
 	refreshSavedServer,
+	staysOn,
 	switchToSavedServer,
 	switchToSavedServerChannel,
 	openUnsavedServer,

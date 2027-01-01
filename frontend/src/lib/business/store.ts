@@ -12,8 +12,9 @@ import type {
 	Tag,
 	GraphEdge
 } from './types';
-import { generateId } from './utils';
+import { changeOne, generateId } from './utils';
 import { occurrencesForRange } from './calendarOccurrences';
+import { knownProject } from './projectStore';
 import { addResource, addGraphEdge } from './resourceStore';
 import {
 	DEFAULT_KANBAN_COLUMNS,
@@ -54,7 +55,7 @@ export {
 } from './resourceStore';
 
 export { addSprint, updateSprint, deleteSprint } from './sprintStore';
-export { addProject, updateProject, deleteProject, getSubProjects } from './projectStore';
+export { addProject, updateProject, bringBackProject, deleteProject, getSubProjects } from './projectStore';
 
 export { generateId } from './utils';
 
@@ -198,6 +199,7 @@ function initializeSampleData() {
 export function addTodo(todo: Omit<Todo, 'id' | 'createdAt' | 'updatedAt'>): Todo {
 	const newTodo: Todo = {
 		...todo,
+		projectId: knownProject(todo.projectId),
 		id: generateId(),
 		createdAt: Date.now(),
 		updatedAt: Date.now()
@@ -206,14 +208,12 @@ export function addTodo(todo: Omit<Todo, 'id' | 'createdAt' | 'updatedAt'>): Tod
 	return newTodo;
 }
 
-export function updateTodo(id: string, updates: Partial<Todo>): void {
-	todos.update(t =>
-		t.map(todo =>
-			todo.id === id
-				? { ...todo, ...updates, updatedAt: Date.now() }
-				: todo
-		)
-	);
+export function updateTodo(id: string, updates: Partial<Todo>, opened?: Todo): void {
+	if (opened) {
+		opened = { ...opened, projectId: knownProject(opened.projectId) };
+		if ('projectId' in updates) updates = { ...updates, projectId: knownProject(updates.projectId) };
+	}
+	todos.update(t => changeOne(t, id, { ...updates, updatedAt: Date.now() }, opened));
 }
 
 export function deleteTodo(id: string): void {
@@ -234,12 +234,8 @@ export function addCalendarEvent(event: Omit<CalendarEvent, 'id'>): CalendarEven
 	return newEvent;
 }
 
-export function updateCalendarEvent(id: string, updates: Partial<CalendarEvent>): void {
-	calendarEvents.update(e =>
-		e.map(event =>
-			event.id === id ? { ...event, ...updates } : event
-		)
-	);
+export function updateCalendarEvent(id: string, updates: Partial<CalendarEvent>, opened?: CalendarEvent): void {
+	calendarEvents.update(e => changeOne(e, id, updates, opened));
 }
 
 export function deleteCalendarEvent(id: string): void {

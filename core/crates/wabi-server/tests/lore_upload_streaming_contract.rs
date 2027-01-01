@@ -122,6 +122,7 @@ struct Fixture {
     asset_channel: i64,
     member_token: String,
     outsider_token: String,
+    owner_token: String,
     /// Member of the Recordings channel with no Lore capability (Member role).
     viewer_token: String,
 }
@@ -252,6 +253,7 @@ async fn fixture_with_max_body(max_body_size: Option<usize>) -> Fixture {
     Fixture {
         member_token: jwt(&state, artist, "artist"),
         outsider_token: jwt(&state, outsider, "outsider"),
+        owner_token: jwt(&state, owner, "owner"),
         viewer_token: jwt(&state, viewer, "viewer"),
         _dir: dir,
         state,
@@ -612,6 +614,62 @@ async fn view_only_member_recording_upload_is_403_before_any_body_byte_is_read()
         !calls.contains("stage") && !calls.contains("commit"),
         "refused uploads must not stage or commit: {calls}"
     );
+}
+
+/// The page names the room and who can open it before it offers to send a recording there. Only
+/// somebody whose recording would be taken gets that answer.
+#[tokio::test]
+async fn the_recordings_room_is_named_only_to_somebody_who_may_send_there() {
+    let _serial = SERIAL.lock().await;
+    private_tmpdir();
+    let f = fixture().await;
+    let ask = |token: &str| upload_request(Method::GET, "/addons/lore/recordings", token, Body::empty());
+
+    let (status, room) = send(&f.app, ask(&f.member_token)).await;
+    assert_eq!(status, StatusCode::OK, "{room}");
+    assert_eq!((&room["name"], &room["minRole"], &room["roles"]), (&json!("Recordings"), &Value::Null, &json!([])));
+    assert!(room["channelId"].as_str().is_some_and(|id| id.starts_with("ch_")), "{room}");
+    for token in [&f.outsider_token, &f.viewer_token] {
+        let (status, refused) = send(&f.app, ask(token)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+        assert!(refused.get("channelId").is_none() && refused.get("roles").is_none(), "{refused}");
+    }
+
+    // The recording goes where the button said, or nowhere.
+    let put = |name: &str, seen: &Value, pulled: &Arc<AtomicUsize>| upload_request(Method::POST,
+        &format!("/addons/lore/recordings?filename={name}&asSeen={}", seen["asSeen"].as_str().unwrap()),
+        &f.member_token, counted_body(b"call".to_vec(), pulled.clone(), false));
+    let pulled = Arc::new(AtomicUsize::new(0));
+    let gate = Request::put(format!("/server-center/channel-gates/{}", room["channelId"].as_str().unwrap()))
+        .header("authorization", format!("Bearer {}", f.owner_token)).header("content-type", "application/json")
+        .body(Body::from(json!({"minRole": "member"}).to_string())).unwrap();
+    assert_eq!(send(&f.app, gate).await.0, StatusCode::OK);
+    let (status, refused) = send(&f.app, put("late.webm", &room, &pulled)).await;
+    assert_eq!((status, pulled.load(Ordering::SeqCst)), (StatusCode::CONFLICT, 0), "{refused}");
+    assert!(!f.recordings_tree.join("recordings/late.webm").exists());
+    let (_, now) = send(&f.app, ask(&f.member_token)).await;
+    assert_eq!(now["minRole"], "member", "{now}");
+    let (status, taken) = send(&f.app, put("now.webm", &now, &pulled)).await;
+    assert_eq!(status, StatusCode::OK, "{taken}");
+    assert!(f.recordings_tree.join("recordings/now.webm").exists());
+
+    // Hidden roles have no name on the button, but one is not the other.
+    let staff = |method: Method, path: &str, body: Value| Request::builder().method(method).uri(format!("/server-center{path}"))
+        .header("authorization", format!("Bearer {}", f.owner_token)).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+    let secret = |id: &str| json!({"id": id, "name": id, "selfAssignable": false, "hidden": true});
+    let (status, listed) = send(&f.app, staff(Method::GET, "/community-roles", Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let (status, saved) = send(&f.app, staff(Method::PUT, "/community-roles", json!({"expectedRevision": listed["revision"], "roles": [secret("community-moon"), secret("community-sun")]}))).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let mut shown = Vec::new();
+    for role in ["community-moon", "community-sun"] {
+        let (status, gated) = send(&f.app, staff(Method::PUT, &format!("/channel-gates/{}", now["channelId"].as_str().unwrap()), json!({"minRole": null, "roleIds": [role]}))).await;
+        assert_eq!(status, StatusCode::OK, "{gated}");
+        let (status, room) = send(&f.app, ask(&f.owner_token)).await;
+        assert_eq!((status, &room["roles"]), (StatusCode::OK, &json!([null])), "{room}");
+        shown.push(room["asSeen"].clone());
+    }
+    assert_ne!(shown[0], shown[1]);
 }
 
 /// The filename is a single path component: separators are refused with 400

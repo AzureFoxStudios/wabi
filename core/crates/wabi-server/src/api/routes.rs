@@ -28,6 +28,7 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .nest("/invites", super::invites::routes(state.clone()))
         // Bot account routes (owner-only token lifecycle)
         .nest("/bot", bots::routes(state.clone()))
+        .nest("/my-computer", super::my_computer::routes())
         .nest("/ai-connections", super::ai_connect::routes(state.clone()))
         .nest("/games", super::games::routes(state.clone()))
         // User routes

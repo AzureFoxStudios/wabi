@@ -126,4 +126,4 @@ If the Authority dies, the community is down until it is back or a backup is res
 - `core/crates/wabi-server/src/nodes/` — core helper-node identity/health/capabilities
 - `frontend/src/lib/relaySelector.ts` — measured relay preference
 - `frontend/src/lib/turnConfig.ts` — selected TURN relay credential path
-- `docs/research/futuresight-multi-anchor-helper-nodes.md` — broader helper/anchor direction
+- `docs/research/futuresight-multi-anchor-helper-nodes.md` (in the branch `docs-archive`) — broader helper/anchor direction

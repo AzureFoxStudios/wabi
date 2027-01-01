@@ -1,3 +1,4 @@
+import { Told } from './said';
 /** Lightweight audience primitives. No authoring library or workbook reference is permitted here. */
 export type SceneKind = 'text' | 'image' | 'rect' | 'ellipse' | 'line' | 'table' | 'chart';
 export type SceneTheme = 'paper' | 'night' | 'ocean';
@@ -35,7 +36,7 @@ export function cleanDesign(value: unknown): SlideDesign {
 }
 export function publicDesign(value:unknown):SlideDesign {
     const design=cleanDesign(value);
-    if(design.objects.some(object=>object.kind==='image'&&object.image&&object.fit==='cover'))throw new Error('Finalize each image crop before presenting or exporting the audience version.');
+    if(design.objects.some(object=>object.kind==='image'&&object.image&&object.fit==='cover'))throw new Told('Finalize each image crop before presenting or exporting the audience version.', 'office.slides.uncut');
     return design;
 }
 export function tableRows(text: string): string[][] {

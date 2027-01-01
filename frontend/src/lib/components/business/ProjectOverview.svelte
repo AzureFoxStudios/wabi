@@ -11,8 +11,9 @@
 	import { dueLabel } from '$lib/business/plannerBoard';
 	import { progressWords, projectStatus, projectSummary } from '$lib/business/plannerProjects';
 	import type { Project } from '$lib/business/types';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 
-	let { project, onSelectProject = () => {} }: { project: Project; onSelectProject?: (project: Project) => void } = $props();
+	let { project, projectMenu, onSelectProject = () => {} }: { project: Project; projectMenu: (project: Project) => Thing; onSelectProject?: (project: Project) => void } = $props();
 
 	const uid = $props.id();
 	const tasks = $derived(projectTasks($projects, $todos, project.id));
@@ -80,7 +81,7 @@
 					{@const summary = projectSummary($projects, $todos, child.id)}
 					{@const status = projectStatus(child.status)}
 					<li>
-						<article class="pj-card" aria-labelledby={`${uid}-c-${child.id}`}>
+						<article class="pj-card" use:thing={projectMenu(child)} aria-labelledby={`${uid}-c-${child.id}`}>
 							<div class="pj-card__top">
 								<span class="pj-dot" style:--project={child.color} aria-hidden="true"></span>
 								<h4 class="pj-card__name" id={`${uid}-c-${child.id}`}>

@@ -4,6 +4,7 @@ import { get } from 'svelte/store';
 // Caught: notes and bookmarks in a PDF were gone the next time the Reader opened.
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 mock.module('./authSession', () => ({ onAuthSessionCleared: () => () => {} }));
+mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://one.example' }));
 const values = new Map<string, string>();
 Object.assign(globalThis, {
 	localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value), removeItem: (key: string) => void values.delete(key) }

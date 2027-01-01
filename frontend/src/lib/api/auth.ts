@@ -63,7 +63,7 @@ export async function login(username: string, password: string): Promise<AuthRes
 		return { accessToken: 'local-preview', user: { id: 1, username, handle: 'preview_artist', color: '#98D8C8', isRegistered: true } };
 	}
 	const server = getServerUrl();
-	const res = await signInRequest(server, (proof) => fetchWithTimeout(`${getApiBase()}/api/auth/login`, {
+	const res = await signInRequest(server, (proof) => fetchWithTimeout(`${server}/api/auth/login`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json', ...proof },
 		body: JSON.stringify({ username, password }),
@@ -108,14 +108,15 @@ export async function changePassword(
 	currentPassword: string,
 	newPassword: string
 ): Promise<void> {
-	const base = normalizeServerUrl(getServerUrl());
+	// Once, before anything is waited for.
+	const base = normalizeServerUrl(getServerUrl()) || getApiBase();
 	// Renew an expired or expiring access token first and send the stored one.
 	// A 401 below then means the current password was wrong, and the request
 	// is not sent again: the server would count the same mistake twice.
 	if (token) await ensureFreshAccessToken(base);
 	const bearer = token ? getAuthToken(base) || token : token;
 	const generation = authSessionGeneration(base);
-	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/change-password`, {
+	const res = await fetchWithTimeout(`${base}/api/auth/change-password`, {
 		method: 'POST',
 		headers: {
 			...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
@@ -150,7 +151,7 @@ export async function changePassword(
 		persistRememberedAuthAfterRefresh(base);
 	}
 	// The links this device holds for files were ended too.
-	if (base) clearUploadLinks(base);
+	clearUploadLinks(base);
 	// The change signs out this account's other sessions, and push follows the
 	// session a device registered with. Re-register this device with its
 	// still-valid session so it keeps getting notifications. Best effort.
@@ -170,10 +171,11 @@ export async function adminResetUserPassword(
 	if (!token || !actorPassword) throw new Error('Enter your own account password to reset this password');
 	// The step-up uses plain fetch so a wrong password never refreshes; renew an
 	// expired or expiring access token first so it is not mistaken for one.
-	await ensureFreshAccessToken(getApiBase());
-	const bearer = getAuthToken(getApiBase()) || token;
-	const stepupToken = await requestStepupToken(getApiBase(), bearer, actorPassword);
-	const res = await fetchWithTimeout(`${getApiBase()}/api/admin/users/reset-password`, {
+	const base = getApiBase();
+	await ensureFreshAccessToken(base);
+	const bearer = getAuthToken(base) || token;
+	const stepupToken = await requestStepupToken(base, bearer, actorPassword);
+	const res = await fetchWithTimeout(`${base}/api/admin/users/reset-password`, {
 		method: 'POST',
 		headers: {
 			Authorization: `Bearer ${bearer}`,

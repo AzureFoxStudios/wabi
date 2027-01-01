@@ -10,6 +10,8 @@
 	import { cardsByDay } from '$lib/business/projectCalendar';
 	import type { ProjectCard } from '$lib/business/sharedCards';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { thing } from '$lib/context-menu/thing';
+	import { cardThing } from '$lib/business/plannerThings';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 
 	let { cards, now, who, onOpen }: {
@@ -65,7 +67,7 @@
 				</h3>
 				<div>
 					{#each group.rows as row (row.taskId)}
-						<button type="button" class="entry" aria-label={row.title} class:done={row.status === 'done'} onclick={() => onOpen(row)}>
+						<button type="button" class="entry" use:thing={cardThing(row, { open: () => onOpen(row) })} aria-label={row.title} class:done={row.status === 'done'} onclick={() => onOpen(row)}>
 							<i style:background={ink(lens.mode, groupKey(row, lens.mode))}></i>
 							<span class="title">{row.title}</span>
 							<span>{who(row.assigneeUserId) || $_('kan.opt_unassigned')}</span>

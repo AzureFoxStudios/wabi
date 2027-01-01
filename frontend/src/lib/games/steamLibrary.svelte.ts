@@ -2,7 +2,7 @@
  * What the picker knows about your Steam account: whether it is connected and which games you play most.
  * Asked for when somebody edits, kept in memory until they sign out, and shown to nobody else.
  */
-import { onAuthSessionCleared } from '$lib/authSession';
+import { onSignedOutHere } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import type { GameClient } from './client';
 import { steamAppId, type LibraryGame, type SteamCapabilities } from './model';
@@ -47,4 +47,4 @@ class SteamLibrary {
 	}
 }
 export const steamLibrary = new SteamLibrary();
-onAuthSessionCleared(() => steamLibrary.forget());
+onSignedOutHere(() => steamLibrary.forget());

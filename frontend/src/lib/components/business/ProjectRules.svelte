@@ -8,17 +8,21 @@
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { currentUser } from '$lib/presenceIdentity';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
+	import { whyNot } from '$lib/business/projectRefusal';
 	import { fetchMembers, WorkflowError } from '$lib/business/projectWorkflow';
 	import type { ProjectMember } from '$lib/business/sharedCards';
-	import { changeRule, dayNames, fetchRules, fillIn, timeOf, type Rule } from '$lib/business/projectRules';
+	import { changeRule, dayNames, fetchRules, timeOf, type Rule } from '$lib/business/projectRules';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
+	import RuleAnswers from './RuleAnswers.svelte';
 	import RuleForm from './RuleForm.svelte';
+	import { begunOn } from '$lib/business/projectDrafts.svelte';
 
-	let { channelId, onOpenCard }: { channelId: string; onOpenCard: (taskId: string) => void } = $props();
+	/** `wanted` is the draft somebody wants to go on with. */
+	let { channelId, wanted = '', onOpenCard }: { channelId: string; wanted?: string; onOpenCard: (taskId: string) => void } = $props();
 	const id = $props.id();
 	let rules = $state<Rule[]>([]);
 	let members = $state<ProjectMember[]>([]);
@@ -29,8 +33,7 @@
 	/** `''` for a new one, an id for one that is changed. */
 	let editing = $state<string | null>(null);
 	let filling = $state<string | null>(null);
-	let answers = $state<string[]>([]);
-	let operationId = '';
+	let gone = $state('');
 	let live: RoomWatch | undefined;
 
 	const mayDecide = $derived(!!$currentUser && !isGuestAccount($currentUser));
@@ -62,7 +65,18 @@
 		} finally { loading = false; }
 	}
 	onMount(() => {
-		void load();
+		// What was begun here before is open again.
+		const begun = begunOn(channelId, wanted);
+		const of = (kind: string) => begun.find((place) => place.startsWith(kind))?.slice(kind.length) ?? null;
+		const changing = of('rule:');
+		if (mayDecide) editing = changing === 'new' ? '' : changing;
+		filling = of('fill:');
+		void load().then(() => {
+			// Somebody removed what was open here. Words for it can still become a new automation.
+			if (error) return;
+			if (editing && !rules.some((rule) => rule.ruleId === editing)) { if (begun.includes(`rule:${editing}`)) gone = editing; else editing = null; }
+			if (filling && !rules.some((rule) => rule.ruleId === filling && rule.trigger.kind === 'form')) filling = null;
+		});
 		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving || editing !== null || filling !== null, look: () => load(true) });
 		return () => live?.stop();
 	});
@@ -72,16 +86,10 @@
 		problem = '';
 		try { await work(); editing = null; filling = null; }
 		catch (cause) {
-			const status = cause instanceof WorkflowError ? cause.status : 0;
-			problem = status === 409 ? $_('pflow.save_changed') : status === 403 ? $_('pflow.rv_not_allowed') : status === 429 ? $_('pflow.au_too_many') : $_('pflow.rv_save_failed');
+			problem = cause instanceof WorkflowError && cause.status === 429 && !cause.answer?.code ? $_('pflow.au_too_many') : whyNot(cause, { arrived: $_('refused.answers_before') });
 		} finally { saving = false; await load(true); live?.settled(); }
 	}
-	function startFilling(rule: Rule): void {
-		filling = rule.ruleId;
-		operationId = crypto.randomUUID();
-		answers = rule.trigger.kind === 'form' ? rule.trigger.questions.map(() => '') : [];
-	}
-	function close(): void { editing = null; filling = null; live?.settled(); }
+	function close(): void { gone = ''; editing = null; filling = null; live?.settled(); }
 </script>
 
 <section class="rules" aria-label={$_('pflow.automations')}>
@@ -91,7 +99,8 @@
 			<div><h2>{$_('pflow.automations')}</h2><p>{$_('pflow.au_hint')}</p></div>
 			{#if mayDecide && editing === null}<button type="button" class="w-btn w-btn--primary" onclick={() => (editing = '')}><Icon name="plus" size={16} />{$_('pflow.au_new')}</button>{/if}
 		</header>
-		{#if editing === ''}<RuleForm {channelId} {members} onsaved={() => { close(); void load(true); }} oncancel={close} />{/if}
+		{#if editing === ''}<RuleForm {channelId} {members} onsaved={() => { close(); void load(true); }} oncancel={close} />
+		{:else if gone}<RuleForm {channelId} {members} {gone} onsaved={() => { close(); void load(true); }} oncancel={close} />{/if}
 		{#if problem}<Notice title={problem} />{/if}
 		{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
 		{:else if !loading}
@@ -107,13 +116,11 @@
 							{#if rule.card.assigneeUserId != null}{' · '}{$_('pflow.au_goes_to', { values: { name: nameOf(rule.card.assigneeUserId) } })}{/if}
 						</p>
 						{#if filling === rule.ruleId && rule.trigger.kind === 'form'}
-							<form class="fill" aria-label={rule.name} onsubmit={(event) => { event.preventDefault(); void run(() => fillIn(channelId, rule, operationId, [...answers])); }}>
-								{#each rule.trigger.questions as question, index}<div><label class="w-label" for="{id}-q{index}">{question.label}{#if question.required}{' *'}{/if}</label><textarea id="{id}-q{index}" class="w-field" rows="2" maxlength="2000" required={question.required} bind:value={answers[index]}></textarea></div>{/each}
-								<div class="actions"><button type="submit" class="w-btn w-btn--primary" disabled={saving || !answers.some((answer) => answer.trim())}>{$_('pflow.au_send')}</button><button type="button" class="w-btn w-btn--quiet" onclick={close}>{$_('common.cancel')}</button></div>
-							</form>
+							<!-- Other questions make another form, which puts every answer to its own. -->
+							{#key JSON.stringify(rule.trigger.questions)}<RuleAnswers {channelId} {rule} questions={rule.trigger.questions} {saving} oncancel={close} onsend={(send) => void run(send)} />{/key}
 						{:else}
 							<div class="actions">
-								{#if rule.trigger.kind === 'form' && rule.state === 'on'}<button type="button" class="w-btn w-btn--sm w-btn--primary" onclick={() => startFilling(rule)}>{$_('pflow.au_fill')}</button>{/if}
+								{#if rule.trigger.kind === 'form' && rule.state === 'on'}<button type="button" class="w-btn w-btn--sm w-btn--primary" onclick={() => (filling = rule.ruleId)}>{$_('pflow.au_fill')}</button>{/if}
 								{#if mayDecide}
 									{#if rule.state === 'suggested'}<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={saving} onclick={() => void run(() => changeRule(channelId, rule, 'on'))}>{$_('pflow.au_turn_on')}</button>{/if}
 									<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={saving} onclick={() => (editing = rule.ruleId)}>{$_('pflow.au_change')}</button>
@@ -148,9 +155,6 @@
 	.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 	h4 { min-width: 0; font: var(--w-t-heading); }
 	.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-	.fill { display: flex; flex-direction: column; gap: 12px; padding: 8px 0; }
-	.fill > div:not(.actions) { display: flex; flex-direction: column; }
-	textarea.w-field { font: var(--w-t-ui); }
 	ul { display: grid; gap: 2px; margin: 4px 0 0; padding: 0; list-style: none; }
 	li { overflow-wrap: anywhere; }
 	.link { padding: 0; border: 0; background: none; color: var(--w-text); font: inherit; text-decoration: underline; text-decoration-color: var(--w-line-strong); text-underline-offset: 3px; cursor: pointer; }
