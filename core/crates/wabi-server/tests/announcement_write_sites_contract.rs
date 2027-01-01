@@ -56,6 +56,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/albums.rs", "set_item_spoiler", Contribution, "covers or uncovers a picture for everybody in the room"),
     ("api/albums.rs", "set_item_words", Contribution, "changes the name and caption others in the room see"),
     ("api/bots.rs", "authorize_bot_post", CheckedAfter, "require_bot_poster follows in the same fn"),
+    ("api/bots.rs", "hold_files", CheckedAfter, "the files of a post; authorize_bot_post asks about the post itself, before this and after it"),
     ("api/bots.rs", "require_still_welcome", CheckedAfter, "the member's half; require_announcement_poster follows in the same fn"),
     ("api/bots.rs", "require_still_welcome", CheckedAfter, "require_bot_poster follows in the same fn"),
     ("api/channels.rs", "set_channel_retention", PrivateChatOnly, "called only for a DM or group; community rooms need an admin"),
@@ -116,9 +117,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/project_tasks.rs", "create_task", KindNeverAnnouncement, "require_project comes first"),
     ("api/project_tasks.rs", "update_task", KindNeverAnnouncement, "require_project comes first"),
     ("api/upload.rs", "add_small_copy", Contribution, "adds or changes something others in the room see"),
-    ("api/upload.rs", "require_upload_room", Contribution, "adds or changes something others in the room see"),
-    ("api/upload.rs", "require_upload_room", CheckedAfter, "a file of an AI's message to its own person; require_bot_poster follows in the same fn"),
-    ("api/upload.rs", "require_upload_room", CheckedAfter, "a file of an AI's chat message; require_bot_poster follows in the same fn"),
+    ("api/upload.rs", "admit_upload", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "put_board_document", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "put_board_document", Contribution, "adds or changes something others in the room see"),
     ("api/whiteboard.rs", "upload_whiteboard_font", Contribution, "adds or changes something others in the room see"),
@@ -269,11 +268,11 @@ fn written_sites_match_the_table() {
     }
 }
 
-/// The list of AIs that post announcements opens their own chat post and its pictures.
-/// A third place that opens something is a decision for the owner. `rights_in` only shows it,
+/// The list of AIs that post announcements opens their own chat post, and its files go with the post.
+/// A second place that opens something is a decision for the owner. `rights_in` only shows it,
 /// and `require_still_welcome` asks again about the same post, after it waited for its turn.
 #[test]
-fn only_a_chat_post_and_its_pictures_ask_for_picked_ais() {
+fn only_a_chat_post_asks_for_picked_ais() {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
     let mut asked = vec![];
     let mut dirs = vec![root.to_owned()];
@@ -296,5 +295,5 @@ fn only_a_chat_post_and_its_pictures_ask_for_picked_ais() {
         }
     }
     asked.sort();
-    assert_eq!(asked, ["authorize_bot_post", "require_bot_poster", "require_still_welcome", "require_upload_room", "rights_in"]);
+    assert_eq!(asked, ["authorize_bot_post", "require_bot_poster", "require_still_welcome", "rights_in"]);
 }
