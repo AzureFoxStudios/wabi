@@ -87,3 +87,100 @@ async fn the_latest_messages_of_a_room_take_so_many_bytes_and_the_history_stays_
     let (status, page) = s.get(&format!("/messages/{hall}?limit=50"), s.ben).await;
     assert_eq!(status, StatusCode::OK, "{page}");
 }
+
+#[tokio::test]
+async fn messages_and_changes_to_them_have_an_hour_of_their_own() {
+    const HOUR: usize = 50_000_000;
+    let s = Server::start().await;
+    let hall = hall(&s).await;
+    let mut anna = s.socket(s.anna).await;
+    let mut ben = s.socket(s.ben).await;
+    let (_, first) = send(&mut anna, &hall, json!({})).await;
+    let edit = json!({"channelId": hall, "messageId": first["messageId"], "newText": "changed"});
+    let answers = ["message-edited", "edit-error"];
+    // Whoever writes a great deal: ten thousand messages, and pages of text.
+    s.state.message_budget.write_for_tests(s.anna, 10_000 * 500 + 200 * 60_000);
+    for _ in 0..100 {
+        assert_eq!(send(&mut anna, &hall, json!({"text": "ภ".repeat(20_000)})).await.0, "message-accepted");
+    }
+    // The hour of pages and cards is another one.
+    s.state.writing_budget.write_for_tests(s.anna, HOUR);
+    assert_eq!(send(&mut anna, &hall, json!({})).await.0, "message-accepted");
+
+    s.state.message_budget.write_for_tests(s.anna, HOUR);
+    let (answer, refused) = send(&mut anna, &hall, json!({})).await;
+    assert_eq!((answer.as_str(), &refused["code"], &refused["outcome"]), ("message-error", &json!("too_much_written"), &json!("rejected")));
+    let (answer, refused) = anna.ask("edit-message", edit.clone(), &answers).await;
+    assert_eq!((answer.as_str(), &refused["code"]), ("edit-error", &json!("too_much_written")));
+    let web = json!({"channel_id": hall, "content": "over the web"});
+    let (status, refused) = s.call("POST", "/messages", s.anna, web.clone()).await;
+    assert_eq!((status, &refused["code"]), (StatusCode::TOO_MANY_REQUESTS, &json!("too_much_written")));
+    // Whoever has a chat of two pins there. A pin stores the message once more, like an edit.
+    let chat = s.dm(s.anna, s.ben).await;
+    let files: Vec<_> = (0..500).map(|n| json!({"fileUrl": format!("https://example.com/{}", "a".repeat(200)), "fileName": format!("{n}.png")})).collect();
+    s.state.message_budget.pass_an_hour_for_tests();
+    let (_, album) = send(&mut anna, &hall, json!({"files": files})).await;
+    let edit_album = json!({"channelId": hall, "messageId": album["messageId"], "newText": "the lake"});
+    anna.ask("join-channel", json!(hall), &["channel-messages"]).await;
+    for _ in 0..20 {
+        assert_eq!(anna.ask("edit-message", edit_album.clone(), &answers).await.0, "message-edited");
+    }
+    s.state.message_budget.pass_an_hour_for_tests();
+    s.state.message_budget.write_for_tests(s.anna, HOUR - 150_000);
+    assert_eq!(anna.ask("edit-message", edit_album.clone(), &answers).await.0, "message-edited");
+    let (answer, refused) = anna.ask("edit-message", edit_album, &answers).await;
+    assert_eq!((answer.as_str(), &refused["code"]), ("edit-error", &json!("too_much_written")));
+
+    s.state.message_budget.pass_an_hour_for_tests();
+    let stored: Vec<_> = (0..500).map(|n| wabidb::projections::messages::FileAttachmentRecord { file_url: format!("https://example.com/{}", "a".repeat(200)), file_name: format!("{n}.png"), file_size: 0 }).collect();
+    let album = s.state.wdb.send_message(&chat, s.ben, "", false, &stored).await.unwrap();
+    s.state.message_budget.write_for_tests(s.anna, HOUR - 150_000);
+    let pin = json!({"channelId": chat, "messageId": album});
+    let pins = ["message-pinned", "pin-error"];
+    anna.ask("join-channel", json!(chat), &["channel-messages"]).await;
+    assert_eq!(anna.ask("toggle-pin-message", pin.clone(), &pins).await.1["isPinned"], json!(true));
+    let (answer, refused) = anna.ask("toggle-pin-message", pin, &pins).await;
+    assert_eq!((answer.as_str(), &refused["code"]), ("pin-error", &json!("too_much_written")));
+    assert!(s.state.wdb.get_message_typed(&album).await.unwrap().unwrap().extras.is_pinned);
+
+    s.state.message_budget.write_for_tests(s.admin, HOUR);
+    s.state.wdb.add_channel_member(&hall, s.admin, MemberRole::Member).await.unwrap();
+    let mut admin = s.socket(s.admin).await;
+
+    // Nobody else waits, nor do admins, and an hour later it goes on.
+    assert_eq!(send(&mut ben, &hall, json!({})).await.0, "message-accepted");
+    assert_eq!(send(&mut admin, &hall, json!({})).await.0, "message-accepted");
+    s.state.message_budget.pass_an_hour_for_tests();
+    anna.drain().await;
+    assert_eq!(send(&mut anna, &hall, json!({})).await.0, "message-accepted");
+    // Only who has the room open is told of a change.
+    anna.ask("join-channel", json!(hall), &["channel-messages"]).await;
+    assert_eq!(anna.ask("edit-message", edit, &answers).await.0, "message-edited");
+    assert_eq!(s.call("POST", "/messages", s.anna, web).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_live_room_opens_with_its_newest_messages() {
+    let s = Server::start().await;
+    let hall = hall(&s).await;
+    s.state.channel_auto_delete_label.write().await.insert(hall.clone(), "live".into());
+    let mut anna = s.socket(s.anna).await;
+    let mut last = Value::Null;
+    for _ in 0..30 {
+        // Written as six bytes each.
+        last = send(&mut anna, &hall, json!({"text": "\u{1}".repeat(20_000)})).await.1["messageId"].clone();
+    }
+    assert_eq!(kept(&s, &hall).await.len(), 30);
+    let mut ben = s.socket(s.ben).await;
+    for (event, data, answer) in [
+        ("join-channel", json!(hall), "channel-messages"),
+        ("join-channel", json!(hall), "live-buffer-snapshot"),
+        ("sync-newer", json!({"channelId": hall}), "sync-newer-result"),
+    ] {
+        let (_, opened) = ben.ask(event, data, &[answer]).await;
+        let messages = opened["messages"].as_array().unwrap();
+        assert!((10..20).contains(&messages.len()), "{answer}: {}", messages.len());
+        assert!(opened.to_string().len() < 2_200_000);
+        assert_eq!(messages.last().unwrap()["id"], last);
+    }
+}

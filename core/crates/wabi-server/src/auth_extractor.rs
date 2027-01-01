@@ -148,8 +148,21 @@ pub(crate) async fn signed_in_body_middleware(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let file = crate::app_router::carries_a_file(&request);
-    let slot = RequestSlot { file, ..RequestSlot::default() };
+    let slot = RequestSlot { file: crate::app_router::carries_a_file(&request), ..RequestSlot::default() };
+    let response = answer_with_body(state.clone(), slot.clone(), request, next).await;
+    match slot.signed_in.get() {
+        Some(user) => state.unsent_answers.hold(user.user_id, response).await,
+        None => response,
+    }
+}
+
+async fn answer_with_body(
+    state: Arc<AppState>,
+    slot: RequestSlot,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let file = slot.file;
     let limit = request.extensions().get::<TimeLimit>().cloned()
         .unwrap_or_else(|| TimeLimit::start(crate::app_router::api_time_limit()));
     let (mut parts, body) = request.into_parts();

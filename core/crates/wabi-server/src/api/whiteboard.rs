@@ -669,8 +669,13 @@ async fn serve_whiteboard_file(
 
     // Serve the file
     let file_path = resolve_upload_path(&state.config.uploads_dir, &file_id);
-    match fs::read(&file_path).await {
-        Ok(data) => {
+    let file = async {
+        let file = fs::File::open(&file_path).await?;
+        let length = file.metadata().await?.len();
+        std::io::Result::Ok((file, length))
+    };
+    match file.await {
+        Ok((file, length)) => {
             // Guess content type from extension
             let content_type = file_path
                 .extension()
@@ -681,13 +686,14 @@ async fn serve_whiteboard_file(
             Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, &content_type)
+                .header(header::CONTENT_LENGTH, length)
                 .header(header::CACHE_CONTROL, "private, no-store")
                 .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                 .header(
                     header::CONTENT_SECURITY_POLICY,
                     "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self'",
                 )
-                .body(Body::from(data))
+                .body(Body::from_stream(tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024)))
                 .unwrap())
         }
         Err(_) => Ok(Response::builder()

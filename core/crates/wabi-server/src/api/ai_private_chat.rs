@@ -122,10 +122,10 @@ pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, t
     static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _writing = WRITING.lock().await;
     let since = chrono::Utc::now().timestamp_micros() - HOUR_MICROS;
-    let latest = state.wdb.list_messages_typed(&chat, 50).await?;
-    let answered = latest.iter().filter(|message| message.author_user_id as i64 == member.id).map(|message| message.created_at_micros).max().unwrap_or(0);
+    let latest = state.wdb.latest_messages(&chat, 50, |message| (message.author_user_id as i64, message.created_at_micros)).await?;
+    let answered = latest.iter().filter(|(author, _)| *author == member.id).map(|(_, at)| *at).max().unwrap_or(0);
     let unanswered = latest.iter()
-        .filter(|message| message.author_user_id as i64 == bot.user_id && message.created_at_micros > since.max(answered))
+        .filter(|(author, at)| *author == bot.user_id && *at > since.max(answered))
         .count();
     let unanswered = unanswered.max(state.ai_connections.written_since(bot.user_id, member.id, since.max(answered)));
     if unanswered >= UNANSWERED {
