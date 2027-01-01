@@ -6,7 +6,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import { locale } from 'svelte-i18n';
-	import type { GeoJSONSource, Map as VectorMap, Marker as MapMarker } from 'maplibre-gl';
+	import type { GeoJSONSource, Map as VectorMap, Marker as MapMarker, VectorTileSource } from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { _ } from '$lib/i18n';
 	import { accessibilityReducedMotion } from '$lib/accessibility';
@@ -34,7 +34,7 @@
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { toast } from '$lib/toast';
 	import { elsewhere } from './elsewhere';
-	import { waypointVolumes, type MapWaypoint } from './mapWaypoints';
+	import { MAX_PINS, waypointVolumes, type MapWaypoint } from './mapWaypoints';
 	import StreetCard from './StreetCard.svelte';
 	import { changed, home, keepHome, keepPins, keepView, lastView, pins as keptPins, world, watchOtherWindows, type MapView } from './streetMemory';
 	import { lighter } from './streetStyle';
@@ -46,7 +46,6 @@
 	let { latitude, longitude, glance = false }: { latitude?: number; longitude?: number; glance?: boolean } = $props();
 
 	const STYLE = import.meta.env.VITE_WABI_MAP_STYLE_URL || 'https://tiles.openfreemap.org/styles/liberty';
-	const MAX_PINS = 100;
 	/** From here on a tap means a neighbourhood and not half a country. */
 	const HOME_ZOOM = 11;
 	const CLOSE_ZOOM = 16;
@@ -214,7 +213,8 @@
 		const mine = ++question;
 		why = $_('street_map.looking');
 		const here = await whereAmI();
-		if (mine !== question || !map) return;
+		// The answer may be there before the map is.
+		if (mine !== question || gone) return;
 		// Our own apps have no such setting to allow it in.
 		if (typeof here === 'string') { why = $_(`street_map.nowhere_${here === 'refused' && isTauriRuntime() ? 'unknown' : here}`); return; }
 		why = '';
@@ -263,21 +263,22 @@
 
 	/** Another map may be open beside this one: what it kept meanwhile stays. */
 	function changePins(change: (now: MapWaypoint[]) => MapWaypoint[]): boolean {
-		pins = change(keptPins());
-		const kept = keepPins(pins);
-		if (!kept) toast($_('map_stage.save_failed'), { tone: 'error' });
+		const next = change(keptPins());
+		if (!keepPins(next)) { toast($_('map_stage.save_failed'), { tone: 'error' }); return false; }
+		pins = next;
 		updatePins();
-		return kept;
+		return true;
 	}
 	function saveForMe(): void {
 		if (!card) return;
 		if (pins.length >= MAX_PINS) { toast($_('street_map.pins_full', { values: { count: MAX_PINS } }), { tone: 'error' }); return; }
 		const pin: MapWaypoint = { id: crypto.randomUUID(), name: wordsFor(card), latitude: card.latitude, longitude: card.longitude, height: 0 };
-		if (changePins((now) => [...now, pin])) toast($_('street_map.saved'));
+		if (!changePins((now) => [...now, pin])) return;
+		toast($_('street_map.saved'));
 		card = { ...card, pin: pin.id };
 	}
 	function removePin(pin: MapWaypoint): void {
-		changePins((now) => now.filter(({ id }) => id !== pin.id));
+		if (!changePins((now) => now.filter(({ id }) => id !== pin.id))) return;
 		if (selectedPin === pin.id) selectedPin = '';
 		if (card?.of === 'pin') show(null);
 		toast($_('street_map.pin_gone'), { action: $_('settings_cmd.undo'), onAction: () => changePins((now) => [...now, pin]) });
@@ -351,8 +352,9 @@
 	function placePin(at: At): void {
 		const { lng, lat } = map!.unproject([at.x, at.y]).wrap();
 		const pin: MapWaypoint = { id: crypto.randomUUID(), name: $_('map_stage.waypoint'), latitude: lat, longitude: lng, height: 0 };
-		changePins((now) => [...now, pin]);
-		selectedPin = pin.id; pinName = pin.name; pinHeight = 0; placingPin = false;
+		placingPin = false;
+		if (!changePins((now) => [...now, pin])) return;
+		selectedPin = pin.id; pinName = pin.name; pinHeight = 0;
 	}
 
 	// ---- how it looks ----
@@ -379,7 +381,17 @@
 		const key = event.key.toLowerCase();
 		if (key === 'enter') { event.preventDefault(); tap({ x: host.clientWidth / 2, y: host.clientHeight / 2 }, 14); return; }
 		if (key === 'escape' && (card || asking)) { event.preventDefault(); event.stopPropagation(); if (asking) stopAsking(); else show(null); return; }
-		if (!tilted) return;
+		if (!tilted) {
+			// On the canvas MapLibre does this; here is where the keyboard stands after a card.
+			const way: Record<string, [number, number]> = { arrowleft: [-100, 0], arrowright: [100, 0], arrowup: [0, -100], arrowdown: [0, 100] };
+			if (event.target !== host) return;
+			if (way[key]) map.panBy(way[key], { duration: calm() ? 0 : 200 });
+			else if (key === '+' || key === '=') map.zoomIn();
+			else if (key === '-') map.zoomOut();
+			else return;
+			event.preventDefault();
+			return;
+		}
 		const step = event.shiftKey ? 90 : 35;
 		const offsets: Record<string, [number, number]> = { w: [0, -step], s: [0, step], a: [-step, 0], d: [step, 0] };
 		if (offsets[key]) { event.preventDefault(); map.panBy(offsets[key], { duration: 0 }); }
@@ -446,6 +458,15 @@
 	/** Every map on the screen gets to see it before it is gone. */
 	const takeSpot = (spot: MapSpot): void => queueMicrotask(() => askedSpot.update((now) => (now === spot ? null : now)));
 	let failed = false;
+	/** The pieces that did not come, by their source. */
+	const missing = new Map<string, Map<string, { x: number; y: number; z: number }>>();
+	function noteMissing(event: object): void {
+		const { sourceId, tile } = event as { sourceId?: string; tile?: { tileID?: { canonical: { x: number; y: number; z: number } } } };
+		const piece = tile?.tileID?.canonical;
+		if (!sourceId || !piece) return;
+		if (!missing.has(sourceId)) missing.set(sourceId, new Map());
+		missing.get(sourceId)!.set(`${piece.z}/${piece.x}/${piece.y}`, { x: piece.x, y: piece.y, z: piece.z });
+	}
 	let pause = 5000;
 	let soon: ReturnType<typeof setTimeout> | undefined;
 	/** A weak line never says that it is back: the map asks again by itself, more and more seldom. */
@@ -460,7 +481,17 @@
 		// A look that never came has to go first, or MapLibre waits for it for ever.
 		if (!ready) { map.setStyle(null); fetchStyle(map); return; }
 		failed = false;
-		for (const [id, { type }] of Object.entries(map.getStyle().sources)) if (type === 'vector' || type === 'raster') map.refreshTiles(id);
+		const { sources, sprite } = map.getStyle();
+		// The address of the pieces comes in a file of its own. Without it MapLibre takes the source for loaded and never asks again.
+		for (const id of Object.keys(sources)) {
+			const source = map.getSource(id) as VectorTileSource | undefined;
+			if (source?.type === 'vector' && source.url && !source.tiles) source.setUrl(source.url);
+		}
+		if (sprite && !map.listImages().length) map.setSprite(sprite as string);
+		// Only what is missing: a piece that is there and cannot come again would be gone.
+		for (const [id, pieces] of missing) if (map.getSource(id)) map.refreshTiles(id, [...pieces.values()]);
+		missing.clear();
+		map.triggerRepaint();
 	}
 
 	onMount(() => {
@@ -495,10 +526,12 @@
 			made.dragRotate.disable();
 			made.touchZoomRotate.disableRotation();
 			made.addControl(new maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
-			made.addControl(new maplibre.FullscreenControl({ container: host.parentElement! }), 'bottom-right');
+			// Without it (an iPhone) MapLibre only lays the map over everything, and menus and questions open behind it.
+			if (document.fullscreenEnabled) made.addControl(new maplibre.FullscreenControl({ container: host.parentElement! }), 'bottom-right');
 			made.addControl({ onAdd: () => ownControls, onRemove: () => ownControls.remove() }, 'bottom-right');
-			mark('home', homeView);
-			if (card) mark('spot', card);
+			mark('home', found ?? homeView);
+			mark('me', me);
+			if (card) mark('spot', card.of === 'spot' || card.of === 'pin' ? card : null);
 			made.on('style.load', dress);
 			fetchStyle(made);
 			made.on('click', (event) => {
@@ -510,7 +543,7 @@
 			made.on('zoomend', () => { closer = made.getZoom() < HOME_ZOOM; });
 			made.on('dataloading', () => { busy = true; });
 			made.on('idle', () => { busy = false; if (!failed) { holes = false; pause = 5000; } learn(); });
-			made.on('error', () => { failed = true; if (ready) holes = true; else error = $_('street_map.no_map'); later(); });
+			made.on('error', (event) => { failed = true; noteMissing(event); if (ready) holes = true; else error = $_('street_map.no_map'); later(); });
 			resize = new ResizeObserver(() => map?.resize());
 			resize.observe(host);
 		} catch (problem) {

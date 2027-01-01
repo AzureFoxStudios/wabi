@@ -256,6 +256,15 @@ try {
 		await page.keyboard.press('Enter');
 		await card(page).waitFor({ state: 'detached' });
 		assert.ok(await inMap(), 'the focus is back on the map');
+		const from = await kept(page, 'view');
+		await page.keyboard.press('ArrowRight');
+		await until(() => kept(page, 'view'), (view) => view.longitude > from.longitude, 'an arrow moves it');
+		await page.keyboard.press('ArrowLeft');
+		await until(() => kept(page, 'view'), (view) => Math.abs(view.longitude - from.longitude) < 1e-6, 'and back');
+		await page.keyboard.press('+');
+		await until(() => kept(page, 'view'), (view) => view.zoom > from.zoom + 0.5, 'plus comes closer');
+		await page.keyboard.press('-');
+		await until(() => kept(page, 'view'), (view) => Math.abs(view.zoom - from.zoom) < 0.01, 'minus goes back');
 		await page.keyboard.press('ContextMenu');
 		await page.getByRole('menuitem', { name: 'Put in chat' }).waitFor();
 		await page.keyboard.press('Escape');
@@ -381,6 +390,63 @@ try {
 		await press(page);
 		await card(page).getByRole('heading', { name: TOWN.noodles.english }).waitFor();
 		await late.close();
+	});
+	await step('the small file that says where the pieces lie, and the signs, come a second time', async () => {
+		const weak = await app.device({ deviceScaleFactor: 1 });
+		const line = await pretendMap(weak);
+		line.broken = /\/planet$|\/sprites\//;
+		const page = await app.tab(weak, ana);
+		await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepView({ latitude, longitude, zoom: 17 }), TOWN.noodles.at);
+		await openMap(page);
+		await page.getByText("Parts of the map didn't load.").waitFor();
+		assert.ok(!line.asked.some((address) => address.includes('/pretend/')), 'nobody knows where the pieces are');
+		const asked = line.asked.length;
+		line.broken = false;
+		await page.locator('.map-status').getByRole('button').click();
+		await page.locator('.map-status').waitFor({ state: 'detached' });
+		await until(async () => line.asked.slice(asked), (again) => ['/planet', '/sprites/', '/pretend/'].every((one) => again.some((address) => address.includes(one))), 'it asked for all of them');
+		await page.waitForTimeout(1000);
+		await press(page);
+		await card(page).getByRole('heading', { name: TOWN.noodles.english }).waitFor();
+		await weak.close();
+	});
+	await step('the device says where it is before the map is there', async () => {
+		const slow = await app.device({ deviceScaleFactor: 1 });
+		await pretendMap(slow);
+		let go, held = 0;
+		const ready = new Promise((next) => { go = next; });
+		await slow.route(/maplibre-gl.*\.js/, async (route) => { held += 1; await ready; await route.continue(); });
+		await slow.grantPermissions(['geolocation']);
+		await slow.setGeolocation({ latitude: TOWN.station.at[1], longitude: TOWN.station.at[0], accuracy: 40 });
+		const page = await app.tab(slow, ana);
+		await page.evaluate(async () => (await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map'));
+		await card(page).getByRole('heading', { name: "Where's home?" }).waitFor();
+		await until(async () => held, (times) => times > 0, 'the map is held back');
+		await card(page).getByRole('button', { name: 'Where am I' }).click();
+		await card(page).getByText('Is this it?').waitFor();
+		assert.equal(await page.locator('.maplibregl-canvas').count(), 0, 'no map yet');
+		go();
+		await page.locator('.mark--home:visible').waitFor();
+		await card(page).getByRole('button', { name: 'Home is here' }).click();
+		const home = await until(() => kept(page, 'home'), Boolean, 'home is kept');
+		assert.ok(metres(home, TOWN.station.at) < 5, JSON.stringify(home));
+		await slow.close();
+	});
+	await step('pins from before anybody was known come along, once', async () => {
+		const { page } = desk;
+		const all = await page.evaluate(async () => {
+			const memory = await import('/src/lib/addons/server-map/map/streetMemory.ts');
+			const before = memory.pins();
+			memory.keepPins([{ id: 'own', name: 'Own', latitude: 1, longitude: 1, height: 0 }]);
+			const mine = Object.keys(localStorage).find((key) => key.startsWith('wabi:map-waypoints:v1:') && /:user-\d+$/.test(key));
+			const nobody = mine.replace(/user-\d+$/, 'offline');
+			localStorage.setItem(nobody, JSON.stringify([{ id: 'old', name: 'Old', latitude: 2, longitude: 2, height: 0 }]));
+			const names = [memory.pins(), memory.pins()].map((pins) => pins.map(({ name }) => name).join());
+			const left = localStorage.getItem(nobody);
+			memory.keepPins(before);
+			return { names, left };
+		});
+		assert.deepEqual(all, { names: ['Own,Old', 'Own,Old'], left: null });
 	});
 	await step('Spanish and Thai fit', async () => {
 		for (const { page } of [desk, phone]) for (const language of ['es', 'th', 'en']) {

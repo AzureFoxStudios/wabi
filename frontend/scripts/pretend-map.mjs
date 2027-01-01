@@ -57,9 +57,13 @@ const letters = (range) => {
 };
 
 const label = (id, sourceLayer, more = {}, layout = {}) => ({ id, type: 'symbol', source: 'openmaptiles', 'source-layer': sourceLayer, ...more, layout: { 'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']], 'text-font': ['Noto Sans Regular'], 'text-size': 13, ...layout }, paint: { 'text-color': '#333333' } });
+/** As with the real one, where the pieces lie stands in a file of its own. */
+const PLANET = { tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/pretend/{z}/{x}/{y}.pbf'], maxzoom: 14, attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">&copy; OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' };
+const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const STYLE = {
 	version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-	sources: { relief: { type: 'raster', tiles: ['https://tiles.openfreemap.org/natural_earth/{z}/{x}/{y}.png'], tileSize: 256 }, openmaptiles: { type: 'vector', tiles: ['https://tiles.openfreemap.org/pretend/{z}/{x}/{y}.pbf'], maxzoom: 14, attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">&copy; OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' } },
+	sources: { relief: { type: 'raster', tiles: ['https://tiles.openfreemap.org/natural_earth/{z}/{x}/{y}.png'], tileSize: 256 }, openmaptiles: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
+	sprite: 'https://tiles.openfreemap.org/sprites/pretend',
 	layers: [
 		{ id: 'background', type: 'background', paint: { 'background-color': '#eeeeee' } },
 		{ id: 'relief', type: 'raster', source: 'relief' },
@@ -70,15 +74,17 @@ const STYLE = {
 	]
 };
 
-/** Serves the town to everything that is open in `context`. `line.broken = true` cuts it off. `asked` has every address. */
+/** Serves the town to everything that is open in `context`. `line.broken = true` cuts it off, a pattern only the addresses it fits. `asked` has every address. */
 export async function pretendMap(context) {
 	const line = { broken: false, asked: [] };
 	await context.route(MAP_HOST, (route) => {
 		const address = decodeURIComponent(route.request().url());
 		line.asked.push(address);
-		if (line.broken) return route.abort('internetdisconnected');
+		if (line.broken instanceof RegExp ? line.broken.test(address) : line.broken) return route.abort('internetdisconnected');
 		const headers = { 'access-control-allow-origin': '*' };
 		if (address.includes('/styles/')) return route.fulfill({ headers, json: STYLE });
+		if (address.endsWith('/planet')) return route.fulfill({ headers, json: PLANET });
+		if (address.includes('/sprites/')) return route.fulfill(address.endsWith('.json') ? { headers, json: { dot: { x: 0, y: 0, width: 1, height: 1, pixelRatio: 1 } } } : { headers, contentType: 'image/png', body: DOT });
 		const tile = /\/pretend\/(\d+)\/(\d+)\/(\d+)\.pbf/.exec(address);
 		if (tile) return route.fulfill({ headers, contentType: 'application/x-protobuf', body: tileOf({ z: +tile[1], x: +tile[2], y: +tile[3] }) });
 		const range = /(\d+-\d+)\.pbf/.exec(address);
