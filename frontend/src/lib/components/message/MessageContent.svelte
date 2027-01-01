@@ -23,6 +23,7 @@
 		formatDirectionsExpiry,
 		getDirectionsMeta,
 		hasOwnCover,
+		attachmentCover,
 		isLocalDirectionsMessage,
 		parseAlbumAnnouncement,
 		parseRoleGateText
@@ -117,7 +118,8 @@
 	$: drawing = { remoteImages: !contentOnDevice, reader: $currentUser?.username };
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
 	// exactly what would load.
-	$: remoteAttachments = contentOnDevice ? remoteAttachmentUrls(message) : [];
+	// A covered one waits behind its own plate: the gate would print its address.
+	$: remoteAttachments = contentOnDevice ? remoteAttachmentUrls({ files: (message.files?.length ? message.files : [message]).filter((file) => !hasOwnCover(file, true) || !$isCovered(attachmentCover(message.id, file), effectiveSpoiler)) }) : [];
 
 	$: albumAnnouncement = parseAlbumAnnouncement(message.text);
 	// Received but not decrypted yet (messageStore hydrates it in the background).
@@ -443,7 +445,7 @@
 	{:else if message.type === 'file'}
 		{#if remoteAttachments.length > 0}
 			<!-- Kept content: an attachment on another host loads only after the member's click. -->
-			<RemoteMediaGate url={remoteAttachments}>
+			{#key remoteAttachments.join()}<RemoteMediaGate url={remoteAttachments}>
 				<MessageFileContent
 					{message}
 					currentChannel={currentChannel}
@@ -461,7 +463,7 @@
 					{onImageContextMenu}
 					{keepReason}
 				/>
-			</RemoteMediaGate>
+			</RemoteMediaGate>{/key}
 		{:else}
 			<MessageFileContent
 			{message}

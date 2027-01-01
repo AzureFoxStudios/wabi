@@ -55,6 +55,7 @@ async function signedIn(person, viewport = { width: 1280, height: 900 }) {
 	const page = await (await browser.newContext({ viewport })).newPage();
 	page.setDefaultTimeout(20000);
 	page.on('pageerror', (error) => errors.push(error.message));
+	const asked = listen(page);
 	await page.addInitScript(({ origin, person }) => {
 		const scope = encodeURIComponent(origin);
 		sessionStorage.setItem(`wabi_auth_token:${scope}`, person.accessToken);
@@ -64,9 +65,9 @@ async function signedIn(person, viewport = { width: 1280, height: 900 }) {
 	}, { origin, person });
 	await page.goto(origin);
 	await waitForAppShell(page);
-	return page;
+	return Object.assign(page, { asked });
 }
-/** Every uploaded file this browser asks for, by anybody in it. */
+/** Every uploaded file this browser asks for, by anybody in it, from its first moment. */
 function listen(page) {
 	const asked = [];
 	page.context().on('request', (request) => { const url = new URL(request.url()); if (url.pathname.startsWith('/uploads/')) asked.push(url.pathname); });
@@ -93,7 +94,7 @@ try {
 		return id;
 	};
 	const room = await makeRoom('cinema', 'text');
-	const page = await signedIn(reader), asked = listen(page);
+	const page = await signedIn(reader), { asked } = page;
 	let hue = 0;
 	const made = async (...names) => Promise.all(names.map(async (name) => upload(owner, room, name, name.endsWith('webm') ? await film(page) : await paint(page, (hue += 47)))));
 
@@ -114,6 +115,8 @@ try {
 	await say({ type: 'gif', text: '', isSpoiler: true, gifUrl: moving.fileUrl });
 	await say({ type: 'emoji', text: '', isSpoiler: true, emojiUrl: joy.fileUrl, emojiName: 'made_up_joy' });
 	await say({ type: 'text', text: `it ends like this ${mark(inWords)}` });
+	// Five at once: the fourth plate lies under the "+1", and the keyboard does not stop there.
+	const five = await made('five-1.png', 'five-2.png', 'five-3.png', 'five-4.png', 'five-5.png');
 	await say({ type: 'text', text: `all of it ![beside](${beside.fileUrl}) is hidden`, isSpoiler: true });
 
 	// ---- The chat --------------------------------------------------------------------------------------
@@ -164,15 +167,25 @@ try {
 	await picture(page, 'chat-open');
 
 	// A reload covers all of them again, also on a phone.
-	const phone = await signedIn(reader, { width: 390, height: 844 }), phoneAsked = listen(phone);
+	const phone = await signedIn(reader, { width: 390, height: 844 });
 	await openRoom(phone, 'cinema');
 	await phone.locator(`.messages-pane .message ${COVER}`).nth(8).waitFor();
-	assert.deepEqual(await fetchedOf(phone, phoneAsked, chat), []);
+	assert.deepEqual(await fetchedOf(phone, phone.asked, chat), []);
 	assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out on a phone');
 	await phone.locator('.media-cover').first().scrollIntoViewIfNeeded();
 	await picture(phone, 'phone-top');
 	await phone.locator('.media-cover').last().scrollIntoViewIfNeeded();
 	await picture(phone, 'phone-end');
+
+	await say({ type: 'file', text: '', isSpoiler: true, files: five });
+	const under1 = page.locator('.files-gallery.has-more .last-item');
+	await under1.waitFor();
+	assert.equal(await under1.locator('.media-cover').evaluate((cover) => cover.inert), true);
+	assert.deepEqual(await fetchedOf(page, asked, five), []);
+	await under1.locator('.more-overlay').click();
+	await page.locator('.media-cover').nth(4).waitFor();
+	assert.equal(await page.locator('.media-cover[inert]').count(), 0);
+	assert.deepEqual(await fetchedOf(page, asked, five), [], 'seeing that there are five loads none');
 
 	// ---- Forum, wiki, Reader ---------------------------------------------------------------------------
 	const open2 = async (file, place) => {

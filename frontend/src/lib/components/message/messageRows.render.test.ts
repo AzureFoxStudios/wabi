@@ -89,6 +89,16 @@ describe('a covered picture', () => {
 		expect(row(emoji, SPOILER_ROOM)).not.toContain('<img');
 	});
 
+	test('one on another server, in a message that stays on the device, does not show its address either', async () => {
+		const { uncover } = await import('$lib/spoilers');
+		const { markE2eeObserved } = await import('$lib/e2eeEnvelope');
+		const far = { ...markE2eeObserved({ encrypted: true, e2ee: true, e2eeVerified: true }), id: 'far', type: 'file', isSpoiler: true, fileUrl: 'https://pictures.example/butler.png', fileName: 'butler.png', fileSize: 1 };
+		expect(row(far)).not.toMatch(/>[^<]*butler|(?:href|src)="[^"]*butler/);
+		expect(row(far)).not.toContain('remote-media-gate');
+		uncover(`far/${far.fileUrl}`);
+		expect(row(far)).toContain('remote-media-gate');
+	});
+
 	test('a GIF, here or on another server, waits without its address', async () => {
 		const { uncover } = await import('$lib/spoilers');
 		const gif = { id: 'gif', type: 'gif', gifUrl: '/uploads/butler.gif', isSpoiler: true };

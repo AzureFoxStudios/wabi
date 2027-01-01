@@ -170,9 +170,13 @@
 		.model-container {
 			padding: 0.2rem 0;
 		}
-		/* The highest a photo gets: the room kept for one that is still loading follows it. */
-		.image-container {
+		/* The highest a photo gets: the room kept for one that is still loading, or covered, follows it. */
+		.image-container,
+		.video-container {
 			--media-h: 180px;
+		}
+		.gif-message-block {
+			--media-h: 150px;
 		}
 
 		.gif {
@@ -314,7 +318,9 @@
 		.gif {
 			max-height: 140px;
 		}
-		.image-container {
+		.image-container,
+		.video-container,
+		.gif-message-block {
 			--media-h: 140px;
 		}
 

@@ -122,6 +122,9 @@ export function isEncryptedImageAttachment(attachment: {
 	);
 }
 
+/** The name of the cover over one picture or film of a message. */
+export const attachmentCover = (messageId: string, file: { fileUrl?: string }): string => `${messageId}/${file.fileUrl}`;
+
 /** In a covered message each picture and each film has a plate of its own (MediaCover.svelte). Any other file waits with the message. */
 export function hasOwnCover(file: Partial<FileAttachment>, kept: boolean): boolean {
 	if (isEncryptedAttachment(file)) return isEncryptedImageAttachment(file);

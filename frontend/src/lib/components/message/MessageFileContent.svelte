@@ -12,6 +12,7 @@
 	import { promoteCacheStore } from '$lib/lorePromoteCache';
 	import {
 		albumCardWords,
+		attachmentCover,
 		formatFileSize,
 		fileExtLabel,
 		isAudio,
@@ -53,7 +54,7 @@
 	let allFilesShown = false;
 	$: moreFiles = (message.files?.length ?? 0) > 4 && !allFilesShown;
 	/** Each picture and film has a cover of its own; the list opens it (MessageList.svelte). */
-	const coverOf = (file: { fileUrl?: string }): string => `${message.id}/${file.fileUrl}`;
+	const coverOf = (file: { fileUrl?: string }): string => attachmentCover(message.id, file);
 	$: closed = (file: { fileUrl?: string }): boolean => $isCovered(coverOf(file), effectiveSpoiler);
 	/** An opened picture keeps the name of its cover, so that it can be covered again. */
 	$: coverClass = effectiveSpoiler ? 'spoiler revealed' : '';
@@ -214,7 +215,7 @@
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										{#if closed(fileAttachment)}
-											<MediaCover covers={coverOf(fileAttachment)} />
+											<MediaCover covers={coverOf(fileAttachment)} inert={index === 3 && moreFiles} />
 										{:else}
 											<img
 												loading="lazy"
@@ -245,7 +246,7 @@
 								{:else if isEncryptedImageAttachment(fileAttachment)}
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										{#if closed(fileAttachment)}
-											<MediaCover covers={coverOf(fileAttachment)} />
+											<MediaCover covers={coverOf(fileAttachment)} inert={index === 3 && moreFiles} />
 										{:else}
 											<E2eeImage
 												channelId={currentChannel}
@@ -271,7 +272,7 @@
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										{#if closed(fileAttachment)}
-											<MediaCover covers={coverOf(fileAttachment)} />
+											<MediaCover covers={coverOf(fileAttachment)} inert={index === 3 && moreFiles} />
 										{:else}
 											<video
 												class="gallery-file-video {coverClass}"
@@ -365,7 +366,7 @@
 							</div>
 						{/if}
 					{:else if message.fileUrl}
-						{#if singlePromote}
+						{#if singlePromote && !closed(message)}
 							<span
 								class="attachment-flag"
 								title={singlePromote.pendingReview
@@ -459,7 +460,7 @@
 							<!-- svelte-ignore a11y-click-events-have-key-events -->
 							<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 							{#if closed(message)}
-								<MediaCover covers={coverOf(message)} width="min(100%, 420px)" ratio="16 / 9" oncontextmenu={(e) => onImageContextMenu(e, message)} />
+								<MediaCover covers={coverOf(message)} width="min(100%, 420px, calc(var(--media-h, 320px) * 1.7778))" ratio="16 / 9" oncontextmenu={(e) => onImageContextMenu(e, message)} />
 							{:else}
 								<video
 									controls

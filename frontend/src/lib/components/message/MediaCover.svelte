@@ -8,7 +8,7 @@
 	 * page, so the browser has nothing to load until somebody presses. The list hears the press and opens
 	 * it by its name (`data-covers`, MessageList.svelte).
 	 */
-	let { covers, width, ratio, word = true, class: kind = '', emotes, oncontextmenu }: {
+	let { covers, width, ratio, word = true, class: kind = '', emotes, inert = false, oncontextmenu }: {
 		/** The name of this cover, as `isCovered` knows it. */
 		covers: string;
 		/** The room it takes, as the picture will. Without it, the cover fills what it stands in. */
@@ -19,6 +19,8 @@
 		class?: string;
 		/** As on the picture: how large an emote is that stands alone (styles/stream.css). */
 		emotes?: number;
+		/** Under the "+3" of a longer list. That one is pressed first. */
+		inert?: boolean;
 		oncontextmenu?: (event: MouseEvent) => void;
 	} = $props();
 
@@ -31,9 +33,9 @@
 		cover.click();
 		await tick();
 		if (cover.isConnected || !place?.isConnected) return;
-		const opened = place.querySelector<HTMLElement>(`[data-covers="${CSS.escape(covers)}"]`) ?? place.querySelector<HTMLElement>('a, button');
-		if (!opened) return;
-		if (opened.tabIndex < 0) opened.tabIndex = -1;
+		// An encrypted picture takes a moment to open. Its place is there at once.
+		const opened = place.querySelector<HTMLElement>(`[data-covers="${CSS.escape(covers)}"]`) ?? place;
+		opened.tabIndex = -1;
 		opened.focus();
 	}
 </script>
@@ -50,6 +52,7 @@
 	title={$_('gallery.show_spoiler')}
 	aria-label={$_('gallery.show_spoiler')}
 	onkeydown={press}
+	{inert}
 	{oncontextmenu}
 >
 	<span><Icon name="eyeOff" size={20} />{#if word}{$_('gallery.spoiler')}{/if}</span>
