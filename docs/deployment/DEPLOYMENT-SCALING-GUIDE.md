@@ -1,5 +1,7 @@
 # Wabi Server Deployment — From Zero to Edge
 
+> **Old in parts (31 December 2026).** It still names SpacetimeDB and several running servers, which Wabi does not have any more. To set up a server, use [Fresh install](FRESH_INSTALL.md); for ways in from outside, [Networking](../NETWORKING.md). What is right in here: the order of thinking, from your own computer outwards.
+
 A practical guide for deploying Wabi at every scale, from a laptop to a global edge network.
 
 ---
@@ -141,10 +143,9 @@ cd wabi
 docker-compose up -d
 ```
 
-**For your existing machines (Iyoku, Tim):**
+**For a machine that already runs it:**
 
 ```bash
-# SSH to Iyoku (your staging)
 ssh user@192.0.2.20
 git pull origin main
 docker-compose up -d --build
