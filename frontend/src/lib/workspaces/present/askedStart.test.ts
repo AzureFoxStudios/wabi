@@ -17,7 +17,7 @@ test('the same start asked for again keeps its number, also after the page was l
 });
 test('another account, deck, channel or version is a presentation of its own', () => {
 	const shelf = tab(), first = askedStart('anna', 'deck', 'garden', 'slides', shelf);
-	for (const other of [['ben', 'deck', 'garden', 'slides'], ['anna', 'other', 'garden', 'slides'], ['anna', 'deck', 'news', 'slides'], ['anna', 'deck', 'garden', 'slideS']] as const) expect(askedStart(...other, shelf)).not.toBe(first);
+	for (const [who, deck, channel, slides] of [['ben', 'deck', 'garden', 'slides'], ['anna', 'other', 'garden', 'slides'], ['anna', 'deck', 'news', 'slides'], ['anna', 'deck', 'garden', 'slideS']]) expect(askedStart(who, deck, channel, slides, shelf)).not.toBe(first);
 });
 test('a browser that keeps nothing still knows it until the page is loaded anew', () => {
 	const blocked = () => { throw new Error('blocked'); };
