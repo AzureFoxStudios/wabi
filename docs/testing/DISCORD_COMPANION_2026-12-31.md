@@ -28,7 +28,7 @@ Every module this branch touches, fetched from the running dev server and compil
 
 ### On GitHub, for this branch
 
-Every job that gates a pull request, on `02358f6`:
+Every job that gates a pull request, on the push that made the Rust suite green (`caa5c81`):
 
 | Job | Result |
 |---|---|
