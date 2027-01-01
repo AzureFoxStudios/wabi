@@ -103,6 +103,24 @@ test('what somebody draws on a layer that its maker has not saved yet stays on i
 	for (const board of [all.board, ann.board(), carl.board()]) expect(board.layers).toHaveLength(2);
 });
 
+test('whoever does not know of a new layer does not move what lies on it', async () => {
+	const { all, ann, ben, carl } = await three();
+	carl.app.boardStore.addElement(rect('his'));
+	await all.pass(1000);
+	all.loses = (to, event, { patch }) => to === ben.line && event === 'whiteboard:patch' && patch.op === 'layer:create';
+	const sketch = ann.app.boardStore.addLayer({ name: 'Sketch' }).id;
+	ann.app.boardStore.addElement(rect('hers', { layerId: sketch }));
+	// Ben has something unsaved of his own when Carl's save comes.
+	ben.app.boardStore.addElement(rect('mine'));
+	await all.pass();
+	ben.app.boardStore.updateElement('mine', { x: 5 });
+	await all.pass();
+	for (const board of [all.board, ann.board(), ben.board(), carl.board()]) {
+		expect(ids(board)).toEqual(['hers', 'his', 'mine']);
+		expect(board.elements.find(({ id }: Any) => id === 'hers').layerId).toBe(sketch);
+	}
+});
+
 test('what was drawn and erased again before it was saved does not come back from somebody who missed that', async () => {
 	const { all, ann, ben, carl } = await three();
 	carl.app.boardStore.addElement(rect('his'));

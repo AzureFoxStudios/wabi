@@ -282,7 +282,9 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const elements = normalizeElements(merged.elements, layers);
 		const { canvasBgColor, policy } = merged;
 		const now = { elements, layers, canvasBgColor, policy };
-		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
+		// What lies on a layer that is not known here is shown on another one. That is nothing this person did.
+		const shown = heard.size ? { ...theirs, elements: theirs.elements.flatMap((one) => heard.has(`elements:${one.id}`) ? normalizeElements([one], layers) : one) } : theirs;
+		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), shown, now, s.ownAt + 1), !away) : new Map();
 		const own = unsavedOfOthers ? sameAsBefore(left, s.own, s, now) : left;
 		showPictures(boardId, layers);
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
@@ -352,9 +354,10 @@ function dropHeard(boardId = _activeBoardId): void {
 }
 
 /**
- * What to save: how each thing this person touched is now, compared with the saved board. What is back as it was is said as
- * well when others, or the server by a save whose answer never came, can have it differently. So is what the app itself put in order. What others changed is
- * theirs to save, unless it has been waiting for too long. Null if this board never came from a server.
+ * What to save: how each thing this person touched is now, compared with the saved board, and what the app itself put in
+ * order. What is back as it was is said as well when others, or the server by a save whose answer never came, can have it
+ * differently. What others changed is theirs to save, unless it has been waiting for too long. Null if this board never
+ * came from a server.
  */
 function changeToSave(boardId = _activeBoardId): BoardChange | null {
 	const s = get(getStore(boardId)), { server } = s;
