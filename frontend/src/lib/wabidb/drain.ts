@@ -4,7 +4,7 @@ import { getSocket } from '$lib/socketConnection';
 import { connected } from '$lib/socket';
 import { groupQueueDecision, isKeptDelete, queueRejectionCode, queueRejectionReason } from './queue/groupPolicy';
 import { groupMembership } from '$lib/groupAccess';
-import { _askedToDelete, _askToDelete, _trackMessageDelivery, _updateOptimisticMessage } from '$lib/messageStore';
+import { _askedToDelete, _askToDelete, _notDeleted, _trackMessageDelivery, _updateOptimisticMessage } from '$lib/messageStore';
 import { messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
 import { _goesAgain, _noteRepeat, _putRightIn, _roomKeeps, _sealFirst } from '$lib/unsentMessages';
 import { askAbout, wayOf } from '$lib/openWords';
@@ -31,6 +31,10 @@ const DRAIN_DISPATCH: Record<string, string> = {
 
 /** An earlier Wabi put a message here only when its answer did not come. */
 const writtenAt = (action: QueuedAction): number => Math.min(action.createdAt, action.attemptedAt ?? action.createdAt);
+
+/** For so long, what comes after a message in its room waits for the tab that has just sent that one. Mostly its news come at once; but it can be closed. */
+const OTHER_TAB_MS = 15_000;
+let ownTurn: ReturnType<typeof setTimeout> | undefined;
 
 let draining: Promise<void> | null = null;
 let requested = false;
@@ -64,6 +68,12 @@ async function drainOnce(): Promise<void> {
 	const pending = (await db.listQueue({ status: 'pending' })).sort((a, b) => writtenAt(a) - writtenAt(b));
 	/** Rooms where a message stays here for the moment. What was written there after it stays behind it. */
 	const held = new Set<string>();
+	/** One tab sends what waits in a room, one after the other: over two connections the server could get them in another order. */
+	const otherTabIsAtIt = (channelId: string): void => {
+		held.add(channelId);
+		clearTimeout(ownTurn);
+		ownTurn = setTimeout(() => void drainOutboundQueue(), OTHER_TAB_MS);
+	};
 	/** Open words wait until the server has said how the conversation stands now (openWords.ts). That starts the queue once more. */
 	const mustAsk = ({ channelId, text }: MessagePayload): boolean => {
 		if (wayOf(channelId, text) !== 'ask') return false;
@@ -74,60 +84,69 @@ async function drainOnce(): Promise<void> {
 
 	for (const action of pending) {
 		if (!current()) return;
-		const eventName = DRAIN_DISPATCH[action.type];
-		// It may have reached the server already, from here, from another tab or before the page was loaded
-		// again. A server that posts it only once gets it again. For any other, unsentMessages.ts finds out what became of it.
-		const again = eventName === 'message' && action.attemptedAt !== undefined;
-		if (again && (db.isElsewhere(action) || !_goesAgain(action))) continue;
-		const decision = groupQueueDecision(action, groupMembership);
-		if (decision === 'defer') continue;
-		if (decision === 'reject') {
-			await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
-			continue;
-		}
-		if (!eventName) continue;
-		if (eventName === 'message') {
-			const payload = action.payload as MessagePayload;
-			const { channelId, clientMessageId } = payload ?? {};
-			if (!channelId || !clientMessageId) {
-				await db.markFailed(action.id, UNCONFIRMED_MESSAGE, false);
+		const room = (action.payload as Partial<MessagePayload> | null)?.channelId;
+		try {
+			const eventName = DRAIN_DISPATCH[action.type];
+			// It may have reached the server already, from here, from another tab or before the page was loaded
+			// again. A server that posts it only once gets it again. For any other, unsentMessages.ts finds out what became of it.
+			const again = eventName === 'message' && action.attemptedAt !== undefined;
+			if (again && db.isElsewhere(action)) {
+				if (action.authority?.realm === realm && db.isElsewhere(action, OTHER_TAB_MS)) otherTabIsAtIt(room!);
 				continue;
 			}
-			// `init` says what this server can do, and starts the queue once more.
-			const sentTo = serverKnowsRepeats(sock);
-			if (sentTo === undefined || held.has(channelId) || _putRightIn(channelId) || mustAsk(payload)) continue;
-			// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
-			// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
-			if (again) {
-				if (!await db.claimRepeat(action.id) || !current() || !_goesAgain(action) || mustAsk(payload)) continue;
-			} else {
-				if (!await db.claimMessage(action.id, sentTo || undefined, _roomKeeps(channelId))) continue;
-				const still = groupQueueDecision(action, groupMembership);
-				if (authSessionGeneration(server) !== generation) {
-					await db.markFailed(action.id, 'Not sent: signed out before it was sent.', false, 'signed_out');
-					return;
-				}
-				if (still === 'reject') {
-					await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
-					continue;
-				}
-				if (still === 'defer' || !current() || mustAsk(payload)) {
-					await db.releaseMessage(action.id);
-					continue;
-				}
+			if (again && !_goesAgain(action)) continue;
+			const decision = groupQueueDecision(action, groupMembership);
+			if (decision === 'defer') continue;
+			if (decision === 'reject') {
+				if (isKeptDelete(action)) {
+					// Its writer is not in the group any more. No server says that the message is still there, so this does.
+					const { messageId } = action.payload as DeletePayload;
+					if (await db.settleDelete(messageId)) _notDeleted(messageId, { code: 'left_group' });
+				} else await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
+				continue;
 			}
-			_updateOptimisticMessage(channelId, message => message.clientMessageId === clientMessageId,
-				{ deliveryState: 'sending', deliveryError: undefined, deliveryOutcome: undefined });
-			if (again) _noteRepeat(sock, clientMessageId);
-			// The server would refuse them, but it would have seen them.
-			else if (wayOf(channelId, payload.text) === 'seal') { _sealFirst(payload); continue; }
-			_trackMessageDelivery(sock, channelId, clientMessageId);
-			// It stays in the queue until message-accepted: that socket.io took it is no answer from the server.
-			try { sock.emit(eventName, payload); }
-			catch { messageDeliveries.unconfirm(sock, { channelId, clientMessageId }); return; }
-			continue;
-		}
-		try {
+			if (!eventName) continue;
+			if (eventName === 'message') {
+				const payload = action.payload as MessagePayload;
+				const { channelId, clientMessageId } = payload ?? {};
+				if (!channelId || !clientMessageId) {
+					await db.markFailed(action.id, UNCONFIRMED_MESSAGE, false);
+					continue;
+				}
+				// `init` says what this server can do, and starts the queue once more.
+				const sentTo = serverKnowsRepeats(sock);
+				if (sentTo === undefined || held.has(channelId) || _putRightIn(channelId) || mustAsk(payload)) continue;
+				// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
+				// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
+				if (again) {
+					if (!await db.claimRepeat(action.id) || !current() || !_goesAgain(action) || mustAsk(payload)) continue;
+				} else {
+					if (!await db.claimMessage(action.id, sentTo || undefined, _roomKeeps(channelId))) { otherTabIsAtIt(channelId); continue; }
+					const still = groupQueueDecision(action, groupMembership);
+					if (authSessionGeneration(server) !== generation) {
+						await db.markFailed(action.id, 'Not sent: signed out before it was sent.', false, 'signed_out');
+						return;
+					}
+					if (still === 'reject') {
+						await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
+						continue;
+					}
+					if (still === 'defer' || !current() || mustAsk(payload)) {
+						await db.releaseMessage(action.id);
+						continue;
+					}
+				}
+				_updateOptimisticMessage(channelId, message => message.clientMessageId === clientMessageId,
+					{ deliveryState: 'sending', deliveryError: undefined, deliveryOutcome: undefined });
+				if (again) _noteRepeat(sock, clientMessageId);
+				// The server would refuse them, but it would have seen them.
+				else if (wayOf(channelId, payload.text) === 'seal') { _sealFirst(payload); continue; }
+				_trackMessageDelivery(sock, channelId, clientMessageId);
+				// It stays in the queue until message-accepted: that socket.io took it is no answer from the server.
+				try { sock.emit(eventName, payload); }
+				catch { messageDeliveries.unconfirm(sock, { channelId, clientMessageId }); return; }
+				continue;
+			}
 			if (isKeptDelete(action)) {
 				// It stays until the server has answered: the line can go while it is on its way.
 				const payload = action.payload as DeletePayload;
@@ -136,7 +155,11 @@ async function drainOnce(): Promise<void> {
 			}
 			sock.emit(eventName, action.payload);
 			await db.markSynced(action.id);
-		} catch { break; }
+		} catch (error) {
+			// This device could not read or write what it holds. That keeps back what was written in the same room, and nothing else.
+			console.warn('[queue] Something that waits could not leave', error);
+			if (room) held.add(room);
+		}
 	}
 
 	// Call owners readmit after authoritative init. Queue dispatch is neither

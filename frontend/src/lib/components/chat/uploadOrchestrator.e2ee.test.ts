@@ -33,6 +33,7 @@ mock.module('$lib/i18n', () => ({ _: { subscribe: () => () => {} } }));
 mock.module('$lib/confirm', () => ({ confirmAction: async () => true }));
 mock.module('./uploadResumable', () => ({
 	UploadRefusedError: class extends Error {},
+	untilAnswered: (ask: () => unknown) => ask(),
 	uploadFileResumable: async (file: File) => {
 		uploadedNames.push(file.name);
 		return { fileUrl: '/uploads/test', attachmentStorage: undefined };

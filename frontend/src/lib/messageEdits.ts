@@ -277,7 +277,10 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	let waits = false;
 	if (await _shouldAttemptE2ee(channelId)) {
 		const row = findRow(get(channelMessages), channelId, messageId);
-		const canWait = Boolean(db) && !byItself && !isE2eeObserved(row) && !(await _howKept(channelId)).notLater;
+		const { notLater } = await _howKept(channelId);
+		// Then that is the reason, as in `sendMessage`.
+		if (notLater && !byItself && !line()) return no(editRefusalText({ code: notLater }));
+		const canWait = Boolean(db) && !byItself && !isE2eeObserved(row) && !notLater;
 		try {
 			const beside = sealedBesideWords(row);
 			if (!beside) return no(get(_)('delivery.edit_not_open'));
@@ -308,10 +311,12 @@ export async function editMessage(channelId: string, messageId: string, newText:
 		if (!db) return no(null);
 		if (notLater || !groupMembership.realm()) return no(editRefusalText({ code: notLater ?? 'needs_account' }));
 	}
+	const earlier = underWay.get(messageId);
 	const now = begin(edit, group);
 	const goes = sock !== null && !waits;
-	const keeps = !goes || meanwhile === 'disk';
-	const written = !keeps ? Promise.resolve() : db?.keepEdit(payloadOf(now), now.was, goes, group).then(() => { now.kept = groupMembership.realm() !== null; });
+	/** On its way it is written down only where that is known to be right, as in `sendMessage`. */
+	const held = !goes || meanwhile === 'disk' ? undefined : notLater ? 'ever' : 'on its way';
+	const written = db?.keepEdit(payloadOf(now), now.was, goes, group, held).then(() => { now.kept = groupMembership.realm() !== null; });
 	if (goes) {
 		send(now, sock);
 		void written?.catch(warn);
@@ -321,25 +326,35 @@ export async function editMessage(channelId: string, messageId: string, newText:
 		try { await written; }
 		catch (error) {
 			console.warn('[queue] Could not keep an edit for later:', error);
-			// It may have gone out meanwhile. Then nothing is lost.
 			if (!now.left) {
 				if (isCurrent(now)) {
 					end(now);
-					if (now.before) paint(now, { ...now.before, ...NOTHING_UNDER_WAY });
+					if (earlier) goesOn(earlier);
+					else if (now.before) paint(now, { ...now.before, ...NOTHING_UNDER_WAY });
 				}
 				return no(editRefusalText({ code: 'not_kept' }));
 			}
+			// It went out meanwhile. Then it is held like any other on its way, and the one before it must not stay behind on the disk.
+			if (isCurrent(now)) void db?.keepEdit(payloadOf(now), now.was, true, group, held).catch(warn);
 		}
 	}
 	// In the queue the new one has taken its place.
-	if (keeps) drop(messageId);
-	else forgetRefusedEdit(messageId);
+	drop(messageId);
 	return true;
+}
+
+/** The one written after it could not be kept, so this one counts again. The queue still holds it. */
+function goesOn(edit: Edit): void {
+	underWay.set(edit.messageId, edit);
+	if (edit.sealing) { edit.sealing = false; sealedAnew.delete(edit.messageId); }
+	show(edit);
+	// It can have had its answer meanwhile, or it still waits for one.
+	if (line()) askTheRoom(edit);
 }
 
 // ---------------------------------------------------------------- the server's side
 
-/** The server changed this message. True when a newer edit of ours is still on its way: the row goes on showing that one. */
+/** The server changed this message. True when an edit of ours is still on its way behind that: the row goes on showing our words. */
 export function _messageEdited(messageId: string, newText: string): boolean {
 	if (get(refused)[messageId]?.newText === newText) forgetRefusedEdit(messageId);
 	const edit = underWay.get(messageId);
@@ -348,6 +363,11 @@ export function _messageEdited(messageId: string, newText: string): boolean {
 	edit.unanswered.splice(0, answered + 1);
 	if (edit.newText === newText) { saved(edit); return false; }
 	edit.before = { ...edit.before, text: newText, isEdited: true, entities: undefined };
+	// It has not gone out over this connection, or is just being sealed anew. So these words, from another device, are newer.
+	if ((edit.over === null || edit.over !== line() || edit.sealing) && edit.was && !edit.was.includes(newText)) {
+		refuse(edit, { code: 'edited_elsewhere' });
+		return false;
+	}
 	return true;
 }
 
@@ -485,7 +505,12 @@ export function _messageWithEditGone(channelId: string, messageId: string): void
 export function _withoutItsEdit(messageId: string): void {
 	typed.delete(messageId);
 	const edit = underWay.get(messageId);
-	if (edit) { end(edit); void getWabiDB()?.settleEdit(payloadOf(edit)).catch(warn); }
+	if (edit) {
+		end(edit);
+		// One that never left changed nothing on the server.
+		paint(edit, { ...(edit.left ? null : edit.before), ...NOTHING_UNDER_WAY });
+		void getWabiDB()?.settleEdit(payloadOf(edit)).catch(warn);
+	}
 	forgetRefusedEdit(messageId);
 }
 
@@ -503,9 +528,13 @@ export function rememberTypedEdit(messageId: string, words: string | null): void
 
 let reading = 0;
 let owner: string | null | undefined;
+/** What another tab has just sent. That one hears the answer (wabidb/queue), and this one leaves it alone until then. */
+let sentElsewhere: QueuedAction[] = [];
+export const _editsElsewhere = (): QueuedAction[] => sentElsewhere;
 /** Another account or another server: nothing here is theirs. */
 export function _forgetEdits(): void {
 	for (const edit of underWay.values()) clearTimeout(edit.timer);
+	sentElsewhere = [];
 	underWay.clear();
 	sealedAnew.clear();
 	typed.clear();
@@ -520,6 +549,7 @@ export async function _readEdits(here: boolean): Promise<string[]> {
 	const all = realm ? (await getWabiDB()?.listQueue() ?? []).filter((action) => action.type === 'edit-message' && action.status !== 'synced' && action.authority?.realm === realm) : [];
 	if (turn !== reading || groupMembership.realm() !== realm) return [];
 	const rooms = new Set<string>();
+	sentElsewhere = all.filter((action) => action.status === 'pending' && !underWay.has((action.payload as EditPayload).messageId) && getWabiDB()?.isElsewhere(action));
 	const holds = ({ messageId, newText }: EditPayload) => all.some(({ payload }) => (payload as EditPayload).messageId === messageId && (payload as EditPayload).newText === newText);
 	for (const action of all.sort((a, b) => a.createdAt - b.createdAt)) {
 		const payload = payloadOf(action.payload as EditPayload);
@@ -534,7 +564,7 @@ export async function _readEdits(here: boolean): Promise<string[]> {
 			else if (!ours && !get(refused)[messageId] && action.id.startsWith('edit:')) {
 				put({ ...payload, words, reason: refusalReason(answer) ?? action.error ?? '', gone: action.reason === 'message_gone', kept: true });
 			}
-		} else if (!ours && !here && get(refused)[messageId]?.newText !== newText) {
+		} else if (!ours && !here && !sentElsewhere.includes(action) && get(refused)[messageId]?.newText !== newText) {
 			const row = findRow(get(channelMessages), payload.channelId, messageId);
 			// Nothing of ours is painted on it, so the server has these words.
 			if (row && wireTextOf(row) === newText) { void getWabiDB()?.settleEdit(payload).catch(warn); continue; }

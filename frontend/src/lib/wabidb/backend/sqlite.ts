@@ -81,7 +81,7 @@ export class SQLiteBackend implements WabiDB {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
-	signedOut(_server: string): Promise<void> {
+	signedOut(_server: string, _realm?: string | null): Promise<void> {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
@@ -97,7 +97,7 @@ export class SQLiteBackend implements WabiDB {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
-	settleDelete(_messageId: string): Promise<void> {
+	settleDelete(_messageId: string): Promise<boolean> {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 

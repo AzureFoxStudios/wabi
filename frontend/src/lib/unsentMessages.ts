@@ -36,7 +36,7 @@ import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, seal
 import { isPrivateConversationType } from './privacy/privacyState';
 import { keepsMessages } from './retentionDisplay';
 import { refusalReason, sendRefusalText } from './limitRefusal';
-import { _editsGoOn, _editsWait, _editsWithoutRoom, _openEditsWait, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
+import { _editsElsewhere, _editsGoOn, _editsWait, _editsWithoutRoom, _openEditsWait, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
 	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenEarlierWaits, whenUnanswered, _accepted, _askedToDelete, _howKept, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
@@ -81,6 +81,8 @@ const waitsToDelete = (action: QueuedAction, here: boolean): boolean => isKeptDe
 
 let reading = 0;
 let readFor: string | null | undefined;
+/** The last account this page belonged to. While it is being signed out, nobody is signed in any more. */
+let whose: string | null = null;
 /** Read the queue again. What was read before a newer change is thrown away. */
 async function read(here: boolean): Promise<void> {
 	const turn = ++reading;
@@ -91,6 +93,7 @@ async function read(here: boolean): Promise<void> {
 	// What was there when the page opened is no news.
 	const news = here && readFor === realm;
 	readFor = realm;
+	whose = realm ?? whose;
 	const now = realm ? all.filter((action) => isAccountOwned(action, realm)).sort((a, b) => a.createdAt - b.createdAt) : [];
 	kept.set(now);
 	// Accepted, taken back or removed, maybe in another tab. A row that the server confirmed has its id and stays.
@@ -110,8 +113,14 @@ async function read(here: boolean): Promise<void> {
 	if (get(connected) && (now.some((action) => action.status === 'pending' && action.attemptedAt === undefined) || all.some((action) => waitsToDelete(action, here)))) {
 		void drainOutboundQueue();
 	}
-	lookAfterOthers();
 }
+/** The messages, and the edits. Gives back the rooms of edits that are new here. `here`: this tab changed the queue. */
+async function readAll(here: boolean): Promise<string[]> {
+	const [, rooms] = await Promise.all([read(here), _readEdits(here)]);
+	lookAfterOthers();
+	return rooms;
+}
+const notRead = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
 
 /** Follow the queue from now on. Returns the way to stop. */
 export function followUnsentMessages(): () => void {
@@ -120,28 +129,27 @@ export function followUnsentMessages(): () => void {
 	whenDeleting(_withoutItsEdit);
 	whenWordsWait({ wait: waitsFor, noWay: noRoom });
 	whenOpenWordsWait({ wait: (channelId) => openWordsWait(channelId) || _openEditsWait(channelId), goOn, noWay: notInside });
-	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
-	const readAll = async (here: boolean) => (await Promise.all([read(here), _readEdits(here)]))[1];
 	/** Signed in just now, or the page is new: the rooms can be here before the queue has been read. */
-	const start = () => void readAll(false).then(() => _askAboutUnanswered()).catch(failed);
+	const start = () => void readAll(false).then(() => _askAboutUnanswered()).catch(notRead);
 	const changed: QueueChange = (here, accepted) => {
 		if (accepted && accepted.realm === groupMembership.realm()) _accepted(accepted);
-		void readAll(here).then((rooms) => rooms.forEach((channelId) => _askAboutUnanswered(channelId))).catch(failed);
+		void readAll(here).then((rooms) => rooms.forEach((channelId) => _askAboutUnanswered(channelId))).catch(notRead);
 	};
 	let over = false;
 	let stop: Array<() => void> = [];
 	void openWabiDB().then((db) => {
 		if (over) return;
 		stop = [db.onChange(changed), groupMembership.onContextChanged(start), connected.subscribe(_repaintEdits),
-			onAuthSessionCleared((server) => void db.signedOut(server).catch(failed))];
+			onAuthSessionCleared((server) => void db.signedOut(server, whose).catch(notRead))];
 		start();
-	}).catch(failed);
+	}).catch(notRead);
 	return () => {
 		over = true;
 		stop.forEach((end) => end());
 		// Whoever sits here next has nothing to do with it, and the label in the corner counts on.
 		reading++;
 		readFor = undefined;
+		whose = null;
 		clearTimeout(others);
 		kept.set([]);
 	};
@@ -197,7 +205,7 @@ function place(action: QueuedAction): void {
 		return;
 	}
 	// The room had the server's copy before this device had written down that it was sent.
-	if (!row.deliveryState && isStoredRow(row) && action.attemptedAt !== undefined) return settle(channelId, clientMessageId, { status: 'synced' });
+	if (!row.deliveryState && isStoredRow(row) && action.attemptedAt !== undefined) return settle(channelId, clientMessageId, isThere(row));
 	const next = stateOf(action);
 	// The row can know more than the queue: this tab sends, and hears an answer, before that is written down.
 	const ahead = next.deliveryState === 'queued' ? isUnderWay(of(action)) : next.deliveryState === 'sending' && row.deliveryState === 'failed';
@@ -269,11 +277,11 @@ let others: ReturnType<typeof setTimeout> | undefined;
 /** Another tab sent them, and it may be closed by now. Once nobody waits for an answer any more, this one finds out what became of them. */
 function lookAfterOthers(): void {
 	clearTimeout(others);
-	const left = get(kept).filter(isUndecided).map((action) => (action.again ?? action.attemptedAt!) + PATIENT_RECEIPT_MS - Date.now()).filter((time) => time > 0);
-	if (left.length) others = setTimeout(() => {
+	const left = [...get(kept).filter(isUndecided), ..._editsElsewhere()]
+		.map((action) => (action.again ?? action.attemptedAt!) + PATIENT_RECEIPT_MS - Date.now()).filter((time) => time > 0);
+	if (left.length) others = setTimeout(() => void readAll(false).then(() => {
 		if (get(connected)) { void drainOutboundQueue(); _askAboutUnanswered(); }
-		lookAfterOthers();
-	}, Math.min(...left));
+	}).catch(notRead), Math.min(...left));
 }
 
 /** The rows of a room nobody knows the end of: they may stand in it already, or never have arrived. */
@@ -288,11 +296,13 @@ const notWritten = (error: unknown): null => { console.warn('[queue] Could not r
 function settle(channelId: string, clientMessageId: string | null | undefined, result: MessageSettlement): void {
 	if (clientMessageId) void written(channelId, clientMessageId, result).catch(notWritten);
 }
+/** The server has it. Under which name is for the other tabs: one without a connection hears it from nobody else. */
+const isThere = ({ id, timestamp }: Pick<Message, 'id' | 'timestamp'>): MessageSettlement => ({ status: 'synced', as: { messageId: id, timestamp } });
 
 /** The message itself came from the server. That is an answer too. */
-export function _messageArrived(channelId: string, clientMessageId: string | null | undefined): void {
-	if (keptIn(channelId).some((action) => action.attemptedAt !== undefined && of(action).clientMessageId === clientMessageId)) {
-		settle(channelId, clientMessageId, { status: 'synced' });
+export function _messageArrived(channelId: string, message: Pick<Message, 'id' | 'timestamp' | 'clientMessageId'>): void {
+	if (keptIn(channelId).some((action) => action.attemptedAt !== undefined && of(action).clientMessageId === message.clientMessageId)) {
+		settle(channelId, message.clientMessageId, isThere(message));
 	}
 }
 
@@ -316,7 +326,7 @@ export function _roomArrived(channelId: string, stored: Message[], before: Messa
 	const sock = getSocket();
 	if (arrivedOver.sock !== sock) arrivedOver = { sock, rooms: new Set() };
 	arrivedOver.rooms.add(channelId);
-	for (const message of stored) _messageArrived(channelId, message.clientMessageId);
+	for (const message of stored) _messageArrived(channelId, message);
 	const arrived = new Set(stored.map((message) => message.clientMessageId).filter(Boolean));
 	for (const action of keptIn(channelId)) if (!arrived.has(of(action).clientMessageId)) place(action);
 
@@ -333,12 +343,12 @@ export function _roomArrived(channelId: string, stored: Message[], before: Messa
 		const found = nameless.findIndex((message) =>
 			message.timestamp >= at - CLOCKS_MS && message.timestamp <= last + CLOCKS_MS && isTheSame(message, row));
 		if (found >= 0) {
-			const [{ id }] = nameless.splice(found, 1);
+			const [{ id, timestamp }] = nameless.splice(found, 1);
 			channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => rows.some((message) => message.id === row.id)
 				? rows.filter((message) => message.id !== row.id).map((message) => message.id === id
 					? { ...keepE2eeRead(row, message), clientMessageId: row.clientMessageId } : message)
 				: rows));
-			settle(channelId, row.clientMessageId, { status: 'synced' });
+			settle(channelId, row.clientMessageId, isThere({ id, timestamp }));
 		} else if (row.deliveryState === 'sending') {
 			const giveUp = () => { if (getSocket() === sock) notConfirmed(channelId, row.clientMessageId); };
 			if (Date.now() - at > SETTLED_MS) giveUp();
@@ -484,7 +494,9 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	const realm = groupMembership.realm();
 	const action = realm === null ? undefined : (await getWabiDB()?.listQueue() ?? [])
 		.find((one) => isAccountOwned(one, realm) && of(one).channelId === channelId && of(one).clientMessageId === clientMessageId);
-	const row = get(channelMessages)[channelId]?.find((message) => message.clientMessageId === clientMessageId) ?? (action && await unsentRow(action));
+	const shown = get(channelMessages)[channelId]?.find((message) => message.clientMessageId === clientMessageId);
+	// Right after the page was loaded its envelope can still be closed in the room.
+	const row = (shown && canBeRead(shown) ? shown : action && await unsentRow(action)) ?? shown;
 	if (!row) return { stays: reason };
 	const wire = wireTextOf(row);
 	const sealed = isE2eeEnvelopeText(wire);
@@ -579,12 +591,13 @@ export async function sendAgain(channelId: string, row: Message, byItself?: { gr
 /**
  * Take it out of the room and off this device. Returns the way back, or null when it is just being
  * sent and cannot be held any more. Undefined when it is not here any more: somebody has taken it already.
+ * Fails when this device cannot get at it. Then everything stays as it was.
  */
 export async function takeUnsent(channelId: string, row: Message): Promise<null | undefined | (() => void)> {
 	const clientMessageId = String(row.clientMessageId ?? row.id);
 	if (isUnderWay({ channelId, clientMessageId })) return null;
 	const onlyWaiting = row.deliveryState === 'queued';
-	const taken = await getWabiDB()?.takeMessage(channelId, clientMessageId, { onlyWaiting }).catch(() => null) ?? null;
+	const taken = await getWabiDB()?.takeMessage(channelId, clientMessageId, { onlyWaiting }) ?? null;
 	if (!taken && !findRow(get(channelMessages), channelId, String(row.id))) return undefined;
 	if (onlyWaiting && !taken) return null;
 	_removeOptimisticMessage(channelId, String(row.id));

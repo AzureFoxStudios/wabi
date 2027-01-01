@@ -11,7 +11,7 @@ mock.module('../e2ee', () => ({ ...realE2ee, standing: (channelId: string) => se
 const { clearAuthSession, setAuthToken, setStoredDbUserId } = await import('../authSession');
 const { askingAgain } = await import('../channelStore');
 const { messageDeliveries, PATIENT_RECEIPT_MS } = await import('../messageDelivery');
-const { sendMessage } = await import('../messageStore');
+const { deleteMessage, sendMessage } = await import('../messageStore');
 const { getWabiDB } = await import('./index');
 const { QueueManager } = await import('./queue/manager');
 const { patience, unsentMessages, waitingMessages } = await import('../unsentMessages');
@@ -207,6 +207,81 @@ test('another tab hears that the server has a message: it stands here too then, 
 	expect([row('m1')?.deliveryState, kept.size]).toEqual([undefined, 0]);
 });
 
+test('this tab hears from the server of a message that another one sent. It passes on what the message is called there, or a tab without a connection would lose it', async () => {
+	const heard: unknown[] = [];
+	const news = new BroadcastChannel('wabi-queue');
+	news.onmessage = ({ data }) => { if (data?.accepted) heard.push(data.accepted); };
+	try {
+		const there = mine('m1', FROM_THERE.text, { clientMessageId: FROM_THERE.clientMessageId });
+		for (const [event, answer] of [
+			['message', { channelId: 'hall', message: there }],
+			['channel-messages', { channelId: 'hall', messages: [there] }],
+			// Started anew, the server has forgotten the names messages had here.
+			['channel-messages', { channelId: 'hall', messages: [{ ...there, clientMessageId: undefined }] }]
+		] as const) {
+			const line = await openPage();
+			await otherTab().noteAttempt(FROM_THERE, 'one', true);
+			await until(() => rows().length > 0);
+			heard.length = 0;
+			line.receive(event, answer);
+			await until(() => heard.length > 0);
+			expect(heard).toMatchObject([{ channelId: 'hall', clientMessageId: FROM_THERE.clientMessageId, messageId: 'm1', timestamp: there.timestamp }]);
+			expect([rows().map(({ id }) => id), kept.size]).toEqual([['m1'], 0]);
+		}
+	} finally { news.close(); }
+});
+
+test('two tabs get their connection back at once: one sends what waits in a room, and what comes after it waits for its answer, or for a while. Other rooms do not', async () => {
+	for (const answers of [true, false]) {
+		await openPage();
+		await lose();
+		for (const [room, text] of [['hall', 'first'], ['hall', 'second'], ['attic', 'elsewhere']]) await sendMessage(room, text);
+		const [first] = waiting();
+		const tab = otherTab() as any;
+		// The other one is faster.
+		device.during = () => { device.during = null; kept.set(first.key, { ...first, attemptedAt: Date.now(), sentTo: 'one', kept: true }); };
+		const line = await back();
+		expect(texts(line)).toEqual(['elsewhere']);
+		tab.changed({ left: first.id });
+		await moment();
+		expect(texts(line)).toEqual(['elsewhere']);
+		if (answers) await tab.settleMessageReceipt('hall', first.id, first.authority.realm, { status: 'synced', as: { messageId: 'm1', timestamp: 5 } });
+		else { kept.get(first.key).attemptedAt -= 15_000; tab.changed(); }
+		await until(() => texts(line).length > 1);
+		expect(texts(line)).toEqual(['elsewhere', 'second']);
+	}
+});
+
+test('this device has no space left to write down that a message leaves: it leaves all the same, once, and is settled by its answer', async () => {
+	await openPage();
+	await lose();
+	for (const [room, text] of [['hall', 'first'], ['hall', 'second'], ['attic', 'elsewhere']]) await sendMessage(room, text);
+	device.full = true;
+	const line = await back();
+	expect(texts(line)).toEqual(['first', 'second', 'elsewhere']);
+	takes(line);
+	await settle();
+	expect(rows()).toMatchObject([{ id: 'm1', text: 'first' }, { text: 'second', deliveryState: 'sending' }]);
+	expect(get(unsentMessages).map(({ payload }) => (payload as Sent).text)).toEqual(['second', 'elsewhere']);
+	expect(texts(line)).toHaveLength(3);
+});
+
+test('one that this device cannot get at holds up its own room and nothing else', async () => {
+	await openPage([mine('m0', 'regretted')]);
+	await lose();
+	for (const [room, text] of [['hall', 'first'], ['hall', 'second'], ['attic', 'elsewhere']]) await sendMessage(room, text);
+	await deleteMessage('hall', 'm0');
+	device.stuck = waiting()[0].key;
+	const line = await back();
+	expect(texts(line)).toEqual(['elsewhere']);
+	expect(line.all('delete-message')).toEqual([{ channelId: 'hall', messageId: 'm0' }]);
+	expect(rows()).toMatchObject([{ text: 'first', deliveryState: 'queued' }, { text: 'second', deliveryState: 'queued' }]);
+	device.stuck = null;
+	(getWabiDB() as any).queue.tell(false);
+	await settle();
+	expect(texts(line)).toEqual(['elsewhere', 'first', 'second']);
+});
+
 test('written in another tab that has no connection: this one has, and sends it, once', async () => {
 	const line = await openPage();
 	await otherTab().enqueue({ scopeId: 'corechat', type: 'send-message', payload: FROM_THERE });
@@ -312,8 +387,13 @@ test('whoever signs out takes nothing along: at the next sign-in nothing goes ag
 	await sendMessage('campfire', 'pass the salt');
 	await lose();
 	expect(get(unsentMessages)).toHaveLength(2);
+	// Somebody else is signed in there, in another tab.
+	const theirs = { ...waiting()[0], id: 'theirs', key: 'corechat:theirs', authority: { realm: JSON.stringify([SERVER, '2']) } };
+	kept.set(theirs.key, theirs);
 	clearAuthSession();
 	await settle();
+	expect(kept.get(theirs.key).sentTo).toBe('one');
+	kept.delete(theirs.key);
 	setAuthToken(`header.${btoa(JSON.stringify({ sub: String(ME), exp: 4102444800 }))}.fixture`, SERVER);
 	setStoredDbUserId(ME);
 	expect([...kept.values()]).toMatchObject([{ payload: { text: 'hello' } }]);

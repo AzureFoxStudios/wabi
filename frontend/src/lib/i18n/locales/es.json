@@ -10610,6 +10610,7 @@
     "removed": "Mensaje quitado.",
     "undo": "Deshacer",
     "on_its_way": "Ya está en camino.",
+    "not_taken_back": "No ha funcionado, así que el mensaje se queda aquí. Inténtalo de nuevo.",
     "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí.",
     "not_sent": "No enviado: {reason}",
     "not_sent_to": "No se envió a {room}: {reason}",

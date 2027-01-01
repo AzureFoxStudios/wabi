@@ -74,6 +74,19 @@ const unlessStopped = <T>(work: Promise<T>, signal?: AbortSignal) => new Promise
 	void work.then(resolve, reject).finally(() => signal?.removeEventListener('abort', stopped));
 });
 
+/** Asks with the same breaks for as long as there is `noAnswer`, or until the member presses Stop. */
+export async function untilAnswered<T>(ask: () => Promise<T>, noAnswer: (error: unknown) => boolean, signal?: AbortSignal): Promise<T> {
+	for (let tries = 0; ; tries++) {
+		try { return await ask(); }
+		catch (error) {
+			if (!noAnswer(error)) throw error;
+			if (!patienceLeft(tries)) { gaveUpAt = performance.now(); throw error; }
+			await pause(BREAKS_MS[tries], signal);
+			if (signal?.aborted) throw error;
+		}
+	}
+}
+
 function getUploadAuthHeaders(includeJsonContentType = false): Record<string, string> {
 	const headers: Record<string, string> = {};
 	if (includeJsonContentType) {

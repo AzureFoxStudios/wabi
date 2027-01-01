@@ -41,6 +41,8 @@ const { groupMembership } = await import('./groupAccess');
 const { closeRun, historyRun, openRun } = await import('./historyRuns');
 const { disableScope, enableScope } = await import('./wabidb/scopes/registry');
 const { QueueManager } = await import('./wabidb/queue/manager');
+const { getWabiDB } = await import('./wabidb');
+const { PATIENT_RECEIPT_MS } = await import('./messageDelivery');
 editPatience.say = editPatience.ask = 0;
 
 type Line = Awaited<ReturnType<typeof openPage>>;
@@ -53,6 +55,7 @@ const left = (id = 'm1') => get(refusedEdits)[id];
 const NOT_SAVED = 'The edit was not saved. ';
 const IN_HALL = 'Your edit in hall was not saved. ';
 const MUTED = 'You are muted here.';
+const ELSEWHERE = 'The message was changed on another device meanwhile.';
 
 test('the new words show at once, and count as saved only when the server says so', async () => {
 	const line = await openPage([mine('m1', 'before')]);
@@ -146,6 +149,57 @@ test('changed on another device meanwhile: that stays, and the words from here s
 	expect(row('m1')).toMatchObject({ text: 'from my phone', isEdited: true });
 	expect(left()).toMatchObject({ words: 'from here', reason: 'The message was changed on another device meanwhile.' });
 	expect(told()).toEqual([`${IN_HALL}The message was changed on another device meanwhile.`]);
+});
+
+test('words from another device while an edit still waits to leave: they stay, and the edit stands beside them. The late answer to an edit from here is none of those', async () => {
+	await openPage([mine('m1', 'before')]);
+	await editMessage('hall', 'm1', 'after');
+	await lose();
+	await editMessage('hall', 'm1', 'after all');
+	const line = await back();
+	says(line, 'after');
+	expect([row('m1')?.text, left()]).toEqual(['after all', undefined]);
+	says(line, 'from the phone');
+	expect(row('m1')).toMatchObject({ text: 'from the phone' });
+	expect(left()).toMatchObject({ words: 'after all', reason: ELSEWHERE });
+	line.receive('channel-messages', hall(mine('m1', 'from the phone')));
+	await settle();
+	expect([edits(line), row('m1')?.text]).toEqual([[], 'from the phone']);
+});
+
+test('nobody knows how long the room keeps things, or nothing may be kept here: the newest edit takes the place of the last one on this device too', async () => {
+	ROOMS[0].autoDeleteAfter = undefined;
+	try {
+		// The second time these are the words that stood there before.
+		for (const [second, off] of [['after all', false], ['before', false], ['after all', true]] as const) {
+			await openPage([mine('m1', 'before')]);
+			await lose();
+			await editMessage('hall', 'm1', 'after');
+			expect(waiting()).toHaveLength(1);
+			let line = await back();
+			if (off) disableScope('corechat');
+			await editMessage('hall', 'm1', second);
+			await settle();
+			expect([edits(line), kept.size]).toEqual([[`m1: ${second}`], 0]);
+			says(line, second);
+			await load({ hall: [mine('m1', second)] });
+			line = await arrive();
+			line.receive('channel-messages', hall(mine('m1', second)));
+			await settle();
+			expect([edits(line), left(), told(), row('m1')?.text]).toEqual([[], undefined, [], second]);
+			enableScope('corechat');
+		}
+		// One that the server refused was not said there, so it is kept like any other that waits for its writer.
+		const line = await openPage([mine('m1', 'before')]);
+		await editMessage('hall', 'm1', 'after');
+		await settle();
+		expect(kept.size).toBe(0);
+		refuses(line);
+		await settle();
+		await load({ hall: [mine('m1', 'before')] });
+		await settle();
+		expect(left()).toMatchObject({ words: 'after', reason: MUTED });
+	} finally { delete ROOMS[0].autoDeleteAfter; enableScope('corechat'); }
 });
 
 test('written without a connection, also between two attempts to get one: it waits, over a reload too, for its room', async () => {
@@ -425,6 +479,17 @@ test('an edit that cannot be kept is refused while its words still stand in the 
 		await lose();
 		await nothing('There is no connection, and nothing said in a live room is kept for later.');
 	} finally { delete ROOMS[0].autoDeleteAfter; }
+	// The one before it waits on.
+	await openPage([mine('m1', 'before')]);
+	await lose();
+	await editMessage('hall', 'm1', 'after');
+	device.full = true;
+	expect(await editMessage('hall', 'm1', 'after all')).toBe(false);
+	expect(row('m1')).toMatchObject({ text: 'after', deliveryState: 'queued' });
+	device.full = false;
+	const next = await back();
+	next.receive('channel-messages', hall(mine('m1', 'before')));
+	expect(edits(next)).toEqual(['m1: after']);
 });
 
 test('with a line it goes out also where nothing is kept, and comes back to its writer when it is refused', async () => {
@@ -512,6 +577,26 @@ test('written in another tab that has no connection: it goes out from here, as s
 	says(line, 'after');
 	await settle();
 	expect([row('m1')?.deliveryState, kept.size]).toEqual([undefined, 0]);
+});
+
+test('another tab has just sent an edit: this one leaves it alone, and sees to it when nobody waits for the answer any more', async () => {
+	const line = await openPage([mine('m1', 'before')]);
+	line.receive('channel-messages', hall(mine('m1', 'before')));
+	const joined = () => line.all('join-channel').length;
+	const before = joined();
+	const otherTab = new QueueManager();
+	otherTab.onChange(() => {});
+	await otherTab.keepEdit({ channelId: 'hall', messageId: 'm1', newText: 'after' }, ['before'], true);
+	await moment(30);
+	expect([joined() - before, edits(line), row('m1')?.text]).toEqual([0, [], 'before']);
+	// It was closed before it heard anything.
+	for (const entry of kept.values()) entry.attemptedAt = Date.now() - PATIENT_RECEIPT_MS + 200;
+	(getWabiDB() as any).queue.tell(false);
+	await settle();
+	expect(joined()).toBe(before);
+	await until(() => joined() > before);
+	line.receive('channel-messages', hall(mine('m1', 'before')));
+	expect(edits(line)).toEqual(['m1: after']);
 });
 
 test('a sealed message: only its envelope goes out and is kept, with its photo and its answer inside', async () => {

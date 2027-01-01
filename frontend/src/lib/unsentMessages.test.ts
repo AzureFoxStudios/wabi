@@ -13,6 +13,7 @@ const { startUnsentMessages } = await import('./unsentNotice');
 const { patience, takeUnsent, unsentMessages, unsentRow, waitingMessages } = await import('./unsentMessages');
 const { latestStored } = await import('./historyWindow');
 const { disableScope, enableScope, getScopeState } = await import('./wabidb/scopes/registry');
+const { getWabiDB } = await import('./wabidb');
 patience.ask = patience.late = 0;
 
 type Sent = { channelId: string; clientMessageId: string };
@@ -443,6 +444,27 @@ test('taken back into the message box with what it answered. Without a box that 
 	expect((await back()).all('message')).toEqual([]);
 });
 
+test('this device cannot get at it: it stays, and nobody claims that it is gone', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'hello');
+	line.receive('message-error', refused(line.all('message')[0]));
+	await settle();
+	// The refusal itself.
+	toasts.clear();
+	for (const act of ['remove', 'edit'] as const) {
+		device.stuck = [...kept.keys()][0];
+		unsentActs('hall', rows()[0])![act]!();
+		await settle();
+		expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'failed' }]);
+		expect(told()).toEqual(['That did not work, so the message stays here. Try again.']);
+		toasts.clear();
+	}
+	device.stuck = null;
+	unsentActs('hall', rows()[0])!.remove!();
+	await settle();
+	expect([rows(), kept.size, told()]).toEqual([[], 0, ['Message removed.']]);
+});
+
 test('removed, and put back while there is still time', async () => {
 	await openPage();
 	await lose();
@@ -525,6 +547,46 @@ test('nobody knows how long a room keeps its messages, so it may be a live one: 
 		expect(await sendMessage('shed', 'for later')).toMatchObject({ ok: true, queuedOffline: true });
 		expect([...kept.values()].map(({ payload }) => payload.text)).toEqual(['for later']);
 	} finally { ROOMS.pop(); }
+});
+
+test('nobody knows how long a room keeps things, and the server refuses a message there: now it is written down, and outlives the page. Never from a live room', async () => {
+	for (const lifetime of [undefined, 'live']) {
+		ROOMS.push({ id: 'shed', type: 'text', name: 'shed', autoDeleteAfter: lifetime });
+		try {
+			const line = await openPage();
+			await sendMessage('shed', 'pass the salt');
+			await settle();
+			expect(kept.size).toBe(0);
+			line.receive('message-error', refused(line.all('message')[0]));
+			await settle();
+			expect(rows('shed')).toMatchObject([{ text: 'pass the salt', deliveryState: 'failed' }]);
+			await load({ shed: [] });
+			expect(rows('shed')).toMatchObject(lifetime ? [] : [{ text: 'pass the salt', deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: 'Not sent: You are muted here.' }]);
+			expect(kept.size).toBe(lifetime ? 0 : 1);
+		} finally { ROOMS.pop(); }
+	}
+});
+
+test('it is just being written down: it is listed once, and whoever removes it in that moment leaves nothing on the device', async () => {
+	ROOMS.push({ id: 'shed', type: 'text', name: 'shed', autoDeleteAfter: undefined });
+	let letGo = () => {};
+	try {
+		const line = await openPage();
+		channelMessages.update((all) => ({ ...all, shed: [] }));
+		await sendMessage('shed', 'pass the salt');
+		await settle();
+		device.late = new Promise((go) => { letGo = go; });
+		line.receive('message-error', refused(line.all('message')[0]));
+		await settle();
+		(getWabiDB() as any).queue.tell(false);
+		await settle();
+		expect([kept.size, get(unsentMessages).length]).toEqual([1, 1]);
+		unsentActs('shed', rows('shed')[0])!.remove!();
+		await settle();
+		letGo();
+		await settle();
+		expect([kept.size, get(unsentMessages), rows('shed')]).toEqual([0, [], []]);
+	} finally { letGo(); device.late = null; ROOMS.pop(); }
 });
 
 test('whoever turned sending later off has nothing kept, and is told why a message does not go. The same when nothing says that it is on', async () => {

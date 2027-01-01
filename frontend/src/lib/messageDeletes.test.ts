@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, rows, settle, SERVER, told, until } from '../../test/lineFixture';
 
 const { deleteMessage } = await import('./messageStore');
+const { editMessage } = await import('./messageEdits');
 const { QueueManager } = await import('./wabidb/queue/manager');
 
 type Line = Awaited<ReturnType<typeof openPage>>;
@@ -78,6 +79,22 @@ test('refused: the message is back where it was, with the reason, and nothing as
 	}
 });
 
+test('refused for a message with an edit that has no answer: it is back as the server has it, and nothing is left of the edit', async () => {
+	for (const withALine of [false, true]) {
+		let line = await openPage(both());
+		if (!withALine) await lose();
+		await editMessage('hall', 'm1', 'better words');
+		await deleteMessage('hall', 'm1');
+		if (!withALine) line = await back();
+		refuses(line, { messageId: 'm1', code: 'rank', error: 'No.' });
+		await settle();
+		// One that left over this line came before the delete.
+		expect(rows()[0]).toMatchObject({ id: 'm1', text: withALine ? 'better words' : 'regretted' });
+		expect([rows()[0].deliveryState, Boolean(rows()[0].isEdited), kept.size]).toEqual([undefined, withALine, 0]);
+		expect(line.all('edit-message')).toHaveLength(withALine ? 1 : 0);
+	}
+});
+
 test('the server does not find it: it is gone, and that is what was wanted', async () => {
 	const line = await openPage(both());
 	await deleteMessage('hall', 'm1');
@@ -95,7 +112,7 @@ test('a device that can keep nothing: without a connection the message stays, an
 	expect(told()).toEqual([`${NOT_DELETED}This device could not keep it for later.`]);
 });
 
-test('somebody joined the group meanwhile: it goes out all the same, for as long as its writer is in there', async () => {
+test('somebody joined the group meanwhile: it goes out all the same, for as long as its writer is in there. After that they are told that the message is still there', async () => {
 	const trip = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
 	ROOMS.push(trip);
 	try {
@@ -108,7 +125,7 @@ test('somebody joined the group meanwhile: it goes out all the same, for as long
 		await lose();
 		ROOMS.pop();
 		expect(asked(await back())).toEqual([]);
-		expect([...kept.values()].map(({ status }) => status)).toEqual(['failed']);
+		expect([kept.size, told()]).toEqual([0, [`${NOT_DELETED}You are no longer in this group.`]]);
 	} finally { if (ROOMS.includes(trip)) ROOMS.pop(); }
 });
 

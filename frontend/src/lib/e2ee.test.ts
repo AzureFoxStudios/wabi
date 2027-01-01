@@ -336,28 +336,21 @@ test('an answer that stops halfway is no answer: nobody takes it for "not encryp
 	expect([...store.keys()].filter((key) => key.includes('room-status'))).toEqual([]);
 });
 
-test('an older "not encrypted" counts without a line, but not beside an answer that is of no use, and never while a connection stands', async () => {
+test('only an answer says that something may go out readable, with a connection or without: somebody can have turned encryption on', async () => {
 	readable();
 	expect([await send(), await attach()]).toEqual([null, null]);
 	/** A proxy says that Wabi is not there. That is no answer from Wabi. */
 	const nobodyThere = [502, 503, 504, 530].map((status) => () => new Response('<h1>Bad gateway</h1>', { status }));
-	connected.set(false);
-	try {
-		for (const answer of [noAnswer, ...nobodyThere]) {
-			roomStatus = answer;
-			expect([await send(), await attach()]).toEqual([null, null]);
-		}
-		for (const answer of OF_NO_USE) {
-			roomStatus = answer;
-			await expect(send()).rejects.toThrow();
-			await expect(attach()).rejects.toThrow();
-		}
-	} finally { connected.set(true); }
-	// What is written now would leave at once, and somebody can have turned encryption on.
-	for (const answer of [noAnswer, ...nobodyThere, ...OF_NO_USE]) {
-		roomStatus = answer;
-		await expect(send()).rejects.toThrow(E2eeUnansweredError);
-		await expect(attach()).rejects.toThrow(E2eeUnansweredError);
+	// Without one they could not leave now. But it can be back while this is still being asked.
+	for (const stands of [false, true]) {
+		connected.set(stands);
+		try {
+			for (const answer of [noAnswer, ...nobodyThere, ...OF_NO_USE]) {
+				roomStatus = answer;
+				await expect(send()).rejects.toThrow(E2eeUnansweredError);
+				await expect(attach()).rejects.toThrow(E2eeUnansweredError);
+			}
+		} finally { connected.set(true); }
 	}
 	// An older Wabi wrote such answers down.
 	store.set(statusKey(), '{}');

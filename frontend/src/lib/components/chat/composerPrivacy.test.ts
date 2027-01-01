@@ -128,10 +128,9 @@ describe('the colophon never claims encryption that is not happening', () => {
 		const encryptAt = e2ee.indexOf('export async function encryptMessageForChannel(');
 		const encrypt = e2ee.slice(encryptAt, e2ee.indexOf('const identity = await identityIn(status);', encryptAt));
 		expect(encrypt).toContain('let status = await roomStatusForSealing(channelId, canWait);');
-		// While there is a connection, what this device remembers may only stand in for the answer where it says "encrypted".
+		// What this device remembers may only stand in for the answer where it says "encrypted", with a connection or without.
 		expect(e2ee).toContain("return known?.enabled || readable ? roomStatusWithin(channelId, sealing.patience, 'sealed') : getE2eeRoomStatus(channelId, 'sealed');");
-		// Without one, words that can wait do so, and no others go by it.
-		expect(e2ee).toContain("if (known?.enabled) return known;\n\t\tif (readable) throw new E2eeUnansweredError(new Error('There is no connection.'));\n\t\treturn getE2eeRoomStatus(channelId);");
+		expect(e2ee).toContain("if (known?.enabled) return known;\n\t\tif (readable) throw new E2eeUnansweredError(new Error('There is no connection.'));\n\t}\n");
 		expect(encrypt).toContain('if (status.pendingDefault) throw');
 	});
 

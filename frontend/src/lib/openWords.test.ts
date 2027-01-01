@@ -32,6 +32,7 @@ const { sendMessage } = await import('./messageStore');
 const { editMessage, refusedEdits } = await import('./messageEdits');
 const { askingHow, wayOf } = await import('./openWords');
 const { patience } = await import('./unsentMessages');
+const { disableScope, enableScope } = await import('./wabidb/scopes/registry');
 askingHow.first = 3;
 patience.ask = patience.late = 0;
 
@@ -57,12 +58,14 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 	return typeof word === 'number' ? new Response('{"error":"No."}', { status: word }) : new Response(JSON.stringify(status(word === 'sealed')));
 }) as typeof fetch;
 
-beforeEach(() => {
+/** This device has not heard of any chat yet. */
+function nothingKnown(): void {
 	says = {}; asked = []; slow = null; server.run = undefined;
 	for (const key of [DM, OTHER]) real.forgetReadable(key);
 	localStorage.removeItem(`wabi:e2ee-room-status:v1:https://one.example|1:${DM}`);
 	ROOMS.splice(2, ROOMS.length, { id: DM, type: 'dm', name: 'dm', members: ['user-1', 'user-2'] }, { id: OTHER, type: 'dm', name: 'dm', members: ['user-1', 'user-3'] });
-});
+}
+beforeEach(nothingKnown);
 
 type Line = Awaited<ReturnType<typeof openPage>>;
 const sent = (line: Line): { channelId: string; clientMessageId: string; text: string }[] => line.all('message');
@@ -180,7 +183,10 @@ test('it went out open, no answer came, and the chat gets encrypted: it never go
 });
 
 test('an edit that waited: open where the chat is still readable, otherwise only as an envelope, and none of its words stay on the device beside that', async () => {
-	for (const word of ['readable', 'sealed'] as const) {
+	// The server says that the chat keeps things, or does not say it: then what is on its way is held in memory only.
+	for (const [word, keeps] of [['readable', true], ['sealed', true], ['readable', false], ['sealed', false]] as const) {
+		nothingKnown();
+		ROOMS[2].autoDeleteAfter = keeps ? null : undefined;
 		await knowsReadable([mine('d1', 'before')]);
 		await lose();
 		expect(await editMessage(DM, 'd1', 'after')).toBe(true);
@@ -193,9 +199,47 @@ test('an edit that waited: open where the chat is still readable, otherwise only
 		await settle();
 		expect(edits().map((text) => isE2eeEnvelopeText(text) ? inside(text).text : `open: ${text}`)).toEqual([word === 'readable' ? 'open: after' : 'after']);
 		expect(rows(DM)).toMatchObject([{ id: 'd1', text: 'after' }]);
-		expect([...kept.values()].map(({ was }) => was)).toEqual([['before']]);
+		expect([...kept.values()].map(({ was }) => was)).toEqual(word === 'sealed' && !keeps ? [] : [['before']]);
 		expect(get(refusedEdits)).toEqual({});
 	}
+});
+
+test('an edit waits for the word about the chat, and another device changes the message meanwhile: it does not go over that', async () => {
+	await knowsReadable([mine('d1', 'before')]);
+	await lose();
+	says[DM] = 'silent';
+	const line = await back();
+	expect(await editMessage(DM, 'd1', 'after')).toBe(true);
+	line.receive('message-edited', { channelId: DM, messageId: 'd1', newText: 'from the phone' });
+	says[DM] = 'readable';
+	await moment(60);
+	expect(line.all('edit-message')).toEqual([]);
+	expect(rows(DM)).toMatchObject([{ id: 'd1', text: 'from the phone' }]);
+	expect(get(refusedEdits).d1).toMatchObject({ words: 'after', reason: 'The message was changed on another device meanwhile.' });
+});
+
+test('nothing may be kept here for later: without a connection that is what is said, at once. When one comes while the chat is being asked about, nothing leaves on an old answer', async () => {
+	const why = 'There is no connection, and “Send chat messages later” is off in Settings › Storage.';
+	await knowsReadable([mine('d1', 'before')]);
+	disableScope('corechat');
+	try {
+		await lose();
+		expect(await sendMessage(DM, 'hello')).toMatchObject({ ok: false, told: true });
+		expect(await editMessage(DM, 'd1', 'after')).toBe(false);
+		expect([asked, told()]).toEqual([[], [`Not sent: ${why}`, `The edit was not saved. ${why}`]]);
+
+		await back();
+		let letGo = () => {};
+		slow = new Promise((go) => { letGo = go; });
+		says[DM] = 'silent';
+		const sending = [sendMessage(DM, 'hello'), editMessage(DM, 'd1', 'after')];
+		await moment();
+		await lose();
+		const line = await back();
+		letGo();
+		expect(await Promise.all(sending)).toMatchObject([{ ok: false, told: true }, false]);
+		expect([sent(line), line.all('edit-message'), rows(DM).map(({ text }) => text)]).toEqual([[], [], ['before']]);
+	} finally { enableScope('corechat'); }
 });
 
 test('an edit over a line that stands, and nobody says how the chat stands: it waits like a message', async () => {

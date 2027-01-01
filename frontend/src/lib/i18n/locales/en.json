@@ -10610,6 +10610,7 @@
     "removed": "Message removed.",
     "undo": "Undo",
     "on_its_way": "It is on its way already.",
+    "not_taken_back": "That did not work, so the message stays here. Try again.",
     "box_closed": "The message box cannot take it right now. The text stays here.",
     "not_sent": "Not sent: {reason}",
     "not_sent_to": "Not sent to {room}: {reason}",

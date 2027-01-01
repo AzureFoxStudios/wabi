@@ -722,9 +722,10 @@ const roomStatusForReading = (channelId: string) => roomStatusWithin(channelId, 
  * Sealing asks first, because that saves a refusal. A conversation that this device knows to be encrypted is
  * not held up for long by it, and without a connection not at all, because the question would only hang too:
  * nothing goes out readable there, and the server checks the key, the members and their devices again when
- * the message arrives. Where it is not known to be encrypted, only the answer counts while there is a connection.
- * Words that `canWait` hold nobody up either: without an answer, or without a connection, they stay here until the
- * server has said how it stands there (openWords.ts).
+ * the message arrives. Where it is not known to be encrypted, only the answer counts, also without a connection: that
+ * can be back before the words leave, and somebody can have turned encryption on meanwhile. Words that `canWait` hold
+ * nobody up either: without an answer, or without a connection, they stay here until the server has said how it stands
+ * there (openWords.ts).
  */
 export const sealing = { patience: 4_000 };
 async function roomStatusForSealing(channelId: string, canWait: boolean): Promise<E2eeRoomStatus> {
@@ -733,7 +734,6 @@ async function roomStatusForSealing(channelId: string, canWait: boolean): Promis
 	if (!get(connected)) {
 		if (known?.enabled) return known;
 		if (readable) throw new E2eeUnansweredError(new Error('There is no connection.'));
-		return getE2eeRoomStatus(channelId);
 	}
 	return known?.enabled || readable ? roomStatusWithin(channelId, sealing.patience, 'sealed') : getE2eeRoomStatus(channelId, 'sealed');
 }
@@ -1156,7 +1156,8 @@ export async function encryptAttachmentForChannel(
 	channelId: string, file: File, before?: SealedAttachment,
 ): Promise<null | SealedAttachment> {
 	await turnedOn(roomStatusStorageKey(channelId));
-	let status = await getE2eeRoomStatus(channelId, get(connected) ? 'sealed' : true);
+	// Only the answer says that a file may go up as it is, as for words (roomStatusForSealing).
+	let status = await getE2eeRoomStatus(channelId, 'sealed');
 	if (!status.enabled) {
 		if (status.pendingDefault) throw new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.');
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages before uploading a file.');

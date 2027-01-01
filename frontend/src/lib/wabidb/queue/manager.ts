@@ -28,9 +28,9 @@ export class QueueManager {
 	private otherTabs: BroadcastChannel | null = null;
 	/** What left over the line of another tab. That one waits for the answer. */
 	private elsewhere = new Set<string>();
-	/** Attempts still being written down: their answer can be faster than the disk. */
-	private noting = new Map<string, Promise<void>>();
-	/** What must never be written down, by its key. It goes with this page, and no other tab knows of it. */
+	/** What is done with each entry right now: its answer can be faster than the disk, and it can be on its way from memory to there. */
+	private atWork = new Map<string, Promise<void>>();
+	/** What must not be written down, by its key. It goes with this page, and no other tab knows of it. */
 	private unwritten = new Map<string, QueuedAction>();
 
 	constructor() {
@@ -56,9 +56,9 @@ export class QueueManager {
 		this.tell(true);
 		this.otherTabs?.postMessage(news);
 	}
-	/** Another tab sent it and may still hear the answer. After that time nobody does (messageDelivery.ts). */
-	isElsewhere({ id, again, attemptedAt = 0 }: QueuedAction): boolean {
-		return this.elsewhere.has(id) && Date.now() - (again ?? attemptedAt) < PATIENT_RECEIPT_MS;
+	/** Another tab sent it and may still hear the answer. After that time nobody does (messageDelivery.ts). `within`: it did so in the last moments. */
+	isElsewhere({ id, again, attemptedAt = 0 }: QueuedAction, within = PATIENT_RECEIPT_MS): boolean {
+		return this.elsewhere.has(id) && Date.now() - (again ?? attemptedAt) < within;
 	}
 
 	/** `group`: the membership number it was written for, where that was taken down before now. */
@@ -78,7 +78,7 @@ export class QueueManager {
 			if (await this.db.getSize() >= MAX_QUEUE_SIZE) throw new Error('This device holds too much that has not been sent');
 		}
 
-		await this.db.put(`${action.scopeId}:${id}`, record);
+		await this.put(record);
 		this.changed();
 		return id;
 	}
@@ -94,32 +94,66 @@ export class QueueManager {
 		return { ...action, authority: realm ? { realm, membershipRevision: revision && (group ?? revision) } : undefined };
 	}
 
-	/** On the disk, or in the memory of this page alone. */
-	private async put(record: QueuedAction): Promise<void> {
-		const key = `${record.scopeId}:${record.id}`;
-		if (record.unwritten) this.unwritten.set(key, record);
-		else await this.db.put(key, record);
+	/** One thing after the other for each entry. */
+	private inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
+		const done = (this.atWork.get(key) ?? Promise.resolve()).then(work);
+		const over = done.then(() => {}, () => {});
+		this.atWork.set(key, over);
+		void over.then(() => { if (this.atWork.get(key) === over) this.atWork.delete(key); });
+		return done;
 	}
-	private async update(key: string, how: (current: QueuedAction) => QueuedAction | null): Promise<boolean> {
+	/** On the disk, or in the memory of this page alone: also where the disk has no room, when it `leaves` right now. */
+	private put(record: QueuedAction, leaves = false): Promise<void> {
+		const key = `${record.scopeId}:${record.id}`;
+		return this.inTurn(key, async () => {
+			if (!record.unwritten) {
+				try {
+					await this.db.put(key, record);
+					this.unwritten.delete(key);
+					return;
+				} catch (error) {
+					if (!leaves) throw error;
+					console.warn('[queue] Could not write down what leaves', error);
+				}
+			}
+			this.unwritten.set(key, record.unwritten ? record : { ...record, unwritten: 'on its way' });
+			// The edit before this one can lie on the disk. It must not go out over this one after the page is loaded again.
+			if (record.type === 'edit-message') await this.db.delete(key);
+		});
+	}
+	private update(key: string, how: (current: QueuedAction) => QueuedAction | null): Promise<boolean> {
+		return this.inTurn(key, () => this.change(key, how));
+	}
+	private async change(key: string, how: (current: QueuedAction) => QueuedAction | null): Promise<boolean> {
 		const held = this.unwritten.get(key);
 		if (!held) return this.db.updateAction(key, how);
 		const next = how(held);
-		if (next) this.unwritten.set(key, next);
-		return next !== null;
+		if (!next) return false;
+		this.unwritten.set(key, next);
+		// It waits, or the server refused it. So it was not said there, and is kept like anything else that waits for its room.
+		if (next.unwritten === 'on its way' && (next.status === 'failed' ? next.deliveryOutcome === 'rejected' : next.attemptedAt === undefined)) {
+			try {
+				await this.db.put(key, { ...next, unwritten: undefined });
+				this.unwritten.delete(key);
+			} catch (error) { console.warn('[queue] Could not write down what was held in memory', error); }
+		}
+		return true;
 	}
-	private async take(key: string, expected: (current: QueuedAction) => boolean): Promise<QueuedAction | null> {
-		const held = this.unwritten.get(key);
-		if (!held) return this.db.takeAction(key, expected);
-		return expected(held) && this.unwritten.delete(key) ? held : null;
+	private take(key: string, expected: (current: QueuedAction) => boolean): Promise<QueuedAction | null> {
+		return this.inTurn(key, async () => {
+			const held = this.unwritten.get(key);
+			if (!held) return this.db.takeAction(key, expected);
+			return expected(held) && this.unwritten.delete(key) ? held : null;
+		});
 	}
 
-	/** A message that leaves over a live connection right now. It stays here until the server has it. `sentTo`, `kept`: see QueuedAction. */
-	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string): Promise<void> {
-		await this.note({ scopeId: 'corechat', type: 'send-message', payload, sentTo, ...(kept ? { kept } : { unwritten: true }) }, group);
+	/** A message that leaves over a live connection right now. It stays here until the server has it. `sentTo`, `kept`: see QueuedAction. `live`: nothing said in its room is ever written down. */
+	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string, live = false): Promise<void> {
+		await this.note({ scopeId: 'corechat', type: 'send-message', payload, sentTo, ...(kept ? { kept } : { unwritten: live ? 'ever' : 'on its way' }) }, group);
 	}
 	/** One that left before the server had said what it can do. */
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> {
-		await this.noting.get(clientMessageId)?.catch(() => {});
+		await this.atWork.get(`corechat:${clientMessageId}`);
 		const key = await this.keyOf(clientMessageId);
 		if (key && await this.update(key, current => current.attemptedAt === undefined || current.sentTo ? null : { ...current, sentTo })) this.changed();
 	}
@@ -127,15 +161,13 @@ export class QueueManager {
 		const owned = this.owned({ ...action, attemptedAt: Date.now() }, group);
 		const id = nameOf(action);
 		if (!owned.authority || !id) return;
-		const noted = this.put(this._serialize(owned, id));
-		this.noting.set(id, noted);
-		try { await noted; } finally { if (this.noting.get(id) === noted) this.noting.delete(id); }
+		await this.put(this._serialize(owned, id), true);
 		this.changed({ left: id });
 	}
 
-	/** An edit, until the server has it. `attempted`: it leaves over a live connection right now. */
-	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string): Promise<void> {
-		const action: NewAction = { scopeId: 'corechat', type: 'edit-message', payload, was };
+	/** An edit, until the server has it. `attempted`: it leaves over a live connection right now. `unwritten`: see QueuedAction. */
+	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string, unwritten?: QueuedAction['unwritten']): Promise<void> {
+		const action: NewAction = { scopeId: 'corechat', type: 'edit-message', payload, was, unwritten };
 		await (attempted ? this.note(action, group) : this.enqueue(action, group));
 	}
 
@@ -147,7 +179,7 @@ export class QueueManager {
 			return item.type === 'edit-message' && item.authority?.realm === realm && messageId === payload.messageId && newText === payload.newText;
 		};
 		if (!realm) return null;
-		await this.noting.get(nameOf({ scopeId: 'corechat', type: 'edit-message', payload })!)?.catch(() => {});
+		await this.atWork.get(`corechat:${nameOf({ scopeId: 'corechat', type: 'edit-message', payload })}`);
 		let settled = false;
 		let taken: QueuedAction | null = null;
 		for (const item of await this.listQueue()) {
@@ -165,16 +197,19 @@ export class QueueManager {
 		const action: NewAction = { scopeId: 'corechat', type: 'delete-message', payload };
 		await (attempted ? this.note(action) : this.enqueue(action));
 	}
-	/** The server has answered: the message is gone, or it stays. */
-	async settleDelete(messageId: string): Promise<void> {
+	/** The server has answered: the message is gone, or it stays. False when nothing of it was here any more. */
+	async settleDelete(messageId: string): Promise<boolean> {
 		const name = nameOf({ scopeId: 'corechat', type: 'delete-message', payload: { messageId } });
-		if (!name) return;
-		await this.noting.get(name)?.catch(() => {});
-		if (await this.take(`corechat:${name}`, isKeptDelete)) this.changed();
+		if (!name) return false;
+		const taken = await this.take(`corechat:${name}`, isKeptDelete) !== null;
+		if (taken) this.changed();
+		return taken;
 	}
 
 	async listQueue(filter?: QueueFilter): Promise<QueuedAction[]> {
-		const all = [...await this.db.getAll(), ...this.unwritten.values()];
+		const written = await this.db.getAll();
+		// One that is just being written down is in both places.
+		const all = [...written.filter((item) => !this.unwritten.has((item as { key?: string } | null)?.key ?? '')), ...this.unwritten.values()];
 		let results = all.filter((item): item is QueuedAction =>
 			this._isQueuedAction(item),
 		);
@@ -207,15 +242,29 @@ export class QueueManager {
 
 	async claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean> {
 		const key = await this.keyOf(actionId);
-		const claimed = key !== null && await this.update(key, current => isWaiting(current) ? { ...current, attemptedAt: Date.now(), sentTo, kept } : null);
+		if (key === null) return false;
+		const claim = (current: QueuedAction): QueuedAction | null => isWaiting(current) ? { ...current, attemptedAt: Date.now(), sentTo, kept } : null;
+		const claimed = await this.inTurn(key, async () => {
+			try { return await this.change(key, claim); }
+			catch (error) {
+				// There is no space left to write that down. To take it off the disk needs none: then this page alone knows of it, and it can leave.
+				console.warn('[queue] Could not write down that a message leaves', error);
+				const taken = await this.db.takeAction(key, isWaiting);
+				if (taken) this.unwritten.set(key, { ...claim(taken)!, unwritten: 'on its way' });
+				return taken !== null;
+			}
+		});
 		if (claimed) this.changed({ left: actionId });
+		// Another tab was faster. Its news of that can come a moment later.
+		else this.elsewhere.add(actionId);
 		return claimed;
 	}
 
-	/** It goes once more. Not when the server refused it meanwhile, or has it, as another tab heard. */
+	/** It goes once more. Not when the server refused it meanwhile, or has it, as another tab heard. That it cannot be written down stops nothing: the server posts it only once. */
 	async claimRepeat(actionId: string): Promise<boolean> {
 		const key = await this.keyOf(actionId);
-		const claimed = key !== null && await this.update(key, current => current.status === 'pending' && current.sentTo ? { ...current, again: Date.now() } : null);
+		const claimed = key !== null && await this.update(key, current => current.status === 'pending' && current.sentTo ? { ...current, again: Date.now() } : null)
+			.catch((error) => { console.warn('[queue] Could not write down that a message goes once more', error); return true; });
 		if (claimed) this.changed({ left: actionId });
 		return claimed;
 	}
@@ -233,7 +282,7 @@ export class QueueManager {
 	async takeMessage(channelId: string, clientMessageId: string, { onlyWaiting = false } = {}): Promise<QueuedAction | null> {
 		const realm = groupMembership.realm();
 		// The try that replaces this one is written down first.
-		await Promise.allSettled(this.noting.values());
+		await Promise.all(this.atWork.values());
 		for (const item of await this.listQueue()) {
 			const payload = item.payload as Partial<MessagePayload> | null;
 			if (!MESSAGE_QUEUE_ACTIONS.has(item.type) || !realm || item.authority?.realm !== realm ||
@@ -251,13 +300,18 @@ export class QueueManager {
 		this.changed();
 	}
 
-	/** Whoever signs out takes nothing along: what was on its way does not go again by itself at the next sign-in, and nothing said in a live room is left. */
-	async signedOut(server: string): Promise<void> {
-		await Promise.allSettled(this.noting.values());
+	/**
+	 * Whoever signs out takes nothing along: what was on its way does not go again by itself at the next sign-in, and nothing
+	 * said in a live room is left. `realm`: whose page this was. Somebody else can be signed in there in another tab.
+	 */
+	async signedOut(server: string, realm?: string | null): Promise<void> {
+		const serverOf = (owner: string) => JSON.parse(owner)[0];
+		await Promise.all(this.atWork.values());
 		for (const item of await this.listQueue()) {
-			if (!item.authority || JSON.parse(item.authority.realm)[0] !== server) continue;
+			const owner = item.authority?.realm;
+			if (!owner || serverOf(owner) !== server || (realm && serverOf(realm) === server && owner !== realm)) continue;
 			const key = `${item.scopeId}:${item.id}`;
-			if (item.unwritten) this.unwritten.delete(key);
+			if (item.unwritten) await this.take(key, current => current.unwritten !== undefined);
 			else if (item.sentTo) await this.update(key, current => ({ ...current, sentTo: undefined }));
 		}
 		this.changed();
@@ -278,7 +332,7 @@ export class QueueManager {
 			return (item.type === 'send-message' || item.type === 'message') && item.authority?.realm === realm &&
 				payload?.channelId === channelId && payload.clientMessageId === clientMessageId && item.attemptedAt !== undefined;
 		};
-		await this.noting.get(clientMessageId)?.catch(() => {});
+		await this.atWork.get(`corechat:${clientMessageId}`);
 		let settled = false;
 		let stands = null as QueuedAction['deliveryOutcome'] | null;
 		for (const item of await this.listQueue()) {
@@ -330,7 +384,7 @@ export class QueueManager {
 	async clearScope(scopeId: string): Promise<void> {
 		for (const item of await this.listQueue({ scopeId })) {
 			const key = `${item.scopeId}:${item.id}`;
-			if (!this.unwritten.delete(key)) await this.db.delete(key);
+			await this.inTurn(key, async () => { this.unwritten.delete(key); await this.db.delete(key); });
 		}
 		this.changed();
 	}

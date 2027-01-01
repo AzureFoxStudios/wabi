@@ -47,7 +47,7 @@ async function tryAgain(channelId: string, row: Message): Promise<void> {
 
 /** Just being taken out of its room: a second press does nothing. */
 const taking = new Set<string>();
-/** Takes it out, and gives the way back to `then`. */
+/** Takes it out, and gives the way back to `then`. When this device cannot, it stays and its writer hears that. */
 async function take(channelId: string, row: Message, then: (putBack: () => void) => unknown): Promise<void> {
 	const id = String(row.clientMessageId ?? row.id);
 	if (taking.has(id)) return;
@@ -56,6 +56,9 @@ async function take(channelId: string, row: Message, then: (putBack: () => void)
 		const putBack = await takeUnsent(channelId, row);
 		if (putBack) await then(putBack);
 		else if (putBack === null) toast(say('delivery.on_its_way'));
+	} catch (error) {
+		console.warn('[unsent] Could not take a message back', error);
+		showToast(say('delivery.not_taken_back'), 'error');
 	} finally { taking.delete(id); }
 }
 

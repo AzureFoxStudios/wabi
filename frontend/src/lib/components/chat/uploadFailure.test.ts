@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { addMessages, init } from 'svelte-i18n';
 import en from '../../i18n/locales/en.json';
 
+// The breaks between two tries go by a hundred times faster here.
+const clock = globalThis.setTimeout;
+(globalThis as { setTimeout: unknown }).setTimeout = (call: () => void, ms = 0) => clock(call, ms / 100);
+
 // A photo that does not get through stays in the box. The reader has to learn why: "Please try again"
 // helps nobody who is muted, or whose conversation still waits for encryption.
 
@@ -17,8 +21,9 @@ mock.module('$lib/api', () => ({
 	checkMediaAlbum: unused, listMediaAlbumItems: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
 }));
 mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
-let sealing: Error | null = null;
-mock.module('$lib/e2ee', () => ({ encryptAttachmentForChannel: async () => { if (sealing) throw sealing; return null; } }));
+/** Why a file cannot be encrypted, if it cannot. */
+let sealing: () => Error | null = () => null;
+mock.module('$lib/e2ee', () => ({ encryptAttachmentForChannel: async () => { asked.push('how it stands'); const why = sealing(); if (why) throw why; return null; } }));
 addMessages('en', en as never);
 init({ fallbackLocale: 'en', initialLocale: 'en' });
 (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -41,17 +46,17 @@ const { NoAlbumHereError, uploadFailureText } = await import('./uploadFailure');
 const { RequestTimeoutError } = await import('$lib/apiRequest');
 
 /** What the toast says after a photo was sent into such a conversation. */
-const said = (channelType: string) => orchestrateUpload({
+const said = (channelType: string, signal?: AbortSignal) => orchestrateUpload({
 	files: [new File(['photo'], 'photo.png', { type: 'image/png' })], channelId: 'hall', channelType, dmChannelId: undefined, dmOtherDbUserId: null,
 	authToken: null, messageInput: '', replyToId: undefined, markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '', albumNameSuggested: false,
-	albumScopeType: null, albumScopeId: null, targetAlbum: null, getCompressionMetadata: () => undefined, onProgress: () => {}
+	albumScopeType: null, albumScopeId: null, targetAlbum: null, getCompressionMetadata: () => undefined, onProgress: () => {}, signal
 }).then(() => 'sent', uploadFailureText);
 
 const MUTED = 'You are muted in this channel.';
 const CHANGED = 'Couldn’t check who can read this conversation. Nothing was sent. Try again.';
 
 describe('a photo that did not get through says why', () => {
-	beforeEach(() => { asked = []; answers = {}; sealing = null; });
+	beforeEach(() => { asked = []; answers = {}; sealing = () => null; });
 
 	test('the server refuses it: its reason, in the reader’s language where Wabi knows it, also between two pieces, and nobody asks again', async () => {
 		answers = { init: refusal(MUTED, { code: 'muted', until: null }) };
@@ -76,12 +81,35 @@ describe('a photo that did not get through says why', () => {
 		expect(uploadFailureText(new MediaAlbumApiError('Album not found', 404))).toBe(en.chat_composer.album_gone);
 	});
 
+	const PENDING = new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.');
+	const HOW = 'how it stands';
+	const nobody = (status?: number) => new E2eeUnansweredError(new TypeError('Failed to fetch'), status);
+
+	test('a hole in the line: how the conversation stands is asked again like anything else, and nothing of the file goes up before', async () => {
+		const holes = [nobody(), nobody(503), nobody(429)];
+		sealing = () => holes.shift() ?? null;
+		expect(await said('dm')).toBe('sent');
+		expect(asked).toEqual([HOW, HOW, HOW, HOW, 'init', 'chunk', 'complete']);
+	});
+
+	test('Stop ends that at once', async () => {
+		const stop = new AbortController();
+		sealing = () => { if (asked.length === 2) stop.abort(); return nobody(); };
+		await said('dm', stop.signal);
+		expect(asked).toEqual([HOW, HOW]);
+	});
+
 	test('it could not be encrypted, or nobody knew whether it has to be: the words a message gets', async () => {
-		sealing = new E2eeUnansweredError(new TypeError('Failed to fetch'));
+		sealing = () => nobody();
 		expect(await said('dm')).toBe(CHANGED);
-		sealing = new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.');
-		expect(await said('group')).toStartWith('Encryption pending');
-		expect(asked).toEqual([]);
+		expect(new Set(asked)).toEqual(new Set([HOW]));
+		// The server did answer: asking again brings nothing.
+		for (const [why, words] of [[nobody(500), CHANGED], [PENDING, 'Encryption pending']] as const) {
+			asked = [];
+			sealing = () => why;
+			expect(await said('group')).toStartWith(words);
+			expect(asked).toEqual([HOW]);
+		}
 	});
 
 	test('encrypted meanwhile: it is asked once more how things stand, and the server’s advice for old apps is not for this one', async () => {
@@ -90,12 +118,12 @@ describe('a photo that did not get through says why', () => {
 		expect(await said('dm')).toBe('sent');
 		answers = { init: readable, again: readable }; asked = [];
 		expect(await said('dm')).toBe(CHANGED);
-		expect(asked).toEqual(['init', 'init']);
+		expect(asked).toEqual([HOW, 'init', HOW, 'init']);
 		// It waits for its encryption again, and by now this device knows that.
 		asked = [];
-		answers = { get init() { sealing = new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.'); return readable; } };
+		answers = { get init() { sealing = () => PENDING; return readable; } };
 		expect(await said('group')).toStartWith('Encryption pending');
-		expect(asked).toEqual(['init']);
+		expect(asked).toEqual([HOW, 'init', HOW]);
 		// On their way into an album, and an encrypted chat has none: sending them again is enough.
 		expect(uploadFailureText(new NoAlbumHereError())).toBe(en.chat_composer.encrypted_meanwhile);
 	});

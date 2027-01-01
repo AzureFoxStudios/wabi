@@ -38,10 +38,11 @@ mock.module('socket.io-client', () => ({ io: (uri: string, options: { upgrade?: 
 
 /** What the queue keeps on the device. It stays when the page is loaded again. */
 export const kept = new Map<string, any>();
-/** `full`: the device refuses to keep anything. `during`: what happens while it is writing a change. `slow`: until then nothing new is written. */
-export const device = { full: false, during: null as (() => void) | null, slow: null as Promise<void> | null };
+/** `full`: the device refuses to keep anything more. `during`: what happens while it is writing a change. `slow`: until then nothing new is written. `late`: it is written, and until then the page does not hear of it. `stuck`: this one cannot be changed or taken away. */
+export const device = { full: false, during: null as (() => void) | null, slow: null as Promise<void> | null, late: null as Promise<void> | null, stuck: null as string | null };
+const reaches = (key: string) => { if (device.stuck === key) throw new Error('UnknownError'); };
 mock.module('../src/lib/wabidb/queue/db', () => ({ QueueDB: class {
-	async put(key: string, value: unknown) { await device.slow; if (device.full) throw new Error('QuotaExceededError'); kept.set(key, structuredClone(value)); }
+	async put(key: string, value: unknown) { await device.slow; if (device.full) throw new Error('QuotaExceededError'); kept.set(key, structuredClone(value)); await device.late; }
 	async get(key: string) { return structuredClone(kept.get(key)); }
 	async getAll() { await null; return [...kept.values()].map((value) => structuredClone(value)); }
 	async getSize() { return kept.size; }
@@ -51,12 +52,15 @@ mock.module('../src/lib/wabidb/queue/db', () => ({ QueueDB: class {
 	async updateAction(key: string, update: (current: any) => any) {
 		await null;
 		device.during?.();
+		reaches(key);
 		const next = kept.has(key) ? update(structuredClone(kept.get(key))) : null;
+		if (next && device.full) throw new Error('QuotaExceededError');
 		if (next) kept.set(key, { ...next, key });
 		return Boolean(next);
 	}
 	async takeAction(key: string, expected: (current: any) => boolean) {
 		await null;
+		reaches(key);
 		const there = structuredClone(kept.get(key));
 		if (!there || !expected(there)) return null;
 		kept.delete(key);
@@ -117,7 +121,7 @@ export const arrive = async (): Promise<FixtureSocket> => greet(await reach());
 let unfollow = () => {};
 /** The page is loaded, or loaded again: it remembers nothing but what the device keeps, and no server has answered yet. */
 export async function load(rooms: Record<string, any[]> = {}): Promise<void> {
-	unfollow(); _forgetEdits(); toasts.clear(); sockets.length = 0; device.during = device.slow = null;
+	unfollow(); _forgetEdits(); toasts.clear(); sockets.length = 0; device.during = device.slow = device.late = device.stuck = null;
 	manager?.reconnect.cancelReconnect(); manager?.heartbeat.stop();
 	// What was only in the memory of the page before is gone with it.
 	(getWabiDB() as any)?.queue.unwritten.clear();

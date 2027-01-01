@@ -287,6 +287,11 @@ export async function sendMessage(
 	const group = byItself?.group ?? (groupMembership.tracks(channelId) ? groupMembership.revision(channelId) ?? undefined : undefined);
 	const told = !byItself;
 	const tell = (text: string) => { if (told) showToast(text, 'error'); };
+	/** There is no connection, and nothing may wait here for the next one. */
+	const neither = (code: string): SendMessageResult => {
+		tell(sendRefusalText({ code }) ?? 'Not sent.');
+		return { ok: false, reason: 'no_socket', told };
+	};
 	const db = getWabiDB();
 	const initialSocket = getSocket();
 	if ((!initialSocket || !get(connected) || initialSocket.connected === false) && !db) {
@@ -300,7 +305,11 @@ export async function sendMessage(
 	/** Nobody said in time how the conversation stands. So it stays here until somebody does (openWords.ts), as it would without a connection. */
 	let waits = false;
 	if (await _shouldAttemptE2ee(channelId)) {
-		const canWait = Boolean(db) && !byItself && !sealed && !(await _howKept(channelId)).notLater;
+		const { notLater } = await _howKept(channelId);
+		const now = getSocket();
+		// Then that is the reason, and how the conversation stands is not asked at all.
+		if (notLater && !byItself && !(now && get(connected) && now.connected !== false)) return neither(notLater);
+		const canWait = Boolean(db) && !byItself && !sealed && !notLater;
 		try {
 			const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options, canWait);
 			if (!encrypted && sealed) throw new Error('A sealed message never goes out readable.');
@@ -336,10 +345,7 @@ export async function sendMessage(
 	const behind = online && later !== null && !byItself && earlierWaits(channelId);
 	// The one it replaces is still here, and waits in its place (unsentMessages.ts).
 	if (!online && (!db || byItself)) return { ok: false, reason: 'no_socket' };
-	if (!online && notLater) {
-		tell(sendRefusalText({ code: notLater }) ?? 'Not sent.');
-		return { ok: false, reason: 'no_socket', told };
-	}
+	if (!online && notLater) return neither(notLater);
 
 	const clientMessageId = createClientMessageId(channelId);
 	const me = get(currentUser);
@@ -429,7 +435,7 @@ export async function sendMessage(
 	try { sock!.emit('message', payload); } catch { left = false; }
 	// Written down while it is on its way, never before: a slow disk must not hold a message up.
 	const sentTo = serverKnowsRepeats(sock!) || undefined;
-	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk', group) : undefined;
+	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk', group, notLater === 'live_offline') : undefined;
 	noted?.catch((error) => console.warn('[queue] Could not keep what is being sent', error));
 	if (left) return { ok: true, clientMessageId };
 	messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
@@ -549,13 +555,17 @@ export function _deleteRefused(sock: object, answer: { messageId?: string; chann
 	const { messageId, channelId, error = '' } = answer;
 	const asked = messageId ? [messageId] : [...askedToDelete.get(sock) ?? []].filter(([, room]) => room === channelId).map(([id]) => id);
 	const ours = asked.filter((id) => pendingDeletes.has(id) || _askedToDelete(sock, id));
-	const words = deleteRefusalText(messageId ? answer : { code: 'access_denied' });
 	for (const id of ours) {
 		if (/^message not found/i.test(error)) { forgetFilesOfMessage(channelId ?? '', id); settlePendingDelete(id); }
-		else if (!rejectPendingDelete(id, words)) showToast(words, 'error');
+		else _notDeleted(id, messageId ? answer : { code: 'access_denied' });
 		_deleteAnswered(sock, id);
 	}
 	return ours.length > 0;
+}
+/** It is still there. Its row comes back, if this page knows it, and its writer hears why. */
+export function _notDeleted(messageId: string, why: { code?: string; error?: string }): void {
+	const words = deleteRefusalText(why);
+	if (!rejectPendingDelete(messageId, words)) showToast(words, 'error');
 }
 
 /** What else is known of a message its writer removes. Set by unsentMessages.ts, which imports this module. */
@@ -568,9 +578,10 @@ export async function deleteMessage(channelId: string, messageId: string): Promi
 	// Between two attempts to connect there is no socket at all.
 	const online = sock && get(connected);
 	if (!online && !db) return;
+	// An edit goes first: should the server refuse the delete, the row comes back as the server has it.
+	letGo(messageId);
 	rememberPendingDelete(channelId, messageId);
 	removeOptimisticMessage(channelId, messageId);
-	letGo(messageId);
 	if (online) _askToDelete(sock, { channelId, messageId });
 	try { await db?.keepDelete({ channelId, messageId }, Boolean(online)); }
 	catch (error) {

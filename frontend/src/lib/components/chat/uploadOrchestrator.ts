@@ -7,6 +7,7 @@ import { encryptAttachmentForChannel, type E2eeAttachmentMeta, type SealedAttach
 import { E2eeUnansweredError } from '$lib/e2eeSendFailure';
 import { shouldAttemptE2eeForChannelType } from '$lib/e2eeChannelPolicy';
 import {
+	untilAnswered,
 	uploadFileResumable,
 	type AttachmentStorageMetadata,
 	type UploadInMemory,
@@ -27,6 +28,9 @@ export type UploadedFileRecord = {
 	attachmentEncryption?: E2eeAttachmentMeta;
 	smallCopy?: SmallCopyMeta;
 };
+
+/** Nobody said how the chat stands: the line is gone for a moment, or something in front of Wabi spoke for it. */
+const nobodySaid = (error: unknown): boolean => error instanceof E2eeUnansweredError && ([0, 408, 429].includes(error.status) || error.status >= 502);
 
 /** The keys of small copies travel in the encrypted message, which has a limit (256 KB): with more files than this, none get one. */
 const MOST_SEALED_COPIES = 100;
@@ -172,7 +176,9 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		// For eligible conversations we remain fail-closed — an E2EE/status error
 		// aborts rather than quietly uploading plaintext.
 		if (e2eeEligible) {
-			const encrypted = await encryptAttachmentForChannel(channelId, file, begun?.sealed).catch((error) => { throw new FileNotSealedError(error); });
+			const encrypted = await untilAnswered(() => encryptAttachmentForChannel(channelId, file, begun?.sealed), nobodySaid, ctx.signal)
+				.catch((error) => { throw new FileNotSealedError(error); });
+			assertCurrent();
 			if (encrypted !== begun?.sealed) {
 				sealedAlready.delete(chosen);
 				begun = undefined;

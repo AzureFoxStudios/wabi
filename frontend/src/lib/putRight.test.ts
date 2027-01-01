@@ -1,7 +1,7 @@
 /** The server refuses a message for a reason the app can do something about. It does it, once, and says nothing. */
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { back, channelMessages, device, kept, lose, mine, moment, openPage, ROOMS, row, rows, server, settle, told, waiting } from '../../test/lineFixture';
+import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, row, rows, server, settle, told, waiting } from '../../test/lineFixture';
 import type { Message } from './socket-types';
 
 /** Private rooms seal here with a paper envelope: what is inside can be read in the test, never by the app. */
@@ -12,6 +12,8 @@ const { isE2eeEnvelopeText, markE2eeObserved, rememberE2eeRead } = await import(
 type Seal = { key: number; membershipRevision?: string; known?: boolean; fails?: boolean };
 let seals: Record<string, Seal> = {};
 let forgotten: string[] = [];
+/** This device cannot open an envelope yet. */
+let closed = false;
 const inside = (text: string) => JSON.parse(text.slice(PAPER.length));
 mock.module('./e2ee', () => ({
 	...realE2ee,
@@ -28,7 +30,7 @@ mock.module('./e2ee', () => ({
 	},
 	prepareIncomingE2eeMessage: async (_channelId: string, message: Message) => {
 		await null;
-		if (!isE2eeEnvelopeText(message.text)) return message;
+		if (closed || !isE2eeEnvelopeText(message.text)) return message;
 		const { key: _key, membershipRevision: _members, ...fields } = { ...inside(message.text!), e2ee: true, encrypted: true };
 		return rememberE2eeRead(markE2eeObserved({ ...message, ...fields }), message.text!, fields);
 	}
@@ -151,6 +153,24 @@ test('the line goes in the middle of it: the message waits again, and goes with 
 	}
 });
 
+test('nobody knows how long the room keeps things, and the message waits again: from then on it is written down like any other that waits', async () => {
+	ROOMS[1].autoDeleteAfter = undefined;
+	try {
+		const line = await openPage();
+		await sendMessage('attic', 'hello up there');
+		await settle();
+		expect(kept.size).toBe(0);
+		const letGo = holdTheDoor();
+		refuses(line, sent(line)[0], 'access_denied');
+		await settle();
+		await lose();
+		letGo();
+		await settle();
+		expect(rows('attic')).toMatchObject([{ text: 'hello up there', deliveryState: 'queued' }]);
+		expect(waiting().map(({ attemptedAt, payload }) => [attemptedAt, payload.text])).toEqual([[undefined, 'hello up there']]);
+	} finally { delete ROOMS[1].autoDeleteAfter; }
+});
+
 test('two of them keep their order, and what is written in the middle of it comes after them', async () => {
 	const line = await waited('attic', 'first', 'second');
 	const letGo = holdTheDoor();
@@ -236,6 +256,27 @@ test('sealed with keys that no longer hold: it is sealed anew with everything in
 	expect(sent(line)).toHaveLength(2);
 	expect(rows(DM.id)).toMatchObject([{ text: 'the cat', deliveryState: 'failed', deliveryError: 'Not sent: The encryption of this conversation changed meanwhile. Try again.' }]);
 	expect(told()).toHaveLength(1);
+});
+
+test('refused while its envelope is still closed in the room: it is opened for that, and sealed anew', async () => {
+	seals[DM.id] = { key: 1, known: true };
+	await openPage();
+	await lose();
+	await sendMessage(DM.id, 'the cat');
+	closed = true;
+	let line: Line;
+	try {
+		await load({ [DM.id]: [] });
+		line = await arrive();
+		await settle();
+		expect(rows(DM.id)[0].text).toStartWith(PAPER);
+	} finally { closed = false; }
+	seals[DM.id] = { key: 2, known: true };
+	refuses(line, sent(line)[0], 'e2ee_required');
+	await settle();
+	expect(sent(line).map(({ text }) => inside(text))).toMatchObject([{ text: 'the cat', key: 1 }, { text: 'the cat', key: 2 }]);
+	expect(rows(DM.id)).toMatchObject([{ text: 'the cat', deliveryState: 'sending' }]);
+	expect(told()).toEqual([]);
 });
 
 test('readable words for a chat that has been encrypted since: where this device knows it, the server never sees them', async () => {

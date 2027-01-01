@@ -1241,7 +1241,7 @@ export class SocketManager {
 			}));
 			// Also for a message of our own, which was drawn as it was written.
 			boundHistory(channelId);
-			_messageArrived(channelId, message.clientMessageId);
+			_messageArrived(channelId, message);
 			_aiSeenMessage(channelId, message, isOwnMessage(message, get(currentUser)));
 			if (inserted && !isOwnMessage(message, get(currentUser)) && get(currentChannel) !== channelId) {
 				_incrementUnreadCount(channelId, message.id);

@@ -18,14 +18,14 @@ export interface WabiDB {
 	claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean>;
 	claimRepeat(actionId: string): Promise<boolean>;
 	releaseMessage(actionId: string): Promise<void>;
-	isElsewhere(action: QueuedAction): boolean;
-	noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string): Promise<void>;
+	isElsewhere(action: QueuedAction, within?: number): boolean;
+	noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string, live?: boolean): Promise<void>;
 	noteSentTo(clientMessageId: string, sentTo: string): Promise<void>;
-	signedOut(server: string): Promise<void>;
-	keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string): Promise<void>;
+	signedOut(server: string, realm?: string | null): Promise<void>;
+	keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string, unwritten?: QueuedAction['unwritten']): Promise<void>;
 	settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<QueuedAction | null>;
 	keepDelete(payload: DeletePayload, attempted: boolean): Promise<void>;
-	settleDelete(messageId: string): Promise<void>;
+	settleDelete(messageId: string): Promise<boolean>;
 	takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null>;
 	putBack(action: QueuedAction): Promise<void>;
 	onChange(listener: QueueChange): () => void;
@@ -93,8 +93,8 @@ export interface QueuedAction {
 	again?: number;
 	/** When it was sent, the room was known to keep what is written there (`keepsMessages`). Without it, it goes again only into a room that keeps nothing. */
 	kept?: boolean;
-	/** Sent into a room that keeps nothing, or of which nobody knows: it stays in the memory of this page. */
-	unwritten?: boolean;
+	/** It stays in the memory of this page: for ever when it was said in a live room, or when its writer wants nothing kept here. Where nobody knows whether the room is one, or this device has no space left, only for as long as it is on its way. */
+	unwritten?: 'ever' | 'on its way';
 	/** A classified rejection is stronger evidence than a missing reply. */
 	deliveryOutcome?: 'rejected' | 'unknown';
 	/** Why it was not sent, as a code: whoever reads it gets the words in their language (limitRefusal.ts). */

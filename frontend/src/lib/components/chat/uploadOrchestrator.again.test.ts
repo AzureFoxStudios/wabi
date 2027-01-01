@@ -59,6 +59,7 @@ mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
 class UploadRefusedError extends Error {}
 mock.module('./uploadResumable', () => ({
 	UploadRefusedError,
+	untilAnswered: (ask: () => unknown) => ask(),
 	uploadFileResumable: async (file: File, _room: string, _progress: unknown, held: { uploadId?: string } | boolean) => {
 		if (typeof held === 'object') {
 			if (held.uploadId) wentOn.push(held.uploadId);

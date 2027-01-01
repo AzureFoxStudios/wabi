@@ -76,14 +76,14 @@ class WabiDBImpl implements WabiDB {
 	async claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean> { return this.queue.claimMessage(actionId, sentTo, kept); }
 	async claimRepeat(actionId: string): Promise<boolean> { return this.queue.claimRepeat(actionId); }
 	async releaseMessage(actionId: string): Promise<void> { return this.queue.releaseMessage(actionId); }
-	isElsewhere(action: QueuedAction): boolean { return this.queue.isElsewhere(action); }
-	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string): Promise<void> { return this.queue.noteAttempt(payload, sentTo, kept, group); }
+	isElsewhere(action: QueuedAction, within?: number): boolean { return this.queue.isElsewhere(action, within); }
+	async noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string, live?: boolean): Promise<void> { return this.queue.noteAttempt(payload, sentTo, kept, group, live); }
 	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> { return this.queue.noteSentTo(clientMessageId, sentTo); }
-	async signedOut(server: string): Promise<void> { return this.queue.signedOut(server); }
-	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string): Promise<void> { return this.queue.keepEdit(payload, was, attempted, group); }
+	async signedOut(server: string, realm?: string | null): Promise<void> { return this.queue.signedOut(server, realm); }
+	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string, unwritten?: QueuedAction['unwritten']): Promise<void> { return this.queue.keepEdit(payload, was, attempted, group, unwritten); }
 	async settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<QueuedAction | null> { return this.queue.settleEdit(payload, refused); }
 	async keepDelete(payload: DeletePayload, attempted: boolean): Promise<void> { return this.queue.keepDelete(payload, attempted); }
-	async settleDelete(messageId: string): Promise<void> { return this.queue.settleDelete(messageId); }
+	async settleDelete(messageId: string): Promise<boolean> { return this.queue.settleDelete(messageId); }
 	async takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null> {
 		return this.queue.takeMessage(channelId, clientMessageId, options);
 	}
