@@ -409,7 +409,7 @@ A new whiteboard tool draws how something flows: sources, stores, steps, exits a
 - An older app keeps the parts of a map but does not draw them, and somebody using it can still select or erase what they cannot see. Accepted by the owner on 2026-12-28: update the app; undo brings erased parts back.
 - Tested with unit tests, one server contract test and a two-person browser check (`frontend/scripts/flow-map-browser-smoke.mjs`), which also covers a phone-sized screen, reduced motion, the keyboard and a view-only person. Not tried on a real phone or in the desktop app.
 
-## Flow maps in any channel — on `feature/flow-cards`, not live yet
+## Flow maps in any channel — in `main`, not tried on a real phone
 
 A flow map can also be written as text: a code block with the language `flow`. It plays in channels, announcements, direct messages, groups, forum posts, wiki pages, the Reader, notes, Lore documents and the journal. It is ordinary text on the server, so nothing about storage, encryption, search or permissions changed, and an older app or the terminal shows the lines.
 

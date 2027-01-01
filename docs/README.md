@@ -38,6 +38,7 @@ The product is deliberately **not a federated network**: one client may know man
 | [architecture/INSTANCE_RECOVERY_INVENTORY.md](architecture/INSTANCE_RECOVERY_INVENTORY.md) | State paths and consistency boundary for whole-instance recovery |
 | [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md) | What Authority, helpers and Anchors do, and what several computers cannot do yet |
 | [architecture/COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md) | Building a community from a plan: format, routes, order of the steps |
+| [architecture/FLOW_MAPS.md](architecture/FLOW_MAPS.md) | Flow maps: how a map runs, its text form, where it plays |
 | [architecture/ADDON_ARCHITECTURE.md](architecture/ADDON_ARCHITECTURE.md) · [ADDONS.md](ADDONS.md) | Built-in add-ons; plugins made by others cannot be loaded today |
 | [architecture/DOMAIN_MODULES.md](architecture/DOMAIN_MODULES.md) | Records and routes supplied by a crate outside this repository (first step) |
 | [architecture/ENGINEERING_STANDARDS.md](architecture/ENGINEERING_STANDARDS.md) | Engineering standards |
