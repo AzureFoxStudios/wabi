@@ -2896,6 +2896,9 @@
     "away_some": "{count} of {total} files made it into {gallery}."
   },
   "notebook": {
+    "title_not_taken": "The new title isn’t saved",
+    "title_old_stays": "Your text is saved under the old title, “{title}”.",
+    "title_keep_old": "Keep the old title",
     "blank_title": "Your personal notebook",
     "offline_failed": "A separate offline notebook could not be opened. Nothing was changed.",
     "use_offline": "Use a separate offline notebook",
@@ -4226,6 +4229,7 @@
     "confirm_disconnect_body": "{folder} stays exactly as it is. Wabi stops watching it and won't reconnect it next time."
   },
   "shared_notes": {
+    "removed_kept": "This note was removed while you were writing. Your words are still here. Share them and they become a new note.",
     "member": "Member {id}",
     "confirm_discard": "Discard unsaved changes to this note?",
     "draft_device": "Draft on this device",
@@ -4251,7 +4255,8 @@
     "private_draft": "Private draft until saved",
     "enc_conv": "Experimental encryption for this conversation",
     "readable_shared": "Server-readable shared note",
-    "load_newer": "Load newer version",
+    "load_newer": "Bring in the newer version",
+    "changed_elsewhere": "You saved this note in another window meanwhile. Bring in the newer version, then save again.",
     "title_aria": "Shared note title",
     "text_aria": "Shared note text",
     "text_placeholder": "Write something everyone in this conversation should have…",
@@ -8112,6 +8117,7 @@
     "err_file_size": "Choose a text or code file smaller than 1 MB.",
     "err_binary": "This looks like a binary file. Add a link to it instead.",
     "err_read_file": "Could not read that file. Please try again.",
+    "err_image_room": "There’s no room for this picture. The offline Planner holds 20 MB in all.",
     "err_image_size": "Choose images smaller than 5 MB each.",
     "err_read_image": "Could not read that image. Please try again.",
     "delete_title": "Delete this entry?",
@@ -9988,6 +9994,8 @@
     "day_joined": "This day was also saved in another window. Both texts are in here now."
   },
   "forum_composer": {
+    "picture_refused": "The picture wasn’t taken: {reason} Your words are still here.",
+    "without_picture": "Take the picture off to post them.",
     "posting": "Posting…",
     "max_images": "Up to {max} images per post.",
     "too_big": "\"{name}\" is over 25MB and was skipped.",
@@ -10791,6 +10799,7 @@
     "no_preview": "No preview yet"
   },
   "tasks_panel": {
+    "cannot_save": "They’re still open here. You can export them from My Planner.",
     "week_label": "Week",
     "week_title": "Due in the next seven days",
     "marked_done": "Marked “{title}” done",

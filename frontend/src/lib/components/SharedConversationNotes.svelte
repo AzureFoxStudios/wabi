@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { askBeforeLeaving } from '$lib/askBeforeLeaving';
+	import { mergeText } from '$lib/business/bothTexts';
 	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import { onMount, untrack } from 'svelte';
 	import { currentUser, serverMembers } from '$lib/presenceIdentity';
 	import { getSocket } from '$lib/socketConnection';
 	import { getE2eeRoomStatus } from '$lib/e2ee';
-	import { keepSharedNoteDraft, listSharedNotes, removeSharedNote, saveSharedNote, sharedNoteErrorText, takeSharedNoteDraft, type SharedNote } from '$lib/notes/sharedConversationNotes';
+	import { keepSharedNoteDraft, listSharedNotes, removeSharedNote, saveSharedNote, sharedNoteArrived, sharedNoteErrorText, SharedNoteError, takeSharedNoteDraft, type SharedNote, type SharedNoteTry } from '$lib/notes/sharedConversationNotes';
 
 	let { channelId, surface = 'center' }: { channelId: string; surface?: 'center' | 'right' } = $props();
 	let notes = $state<SharedNote[]>([]);
@@ -23,6 +24,10 @@
 	let remoteChange = $state(false);
 	let privacyMode = $state<'encrypted' | 'pending' | 'readable' | 'unconfirmed' | 'unknown'>('unknown');
 	let requestSequence = 0;
+	/** Saves and removals that went through. A list asked for before one of them doesn't know about it. */
+	let written = 0;
+	/** What was sent and got no answer: perhaps it is there after all. */
+	let tried: SharedNoteTry | null = null;
 	let previousChannel: string | null = null;
 	const selected = $derived(notes.find((note) => note.id === selectedId));
 	const changed = $derived(title !== savedTitle || text !== savedText);
@@ -44,6 +49,25 @@
 		baselineRevision = note.revision;
 		remoteChange = false;
 		status = '';
+		tried = null;
+	}
+
+	/** What the other window saved and what was typed here, as one. Nobody has saved it yet. */
+	function bringIn(note: SharedNote) {
+		const mine = { title, text }, from = { title: savedTitle, text: savedText };
+		useNote(note);
+		if (mine.title !== from.title) title = mine.title;
+		text = mergeText(from.text, note.text, mine.text);
+		error = '';
+	}
+
+	const isTried = (note: SharedNote): boolean => !!tried && note.title === tried.title && note.text === tried.text
+		&& (tried.id ? note.id === tried.id && note.revision > baselineRevision : note.authorUserId === myUserId && !tried.known.has(note.id));
+	/** An earlier try did arrive. What was typed since goes on from there. */
+	function goOnFrom(note: SharedNote) {
+		const mine = { title, text };
+		useNote(note);
+		({ title, text } = mine);
 	}
 
 	async function leaveDraft(): Promise<boolean> {
@@ -64,12 +88,14 @@
 		savedText = '';
 		baselineRevision = 0;
 		remoteChange = false;
+		tried = null;
 		status = $_('shared_notes.draft_device');
 	}
 
 	async function load() {
 		const sequence = ++requestSequence;
 		const room = channelId;
+		const before = written;
 		// Who can read them takes a while to find out when encryption is just being turned on. The notes don't wait for that.
 		void getE2eeRoomStatus(room).catch(() => null).then((mode) => {
 			if (sequence !== requestSequence || room !== channelId) return;
@@ -80,19 +106,26 @@
 		try {
 			const rows = await listSharedNotes(room);
 			if (sequence !== requestSequence || room !== channelId) return;
+			if (before !== written) return load();
 			notes = rows;
 			loading = false;
 			error = '';
+			const arrived = busy ? undefined : rows.find(isTried);
+			if (arrived) goOnFrom(arrived);
 			const next = selectedId && selectedId !== 'new' ? rows.find((note) => note.id === selectedId) : null;
 			if (next) {
-				if (changed) {
-					remoteChange = next.revision !== baselineRevision;
-				} else {
-					useNote(next);
-				}
+				// The same words: this was saved, and only the answer got lost.
+				if (!changed || (next.title === title.trim() && next.text === text)) useNote(next);
+				else remoteChange = next.revision !== baselineRevision;
 			} else if (selectedId && selectedId !== 'new' && !next) {
-				selectedId = null;
-				status = $_('shared_notes.removed_convo');
+				// Somebody removed it while this person was writing in it: their words become a note of their own.
+				if (changed) {
+					selectedId = 'new';
+					savedTitle = savedText = '';
+					baselineRevision = 0;
+					remoteChange = false;
+				} else selectedId = null;
+				status = $_(selectedId ? 'shared_notes.removed_kept' : 'shared_notes.removed_convo');
 			}
 		} catch (failure) {
 			if (sequence !== requestSequence || room !== channelId) return;
@@ -104,13 +137,23 @@
 	async function save() {
 		if (!canEdit || busy || !changed || !title.trim()) return;
 		const room = channelId;
-		const prior = selectedId === 'new' ? undefined : selected;
+		const sending = { title, text };
 		busy = true;
 		status = $_('shared_notes.saving_everyone');
 		error = '';
 		try {
-			const note = await saveSharedNote(room, { title, text }, prior);
-			if (room !== channelId) return;
+			if (tried) {
+				const rows = await listSharedNotes(room);
+				if (room !== channelId) return;
+				const arrived = rows.find(isTried);
+				if (arrived) { notes = rows; goOnFrom(arrived); }
+			}
+			// What was typed belongs to the version it started from, not to one that came in meanwhile.
+			const prior = selectedId === 'new' || !selected ? undefined : { ...selected, revision: baselineRevision };
+			tried = { id: prior?.id ?? null, title: title.trim(), text, known: new Set(notes.map(({ id }) => id)) };
+			const note = prior && !changed ? prior : await saveSharedNote(room, sending, prior);
+			if (room !== channelId) return sharedNoteArrived(room, surface, sending);
+			written++;
 			notes = [note, ...notes.filter((item) => item.id !== note.id)]
 				.sort((a, b) => b.updatedAt - a.updatedAt);
 			useNote(note);
@@ -118,8 +161,15 @@
 			status = $_('shared_notes.saved_everyone');
 		} catch (failure) {
 			if (room !== channelId) return;
-			error = sharedNoteErrorText(failure, $_('shared_notes.err_share'));
-			status = $_('shared_notes.not_saved');
+			// The server read it and said no, so there is nothing to look for.
+			if (failure instanceof SharedNoteError && failure.status >= 400 && failure.status < 500 && failure.status !== 401) tried = null;
+			const elsewhere = failure instanceof SharedNoteError && failure.status === 409;
+			if (elsewhere) await load();
+			// It is there after all: the list came back with these very words while the answer got lost.
+			if (room !== channelId || !changed) return;
+			// Without the newer version there is nothing to bring in yet: the line with Retry stays.
+			if (!elsewhere) error = sharedNoteErrorText(failure, $_('shared_notes.err_share'));
+			status = $_(elsewhere ? 'shared_notes.changed_elsewhere' : 'shared_notes.not_saved');
 		} finally { busy = false; }
 	}
 
@@ -132,6 +182,7 @@
 		try {
 			await removeSharedNote(room, selected);
 			if (room !== channelId) return;
+			written++;
 			notes = notes.filter((note) => note.id !== selected?.id);
 			selectedId = null;
 			status = $_('shared_notes.removed_everyone');
@@ -142,7 +193,7 @@
 	}
 
 	function remember(channel: string) {
-		keepSharedNoteDraft(channel, surface, { selectedId, title, text, savedTitle, savedText, baselineRevision });
+		keepSharedNoteDraft(channel, surface, { selectedId, title, text, savedTitle, savedText, baselineRevision, tried });
 	}
 
 	$effect(() => {
@@ -160,6 +211,7 @@
 			baselineRevision = restored?.baselineRevision || 0;
 			loading = true;
 			error = '';
+			tried = restored?.tried ?? null;
 			status = restored ? $_('shared_notes.restored') : '';
 			privacyMode = 'unknown';
 			void load();
@@ -225,7 +277,7 @@
 				{:else}
 					<div class="detail-top">
 						<span class="scope-label">{selectedId === 'new' ? $_('shared_notes.private_draft') : selected?.encrypted ? $_('shared_notes.enc_conv') : $_('shared_notes.readable_shared')}</span>
-						{#if remoteChange}<button type="button" onclick={() => selected && useNote(selected)}>{$_('shared_notes.load_newer')}</button>{/if}
+						{#if remoteChange}<button type="button" disabled={busy} onclick={() => selected && bringIn(selected)}>{$_('shared_notes.load_newer')}</button>{/if}
 					</div>
 					<input class="note-title" aria-label={$_('shared_notes.title_aria')} placeholder={$_('notebook.note_title')} maxlength="120" bind:value={title} readonly={!canEdit || busy}/>
 					<textarea aria-label={$_('shared_notes.text_aria')} placeholder={$_('shared_notes.text_placeholder')} maxlength="20000" bind:value={text} readonly={!canEdit || busy}></textarea>

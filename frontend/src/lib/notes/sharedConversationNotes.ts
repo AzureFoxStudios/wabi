@@ -25,7 +25,7 @@ export type SharedNote = SharedNoteWire & {
 
 /** An error whose message was written for the person reading it. */
 export class SharedNoteError extends Error {
-	constructor(message: string) {
+	constructor(message: string, readonly status = 0) {
 		super(message);
 		this.name = 'SharedNoteError';
 	}
@@ -54,7 +54,10 @@ export type SharedNoteDraft = {
 	savedTitle: string;
 	savedText: string;
 	baselineRevision: number;
+	tried?: SharedNoteTry | null;
 };
+/** What went out while nobody knows whether it arrived. `id` is null for a new note, `known` are the notes that were there then. */
+export type SharedNoteTry = { id: string | null; title: string; text: string; known: Set<string> };
 
 // Unsaved text stays in page memory only. The two DM surfaces retain separate
 // drafts, scoped to the server and account; none is persisted to browser disk.
@@ -79,6 +82,11 @@ export function takeSharedNoteDraft(channelId: string, surface: string): SharedN
 	const draft = drafts.get(key) || null;
 	drafts.delete(key);
 	return draft;
+}
+/** Saved after its conversation was left: what waits there with the same words is no draft. */
+export function sharedNoteArrived(channelId: string, surface: string, sent: NotePayload): void {
+	const key = draftKey(channelId, surface), draft = key && drafts.get(key);
+	if (key && draft && draft.title === sent.title && draft.text === sent.text) drafts.delete(key);
 }
 // Closed notes wait here; an open one asks for itself (SharedConversationNotes.svelte).
 askBeforeLeaving(() => drafts.size > 0);
@@ -114,7 +122,7 @@ async function request(path: string, init: RequestInit = {}): Promise<any> {
 		throw new SharedNoteError('Shared notes need an updated Wabi server. Ask the operator to update it, then retry.');
 	}
 	// `error` is a sentence the server wrote for the reader (api/conversation_notes.rs).
-	if (!response.ok) throw new SharedNoteError(typeof value?.error === 'string' && value.error ? value.error : `Shared notes request failed (${response.status}).`);
+	if (!response.ok) throw new SharedNoteError(typeof value?.error === 'string' && value.error ? value.error : `Shared notes request failed (${response.status}).`, response.status);
 	if (getServerUrl().replace(/\/+$/, '') !== realm.server || authSessionGeneration(realm.server) !== realm.generation) {
 		throw new SharedNoteError('The account or server changed while loading shared notes.');
 	}
