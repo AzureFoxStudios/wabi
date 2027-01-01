@@ -54,13 +54,15 @@
 	--w-ibtn-ring: var(--w-lift);
 }
 
-/* A muted mic or silenced sound reads as "off" in --w-danger; camera on / sharing reads "on". */
+/* A muted mic or silenced sound reads as "off" in --w-danger, a running recording as "careful"; camera on / sharing reads "on". */
 .call-dock .call-dock__btn[aria-pressed='true'] {
 	color: var(--w-accent);
 }
 
 .call-dock .call-dock__mic[aria-pressed='true'],
-.call-dock .call-dock__sound[aria-pressed='true'] {
+.call-dock .call-dock__sound[aria-pressed='true'],
+.call-dock .record-key[aria-pressed='true'],
+.docked-actions .record-key[aria-pressed='true'] {
 	color: var(--w-danger);
 }
 

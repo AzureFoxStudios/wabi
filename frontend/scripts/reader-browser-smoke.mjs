@@ -30,7 +30,7 @@ try {
 		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/bookFile.ts', 'src/lib/readerPdf.ts', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts', 'src/lib/readerDocumentScope.ts',
 		'src/lib/components/ReaderIcon.svelte', 'src/lib/components/readerTabHelpers.ts',
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
-		'src/lib/readerWorkspace.ts', 'src/lib/readerLibrary.ts', 'src/lib/readerCode.ts',
+		'src/lib/readerWorkspace.ts', 'src/lib/readerLibrary.ts', 'src/lib/listOfAllWindows.ts', 'src/lib/readerCode.ts',
 		'src/lib/prism.ts', 'src/lib/prismGrammars.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
 		'src/lib/readerKept.ts', 'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts', 'src/lib/flow/fences.ts',
 		// The Reader says its words through the catalog, so the fixture carries the real i18n module.
@@ -55,6 +55,8 @@ try {
 	await writeFile(path.join(fixture, 'contentEgress.js'), `export const forwardHint = () => '';`);
 	await writeFile(path.join(fixture, 'dmE2eeState.js'), `import { writable } from 'svelte/store'; export const e2eeStatusRevision = writable(0); export const roomContentKeepReason = () => null;`);
 	await writeFile(path.join(fixture, 'messageLinks.js'), 'export const openMessage = (room, message) => { window.readerWentTo = [room, message]; };');
+	// The menus have a check of their own: right-click-browser-smoke.mjs.
+	await writeFile(path.join(fixture, 'thing.js'), 'export const thing = () => ({ update() {}, destroy() {} }); export const pictureThing = () => null; export const openedThing = (thing) => thing; export default () => {};');
 	await writeFile(path.join(fixture, 'main.js'), `
 		import { mount } from 'svelte';
 		import { get } from 'svelte/store';
@@ -94,6 +96,10 @@ try {
 			{ find: '$lib/readerDocuments', replacement: path.join(fixture, 'readerDocuments.js') },
 			{ find: '$lib/privacy/contentEgress', replacement: path.join(fixture, 'contentEgress.js') },
 			{ find: '$lib/dm/dmE2eeState', replacement: path.join(fixture, 'dmE2eeState.js') },
+			{ find: '$lib/context-menu/thing', replacement: path.join(fixture, 'thing.js') },
+			{ find: '$lib/context-menu/pictureThing', replacement: path.join(fixture, 'thing.js') },
+			{ find: '$lib/context-menu/openThing', replacement: path.join(fixture, 'thing.js') },
+			{ find: '$lib/context-menu/ThingDots.svelte', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib', replacement: path.join(fixture, 'src/lib') }
 		] },
 		// Its own cache, and every package found before the page loads: Vite otherwise reloads a page

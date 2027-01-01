@@ -18,6 +18,8 @@
 		action: string;
 		/** A channel it makes no sense to pick, such as the one the message is already in. */
 		except?: string | null;
+		/** A channel that stands on top and is picked already, such as the one that is open. */
+		first?: string | null;
 		/** Offers a line of the sender's own to go with it. */
 		note?: boolean;
 		overlayZIndex?: string;
@@ -37,15 +39,17 @@
 		onpick: (channelId: string, note: string) => void | Promise<void>;
 		onclose: () => void;
 	}
-	let { title, what = '', action, except = null, note = false, overlayZIndex, preview, short = false, ready = true, focusSearch = true, takes = takesMessages, fits = () => true, nameOf = (channel) => channel.name, onpick, onclose }: Props = $props();
+	let { title, what = '', action, except = null, first = null, note = false, overlayZIndex, preview, short = false, ready = true, focusSearch = true, takes = takesMessages, fits = () => true, nameOf = (channel) => channel.name, onpick, onclose }: Props = $props();
 
 	let query = $state('');
 	let words = $state('');
-	let chosen = $state<string | null>(null);
+	// svelte-ignore state_referenced_locally -- picked when it opens; after that the person picks
+	let chosen = $state<string | null>(first);
 	let busy = $state(false);
 	const rows = $derived.by(() => {
 		const wanted = query.trim().toLowerCase().replace(/^#/, '');
-		return $channels.filter((channel) => channel.id !== except && takes(channel.type, $currentUser?.highestRole) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
+		return $channels.filter((channel) => channel.id !== except && takes(channel.type, $currentUser?.highestRole) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted))
+			.sort((a, b) => Number(b.id === first) - Number(a.id === first));
 	});
 	const target = $derived(rows.find((channel) => channel.id === chosen) ?? null);
 

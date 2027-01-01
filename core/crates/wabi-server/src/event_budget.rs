@@ -128,8 +128,8 @@ pub(crate) struct Event {
 impl Event {
     pub(crate) fn new(kind: Kind, name: &'static str, data: &impl Weight) -> Self {
         let bytes = data.bytes();
-        let ids = ["channelId", "clientMessageId", "messageId", "boardId", "requestId"].into_iter()
-            .filter(|_| !matches!(kind, Kind::Live | Kind::Media))
+        let ids = ["channelId", "clientMessageId", "messageId", "boardId", "requestId", "saveId"].into_iter()
+            .filter(|_| !matches!(kind, Kind::Live | Kind::Media) || name == "whiteboard:patch")
             .filter_map(|id| Some((id.to_owned(), json!(data.field(id)?))))
             .collect();
         Self { kind, name, bytes, ids }
@@ -147,10 +147,15 @@ impl Event {
         let mut answers = vec![("rate-limited", with(json!({ "event": self.name, "error": TEXT })))];
         match self.name {
             "message" => answers.push(("message-error", with(json!({ "code": "rate_limited", "outcome": "rejected", "error": TEXT })))),
-            "whiteboard:snapshot" => answers.push(("whiteboard:error", with(json!({ "code": "RATE_LIMITED", "message": TEXT })))),
+            "whiteboard:snapshot" | "whiteboard:save" => answers.push(("whiteboard:error", with(json!({ "code": "RATE_LIMITED", "message": TEXT })))),
             _ => {}
         }
         answers
+    }
+
+    /// What the sender hears when it was left out: only for a change on a board. An older app does not listen for it.
+    pub(crate) fn left_out(&self) -> Option<(&'static str, Value)> {
+        (self.name == "whiteboard:patch").then(|| ("whiteboard:left-out", Value::Object(self.ids.clone())))
     }
 }
 
@@ -456,6 +461,12 @@ mod tests {
         assert_eq!(told[1].0, "whiteboard:error");
         assert_eq!((&told[1].1["boardId"], &told[1].1["code"]), (&json!("channel:a"), &json!("RATE_LIMITED")));
         assert!(!told[0].1.to_string().contains("xxx"));
+        // One that says only what changed names itself, so the app knows which of its saves it was.
+        let change = Event::new(Kind::Told, "whiteboard:save", &json!({"boardId": "channel:a", "saveId": "s1", "change": {}}));
+        let told = change.refusals();
+        assert_eq!((told[1].0, &told[1].1["saveId"], &told[1].1["code"]), ("whiteboard:error", &json!("s1"), &json!("RATE_LIMITED")));
+        assert_eq!(Event::new(Kind::Live, "whiteboard:patch", &json!({"boardId": "channel:a", "patch": {}})).left_out(), Some(("whiteboard:left-out", json!({"boardId": "channel:a"}))));
+        assert_eq!(Event::new(Kind::Live, "whiteboard:cursor", &json!({"boardId": "channel:a"})).left_out(), None);
         kept.remove(0).turn().await;
         assert!(matches!(budget.enter(&save), Entry::Goes(Some(_))));
 

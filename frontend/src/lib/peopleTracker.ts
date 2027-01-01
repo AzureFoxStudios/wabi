@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
 import type { User } from '$lib/socket';
-import { derived, get, writable } from 'svelte/store';
+import { derived, get } from 'svelte/store';
+import { listOfAllWindows } from './listOfAllWindows';
 import { normalizeServerUrl, resolveServerUrl } from './serverUrl';
 
 const PEOPLE_TRACKER_STORAGE_KEY = 'wabi.peopleTracker.v1';
@@ -143,26 +144,6 @@ function sanitizePeopleTrackerState(input: unknown): PeopleTrackerState {
 	return next;
 }
 
-function safeReadPeopleTrackerState(): PeopleTrackerState {
-	if (!browser) return {};
-	try {
-		const raw = localStorage.getItem(PEOPLE_TRACKER_STORAGE_KEY);
-		if (!raw) return {};
-		return sanitizePeopleTrackerState(JSON.parse(raw));
-	} catch {
-		return {};
-	}
-}
-
-function safeWritePeopleTrackerState(state: PeopleTrackerState): void {
-	if (!browser) return;
-	try {
-		localStorage.setItem(PEOPLE_TRACKER_STORAGE_KEY, JSON.stringify(state));
-	} catch {
-		// best-effort persistence
-	}
-}
-
 function migrateLegacyFriendAlertTracking(state: PeopleTrackerState): PeopleTrackerState {
 	if (!browser) return state;
 	try {
@@ -252,17 +233,8 @@ function hasRecordSnapshotChanged(
 	);
 }
 
-const initialPeopleTrackerState = browser
-	? migrateLegacyFriendAlertTracking(safeReadPeopleTrackerState())
-	: {};
-
-export const peopleTrackerStore = writable<PeopleTrackerState>(initialPeopleTrackerState);
-
-if (browser) {
-	peopleTrackerStore.subscribe((state) => {
-		safeWritePeopleTrackerState(sanitizePeopleTrackerState(state));
-	});
-}
+export const peopleTrackerStore = listOfAllWindows<PeopleTrackerState>(PEOPLE_TRACKER_STORAGE_KEY, sanitizePeopleTrackerState, {});
+if (browser) peopleTrackerStore.update(migrateLegacyFriendAlertTracking);
 
 export const trackedStatusAlertPersonCountStore = derived(peopleTrackerStore, ($peopleTrackerStore) =>
 	Object.values($peopleTrackerStore).filter((record) => record.trackedForStatusAlerts).length
