@@ -28,40 +28,39 @@ Every module this branch touches, fetched from the running dev server and compil
 
 ### On GitHub, for this branch
 
-The two workflows that gate a pull request ran on `a0d3020`:
+Every job that gates a pull request, on `02358f6`:
 
 | Job | Result |
 |---|---|
-| `frontend-checks` | **pass**, 4m10s — the whole unit suite as CI runs it (`bun test --isolate src/lib`, these 39 checks among them), the static build, the first-visit size limit, the PWA smoke and `svelte-check` |
-| `build-server` | **pass**, 9m39s — `cargo build --locked --release -p wabi-server`, so `core/crates/wabi-server/src/api/discord.rs` **does compile** |
-| `change-note` | pass |
-| `Build the app and a disposable Authority` | pass |
+| `test` | **pass**, 16m41s — `cargo nextest run --locked --workspace`, which builds and runs this module's 15 unit tests among ~190 test programs |
+| `features-full` | **pass**, 7m13s on the push before — `cargo check --features full` plus the Lore suite and `tests/authz_default_deny_contract.rs` |
+| `build-server` | **pass**, 11m58s — `cargo build --locked --release -p wabi-server` |
+| `build-tauri` (linux, windows) | pass |
+| `frontend-checks` | **pass**, 3m35s — the unit suite as CI runs it (`bun test --isolate src/lib`, these 39 checks among them), the static build, the first-visit size limit, the PWA smoke and `svelte-check` |
+| `scripts` | pass, 9m23s — includes the committed authorization table against the router source |
+| `container-install`, `hosting`, `pointer-browser`, `power-loss`, `supply-chain`, `change-note`, `Build the app and a disposable Authority`, `Isolated harness smokes` | pass |
 
-The first run of `frontend-checks` failed, on two repository guards this work had broken, and both
-are fixed: the right-rail guard finds the children of `.chat-stack` by its literal opening tag (that
-tag keeps its first line), and the tunnel guard names every way a page is navigated (Discord's own
-sign-in address is now one of the listed, explained ways). Afterwards: first visit 412 kB of 430,
-"app after sign-in, on top" 687 kB of 720, checked locally against the same script CI runs.
+Four things failed on the way there, all of them this branch's own, all fixed and now pinned by the
+checks that caught them:
 
-Also **pass** on a later push: `scripts` (after the committed authorization table was regenerated
-for the four new routes — the suite checks it against the router source), `build-tauri` on both
-platforms, `container-install`, `hosting`, `pointer-browser` and `power-loss`.
+1. **The right-rail guard** finds the children of `.chat-stack` by that tag's literal first line. The
+   tag keeps it.
+2. **The tunnel guard** names every way a page is navigated. Discord's own sign-in address, opened
+   only when the browser refused a window of its own, is now one of the listed, explained ways.
+3. **The default-deny fence** (`tests/authz_default_deny_contract.rs`, run with the full feature
+   bundle) requires every route to answer 401 or 403 to a caller with no credential unless the file
+   says why. The return from Discord answered its own "not connected" page to a bare request; it
+   now answers 400 with the words to start again — the shape Steam's return has — and says in that
+   file why a caller holding a one-time state plus this browser's cookie is let through.
+4. **`tests/rooms_and_handovers_contract.rs`** asks every route about hidden rooms and about rooms
+   that are not there and requires word-for-word identical answers. A per-account limit of eight a
+   minute on `POST /api/discord/unlink` made the eleventh identical call answer differently from the
+   second. The limit is gone — unlinking forgets one record and repeating it changes nothing — and
+   the limit on starting a link stays, where the work is.
 
-The `features-full` job then failed, on its own account: it runs
-`tests/authz_default_deny_contract.rs`, the default-deny fence, which requires every route to answer
-401 or 403 to a caller with no credential unless the file names why it does not. The return from
-Discord answered its "not connected" page (200) to a bare request. It now refuses an anonymous
-caller with 400 and the words to start again — the same shape as Steam's return — and is listed in
-`NON_ACCOUNT_OR_BODY_FIRST` with its reason. That list is what the fence reads, so the fix is
-pinned, not hidden.
-
-`test` then failed too, twice, and the cause was this branch's own: it runs
-`tests/rooms_and_handovers_contract.rs`, which asks **every** route of the server about hidden rooms
-and about rooms that are not there and requires the answers to be word for word the same. A
-per-account limit of eight a minute on `POST /discord/unlink` made the eleventh identical call
-answer differently from the second. The limit is gone: unlinking forgets one record, repeating it
-changes nothing, and two identical calls must be told apart by nothing at all. The limit on
-`/link/start` stays, where it belongs.
+Two more were failures of this machine, not of the branch: `bun test src/lib` (the whole tree) throws
+a segmentation fault inside Bun 1.3.4 here, and `scripts/tests/test_lore_from_git.py` needs a `git
+merge-tree` newer than this sandbox has. Both pass on CI.
 
 ## The states that were rendered
 
