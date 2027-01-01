@@ -149,6 +149,22 @@
 	.strip :global(.media-tile:has(.away) .stamp) {
 		visibility: hidden;
 	}
+	/* Under a finger two keys of 44 px would cover half of such a picture, and the name. The pin stays and is
+	   drawn smaller than it can be pressed; the menu is on the long press. */
+	@media (hover: none) and (pointer: coarse) {
+		.strip :global(.corner) {
+			top: 0;
+			right: 0;
+		}
+		.strip :global(.thing-dots) {
+			display: none;
+		}
+		.strip :global(.pin) {
+			padding: 8px;
+			border-radius: calc(8px + var(--radius-inner));
+			background-clip: content-box;
+		}
+	}
 	.even {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
