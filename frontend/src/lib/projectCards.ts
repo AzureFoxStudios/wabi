@@ -7,6 +7,7 @@
 import { readable, type Readable } from 'svelte/store';
 import { fetchChannel } from './api/channelAccess';
 import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from './authSession';
+import { readProjectPeople } from './business/projectPeople';
 import { ROOM_CHANGED, watchRoom } from './roomChanges';
 import { getServerUrl } from './serverUrl';
 import { socket } from './socketConnectionState';
@@ -151,10 +152,8 @@ export function followProjectCards(channelId: string): Readable<ProjectCardsStat
 		}
 		async function readPeople(mine: number) {
 			try {
-				const response = await fetchChannel(channelId, `${tasksPath(server, channelId)}/members`);
-				if (!response.ok) return;
-				const body = await response.json();
-				if (!stopped && mine === epoch && sameSession() && Array.isArray(body.members)) show({ people: body.members });
+				const people = await readProjectPeople(server, channelId, () => !stopped && mine === epoch && sameSession());
+				if (people) show({ people });
 			} catch { /* A name that is missing shows as a member number. */ }
 		}
 		async function look() {
