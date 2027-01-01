@@ -82,7 +82,7 @@ test('in a group: a camera that comes straight from the other computer stays, ho
 	overServer.set(new Map());
 	// The way between the two computers is down and nothing came over the server yet: what is known is said at once.
 	expect(stage([{ ...bob[0], isDown: true }], 'grid')).toContain('No picture is coming');
-	// One's own camera goes over the server too, and what is said about that is still true.
+	// What stands at one's own camera is about its way to the server, too.
 	troubles.set(new Map([['own:camera', 'off']]));
 	expect(stage([tile('local', { id: 'video:local', kind: 'video', isLocal: true })], 'grid')).toContain('Weak connection: no picture');
 	troubles.set(new Map([['user-2:camera', 'gone']]));

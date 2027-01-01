@@ -667,10 +667,10 @@ pictures says what is missing (`own:pictures`, `own:cameras`, `own:sound`).
 **In a group a camera has two ways.** One that is on when two people meet in the call
 goes through the Authority and straight from computer to computer as well. The
 straight one is shown while that connection stands and brings pictures (`isDown` of a
-`Call`, `buildWabidbAwareParticipants`). Between two homes without a call helper it
-comes about only when both have addresses that can be reached from outside, as with
-IPv6. A camera that is switched on later goes only through the Authority. All the
-words here are about the Authority's way, so they are not said at a picture that
+`Call`, `buildWabidbAwareParticipants`). Between two homes without a call relay
+(TURN) it comes about only when both have addresses that can be reached from outside,
+as with IPv6. A camera that is switched on later goes only through the Authority. All
+the words here are about the Authority's way, so they are not said at a picture that
 comes straight, and the line above the pictures counts it as there (`straightWay`,
 `cameraShows`).
 

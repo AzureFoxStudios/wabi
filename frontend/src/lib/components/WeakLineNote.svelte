@@ -6,7 +6,7 @@
 	import Icon from './ui/Icon.svelte';
 
 	/** `callId` as in callSessionManager. `straight`: pictures (as in videoStreamKey) that come straight from the other computer,
-	 *  so they are there however weak the way through the server is. */
+	 *  so they are there however weak the way through the server is. The Calls page gives none: it shows only what comes through the server. */
 	let { callId, straight = [] }: { callId: string; straight?: string[] } = $props();
 	const own = $derived($wabidbPictureTrouble.get(callId));
 	const away = $derived(own?.has('own:pictures') ? 'calls.pictures_away' : own?.has('own:sound') ? 'calls.screen_sound_away' : own?.has('own:cameras') ? 'calls.cameras_away' : null);
