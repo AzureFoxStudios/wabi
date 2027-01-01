@@ -621,7 +621,13 @@ function deleteLayer(id: string): void {
 }
 
 function deleteLayerSilent(id: string): void {
-	activeStore().update((s) => fromOthers(s, layerOps.deleteLayerSilent(toState(s), id)));
+	activeStore().update((s) => {
+		const next = fromOthers(s, layerOps.deleteLayerSilent(toState(s), id)), was = new Map(s.elements.map((one) => [`elements:${one.id}`, one.layerId]));
+		if (next.layers.some((layer) => layer.id === id)) return next;
+		// A save that is under way still has what this person drew on it there. Where it lies now is said by the next one.
+		const at = s.ownAt + 1, own: OwnChanges = new Map([...next.own].map(([key, change]) => [key, was.get(key) === id ? { ...change, at } : change]));
+		return { ...next, own, ownAt: at };
+	});
 }
 
 function reorderLayer(id: string, dir: 'front' | 'back' | 'forward' | 'backward'): void {

@@ -37,14 +37,14 @@ const rect = async (page, from, to) => {
 	await page.locator('.wb-rail button[aria-label="Rect"]').click();
 	await drag(page, from, to);
 };
-const look = (page) => page.locator('.whiteboard-stage canvas').first().evaluate((canvas) => String(canvas.getContext('2d').getImageData(0, 0, 320, 400).data));
+const look = (page) => page.locator('.whiteboard-stage canvas').first().evaluate((canvas) => String(canvas.getContext('2d').getImageData(400, 100, 200, 260).data));
 
 try {
 	const people = [await app.api.register('owner_fixture'), await app.api.register('member_fixture')];
 	const [ann, ben] = await Promise.all(people.map(async (person) => app.tab(await app.device({ deviceScaleFactor: 1 }), person)));
 	await skipOwnerSetup(ann);
 	for (const page of [ann, ben]) await openBoard(page);
-	await rect(ann, [100, 300], [160, 350]);
+	await rect(ann, [420, 300], [480, 350]);
 	await ann.locator('[data-wb-action=layers]').click();
 	const panel = ann.locator('.layer-panel'), erase = panel.getByRole('button', { name: 'Delete', exact: true }), hint = panel.getByText('Unlock the layer to delete it.');
 	await panel.waitFor();
@@ -54,12 +54,12 @@ try {
 	await panel.locator('.opacity-number').press('Enter');
 	await panel.getByRole('button', { name: 'Vector', exact: true }).click();
 	await panel.getByRole('button', { name: 'Select Layer 2' }).click();
-	await rect(ann, [100, 100], [160, 150]);
+	await rect(ann, [420, 120], [480, 170]);
 	const all = [['Main 1', 'Layer 2 0.5', 'Layer 3 1'], ['Layer 2', 'Layer 2', 'Main']], less = [['Main 1', 'Layer 3 1'], ['Main']];
 	// Ben goes to that layer as well.
 	await until([ben], [all[0], ['Layer 2', 'Main']], 'the layers have reached Ben');
 	await ben.evaluate(async () => { const { boardStore } = await import('/src/lib/whiteboard/boardStore.ts'); boardStore.setActiveLayerId(boardStore.getSnapshotDocument().layers.find(({ name }) => name === 'Layer 2').id); });
-	await rect(ben, [200, 100], [260, 150]);
+	await rect(ben, [520, 120], [580, 170]);
 	await until([ann, ben], all, 'both drew on it');
 	for (const page of [ann, ben]) { await page.evaluate(async () => (await import('/src/lib/whiteboard/boardStore.ts')).boardStore.clearSelection()); await page.mouse.move(700, 500); }
 	await ben.waitForTimeout(300);
@@ -77,13 +77,13 @@ try {
 	await app.picture(ann, 'whiteboard-delete-layer');
 	await until([ann, ben], less, 'it is gone with everything on it, for both');
 	assert.notEqual(await look(ben), before, 'and nobody sees it any more');
-	await ann.locator('.whiteboard-stage').hover({ position: { x: 600, y: 500 } });
+	await ann.locator('.whiteboard-stage').hover({ position: { x: 500, y: 450 } });
 	await ann.keyboard.press('Control+z');
 	await until([ann, ben], all, 'everything is back, in its place');
 	await ben.waitForTimeout(300);
 	assert.equal(await look(ben), before, 'and looks as before');
 	// Ben is on that layer again without having picked it.
-	await rect(ben, [200, 200], [260, 250]);
+	await rect(ben, [520, 220], [580, 270]);
 	await until([ann, ben], [all[0], ['Layer 2', ...all[1]]], 'Ben goes on where he was');
 
 	await ann.reload();
