@@ -286,8 +286,8 @@ async fn on_wabidb_pictures(socket: SocketRef, data: Value, state: SioState, ack
         Ok(words) => json!({ "ok": true, "leaveOut": words }),
         Err(error) => json!({ "ok": false, "error": error }),
     };
-    // On a line that is full the answer gets lost. What was left out stays away all the
-    // same, and the app asks again.
+    // It may find no place on a line that is full. What was left out stays away all the same,
+    // and the app asks again.
     let _ = ack.send(&answer);
 }
 
