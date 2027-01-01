@@ -27,31 +27,42 @@ navigator.mediaDevices.getUserMedia = async (wanted) => {
 };
 window.live = () => window.tracks.filter((track) => track.readyState === 'live').length;
 window.sent = [];
-const which = writable('');
-window.show = (name) => which.set(name);
-mount(Host, { target: document.body, props: { which, sent: (blob) => window.sent.push(blob) } });
+const room = writable(1);
+window.nextRoom = () => room.update((number) => number + 1);
+mount(Host, { target: document.body, props: { room } });
 window.ready = true;
 `;
+// Every room has a message field of its own, with these two behind it.
 const host = `
+<script>
+	import Field from 'virtual:capture-field.svelte';
+	export let room;
+</script>
+{#key $room}<Field />{/key}
+`;
+const field = `
 <script>
 	import AudioRecorder from '/src/lib/components/AudioRecorder.svelte';
 	import CameraCapture from '/src/lib/components/CameraCapture.svelte';
-	export let which;
-	export let sent;
+	let open = '';
+	const sent = (event) => window.sent.push(event.detail);
+	window.show = (name) => { open = name; };
 </script>
-<AudioRecorder isOpen={$which === 'audio'} on:close={() => which.set('')} on:send={(event) => sent(event.detail)} />
-<CameraCapture isOpen={$which === 'camera'} on:close={() => which.set('')} on:capture={(event) => sent(event.detail)} />
+<AudioRecorder isOpen={open === 'audio'} on:close={() => (open = '')} on:send={sent} />
+<CameraCapture isOpen={open === 'camera'} on:close={() => (open = '')} on:capture={sent} />
 `;
 const plugin = {
 	name: 'capture-dialogs-fixture', enforce: 'pre',
 	resolveId(id) {
 		if (id === '/capture-entry.js' || id === '$app/environment') return `\0${id}`;
-		if (id === 'virtual:capture-host.svelte') return `${root}src/__capture-host.svelte`;
+		const [, part] = /^virtual:(capture-\w+)\.svelte$/.exec(id) ?? [];
+		if (part) return `${root}src/__${part}.svelte`;
 	},
 	load(id) {
 		if (id === '\0/capture-entry.js') return entry;
 		if (id === '\0$app/environment') return 'export const browser = true, dev = true, building = false, version = "check";';
 		if (id === `${root}src/__capture-host.svelte`) return host;
+		if (id === `${root}src/__capture-field.svelte`) return field;
 	},
 	configureServer(server) {
 		server.middlewares.use((request, response, next) => {
@@ -127,6 +138,12 @@ try {
 	assert.equal(await live(), 0, 'closing before the browser answers leaves no microphone on');
 	await show('camera'); await page.waitForTimeout(250); await show(''); await page.waitForTimeout(1200);
 	assert.equal(await live(), 0, 'nor a camera');
+	for (const [name, what] of [['audio', 'microphone'], ['camera', 'camera']]) {
+		for (const moment of [50, 250]) { // before the browser is asked, and while it asks
+			await show(name); await page.waitForTimeout(moment); await page.evaluate(() => window.nextRoom()); await page.waitForTimeout(1200);
+			assert.equal(await live(), 0, `another room ${moment} ms after opening it leaves no ${what} on`);
+		}
+	}
 	await page.evaluate(() => { window.slow = false; });
 
 	await page.evaluate(() => { window.slowList = true; }); await show('audio'); await page.waitForTimeout(200); await show('');

@@ -19,10 +19,12 @@ export interface RecorderEngine {
 	permissionDenied: boolean;
 }
 
-/** Records sound: the engine's own recorder, or ours where it has none that works. */
-export function soundRecorder(stream: MediaStream): SoundRecorder {
-	const mimeType = isWebKitGtk() || typeof MediaRecorder === 'undefined' ? undefined : MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
-	return mimeType ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: BITS_PER_SECOND }) : new OggRecorder(stream, BITS_PER_SECOND);
+/** Records sound: the engine's own recorder, or ours where it has none that works. The Linux app's engine says yes to MP4
+ *  and then delivers nothing; with newer media parts, as on Fedora, it records WebM. */
+export function soundRecorder(stream: MediaStream, audioBitsPerSecond?: number): SoundRecorder {
+	const types = typeof MediaRecorder === 'undefined' ? [] : MIME_TYPES.filter((type) => !isWebKitGtk() || type !== 'audio/mp4');
+	const mimeType = types.find((type) => MediaRecorder.isTypeSupported(type));
+	return mimeType ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond }) : new OggRecorder(stream, audioBitsPerSecond ?? BITS_PER_SECOND);
 }
 
 /** What the name of a recording ends in. The server and everybody's player go by that and not by what is in the file. */
@@ -49,6 +51,8 @@ export function getDeviceLabel(device: MediaDeviceInfo, index: number, t: (key: 
 
 export interface StartRecordingOpts {
 	deviceId: string;
+	/** The microphone is on. Whoever closes the window from now on can turn it off, however long the recorder still needs. */
+	onStream: (stream: MediaStream) => void;
 	onStateChange: (state: RecordingState) => void;
 	onDurationTick: (duration: number) => void;
 	onLevelTick: (level: number) => void;
@@ -82,7 +86,8 @@ export async function startRecording(opts: StartRecordingOpts): Promise<{ stream
 				echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000
 			}
 		});
-		recorder = soundRecorder(stream);
+		opts.onStream(stream);
+		recorder = soundRecorder(stream, BITS_PER_SECOND);
 		const chunks: Blob[] = [];
 		recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
 		const source = stream;

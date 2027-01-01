@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { computeLevel, recordingEnding, startRecording } from './audioRecorderEngine';
+import { computeLevel, recordingEnding, soundRecorder, startRecording } from './audioRecorderEngine';
 import { OggRecorder } from './oggRecorder';
 import { getMediaMimeType, isAudio } from './message/messageItemUtils';
 
@@ -17,6 +17,26 @@ test('a voice message says in its name what it is, so that the player in the cha
 	for (const type of [ours, 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']) {
 		const name = `audio-1.${recordingEnding(type)}`;
 		expect([type, isAudio(name), getMediaMimeType(name)]).toEqual([type, true, type.split(';')[0]]);
+	}
+});
+
+test('the recorder of the engine where it has one that works, ours elsewhere', () => {
+	const linuxApp = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15', iPhone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/604.1';
+	const kept = { navigator: globalThis.navigator, MediaRecorder: (globalThis as any).MediaRecorder };
+	const uses = (userAgent: string, ...types: string[]) => {
+		Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent } });
+		(globalThis as any).MediaRecorder = class { static isTypeSupported = (type: string) => types.includes(type); mimeType; constructor(_: unknown, wanted: { mimeType: string }) { this.mimeType = wanted.mimeType; } };
+		const recorder = soundRecorder(null as never);
+		return recorder instanceof OggRecorder ? 'ours' : recorder.mimeType;
+	};
+	try {
+		expect(uses(linuxApp)).toBe('ours'); // a fresh Mint
+		expect(uses(linuxApp, 'audio/mp4')).toBe('ours'); // with the codecs of phones: it says yes, and the file is empty
+		expect(uses(linuxApp, 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4')).toBe('audio/webm;codecs=opus'); // Fedora
+		expect(uses(iPhone, 'audio/mp4')).toBe('audio/mp4');
+	} finally {
+		Object.defineProperty(globalThis, 'navigator', { configurable: true, value: kept.navigator });
+		(globalThis as any).MediaRecorder = kept.MediaRecorder;
 	}
 });
 
@@ -40,7 +60,7 @@ test('stopping lets the microphone go and stops the clock before the preview', a
 		(globalThis as any).clearInterval = (id: number) => running.delete(id);
 		(globalThis as any).MediaRecorder = Recorder;
 		let completed = false;
-		const { recorder } = await startRecording({ deviceId: '', t: (key) => key, onStateChange() {}, onDurationTick() {}, onLevelTick() {}, onError(error) { throw new Error(error); }, onComplete() { completed = true; } });
+		const { recorder } = await startRecording({ deviceId: '', t: (key) => key, onStream() {}, onStateChange() {}, onDurationTick() {}, onLevelTick() {}, onError(error) { throw new Error(error); }, onComplete() { completed = true; } });
 		expect(running.size).toBe(1);
 		recorder!.stop();
 		expect(completed).toBe(true);
