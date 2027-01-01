@@ -378,8 +378,8 @@ pub(super) const MOST_AT_ONCE: u64 = 32;
 pub(super) struct Streams {
     /// The highest number of a change that has an event.
     pub(super) highest: u64,
-    /// The changes with an event that the index does not name.
-    unnamed: BTreeSet<u64>,
+    /// The changes with an event that the index does not name, and where their events are.
+    unnamed: BTreeMap<u64, Vec<Place>>,
     /// Why not all of it was looked at.
     pub(super) unreadable: Option<String>,
 }
@@ -414,12 +414,13 @@ impl Log {
         for kind in folders_in(&root, |place, error| found.note(place, error)) {
             for stream in folders_in(&kind, |place, error| found.note(place, error)) {
                 let events = stream.join("events");
-                for segment in found.or_nothing(&events, numbered(&events, "wseg")).into_values() {
-                    let read = each_header(&segment, |seq, is_whole| {
+                for (number, segment) in found.or_nothing(&events, numbered(&events, "wseg")) {
+                    let read = each_header(&segment, number, |seq, place| {
                         found.highest = found.highest.max(seq);
                         // One that is cut off was never confirmed to anybody.
-                        if is_whole && self.commits.binary_search_by_key(&seq, |commit| commit.seq).is_err() {
-                            found.unnamed.insert(seq);
+                        let Some(place) = place else { return };
+                        if self.commits.binary_search_by_key(&seq, |commit| commit.seq).is_err() {
+                            found.unnamed.entry(seq).or_default().push(place);
                         }
                     });
                     found.or_nothing(&segment, read);
@@ -434,7 +435,7 @@ impl Log {
     /// lost: a number that is not there was given to a change that failed.
     pub(super) fn gaps(&self, streams: &Streams, found: u64) -> Vec<Gap> {
         let begun = |range: std::ops::Range<u64>| {
-            let mut changes = streams.unnamed.range(range).copied();
+            let mut changes = streams.unnamed.range(range).map(|(seq, _)| *seq);
             let first = changes.next()?;
             let (more, last) = changes.fold((0, first), |(more, _), seq| (more + 1, seq));
             Some(Gap { first, last, changes: more + 1 })
@@ -456,6 +457,27 @@ impl Log {
         gaps
     }
 
+    /// The changes in these gaps that still have events, as `each_commit` hands them out. `true`:
+    /// it can be one that a power cut stopped. Those are the last ones of a gap, unless a file
+    /// of the index is certainly missing there.
+    pub(super) fn each_unnamed(
+        &mut self,
+        streams: &Streams,
+        gaps: &[Gap],
+        mut each: impl FnMut(bool, Result<Vec<DurableEvent>>) -> Result<()>,
+    ) -> Result<()> {
+        for gap in gaps {
+            let changes: Vec<_> = streams.unnamed.range(gap.first..=gap.last).collect();
+            let is_hole = self.holes.iter().any(|hole| hole.before == Some(gap.last + 1));
+            let stopped = if is_hole { 0 } else { MOST_AT_ONCE as usize };
+            for (at, (seq, places)) in changes.iter().enumerate() {
+                let events = places.iter().map(|place| self.event_at(**seq, *place)).collect();
+                each(at + stopped >= changes.len(), events)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The change from which on none is missing, or is left out, up to the newest one.
     pub(super) fn whole_from(&self, gaps: &[Gap]) -> u64 {
         let gaps = gaps.iter().map(|gap| gap.last + 1).filter(|next| *next <= self.newest());
@@ -464,9 +486,9 @@ impl Log {
     }
 }
 
-/// Hands the number of the change of every event in a file to `each`, and whether the event
-/// is there to its end. Damage in one of them does not hide the ones behind it.
-fn each_header(segment: &Path, mut each: impl FnMut(u64, bool)) -> Result<()> {
+/// Hands the number of the change of every event in a file to `each`, and its place when it is
+/// there to its end. Damage in one of them does not hide the ones behind it.
+fn each_header(segment: &Path, number: u64, mut each: impl FnMut(u64, Option<Place>)) -> Result<()> {
     let file = File::open(segment)?;
     let found = file.metadata()?;
     if found.is_dir() {
@@ -481,8 +503,10 @@ fn each_header(segment: &Path, mut each: impl FnMut(u64, bool)) -> Result<()> {
         let mut next = at + 16;
         if header_is_whole(&header) {
             let end = at + HEADER as u64 + u64::from(u32::from_le_bytes(field(&header, 36)));
-            each(u64::from_le_bytes(field(&header, 12)), end <= length);
             next = end.next_multiple_of(16);
+            let (stream, offset) = (field(&header, 20), at as u32);
+            let place = Place { stream, segment: number, offset, length: (next - at) as u32, hash: None };
+            each(u64::from_le_bytes(field(&header, 12)), (end <= length).then_some(place));
         }
         file.seek_relative(next as i64 - (at + HEADER as u64) as i64)?;
         at = next;

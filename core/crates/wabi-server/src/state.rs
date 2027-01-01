@@ -724,7 +724,7 @@ impl AppState {
         let named_accounts = crate::named_accounts::all(data_dir, Path::new(&config.blacklist_file));
 
         // Read before the engine opens and writes to this data itself.
-        let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
+        let mut newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
 
         let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
         wdb_config.numbers_in_use = named_accounts.into_iter().collect();
@@ -753,6 +753,8 @@ impl AppState {
         if wdb.engine().must_sign_everybody_out()? {
             crate::instance_archive::write_sign_out_marker(data_dir)?;
             wdb.engine().sign_out_is_noted().await?;
+            // There was no marker yet when it was read. The clock of this computer can be behind.
+            newest_change = wdb.engine().latest_change_time()?.and_then(crate::instance_archive::plausible_secs);
         }
         wdb.set_clock_floor({
             let hidden = conversation_hidden.clone();

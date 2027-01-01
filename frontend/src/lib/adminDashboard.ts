@@ -33,6 +33,8 @@ export interface AdminServerHealth {
 	projectionHealthy: boolean;
 	/** Nothing is saved until there is room; it goes on by itself then. Older servers do not say it. */
 	diskFull?: boolean;
+	/** Why the files of the version before the database stay: perhaps something is missing. Older servers do not say it. */
+	olderFilesStay?: string | null;
 	appliedCommitSeq: string;
 	committedSeq: string | null;
 	uptimeSeconds: number | null;
@@ -88,6 +90,7 @@ export function parseDashboardStats(value: unknown): DashboardStats {
 		if (!object(health) || !['ready', 'degraded'].includes(String(health.status)) ||
 			typeof health.writerRunning !== 'boolean' || typeof health.projectionHealthy !== 'boolean' ||
 			!['undefined', 'boolean'].includes(typeof health.diskFull) ||
+			!(health.olderFilesStay == null || typeof health.olderFilesStay === 'string') ||
 			typeof health.appliedCommitSeq !== 'string' || !/^\d+$/.test(health.appliedCommitSeq) ||
 			!(health.committedSeq === null || (typeof health.committedSeq === 'string' && /^\d+$/.test(health.committedSeq))) ||
 			!(health.uptimeSeconds === null || duration(health.uptimeSeconds)) ||

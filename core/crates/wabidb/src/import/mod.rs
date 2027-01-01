@@ -488,6 +488,13 @@ fn cannot(why: impl std::fmt::Display, way: &str) -> WabiError {
 }
 const THEIRS: &str = "the older files";
 
+/// On the screen too: the log of the server is in a file, and whoever waits in front of a
+/// screen that says nothing stops the move. Then the next start begins again.
+fn say_how_far(what: std::fmt::Arguments) {
+    tracing::info!("{what}");
+    eprintln!("Wabi: {what}");
+}
+
 // ---- Filling the new database -------------------------------------------
 
 /// What the older version wrote down about its log.
@@ -645,7 +652,8 @@ fn look_for_doubt(log: &Log, streams: &Streams, gaps: &[Gap], manifest: &Manifes
 fn without_it() -> String {
     format!(
         "start once with {ACCEPT_MISSING_CHANGES}=yes: what can be read comes over, and everybody has to sign in \
-         again. What was deleted or changed in the missing part is then as it was before"
+         again. What was deleted or changed in the missing part is then as it was before. More: \
+         docs/deployment/BACKUP_AND_RECOVERY.md, \"A setting for one start\""
     )
 }
 
@@ -779,12 +787,22 @@ fn fill(start: &Start, unfinished: &Path, mistrust: Option<&Mistrust>) -> Result
         new.writer.read(|sql| sql.query_row(&count, [], |row| row.get(0)).map_err(sql_error))
     };
 
-    let whole_from = log.whole_from(&gaps);
-    let looked = look::look(&new.writer, &mut log, there, whole_from)?;
+    let looked = look::look(&new.writer, &mut log, there, &streams, &gaps)?;
+    if let Some((change, event_type)) = looked.perhaps {
+        let what = format!("change {change} ({event_type}) is not in the saved tables (projections)");
+        doubt.note(format!("{what}, and one that is missing or cannot be read may have deleted it again"), false);
+    }
+    // The older version has gone on without it. It can also be one that nobody ever got an
+    // answer to, when the disk was full at several starts. So this refuses nothing.
+    if let Some((change, event_type)) = looked.unnamed {
+        let what = format!("change {change} ({event_type}) is in the log (streams)");
+        doubt.note(format!("{what}, but neither in its index nor in the saved tables (projections)"), true);
+    }
     if let Some((change, event_type)) = looked.missed {
         let what = format!("change {change} ({event_type}) is not in the saved tables (projections), although they say so");
         let without_them = look_for_doubt(&log, &streams, &gaps, &manifest, &Saved { whole_up_to: 0, ..saved });
-        let Some(also) = without_them.lost.into_iter().next().or(looked.unreadable) else {
+        let has_lost = looked.index_lacks_some.then(|| "its index does not name all changes that they have".to_owned());
+        let Some(also) = without_them.lost.into_iter().next().or(looked.unreadable).or(has_lost) else {
             let why = format!("{what}. Everything came from the log");
             return Ok(Filled::Again(Mistrust { why, is_lost: false }));
         };
@@ -1017,7 +1035,7 @@ fn from_the_log(
         changes += 1;
         if told.elapsed() > Duration::from_secs(10) {
             told = std::time::Instant::now();
-            tracing::info!("change {seq} of {newest}");
+            say_how_far(format_args!("read change {seq} of {newest}"));
         }
         Ok(())
     })?;

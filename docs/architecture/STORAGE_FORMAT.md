@@ -161,15 +161,24 @@ above all others, and both files were saved with that one, without everything fr
 A file that was copied while the server wrote to it can be new in one place and old in another.
 So the move reads the log once from its beginning and asks the tables (`import/look.rs`): does
 the message have this change or a later one, were the messages before it cleared, has the list
-of members this change or a later one, is the room or the account there, or deleted later? The
-rows of the other tables say nothing that could be asked. It takes about 40 µs for each change.
-A change that cannot be read is no doubt here: most folders have tables that are right.
+of members this change or a later one, is the room or the account there, or deleted later, does
+the account have the last password? The rows of the other tables say nothing that could be
+asked. It takes about 40 µs for each change. A change that cannot be read is no doubt here:
+most folders have tables that are right. A missing room or account from before a change that
+is missing or cannot be read may have been deleted by it, so that is only said.
 
 - All are there: the tables are used.
-- One is not, and the log is whole: everything comes from the log. The server says so at every
-  start, and the old files stay.
+- One is not, and the log is whole as far as anybody can see: everything comes from the log.
+  The server says so at every start, and the old files stay. The log is not whole when the
+  tables have a change that the index does not name.
 - One is not, and the log is not whole either: refused, see below. With the setting, the side
   with more messages is used as a whole.
+- The index does not name it, and it is not there either, although it has events and is not
+  one of the last 32 in its place: the version before went on without it. (Its next file of
+  the index gets the number after the highest one there is. So when the newest file is lost,
+  no number is missing.) The move goes on, names the first of them at every start, and
+  everybody is signed out. It is not refused: changes that failed at several starts one after
+  the other, with a full disk, look the same.
 
 What is missing in the log matters only when it is newer than the saved tables. Then:
 
@@ -189,8 +198,9 @@ What is missing in the log matters only when it is newer than the saved tables. 
   have ended a sign-in, so everybody is signed out, once (row `sign_everybody_out` of
   `about`; the server leaves the marker of a restore).
 - The log ends before the saved tables do: whatever came after they were saved is not
-  here. The move goes on and says so, unless that version wrote down itself that it had
-  lost its log.
+  here. The move goes on and says so when both saved files end with the same change, as after
+  an ordinary stop, and that version did not write down itself that it had lost its log.
+  Otherwise it is refused.
 - No change at all, in no file: refused. Every server has some before anybody can sign up
   (`auth_revocations` and `recovery_codes` write one each at the first start), so this is
   what a copy left that broke off. An empty server would belong to whoever comes first. So

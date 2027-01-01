@@ -23,6 +23,7 @@
 			: ready ? $_('server_health.ready_note')
 			: health.diskFull && health.writerRunning ? $_('server_health.disk_full_note')
 			: $_('server_health.unhealthy_note')}</p>
+		{#if health.olderFilesStay}<p class="admin-home-description">{$_('server_health.older_files_note')} <span lang="en">{health.olderFilesStay}</span></p>{/if}
 		<dl class="admin-health-metrics">
 			<div><dt>{$_('server_health.uptime')}</dt><dd>{formatDashboardUptime(health.uptimeSeconds)}</dd></div>
 			<div><dt>{$_('server_health.memory')}</dt><dd>{formatDashboardBytes(health.processMemoryBytes)}</dd></div>
