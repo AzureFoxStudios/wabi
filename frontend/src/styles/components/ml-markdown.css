@@ -218,6 +218,12 @@ small.md-subtext strong {
 	min-width: 11em;
 }
 
+/* A picture between the words is never wider than they are: it pushed the whole chat sideways. */
+.messages-pane .markdown-content img:not(.emote, .emoji-inline) {
+	max-width: 100%;
+	height: auto;
+}
+
 /* Uploaded emotes stand in the line like a letter, in chat and wherever else a message is drawn
    (wiki, journal, Reader), so they come before the rules that make a picture a block of its own. */
 :root img:is(.emote, .emoji-inline) {

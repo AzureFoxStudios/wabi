@@ -8,5 +8,6 @@ export default async ({ page, open, world }) => {
 	await covers.first().click();
 	await page.locator('.inline-image.revealed').waitFor();
 	await page.mouse.move(-1, -1);
-	return page.locator('[data-message-id]').filter({ has: page.locator('.media-cover, .inline-image.revealed') });
+	const lines = page.locator('[data-message-id]').filter({ has: page.locator('.media-cover, .inline-image.revealed') });
+	return [lines.first(), lines.nth(1)];
 };

@@ -48,6 +48,7 @@
 
 /* Hidden words, in the colors of the paper they are on. */
 .reader-prose .spoiler:not(img, video, .revealed) { background: color-mix(in srgb, var(--reader-ink) 26%, var(--reader-paper)); }
+.reader-prose .spoiler::before { color: var(--reader-ink); }
 .reader-prose .spoiler.revealed { background: color-mix(in srgb, var(--reader-ink) 8%, transparent); }
 
 /* The sections beside the text, when there is room. */

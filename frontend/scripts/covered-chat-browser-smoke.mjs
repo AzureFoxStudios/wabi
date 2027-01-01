@@ -159,6 +159,12 @@ try {
 	await press(inWords, page.locator('.message', { hasText: 'it ends like this' }).locator(COVER));
 	await press(beside, page.locator('.markdown-content.spoiler:not(.revealed)'));
 	assert.equal(await covers.count(), 0);
+	assert.deepEqual(await page.locator('.message').first().evaluate((one) => {
+		const wide = [];
+		for (let box = one.parentElement; box; box = box.parentElement)
+			if (box.scrollWidth > box.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(box).overflowX)) wide.push([box.className, box.clientWidth, box.scrollWidth]);
+		return wide;
+	}), [], 'an opened picture does not push the chat sideways');
 	// Hidden words close again where they stand, and an opened picture opens large instead.
 	await page.locator(`img.inline-image[src*="${alone.fileUrl}"]`).click();
 	await page.locator('.viewer').waitFor();
@@ -211,7 +217,7 @@ try {
 	const wiki = await makeRoom('handbook', 'wiki');
 	await call(`/wiki/${wiki}/pages`, 'POST', { title: 'Plot', body: `What happens:\n\n${mark(inWiki)}`, orderIndex: 0 }, owner);
 	await openRoom(page, 'handbook');
-	await page.locator('.wiki-channel').getByText('Plot').first().click();
+	// The only page of a wiki is open at once.
 	await open2(inWiki, '.wiki-prose');
 
 	await say({ type: 'text', text: `# A long story\n\n${'The train left at nine and nobody looked back. '.repeat(50)}\n\n${mark(inLong)}\n\nThe end.` });
