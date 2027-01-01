@@ -17,10 +17,13 @@ let wentOn: string[] = [];
 /** The requests that get no answer. `lost` ones were done all the same. */
 let dead = new Set<string>();
 let lost = new Set<string>();
+/** What the server does not allow. */
+let refused = new Set<string>();
 /** The key the chat uses now; null for a chat the server can read. */
 let epoch: number | null = null;
 let account = 'mira';
-/** What happens in the chat the moment a file has arrived, or somebody looks for an album. */
+/** What happens in the chat while a file is on its way, and the moment it has arrived or somebody looks for an album. */
+let meanwhile: Record<string, () => void> = {};
 let then: Record<string, (stop?: AbortSignal) => void> = {};
 
 class MediaAlbumApiError extends Error { constructor(words: string, readonly status: number) { super(words); } }
@@ -28,6 +31,7 @@ const server = async <T>(what: string, work: () => T): Promise<T> => {
 	asked.push(what);
 	const [kind] = what.split(' ');
 	if (dead.has(kind) || dead.has(what)) throw new TypeError('Failed to fetch');
+	if (refused.has(kind)) throw new MediaAlbumApiError('Not yours', 403);
 	const done = work();
 	if (lost.has(kind)) throw new TypeError('Failed to fetch');
 	return done;
@@ -52,14 +56,17 @@ mock.module('$lib/e2ee', () => ({
 	}
 }));
 mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
+class UploadRefusedError extends Error {}
 mock.module('./uploadResumable', () => ({
-	UploadRefusedError: class extends Error {},
+	UploadRefusedError,
 	uploadFileResumable: async (file: File, _room: string, _progress: unknown, held: { uploadId?: string } | boolean) => {
 		if (typeof held === 'object') {
 			if (held.uploadId) wentOn.push(held.uploadId);
 			held.uploadId ??= `half of ${file.name}`;
 		}
 		if (dead.has(file.name)) throw new TypeError('Failed to fetch');
+		meanwhile[file.name]?.();
+		if (epoch !== null && !/\.\d+$/.test(file.name)) throw new UploadRefusedError('This conversation uses experimental encryption.');
 		sent.push(file.name);
 		then[file.name]?.();
 		return { fileUrl: `/uploads/${sent.length}-${file.name}`, fileName: file.name, fileSize: file.size };
@@ -82,11 +89,11 @@ mock.module('$lib/api', () => ({
 	}),
 	setMediaAlbumItemSpoiler: (_token: string, id: string, item: string, spoiler: boolean) => server('cover', () => Object.assign(entry(id, item), { spoiler })),
 	setMediaAlbumItemWords: (_token: string, id: string, item: string, words: { caption: string | null }) => server('words', () => Object.assign(entry(id, item), { caption: words.caption })),
-	deleteMediaAlbumItem: async () => {}
+	deleteMediaAlbumItem: (_token: string, id: string, item: string) => server('take out', () => { album(id).entries = album(id).entries.filter((one) => one.id !== item); })
 }));
 
 const { orchestrateUpload } = await import('./uploadOrchestrator');
-const { albumIsGone } = await import('./uploadFailure');
+const { albumIsGone, NoAlbumHereError } = await import('./uploadFailure');
 const { photoPlaceOut } = await import('$lib/privacy/photoPlace');
 
 let files: File[] = [];
@@ -95,7 +102,7 @@ let made: unknown[] = [];
 const press = (more: Record<string, unknown> = {}) => orchestrateUpload({
 	files, channelId: 'garden', channelType: 'text', dmChannelId: undefined, dmOtherDbUserId: null, authToken: 'token', messageInput: '', replyToId: undefined,
 	markAsSpoiler: false, captionEntities: [], createAlbum: false, albumName: '', albumNameSuggested: false, albumScopeType: null, albumScopeId: null, targetAlbum: null,
-	onAlbumMade: (one) => made.push(one), getCompressionMetadata: () => undefined, onProgress: () => {}, ...more
+	onAlbumMade: (one) => { made.push(one); }, getCompressionMetadata: () => undefined, onProgress: () => {}, ...more
 });
 const summer = { createAlbum: true, albumName: 'Summer', albumScopeType: 'channel', albumScopeId: 'garden' };
 const pictures = (one: Album) => one.entries.map(({ attachmentUrl, caption, spoiler }) => `${attachmentUrl}${caption ? ` “${caption}”` : ''}${spoiler ? ' covered' : ''}`);
@@ -103,7 +110,7 @@ type Sent = { fileUrl: string; attachmentEncryption?: { epoch: number; fileId: s
 
 beforeEach(() => {
 	files = ['lake.png', 'boat.png', 'pier.png'].map((name) => new File([name], name, { type: 'image/png' }));
-	albums = []; given = 0; sent = []; asked = []; made = []; sealed = []; wentOn = []; dead = new Set(); lost = new Set(); epoch = null; account = 'mira'; then = {};
+	albums = []; given = 0; sent = []; asked = []; made = []; sealed = []; wentOn = []; dead = new Set(); lost = new Set(); refused = new Set(); epoch = null; account = 'mira'; meanwhile = {}; then = {};
 	photoPlaceOut.set(true);
 });
 
@@ -181,6 +188,24 @@ describe('encryption that begins, or gets a new key, while files are going up', 
 		expect(sent).toEqual(['lake.png.2', 'boat.png.2', 'pier.png.3', 'lake.png.3', 'boat.png.3']);
 	});
 
+	test('the server stops taking readable files: the one on its way goes up once more by itself, and so does what was up', async () => {
+		meanwhile = { 'boat.png': () => { epoch = 1; } };
+		expect(keys(await press(chat))).toEqual([1, 1, 1]);
+		expect(sent).toEqual(['lake.png', 'boat.png.1', 'pier.png.1', 'lake.png.1']);
+		// On their way into an album: that there is none is the first thing to say.
+		epoch = null; sent = []; meanwhile = { 'hill.png': () => { epoch = 2; } };
+		files = [new File(['hill'], 'hill.png', { type: 'image/png' })];
+		await expect(press({ ...summer, ...chat })).rejects.toBeInstanceOf(NoAlbumHereError);
+		expect([sent, asked]).toEqual([[], []]);
+	});
+
+	test('there are no albums in an encrypted chat: no picture goes into one, and the next press sends them without', async () => {
+		then = { 'lake.png': () => { epoch = 1; } };
+		await expect(press({ ...summer, ...chat })).rejects.toBeInstanceOf(NoAlbumHereError);
+		expect([sent, asked]).toEqual([['lake.png'], []]);
+		expect(keys(await press(chat))).toEqual([1, 1, 1]);
+	});
+
 	test('a chat that was encrypted a moment ago gets no readable file, whatever the server says now', async () => {
 		epoch = 1;
 		then = { 'lake.png.1': () => { epoch = null; } };
@@ -230,6 +255,50 @@ describe('the album of pictures that did not get through at once', () => {
 		expect((await press(suggested('Garden'))).text).toBe('Shared 3 photos in album "Garden - at the lake"');
 		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Garden - at the lake', 3]]);
 		expect(made).toEqual([{ id: 'alb_1', name: 'Garden - at the lake' }]);
+	});
+
+	test('they left the room while it was being made: the pictures go into it later, whatever name is suggested by then', async () => {
+		const suggested = (albumName: string) => ({ ...summer, albumName, albumNameSuggested: true });
+		let here = true;
+		const leave = () => { here = false; return false; };
+		await expect(press({ ...suggested('Garden - at the lake'), onAlbumMade: leave, isCurrent: () => here })).rejects.toThrow('changed');
+		await press(suggested('Garden'));
+		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Garden - at the lake', 3]]);
+	});
+
+	test('somebody saw it as the chosen one and picked a new one all the same: then there are two', async () => {
+		const suggested = (albumName: string) => ({ ...summer, albumName, albumNameSuggested: true });
+		await press({ ...suggested('Garden - at the lake'), onAlbumMade: () => true });
+		await press(suggested('Garden'));
+		expect(albums.map(({ name, entries }) => [name, entries.length])).toEqual([['Garden - at the lake', 3], ['Garden', 3]]);
+	});
+
+	test('photos lose their place from now on: the new copy takes the place of the one that still has it', async () => {
+		photoPlaceOut.set(false);
+		dead = new Set(['add pier.png']);
+		await expect(press(summer)).rejects.toThrow('fetch');
+		photoPlaceOut.set(true);
+		// The line breaks off once more, just before the earlier copy is taken out.
+		dead = new Set(['take']);
+		await expect(press(summer)).rejects.toThrow('fetch');
+		dead.clear();
+		await press(summer);
+		expect(albums.map(pictures)).toEqual([['/uploads/4-lake.png', '/uploads/5-boat.png', '/uploads/6-pier.png']]);
+		expect(sent).toHaveLength(6);
+		// Nothing is left to take out.
+		asked = [];
+		await press(summer);
+		expect(asked).toEqual(['list']);
+	});
+
+	test('the server does not let them take the earlier copy out: the pictures still get there', async () => {
+		photoPlaceOut.set(false);
+		files = [files[0]];
+		await press(summer);
+		photoPlaceOut.set(true);
+		refused = new Set(['take']);
+		await press(summer);
+		expect(albums.map(pictures)).toEqual([['/uploads/1-lake.png', '/uploads/2-lake.png']]);
 	});
 
 	test('somebody typed another name meanwhile: the pictures go into an album of that name', async () => {

@@ -30,6 +30,9 @@ export interface AlbumEntryWish {
 	signal?: AbortSignal;
 }
 
+const entryOf = async (token: string, album: number, address: string) =>
+	(await listMediaAlbumItems(token, album, 500)).items.find((item) => plainUploadUrl(item.attachmentUrl) === address);
+
 /** Puts files into albums. A second try sends nothing the server has already, and adds it only once. */
 export function albumUploads() {
 	let arrived = new WeakMap<File, Arrived>();
@@ -44,8 +47,7 @@ export function albumUploads() {
 		const token = getAuthToken();
 		if (!token || !isCurrent()) throw new Error(`Uploaded ${file.name}, but nobody waits for it any more; it is in no album`);
 		const address = plainUploadUrl(there.upload.fileUrl);
-		const entryIn = async (album: number) =>
-			(await listMediaAlbumItems(token, album, 500)).items.find((item) => plainUploadUrl(item.attachmentUrl) === address);
+		const entryIn = (album: number) => entryOf(token, album, address);
 		if (there.askedIn !== null) {
 			const before = await entryIn(there.askedIn).catch((error) => {
 				if (statusOf(error) === 404) return undefined; // that album is gone, and what was in it too
@@ -105,8 +107,25 @@ export function albumUploads() {
 		return entry;
 	}
 
+	/** Takes an earlier copy out of an album. */
+	async function takeOut(albumId: number, fileUrl: string, isCurrent: () => boolean = () => true): Promise<void> {
+		const token = getAuthToken();
+		const stillHere = () => { if (!token || !isCurrent()) throw new Error('Stopped: they went elsewhere'); };
+		stillHere();
+		try {
+			const entry = await entryOf(token, albumId, plainUploadUrl(fileUrl));
+			stillHere();
+			if (entry) await deleteMediaAlbumItem(token, albumId, entry.id);
+		} catch (error) {
+			// Somebody else took it out, or the server does not allow it. Without an answer the next try looks again.
+			if (!answered(error)) throw error;
+			console.warn('[albums] the earlier copy stays where it is', error);
+		}
+	}
+
 	return {
 		put,
+		takeOut,
 		/** They left, or are on another server or account: what is on its way stops, and what arrived before is not there. */
 		forget: () => {
 			leaving.abort();

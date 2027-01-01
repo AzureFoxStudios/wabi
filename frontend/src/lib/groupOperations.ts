@@ -10,6 +10,12 @@ const pending = new Map<string, Pending>();
 // response was lost. No auto replay.
 const unanswered = new Map<string, string>();
 
+/** The server has said which groups there are and who is in them, so a try without an answer leaves nothing open any more.
+ * Only a creation keeps its request ID: a list does not tell which group came from it. */
+export function groupsAreKnown(): void {
+  for (const key of unanswered.keys()) if (!pending.has(key) && JSON.parse(key)[1] !== 'create') unanswered.delete(key);
+}
+
 export function cancelGroupOperations(socket: Socket): void {
   for (const entry of pending.values()) if (entry.socket === socket) entry.controller.abort();
 }

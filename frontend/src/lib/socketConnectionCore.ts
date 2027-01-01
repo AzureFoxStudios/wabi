@@ -28,7 +28,7 @@ import { drainOutboundQueue } from '$lib/wabidb/drain';
 import { getWabiDB } from '$lib/wabidb';
 import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
-import { cancelGroupOperations } from './groupOperations';
+import { cancelGroupOperations, groupsAreKnown } from './groupOperations';
 import { removeConversationView, updateGroupPanels } from './groupClientState';
 import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
@@ -825,6 +825,7 @@ export class SocketManager {
 				const known = new Set([...groupMembership.knownGroups(), ...get(channels).filter(channel => channel.type === 'group').map(channel => channel.id)]);
 				for (const id of known) if (!present.has(id)) groupMembership.revoke(id, null, realm);
 				groupMembership.finishInit(realm);
+				groupsAreKnown();
 			}
 			// What became of a ring that an earlier connection brought: the server says here what still
 			// rings. An older one does not; there the ring goes on until its limit.

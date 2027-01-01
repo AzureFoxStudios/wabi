@@ -12,6 +12,7 @@ const { channelMessages, channelUnreadCounts } = await import('./messageStore');
 const { channelHasMoreHistory } = await import('./messagePagination');
 const { askAsMember, askingAgain, channels, currentChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, switchChannel } = await import('./channelStore');
 const { currentUser } = await import('./presenceStore');
+const { performGroupOperation } = await import('./groupOperations');
 const { insideRoom, onSentAway } = await import('./historyRuns');
 const { createHistoryReader } = await import('./historyView');
 const { goInto, goOutOf, visitOver } = await import('./liveVisit');
@@ -283,6 +284,18 @@ test('a room that is only looked at from outside says that nothing came', async 
 	lets(yes);
 	await joinChannel('tonight');
 	expect(get(roomsNotOpened).tonight).toBe(false);
+});
+
+test('a group they tried to leave just as the line went: with the next list nobody has to wonder whether it happened', async () => {
+	const club = { ...ROOMS[0], id: 'group-club', name: 'Garden club', type: 'group', ownerId: 'user-2', members: [`user-${ME}`, 'user-2'], membershipRevision: '1' };
+	const leave = () => performGroupOperation('leave', { channelId: club.id }).catch((error) => error.code);
+	socket = await arrive([...ROOMS, club]);
+	const tried = leave();
+	socket.receive('disconnect', 'transport close');
+	expect(await tried).toBe('OUTCOME_UNKNOWN');
+	socket = await arrive([...ROOMS, club]);
+	socket.connected = false;
+	expect(await leave()).toBe('OFFLINE');
 });
 
 test('a room that was deleted or closed while the line was away leaves nothing behind', async () => {

@@ -41,7 +41,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
-	import { albumIsGone, uploadFailureText } from './uploadFailure';
+	import { albumIsGone, NoAlbumHereError, uploadFailureText } from './uploadFailure';
 	import { NotSent } from '$lib/privacy/photoPlace';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
@@ -111,7 +111,8 @@ import type { MediaAlbum } from '$lib/api';
 		channelId: string,
 		text: string,
 		type: string,
-		opts?: Record<string, unknown>
+		opts?: Record<string, unknown>,
+		how?: { filesStillHere?: boolean }
 	) => void | Promise<{ ok: boolean; reason?: string } | void>;
 	const sendChatMessage = sendMessage as unknown as SendChatMessage;
 
@@ -151,8 +152,12 @@ import type { MediaAlbum } from '$lib/api';
 	/** On a phone an open call lies over the whole stage. The box waits under it: its words, its files and what is
 	 * going up go on. The side sheet lies above the call, so a box in there stays. */
 	const underCall = $derived($isMobile && $isInCall && $channelCallPanelOpen && draftSurface !== 'panel' && draftSurface !== 'dm-right');
-	// Out of sight, the field lets go of the cursor, or the phone's keyboard stays open over the call.
-	$effect(() => { if (underCall && composerRoot?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); });
+	// Out of sight, the field lets go of the cursor, or the phone's keyboard stays open over the call. So would its menu, which is drawn above everything.
+	$effect(() => {
+		if (!underCall) return;
+		showMediaMenu = showEmojiPicker = false;
+		if (composerRoot?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+	});
 	/** The stream scroller's scrollbar width, added to the field's right margin. */
 	let streamScrollbar = $state(0);
 	let suggestions = $state<TextSuggestions>();
@@ -843,10 +848,11 @@ import type { MediaAlbum } from '$lib/api';
 		}
 	}
 	/** An album that was asked for under this name is there now, whatever becomes of the message. What still waits, or has to be sent again, goes into it too. */
-	function goOnInAlbum(made: ComposerDraft['album'], name: string): void {
-		if (!operationCurrent() || !createAlbumFromUpload || uploadAlbum || uploadAlbumName !== name) return;
+	function goOnInAlbum(made: ComposerDraft['album'], name: string): boolean {
+		if (!operationCurrent() || !createAlbumFromUpload || uploadAlbum || uploadAlbumName !== name) return false;
 		uploadAlbums = [made, ...uploadAlbums];
 		uploadAlbum = made;
+		return true;
 	}
 	async function uploadSelectedFiles() { await uploadDraft({ ...snapshotDraft(), createAlbum: createAlbumFromUpload && albumEligibleSelection }); }
 	async function uploadDraft(submitted: ComposerDraft): Promise<void> {
@@ -874,35 +880,47 @@ import type { MediaAlbum } from '$lib/api';
 		const uploadCurrent = () => operationCurrent() && !stop.signal.aborted;
 		try {
 			const captionEntities = resolveOutgoingPlaceEntities(caption.text);
-			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: roomType, dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName, albumNameSuggested: albumName === suggested, albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, onAlbumMade: album => goOnInAlbum(album, submitted.albumName), getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
-			if (!operationCurrent()) return;
-			if (stop.signal.aborted) throw new Error('Upload stopped');
-			// The files are on the server and the message is being handed off: nothing is left to stop.
-			uploadStopState = 'none';
-			// Only an issued message handoff survives retirement. Upload requests
-			// still stop when their editor leaves; an accepted handoff must consume
-			// its files in the replacement draft instead of inviting a duplicate.
-			draftOwner.save(snapshotDraft());
-			const transaction = draftOwner.beginSend();
-			if (!transaction) return;
-			try {
-				const result = await sendComposerBatch({ payloads: [spec], canContinue: operationCurrent,
-					send: payload => sendChatMessage(draftChannel, payload.text, payload.type, payload.options),
-					accepted: () => transaction.settle(draft => settleComposerUpload(draft, { ...submitted, text: goingWords ?? '' }, !channelForceSpoiler)) });
+			for (let again = false; ; again = true) {
+				const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: roomType, dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName, albumNameSuggested: albumName === suggested, albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, onAlbumMade: album => goOnInAlbum(album, submitted.albumName), getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
 				if (!operationCurrent()) return;
-				if (result.reason) {
-					// The chat was sealed after they went up. They wait in the card, and the next press sends them sealed.
-					showToast($_(result.reason === 'files_stay' ? 'chat_composer.encrypted_meanwhile' : 'chat_composer.uploaded_not_sent'), 'error');
+				if (stop.signal.aborted) throw new Error('Upload stopped');
+				// The files are on the server and the message is being handed off: nothing is left to stop.
+				uploadStopState = 'none';
+				// Only an issued message handoff survives retirement. Upload requests
+				// still stop when their editor leaves; an accepted handoff must consume
+				// its files in the replacement draft instead of inviting a duplicate.
+				draftOwner.save(snapshotDraft());
+				const transaction = draftOwner.beginSend();
+				if (!transaction) return;
+				try {
+					const result = await sendComposerBatch({ payloads: [spec], canContinue: operationCurrent,
+						send: payload => sendChatMessage(draftChannel, payload.text, payload.type, payload.options, { filesStillHere: true }),
+						accepted: () => transaction.settle(draft => settleComposerUpload(draft, { ...submitted, text: goingWords ?? '' }, !channelForceSpoiler)) });
+					if (!operationCurrent()) return;
+					if (!again && (result.reason === 'files_stay' || result.reason === 'files_old_key')) {
+						// The chat was encrypted, or got another key, after they went up. Nothing was posted: they go up once more, for the chat as it is now.
+						uploadStopState = 'ready'; uploadProgress = 0; arrival.start(submitted.files);
+						continue;
+					}
+					if (result.reason) {
+						showToast($_(result.reason === 'files_stay' ? 'chat_composer.encrypted_meanwhile' : 'chat_composer.uploaded_not_sent'), 'error');
+						return;
+					}
+					// Files chosen meanwhile are waiting in their card: then there is no room to linger.
+					if (filePreviews.length === 0) arrival.accept(sendingBox?.offsetHeight ?? 0);
+					textareaElement?.focus();
 					return;
-				}
-				// Files chosen meanwhile are waiting in their card: then there is no room to linger.
-				if (filePreviews.length === 0) arrival.accept(sendingBox?.offsetHeight ?? 0);
-				textareaElement?.focus();
-			} finally { transaction.finish(); recheckRoomPrivacy(); }
+				} finally { transaction.finish(); recheckRoomPrivacy(); }
+			}
 		} catch (error) {
 			if (!operationCurrent()) { /* the editor left: its upload ends without a word */ }
 			else if (stop.signal.aborted || error instanceof NotSent) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
-			else { console.error('Upload error:', error); showToast(uploadFailureText(error), 'error'); if (albumIsGone(error)) void loadUploadAlbums(); }
+			else {
+				console.error('Upload error:', error); showToast(uploadFailureText(error), 'error');
+				if (albumIsGone(error)) void loadUploadAlbums();
+				// An encrypted chat has no albums: the next press sends them without.
+				if (error instanceof NoAlbumHereError) { noAlbum(); recheckRoomPrivacy(); }
+			}
 		} finally { isUploading = false; goingUp = []; goingWords = null; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; arrival.over(); }
 	}
 	function stopUpload(): void { if (!uploadStop || uploadStopState !== 'ready') return; uploadStopState = 'stopping'; uploadStatusLabel = get(_)('chat.upload.stopping'); arrival.stopping(); uploadStop.abort(); }

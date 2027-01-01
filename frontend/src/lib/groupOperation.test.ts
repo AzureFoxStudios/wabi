@@ -63,7 +63,7 @@ describe('confirmed group commands', () => {
     const socket = new FakeSocket();
     mock.module('./socketConnection', () => ({ getSocket: () => socket }));
     mock.module('./groupAccess', () => ({ groupMembership: { realm: () => 'home', ready: () => socket.connected, revision: () => '1' } }));
-    const { performGroupOperation } = await import('./groupOperations');
+    const { groupsAreKnown, performGroupOperation } = await import('./groupOperations');
     const leave = async (channelId = 'group-test') => (await performGroupOperation('leave', { channelId }).catch(error => error)).code;
     const drop = () => { socket.connected = false; socket.receive('disconnect'); };
     drop(); expect(await leave()).toBe('OFFLINE');
@@ -76,6 +76,17 @@ describe('confirmed group commands', () => {
     expect(await second).toBe('CONFLICT');
     drop(); expect(await leave()).toBe('OFFLINE');
     expect(socket.sent.map(([event]) => event)).toEqual(['leave-group', 'leave-group']);
+    // A try without an answer, and then a new list that still has the group: nobody has to wonder any more.
+    const create = async () => (await performGroupOperation('create', { name: 'Project' }).catch(error => error)).code;
+    socket.connected = true;
+    const third = [leave(), create()]; drop(); expect(await Promise.all(third)).toEqual(['OUTCOME_UNKNOWN', 'OUTCOME_UNKNOWN']);
+    groupsAreKnown();
+    // Which group came from a creation is in no list.
+    expect([await leave(), await create()]).toEqual(['OFFLINE', 'OUTCOME_UNKNOWN']);
+    socket.connected = true;
+    const again = create(); drop(); await again;
+    const made = socket.sent.filter(([event]) => event === 'create-group').map(([, data]) => data.requestId);
+    expect(made).toEqual([made[0], made[0]]);
   });
   test('own removal before a leave receipt is valid, including retirement', async () => {
     const socket = new FakeSocket();

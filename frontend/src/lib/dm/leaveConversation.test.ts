@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 import { addMessages } from 'svelte-i18n';
+import { RoomNotReachedError } from '$lib/channelMembership';
 import { setConfirmMount, type ConfirmDialogProps } from '$lib/confirm';
 import { GroupOperationError } from '$lib/groupOperation';
 import { initI18n } from '$lib/i18n';
@@ -18,6 +19,9 @@ mock.module('$lib/socket', () => ({
 	deleteDM: async (id: string) => { sent.push(`delete ${id}`); if (answer instanceof Error) throw answer; return answer; },
 	leaveGroup: async (id: string) => { sent.push(`leave ${id}`); if (answer instanceof Error) throw answer; }
 }));
+/** What the server says when somebody asks to be let into the group. */
+let door: Error | null = null;
+mock.module('$lib/api/channelAccess', () => ({ ensureChannelMembership: async (id: string) => { sent.push(`ask ${id}`); if (door) throw door; } }));
 mock.module('$lib/groupAccess', () => ({ groupMembership: { realm: () => 'home', revoke: (id: string, _revision: null, realm: string) => sent.push(`close ${id} ${realm}`) } }));
 const { leaveConversation, leaveRow } = await import('./leaveConversation');
 initI18n(); addMessages('en', en);
@@ -31,7 +35,7 @@ function say(yes: boolean): ConfirmDialogProps[] {
 	setConfirmMount((props) => { asked.push(props); queueMicrotask(() => (yes ? props.onConfirm() : props.onCancel())); return { destroy() {} }; });
 	return asked;
 }
-afterEach(() => { setConfirmMount(null); sent.length = 0; answer = { ok: true }; toasts.clear(); selectedDmChannelId.set(null); centerDmChannelId.set(null); });
+afterEach(() => { setConfirmMount(null); sent.length = 0; answer = { ok: true }; door = null; toasts.clear(); selectedDmChannelId.set(null); centerDmChannelId.set(null); });
 
 test('nothing goes without a yes, and a chat with a bot says that no copy stays anywhere', async () => {
 	const asked = say(false);
@@ -89,9 +93,25 @@ test('a group that was not asked, or not by somebody signed in: nothing was chan
 test('somebody who is out of the group already reads that, and it closes here', async () => {
 	say(true);
 	answer = new GroupOperationError('UNAVAILABLE', 'You no longer have access to this group');
+	door = new Error('Conversation membership required');
 	await leaveConversation(club);
 	expect(toasts.snapshot().current?.message).toBe('You are no longer in this group.');
-	expect(sent).toEqual(['leave club', 'close club home', 'unpin club']);
+	expect(sent).toEqual(['leave club', 'ask club', 'close club home', 'unpin club']);
+});
+
+test('the server had trouble of its own and says the same: whoever is still in the group keeps it, with its pin', async () => {
+	say(true);
+	answer = new GroupOperationError('UNAVAILABLE', 'You no longer have access to this group');
+	await leaveConversation(club);
+	expect(toasts.snapshot().current?.message).toBe('Could not leave the group. You are still a member.');
+	// Nobody could say.
+	for (const why of [new RoomNotReachedError('Internal server error'), new TypeError('Failed to fetch')]) {
+		toasts.clear();
+		door = why;
+		await leaveConversation(club);
+		expect(toasts.snapshot().current?.message).toBe(en.member_ai.unsure);
+	}
+	expect(sent).toEqual(['leave club', 'ask club', 'leave club', 'ask club', 'leave club', 'ask club']);
 });
 
 test('without a connection, on a device that can keep nothing for later, it stays and says that nothing was changed', async () => {

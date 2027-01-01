@@ -1,5 +1,7 @@
 /** Deleting a private chat for oneself, or leaving a group: asked first, and the same in every menu that offers it. */
 import { get } from 'svelte/store';
+import { ensureChannelMembership } from '$lib/api/channelAccess';
+import { notReached } from '$lib/channelMembership';
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 import { confirmAction } from '$lib/confirm';
 import { groupMembership } from '$lib/groupAccess';
@@ -14,12 +16,17 @@ import { showToast } from '$lib/toast';
 import { hasBotMember } from './botSwitch';
 
 /** Why somebody is still in the group, where that is known. After any other answer, and after none, they can be out all the same. */
-const NOT_LEFT: Record<string, string> = { OFFLINE: 'bot_keys.not_sent', UNAUTHORIZED: 'member_ai.signed_out', CONFLICT: 'dm.leave_group_failed' };
+const NOT_LEFT: Record<string, string> = { OFFLINE: 'bot_keys.not_sent', UNAUTHORIZED: 'member_ai.signed_out', CONFLICT: 'dm.leave_group_failed', UNAVAILABLE: 'dm.leave_group_failed' };
+
+/** UNAVAILABLE is for somebody who is out of the group, and for trouble of the server's own. Asking to be let in tells the two apart. Null: nobody could say. */
+const isOut = (groupId: string): Promise<boolean | null> =>
+	ensureChannelMembership(groupId).then(() => false, (error) => (notReached(error) ? null : true));
 
 /** The server's answer closes every view of it. One it refuses, for example of somebody who is timed out, stays open and says why. */
 export async function leaveConversation(channel: Channel): Promise<void> {
 	const words = get(_);
 	if (channel.type === 'group') {
+		const realm = groupMembership.realm()!;
 		if (!(await confirmAction({
 			title: words('dm.leave_group_title'),
 			body: words('dm.leave_group_body', { values: { name: channel.name || words('dm.this_group') } }),
@@ -31,9 +38,10 @@ export async function leaveConversation(channel: Channel): Promise<void> {
 		} catch (error) {
 			console.error('[DMs] leaving the group failed', error);
 			const code = (error as { code?: string } | null)?.code ?? '';
-			if (code !== 'UNAVAILABLE') return showToast(words(NOT_LEFT[code] ?? 'member_ai.unsure'), 'error');
+			const out = code === 'UNAVAILABLE' && await isOut(channel.id);
+			if (!out) return showToast(words(out === null ? 'member_ai.unsure' : NOT_LEFT[code] ?? 'member_ai.unsure'), 'error');
 			// They left on another device meanwhile, or somebody took them out. It closes here as after leaving.
-			groupMembership.revoke(channel.id, null, groupMembership.realm()!);
+			groupMembership.revoke(channel.id, null, realm);
 			showToast(words('dm.leave_group_gone'), 'info');
 		}
 	} else {

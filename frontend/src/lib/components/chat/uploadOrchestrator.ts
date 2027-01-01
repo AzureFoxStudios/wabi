@@ -13,7 +13,7 @@ import {
 	type UploadVideoCompressionMetadata
 } from './uploadResumable';
 import { addSmallCopy } from './smallCopy';
-import { albumIsGone, FileNotSealedError, readableFileRefused } from './uploadFailure';
+import { albumIsGone, FileNotSealedError, NoAlbumHereError, readableFileRefused } from './uploadFailure';
 import { albumUploads, answered, type Arrived } from '../media-albums/albumUploads';
 import { photoPlaceOut, withoutPlace } from '$lib/privacy/photoPlace';
 import type { SmallCopyMeta } from '../../../../../packages/wabi-protocol/src';
@@ -34,14 +34,18 @@ const MOST_SEALED_COPIES = 100;
 /** A file that is on the server, though the message it went up for may never have been sent. */
 interface Up extends Arrived {
 	upload: UploadedFileRecord & { mimeType: string | null };
-	/** Server, account and room it went up for, and whether its place was taken out first. */
-	place: string;
+	/** Server, account and room it went up for. */
+	room: string;
+	/** Whether its place was taken out first. */
+	placeOut: boolean;
+	/** The copy of before, when it had to go up once more. It may lie in an album. */
+	before?: Up;
 	/** With its small copy, if it gets one. */
 	whole: boolean;
 	/** The albums that were asked to take it in, each with the caption and the cover it lies there with. Null: nobody heard whether it does. */
 	albums: Map<number, string | null>;
-	/** The new album that was asked for. Without an `id` nobody heard whether it was made. */
-	album?: { name: string; id?: number };
+	/** The new album that was asked for. Without an `id` nobody heard whether it was made. `shown`: the message box goes on with it, so from then on somebody chooses. */
+	album?: { name: string; id?: number; shown?: boolean };
 }
 /** By the file as it was chosen. Another press of send goes on from here: on a weak line everything else would go up twice. */
 const upAlready = new WeakMap<File, Up>();
@@ -50,14 +54,14 @@ const sealedAlready = new WeakMap<File, { place: string; sealed: SealedAttachmen
 const intoAlbum = albumUploads();
 
 /** A new album for these files, or the one an earlier try with them has made. */
-async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: string, name: string, suggested: boolean, up: Up[]): Promise<{ id: number; name: string }> {
+async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: string, name: string, suggested: boolean, up: Up[]): Promise<NonNullable<Up['album']>> {
 	const me = getStoredDbUserId();
 	const find = async (wanted: Up['album']) => (await listMediaAlbums(token, scopeType, scopeId, 200))
 		.find((album) => wanted.id === undefined ? album.name === wanted.name && album.itemCount === 0 && album.createdBy === me : album.id === wanted.id);
 	const asked = up.find((one) => one.album?.name === name)?.album
-		// Nobody heard whether that one was made. The suggested name follows the words, so it can be another one by now.
-		// A name that somebody typed means an album of that name.
-		?? (suggested ? up.find((one) => one.album && one.album.id === undefined)?.album : undefined);
+		// Nobody was shown that one: its answer got lost, or they had left the room. The suggested name follows the words,
+		// so it can be another one by now. A name that somebody typed means an album of that name.
+		?? (suggested ? up.find((one) => one.album && !one.album.shown)?.album : undefined);
 	const there = asked && await find(asked);
 	const album: Up['album'] = { name: there?.name ?? name, id: there?.id };
 	// Noted before it is asked for: the answer can get lost after the server made it.
@@ -71,7 +75,7 @@ async function newAlbum(token: string, scopeType: MediaAlbumScopeType, scopeId: 
 			if (album.id === undefined) throw error;
 		}
 	}
-	return { id: album.id, name: album.name };
+	return album;
 }
 
 export interface UploadOrchestratorContext {
@@ -94,8 +98,8 @@ export interface UploadOrchestratorContext {
 	albumScopeId: string | null;
 	/** When set, files are added to this existing album instead of a new one. */
 	targetAlbum: { id: number; name: string } | null;
-	/** The new album is there. The files may still not get into it, and then the next try goes into this one. */
-	onAlbumMade?: (album: { id: number; name: string }) => void;
+	/** The new album is there. The files may still not get into it, and then the next try goes into this one. True: whoever sends them sees it as the chosen one now. */
+	onAlbumMade?: (album: { id: number; name: string }) => boolean | void;
 	getCompressionMetadata: (file: File) => UploadVideoCompressionMetadata | undefined;
 	/** `exact` is the same percentage before rounding: a third of three files is one whole file. */
 	onProgress: (pct: number, exact: number) => void;
@@ -138,15 +142,20 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 	let keyNow = 0;
 	const older = ({ upload }: Up) => (upload.attachmentEncryption?.epoch ?? 0) < keyNow;
 	const e2eeEligible = shouldAttemptE2eeForChannelType(channelType);
-	const place = JSON.stringify([composerDraftRealm(), channelId, get(photoPlaceOut)]);
+	const room = JSON.stringify([composerDraftRealm(), channelId]);
+	const placeOut = get(photoPlaceOut);
+	const place = JSON.stringify([room, placeOut]);
 	const progress = (filePct: number) => {
 		const overall = ((completedFiles + filePct / 100) / totalFiles) * 100;
 		onProgress(Math.round(overall), overall);
 	};
 
-	const bringUp = async (chosen: File): Promise<Up> => {
+	/** `refused`: the server did not take the readable file a moment ago, because this chat's files have to be encrypted. */
+	const bringUp = async (chosen: File, refused = false): Promise<Up> => {
 		let up = upAlready.get(chosen);
-		if (up?.place !== place) up = undefined;
+		if (up?.room !== room) up = undefined;
+		const before = up;
+		if (up?.placeOut !== placeOut) up = undefined;
 		if (up?.whole && !e2eeEligible && !up.upload.attachmentEncryption) return up;
 		const file = await withoutPlace(chosen);
 		assertCurrent();
@@ -172,9 +181,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				// Albums are server-side indexes containing attachment names/captions. Do
 				// not quietly punch a metadata hole through E2EE; encrypted albums can be a
 				// separate feature later. Said before the first byte goes up, not after the last.
-				if (createAlbum) {
-					throw new Error('Shared albums are not available inside an E2EE conversation because the current album index is server-readable.');
-				}
+				if (createAlbum) throw new NoAlbumHereError();
 				uploadFile = encrypted.file;
 				attachmentEncryption = encrypted.metadata;
 				begun ??= { place, sealed: encrypted, upload: {} };
@@ -200,11 +207,16 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 				videoCompression,
 				ctx.isCurrent,
 				ctx.signal
-			).catch((error) => { throw e2eeEligible && !attachmentEncryption ? readableFileRefused(error) : error; });
+			).catch((error) => {
+				const why = e2eeEligible && !attachmentEncryption ? readableFileRefused(error) : error;
+				if (refused || !(why instanceof FileNotSealedError)) throw why;
+			});
+			// Encryption began, or is waited for, since this device asked. It asks once more, and the file goes up as the chat is now.
+			if (!result) return bringUp(chosen, true);
 			// Original filename/MIME/size live only inside the encrypted message
 			// payload when E2EE is active. The upload endpoint already saw only the
 			// opaque encrypted File above.
-			up = { place, whole: false, askedIn: null, albums: new Map(), upload: {
+			up = { room, placeOut, before, album: before?.album, whole: false, askedIn: null, albums: new Map(), upload: {
 				fileUrl: result.fileUrl,
 				fileName: file.name,
 				fileSize: file.size,
@@ -244,8 +256,9 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 	if (createAlbum && authToken && albumScopeType && albumScopeId) {
 		assertCurrent();
 		// Sending can take longer than the sign-in it began with.
-		const album = targetAlbum ?? await newAlbum(getAuthToken() ?? authToken, albumScopeType, albumScopeId, albumName.trim() || 'Upload', albumNameSuggested, up);
-		if (!targetAlbum) ctx.onAlbumMade?.(album);
+		const made = targetAlbum ? null : await newAlbum(getAuthToken() ?? authToken, albumScopeType, albumScopeId, albumName.trim() || 'Upload', albumNameSuggested, up);
+		const album = targetAlbum ?? { id: made.id, name: made.name };
+		if (made && ctx.onAlbumMade?.(album) === true) made.shown = true;
 		const wish = JSON.stringify([messageInput, markAsSpoiler]);
 		const lies = (one: Up) => one.albums.get(album.id) === wish;
 		// When all of them lie there already, no other answer says that the album was deleted meanwhile. Only that
@@ -257,6 +270,12 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			one.askedIn = one.albums.has(album.id) ? album.id : null;
 			one.albums.set(album.id, null);
 			await intoAlbum.put(channelId, album.id, files[i], { arrived: one, caption: messageInput, spoiler: markAsSpoiler, isCurrent: ctx.isCurrent, signal: ctx.signal });
+			// It went up once more because the setting for its place changed: this copy takes the place of the earlier one.
+			for (let old = one.before; old; old = old.before) {
+				if (!old.albums.has(album.id)) continue;
+				await intoAlbum.takeOut(album.id, old.upload.fileUrl, ctx.isCurrent);
+				old.albums.delete(album.id);
+			}
 			one.albums.set(album.id, wish);
 		}
 		sharedAlbumName = album.name;

@@ -213,7 +213,7 @@ export function forgetFirstUnread(channelId: string): void {
 export type SendMessageResult =
 	| { ok: true; clientMessageId: string; queuedOffline?: boolean }
 	/** `told`: the person has already been told why. */
-	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay'; told?: boolean };
+	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay' | 'files_old_key'; told?: boolean };
 
 /** Message fields as they may be sent and stored: plain addresses only. */
 function plainOutgoing(options: Record<string, unknown>, textChanged: boolean): Record<string, unknown> {
@@ -234,8 +234,8 @@ export async function sendMessage(
 	content: string,
 	type: MessageType = 'text',
 	options: Record<string, unknown> = {},
-	/** `filesFromElsewhere`: its files were uploaded in another room. */
-	{ filesFromElsewhere = false } = {}
+	/** `filesFromElsewhere`: its files were uploaded in another room. `filesStillHere`: whoever sends them has them and can have them go up once more. */
+	{ filesFromElsewhere = false, filesStillHere = false } = {}
 ): Promise<SendMessageResult> {
 	if (!channelId || !groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
 	// The secret part of a file link never leaves this device inside a message.
@@ -264,6 +264,8 @@ export async function sendMessage(
 				// A sealed chat takes only files that were sealed for it. One that lies open can have gone up a moment before the chat was sealed.
 				const files = [...(options.fileUrl ? [options] : []), ...((options.files as Record<string, unknown>[] | undefined) ?? [])];
 				if (files.some((file) => filesFromElsewhere || !file.attachmentEncryption)) return { ok: false, reason: 'files_stay' };
+				// Whoever joined since they were sealed gets the key of this message and not the one of before.
+				if (filesStillHere && files.some((file) => (file.attachmentEncryption as { epoch: number }).epoch !== encrypted.epoch)) return { ok: false, reason: 'files_old_key' };
 				wireText = encrypted.wireText;
 				wireType = encrypted.wireType as MessageType;
 				wireOptions = encrypted.wireOptions;

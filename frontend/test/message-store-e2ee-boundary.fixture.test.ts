@@ -162,6 +162,20 @@ describe('message E2EE boundary', () => {
 		expect(await sendMessage('private', 'By the lake', 'file', open)).toMatchObject({ ok: true });
 	});
 
+	test('the chat got another key while a file went up: whoever still has the file hears it, and nothing leaves', async () => {
+		channels.set([{ id: 'private', type: 'dm' }]);
+		sealed = { wireText: 'wabi-e2ee-v1:opaque', wireType: 'text', wireOptions: { encrypted: true }, epoch: 2 };
+		const boat = (epoch: number) => ({ fileUrl: '/uploads/boat.wabi', fileName: 'boat.png', fileSize: 9, attachmentEncryption: { epoch, fileId: 'boat' } });
+		for (const options of [boat(1), { files: [boat(2), boat(1)] }]) {
+			expect(await sendMessage('private', 'By the lake', 'file', options, { filesStillHere: true })).toEqual({ ok: false, reason: 'files_old_key' });
+		}
+		expect(emitted).toEqual([]);
+		expect(get(channelMessages).private).toBeUndefined();
+		expect(await sendMessage('private', 'By the lake', 'file', boat(2), { filesStillHere: true })).toMatchObject({ ok: true });
+		// Nobody can have it go up once more: better a file for those who were there than none.
+		expect(await sendMessage('private', 'By the lake', 'file', boat(1))).toMatchObject({ ok: true });
+	});
+
 	describe('forwarding', () => {
 		const soup = { id: 'm1', user: 'a', text: 'soup at seven', type: 'text', timestamp: 1 } as any;
 		const recipe = { ...soup, type: 'file', fileUrl: '/uploads/recipe.pdf', fileName: 'recipe.pdf', fileSize: 9 };
