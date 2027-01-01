@@ -128,6 +128,7 @@
 	.image-slide .slide-text {
 		position: absolute;
 		inset: auto 4% 3%;
+		max-height: 100%;
 		margin: 0;
 		padding: 1.2%;
 		background: color-mix(in srgb, var(--slide-paper) 91%, transparent);

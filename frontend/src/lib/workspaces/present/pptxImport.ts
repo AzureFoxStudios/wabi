@@ -258,7 +258,7 @@ async function readShapes(parent: XmlElement, transform: Transform, ctx: SlideCo
 export async function pptxToSlides(buffer: ArrayBuffer, hooks: PptxHooks): Promise<PptxImport> {
 	if (buffer.byteLength > MAX_FILE) throw new Told('Presentation import is limited to 12 MB.', 'office.slides.too_large', { max: 12 });
 	let zip: JSZip;
-	try { zipLimits(buffer); zip = await JSZip.loadAsync(buffer); } catch { throw new Told('This is not a valid PowerPoint (.pptx) file.', 'office.slides.no_powerpoint'); }
+	try { zipLimits(buffer); zip = await JSZip.loadAsync(buffer); } catch (error) { console.error('[present] file', error); throw new Told('This is not a valid PowerPoint (.pptx) file.', 'office.slides.no_powerpoint'); }
 	const presentationText = await zip.file('ppt/presentation.xml')?.async('string');
 	if (!presentationText) throw new Told('This is not a PowerPoint presentation (.pptx).', 'office.slides.no_powerpoint');
 	const presentation = parse(presentationText, 'presentation');

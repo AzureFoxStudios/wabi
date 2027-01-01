@@ -2184,6 +2184,7 @@
       "share_first": "Compártelo primero. Un enlace por sí solo no da acceso a nadie.",
       "no_channel": "Elige un canal de texto en el que puedas escribir.",
       "channel_changed": "Ya no puedes escribir en ese canal.",
+      "waiting": "Ya hay un enlace esperando en un chat. Ponlo en tu mensaje o descártalo primero.",
       "what_document": "Un documento en Wabi",
       "what_sheets": "Una hoja de cálculo en Wabi",
       "what_present": "Una presentación en Wabi"
@@ -2474,7 +2475,7 @@
       "image_too_big": "Esta imagen es demasiado grande. Redúcela y vuelve a intentarlo.",
       "pdf_pages": "Aquí un PDF puede tener como máximo {max} páginas. Divídelo antes.",
       "pdf_heavy": "Las páginas de este PDF son demasiado grandes en conjunto. Usa menos páginas.",
-      "no_powerpoint": "Esto no es un archivo de PowerPoint (.pptx) o está dañado.",
+      "no_powerpoint": "Wabi no puede abrir esto como archivo de PowerPoint (.pptx). Es otro tipo de archivo, está dañado, tiene contraseña o por dentro es mucho más grande de lo que parece.",
       "no_slides": "En este archivo no hay diapositivas.",
       "print_blocked": "El navegador ha bloqueado la ventana de impresión. Permite las ventanas emergentes de Wabi y vuelve a intentarlo.",
       "text_too_many": "Este texto daría más de {max} diapositivas. Usa menos títulos.",
@@ -2624,7 +2625,7 @@
       "preset_chart": "El gráfico conserva los números que escribes aquí. No sigue a una hoja de cálculo.",
       "canvas_fields": "En esta diapositiva todo está colocado a mano. Elige un elemento para cambiarlo.",
       "room_strip": "Mostraste esto a otras personas. Ven la versión que elegiste entonces, no lo que cambias aquí.",
-      "convert_full": "Tu servidor está ocupado con otras presentaciones. Inténtalo de nuevo en un minuto."
+      "convert_full": "Tu servidor no puede convertir otra ahora mismo. Inténtalo de nuevo en un minuto."
     },
     "words": {
       "still_here": "Tu documento sigue aquí, en este dispositivo.",
@@ -2659,7 +2660,7 @@
       "format_code": "Código",
       "title_field": "Título del documento en la página",
       "started": "Empezado el {date}",
-      "no_word": "Esto no es un archivo de Word (.docx) o está dañado.",
+      "no_word": "Wabi no puede abrir esto como archivo de Word (.docx). Es otro tipo de archivo, está dañado, tiene contraseña o por dentro es mucho más grande de lo que parece.",
       "left_pictures": "{count, plural, one {# imagen se ha quedado} other {# imágenes se han quedado}} fuera.",
       "left_comments": "Los comentarios no se han traído.",
       "left_footnotes": "Las notas al pie y al final no se han traído.",

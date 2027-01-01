@@ -68,11 +68,11 @@
 	const outline = $derived(documentOutline(headings));
 	const section = $derived(currentHeading(headings, caret));
 	const sectionId = $derived(section >= 0 ? String(headings[section].offset) : null);
-	/** Counting a long text takes a moment, so that waits until nobody types. */
-	let counted = $state('');
+	/** Counting a long text takes a moment, so that waits until nobody types. One just opened is counted at once. */
+	let counted = $state(''), countedFile: ArtifactSession | null = null;
 	$effect(() => {
 		const now = text;
-		if (now.length < 20_000) { counted = now; return; }
+		if (now.length < 20_000 || active !== countedFile) { counted = now; countedFile = active; return; }
 		const timer = setTimeout(() => (counted = now), 600);
 		return () => clearTimeout(timer);
 	});

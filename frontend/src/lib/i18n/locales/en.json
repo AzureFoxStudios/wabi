@@ -2184,6 +2184,7 @@
       "share_first": "Share it first. A link alone gives nobody access.",
       "no_channel": "Pick a text channel you can write in.",
       "channel_changed": "You can’t write in that channel any more.",
+      "waiting": "A link is already waiting in a chat. Put it into your message or dismiss it first.",
       "what_document": "A document in Wabi",
       "what_sheets": "A spreadsheet in Wabi",
       "what_present": "A presentation in Wabi"
@@ -2474,7 +2475,7 @@
       "image_too_big": "This image is too large. Make it smaller and try again.",
       "pdf_pages": "A PDF can have at most {max} pages here. Split it first.",
       "pdf_heavy": "The pages of this PDF are too large together. Use fewer pages.",
-      "no_powerpoint": "This isn’t a PowerPoint file (.pptx), or it’s damaged.",
+      "no_powerpoint": "Wabi can’t open this as a PowerPoint file (.pptx). It’s another kind of file, damaged, locked with a password, or much bigger inside than it looks.",
       "no_slides": "There are no slides in this file.",
       "print_blocked": "The browser blocked the print window. Allow pop-ups for Wabi and try again.",
       "text_too_many": "This text would make more than {max} slides. Use fewer headings.",
@@ -2624,7 +2625,7 @@
       "preset_chart": "The chart keeps the numbers you type here. It doesn’t follow a spreadsheet.",
       "canvas_fields": "Everything on this slide was arranged by hand. Pick something on it to change it.",
       "room_strip": "You showed this to others. They get the version you picked then, not what you change here.",
-      "convert_full": "Your server is busy with other presentations. Try again in a minute."
+      "convert_full": "Your server can’t convert another one right now. Try again in a minute."
     },
     "words": {
       "still_here": "Your document is still here on this device.",
@@ -2659,7 +2660,7 @@
       "format_code": "Code",
       "title_field": "Document title on the page",
       "started": "Started {date}",
-      "no_word": "This isn’t a Word file (.docx), or it’s damaged.",
+      "no_word": "Wabi can’t open this as a Word file (.docx). It’s another kind of file, damaged, locked with a password, or much bigger inside than it looks.",
       "left_pictures": "{count, plural, one {# picture} other {# pictures}} left out.",
       "left_comments": "The comments didn’t come along.",
       "left_footnotes": "Footnotes and endnotes didn’t come along.",

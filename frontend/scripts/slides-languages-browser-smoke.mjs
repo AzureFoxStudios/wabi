@@ -69,10 +69,18 @@ try {
 		if (!shown.equals(all)) cut.push(what);
 	};
 	await slide.waitFor();
-	for (const layout of ['title', 'text', 'quote']) {
+	for (const layout of ['title', 'text', 'split', 'image', 'quote']) {
 		await page.getByLabel(s('en', 'slide_layout'), { exact: true }).selectOption(layout);
 		await whole(layout); await app.picture(page, `thai-marks-${layout}`);
 	}
+	// A caption with more than fits begins on the slide, not above it.
+	await page.getByLabel(s('en', 'slide_layout'), { exact: true }).selectOption('image');
+	const words = page.getByLabel(s('en', 'slide_text'), { exact: true }), before = await words.inputValue();
+	await words.fill(Array.from({ length: 40 }, (_, i) => `Line ${i}`).join('\n'));
+	const tall = await slide.evaluate((node) => node.querySelector('.slide-text').getBoundingClientRect().height / node.getBoundingClientRect().height);
+	assert(tall <= 1.001, `a long caption is ${tall} slides high`);
+	await words.fill(before);
+	await page.getByLabel(s('en', 'slide_layout'), { exact: true }).selectOption('title');
 	await press('en', 'preset_use'); await page.locator('.designer-stage .scene').waitFor();
 	await whole('by hand'); await app.picture(page, 'thai-marks-by-hand');
 	assert.deepEqual(cut, [], 'the slide cuts off the marks above Thai letters');
