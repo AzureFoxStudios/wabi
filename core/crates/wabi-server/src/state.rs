@@ -59,9 +59,9 @@ pub struct ComposedIndexCache {
     pub policy: serde_json::Value,
     /// Whether the cached body carries an injected brand (fast-path key).
     pub has_custom_brand: bool,
-    pub body: Vec<u8>,
+    pub body: String,
     /// The page of `/` where the community has an address of its own: the same without a name on it.
-    pub opening: Option<Vec<u8>>,
+    pub opening: Option<String>,
 }
 
 const BOTS_UNKNOWN: u8 = 0;

@@ -7,6 +7,7 @@
 //! docs/plans/2026-08-26-boot-optimization.md.
 
 use crate::auth_extractor::OptionalAuthUser;
+use crate::link_preview::{self, LeadsTo};
 use crate::state::{AppState, ComposedIndexCache};
 use axum::{
     body::{Body, Bytes},
@@ -745,7 +746,7 @@ async fn metrics_middleware(
 }
 
 /// Escape admin-entered strings before they are placed into HTML attributes.
-fn html_escape(s: &str) -> String {
+pub(crate) fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -816,29 +817,34 @@ mod theme_color_tests {
 /// Fail-open by design: a missing token (stale embedded build) or unreadable
 /// policy serves the raw embedded shell with default Wabi branding.
 ///
-/// `at_root`: for `/` itself. Where the community has an address of its own (`community_path`), that is the
-/// opening page, and its title, icon and colour stay Wabi's.
-async fn composed_index_html(state: &Arc<AppState>, at_root: bool) -> Vec<u8> {
+/// The title, icon and colour of the opening page stay Wabi's. The lines other apps read (`link_preview`)
+/// depend on the address that was asked for, so they are written for each request and never kept.
+async fn composed_index_html(state: &Arc<AppState>, leads_to: LeadsTo, headers: &HeaderMap) -> String {
     use std::sync::atomic::{AtomicBool, Ordering};
     static TOKEN_WARNED: AtomicBool = AtomicBool::new(false);
 
     let policy = crate::api::public::load_frontend_metadata_policy(&state.config.data_dir);
     let brand_json = crate::api::public::build_boot_brand_json(&policy);
     let has_custom_brand = brand_json.is_some();
+    let name = policy.get("displayName").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+    let answer = |opening: &Option<String>, body: &String| {
+        let page = opening.as_ref().filter(|_| leads_to == LeadsTo::Opening).unwrap_or(body);
+        link_preview::write_into(page, leads_to, name.as_deref(), headers)
+    };
 
     // Fast path: unchanged policy → reuse the composed body.
     {
         let cached = state.composed_index.read().await;
         if let Some(cache) = cached.as_ref() {
             if cache.policy == policy && cache.has_custom_brand == has_custom_brand {
-                return cache.opening.as_ref().filter(|_| at_root).unwrap_or(&cache.body).clone();
+                return answer(&cache.opening, &cache.body);
             }
         }
     }
 
     let raw = match StaticAssets::get("index.html") {
         Some(content) => String::from_utf8_lossy(&content.data).into_owned(),
-        None => return Vec::new(),
+        None => return String::new(),
     };
 
     let mut html = raw;
@@ -856,12 +862,8 @@ async fn composed_index_html(state: &Arc<AppState>, at_root: bool) -> Vec<u8> {
             );
         }
 
-        opening = state.community_path.is_some().then(|| html.clone().into_bytes());
+        opening = state.community_path.is_some().then(|| html.clone());
 
-        let name = policy
-            .get("displayName")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
         let icon = policy
             .get("iconUrl")
             .and_then(Value::as_str)
@@ -871,7 +873,7 @@ async fn composed_index_html(state: &Arc<AppState>, at_root: bool) -> Vec<u8> {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
 
-        if let Some(name) = name {
+        if let Some(name) = &name {
             html = html.replace(
                 "<title data-wabi-brand-title>Wabi</title>",
                 &format!("<title>{}</title>", html_escape(name)),
@@ -892,15 +894,14 @@ async fn composed_index_html(state: &Arc<AppState>, at_root: bool) -> Vec<u8> {
         }
     }
 
-    let body = html.into_bytes();
-    let answer = opening.as_ref().filter(|_| at_root).unwrap_or(&body).clone();
+    let page = answer(&opening, &html);
     *state.composed_index.write().await = Some(ComposedIndexCache {
         policy,
         has_custom_brand,
-        body,
+        body: html,
         opening,
     });
-    answer
+    page
 }
 
 /// Where the build puts files whose name changes with their content.
@@ -1039,8 +1040,11 @@ async fn serve_static(
                     .into_response();
             }
             let body = if path == "index.html" {
-                // With something behind it (`/?invite=…`), `/` leads into the community.
-                Bytes::from(composed_index_html(&state, !community && uri.0.query().is_none()).await)
+                // `/` is the opening page where the community has an address of its own. With something behind
+                // it (`/?invite=…`), it leads into the community. A bare `?` is nothing, as in app.html.
+                let opening = state.community_path.is_some() && !community && uri.0.query().is_none_or(str::is_empty);
+                let leads_to = if opening { LeadsTo::Opening } else { LeadsTo::Community };
+                Bytes::from(composed_index_html(&state, leads_to, &request_headers).await)
             } else {
                 embedded_bytes(content)
             };
@@ -1089,9 +1093,10 @@ async fn serve_static(
             // SPA fallback — deep links (e.g. /channels/x) get the SAME
             // composed shell as "/", so branding never flickers on
             // non-root navigations.
+            let leads_to = if path == "join" { LeadsTo::Invitation } else { LeadsTo::Community };
             let mut response = (
                 [(CONTENT_TYPE, "text/html"), (CACHE_CONTROL, "no-cache")],
-                composed_index_html(&state, false).await,
+                composed_index_html(&state, leads_to, &request_headers).await,
             )
                 .into_response();
             // The Allow page grants access with one press: no other site may
