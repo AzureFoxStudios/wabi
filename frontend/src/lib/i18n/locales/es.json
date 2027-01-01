@@ -612,6 +612,7 @@
     "time_unknown": "El servidor no respondió, así que el nuevo tiempo puede haberse guardado o no. Compruébalo antes de volver a intentarlo.",
     "time_not_saved": "El cambio no se guardó. Sigue valiendo tu elección anterior.",
     "rest_not_saved": "El servidor no respondió, así que puede que no se hayan guardado todos los cambios. Abre los ajustes y compruébalo.",
+    "some_not_saved": "Algunos de tus cambios no se guardaron. Abre los ajustes y compruébalo.",
     "open_first_send": "El cifrado empieza cuando alguien abre esta conversación. No se envió nada. Ábrela y vuelve a intentarlo."
   },
   "context_menu": {

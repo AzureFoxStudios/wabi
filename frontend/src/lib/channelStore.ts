@@ -663,7 +663,7 @@ export async function updateChannelSettings(channelId: string, settings: {
 	liveCap?: number;
 }): Promise<boolean> {
 	if (Object.keys(settings).length === 0) return true;
-	const say = (words: 'time_not_saved' | 'rest_not_saved') => showToast(get(_)(`messages.${words}`), 'error');
+	const say = (words: 'time_not_saved' | 'rest_not_saved' | 'some_not_saved') => showToast(get(_)(`messages.${words}`), 'error');
 	if (!getSocket()) { say('time_not_saved'); return false; }
 	const context = voicePolicyKey(channelId);
 	/** The same person on the same server. The line may break and come back while the first parts are on their way. */
@@ -693,10 +693,11 @@ export async function updateChannelSettings(channelId: string, settings: {
 		? { autoDeleteAfter, ...(liveTtlMs !== undefined ? { liveTtlMs } : {}), ...(liveCap !== undefined ? { liveCap } : {}) } : {};
 	const other = await saveTyped(channelId, rest, numbers);
 	if (!isCurrent()) return false;
-	if (other === 'lost' || other === 'some' || [voice, other].includes('unknown')) {
+	const silent = [voice, other].includes('unknown');
+	if (other === 'lost' || other === 'some' || silent) {
 		// With nothing saved at all the earlier settings hold, and a time that was not saved has said so.
 		const nothing = other === 'lost' && (time === null || time === 'not saved' || time === 'skipped') && (voice === null || voice === 'not saved');
-		if (!nothing) say('rest_not_saved');
+		if (!nothing) say(silent ? 'rest_not_saved' : 'some_not_saved');
 		else if (time !== 'not saved') say('time_not_saved');
 	}
 	return [time, voice, other].every((part) => part === null || part === 'saved' || part === 'skipped');

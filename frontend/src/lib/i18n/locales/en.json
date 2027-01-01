@@ -612,6 +612,7 @@
     "time_unknown": "The server did not answer, so the new time may or may not be saved. Check it before trying again.",
     "time_not_saved": "The change was not saved. Your earlier choice still holds.",
     "rest_not_saved": "The server did not answer, so some of your changes may not be saved. Open the settings and check.",
+    "some_not_saved": "Some of your changes were not saved. Open the settings and check.",
     "open_first_send": "Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again."
   },
   "context_menu": {
