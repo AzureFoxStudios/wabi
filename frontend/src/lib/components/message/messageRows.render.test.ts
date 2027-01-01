@@ -56,6 +56,11 @@ describe('a .blend file is a file like any other', () => {
 	});
 });
 
+test('a message brings no style sheet of its own into the page', () => {
+	expect(row({ text: 'the lake' })).toContain('the lake');
+	expect(row({ text: 'the lake' })).not.toContain('<style');
+});
+
 describe('a covered picture', () => {
 	const sealed = { fileUrl: '/uploads/9.bin', fileName: 'who-did-it.png', fileSize: 1, attachmentEncryption: { scheme: 'dm-e2ee-v1', iv: 'x', epoch: 1 } };
 	const picture = { fileUrl: '/uploads/1.png', fileName: 'who-did-it.png', fileSize: 1 }, other = { fileUrl: '/uploads/2.png', fileName: 'lake.png', fileSize: 1 };

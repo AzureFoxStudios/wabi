@@ -553,7 +553,9 @@
 
 		<SteamJoinButton messageText={readable.text} />
 	{/if}
-	<style>
+</div>
+
+<style>
 	.unreadable-row { margin: 0; color: var(--w-mute); }
 	.unreadable-row__more { margin-inline-start: var(--space-2, 8px); padding: 0; border: 0; background: none; color: var(--w-accent); font: inherit; cursor: pointer; text-decoration: underline; }
 	.unreadable-row__more:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
@@ -572,6 +574,5 @@
 	.message-opening .w-skel:nth-of-type(3) {
 		width: 52%;
 	}
-		.chat-citation-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
-	</style>
-</div>
+	.chat-citation-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+</style>
