@@ -341,6 +341,11 @@ fn has_signs(part: &str) -> bool {
     part.trim_end().contains(['`', '$', '\\', '\r', '\u{2028}', '\u{2029}'])
 }
 
+/// A link to a page or to code: the page reads it first, and a `||` in its name is no mark.
+fn has_links(line: &str) -> bool {
+    line.contains("[[") || line.contains("^c/")
+}
+
 /// Whether something hidden in this line can go on below it. Its first `||` ends at `from`.
 fn goes_on(line: &str, from: usize, below: &str) -> bool {
     let behind = &line[from..];
@@ -349,14 +354,16 @@ fn goes_on(line: &str, from: usize, below: &str) -> bool {
         return true;
     }
     // Marks at its end, and a block of code right under it. In `||it||` those are the marks that end it.
-    line.trim_end_matches(blank).ends_with("||")
-        && (has_signs(behind) || behind.matches("||").count() % 2 == 0)
+    let line = line.trim_end_matches(blank);
+    line.ends_with("||")
+        && (line.ends_with("||||") || has_links(line) || has_signs(behind) || behind.matches("||").count() % 2 == 0)
         && below.trim_start_matches(blank).starts_with("```")
 }
 
-/// What one line hides. With code or a formula in it, all between its first `||` and its last.
+/// What one line hides. With code, a formula or a link in it, or a `||` too many (somebody's name may hold
+/// one), all between its first `||` and its last.
 fn pairs(line: &str) -> Vec<(usize, usize)> {
-    if has_signs(line) {
+    if has_signs(line) || has_links(line) || line.matches("||").count() % 2 == 1 {
         let all = line.find("||").zip(line.rfind("||")).filter(|(from, to)| *to > from + 2);
         return all.map(|(from, to)| (from, to + 2)).into_iter().collect();
     }
@@ -435,6 +442,8 @@ mod tests {
             "<span title=\"a > b < c\" class=\"spoiler\">two</span>", "`a || b` ||```\ntwo\n```||", "||It was $5|| and $6 ||```\ntwo\n```||",
             "It cost $5 ||$$\ntwo\n$$||", "||\\[\ntwo\n\\]||", "||so \\begin{x}\ntwo\n\\end{x}||", "`a || b` ||\n> ```\ntwo\n```||",
             "a || b\u{2028}||two||", "a || b\r||two||", "||one||\r\n||two||\r\n", "|||\n```\ntwo\n```||", "<em class=\"spoiler\">two</em>",
+            "See [[Home||start]] and ||two||", "[[Home||x]] ||\n```\ntwo\n```||", "||||\n```\ntwo\n```||", "||x|| ||||\n```\ntwo\n```||",
+            "^c/src/app.ts|| and ||two||", "ask in #a||b about ||two||",
             "<span class=\"spoiler\">two <span>x</span> two", "||one|| <span class=\"spoiler\">two ||two</span> two|| two",
         ] {
             assert!(!hide_spoilers(text).contains("two"), "{text:?} {:?}", hide_spoilers(text));
