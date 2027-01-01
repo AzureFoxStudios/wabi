@@ -200,6 +200,7 @@ test('when the line goes away in the middle, nobody hears that all of it was los
 	initI18n();
 	await loadAllMessages();
 	const look = ['The server did not answer, so some of your changes may not be saved. Open the settings and check.', 'error'];
+	const some = ['Some of your changes were not saved. Open the settings and check.', 'error'];
 	const refused = ['The change was not saved. Your earlier choice still holds.', 'error'];
 	const save = async (settings: object, answers: Answer) => {
 		channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'voice', autoDeleteAfter: '7d', voiceSettings: { userLimit: 5 } } as any]);
@@ -214,9 +215,9 @@ test('when the line goes away in the middle, nobody hears that all of it was los
 	const three = json({ voiceSettings: { userLimit: 3 } });
 	// The time or the voice rules got there, the name did not.
 	expect(await save({ autoDeleteAfter: '1h', name: 'kitchen' }, json({}))).toEqual([false, 'hall', '1h', 5]);
-	expect(said).toEqual([look]);
+	expect(said).toEqual([some]);
 	expect(await save({ voiceSettings: { userLimit: 3 }, name: 'kitchen' }, three)).toEqual([false, 'hall', '7d', 3]);
-	expect(said).toEqual([look]);
+	expect(said).toEqual([some]);
 	// Nothing else was changed, so nothing is missing.
 	expect(await save({ autoDeleteAfter: '1h' }, json({}))).toEqual([true, 'hall', '1h', 5]);
 	expect(await save({ voiceSettings: { userLimit: 3 } }, three)).toEqual([true, 'hall', '7d', 3]);
@@ -352,7 +353,7 @@ test('a switch the server does not keep goes back, and the person hears it', asy
 	};
 	expect(await save({ watchQueueEnabled: true })).toEqual([false, 'hall', false, false, 'The change was not saved. Your earlier choice still holds.']);
 	expect(await save({ persistMessages: true, name: 'kitchen' }))
-		.toEqual([false, 'kitchen', false, false, 'The server did not answer, so some of your changes may not be saved. Open the settings and check.']);
+		.toEqual([false, 'kitchen', false, false, 'Some of your changes were not saved. Open the settings and check.']);
 });
 
 test('voice rules the server refuses are said in its words, and the rest goes out', async () => {
