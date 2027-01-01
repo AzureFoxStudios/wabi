@@ -1357,7 +1357,6 @@ async fn a_status_somebody_just_set_is_not_written_over_in_silence() {
             _ => false,
         };
         assert!(heard, "round {round}: {theirs}, the card is {}, the AI heard: {said}", now["status"]);
-        println!("round {round}: {theirs}: {said}");
         let (status, again) = set("todo", now["revision"].clone()).await;
         assert_eq!(status, StatusCode::OK, "{again}");
         revision = again["revision"].clone();

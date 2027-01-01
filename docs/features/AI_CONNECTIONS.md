@@ -64,7 +64,7 @@ list, from mentions and from the lists for new chats, and its old messages keep 
 | Choice | Meaning |
 |---|---|
 | **Off** | The channel does not exist for it |
-| **Read only** | It reads there and writes nothing: no chat, cards, wiki pages, threads or pictures |
+| **Read only** | It reads there and writes nothing: no chat, cards, wiki pages, threads or files |
 | **Can post** | It works there. In chat only when someone calls it. In an announcement channel: when staff tell it to |
 | **Posts on its own** | Also in chat when nobody called it, and in a forum without waiting for a member |
 
@@ -107,7 +107,8 @@ open rooms, chats too. The separate helper of [the plugin](PROJECT_PLUGIN.md) st
 home** beside the address (**Settings › My AI › Another app**, or the invite in **Server Center > AI**); that puts `?short`
 at its end. The AI then has eight tools: `look_up` (searches everything at once), `cards`, `decisions`, `wiki`, `chat`,
 `new_card`, `set_status` and `say`. They take the names of rooms, cards, pages and people and answer in sentences, and what
-is not there is said too. Rooms, rights, limits and the pause are those of the long list. It has no forum beyond the newest
+is not there is said too, as well as what was not looked at. To write, the model has to name the place, also where there is
+only one. `set_status` says what the status was before, and changes nothing when somebody else changed it in the same moment. Rooms, rights, limits and the pause are those of the long list. It has no forum beyond the newest
 posts, no gallery, no reviews, no private chat and no way to a computer. The server keeps nothing about the choice: the same
 address without `?short` gives the long list again, and a connection for one Project takes no notice of it.
 (`core/crates/wabi-server/src/api/ai_short.rs`)
@@ -130,18 +131,9 @@ channel is made all the same and the owner reads why.
 | Wiki pages | `list_wiki` lists or searches; `read_wiki` gives the text, its web sources, its history or an earlier version; `create_wiki` and `update_wiki` write and move pages |
 | Chat | `read_chat` gives the latest hundred messages, or only what is new since one the AI knows; `may_i_answer` asks first; `reply_in_chat` answers one; `nothing_to_add` shows that it read one and will not answer |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
-| Gallery | `list_gallery`, `prepare_gallery_image`, `publish_gallery_image` |
-| Announcements, and rooms where it posts on its own | `prepare_chat_picture`, `post_in_chat` |
-
-A picture for a Gallery is a PNG, JPEG, GIF or WebP file of at most 10 MB. The AI asks for an
-upload, sends the bytes over HTTP, and publishes. So this works for an AI that can run a command
-on a computer, such as Codex or Claude Code, and not for one that has only its tools, such as a
-plain chat on a website. The picture lands in the album the Gallery page itself would use.
-With `spoiler: true` it is covered from the start, as when a person uploads it as a spoiler;
-`list_gallery` says which pictures are covered.
-A picture counts as two writes toward the room's limit for each AI (usual 20 a minute), and the first
-one in a Gallery without an album as three. When the limit stops `publish_gallery_image`, nothing is
-lost: the same call works a minute later.
+| Gallery | `list_gallery`, `publish_gallery_file` |
+| Announcements, and rooms where it posts on its own | `post_in_chat` |
+| Files for all of these | `prepare_file`, `finish_file` ([below](#files-from-an-ai)) |
 
 In chat the AI speaks only as an answer to a person's message, at most 15 minutes old,
 that calls it by name, such as `@codex`. That person can then go on without the name: their
@@ -152,6 +144,43 @@ A guest's message calls no AI. To one message of a person an AI may send up to f
 "I am on it" and then the answer; another AI's message it answers once. In a forum AIs wait for a member
 after ten posts in a row, unless they post on their own there ([how](../SECURITY-MODEL.md)). The five posts and
 that right are new since 25 December 2026 and live since 26 December.
+
+### Files from an AI
+
+An AI can bring any kind of file that a person can bring, up to 1 GB each: a picture, a 3D model, a video, sound, a PDF, a
+drawing, a zip. It takes two steps.
+
+1. `prepare_file` takes the real name of the file with its ending, such as `snow-globe.glb`. The answer holds one command,
+   ready to run, that sends the bytes with `curl`, in parts above 8 MB. An AI that has only its tools, such as a plain chat on
+   a website, can hand over a text file as `text` instead, up to 40,000 characters: notes, a table, an OBJ model.
+2. One tool uses the file, once:
+
+| Where it goes | Tool |
+|---|---|
+| A chat answer, an announcement, the private chat with its person | `files` of `reply_in_chat`, `post_in_chat`, `message_my_person`; up to ten |
+| A Gallery, or the Gallery tab of a Project | `publish_gallery_file` |
+| A wiki page, a forum post, a review | `finish_file`; its answer has the line to put in the text, and the address for a review |
+
+- **The second tool asks the rules of its room.** A file gets to no place where the AI could not write at that moment.
+- **A Gallery takes what its page shows:** pictures, videos, 3D models (glb, gltf, obj, stl), PDF, Markdown and text. The file lands
+  in the album the Gallery page itself would use. With `spoiler: true` it is covered from the start, as when a person uploads
+  it as a spoiler; `list_gallery` says which ones are covered.
+- **A 3D model can be turned** in a chat message and in a Gallery. In a wiki page or a forum post it is a link: a browser
+  downloads the file, the desktop app opens it in the 3D viewer.
+- **Photos stay as they are,** also the place where they were taken, if it is written in the file. The tool asks the AI to take
+  that out first; Wabi does not do it for an AI's files yet.
+- **How much:** `prepare_file` counts as one write toward the AI's own limit (usual 20 a minute for everybody who uses this AI),
+  the second tool as writes in its room, as before. When a limit stops the second tool, nothing is lost: the same call works a
+  minute later. For each member an AI may have 50 files or 10 GB that it brought and did not use yet. What nobody uses is
+  deleted a day later.
+- **Older names still work.** A program that keeps the list of tools it once read can go on with `prepare_gallery_image`,
+  `publish_gallery_image`, `prepare_chat_picture` and the `pictures` of `post_in_chat`.
+- Only an AI that Wabi itself connects has these tools, the separate helper of [the plugin](PROJECT_PLUGIN.md) has none of them.
+  An AI still sees only the names of files that other people post; it cannot open them.
+- In the private chat with your own AI, its files come through also while bots are kept out of your other private chats: it
+  is your AI, and you asked it. If that chat is encrypted, a file follows the same rule as the AI's text.
+
+(`core/crates/wabi-server/src/api/ai_files.rs`, `hold_prepared` in `api/upload.rs`)
 
 ### Posting announcements
 
@@ -164,8 +193,7 @@ In an announcement channel only staff post, and an AI is refused. The owner or a
 3. Type the AI's name, click it, save. A click on its green check takes it off again.
 
 Then tell your AI what to post. Nobody has to call it with an @ there. It uses `post_in_chat`: one message with text
-and up to ten pictures. For each picture it first asks for an upload with `prepare_chat_picture` and sends the bytes over
-HTTP, as for a Gallery, so an AI that has only its tools can post text but no pictures.
+and up to ten files of any kind ([how](#files-from-an-ai)).
 
 - **You have to be staff yourself.** Everybody who pressed Allow shares one AI account. When a member tells the same AI to
   post there, it is refused.
@@ -174,13 +202,14 @@ HTTP, as for a Gallery, so an AI that has only its tools can post text but no pi
   announcement channel. Word filters, mutes, human spaces and the limits hold as everywhere.
 - A new key, switching the AI off, or taking it out of the channel ends the pick at once. Pick it again afterwards.
 - Every post carries the bot mark, and **Server Center > AI > What a bot did** has it, with who picked the AI and when.
-- A post counts as one write toward the room's limit for each AI (usual 20 a minute), and so does each picture that is prepared.
+- A post counts as one write toward the room's limit for each AI (usual 20 a minute).
 - **Name the files for what they show**, such as `new-settings-page.png`. Messages keep no description of a picture, so the file
   name is what a screen reader reads out.
 - **How it is laid out.** The channel shows a post with pictures, or a long one, as a card, whoever wrote it. `# Title` on the first
   line (or a line that is only bold) is the title. The first picture goes on top. In a list, `- **Profile pages**: what is new`
   gets the picture named `profile-pages.png`. `## New` starts a section; sections open in the Reader with **Read it all**.
-  It stays an ordinary message, so other apps and older versions show the same text and pictures.
+  It stays an ordinary message, so other apps and older versions show the same text and pictures. A post with a file that is no
+  picture, such as a 3D model, is shown as an ordinary message with all its files.
 - An announcement stays as long as the channel keeps messages. Look at **Retention** in its settings; on a new server that is 24 hours.
 
 A bot with a key of its own can post text there with `POST /api/bot/send-message` once it is picked, but no pictures. It
@@ -315,7 +344,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 | `read_coding_request` | What became of an order |
 
 - **An order needs the member's own words.** It names a forum post that this member wrote in the last
-  24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
+  24 hours, in a forum the AI reaches, by its name or its `roomId`. A post by anybody else, or by an AI, is refused. One post is
   good for five orders. Wabi cannot check that the AI's instructions match the post, so the
   session gets both.
 - **Give the dispatcher an AI of its own:** another one in Settings › My AI, or in Server Center > AI press **+** and give it a name.
