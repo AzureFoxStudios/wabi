@@ -34,7 +34,7 @@
 	import './slides.css';
 	interface Question { id: string; slideId: string; authorUserId: number; authorName: string; body: string; createdAt: number; resolved: boolean; }
 	/** `mayAsk`: whether the server takes a question from this person. One from before doesn't say. */
-	type State = AudienceState & { artifactId?: string | null; controllerLost?: boolean; questions?: Question[]; mayAsk?: boolean };
+	type State = AudienceState & { artifactId?: string | null; questions?: Question[]; mayAsk?: boolean };
 	const HEADER_OWNER = 'presentation-room';
 	let scope = $state<Scope | null>(null), sessionId = $state(''), presentationState = $state<State | null>(null), slides = $state<AudienceSlide[]>([]);
 	let follow = $state(true), independentId = $state(''), error = $state(''), unreached = $state(false), errorDetail = $state<unknown>(null), busy = $state(false), address = $state('');
@@ -84,7 +84,8 @@
 	 * stay until something works, or until somebody closes them.
 	 */
 	function fail(e: unknown, cause: string, reading = false) {
-		if (reading && error && (!unreached || unsure)) return;
+		const refused = e instanceof WorkspaceError && [401, 403, 404].includes(e.status);
+		if (reading && error && (!unreached || (unsure && !refused))) return;
 		unsure = false;
 		unreached = reading; errorDetail = e;
 		error = !(e instanceof WorkspaceError) ? cause : e.status === 401 ? $_('office.trouble.signin.title') : reading && (e.status === 403 || e.status === 404) ? $_('audience_ws.no_access') : cause;
@@ -124,8 +125,8 @@
 			const next = await request<State>(owner, `/presentations/${id}${suffix}`, undefined, undefined, abort.signal);
 			if (!current(own, owner, id)) return;
 			apply(next);
-			// What was asked before the click can't say what became of it. The next answer does.
-			if (unreached && before === doubts) error = '';
+			// What was asked before the click can't say what became of it. The next answer does, and after the end none comes.
+			if (unreached && (before === doubts || next.ended)) error = '';
 		} catch (e) { if (current(own, owner, id)) fail(e, $_('audience_ws.unreachable'), true); }
 		finally {
 			if (current(own, owner, id)) {

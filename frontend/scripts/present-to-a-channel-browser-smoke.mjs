@@ -180,7 +180,23 @@ try {
 	await start('garden').then(() => assert.fail('the answer was lost'), () => {});
 	assert(lost); await o.reload(); await o.locator('.main-content').first().waitFor({ timeout: 90_000 });
 	assert.equal(await start('garden'), lost, 'the same presentation, not a second one');
-	await press(o, 'End presentation');
+	await press(o, 'Next slide'); await heading(o, 'Beds');
+	// Its end arrives, the answer to that doesn't, and then the page hears that it is over. Nothing is unsure any more.
+	{
+		const address = new RegExp(`/api/workspace/presentations/${lost}\\?edition`);
+		let done, waiting; const over = new Promise((go) => { done = go; }), asks = new Promise((go) => { waiting = go; });
+		await o.route(address, async (route) => {
+			if (route.request().method() === 'POST') { await route.fetch(); done(); await route.abort(); return; }
+			waiting(); await over;
+			const answer = await route.fetch();
+			await o.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor();
+			await route.fulfill({ response: answer });
+		});
+		await asks; await press(o, 'End presentation');
+		await o.getByText(words.en.audience_ws.over_title, { exact: true }).waitFor({ timeout: 30_000 });
+		await o.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor({ state: 'detached' });
+		await o.unroute(address);
+	}
 	console.log('- a start whose answer got lost is found again after loading the page anew');
 
 	// ---- Where only staff may write ----

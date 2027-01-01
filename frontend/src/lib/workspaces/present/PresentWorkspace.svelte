@@ -509,8 +509,10 @@
 			throw new Said($_(e.status === 403 && targetChannel ? 'office.present.not_there' : serverWords(e), { values: { file: $_('office.trouble.present') } }));
 		});
 		let state = await begin();
-		// The one from before is over by now.
-		if (state.ended) { forgetStart(session.scope.scopeId, session.id); state = await begin(); }
+		// The one from before is over by now, or somebody else has its slides.
+		if (state.ended || !state.canControl) { forgetStart(session.scope.scopeId, session.id); state = await begin(); }
+		// It waited for its presenter and paused. Pressing Start again is the sign to go on; if that gets lost too, the page there asks.
+		if (state.controllerLost) await request(session.scope, `/presentations/${state.id}?edition=${encodeURIComponent(state.edition)}`, { action: 'resume', generation: state.generation, sequence: state.sequence }).catch((e) => console.error('[office] present', e));
 		if (!valid()) return;
 		roomId = state.id;
 		await session.rememberPresentation(state.id);
