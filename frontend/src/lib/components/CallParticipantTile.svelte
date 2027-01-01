@@ -7,7 +7,7 @@
 	import { inkFor } from '$lib/theme/identity';
 	import type { RenderTile } from '$lib/callRenderModel';
 	import { cameraFacing } from '$lib/callingStateStores';
-	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
+	import { cameraShows, PICTURE_WORDS } from '$lib/callingVideoState';
 	import type { PictureTrouble } from '$lib/pictureTrouble';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
@@ -23,7 +23,7 @@
 		isMuted: boolean;
 		isAway: boolean;
 		trouble: PictureTrouble | null;
-		isDirect: boolean;
+		straight: 'open' | 'down' | null;
 		onPin: (tileId: string) => void;
 		presenterOverlayVisible: boolean;
 		activePresenterOverlayTileId: string;
@@ -35,7 +35,7 @@
 		onPresenterOverlayActivate: () => void;
 	}
 	let {
-		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, isDirect, onPin,
+		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, straight, onPin,
 		presenterOverlayVisible, activePresenterOverlayTileId, presenterOverlayTool, presenterOverlayColor,
 		presenterOverlayStrokeWidth, presenterOverlayElements, onPresenterOverlayChange, onPresenterOverlayActivate
 	}: Props = $props();
@@ -50,10 +50,7 @@
 		return watchCameraFrames(video, (next) => (still = next));
 	});
 
-	/** A picture that comes straight from the other computer does not care how the way through the server is, as long as it moves. */
-	const said = $derived(isDirect && !still ? null : trouble);
-	/** One picture now and then looks as if none came: that one stays. */
-	const blank = $derived(nothingToSee(said) || (still && (isDirect || said !== 'still')));
+	const { said, blank } = $derived(cameraShows(trouble, still, straight));
 
 	const pinWords = $derived(isPinned ? $_('call_tile.unpin_tile') : $_('call_tile.pin_tile'));
 </script>

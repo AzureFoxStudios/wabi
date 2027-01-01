@@ -915,6 +915,7 @@ function createPeerConnection(
 
 	watchClosing(state);
 	peerConnections.set(key, state);
+	if (type === 'call') showWay(targetId); // the new one does not stand yet
 	// Drain ICE candidates that arrived before this PC existed (trickle race).
 	flushOrphanIceCandidates(peerConnections, key);
 	connectionState.set('signaling');

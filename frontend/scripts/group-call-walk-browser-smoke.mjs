@@ -104,13 +104,14 @@ try {
 		return Object.entries(wanted).every(([name, what]) => seen[name] === what) || seen;
 	});
 	const later = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-	// Cameras that were on from the start come straight as well; one that goes on during the call only comes through the server.
+	// A camera that was on when two people met in the call comes straight as well, also after it was off; any other one only comes through the server.
 	if (mode === 'auto') await step('a video call in the group: a weak way through the server takes only the picture that comes that way', async () => {
 		await start(ann, true);
 		for (const one of [bob, cat, dan]) await ringing(one, ann);
 		await decline(dan);
-		for (const one of [bob, cat]) { await one.answer(); await inCall(one, 'after answering with a camera'); }
-		for (const one of [bob, cat]) await ann.seesInGroup(one, 'camera', true, 'with a camera from the start');
+		await bob.answer(); await inCall(bob, 'after answering with a camera'); await ann.seesInGroup(bob, 'camera', true, 'with a camera from the start');
+		await cat.call('answerCall', ann.stable, false, { channelId, channelName: 'Walk group' }); await inCall(cat, 'after answering without a camera');
+		await cat.camera(); await ann.seesInGroup(cat, 'camera', true, 'after cat switched a camera on');
 		await cat.camera(); await ann.seesInGroup(cat, 'camera', false, 'after cat switched the camera off');
 		await cat.camera(); await ann.seesInGroup(cat, 'camera', true, 'after cat switched it on again');
 		await ann.press('openChannelCallPanel');
@@ -118,10 +119,14 @@ try {
 		const server = (trouble) => ann.page.evaluate(async ({ channelId, others, trouble }) => {
 			const { tellTrouble } = await import('/src/lib/pictureTrouble.ts');
 			window.__server ??= { viewSessionId: channelId };
-			for (const id of others) tellTrouble(window.__server, `${id}:camera`, trouble);
+			for (const key of ['own:pictures', ...others.map((id) => `${id}:camera`)]) tellTrouble(window.__server, key, trouble);
 		}, { channelId, others: [bob.stable, cat.stable], trouble });
 		await server('off');
 		await shows(ann, { [cat.name]: 'face and words' }, 'with a weak way through the server');
+		await until('ann reads that only some of it is missing', async () => {
+			const words = await ann.page.locator('.call-weak-line p').allTextContents();
+			return /Some of what the others show/.test(words[0]) || words;
+		});
 		await later(3);
 		await shows(ann, { [bob.name]: 'picture', [cat.name]: 'face and words' }, 'three seconds later');
 		await server(null);
