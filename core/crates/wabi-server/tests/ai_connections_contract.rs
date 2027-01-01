@@ -1252,8 +1252,11 @@ async fn a_small_model_asks_by_name_and_reads_sentences() {
     for line in ["- Card in \"Garden club\": \"Plant beans\": to do", "- Wiki page \"Secret beans\" in \"Garden club\": Sow in May", "- Decided in \"Garden club\": Which beans? Runner beans. Why: They climb.\n", "- codex wrote in the forum \"Recipes\" under \"Bean soup\""] {
         assert!(found.contains(line), "{line}: {found}");
     }
-    assert!(r.says("look_up", json!({"words": "zebra"})).await.starts_with("Nothing about \"zebra\" anywhere:"));
-    assert!(r.says("look_up", json!({"words": ["beans", "zebra"]})).await.starts_with("Nothing anywhere has the word \"zebra\":"));
+    for (words, start) in [(json!("zebra"), "Nothing about \"zebra\" anywhere:"), (json!(["beans", "zebra"]), "Nothing anywhere has the word \"zebra\". About the rest:\n- ")] {
+        let said = r.says("look_up", json!({"words": words})).await;
+        // A small model that is not told when to stop opens one page after the other.
+        assert!(said.starts_with(start) && said.contains("then say that you did not find it."), "{said}");
+    }
     let by_name = r.says("look_up", json!({"query": "member dinner"})).await;
     assert!(by_name.starts_with("- member wrote in \"Kitchen table\", just now: @codex what is for dinner?\n"), "{by_name}");
 }
