@@ -7515,6 +7515,7 @@
     "err_file_size": "Elige un archivo de texto o código de menos de 1 MB.",
     "err_binary": "Parece un archivo binario. Añade un enlace a él en su lugar.",
     "err_read_file": "No se pudo leer ese archivo. Inténtalo de nuevo.",
+    "err_image_room": "No hay sitio para esta imagen. La agenda sin conexión guarda 20 MB en total.",
     "err_image_size": "Elige imágenes de menos de 5 MB cada una.",
     "err_read_image": "No se pudo leer esa imagen. Inténtalo de nuevo.",
     "delete_title": "¿Eliminar esta entrada?",
@@ -10130,6 +10131,7 @@
     "no_preview": "Todavía no hay vista previa"
   },
   "tasks_panel": {
+    "cannot_save": "Siguen abiertos aquí. Puedes exportarlos desde Mi agenda.",
     "week_label": "Semana",
     "week_title": "Vence en los próximos siete días",
     "marked_done": "Marcada “{title}” como hecha",

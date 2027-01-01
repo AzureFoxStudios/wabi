@@ -7515,6 +7515,7 @@
     "err_file_size": "Choose a text or code file smaller than 1 MB.",
     "err_binary": "This looks like a binary file. Add a link to it instead.",
     "err_read_file": "Could not read that file. Please try again.",
+    "err_image_room": "There’s no room for this picture. The offline Planner holds 20 MB in all.",
     "err_image_size": "Choose images smaller than 5 MB each.",
     "err_read_image": "Could not read that image. Please try again.",
     "delete_title": "Delete this entry?",
@@ -10130,6 +10131,7 @@
     "no_preview": "No preview yet"
   },
   "tasks_panel": {
+    "cannot_save": "They’re still open here. You can export them from My Planner.",
     "week_label": "Week",
     "week_title": "Due in the next seven days",
     "marked_done": "Marked “{title}” done",

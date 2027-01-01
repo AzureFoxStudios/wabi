@@ -516,6 +516,17 @@ try {
 	await page.locator('.jr-crumb__back').click();
 	await page.locator('.journal .unfinished').waitFor();
 	await app.picture(page, 'drafts-4-journal');
+	// Another view of the Planner closes the journal with the editor open. Back in the journal it is open again.
+	await page.locator('.journal .unfinished').getByRole('button', { name: 'Go on writing' }).click();
+	await text.fill('The tiles came today, all of them');
+	await page.getByRole('button', { name: /^View: / }).click();
+	await page.getByRole('menuitemradio', { name: 'Board' }).click();
+	await text.waitFor({ state: 'detached' });
+	await journal(page);
+	await text.waitFor();
+	assert.equal(await text.inputValue(), 'The tiles came today, all of them');
+	await text.fill('The tiles came today');
+	await page.locator('.jr-crumb__back').click();
 	await reload(page);
 	await journal(page);
 	await page.locator('.journal .unfinished').getByRole('button', { name: 'Go on writing' }).click();

@@ -25,6 +25,9 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
+	import { downscaleImageFile } from '$lib/imageResize';
+	import { showToast } from '$lib/toast';
+	import { isPersonalWorkspace } from '$lib/business/personalWorkspace';
 	import { bothLists, bothTexts, mergeText } from '$lib/business/bothTexts';
 	import { draftsElsewhere } from '$lib/draftShelf';
 	import DraftNote from '$lib/components/ui/DraftNote.svelte';
@@ -174,31 +177,55 @@
 		const files = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith('image/'));
 		if (files.length) {
 			event.preventDefault();
-			addImages(files);
+			takeImages(files);
 		}
 	}
 
-	function addImages(files: File[]) {
-		const generation = editorGeneration;
-		for (const file of files) {
-			if (!file.type.startsWith('image/')) continue;
+	/** The offline Planner takes 20 MiB for everything (personal_planner.rs). Some of it is left for words. */
+	const PICTURES_LIMIT = 18 * 1024 * 1024;
+	const lengthOf = (images: string[] = []) => images.reduce((sum, image) => sum + image.length, 0);
+	/** Each day keeps its pictures inside the Planner, so they are made as small as a page needs them. */
+	let pictures: Promise<void> = Promise.resolve();
+	let refusedPictures = 0;
+	function refusePicture(why: string) {
+		refusedPictures++;
+		attachmentError = why;
+	}
+	/** One after the other, so that the room is counted right. Saving waits for them. Each belongs to the day it was chosen on. */
+	function takeImages(files: File[]) {
+		const chosenOn = editorGeneration;
+		pictures = pictures.then(() => addImages(files, chosenOn)).catch(() => refusePicture($_('diary.err_read_image')));
+	}
+	async function addImages(files: File[], generation: number) {
+		const left = (name: string) => generation !== editorGeneration && (showToast($_('refused.upload_left', { values: { name } }), 'error'), true);
+		for (const original of files) {
+			if (!original.type.startsWith('image/')) continue;
+			const file = await downscaleImageFile(original, { maxEdge: 1600, quality: 0.8 });
+			if (left(original.name)) continue;
 			if (file.size > 5 * 1024 * 1024) {
-				attachmentError = $_('diary.err_image_size');
+				refusePicture($_('diary.err_image_size'));
 				continue;
 			}
-			const reader = new FileReader();
-			reader.onload = () => {
-				if (generation === editorGeneration && typeof reader.result === 'string') formImages = [...formImages, reader.result];
-			};
-			reader.onerror = () => (attachmentError = $_('diary.err_read_image'));
-			reader.readAsDataURL(file);
+			const others = $diaryEntries.reduce((sum, entry) => sum + (entry.id === currentEntry?.id ? 0 : lengthOf(entry.images)), 0);
+			if (isPersonalWorkspace() && others + lengthOf(formImages) + file.size * 4 / 3 > PICTURES_LIMIT) {
+				refusePicture($_('diary.err_image_room'));
+				continue;
+			}
+			const image = await new Promise<string>((resolve, reject) => {
+				const reader = new FileReader();
+				reader.onload = () => resolve(String(reader.result));
+				reader.onerror = () => reject(reader.error);
+				reader.readAsDataURL(file);
+			});
+			if (left(original.name)) continue;
+			formImages = [...formImages, image];
 		}
 	}
 
 	function handleImageUpload(event: Event) {
 		const input = event.target as HTMLInputElement;
 		if (!input.files?.length) return;
-		addImages(Array.from(input.files));
+		takeImages(Array.from(input.files));
 		// Reset input so the same file can be chosen again
 		input.value = '';
 	}
@@ -406,6 +433,10 @@
 		const date = new Date(selectedDate).setHours(12, 0, 0, 0); // Normalize to noon
 		const day = dayOf(date);
 		const here = () => keeping !== null && selectedDate !== null && dayOf(selectedDate) === day;
+		const refused = refusedPictures;
+		await pictures;
+		// One that didn't get in: the person reads that before the day is saved without it.
+		if (!here() || refused !== refusedPictures) return;
 		// Another window may have written or deleted this day since.
 		await latestPlanner();
 		if (!here()) return;
@@ -425,7 +456,7 @@
 			createdBy: $currentUser?.id || 'unknown',
 			signatures: draftSignatures.length > 0 ? [...draftSignatures] : undefined,
 			// Legacy single-signer mirror (first signer's name) for older clients.
-			signedBy: draftSignatures.length > 0 ? draftSignatures[0].name : undefined
+			signedBy: draftSignatures.length > 0 ? draftSignatures[0].name : legacySignedBy
 		};
 		const startedAt = Date.now();
 		if (there) updateDiaryEntry(there.id, entryData);

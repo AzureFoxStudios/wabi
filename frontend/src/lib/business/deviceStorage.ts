@@ -47,7 +47,7 @@ const busy = () => !!document.activeElement?.closest('input, textarea, [contente
 let behind = false, later: ReturnType<typeof setTimeout> | null = null;
 /**
  * Another tab saved: take that over as soon as nobody is busy here and nothing waits to be saved. What
- * is saved here first meets the other tab's revision, and then the person decides, as ever.
+ * is saved here first is put together with it (mergePlanner.ts).
  */
 async function catchUp(): Promise<void> {
 	if (later) { clearTimeout(later); later = null; }
@@ -72,6 +72,8 @@ export async function latestPlanner(): Promise<void> {
 	publish();
 }
 function lookAgain(): void { behind = true; void catchUp(); }
+/** Shows what two windows changed at the same time, unless this account is not the one on screen any more. */
+const joinedHere = (scope: string) => (data: BusinessDataSnapshot): void => { if (session?.scope === scope && owner?.isCurrent()) apply(data); };
 function changed() {
 	if (applying || isPersistSuppressed() || !session || !owner?.isCurrent()) return;
 	session.edit(getBusinessDataSnapshot());
@@ -101,13 +103,15 @@ async function switchOwner(next: PlannerOwner | null) {
 	try {
 		const scope = next.scopeId.replace(/^notebook:/, 'planner:');
 		const existing = retained.get(scope);
-		const record = existing?.dirty ? null : await plannerPersistence.read(scope);
+		// What still waits to be saved is newer than the device. It stays so when that save ends while this one looks.
+		const waiting = existing?.dirty ? existing : null;
+		const record = waiting ? null : await plannerPersistence.read(scope);
 		const drafts = await plannerPersistence.drafts(scope).catch(error => {
-			if (existing?.dirty) return [];
+			if (waiting) return [];
 			throw error;
 		});
 		if (ticket !== epoch || !next.isCurrent()) return;
-		session = existing?.dirty ? existing : new PlannerSession(scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish);
+		session = waiting ?? new PlannerSession(scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish, joinedHere(scope));
 		retained.set(scope, session);
 		apply(session.data);
 		let legacy = false;
@@ -178,7 +182,7 @@ export async function keepDraftAndReload(): Promise<void> {
 	if (!captured.isCurrent()) return;
 	// Download is explicit; conflicts also have independent durable recovery copies.
 	retained.delete(captured.session.scope);
-	session = new PlannerSession(captured.session.scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish);
+	session = new PlannerSession(captured.session.scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish, joinedHere(captured.session.scope));
 	retained.set(session.scope, session); apply(session.data);
 	plannerStorage.update(s => ({ ...s, error: null })); publish();
 }
