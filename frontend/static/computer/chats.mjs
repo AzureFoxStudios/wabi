@@ -1,0 +1,286 @@
+// The T3 Code chats of this computer, for its owner's eyes in Wabi: the names while they look at
+// the list, and the text of a chat while they have it open. Reads only, and never for an AI.
+// Which projects may be shown is decided here, on this computer.
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { webLink } from './dispatch.mjs';
+
+const LOOK = 8000; // Between two looks at the list while somebody has it open.
+const MOST = 250;
+// Bytes, not characters: a Thai one takes three. Wabi takes 150,000 of chats, and 262,144 for the whole call.
+const ROOM = 140_000, CALL = 250_000, NAMES = 90_000;
+const LEAST = 8000; // What a call brings along on a line that breaks off with more.
+const PAGE = 30;
+const GRACE = 120_000; // A linked machine that is silent this long is named, and its chats leave the list.
+const READING = 6000; // For all texts of one call together: orders must not wait for a chat.
+const REST = 30_000;
+const LATER = Symbol('later');
+
+export const RUNNING = new Set(['preparing', 'queued', 'starting', 'running']);
+/** T3 Code hands out a message while it is still being written, and marks it. */
+export const written = (item) => !['pending', 'running', 'waiting'].includes(item.status);
+export const within = (work, most) => { let timer; return Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(new Error('No answer in time')), most); })]).finally(() => clearTimeout(timer)); };
+const bytes = (value) => Buffer.byteLength(JSON.stringify(value));
+/** At most so many characters, and never half of one: Wabi could not read the call then. */
+const clip = (text, most) => String(text ?? '').slice(0, most).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+const plain = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+
+/** The other machines that T3 Code here is linked to. An older T3 Code knows none. */
+export async function links(t3) {
+	try { return (await t3.tool('t3_environment_links')).links ?? []; } catch (error) {
+		// Said by T3 Code itself, and not a line that dropped: then chats would be missing without a word.
+		if (!error.refused && /unknown tool|not found/i.test(error.message)) return [];
+		throw error;
+	}
+}
+/** Every chat that is not put away, here and on the linked machines, and the names of those that do not answer. */
+export async function everyChat(t3, SignedOut, { search, projects = false } = {}) {
+	const of = async (env) => {
+		const place = env ? { environmentId: env } : {}, all = [];
+		for (let cursor = 0; cursor != null && all.length < 500;) {
+			const page = await t3.tool('t3_thread_list', { allProjects: true, includeSubagents: false, limit: 100, cursor, ...place, ...(search ? { titleContains: search.slice(0, 200) } : {}) });
+			all.push(...page.threads);
+			cursor = page.nextCursor ?? null;
+		}
+		const names = projects ? new Map((await t3.tool('t3_project_list', place)).projects.map((project) => [project.id, project.title])) : null;
+		return names ? all.map((thread) => ({ ...thread, project: names.get(thread.projectId) ?? '' })) : all;
+	};
+	const all = await of(null), off = [];
+	for (const link of await within(links(t3), 15_000)) {
+		try {
+			if (link.status !== 'reachable') throw new Error(link.status);
+			all.push(...(await within(of(link.environmentId), 8000)).map((thread) => ({ ...thread, env: link.environmentId, on: plain(link.label) })));
+		} catch (error) {
+			if (error instanceof SignedOut) throw error;
+			off.push({ env: link.environmentId, on: plain(link.label) });
+		}
+	}
+	return { off, threads: all.filter((thread) => thread.relationshipToParent !== 'subagent' && !thread.movedTo && (thread.waitingForInput || !(thread.settledAt || thread.snoozedUntil))) };
+}
+export const rank = (thread) => thread.waitingForInput ? 0 : RUNNING.has(thread.status) || thread.status === 'waiting' ? 1 : 2;
+export const newestFirst = (a, b) => rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+
+const doing = (thread) => thread.waitingForInput ? 'asks' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'background' : thread.status === 'failed' ? 'failed' : 'finished';
+/** Whether the person chose this project on this computer. A project of the same number on another machine is another one. */
+export const shows = (show, thread) => show === 'all' || (Array.isArray(show) && show.some((project) => project.id === thread.projectId && (project.env ?? null) === (thread.env ?? null)));
+
+/** A machine without a chosen project is none of Wabi's business, not even that it is away. */
+export const asked = (show, env) => show === 'all' || (Array.isArray(show) && show.some((project) => project.env === env));
+
+/** What the person chose, in a file of its own: `show` changes it while the program runs, and the program must not write over it. */
+export class Shown {
+	constructor(file) { this.file = file; }
+	/** `told`: whether Wabi has dropped what it had from before this choice. */
+	read() {
+		try { const { show, told } = JSON.parse(readFileSync(this.file, 'utf8')); return { show: show ?? null, told: !!told }; } catch (error) { return { show: null, told: error.code === 'ENOENT' }; }
+	}
+	write(show, told = false) {
+		mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+		writeFileSync(`${this.file}.new`, JSON.stringify({ show, told }, null, 1), { mode: 0o600 });
+		renameSync(`${this.file}.new`, this.file);
+	}
+}
+
+export class Reader {
+	constructor({ shown, t3, log, SignedOut }) {
+		Object.assign(this, { shown, t3, log, SignedOut, show: null });
+		this.rows = new Map(); this.away = []; this.lookedAt = 0; this.wanted = null; this.answered = new Set(); this.more = 0; this.restUntil = 0; this.heard = new Map(); this.rests = new Map(); this.turns = new Map(); this.part = 1; this.carried = 0; this.skip = false; this.unsure();
+	}
+	/** Nobody knows what arrived: the next names are a whole list again. */
+	unsure() { this.base = null; this.sent = new Map(); this.sentAway = null; this.partly = false; }
+	/** Wabi did not take it: nobody looks, as far as is known, until it says so again. */
+	refused() { this.unsure(); this.wanted = null; this.answered.clear(); }
+	/** The call broke off. The next one goes without chats, so that orders and answers get through, and then with less of them. */
+	lost() { this.unsure(); if (this.carried > LEAST) { this.skip = true; this.part = Math.max(LEAST / ROOM, this.part / 4); } }
+	get active() { return Date.now() >= this.restUntil && (!!this.wanted?.looking || !!this.wanted?.open.length); }
+	/** Somebody looks at an empty page. */
+	get due() { return this.active && !this.blind && !!this.show && (!this.base || this.partly || this.wanted.open.some((open) => !this.answered.has(open.key) || (open.before !== null && !open.trouble))); }
+
+	async look() {
+		if (!this.looking && Date.now() - this.lookedAt >= LOOK) {
+			this.lookedAt = Date.now();
+			const chosen = JSON.stringify(this.show);
+			// Beside the round, not in it: a machine that is slow to answer must not hold up orders.
+			this.looking = everyChat(this.t3, this.SignedOut, { projects: true }).then(({ threads, off }) => {
+				if (chosen !== JSON.stringify(this.show)) { this.lookedAt = 0; return; } // Chosen anew meanwhile.
+				for (const { env } of threads) if (env) this.heard.set(env, this.lookedAt);
+				const patient = new Set(off.filter(({ env }) => Date.now() - (this.heard.get(env) ?? 0) < GRACE).map(({ env }) => env));
+				threads.push(...[...this.rows.values()].map(({ thread }) => thread).filter(({ env }) => patient.has(env)));
+				this.away = off.filter(({ env }) => !patient.has(env) && asked(this.show, env)).map(({ on }) => on);
+				let room = NAMES;
+				const all = threads.filter((thread) => shows(this.show, thread)).sort(newestFirst);
+				this.rows = new Map(all.slice(0, MOST).map((thread) => {
+					const key = `${thread.env ?? 'here'}|${thread.threadId}`;
+					// What works changes all the time, and the page says "now" for it anyway.
+					const step = rank(thread) === 1 ? 600_000 : 60_000;
+					return [key, { thread, chat: { key, title: clip(plain(thread.title), 200) || 'Chat', project: clip(plain(thread.project), 200), machine: thread.on ? clip(thread.on, 100) : null, doing: doing(thread), model: clip(thread.model, 100), by: clip(thread.providerInstanceId, 40), link: webLink(thread.link, thread.threadId), updatedAtMillis: Math.floor((Date.parse(thread.updatedAt) || 0) / step) * step } }];
+				}).filter(([, { chat }]) => (room -= bytes(chat) + 1) >= 0));
+				this.more = all.length - this.rows.size;
+				this.read = true; this.blind = false;
+			}).catch((error) => {
+				if (error instanceof this.SignedOut) this.ended = error;
+				else if (!this.blind) { this.blind = true; this.log('The chats of T3 Code cannot be read:', error.message); }
+			}).finally(() => { this.looking = null; });
+		}
+		if (this.looking) await Promise.race([this.looking, new Promise((done) => { setTimeout(done, 1500); })]);
+		if (this.ended) { const { ended } = this; this.ended = null; throw ended; }
+	}
+
+	/** As many as there is room for. The rest comes with the next calls, on top of these. */
+	names(room) {
+		if (!this.read) return null;
+		const whole = !this.base || this.base !== this.wanted.list;
+		const now = new Map([...this.rows].map(([key, { chat }]) => [key, JSON.stringify(chat)]));
+		const sent = new Map(whole ? [] : this.sent), chats = [], gone = [];
+		let partly = false;
+		for (const key of sent.keys()) if (!now.has(key)) { if ((room -= bytes(key) + 1) < 0 && gone.length) { partly = true; break; } gone.push(key); }
+		for (const key of gone) sent.delete(key);
+		for (const [key, { chat }] of this.rows) {
+			if (sent.get(key) === now.get(key)) continue;
+			if ((room -= bytes(chat) + 1) < 0 && (chats.length || gone.length)) { partly = true; break; }
+			chats.push(chat); sent.set(key, now.get(key));
+		}
+		const away = this.away.slice(0, 20).map((name) => clip(name, 100)), awayNow = JSON.stringify([away, this.more]);
+		if (!whole && !chats.length && !gone.length && awayNow === this.sentAway) return null;
+		this.sending = { sent, away: awayNow, partly };
+		return { base: whole ? null : this.base, chats, gone, away, more: this.more };
+	}
+
+	/** What a call brings along, beside a report of `spent` bytes. */
+	async bring(spent = 0) {
+		this.sending = null; this.carried = 0;
+		const { show, told } = this.shown.read();
+		this.telling = null;
+		if (!told) {
+			// Chosen anew: Wabi drops everything from before, and only then hears what may be shown now.
+			this.telling = { show }; this.show = null; this.rows = new Map(); this.read = false; this.lookedAt = 0; this.unsure();
+			return { shown: false, names: null, pages: [] };
+		}
+		this.show = show;
+		if (!show) return { shown: false, names: null, pages: [] };
+		if (this.active) await this.look();
+		const silent = this.blind ? { silent: true } : {};
+		if (!this.active) return { shown: true, ...silent, names: null, pages: [] };
+		if (this.skip) { this.skip = false; return { shown: true, ...silent, names: null, pages: [] }; }
+		let room = Math.min(ROOM * this.part, CALL - spent);
+		this.room = room;
+		const names = this.wanted.looking ? this.names(Math.min(NAMES, room - 3000)) : null;
+		const pages = [], until = Date.now() + READING;
+		if (names) room -= bytes(names);
+		// Who waited longest is read first: a slow one must not take the time of the others every time.
+		const turn = ({ key }) => this.turns.get(key) ?? 0;
+		for (const open of this.wanted.open.slice(0, 3).sort((a, b) => turn(a) - turn(b))) {
+			const row = this.rows.get(open.key);
+			if (!row) continue; // Not on the list: not read, whoever asks.
+			const machine = row.thread.env ?? 'here', left = until - Date.now();
+			let page;
+			try {
+				// One that was silent a moment ago does not hold up the others.
+				if (this.rests.get(machine) > Date.now()) throw new Error('No answer');
+				if (left < 1000) continue;
+				this.turns.set(open.key, Date.now());
+				page = await within(this.page(open, row.thread, room - 1000, !names && !pages.length), left);
+				this.rests.delete(machine);
+			} catch (error) {
+				if (error instanceof this.SignedOut) throw error;
+				const rests = this.rests.get(machine) > Date.now();
+				if (!error.refused && !rests && left < READING * 0.75) continue; // The others took the time, that says nothing about this one.
+				if (!error.refused && !rests) this.rests.set(machine, Date.now() + REST);
+				const trouble = error.refused ? 'refused' : 'no_answer'; // The app has the words.
+				page = trouble === open.trouble && open.before === null ? null : { key: open.key, messages: [], before: open.before, earlier: null, question: open.question, trouble };
+			}
+			if (page === LATER) continue;
+			this.answered.add(open.key);
+			if (page) { pages.push(page); room -= bytes(page); }
+		}
+		const brought = { shown: true, ...silent, names, pages };
+		this.carried = bytes(brought);
+		return brought;
+	}
+
+	async page(open, { threadId, env, projectId }, room, alone) {
+		const place = { threadId, ...(env ? { environmentId: env } : {}) };
+		const forward = open.before === null && open.after !== null;
+		let from = open.after, messages = [], thread, earlier = null;
+		for (let tries = 0; tries < 5; tries++) {
+			const got = await this.t3.tool('t3_thread_read', { ...place, maxCharsPerItem: 20_000, limit: PAGE, ...(forward ? { afterPosition: from } : open.before !== null ? { beforePosition: open.before } : {}) });
+			({ thread } = got);
+			if (thread.projectId !== undefined && thread.projectId !== projectId) return null; // Moved: the next list says whether it may be shown.
+			const items = [...got.items].sort((a, b) => a.position - b.position);
+			// Up to the first one that is still being written: what comes after it follows when it is whole.
+			const half = items.findIndex((item) => !written(item) && item.runId === thread.activeRunId);
+			messages = items.slice(0, half < 0 ? undefined : half).filter((item) => ['user_message', 'assistant_message'].includes(item.type) && item.text?.trim()).map((item) => ({
+				position: item.position, who: item.type === 'assistant_message' ? 'ai' : item.createdBy === 'user' ? 'person' : 'other',
+				text: clip(item.text.trim(), 20_000), cut: !!item.textTruncated, atMillis: Date.parse(item.updatedAt) || 0,
+			}));
+			if (!forward) earlier = got.earlierPosition != null;
+			if (messages.length || half >= 0 || !forward || !got.hasMore || got.nextPosition == null) break;
+			from = got.nextPosition;
+		}
+		const question = thread.pendingRequestCount ? await this.asks(place) : null;
+		if (question) room -= bytes(question);
+		if (room < 0 && !alone) return LATER;
+		// The newest of a first page, the oldest of what is new: the rest comes with the next report.
+		const kept = [];
+		for (const message of forward ? messages : [...messages].reverse()) {
+			const size = bytes(message) + 1;
+			if (size > room) {
+				if (kept.length) { if (!forward) earlier = true; break; }
+				if (!alone) return LATER; // A call of its own has room for it.
+				message.cut = true;
+				while (message.text && bytes(message) + 1 > room) message.text = clip(message.text, Math.floor(message.text.length * Math.min(0.9, room / bytes(message))));
+			}
+			kept.push(message); room -= size;
+		}
+		if (!kept.length && question === open.question && !open.trouble && earlier === null) return null;
+		return { key: open.key, messages: forward ? kept : kept.reverse(), before: open.before, earlier, question, trouble: null };
+	}
+	async asks(place) {
+		const { requestIds } = await this.t3.tool('t3_pending_request', { action: 'list', ...place });
+		if (!requestIds.length) return '?permission'; // The app has the words.
+		const { questions } = await this.t3.tool('t3_pending_request', { action: 'read', ...place, requestId: requestIds[0] });
+		return clip(questions.map((question) => [question.question, ...(question.options ?? []).map((option, n) => `${n + 1}. ${option.label}`)].join('\n')).join('\n\n'), 8000) || '?elsewhere';
+	}
+
+	/** What Wabi answered to it. An older Wabi says nothing about chats. */
+	took(answer) {
+		// The line took a big one: more again next time.
+		if (this.carried > this.room / 2) this.part = Math.min(1, this.part * 2);
+		if (answer?.error) { if (this.refusal !== answer.error) this.log('Wabi does not take the chats:', answer.error); this.refusal = answer.error; this.refused(); this.restUntil = Date.now() + 60_000; return; }
+		this.refusal = null;
+		if (answer && this.telling) {
+			// Unless the person chose once more in the meantime.
+			const { show, told } = this.shown.read();
+			if (!told && JSON.stringify(show) === JSON.stringify(this.telling.show)) this.shown.write(show, true);
+		}
+		this.wanted = answer ?? null;
+		for (const key of this.answered) if (!answer?.open.some((open) => open.key === key)) this.answered.delete(key);
+		if (!answer?.list) this.unsure();
+		else if (this.sending) { this.base = answer.list; this.sent = this.sending.sent; this.sentAway = this.sending.away; this.partly = this.sending.partly; }
+		else if (this.base !== answer.list) this.unsure();
+	}
+}
+
+/** The question at setup and the `show` command. */
+export async function chooseShown(shown, t3, SignedOut, ask) {
+	const projects = (await t3.tool('t3_project_list')).projects.filter((project) => !project.archivedAt && !project.deletedAt).map((project) => ({ id: project.id, title: project.title }));
+	for (const link of await within(links(t3), 15_000).catch((error) => { if (error instanceof SignedOut) throw error; return []; })) {
+		if (link.status !== 'reachable') continue;
+		const there = await within(t3.tool('t3_project_list', { environmentId: link.environmentId }), 8000).catch((error) => { if (error instanceof SignedOut) throw error; return null; });
+		projects.push(...(there?.projects ?? []).filter((project) => !project.archivedAt && !project.deletedAt).map((project) => ({ id: project.id, title: project.title, env: link.environmentId, on: plain(link.label) })));
+	}
+	console.log('\nWabi can show you your T3 Code chats in your DMs, to read. Nobody else there sees them, and no AI. Names and the chat you have open go through the Wabi server without being saved; whoever runs that server could read along. The same choice holds for !chats and !open in your private chat, and what you open there stays in that chat.');
+	projects.forEach((project, n) => console.log(`${n + 1}. ${project.title}${project.on ? `  (on ${project.on})` : ''}`));
+	let show;
+	for (;;) {
+		const answer = (await ask('Which projects? Enter for all, numbers with commas, or "none": ')).trim().toLowerCase();
+		const picked = [...new Set(answer.split(',').map((n) => projects[Number(n) - 1]))];
+		if (!answer || answer === 'all') show = 'all';
+		else if (answer === 'none') show = null;
+		else if (picked.includes(undefined)) { console.log('There is no such number.'); continue; }
+		else show = picked;
+		break;
+	}
+	shown.write(show);
+	console.log(show === 'all' ? 'Wabi may show all of them, new projects too.' : show ? `Wabi may show: ${show.map((project) => project.title).join(', ')}` : 'Wabi shows none of them.');
+}
