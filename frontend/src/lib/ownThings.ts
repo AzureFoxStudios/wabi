@@ -48,6 +48,8 @@ async function openPlannerThing(what: Exclude<OwnKind, 'note'>, id: string): Pro
 	if (!(await settled(plannerStorage, (storage) => storage.loaded))) return false;
 	if (what === 'task' && !get(state.todos).some((todo) => todo.id === id)) return false;
 	if (what === 'event' && !get(state.calendarEvents).some((event) => event.id === id)) return false;
+	if (what === 'project' && !get(state.projects).some((project) => project.id === id)) return false;
+	if (what === 'journal' && !get(state.diaryEntries).some((entry) => entry.id === id)) return false;
 	requestPlannerOpen(what, id);
 	openPlannerSurface();
 	return true;

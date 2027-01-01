@@ -102,6 +102,46 @@ async fn a_card_waits_for_others_and_an_ai_does_not_start_it_too_early() {
 }
 
 #[tokio::test]
+async fn a_page_that_has_the_cards_already_gets_only_those_that_changed() {
+    async fn list(w: &World, who: &str, since: Option<i64>) -> Value {
+        let query = since.map(|since| format!("?changedSince={since}")).unwrap_or_default();
+        let (status, all) = w.call(Method::GET, &format!("/projects/{}/tasks{query}", w.project), who, Value::Null).await;
+        assert_eq!(status, 200, "{all}");
+        all
+    }
+    let newest = |all: &Value| all["tasks"].as_array().unwrap().iter().map(|card| card["updatedAtMicros"].as_i64().unwrap()).max().unwrap();
+    let ids = |all: &Value| all["tasks"].as_array().unwrap().iter().map(|card| card["taskId"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let w = world().await;
+    let hana = w.person(w.hana);
+    let dig = card(&w, &hana, "Dig", json!({})).await;
+    let plant = card(&w, &hana, "Plant", json!({"waitsOnTaskIds": [dig], "humanEstimateMinutes": 30})).await;
+    let first = list(&w, &hana, None).await;
+    assert!(first.get("onlyChanged").is_none(), "without the question everybody gets all of them, as ever");
+
+    let nothing = list(&w, &hana, Some(newest(&first))).await;
+    let times = |all: &Value| all["tasks"].as_array().unwrap().iter().map(|card| card["updatedAtMicros"].as_i64().unwrap() % 1_000_000_000).sum::<i64>();
+    assert_eq!(nothing, json!({"onlyChanged": true, "tasks": [], "revisions": 2, "times": times(&first)}));
+
+    assert_eq!(change(&w, &hana, &dig, json!({"status": "done"})).await.0, 200);
+    let weed = card(&w, &hana, "Weed", json!({})).await;
+    let since = list(&w, &hana, Some(newest(&first))).await;
+    assert_eq!((ids(&since), &since["revisions"]), (vec![dig.clone(), weed], &json!(4)));
+    // The same card, to the letter, as in the whole list.
+    let whole = list(&w, &hana, None).await;
+    assert_eq!(since["tasks"][0], whole["tasks"][0]);
+    assert_eq!(since["times"], times(&whole));
+
+    // An AI gets no estimate this way either, and a stranger nothing at all.
+    let bot = w.bot("ai", &[&w.project]).await;
+    let all = list(&w, &bot.key, Some(0)).await;
+    assert_eq!((ids(&all).len(), ids(&all).contains(&plant)), (3, true));
+    assert!(!all.to_string().contains("humanEstimateMinutes"), "{all}");
+    let outside = w.bot("elsewhere", &[]).await;
+    let (status, _) = w.call(Method::GET, &format!("/projects/{}/tasks?changedSince=0", w.project), &outside.key, Value::Null).await;
+    assert_ne!(status, 200);
+}
+
+#[tokio::test]
 async fn an_ai_suggests_and_only_a_person_agrees() {
     let w = world().await;
     let bot = w.bot("ai", &[&w.project]).await;

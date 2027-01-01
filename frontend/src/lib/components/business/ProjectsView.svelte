@@ -15,6 +15,7 @@
 	import { deleteProjectWords } from '$lib/business/plannerProjects';
 	import { onMount } from 'svelte';
 	import { confirmAction } from '$lib/confirm';
+	import { plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
 	import { projectThing } from '$lib/business/plannerThings';
 	import ProjectDetail from './ProjectDetail.svelte';
 	import ProjectInventory from './ProjectInventory.svelte';
@@ -76,6 +77,11 @@
 		}
 		const project = savedProjectId ? $projects.find((p) => p.id === savedProjectId) : undefined;
 		if (project) selectedProject = project;
+		return plannerOpenRequest.subscribe((request) => {
+			const asked = request && takePlannerOpenRequest('project');
+			const found = asked && $projects.find((p) => p.id === asked.id);
+			if (found) selectedProject = found;
+		});
 	});
 
 	$: if (selectedProject) {

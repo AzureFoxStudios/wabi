@@ -85,6 +85,7 @@ export function projectThing(project: Project, { open, edit, addSub, remove }: {
 		title: project.name,
 		actions: () => ({
 			open,
+			newTab: ownTab('project', project.id),
 			edit,
 			own: addSub ? [{ id: 'sub', label: get(_)('project_detail.add_subproject'), icon: 'plus', onSelect: addSub }] : [],
 			remove: remove ? { label: get(_)('project_detail.delete_project'), asks: 'itself', run: remove } : undefined

@@ -9,7 +9,7 @@
 import { writable, get } from 'svelte/store';
 
 /** What is kept only in this browser and for this account (ownThings.ts). */
-export type OwnKind = 'note' | 'task' | 'event' | 'day';
+export type OwnKind = 'note' | 'task' | 'event' | 'day' | 'project' | 'journal';
 
 export type NavRef =
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }

@@ -2,6 +2,7 @@
  * The workroom of a project: who says they are at work, who offers a card, and what nobody knows.
  * What somebody said stays apart from what is guessed; this file guesses nothing.
  */
+import { fetchCards } from './projectCardApi';
 import { idOf, sameWords, sendChange, sendNew, TakenBack } from './projectRefusal';
 import { ask, myId, type CardLine, type HandoverState } from './projectWorkflow';
 
@@ -30,8 +31,8 @@ export interface Workroom {
 }
 
 export const fetchWorkroom = (channelId: string) => ask<Workroom>(channelId, 'workroom');
-export const fetchOpenCards = async (channelId: string) =>
-	(await ask<{ tasks: (CardLine & { isArchived?: boolean })[] }>(channelId, 'tasks')).tasks.filter((card) => !card.isArchived && !['done', 'scrapped', 'archived'].includes(card.status));
+export const fetchOpenCards = async (channelId: string): Promise<CardLine[]> =>
+	(await fetchCards(channelId)).filter((card) => !card.isArchived && !['done', 'scrapped', 'archived'].includes(card.status));
 export const checkIn = (channelId: string, said: { state: Doing; taskId?: string; note: string }) => ask<CheckIn>(channelId, 'workroom/me', said);
 export const checkOut = (channelId: string) => ask<unknown>(channelId, 'workroom/me', undefined, 'DELETE');
 export const offerNow = async (channelId: string, id: string) => {

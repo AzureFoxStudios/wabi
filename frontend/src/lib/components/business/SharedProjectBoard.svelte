@@ -7,6 +7,8 @@
 	import { showToast } from '$lib/toast';
 	import { ArrivedBefore, whyNot, WorkflowError } from '$lib/business/projectRefusal';
 	import { changeCard, createCard } from '$lib/business/projectCardApi';
+	import { forgetCards, readCards } from '$lib/business/cardReads';
+	import { withNewVersions } from '$lib/business/cardHistory';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
 	import type { Todo, TodoStatus } from '$lib/business/types';
@@ -147,8 +149,8 @@
 			if (currentVisit(owner)) members = Array.isArray(data.members) ? data.members : [];
 		} catch { /* Board access errors are reported by load(). */ }
 	}
-	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. */
-	async function load(quiet = false): Promise<void> {
+	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. `anew`: nothing that is here already counts. */
+	async function load({ quiet = false, anew = false } = {}): Promise<void> {
 		const origin = getServerUrl();
 		const user = getStoredDbUserId(origin);
 		if (server !== origin || user !== currentUserId) {
@@ -161,14 +163,14 @@
 		const owner = tracker;
 		const epoch = ++requestEpoch;
 		let refused = false;
+		if (anew) forgetCards(origin, user, channelId);
 		try {
-			const response = await fetchChannel(channelId, path(), { headers: headers() });
+			const { response, cards } = await readCards<ProjectCard>(origin, user, channelId, (query) => fetchChannel(channelId, `${path()}${query}`, { headers: headers() }));
 			refused = response.status === 401 || response.status === 403 || response.status === 404;
 			if (!response.ok) throw new Error(response.status === 403 ? $_('project_schedule.access_removed') : $_('spb.load_failed_status', { values: { status: response.status } }));
-			const data = await response.json();
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
-			if (!Array.isArray(data.tasks)) throw new Error($_('spb.load_failed'));
-			tasks = data.tasks;
+			if (!cards) throw new Error($_('spb.load_failed'));
+			tasks = cards;
 			shown = true;
 			const update = owner?.observe(tasks);
 			if (update) {
@@ -177,7 +179,7 @@
 				const arrivals = new Set(update.added);
 				if (tasks.some(task => arrivals.has(task.taskId) && !members.some(member => member.id === task.createdByUserId))) void loadMembers();
 			}
-			if (overviewVisible || showBurn) void loadHistory();
+			if (overviewVisible || showBurn) followHistory(anew);
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
@@ -198,7 +200,7 @@
 		void load();
 		ensurePlannerDirectory(); // the people's own colours and pictures
 		// Not while a card is open or being saved: the look waits until that is done.
-		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving || modalOpen, look: () => load(true) });
+		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => saving || modalOpen, look: () => load({ quiet: true }) });
 		const stopAuth = onAuthSessionCleared((origin) => {
 			if (origin !== server) return;
 			resetVisit();
@@ -214,24 +216,30 @@
 		if (ref?.kind === 'project_card' && !handleCardClick({ id: ref.taskId })) toast($_('messages.jump.card_gone'));
 	}
 
-	// The history loads when the overview or the burndown comes up, however that happens, and then
-	// with every look at the board.
+	// The history loads when the overview or the burndown comes up, however that happens. After that
+	// the cards that changed bring it on, and it is read again only when a version in between is missing.
 	let historyOnScreen = false;
+	let historyTurn = 0;
 	$: historyComesUp(overviewVisible || showBurn);
 	function historyComesUp(wanted: boolean): void {
-		if (wanted && !historyOnScreen && shown) void loadHistory();
+		if (wanted && !historyOnScreen && shown) followHistory();
 		historyOnScreen = wanted;
 	}
+	function followHistory(anew = false): void {
+		const now = anew || historyError ? null : withNewVersions<BurnRevision>(history, tasks);
+		if (now) history = now; else void loadHistory();
+	}
 	async function loadHistory(): Promise<void> {
-		const owner = tracker;
+		const owner = tracker, turn = ++historyTurn;
 		try {
 			const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/history`, { headers: headers() });
 			if (!response.ok) throw new Error($_('spb.history_failed'));
-			const data = await response.json();
-			if (!currentVisit(owner)) return;
-			history = data.history ?? []; historyError = '';
+			const read: BurnRevision[] = (await response.json()).history ?? [];
+			if (!currentVisit(owner) || turn !== historyTurn) return;
+			// A card can have changed while this was on its way.
+			history = withNewVersions(read, tasks) ?? read; historyError = '';
 		} catch (cause) {
-			if (!currentVisit(owner)) return;
+			if (!currentVisit(owner) || turn !== historyTurn) return;
 			history = []; historyError = cause instanceof Error ? cause.message : $_('spb.history_failed');
 		}
 	}
@@ -330,7 +338,7 @@
             if (!response.ok) throw new Error(response.status===409?$_('spb.claim_conflict'):$_('spb.claim_failed'));
             error=''; await load();
         } catch (cause) {
-            await load();
+            await load({ anew: true });
             // The answer may be all that got lost: then the card is already theirs.
             const now = tasks.find(item => item.taskId === task.taskId);
             if (now?.assigneeUserId !== currentUserId || now?.status !== 'in_progress') error=cause instanceof Error?cause.message:$_('spb.claim_failed');
@@ -398,7 +406,7 @@
 		<div class="board-tools__end">
 			{#if scrappedCount || showScrapped}<Tooltip text={$_('project_schedule.set_aside')} placement="bottom"><button type="button" class="w-btn w-btn--quiet w-btn--sm board-key" aria-pressed={showScrapped} onclick={() => showScrapped = !showScrapped}><Icon name="inbox" size={16} /><span class="fold">{$_('project_schedule.set_aside')}</span> <span class="w-count">{scrappedCount}</span></button></Tooltip>{/if}
 			<Tooltip text={$_('spb.burn_title')} placement="bottom"><button type="button" class="w-ibtn" aria-pressed={showBurn} aria-label={$_('spb.burn_title')} onclick={toggleBurndown}><Icon name="chart" /></button></Tooltip>
-			<Tooltip text={$_('spb.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('spb.refresh')} disabled={loading} onclick={() => void load()}><Icon name="refresh" /></button></Tooltip>
+			<Tooltip text={$_('spb.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('spb.refresh')} disabled={loading} onclick={() => void load({ anew: true })}><Icon name="refresh" /></button></Tooltip>
 			<button type="button" class="w-btn w-btn--primary board-new" onclick={() => openAddModal('todo')}><Icon name="plus" size={16} /><span>{$_('spb.new_card')}</span></button>
 		</div>
 	</div>

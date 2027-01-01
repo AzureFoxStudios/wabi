@@ -1,11 +1,11 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 
 const there: Record<string, unknown> = {}, USED = 'used';
-mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token', getStoredDbUserId: () => 7 }));
+mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token', getStoredDbUserId: () => 7, onAuthSessionCleared: () => () => {} }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://home.example' }));
 mock.module('$lib/api/channelAccess', () => ({
 	fetchChannel: async (_channel: string, url: string, { method = 'GET' } = {}) => {
-		const path = url.split('/room/')[1], answer = there[method === 'GET' ? path : `${method} ${path}`];
+		const path = url.split('/room/')[1].split('?')[0], answer = there[method === 'GET' ? path : `${method} ${path}`];
 		if (answer === USED) return Response.json({ error: 'This operationId was used for something else' }, { status: 409 });
 		return answer ? Response.json(answer) : new Response('{}', { status: 503 });
 	}
