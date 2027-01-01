@@ -1,4 +1,4 @@
-import { addMessages } from '$lib/i18n';
+import { addMessages } from 'svelte-i18n';
 import type { MessageTree } from '$lib/i18n/packs';
 import english from '$lib/i18n/opening/en';
 

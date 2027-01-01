@@ -1,6 +1,8 @@
 // A community with an address of its own (WABI_COMMUNITY_PATH=test), with the production build that the server
 // itself serves:
 // - "/" is the opening page and names no server; "/test" is the community, with its name on the tab;
+// - what it tells below the way in: down to "a place of your own" and back up without leaving "/", every picture
+//   is there, it holds still when told to, speaks another language, and a look tried on stays on this page;
 // - an address, a wrong address, this very address and the last word of a place here;
 // - somebody who was there before finds the place in the list, and one press leads back in;
 // - an old link to a message and an invitation from before still open the community, which then shows its address;
@@ -43,6 +45,7 @@ const picture = async (page, name) => { if (pictures) await page.screenshot({ pa
 const heading = (page) => page.getByRole('heading', { name: 'Where to?', exact: true });
 const signIn = (page) => page.locator('.login-auth-panel input[autocomplete="username"]');
 const atPlace = (page) => page.waitForURL((url) => url.pathname === '/test');
+const inWindow = (page, selector) => waitForState(page, (at) => { const { top, bottom } = document.querySelector(at).getBoundingClientRect(); return top >= -1 && bottom <= innerHeight + 1; }, selector);
 const type = async (page, words) => { await page.getByLabel('Address or invitation link').fill(words); await page.getByRole('button', { name: 'Go', exact: true }).click(); };
 
 try {
@@ -69,6 +72,42 @@ try {
 		}
 		assert.ok((await page.locator('.public-header').boundingBox()).height < 80, 'one line at the top');
 		await picture(page, `opening-${viewport === PHONE ? 'phone' : 'wide'}`);
+		// With a word behind the "/" it would be an old link into the community, and loading it again would open that.
+		await page.getByRole('button', { name: 'No address? Make a place of your own', exact: true }).click();
+		await inWindow(page, '#own');
+		await page.getByRole('button', { name: 'Up to the field', exact: true }).click();
+		await inWindow(page, '#address');
+		assert.equal(await page.evaluate(() => document.activeElement.id), 'address');
+		assert.equal(page.url(), `${origin}/`);
+		for (const drawing of await page.locator('.public-page img').all()) {
+			await drawing.scrollIntoViewIfNeeded();
+			await drawing.evaluate((node) => node.decode());
+		}
+		await context.close();
+	}
+	{
+		const { context, page } = await device();
+		await page.goto(origin);
+		await heading(page).waitFor();
+		const ground = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--w-bg').trim());
+		const before = await ground();
+		await page.getByRole('button', { name: 'Riso Zine', exact: true }).click();
+		assert.notEqual(await ground(), before, 'the whole page tries the look on');
+		// What follows the reader down the page isn't moving by itself.
+		const moving = () => page.evaluate(() => document.getAnimations().filter((one) => one.playState === 'running' && one.timeline === document.timeline).map((one) => one.animationName ?? one.transitionProperty));
+		assert.notDeepEqual(await moving(), []);
+		await page.getByRole('button', { name: 'Stop everything moving', exact: true }).click();
+		await page.getByRole('button', { name: 'Let it move', exact: true }).waitFor();
+		await waitForState(page, () => !document.getAnimations().some((one) => one.playState === 'running' && one.timeline === document.timeline));
+		const language = page.locator('.public-header select');
+		await language.selectOption('es');
+		await page.getByRole('heading', { name: 'Un sitio propio', exact: true }).waitFor();
+		await language.selectOption('en');
+		await page.getByRole('heading', { name: 'A place of your own', exact: true }).waitFor();
+		await type(page, 'test');
+		await atPlace(page);
+		await signIn(page).waitFor();
+		assert.equal(await ground(), before, 'the community keeps its look');
 		await context.close();
 	}
 	{

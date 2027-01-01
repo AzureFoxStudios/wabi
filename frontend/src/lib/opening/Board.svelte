@@ -16,8 +16,9 @@
 		busy?: boolean;
 		ring?: boolean;
 	}
-	const COLUMNS: { name: string; ink: string; count: number; cards: Card[] }[] = [
-		{ name: 'opening_story.todo', ink: '--w-info', count: 7, cards: [
+	/** In a column that `waits`, a card offers to start with it. */
+	const COLUMNS: { name: string; ink: string; count: number; waits?: boolean; cards: Card[] }[] = [
+		{ name: 'opening_story.todo', ink: '--w-info', count: 7, waits: true, cards: [
 			{ says: 'opening_story.card_fishing', who: 'theo', when: 'opening_story.tomorrow', hurry: 'high' },
 			{ says: 'opening_story.card_seagull', who: 'theo', when: 'opening_story.monday', ring: true },
 			{ says: 'opening_story.card_playtest', who: 'nora', hurry: 'high' }
@@ -37,7 +38,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (on a narrow screen it scrolls sideways, also with the keyboard) -->
 <div class="board" role="region" tabindex="0" aria-label={$_('opening_story.board_name')}>
-	{#each COLUMNS as { name, ink, count, cards } (name)}
+	{#each COLUMNS as { name, ink, count, waits, cards } (name)}
 		<div class="column" style:--ink="var({ink})">
 			<p class="name"><i></i>{$_(name)}<small>{count}</small></p>
 			<ul>
@@ -51,7 +52,7 @@
 								{#if steps}<span><em style:--part={steps[0] / steps[1]}></em>{steps[0]}/{steps[1]}</span>{/if}
 							</p>
 						{/if}
-						<p class="whose"><Face {who} size={20} /><span>{busy ? $_('opening_story.working', { values: { name: CREW[who].name } }) : CREW[who].name}</span>{#if count === 7 && ink === '--w-info'}<small aria-hidden="true">{$_('opening_story.start_working')}</small>{/if}</p>
+						<p class="whose"><Face {who} size={20} /><span>{busy ? $_('opening_story.working', { values: { name: CREW[who].name } }) : CREW[who].name}</span>{#if waits}<small aria-hidden="true">{$_('opening_story.start_working')}</small>{/if}</p>
 						{#if ring}<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M7 30C0 14 20 2 55 2c31 0 43 8 43 19C98 34 72 39 42 38 15 37 1 30 3 18 5 8 32 2 66 5" /></svg>{/if}
 					</li>
 				{/each}
