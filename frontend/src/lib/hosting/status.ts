@@ -18,6 +18,8 @@ export interface HostStatus {
 	communityName: string | null;
 	hasCommunity: boolean;
 	serverId: string | null;
+	/** Since the data moved into the database perhaps something is missing: what the server says about it. */
+	olderFiles?: string | null;
 }
 
 export interface HostAccount {

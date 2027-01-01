@@ -1,5 +1,7 @@
 # Tauri build readiness
 
+> **History**, from before the desktop app was built by GitHub. Today: [BUILD-NATIVE.md](../deployment/BUILD-NATIVE.md).
+
 Updated 2026-09-06. This supersedes the older environment-specific packaging
 report. See [audio-flow integrity](../plans/2026-09-06-audio-flow-integrity.md)
 for the audio changes and exact verification limits.

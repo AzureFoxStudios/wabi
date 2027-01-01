@@ -402,6 +402,12 @@ fn version_key(channel_id: &str, created_at_micros: i64, commit_seq: u64, messag
     key
 }
 
+/// The number of the change that wrote a `message_versions` row.
+fn change_in(version_key: &[u8], channel_id: &str) -> Option<u64> {
+    let at = 8 + channel_id.len() + 8;
+    version_key.get(at..at + 8).map(|bytes| u64::from_be_bytes(bytes.try_into().expect("eight bytes")))
+}
+
 /// Store an edited or deleted message in place of everything stored for it, so
 /// the text that was edited out or deleted is not kept. A deleted message is
 /// stored without its content, also when an older build's event still has it.
@@ -723,7 +729,8 @@ impl MessagesProjection {
         Ok(used)
     }
 
-    fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// The message that a `message_created` event stores.
+    pub(crate) fn created(event: &DurableEvent) -> Result<MessageRecord> {
         let mut record: MessageRecord = decode_record(&event.payload)?;
         // Prefer the id stamped by the writer (UUID). Only fall back to
         // commit_seq when older producers left message_id empty.
@@ -732,7 +739,11 @@ impl MessagesProjection {
         if record.message_id.trim().is_empty() {
             record.message_id = format!("msg_{:x}", event.commit_seq);
         }
-        store_version(state, &record, event.commit_seq)
+        Ok(record)
+    }
+
+    fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        store_version(state, &Self::created(event)?, event.commit_seq)
     }
 
     fn apply_edited(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
@@ -775,6 +786,59 @@ impl MessagesProjection {
             record.is_deleted = true;
             record.edited_at_micros = Some(clear.cleared_at_micros);
             replace_versions(state, record, event.commit_seq)?;
+        }
+        Ok(())
+    }
+}
+
+/// For the move out of the files of an older version (`import`).
+impl MessagesProjection {
+    /// The last change that a message has. `None` when it is not there, or when its two rows
+    /// do not say the same: that is what a file looks like that was copied while it changed.
+    pub(crate) fn last_change(state: &ProjectionState, channel_id: &str, message_id: &str) -> Result<Option<u64>> {
+        state.read(|conn| {
+            let versions = rows::versions_as_stored(conn, &encode_key(channel_id, message_id), channel_id, message_id)?;
+            Ok(versions.iter().filter_map(|key| change_in(key, channel_id)).max())
+        })
+    }
+
+    /// The first of the changes that deleted everything in a channel which left a message
+    /// there: one that is older, and not deleted. `changes` are in order.
+    pub(crate) fn not_cleared(state: &ProjectionState, channel_id: &str, changes: &[u64]) -> Result<Option<u64>> {
+        let (prefix, mut found) = (channel_prefix(channel_id), None::<u64>);
+        state.read(|conn| {
+            let upper = prefix_successor(&prefix);
+            rows::scan(conn, Table::MessageVersions, &prefix, Some(&upper), false, |key, value| {
+                let last = change_in(key, channel_id).unwrap_or(u64::MAX);
+                let next = changes.get(changes.partition_point(|change| *change <= last)).copied();
+                if let Some(next) = next.filter(|next| found.is_none_or(|found| *next < found)) {
+                    if readable("message_versions", key, decode_record(value)).is_some_and(|record| !record.is_deleted) {
+                        found = Some(next);
+                    }
+                }
+                Ok(true)
+            })
+        })?;
+        Ok(found)
+    }
+
+    /// Versions before 28 December 2026 kept every version of a message, and what a deleted
+    /// one had said. Leave of each message what [`replace_versions`] leaves.
+    pub(crate) fn erase_what_was_replaced(state: &ProjectionState) -> Result<()> {
+        let mut messages = state.read(rows::messages_with_versions)?;
+        state.read(|conn| {
+            rows::scan(conn, Table::Messages, &[], None, false, |key, value| {
+                if let Some(record) = readable("messages", key, decode_record(value)).filter(|record| record.is_deleted) {
+                    messages.insert((record.channel_id, record.message_id));
+                }
+                Ok(true)
+            })
+        })?;
+        for (channel_id, message_id) in messages {
+            let seq = Self::last_change(state, &channel_id, &message_id)?;
+            if let (Some(seq), Some(record)) = (seq, Self::get_message(state, &channel_id, &message_id)?) {
+                replace_versions(state, record, seq)?;
+            }
         }
         Ok(())
     }

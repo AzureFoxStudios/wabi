@@ -380,3 +380,66 @@ async fn a_restore_sign_out_marker_is_applied_once_and_never_skipped() {
     assert!(format!("{refused:#}").contains(RESTORE_SIGN_OUT_MARKER), "{refused:#}");
     assert!(marker.is_dir());
 }
+
+/// Gives the last change in a file of the older version's index another time.
+fn last_change_at(index: &Path, seconds: i64) {
+    let crc32c = |bytes: &[u8]| {
+        let bit = |crc: u32, _| (crc >> 1) ^ (0x82f6_3b78 * (crc & 1));
+        !bytes.iter().fold(!0, |crc, byte| (0..8).fold(crc ^ u32::from(*byte), bit))
+    };
+    let mut bytes = std::fs::read(index).unwrap();
+    // A head of 16 bytes, then for each change its length, the change and its checksum. The
+    // time comes after the number.
+    let (mut at, mut last) = (16, 0..0);
+    while at < bytes.len() {
+        let length = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        last = at + 4..at + 4 + length;
+        at = last.end + 4;
+    }
+    assert_eq!(bytes[last.end..], crc32c(&bytes[last.clone()]).to_le_bytes());
+    bytes[last.start + 8..last.start + 16].copy_from_slice(&(seconds * 1_000_000).to_le_bytes());
+    let checksum = crc32c(&bytes[last.clone()]).to_le_bytes();
+    bytes[last.end..].copy_from_slice(&checksum);
+    std::fs::write(index, bytes).unwrap();
+}
+
+/// When changes were lost while the data of an older version came over, one of them can have
+/// been a new password: everybody signs in again, once. Also whoever signed in later than it
+/// is now by the clock of this computer, which can be behind.
+#[tokio::test]
+async fn a_move_with_losses_signs_everybody_out_once() {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let (path, target) = { let entry = entry.unwrap(); (entry.path(), to.join(entry.file_name())) };
+            if path.is_dir() { copy(&path, &target) } else { std::fs::copy(&path, &target).map(drop).unwrap() }
+        }
+    }
+    const ACCEPT: &str = wabidb::engine::ACCEPT_MISSING_CHANGES;
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("wabidb");
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../wabidb/tests/fixtures/before_sqlite/cut_off"), &database);
+    std::fs::write(database.join("root_key"), format!("{}\n", hex::encode([0x42; 32]))).unwrap();
+    // The log is not whole, and the saved tables that had the missing part are gone.
+    std::fs::remove_dir_all(database.join("projections")).unwrap();
+    std::fs::remove_file(database.join("global/commit-index/00000001.widx")).unwrap();
+    let later = chrono::Utc::now().timestamp() + 3600;
+    last_change_at(&database.join("global/commit-index/00000003.widx"), later);
+
+    let refused = writer_drain::app_state(&config(directory.path())).await.err().unwrap();
+    assert!(format!("{refused:#}").contains(ACCEPT), "{refused:#}");
+    drop(writer_drain::wait_for_stopped_engine(&database).await);
+
+    std::env::set_var(ACCEPT, "yes");
+    let state = writer_drain::app_state(&config(directory.path())).await;
+    std::env::remove_var(ACCEPT);
+    let state = state.unwrap();
+    assert!(state.is_token_revoked("from before", 8, later - 1).await);
+    assert!(!directory.path().join(wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER).exists());
+    let epoch = state.revocations.read().await.epoch;
+    drop(state);
+    drop(writer_drain::wait_for_stopped_engine(&database).await);
+
+    let state = writer_drain::app_state(&config(directory.path())).await.unwrap();
+    assert_eq!(state.revocations.read().await.epoch, epoch, "once is enough");
+}

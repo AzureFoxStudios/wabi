@@ -17,7 +17,7 @@ import { differences, grouped, named } from './compare.mjs';
 import { Person, pause } from './client.mjs';
 import { notAsPutIn } from './expect.mjs';
 import { fill, moveTo } from './fill.mjs';
-import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
+import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, touched, twoPrograms, workFolder } from './server.mjs';
 import { SPOILERS } from './spoil.mjs';
 import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
@@ -333,8 +333,8 @@ done
 					const tried = await copyHome(left, join(root, `halfway-${which}`)), files = await fingerprints(`${tried}/data`);
 					const server = await open(program, tried);
 					if (server.refusal) {
-						const touched = Object.entries(await fingerprints(`${tried}/data`)).filter(([name, print]) => files[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
-						expect(`${what}: the ${which} version refuses and changes nothing`, !touched.length, touched.join());
+						const changed = await touched(`${tried}/data`, files);
+						expect(`${what}: the ${which} version refuses and changes nothing`, !changed.length, changed.join());
 						seen.push(`${which} refuses`);
 					} else {
 						const { setupRequired } = await (await fetch(`${server.origin}/api/setup/status`)).json();
@@ -387,8 +387,8 @@ done
 		const asItIs = await open(older, home);
 		expect(`back ${title}: the old version does not start on the one file`, Boolean(asItIs.refusal), 'it starts');
 		if (asItIs.origin) await stop(asItIs);
-		const touched = Object.entries(await fingerprints(`${home}/data`)).filter(([name, print]) => files[name] !== print && name !== 'wabidb/.lock').map(([name]) => name);
-		expect(`back ${title}: and changes nothing`, !touched.length, touched.join());
+		const changed = await touched(`${home}/data`, files);
+		expect(`back ${title}: and changes nothing`, !changed.length, changed.join());
 		report.back[title] = { asItIs: asItIs.refusal?.slice(-400) };
 		console.log(`    on the one file the old version says: ${short(asItIs.refusal)}`);
 
@@ -520,48 +520,68 @@ if (wanted.includes('damaged')) {
 
 // ---------------------------------------------------------------- a copy without a part of the index
 if (wanted.includes('index')) {
-	const home = await copyHome(base('plain'), join(root, 'index')), engine = `${home}/data/wabidb`, texts = [];
-	const files = async () => (await readdir(`${engine}/global/commit-index`)).sort();
+	const home = await copyHome(base('plain'), join(root, 'index')), index = folder => `${folder}/data/wabidb/global/commit-index`;
+	const files = async () => (await readdir(index(home))).sort();
 	const owner = server => moveTo(plain, server).people.owner;
-	const room = plain.rooms.lobby;
-	const before = await files();
-	for (const turn of ['the first', 'the second', 'the third']) {
-		const server = await start(older, home), person = owner(server), text = `${turn} message around the hole`;
-		await person.connect(); await person.enter(room); await person.say(room, text); person.disconnect();
+	const room = plain.rooms.lobby, texts = ['the first', 'the second', 'the third', 'the last'].map(turn => `${turn} message around the hole`);
+	const write = async (folder, ...said) => {
+		const server = await start(older, folder), person = owner(server);
+		await person.connect(); await person.enter(room);
+		for (const text of said) await person.say(room, text);
+		person.disconnect();
 		await stop(server);
-		texts.push(text);
-	}
+	};
+	/** Which of the messages are there, and what the server says at its start about the older files. */
+	const look_ = async (server, person) => {
+		await person.connect();
+		const messages = (await person.enter(room)).map(({ text }) => text);
+		person.disconnect();
+		let told = '';
+		for (let tries = 0; !told && tries < 50; tries++) {
+			told = server.output().split('\n').find(line => line.includes('stay until you delete them')) ?? '';
+			if (!told) await pause(100);
+		}
+		return { there: texts.map(text => messages.includes(text)).join(), told };
+	};
+	const newest = await copyHome(home, join(root, 'index-newest'));
+	const before = await files();
+	for (const text of texts.slice(0, 3)) await write(home, text);
 	const hole = (await files()).filter(name => !before.includes(name))[1];
 	assert.ok(hole, 'every start of the old version begins a file of the index');
-	await rm(`${engine}/global/commit-index/${hole}`);
+	const lost = await readFile(`${index(home)}/${hole}`);
+	await rm(`${index(home)}/${hole}`);
 	// As in a copy of a running server: the log alone.
-	await rm(`${engine}/projections`, { recursive: true });
+	await rm(`${home}/data/wabidb/projections`, { recursive: true });
 
-	// Who has such a folder may have started the old version on it already. It reads the index up
-	// to the hole, says nothing, and the message behind it is not in the tables it saves.
+	// Who has such a folder may have gone on with the old version already. It reads the index up
+	// to the hole and says nothing. Then it saves its tables with the number of its next change,
+	// as if they had everything before it.
 	const used = await copyHome(home, join(root, 'index-used'));
-	await stop(await start(older, used));
-	for (const [folder, what] of [[home, `without ${hole}`], [used, 'and after the old version was started on it']]) {
+	await write(used, texts[3]);
+	// And somebody can have found the file again after that.
+	const whole = await copyHome(used, join(root, 'index-whole'));
+	await writeFile(`${index(whole)}/${hole}`, lost);
+
+	for (const [folder, what, left] of [[home, `without ${hole}`, 'true,false,true,false'], [used, 'and after the old version went on with it', 'true,false,true,true']]) {
 		const complete = await fingerprints(`${folder}/data`), first = await open(newer, folder);
 		expect(`${what} the new version does not start`, Boolean(first.refusal), 'it starts');
 		const helps = ['Put the complete folder back from a backup, or from the original. Do not go back to the older version', 'start once with WABIDB_ACCEPT_MISSING_CHANGES=yes'];
 		expect(`${what} it names the file and says what helps`, [hole, ...helps].every(part => first.refusal?.includes(part)), first.refusal);
-		const touched = Object.entries(await fingerprints(`${folder}/data`)).filter(([name, print]) => complete[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
-		expect(`${what} it changes nothing`, !touched.length, touched.join());
+		const changed = await touched(`${folder}/data`, complete);
+		expect(`${what} it changes nothing`, !changed.length, changed.join());
 		console.log(`    ${what} the new version says: ${short(first.refusal)}`);
 
-		// There is no complete copy anywhere, so the last thing it says is done, once.
+		// There is no complete copy anywhere, so the last thing it says is done, once. One of the
+		// missing changes can have been a new password, so everybody signs in again, once.
+		let signIn;
 		for (const env of [{ WABIDB_ACCEPT_MISSING_CHANGES: 'yes' }, {}]) {
 			const server = await start(newer, folder, { env }), person = owner(server);
-			await person.connect();
-			const there = (await person.enter(room)).map(({ text }) => text);
-			person.disconnect();
-			expect(`${what} only the missing message is missing`, there.includes(texts[0]) && !there.includes(texts[1]) && there.includes(texts[2]), texts.map(text => there.includes(text)).join());
-			let told;
-			for (let tries = 0; !told && tries < 50; tries++) {
-				told = server.output().split('\n').find(line => line.includes('stay until you delete them')) ?? '';
-				if (!told) await pause(100);
-			}
+			if (signIn) person.token = signIn;
+			const { status } = await person.call('/api/user/me');
+			expect(`${what} everybody signs in again, once`, status === (signIn ? 200 : 401), `start ${signIn ? 2 : 1} answers ${status}`);
+			if (!signIn) signIn = (await person.signIn()).token;
+			const { there, told } = await look_(server, person);
+			expect(`${what} only the missing message is missing`, there === left, there);
 			expect(`${what} it says so at every start`, told.includes(hole), told || 'nothing');
 			await stop(server);
 		}
@@ -569,6 +589,39 @@ if (wanted.includes('index')) {
 		expect(`${what} the older files say it too`, note.includes('Wabi does not delete them'), 'they do not');
 		await throwAway(folder);
 	}
+	const again = 'with the file put back after the old version went on';
+	for (let turn = 1; turn <= 2; turn++) {
+		const server = await start(newer, whole), { there, told } = await look_(server, owner(server));
+		expect(`${again} everything is there`, there === 'true,true,true,true', there);
+		expect(`${again} it says that the saved tables were wrong`, told.includes('is not in the saved tables (projections), although they say so'), told || 'nothing');
+		if (turn === 1) console.log(`    ${again} the new version says: ${short(told)}`);
+		await stop(server);
+	}
+	await throwAway(whole);
+
+	// The newest file is lost, with more in it than a power cut can hide. The old version gives
+	// its number to the next one, so nothing is missing in the names.
+	const without = 'without the newest file, after the old version went on';
+	await write(newest, ...Array.from({ length: 40 }, (_, turn) => `message ${turn} of a lost evening`));
+	const evening = (await readdir(index(newest))).sort().at(-1);
+	await rm(`${index(newest)}/${evening}`);
+	await rm(`${newest}/data/wabidb/projections`, { recursive: true });
+	await write(newest, texts[0]);
+	expect(`${without} no name is missing`, (await readdir(index(newest))).sort().at(-1) === evening, evening);
+	let signIn;
+	for (let turn = 1; turn <= 2; turn++) {
+		const server = await start(newer, newest), person = owner(server);
+		if (signIn) person.token = signIn;
+		const { status } = await person.call('/api/user/me');
+		expect(`${without} everybody signs in again, once`, status === (signIn ? 200 : 401), `start ${turn} answers ${status}`);
+		signIn ??= (await person.signIn()).token;
+		const { there, told } = await look_(server, person);
+		expect(`${without} everything else is there`, there === 'true,false,false,false', there);
+		expect(`${without} it names a change that is missing`, told.includes('but neither in its index nor in the saved tables'), told || 'nothing');
+		if (turn === 1) console.log(`    ${without} the new version says: ${short(told)}`);
+		await stop(server);
+	}
+	await throwAway(newest);
 }
 
 // ---------------------------------------------------------------- who owns the server

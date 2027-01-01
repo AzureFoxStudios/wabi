@@ -5,6 +5,7 @@ use super::schema::ReadSql;
 use super::sql_error;
 use crate::error::Result;
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 /// A table with columns of its own (`schema::TABLES`). It still has a byte key
@@ -202,6 +203,28 @@ pub(crate) fn delete_versions(sql: &Connection, channel_id: &str, message_id: &s
         "DELETE FROM message_versions WHERE channel_id = ?1 AND message_id = ?2",
         params![channel_id, message_id],
     )
+}
+
+/// The keys of those versions of a message that say the same as its own row.
+pub(crate) fn versions_as_stored(
+    sql: &Connection,
+    key: &[u8],
+    channel_id: &str,
+    message_id: &str,
+) -> Result<Vec<Vec<u8>>> {
+    sql.prepare_cached(
+        "SELECT version.key FROM messages AS message JOIN message_versions AS version ON version.record = message.record \
+         WHERE message.key = ?1 AND version.channel_id = ?2 AND version.message_id = ?3",
+    )
+    .and_then(|mut statement| statement.query_map(params![key, channel_id, message_id], |row| row.get(0))?.collect())
+    .map_err(sql_error)
+}
+
+/// The channel and the id of every message with more than one version.
+pub(crate) fn messages_with_versions(sql: &Connection) -> Result<BTreeSet<(String, String)>> {
+    sql.prepare("SELECT channel_id, message_id FROM message_versions GROUP BY channel_id, message_id HAVING count(*) > 1")
+        .and_then(|mut statement| statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect())
+        .map_err(sql_error)
 }
 
 /// Insert or replace a channel.
