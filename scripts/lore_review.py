@@ -46,7 +46,7 @@ def send(args, server):
             held_by = json.load(file)
         if held_by["branch"] == branch:
             if held_by["commit"] == commit:
-                # The same call again, because its answer got lost on the way.
+                # The same call again. Not after an answer that got lost: then there is no note, and the stop below says what to do.
                 print(f"revision {note}\n  on {branch} since the call before")
                 return
             raise Stop(1, f"{branch} holds {note[:9]} already; send each round under a name of its own, such as {args.name}-2")
@@ -83,7 +83,7 @@ def send(args, server):
     try:
         answer = json.loads(server.ask("/change-sets", body))
     except (OSError, ValueError, http.client.HTTPException) as error:
-        raise Stop(1, f"no answer from the server ({error}). If {branch} is in the project now, the change went in unheard: send it as {args.name}-2") from None
+        raise Stop(1, f"no answer from the server ({error}). If {branch} is in the project now, the change went in unheard: send it as {args.name}-2, and ask a person to reject {branch}") from None
     revision = answer["revision"]
     if answer.get("unchanged"):
         raise Stop(1, "this is on that branch already")
