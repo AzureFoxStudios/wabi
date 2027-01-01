@@ -10,7 +10,7 @@ use std::{sync::Arc, time::Duration};
 use futures::StreamExt;
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::meetings::{Coming, MeetingRecord, MeetingState},
+    projections::meetings::{Coming, Meeting, MeetingRecord, MeetingState},
 };
 
 use crate::{adapter::meetings::KNOCK_BEFORE_MILLIS, api::push, channel_access, state::AppState};
@@ -43,13 +43,13 @@ pub fn words(news: News, from: &str, starts_at_millis: i64, now: i64) -> String 
 }
 
 /// Whoever comes or may come.
-pub fn to_knock_for(meeting: &MeetingRecord) -> Vec<u64> {
+pub fn to_knock_for(meeting: &Meeting) -> Vec<u64> {
     meeting.answers.iter().filter(|answer| answer.coming != Coming::No).map(|answer| answer.user_id).collect()
 }
 
 /// Who hears what after somebody made, changed or cancelled a meeting. Not the one who did
 /// it. A meeting for the whole room calls nobody by name; it shows in the room.
-pub fn who_hears(before: Option<&MeetingRecord>, now: &MeetingRecord, by: u64) -> Vec<(News, Vec<u64>)> {
+pub fn who_hears(before: Option<&Meeting>, now: &Meeting, by: u64) -> Vec<(News, Vec<u64>)> {
     let Some(before) = before else {
         return vec![(News::Asked, now.asked_user_ids.iter().copied().filter(|id| *id != by).collect())];
     };
@@ -72,7 +72,7 @@ pub fn who_hears(before: Option<&MeetingRecord>, now: &MeetingRecord, by: u64) -
 }
 
 /// Without holding up whoever pressed the button.
-pub(crate) fn tell_what_changed(state: &Arc<AppState>, before: Option<&MeetingRecord>, now: &MeetingRecord, by: i64) {
+pub(crate) fn tell_what_changed(state: &Arc<AppState>, before: Option<&Meeting>, now: &Meeting, by: i64) {
     for (news, people) in who_hears(before, now, by as u64) {
         tell(state, news, now, people, by);
     }
@@ -128,7 +128,7 @@ pub fn spawn(state: Arc<AppState>) {
 }
 
 /// One round. Gives back those whose time has come, already noted as knocked for.
-pub async fn look(state: &AppState, now: i64) -> Vec<MeetingRecord> {
+pub async fn look(state: &AppState, now: i64) -> Vec<Meeting> {
     let due = |row: &&MeetingRecord| {
         row.state == MeetingState::On && row.knocked_for_millis != Some(row.starts_at_millis) && row.starts_at_millis - now <= KNOCK_BEFORE_MILLIS && !row.is_over(now)
     };
@@ -161,28 +161,30 @@ mod tests {
         assert_eq!(words(News::Moved, " ", start, 0), "Someone moved a meeting");
     }
 
-    fn meeting(starts_at_millis: i64, asked: &[u64], answers: &[(u64, Coming)]) -> MeetingRecord {
-        let answers = answers.iter().map(|(user_id, coming)| MeetingAnswer { user_id: *user_id, coming: *coming, late_minutes: 0, at_millis: 1 }).collect();
-        MeetingRecord {
+    fn meeting(starts_at_millis: i64, asked: &[u64], answers: &[(u64, Coming)]) -> Meeting {
+        let answers = answers.iter().map(|(user_id, coming)| MeetingAnswer { user_id: *user_id, coming: *coming, late_minutes: 0, at_millis: 1, for_move: 0 }).collect();
+        let record = MeetingRecord {
             meeting_id: "m".into(), channel_id: "room".into(), title: "Plan".into(), note: String::new(), state: MeetingState::On, starts_at_millis, length_minutes: 60,
-            voice_channel_id: None, asked_user_ids: asked.to_vec(), answers, moved_from_millis: None, knocked_for_millis: None, keep_millis: None, created_by_user_id: 1, updated_by_user_id: 1,
+            voice_channel_id: None, asked_user_ids: asked.to_vec(), moves: 0, moved_from_millis: None, knocked_for_millis: None, keep_millis: None, created_by_user_id: 1, updated_by_user_id: 1,
             created_at_micros: 0, updated_at_micros: 0, revision: 1,
-        }
+        };
+        Meeting { record, answers }
     }
 
     #[test]
     fn who_hears_that_it_was_made_moved_or_cancelled() {
-        let hear = |before: Option<&MeetingRecord>, now: &MeetingRecord, by| who_hears(before, now, by).into_iter().filter(|(_, people)| !people.is_empty()).collect::<Vec<_>>();
+        let with = |meeting: &Meeting, change: fn(&mut MeetingRecord)| { let mut meeting = meeting.clone(); change(&mut meeting.record); meeting };
+        let hear = |before: Option<&Meeting>, now: &Meeting, by| who_hears(before, now, by).into_iter().filter(|(_, people)| !people.is_empty()).collect::<Vec<_>>();
         let whole_room = meeting(100, &[], &[(1, Coming::Yes)]);
         assert_eq!(hear(None, &whole_room, 1), []);
         // 2 did not answer, 3 comes, 4 can't.
         let named = meeting(100, &[2, 3, 4], &[(1, Coming::Yes), (3, Coming::Yes), (4, Coming::No)]);
         assert_eq!(hear(None, &named, 1), [(News::Asked, vec![2, 3, 4])]);
         assert_eq!(hear(Some(&named), &named, 1), [], "another title is no news");
-        assert_eq!(hear(Some(&named), &MeetingRecord { asked_user_ids: vec![2, 3, 4, 5], ..named.clone() }, 1), [(News::Asked, vec![5])]);
+        assert_eq!(hear(Some(&named), &with(&named, |row| row.asked_user_ids.push(5)), 1), [(News::Asked, vec![5])]);
         // Moved by 3, a moderator, who also asks 5 and no longer asks 2.
         assert_eq!(hear(Some(&named), &meeting(200, &[3, 4, 5], &[]), 3), [(News::Asked, vec![5]), (News::Moved, vec![1, 4])]);
-        assert_eq!(hear(Some(&named), &MeetingRecord { state: MeetingState::Cancelled, ..named.clone() }, 1), [(News::Cancelled, vec![2, 3])]);
+        assert_eq!(hear(Some(&named), &with(&named, |row| row.state = MeetingState::Cancelled), 1), [(News::Cancelled, vec![2, 3])]);
         assert_eq!(to_knock_for(&named), [1, 3]);
     }
 }

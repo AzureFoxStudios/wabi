@@ -411,7 +411,7 @@ fn row_uses(
     // An album belongs to a room or to a private chat; both are named the same way.
     let album_there = |album: &albums::AlbumRecord| !album.is_deleted && there(&album.scope_id);
     let counts = match index {
-        upload_assets::INDEX | upload_revocations::INDEX | "audit_log" => false,
+        upload_assets::INDEX | upload_revocations::INDEX | meetings::ANSWER_INDEX | "audit_log" => false,
         "albums" => album_there(&albums::decode_record(value)?),
         "album_items" => {
             let item = album_items::decode_record(value)?;

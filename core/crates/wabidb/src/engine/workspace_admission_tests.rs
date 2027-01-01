@@ -6,7 +6,7 @@ use crate::{
 };
 use tokio::sync::oneshot;
 
-const INDEXES: [&str; 16] = [
+const INDEXES: [&str; 17] = [
     "wiki_pages",
     "wiki_revisions",
     "forum_posts",
@@ -21,6 +21,7 @@ const INDEXES: [&str; 16] = [
     "project_handovers",
     "project_rules",
     "meetings",
+    "meeting_answers",
     "project_runs",
     "project_workers",
 ];

@@ -139,6 +139,11 @@ async fn moving_asks_again_and_an_answer_for_the_old_time_does_not_count() {
     answer(&w, &milo, &moved, "yes", json!({})).await;
     let (_, row) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": now() - no_pressed})).await;
     assert_eq!(who_comes(&row)[1], (w.milo, "yes"));
+    // There and back again: nobody has said yes to that since.
+    let (_, away) = change(&w, &hana, &moved, json!({"startsAtMillis": later + HOUR})).await;
+    let (status, moved) = change(&w, &hana, &away, json!({"startsAtMillis": later})).await;
+    assert_eq!((status, who_comes(&moved)), (200, vec![(w.hana, "yes")]));
+    answer(&w, &milo, &moved, "yes", json!({})).await;
     // From the future, as if that device's clock ran backwards: it counts as pressed now.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let (_, row) = answer(&w, &milo, &moved, "no", json!({"pressedAgoMillis": -HOUR})).await;

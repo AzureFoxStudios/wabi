@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use wabidb::{
     domain::{Channel, ChannelKind},
     engine::wabi_store::WabiStore,
-    projections::meetings::{Coming, MeetingAnswer, MeetingRecord, MeetingState, DAY_MILLIS as DAY},
+    projections::meetings::{Coming, Meeting, MeetingAnswer, MeetingRecord, MeetingState, DAY_MILLIS as DAY},
 };
 
 use super::project_decisions::{linked, text};
@@ -84,15 +84,15 @@ async fn may_change(state: &AppState, user_id: i64, made_by: u64) -> bool {
 
 /// As one reader sees them: with what they may do, and without a voice room that is
 /// closed to them.
-async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<MeetingRecord>) -> Vec<Value> {
+async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<Meeting>) -> Vec<Value> {
     let (mut may, mut open) = (HashMap::new(), HashMap::new());
     let mut shown = Vec::with_capacity(rows.len());
     for mut row in rows {
-        if let Some(voice) = row.voice_channel_id.take() {
+        if let Some(voice) = row.record.voice_channel_id.take() {
             if !open.contains_key(&voice) {
                 open.insert(voice.clone(), channel_access::require_access(state, auth.user_id, &voice).await.is_ok());
             }
-            row.voice_channel_id = open[&voice].then_some(voice);
+            row.record.voice_channel_id = open[&voice].then_some(voice);
         }
         if !may.contains_key(&row.created_by_user_id) {
             may.insert(row.created_by_user_id, may_change(state, auth.user_id, row.created_by_user_id).await);
@@ -104,7 +104,7 @@ async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<MeetingRecord>) -> V
     shown
 }
 
-async fn name_for_guest(state: &AppState, auth: &AuthUser, rows: &[MeetingRecord]) {
+async fn name_for_guest(state: &AppState, auth: &AuthUser, rows: &[Meeting]) {
     if auth.is_guest {
         let mut people: Vec<i64> = Vec::new();
         for row in rows {
@@ -116,7 +116,7 @@ async fn name_for_guest(state: &AppState, auth: &AuthUser, rows: &[MeetingRecord
     }
 }
 
-async fn one(state: &AppState, auth: &AuthUser, row: MeetingRecord) -> Json<Value> {
+async fn one(state: &AppState, auth: &AuthUser, row: Meeting) -> Json<Value> {
     Json(shown(state, auth, vec![row]).await.remove(0))
 }
 
@@ -158,7 +158,7 @@ async fn list_meetings_everywhere(State(state): State<Arc<AppState>>, auth: Auth
             open.insert(row.channel_id.clone(), channel_access::require_access(&state, auth.user_id, &row.channel_id).await.is_ok());
         }
         if open[&row.channel_id] {
-            rows.push(row.clone());
+            rows.push(state.wdb.with_answers(row.clone())?);
         }
     }
     name_for_guest(&state, &auth, &rows).await;
@@ -318,7 +318,7 @@ async fn create_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
         .await
 }
 
-async fn to_change(state: &AppState, auth: &AuthUser, channel_id: &str, meeting_id: &str) -> Result<MeetingRecord> {
+async fn to_change(state: &AppState, auth: &AuthUser, channel_id: &str, meeting_id: &str) -> Result<Meeting> {
     for_people(auth)?;
     channel_access::require_contribution(state, auth.user_id, auth.is_bot, channel_id).await?;
     let before = state.wdb.get_meeting(channel_id, meeting_id)?.ok_or_else(|| write_error(MeetingWriteError::NotFound))?;
@@ -335,7 +335,7 @@ async fn change_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
         .run(&state, async move {
             let stored = to_change(&work, &auth, &channel_id, &meeting_id).await?;
             let expected = body.expected_revision;
-            let new = fields(&work, &auth, &channel_id, body, Some(&stored)).await?;
+            let new = fields(&work, &auth, &channel_id, body, Some(&stored.record)).await?;
             let (before, saved) = work.wdb.change_meeting(&channel_id, &meeting_id, expected, new, auth.user_id as u64).await.map_err(write_error)?;
             tell_what_changed(&work, Some(&before), &saved, auth.user_id);
             Ok(one(&work, &auth, saved).await)
@@ -423,6 +423,7 @@ async fn answer_meeting(State(state): State<Arc<AppState>>, auth: AuthUser, Path
                 user_id: auth.user_id as u64,
                 coming: body.coming,
                 late_minutes: if body.coming == Coming::No { 0 } else { body.late_minutes.min(120) },
+                for_move: 0,
                 at_millis: now_millis().saturating_sub(body.pressed_ago_millis.max(0)),
             };
             let saved = work.wdb.answer_meeting(&channel_id, &meeting_id, body.for_start_millis, answer).await.map_err(write_error)?;
