@@ -60,6 +60,8 @@ export async function askComputer(): Promise<void> {
 			// Wabi knows these now: the page needs no copy of its own.
 			const told = (answer as { chat?: { key: string; words?: { own: string }[] } } | null)?.chat, ours = told && get(computerSaid)[told.key];
 			if (told?.words && ours?.length) computerSaid.update((all) => ({ ...all, [told.key]: stillOurs(ours, told.words ?? [], now, Date.now()) }));
+			// A server that went back to an older version does not know this part of the question.
+			else computerData.update((data) => (data.text?.growing ? { ...data, text: { ...data.text, growing: null } } : data));
 			computerTrouble.set(!answer);
 		}
 	} catch { if (looking) computerTrouble.set(true); }

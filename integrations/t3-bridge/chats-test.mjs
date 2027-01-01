@@ -209,15 +209,15 @@ test('an answer that is being written goes out piece by piece, and never beside 
 	assert.deepEqual(await next(['here|a']), [[4, 13, '', 'writing']]);
 	assert.deepEqual(await next(), [[4, 0, 'ถั่ว and peas', 'writing']], 'Wabi lost the beginning');
 	last.text = 'Rather'; assert.deepEqual(await next(), [[4, 0, 'Rather', 'writing']], 'written anew');
-	last.text = 'Rather corn'; await it.bring(); it.growing(50_000); it.lost(); it.skip = false; assert.deepEqual(await next(), [[4, 0, 'Rather corn', 'writing']], 'the call broke off');
+	last.text = 'Rather corn'; await it.bring(); it.growing(50_000); it.lost(); it.skip = false; assert.deepEqual(await next(), [[4, 6, ' corn', 'writing']], 'the call broke off: on from what is sure');
 	// It is whole: that goes out at once, and nothing of the half one with it.
 	last = { ...last, status: 'completed', text: 'Rather corn.' };
 	const { pages } = await it.bring(); assert.equal(pages[0].messages[0].text, 'Rather corn.');
 	assert.deepEqual(it.growing(50_000).growing, [[null, 'thinking']].map(([position, now]) => ({ key: 'here|a', position, from: 0, text: '', doing: now }))); it.took(wanted, []);
 	// Without words yet: what it does, and never with what.
 	last = null; doing = { type: 'command_execution', status: 'running', text: 'curl -H secret' };
-	assert.deepEqual(await next(), [[null, 0, '', 'command']]);
-	there = 'q'; assert.deepEqual(await next(), [], 'moved between the two readings'); there = 'p';
+	await next(); assert.deepEqual(await next(), [[null, 0, '', 'command']]);
+	there = 'q'; await next(); assert.deepEqual(await next(), [[null, 0, '', 'thinking']], 'moved between the two readings'); there = 'p';
 	run = null; assert.deepEqual(await next(), []);
 });
 
@@ -237,17 +237,35 @@ test('a growing answer keeps within its room, and goes nowhere once the person t
 	assert.deepEqual([has['here|a'] === long, has['here|b']], [true, 'Short']);
 	// It broke off with a lot on it: the next call goes without, and then with less.
 	it.gave.clear(); await it.bring(); it.growing(100_000); it.lost(); assert(it.skip);
-	await it.bring(); assert.deepEqual(it.growing(100_000), {}); it.took(wanted, []);
+	await it.bring(); assert.deepEqual(it.growing(100_000), { quiet: true }); it.took(wanted, []);
 	await it.bring(); assert(Buffer.byteLength(JSON.stringify(it.growing(100_000))) < 36_000); it.took(wanted, []); assert(it.grown);
 	choice.told = false; await it.bring(); assert.deepEqual(it.growing(100_000), { growing: [] }); assert(!it.grown);
 	// A read that nobody waits for any more changes nothing.
-	choice.told = true; it.took(wanted, []); await it.bring(); it.halt(); await it.grow('here|a', {}, { activeRunId: 'r' }, { type: 'assistant_message', position: 4, text: 'Late' }, false, { over: true }); assert.equal(it.now.size, 0);
+	choice.told = true; it.took(wanted, []); await it.bring(); it.halt();
+	assert.equal(await it.page(open({ after: 3 }), { threadId: 'a', projectId: 'p' }, 9000, true, { over: true }), null); assert.equal(it.now.size, 0);
+	// Taken back in the middle of a round.
+	const was = it.page; it.page = async (...all) => { const page = await was.apply(it, all); choice.show = null; return page; };
+	await it.bring(); assert(!JSON.stringify(it.growing(100_000)).includes('ก'));
 });
 
 test('whole messages do not wait for what the chat does next', async () => {
 	let asks = 0;
 	const t3 = one(() => [row('a')], { t3_thread_read: ({ view }) => { if (view === 'activity') { asks += 1; return new Promise(() => {}); } return { thread: { projectId: 'p', activeRunId: 'r' }, items: [{ position: 4, type: 'assistant_message', text: 'Whole.' }], hasMore: false }; } });
 	const it = reader(t3); it.took(wants({ list: 'L', open: [open({ after: 3 })] }), []);
-	assert.equal((await it.bring()).pages[0].messages[0].text, 'Whole.'); assert.equal(asks, 0);
+	const began = Date.now(); assert.equal((await it.bring()).pages[0].messages[0].text, 'Whole.'); assert(Date.now() - began < 1000); assert.equal(asks, 1);
 	assert.equal(it.growing(1000).growing[0].doing, 'thinking');
+});
+
+test('a long answer gets over a line that breaks off with much', async () => {
+	const long = 'ก'.repeat(19_000), wanted = wants({ list: 'L', open: [open({ after: 3 })] });
+	const it = reader(one(() => [row('a')], { t3_thread_read: () => ({ thread: { projectId: 'p', activeRunId: 'r' }, items: [{ position: 4, type: 'assistant_message', status: 'running', runId: 'r', text: long }], hasMore: false }) }));
+	it.took(wanted, []);
+	let has = '';
+	for (let n = 0; n < 60 && has !== long; n++) {
+		await it.bring(); const said = it.growing(200_000);
+		if (Buffer.byteLength(JSON.stringify(said)) > 12_000) { it.lost(); continue; }
+		for (const { from, text } of said.growing ?? []) { assert(from <= has.length); has = has.slice(0, from) + text; }
+		it.took(wanted, []);
+	}
+	assert(has === long);
 });
