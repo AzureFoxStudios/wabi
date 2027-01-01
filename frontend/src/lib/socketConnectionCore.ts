@@ -37,6 +37,7 @@ import { isCurrentUserProfile } from './profileIdentity';
 import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
 import { messageDeliveries, noteKnowsRepeats, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
+import { forgetReadable } from './e2ee';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { byItsTime, isLocalRow, placePage, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _roomNotGiven, _wentAgain } from './unsentMessages';
@@ -1314,7 +1315,10 @@ export class SocketManager {
 		// Also for a conversation that nobody has open here: what this device knew of it no longer holds.
 		on('e2ee-room-updated', (payload: { channelId?: string; enabled?: boolean }) => {
 			const id = payload?.enabled && payload.channelId;
-			if (id) void import('./dm/dmE2eeState').then(({ encryptionIsOn }) => encryptionIsOn(id)).catch(() => {});
+			if (!id) return;
+			// At once: the rest has to be loaded first, and until then nothing that waits may leave readable.
+			forgetReadable(id);
+			void import('./dm/dmE2eeState').then(({ encryptionIsOn }) => encryptionIsOn(id)).catch(() => {});
 		});
 
 		on('channel-updated', (payload: any) => {
