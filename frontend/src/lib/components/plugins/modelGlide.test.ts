@@ -19,7 +19,7 @@ function letGo(rate: number) {
 test('a glide lasts as long and goes as far on every screen, and nothing worth seeing is left of it', () => {
 	for (const rate of [15, 30, 60, 90, 120, 144, 240]) {
 		const { seconds, turned } = letGo(rate);
-		expect(Math.abs(seconds - 2.55), `${rate} pictures a second`).toBeLessThan(0.1);
+		expect(Math.abs(seconds - 2.55), `${rate} pictures a second`).toBeLessThan(2 / rate + 0.01);
 		expect(1 - turned, `${rate} pictures a second`).toBeLessThan(2e-5);
 		expect(turned).toBeLessThanOrEqual(1);
 	}
