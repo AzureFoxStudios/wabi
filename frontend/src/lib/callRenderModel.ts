@@ -9,6 +9,8 @@ export interface ParticipantMedia {
 	isLocal: boolean;
 	hasVideo: boolean;
 	stream: MediaStream | null;
+	/** `stream` comes straight from their computer, and that way is not there now. */
+	isDown?: boolean;
 	isMuted?: boolean;
 	isScreenSharing?: boolean;
 	/** The call knows this person, but no connection of their own: the voice comes over the server, or is still on its way. */
@@ -63,6 +65,7 @@ export function buildParticipants(
 			isLocal: false,
 			hasVideo: Boolean(call.isVideoEnabled && call.stream?.getVideoTracks().length),
 			stream: call.stream,
+			isDown: call.isDown,
 			isMuted: !call.isAudioEnabled,
 			isScreenSharing: false
 		});
@@ -272,7 +275,9 @@ export function buildWabidbAwareParticipants(
 			.find((m) => m.userId === participant.id);
 
 		let next: ParticipantMedia = { ...participant };
-		if (cameraStream && !next.stream?.getVideoTracks().length) {
+		// Somebody of a group may have a connection of their own to this device as well. It has the first word, but only while
+		// it stands and their camera comes over it: between two homes it often never comes about.
+		if (cameraStream && (next.isDown || !(next.hasVideo && next.stream?.getVideoTracks().length))) {
 			next.hasVideo = true;
 			next.stream = cameraStream;
 		}
