@@ -598,9 +598,12 @@ impl ComputerChats {
         })
     }
 
-    /// What `say` answered about these words, also when nothing new can be written now.
-    pub fn said(&self, member: i64, key: &str, own: &str, text: &str, now: i64) -> Option<Result<String, &'static str>> {
-        self.with(member, now, |desk| desk.said(key, own, text))
+    /// What became of words that `say` took before, also when nothing new can be written now.
+    pub fn said(&self, member: i64, key: &str, own: &str, text: &str, now: i64) -> Option<Value> {
+        self.with(member, now, |desk| {
+            desk.said(key, own, text)?.ok()?;
+            desk.words.iter().find(|words| words.own == own).map(|words| json!({"number": words.number, "stage": words.stage, "why": words.why}))
+        })
     }
 
     /// The member writes into a chat they have open. Gives the number of the words, or why not in one word.
@@ -812,7 +815,7 @@ mod tests {
         assert_eq!(desk.find(2, &number, 14), None);
         // Asked again after the server owner paused it: what became of it counts.
         desk.pause(1, 14);
-        assert_eq!((desk.said(1, "a", "one", "Go on", 14), desk.said(1, "a", "new", "Go on", 14)), (Some(Ok(number.clone())), None));
+        assert_eq!((desk.said(1, "a", "one", "Go on", 14), desk.said(1, "a", "new", "Go on", 14)), (Some(json!({"number": number, "stage": "sent", "why": null})), None));
         // The server was restarted: the same message has the same number, and nobody else's has it.
         let anew = ComputerChats::default();
         for member in [1, 2] {

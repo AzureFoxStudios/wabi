@@ -12,7 +12,7 @@ export type ComputerChat = { key: string; title: string; project: string; machin
 export type ChatMessage = { position: number; who: 'person' | 'other' | 'ai'; text: string; cut: boolean; atMillis: number };
 /** What became of words that were written here. `sending` and `lost` are about the way to Wabi, the others come from there. */
 export type WordsStage = 'sending' | 'lost' | 'waiting' | 'handed' | 'sent' | 'unsure' | 'refused';
-export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number; /** It is among the messages now. */ arrived?: boolean; /** An answer about it got lost, so it may have arrived. */ doubt?: boolean };
+export type WrittenWords = { own: string; number?: string; text: string; stage: WordsStage; why: string | null; atMillis: number; /** It is among the messages now. */ arrived?: boolean; /** An answer about it got lost, so it may have arrived. */ doubt?: boolean; /** When Wabi said that it has them. */ takenMillis?: number };
 export type OpenText = {
 	key: string; gone: boolean; loaded: boolean; messages: ChatMessage[];
 	/** There is more before the first one, on the computer. */
@@ -114,4 +114,17 @@ export function inTurns(who: () => () => boolean) {
 		},
 		clear: () => queues.clear()
 	};
+}
+
+/**
+ * The page's own copies after Wabi has answered what it has. It names the copies it knows, and those go.
+ * One that it took before it was asked and does not know any more was written long ago, or the server was
+ * restarted: then nobody knows. Without this it would say "on its way" for good.
+ */
+export function stillOurs(ours: WrittenWords[], known: { own: string }[], askedMillis: number, now: number): WrittenWords[] {
+	return ours.flatMap((words) => {
+		if (known.some(({ own }) => own === words.own)) return [];
+		if (words.stage !== 'waiting' || !words.takenMillis || words.takenMillis > askedMillis) return words;
+		return now - words.atMillis > 3_600_000 ? [] : { ...words, stage: 'unsure' as const, why: null };
+	});
 }

@@ -2,7 +2,7 @@
 import { get, writable } from 'svelte/store';
 import { ensureFreshAccessToken } from './api/authRefresh';
 import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from './authSession';
-import { inTurns, merge, nothing, question, type ComputerData, type WrittenWords } from './computerChats';
+import { inTurns, merge, nothing, question, stillOurs, type ComputerData, type WrittenWords } from './computerChats';
 import { activeServerUrl, normalizeServerUrl } from './serverUrl';
 
 /** Before the server stops believing that somebody looks (75 seconds), also when one answer is lost. */
@@ -49,7 +49,7 @@ export async function askComputer(): Promise<void> {
 	if (asking) { again = true; return; }
 	asking = true;
 	clearTimeout(timer);
-	const { chat } = get(computerView), at = server(), before = earlier;
+	const { chat } = get(computerView), at = server(), before = earlier, now = Date.now();
 	earlier = false;
 	try {
 		const look = ask('/look', question(get(computerData), chat, before));
@@ -58,8 +58,8 @@ export async function askComputer(): Promise<void> {
 		if (at === server() && looking) {
 			if (answer) computerData.update((data) => merge(data, answer as never, get(computerView).chat));
 			// Wabi knows these now: the page needs no copy of its own.
-			const { text } = get(computerData);
-			for (const { own } of text?.words ?? []) if (text && get(computerSaid)[text.key]?.some((words) => words.own === own)) change(text.key, own, () => null);
+			const told = (answer as { chat?: { key: string; words?: { own: string }[] } } | null)?.chat, ours = told && get(computerSaid)[told.key];
+			if (told?.words && ours?.length) computerSaid.update((all) => ({ ...all, [told.key]: stillOurs(ours, told.words ?? [], now, Date.now()) }));
 			computerTrouble.set(!answer);
 		}
 	} catch { if (looking) computerTrouble.set(true); }
@@ -100,7 +100,9 @@ async function give(key: string, { own, text }: WrittenWords, still: () => boole
 		const answer = await ask('/say', { key, own, text }).catch(() => null);
 		if (typeof answer?.refused === 'string') { change(key, own, (words) => (words.doubt ? { ...words, stage: 'unsure', why: null } : { ...words, stage: 'refused', why: answer.refused as string })); return; }
 		if (answer) {
-			change(key, own, (words) => ({ ...words, stage: 'waiting' }));
+			// Sent again, and it was settled meanwhile that they are not sent.
+			if (answer.stage === 'refused') { change(key, own, (words) => ({ ...words, stage: 'refused', why: (answer.why as string | null) ?? null })); return; }
+			change(key, own, (words) => ({ ...words, stage: 'waiting', takenMillis: Date.now() }));
 			void askComputer();
 			return;
 		}

@@ -174,7 +174,7 @@ const marked = (answers) => Object.fromEntries(Object.entries(answers).map(([id,
 /** One that takes only its own options word for word has no room for that. */
 const exact = ({ allowCustomAnswer, options = [] }) => allowCustomAnswer === false || options.some((option) => option.value !== undefined && option.value !== option.label);
 /** A field for a number, a date or an address takes nothing beside it, and T3 Code does not say which ones are. */
-const bare = (text) => /^([-+]?[\d.,:/TZ-]*\d[\d.,:/TZ-]*|true|false|[^\s@]+@[^\s@]+|[a-z][a-z\d+.-]*:\/\/\S+)$/i.test(text);
+const bare = (text) => /^([\d\s.,:/TZE+-]*\d[\d\s.,:/TZE+-]*|true|false|[^\s@]+@[^\s@]+|[a-z][a-z\d+.-]*:\/\/\S+)$/i.test(text);
 const plain = (title) => title.replace(/[[\]\\\n]/g, ' ');
 /** T3 Code's word "waiting" is about work in the background, not about the person. */
 const doing = (thread) => thread.waitingForInput || thread.pendingRequestCount ? 'waits for you' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'waits for something in the background' : thread.status === 'failed' ? 'ended with an error' : 'finished';

@@ -116,7 +116,7 @@ test('an answer that may belong into a field for a number is left to T3 Code', a
 	const t3 = door({ t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : action === 'read' ? { questions: [{ id: 'a', question: 'How many?', options: [] }] } : {} });
 	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', asked: 'q' }, door({}), t3), all = said(bridge);
 	const sent = () => t3.calls.filter(([, args]) => args.action === 'respond');
-	for (const text of ['42', '-1.5', '2027-01-02', 'true', 'ann@example.org', 'https://example.org/a']) { await bridge.take(text); assert.match(all.at(-1), /answer in T3 Code/, text); }
+	for (const text of ['42', '-1.5', '2027-01-02', '2027-01-02 14:00', '1 000', '1e5', 'true', 'ann@example.org', 'https://example.org/a']) { await bridge.take(text); assert.match(all.at(-1), /answer in T3 Code/, text); }
 	assert.equal(sent().length, 0);
 	await bridge.take('42 pots'); assert.equal(sent()[0][1].answers.a, '42 pots (answered in Wabi, not in T3 Code)');
 });

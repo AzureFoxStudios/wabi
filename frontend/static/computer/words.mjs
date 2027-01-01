@@ -111,7 +111,8 @@ export class Writer {
 			return true;
 		} catch (error) {
 			if (error instanceof this.SignedOut) throw error;
-			if (!error.refused || (job.tried && !surely(job, error.message))) return false;
+			if (!error.refused) return false;
+			if (job.tried && !surely(job, error.message)) { this.log('T3 Code did not say clearly whether words from Wabi arrived:', error.message); return false; }
 			this.log('T3 Code did not take words from Wabi:', error.message);
 			return no(reason(error.message));
 		}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { groups, merge, inTurns, onTheWay, nothing, question, type ComputerChat } from './computerChats';
+import { groups, merge, inTurns, stillOurs, onTheWay, nothing, question, type ComputerChat } from './computerChats';
 
 const chat = (key: string, more: Partial<ComputerChat> = {}): ComputerChat => ({ key, title: key, project: 'Garden', machine: null, doing: 'finished', model: 'opus', by: 'claudeAgent', link: 'https://app.t3.codes/', updatedAtMillis: 1, ...more });
 const list = (more = {}) => ({ id: 'L', seen: 1, whole: true, loaded: true, chats: [chat('a'), chat('b')], gone: [], away: [], ...more });
@@ -68,4 +68,14 @@ test('words that wait for their turn do not go out in the name of whoever signs 
 	free();
 	await new Promise((next) => setTimeout(next));
 	expect(went).toEqual(['first', 'of the next one']);
+});
+
+test('a copy that Wabi took and does not know any more is not on its way for good', () => {
+	const words = { own: 'x', text: 'Go on', stage: 'waiting' as const, why: null, atMillis: 1000, takenMillis: 2000 };
+	expect(stillOurs([words], [{ own: 'x' }], 3000, 3000)).toEqual([]);
+	expect(stillOurs([words], [], 1500, 3000)).toEqual([words]); // Asked before Wabi had them.
+	expect(stillOurs([words], [], 3000, 3000)[0].stage).toBe('unsure'); // The server was restarted.
+	expect(stillOurs([words], [], 5_000_000, 5_000_000)).toEqual([]); // Long over.
+	const sending = { ...words, stage: 'sending' as const, takenMillis: undefined };
+	expect(stillOurs([sending], [], 5_000_000, 5_000_000)).toEqual([sending]);
 });
