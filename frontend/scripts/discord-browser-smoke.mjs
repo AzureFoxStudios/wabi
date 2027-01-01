@@ -289,7 +289,7 @@ try {
 		await tile(page).click();
 		await column(page).getByRole('button', { name: /The Raft/ }).click();
 		await stage(page).getByRole('heading', { name: 'The Raft' }).waitFor();
-		await stage(page).getByText("This server doesn't answer right now.").waitFor();
+		await stage(page).getByText("Wabi's server doesn't answer right now.").waitFor();
 		await context.unroute('**/api/discord/**');
 	});
 
