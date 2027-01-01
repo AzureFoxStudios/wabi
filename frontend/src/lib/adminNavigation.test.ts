@@ -15,6 +15,7 @@ describe('one canonical Admin navigation', () => {
 			'ai',
 			'storage',
 			'infrastructure',
+			'discord',
 			'runtime',
 			'branding',
 			'payments',
@@ -23,6 +24,7 @@ describe('one canonical Admin navigation', () => {
 		expect(resolveAdminSection('uploads', 'owner')).toBe('storage');
 		expect(resolveAdminSection('settings', 'owner')).toBe('overview');
 		expect(resolveAdminSection('rules', 'admin')).toBe('rules');
+		expect(resolveAdminSection('discord', 'admin')).toBe('overview');
 	});
 	test('moderators reach staff surfaces (moderation triage, people) but not admin-only statistics or settings', () => {
 		expect(adminSectionsFor('mod').map(section => section.id)).toEqual(['moderation', 'users']);

@@ -47,6 +47,13 @@ export interface DiscordStatus {
 }
 
 export const DISCORD_HOME = 'https://discord.com/channels/@me';
+/** Where whoever runs a server makes its application. */
+export const DISCORD_APPLICATIONS = 'https://discord.com/developers/applications';
+/** Where Discord sends people back to, at the address this server is opened under. */
+export const returnAddress = (server: string): string => `${server.replace(/\/+$/, '')}/api/discord/link/callback`;
+/** The three settings of the server, ready to paste; the first two are filled in from Discord's page. */
+export const discordSettings = (address: string): string =>
+	['WABI_DISCORD_CLIENT_ID=', 'WABI_DISCORD_CLIENT_SECRET=', `WABI_DISCORD_REDIRECT_URI=${address}`].join('\n');
 /** Not the longest a list may be, but the most the server takes (`MAX_PLACES` in `api/discord.rs`). */
 export const MAX_PLACES = 200;
 const PICTURE_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);

@@ -56,6 +56,11 @@ async function signedIn(context, person) {
 }
 const tile = (page) => page.locator('.server-rail').getByRole('button', { name: 'Discord', exact: true });
 const stage = (page) => page.locator('.discord-stage');
+/** What the + in the rail opens, and the server's name where there is no rail. */
+const openSwitcher = async (page) => {
+	await page.evaluate(() => dispatchEvent(new Event('wabi:open-server-switcher')));
+	await page.locator('.server-switcher').waitFor();
+};
 const column = (page) => page.locator('.discord-sidebar');
 /** Presses Connect and gives Discord's sign-in page, in the window it opened. */
 async function connect(page) {
@@ -81,10 +86,21 @@ const step = async (name, run) => {
 try {
 	let context = await device('mira'), page;
 
-	await step('a server without a Discord application shows nothing of it', async () => {
+	await step('a server without a Discord application: no tile; the owner comes across it behind the +, nobody else does', async () => {
 		page = await signedIn(context, owner);
 		await page.waitForResponse((answer) => answer.url().endsWith('/api/discord/status')).catch(() => {});
 		assert.equal(await tile(page).count(), 0);
+		const line = (where) => where.locator('.switcher-shortcuts').getByRole('button', { name: /^Discord/ });
+		await openSwitcher(page);
+		await line(page).click();
+		await page.locator('.admin-center-stage').getByRole('heading', { name: 'Not set up yet' }).waitFor();
+		await page.locator('.admin-center-stage').getByText(`WABI_DISCORD_REDIRECT_URI=${origin}/api/discord/link/callback`, { exact: false }).waitFor();
+		await picture(page, 'owner-setup');
+		const elsewhere = await device('robin'), other = await signedIn(elsewhere, robin);
+		await openSwitcher(other);
+		await other.waitForTimeout(500);
+		assert.equal(await line(other).count(), 0, 'a member reads nothing of it');
+		await elsewhere.close();
 		await context.close();
 		Object.assign(env, setUp);
 		await server.restart();

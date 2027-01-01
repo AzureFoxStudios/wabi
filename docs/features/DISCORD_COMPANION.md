@@ -11,6 +11,7 @@ Discord itself stays at Discord. Messages, channels and voice open in Discord's 
 | Rail | A tile under the saved servers, where this server has a Discord application or the person has a list already. The rail also appears for it beside a single server |
 | Phone | A row on the You page. The rows of the list are links that open the Discord app |
 | Server switcher | A row, for the desktop app with its rail folded away |
+| Behind the + in the rail | Without an application: one line **Discord, Not set up yet**, for the owner only. It opens **Server Center › Discord** with the steps, the address and the three settings to copy |
 | Sidebar column | The servers, own ones first; a search from nine on; the account at the foot |
 | Stage, one server | Picture, name, how many people, what the person may do there, **Open in Discord**, **Your channels** and, if that server has its public widget on, who is online and in which voice channel |
 | Stage, account | When the list was read, refresh, disconnect, and what is kept |
@@ -54,7 +55,7 @@ WABI_DISCORD_CLIENT_SECRET=...
 WABI_DISCORD_REDIRECT_URI=https://your-domain/api/discord/link/callback
 ```
 
-The address has to be the same in both places. It is `https`; plain `http` is accepted for an address at home (`localhost`, `192.168.…`, `*.local`). Anything else switches Discord off and writes one line to the log. Without the three there is no tile. People who connected before keep their list and can disconnect.
+The address has to be the same in both places. It is `https`; plain `http` is accepted for an address at home (`localhost`, `192.168.…`, `*.local`). Anything else switches Discord off and writes one line to the log. **Server Center › Discord** shows the owner these steps with their own address filled in. Without the three there is no tile. People who connected before keep their list and can disconnect.
 
 `WABI_DISCORD_STAND_IN` is for checks: the server then asks a small stand-in instead of Discord. It only takes an address on the same computer (`http://127.0.0.1:port`), and people are still sent to `https://discord.com`.
 

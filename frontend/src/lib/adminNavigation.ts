@@ -10,6 +10,7 @@ export type AdminSection =
 	| 'ai'
 	| 'storage'
 	| 'infrastructure'
+	| 'discord'
 	| 'uploads'
 	| 'runtime'
 	| 'branding'
@@ -29,6 +30,7 @@ export const ADMIN_SECTIONS: Array<{ id: ActiveAdminSection; labelKey: string; d
 	{ id: 'ai', labelKey: 'admin_nav.ai', descriptionKey: 'admin_nav.ai_desc', groupKey: 'admin_nav.group_server' },
 	{ id: 'storage', labelKey: 'admin_nav.storage', descriptionKey: 'admin_nav.storage_desc', groupKey: 'admin_nav.group_server' },
 	{ id: 'infrastructure', labelKey: 'admin_nav.infrastructure', descriptionKey: 'admin_nav.infrastructure_desc', groupKey: 'admin_nav.group_server' },
+	{ id: 'discord', labelKey: 'admin_nav.discord', descriptionKey: 'admin_nav.discord_desc', groupKey: 'admin_nav.group_server', ownerOnly: true },
 	{ id: 'runtime', labelKey: 'admin_nav.runtime', descriptionKey: 'admin_nav.runtime_desc', groupKey: 'admin_nav.group_server' },
 	{ id: 'branding', labelKey: 'admin_nav.branding', descriptionKey: 'admin_nav.branding_desc', groupKey: 'admin_nav.group_server' },
 	{ id: 'payments', labelKey: 'admin_nav.payments', descriptionKey: 'admin_nav.payments_desc', groupKey: 'admin_nav.group_server' },

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { discordLink, discordPicture, guildInitials, guildRole, isSnowflake, readChannelLink, readStatus, sortGuilds, type DiscordGuild } from './discordLinks';
+import { discordLink, discordPicture, discordSettings, guildInitials, guildRole, isSnowflake, readChannelLink, readStatus, returnAddress, sortGuilds, type DiscordGuild } from './discordLinks';
 import { safeAuthorizeUrl } from './discordApi';
 import { askWidget, readWidget } from './discordWidget';
 
@@ -107,4 +107,11 @@ describe('the public widget', () => {
 		expect(asked[0][0]).toBe('https://discord.com/api/guilds/7/widget.json');
 		expect(asked[0][1]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer' });
 	});
+});
+
+test('the owner gets the address and the settings ready to paste', () => {
+	expect(returnAddress('https://wabi.example/')).toBe('https://wabi.example/api/discord/link/callback');
+	expect(discordSettings(returnAddress('http://192.168.1.5:8080'))).toBe(
+		'WABI_DISCORD_CLIENT_ID=\nWABI_DISCORD_CLIENT_SECRET=\nWABI_DISCORD_REDIRECT_URI=http://192.168.1.5:8080/api/discord/link/callback'
+	);
 });

@@ -27,7 +27,9 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { serverHostLabel, serverUnreadBadge, serverUnreadLabel } from '$lib/serverSwitcherLabels';
 	import { desktopServerRailWidth, switcherPanelGeometry } from '$lib/serverSwitcherLayout';
-	import { discordOffered, openDiscord } from '$lib/discord/discordCompanion';
+	import { discord, discordOffered, openDiscord } from '$lib/discord/discordCompanion';
+	import { openAdminSection } from '$lib/adminNavigationState';
+	import { currentUser } from '$lib/socket';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -1019,6 +1021,15 @@
 						<Icon name="externalLink" size={16} />
 						<span>Discord</span>
 						<span class="switcher-shortcuts-hint">{$_('discord.servers')}</span>
+					</button>
+				</div>
+			{:else if $discord.status && $currentUser?.highestRole?.toLowerCase() === 'owner'}
+				<!-- Nobody else can do anything about it, so only the owner reads that it is there to be set up. -->
+				<div class="switcher-shortcuts">
+					<button type="button" class="w-disclosure switcher-shortcuts-toggle" on:click={() => { close(); openAdminSection('discord'); }}>
+						<Icon name="externalLink" size={16} />
+						<span>Discord</span>
+						<span class="switcher-shortcuts-hint">{$_('discord.setup_off')}</span>
 					</button>
 				</div>
 			{/if}

@@ -32,6 +32,7 @@
 	import { showToast } from '$lib/toast';
 	import StorageCenter from './admin/StorageCenter.svelte';
 	import InfrastructureCenter from './admin/InfrastructureCenter.svelte';
+	import DiscordSetupPanel from './admin/DiscordSetupPanel.svelte';
 	import AdminWorkspace from './AdminWorkspace.svelte';
 
 	/** `onFirstSetupClosed`: the owner of a new server finished or skipped the set-up that opened by itself. */
@@ -39,7 +40,7 @@
 
 	const icons: Partial<Record<AdminSection, IconName>> = {
 		overview: 'home', rules: 'listOrdered', moderation: 'flag', safety: 'filter', privacy: 'shield', runtime: 'pulse', users: 'users', roles: 'key',
-		channels: 'hash', ai: 'puzzle', storage: 'database', infrastructure: 'server', branding: 'palette', settings: 'gear', payments: 'sheet',
+		channels: 'hash', ai: 'puzzle', storage: 'database', infrastructure: 'server', discord: 'externalLink', branding: 'palette', settings: 'gear', payments: 'sheet',
 	};
 	let snapshot = $state.raw(emptyAdminSnapshot());
 	let now = $state(Date.now());
@@ -198,6 +199,8 @@
 					<StorageCenter />
 					{:else if section === 'infrastructure'}
 						{#key JSON.stringify([$activeServerUrl, accountId, role])}<InfrastructureCenter owner={role === 'owner'} />{/key}
+				{:else if section === 'discord'}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<DiscordSetupPanel />{/key}
 				{:else if section === 'runtime'}
 					<ServerHealthSection health={snapshot.stats?.extra?.health} loading={snapshot.loading && !snapshot.stats} {stale} expanded />
 					{#if role === 'owner'}<DowntimePanel />{/if}
