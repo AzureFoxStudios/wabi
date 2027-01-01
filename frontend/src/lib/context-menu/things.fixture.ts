@@ -59,7 +59,7 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 		const nothing = () => {}, me = `user-${get((await import('$lib/presenceIdentity')).currentUser)?.dbUserId}`;
 		return { component: import('$lib/components/CallParticipantTile.svelte'), props: {
 			tile: { id: `avatar:${me}`, participantId: me, label: 'owner_fixture', kind: 'avatar', stream: null, isLocal: false },
-			name: 'owner_fixture', person: { avatarUrl: null, color: undefined, initial: 'O' }, hero: false, isPinned: false, isSpeaking: false, isMuted: false, isAway: false, trouble: null, isDirect: false,
+			name: 'owner_fixture', person: { avatarUrl: null, color: undefined, initial: 'O' }, hero: false, isPinned: false, isSpeaking: false, isMuted: false, isAway: false, trouble: null, straight: null,
 			onPin: nothing, presenterOverlayVisible: false, activePresenterOverlayTileId: '', presenterOverlayTool: 'pen', presenterOverlayColor: '#fff', presenterOverlayStrokeWidth: 2,
 			presenterOverlayElements: [], onPresenterOverlayChange: nothing, onPresenterOverlayActivate: nothing
 		} };
