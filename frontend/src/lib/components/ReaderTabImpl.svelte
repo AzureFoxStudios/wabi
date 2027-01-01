@@ -18,7 +18,7 @@
 	import { countWords, formatSourceLabel, renderReaderHtml } from './readerTabHelpers';
 	import {
 		captureReaderAnchor, restoreReaderAnchor, readerBlocks, prepareReaderDocument,
-		prepareReaderCodeBlocks, highlightReaderCodeBlocks,
+		prepareReaderCodeBlocks, highlightReaderCodeBlocks, readableCode,
 		highlightReaderSearch, clearReaderSearch, scrollReaderToElement, readerPageMetrics,
 		type ReaderAnchor, type ReaderHeading, type ReaderCodeBlock
 	} from './readerDocumentTools';
@@ -472,8 +472,7 @@
 		const copy = event.target.closest<HTMLButtonElement>('.reader-code-copy');
 		if (copy) {
 			const pre = copy.closest('pre');
-			const text = pre?.querySelector('code')?.textContent || '';
-			try { await navigator.clipboard.writeText(text); copy.textContent = $_('lpanel.copied'); }
+			try { await navigator.clipboard.writeText(pre ? readableCode(pre) : ''); copy.textContent = $_('lpanel.copied'); }
 			catch { copy.textContent = $_('rti.copy_failed'); }
 			setTimeout(() => { if (copy.isConnected) copy.textContent = $_('lore_viewer.copy'); }, 1500);
 			return;

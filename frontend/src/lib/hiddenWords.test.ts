@@ -197,6 +197,16 @@ test('whatever stands around a hidden block of code, it stays under its cover an
 	expect(seen.filter(({ covers, code, left, after }) => covers !== 1 || code !== 'BUTLER' || left !== 'nothing' || !after)).toEqual([]);
 });
 
+test('a list, a quote and a table stay what they are around hidden blocks of code with || in them', () => {
+	const text = '- **Rose**: ||```js\nconst BUTLER = lake || boat;\n```||\n- **Lamp**: in the boathouse\n\n> Somebody said: ||```\nBUTLER = 7;\n```||\n\n'
+		+ '| who | key |\n|---|---|\n| Iris | ||```\nBUTLER = 8;\n```|| |\n\n- Open: ```js\nconst lamp = boat || lake;\n```\n- **And this** is no code';
+	for (const options of MODES) {
+		const html = parseMessage(text, [], options);
+		expect({ covers: coversIn(html), items: html.split('<li>').length - 1, code: blocksIn(html) }).toEqual({ covers: 3, items: 4, code: ['const BUTLER = lake || boat;', 'BUTLER = 7;', 'BUTLER = 8;', 'const lamp = boat || lake;'] });
+		expect(leftToRead(html)).not.toContain('BUTLER');
+	}
+});
+
 test('a hidden block of code stands where the same block stands without its marks', () => {
 	const ways = ['BLOCK', 'BLOCK\nafter', 'look: BLOCK nice', 'one\nBLOCK\ntwo', '# look BLOCK\nafter', '-# look BLOCK\nafter', 'BLOCK\n---\nafter',
 		'- look: BLOCK\n- after', '- look\n  BLOCK\n  nice\n- after', '1. look\nBLOCK\n2. after', '- - look: BLOCK nice\n- after', '> look: BLOCK\n> after', '> look\nBLOCK\nafter',
@@ -282,29 +292,72 @@ test('a list of what changed knows in every line what is hidden', () => {
 	expect(pieceLines('a\nb')).toEqual([['a'], ['b']]);
 });
 
-test('a dollar sign beside hidden words does not open them, and a formula keeps its own ||', () => {
-	const hidden: Array<[text: string, left: string]> = [
+/** What a list shows of each text. The message has a cover for every ••• in it. */
+function expectLeft(cases: Array<[text: string, left: string]>): void {
+	expect(cases.map(([text]) => ({ text, left: veiled(text), covers: coversIn(parseMessage(text)) })))
+		.toEqual(cases.map(([text, left]) => ({ text, left, covers: left.split('•••').length - 1 })));
+}
+const same = (...texts: string[]): Array<[string, string]> => texts.map((text) => [text, text]);
+
+test('a price beside hidden words does not open them, and a formula keeps its own ||', () => {
+	expectLeft([
 		['||He paid 5$|| and she paid 6$', '••• and she paid 6$'],
+		['||He paid $5|| and she paid 6$ ||to Rose||', '••• and she paid 6$ •••'],
+		['||He paid 5$|| and ||she paid 6$||', '••• and •••'],
 		['I gave $5 ||to Rose|| and 6$ to the lake', 'I gave $5 ••• and 6$ to the lake'],
 		['it was $5 ||for Rose 6$ in all||', 'it was $5 •••'],
 		['$5 ||to Rose 6$ and $7 to|| 8$', '$5 ••• 8$'],
 		['||it cost 5$$|| and that is $$', '••• and that is $$'],
 		['$$ ||a gift|| $$', '$$ ••• $$'],
+		['$$ ||```\nboat\n```|| $$', '$$ ••• $$'],
 		['||so \\(x|| \\) y', '••• \\) y'],
-		// A ` for an apostrophe, twice.
+		['||so \\(x|| \\) y ||z||', '••• \\) y •••'],
+		['||so $a || b$ is|| x', '••• x'], ['||$a||b$ and $c||d$||', '•••'],
+		['||so $a || b$ is|| and ||he paid $5|| or 6$', '••• and ••• or 6$'],
+		['$5 ||$a || b$||', '$5 •••'],
+		['$a || b$ and ||two||', '$a || b$ and •••'],
+		['$a || b$ and ||two|| or c || d', '$a || b$ and ••• or c || d'],
+		['||```\nboat\n```|| so $a || b$', '••• so $a || b$'],
+		...same('$a || b$', '$a||b$ or $c||d$', '$$a || b$$ and $a || b$', '\\[ ||x|| \\]', '$$\n||x||_2\n$$')
+	]);
+});
+
+test('a formula keeps || that can only be its own', () => {
+	expectLeft([
+		...same('$||x||$', '$$||x||_2 = 1$$', '$a + ||x||^2$', 'so $||x||_2 \\le ||y||_2$ holds'),
+		['$||x||_2$ and ||two||', '$||x||_2$ and •••'],
+		['$||500||$', '$•••$'], ['$||pumpkin||$', '$•••$'], ['$5||x||$', '$5•••$'], ['$||to Kai||$', '$•••$']
+	]);
+});
+
+test('a ` for an apostrophe opens no hidden words, and code keeps its own ||', () => {
+	expectLeft([
 		['||It`s Rose|| and that`s fine', '••• and that`s fine'],
-		['||so $a || b$ is|| x', '••• x'], ['||$a||b$ and $c||d$||', '•••'], ['||use `a || b` here||', '•••']
-	];
-	for (const [text, left] of hidden) {
-		expect(veiled(text)).toBe(left);
-		expect({ text, covers: coversIn(parseMessage(text)) }).toEqual({ text, covers: 1 });
-	}
-	for (const text of ['$a || b$', '$a||b$ or $c||d$', '\\[ ||x|| \\]', '$$\n||x||_2\n$$', 'it is || so `a || b`']) {
-		expect(veiled(text)).toBe(text);
-		expect({ text, covers: coversIn(parseMessage(text)) }).toEqual({ text, covers: 0 });
-	}
-	expect(veiled('$a || b$ and ||two||')).toBe('$a || b$ and •••');
-	expect(veiled('||```\nboat\n```|| so $a || b$')).toBe('••• so $a || b$');
+		['It`s ||Rose|| and that`s fine', 'It`s ••• and that`s fine'],
+		['||It`s Rose|| and that`s fine, ||really||', '••• and that`s fine, •••'],
+		['||It`s Rose|| and ||that`s Kai||', '••• and •••'],
+		['||Rose||`s ||sister|| and that`s fine', '•••`s ••• and that`s fine'],
+		['||so `a || b` is|| and that`s it', '••• and that`s it'],
+		['It`s ||`a || b`||', 'It`s •••'],
+		['It`s `a || b` that counts, not ||Rose||', 'It`s `a || b` that counts, not •••'],
+		['||run `ls|| then `cd`', '••• then `cd`'],
+		["||the `secret' word|| and the `other' one", "••• and the `other' one"],
+		// The second one ends a word, or begins some code of its own.
+		['||It`s Rose||—the kids` favorite', '•••—the kids` favorite'],
+		['It`s ||Rose||, the kids` favorite', 'It`s •••, the kids` favorite'],
+		['It`s ||Rose||, type `日本語`', 'It`s •••, type `日本語`'],
+		['It`s ||Rose||, type `:wave:`', 'It`s •••, type `:wave:`'],
+		['||It`s Rose||—`:wave:`—||`:hug:` Kai|| `--now`', '•••—`:wave:`—••• `--now`'],
+		['$a||b$ (||`a || b`||–so', '$a||b$ (•••–so'], ['foo`a||` and ||Rose||', 'foo`a||` and •••'], ['foo`a || b` or bar`a||b||c||d` and ||Rose||', 'foo`a || b` or bar`a||b||c||d` and •••'],
+		['||use `a || b` here||', '•••'],
+		// No blank stands between words in Thai, nor beside the code in them.
+		['||ใช้`a || b`ครับ||', '•••'], ['ใช้`a || b`ครับ ||ความลับ||', 'ใช้`a || b`ครับ •••'],
+		...same('it is || so `a || b`', 'the ||= sign, as in `a || b`', 'the ||-operator, as in `a || b`')
+	]);
+	const html = parseMessage('It`s ||Rose|| and @mira says that`s fine');
+	expect(words(html).trim()).toBe('It`s Rose and @mira says that`s fine');
+	expect(html).toContain('<span class="mention-token">@mira</span>');
+	expect(parseMessage('It`s ||Rose||, type `日本語`')).toContain('<code>日本語</code>');
 });
 
 test('words that look like what stands in for code, a formula or hidden words stay words, however many there are', () => {
@@ -328,7 +381,8 @@ test('words that look like what stands in for code, a formula or hidden words st
 });
 
 test('very many signs of a formula that nobody closed hold up no preview', () => {
-	const texts = ['\\('.repeat(10000), `\\)${'\\('.repeat(10000)}`, '\\['.repeat(10000), '\\begin{a}'.repeat(2200), '$||$ '.repeat(4000), '`||` '.repeat(4000)].map((text) => `||x|| ${text}`);
+	const texts = ['\\('.repeat(10000), `\\)${'\\('.repeat(10000)}`, '\\['.repeat(10000), '\\begin{a}'.repeat(2200), '$||$ '.repeat(4000), '`||` '.repeat(4000),
+		`${'||\\(||\n'.repeat(4000)}\\)`, `${'||\\[||\n'.repeat(4000)}\\]`].map((text) => `||x|| ${text}`);
 	const start = performance.now();
 	for (const text of texts) for (let i = 0; i < 6; i++) veiled(text);
 	for (let i = 0; i < 40; i++) veiled('\\('.repeat(10000));
@@ -340,6 +394,9 @@ test('a link to an address that does not open leaves its words as they are, hidd
 	expect(parseMessage('[||the butler||](www.example.com)')).toContain(`${COVER}the butler</span>`);
 	expect(words(parseMessage('[ask @mira](docs/a.md)')).trim()).toBe('ask @mira');
 	expect(parseMessage('[x](docs/a.md)')).not.toContain('<a');
+	// A < that begins no tag takes nothing with it.
+	expect(words(parseMessage('[if a<b](notes.txt) then stop')).trim()).toBe('if a&lt;b then stop');
+	expect(parseMessage('[if a<b, the **plan**](https://a.example) and `c`')).toContain('>if a&lt;b, the <strong>plan</strong></a> and <code>c</code>');
 });
 
 test('a formula or a name in the address of a link stays what was typed', () => {

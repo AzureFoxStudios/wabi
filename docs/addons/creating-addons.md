@@ -1,5 +1,11 @@
 # Creating Addons
 
+> **Today's server does not load these (31 December 2026).** Plugin packages belonged to the
+> old server, which is gone. The Rust server has no loader for them and no
+> `/api/plugins/runtime` routes. The add-ons that work are built in: `GET /api/addons` lists
+> them, and the owner switches some of them in Settings › Add-ons. What follows is kept as
+> the shape a future loader could take, not as a guide that works.
+
 Quick guide to creating a new Wabi addon.
 
 ## 1. Create Folder Structure

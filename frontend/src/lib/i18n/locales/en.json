@@ -446,7 +446,6 @@
     "unknown_user": "Unknown user",
     "file": "File",
     "message": "Message",
-    "spoiler": "Spoiler",
     "actions": {
       "reply": "Reply",
       "more": "More"
@@ -507,7 +506,6 @@
     "show_translation": "Show translation",
     "translating": "Translating…",
     "translation_error": "Translation failed: {error}",
-    "translation_waits": "Open the hidden words in the original first, then you can read the translation.",
     "deletion": {
       "scheduled_title": "This message keeps the timer set when it was sent. Changing the room timer affects new messages only; copies may remain in backups.",
       "deleting": "Leaving chat…",
@@ -596,7 +594,8 @@
     "did_not_open": "This room's messages didn't come.",
     "empty_channel": "No messages yet. The first one you send starts the conversation here.",
     "write_first": "Write the first message",
-    "no_match": "No messages match “{query}”"
+    "no_match": "No messages match “{query}”",
+    "spoiler": "Spoiler"
   },
   "context_menu": {
     "aria_label": "Message actions",
@@ -668,8 +667,8 @@
     "modal": {
       "title": "Pinned messages in #{channel}",
       "empty": "No pinned messages in this channel",
-      "empty_chat": "No pinned messages in this conversation",
-      "hint": "Right-click a message, or hold it on a phone, and choose “Pin message”."
+      "hint": "Right-click a message, or hold it on a phone, and choose “Pin message”.",
+      "empty_chat": "No pinned messages in this conversation"
     },
     "actions": {
       "jump": "Jump to",
@@ -7412,13 +7411,13 @@
     "role_mod": "Moderator",
     "role_member": "Member",
     "role_guest": "Guest",
-    "mod_short": "Mod",
-    "title_owner": "Community owner",
-    "title_admin": "Community admin",
     "delivery_unconfirmed": "Delivery not confirmed. Check this conversation before sending again.",
     "delete_message": "Delete this message",
     "deleting": "Deleting…",
-    "delete": "Delete"
+    "delete": "Delete",
+    "mod_short": "Mod",
+    "title_owner": "Community owner",
+    "title_admin": "Community admin"
   },
   "pay_conn": {
     "title": "Saved Payment References",
@@ -8994,8 +8993,6 @@
     "unit_m": "m",
     "unit_h": "h",
     "unit_d": "d",
-    "mention_nobody": "Nobody here is called {name}.",
-    "mention_everyone": "{name} calls everybody here.",
     "general": "General",
     "login_albums": "Login is required to add files to albums.",
     "scope_unknown": "Cannot determine active album scope.",
@@ -9019,7 +9016,9 @@
     "temp_expires": "Temporary | expires in {n} min",
     "deletion_active": "Deletion mode active",
     "deletion_hint": "Deletion mode — click a message to remove it for everyone.",
-    "exit_deletion": "Exit (Esc)"
+    "exit_deletion": "Exit (Esc)",
+    "mention_nobody": "Nobody here is called {name}.",
+    "mention_everyone": "{name} calls everybody here."
   },
   "mod": {
     "status_open": "open",

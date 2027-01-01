@@ -340,6 +340,7 @@
 			<MessageContent
 				{message}
 				{messageText}
+				filtered={filteredMessage.pieces}
 				{albumAnnouncementUploadName}
 				{translatedText}
 				{translationLoading}

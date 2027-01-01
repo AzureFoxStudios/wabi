@@ -68,7 +68,7 @@ export function renderReaderHtml(content: string, format: ReaderDocumentFormat, 
 export function renderReaderLine(words: string, tags: string[], options: ReaderRenderOptions = {}): string {
 	if (typeof DOMPurify.sanitize !== 'function') return escapeReaderHtml(words);
 	const clean = DOMPurify.sanitize(postMarkdown.parseInline(words, { async: false }), { ALLOWED_TAGS: tags, ALLOWED_ATTR: ['href', 'src', 'alt', 'title'], ALLOW_DATA_ATTR: false });
-	return options.remoteMedia === false ? neutralizeRemoteMediaHtml(clean, { noAudioVideo: true }) : clean;
+	return options.remoteMedia === false ? neutralizeRemoteMediaHtml(clean, { noAudioVideo: true, inLink: !tags.includes('a') }) : clean;
 }
 
 export function countWords(value: string): number {

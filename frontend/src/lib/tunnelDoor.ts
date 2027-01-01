@@ -15,6 +15,8 @@
  * Design: docs/plans/2026-12-23-desktop-tunnel-gate.md
  */
 
+import { CLOSED, copiedText, UNSAID } from './copiedText';
+
 export type TunnelDoor = {
 	/** `http://127.0.0.1:<port>`, as the rest of the app knows it. */
 	origin: string;
@@ -277,14 +279,11 @@ function hookCopies(view: Window & typeof globalThis): void {
 		box.append(selection.getRangeAt(0).cloneContents());
 		if (!holdsKey(box)) return null;
 		// The browser keeps words that nobody opened out of its own copies. This one is made here.
-		// It is `CLOSED` of spoilerClick.ts, written out because every page loads this file.
-		const covers = box.querySelectorAll('.spoiler[data-spoiler="true"]:not(.revealed)');
+		const covers = box.querySelectorAll(CLOSED);
 		for (const cover of covers) cover.remove();
-		const html = drawn.get!.call(box);
-		if (!covers.length) return { html, text: withoutKey(selection.toString()) };
+		for (const unsaid of box.querySelectorAll(UNSAID)) unsaid.remove();
 		// Not every browser leaves those words out of the text of a selection, so it is read from this copy.
-		for (const line of box.querySelectorAll('br, div, p, li, pre, tr, blockquote, h1, h2, h3, h4, h5, h6')) line.after('\n');
-		return { html, text: withoutKey(box.textContent ?? '').replace(/[ \t]*\n\s*/g, '\n').trim() };
+		return { html: drawn.get!.call(box), text: withoutKey(covers.length ? copiedText(box) : selection.toString()) };
 	};
 	const onCopy = (event: ClipboardEvent) => {
 		const copy = event.defaultPrevented || isField(event.target) ? null : selected();

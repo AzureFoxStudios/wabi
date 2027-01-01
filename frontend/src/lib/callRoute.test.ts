@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureTrack, connect, pass, settle, type FixtureSocket } from '../../test/callCoreFixture';
 
 const calling = await import('./calling_impl_core');
 const { disconnectWabidbCall } = await import('./callingWabidb');
@@ -92,6 +92,19 @@ describe('which way a call goes', () => {
 		calling.endCall(socket as never);
 		await pass(2);
 		expect([get(currentCallRoute), get(lastCallRoute)]).toEqual([null, 'helper']);
+	});
+
+	test('what comes straight from the other computer counts only while that way stands', async () => {
+		const peer = await answered(connect()), camera = new FixtureTrack('video') as unknown as MediaStreamTrack;
+		(peer as unknown as RTCPeerConnection).ontrack!({ track: camera, streams: [new MediaStream([camera])] } as unknown as RTCTrackEvent);
+		const isDown = () => get(calling.activeCalls).map((call) => call.isDown);
+		expect(isDown()).toEqual([true]); // the picture is agreed on, nothing has arrived
+		peer.becomes('connected');
+		expect(isDown()).toEqual([false]);
+		peer.becomes('disconnected');
+		expect(isDown()).toEqual([true]);
+		peer.becomes('connected');
+		expect(isDown()).toEqual([false]);
 	});
 
 	test('a media server is named whatever a direct connection beside it says', () => {

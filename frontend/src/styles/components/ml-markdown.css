@@ -55,6 +55,9 @@ small.md-subtext strong {
 	text-decoration-color: color-mix(in srgb, var(--w-accent) 45%, transparent);
 	overflow-wrap: anywhere;
 }
+.markdown-content a strong {
+	color: inherit;
+}
 .markdown-content a:hover {
 	text-decoration-color: currentColor;
 }
@@ -130,6 +133,9 @@ small.md-subtext strong {
 	font-size: 0.88em;
 	overflow-wrap: anywhere;
 	word-break: normal;
+}
+.markdown-content a code {
+	color: inherit;
 }
 
 /* code blocks: sink, hairline, md corners, mono 13/20; only the block scrolls sideways */
@@ -218,8 +224,8 @@ small.md-subtext strong {
 	min-width: 11em;
 }
 
-/* A picture between the words is never wider than they are: it pushed the whole chat sideways. */
-.messages-pane .markdown-content img:not(.emote, .emoji-inline) {
+/* A picture among the words is no wider than they are. */
+.markdown-content img {
 	max-width: 100%;
 	height: auto;
 }

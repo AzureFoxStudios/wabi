@@ -446,7 +446,6 @@
     "unknown_user": "Usuario desconocido",
     "file": "Archivo",
     "message": "Mensaje",
-    "spoiler": "Spoiler",
     "actions": {
       "reply": "Responder",
       "more": "Más"
@@ -507,7 +506,6 @@
     "show_translation": "Ver traducción",
     "translating": "Traduciendo…",
     "translation_error": "No se pudo traducir: {error}",
-    "translation_waits": "Abre primero las palabras ocultas del original y después podrás leer la traducción.",
     "deletion": {
       "scheduled_title": "Este mensaje conserva el plazo que tenía al enviarse. Cambiar el plazo de la sala solo afecta a los mensajes nuevos; pueden quedar copias en respaldos.",
       "deleting": "Saliendo del chat…",
@@ -596,7 +594,8 @@
     "did_not_open": "Los mensajes de esta sala no llegaron.",
     "empty_channel": "Todavía no hay mensajes. El primero que envíes inicia la conversación aquí.",
     "write_first": "Escribe el primer mensaje",
-    "no_match": "Ningún mensaje coincide con “{query}”"
+    "no_match": "Ningún mensaje coincide con “{query}”",
+    "spoiler": "Spoiler"
   },
   "context_menu": {
     "aria_label": "Acciones del mensaje",
@@ -668,8 +667,8 @@
     "modal": {
       "title": "Mensajes fijados en #{channel}",
       "empty": "No hay mensajes fijados en este canal",
-      "empty_chat": "No hay mensajes fijados en esta conversación",
-      "hint": "Haz clic derecho en un mensaje, o mantenlo pulsado en el teléfono, y elige “Fijar mensaje”."
+      "hint": "Haz clic derecho en un mensaje, o mantenlo pulsado en el teléfono, y elige “Fijar mensaje”.",
+      "empty_chat": "No hay mensajes fijados en esta conversación"
     },
     "actions": {
       "jump": "Ir a",
@@ -7412,13 +7411,13 @@
     "role_mod": "Moderador",
     "role_member": "Miembro",
     "role_guest": "Invitado",
-    "mod_short": "Mod",
-    "title_owner": "Propietario de la comunidad",
-    "title_admin": "Administrador de la comunidad",
     "delivery_unconfirmed": "No se confirmó la entrega. Revisa esta conversación antes de volver a enviar.",
     "delete_message": "Eliminar este mensaje",
     "deleting": "Eliminando…",
-    "delete": "Eliminar"
+    "delete": "Eliminar",
+    "mod_short": "Mod",
+    "title_owner": "Propietario de la comunidad",
+    "title_admin": "Administrador de la comunidad"
   },
   "pay_conn": {
     "title": "Referencias de pago guardadas",
@@ -8994,8 +8993,6 @@
     "unit_m": "m",
     "unit_h": "h",
     "unit_d": "d",
-    "mention_nobody": "Aquí nadie se llama {name}.",
-    "mention_everyone": "{name} llama a todos los de aquí.",
     "general": "General",
     "login_albums": "Debes iniciar sesión para añadir archivos a los álbumes.",
     "scope_unknown": "No se puede determinar el ámbito del álbum activo.",
@@ -9019,7 +9016,9 @@
     "temp_expires": "Temporal | caduca en {n} min",
     "deletion_active": "Modo de eliminación activo",
     "deletion_hint": "Modo de eliminación: haz clic en un mensaje para eliminarlo para todos.",
-    "exit_deletion": "Salir (Esc)"
+    "exit_deletion": "Salir (Esc)",
+    "mention_nobody": "Aquí nadie se llama {name}.",
+    "mention_everyone": "{name} llama a todos los de aquí."
   },
   "mod": {
     "status_open": "abierto",

@@ -10,7 +10,6 @@
 	import { privateMediaToGallery } from '$lib/privacy/privateMediaToGallery';
 	import { galleryAttachmentItems } from '$lib/galleryFromMessage';
 	import { getMessageAttachmentActionItems } from './message/messageAttachmentActions';
-	import { copyOrShow } from './message/copyOrShow';
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 	import { _ } from '$lib/i18n';
 
@@ -29,6 +28,7 @@
 	export let albumsAgreed = false;
 	export let onPromoteToLore: (() => void) | undefined = undefined;
 	export let onRoleReactions: (() => void) | undefined = undefined;
+	export let onCopyText: () => void;
 	export let onCopyMessageLink: (() => void) | undefined = undefined;
 	export let onCopyQuote: (() => void) | undefined = undefined;
 	export let onForward: (() => void) | undefined = undefined;
@@ -69,10 +69,6 @@
 
 	function closeMenu() { visible = false; }
 
-	function copyText() {
-		if (canCopyText) void copyOrShow(message.text, get(_)('context_menu.copy_text'));
-	}
-
 	// `visible` is intentionally an explicit dependency. Translator settings live
 	// in localStorage, so reopening the menu must rebuild actions after an Add-ons
 	// settings change without requiring a page reload.
@@ -100,7 +96,7 @@
 			onTranslate,
 			onForward,
 			onShareOut,
-			onCopyText: copyText,
+			onCopyText,
 			onCopyQuote,
 			onCopyMessageLink,
 			onDownload,

@@ -125,86 +125,202 @@ export function takeCode(text: string): { text: string; code: TakenOut[] } {
 		return before && signs && end === block.lastIndexOf('||') ? [`${take(block.slice(0, end) + signs)}||`, signs.length] : [take(block.slice(0, end)) + block.slice(end)];
 	});
 	out = out.replace(BLOCKS, take);
-	const spans = [...out.matchAll(/`[^`\n]+`/g)].map((one) => ({ start: one.index!, end: one.index! + one[0].length }));
-	// A ` typed for an apostrophe, twice in a line, would take the marks between them for code, and what they hide would stand there to read.
-	return { text: takeAll(out, spans, (one, around) => !around.closesBegun(one), ({ start, end }) => take(out.slice(start, end))), code };
+	return { text: takeAll(out, codeInLines(out), (one, around) => {
+		const typed = out.slice(one.start, one.end);
+		if (!typed.includes('||') || (one.loose ? mayOwn(out, one, around) : !endsHidden(out, one, around))) return { put: take(typed), end: one.end, own: true };
+		// The second ` may begin some code all the same.
+		return beginsCode(out, one.end - 1)
+			? { put: take('`'), end: one.start + 1, own: false }
+			: { put: take('`') + typed.slice(1, -1) + take('`'), end: one.end, own: false };
+	}), code };
 }
 
-/** A part of a text that is code or a formula. */
-interface Found { start: number; end: number }
+/** A part of a text that may be code or a formula. `loose`: its signs may be something else too, the $ of two prices or a ` for an apostrophe, twice. */
+interface Found { start: number; end: number; loose: boolean }
+interface Tex extends Found { tex: string; displayMode: boolean }
 
-/** The || of a text that stand in none of the parts `found` in it: how many are in front of a place, and how many behind it, in its line. */
-function marksAround(text: string, found: readonly Found[]) {
-	const blank = (part: string) => part.replace(/\|/g, ' ');
-	let outside = '', from = 0;
-	for (const { start, end } of found) { outside += text.slice(from, start) + blank(text.slice(start, end)); from = end; }
-	outside = (outside + text.slice(from)).replace(new RegExp(`${HIDDEN_BLOCK}[\\s>]*\\|\\|`, 'g'), blank);
-	const count = new Uint32Array(text.length + 1);
-	/** Whether words follow right behind the last marks in front of a place, as in "||so". */
-	const begun = new Uint8Array(text.length + 1);
-	for (let at = 0, marks = 0, leans = 0; at <= text.length; at++) {
-		count[at] = marks;
-		begun[at] = leans;
-		if (outside[at] === '\n') marks = 0;
-		else if (outside.startsWith('||', at)) {
-			count[++at] = marks++;
-			leans = Number(/\S/.test(outside.charAt(at + 1)));
+/** Scripts without blanks between their words: code stands right beside a letter there, too. */
+const NO_BLANKS = '\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
+const IN_WORD = new RegExp(`(?![${NO_BLANKS}])[\\p{L}\\p{M}\\p{N}]`, 'u');
+
+/** Whether a ` stands right behind a word, as in "It`s", or right behind hidden ones. */
+const behindWord = (text: string, at: number): boolean => IN_WORD.test(text.charAt(at - 1)) || (/[^\s|]\|\|$/.test(text.slice(Math.max(0, at - 3), at)) && leaning(text, at - 2) < 1);
+/**
+ * Whether a ` stands as one does that begins code: in front of something, and behind a blank, a dash, a bracket or the
+ * marks of hidden words. A dot or a bracket begins some only behind a blank or a dash and in front of more, as in
+ * "`.env`": one that ends some has them behind it, too.
+ */
+function beginsCode(text: string, at: number): boolean {
+	const front = text.slice(Math.max(0, at - 3), at), behind = text.slice(at + 1, at + 3);
+	return /^(?:\|\||[^\s|.,;:!?)\]}…])/.test(behind) ? /(?:^|[\s—–([{<"'“‘«])(?:\|\|)?$/.test(front)
+		: /^[.,;:!?)\]}…]\S/.test(behind) && /(?:^|[\s—–])(?:\|\|)?$/.test(front);
+}
+
+/** Each place where `what` fits, also if it begins in the one before. */
+function everyOne(text: string, what: RegExp): RegExpExecArray[] {
+	const found: RegExpExecArray[] = [];
+	for (let one: RegExpExecArray | null; (one = what.exec(text)); what.lastIndex = one.index + 1) found.push(one);
+	return found;
+}
+
+/**
+ * Each two ` of a line that follow one another. Beside || it matters which ones belong together: in
+ * "It`s ||so|| in `code`" the second one begins something, so the first is an apostrophe and stands for itself.
+ */
+function codeInLines(text: string): Found[] {
+	const found: Found[] = [];
+	let from = 0;
+	for (const line of text.split('\n')) {
+		const marked = line.includes('||');
+		for (const { 0: typed, index } of everyOne(line, /`[^`]+`/g)) {
+			// Behind a \ it is no sign of code in Markdown either.
+			if (marked && line.charAt(index - 1) === '\\') continue;
+			const inWord = marked && behindWord(line, index), end = index + typed.length;
+			const alone = inWord && (/^`\s/.test(typed) || beginsCode(line, end - 1));
+			found.push({ start: from + index, end: from + (alone ? index + 1 : end), loose: inWord && !alone });
 		}
-	}
-	const before = ({ start }: Found) => count[start];
-	const behind = ({ end }: Found) => { const line = text.indexOf('\n', end); return count[line < 0 ? text.length : line] - count[end]; };
-	return {
-		before, behind,
-		/** Whether the marks in this part end what "||so" began in front of it, and nothing behind it does. */
-		closesBegun: (one: Found) => before(one) % 2 === 1 && begun[one.start] === 1 && behind(one) === 0
-	};
-}
-
-/** `text` with a word for each part `found` in it. Of a part with || in it `fits` says first whether those are its own. */
-function takeAll<T extends Found>(text: string, found: readonly T[], fits: (one: T, around: ReturnType<typeof marksAround>) => boolean, take: (one: T) => string): string {
-	let around: ReturnType<typeof marksAround> | undefined;
-	let out = '', from = 0;
-	for (const one of found) {
-		if (text.slice(one.start, one.end).includes('||') && !fits(one, around ??= marksAround(text, found))) continue;
-		out += text.slice(from, one.start) + take(one);
-		from = one.end;
-	}
-	return out + text.slice(from);
-}
-
-type Tex = Found & { tex: string };
-
-/** What stands between two signs. The second one is looked for once if it never comes, however often the first one is there. */
-function between(text: string, opening: RegExp, closing: (opened: RegExpExecArray) => string, whole = false): Tex[] {
-	const found: Tex[] = [];
-	const missing = new Set<string>();
-	for (let opened: RegExpExecArray | null; (opened = opening.exec(text)); ) {
-		const sign = closing(opened), inside = opened.index + opened[0].length;
-		const at = missing.has(sign) ? -1 : text.indexOf(sign, whole ? inside : inside + 1);
-		if (at < 0) { missing.add(sign); continue; }
-		const end = opening.lastIndex = at + sign.length;
-		found.push({ start: opened.index, end, tex: whole ? text.slice(opened.index, end) : text.slice(inside, at) });
+		from += line.length + 1;
 	}
 	return found;
 }
 
-const inLine = (text: string, formula: RegExp): Tex[] => [...text.matchAll(formula)].map((one) => ({ start: one.index!, end: one.index! + one[0].length, tex: one[1] }));
+/** How the || at a place stand: 1 in front of hidden words, as in "||so", -1 behind them, as in "so||", and 0 where they could be either, as in "a || b" and "a||b". */
+function leaning(text: string, at: number): number {
+	const before = text.slice(Math.max(0, at - 6), at), behind = text.slice(at + 2, at + 8);
+	return Number(/^[^\s.,;:!?)\]}…]/.test(behind) && /(?:^|[\s:=—–]|\|\|)[([{<"'“‘«*_~>]*$/.test(before))
+		- Number(/\S$/.test(before) && /^[)\]}>"'”’»*_~.,;:!?…]*(?:[\s—–]|$|\|\|)/.test(behind));
+}
 
-/** Marks as they stand around hidden words, "||so" or "so||", and not between two sides, as in "a || b". */
-const LEANS = /(?:^|\s)\|\|(?!\s)|\S\|\|(?=\s|$)/;
+/** What stands around a part, in its line. */
+interface Around {
+	/** How many || the line has. */
+	marks: number;
+	/** Whether hidden words have begun in front of the part, and where the last marks there stand. */
+	hidden: boolean;
+	last: number;
+	/** Whether the next marks behind it end some. */
+	goesOn: boolean;
+	/** How many || stand in the part itself: in all of it, in its first line and in its last one. */
+	all: number;
+	first: number;
+	end: number;
+	oneLine: boolean;
+	/** Whether a hidden block of code stands in it. */
+	block: boolean;
+}
+
+/** A hidden block of code with its marks. */
+const HIDDEN = new RegExp(`${HIDDEN_BLOCK}[\\s>]*\\|\\|`, 'g');
+
+/** Which one of a list of places is the first that is not in front of `place`. */
+function firstFrom(places: readonly number[], place: number): number {
+	let low = 0, high = places.length;
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (places[middle] < place) low = middle + 1; else high = middle;
+	}
+	return low;
+}
 
 /**
- * Whether the || in a formula are its own. Marks that hide something never are, or "||it cost 5$|| and
- * this one 6$" would show what it cost. `money`: its signs may stand for dollars, so that a hidden piece
- * between two of them is no formula either.
+ * `text` with what `read` puts in place of the parts `found` in it. They come from left to right and may
+ * overlap: one that is not taken, or not to its end, leaves room for the next. `own`: its || are no marks.
  */
-function ownMarks(formula: Tex, around: ReturnType<typeof marksAround>, money: boolean): boolean {
-	const before = around.before(formula) % 2 === 1, behind = around.behind(formula);
-	const marks = formula.tex.split('\n').map((line) => line.split('||').length - 1);
-	if (marks.length > 1) return !(before && marks[0]) && !(behind % 2 && marks[marks.length - 1]) && (!money || marks.every((count) => count < 2));
-	// Hidden together with what stands around it.
-	if (before) return behind > 0;
-	return behind % 2 === 0 && (!money || (marks[0] === 1 && !LEANS.test(formula.tex)));
+function takeAll<T extends Found>(text: string, found: readonly T[], read: (one: T, around: Around) => { put: string; end: number; own: boolean } | undefined): string {
+	const blocks: number[] = [], blockEnds: number[] = [];
+	const clean = text.replace(HIDDEN, (block, at: number) => {
+		blocks.push(at);
+		blockEnds.push(at + block.length);
+		return block.replace(/\|/g, ' ');
+	});
+	const places = (sign: RegExp) => [...clean.matchAll(sign)].map(({ index }) => index!);
+	const marks = places(/\|\|/g), lineEnds = [...places(/\n/g), text.length];
+	const count = (from: number, to: number) => firstFrom(marks, to) - firstFrom(marks, from);
+	/** Behind each part, in its line: the first marks that stand in none of the next parts, and how many there are. */
+	const behind: { first: number; count: number }[] = [];
+	const next = found.map((_one, at) => at).filter((at) => !found[at].loose || count(found[at].start, found[at].end) === 0 || holdsSign(text, found[at]));
+	const starts = next.map((at) => found[at].start);
+	for (let at = found.length - 1; at >= 0; at--) {
+		const { end } = found[at], lineEnd = lineEnds[firstFrom(lineEnds, end)], follows = firstFrom(starts, end);
+		const rest = starts[follows] < lineEnd ? behind[next[follows]] : { first: -1, count: 0 };
+		const here = count(end, Math.min(lineEnd, starts[follows] ?? lineEnd));
+		behind[at] = { first: here ? marks[firstFrom(marks, end)] : rest.first, count: here + rest.count };
+	}
+	let out = '', from = 0, counted = 0, before = 0, last = -1;
+	found.forEach((one, at) => {
+		if (one.start < from) return;
+		for (const { 0: sign, index } of clean.slice(counted, one.start).matchAll(/\|\||\n/g)) {
+			before = sign === '\n' ? 0 : before + 1;
+			if (before) last = counted + index!;
+		}
+		counted = one.start;
+		const rest = behind[at], top = firstFrom(lineEnds, one.start), bottom = firstFrom(lineEnds, one.end);
+		const taken = read(one, {
+			marks: count((lineEnds[top - 1] ?? -1) + 1, lineEnds[bottom]),
+			hidden: before % 2 === 1, last,
+			goesOn: rest.count > 0 && (leaning(text, rest.first) || (rest.count % 2 ? -1 : 1)) < 0,
+			all: count(one.start, one.end), first: count(one.start, Math.min(one.end, lineEnds[top])),
+			end: count(top === bottom ? one.start : lineEnds[bottom - 1], one.end), oneLine: top === bottom,
+			block: blockEnds[firstFrom(blocks, one.start)] <= one.end
+		});
+		if (!taken) return;
+		out += text.slice(from, one.start) + taken.put;
+		from = taken.end;
+		if (taken.own) counted = from;
+	});
+	return out + text.slice(from);
+}
+
+/** Whether the first || in code end what has begun in front of it, as in "||run `ls|| then cd`", and nothing behind it does. */
+const endsHidden = (text: string, { start }: Found, { hidden, goesOn, last }: Around): boolean =>
+	hidden && !goesOn && /\S/.test(text.charAt(last + 2)) && leaning(text, text.indexOf('||', start)) < 0;
+
+/** Whether each || in a loose part stands between two sides, "a || b", as in code and in formulas, and one is left without a second one. Right at a $ it may hide a price. */
+function holdsSign(text: string, { start, end }: Found): boolean {
+	const typed = text.slice(start, end), signs = [...typed.matchAll(/\|\|/g)];
+	return signs.length % 2 === 1 && signs.every(({ index }) => leaning(text, start + index!) === 0)
+		&& (typed.startsWith('`') || (signs.length === 1 && !/^\$+\|\|[^$]|[^$]\|\|\$+$/.test(typed)));
+}
+
+/** Whether the || in a loose part are its own. Marks that hide something never are: in "||it cost 5$|| and this one 6$" they hide a price. */
+function mayOwn(text: string, one: Found, { hidden, goesOn, marks }: Around): boolean {
+	// Hidden together with what stands around it, and not "||so|| and ||so||" with a sign in each.
+	if (text.slice(one.start, one.end).split('||').length % 2) return hidden && goesOn && leaning(text, text.indexOf('||', one.start)) >= 0;
+	return hidden === goesOn && (hidden || marks === 1 || holdsSign(text, one));
+}
+
+/** What stands between two signs. The second one is looked for once, however many of the first one stand in front of it. */
+function between(text: string, opening: RegExp, closing: (opened: RegExpExecArray) => string, whole = false): { start: number; end: number; tex: string }[] {
+	const found: { start: number; end: number; tex: string }[] = [];
+	const next = new Map<string, number>();
+	for (let opened: RegExpExecArray | null; (opened = opening.exec(text)); ) {
+		const sign = closing(opened), inside = opened.index + opened[0].length, first = whole ? inside : inside + 1;
+		if ((next.get(sign) ?? -1) < first) { const at = text.indexOf(sign, first); next.set(sign, at < 0 ? Infinity : at); }
+		const at = next.get(sign)!, end = at + sign.length;
+		if (at < Infinity) found.push({ start: opened.index, end, tex: whole ? text.slice(opened.index, end) : text.slice(inside, at) });
+	}
+	return found;
+}
+
+/**
+ * Whether what stands between two $ is a formula for sure: on lines of its own, or with || that can only be
+ * its own, as in "$||x||_2$". A price has a digit beside its sign, and hidden words are words.
+ */
+function isFormula(text: string, start: number, end: number, tex: string): boolean {
+	const parts = tex.split('||');
+	return /^[ \t]*\n[^]*\n[ \t]*$/.test(tex)
+		|| (parts.length > 2 && parts.length % 2 === 1 && !/\d/.test(text.charAt(start - 1) + text.charAt(end)) && !/^[\s|]*\d/.test(tex)
+			&& parts.every((part, at) => (at % 2 === 1
+				? /[a-z\\\u0391-\u03c9]/i.test(part) && !/[^ -~\u0391-\u03c9]|(?:^| )[a-z]{3}/i.test(part)
+				: at === 0 || /^[_^]/.test(part) || (part === '' && at === parts.length - 1))));
+}
+
+/** Whether the || in a formula are its own. Very many can share one end, so nothing here reads through the whole of one of those. */
+function ownMarks(text: string, formula: Tex, around: Around): boolean {
+	const { hidden, goesOn, oneLine, all, first, end, block } = around;
+	if (oneLine) return formula.loose ? mayOwn(text, formula, around) : all % 2 === 0 || hidden === goesOn;
+	// Hidden together with what stands around it, or no marks of anything hidden: a formula holds no block of code.
+	return (hidden && goesOn) || (!block && !(hidden && first) && !(goesOn && end) && (!formula.loose || formula.tex.split('\n').every((line) => line.split('||').length < 3)));
 }
 
 /**
@@ -213,25 +329,27 @@ function ownMarks(formula: Tex, around: ReturnType<typeof marksAround>, money: b
  */
 export function takeMath(text: string): { text: string; math: Formula[] } {
 	const math: Formula[] = [];
-	const take = (displayMode: boolean, found: Tex[], money = false) => {
-		text = takeAll(text, found, (one, around) => ownMarks(one, around, money && !/^[ \t]*\n[^]*\n[ \t]*$/.test(one.tex)), ({ start, end, tex }) => {
-			const token = `WABIMATH${math.length}${OURS}`;
-			math.push({ token, original: text.slice(start, end), tex, displayMode });
-			return token;
-		});
+	const take = (original: string, tex: string, displayMode: boolean): string => {
+		const token = `WABIMATH${math.length}${OURS}`;
+		math.push({ token, original, tex, displayMode });
+		return token;
 	};
-	if (text.includes('$$')) take(true, between(text, /\$\$/g, () => '$$'), true);
+	const found: Tex[] = [];
+	const add = (parts: { start: number; end: number; tex: string }[], displayMode: boolean, money = false) => {
+		for (const one of parts) found.push({ ...one, displayMode, loose: money && !isFormula(text, one.start, one.end, one.tex) });
+	};
+	if (text.includes('$$')) add(between(text, /\$\$/g, () => '$$'), true, true);
 	if (text.includes('\\')) {
-		take(true, between(text, /\\\[/g, () => '\\]'));
-		take(true, between(text, /\\begin\{([a-zA-Z*]+)\}/g, ([, name]) => `\\end{${name}}`, true));
-		take(false, between(text, /\\\(/g, () => '\\)'));
+		add(between(text, /\\\[/g, () => '\\]'), true);
+		add(between(text, /\\begin\{([a-zA-Z*]+)\}/g, ([, name]) => `\\end{${name}}`, true), true);
+		add(between(text, /\\\(/g, () => '\\)'), false);
 	}
-	if (text.includes('$')) {
-		// $...$ in one line, with no blank inside its signs, so that $5 and $6 stay prices
-		take(false, inLine(text, /(?<![\\$])\$([^\s$][^$\n]*?[^\s$])\$(?!\$)/g), true);
-		take(false, inLine(text, /(?<![\\$])\$([^\s$])\$(?!\$)/g));
-	}
-	return { text, math };
+	// $...$ in one line, with no blank inside its signs, so that $5 and $6 stay prices
+	if (text.includes('$')) add(everyOne(text, /(?<![\\$])\$([^\s$][^$\n]*?[^\s$])\$(?!\$)/g).map(({ 0: typed, 1: tex, index }) => ({ start: index, end: index + typed.length, tex })), false, true);
+	found.sort((a, b) => a.start - b.start);
+	text = takeAll(text, found, (one, around) => ((around.all > 0 || around.block) && !ownMarks(text, one, around)
+		? undefined : { put: take(text.slice(one.start, one.end), one.tex, one.displayMode), end: one.end, own: true }));
+	return { text: text.replace(/(?<![\\$])\$([^\s$])\$(?!\$)/g, (typed, tex) => take(typed, tex, false)), math };
 }
 
 /** Any of the words that stand in for something. */

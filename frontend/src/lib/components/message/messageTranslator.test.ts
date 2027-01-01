@@ -6,6 +6,8 @@ import {
 	resolveTranslatorProviderUrl,
 	sanitizeTranslatorProviderUrl,
 	shouldAutoTranslateDetectedLanguage,
+	translationOf,
+	turnsOf,
 	type TranslatorSettings
 } from './messageTranslator';
 
@@ -109,4 +111,19 @@ describe('automatic translation rules', () => {
 		expect(isAutoTranslationCandidateText('พรุ่งนี้เจอกันตอนบ่ายสามนะ')).toBe(true);
 		expect(isAutoTranslationCandidateText('😂 hello there')).toBe(true);
 	});
+});
+
+test('a translation belongs to the words it was made from', () => {
+	const made = { of: 'it was ||the butler||', text: 'fue ||el mayordomo||' };
+	expect(translationOf(made, 'it was ||the butler||')).toBe(made);
+	expect(translationOf(made, 'it was somebody')).toBeUndefined();
+	expect(translationOf(undefined, 'it was somebody')).toBeUndefined();
+});
+
+test('only the newest question about a message counts, whichever answer comes first', () => {
+	const turn = turnsOf();
+	const first = turn('a'), other = turn('b');
+	expect([first(), other()]).toEqual([true, true]);
+	const second = turn('a');
+	expect([first(), second(), other()]).toEqual([false, true, true]);
 });

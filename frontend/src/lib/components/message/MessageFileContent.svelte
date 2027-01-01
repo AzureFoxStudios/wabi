@@ -31,6 +31,7 @@
 	import MediaCover from './MediaCover.svelte';
 	import { holdPhotoSpace, loadWhenNear, photoBox, withPhotoSize } from './photoSpace';
 	import { isCovered } from '$lib/spoilers';
+	import { pressCover } from './spoilerClick';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
 	export let message: Message;
@@ -61,6 +62,8 @@
 	/** The room of a covered picture, which is not there to say how large it is. */
 	const roomOf = (photo: { fileUrl?: string; smallCopy?: { width?: unknown; height?: unknown } | null }) => photoBox(withPhotoSize(plainFileUrl(photo.fileUrl), photo.smallCopy));
 	export let albumAnnouncement: AlbumAnnouncement | null;
+	/** Its name as it is drawn, with its covers. */
+	export let albumTitle = '';
 	export let albumAnnouncementUploadName: string | null;
 	export let onHandleAlbumActivate: (meta: any, hasFiles: boolean, message?: Message) => void;
 	export let onHandleAlbumAnnouncementKeydown: (event: KeyboardEvent, meta: any, hasFiles: boolean, message?: Message) => void;
@@ -140,7 +143,8 @@
 								<div class="album-message-head">
 									<div class="album-message-copy">
 										<div class="album-message-kicker">{$_('message_content.shared_album')}</div>
-										<div class="album-message-title">{albumAnnouncement.name}</div>
+										<!-- svelte-ignore a11y-no-static-element-interactions -->
+										<div class="album-message-title" on:keydown={pressCover}>{@html albumTitle}</div>
 									</div>
 									<span class="album-message-count">{albumWords.state}</span>
 								</div>

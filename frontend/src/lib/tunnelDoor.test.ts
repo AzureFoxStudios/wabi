@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { CLOSED } from './components/message/spoilerClick';
+import { SmallElement } from '../../test/smallPage';
 
 const kept = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -11,16 +11,13 @@ Object.defineProperty(globalThis, 'localStorage', {
 const went: string[] = [];
 class Xhr { open(_method: string, url: string, sync?: boolean) { went.push(`xhr ${url} ${sync}`); } send(body?: unknown) { went.push(`xhr body ${body}`); } get responseURL() { return ''; } }
 class Socket { constructor(readonly address: string, readonly protocols?: string) { went.push(`socket ${address}`); } send(data: unknown) { went.push(`socket data ${data}`); } get url() { return this.address; } }
-class Node_ { attributes: Record<string, string> = {}; inside: (Node_ | string)[] = []; constructor(readonly localName: string) {}
+class Node_ extends SmallElement {
 	setAttribute(name: string, value: string) { this.attributes[name] = value; } getAttribute(name: string) { return this.attributes[name] ?? null; }
 	setAttributeNS(_space: string, name: string, value: string) { this.attributes[name] = value; } getAttributeNS(_space: string, name: string) { return this.attributes[name] ?? null; }
-	get innerHTML() { return this.inside.join(''); } set innerHTML(_markup: string) {} get outerHTML() { return ''; }
-	toString() { return `<${this.localName}${Object.entries(this.attributes).map(([name, value]) => ` ${name}="${value}"`).join('')}>${this.inside.join('')}`; }
-	get textContent(): string { return this.inside.map((one) => (typeof one === 'string' ? one : one.textContent)).join(''); } after(text: string) { box.inside.splice(box.inside.indexOf(this) + 1, 0, text); }
-	append(parts: (Node_ | string)[]) { this.inside.push(...parts); } remove() { box.inside = box.inside.filter((one) => one !== this); }
-	querySelectorAll(what: string) { return this.inside.filter((one): one is Node_ => typeof one !== 'string' && (what === '*' || (what === CLOSED && one.attributes['data-spoiler'] === 'true') || what.split(', ').includes(one.localName))); } }
-/** Where a copy is put together, what somebody marked for it, and what the page listens for. */
-let box: Node_, marked: { rangeCount: number; isCollapsed: boolean; getRangeAt: () => { cloneContents: () => (Node_ | string)[] }; toString: () => string };
+	get innerHTML() { return this.childNodes.map((one) => ('nodeValue' in one ? one.nodeValue : String(one))).join(''); } set innerHTML(_markup: string) {} get outerHTML() { return ''; }
+	toString() { return `<${this.localName}${Object.entries(this.attributes).map(([name, value]) => ` ${name}="${value}"`).join('')}>${this.innerHTML}`; } }
+/** What somebody marked for a copy, and what the page listens for. */
+let marked: { rangeCount: number; isCollapsed: boolean; getRangeAt: () => { cloneContents: () => (Node_ | string)[] }; toString: () => string };
 const heard: Record<string, (event: object) => void> = {};
 const empty = () => class { get url() { return ''; } get currentSrc() { return ''; } get value() { return ''; } };
 class Style { getPropertyValue() { return ''; } setProperty(name: string, value: string) { went.push(`style ${name} ${value}`); } }
@@ -30,7 +27,7 @@ Object.defineProperty(globalThis, 'window', {
 		fetch: async (input: string | Request, init?: RequestInit) => { went.push(`fetch ${typeof input === 'string' ? input : `${input.method} ${input.url}`}${init?.body ? ` ${init.body}` : ''}`); return new Response('ok'); },
 		XMLHttpRequest: Xhr, WebSocket: Socket, Element: Node_, Request, Response: empty(), Attr: empty(), CSSStyleDeclaration: Style,
 		HTMLImageElement: empty(), HTMLSourceElement: empty(), HTMLMediaElement: empty(), HTMLVideoElement: empty(), HTMLTrackElement: empty(), HTMLInputElement: empty(), HTMLLinkElement: empty(),
-		document: { implementation: { createHTMLDocument: () => ({ createElement: (name: string) => (box = new Node_(name)) }) } }, navigator: {},
+		document: { implementation: { createHTMLDocument: () => ({ createElement: (name: string) => new Node_(name) }) } }, navigator: {},
 		getSelection: () => marked, addEventListener: (type: string, hear: (event: object) => void) => { heard[type] = hear; }
 	}
 });
@@ -101,16 +98,47 @@ test('every way out of the page adds the key at the door and takes it off elsewh
 	expect(socket.url).toBe('ws://127.0.0.1:41000/socket.io/');
 });
 
+/** What the clipboard holds after somebody marked this and copied it. */
+function copied(...parts: (Node_ | string)[]): Record<string, string> {
+	marked = { rangeCount: 1, isCollapsed: false, getRangeAt: () => ({ cloneContents: () => parts }), toString: () => 'what the browser says' };
+	const kinds: Record<string, string> = {};
+	heard.copy({ clipboardData: { setData: (kind: string, words: string) => { kinds[kind] = words; } }, preventDefault() {} });
+	return kinds;
+}
+const node = (name: string, inside: (Node_ | string)[] = [], attributes: Record<string, string> = {}) => new Node_(name, attributes, inside);
+const picture = () => { const one = node('img'); one.setAttribute('src', `${DOOR}/a.png`); return one; };
+const cover = () => node('span', [node('b', ['the butler'])], { class: 'spoiler', 'data-spoiler': 'true' });
+
 test('words that nobody opened stay out of a copy that is made here, as they do when the browser makes it', () => {
-	const picture = new Node_('img'), cover = new Node_('span'), line = new Node_('p');
-	line.append(['the lake']);
-	picture.setAttribute('src', `${DOOR}/a.png`);
-	cover.setAttribute('data-spoiler', 'true');
-	cover.append(['the butler']);
-	marked = { rangeCount: 1, isCollapsed: false, getRangeAt: () => ({ cloneContents: () => [picture, line, 'it was ', cover, ' in the end'] }), toString: () => 'the lake\nit was the butler in the end' };
-	const copied: Record<string, string> = {};
-	heard.copy({ clipboardData: { setData: (kind: string, words: string) => { copied[kind] = words; } }, preventDefault() {} });
-	expect(copied).toEqual({ 'text/html': `<img src="${DOOR}/a.png"><p>the lakeit was  in the end`, 'text/plain': 'the lake\nit was  in the end' });
+	expect(copied(picture(), node('p', ['the lake']), 'it was ', cover(), ' in the end')).toEqual({ 'text/html': `<img src="${DOOR}/a.png"><p>the lakeit was  in the end`, 'text/plain': 'the lake\n\nit was in the end' });
+	expect(copied(picture(), 'the lake')['text/plain']).toBe('what the browser says');
+});
+
+test('a copy that is made here keeps its lines, the blanks of code and the cells of a table', () => {
+	const code = 'for one in all:\n\n    if one:\n        row(one)';
+	const row = (...cells: string[]) => node('tr', cells.map((words) => node('td', [words])));
+	const words = copied(
+		node('div', [node('div', ['K'], { class: 'avatar-placeholder' }), node('p', ['look', node('br'), 'here ', cover()]), '\n', node('pre', [node('code', [code])])]),
+		node('div', [picture(), node('span', ['Download '], { class: 'sr-only' }), node('table', [node('tbody', [row('who', 'key'), row('Iris', ''), row('', 'stone')])]), '\n', node('ul', [node('li', ['one']), '\n', node('li', ['two'])])])
+	)['text/plain'];
+	expect(words).toBe(`look\nhere\n\n${code}\nwho\tkey\nIris\t\n\tstone\none\ntwo`);
+	// Nothing is left of a paragraph without words, and no empty line stands at either end.
+	expect(copied(node('p', [cover()]), picture(), node('p', ['one']), node('p', [cover()]), node('p', ['two']), node('p', [picture()]))['text/plain']).toBe('one\n\ntwo');
+	// A translation has its line ends in its words.
+	expect(copied(picture(), cover(), node('span', ['one\n\ntwo\nthree']))['text/plain']).toBe('one\n\ntwo\nthree');
+});
+
+test('a copy that is made here takes along only what the page says, and a clock once', () => {
+	const silent = [node('style', ['.row { margin: 0; }']), node('script', ['run()']), ...['audio', 'video'].map((name) => node(name, ['This cannot be played here'])), node('div', [node('button', ['(y)'])], { class: 'message-actions w-tool' })];
+	const line = (name: string, more: string) => node('div', [name, node('time', [more ? '1 January, 12:12' : '12:12'], { class: `timestamp${more}` })]);
+	const words = copied(picture(), cover(), node('time', ['12:12'], { class: 'msg-time' }), line('Iris ', ''), node('div', [node('p', ['the lake']), ...silent]), line('Rose ', ' timestamp--full'))['text/plain'];
+	expect(words).toBe('12:12\nIris\nthe lake\n\nRose 1 January, 12:12');
+});
+
+test('code keeps the blanks at its end, and a copy with its looks says nothing that the page does not', () => {
+	expect(copied(picture(), cover(), node('pre', [node('code', ['one  \ntwo  \n\n'])]), node('p', ['three']))['text/plain']).toBe('one  \ntwo  \n\nthree');
+	const row = [node('div', ['K'], { class: 'avatar-placeholder' }), 'Iris ', node('time', ['12:12'], { class: 'timestamp' }), node('button', ['(y)'], { class: 'message-actions' }), node('span', ['Download'], { class: 'sr-only' }), node('style', ['.row {}'])];
+	expect(copied(picture(), node('div', row), node('time', ['12:12'], { class: 'msg-time' }))['text/html']).toBe(`<img src="${DOOR}/a.png"><div>Iris <time class="msg-time">12:12`);
 });
 
 test('nothing is sent to an old address of a tunnel, until somebody chooses it for a server', async () => {

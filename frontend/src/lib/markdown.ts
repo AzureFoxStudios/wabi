@@ -126,10 +126,11 @@ const renderer = {
     }
     return `<pre><code>${escapeHtml(code)}</code></pre>`;
   },
-  link(token: any) {
+  link(this: any, token: any) {
     const href = token?.href || '';
     const title = token?.title ? ` title="${escapeHtml(String(token.title))}"` : '';
-    const text = unknownTagsAsText(token?.text || href);
+    // An address that is its own words is no Markdown.
+    const text = token.autolink || !token.text ? escapeHtml(token.text || href) : this.parser.parseInline(token.tokens);
     // The words alone, as a link would show them.
     if (!isSafeUrl(href)) return text;
     return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"${title}>${text}</a>`;
@@ -508,7 +509,9 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	// a || in code is code.
 	const { text: withoutChips, chips } = takeChips(text, entities);
 	const { text: withoutCode, code } = takeCode(withoutChips);
-	const { text: plain, math } = takeMath(withoutCode);
+	const { text: withoutMath, math } = takeMath(withoutCode);
+	// A ` that begins no code finds no partner in Markdown either.
+	const plain = putBack(code.filter(({ original }) => original === '`').map(({ token }) => ({ token, original: '\\`' })))(withoutMath);
 	const codeBack = putBack(code);
 	const asTyped = putBack([...chips, ...code, ...math]);
 

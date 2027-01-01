@@ -44,6 +44,9 @@
 	import {
 		getTranslatorSettingsResolved,
 		requestTranslationDetailed,
+		translationOf,
+		turnsOf,
+		type MessageTranslation,
 		type TranslatorSettings
 	} from './message/messageTranslator';
 	import ZipPreviewPanel from './ZipPreviewPanel.svelte';
@@ -216,10 +219,8 @@
 	let pendingAlbumUploadMeta: AlbumAnnouncementMeta | null = null;
 	let pendingAlbumUploadMessage: Message | null = null;
 	let albumAnnouncementUploadName: string | null = null;
-	let translatedMessages: Record<string, string> = {};
-	// Local view state only: detected source language and manual-translation errors per message.
-	let translationSourceLangs: Record<string, string> = {};
-	let translationErrors: Record<string, string> = {};
+	/** Local view state only: what the translator said when somebody asked, by message. */
+	let translations: Record<string, MessageTranslation> = {};
 	let translatingMessageIds = new Set<string>();
 	// Edit mode state
 	let editingMessageId: string | null = null;
@@ -1045,7 +1046,7 @@
 	}
 
 	function handleAlbumAnnouncementKeydown(event: KeyboardEvent, meta: AlbumAnnouncementMeta, hasFiles: boolean, message?: Message): void {
-		if (event.key !== 'Enter' && event.key !== ' ') return;
+		if ((event.key !== 'Enter' && event.key !== ' ') || event.defaultPrevented) return;
 		event.preventDefault();
 		handleAlbumAnnouncementActivate(meta, hasFiles, message);
 	}
@@ -1149,6 +1150,14 @@
 		enlargeImage(resolvedUrl, imageGallery.length > 0 ? imageGallery : [resolvedUrl]);
 	}
 
+	/** The words of a message as they are. What the whole message covers keeps a cover where they are put. */
+	async function handleCopyText(): Promise<void> {
+		if (!contextMenuMessage) return;
+		const { text } = contextMenuMessage;
+		contextMenuVisible = false;
+		await copyOrShow(staysSpoiler(contextMenuMessage) ? coverLines(text) : text, get(_)('context_menu.copy_text'));
+	}
+
 	async function handleCopyQuote(): Promise<void> {
 		if (!contextMenuMessage) return;
 
@@ -1206,6 +1215,14 @@
 		contextMenuVisible = false;
 	}
 
+	const translationTurn = turnsOf();
+	function showTranslating(id: string, on: boolean): void {
+		const next = new Set(translatingMessageIds);
+		if (on) next.add(id);
+		else next.delete(id);
+		translatingMessageIds = next;
+	}
+
 	async function handleTranslate() {
 		if (!contextMenuMessage?.text?.trim()) return;
 		const targetMessage = contextMenuMessage;
@@ -1216,13 +1233,12 @@
 			return;
 		}
 
-		if (translatedMessages[targetMessage.id] || translationErrors[targetMessage.id]) {
-			const next = { ...translatedMessages };
-			delete next[targetMessage.id];
-			translatedMessages = next;
-			const nextErrors = { ...translationErrors };
-			delete nextErrors[targetMessage.id];
-			translationErrors = nextErrors;
+		if (translationOf(translations[targetMessage.id], targetMessage.text)) {
+			// An answer that is still on its way would bring it back.
+			translationTurn(targetMessage.id);
+			showTranslating(targetMessage.id, false);
+			const { [targetMessage.id]: _gone, ...rest } = translations;
+			translations = rest;
 			contextMenuVisible = false;
 			return;
 		}
@@ -1238,18 +1254,17 @@
 		});
 		if (!allowed) return;
 
-		translatingMessageIds = new Set([...translatingMessageIds, targetMessage.id]);
+		const isNewest = translationTurn(targetMessage.id);
+		showTranslating(targetMessage.id, true);
+		const of = targetMessage.text;
+		const keep = (made: Omit<MessageTranslation, 'of'>) => { if (isNewest()) translations = { ...translations, [targetMessage.id]: { of, ...made } }; };
 		try {
-			const translated = await requestTranslationDetailed(targetMessage.text, settings);
-			translatedMessages = { ...translatedMessages, [targetMessage.id]: translated.translatedText };
-			translationSourceLangs = { ...translationSourceLangs, [targetMessage.id]: translated.detectedLanguage ?? '' };
+			const translated = await requestTranslationDetailed(of, settings);
+			keep({ text: translated.translatedText, language: translated.detectedLanguage });
 		} catch (error) {
-			const message = error instanceof Error ? error.message : get(_)('msgl.translation_failed');
-			translationErrors = { ...translationErrors, [targetMessage.id]: message };
+			keep({ error: error instanceof Error ? error.message : get(_)('msgl.translation_failed') });
 		} finally {
-			const next = new Set(translatingMessageIds);
-			next.delete(targetMessage.id);
-			translatingMessageIds = next;
+			if (isNewest()) showTranslating(targetMessage.id, false);
 		}
 	}
 
@@ -1522,7 +1537,7 @@
 
 	function getFilteredIncomingMessage(message: Message): ChatFilterResult {
 		// Your own message is not one you receive: you see what the others see.
-		if (isOwnMessage(message)) return { hidden: false, text: message.text || '', matchedTerms: [] };
+		if (isOwnMessage(message)) return { hidden: false, text: message.text || '', matchedTerms: [], pieces: [] };
 		const cacheKey = `${message.id}:${message.text || ''}`;
 		const cached = incomingFilterCache.get(cacheKey);
 		if (cached) {
@@ -2009,10 +2024,8 @@
 	{@const ownMessage = isOwnMessage(message)}
 	{@const deletionLabel = getMessageDeletionLabel(message)}
 	{@const retentionLife = getMessageLife(message, wickNow)}
-	{@const translatedText = translatedMessages[message.id]}
+	{@const translation = translationOf(translations[message.id], message.text)}
 	{@const translationLoading = translatingMessageIds.has(message.id)}
-	{@const translationSourceLang = translationSourceLangs[message.id]}
-	{@const translationError = translationErrors[message.id]}
 		{@const filteredMessage = getFilteredIncomingMessage(message)}
 	{@const hideByFilter = filteredMessage.hidden}
 		<!-- A message still being decrypted has no text to show yet: never the raw envelope. -->
@@ -2055,10 +2068,10 @@
 			{ownMessage}
 			{deletionLabel}
 			{retentionLife}
-			{translatedText}
+			translatedText={translation?.text}
 			{translationLoading}
-			{translationSourceLang}
-			{translationError}
+			translationSourceLang={translation?.language}
+			translationError={translation?.error}
 			{filteredMessage}
 			{shouldAnimateMessage}
 			{quickReactionEmojis}
@@ -2223,6 +2236,7 @@
 	handleAddToAlbum={roomLimits.canPromote ? handleAddToAlbum : undefined}
 	{handleAddToGallery}
 	albumsAgreed={roomAlbumsOpen}
+	{handleCopyText}
 	{handleCopyQuote}
 	{handleCopyMessageLink}
 	{handleForward}

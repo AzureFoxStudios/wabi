@@ -99,6 +99,13 @@ function removeLanguageClasses(element: Element): void {
 	}
 }
 
+/** What a block of code says to whoever looks at it now: ••• for what nobody opened there. */
+export function readableCode(pre: Element): string {
+	const code = pre.querySelector('code');
+	if (!code) return '';
+	return pre.closest(CLOSED) ? '•••' : readableText(code);
+}
+
 /**
  * Turns sanitized <pre><code> nodes into navigable Reader code blocks.
  * Markdown's renderer emits only a normalized data-reader-language attribute;
@@ -168,13 +175,13 @@ export function prepareReaderCodeBlocks(
 		header.append(meta, actions);
 		pre.prepend(header);
 
-		codeBlocks.push({ id, language, label, lineCount, preview: pre.closest(CLOSED) ? '•••' : readerCodePreview(text) });
+		codeBlocks.push({ id, language, label, lineCount, preview: readerCodePreview(readableCode(pre)) });
 	});
 
 	return codeBlocks;
 }
 
-/** Apply Prism after sanitization and DOM enhancement; source code remains text-only input. */
+/** Apply Prism after sanitization and DOM enhancement; source code remains text-only input. Code that holds hidden words keeps its covers and goes without colors. */
 export async function highlightReaderCodeBlocks(root: HTMLElement): Promise<void> {
 	await ensurePrismGrammars();
 	root.querySelectorAll<HTMLPreElement>('pre.reader-code-block').forEach((pre) => {
@@ -182,7 +189,7 @@ export async function highlightReaderCodeBlocks(root: HTMLElement): Promise<void
 		if (language === 'plain') return;
 		const grammar = Prism.languages[language];
 		const code = pre.querySelector<HTMLElement>('code');
-		if (!grammar || !code) return;
+		if (!grammar || !code || code.querySelector('.spoiler')) return;
 		const text = code.textContent || '';
 		try {
 			code.innerHTML = Prism.highlight(text, grammar, language);

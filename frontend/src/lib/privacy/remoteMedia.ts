@@ -244,14 +244,17 @@ export type NeutralizeOptions = {
 	 * sanitizer never keeps audio/video; the Reader's does.
 	 */
 	noAudioVideo?: boolean;
+	/** `html` stands in the words of a link. */
+	inLink?: boolean;
 };
 
 /**
  * Replace every element in already-sanitized HTML that would fetch from another host with a
- * plain link to what it pointed at. Runs on a parsed DOM (an inert <template>, which loads
- * nothing), so the HTML parser's own renaming (`<image>` → `<img>`) and attribute values are
- * already resolved; link labels are set as text, never as markup. Nested <template> elements are
- * removed (their content is inert now, but nothing here inspects it).
+ * plain link to what it pointed at, or in the words of a link with the label alone: a browser ends
+ * a link, and every cover in it, where another link begins. Runs on a parsed DOM (an inert
+ * <template>, which loads nothing), so the HTML parser's own renaming (`<image>` → `<img>`) and
+ * attribute values are already resolved; link labels are set as text, never as markup. Nested
+ * <template> elements are removed (their content is inert now, but nothing here inspects it).
  */
 export function neutralizeRemoteMediaHtml(html: string, options: NeutralizeOptions | string[] = {}): string {
 	if (typeof document === 'undefined' || !html) return html;
@@ -260,6 +263,8 @@ export function neutralizeRemoteMediaHtml(html: string, options: NeutralizeOptio
 	const template = document.createElement('template');
 	template.innerHTML = html;
 	const root = template.content;
+	const replace = (element: Element, url: string, label: string) =>
+		element.replaceWith(opts.inLink || element.parentElement?.closest('a') ? label : linkFor(document, url, label));
 
 	for (const nested of Array.from(root.querySelectorAll('template'))) nested.remove();
 
@@ -268,7 +273,7 @@ export function neutralizeRemoteMediaHtml(html: string, options: NeutralizeOptio
 			if (!root.contains(element)) continue;
 			const url = firstMediaUrl(element);
 			const kind = element.localName === 'audio' ? 'audio' : 'video';
-			element.replaceWith(linkFor(document, url, url ? `${url} (${kind}, not played here)` : ''));
+			replace(element, url, url ? `${url} (${kind}, not played here)` : '');
 		}
 	}
 	for (const container of Array.from(root.querySelectorAll('video, audio, picture'))) {
@@ -276,7 +281,7 @@ export function neutralizeRemoteMediaHtml(html: string, options: NeutralizeOptio
 		const remote = [container, ...Array.from(container.querySelectorAll('*'))].flatMap((element) => remoteUrlsOf(element, origins));
 		if (!remote.length) continue;
 		const kind = container.localName === 'picture' ? 'image' : container.localName;
-		container.replaceWith(linkFor(document, remote[0], `${remote[0]} (${kind})`));
+		replace(container, remote[0], `${remote[0]} (${kind})`);
 	}
 	for (const element of Array.from(root.querySelectorAll('*'))) {
 		if (!root.contains(element)) continue;
@@ -284,7 +289,7 @@ export function neutralizeRemoteMediaHtml(html: string, options: NeutralizeOptio
 		const remote = remoteUrlsOf(element, origins);
 		if (!remote.length) continue;
 		const alt = (element.getAttribute('alt') || element.getAttribute('title') || '').trim();
-		element.replaceWith(linkFor(document, remote[0], alt ? `${alt} (image)` : remote[0]));
+		replace(element, remote[0], alt ? `${alt} (image)` : remote[0]);
 	}
 	return template.innerHTML;
 }
