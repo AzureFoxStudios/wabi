@@ -3630,14 +3630,14 @@ async fn repo_history(
     // expects. The lore CLI's prose history format has neither (it used to
     // serialize as authorId: null / timestamp: "" and broke every consumer).
     if !repo_read_only(&lore, channel_id).await {
-        let records = state.wdb.list_lore_commits(channel_id).await?;
+        let records = newest_first(state.wdb.list_lore_commits(channel_id).await?);
         if auth.is_guest {
             crate::socketio::name_authors_for_guest(&state, auth.user_id, records.iter().map(|record| record.author_user_id as i64)).await;
         }
         // Dedupe by commit hash: one lore commit can carry several file-path
         // records; a revision list should show each commit once.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut entries: Vec<serde_json::Value> = records
+        let entries: Vec<serde_json::Value> = records
             .into_iter()
             .filter(|r| seen.insert(r.commit_hash.clone()))
             .map(|r| {
@@ -3649,7 +3649,6 @@ async fn repo_history(
                 })
             })
             .collect();
-        entries.reverse(); // newest first
         return Ok(Json(serde_json::json!(entries)));
     }
 
@@ -3657,6 +3656,12 @@ async fn repo_history(
     let history = lore.file_history(channel_id, "").await?;
     may_read(&state, &auth, channel_id).await?;
     Ok(Json(serde_json::json!(history)))
+}
+
+/// The store gives them in the order of their revision ids, which says nothing about time.
+fn newest_first(mut records: Vec<wabidb::projections::lore::LoreCommitRecord>) -> Vec<wabidb::projections::lore::LoreCommitRecord> {
+    records.sort_by_key(|record| std::cmp::Reverse(record.timestamp_micros));
+    records
 }
 
 async fn file_level_history(
@@ -3673,11 +3678,11 @@ async fn file_level_history(
     // `lore history` has no per-path mode, so post-filtering its output would
     // be guesswork. Mirror repos keep the addon path (git filters natively).
     if !repo_read_only(&lore, channel_id).await {
-        let records = state.wdb.list_lore_commits(channel_id).await?;
+        let records = newest_first(state.wdb.list_lore_commits(channel_id).await?);
         if auth.is_guest {
             crate::socketio::name_authors_for_guest(&state, auth.user_id, records.iter().map(|record| record.author_user_id as i64)).await;
         }
-        let mut entries: Vec<serde_json::Value> = records
+        let entries: Vec<serde_json::Value> = records
             .into_iter()
             .filter(|r| r.file_path == path)
             .map(|r| {
@@ -3685,12 +3690,12 @@ async fn file_level_history(
                     "hash": r.commit_hash,
                     "message": r.message,
                     "authorUserId": r.author_user_id,
+                    "timestamp": r.timestamp_micros / 1000, // what the page reads, as in the project's history
                     "timestampMicros": r.timestamp_micros,
                     "path": r.file_path,
                 })
             })
             .collect();
-        entries.reverse(); // newest first
         return Ok(Json(serde_json::json!(entries)));
     }
 

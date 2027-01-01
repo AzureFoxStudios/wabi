@@ -18,7 +18,7 @@ pushed. A change that doesn't fit is named, and then no ref is written.
 
 Exit: 0 done, 3 it doesn't fit (somebody changed the same), 4 the server refused, 1 anything else.
 """
-import argparse, hashlib, json, os, subprocess, sys, urllib.parse
+import argparse, hashlib, http.client, json, os, subprocess, sys, urllib.parse
 from lore_from_git import Server, Stop, contents, git, named, packed, save, tree
 
 
@@ -40,6 +40,16 @@ def notes_of(args):
 
 def send(args, server):
     repo, commit = args.git, git(args.git, "rev-parse", "--verify", args.commit + "^{commit}").decode().strip()
+    branch = "uploads/" + args.name
+    for note in (note for note in os.listdir(notes_of(args)) if len(note) == 64) if os.path.isdir(notes_of(args)) else ():
+        with open(os.path.join(notes_of(args), note)) as file:
+            held_by = json.load(file)
+        if held_by["branch"] == branch:
+            if held_by["commit"] == commit:
+                # The same call again. Not after an answer that got lost: then there is no note, and the stop below says what to do.
+                print(f"revision {note}\n  on {branch} since the call before")
+                return
+            raise Stop(1, f"{branch} holds {note[:9]} already; send each round under a name of its own, such as {args.name}-2")
     base = git(repo, "merge-base", commit, args.main).decode().strip()
     changes = touched(repo, base, commit)
     if not changes:
@@ -63,11 +73,6 @@ def send(args, server):
     for path, blob in here.items():
         by_blob.setdefault(blob, []).append(path)
     words = git(repo, "log", "-1", "--format=%B", commit).decode(errors="replace").strip()
-    branch = "uploads/" + args.name
-    for note in (note for note in os.listdir(notes_of(args)) if len(note) == 64) if os.path.isdir(notes_of(args)) else ():
-        with open(os.path.join(notes_of(args), note)) as file:
-            if json.load(file)["branch"] == branch:
-                raise Stop(1, f"{branch} holds {note[:9]} already; send each round under a name of its own, such as {args.name}-2")
     body = packed(
         words.encode()[:4000].decode(errors="ignore"),
         ((path, data) for blob, data in contents(repo, list(by_blob)) for path in by_blob[blob]),
@@ -75,7 +80,10 @@ def send(args, server):
         {path: marks.get(path, "") for path in changes},
         branch,
     )
-    answer = json.loads(server.ask("/change-sets", body))
+    try:
+        answer = json.loads(server.ask("/change-sets", body))
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise Stop(1, f"no answer from the server ({error}). If {branch} is in the project now, the change went in unheard: send it as {args.name}-2, and ask a person to reject {branch}") from None
     revision = answer["revision"]
     if answer.get("unchanged"):
         raise Stop(1, "this is on that branch already")

@@ -201,7 +201,7 @@
 									{@const card = event.row}
 									<button type="button" class="row" onclick={() => onOpenCard(card.taskId)}><span class="name">{card.title}</span><span class="meta">{[card.news.map((news) => $_(`pflow.news_${news}`)).join(', '), people(card.byUserIds)].filter(Boolean).join(' · ')}</span></button>
 								{:else if event.kind === 'review'}
-									<button type="button" class="row" onclick={onOpenReviews}><span class="name">{event.row.title}</span><span class="meta">{$_('pflow.reviews')} · {$_(`pflow.rv_state_${event.row.state}`)}</span></button>
+									<button type="button" class="row" onclick={onOpenReviews}><span class="name">{event.row.title}</span><span class="meta">{$_('pflow.reviews')} · {event.row.wentInWith ? $_('pflow.rv_went_in', { values: { with: event.row.wentInWith } }) : $_(`pflow.rv_state_${event.row.state}`)}</span></button>
 								{:else if event.kind === 'page'}
 									{@const page = event.row}
 									<button type="button" class="row" onclick={() => setPendingNav({ kind: 'wiki_page', channelId, pageId: page.pageId })}><span class="name">{page.title}</span><span class="meta">{$_(page.isNew ? 'pflow.page_new' : 'pflow.page_changed')}</span></button>

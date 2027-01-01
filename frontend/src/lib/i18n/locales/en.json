@@ -13271,6 +13271,8 @@
     "rv_state_approved": "Approved",
     "rv_state_changes_requested": "Changes requested",
     "rv_state_withdrawn": "Withdrawn",
+    "rv_closed": "Closed",
+    "rv_went_in": "Went in with {with}",
     "rv_round": "Round {n}",
     "rv_asked_by": "From {name}, {date}",
     "rv_revision": "revision {revision}",

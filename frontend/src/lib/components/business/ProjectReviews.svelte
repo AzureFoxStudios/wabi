@@ -78,7 +78,7 @@
 		{#if form === ''}<ReviewForm {channelId} onsaved={saved} oncancel={closeForm} />{/if}
 		{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
 		{:else if !loading}
-			<div class="tools"><Segmented mode="pressed" label={$_('pflow.show')} bind:value={show} options={STATES.map((value) => ({ value, label: `${$_(`pflow.rv_state_${value}`)} ${rows.filter((row) => row.state === value).length}` }))} /></div>
+			<div class="tools"><Segmented mode="pressed" label={$_('pflow.show')} bind:value={show} options={STATES.map((value) => ({ value, label: `${$_(value === 'withdrawn' ? 'pflow.rv_closed' : `pflow.rv_state_${value}`)} ${rows.filter((row) => row.state === value).length}` }))} /></div>
 			{#each shown as row (row.reviewId)}
 				{#if form === row.reviewId}<ReviewForm {channelId} again={row} onsaved={saved} oncancel={closeForm} />
 				{:else}<ReviewRow {channelId} {row} {nameOf} {mayJudge} {onOpenCard} onchanged={() => void load(true)} onagain={(old) => (form = old.reviewId)} onbusy={(now) => busy(row.reviewId, now)} />{/if}

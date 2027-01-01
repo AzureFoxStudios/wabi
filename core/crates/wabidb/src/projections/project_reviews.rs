@@ -135,6 +135,10 @@ pub struct ProjectReviewRecord {
     pub created_at_micros: i64,
     pub updated_at_micros: i64,
     pub revision: u64,
+    /// The work was taken over, and this says with what, such as "commit 1a2b3c4". The state is
+    /// `Withdrawn` then: an older program reads the row, and sees that nobody has to look any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub went_in_with: Option<String>,
 }
 
 const V1: &[u8] = b"WPR1\0";
@@ -246,6 +250,7 @@ pub(crate) mod tests {
             created_at_micros: 1,
             updated_at_micros: 2,
             revision: 2,
+            went_in_with: None,
         }
     }
 
@@ -253,6 +258,8 @@ pub(crate) mod tests {
     fn a_review_reads_back_and_a_shorter_older_row_still_does() {
         let row = sample("c");
         assert_eq!(decode_record(&encode_record(&row)).unwrap(), row);
+        let ended = ProjectReviewRecord { went_in_with: Some("commit 1a2b3c4".into()), ..row };
+        assert_eq!(decode_record(&encode_record(&ended)).unwrap(), ended);
         let mut old = V1.to_vec();
         old.extend(
             serde_json::to_vec(&serde_json::json!({
@@ -261,7 +268,8 @@ pub(crate) mod tests {
             }))
             .unwrap(),
         );
-        assert_eq!(decode_record(&old).unwrap().state, ReviewState::ChangesRequested);
+        let old = decode_record(&old).unwrap();
+        assert_eq!((old.state, old.went_in_with), (ReviewState::ChangesRequested, None));
         assert!(decode_record(b"{}").is_err());
     }
 }

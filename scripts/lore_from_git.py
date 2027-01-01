@@ -13,6 +13,8 @@ The first time there is no state. --begin takes the project as it is now for the
 files that aren't in Git then go, so look at --dry-run first. --keep FILE names paths, one in
 a line, that stay although Git doesn't have them; the state file remembers them.
 
+It only goes forward, to a commit that has the last one in it. --back goes anywhere.
+
 What a Lore project can't hold is left out and named: links, the ignore lists, and the mark
 that a file is a program.
 
@@ -134,6 +136,10 @@ def steps(repo, start, target, one):
     return ahead if len(ahead) <= AT_ONCE else [target]
 
 
+def holds(repo, commit, earlier):
+    return not subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", earlier, commit], stderr=subprocess.DEVNULL).returncode
+
+
 def save(path, state):
     with open(path + ".new", "w") as out:
         json.dump(state, out)
@@ -172,6 +178,8 @@ def run(args):
         if moved:
             raise Stop(3, f"somebody changed {len(moved)} files in the project since {state['commit'][:9]}; nothing was sent:\n{named(moved)}")
     keep |= set(state["keep"])
+    if state["commit"] and not args.back and not holds(repo, target, state["commit"]):
+        raise Stop(1, f"{target[:9]} doesn't have {state['commit'][:9]} in it, where the project stands: it's older, or it's other work. Nothing was sent. --back goes there all the same")
 
     hashes = {}
     for commit in steps(repo, state["commit"], target, args.one):
@@ -231,7 +239,7 @@ def main():
         options.add_argument("--" + name, required=True)
     options.add_argument("--keep")
     options.add_argument("--also-remove", metavar="FILE", help="with --begin: paths Lore still remembers although the project has no such file")
-    for name in ("begin", "one", "dry-run", "names"):
+    for name in ("begin", "one", "back", "dry-run", "names"):
         options.add_argument("--" + name, action="store_true")
     args = options.parse_args()
     args.git, args.state, args.token_file = (os.path.expanduser(path) for path in (args.git, args.state, args.token_file))

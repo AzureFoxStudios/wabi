@@ -13271,6 +13271,8 @@
     "rv_state_approved": "อนุมัติแล้ว",
     "rv_state_changes_requested": "ขอให้แก้",
     "rv_state_withdrawn": "ถอนแล้ว",
+    "rv_closed": "ปิดแล้ว",
+    "rv_went_in": "รับเข้าแล้วใน {with}",
     "rv_round": "รอบที่ {n}",
     "rv_asked_by": "จาก {name}, {date}",
     "rv_revision": "รุ่น {revision}",
