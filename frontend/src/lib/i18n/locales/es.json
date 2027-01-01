@@ -2107,14 +2107,6 @@
         "title": "Este servidor no acepta algo de {file}",
         "text": "Mientras tanto, lo que cambies se queda en este dispositivo y nadie más lo ve. Deshacer tus últimos pasos puede ayudar."
       },
-      "hour": {
-        "title": "Has escrito muchísimo durante la última hora",
-        "text": "Tus últimos cambios esperan en este dispositivo y se enviarán solos dentro de un rato. Sigues viendo lo que escriben los demás."
-      },
-      "full": {
-        "title": "En este servidor no queda sitio",
-        "text": "Avisa a quien lo administra. Hasta que haya sitio, tus cambios esperan en este dispositivo. Sigues viendo lo que escriben los demás."
-      },
       "protected": {
         "title": "Cambiaste algo en un rango protegido",
         "text": "Deshazlo o pide al propietario que quite la protección. Hasta entonces, lo que cambies se queda en este dispositivo y nadie más lo ve."
@@ -2145,7 +2137,15 @@
       },
       "at_once": "Otra persona cambió esto en el mismo momento. Inténtalo otra vez.",
       "failed": "No ha funcionado. Lo que tienes aquí sigue en este dispositivo.",
-      "too_large": "Ocupa más de {max} MB, lo máximo que cabe aquí en un archivo. Suele ser por imágenes grandes."
+      "too_large": "Ocupa más de {max} MB, lo máximo que cabe aquí en un archivo. Suele ser por imágenes grandes.",
+      "hour": {
+        "title": "Has escrito muchísimo durante la última hora",
+        "text": "Tus últimos cambios esperan en este dispositivo y se enviarán solos dentro de un rato. Sigues viendo lo que escriben los demás."
+      },
+      "full": {
+        "title": "En este servidor no queda sitio",
+        "text": "Avisa a quien lo administra. Hasta que haya sitio, tus cambios esperan en este dispositivo. Sigues viendo lo que escriben los demás."
+      }
     },
     "frozen": {
       "title": "El propietario ha congelado {file}",
@@ -12305,15 +12305,15 @@
     "title_too_long": "Un título, una dirección o una etiqueta puede tener como máximo 300 caracteres.",
     "too_many_tags": "Una publicación puede tener como máximo 100 etiquetas.",
     "body_too_long": "Una página o publicación puede tener como máximo 200.000 caracteres. Divídela en varias.",
-    "caption_too_long": "Un pie de foto, un comentario o una descripción puede tener como máximo 20.000 caracteres.",
-    "link_too_long": "Un enlace puede tener como máximo 4.000 caracteres. Mejor sube el archivo.",
-    "settings_too_long": "Tus ajustes ocupan demasiado. Quita un diseño o un tema propio.",
     "too_much_written": "Has escrito o dibujado muchísimo durante la última hora. Espera un rato y vuelve a guardar.",
     "too_many_reviews": "Esta sala ya tiene marcas en 1000 dibujos. No puede guardar más.",
-    "notes_full": "Tus notas compartidas ocupan 10 MB. Borra antes algunas.",
     "file_name_too_long": "El nombre de un archivo puede tener como máximo 255 caracteres. Ponle uno más corto y vuelve a enviarlo.",
     "too_many_uploads": "Tienes 1.000 subidas sin terminar. Termina algunas o espera: cada una se borra un día después de recibir sus últimos datos.",
     "server_full": "En este servidor no queda sitio para esto. Avisa a quien lo administra.",
+    "caption_too_long": "Un pie de foto, un comentario o una descripción puede tener como máximo 20.000 caracteres.",
+    "link_too_long": "Un enlace puede tener como máximo 4.000 caracteres. Mejor sube el archivo.",
+    "settings_too_long": "Tus ajustes ocupan demasiado. Quita un diseño o un tema propio.",
+    "notes_full": "Tus notas compartidas ocupan 10 MB. Borra antes algunas.",
     "room_keeps_now": "Esta sala guarda ahora sus mensajes. Envíalo de nuevo si se puede guardar."
   },
   "lore_ref": {
@@ -13630,17 +13630,6 @@
     "more_files": "y {count} más",
     "older": "Ver anteriores"
   },
-  "room_cmd": {
-    "main_window": "/{name} funciona en la ventana principal. Escríbelo allí.",
-    "deletion_staff": "Solo los moderadores y cargos superiores pueden usar el modo de eliminación, y solo en canales.",
-    "search_elsewhere": "La búsqueda funciona en el canal del centro. Escríbelo allí.",
-    "no_words": "/{name} no lleva palabras detrás. ¿Es un mensaje?",
-    "name_a_channel": "Solo se pueden marcar canales. Escribe el nombre de uno después de /{name}.",
-    "near": "“/{typed}” no es un comando. ¿Querías decir /{name}?",
-    "needs_words": "Escribe algo después de /{name}.",
-    "send_as_message": "Enviar como mensaje",
-    "no_channel": "Ningún canal se llama “{name}”."
-  },
   "flow": {
     "map": "Mapa de flujo",
     "play": "Reproducir",
@@ -13827,5 +13816,16 @@
     "leave_text": "Lo que escribiste no está guardado en ningún sitio.",
     "leave_yes": "Descartar",
     "leave_no": "Seguir escribiendo"
+  },
+  "room_cmd": {
+    "main_window": "/{name} funciona en la ventana principal. Escríbelo allí.",
+    "deletion_staff": "Solo los moderadores y cargos superiores pueden usar el modo de eliminación, y solo en canales.",
+    "search_elsewhere": "La búsqueda funciona en el canal del centro. Escríbelo allí.",
+    "no_words": "/{name} no lleva palabras detrás. ¿Es un mensaje?",
+    "name_a_channel": "Solo se pueden marcar canales. Escribe el nombre de uno después de /{name}.",
+    "near": "“/{typed}” no es un comando. ¿Querías decir /{name}?",
+    "needs_words": "Escribe algo después de /{name}.",
+    "send_as_message": "Enviar como mensaje",
+    "no_channel": "Ningún canal se llama “{name}”."
   }
 }

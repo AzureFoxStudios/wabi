@@ -2107,14 +2107,6 @@
         "title": "This server won’t take something in {file}",
         "text": "Until it does, what you change stays on this device and nobody else sees it. Undoing your last steps may help."
       },
-      "hour": {
-        "title": "You’ve written a great deal in the last hour",
-        "text": "Your newest changes wait on this device and go out by themselves in a while. You still see what the others write."
-      },
-      "full": {
-        "title": "This server has no room left",
-        "text": "Tell whoever runs it. Until there is room, your changes wait on this device. You still see what the others write."
-      },
       "protected": {
         "title": "You changed something in a protected range",
         "text": "Undo it, or ask the owner to remove the protection. Until then, what you change stays on this device and nobody else sees it."
@@ -2145,7 +2137,15 @@
       },
       "at_once": "Somebody else changed this at the same moment. Try again.",
       "failed": "That didn’t work. What you have here is still on this device.",
-      "too_large": "It’s larger than {max} MB, the most one file can hold here. Large pictures are the usual reason."
+      "too_large": "It’s larger than {max} MB, the most one file can hold here. Large pictures are the usual reason.",
+      "hour": {
+        "title": "You’ve written a great deal in the last hour",
+        "text": "Your newest changes wait on this device and go out by themselves in a while. You still see what the others write."
+      },
+      "full": {
+        "title": "This server has no room left",
+        "text": "Tell whoever runs it. Until there is room, your changes wait on this device. You still see what the others write."
+      }
     },
     "frozen": {
       "title": "The owner has frozen {file}",
@@ -12305,15 +12305,15 @@
     "title_too_long": "A title, address or tag can have at most 300 characters.",
     "too_many_tags": "A post can have at most 100 tags.",
     "body_too_long": "A page or post can have at most 200,000 characters. Divide it into several.",
-    "caption_too_long": "A caption, comment or description can have at most 20,000 characters.",
-    "link_too_long": "A link can have at most 4,000 characters. Upload the file itself instead.",
-    "settings_too_long": "Your settings take up too much room. Remove a layout or a theme of your own.",
     "too_much_written": "You have written or drawn a great deal in the last hour. Wait a while, then save again.",
     "too_many_reviews": "This room already has marks on 1,000 drawings. It can’t keep more.",
-    "notes_full": "Your shared notes take up 10 MB. Delete some of them first.",
     "file_name_too_long": "A file name can have at most 255 characters. Give the file a shorter one, then send it again.",
     "too_many_uploads": "You have 1,000 unfinished uploads. Finish some of them, or wait: each is cleared a day after its last bytes.",
     "server_full": "This server has no room left for this. Tell whoever runs it.",
+    "caption_too_long": "A caption, comment or description can have at most 20,000 characters.",
+    "link_too_long": "A link can have at most 4,000 characters. Upload the file itself instead.",
+    "settings_too_long": "Your settings take up too much room. Remove a layout or a theme of your own.",
+    "notes_full": "Your shared notes take up 10 MB. Delete some of them first.",
     "room_keeps_now": "This room keeps its messages now. Send it again if it may be kept."
   },
   "lore_ref": {
@@ -13630,17 +13630,6 @@
     "more_files": "and {count} more",
     "older": "Show older"
   },
-  "room_cmd": {
-    "main_window": "/{name} works in the main window. Type it there.",
-    "deletion_staff": "Only moderators and above can use deletion mode, and only in channels.",
-    "search_elsewhere": "Search works in the channel in the middle. Type it there.",
-    "no_words": "/{name} takes no words after it. Is this a message?",
-    "name_a_channel": "Only channels can be bookmarked. Name one after /{name}.",
-    "near": "“/{typed}” is not a command. Did you mean /{name}?",
-    "needs_words": "Write something after /{name}.",
-    "send_as_message": "Send as message",
-    "no_channel": "No channel is called “{name}”."
-  },
   "flow": {
     "map": "Flow map",
     "play": "Play",
@@ -13827,5 +13816,16 @@
     "leave_text": "What you wrote isn't saved anywhere.",
     "leave_yes": "Throw it away",
     "leave_no": "Keep writing"
+  },
+  "room_cmd": {
+    "main_window": "/{name} works in the main window. Type it there.",
+    "deletion_staff": "Only moderators and above can use deletion mode, and only in channels.",
+    "search_elsewhere": "Search works in the channel in the middle. Type it there.",
+    "no_words": "/{name} takes no words after it. Is this a message?",
+    "name_a_channel": "Only channels can be bookmarked. Name one after /{name}.",
+    "near": "“/{typed}” is not a command. Did you mean /{name}?",
+    "needs_words": "Write something after /{name}.",
+    "send_as_message": "Send as message",
+    "no_channel": "No channel is called “{name}”."
   }
 }
