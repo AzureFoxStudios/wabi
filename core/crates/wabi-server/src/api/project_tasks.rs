@@ -370,26 +370,31 @@ pub(super) async fn all_tasks(state: &AppState, auth: &AuthUser, channel_id: &st
 /// Only the cards that changed since. A page looks again after every change and once a
 /// minute, and the whole list of a big Project has megabytes of text.
 ///
-/// `revisions` is the sum over all cards of the Project. A page whose cards add up to
-/// something else has missed one and reads the whole list (`cardReads.ts`).
+/// `revisions` and `times` are sums over all cards of the Project. A page whose cards add
+/// up to something else has missed one and reads the whole list (`cardReads.ts`). The
+/// revisions alone can add up by chance after a backup was put back.
 async fn changed_tasks(state: &AppState, auth: &AuthUser, channel_id: &str, since: i64) -> Result<Value> {
     let _admitted = admit_reader(state, auth, channel_id).await?;
     let all = state.wdb.list_project_task_steps(channel_id)?;
     let links = super::project_briefing::Links::of(&all);
-    let mut revisions: u64 = all.iter().map(|card| card.revision).sum();
-    let mut changed = Vec::new();
-    for step in all.iter().filter(|card| card.updated_at_micros > since) {
-        let Some(card) = state.wdb.get_project_task(channel_id, &step.task_id)? else { continue };
-        // It can have changed once more since the list was read.
-        revisions += card.revision.saturating_sub(step.revision);
-        let mut value = task_json(card.clone(), auth.is_bot);
-        links.add_to(&mut value, &card);
-        changed.push(value);
+    let (mut changed, mut revisions, mut times) = (Vec::new(), 0, 0);
+    for step in &all {
+        let (mut revision, mut at) = (step.revision, step.updated_at_micros);
+        if at > since {
+            let Some(card) = state.wdb.get_project_task(channel_id, &step.task_id)? else { continue };
+            // It can have changed once more since the list was read.
+            (revision, at) = (card.revision, card.updated_at_micros);
+            let mut value = task_json(card.clone(), auth.is_bot);
+            links.add_to(&mut value, &card);
+            changed.push(value);
+        }
+        revisions += revision;
+        times += at.rem_euclid(1_000_000_000);
     }
     if auth.is_guest {
         crate::socketio::name_authors_for_guest(state, auth.user_id, all.iter().filter_map(|card| card.assignee_user_id).map(|id| id as i64)).await;
     }
-    Ok(json!({ "onlyChanged": true, "tasks": changed, "revisions": revisions }))
+    Ok(json!({ "onlyChanged": true, "tasks": changed, "revisions": revisions, "times": times }))
 }
 
 async fn list_members(

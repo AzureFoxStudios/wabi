@@ -2,7 +2,7 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 
 let signOut = () => {};
 mock.module('../authSession', () => ({ onAuthSessionCleared: (heard: () => void) => { signOut = heard; return () => {}; } }));
-const { readCards } = await import('./cardReads');
+const { forgetCards, readCards } = await import('./cardReads');
 type Card = Parameters<typeof made>[0] & ReturnType<typeof made>;
 
 /** A project as the server has it. */
@@ -21,14 +21,17 @@ const closed = (id: string) => project.every((card) => card.taskId !== id || car
 const sent = (card: Card) => ({
 	...card,
 	stillWaitingOn: card.waitsOnTaskIds.filter((id) => !closed(id)),
-	waitedForBy: project.filter((other) => !closed(other.taskId) && other.waitsOnTaskIds.includes(card.taskId)).map((other) => other.taskId)
+	waitedForBy: project.filter((other) => other.waitsOnTaskIds.includes(card.taskId) && !closed(other.taskId)).map((other) => other.taskId)
 });
 const whole = () => project.map(sent);
 async function get(query: string): Promise<Response> {
 	asked.push(query);
 	const since = Number(query.split('=')[1]);
 	if (!query || old) return Response.json({ tasks: whole() });
-	return Response.json({ onlyChanged: true, tasks: whole().filter((card) => card.updatedAtMicros > since), revisions: project.reduce((sum, card) => sum + card.revision, 0) });
+	return Response.json({
+		onlyChanged: true, tasks: whole().filter((card) => card.updatedAtMicros > since),
+		revisions: project.reduce((sum, card) => sum + card.revision, 0), times: project.reduce((sum, card) => sum + card.updatedAtMicros % 1e9, 0)
+	});
 }
 const read = (account = 7, channel = 'stall') => readCards<Card>('https://one.test', account, channel, get);
 
@@ -73,6 +76,26 @@ test('a change that was missed is noticed, and everything is read once more', as
 	expect((await read()).cards).toEqual(whole());
 });
 
+test('a backup that was put back is noticed even when the clock was wrong as well', async () => {
+	const backup = project;
+	change('dig', { title: 'Dig deeper' });
+	await read();
+	// Back to the backup, and then another card changes before the time of the change that was lost.
+	const late = clock;
+	project = backup;
+	clock = late - 1;
+	change('plant', { title: 'Plant twice' });
+	clock = late;
+	expect((await read()).cards).toEqual(whole());
+});
+
+test('who asks for all of it gets all of it', async () => {
+	await read();
+	forgetCards('https://one.test', 7, 'stall');
+	await read();
+	expect(asked).toEqual(['', '']);
+});
+
 test('an older server sends everything each time', async () => {
 	old = true;
 	await read();
@@ -92,6 +115,33 @@ test('what was read belongs to one account in one project, and only until it sig
 	const refused = await readCards('https://one.test', 7, 'stall', async () => new Response('{}', { status: 403 }));
 	expect([refused.cards, refused.response.status]).toEqual([null, 403]);
 	await read();
+	expect(asked.at(-1)).toBe('');
+	// Too busy, or a proxy without its server: that is no refusal.
+	for (const status of [429, 502, 503]) expect((await readCards('https://one.test', 7, 'stall', async () => new Response('', { status }))).cards).toBeNull();
+	await read();
+	expect(asked.at(-1)).toStartWith('?changedSince=');
+});
+
+test('what still comes in when somebody signs out is not kept', async () => {
+	const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+	const reading = readCards<Card>('https://one.test', 7, 'stall', async () => new Response(readable));
+	signOut();
+	const writer = writable.getWriter();
+	void writer.write(new TextEncoder().encode(JSON.stringify({ tasks: whole() }))).then(() => writer.close());
+	expect((await reading).cards).toHaveLength(3);
+	await read();
+	expect(asked).toEqual(['']);
+});
+
+test('many small projects all stay, and of big ones the last four', async () => {
+	for (let at = 0; at < 9; at++) await read(7, `small ${at}`);
+	await read(7, 'small 0');
+	expect(asked.at(-1)).toStartWith('?changedSince=');
+	project = Array.from({ length: 1000 }, (_, at) => made({ taskId: `card ${at}` }));
+	for (let at = 0; at < 5; at++) await read(7, `big ${at}`);
+	await read(7, 'big 1');
+	expect(asked.at(-1)).toStartWith('?changedSince=');
+	await read(7, 'big 0');
 	expect(asked.at(-1)).toBe('');
 });
 

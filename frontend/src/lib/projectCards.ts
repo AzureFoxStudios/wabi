@@ -243,19 +243,16 @@ export function followCardArrivals(): Readable<ProjectArrivals[]> {
 			for (const channelId of [...known.keys()]) forget(channelId);
 		}
 		/** Always the key of the server that is asked, never of the one that is current. */
-		const read = (origin: string, channelId: string, what: 'tasks' | 'members') => fetch(`${tasksPath(origin, channelId)}/${what}`, { headers: { Authorization: `Bearer ${getAuthToken(origin) ?? ''}` } });
+		const read = (origin: string, channelId: string, what: string) => fetch(`${tasksPath(origin, channelId)}/${what}`, { headers: { Authorization: `Bearer ${getAuthToken(origin) ?? ''}` } });
 
 		async function look(channelId: string) {
 			if (!sameSession() || account == null) return;
 			const origin = server;
 			const current = () => origin === server && sameSession();
-			const response = await read(origin, channelId, 'tasks');
+			const { response, cards: all } = await readCards<ProjectCard>(origin, account, channelId, (query) => read(origin, channelId, `tasks${query}`));
 			if (!current()) return;
 			if (refusal(response.status)) return forget(channelId);
-			if (!response.ok) return;
-			const body = await response.json();
-			if (!current() || !Array.isArray(body.tasks)) return;
-			const all = body.tasks as ProjectCard[];
+			if (!all) return;
 			const before = known.get(channelId);
 			// The first time there is nothing to compare with. The server's own times say which cards
 			// belong to the change it just announced; this device's clock may be wrong.

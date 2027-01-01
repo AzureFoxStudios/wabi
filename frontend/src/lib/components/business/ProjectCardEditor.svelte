@@ -68,7 +68,7 @@
 	async function reason(cause: unknown): Promise<string> {
 		const status = cause instanceof WorkflowError ? cause.status : 0;
 		if (status === 409) {
-			cards = await fetchCards(channelId).catch(() => cards);
+			cards = await fetchCards(channelId, true).catch(() => cards);
 			return card
 				? $_('spb.card_changed', { values: { name: members.find((member) => member.id === card.updatedByUserId)?.name ?? $_('project_schedule.member_id', { values: { id: card.updatedByUserId } }) } })
 				: $_('spb.card_removed');

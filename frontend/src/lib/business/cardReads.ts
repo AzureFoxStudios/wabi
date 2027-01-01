@@ -26,39 +26,59 @@ export interface CardsRead<Card> {
 	cards: Card[] | null;
 }
 
-/** So many projects stay here after their page was left; coming back to one costs next to nothing. */
-const MOST = 4;
+/** The last projects stay here after their page was left, so coming back to one costs next to nothing:
+ * four, or as many as have so many cards together. */
+const FEWEST = 4;
+const MOST_CARDS = 3000;
 const here = new Map<string, CardRow[]>();
-onAuthSessionCleared(() => here.clear());
+const keyOf = (server: string, account: number | null | undefined, channelId: string) => JSON.stringify([server, account ?? null, channelId]);
+/** Goes up with every sign-out, so that what is still on its way then is not kept. */
+let visit = 0;
+onAuthSessionCleared(() => { visit++; here.clear(); });
+
+/** The next read takes nothing for granted: somebody pressed Refresh, or the server refused a card as out of date. */
+export function forgetCards(server: string, account: number | null | undefined, channelId: string): void {
+	here.delete(keyOf(server, account, channelId));
+}
 
 /** `get` asks for the list with this at the end of its address. */
 export async function readCards<Card extends CardRow>(
 	server: string, account: number | null | undefined, channelId: string, get: (query: string) => Promise<Response>
 ): Promise<CardsRead<Card>> {
-	const key = JSON.stringify([server, account ?? null, channelId]);
+	const key = keyOf(server, account, channelId), during = visit;
 	const known = here.get(key) as Card[] | undefined;
 	if (known?.length) {
 		const newest = known.reduce((latest, card) => Math.max(latest, card.updatedAtMicros), 0);
 		const read = await answer<Card>(await get(`?changedSince=${newest}`));
-		if (!read.cards || !read.onlyChanged) return keep(key, read);
+		if (!read.cards || !read.onlyChanged) return keep(key, during, read);
 		const cards = withChanges(known, read.cards);
-		// The sum over all cards of the project, as the server has it. Another one here means that a
-		// change was missed (a clock that was set back, a backup): then all of them are read once more.
-		if (cards.reduce((sum, card) => sum + card.revision, 0) === read.revisions) return keep(key, { response: read.response, cards });
+		// Sums over all cards of the project, as the server has them. Others here mean that a change
+		// was missed (a clock that was set back, a backup): then all of them are read once more.
+		if (sum(cards, (card) => card.revision) === read.revisions && sum(cards, (card) => card.updatedAtMicros % 1e9) === read.times)
+			return keep(key, during, { response: read.response, cards });
 	}
-	return keep(key, await answer<Card>(await get('')));
+	return keep(key, during, await answer<Card>(await get('')));
 }
 
-async function answer<Card>(response: Response): Promise<CardsRead<Card> & { onlyChanged?: boolean; revisions?: number }> {
+const sum = (cards: CardRow[], of: (card: CardRow) => number) => cards.reduce((all, card) => all + of(card), 0);
+
+async function answer<Card>(response: Response): Promise<CardsRead<Card> & { onlyChanged?: boolean; revisions?: number; times?: number }> {
 	if (!response.ok) return { response, cards: null };
 	const body = await response.json();
-	return { response, cards: Array.isArray(body?.tasks) ? body.tasks : null, onlyChanged: body?.onlyChanged === true, revisions: body?.revisions };
+	return { response, cards: Array.isArray(body?.tasks) ? body.tasks : null, onlyChanged: body?.onlyChanged === true, revisions: body?.revisions, times: body?.times };
 }
 
-function keep<Card extends CardRow>(key: string, { response, cards }: CardsRead<Card>): CardsRead<Card> {
-	here.delete(key);
-	if (cards) here.set(key, cards);
-	for (const oldest of here.keys()) if (here.size > MOST) here.delete(oldest); else break;
+function keep<Card extends CardRow>(key: string, during: number, { response, cards }: CardsRead<Card>): CardsRead<Card> {
+	if (cards && during === visit) { here.delete(key); here.set(key, cards); }
+	// Refused: they are not this account's to see any more. "Too busy" says nothing about the cards.
+	if ([401, 403, 404].includes(response.status)) here.delete(key);
+	let all = 0;
+	for (const list of here.values()) all += list.length;
+	for (const [oldest, list] of here) {
+		if (here.size <= FEWEST || all <= MOST_CARDS) break;
+		here.delete(oldest);
+		all -= list.length;
+	}
 	return { response, cards };
 }
 

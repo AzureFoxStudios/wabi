@@ -2,15 +2,17 @@
 import { fetchChannel } from '$lib/api/channelAccess';
 import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
-import { readCards } from './cardReads';
+import { forgetCards, readCards } from './cardReads';
 import { ask, WorkflowError } from './projectWorkflow';
 import type { cardFields, ProjectCard } from './sharedCards';
 
 type CardFields = ReturnType<typeof cardFields>;
 
-export const fetchCards = async (channelId: string): Promise<ProjectCard[]> => {
-	const server = getServerUrl();
-	const { response, cards } = await readCards<ProjectCard>(server, getStoredDbUserId(server), channelId, (query) =>
+/** `anew`: the server refused a card as out of date, so nothing this page has already counts. */
+export const fetchCards = async (channelId: string, anew = false): Promise<ProjectCard[]> => {
+	const server = getServerUrl(), account = getStoredDbUserId(server);
+	if (anew) forgetCards(server, account, channelId);
+	const { response, cards } = await readCards<ProjectCard>(server, account, channelId, (query) =>
 		fetchChannel(channelId, `${server}/api/projects/${encodeURIComponent(channelId)}/tasks${query}`, { headers: { Authorization: `Bearer ${getAuthToken() ?? ''}` } }));
 	if (!response.ok) throw new WorkflowError(response.status);
 	if (!cards) throw new Error('No cards in the answer');

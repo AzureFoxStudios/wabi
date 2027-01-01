@@ -119,7 +119,8 @@ async fn a_page_that_has_the_cards_already_gets_only_those_that_changed() {
     assert!(first.get("onlyChanged").is_none(), "without the question everybody gets all of them, as ever");
 
     let nothing = list(&w, &hana, Some(newest(&first))).await;
-    assert_eq!(nothing, json!({"onlyChanged": true, "tasks": [], "revisions": 2}));
+    let times = |all: &Value| all["tasks"].as_array().unwrap().iter().map(|card| card["updatedAtMicros"].as_i64().unwrap() % 1_000_000_000).sum::<i64>();
+    assert_eq!(nothing, json!({"onlyChanged": true, "tasks": [], "revisions": 2, "times": times(&first)}));
 
     assert_eq!(change(&w, &hana, &dig, json!({"status": "done"})).await.0, 200);
     let weed = card(&w, &hana, "Weed", json!({})).await;
@@ -128,6 +129,7 @@ async fn a_page_that_has_the_cards_already_gets_only_those_that_changed() {
     // The same card, to the letter, as in the whole list.
     let whole = list(&w, &hana, None).await;
     assert_eq!(since["tasks"][0], whole["tasks"][0]);
+    assert_eq!(since["times"], times(&whole));
 
     // An AI gets no estimate this way either, and a stranger nothing at all.
     let bot = w.bot("ai", &[&w.project]).await;
