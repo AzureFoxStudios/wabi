@@ -4,13 +4,14 @@
 //! same people and under the same rules; nothing is stored for it.
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError},
 };
 
 use axum::{
     extract::{Path, Query, State},
     Json, Router,
 };
+use regex::{Captures, Regex};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use wabidb::{
@@ -260,43 +261,90 @@ async fn pictures(state: &AppState, channel_id: &str, cutoff: Option<i64>, peopl
     Ok(out)
 }
 
-/// Up to four lines with something in them, from line `from` on, or the last ones before it. What a
-/// line hides between `||` is taken out before it is cut, or half a mark would show the rest.
+/// Up to four lines with something in them, from line `from` on, or the last ones before it. What the
+/// text hides between `||` is taken out before it is cut, or half a mark would show the rest.
 fn lines(body: &str, from: usize) -> Vec<String> {
-    let all: Vec<&str> = body.lines().collect();
-    let written = |line: &&&str| line.chars().any(char::is_alphanumeric);
-    let mut found: Vec<&str> = all.iter().skip(from).filter(written).take(4).copied().collect();
+    let clean = hide_spoilers(body);
+    let all: Vec<(&str, &str)> = body.lines().zip(clean.lines()).collect();
+    let written = |(line, shown): &&(&str, &str)| line.chars().any(char::is_alphanumeric) && !shown.trim().is_empty();
+    let mut found: Vec<_> = all.iter().skip(from).filter(written).take(4).collect();
     if found.is_empty() {
-        found = all.iter().take(from).filter(written).rev().take(2).copied().collect();
+        found = all.iter().take(from).filter(written).rev().take(2).collect();
         found.reverse();
     }
-    found.into_iter().map(|line| hide_spoilers(line).chars().take(300).collect()).collect()
+    found.into_iter().map(|(_, shown)| shown.chars().take(300).collect()).collect()
 }
 
-/// The same marks as `markdown.ts` reads: something between two `||` on one line.
+/// A text with `•••` for each piece that it hides. Every line stays in its place.
 pub(super) fn hide_spoilers(body: &str) -> String {
-    body.split_inclusive('\n').map(|line| hidden(line, |_| "•••".into())).collect()
+    replace_hidden(body, |what| format!("•••{}", "\n".repeat(what.matches('\n').count())))
 }
 
 /// The whole text with a dot for every character of what is hidden, marks included, so that a place
 /// in it stays the same place.
 pub(super) fn cover_spoilers(body: &str) -> String {
-    body.split_inclusive('\n').map(|line| hidden(line, |what| "•".repeat(what.chars().count()))).collect()
+    replace_hidden(body, |what| what.chars().map(|c| if c == '\n' { c } else { '•' }).collect())
 }
 
-fn hidden(line: &str, instead: impl Fn(&str) -> String) -> String {
-    let (mut out, mut rest) = (String::new(), line);
-    while let Some(start) = rest.find("||") {
-        let inside = &rest[start + 2..];
-        // At least one character, which may itself be a `|`.
-        let Some(first) = inside.chars().next() else { break };
-        let Some(end) = inside[first.len_utf8()..].find("||") else { break };
-        let after = start + 2 + first.len_utf8() + end + 2;
-        out.push_str(&rest[..start]);
-        out.push_str(&instead(&rest[start..after]));
-        rest = &rest[after..];
+fn replace_hidden(body: &str, instead: impl Fn(&str) -> String) -> String {
+    let (mut out, mut done) = (String::new(), 0);
+    for (from, to) in hidden(body) {
+        out.push_str(&body[done..from]);
+        out.push_str(&instead(&body[from..to]));
+        done = to;
     }
-    out + rest
+    out + &body[done..]
+}
+
+/// Code and formulas: a `||` in there is no mark, so the next one begins what is hidden and does not end it.
+static NO_MARKS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)```.*?```|``[^\n]*?``|`[^`\n]+`|\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)|\\begin\{.*?\\end\{[^}]*\}|\$[^\s$][^$\n]*\$").expect("a fixed pattern")
+});
+/// A whole block of code that is hidden.
+static HIDDEN_BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\|\|[\s>]*```").expect("a fixed pattern"));
+
+/// Where a text hides something, from mark to mark. The page knows exactly which marks count
+/// (`hiddenWords.ts`). Here it is whatever could be hidden there: a piece too much only shortens an
+/// excerpt, and one too few would tell it.
+fn hidden(body: &str) -> Vec<(usize, usize)> {
+    if !body.contains("||") {
+        return Vec::new();
+    }
+    let mut found = pairs(body);
+    // The same again with code and formulas as one word each, which may have lines of its own.
+    found.extend(pairs(&NO_MARKS.replace_all(body, |part: &Captures| "x".repeat(part[0].len()))));
+    if let (Some(block), Some(last)) = (HIDDEN_BLOCK.find(body), body.rfind("||")) {
+        if last > block.start() {
+            found.push((block.start(), last + 2));
+        }
+    }
+    found.sort_unstable();
+    let mut whole: Vec<(usize, usize)> = Vec::new();
+    for (from, to) in found {
+        match whole.last_mut() {
+            Some(before) if from < before.1 => before.1 = before.1.max(to),
+            _ => whole.push((from, to)),
+        }
+    }
+    whole
+}
+
+/// Something between two `||` on one line.
+fn pairs(body: &str) -> Vec<(usize, usize)> {
+    let (mut found, mut line_at) = (Vec::new(), 0);
+    for line in body.split_inclusive('\n') {
+        let mut at = 0;
+        while let Some(start) = line[at..].find("||").map(|start| at + start) {
+            // At least one character, which may itself be a `|`.
+            let Some(first) = line[start + 2..].chars().next() else { break };
+            let inside = start + 2 + first.len_utf8();
+            let Some(end) = line[inside..].find("||") else { break };
+            at = inside + end + 2;
+            found.push((line_at + start, line_at + at));
+        }
+        line_at += line.len();
+    }
+    found
 }
 
 #[cfg(test)]
@@ -343,6 +391,22 @@ mod tests {
         assert_eq!(hide_spoilers("|||x||"), "•••");
         assert_eq!(hide_spoilers("a ||b|| c\n||\nd||"), "a ••• c\n||\nd||");
         assert_eq!(cover_spoilers("é ||ab|| c\n||\nd||"), "é •••••• c\n||\nd||");
+        // What the page draws covers over (`hiddenWords.test.ts`), and never a word of it here.
+        for text in [
+            "`a || b` and ||two||", "``a || b`` and ||two||", "$a || b$ and ||two||", "$$\na || b\n$$ ||two||", "\\(a || b\\) ||two||",
+            "```\na || b\n``` ||two||", "||```\ntwo\n```||", "||\n```js\na || 1\ntwo\n```\n||", "> ||```js\n> a || 1\n> two```||",
+            "||```\ntwo || 1```||\nlater", "||```\ntwo\nmore||\n\nafter", "||```\ntwo\n||```\nafter", "||see\u{a0}`two`||", "`a` ||`two` || b||",
+        ] {
+            assert!(!hide_spoilers(text).contains("two"), "{text:?} {:?}", hide_spoilers(text));
+            assert!(!cover_spoilers(text).contains("two"), "{text:?}");
+            assert_eq!(cover_spoilers(text).chars().count(), text.chars().count());
+            assert_eq!(hide_spoilers(text).matches('\n').count(), text.matches('\n').count());
+            assert!(!lines(text, 0).concat().contains("two"), "{text:?}");
+        }
+        assert_eq!(hide_spoilers("run `a || b` here"), "run `a || b` here");
+        assert_eq!(hide_spoilers("```\na || b\nc || d\n```"), "```\na || b\nc || d\n```");
+        assert_eq!(lines("||```\ntwo\n```||\nafter", 0), ["after"]);
+        assert_eq!(lines("||two||\nafter", 0), ["•••", "after"]);
         let long = format!("{}||the butler||", "a".repeat(295));
         assert!(!lines(&long, 0)[0].contains("the"));
         assert_eq!(lines(&"é".repeat(500), 0)[0].chars().count(), 300);
