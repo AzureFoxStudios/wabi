@@ -23,7 +23,9 @@ const openMap = async (page) => {
 		(await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel();
 		(await import('/src/lib/mobileTabQueue.ts')).mobileTabQueue.openAddonTab('server-map');
 	});
-	await page.locator('.map-host .maplibregl-canvas').waitFor({ timeout: 60_000 });
+	const maps = page.locator('.map-host .maplibregl-canvas');
+	for (const end = Date.now() + 60_000; await maps.count() !== 1; await page.waitForTimeout(100)) assert.ok(Date.now() < end, 'one map on the screen');
+	await maps.waitFor();
 };
 /** What the map keeps: the middle of it as it was left. */
 const kept = (page, what) => page.evaluate((what) => JSON.parse(Object.entries(localStorage).find(([key]) => key.startsWith(`wabi:map-${what}:v1:`))?.[1] ?? 'null'), what);
@@ -89,6 +91,20 @@ try {
 			assert.equal(await card(page).count(), 0, 'nobody is asked twice');
 			await page.waitForTimeout(1500);
 			assert.ok(metres(await kept(page, 'view'), TOWN.noodles.at) < 2);
+			if (touch) return;
+			// Moved by hand, and there again after a reload.
+			const box = await page.locator('.map-host').boundingBox();
+			const pull = async (way) => { const [x, y] = [box.x + 200, box.y + 200]; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + way * 60, y, { steps: 5 }); await page.waitForTimeout(300); await page.mouse.up(); };
+			await pull(1);
+			const moved = await until(() => kept(page, 'view'), (view) => metres(view, TOWN.noodles.at) > 20, 'the move is kept');
+			await page.reload();
+			await waitForAppShell(page, { timeout: 90_000 });
+			await page.waitForTimeout(2500);
+			await openMap(page);
+			await page.waitForTimeout(1500);
+			assert.ok(metres(await kept(page, 'view'), [moved.longitude, moved.latitude]) < 1);
+			await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.noodles.at);
+			await until(() => kept(page, 'view'), (view) => metres(view, TOWN.noodles.at) < 2, 'back in the town');
 		});
 		await step(`${name}: a shop says its name, its sign and what it is`, async () => {
 			await press(page, 0, 0, touch);
@@ -187,15 +203,82 @@ try {
 		assert.deepEqual(asked.filter((address) => address.includes('13.756') || address.includes('Boat')), []);
 		await other.close();
 	});
-	await step('home goes into no link by its name', async () => {
+	await step('home goes into no link by its name, and two maps know the same home', async () => {
 		const { page } = desk;
 		await openMap(page);
-		await page.getByRole('button', { name: 'Home', exact: true }).last().click();
-		await card(page).getByRole('heading', { name: 'Home' }).waitFor();
-		await card(page).getByText('It stays on this device.').waitFor();
-		await card(page).getByRole('button', { name: 'Put in chat' }).click();
-		assert.doesNotMatch(await page.locator('#channel-picker .what').textContent(), /home/i);
+		await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showMapTab());
+		await until(() => page.locator('.map-host .maplibregl-canvas').count(), (maps) => maps === 2, 'two maps');
+		const [longitude, latitude] = TOWN.station.at;
+		await page.evaluate(async (home) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(home), { latitude, longitude, zoom: 17 });
+		const stage = page.locator('.vector-stage').first();
+		await stage.locator('.own-controls').getByRole('button', { name: 'Home' }).click();
+		await stage.locator('.street-card').getByRole('heading', { name: 'Home' }).waitFor();
+		await stage.locator('.street-card').getByText('It stays on this device.').waitFor();
+		await page.waitForTimeout(2000);
+		assert.equal(await stage.locator('.street-card h3').textContent(), 'Home', 'home keeps its name after the map has looked around');
+		await stage.locator('.street-card').getByRole('button', { name: 'Put in chat' }).click();
+		await page.getByRole('radio', { name: 'lunch' }).check({ force: true });
+		await page.locator('.w-dialog__foot').getByRole('button', { name: 'Put in chat' }).click();
+		const text = await until(() => field(page).inputValue(), (text) => text.includes('ref=spot#'), 'it waits in the message box');
+		assert.doesNotMatch(text, /home/i);
+		await field(page).fill('');
+		await openMap(page);
+		await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showMapTab());
+		await until(() => page.locator('.mark--home:visible').count(), (signs) => signs === 2, 'home on both maps');
+		await page.evaluate(async () => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepHome(null));
+		await until(() => page.locator('.mark--home:visible').count(), (signs) => signs === 0, 'forgotten on both maps');
+		await openMap(page);
+	});
+	await step('a link from an address this device cannot reach opens here', async () => {
+		const { page, context } = desk;
+		await page.evaluate(async (room) => (await import('/src/lib/channelNavigation.ts')).openChannel(room), room);
+		await field(page).fill('[the old platform](http://192.0.2.7:3000/c/?ref=spot#13.75748,100.50180,17,Old%20Station)');
+		await field(page).press('Enter');
+		await page.locator('.message').getByRole('link', { name: 'the old platform' }).click();
+		await card(page).getByRole('heading', { name: 'Old Station' }).waitFor();
+		assert.equal(context.pages().length, 1, 'no second tab');
+		await openMap(page);
+	});
+	await step('the keyboard alone', async () => {
+		const { page } = desk;
+		const host = page.locator('.map-host');
+		const inMap = () => host.evaluate((node) => node.contains(document.activeElement));
+		await host.focus();
 		await page.keyboard.press('Escape');
+		await page.keyboard.press('Enter');
+		await card(page).waitFor();
+		await card(page).getByRole('button', { name: 'Close' }).focus();
+		await page.keyboard.press('Enter');
+		await card(page).waitFor({ state: 'detached' });
+		assert.ok(await inMap(), 'the focus is back on the map');
+		await page.keyboard.press('ContextMenu');
+		await page.getByRole('menuitem', { name: 'Put in chat' }).waitFor();
+		await page.keyboard.press('Escape');
+		await page.getByRole('menu').waitFor({ state: 'detached' });
+		assert.ok(await inMap(), 'and after the menu');
+	});
+	await step('phone: two fingers zoom and open no menu', async () => {
+		const { page, context } = phone;
+		await openMap(page);
+		const box = await page.locator('.map-host').boundingBox();
+		const [x, y] = [box.x + box.width / 2, box.y + 200];
+		const fingers = await context.newCDPSession(page);
+		const touch = (type, ...touchPoints) => fingers.send('Input.dispatchTouchEvent', { type, touchPoints });
+		const before = (await kept(page, 'view')).zoom;
+		await touch('touchStart', { x, y, id: 1 });
+		await page.waitForTimeout(80);
+		await touch('touchStart', { x, y, id: 1 }, { x: x + 60, y, id: 2 });
+		await page.waitForTimeout(700);
+		assert.equal(await page.getByRole('menu').count(), 0);
+		for (const far of [70, 90, 120]) await touch('touchMove', { x, y, id: 1 }, { x: x + far, y, id: 2 });
+		await touch('touchEnd');
+		await until(() => kept(page, 'view'), (view) => view.zoom > before + 0.3, 'it came closer');
+		// One finger that stays gets the menu.
+		await touch('touchStart', { x, y, id: 1 });
+		await page.getByRole('menuitem', { name: 'Put in chat' }).waitFor();
+		await touch('touchEnd');
+		await page.keyboard.press('Escape');
+		await page.getByRole('menu').waitFor({ state: 'detached' });
 	});
 	await step('where am I: asked, refused, and without https', async () => {
 		const { page, context } = desk;
@@ -205,6 +288,8 @@ try {
 		await where.click();
 		await card(page).getByRole('heading', { name: 'You are here' }).waitFor();
 		await card(page).getByText('Give or take 40 m').waitFor();
+		await page.waitForTimeout(2000);
+		assert.equal(await card(page).locator('h3').textContent(), 'You are here', 'also once the map knows what stands there');
 		await app.picture(page, 'map-computer-here');
 		await page.evaluate(() => { Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true }); });
 		await where.click();
@@ -227,9 +312,26 @@ try {
 		await card(page).getByRole('heading', { name: 'Far away' }).waitFor();
 		await page.getByText("Parts of the map didn't load.").waitFor();
 		await app.picture(page, 'map-phone-offline');
+		const asked = line.asked.length;
 		line.broken = false;
 		await context.setOffline(false);
 		await page.locator('.map-status').waitFor({ state: 'detached' });
+		assert.ok(line.asked.slice(asked).some((address) => address.includes('/pretend/')), 'it asked for the missing pieces');
+	});
+	await step('no line at the start, and nobody says when it is back', async () => {
+		const late = await app.device({ deviceScaleFactor: 1 });
+		const line = await pretendMap(late);
+		line.broken = true;
+		const page = await app.tab(late, ana);
+		await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/addons/server-map/map/streetMemory.ts')).keepView({ latitude, longitude, zoom: 17 }), TOWN.noodles.at);
+		await openMap(page);
+		await page.getByText("The map didn't load. Check your connection.").waitFor();
+		line.broken = false;
+		await page.locator('.map-status').waitFor({ state: 'detached', timeout: 30_000 });
+		await page.waitForTimeout(1500);
+		await press(page);
+		await card(page).getByRole('heading', { name: TOWN.noodles.english }).waitFor();
+		await late.close();
 	});
 	await step('Spanish and Thai fit', async () => {
 		for (const { page } of [desk, phone]) for (const language of ['es', 'th', 'en']) {

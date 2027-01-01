@@ -83,6 +83,8 @@ export function distanceTo(geometry: MapGeoJSONFeature['geometry'], from: At, on
 /** Labels that stand for the thing itself. A name of a street or a town gives way to them. */
 const THINGS = new Set(['poi', 'aerodrome_label', 'mountain_peak']);
 const SHOP_ZOOM = 16;
+/** What still counts as beside a street: so many pixels, and so many metres on the ground. */
+const BESIDE = { pixels: 160, metres: 150 };
 
 export function thingAt(map: VectorMap, at: At, reach: number, language: string): StreetThing {
 	const { lng, lat } = map.unproject([at.x, at.y]).wrap();
@@ -102,7 +104,8 @@ export function thingAt(map: VectorMap, at: At, reach: number, language: string)
 	const labels = map.queryRenderedFeatures([[at.x - reach, at.y - reach], [at.x + reach, at.y + reach]], { layers: symbols })
 		.filter(({ sourceLayer, properties }) => sourceLayer && nameOf(properties, language).name);
 	const streets = map.querySourceFeatures(source, { sourceLayer: 'transportation_name' }).filter(({ properties }) => word(properties.name) || word(properties.ref));
-	const street = nearest(streets, 160);
+	const metresPerPixel = 78_271.5 * Math.cos(lat * Math.PI / 180) / 2 ** map.getZoom();
+	const street = nearest(streets, Math.min(BESIDE.pixels, BESIDE.metres / metresPerPixel));
 	if (street) spot.near = nameOf(street.properties, language).name;
 
 	// A shop's label can be far wider than the shop: whatever label was hit counts, the closest first.

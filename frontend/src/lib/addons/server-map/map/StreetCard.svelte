@@ -15,11 +15,19 @@
 		actions?: Snippet;
 		onclose: () => void;
 	} = $props();
+
+	function leave(event: KeyboardEvent): void {
+		if (event.key !== 'Escape' || event.defaultPrevented) return;
+		event.preventDefault();
+		event.stopPropagation();
+		onclose();
+	}
 </script>
 
-<section class="street-card" aria-label={title} bind:offsetHeight={height}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="street-card" aria-label={title} bind:offsetHeight={height} onkeydown={leave}>
 	<div class="street-card__head">
-		<div class="street-card__words" role="status">
+		<div class="street-card__words">
 			<h3>{title}</h3>
 			{#each lines.filter(Boolean) as line, at (at)}<p>{line}</p>{/each}
 		</div>

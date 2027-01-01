@@ -13,11 +13,16 @@ export interface MapSpot {
 }
 
 const MAX_NAME = 80;
-/** Line breaks, and marks that turn the reading direction around: a name must not rearrange what stands beside it. */
-const UNSEEN = /[\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu;
+/** Line breaks, marks nobody sees, and marks that turn the reading direction around: a name must not rearrange what stands beside it. */
+const UNSEEN = /[\p{Cc}\u00ad\u061c\u200b\u2060-\u2064\ufeff\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu;
 
-export const spotName = (name: unknown): string =>
-	typeof name === 'string' ? [...name.replace(UNSEEN, ' ').replace(/\s+/g, ' ').trim()].slice(0, MAX_NAME).join('').trim() : '';
+const SEEN = /[\p{L}\p{N}\p{S}]/u;
+
+export function spotName(name: unknown): string {
+	if (typeof name !== 'string') return '';
+	const words = [...name.replace(UNSEEN, ' ').replace(/\s+/g, ' ').trim()].slice(0, MAX_NAME).join('').trim();
+	return SEEN.test(words) ? words : '';
+}
 
 /** Letters of any script stay readable; everything that could end a link, or a link in brackets, is written as %. */
 const inLink = (name: string): string =>
@@ -49,9 +54,9 @@ export function isSpotLink(address: string): boolean {
 	try { return readSpot(new URL(address)) !== null; } catch { return false; }
 }
 
-/** What goes into the message box: the words people see, with the link behind them. */
-export const spotMessage = (words: string, link: string): string =>
-	`[${spotName(words).replace(/[[\]\\<>]/g, ' ').replace(/\s+/g, ' ').trim()}](${link})`;
+/** What goes into the message box: the words people see, with the link behind them. `otherwise`: when nothing of them can be shown. */
+export const spotMessage = (words: string, link: string, otherwise = '…'): string =>
+	`[${spotName(spotName(words).replace(/[[\]\\<>]/g, ' ')) || otherwise}](${link})`;
 
 /** A spot somebody asked for with a link. The map that is open takes it, or the one that opens next. */
 export const askedSpot = writable<MapSpot | null>(null);

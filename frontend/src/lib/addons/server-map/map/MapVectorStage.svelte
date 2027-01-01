@@ -19,7 +19,9 @@
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
+	import { isFailedModuleLoad } from '$lib/failedScreenLoad';
 	import { copyWords, thingWorld } from '$lib/context-menu/thingActs';
+	import { showThingMenu } from '$lib/context-menu/openThing';
 	import { thing, type Thing } from '$lib/context-menu/thing';
 	import type { ThingActions } from '$lib/context-menu/thingItems';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
@@ -34,7 +36,7 @@
 	import { elsewhere } from './elsewhere';
 	import { waypointVolumes, type MapWaypoint } from './mapWaypoints';
 	import StreetCard from './StreetCard.svelte';
-	import { home, keepHome, keepPins, keepView, lastView, pins as keptPins, world, type MapView } from './streetMemory';
+	import { changed, home, keepHome, keepPins, keepView, lastView, pins as keptPins, world, watchOtherWindows, type MapView } from './streetMemory';
 	import { thingAt, type At, type StreetThing } from './streetThings';
 	import { whereAmI } from './whereAmI';
 
@@ -90,6 +92,7 @@
 		card.of === 'me' && me && me.accuracy > 30 ? $_('street_map.give_or_take', { values: { distance: me.accuracy < 1000 ? `${Math.round(me.accuracy / 10) * 10} m` : `${Math.round(me.accuracy / 1000)} km` } }) : '',
 		card.of === 'home' || card.of === 'pin' ? $_('street_map.only_here') : ''
 	]);
+	const questionLines = $derived([why, found ? $_('street_map.home_found') : closer ? $_('street_map.tap_closer') : asking === 'home' ? $_('street_map.tap_home') : why ? '' : $_('street_map.tap_me'), asking === 'home' ? $_('street_map.only_here') : '']);
 	const pinOfCard = $derived(card && pins.find((pin) => pin.id === card!.pin || (Math.abs(pin.latitude - card!.latitude) < 2e-5 && Math.abs(pin.longitude - card!.longitude) < 2e-5)));
 	const calm = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches || get(accessibilityReducedMotion);
 
@@ -102,7 +105,12 @@
 		marker.setLngLat([at.longitude, at.latitude]).addTo(map);
 	}
 
+	/** The button that was pressed goes with its card: the keyboard goes on from the map. */
+	function keepFocus(): void {
+		if (document.activeElement?.closest('.street-card') && host?.parentElement?.contains(document.activeElement)) host.focus({ preventScroll: true });
+	}
 	function show(next: Card | null): void {
+		if (!next || !card) keepFocus();
 		card = next;
 		mark('spot', next && (next.of === 'spot' || next.of === 'pin') ? next : null);
 	}
@@ -137,46 +145,53 @@
 	function learn(): void {
 		if (!map || !ready || !card || (!card.sent && (card.near || card.kind))) return;
 		const seen = thingAt(map, map.project([card.longitude, card.latitude]), 14, language());
-		const same = Boolean(seen.name) && [seen.name, seen.local].includes(card.name);
+		// Home and "You are here" have no name of the map's, and get none.
+		const same = Boolean(card.name) && Boolean(seen.name) && [seen.name, seen.local].includes(card.name);
 		if (same) card = { ...card, name: seen.name, local: seen.local, kind: seen.kind, near: seen.near, sent: false };
 		else if (!card.near) {
-			const near = seen.near || (seen.kind === 'street' ? seen.name : '');
+			const near = seen.near || (seen.kind === 'street' && map.getZoom() >= 14 ? seen.name : '');
 			if (near) card = { ...card, near };
 		}
 	}
 
 	// ---- home, and where this person is ----
 	let question = 0;
-	function ask(what: 'home' | 'me'): void {
+	/** Whatever was asked or looked for is over, and no late answer counts any more. */
+	function endQuestion(): void {
 		question += 1;
+		if (asking) keepFocus();
+		asking = null; found = null; why = '';
+		mark('home', homeView);
+	}
+	function ask(what: 'home' | 'me'): void {
+		endQuestion();
 		show(null);
-		asking = what; found = null; why = '';
+		asking = what;
 		closer = (map?.getZoom() ?? 0) < HOME_ZOOM;
 	}
 	function stopAsking(): void {
-		question += 1;
 		if (asking === 'home' && !lastView()) remember();
-		asking = null; found = null;
-		mark('home', homeView);
+		endQuestion();
 	}
 	function answer(at: At): void {
 		if (!map) return;
+		// A finger on the map knows better than what the device may still find.
+		question += 1; why = '';
 		const { lng, lat } = map.unproject([at.x, at.y]).wrap(), zoom = map.getZoom();
 		if (zoom < HOME_ZOOM) { go({ latitude: lat, longitude: lng, zoom: Math.min(HOME_ZOOM + 2, zoom + 4) }); return; }
-		if (asking === 'me') { question += 1; asking = null; arrived({ latitude: lat, longitude: lng, accuracy: 0 }, zoom); return; }
+		if (asking === 'me') { endQuestion(); arrived({ latitude: lat, longitude: lng, accuracy: 0 }, zoom); return; }
 		found = { latitude: lat, longitude: lng, zoom };
 		mark('home', found);
 	}
 	function setHome(view: MapView): void {
 		homeView = { ...view, zoom: Math.max(HOME_ZOOM, view.zoom) };
 		const kept = keepHome(homeView);
-		mark('home', homeView);
 		toast($_(kept ? 'street_map.home_kept' : 'street_map.not_kept'), kept ? {} : { tone: 'error' });
-		question += 1; asking = null; found = null;
+		endQuestion();
 	}
 	function goHome(): void {
 		if (!homeView) return ask('home');
-		asking = null;
+		endQuestion();
 		go(homeView);
 		show({ ...homeView, name: '', local: '', kind: '', near: '', of: 'home' });
 	}
@@ -199,10 +214,11 @@
 		why = $_('street_map.looking');
 		const here = await whereAmI();
 		if (mine !== question || !map) return;
-		if (typeof here === 'string') { why = $_(`street_map.nowhere_${here}`); return; }
+		// Our own apps have no such setting to allow it in.
+		if (typeof here === 'string') { why = $_(`street_map.nowhere_${here === 'refused' && isTauriRuntime() ? 'unknown' : here}`); return; }
 		why = '';
 		const zoom = Math.max(HOME_ZOOM, Math.min(CLOSE_ZOOM, Math.round(24 - Math.log2(Math.max(here.accuracy, 50)))));
-		if (!forHome) { asking = null; arrived(here, zoom); return; }
+		if (!forHome) { endQuestion(); arrived(here, zoom); return; }
 		found = { ...here, zoom: Math.min(zoom, 15) };
 		go(found);
 		mark('home', found);
@@ -214,10 +230,15 @@
 	/** Somebody's home and where they stand keep those words for themselves: others read which street it is at. */
 	const wordsFor = (from: Card): string => from.name || (from.near ? $_('street_map.near', { values: { street: from.near } }) : $_('street_map.a_spot'));
 
+	/** As others can use it. Where the private tunnel lets nobody in, Wabi still reads the spot from it. */
+	function messageFor(from: Card): string {
+		const link = spotLink(spotOf(from), currentServer());
+		return spotMessage(wordsFor(from), thingWorld().outside(link) ?? link, $_('street_map.a_spot'));
+	}
 	function putInChat(): void {
 		if (!card) return;
 		// A window of its own has no chat beside it.
-		if (isDetachedWindow()) void copyWords(spotMessage(wordsFor(card), spotLink(spotOf(card), currentServer())), $_('street_map.copied_for_chat'));
+		if (isDetachedWindow()) void copyWords(messageFor(card), $_('street_map.copied_for_chat'));
 		else choosing = true;
 	}
 	const nameOf = (channel: Channel): string => (channel.type === 'dm' && getDMOtherUser(channel, $currentUser, $userLookup)?.username) || channel.name;
@@ -226,13 +247,14 @@
 		const server = currentServer(), account = get(currentUser)?.id;
 		const waiting = get(composerHandoff);
 		if (waiting) dismissComposerHandoff(waiting.id);
-		try { stageComposerHandoff(channelId, spotMessage(wordsFor(card), spotLink(spotOf(card), server)), () => currentServer() === server && get(currentUser)?.id === account); }
+		try { stageComposerHandoff(channelId, messageFor(card), () => currentServer() === server && get(currentUser)?.id === account); }
 		catch (problem) { console.warn('[map] the spot did not reach the message box', problem); toast($_('street_map.not_in_chat'), { tone: 'error' }); return; }
 		choosing = false;
 		if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
 		openChannel(channelId);
 	}
-	const places = $derived(card ? elsewhere(spotOf(card), navigator.userAgent, isTauriRuntime()).map(({ id, href }) => ({
+	/** Other maps get a name only when the map itself has it there, never one somebody gave. */
+	const places = $derived(card ? elsewhere({ ...spotOf(card), name: card.kind ? card.name : '' }, navigator.userAgent, isTauriRuntime()).map(({ id, href }) => ({
 		id, label: $_(`street_map.on_${id}`), icon: 'externalLink' as const, keepCase: true,
 		// A phone's own map app takes `geo:` from the page itself; a new tab would stay empty.
 		onSelect: () => { if (href.startsWith('geo:')) window.location.href = href; else thingWorld().newTab(href); }
@@ -284,6 +306,17 @@
 		const box = host.getBoundingClientRect();
 		pressed = { at: from ? { x: from.clientX - box.left, y: from.clientY - box.top } : { x: box.width / 2, y: box.height / 2 }, reach: 'touches' in event ? 14 : 6 };
 	};
+	/** MapLibre takes every right click for itself, so the menu opens before it sees one. A long press comes by `use:thing`. */
+	function openMenu(event: PointerEvent): void {
+		notePress(event);
+		const byMouse = event.button === 2 || event.ctrlKey;
+		if (tilted || event.pointerType === 'touch' || (byMouse && event.shiftKey)) return;
+		const box = host.getBoundingClientRect(), from = document.activeElement;
+		const at = byMouse ? { x: event.clientX, y: event.clientY } : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+		if (!showThingMenu(underPointer, at, !byMouse && from instanceof HTMLElement && host.contains(from) ? from : null, host)) return;
+		event.preventDefault();
+		event.stopPropagation();
+	}
 	/** The same menu as everywhere: it is about the spot under the pointer, which gets its card too. */
 	const underPointer: Thing = {
 		kind: 'spot',
@@ -405,16 +438,26 @@
 		keepView({ latitude: lat, longitude: lng, zoom: map.getZoom() });
 	}
 	function openSpot(spot: MapSpot): void {
-		question += 1; asking = null;
+		endQuestion();
 		go(spot);
 		show({ latitude: spot.latitude, longitude: spot.longitude, name: spot.name, local: '', kind: '', near: '', of: 'spot', sent: true });
 	}
 	/** Every map on the screen gets to see it before it is gone. */
 	const takeSpot = (spot: MapSpot): void => queueMicrotask(() => askedSpot.update((now) => (now === spot ? null : now)));
+	let failed = false;
+	let pause = 5000;
+	let soon: ReturnType<typeof setTimeout> | undefined;
+	/** A weak line never says that it is back: the map asks again by itself, more and more seldom. */
+	function later(): void {
+		if (soon) return;
+		soon = setTimeout(() => { soon = undefined; if (error || holes) again(); }, pause);
+		pause = Math.min(pause * 2, 120_000);
+	}
 	function again(): void {
-		if (!map) return;
-		if (!ready) { error = ''; map.setStyle(STYLE); return; }
-		holes = false;
+		clearTimeout(soon); soon = undefined;
+		if (!map) { void begin(); return; }
+		if (!ready) { map.setStyle(STYLE); return; }
+		failed = false;
 		for (const [id, { type }] of Object.entries(map.getStyle().sources)) if (type === 'vector' || type === 'raster') map.refreshTiles(id);
 	}
 
@@ -427,36 +470,64 @@
 		start = place ?? lastView() ?? homeView ?? start;
 		if (!glance && !get(askedSpot) && !place && !lastView() && !homeView) ask('home');
 
-		let disposed = false, resize: ResizeObserver | undefined;
 		const slow = setTimeout(() => { if (!ready && !error) error = $_('map_stage.slow_loading'); }, 25_000);
-		void import('maplibre-gl').then((maplibre) => {
-			if (disposed) return;
+		const stopWatching = watchOtherWindows();
+		const online = () => { if (error || holes) again(); };
+		window.addEventListener('online', online);
+		void begin();
+		return () => { gone = true; question += 1; clearTimeout(slow); clearTimeout(soon); stopWatching(); window.removeEventListener('online', online); resize?.disconnect(); map?.remove(); map = undefined; };
+	});
+
+	let gone = false, starting = false;
+	let resize: ResizeObserver | undefined;
+	async function begin(): Promise<void> {
+		if (starting) return;
+		starting = true;
+		try {
+			const maplibre = await import('maplibre-gl');
+			if (gone) return;
 			Marker = maplibre.Marker;
-			map = new maplibre.Map({ container: host, style: STYLE, center: [start.longitude, start.latitude], zoom: start.zoom, pitch: 0, bearing: 0, maxPitch: 70, fadeDuration: 0, maxTileCacheSize: 64, attributionControl: { compact: true } });
-			map.dragRotate.disable();
-			map.touchZoomRotate.disableRotation();
-			map.addControl(new maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
-			map.addControl(new maplibre.FullscreenControl({ container: host.parentElement! }), 'bottom-right');
-			map.addControl({ onAdd: () => ownControls, onRemove: () => ownControls.remove() }, 'bottom-right');
+			const made = map = new maplibre.Map({ container: host, style: STYLE, center: [start.longitude, start.latitude], zoom: start.zoom, pitch: 0, bearing: 0, maxPitch: 70, fadeDuration: 0, maxTileCacheSize: 64, attributionControl: { compact: true } });
+			error = '';
+			made.dragRotate.disable();
+			made.touchZoomRotate.disableRotation();
+			made.addControl(new maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
+			made.addControl(new maplibre.FullscreenControl({ container: host.parentElement! }), 'bottom-right');
+			made.addControl({ onAdd: () => ownControls, onRemove: () => ownControls.remove() }, 'bottom-right');
 			mark('home', homeView);
 			if (card) mark('spot', card);
-			map.on('style.load', () => { clearTimeout(slow); dress(); });
-			map.on('click', (event) => {
+			made.on('style.load', dress);
+			made.on('click', (event) => {
 				if (placingPin) { if (pins.length < MAX_PINS) placePin(event.point); return; }
 				tap(event.point, reachOf(event.originalEvent));
 			});
-			map.on('dblclick', () => { if (!asking) show(null); });
-			map.on('moveend', () => { if (!asking) remember(); });
-			map.on('zoomend', () => { closer = map!.getZoom() < HOME_ZOOM; });
-			map.on('dataloading', () => { busy = true; });
-			map.on('idle', () => { busy = false; learn(); });
-			map.on('error', () => { if (ready) holes = true; else error = $_('street_map.no_map'); });
+			made.on('dblclick', () => { if (!asking) show(null); });
+			made.on('moveend', () => { if (!asking) remember(); });
+			made.on('zoomend', () => { closer = made.getZoom() < HOME_ZOOM; });
+			made.on('dataloading', () => { busy = true; });
+			made.on('idle', () => { busy = false; if (!failed) { holes = false; pause = 5000; } learn(); });
+			made.on('error', () => { failed = true; if (ready) holes = true; else error = $_('street_map.no_map'); later(); });
 			resize = new ResizeObserver(() => map?.resize());
 			resize.observe(host);
-		}).catch((problem) => { console.warn('[map] did not start', problem); error = $_('map_stage.could_not_start'); });
-		const online = () => { if (error || holes) again(); };
-		window.addEventListener('online', online);
-		return () => { disposed = true; clearTimeout(slow); window.removeEventListener('online', online); resize?.disconnect(); map?.remove(); map = undefined; };
+		} catch (problem) {
+			if (gone) return;
+			console.warn('[map] did not start', problem);
+			// The line, or a device that cannot draw it: only the line gets better by itself.
+			if (isFailedModuleLoad(problem)) { error = $_('street_map.no_map'); later(); } else error = $_('map_stage.could_not_start');
+		} finally { starting = false; }
+	}
+	/** Another map beside this one, or in another window, may have changed home or the pins. */
+	$effect(() => {
+		if (!$changed) return;
+		untrack(() => {
+			const before = JSON.stringify(homeView), now = home();
+			pins = keptPins();
+			updatePins();
+			if (JSON.stringify(now) === before) return;
+			homeView = now;
+			if (asking === 'home') endQuestion(); else mark('home', now);
+			if (!now && card?.of === 'home') show(null);
+		});
 	});
 
 	const place = $derived(latitude != null && longitude != null ? `${latitude},${longitude}` : '');
@@ -473,12 +544,18 @@
 			if (at.y > floor && at.y < host.clientHeight) map.panBy([0, at.y - floor + 24], { duration: calm() ? 0 : 200 });
 		});
 	});
-	const standard = (): string => { const { latitude, longitude, zoom } = card ? spotOf(card) : lastView() ?? home() ?? world(); return `https://www.openstreetmap.org/#map=${Math.round(zoom)}/${latitude.toFixed(5)}/${longitude.toFixed(5)}`; };
+	/** Without a card only the town: the last view may be somebody's front door. */
+	const standard = (): string => {
+		const { latitude, longitude, zoom } = card && card.of !== 'home' && card.of !== 'me' ? spotOf(card) : { ...(lastView() ?? world()), zoom: 11 };
+		const exact = zoom > 11 ? 5 : 1;
+		return `https://www.openstreetmap.org/#map=${Math.round(zoom)}/${latitude.toFixed(exact)}/${longitude.toFixed(exact)}`;
+	};
 </script>
 
 <div class="vector-stage" class:low={stageHeight > 0 && stageHeight < 480} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} style:--card-room={(card || asking) && stageWidth <= 560 ? `${cardHeight + 12}px` : '0px'}>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-	<div bind:this={host} class="map-host" class:asking={asking || placingPin} tabindex="0" role="application" use:thing={tilted ? null : underPointer} oncontextmenucapture={notePress} ontouchstartcapture={notePress} onmousedowncapture={notePress} onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
+	<div bind:this={host} class="map-host" class:asking={asking || placingPin} tabindex="0" role="application" use:thing={tilted ? null : underPointer} oncontextmenucapture={openMenu} ontouchstartcapture={notePress} onmousedowncapture={notePress} onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
+	<p class="sr-only" role="status">{asking ? [$_(asking === 'home' ? 'street_map.ask_home' : 'street_map.ask_me'), ...questionLines].filter(Boolean).join('. ') : card ? [title, ...lines].filter(Boolean).join('. ') : ''}</p>
 	<LoadLine active={busy && !error} label={$_('map_stage.loading_street')} style="position:absolute;inset:0 0 auto;z-index:4" />
 
 	<div class="map-style-controls">
@@ -516,7 +593,7 @@
 
 	{#if asking}
 		<StreetCard title={$_(asking === 'home' ? 'street_map.ask_home' : 'street_map.ask_me')} bind:height={cardHeight} onclose={stopAsking}
-			lines={[why, found ? $_('street_map.home_found') : closer ? $_('street_map.tap_closer') : asking === 'home' ? $_('street_map.tap_home') : why ? '' : $_('street_map.tap_me'), asking === 'home' ? $_('street_map.only_here') : '']}>
+			lines={questionLines}>
 			{#snippet actions()}
 				{#if asking === 'home'}
 					<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={!found} onclick={() => { if (found) setHome(found); }}>{$_('street_map.home_is_here')}</button>
@@ -530,8 +607,7 @@
 			{#snippet dots()}{#if ofCard}<ThingDots thing={ofCard} />{/if}{/snippet}
 			{#snippet actions()}
 				<button type="button" class="w-btn w-btn--sm w-btn--primary" onclick={putInChat}>{$_('street_map.put_in_chat')}</button>
-				{#if pinOfCard}<button type="button" class="w-btn w-btn--sm" onclick={() => { if (pinOfCard) removePin(pinOfCard); }}>{$_('street_map.remove_pin')}</button>
-				{:else}<button type="button" class="w-btn w-btn--sm" onclick={saveForMe}>{$_('street_map.save_for_me')}</button>{/if}
+				<button type="button" class="w-btn w-btn--sm" onclick={() => { if (pinOfCard) removePin(pinOfCard); else saveForMe(); }}>{$_(pinOfCard ? 'street_map.remove_pin' : 'street_map.save_for_me')}</button>
 				<Menu items={places} label={$_('street_map.open_elsewhere')} heading={title} class="w-btn w-btn--sm">{$_('street_map.open_elsewhere')}</Menu>
 			{/snippet}
 		</StreetCard>

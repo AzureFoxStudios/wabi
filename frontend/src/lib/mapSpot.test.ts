@@ -54,3 +54,9 @@ test('no server is asked what a spot looks like', () => {
 	expect(planLinkEmbeds(spotMessage('Som Tam Nua', spotLink(shop, SERVER)), context)).toEqual([]);
 	expect(planLinkEmbeds('https://example.org/a', context)).toHaveLength(1);
 });
+
+test('a name nobody can see is no name', () => {
+	for (const nothing of ['\u200b', '\ufeff \u00ad', '[]', '...', '\u061c']) expect(spotName(nothing)).toBe('');
+	expect(spotName('🍜')).toBe('🍜');
+	expect(spotMessage('<>', 'https://wabi.example/c/', 'A spot on the map')).toBe('[A spot on the map](https://wabi.example/c/)');
+});

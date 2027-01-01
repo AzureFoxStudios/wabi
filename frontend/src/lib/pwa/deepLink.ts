@@ -237,9 +237,10 @@ export function startAskedPlaces(): () => void {
 function openPressedLink(event: MouseEvent): void {
 	if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
 	const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-	if (!link || link.origin !== new URL(getServerUrl() || window.location.origin).origin) return;
+	if (!link) return;
 	const target = readShareLink(new URL(link.href));
-	if (!target) return;
+	// A spot is the same one everywhere, also when it was sent from an address this device cannot reach.
+	if (!target || (target.kind !== 'spot' && link.origin !== new URL(getServerUrl() || window.location.origin).origin)) return;
 	event.preventDefault();
 	askForPlace(target);
 }

@@ -2,7 +2,7 @@
  * What the street map keeps for one person on this device: where they left it, where home is, and their
  * pins. None of it is ever sent.
  */
-import { get } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { getStoredDbUserId } from '$lib/authSession';
 import { currentUser } from '$lib/presenceIdentity';
 import { getServerUrl } from '$lib/serverUrl';
@@ -17,6 +17,14 @@ function owner(): string {
 }
 const key = (what: 'view' | 'home' | 'waypoints'): string => `wabi:map-${what}:v1:${encodeURIComponent(getServerUrl())}:${owner()}`;
 
+/** Goes up when home or a pin changed, so that every map on the screen shows it. Another window tells through the storage. */
+export const changed = writable(0);
+export function watchOtherWindows(): () => void {
+	const heard = ({ key: one }: StorageEvent) => { if (one === null || one === key('home') || one === key('waypoints')) changed.update((n) => n + 1); };
+	window.addEventListener('storage', heard);
+	return () => window.removeEventListener('storage', heard);
+}
+
 function read(what: Parameters<typeof key>[0]): unknown {
 	try { return JSON.parse(localStorage.getItem(key(what)) ?? 'null'); } catch { return null; }
 }
@@ -25,6 +33,7 @@ function write(what: Parameters<typeof key>[0], value: unknown): boolean {
 	try {
 		if (value === null) localStorage.removeItem(key(what));
 		else localStorage.setItem(key(what), JSON.stringify(value));
+		if (what !== 'view') changed.update((n) => n + 1);
 		return true;
 	} catch { return false; }
 }
