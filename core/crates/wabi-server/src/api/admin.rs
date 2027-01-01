@@ -2849,6 +2849,7 @@ fn dashboard_health(state: &AppState, lost_uploads: usize) -> Value {
         "projectionHealthy": projection_healthy,
         "diskFull": engine.disk_is_full(),
         "lostUploads": lost_uploads,
+        "olderFilesStay": engine.older_files_stay(),
         // Strings preserve the full u64 range across the JS boundary. There is
         // no public durable committed watermark; do not substitute applied seq.
         "appliedCommitSeq": projection.applied_commit_seq().to_string(),

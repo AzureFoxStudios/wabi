@@ -15,7 +15,10 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, OnceLock,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::Manager;
@@ -60,6 +63,8 @@ pub struct Host {
     clean: bool,
     lease: Option<profile::ProfileLease>,
     bootstrap_token: Option<String>,
+    /// What the running server wrote about the files of an older version, see `OLDER_FILES`.
+    older_files: Arc<OnceLock<String>>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +84,7 @@ pub struct HostStatus {
     server_id: Option<String>,
     community_name: Option<String>,
     log_directory: String,
+    older_files: Option<String>,
 }
 
 pub(crate) fn authorize(window: &tauri::WebviewWindow) -> Result<()> {
@@ -302,16 +308,54 @@ fn pass_on(command: &mut Command, set: impl Fn(&str) -> Option<String>) {
         }
     }
 }
-/// Keeps what the server writes about why it ends: its last line with `Error: ` in front,
-/// and what follows. That is how Rust prints it.
+/// Keeps what the server writes about why it ends: its last line with `Error: ` in front, or
+/// the one about a crash, and what follows. That is how Rust prints it.
 fn keep_why(why: &mut String, line: &str) {
     const MOST: usize = 2000;
     if let Some(error) = line.strip_prefix("Error: ") {
         *why = error.to_owned();
+    } else if line.starts_with("thread ") && line.contains(" panicked at ") {
+        *why = line.to_owned();
     } else if !why.is_empty() && !line.trim().is_empty() && why.len() + line.len() < MOST {
         why.push(' ');
         why.push_str(line.trim());
     }
+}
+/// After the data moved into the database perhaps something is missing. The server says so at
+/// every start in the line that begins like this. The page shows it, because nobody sees what
+/// the server writes.
+const OLDER_FILES: &str = "The files of the older version ";
+/// Reads what the server writes to its end, and returns why it ended.
+fn listen(errors: impl std::io::Read, mut file: impl std::io::Write, older_files: &OnceLock<String>) -> String {
+    let (mut why, mut last) = (String::new(), String::new());
+    // Always drain stderr so a full pipe cannot stall the Authority.
+    // Bound retained startup diagnostics to one MiB per launch.
+    let mut remaining = 1024 * 1024;
+    let _ = bounded::for_each_line(std::io::BufReader::new(errors), 8192, |line| {
+        keep_why(&mut why, line);
+        if let Some(said) = line.strip_prefix("Wabi: ").filter(|said| said.starts_with(OLDER_FILES)) {
+            let _ = older_files.set(said.to_owned());
+        }
+        if !line.trim().is_empty() {
+            last = line.trim().to_owned();
+        }
+        if line.len() + 1 <= remaining {
+            let _ = writeln!(file, "{line}");
+            remaining -= line.len() + 1;
+        }
+    });
+    if why.is_empty() && !last.is_empty() {
+        // The system can have ended it, when the memory was full for example.
+        why = format!("It did not say why; inspect hosting/logs. The last it wrote: {last}");
+    }
+    why
+}
+/// Why the server ended. Its last words may still be on their way, so this waits for a moment.
+async fn why_it_ended(why: &mut tokio::sync::oneshot::Receiver<String>) -> String {
+    let why = tokio::time::timeout(Duration::from_secs(2), why).await;
+    why.ok().and_then(|why| why.ok()).filter(|why| !why.is_empty()).unwrap_or_else(|| {
+        "The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.".to_owned()
+    })
 }
 /// Waits until the server says where it listens. There is no time limit: the first start
 /// after an update may move the data into the database and read every uploaded file once,
@@ -328,10 +372,7 @@ async fn address(
             if let Ok(address) = answer {
                 return Ok(address);
             }
-            let why = tokio::time::timeout(Duration::from_secs(2), why).await;
-            let why = why.ok().and_then(|why| why.ok()).filter(|why| !why.is_empty());
-            let why = why.as_deref().unwrap_or("The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.");
-            return Err(format!("Authority stopped during startup. {why}"));
+            return Err(format!("Authority stopped during startup. {}", why_it_ended(why).await));
         }
     }
 }
@@ -385,6 +426,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         .map_err(|e| format!("Cannot launch the bundled Authority: {e}"))?;
     let pid = child.pid();
     let (tell_why, mut why) = tokio::sync::oneshot::channel();
+    host.older_files = Arc::default();
     if let Some(errors) = child.errors() {
         let log = root.join("logs").join(format!(
             "startup-{pid}-{}.log",
@@ -394,24 +436,13 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
                 .as_nanos()
         ));
         archive::write_private(&log, b"")?;
+        let older_files = Arc::clone(&host.older_files);
         std::thread::Builder::new()
             .name("wabi-host-errors".into())
             .spawn(move || {
-                use std::io::Write;
-                let mut why = String::new();
-                if let Ok(mut file) = fs::OpenOptions::new().append(true).open(log) {
-                    // Always drain stderr so a full pipe cannot stall the Authority.
-                    // Bound retained startup diagnostics to one MiB per launch.
-                    let mut remaining = 1024 * 1024;
-                    let _ = bounded::for_each_line(std::io::BufReader::new(errors), 8192, |line| {
-                        keep_why(&mut why, line);
-                        if line.len() + 1 <= remaining {
-                            let _ = writeln!(file, "{line}");
-                            remaining -= line.len() + 1;
-                        }
-                    });
+                if let Ok(file) = fs::OpenOptions::new().append(true).open(log) {
+                    let _ = tell_why.send(listen(errors, file, &older_files));
                 }
-                let _ = tell_why.send(why);
             })
             .map_err(|e| e.to_string())?;
     }
@@ -453,7 +484,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         while tokio::time::Instant::now() < deadline {
             state.go_on()?;
             check_exit(host)?;
-            if host.child.is_none() { return Err("Authority exited before becoming ready".into()); }
+            if host.child.is_none() { return Err(format!("Authority exited before becoming ready. {}", why_it_ended(&mut why).await)); }
             if local_request(host, "/readyz", None, None).await.is_ok()
                 && local_request(host, "/api/setup/status", None, None).await.is_ok_and(|value| value["setupRequired"].is_boolean())
             { ready = true; break; }
@@ -542,6 +573,12 @@ async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
         server_id: settings.map(|s| s.server_id),
         community_name,
         log_directory: root.join("logs").display().to_string(),
+        // Somebody can have deleted them since the server said it.
+        older_files: host
+            .child
+            .as_ref()
+            .and_then(|_| host.older_files.get().cloned())
+            .filter(|_| root.join("data/wabidb/before-sqlite").exists()),
     })
 }
 
@@ -822,10 +859,10 @@ pub async fn shutdown(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        address, authority_command, authority_cors_origins, host_cors_origins, keep_why, local_main_origin,
-        pass_on, HostState, PASSED_ON, STOPPED_MEANWHILE,
+        address, authority_command, authority_cors_origins, host_cors_origins, keep_why, listen, local_main_origin,
+        pass_on, HostState, OLDER_FILES, PASSED_ON, STOPPED_MEANWHILE,
     };
-    use std::{ffi::OsStr, path::Path, process::Command, sync::Arc, time::Duration};
+    use std::{ffi::OsStr, path::Path, process::Command, sync::Arc, sync::OnceLock, time::Duration};
 
     /// A start that takes long holds the lock. Whoever wants to stop or quit must not
     /// have to wait for it.
@@ -883,6 +920,26 @@ mod tests {
         tell_why.send(said_last.to_owned()).unwrap();
         let told = address(&mut said, &mut why, &HostState::default()).await.unwrap_err();
         assert_eq!(told, format!("Authority stopped during startup. {said_last}"));
+    }
+
+    #[test]
+    fn an_end_without_an_error_and_a_doubt_are_heard_too() {
+        let heard = |said: &str| {
+            let (mut file, older_files) = (Vec::new(), OnceLock::new());
+            let why = listen(said.as_bytes(), &mut file, &older_files);
+            assert_eq!(file, said.as_bytes(), "the log has all of it");
+            (why, older_files.into_inner())
+        };
+        let doubt = format!("{OLDER_FILES}(wabidb/before-sqlite) stay until you delete them: perhaps not everything arrived");
+        let (why, older_files) = heard(&format!("Wabi: the data has moved\nWabi: {doubt}\n"));
+        assert_eq!(older_files, Some(doubt.clone()));
+        // The system ended it, for example. Then its last line is better than nothing.
+        assert!(why.contains("did not say why") && why.ends_with(&doubt), "{why}");
+        let crash = "thread 'main' (7) panicked at src/a.rs:1:2:\nit does not fit\n";
+        assert_eq!(heard(&format!("Wabi: read change 5 of 9\n\n{crash}")).0, crash.trim().replace('\n', " "));
+        assert_eq!(heard("").0, "");
+        // The server writes that line.
+        assert!(include_str!("../../../core/crates/wabi-server/src/startup.rs").contains(&format!("\"{OLDER_FILES}")));
     }
 
     #[test]

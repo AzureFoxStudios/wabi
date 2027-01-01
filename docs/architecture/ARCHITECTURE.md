@@ -200,7 +200,7 @@ TURN, SFU, SRT/media gateway, tunnels/private access, and other helpers perform 
 
 `WABI_SERVER_ROLE=anchor` creates a stateless proxy toward `WABI_AUTHORITY_URL` without opening a local community WabiDB.
 
-Current limitation: the path is HTTP-oriented; native WebSocket upgrade forwarding is not a completed guarantee. Therefore Anchor is not yet a complete regional realtime edge.
+It forwards HTTP and WebSocket connections (`core/crates/wabi-server/src/anchor.rs`). Long connections between real regions have not been measured, so an Anchor is not yet a proven regional realtime edge.
 
 ### No copies between running servers
 
@@ -257,12 +257,9 @@ Do not describe local editor changes as live shared publication unless an actual
 
 ## 13. Plugins and addons
 
-There are two different maturity levels:
+Add-ons are integrations compiled into the server or the app: `core/addons/`, `addons/` and feature code. `GET /api/addons` lists them.
 
-- curated/compiled integrations under `core/addons/`, `addons/`, and feature code;
-- operator-installed runtime plugins under `plugins/`.
-
-Plugin manifests/checksums/signatures/scanning/audit controls improve supply-chain safety. They do not by themselves prove a hostile-code sandbox.
+`plugins/` holds packages for the old server. Today's has no loader for them; see [ADDONS.md](../ADDONS.md).
 
 The legacy `mesh` addon is compatibility/history, not the living topology.
 
@@ -302,7 +299,7 @@ See [`../deployment/BACKUP_AND_RECOVERY.md`](../deployment/BACKUP_AND_RECOVERY.m
 | `src-tauri/` | Native shell |
 | `core/crates/wabi-tui/` | Terminal client |
 | `core/addons/`, `addons/` | Curated/compatibility/sample integrations |
-| `plugins/` | Runtime-installed plugin packages |
+| `plugins/` | Packages of the old server; nothing loads them today |
 | `turn-server/`, `media-gateway/`, `relay-node/` | Optional transport/media helpers |
 | `docs/` | Living architecture, deployment, security, product-status docs |
 
@@ -310,12 +307,12 @@ See [`../deployment/BACKUP_AND_RECOVERY.md`](../deployment/BACKUP_AND_RECOVERY.m
 
 - social federation between independent servers;
 - global Wabi identity;
-- E2EE DMs/private rooms;
+- independently checked encryption of DMs/private rooms (it is experimental: [status](../ENCRYPTION_STATUS.md));
 - production active-active writers;
 - automatic Authority failover/election;
-- a complete regional WebSocket edge through Anchor;
+- a proven regional realtime edge through Anchor;
 - a full CAD editor;
-- safely sandboxed arbitrary hostile backend plugins;
+- plugins made by others;
 - production-certified native mobile clients.
 
 Those boundaries are architectural constraints, not embarrassing footnotes. Keeping them explicit is what makes future work testable.

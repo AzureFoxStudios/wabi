@@ -381,8 +381,31 @@ async fn a_restore_sign_out_marker_is_applied_once_and_never_skipped() {
     assert!(marker.is_dir());
 }
 
+/// Gives the last change in a file of the older version's index another time.
+fn last_change_at(index: &Path, seconds: i64) {
+    let crc32c = |bytes: &[u8]| {
+        let bit = |crc: u32, _| (crc >> 1) ^ (0x82f6_3b78 * (crc & 1));
+        !bytes.iter().fold(!0, |crc, byte| (0..8).fold(crc ^ u32::from(*byte), bit))
+    };
+    let mut bytes = std::fs::read(index).unwrap();
+    // A head of 16 bytes, then for each change its length, the change and its checksum. The
+    // time comes after the number.
+    let (mut at, mut last) = (16, 0..0);
+    while at < bytes.len() {
+        let length = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        last = at + 4..at + 4 + length;
+        at = last.end + 4;
+    }
+    assert_eq!(bytes[last.end..], crc32c(&bytes[last.clone()]).to_le_bytes());
+    bytes[last.start + 8..last.start + 16].copy_from_slice(&(seconds * 1_000_000).to_le_bytes());
+    let checksum = crc32c(&bytes[last.clone()]).to_le_bytes();
+    bytes[last.end..].copy_from_slice(&checksum);
+    std::fs::write(index, bytes).unwrap();
+}
+
 /// When changes were lost while the data of an older version came over, one of them can have
-/// been a new password: everybody signs in again, once.
+/// been a new password: everybody signs in again, once. Also whoever signed in later than it
+/// is now by the clock of this computer, which can be behind.
 #[tokio::test]
 async fn a_move_with_losses_signs_everybody_out_once() {
     fn copy(from: &Path, to: &Path) {
@@ -400,7 +423,8 @@ async fn a_move_with_losses_signs_everybody_out_once() {
     // The log is not whole, and the saved tables that had the missing part are gone.
     std::fs::remove_dir_all(database.join("projections")).unwrap();
     std::fs::remove_file(database.join("global/commit-index/00000001.widx")).unwrap();
-    let earlier = chrono::Utc::now().timestamp() - 10;
+    let later = chrono::Utc::now().timestamp() + 3600;
+    last_change_at(&database.join("global/commit-index/00000003.widx"), later);
 
     let refused = writer_drain::app_state(&config(directory.path())).await.err().unwrap();
     assert!(format!("{refused:#}").contains(ACCEPT), "{refused:#}");
@@ -410,7 +434,7 @@ async fn a_move_with_losses_signs_everybody_out_once() {
     let state = writer_drain::app_state(&config(directory.path())).await;
     std::env::remove_var(ACCEPT);
     let state = state.unwrap();
-    assert!(state.is_token_revoked("from before", 8, earlier).await);
+    assert!(state.is_token_revoked("from before", 8, later - 1).await);
     assert!(!directory.path().join(wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER).exists());
     let epoch = state.revocations.read().await.epoch;
     drop(state);

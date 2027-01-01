@@ -37,6 +37,9 @@ describe('administration snapshot boundary', () => {
 		expect(() => parseDashboardStats(health({ diskFull: 'yes' }))).toThrow('invalid');
 		expect(parseDashboardStats(health({ lostUploads: 2 })).extra?.health?.lostUploads).toBe(2);
 		expect(() => parseDashboardStats(health({ lostUploads: '2' }))).toThrow('invalid');
+		expect(parseDashboardStats(health({ olderFilesStay: null })).extra?.health?.olderFilesStay).toBeNull();
+		expect(parseDashboardStats(health({ olderFilesStay: 'perhaps' })).extra?.health?.olderFilesStay).toBe('perhaps');
+		expect(() => parseDashboardStats(health({ olderFilesStay: true }))).toThrow('invalid');
 	});
 	test('missing measurements are not formatted as zero', () => {
 		expect(formatDashboardBytes(null)).toBe('Not available');

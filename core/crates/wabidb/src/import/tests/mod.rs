@@ -379,6 +379,18 @@ fn add_change(folder: &Path, seq: u64, events: &[(&str, &str, &[u8])]) {
     std::fs::write(indexes.join(format!("{number:08}.widx")), index).unwrap();
 }
 
+/// Let the saved tables say that they end with this change.
+fn saved_with(folder: &Path, seq: u64) {
+    change_model(folder, &format!("UPDATE applied_commit_seq SET seq = {seq}"));
+    change_snapshot(folder, |json| json["watermark"] = seq.into());
+}
+
+/// Adds a message that is only in the log.
+fn add_message(folder: &Path, seq: u64) {
+    let record = crate::projections::message_lookup::tests::record("ch_general", &format!("number {seq}"));
+    add_change(folder, seq, &[("ch_general", "message_created", &messages::encode_record(&record))]);
+}
+
 type Change = fn(&Path);
 
 fn only_the_manifest(folder: &Path) {
@@ -1754,7 +1766,7 @@ async fn who_has_no_other_copy_gets_what_can_be_read() {
 /// comes from there. The older files stay.
 #[tokio::test]
 async fn saved_tables_without_what_they_say_are_not_used() {
-    let cases: [(&str, &str, Change, &str); 8] = [
+    let cases: [(&str, &str, Change, &str); 10] = [
         (
             "cut_off",
             "a message is missing",
@@ -1810,12 +1822,31 @@ async fn saved_tables_without_what_they_say_are_not_used() {
             "change 51 (channel_member_removed)",
         ),
         (
+            "cut_off",
+            "nothing says which change the list of a room is from",
+            |folder| change_model(folder, "DELETE FROM channel_membership_versions WHERE key = CAST('ch_general' AS BLOB)"),
+            "change 11 (channel_members_changed)",
+        ),
+        (
             "stopped",
             "an account is missing",
             |folder| {
                 change_snapshot(folder, |json| {
                     let gone = hex::encode(users::encode_key(8));
                     rows_of(json, "users").retain(|row| row["key"] != *gone);
+                });
+            },
+            "change 8 (user_registered)",
+        ),
+        (
+            "stopped",
+            "an account has an earlier password",
+            |folder| {
+                change_snapshot(folder, |json| {
+                    let row = &mut rows_of(json, "users")[1]["value"];
+                    let earlier = row.as_str().unwrap().replace(&hex::encode("aGFzaA"), &hex::encode("b3RoZX"));
+                    assert_ne!(*row, *earlier);
+                    *row = earlier.into();
                 });
             },
             "change 8 (user_registered)",
@@ -1836,13 +1867,173 @@ async fn saved_tables_without_what_they_say_are_not_used() {
     }
 }
 
+/// Somebody deleted an account, and something that was still under way wrote to it. Then it is
+/// there again, without its password.
+#[tokio::test]
+async fn an_account_that_came_back_without_a_password_is_no_fault() {
+    let dir = old("stopped");
+    let deleted = crate::projections::user_deletion::encode_payload(&crate::domain::UserDeleted { user_id: 8 });
+    add_change(dir.path(), 64, &[("users", "user_deleted", &deleted)]);
+    let late = crate::tests::golden_records::user();
+    let late = users::encode_record(&users::UserRecord { user_id: 8, password_hash: String::new(), ..late });
+    add_change(dir.path(), 65, &[("user:8", "user_updated", &late)]);
+    saved_with(dir.path(), 65);
+    change_snapshot(dir.path(), |json| rows_of(json, "users")[1]["value"] = hex::encode(&late).into());
+    let engine = Arc::new(open(dir.path()).await);
+    assert_eq!(forget(&engine).await.unwrap(), OlderFiles::Deleted);
+}
+
+/// The older version had lost the newest files of its index, and went on with the same number
+/// for the next one: nothing is missing in their names.
+#[tokio::test]
+async fn what_the_older_version_went_on_without_is_told() {
+    // More changes than a power cut can hide, and none of them is in the tables.
+    let dir = old("stopped");
+    for seq in 64..=96 {
+        add_message(dir.path(), seq);
+    }
+    (4..=36).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+    add_change(dir.path(), 97, &[("tally.a", "tally.added", br#""a=1""#)]);
+    assert!(index(dir.path(), 4).is_file());
+    saved_with(dir.path(), 97);
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "the tables as they were");
+    assert!(engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("change 64 (message_created) is in the log (streams), but neither in its index nor"), "{told}");
+    assert!(told.contains("does not name 33 change(s) from 64 to 96"), "{told}");
+
+    // The tables have all of them.
+    let dir = old("stopped");
+    (1..=3).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+    add_change(dir.path(), 64, &[("tally.a", "tally.added", br#""a=1""#)]);
+    saved_with(dir.path(), 64);
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "nothing is missing");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    assert_eq!(engine.older_files_stay(), None, "nobody has looked yet");
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("does not name") && !told.contains("is in the log (streams)"), "{told}");
+    assert_eq!(engine.older_files_stay().as_ref(), Some(&told));
+    std::fs::remove_dir_all(dir.path().join(KEPT)).unwrap();
+    assert_eq!(engine.older_files_stay(), None, "somebody deleted them");
+}
+
+/// The same for what is no message: a password, an account, a room, and an order to empty one.
+#[tokio::test]
+async fn everything_that_can_be_asked_is_told_when_it_was_lost() {
+    type Written<'a> = (&'a str, &'a str, Vec<u8>);
+    let bytes = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
+    let account = |user_id, password_hash: String| {
+        let user = crate::tests::golden_records::user();
+        users::encode_record(&users::UserRecord { user_id, password_hash, ..user })
+    };
+    let (new_password, same_password) = (account(8, "new".into()), crate::tests::golden_records::user().password_hash);
+    let gone = crate::projections::user_deletion::encode_payload(&crate::domain::UserDeleted { user_id: 64 });
+    let room = serde_json::json!({
+        "channel_id": "", "name": "lost", "channel_kind": "Text", "owner_user_id": 7, "created_at_micros": 1, "is_active": true,
+    });
+    let emptied = serde_json::json!({ "channelId": "ch_general", "clearedAtMicros": 1 });
+    // What is lost, and a later change which makes it right that the tables do not have it.
+    let cases: [(Written, Option<Written>); 4] = [
+        (("user:8", "user_updated", new_password), Some(("user:8", "user_updated", account(8, same_password)))),
+        (("users", "user_registered", account(0, "new".into())), Some(("users", "user_deleted", gone))),
+        (
+            ("channels", "channel_created", bytes(room)),
+            Some(("channels", "channel_deleted", bytes(serde_json::json!({ "channel_id": "ch_40" })))),
+        ),
+        (("ch_general", "channel_messages_cleared", bytes(emptied)), None),
+    ];
+    for (lost, later) in &cases {
+        // How many changes without a name come after it, and which one is the later change. The
+        // last 32 can be the ones of a power cut: those are no loss, but they can explain one.
+        for (more, place) in [(32, None), (0, None), (32, Some(96)), (32, Some(97))] {
+            if place.is_some() && later.is_none() {
+                continue;
+            }
+            let (what, dir, next) = (format!("{}, {more} more, {place:?}", lost.1), old("stopped"), 65 + more);
+            for seq in 64..=next {
+                if seq == next {
+                    (4..=4 + more as u32).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+                }
+                let change = if seq == 64 { Some(lost) } else { later.as_ref().filter(|_| place == Some(seq)) };
+                match change {
+                    Some((stream, event_type, payload)) => add_change(dir.path(), seq, &[(stream, event_type, payload)]),
+                    None if seq == next => add_change(dir.path(), seq, &[("tally.a", "tally.added", br#""a=1""#)]),
+                    None => add_message(dir.path(), seq),
+                }
+            }
+            saved_with(dir.path(), next);
+            let engine = Arc::new(open(dir.path()).await);
+            assert_same(&rows(engine.projection_state()), &expected(), &what);
+            let is_lost = more > 0 && place.is_none();
+            assert_eq!(engine.must_sign_everybody_out().unwrap(), is_lost, "{what}");
+            let told = why(forget(&engine).await.unwrap());
+            let says = format!("change 64 ({}) is in the log (streams), but neither in its index nor", lost.1);
+            assert_eq!(told.contains(&says), is_lost, "{what}: {told}");
+            assert!(told.contains("does not name"), "{what}: {told}");
+        }
+    }
+}
+
+/// Where a file of the index is gone, all of its changes were confirmed, the last ones too.
+/// So it is when the number behind them was given to a change that failed.
+#[tokio::test]
+async fn the_last_changes_of_a_lost_file_count_too() {
+    let dir = old("stopped");
+    let last = changes(dir.path(), |event| {
+        event.event_type == "message_created"
+            && messages::decode_record(&event.payload).is_ok_and(|record| record.message_id == "m-last")
+    })[0];
+    assert!(last > WRITTEN - 32);
+    add_change(dir.path(), WRITTEN + 2, &[("tally.a", "tally.added", br#""a=1""#)]);
+    (0..=3).for_each(|file| std::fs::remove_file(index(dir.path(), file)).unwrap());
+    for table in ["messages", "message_versions"] {
+        change_model(dir.path(), &format!("DELETE FROM {table} WHERE message_id = 'm-last'"));
+    }
+    saved_with(dir.path(), WRITTEN + 2);
+    let engine = Arc::new(open(dir.path()).await);
+    assert!(engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains(&format!("change {last} (message_created) is in the log (streams), but neither")), "{told}");
+}
+
+/// A power cut left a change that nobody got an answer to. That is no loss, also when
+/// everything has to come from the log.
+#[tokio::test]
+async fn a_change_that_was_never_confirmed_does_not_make_the_log_doubtful() {
+    let dir = old("stopped");
+    add_message(dir.path(), 64);
+    std::fs::remove_file(index(dir.path(), 4)).unwrap();
+    add_change(dir.path(), 65, &[("tally.a", "tally.added", br#""a=1""#)]);
+    saved_with(dir.path(), 65);
+    change_model(dir.path(), "DELETE FROM channels WHERE key = CAST('ch_2' AS BLOB)");
+    change_model(dir.path(), "DELETE FROM messages WHERE message_id = 'm-edited'");
+    change_model(dir.path(), "DELETE FROM message_versions WHERE message_id = 'm-edited'");
+    let engine = Arc::new(open(dir.path()).await);
+    assert_same(&rows(engine.projection_state()), &expected(), "from the log");
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("Everything came from the log") && !told.contains("So changes are missing"), "{told}");
+}
+
 /// When the log does not have everything either, somebody has to decide. Then everything
 /// comes from the side with more messages.
 #[tokio::test]
 async fn nobody_has_everything() {
     let messages = |engine: &WabiDbEngine| of_tables(&rows(engine.projection_state()), |table| table == "messages").len();
     let all = of_tables(&expected(), |table| table == "messages").len();
-    let cases: [(&str, Change, &str, &str); 2] = [
+    let cases: [(&str, Change, &str, &str); 3] = [
+        (
+            "a message is missing in the tables, and a file of the index is empty",
+            |folder| {
+                let there = "WHERE message_id = 'm-edited'";
+                change_model(folder, &format!("DELETE FROM messages {there}; DELETE FROM message_versions {there}"));
+                std::fs::write(index(folder, 1), "").unwrap();
+            },
+            "change 14 (message_created) is not in the saved tables",
+            "Everything came from the log, which has more messages",
+        ),
         (
             "a message is missing in the tables, and a file of the index",
             |folder| {
@@ -1886,11 +2077,7 @@ async fn nobody_has_everything() {
 #[tokio::test]
 async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
     let later = WRITTEN + 1;
-    let change = |folder: &Path| {
-        let record = crate::projections::message_lookup::tests::record("ch_general", "after the hole");
-        let payload = messages::encode_record(&record);
-        add_change(folder, later, &[("ch_general", "message_created", &payload)]);
-    };
+    let change = |folder: &Path| add_message(folder, later);
     let log_alone = |missing: Option<u32>| {
         let dir = old("cut_off");
         without_saved_tables(dir.path());
@@ -1902,8 +2089,7 @@ async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
     };
     let dir = old("cut_off");
     change(dir.path());
-    change_model(dir.path(), &format!("UPDATE applied_commit_seq SET seq = {later}"));
-    change_snapshot(dir.path(), |json| json["watermark"] = later.into());
+    saved_with(dir.path(), later);
 
     // Somebody found the missing file and put it back.
     let found = tempfile::tempdir().unwrap();
@@ -1921,7 +2107,7 @@ async fn tables_that_the_older_version_saved_after_a_hole_are_not_used() {
     let engine = open_with_less(dir.path()).await.unwrap();
     let readable = log_alone(Some(1));
     let readable = rows(open_with_less(readable.path()).await.unwrap().projection_state());
-    assert!(readable.iter().any(|row| row.contains(&hex::encode("after the hole"))));
+    assert!(readable.iter().any(|row| row.contains(&hex::encode("number 64"))));
     assert_same(&rows(engine.projection_state()), &readable, "everything that can be read");
 }
 
@@ -1935,7 +2121,10 @@ async fn a_room_whose_deletion_is_missing_is_no_fault() {
     let mut expected = expected();
     expected.retain(|row| !row.starts_with(&format!("channels {} ", hex::encode("ch_2"))));
     assert_same(&rows(engine.projection_state()), &expected, "without the room");
-    assert!(why(forget(&engine).await.unwrap()).contains("00000001.widx is missing"));
+    assert!(!engine.must_sign_everybody_out().unwrap());
+    let told = why(forget(&engine).await.unwrap());
+    assert!(told.contains("00000001.widx is missing"), "{told}");
+    assert!(told.contains("change 2 (channel_created) is not in the saved tables (projections), and one that is missing"), "{told}");
 }
 
 /// The tables have every change that the index names, and there were more.

@@ -17,7 +17,7 @@ import { differences, grouped, named } from './compare.mjs';
 import { Person, pause } from './client.mjs';
 import { notAsPutIn } from './expect.mjs';
 import { fill, moveTo } from './fill.mjs';
-import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
+import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, touched, twoPrograms, workFolder } from './server.mjs';
 import { SPOILERS } from './spoil.mjs';
 import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
@@ -333,8 +333,8 @@ done
 					const tried = await copyHome(left, join(root, `halfway-${which}`)), files = await fingerprints(`${tried}/data`);
 					const server = await open(program, tried);
 					if (server.refusal) {
-						const touched = Object.entries(await fingerprints(`${tried}/data`)).filter(([name, print]) => files[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
-						expect(`${what}: the ${which} version refuses and changes nothing`, !touched.length, touched.join());
+						const changed = await touched(`${tried}/data`, files);
+						expect(`${what}: the ${which} version refuses and changes nothing`, !changed.length, changed.join());
 						seen.push(`${which} refuses`);
 					} else {
 						const { setupRequired } = await (await fetch(`${server.origin}/api/setup/status`)).json();
@@ -387,8 +387,8 @@ done
 		const asItIs = await open(older, home);
 		expect(`back ${title}: the old version does not start on the one file`, Boolean(asItIs.refusal), 'it starts');
 		if (asItIs.origin) await stop(asItIs);
-		const touched = Object.entries(await fingerprints(`${home}/data`)).filter(([name, print]) => files[name] !== print && name !== 'wabidb/.lock').map(([name]) => name);
-		expect(`back ${title}: and changes nothing`, !touched.length, touched.join());
+		const changed = await touched(`${home}/data`, files);
+		expect(`back ${title}: and changes nothing`, !changed.length, changed.join());
 		report.back[title] = { asItIs: asItIs.refusal?.slice(-400) };
 		console.log(`    on the one file the old version says: ${short(asItIs.refusal)}`);
 
@@ -524,9 +524,11 @@ if (wanted.includes('index')) {
 	const files = async () => (await readdir(index(home))).sort();
 	const owner = server => moveTo(plain, server).people.owner;
 	const room = plain.rooms.lobby, texts = ['the first', 'the second', 'the third', 'the last'].map(turn => `${turn} message around the hole`);
-	const write = async (folder, text) => {
+	const write = async (folder, ...said) => {
 		const server = await start(older, folder), person = owner(server);
-		await person.connect(); await person.enter(room); await person.say(room, text); person.disconnect();
+		await person.connect(); await person.enter(room);
+		for (const text of said) await person.say(room, text);
+		person.disconnect();
 		await stop(server);
 	};
 	/** Which of the messages are there, and what the server says at its start about the older files. */
@@ -541,6 +543,7 @@ if (wanted.includes('index')) {
 		}
 		return { there: texts.map(text => messages.includes(text)).join(), told };
 	};
+	const newest = await copyHome(home, join(root, 'index-newest'));
 	const before = await files();
 	for (const text of texts.slice(0, 3)) await write(home, text);
 	const hole = (await files()).filter(name => !before.includes(name))[1];
@@ -564,8 +567,8 @@ if (wanted.includes('index')) {
 		expect(`${what} the new version does not start`, Boolean(first.refusal), 'it starts');
 		const helps = ['Put the complete folder back from a backup, or from the original. Do not go back to the older version', 'start once with WABIDB_ACCEPT_MISSING_CHANGES=yes'];
 		expect(`${what} it names the file and says what helps`, [hole, ...helps].every(part => first.refusal?.includes(part)), first.refusal);
-		const touched = Object.entries(await fingerprints(`${folder}/data`)).filter(([name, print]) => complete[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
-		expect(`${what} it changes nothing`, !touched.length, touched.join());
+		const changed = await touched(`${folder}/data`, complete);
+		expect(`${what} it changes nothing`, !changed.length, changed.join());
 		console.log(`    ${what} the new version says: ${short(first.refusal)}`);
 
 		// There is no complete copy anywhere, so the last thing it says is done, once. One of the
@@ -595,6 +598,30 @@ if (wanted.includes('index')) {
 		await stop(server);
 	}
 	await throwAway(whole);
+
+	// The newest file is lost, with more in it than a power cut can hide. The old version gives
+	// its number to the next one, so nothing is missing in the names.
+	const without = 'without the newest file, after the old version went on';
+	await write(newest, ...Array.from({ length: 40 }, (_, turn) => `message ${turn} of a lost evening`));
+	const evening = (await readdir(index(newest))).sort().at(-1);
+	await rm(`${index(newest)}/${evening}`);
+	await rm(`${newest}/data/wabidb/projections`, { recursive: true });
+	await write(newest, texts[0]);
+	expect(`${without} no name is missing`, (await readdir(index(newest))).sort().at(-1) === evening, evening);
+	let signIn;
+	for (let turn = 1; turn <= 2; turn++) {
+		const server = await start(newer, newest), person = owner(server);
+		if (signIn) person.token = signIn;
+		const { status } = await person.call('/api/user/me');
+		expect(`${without} everybody signs in again, once`, status === (signIn ? 200 : 401), `start ${turn} answers ${status}`);
+		signIn ??= (await person.signIn()).token;
+		const { there, told } = await look_(server, person);
+		expect(`${without} everything else is there`, there === 'true,false,false,false', there);
+		expect(`${without} it names a change that is missing`, told.includes('but neither in its index nor in the saved tables'), told || 'nothing');
+		if (turn === 1) console.log(`    ${without} the new version says: ${short(told)}`);
+		await stop(server);
+	}
+	await throwAway(newest);
 }
 
 // ---------------------------------------------------------------- who owns the server
