@@ -190,7 +190,7 @@ export async function runAdminPolishChecks(page, scratch) {
   await admin.waitFor();
   assert.equal(await page.locator('.admin-center-stage').count(), 1);
   assert.equal(await admin.getByText('System Online', { exact: true }).count(), 0, 'no unconditional system-health claim');
-  const sections = ['Overview', 'Rules overview', 'Moderation', 'Safety rules', 'Privacy & retention', 'People', 'Roles', 'Channels', 'AI', 'Storage', 'Infrastructure', 'Diagnostics', 'Branding', 'Payments'];
+  const sections = ['Overview', 'Rules overview', 'Moderation', 'Safety rules', 'Privacy & retention', 'People', 'Roles', 'Channels', 'AI', 'Storage', 'Infrastructure', 'Discord', 'Diagnostics', 'Branding', 'Payments'];
   const navigation = admin.getByRole('navigation', { name: 'Server Center sections', exact: true });
   assert.deepEqual(await navigation.locator('.admin-nav-label').allTextContents(), sections);
   assert.equal(await navigation.getByRole('button', { name: /Role Gates|Server policy|Runtime|Users/ }).count(), 0,

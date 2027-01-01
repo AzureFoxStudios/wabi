@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { onScreen } from '$lib/onScreen';
     import SuggestionList from '$lib/suggestions/SuggestionList.svelte';
     let suggestionList = $state<SuggestionList>();
     import {onDestroy,tick} from 'svelte';
@@ -1027,9 +1026,10 @@
         if(!paper.rows.length&&!drawings.length)throw new Told('office.sheets.print_empty');
         putOnPaper(paper,drawings);onPaper=true;
     }
-    /** Whether Ctrl+P means this sheet: not when the person is in the chat next to it, or in a document. */
+    /** Whether Ctrl+P means this sheet: not when the person is in the chat next to it, or in a document, or Discord covers it.
+        Not `onScreen`: for the paper the app steps aside, and the sheet has no place on the screen then. */
     function isMine(){
-        const at=document.activeElement,here=editor?.closest('.wabi-workspace');if(!here||!onScreen(here))return false;
+        const at=document.activeElement,here=editor?.closest('.wabi-workspace');if(!here||getComputedStyle(here).visibility==='hidden')return false;
         return!at||at===document.body?!document.querySelector('.document-sheet'):here.contains(at);
     }
     export async function print(){
