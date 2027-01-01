@@ -24,6 +24,7 @@
 		getDirectionsMeta,
 		hasOwnCover,
 		attachmentCover,
+		filesToAskFor,
 		isLocalDirectionsMessage,
 		parseAlbumAnnouncement,
 		parseRoleGateText
