@@ -95,10 +95,11 @@ In `main` since 24 December 2026 (built 23 December 2026):
   turn guest access on" in the same place. It is off by default. In versions before
   that an admin can do both. After that update an admin who switches guests off
   cannot switch them back on without the owner.
-- The owner of a new server is taken to **First-time set-up** right after the first
-  sign-in: six short parts about admins, moderators, guests, bots, the rules for
-  members and roles. Everything can be skipped, and what is not saved stays as it
-  is. It opens by itself until it is finished or skipped. Later it is under
+- **First-time set-up** waits for the owner of a new server on Settings › Admin ›
+  Overview: eight short parts about rooms, admins, moderators, guests, bots, the rules
+  for members, roles and recovery codes. Everything can be skipped, and what is not
+  saved stays as it is. It does not open by itself, except after "Plan them first"
+  on the page that makes the owner's account. Once it is finished or skipped it is under
   Settings › Admin › Rules overview, "Review set-up choices". A server that was
   set up before the update is not interrupted by it.
 

@@ -1,8 +1,17 @@
 /** What a person reads when a server says no. Its own words are English and meant for whoever runs it; they go to the console. */
 import { WorkspaceError } from './bridge';
+import { Said, Told } from './said';
 
-/** An error whose message is already in the person's language. */
-export class Said extends Error {}
+export { Said, Told };
+export type { Phrase } from './said';
+type Say = (key: string, options?: { values?: Record<string, string | number> }) => string;
+/** What a person reads about an error. Whatever wasn't written for them stays in the console, and `cause` says what didn't work. */
+export function spoken(e: unknown, say: Say, file: string, cause: string): string {
+	if (e instanceof Told) return say(e.key, { values: e.values });
+	if (e instanceof Said) return e.message;
+	if (e instanceof WorkspaceError) return say(serverWords(e), { values: { file } });
+	return cause || say('office.trouble.failed');
+}
 /** The key of the sentence. Some of them want to know what kind of file it is: `file`. */
 export function serverWords(error: WorkspaceError): string {
 	console.error('[office] server', error.status, error.message);

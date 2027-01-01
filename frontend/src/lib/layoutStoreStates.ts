@@ -6,6 +6,7 @@
 import { derived, readable, writable, type Readable } from 'svelte/store';
 import type { User, Channel } from './socket-types';
 import { createDefaultLayoutState, FALLBACK_WORKSPACE_PANEL_ID, type LayoutStateV1, type WorkspacePanelId } from '$lib/docking/layoutSchema';
+import { resolveServerUrl } from './serverUrl';
 import { getWorkspacePanelManifest } from './workspacePanels';
 
 type RightPanelTab = WorkspacePanelId;
@@ -174,10 +175,21 @@ if (typeof localStorage !== 'undefined') {
 	});
 }
 
+/** A docked room is on the strip by its id, and the next server can have another room with that id: each has a strip of its own. */
+const ownStubStripKey = `${STUB_STRIP_KEY}:${typeof window === 'undefined' ? '' : resolveServerUrl().url}`;
+
+/** What a server without a strip starts with is the last one, without rooms. */
+function keepStubStrip(ids: WorkspacePanelId[]): void {
+	try {
+		localStorage.setItem(ownStubStripKey, JSON.stringify(ids));
+		localStorage.setItem(STUB_STRIP_KEY, JSON.stringify(ids.filter((id) => !id.startsWith('channel:'))));
+	} catch { /* best effort */ }
+}
+
 function readStubStrip(): WorkspacePanelId[] {
 	if (typeof localStorage === 'undefined') return [...DEFAULT_STUB_STRIP];
 	try {
-		const stored = localStorage.getItem(STUB_STRIP_KEY);
+		const stored = localStorage.getItem(ownStubStripKey) ?? localStorage.getItem(STUB_STRIP_KEY);
 		if (stored) {
 			const parsed = JSON.parse(stored) as unknown;
 			if (Array.isArray(parsed)) {
@@ -225,7 +237,7 @@ export function seedStubStripIfAbsent(stacks: Array<{ tabs: WorkspacePanelId[] }
 
 	const seeded = deriveStubStripFromDock(stacks);
 	stubStrip.set(seeded);
-	try { localStorage.setItem(STUB_STRIP_KEY, JSON.stringify(seeded)); } catch { /* best effort */ }
+	keepStubStrip(seeded);
 }
 
 export const stubStrip = writable<WorkspacePanelId[]>(readStubStrip());
@@ -236,9 +248,7 @@ export const railLayoutLoaded = writable(false);
 export const focusMode = writable(false);
 
 if (typeof localStorage !== 'undefined') {
-	stubStrip.subscribe(value => {
-		try { localStorage.setItem(STUB_STRIP_KEY, JSON.stringify(value)); } catch { /* best effort */ }
-	});
+	stubStrip.subscribe(keepStubStrip);
 	stubSide.subscribe(value => {
 		try { localStorage.setItem(STUB_SIDE_KEY, value); } catch { /* best effort */ }
 	});

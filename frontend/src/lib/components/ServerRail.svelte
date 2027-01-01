@@ -37,6 +37,7 @@
 		moveSavedServerToFolder,
 		reorderSavedServerRailItem,
 		savedServerRailItems,
+		staysOn,
 		switchToSavedServer,
 		reorderSavedServer,
 		type SavedServerFolderView,
@@ -218,7 +219,7 @@
 
 	/** The server you are on opens the saved servers; any other one switches to it. */
 	function handleServerSelect(server: SavedServerView): void {
-		if (server.isActive) dispatch('manage');
+		if (staysOn(server)) dispatch('manage');
 		else switchToSavedServer(server.url);
 	}
 

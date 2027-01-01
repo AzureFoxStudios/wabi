@@ -45,10 +45,8 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, channel: &str, nam
             found
         }
         "next_cards" => {
-            // The access check of the list itself.
-            let me = bot.user_id as u64;
-            let _ = project_tasks::list_tasks(State(state.clone()), bot, here).await?;
-            let (rows, held_up) = project_briefing::next_cards(&state.wdb.list_project_tasks(channel)?, me);
+            let _admitted = project_tasks::admit_reader(&state, &bot, channel).await?;
+            let (rows, held_up) = project_briefing::next_cards(&state.wdb.list_project_tasks(channel)?, bot.user_id as u64);
             let mut out = slice(rows, args);
             out["heldUp"] = held_up;
             out

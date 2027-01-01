@@ -9,7 +9,7 @@
 	import { _ } from '$lib/i18n';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
-	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+	import { authSessionGeneration, getAuthToken, onSignedOutHere } from '$lib/authSession';
 	import { promptPassword } from '$lib/confirm';
 	import { codesMaybeUnseen, countRecoveryCodes, inGroups, makeRecoveryCodes, noteCodesUnseen, type CodesLeft } from '$lib/recoveryCodes';
 	import { activeServerUrl } from '$lib/serverUrl';
@@ -53,7 +53,7 @@
 	function show(next: string[]): void { codes = next; ondirtychange?.(next.length > 0); }
 	function clear(): void { left = null; unseen = false; show([]); busy = false; note = null; }
 	$effect(() => { realm; untrack(() => { clear(); unseen = codesMaybeUnseen(realm); void load(); }); });
-	onMount(() => onAuthSessionCleared(clear));
+	onMount(() => onSignedOutHere(clear));
 	onDestroy(clear);
 
 	async function make(): Promise<void> {

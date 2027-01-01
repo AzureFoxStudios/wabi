@@ -6,6 +6,7 @@
 	 * line in the conversation that tells a member someone asked. Each member agrees or withdraws
 	 * for themselves; albums open while every current member has agreed (the server decides).
 	 */
+	import { keyOfAccount } from '$lib/authSession';
 	import { _ } from '$lib/i18n';
 	import { showToast } from '$lib/toast';
 	import { cachedE2eeStatus, e2eeStatusRevision, setRoomAlbumsAgreement } from '$lib/dm/dmE2eeState';
@@ -18,9 +19,9 @@
 
 	let busy = false;
 
-	// "Not now" hides the notice for this conversation on this device. The Albums panel still
+	// "Not now" hides the notice for this account's conversation on this device. The Albums panel still
 	// offers the agreement, so nothing is decided for the person by dismissing it.
-	const dismissKey = (id: string) => `wabi.albumsAgreement.notNow:${id}`;
+	const dismissKey = (id: string) => `${keyOfAccount('wabi.albumsAgreement.notNow')}:${id}`;
 	function readDismissed(id: string): boolean {
 		try { return localStorage.getItem(dismissKey(id)) === '1'; } catch { return false; }
 	}

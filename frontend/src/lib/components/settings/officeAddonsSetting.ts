@@ -6,7 +6,7 @@
 
 import type { OfficeAddon } from '$lib/workspaces/addonState';
 
-export const PREVIEW_TITLE = 'Integration candidate, not a deployed feature';
+export const PREVIEW_TITLE = 'Still a preview: something may change or go wrong';
 export const OFFICE_KICKER = 'Optional add-on · Preview';
 
 export interface OfficeAddonRow {

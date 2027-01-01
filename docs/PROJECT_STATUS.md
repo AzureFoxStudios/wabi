@@ -1,35 +1,63 @@
 # Wabi Project Status
 
-**Updated:** 2026-12-30
+**Updated:** 2027-01-01
 
-**Purpose:** canonical product-status boundary for operators, contributors, reviewers, and AI agents.
+**Purpose:** what is there, what is experimental and what Wabi does not claim. For operators, contributors, reviewers and AI agents.
 
-Wabi moves quickly. Dated plans and old PR descriptions are useful history, but they are not automatically the current contract. When documentation disagrees about whether something is shipped, this page and the current source should win over older planning documents.
+This page wins over dated plans and old pull request texts. The source wins over this page.
 
-## What runs where (30 December 2026)
+## In short (1 January 2027)
 
-- **In `main`:** everything this page describes as merged: pull request 436 (22 December), 437 and 438 (24 December, `638e0ee9`), 439 (25 December, message formatting) and 444 (26 December, `255eb976`: the repairs of the review of 25 December, and the pictures an AI can put into a Gallery). 437 and 438 brought what was until then on the audit branch only (among it the set-up without Cloudflare, who may speak in a voice room and staff mutes that hold in its breakout rooms, AIs that answer each other within limits, the Welcome page that no longer takes away an open chat, the Admin pages that fit a narrow phone, a line in the server's log when it hands out no call relay passwords, and the repairs of the set-up scripts and of the Media Node, which are separate programs, not part of the server) and the WabiDB power-cut repairs. See [the bullets of 22 December](#authorization-audit-december-2026--merged-and-live-newer-work-in-main-since-24-december-2026). All of this still needs checks on real devices. The repairs of [the review of 25 December](audits/2026-12-25-fresh-review.md) came after `638e0ee9`; they are in the code this page comes with, and live since 26 December. On the audit branch only, not live yet: notifications name a contact that Apple accepts ([Notifications](features/NOTIFICATIONS.md); not tried on an iPhone), and one busy visitor behind a tunnel no longer keeps the others from opening the page ([Networking](NETWORKING.md)).
-- **Live on the owner's server:** `d19abb6a1`, since 30 December 2026 at about 16:45 UTC. This page came into `main` together with newer work (514, 532, 534 and what the merge of the last round names), which is not in that version. Up to then there were ten updates that day, each after a full backup and closed for 18 to 38 seconds:
-  - about 03:27 UTC, `d1e6ca7c6` (492): the project Calendar, Table and Timeline, the settings laid out anew (487) and the notice before an update (488);
-  - about 04:34 UTC, `88ad34102` (494): one row for a project's name and pages, a next step on the overview, a shorter Catch up;
-  - about 08:31 UTC, `112676c39` (500): the project's name and switch on a phone, one order for what to do next, dates in the language of Wabi;
-  - about 09:17 UTC, `75411537b` (495 to 498): staying signed in after an invitation, a whiteboard that keeps your own view, a lighter server, and the unfinished second server taken out;
-  - about 10:25 UTC, `554fcebe2` (508 to 510): every page of a project reachable in a narrow window, no `hermes-bot` on new servers, and the server's half of a call without pictures (no page asks for it yet);
-  - about 13:06 UTC, `0289f3cac` (499, 511, 512, 515): a whiteboard keeps all its layers, plain words where a browser cannot call or encrypt because the address starts with http, and only a person's own computer reports as their computer;
-  - about 14:01 UTC, `b89b454d2` (522, with 519, which is GitHub's own runs): a shared spreadsheet takes what the app puts into it, and one refused change no longer holds up the others;
-  - about 14:46 UTC, `e506017b2` (513, 516, 517, 520, 521, 523, 525): Wabi opens from the copy on the device, signing in works on a weak signal, a short gap doesn't sign anybody out, a tidier phone, a quiet terminal client;
-  - about 16:11 UTC, `c46a88052` (538): a server that holds a very large shared file starts again after a crash or a power cut;
-  - about 16:45 UTC, `d19abb6a1` (524, 526, 527, 529, 533): galleries that can be tidied, copied links that open what they name, an invitation page for a weak signal, a whiteboard that says when it is full.
+Wabi is in **alpha**. "Works" means built, tested and in the version that runs on the owner's server. It does not mean that people have tried it on every kind of device.
 
-  Checked after the last nine: the site answers with the new version, no restart and no error in the log, the sign-in page opens at computer and phone size, and the data only grew. The notice was used for the last nine, and one AI connection is known to have got it. **Not checked:** the new pages signed in with real data, a real spreadsheet that was stuck, a real phone, Safari, the desktop app. Before going back to an older version read [BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md): pictures marked as spoilers have to be unmarked first, more than 16 listed roles stop an older server from starting, a version older than `ac2ee5006` brings deleted text back into the message file, one older than `554fcebe2` makes the account `hermes-bot` again, and one older than `b89b454d2` doesn't open shared spreadsheets with the newer functions, underlines, text colors or color rules until it is updated again. One older than `c46a88052` doesn't start after a hard stop when somebody has shared a file of about 3.7 MB or more. A channel set to Read only for an AI stays read only for it, and only `0851db7d9` or a newer version can lift that.
-- **Live before that:** `0851db7d9`, the same files as `main` at `0908f09f5` (pull request 486), since 29 December 2026 at about 05:29 UTC. On 28 December 2026: `da98fb46c`, the server and the app of pull request 480, since about 16:00 UTC; `ac2ee5006`, the same files as `main` at `292402446`, the merge of pull request 477, since about 10:58 UTC; `673f3640a`, the same files as `main` at `37df570c8`, since about 08:57 UTC; `3804904ba` since about 03:23 UTC.
+| Part | State |
+| --- | --- |
+| One server with its own database, in Docker or as one program | Works |
+| Rooms, private chats, groups, replies, reactions, roles, guests, moderation | Works |
+| Forum, wiki, gallery, albums, notes, planner, Reader (EPUB and PDF too) | Works |
+| Project boards with table, timeline and calendar, decisions, reviews, automations | Works |
+| Whiteboards, flow maps | Works, many repairs under way |
+| Maps, 3D viewer, CAD drawings to look at and mark up | Works. Not a CAD editor |
+| Voice, video, screen sharing | Works in the browser. In the Linux app everything goes over the server; camera and screen sharing were repaired for it, but nobody has tried them in the finished app. |
+| Encryption of new private chats and groups | Experimental: built and tested, not checked by anybody independent. See [what that means](ENCRYPTION_STATUS.md) |
+| Documents, Sheets, Present | Preview. Sheets got most of the work lately: it follows Excel's rules, keeps charts, prints, and opens and saves Excel files |
+| Desktop app for Linux and Windows, with a place of your own in it | Test builds after most merges into `main`. The Windows app has been tried on Windows 11 by one person ([#575](https://github.com/AzureFoxStudios/wabi/pull/575)); a place of your own on a real Windows PC has not |
+| Mac app | Test build, sometimes older than the others, nobody has tried it |
+| Android app | Test build |
+| iPhone | No app. Wabi on the home screen, from Safari |
+| Terminal client | Works, from source. Cannot open encrypted chats |
+| Bringing your own AI, your own computer for it, T3 Code | Works, off until the owner allows it |
+| Private access without an open port (Tailcat) | Optional, desktop app only |
+| Extra computers for calls, file delivery or as an entrance (Media Node, booster, Anchor) | Experimental or optional, each with its own page |
+| A second server that takes over | Not there. Backups instead |
+| Installing add-ons made by others | Not there. The server has no loader for them; add-ons that come with Wabi can be switched on |
+
+## What runs where (1 January 2027)
+
+- **Live on the owner's server:** `2a728c081`, since 1 January 2027 at 00:03 UTC. `main` had only changes to checks and documents after it when this was written.
+- **Downloads:** the [`dev` release](https://github.com/AzureFoxStudios/wabi/releases/tag/dev) is built again after merges into `main`, which takes a while and sometimes fails. Look at the date of the file. What GitHub calls "Latest" is from January 2026. **Known trouble:** the Linux AppImage has no microphone and no sound, and ends when a video plays; take the `.deb` or the `.rpm`.
+- **Open pull requests are not in here.** What they bring gets written down after they are live.
+- **Known trouble in calls:** in calls that go over the server a weak line leaves out pictures on purpose, and the app says so. The Linux app can't record voice messages, and on Linux Mint it can't share the screen. Some videos from phones play there only after installing the system's codecs. Use headphones with it, because it takes no echo out.
+- **Not checked on the live version:** a real phone, Safari, the desktop app.
+- **Before going back to an older version** read [BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md). Pictures marked as spoilers have to be unmarked first. More than 16 listed roles stop an older server from starting. A version older than `ac2ee5006` brings deleted text back into the message file, one older than `554fcebe2` makes the account `hermes-bot` again, and one older than `b89b454d2` doesn't open shared spreadsheets with the newer functions, underlines, text colors or color rules until it is updated again. One older than `0d3ac281f` (1 January 2027) doesn't open shared spreadsheets with a chart, a time, a whole column like `A:A`, merged cells or number formats from an Excel file, and no shared file whose texts are longer than it allows; they open again after the next update, and nothing in them is lost. One older than `c46a88052` doesn't start after a hard stop when somebody has shared a file of about 3.7 MB or more. A channel set to Read only for an AI stays read only for it, and only `0851db7d9` or a newer version can lift that.
 - **What each update changed:** the [change notes](../changes/README.md), one folder for each update since 27 December 2026. They are also in the app, under Settings › About › What's new. Older updates are in the Git history of this page.
+- **New on 1 January 2027** (pull requests 554, 555, 558, 560, 561, 563, 564, 571, 572, 578, 580, 581 and three repairs without one):
+  - **Sheets:** follows Excel's rules now, so older spreadsheets may show other numbers now. 75 more functions, dates and money as you type them, charts that stay, printing or PDF, Spanish and Thai. An Excel file keeps days, money, widths, colors and merged cells, and before saving a list says what the new file won't hold. Compared with LibreOffice, never with Excel itself.
+  - **Documents and Present:** Thai, Chinese and Russian texts hold as many letters as English ones, and undo no longer deletes what somebody else wrote. The server checks each change to a shared file completely before it stores it.
+  - **Gallery and albums:** pictures can be looked at up close, lists load small pictures first, and files in an album have the gallery's menu. Pictures uploaded before stay as heavy as they were.
+  - **Calls:** in calls over the server the voice comes first on a weak line and the picture gives way, and two people can talk on one bar of signal; right after a line drops, words still come late. A direct call never gives up the picture; its voices catch up only with both cameras off, and when the side that speaks uses Chrome, Edge or the app for Windows or Android. In Firefox the other person's camera stays on the screen. In a group call you see everybody whose camera is on, also between homes that can't reach each other directly. On newer Linux systems the app no longer keeps the pictures black. Measured with made-up lines, never on a real phone line. [How](architecture/CALLING_TRANSPORT_ARCHITECTURE.md).
+  - **Reader:** notes and bookmarks in a PDF or a picture book stay.
+  - **Weak and strict networks:** connecting no longer stands still for up to 45 seconds, and a large whiteboard can be saved without a WebSocket. The live connection uses [our own copy](../crates/engineioxide/Readme.md) of its library, with repairs from later versions.
+  - **Linux app:** a sound system that never answers no longer freezes the window when a room opens. Starting a call or recording can still hang on it.
+  - **Limits for one account, and room on the disk** that files leave free, so that chatting goes on when it is nearly full: [the numbers](deployment/INSTALL.md#built-in-limits).
+  - **Not tried with any of it:** a real phone, Safari, the finished desktop app. Nobody who grew up with Spanish or Thai has read the new words.
 - **Change notes and What's new (28 December, live since 29 December 2026):** the notes in the app and in Lore projects, the check that asks for one in a pull request, and line-by-line differences in Lore projects kept in Wabi, which never showed before because the server called the Lore program wrongly. Tried in Chromium with a real Lore program and made-up accounts, at computer and phone size. Not tried: Safari, a real phone, the desktop app. The Spanish and Thai words have had no native reader.
 - **Posts laid out, in the room and in the Reader (live since 29 December 2026):** an announcement channel shows a post with pictures, or a long one, as a card, and the Reader opens a long message with its own title, author, pictures and sections in the theme's colors. Change notes can have a headline and a picture, for that post and for the top of What's new. Only the page changed; nothing new is stored. Built by an AI agent and tried in Chromium on Linux with a disposable server and a scripted AI client, at computer and phone size. Not tried: Safari, Firefox, a real phone, the desktop app. The Spanish and Thai words have had no native reader.
 - **A Calendar, a Table and a Timeline in projects, and the settings laid out anew (pull request 487, live since 30 December 2026):** cards on the day they are due, a person's own project cards in My Planner, fewer tabs in a project, a shorter Catch up, plainer English in the project pages, search above the list of settings pages, and clearing and deleting a room folded away. Only the page changed; nothing new is stored. Built by AI agents and tried in Chromium on Linux with a disposable server, at computer and phone size. Not tried: Safari, a real phone, the desktop app, a project with real data. The Spanish and Thai words have had no native reader.
 - **In `main` since 28 December 2026, all at once:** every open pull request and every branch with finished work (457, 458, 460 to 465, 468 to 473, 442, 443, 399, 385 and the branches named in the sections below). They were made side by side and tested together only after they were joined. Most of it has had no check on a phone, and no human review.
 - **Building a community from a plan (28 December, nobody has looked at its screens yet):** a plan that a form, a file or an AI wrote, folders that can be closed, hidden roles, links for a group, members who wait for a role, and more than 16 listed roles. See [COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md).
 - **A notice before an update (pull request 488, live since 30 December 2026):** whoever runs the server says that it goes down in a few minutes and when it is back, in Server Center › Diagnostics or with `scripts/going-down.sh`. People see a bar with both times, and "Updating" instead of a red "Offline" while it is away. An AI gets the same with the answer to its next call; one that makes no call hears nothing. It is not stored and stops nothing. Built by an AI agent and tried in Chromium on Linux, at computer and phone size, with a disposable server that really stops and starts, and with a scripted AI client. Used for real updates since the same day; one AI connection is known to have got it, and nobody has looked at the bar people get. Not tried: Docker, Safari, Firefox, a real phone, the desktop app. The Spanish and Thai words have had no native reader. See [Upgrades](deployment/FRESH_INSTALL.md#before-you-stop-the-server) and [what an AI hears](features/AI_CONNECTIONS.md#when-the-server-goes-down-for-an-update).
+- **Call recording made whole (31 December 2026):** one file with every voice, every camera and the shared screen, also in calls over the server; a sign with the recorder's name for everybody in the call, also outside the call view and for whoever comes in later, and no recording without it; the pieces are kept on the device while it runs. A recording goes into the recordings room only on a press. No stored WabiDB record changed. What was tried and what not: [Call recording](features/CALL_RECORDING_PLAN.md).
 - **Older sections on this page** were written before their work was merged. Where a section below was headed "candidate, not deployed" and its code is now in `main`, the heading says so. "In `main`" does not mean accepted: the browser, phone and desktop checks a section lists as open are still open unless it says otherwise, and what is off by default stays off.
 - **No human security review** has been done of any of it. The reviews were done by AI agents.
 
@@ -184,7 +212,8 @@ On branch `claude/bold-pasteur-gfch5s` (8–9 December 2026, with further rounds
 - **Private access after a ban, and who may add a call helper (22 December, in `main` since 24 December, `94011b6` onward; live since 26 December):** a banned member's devices leave the private connection as soon as the ban is saved and come back when it is lifted (`0071936`). The owner's devices stay on, also when the owner's account or the key file cannot be read. Admin › Private access says why a device is not accepted, and the desktop card tells a guest that it is for members (`c24e053`). The owner chooses in Admin › Infrastructure whether admins may add a machine that carries calls; the default stays "the owner and admins" (`641a114`). Built by AI agents with an AI review. Not tried with the real Tailcat program, in the real desktop app or with a real helper machine. The Spanish and Thai texts were not read by a speaker.
 - **Announcement channels, deleting channels and look-alike names (22 December, in `main` since 24 December, live since 26 December):** built by AI agents. In an Announcement channel only moderators, admins and the owner add or change anything, now also by file upload, gallery, album, incident, wiki, forum vote, whiteboard, CAD review, game, shared document, presentation and Lore; members read, react and remove their own things, and bots and AI connections add nothing. The web app shows members a sentence in place of the message field and lists Announcement channels in the sidebar; no screen creates one yet. Only the owner deletes channels, unless the owner lets admins do it (Admin, Channels). A name that looks like another account's is refused, unless the owner relaxes that to exact copies (Admin, People); the owner's own name and the service bot's stay protected, and the owner sees which existing accounts look alike. See [the design](plans/2026-12-22-staff-rooms-and-names.md) and [Roles](architecture/ROLES.md).
 - **Mutes and timeouts (22 December, in `main` since 24 December, live since 26 December):** a staff mute stops every kind of writing in its one channel. A timeout stops writing in every community channel and takes the person out of community voice rooms and breakout rooms, listening included, until it ends; nobody is put back. DMs, groups and their calls are not touched, and the owner is never stopped by either. The person is told why and until when. Staff end all of a member's community timeouts at once, from a report or from the member's profile. With "Admins can act on other admins" on, an admin can also time out or channel-ban another admin from a report; what the owner placed there, or what has no record of who placed it, only the owner lifts. A new owner setting says whether safety rules skip admins (used when nothing was saved), only block their message, or apply in full; a safety rule's timeout lasts at most 7 days. No stored WabiDB record changed. Tried in Chromium with a fake microphone at desktop and phone width; LiveKit was tested against a stand-in only; not tried on real devices, and the Spanish and Thai texts had no native-speaker check. See [the design](plans/2026-12-22-mutes-and-timeouts.md) and [Roles](architecture/ROLES.md#mutes-and-timeouts).
-- **First-time set-up for the owner, who may let guests in, and deleting a voice room (23 December, in `main` since 24 December, merged at `fea8973`, live since 26 December):** the owner of a new server is taken through six short parts after the first sign-in; everything can be skipped, and the Rules overview has a button to come back. Only the owner sees it, and a server that already has an owner is not interrupted. Only the owner turns guest access on unless the owner lets admins; every admin can still close it. Deleting a voice room deletes every room inside it, and the question before it says how many and what stays on the server. Admin › Storage has the switch for bot downloads by fingerprint, which the server had without a screen. Changes that ask for the password again can be saved from the desktop app; before, the server refused them there. Built by AI agents with an AI review. Looked at in Chromium at desktop and phone width in three languages against a local server; not tried on a real phone or in the desktop app itself. The full server tests on its own branch: 2001 passed, 3 failed, the three that always fail on the cloud test machine. The Spanish and Thai texts were not read by a speaker. See [the design](plans/2026-12-22-owner-walkthrough.md).
+- **The day after hosting (31 December, on the branch `feature/hosting-next-day`):** built by an AI agent. The first-time set-up waits in Admin › Overview and opens by itself only after "Plan them first". From the second day on, an owner without recovery codes is asked to make them; "In a week" keeps the question away that long. "Invite a friend" stands in the channel list for the owner. In somebody else's place the desktop app says when the owner's own place is closed, or open to this computer only; it says so only for a place that friends were let into before. Tried in Chromium; the packaged app and phones were not tried for this.
+- **First-time set-up for the owner, who may let guests in, and deleting a voice room (23 December, in `main` since 24 December, merged at `fea8973`, live since 26 December):** the owner of a new server gets six short parts (eight today), which first opened by themselves and since the change of 31 December wait in Admin › Overview; everything can be skipped, and the Rules overview has a button to come back. Only the owner sees it, and a server that already has an owner is not interrupted. Only the owner turns guest access on unless the owner lets admins; every admin can still close it. Deleting a voice room deletes every room inside it, and the question before it says how many and what stays on the server. Admin › Storage has the switch for bot downloads by fingerprint, which the server had without a screen. Changes that ask for the password again can be saved from the desktop app; before, the server refused them there. Built by AI agents with an AI review. Looked at in Chromium at desktop and phone width in three languages against a local server; not tried on a real phone or in the desktop app itself. The full server tests on its own branch: 2001 passed, 3 failed, the three that always fail on the cloud test machine. The Spanish and Thai texts were not read by a speaker. See [the design](plans/2026-12-22-owner-walkthrough.md).
 - **Rules overview, who handles reports, and the Reference Desk before sign-in (22 December, in `main` since 24 December, live since 26 December):** Admin › Rules overview lists every rule of the server for the owner and admins: what holds now, the default, who may change it and a link to where. It changes nothing, and it names a settings file that cannot be read together with what the server does meanwhile. The owner can say that only admins handle reports; moderators and admins stay the default, and moderators keep reading and commenting. The owner or an admin can hide the Reference Desk from people who are not signed in; it stays visible to anyone by default. Built by AI agents with an AI review. Looked at in Chromium at desktop and phone width in three languages against a local server; not tried on a real phone, in the desktop app, on a server built with Lore, or on a server hosted by the desktop app beyond its tests. The full server tests at `ccbd515`, with everything else on the branch: 1986 passed, 3 failed, the three that always fail on the cloud test machine. The Spanish and Thai texts were not read by a speaker. See [the design](plans/2026-12-22-rules-overview.md).
 - **Signing out, notifications, and what people are told (23 December, in `main` since 24 December, merged at `50820de`, live since 26 December):** built by AI agents with an AI review. Signing out in the web or desktop app ends the sign-in on the server, its other tabs included, and leaves other devices signed in; if the server does not confirm, the sign-in page says so. The notification switch reads on only when the server still sends to this device. A member is told at sign-in that staff reset their password, and the owner sees the list in Admin › People. Admin › Storage says how many files it does not list. A bot key can register no encryption device. Tried in Chromium at desktop and phone width with a stand-in for the push service; not tried: a real push, a phone, the built desktop app ([plan and choices](plans/2026-12-23-sign-out-and-notifications.md)).
 - **Who hears that a room or role changed (23 December, in `main` since 24 December, merged at `83d9efc`, live since 26 December):** built by AI agents. When a room is deleted, moved, closed or opened, only people who could see it are told; everybody else hears nothing, and an app whose check failed is asked to load its room list again without a room being named. A role change or a channel ban names only rooms the person had. Breakout rooms are told only to people let into the voice room. Guests no longer hear what staff do to a named member, except about themselves. The Lore role settings go to the owner and admins only. Rooms kept from a deleted folder stay on everybody's screen. An independent AI reviewer attacked it; what it proved is repaired, among it an older hole: a former admin kept receiving rooms and calls that only the Admin role had opened. Tested with real sockets for eight kinds of account on a local server, not in a browser and not on real devices. Full server run at `ba383c4`: 2020 passed, 14 failed: the 13 known sandbox-only failures and one LiveKit set-up step that failed once and passed in 20 repeats. Lore tests with their feature: 971 passed, the 5 known library failures. See [the design](plans/2026-12-22-room-news.md) and [the security model](SECURITY-MODEL.md#live-news-about-rooms-and-roles).
@@ -335,8 +364,8 @@ one-use linking, PKCE/resource-bound OAuth, revocation and completion guidance.
 Portable plugin packaging includes the workflow skill and an operator-selected
 endpoint without credentials. Twenty-two local connector/authentication/package
 tests pass. A dedicated bot completed one disposable card and wiki workflow
-on wabi.chat through this gateway, with stale-edit refusal and real Project
-revocation denial. This was a direct test client, not GPT Dot. The user’s personal HTTPS endpoint is now deployed on Tim as an isolated
+on the owner's server through this gateway, with stale-edit refusal and real Project
+revocation denial. This was a direct test client, not GPT Dot. The user’s personal HTTPS endpoint is now deployed as an isolated
 connector container; public OAuth and standard-client card/wiki acceptance pass.
 Actual Dot installation/tool-selection acceptance and production authentication
 review remain pending. No Authority deployment, provider call,
@@ -379,44 +408,21 @@ A new whiteboard tool draws how something flows: sources, stores, steps, exits a
 - An older app keeps the parts of a map but does not draw them, and somebody using it can still select or erase what they cannot see. Accepted by the owner on 2026-12-28: update the app; undo brings erased parts back.
 - Tested with unit tests, one server contract test and a two-person browser check (`frontend/scripts/flow-map-browser-smoke.mjs`), which also covers a phone-sized screen, reduced motion, the keyboard and a view-only person. Not tried on a real phone or in the desktop app.
 
-## Friends and direct message repair — deployed on Tim, pending phone acceptance
+## Friends and direct message repair — live, not checked on a real phone
 
-The `codex/friends-dm-release-20260925` branch adds server-local friend requests
-and accepted friendships, plus direct message room, fanout and history repairs.
-The friend relationship is a durable Authority record; it does not grant access
-to a DM. The tested release binary and embedded static frontend were deployed
-to Tim on 2026-09-25. A disposable two-account browser test covered desktop,
-mobile viewport and embedded PWA queue/reconnect behavior; the public page,
-health endpoint and realtime handshake passed after deployment. Physical phone
-acceptance remains pending, and this branch has not been merged into `main`.
-See [the rebuild contract](plans/2026-09-25-friends-and-dm-rebuild.md).
+Friend requests and accepted friendships on one server, plus repairs of private
+chats, how they are sent out and their history. In `main` and live.
+A friendship is a record of this one server; it does not grant access to a DM.
+People menus, profile and friend actions work by mouse and touch, a phone gets a
+full direct message view, and group chats have creation, member controls and
+older history. A changed message timer counts only for messages sent afterward.
+Live mode can hide older kept history while it is selected. Tried with two
+made-up accounts on a computer, at phone size and as an installed web app; a
+real phone is still missing. See [the rebuild contract](plans/2026-09-25-friends-and-dm-rebuild.md).
 
-The 2026-09-25 follow-up (`7cfed649`) is also live on Tim. It makes People
-menus, profile and friend actions usable by mouse and touch, fixes mobile
-navigation into a full direct message view, and adds a center-stage group chat
-with creation, membership controls and older-history loading. Timed retention
-changes now affect only messages sent afterward; the five-second policy sweeps
-quickly without deleting earlier history, and the message timer and room badge
-have been refreshed. The follow-up passed disposable two-account browser and
-installed-PWA flows, group and retention regressions, and public health/page/
-realtime checks. Physical-phone acceptance is still pending. Live mode can
-temporarily hide older durable history while selected, and messages deleted
-before this repair cannot be recovered.
+### Experimental conversation encryption — live, not independently checked
 
-The 2026-09-26 follow-up (`88db86a7`) is live on Tim. It fixes the realtime
-startup race and installed-PWA delivery through HTTP polling, makes Friends
-requests and notices visible, keeps DM previews current, and refines the
-DM/group layout and per-message timer badge. A disposable two-account browser
-run covered phone-sized installed PWAs, offline replay, friends, group and DM
-messages, and 30-second to 24-hour to 5-second retention changes. The exact
-release passed a fresh embedded-build smoke check; Tim's public page,
-health/readiness and Socket.IO polling probes passed after the swap. Physical
-phone acceptance remains open.
-
-### Experimental conversation encryption — deployed on Tim
-
-The Tim release branch adds an experimental default for newly created DMs and
-groups. Each new room starts encryption-pending, except a member's private chat with
+Newly created DMs and groups use experimental encryption by default. Each new room starts encryption-pending, except a member's private chat with
 their own AI, which the server has to read and the Allow page says so. Registered participants'
 clients create device keys, and the room can switch to encrypted text only
 after every participant has a registered device. The Authority rejects
@@ -431,42 +437,27 @@ testing, including physical phones, and is **not an independently verified
 E2EE or operator-blind guarantee**. See [the privacy stance](PRIVACY_STANCE.md)
 for the trust boundary.
 
-The 2026-09-26 follow-up (`e2639368`) is live on Tim. It registers signed-in
-browser devices and upgrades **future messages** in older readable rooms to
+Since 26 September 2026 (`e2639368`) the app registers signed-in
+browser devices and moves **future messages** in older readable rooms to
 experimental encryption once every participant has a registered device, unless
 an explicit server-readable choice is in force. Historical plaintext remains
 server-readable. It is in `main` now; physical-phone acceptance and
 independent E2EE verification remain open.
 
-### Shared conversation notes — deployed on Tim, pending phone acceptance
+### Shared conversation notes — live, not checked on a real phone
 
-`codex/dm-call-notes-followup-20260926` adds a collapsed-by-default Shared notes
-panel for DMs and groups. Saved notes use a separate Authority-backed store,
+DMs and groups have a Shared notes panel, folded at first. Saved notes use a separate Authority-backed store,
 membership checks, author-only updates and revision checks, with live refresh
 for recipients. Existing personal browser Notes remain private and are not
 uploaded automatically. Readable rooms store readable notes; experimental
 encrypted rooms store signed ciphertext envelopes and pending rooms reject
 plaintext. Shared notes outlive message timers until removed or the room is
-deleted, and Authority data-directory backups include them. The 2026-09-26
-follow-up is live on Tim and in `main`. See [Local Notes](features/LOCAL_NOTES.md)
+deleted, and Authority data-directory backups include them. See [Local Notes](features/LOCAL_NOTES.md)
 for the detailed storage and backup boundary.
-
-The exact release binary SHA-256 is
-`57452407550d192214e6d4362325b84b689aea169a508f9e0e0ce0e2b87e565c`;
-its embedded PWA build ID is `bc3da61ab7d3546f`. Tim was stopped for a full
-data/uploads/config/binary backup at
-`/home/operator/wabi-backups/authority-20260926-dm-call-notes-followup` before the
-swap. Disposable two-account tests covered encrypted shared-note delivery and
-reload, default-relay DM/group camera frames, and two controlled phone PWAs
-exchanging durable messages, including HTTP polling and offline replay. Tim
-origin and public readiness, application shell, protected note/admin routes,
-realtime polling, and the Lore addon passed after restart. Physical devices
-remain an acceptance gate.
 
 ## Activity center — in `main`
 
-The current working tree moves Friends out of Messages and adds a center-stage
-Activity view. It combines friend requests from signed-in saved servers,
+Friends stand beside Messages, and there is a center-stage Activity view. It combines friend requests from signed-in saved servers,
 current-server unread conversations and loaded-channel mentions, plus a separate
 Following view for locally followed channels across saved servers. The inactive
 server follow poll reads bounded, authenticated channel history; it does not
@@ -558,11 +549,9 @@ registered TCP gateway preserve account/admin/Tailcat boundaries. Native
 printer/game/remote-support client setup is not automatic; see
 [service access contracts and limits](features/SERVICE_ACCESS.md). A
 [physical Tailcat port and service-role check](testing/TAILCAT_SERVICE_PORT_FIELD_2026-09-27.md)
-connected to Ronin's RustDesk TCP listener with a device-limited pipe, then
-separately carried HTTP bytes through Wabi's role-gated TCP gateway from
-Ronin to iRonin. The native RustDesk client also reached its password prompt
-through a temporary Tailcat TCP bridge; full screen control awaits RustDesk
-authentication. The native app was not integrated with Wabi roles.
+reached another computer's TCP service with a device-limited pipe, then
+separately carried HTTP bytes through Wabi's role-gated TCP gateway from one
+computer to another. Remote support with full screen control was not tried. The native app was not integrated with Wabi roles.
 
 ## Independent personal Planner — in `main`, device checks open
 
@@ -624,7 +613,7 @@ and optional member file-cache boosters. Volunteers opt in per app session;
 normal Authority downloads remain the fallback. Direct peer delivery and
 interrupted/corrupt-peer fallback have passed both a loopback rehearsal and a
 [three-machine browser field run](testing/BOOSTER_FIELD_TEST_2026-09-20.md).
-The Janya–Tim peer path used public UDP; another tested pair fell back to origin.
+One tested pair of computers connected directly over the internet; another fell back to the server.
 Small-file peer startup was slower than origin delivery.
 This is scoped attachment delivery, not generic distributed compute, media
 capacity certification, mesh networking or HA. See [volunteer booster operations](deployment/VOLUNTEER_BOOSTERS.md)
@@ -659,7 +648,7 @@ This candidate also contains the production-finish entry-page, mobile-panel and 
 
 ### Workspaces and creative review
 
-- Shared whiteboards and wiki/content surfaces. What is drawn while the connection is gone stays as long as the page is open and is saved, beside what others drew, when it is back. A slow save is waited for, and what was erased meanwhile stays erased. A paint layer is saved with all its strokes, not only the last, also when two people paint on it and one of them leaves the board or loses the connection for a moment. This needs the new app: a tab that is still open from the older version stores only its own last stroke of a layer, and what others painted there can be lost. So everybody should reload the app after the update. The board says what is not saved yet. A server keeps 2 MB of a board, and the board says when it is 80 and 95 percent full; what no longer fits, or what the server does not take from somebody, stays on that person's page, is not shown to the others, and closing the page asks first (the desktop app and a web app on an iPhone's home screen close without asking). Where somebody looks, the layer they draw on and what they selected stay theirs when others save; a tab that is still open from an older version is moved to where the others are until it is reloaded. Undo takes back only what the person did on this page, drawn or painted, the last thing first; what somebody else changed since stays, unless it is on a thing that goes: taking back a box takes it as it is now.
+- Shared whiteboards and wiki/content surfaces. What is drawn while the connection is gone stays as long as the page is open and is saved, beside what others drew, when it is back. A slow save is waited for, and what was erased meanwhile stays erased. A paint layer is saved with all its strokes, not only the last, also when two people paint on it and one of them leaves the board or loses the connection for a moment. This needs the new app: a tab that is still open from the older version stores only its own last stroke of a layer, and what others painted there can be lost. So everybody should reload the app after the update. The board says what is not saved yet. A server keeps 2 MB of a board, and the board says when it is 80 and 95 percent full; what no longer fits, or what the server does not take from somebody, stays on that person's page, is not shown to the others, and closing the page asks first (the desktop app and a web app on an iPhone's home screen close without asking). Where somebody looks, the layer they draw on and what they selected stay theirs when others save; a tab that is still open from an older version is moved to where the others are until it is reloaded. Undo takes back only what the person did on this page, drawn or painted, the last thing first; what somebody else changed since stays, unless it is on a thing that goes: taking back a box takes it as it is now. Deleting a layer deletes what is on it, and undo brings the layer back with all of it, also what others drew there; what somebody drew on it in the same moment stays, under everything else, and is on the layer again when it comes back. What was just painted on a paint layer goes with the layer, and comes back with it as long as whoever painted it still has the board open. What somebody erased before its maker had saved it stays erased, unless the maker was without a connection for more than ten minutes. Undo lasts until the page is reloaded or another board is opened, and there is no history of a board to go back to. A line keeps the points that shape it and no more: about a tenth of what it took before with a mouse or a finger, about a fifth with made-up pen pressure (not tried with a real pen). Lines from before keep their size until somebody moves, sizes or copies them. Boxes, text, formulas and pictures can be turned; a tab from an older version shows them upright and keeps the angle. What is selected can be copied to another board, where pictures get files of their own. A board can be saved as a picture, or only what is selected, and as a backup with its pictures in it; loading a backup adds what is missing and leaves alone what is there (only an empty board takes the backup's colour too). It says so beforehand when it doesn't fit. Layers that were painted come back as pictures of their last state, without steps to take back.
 - **Wiki search, sources and history (28 December, in `main`):** search ranks title matches first and shows the matching passage. Web links in a page get numbers and a source list at its end, with a way back to the text. A page says who made it, who edited it last and when; History lists every edit and shows what was removed and added. Pages can be moved under another page. The AI tools can search, list sources, read history and move pages too. Wabi lists the links of a page; it does not check what they say.
 - Dockable center-stage workspaces for communication and non-chat tasks.
 - Long-form Reader workspace with search, outline, bookmarks/notes, continuous/paged reading, focus mode, and supported text/image imports.
@@ -673,7 +662,7 @@ This candidate also contains the production-finish entry-page, mobile-panel and 
 
   September 30 follow-up: a disposable live Git mirror and native Lore upload
   passed file-byte/revision/readback checks after installing missing `git-core`
-  in Tim's running container. The mirror manifest still lacks its Git revision
+  in the running container. The mirror manifest still lacks its Git revision
   in the live release. Detach, mutable-head download cache and missing-file HTTP
   fixes are local candidates; 35 addon unit tests and 16 API/credential tests
   passed. Existing repositories were preserved. This does not prove full AI
@@ -685,13 +674,13 @@ This candidate also contains the production-finish entry-page, mobile-panel and 
 - One Rust `wabi-server` core containing the API, realtime services, embedded static frontend, and WabiDB.
 - WabiDB as the in-process durable state engine; no external SQL/STDB database is required for the normal Authority deployment.
 - Docker/Podman single-machine deployment.
-- Tauri desktop source/build path. On Linux the desktop app's calls are relay-only: the system webview (WebKitGTK) has no WebRTC, so direct P2P calls, LiveKit and P2P file transfer are refused there, and it applies no echo cancellation. Microphone permission and a two-client relay voice call (with received relay video) are checked by native smokes on one machine; camera and screen share from the Linux desktop app, and a call between two machines, are not yet verified. An opt-in native voice engine (`WABI_NATIVE_VOICE=1`) adds echo cancellation, noise suppression and gain control on the relay path; it passes the same automated call but nobody has listened to it, and LiveKit is not reachable through it from the app yet. See the [Linux desktop media work record](plans/2026-11-20-linux-desktop-media.md).
+- Tauri desktop source/build path. On Linux the desktop app's calls are relay-only: the system webview (WebKitGTK) has no WebRTC, so direct P2P calls, LiveKit and P2P file transfer are refused there, and it applies no echo cancellation. Microphone permission and a two-client relay voice call (with received relay video) are checked by native smokes on one machine; a call between two machines is not yet verified. On newer systems (WebKitGTK from 2.54.0 on) the app kept every picture of a call black until 1 January 2027; the repair was checked in that web engine and in a call between Chrome and a WebKit with the same fault, not in the finished app with a real camera. An opt-in native voice engine (`WABI_NATIVE_VOICE=1`) adds echo cancellation, noise suppression and gain control on the relay path; it passes the same automated call but nobody has listened to it, and LiveKit is not reachable through it from the app yet. See the [Linux desktop media work record](plans/2026-11-20-linux-desktop-media.md).
 - Optional coturn, LiveKit, SRT media gateway, Cloudflare tunnel profiles, and other helper services.
 - **The server at a bad moment (23 December, in `main` since 24 December, live since 26 December):** a server started with the wrong root key does not start and says where the key came from and what to do. A start that a damaged settings file stops names the file, what it holds and the way out, on the screen and in the log. Admin › Rules overview names every damaged file. The owner can start damaged server settings again there, with the strictest values and a copy kept. An empty ban list lets in the owner only, until somebody says that nobody is banned, and a settings file that was there and is gone opens nothing that was closed. When the disk was full, the server says that it has to be restarted; two mistakes that could lose confirmed entries, or keep the server from starting, after a full disk are repaired. See [Backup and recovery](deployment/BACKUP_AND_RECOVERY.md#the-wrong-root-key). Reviewed by AI agents only.
-- **Restore clock and set-up scripts (22 December, in `main` since 24 December, not live yet):** the sign-out after a restore also holds when a clock is wrong, the Windows script checks the call relay's address by the server's rule, and neither set-up script writes that address into the app files any more. Tried in a sandbox: the real server and restore tool on Linux, the Windows script under PowerShell 7. Not tried: a machine whose clock is really wrong, Windows, Windows PowerShell 5.1, Docker, a real coturn, a real desktop restore. Design: `docs/plans/2026-12-22-restore-clock-and-setup-scripts.md`.
-- **Hosting without Cloudflare (22 December, in `main` since 24 December 2026, not live yet):** `docker-compose.proxy.yml` with `Caddyfile.proxy` puts Wabi behind its own Caddy, `WABI_FRONT_DOOR=proxy` makes `launch.sh` use it, and a guide shows a home server behind a rented relay over WireGuard. `docker-compose.tunnel-edge.yml` lets people who keep the tunnel see real visitor addresses. A public Cloudflare quick tunnel no longer starts unless it is named, new set-ups leave Google STUN off, and `launch.sh --reconfigure` keeps a copy of the old `.env`. Since 25 December it also keeps every line that it does not write itself; those it does write, such as `PLUGINS_ENABLED` or `LIVEKIT_URL`, it sets from `wabi.config`, or else back to the default, and names them. Tried in a sandbox with real containers and a locally made certificate: visitors are told apart, forged address headers change nothing, and port 3001 is shut from outside. Built by an AI agent and attacked by one other, whose findings were repaired. A third read the result and tried 25 `.env` files of its own; it found nothing to repair. Not tried: a real domain or certificate, a real rented machine, a real Cloudflare tunnel, a call through any of them, Windows, Mac, a real Podman, IPv6. Design: `docs/plans/2026-12-22-without-cloudflare.md`.
+- **Restore clock and set-up scripts (22 December, in `main` since 24 December, live):** the sign-out after a restore also holds when a clock is wrong, the Windows script checks the call relay's address by the server's rule, and neither set-up script writes that address into the app files any more. Tried in a sandbox: the real server and restore tool on Linux, the Windows script under PowerShell 7. Not tried: a machine whose clock is really wrong, Windows, Windows PowerShell 5.1, Docker, a real coturn, a real desktop restore. Design: `docs/plans/2026-12-22-restore-clock-and-setup-scripts.md`.
+- **Hosting without Cloudflare (22 December, in `main` since 24 December 2026; the owner's server doesn't use it):** `docker-compose.proxy.yml` with `Caddyfile.proxy` puts Wabi behind its own Caddy, `WABI_FRONT_DOOR=proxy` makes `launch.sh` use it, and a guide shows a home server behind a rented relay over WireGuard. `docker-compose.tunnel-edge.yml` lets people who keep the tunnel see real visitor addresses. A public Cloudflare quick tunnel no longer starts unless it is named, new set-ups leave Google STUN off, and `launch.sh --reconfigure` keeps a copy of the old `.env`. Since 25 December it also keeps every line that it does not write itself; those it does write, such as `PLUGINS_ENABLED` or `LIVEKIT_URL`, it sets from `wabi.config`, or else back to the default, and names them. Tried in a sandbox with real containers and a locally made certificate: visitors are told apart, forged address headers change nothing, and port 3001 is shut from outside. Built by an AI agent and attacked by one other, whose findings were repaired. A third read the result and tried 25 `.env` files of its own; it found nothing to repair. Not tried: a real domain or certificate, a real rented machine, a real Cloudflare tunnel, a call through any of them, Windows, Mac, a real Podman, IPv6. Design: `docs/plans/2026-12-22-without-cloudflare.md`.
 - Optional Tailcat private-access transport for supported desktop clients.
-- Plugin package integrity/signing/scanning/audit machinery and runtime loading framework, with plugin mode opt-in.
+- Tools that check and sign plugin packages. The server that ran such plugins is gone; today's has no loader for them.
 - Local visual effects and sprite-sheet emote support.
 
 ## Experimental or incomplete
@@ -748,7 +737,7 @@ capacity, traffic, regional-locality or failover result is claimed.
 ### Clients and ecosystem
 
 - Native phone clients are active work; Android/iOS release and physical-device acceptance are not yet a product guarantee.
-- The runtime plugin framework is still being hardened. Operator-installed backend plugins should be treated as trusted code, not as safely sandboxed adversarial code.
+- Plugins made by others cannot be installed: the add-ons there are come with Wabi (`GET /api/addons`).
 - Broader profile/gaming/Steam work and additional social UX may exist on development branches; it is not a main-product claim until integrated and verified.
 - Animated chat backdrops and other visual experiments may exist on branches without being part of the current release boundary.
 
@@ -770,8 +759,7 @@ Calling works, but performance and correctness work continues across browser/nat
 - Automatic backend failover / Authority election.
 - Copying the database between computers, a standby or automatic take-over: not there any more, see above.
 - A full CAD editor, parametric modeler, or authoritative DWG solid-model renderer.
-- PDF/EPUB support in Reader unless/until those importers actually ship.
-- Fully sandboxed untrusted plugins.
+- Installing plugins made by others: the server has no loader for them.
 - A production-certified native mobile release.
 - A built-in music streaming/catalog service. Music integration remains a rights/legal/product decision rather than something to bolt on casually.
 
@@ -780,7 +768,7 @@ Calling works, but performance and correctness work continues across browser/nat
 Wabi is privacy-oriented through self-hosting and minimized central dependence, but **self-hosted does not mean zero-trust**.
 
 - The server operator controls the instance and can access server-readable content.
-- New DMs/groups in the Tim rollout begin encryption-pending and may move to experimental encrypted text after participant devices are ready. Updated clients also upgrade future messages in older readable rooms when all devices are ready, unless server-readable mode was explicitly selected; historical plaintext remains readable. Explicit server-readable fallback needs each sender's confirmation; for a member's private chat with their own AI that is the Allow page. First-seen device keys come from the Authority, and the full client/protocol has not been independently verified.
+- New DMs/groups begin encryption-pending and may move to experimental encrypted text after participant devices are ready. Updated clients also upgrade future messages in older readable rooms when all devices are ready, unless server-readable mode was explicitly selected; historical plaintext remains readable. Explicit server-readable fallback needs each sender's confirmation; for a member's private chat with their own AI that is the Allow page. First-seen device keys come from the Authority, and the full client/protocol has not been independently verified.
 - Retention and confidentiality are separate. `live` means not retained and is not private: the server can read a message while it exists. Timed retention hides a message after N days; the encrypted record remains on the server until a future compaction feature exists.
 - Client-local preferences/effects/queues remain a different trust boundary from server state.
 - Optional reverse proxies, tunnels, DERP relays, media services, external tools, and plugins add their own operators/software to the trust chain.
@@ -798,7 +786,7 @@ The next meaningful confidence gains are not more feature-count checkboxes. They
 4. **Authorization audit** — continue endpoint/socket/admin permission review and preserve deny-by-default behavior for private resources.
 5. **Desktop release checks** — platform packaging, upgrades, permissions, and sidecars on supported OSes.
 6. **Mobile acceptance** — native build → emulator/device → network/media/background behavior before claiming mobile release readiness.
-7. **Plugin trust boundary** — verify permission enforcement/sandbox expectations and make the UI/docs match what is truly isolated.
+7. **Add-ons made by others** — decide how they run and what they may do before anything loads them.
 8. **Several computers, later** — Anchor realtime behavior measured across real sites, and a tested runbook for moving a server by hand.
 
 ## Documentation rule
