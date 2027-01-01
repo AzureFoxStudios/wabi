@@ -7,7 +7,7 @@
 
 use crate::confined_fs::RepoDir;
 use crate::git_remote::{approved_address, bridge_command, isolated_command, validate_url, GitBridge};
-use crate::{LoreImportError, LoreRepo, LoreService, RepoClass};
+use crate::{COPIES, LoreImportError, LoreRepo, LoreService, RepoClass};
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -242,8 +242,8 @@ impl LoreService {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(here(error.into())),
             _ => {}
         }
-        self.import_files(channel_id, created_by, &repo.repo_name, address, &folder, |_| async { Ok(()) }, async {
-            git.give(commit, &folder).await.map_err(LoreImportError::from)
+        self.import_files(channel_id, created_by, &repo.repo_name, address, &folder, |_| async { Ok(()) }, COPIES - 1, async {
+            crate::git_remote::while_there_is_room(git.give(commit, &folder), &folder, self.room_check.get()).await.map_err(LoreImportError::from)
         }).await.map_err(|error| match error {
             LoreImportError::RepoExists | LoreImportError::TreeExists => BackupProblem::NotEmpty,
             error => here(anyhow::anyhow!("{error}")),
@@ -314,11 +314,14 @@ impl Git {
             command.args(["-c", "core.symlinks=false"]).arg("--work-tree").arg(folder).env("GIT_INDEX_FILE", &list).args(args);
             command
         };
+        // Also before: a restore that was stopped leaves them, and Git refuses to begin beside its lock.
+        let clear = || for left in ["restore-index", "restore-index.lock"] { let _ = std::fs::remove_file(self.dir.join(left)); };
+        clear();
         let written = async {
             run(work(&["read-tree", "--reset", commit]), None).await?;
             run(work(&["checkout-index", "--all", "--quiet"]), None).await
         }.await;
-        for left in ["restore-index", "restore-index.lock"] { let _ = std::fs::remove_file(self.dir.join(left)); }
+        clear();
         written.map(|_| ())
     }
 

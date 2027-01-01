@@ -849,9 +849,25 @@ struct RepoStateFile {
 // LoreService
 // ---------------------------------------------------------------------------
 
+/// Lore keeps a file so often: in the project's folder, in its own store of versions, and in the
+/// folder of this version, where old ones are read (`revcache`).
+pub const COPIES: u64 = 3;
+
+/// Whether so many more bytes may go into this folder. An error says why not.
+pub type RoomCheck = Arc<dyn Fn(PathBuf, u64) -> futures_util::future::BoxFuture<'static, std::io::Result<()>> + Send + Sync>;
+
+/// Where a mirror's new copy lies until it is whole.
+fn mirror_coming_name(channel_id: i64) -> String {
+    format!(".wabi-mirror-{channel_id}")
+}
+
 /// Service for managing Lore repositories and files.
 pub struct LoreService {
     config: LoreConfig,
+    /// Mirrors whose source has something new. What is here stays until the new copy is whole.
+    outdated_mirrors: std::sync::Mutex<std::collections::HashSet<i64>>,
+    /// Asked before and while something comes from a Git server. Without one there is no limit.
+    room_check: std::sync::OnceLock<RoomCheck>,
     repos: RwLock<HashMap<i64, LoreRepo>>,
     /// Ignore filters per channel (lazy-loaded, mtime-checked)
     ignore_filters: std::sync::RwLock<HashMap<i64, Arc<ignore::LazyRepoFilter>>>,
@@ -876,6 +892,8 @@ impl LoreService {
     pub fn new(config: LoreConfig) -> Self {
         Self {
             config,
+            room_check: std::sync::OnceLock::new(),
+            outdated_mirrors: std::sync::Mutex::default(),
             repos: RwLock::new(HashMap::new()),
             ignore_filters: std::sync::RwLock::new(HashMap::new()),
             etag_cache: Arc::default(),
@@ -890,6 +908,16 @@ impl LoreService {
             download_etag_hashes: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             copy_test_hook: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The first one stays.
+    pub fn set_room_check(&self, check: RoomCheck) { let _ = self.room_check.set(check); }
+
+    async fn require_room(&self, folder: &std::path::Path, coming: u64) -> std::io::Result<()> {
+        match self.room_check.get() {
+            Some(check) => check(folder.to_path_buf(), coming).await,
+            None => Ok(()),
         }
     }
 
@@ -909,6 +937,11 @@ impl LoreService {
     /// Configured per-file size cap in bytes (`default_blob_max_size_mb`).
     pub fn blob_max_size_bytes(&self) -> u64 {
         u64::from(self.config.default_blob_max_size_mb) * 1024 * 1024
+    }
+
+    /// The folder all projects lie in, with their stores of versions.
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.config.lore_data_dir
     }
 
     /// Working-tree path for a channel's repo, if registered.
@@ -1262,12 +1295,13 @@ impl LoreService {
             .remove_child_tree(std::ffi::OsStr::new(&channel_id.to_string()))?;
         // Cached revisions must not outlive the repo ("deleted" content would
         // stay servable by revision hash).
-        match RepoDir::open(&self.config.lore_data_dir)?
-            .remove_child_tree(std::ffi::OsStr::new(&revcache_dir_name(channel_id)))
-        {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+        // Nor may half a copy of a mirror, from a fetch that was cut off.
+        for beside in [revcache_dir_name(channel_id), mirror_coming_name(channel_id)] {
+            match RepoDir::open(&self.config.lore_data_dir)?.remove_child_tree(std::ffi::OsStr::new(&beside)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
         self.forget_git_backup(channel_id)?;
         self.etag_cache.forget_repo(channel_id);
@@ -1345,14 +1379,8 @@ impl LoreService {
         if !repo.read_only() {
             anyhow::bail!("channel {channel_id} is not an external mirror repo");
         }
-        let root = RepoDir::open(&repo.working_tree)?;
-        match root.remove_child_tree(std::ffi::OsStr::new(".mirror-cache")) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        self.etag_cache.forget_repo(channel_id);
-        self.ignore_filters.write().unwrap().remove(&channel_id);
+        self.require_room(&repo.working_tree, 0).await?;
+        self.outdated_mirrors.lock().unwrap().insert(channel_id);
         info!(channel_id, "Mirror cache invalidated; next read will re-fetch");
         Ok(())
     }
@@ -1375,32 +1403,59 @@ impl LoreService {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
-        let is_fresh = if let Some(dir) = &cache_dir {
+        let fetched = if let Some(dir) = &cache_dir {
             match dir.open_internal(InternalFile::MirrorFetched) {
-                Ok(file) => file.metadata()?.modified()?.elapsed()
-                    .map(|age| age.as_secs() < MIRROR_CACHE_TTL_SECS).unwrap_or(false),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Ok(file) => Some(file.metadata()?.modified()?),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error.into()),
             }
-        } else { false };
+        } else { None };
+        let outdated = self.outdated_mirrors.lock().unwrap().contains(&repo.channel_id);
+        let is_fresh = !outdated && fetched.is_some_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() < MIRROR_CACHE_TTL_SECS));
         if !is_fresh {
+            if let Err(full) = self.require_room(&cache, 0).await {
+                // What was fetched before stays readable on a full disk.
+                if fetched.is_some() { return Ok(cache); }
+                return Err(full.into());
+            }
+            // Beside the project, so what was fetched before is there until the new one is whole.
+            let coming = self.config.lore_data_dir.join(mirror_coming_name(repo.channel_id));
+            let clear = || match std::fs::remove_dir_all(&coming) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            };
+            // A stop in the middle leaves it behind.
+            clear()?;
+            std::fs::create_dir_all(&coming)?;
+            let cloned = git_remote::clone_into(&upstream, &coming, self.room_check.get()).await.and_then(|output| {
+                anyhow::ensure!(output.status.success(), "git clone of mirror upstream failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+                Ok(())
+            });
+            if let Err(error) = cloned {
+                let _ = clear();
+                let full = error.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull);
+                if let (true, Some(dir), true) = (full, &cache_dir, fetched.is_some()) {
+                    tracing::warn!(channel_id = repo.channel_id, "no room for the new copy of a mirror; the older one is shown, and it is tried again in ten minutes");
+                    // Not with every reader again: everybody else waits while it comes.
+                    self.outdated_mirrors.lock().unwrap().remove(&repo.channel_id);
+                    let _ = dir.publish_internal(InternalFile::MirrorFetched, chrono::Utc::now().timestamp().to_string().as_bytes());
+                    return Ok(cache);
+                }
+                return Err(error);
+            }
+            {
+                let new = RepoDir::open(&coming)?;
+                new.validate_mirror_cache()?;
+                new.publish_internal(InternalFile::MirrorFetched, chrono::Utc::now().timestamp().to_string().as_bytes())?;
+            }
             if cache_dir.is_some() {
+                drop(cache_dir);
                 root.remove_child_tree(std::ffi::OsStr::new(".mirror-cache"))?;
             }
-            let cache_dir = root.child(std::ffi::OsStr::new(".mirror-cache"), true)?;
+            std::fs::rename(&coming, &cache)?;
+            self.outdated_mirrors.lock().unwrap().remove(&repo.channel_id);
             self.etag_cache.forget_repo(repo.channel_id);
             self.ignore_filters.write().unwrap().remove(&repo.channel_id);
-            let output = git_remote::clone_into(&upstream, &cache).await?;
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                anyhow::bail!(
-                    "git clone of mirror upstream failed: {}",
-                    stderr.trim()
-                );
-            }
-            cache_dir.validate_mirror_cache()?;
-            cache_dir.publish_internal(InternalFile::MirrorFetched,
-                chrono::Utc::now().timestamp().to_string().as_bytes())?;
             info!(
                 channel_id = repo.channel_id,
                 upstream = %upstream,
@@ -2570,6 +2625,20 @@ impl LoreService {
         Ok(())
     }
 
+    /// How large the files are that the next commit takes.
+    pub async fn staged_bytes(&self, channel_id: i64) -> anyhow::Result<u64> {
+        let _io = self.io_gate.lock().await;
+        let repo = self.get_repo(channel_id).await
+            .ok_or_else(|| anyhow::anyhow!("No Lore repo for channel {channel_id}"))?;
+        self.ensure_writable(&repo)?;
+        let root = RepoDir::open(&repo.working_tree)?;
+        // One that was taken away is not there.
+        Ok(waiting::staged_files(&self.status_text(&repo).await?).iter()
+            .filter_map(|path| root.open_file(path).ok()?.metadata().ok())
+            .map(|file| file.len())
+            .sum())
+    }
+
     /// Commit all staged changes with a message.
     pub async fn commit_staged(
         &self,
@@ -3035,9 +3104,10 @@ impl LoreService {
             "wabi-lore-import-{}",
             uuid::Uuid::new_v4()
         ));
-        self.import_files(channel_id, created_by, name, upstream_url, &tmp_dir, may_adopt, async {
+        self.import_files(channel_id, created_by, name, upstream_url, &tmp_dir, may_adopt, COPIES, async {
             // 1. Clone upstream into a temp dir.
-            let cloned = git_remote::clone_into(upstream_url, &tmp_dir).await.map_err(LoreImportError::from)?;
+            self.require_room(&self.config.lore_data_dir, 0).await?;
+            let cloned = git_remote::clone_into(upstream_url, &tmp_dir, self.room_check.get()).await.map_err(LoreImportError::from)?;
             if !cloned.status.success() {
                 return Err(LoreImportError::CloneFailed(String::from_utf8_lossy(&cloned.stderr).trim().to_string()));
             }
@@ -3057,6 +3127,8 @@ impl LoreService {
         source: &str,
         tmp_dir: &std::path::Path,
         may_adopt: F,
+        // How many copies still come into Lore's folder once `fill` is done.
+        copies: u64,
         fill: impl std::future::Future<Output = Result<(), LoreImportError>>,
     ) -> Result<LoreRepo, LoreImportError>
     where
@@ -3095,6 +3167,8 @@ impl LoreService {
         tokio::fs::create_dir_all(tmp_dir).await.map_err(LoreImportError::from)?;
         let imported = async {
             fill.await?;
+            let bytes: u64 = RepoDir::open(tmp_dir)?.tree_files(&|dir| dir == ".git").iter().map(|file| file.size).sum();
+            self.require_room(&self.config.lore_data_dir, bytes.saturating_mul(copies)).await?;
             self.adopt_files(channel_id, created_by, name, source, tmp_dir.to_path_buf()).await
         }.await;
         if imported.is_err() {
@@ -4116,6 +4190,77 @@ mod tests {
         let result = service.import_from_git(42, 1, "Imported", source.path().to_str().unwrap(), |_| async { Ok(()) }).await;
         assert!(matches!(result, Err(LoreImportError::TreeExists)), "got {result:?}");
         assert_eq!(std::fs::read(&occupied).unwrap(), b"not a directory, still someone's data");
+    }
+
+    fn ask_about_room(service: &LoreService, fits: impl Fn(&std::path::Path, u64) -> bool + Send + Sync + 'static) {
+        service.set_room_check(Arc::new(move |folder, coming| {
+            let fits = fits(&folder, coming);
+            Box::pin(async move { if fits { Ok(()) } else { Err(std::io::ErrorKind::StorageFull.into()) } })
+        }));
+    }
+
+    fn says_full(error: &anyhow::Error) -> bool {
+        error.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>()).any(|io| io.kind() == std::io::ErrorKind::StorageFull)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_import_that_does_not_fit_leaves_nothing() {
+        let data = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("large.bin"), [b'a'; 1_000]).unwrap();
+        fixture_git_repo(source.path()).await;
+        let cli = data.path().join("lore-fixture");
+        install_fixture_cli(&cli, "#!/bin/sh\nexit 0\n".to_string());
+        let import = |most| {
+            let (data, cli, source) = (data.path().join("repos"), cli.clone(), source.path().to_str().unwrap().to_string());
+            async move {
+                let service = LoreService::new(LoreConfig { mode: LoreMode::Embedded, lore_data_dir: data.clone(), lore_binary_path: cli, ..LoreConfig::default() });
+                ask_about_room(&service, move |_, coming| coming <= most);
+                let imported = service.import_from_git(42, 1, "Imported", &source, |_| async { Ok(()) }).await;
+                (imported, data.join("42").exists())
+            }
+        };
+        let (refused, there) = import(2_999).await;
+        assert!(matches!(&refused, Err(LoreImportError::Other(error)) if says_full(error)), "{refused:?}");
+        assert!(!there);
+        let (taken, there) = import(3_000).await;
+        assert!(taken.is_ok() && there, "{taken:?}");
+    }
+
+    #[tokio::test]
+    async fn a_mirror_stays_readable_when_nothing_new_fits() {
+        let data = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("a.txt"), b"first").unwrap();
+        fixture_git_repo(source.path()).await;
+        let service = LoreService::new(LoreConfig { lore_data_dir: data.path().to_path_buf(), ..LoreConfig::default() });
+        // 0: there is room, 1: it gets full while something comes, 2: it is full.
+        let full = Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let asked = full.clone();
+        ask_about_room(&service, move |folder, _| match asked.load(std::sync::atomic::Ordering::Acquire) {
+            1 => !folder.ends_with(".wabi-mirror-42"),
+            how => how == 0,
+        });
+        let set_full = |how| full.store(how, std::sync::atomic::Ordering::Release);
+        let repo = service.register_external_mirror(42, 1, "Source", source.path().to_str().unwrap()).await.unwrap();
+        set_full(2);
+        assert!(says_full(&service.get_file_content(42, "a.txt").await.unwrap_err()), "it was never here");
+        set_full(0);
+        assert_eq!(service.get_file_content(42, "a.txt").await.unwrap(), "first");
+
+        // Older than a mirror may be, so the next reader fetches it again.
+        for how in [1, 2] {
+            let fetched = std::fs::File::options().write(true).open(repo.working_tree.join(".mirror-cache/.wabi-mirror-fetched-at")).unwrap();
+            fetched.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(MIRROR_CACHE_TTL_SECS + 60)).unwrap();
+            set_full(how);
+            assert_eq!(service.get_file_content(42, "a.txt").await.unwrap(), "first");
+            assert!(!data.path().join(".wabi-mirror-42").exists());
+        }
+        assert!(says_full(&service.refresh_mirror_cache(42).await.unwrap_err()));
+        set_full(1);
+        service.refresh_mirror_cache(42).await.unwrap();
+        assert_eq!(service.get_file_content(42, "a.txt").await.unwrap(), "first");
     }
 
     #[tokio::test]

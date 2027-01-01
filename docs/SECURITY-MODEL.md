@@ -1032,8 +1032,12 @@ Built from 25 December 2026 on. The limits for reports, wikis, forums and the le
   files of deleted messages be erased (`erase_deleted_message_files`). Whoever reaches the share reads which of the two holds.
   Free is what lies above the reserve for the database. A second account of somebody is a share of its own, and so is each AI
   of the owner and of admins.
-- Messages, documents and pages do not count with the files, and neither do the files of Lore projects: those have only their
-  own longest size. After a restart the parts of unfinished uploads count for nobody until they are cleared, a day later.
+- Messages, documents and pages do not count with the files, and neither do the files of Lore projects: those have their
+  own longest size. What is uploaded to a project, imported, mirrored or brought back leaves the reserve free as every
+  other file does, asked before and while it arrives. A file counts three times there: in the project, in Lore's store and
+  in the folder of its version (`core/crates/wabi-server/src/api/lore_room.rs`). On a full disk a project can still be
+  read, and a change that only takes files away goes in; "Download project" needs room for its archive. After a restart
+  the parts of unfinished uploads count for nobody until they are cleared, a day later.
 - Whoever is at their limit and begins a new file gives up their own uploads for which nothing came in ten minutes, the longest
   ones first and only as many as it takes.
 - A report about a message of somebody whom staff time out or ban stays open until staff close it, and so counts.
@@ -1041,7 +1045,8 @@ Built from 25 December 2026 on. The limits for reports, wikis, forums and the le
   again, and a damaged one still stops messages.
 
 Contracts: `tests/one_account_limits_contract.rs`, `entry_limits_contract.rs`, `latest_messages_contract.rs`,
-`private_chat_limits_contract.rs`, `answer_limits_contract.rs` and `live_accounts_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs`,
+`private_chat_limits_contract.rs`, `answer_limits_contract.rs` and `live_accounts_contract.rs`, and for Lore
+`lore_room_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs`,
 `live_accounts.rs`, `unsent_answers.rs` and `api/server_center.rs`.
 
 ### The desktop app's door to private access

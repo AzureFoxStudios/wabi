@@ -44,6 +44,8 @@ pub mod lore;
 mod lore_auth;
 #[cfg(feature = "wabi-lore")]
 pub mod lore_backup;
+#[cfg(feature = "wabi-lore")]
+mod lore_room;
 pub mod livekit_removal;
 pub mod media;
 pub mod media_permissions;

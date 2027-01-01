@@ -21,6 +21,8 @@ use tokio::{io::AsyncReadExt, process::Command};
 use url::{Host, Url};
 
 const CLONE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Between two looks at the free room while a repository comes.
+const BETWEEN_LOOKS: Duration = Duration::from_secs(2);
 const STDERR_LIMIT: u64 = 8192;
 const STDOUT_LIMIT: u64 = 8192;
 
@@ -465,7 +467,32 @@ pub(crate) async fn bounded_output(mut command: Command, deadline: Duration) -> 
     }
 }
 
-pub(crate) async fn clone_into(raw: &str, destination: &Path) -> Result<Output> {
+/// How large a repository is shows only while it comes, so `room` is asked until it is here.
+pub(crate) async fn clone_into(raw: &str, destination: &Path, room: Option<&crate::RoomCheck>) -> Result<Output> {
+    while_there_is_room(clone(raw, destination), destination, room).await
+}
+
+pub(crate) async fn while_there_is_room<T>(
+    coming: impl std::future::Future<Output = Result<T>>,
+    destination: &Path,
+    room: Option<&crate::RoomCheck>,
+) -> Result<T> {
+    let Some(room) = room else { return coming.await };
+    let full = async {
+        loop {
+            if let Err(full) = room(destination.to_path_buf(), 0).await { return full; }
+            tokio::time::sleep(BETWEEN_LOOKS).await;
+        }
+    };
+    tokio::select! {
+        // Git stops when it is dropped.
+        biased;
+        full = full => Err(full.into()),
+        done = coming => done,
+    }
+}
+
+async fn clone(raw: &str, destination: &Path) -> Result<Output> {
     // Local Git fixtures are available only in this crate's unit-test build.
     #[cfg(test)]
     if Path::new(raw).is_absolute() {
@@ -533,6 +560,21 @@ pub(crate) async fn checked_local(args: &[&str], cwd: &Path) -> Result<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_repository_stops_coming_when_the_disk_gets_full() {
+        let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = looks.clone();
+        let room: crate::RoomCheck = Arc::new(move |_, _| {
+            let first = counted.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 0;
+            Box::pin(async move { if first { Ok(()) } else { Err(std::io::ErrorKind::StorageFull.into()) } })
+        });
+        let endless = std::future::pending::<Result<()>>();
+        let stopped = tokio::time::timeout(BETWEEN_LOOKS * 10, while_there_is_room(endless, Path::new("."), Some(&room))).await.expect("nobody looked again");
+        let full = stopped.unwrap_err();
+        assert_eq!(full.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(looks.load(std::sync::atomic::Ordering::Acquire), 2);
+    }
 
     type ObservedRequests = Arc<tokio::sync::Mutex<Vec<(Method, String, axum::http::HeaderMap)>>>;
 

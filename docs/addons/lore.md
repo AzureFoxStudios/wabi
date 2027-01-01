@@ -915,6 +915,7 @@ from a fetch cache:
 
 - The first read triggers a lazy shallow clone of `upstream_url` into
   `<data_dir>/<channel_id>/.mirror-cache`; concurrent reads share one fresh clone, and links and metadata in the upstream are skipped (test: `core/addons/lore/backend/src/lib.rs::tests::mirror_concurrent_reads_share_a_fresh_clone_and_skip_links_and_metadata`).
+- A new copy comes into `<data_dir>/.wabi-mirror-<channel_id>` and takes the older one's place when it is whole. When the disk has no room for it, the older one is shown, the log says so, and it is tried again after ten minutes (test: `core/addons/lore/backend/src/lib.rs::tests::a_mirror_stays_readable_when_nothing_new_fits`).
 - Subsequent reads reuse the cache, and a refresh makes the next read re-fetch (test: `core/addons/lore/backend/src/lib.rs::tests::mirror_concurrent_reads_share_a_fresh_clone_and_skip_links_and_metadata` commits to the upstream after the first reads and still reads the old content, then calls `LoreService::refresh_mirror_cache` and reads the new content). No test covers the 600 s `MIRROR_CACHE_TTL_SECS` expiry, or the HTTP route `POST /repos/{channel_id}/mirror/refresh` that calls the refresh method.
 - `delete_repo` removing the cache directory: no test covers it.
 

@@ -987,6 +987,10 @@ impl AppState {
     /// Set the Lore service (called during startup)
     #[cfg(feature = "wabi-lore")]
     pub async fn set_lore_service(&self, lore: Arc<crate::lore::LoreService>) {
+        // What comes from a Git server is as large as it is, so Lore asks while it comes.
+        lore.set_room_check(std::sync::Arc::new(|folder, coming| Box::pin(async move {
+            crate::upload_limits::require_room(&folder, coming).await
+        })));
         let mut guard = self.lore_service.write().await;
         *guard = Some(lore);
     }

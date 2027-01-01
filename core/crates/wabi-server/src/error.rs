@@ -167,11 +167,14 @@ impl IntoResponse for AppError {
             )
                 .into_response();
         }
-        if let Self::Io(error) = &self {
-            if error.kind() == std::io::ErrorKind::StorageFull {
-                tracing::error!(%error, "the disk is full");
-                return crate::upload_limits::NO_ROOM.into_response();
-            }
+        let full = match &self {
+            Self::Io(error) => Some(error),
+            Self::Anyhow(error) => error.chain().find_map(|cause| cause.downcast_ref()),
+            _ => None,
+        }.filter(|error: &&std::io::Error| error.kind() == std::io::ErrorKind::StorageFull);
+        if let Some(error) = full {
+            tracing::error!(%error, "the disk is full");
+            return crate::upload_limits::NO_ROOM.into_response();
         }
         if let Self::TooMuch { status, code, message } = self {
             let error_type = match status {
