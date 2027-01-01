@@ -75,7 +75,7 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("private_access_devices", "per_item", "admin:infrastructure", &[]),
     ("payment_blocks", "per_item", "admin:payments", &[]),
     ("community_entry_points", "per_item", "admin:infrastructure", &["community_roster.json"]),
-    ("personal_choices", "per_item", "none", &["conversation_bot_workspace.json", "conversation_notes.json", "e2ee_state.json", "file_offer_policy.json", "web_push.json"]),
+    ("personal_choices", "per_item", "none", &["conversation_bot_workspace.json", "conversation_notes.json", "discord_links.json", "e2ee_state.json", "file_offer_policy.json", "web_push.json"]),
     ("server_machine", "server_machine", "none", &["service_endpoints.json", "media_nodes.json"]),
     ("size_limits", "not_enforced", "none", &["admin_policies.json#upload_limits", "admin_policies.json#download_limits"]),
     ("community_nodes", "not_enforced", "none", &["admin_policies.json#community_node_access", "admin_policies.json#community_node_announcements"]),

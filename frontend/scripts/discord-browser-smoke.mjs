@@ -24,7 +24,7 @@ async function call(path, body, person, method = body ? 'POST' : 'GET') {
 }
 const register = async (username) => (await call('/auth/register', { username, password: PASSWORD })).body;
 const [owner, robin] = [await register('mira'), await register('robin')];
-await call('/server-center/reception/owner-setup/done', {}, owner);
+await call('/server-center/owner-setup/done', {}, owner);
 const general = (await call('/channels', { name: 'boats', channel_type: 'text' }, owner)).body.id;
 for (let line = 1; line <= 60; line++) await call('/messages', { channel_id: general, content: `Line ${line} about the raft` }, owner);
 

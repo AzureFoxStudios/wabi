@@ -297,6 +297,10 @@ async fn a_person_connects_refreshes_and_disconnects_and_nobody_else_sees_their_
     assert_eq!((status, &gone["linked"], &gone["configured"]), (StatusCode::OK, &json!(false), &json!(false)));
     assert_eq!(world.status(&taro).await["linked"], json!(true));
     assert!(!std::fs::read_to_string(&file).unwrap().contains("mira"));
+    // Nobody waits to get out, however often they press.
+    for _ in 0..30 {
+        assert_eq!(world.call(Method::POST, "/unlink", &mira, Value::Null).await.0, StatusCode::OK);
+    }
 }
 
 #[tokio::test]
