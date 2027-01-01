@@ -1,3 +1,5 @@
+import { isWebKitGtk } from '../mediaCapabilities';
+
 export type VideoCompressionPresetId = 'mobile_540p' | 'balanced_720p' | 'quality_1080p';
 
 interface VideoCompressionPreset {
@@ -119,12 +121,12 @@ function isMediaRecorderSupported(): boolean {
 }
 
 /**
- * Whether a video made smaller here keeps its sound. Only Chromium hands over a video's sound
- * (Windows and Android app). The web engines of the Linux and the Mac app don't, and the recorder of the
- * Linux one (WebKitGTK 2.52) writes a file without one readable picture as soon as it gets sound as well.
+ * Whether a video made smaller here keeps its sound. Only Chromium hands over a video's sound (Windows and
+ * Android app). The Linux app stays out of it even if its engine learns that one day: the recorder of
+ * WebKitGTK 2.52 writes a file without one readable picture as soon as it gets sound as well.
  */
 export function smallerVideoKeepsSound(): boolean {
-	return typeof HTMLVideoElement !== 'undefined' && 'captureStream' in HTMLVideoElement.prototype;
+	return typeof HTMLVideoElement !== 'undefined' && 'captureStream' in HTMLVideoElement.prototype && !isWebKitGtk();
 }
 
 function supportsMimeType(mimeType: string): boolean {

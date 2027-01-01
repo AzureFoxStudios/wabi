@@ -113,7 +113,12 @@ test('a video made smaller keeps its sound', async () => {
 });
 
 test('where the sound would be lost, no video is made smaller', async () => {
-	Object.assign(globalThis, { HTMLVideoElement: class {} }); // Linux app, Mac app
+	const { navigator } = globalThis;
+	Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15' } });
+	expect(smallerVideoKeepsSound()).toBe(false); // the Linux app, also with an engine that hands over the sound
+	Object.defineProperty(globalThis, 'navigator', { configurable: true, value: navigator });
+	expect(smallerVideoKeepsSound()).toBe(true);
+	Object.assign(globalThis, { HTMLVideoElement: class {} }); // an engine that doesn't
 	expect(smallerVideoKeepsSound()).toBe(false);
 	const file = smaller().then(() => 'made smaller', (error) => error.code);
 	await seconds(8);
