@@ -379,6 +379,8 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
     if host.child.is_some() {
         return Ok(());
     }
+    // Somebody pressed Stop while a backup was copied: do not start it only to stop it.
+    app.state::<HostState>().go_on()?;
     let root = root(app)?;
     let executable = binary(app)?;
     if host.lease.is_none() {
@@ -505,6 +507,14 @@ async fn start(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Result<()>
         host.error = (error != STOPPED_MEANWHILE).then(|| error.clone());
     }
     result
+}
+/// The start after a backup. Whoever pressed Stop meanwhile gets the community closed and
+/// still hears that the backup is there.
+fn backed_up(start: Result<()>) -> Result<()> {
+    match start {
+        Err(error) if error == STOPPED_MEANWHILE => Ok(()),
+        other => other,
+    }
 }
 async fn status(app: &tauri::AppHandle, host: &mut Host) -> Result<HostStatus> {
     check_exit(host)?;
@@ -771,7 +781,7 @@ pub async fn host_backup(
         .await
         .map_err(|e| e.to_string())?;
     let restart = if resume {
-        start(&app, &mut host, lan).await
+        backed_up(start(&app, &mut host, lan).await)
     } else {
         Ok(())
     };
@@ -857,8 +867,8 @@ pub async fn shutdown(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        address, authority_command, authority_cors_origins, host_cors_origins, keep_why, listen, local_main_origin,
-        pass_on, HostState, OLDER_FILES, PASSED_ON, STOPPED_MEANWHILE,
+        address, authority_command, authority_cors_origins, backed_up, host_cors_origins, keep_why, listen,
+        local_main_origin, pass_on, HostState, OLDER_FILES, PASSED_ON, STOPPED_MEANWHILE,
     };
     use std::{ffi::OsStr, path::Path, process::Command, sync::Arc, sync::OnceLock, time::Duration};
 
@@ -953,6 +963,13 @@ mod tests {
         let mut command = Command::new("wabi-server");
         pass_on(&mut command, |_| None);
         assert_eq!(command.get_envs().count(), 0, "{PASSED_ON:?}");
+    }
+
+    #[test]
+    fn a_stop_during_a_backup_does_not_hide_the_backup() {
+        assert_eq!(backed_up(Err(STOPPED_MEANWHILE.into())), Ok(()));
+        assert_eq!(backed_up(Ok(())), Ok(()));
+        assert!(backed_up(Err("Authority did not become ready".into())).is_err());
     }
 
     #[test]

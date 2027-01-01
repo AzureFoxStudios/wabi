@@ -28,6 +28,9 @@
 	let doing = $state('');
 	/** What is going on starts the server too, and that can take long. */
 	let starting = $state(false);
+	/** A backup and a restore copy everything first, and a stop waits for that. */
+	let copying = $state(false);
+	let stopping = $state(false);
 	let message = $state('');
 	let asked = $state<'stop' | 'restart' | 'local' | 'backup' | 'restore' | null>(null);
 	let snapshot = $state('');
@@ -82,6 +85,8 @@
 		const action = asked;
 		asked = null;
 		starting = action !== 'stop';
+		copying = action === 'backup' || action === 'restore';
+		stopping = false;
 		await work('host_page.busy_updating', async () => {
 			if (action === 'backup') host = await hostCommand<HostStatus>('host_backup', { confirm: true });
 			else if (action === 'restore') { host = await restoreHostedSnapshot(hostCommand, snapshot, host.localUrl, clearAuthToken); made = null; fold = 'owner'; }
@@ -92,9 +97,11 @@
 			message = action === 'backup' ? 'host_page.msg_snapshot_saved' : action === 'restore' ? 'host_page.msg_snapshot_restored' : '';
 		});
 		starting = false;
+		copying = false;
 	}
+	const stopIt = () => { stopping = true; stopStarting(); };
 	/** Not one of the things that wait for each other: the app itself ends a start that is going on. */
-	const quit = () => { doing = 'host_page.busy_quitting'; void hostCommand('host_quit').catch(() => (doing = '')); };
+	const quit = () => { stopping = true; doing = 'host_page.busy_quitting'; void hostCommand('host_quit').catch(() => (doing = '')); };
 </script>
 
 {#snippet disclosure(which: typeof fold, label: string)}
@@ -105,7 +112,7 @@
 <Trouble {problem} />
 <Trouble problem={host.olderFiles ? { text: 'host_page.older_files', detail: host.olderFiles } : null} />
 {#if message}<div class="w-notice w-notice--info" role="status"><Icon name="info" /><p class="w-notice__text">{$_(message)}</p></div>{/if}
-{#if doing}<p class="community-busy" role="status"><span class="w-loadline" aria-hidden="true"></span>{$_(doing)}…{#if slow && starting}{' '}{$_('host_page.start_takes')} <button type="button" class="text-link" onclick={stopStarting}>{$_('host_page.stop')}</button>{/if}</p>{/if}
+{#if doing}<p class="community-busy" role="status"><span class="w-loadline" aria-hidden="true"></span>{$_(doing)}…{#if copying && stopping}{' '}{$_('host_page.stop_after_copy')}{:else if slow && starting}{' '}{$_('host_page.start_takes')} <button type="button" class="text-link" onclick={stopIt}>{$_('host_page.stop')}</button>{/if}</p>{/if}
 
 <section class="community-section" aria-labelledby="computer-title"><h2 id="computer-title">{$_('host_page.host_on_computer')}</h2>
 	<p>{$_(life === 'failed' ? 'host_page.state_failed' : life === 'starting' ? 'host_page.state_starting' : life === 'stopped' ? 'host_page.state_closed' : host.sharing === 'lan' ? 'host_page.lan_enabled_desc' : 'host_page.local_only_desc')}</p>
