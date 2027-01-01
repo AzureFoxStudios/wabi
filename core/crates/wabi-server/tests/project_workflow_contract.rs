@@ -596,6 +596,14 @@ async fn a_form_makes_a_card_and_an_agreed_decision_or_a_free_card_sets_a_rule_o
     let cards = w.state.wdb.list_project_tasks(&w.project).unwrap();
     assert_eq!((cards.len(), cards[0].title.as_str(), cards[0].created_by_user_id), (1, "Check: The tap", w.milo));
     assert!(cards[0].description.contains("**Where?**\nKitchen"));
+    // The same number with other words is said, not swallowed. Once the card moved on, a repeat is just a repeat.
+    let mut other = sent.clone();
+    other["answers"] = json!(["The tap", "Kitchen, left of the window"]);
+    let (status, said) = w.call(Method::POST, &path, &milo, other.clone()).await;
+    assert_eq!((status, said["error"].as_str().unwrap().contains("sent before")), (409, true), "{said}");
+    assert_eq!(change(&w, &hana, &cards[0].task_id, json!({"status": "in_progress"})).await.0, 200);
+    assert_eq!(w.call(Method::POST, &path, &milo, sent.clone()).await.0, 200);
+    assert_eq!(w.state.wdb.list_project_tasks(&w.project).unwrap().len(), 1);
     let (_, off) = switch(&w, &hana, &form, "off").await;
     assert_eq!(w.call(Method::POST, &path, &milo, fill(json!(["Tap", ""]))).await.0, 409);
     assert_eq!(switch(&w, &hana, &off, "deleted").await.0, 200);
@@ -612,6 +620,28 @@ async fn a_form_makes_a_card_and_an_agreed_decision_or_a_free_card_sets_a_rule_o
     let mut cards = made(&w).await;
     cards.sort();
     assert_eq!(cards, ["Check: Fit the tap", "Check: The tap", "Check: Which tap?"]);
+}
+
+#[tokio::test]
+async fn long_answers_go_on_in_the_notes_and_too_long_ones_are_refused() {
+    let w = world().await;
+    let (hana, milo) = (w.person(w.hana), w.person(w.milo));
+    let questions: Vec<_> = (1..=17).map(|n| json!({"label": format!("Part {n}")})).collect();
+    let (_, form) = new_rule(&w, &hana, rule_for(json!({"kind": "form", "questions": questions}))).await;
+    let path = format!("/projects/{}/automations/{}/form", w.project, form["ruleId"].as_str().unwrap());
+    let fill = |answers: Vec<String>| json!({"operationId": uuid::Uuid::new_v4(), "expectedRevision": form["revision"], "answers": answers});
+    let long = |n: usize| if n < 14 { format!("{n}:{}", "ö".repeat(1990)) } else { String::new() };
+    let (status, said) = w.call(Method::POST, &path, &milo, fill((0..17).map(long).collect())).await;
+    assert_eq!(status, 200, "{said}");
+    let card = &w.state.wdb.list_project_tasks(&w.project).unwrap()[0];
+    assert!(card.notes.starts_with("**Part "), "{}", &card.notes[..40]);
+    assert!(card.description.chars().count() <= 16_000 && card.notes.chars().count() <= 16_000);
+    for n in 0..14 {
+        let whole = format!("**Part {}**\n{}", n + 1, long(n));
+        assert!(card.description.contains(&whole) || card.notes.contains(&whole), "part {n} is cut");
+    }
+    let (status, said) = w.call(Method::POST, &path, &milo, fill(vec!["x".repeat(2000); 17])).await;
+    assert_eq!((status, said["error"].as_str().unwrap().contains("too long for one card")), (400, true), "{said}");
 }
 
 #[tokio::test]
