@@ -22,6 +22,10 @@ use wabidb::{
     domain::{ChannelKind, MemberRole},
     engine::wabi_store::WabiStore,
     format::record::RecordKind,
+    projections::{
+        handler::{DurableEvent, Projection},
+        messages::{encode_record, MessagesProjection},
+    },
     sequencer::types::{CommandCommit, EventToWrite},
 };
 
@@ -666,9 +670,21 @@ async fn a_lookup_that_fails_does_not_say_that_the_message_is_gone() {
     let mut writer = Client::connect(&router(&state), &token(&state, writer_id)).await;
     writer.emit("message", json!({"channelId": room, "clientMessageId": "c1", "text": "hello"})).await;
     let id = writer.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
-    // The same id in a second room, as old data may have it: nobody can say which of them is meant.
+    // The same id in a second room, as old data may have it: nobody can say which of them is meant. Nothing
+    // writes that any more, so its row is put there by hand, and the next thing that is stored brings it in.
     let other = state.wdb.create_channel("Other", ChannelKind::Text, writer_id, false).await.unwrap();
-    state.wdb.send_message_with_extras(&other, writer_id, "its twin", false, &[], Default::default(), id.clone()).await.unwrap();
+    let projections = state.wdb.engine().projection_state();
+    let mut twin = MessagesProjection::get_message(projections, &room, &id).unwrap().unwrap();
+    twin.channel_id = other.clone();
+    twin.encrypted_body_ref = "its twin".into();
+    let created = DurableEvent {
+        commit_seq: projections.applied_commit_seq() + 1,
+        stream_id: other.clone(),
+        event_type: "message_created".into(),
+        payload: encode_record(&twin),
+    };
+    MessagesProjection.apply(&created, projections).unwrap();
+    state.wdb.create_channel("One more", ChannelKind::Text, writer_id, false).await.unwrap();
     assert!(state.wdb.get_message_typed(&id).await.is_err());
 
     for (message, code, error) in [
