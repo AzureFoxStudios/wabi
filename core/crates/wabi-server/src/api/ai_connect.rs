@@ -237,8 +237,6 @@ async fn project_for(state: &AppState, reach: &Reach) -> Result<Option<wabidb::d
     Ok(Some(channel))
 }
 
-/// Making a connection needs the owner's password step-up (question 11): it
-/// creates a bot, and for a Project lets it in. Nobody is given the bot's key.
 /// What was done for a connection that was asked for.
 enum Made {
     /// It was there already.
@@ -302,6 +300,8 @@ async fn move_here(State(state): State<Arc<AppState>>, auth: AuthUser, headers: 
     Ok(Json(view(&connection)))
 }
 
+/// Making a connection needs the owner's password step-up (question 11): it
+/// creates a bot, and for a Project lets it in. Nobody is given the bot's key.
 async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiApp, wanted: Option<String>, reach: Reach, origin: &str) -> Result<Json<Value>> {
     let (origin, stepup) = owners(&state, &auth, &headers, origin).await?;
     let dummy = bcrypt::hash(uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
@@ -326,7 +326,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
                         return Ok((old, Made::Before));
                     }
                     // Typing its name does not say that everybody may be signed out at the other address.
-                    return Err(AppError::Conflict(format!("{name} is connected at {}. Its settings in the table of AIs move it here", old.origin)));
+                    return Err(AppError::Conflict(format!("{name} is connected at {}. To bring it here, open its settings in the table of AIs", old.origin)));
                 }
             } else if reach == Reach::WholeServer {
                 // Never start again with a named one because the first does not work.
