@@ -79,6 +79,8 @@ window.ready = true;
 
 const files = new Map(); // name -> what was asked for it
 const refused = new Set();
+/** Files the server lost, and nobody deleted. */
+const lost = new Set();
 let sent = 0, free = 0;
 /** While this waits, no file is answered; while `whole` waits, no file but small copies. */
 let answers = Promise.resolve(), whole = Promise.resolve();
@@ -95,6 +97,7 @@ async function upload(request, response) {
 	if (!copied) await whole;
 	if (!copied && failing.has(name)) return response.writeHead(500).end();
 	if (refused.has(name)) return response.writeHead(410).end('File has been revoked');
+	if (lost.has(name)) return response.writeHead(404, { 'x-wabi-file': 'lost' }).end('This file is not on the server any more');
 	const etag = `"${copied ? 'small' : 'sha256'}-${name}"`;
 	const headers = { 'content-type': 'image/png', 'cache-control': 'private, no-cache', etag, vary: 'origin' };
 	if (request.headers['if-none-match'] === etag) return response.writeHead(304, headers).end();
@@ -209,6 +212,14 @@ try {
 	await allShown();
 	const final = await page.evaluate(() => [...document.querySelectorAll('.inline-image')].slice(0, 2).map((image) => Math.round(image.getBoundingClientRect().height)));
 	assert.ok(heights.every((height, index) => Math.abs(height - final[index]) <= 2), `room kept ${heights}, needed ${final}`);
+
+	// Lost by the server, and not deleted by anybody: whoever has a copy keeps it and sees it.
+	lost.add('photo0.png');
+	await visit();
+	await enter('photo');
+	await settled();
+	assert.ok((await kept()).includes('/uploads/photo0.png'), 'the copy of a photo that the server lost stays');
+	lost.clear();
 
 	// Removed on the server: gone from the page and from this browser.
 	refused.add('photo0.png');

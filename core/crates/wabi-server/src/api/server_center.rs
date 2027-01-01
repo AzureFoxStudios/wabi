@@ -3243,6 +3243,8 @@ async fn delete_report_evidence(
 async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let caller = match crate::api::admin::admin_auth(&headers, &state).await { Ok(caller) => caller, Err(resp) => return resp };
     let is_owner = state.is_owner(caller).await;
+    // Somebody may just have put a file back.
+    crate::lost_uploads::look_for_a_moment(&state).await;
     let mut uploads = Vec::new();
     for upload in state.upload_registry.list().await {
         match crate::private_file_removal::went_with_its_dm(&state, &upload).await {
@@ -3277,17 +3279,22 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
         }
         let revoked = state.upload_registry.is_revoked(&upload.filename).await;
         let on_disk = FsPath::new(&state.config.uploads_dir).join(&upload.filename).is_file();
-        let lost = state.upload_registry.is_lost(&upload.filename).await;
+        let lost = state.upload_registry.why_lost(&upload.filename).await;
+        // Without a record in the database it was never finished, or is older than those records.
+        let tables = state.wdb.engine().projection_state();
+        let published = tables.get(wabidb::projections::upload_assets::INDEX, upload.filename.as_bytes());
         files.push(json!({
             "filename": upload.filename, "originalName": upload.original_name, "channelId": upload.channel_id,
             "uploaderId": upload.uploader_id, "kind": kind, "size": upload.size, "createdAt": upload.created_at,
-            "revoked": revoked, "onDisk": on_disk, "lost": lost,
+            "revoked": revoked, "onDisk": on_disk, "lost": lost, "published": !matches!(published, Ok(None)),
         }));
     }
     let summary: Vec<_> = by_kind.into_iter().map(|(kind, (count, bytes))| json!({ "kind": kind, "count": count, "bytes": bytes })).collect();
     Json(json!({
         "totalBytes": total_bytes, "fileCount": file_count, "summary": summary, "files": files,
         "hiddenPrivateFiles": hidden_private_files,
+        // For whoever has to put a file back.
+        "folder": is_owner.then(|| std::path::absolute(&state.config.uploads_dir).ok()).flatten().map(|folder| folder.display().to_string()),
     })).into_response()
 }
 
@@ -3381,7 +3388,12 @@ async fn delete_storage_file(
     }
     let removed = match tokio::fs::remove_file(&target).await {
         Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Err(error) = state.upload_registry.erase_when_back(&filename).await {
+                tracing::warn!(%error, file=%filename, "should the bytes of a deleted file come back, they stay");
+            }
+            false
+        }
         Err(error) => {
             tracing::error!(%error, file=%filename, "failed to remove upload bytes");
             return json_error(

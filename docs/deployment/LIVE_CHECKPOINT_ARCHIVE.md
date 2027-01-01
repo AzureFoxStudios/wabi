@@ -130,11 +130,13 @@ archive to check; knowledge of the public age recipient alone does not do so.
 
 Every canonical nonrevoked published upload is compared with its recorded metadata,
 size and SHA-256. One that is missing or has other bytes was lost on the server before
-the backup was made, because the inventory above says that the archive holds what was
-there. It is counted (`publishedUploadsLost`) and does not keep the rest from coming
-back. Canonical upload denials must match the registry. An older
-nonrevoked registered upload without a canonical publication record refuses
-verification until the stopped source has a documented canonical backfill.
+the backup was made, or could not be read while it was made, because the inventory above
+says that the archive holds what was sent. For one that could not be read the archive
+holds zeros, and the server said so on its screen and in its log. It is counted
+(`publishedUploadsLost`) and does not keep the rest from coming back. Canonical upload
+denials must match the registry. An older nonrevoked registered upload without a
+canonical publication record refuses verification until the stopped source has a
+documented canonical backfill.
 Revoked historical bytes are not certified as physically erased. The whole
 restore tree is hashed before and after inspection, and inspection repairs
 nothing and removes no inactive marker. Creating a missing lock file is the only

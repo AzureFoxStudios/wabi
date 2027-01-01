@@ -768,7 +768,7 @@ impl AppState {
         blob_registry.forget_unfinished().await;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
         upload_registry
-            .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine(), crate::upload_registry::accepts_lost_uploads())
+            .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine(), crate::upload_registry::accepted_losses())
             .await?;
         let small_copies = crate::small_copies::SmallCopies::open(Path::new(&config.uploads_dir));
         small_copies

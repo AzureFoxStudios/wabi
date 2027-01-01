@@ -185,10 +185,13 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
         .revoke_canonical("denied.bin", state.wdb.engine(), user)
         .await
         .unwrap();
-    // An antivirus takes this one. A backup of everything else is still one.
+    // An antivirus takes this one. A backup of everything else is still one, also when a start
+    // has noted it.
     for name in ["denied.bin", "lost.bin"] {
         std::fs::remove_file(uploads.join(name)).unwrap();
     }
+    state.upload_registry.reconcile_published_assets(&uploads, state.wdb.engine(), None).await.unwrap();
+    assert!(state.upload_registry.is_lost("lost.bin").await);
     std::fs::create_dir_all(data.join("unknown/empty")).unwrap();
     std::fs::write(
         data.join("unknown/new-component.json"),

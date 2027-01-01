@@ -33,6 +33,8 @@ export interface AdminServerHealth {
 	projectionHealthy: boolean;
 	/** Nothing is saved until there is room; it goes on by itself then. Older servers do not say it. */
 	diskFull?: boolean;
+	/** Uploaded files that are not on the server any more. Older servers do not say it. */
+	lostUploads?: number;
 	appliedCommitSeq: string;
 	committedSeq: string | null;
 	uptimeSeconds: number | null;
@@ -88,6 +90,7 @@ export function parseDashboardStats(value: unknown): DashboardStats {
 		if (!object(health) || !['ready', 'degraded'].includes(String(health.status)) ||
 			typeof health.writerRunning !== 'boolean' || typeof health.projectionHealthy !== 'boolean' ||
 			!['undefined', 'boolean'].includes(typeof health.diskFull) ||
+			!(health.lostUploads === undefined || count(health.lostUploads)) ||
 			typeof health.appliedCommitSeq !== 'string' || !/^\d+$/.test(health.appliedCommitSeq) ||
 			!(health.committedSeq === null || (typeof health.committedSeq === 'string' && /^\d+$/.test(health.committedSeq))) ||
 			!(health.uptimeSeconds === null || duration(health.uptimeSeconds)) ||

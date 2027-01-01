@@ -598,6 +598,11 @@ async fn list_whiteboard_fonts(
                     Some(v) => v,
                     None => continue,
                 };
+                // Nobody could load it.
+                let registry = &state.upload_registry;
+                if registry.is_revoked(&file_name_str).await || registry.is_lost(&file_name_str).await {
+                    continue;
+                }
                 let family = font_family_from_filename(&recovered);
                 let mime_type = std::path::Path::new(&recovered)
                     .extension()

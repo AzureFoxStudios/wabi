@@ -285,17 +285,19 @@ fn authority_command(
 }
 /// What somebody can set for the server by hand, each with the one word that counts. Nothing
 /// else of this app's own environment reaches it.
-const PASSED_ON: [(&str, &str); 3] = [
+const PASSED_ON: [(&str, fn(&str) -> bool); 4] = [
     // The field pilot is a deliberate local opt-in.
-    ("WABI_FIELD_PILOT", "1"),
-    // For a place whose data or key has lost a part, when there is no other copy of it. The
+    ("WABI_FIELD_PILOT", |word| word == "1"),
+    // For a place whose data, key or files have lost a part, when there is no other copy. The
     // server asks for them when it does not start (docs/deployment/BACKUP_AND_RECOVERY.md).
-    ("WABIDB_ACCEPT_MISSING_CHANGES", "yes"),
-    ("WABIDB_ACCEPT_LOST_ROOT_KEY", "yes"),
+    ("WABIDB_ACCEPT_MISSING_CHANGES", |word| word == "yes"),
+    ("WABIDB_ACCEPT_LOST_ROOT_KEY", |word| word == "yes"),
+    // How many files: the server says the number.
+    ("WABI_ACCEPT_LOST_UPLOADS", |word| word.parse::<u32>().is_ok()),
 ];
 fn pass_on(command: &mut Command, set: impl Fn(&str) -> Option<String>) {
-    for (name, word) in PASSED_ON {
-        if set(name).as_deref() == Some(word) {
+    for (name, fits) in PASSED_ON {
+        if let Some(word) = set(name).filter(|word| fits(word)) {
             command.env(name, word);
         }
     }
@@ -891,7 +893,8 @@ mod tests {
             command.get_envs().map(|(name, _)| name.to_os_string()).collect::<Vec<_>>()
         };
         assert_eq!(passed("yes"), ["WABIDB_ACCEPT_LOST_ROOT_KEY", "WABIDB_ACCEPT_MISSING_CHANGES"]);
-        assert_eq!(passed("1"), ["WABI_FIELD_PILOT"]);
+        assert_eq!(passed("1"), ["WABI_ACCEPT_LOST_UPLOADS", "WABI_FIELD_PILOT"]);
+        assert_eq!(passed("22"), ["WABI_ACCEPT_LOST_UPLOADS"]);
         assert!(passed("true").is_empty());
         let mut command = Command::new("wabi-server");
         pass_on(&mut command, |_| None);

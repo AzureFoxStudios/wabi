@@ -453,6 +453,34 @@ fn file_revalidation_detects_changed_bytes_even_with_original_size_and_mtime() {
     assert_ne!(file_digest(entry, None, &budget).unwrap(), original);
 }
 
+/// An uploaded file that cannot be read does not keep the rest from being saved. In its place
+/// there are as many zeros, which the fingerprint gives away. Anything else has to be read.
+#[cfg(unix)]
+#[test]
+fn an_upload_that_cannot_be_read_is_named_and_everything_else_is_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let (file, settings) = (fixture.uploads.join("test.bin"), fixture.data.join("settings.json"));
+    fs::write(fixture.uploads.join("other.bin"), b"fine").unwrap();
+    fs::write(&settings, b"{}").unwrap();
+    let close = |path: &Path| fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    close(&file);
+    if File::open(&file).is_ok() {
+        return; // root may read everything
+    }
+    let receipt = fixture.export("with-zeros.age", fixture.metadata()).unwrap();
+    assert_eq!(receipt.unreadable, ["uploads/test.bin"]);
+    assert!(!serde_json::to_string(&receipt).unwrap().contains("unreadable"), "older versions read receipts strictly");
+    let target = fixture.temp.path().join("back");
+    restore_inactive(&fixture.temp.path().join("with-zeros.age"), &fixture.identity_path, &target).unwrap();
+    assert_eq!(fs::read(target.join("uploads/test.bin")).unwrap(), vec![0; b"test-payload-archiveonly".len()]);
+    assert_eq!(fs::read(target.join("uploads/other.bin")).unwrap(), b"fine");
+
+    close(&settings);
+    let refused = format!("{:#}", fixture.export("without-settings.age", fixture.metadata()).unwrap_err());
+    assert!(refused.contains("data/settings.json cannot be read"), "{refused}");
+}
+
 #[test]
 fn inventory_limits_refuse_before_unbounded_queue_growth() {
     let fixture = Fixture::new();
@@ -728,6 +756,7 @@ impl Older {
             inventory_sha256: hex::encode(inventory.hash.finalize()),
             encrypted_archive_sha256: hex::encode(Sha256::digest(encrypted)),
             full_instance_ready: false,
+            unreadable: Vec::new(),
         };
         (archive, receipt)
     }

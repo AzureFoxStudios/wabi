@@ -2,6 +2,7 @@
 //! keeps one that nobody finishes.
 use axum::{body::{to_bytes, Body}, http::{Request, StatusCode}};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime};
 use tower::ServiceExt;
 use wabi_server::upload_limits::{clear_unfinished, KEPT_UNFINISHED, MAX_NAME_CHARS, MAX_OPEN_UPLOADS};
@@ -144,6 +145,23 @@ async fn an_unfinished_upload_is_kept_for_a_day() {
     again["uploadId"] = json!(id);
     let (status, fresh) = begin(&s, s.anna, again).await;
     assert_eq!((status, &fresh["uploadedBytes"]), (StatusCode::OK, &json!(0)));
+}
+
+/// A start could not put them in place. Then they can be the only copy.
+#[tokio::test]
+async fn the_bytes_of_a_lost_file_are_not_cleared() {
+    let s = Server::start().await;
+    let registry = &s.state.upload_registry;
+    registry.publish_bytes(&s.file("uploads"), s.state.wdb.engine(), "lost.png", "a.png", None, None, Some(s.anna as i64),
+        wabi_server::upload_registry::UploadKind::Avatar, b"abcd").await.unwrap();
+    let staged = s.file("uploads/.tmp").join(format!("registry-{}", hex::encode(Sha256::digest("lost.png"))));
+    std::fs::rename(s.file("uploads/lost.png"), &staged).unwrap();
+    std::fs::File::options().write(true).open(&staged).unwrap().set_modified(SystemTime::now() - Duration::from_secs(2 * 86_400)).unwrap();
+    registry.note_unreadable(&["lost.png"]).await.unwrap();
+    assert_eq!(clear_unfinished(&s.state, KEPT_UNFINISHED, false).await, 0);
+    assert!(staged.exists());
+    registry.revoke_canonical("lost.png", s.state.wdb.engine(), 1).await.unwrap();
+    assert_eq!(clear_unfinished(&s.state, KEPT_UNFINISHED, false).await, 1);
 }
 
 #[tokio::test]

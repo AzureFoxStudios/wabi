@@ -279,7 +279,7 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         state.small_copies.remove(&name).await?;
         match tokio::fs::remove_file(folder.join(&name)).await {
             Ok(()) => removed = true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => state.upload_registry.erase_when_back(&name).await?,
             Err(error) => return Err(error.into()),
         }
     }

@@ -3985,9 +3985,12 @@
     "channel_label": "Channel {id}",
     "no_channel": "No channel attached",
     "on_disk": "On disk",
-    "bytes_missing": "Bytes missing",
+    "bytes_missing": "Missing",
     "other_bytes": "Not the uploaded file",
-    "lost_note": "Files that are missing on this computer, or are not the ones that were uploaded: {count}. Nobody can open them. An antivirus or a clean-up may have taken them. Put them back into the uploads folder and restart the server.",
+    "unreadable": "Can’t be read",
+    "lost_note": "Files that are missing on the server, or are not the ones that were uploaded: {count}. Nobody can open them. An antivirus or a clean-up may have taken them.",
+    "lost_fix": "Put them back into {folder}, each under the long name in its second line, and refresh this page.",
+    "uploads_folder": "the uploads folder",
     "lost_show": "Show them",
     "lost_type": "Missing files",
     "not_on_disk": "Not on disk",
@@ -6470,7 +6473,9 @@
     "memory_note": "Memory is the server process’s resident memory, not the whole computer or container. CPU, disk capacity, external call relays and backups are not measured here.",
     "waiting": "Waiting for a fresh server health snapshot.",
     "no_measure": "This server has not supplied health measurements. A successful connection alone does not confirm database health.",
-    "disk_full_note": "The server's disk is full. Messages and changes are not saved until there is room; reading still works. Make room, and it goes on by itself, without a restart. Everything saved before is safe."
+    "disk_full_note": "The server's disk is full. Messages and changes are not saved until there is room; reading still works. Make room, and it goes on by itself, without a restart. Everything saved before is safe.",
+    "lost_uploads": "Uploaded files that are missing: {count}. If you just moved the server, keep the old folder until they are back.",
+    "open_storage": "Open Storage"
   },
   "lore_compare": {
     "label": "Artwork version comparison",

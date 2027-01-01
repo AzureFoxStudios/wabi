@@ -137,6 +137,8 @@ pub struct CheckpointStatus {
     pub full_instance_ready: bool,
     pub active_job_id: Option<String>,
     pub jobs: Vec<CheckpointJob>,
+    /// Uploaded files that are not there any more, so that no backup can have them.
+    pub lost_uploads: usize,
 }
 #[derive(Debug)]
 pub enum StartError {
@@ -293,6 +295,8 @@ impl CheckpointJobs {
             full_instance_ready: false,
             active_job_id: jobs.active.clone(),
             jobs: jobs.history.iter().cloned().collect(),
+            // The route says how many.
+            lost_uploads: 0,
         }
     }
 
@@ -474,6 +478,28 @@ fn failed(code: &'static str, reason: impl std::fmt::Display) -> &'static str {
     code
 }
 
+/// A backup has what was there. Whoever relies on it has to know what was not. `unreadable`:
+/// uploads that it could not read, which is how the server learns of them.
+async fn say_what_is_missing(state: &AppState, id: &str, unreadable: &[String]) {
+    let names: Vec<_> = unreadable.iter().filter_map(|path| path.rsplit('/').next()).collect();
+    let noted = state.instance_operations.run(state.upload_registry.note_unreadable(&names)).await;
+    if let Err(error) = noted {
+        tracing::warn!(%error, "the uploads that cannot be read were not noted");
+    }
+    let lost = state.upload_registry.all_lost().await;
+    if !lost.is_empty() {
+        let first = lost.iter().take(5).map(String::as_str).collect::<Vec<_>>().join(", ");
+        let more = if lost.len() > 5 { " and more" } else { "" };
+        let told = format!(
+            "the live backup {id} is without the bytes of {} uploaded file(s), which are missing or cannot be read: \
+             {first}{more}. Admin › Storage lists them",
+            lost.len(),
+        );
+        tracing::warn!("{told}");
+        eprintln!("Wabi: {told}");
+    }
+}
+
 async fn execute(
     manager: CheckpointJobs,
     state: Arc<AppState>,
@@ -562,6 +588,7 @@ async fn execute(
         .await
         .map_err(|error| failed("checkpoint_copy_failed", error))?
         .map_err(|error| failed("checkpoint_copy_failed", error))?;
+    say_what_is_missing(&state, &job.id, &receipt.unreadable).await;
     if let (Some(source), Some(directory)) = (source, manager.0.source_directory.clone()) {
         // The completed export is tied to the identity captured under both
         // guards. No caller can supply its own claims or signing bytes.
@@ -714,7 +741,11 @@ async fn status(
     if let Err(response) = crate::api::operator::operator_auth(&headers, peer) {
         return response;
     }
-    Json(state.checkpoint_jobs.status()).into_response()
+    let status = CheckpointStatus {
+        lost_uploads: state.upload_registry.all_lost().await.len(),
+        ..state.checkpoint_jobs.status()
+    };
+    Json(status).into_response()
 }
 async fn start(
     State(state): State<Arc<AppState>>,

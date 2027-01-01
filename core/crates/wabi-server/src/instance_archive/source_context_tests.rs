@@ -22,6 +22,7 @@ fn fixture() -> (SignedSourceContext, LiveArchiveReceipt) {
         inventory_sha256: "cd".repeat(32),
         encrypted_archive_sha256: hex::encode(Sha256::digest(b"abc")),
         full_instance_ready: false,
+        unreadable: Vec::new(),
     };
     let identity = FrozenSourceIdentity {
         community: community.clone(),

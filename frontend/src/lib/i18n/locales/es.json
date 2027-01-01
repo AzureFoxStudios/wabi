@@ -3985,9 +3985,12 @@
     "channel_label": "Canal {id}",
     "no_channel": "Sin canal asociado",
     "on_disk": "En disco",
-    "bytes_missing": "Bytes ausentes",
+    "bytes_missing": "Falta",
     "other_bytes": "No es el archivo subido",
-    "lost_note": "Archivos que faltan en este ordenador, o que no son los que se subieron: {count}. Nadie puede abrirlos. Puede que se los haya llevado un antivirus o una limpieza. Devuélvelos a la carpeta de subidas y reinicia el servidor.",
+    "unreadable": "No se puede leer",
+    "lost_note": "Archivos que faltan en el servidor, o que no son los que se subieron: {count}. Nadie puede abrirlos. Puede que se los haya llevado un antivirus o una limpieza.",
+    "lost_fix": "Devuélvelos a {folder}, cada uno con el nombre largo de su segunda línea, y actualiza esta página.",
+    "uploads_folder": "la carpeta de subidas",
     "lost_show": "Mostrarlos",
     "lost_type": "Archivos que faltan",
     "not_on_disk": "No está en disco",
@@ -6470,7 +6473,9 @@
     "memory_note": "La memoria es la memoria residente del proceso del servidor, no la de todo el equipo o contenedor. La CPU, la capacidad de disco, los relés de llamadas externas y las copias de seguridad no se miden aquí.",
     "waiting": "Esperando una instantánea nueva del estado del servidor.",
     "no_measure": "Este servidor no ha proporcionado mediciones de estado. Una conexión correcta por sí sola no confirma el estado de la base de datos.",
-    "disk_full_note": "El disco del servidor está lleno. Los mensajes y los cambios no se guardan hasta que haya espacio; todavía se puede leer. Libera espacio y seguirá solo, sin reiniciar. Todo lo guardado antes está a salvo."
+    "disk_full_note": "El disco del servidor está lleno. Los mensajes y los cambios no se guardan hasta que haya espacio; todavía se puede leer. Libera espacio y seguirá solo, sin reiniciar. Todo lo guardado antes está a salvo.",
+    "lost_uploads": "Archivos subidos que faltan: {count}. Si acabas de mover el servidor, conserva la carpeta vieja hasta que vuelvan.",
+    "open_storage": "Abrir Almacenamiento"
   },
   "lore_compare": {
     "label": "Comparación de versiones de la obra",

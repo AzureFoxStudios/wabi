@@ -217,6 +217,8 @@ async fn authority_rebuilds_stale_upload_metadata_only_from_matching_bytes() {
     let link = Request::get("/uploads/recover.bin").extension(from).body(Body::empty()).unwrap();
     let answer = build_app_router(Arc::new(state)).oneshot(link).await.unwrap();
     assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    // Nobody deleted it: whoever has a copy on their own device keeps it.
+    assert_eq!(answer.headers()[wabi_server::lost_uploads::HEADER], "lost");
 }
 
 #[tokio::test]

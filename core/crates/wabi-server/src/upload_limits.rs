@@ -108,7 +108,8 @@ pub async fn require_room(folder: &Path, coming: u64) -> io::Result<()> {
 /// server left in the staging folder. Nobody can go on with those: the list of open uploads is in
 /// memory.
 ///
-/// Only call it after `reconcile_published_assets`, which finishes what was already published.
+/// Only call it after `reconcile_published_assets`, which finishes what was already published, and
+/// notes as lost what it could not finish. That stays: it can be the only copy.
 /// `serving` is false once, at the start, when nobody writes there yet.
 pub async fn clear_unfinished(state: &AppState, after: Duration, serving: bool) -> usize {
     let mut cleared = 0;
@@ -132,7 +133,9 @@ pub async fn clear_unfinished(state: &AppState, after: Duration, serving: bool) 
         cleared += usize::from(remove(&session.temp_path).await);
     }
 
-    let mut staged = match tokio::fs::read_dir(PathBuf::from(&state.config.uploads_dir).join(".tmp")).await {
+    let folder = PathBuf::from(&state.config.uploads_dir).join(".tmp");
+    let of_lost_files = state.upload_registry.staged_of_lost(&folder).await;
+    let mut staged = match tokio::fs::read_dir(&folder).await {
         Ok(entries) => entries,
         Err(error) => {
             if error.kind() != io::ErrorKind::NotFound {
@@ -151,6 +154,9 @@ pub async fn clear_unfinished(state: &AppState, after: Duration, serving: bool) 
         let Ok(found) = tokio::fs::symlink_metadata(entry.path()).await else { continue };
         let old = found.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age >= after);
         if !found.is_file() || !old || state.upload_state.sessions.read().await.contains_key(name) {
+            continue;
+        }
+        if of_lost_files.contains(&entry.path()) {
             continue;
         }
         cleared += usize::from(remove(&entry.path()).await);

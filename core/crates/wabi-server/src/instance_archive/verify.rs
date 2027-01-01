@@ -153,13 +153,18 @@ struct WholeTree {
     digest: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegistryView {
     #[serde(deserialize_with = "unique_registry_files")]
     files: std::collections::BTreeMap<String, crate::upload_registry::UploadMeta>,
     #[serde(default)]
     revoked: std::collections::HashSet<String>,
+    /// What the server had noted about them. This check looks for itself.
+    #[serde(default, rename = "lost")]
+    _lost: std::collections::BTreeMap<String, crate::upload_registry::Lost>,
+    #[serde(default, rename = "erase_when_back")]
+    _erase_when_back: std::collections::BTreeSet<String>,
 }
 
 fn unique_registry_files<'de, D: serde::Deserializer<'de>>(
@@ -209,10 +214,7 @@ fn verify_uploads(
     let path = data.join("upload_registry.json");
     let registry: RegistryView = match fs::symlink_metadata(&path) {
         Ok(_) => serde_json::from_slice(&bounded_read(&path, 4 * 1024 * 1024)?)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => RegistryView {
-            files: Default::default(),
-            revoked: Default::default(),
-        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => RegistryView::default(),
         Err(error) => return Err(error.into()),
     };
     if registry.files.len() as u64 > limits.max_entries

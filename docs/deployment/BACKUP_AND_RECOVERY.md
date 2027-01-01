@@ -60,7 +60,7 @@ The database knows which key it belongs to. With another one Wabi does not start
 
 ### A setting for one start
 
-Two settings are for one start only, when the server itself asks for them and there is no other copy: `WABIDB_ACCEPT_LOST_ROOT_KEY=yes` (above) and `WABIDB_ACCEPT_MISSING_CHANGES=yes` ([the move into one database](#the-move-into-one-database)).
+Three settings are for one start only, when the server itself asks for them and there is no other copy: `WABIDB_ACCEPT_LOST_ROOT_KEY=yes` (above), `WABIDB_ACCEPT_MISSING_CHANGES=yes` ([the move into one database](#the-move-into-one-database)) and `WABI_ACCEPT_LOST_UPLOADS=<how many>` ([lost files](#upload-registry-and-revocations)).
 
 - **Docker:** a line in `.env`, then `docker compose up -d wabi-server`. Take the line out when the server has started.
 - **The program:** in front of the command, `WABIDB_ACCEPT_MISSING_CHANGES=yes ./wabi-server …`.
@@ -315,9 +315,15 @@ Include this sidecar in the **stopped** full data-directory backup. A WabiDB-onl
 
 ## Upload registry and revocations
 
-At a start the server looks for every uploaded file. **One that is missing, cannot be read or has other bytes than the uploaded ones does not stop it** (not in `main` yet, built 1 January 2027; before, the server refused to start). Nobody can open such a file, everything else works, the server prints its name at every start, and Admin › Storage lists it. An antivirus may have taken it, which happens to game mods and small programs, or somebody who made room on the disk. Put it back into the uploads folder and restart the server. A backup is made without it.
+At a start the server looks for every uploaded file. **One that is missing, cannot be read or has other bytes than the uploaded ones does not stop it** (not in `main` yet, built 1 January 2027; before, the server refused to start). Nobody can open such a file, and everything else works. The server prints the first few names at every start, Admin › Overview says how many there are, and Admin › Storage lists them and says why. An antivirus may have taken one, which happens to game mods and small programs, or somebody who made room on the disk.
 
-When more than 20 files **and** more than half of all are missing at once, the server does not start: then it is another folder, or half of a backup. It names the folder and changes nothing. If the files are gone for good, start once with `WABI_ACCEPT_LOST_UPLOADS=yes`.
+**To get one back,** put it into the uploads folder under its long name, the second line in Admin › Storage. It opens again by itself: the server looks once an hour, and whenever Admin › Storage is opened. If its message or its file was deleted in the meantime, it is erased as soon as it turns up again. A browser that has a copy of a photo keeps it, so some people still see it.
+
+**When most of them are missing at once, the server does not start:** more than 20 files and more than half of all, or all of them when there are more than two. Then it is another folder, or half of a backup. It names the folder, some of the files and their number, and changes nothing. If they are gone for good, start once with that number: `WABI_ACCEPT_LOST_UPLOADS=22`. If it is another number by then, it refuses again.
+
+**After a move to another computer, look at Admin › Overview before you delete the old folder.** A few files that were not copied do not stop the start.
+
+**Backups:** a live backup is made without the files that are missing. For one that is there and cannot be read it holds zeros, so the restored server lists that file as lost too. What a backup is without stands on the screen of the server and in its log.
 
 The server reads a file from end to end, and compares it with its fingerprint, only when the file is new to the registry or was written to since: the registry notes that moment for each file (`unchangedSince`). Without the notes every file is read once more, which takes a second for every gigabyte or two, and far longer on a hard disk. That is so at the first start with this version, and after a restore that gave the files another date. A file that went bad on the disk by itself, with the same size and date, is not noticed at a start; checking a restored backup with [`verify-inactive`](LIVE_CHECKPOINT_ARCHIVE.md) reads everything.
 
@@ -507,7 +513,7 @@ cd /srv/wabi-restored
 curl -f http://127.0.0.1:3000/livez && curl -f http://127.0.0.1:3000/readyz
 ```
 
-If you set `WABI_UPLOADS_DIR`, set it to the restored folder (here `/srv/wabi-restored/uploads`) before you start the server. Without its files nobody can open them, and when more than 20 and more than half of all are missing, the server does not start and names the folder it looked in (seen in the rehearsal of 23 December 2026, when this example still left the uploads out).
+If you set `WABI_UPLOADS_DIR`, set it to the restored folder (here `/srv/wabi-restored/uploads`) before you start the server. Without its files nobody can open them, and when most of them are missing, the server does not start and names the folder it looked in (seen in the rehearsal of 23 December 2026, when this example still left the uploads out).
 
 Then sign in and check representative content (step 10). `core/crates/wabi-server/tests/install_from_nothing_contract.rs` runs this sequence in CI: stop, `cp -a` of the data directory, `cp -a` into an empty directory, `rotate-signing-key` on the copy, start, check that an access token from before the copy is refused, sign in with a password, read the channel and DM messages back.
 

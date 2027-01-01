@@ -7,16 +7,18 @@
 	import { getAuthToken } from '$lib/authSession';
 	import { currentUser, serverMembers } from '$lib/socket';
 	import { storageListNote } from '$lib/storageListNote';
-	import { isDiskProblem, storageDiskLabelKey } from './storageFileState';
+	import { isDiskProblem, storageDiskLabelKey, type OnDisk } from './storageFileState';
 	import { canOfferUploadRevoke, removeWithPrivateChatConfirm } from '$lib/adminRankAffordances';
 
-	type StorageFile = { filename:string; originalName:string; channelId:string|null; uploaderId:number|null; kind:string; size:number; createdAt:string; revoked:boolean; onDisk:boolean; lost?:boolean };
+	type StorageFile = OnDisk & { filename:string; originalName:string; channelId:string|null; uploaderId:number|null; kind:string; size:number; createdAt:string };
 	type StorageSummary = { kind:string; count:number; bytes:number };
 	let files: StorageFile[] = $state([]);
 	let summary: StorageSummary[] = $state([]);
 	let totalBytes = $state(0);
 	let fileCount = $state(0);
 	let hiddenPrivateFiles = $state<unknown>(0);
+	/** Where the files are on the server. Only the owner is told. */
+	let folder = $state<string | null>(null);
 	let loading = $state(true);
 	let busy = $state<string | null>(null);
 	let error = $state('');
@@ -38,7 +40,7 @@
 	async function api(path:string, init:RequestInit={}){ const answer=await call(path,init); if(answer.status<200||answer.status>=300) throw failure(answer); return answer.body as any; }
 	// A file in a private chat the owner is not in is removed only after a confirm naming that chat.
 	const askPrivateChat = (name:string) => confirmAction({ title: $_('storage_center.private_chat_title'), body: $_('storage_center.confirm_private_chat', { values: { name } }), confirm: $_('ask.remove'), cancel: $_('common.cancel'), danger: true });
-	async function refresh(){ loading=true; error=''; try{const data=await api('/api/server-center/storage');files=data.files??[];summary=data.summary??[];totalBytes=data.totalBytes??0;fileCount=data.fileCount??0;hiddenPrivateFiles=data.hiddenPrivateFiles;}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_read');}finally{loading=false;} }
+	async function refresh(){ loading=true; error=''; try{const data=await api('/api/server-center/storage');files=data.files??[];summary=data.summary??[];totalBytes=data.totalBytes??0;fileCount=data.fileCount??0;hiddenPrivateFiles=data.hiddenPrivateFiles;folder=data.folder??null;}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_read');}finally{loading=false;} }
 	async function revoke(file:StorageFile){ busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call('/api/admin/uploads/revoke',{method:'POST',body:JSON.stringify(confirmId?{filename:file.filename,confirmConversationId:confirmId}:{filename:file.filename})}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,revoked:true}:item);}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_revoke');}finally{busy=null;} }
 	async function deleteBytes(file:StorageFile){ if(!isOwner) return; if(!(await confirmAction({ ...splitQuestion($_('storage_center.confirm_delete', { values: { name: file.originalName } })), confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true }))) return; busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call(`/api/server-center/storage/${encodeURIComponent(file.filename)}${confirmId?`?confirmConversationId=${encodeURIComponent(confirmId)}`:''}`,{method:'DELETE'}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,onDisk:false,revoked:true}:item);await refresh();}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_delete');}finally{busy=null;} }
 	onMount(()=>{void refresh();});
@@ -50,7 +52,7 @@
 	<div class="sc-panel meter"><div><span>{$_('storage_center.recorded')}</span><strong>{formatBytes(totalBytes)}</strong><small>{$_('storage_center.files_in_registry', { values: { count: fileCount.toLocaleString() } })}</small></div><p>{$_('storage_center.meter_note')}</p></div>
 	<div class="summary">{#each [...summary].sort((a,b)=>b.bytes-a.bytes) as row (row.kind)}<button class:active={kind===row.kind} onclick={()=>kind=kind===row.kind?'all':row.kind}><span>{row.kind}</span><strong>{formatBytes(row.bytes)}</strong><small>{$_('storage_center.files_count', { values: { count: row.count } })}</small></button>{/each}</div>
 	{#if error}<div class="sc-error" role="alert">{error}</div>{/if}
-	{#if lostFiles}<div class="lost" role="status"><p>{$_('storage_center.lost_note', { values: { count: lostFiles } })}</p>{#if kind !== LOST}<button type="button" class="w-btn w-btn--sm" onclick={() => (kind = LOST)}>{$_('storage_center.lost_show')}</button>{/if}</div>{/if}
+	{#if lostFiles}<div class="lost" role="status"><p>{$_('storage_center.lost_note', { values: { count: lostFiles } })} {$_('storage_center.lost_fix', { values: { folder: folder ?? $_('storage_center.uploads_folder') } })}</p>{#if kind !== LOST}<button type="button" class="w-btn w-btn--sm" onclick={() => (kind = LOST)}>{$_('storage_center.lost_show')}</button>{/if}</div>{/if}
 	<section class="sc-panel explorer">
 		<header><div><h3>{$_('storage_center.explorer_title')}</h3><p>{$_('storage_center.explorer_help')}</p></div><div class="filters"><input class="w-field" bind:value={query} aria-label={$_('storage_center.search_aria')} placeholder={$_('storage_center.search_placeholder')}/><select class="w-field" bind:value={kind} aria-label={$_('storage_center.type_aria')}><option value="all">{$_('storage_center.all_types')}</option>{#if lostFiles || kind === LOST}<option value={LOST}>{$_('storage_center.lost_type')}</option>{/if}{#each summary as row}<option value={row.kind}>{row.kind}</option>{/each}</select></div></header>
 		{#if !loading && !error && listNote.count > 0 && listNote.key !== 'hidden_only'}<p class="no-files" data-note="private-hidden">{$_('storage_center.private_hidden', { values: { count: listNote.count } })}</p>{/if}

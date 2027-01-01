@@ -75,16 +75,31 @@ impl UploadMeta {
     }
 }
 
+/// Why nobody gets a file that is not closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lost {
+    /// Nothing is there.
+    Missing,
+    /// Other bytes than the uploaded ones.
+    Changed,
+    /// The disk, or the system, does not give them out.
+    Unreadable,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct UploadRegistryData {
     files: HashMap<String, UploadMeta>,
     /// Revoked filenames. A revoked file returns 410 from serve paths.
     #[serde(default)]
     revoked: HashSet<String>,
-    /// What the last start did not find: the bytes are gone, cannot be read or are not
-    /// the ones that were uploaded. Nobody gets such a file.
+    /// What the server did not find when it last looked. Nobody gets such a file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    lost: BTreeMap<String, Lost>,
+    /// Closed files whose bytes were not there when they were to be erased. When they come
+    /// back, as with a disk that was away, they go.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    lost: BTreeSet<String>,
+    erase_when_back: BTreeSet<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -107,6 +122,8 @@ pub struct LegacyUploadBackfillReport {
 pub struct UploadRegistry {
     data_path: PathBuf,
     inner: Arc<RwLock<UploadRegistryData>>,
+    /// Held while somebody looks for the lost files ([`UploadRegistry::look_again`]).
+    looking: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl UploadRegistry {
@@ -169,6 +186,7 @@ impl UploadRegistry {
         Ok(Self {
             data_path,
             inner: Arc::new(RwLock::new(data)),
+            looking: Arc::default(),
         })
     }
 
@@ -389,7 +407,7 @@ impl UploadRegistry {
         }
         let mut guard = self.inner.write().await;
         guard.revoked.extend(filenames.iter().cloned());
-        guard.lost.retain(|name| !filenames.contains(name));
+        guard.lost.retain(|name, _| !filenames.contains(name));
         let mut unsaved = Vec::new();
         for name in filenames {
             if !revocation_is_saved(engine, name)? {
@@ -419,8 +437,8 @@ impl UploadRegistry {
     }
 
     /// Erase the bytes of a file that is closed for good. `Ok(false)`: nothing was
-    /// there. `before` runs when there is something to erase, and an error of it
-    /// keeps the bytes.
+    /// there, and should they come back, they are erased then. `before` runs when
+    /// there is something to erase, and an error of it keeps the bytes.
     ///
     /// Only the closing saved in the database counts, not the one in memory: a
     /// start that finds a file neither closed nor on the disk calls it lost.
@@ -445,7 +463,10 @@ impl UploadRegistry {
         match tokio::fs::symlink_metadata(&path).await {
             Ok(found) if found.is_file() => {}
             Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "the upload is not a regular file")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.erase_when_back(filename).await?;
+                return Ok(false);
+            }
             Err(error) => return Err(error),
         }
         before()?;
@@ -456,6 +477,16 @@ impl UploadRegistry {
         }
         sync_upload_directory(uploads_dir).await?;
         Ok(true)
+    }
+
+    /// The bytes of this closed file should go, and are not there. With a disk that was away,
+    /// or from a backup, they can come back.
+    pub async fn erase_when_back(&self, filename: &str) -> io::Result<()> {
+        let mut guard = self.inner.write().await;
+        if guard.erase_when_back.insert(filename.to_owned()) {
+            self.persist_locked(&guard).await?;
+        }
+        Ok(())
     }
 
     /// On Authority startup, import older JSON-only denials once and merge
@@ -510,13 +541,14 @@ impl UploadRegistry {
     /// gets it, and everything else goes on. A file is read when it is new here, or was
     /// written to since the last time.
     ///
-    /// Refused when most of the files are lost at once: then this is another folder, or
-    /// half of a backup. `accept_lost` lets such a start go on.
+    /// Refused when most of those that were there the last time are lost at once: then this is
+    /// another folder, half of a backup, or a disk that is away. `accepted`: somebody said
+    /// that exactly so many are gone for good.
     pub async fn reconcile_published_assets(
         &self,
         uploads_dir: &Path,
         engine: &WabiDbEngine,
-        accept_lost: bool,
+        accepted: Option<usize>,
     ) -> io::Result<usize> {
         let mut records = Vec::new();
         let mut invalid = false;
@@ -546,15 +578,17 @@ impl UploadRegistry {
                 write_registry_atomically(&data_path, &bytes)
             };
             let Checked { restored, read, open, lost } = check_published(&mut registry, records, &uploads_dir, save)?;
-            let news = lost.keys().filter(|name| !registry.lost.contains(*name)).count();
-            if !accept_lost && news > MAY_BE_LOST && news * 2 > open {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, most_are_lost(news, open, &uploads_dir)));
+            let (known, new): (Vec<_>, Vec<_>) = lost.iter().partition(|(name, _)| registry.lost.contains_key(*name));
+            if too_many_are_lost(new.len(), open - known.len()) && accepted != Some(new.len()) {
+                let told = most_are_lost(&new, open - known.len(), &uploads_dir);
+                return Err(io::Error::new(io::ErrorKind::InvalidData, told));
             }
-            if let Some(told) = lost_files(&lost, &uploads_dir) {
+            if !lost.is_empty() {
+                let told = lost_files(&lost.iter().collect::<Vec<_>>(), &uploads_dir);
                 tracing::error!("{told}");
                 eprintln!("Wabi: {told}");
             }
-            let lost: BTreeSet<_> = lost.into_keys().collect();
+            let lost: BTreeMap<_, _> = lost.into_iter().map(|(name, absent)| (name, absent.why)).collect();
             if restored + read > 0 || lost != registry.lost {
                 registry.lost = lost;
                 save(&registry)?;
@@ -711,10 +745,113 @@ impl UploadRegistry {
         guard.revoked.contains(filename)
     }
 
-    /// The last start did not find what was uploaded under this name. There may be other
-    /// bytes, and nobody gets those.
+    /// What was uploaded under this name was not there when the server last looked. There may
+    /// be other bytes, and nobody gets those.
     pub async fn is_lost(&self, filename: &str) -> bool {
-        self.inner.read().await.lost.contains(filename)
+        self.why_lost(filename).await.is_some()
+    }
+
+    pub async fn why_lost(&self, filename: &str) -> Option<Lost> {
+        self.inner.read().await.lost.get(filename).copied()
+    }
+
+    /// The names of all lost files.
+    pub async fn all_lost(&self) -> Vec<String> {
+        self.inner.read().await.lost.keys().cloned().collect()
+    }
+
+    /// A live backup could not read these. Nobody gets them, until a look finds them whole.
+    pub async fn note_unreadable(&self, filenames: &[&str]) -> io::Result<()> {
+        let mut guard = self.inner.write().await;
+        let UploadRegistryData { files, revoked, lost, .. } = &mut *guard;
+        let mut noted = false;
+        for name in filenames {
+            let Some(meta) = files.get_mut(*name).filter(|_| !revoked.contains(*name) && !lost.contains_key(*name)) else { continue };
+            meta.unchanged_since = None;
+            lost.insert((*name).to_owned(), Lost::Unreadable);
+            noted = true;
+        }
+        if noted { self.persist_locked(&guard).await } else { Ok(()) }
+    }
+
+    /// Look once more for what was not there. This only reads, which can take a while, and
+    /// [`note_seen`](Self::note_seen) changes what has to be changed. `None`: nothing is missing.
+    pub async fn look_again(&self, uploads_dir: &Path, engine: &WabiDbEngine) -> io::Result<Option<Seen>> {
+        let one_at_a_time = Arc::clone(&self.looking).lock_owned().await;
+        let (lost, closed) = {
+            let guard = self.inner.read().await;
+            (guard.lost.keys().cloned().collect::<Vec<_>>(), guard.erase_when_back.clone())
+        };
+        if lost.is_empty() && closed.is_empty() {
+            return Ok(None);
+        }
+        let mut records = Vec::with_capacity(lost.len());
+        for name in lost {
+            let stored = engine.projection_state().get(asset_projection::INDEX, name.as_bytes()).map_err(io::Error::other)?;
+            if let Some(stored) = stored {
+                records.push(asset_projection::decode(&stored).map_err(io::Error::other)?);
+            }
+        }
+        let folder = uploads_dir.to_path_buf();
+        let look = move || {
+            let files = records.into_iter().map(|record| {
+                let found = find_bytes(&folder, &record, None);
+                (record.filename, found)
+            });
+            let files = files.collect();
+            let closed = closed.into_iter().filter(|name| std::fs::symlink_metadata(folder.join(name)).is_ok()).collect();
+            Seen { files, closed, _one_at_a_time: one_at_a_time }
+        };
+        tokio::task::spawn_blocking(look).await.map(Some).map_err(io::Error::other)
+    }
+
+    /// A file that was put back opens again, and one that was to be erased goes now.
+    pub async fn note_seen(&self, seen: Seen, uploads_dir: &Path, engine: &WabiDbEngine) -> io::Result<()> {
+        let mut erased = Vec::new();
+        for name in &seen.closed {
+            // An error, as of a file that is held open: the next look finds it again.
+            match self.erase_revoked_bytes(uploads_dir, engine, name, || Ok(())).await {
+                Ok(_) => erased.push(name),
+                Err(error) => tracing::warn!(%error, file = %name, "a closed file is back and could not be erased yet"),
+            }
+        }
+        let mut guard = self.inner.write().await;
+        let mut changed = !erased.is_empty();
+        guard.erase_when_back.retain(|name| !erased.contains(&name));
+        let mut back = 0;
+        for (name, found) in seen.files {
+            // Somebody may have closed it in the meantime.
+            let Some(known) = guard.lost.get(&name).copied() else { continue };
+            match found {
+                Ok(found) => {
+                    guard.lost.remove(&name);
+                    if let Some(meta) = guard.files.get_mut(&name) {
+                        meta.unchanged_since = found.written;
+                    }
+                    back += 1;
+                }
+                Err(absent) if absent.why != known => drop(guard.lost.insert(name, absent.why)),
+                Err(_) => continue,
+            }
+            changed = true;
+        }
+        if back > 0 {
+            tracing::info!("{back} uploaded file(s) are back; {} are still missing", guard.lost.len());
+        }
+        if !erased.is_empty() {
+            tracing::info!("{} deleted file(s) came back and were erased", erased.len());
+        }
+        if changed { self.persist_locked(&guard).await } else { Ok(()) }
+    }
+
+    /// Where the bytes of the lost files may still wait for the end of their upload. A start
+    /// takes them from there, and may not have been able to.
+    pub async fn staged_of_lost(&self, staging_dir: &Path) -> HashSet<PathBuf> {
+        let lost = self.all_lost().await;
+        lost.iter()
+            .flat_map(|name| [Some(registry_staging_path(staging_dir, name)), resumable_staging_path(staging_dir, name)])
+            .flatten()
+            .collect()
     }
 
     /// Commit the expected bytes while the file is still private. A receiver
@@ -855,14 +992,21 @@ fn resumable_staging_path(staging_dir: &Path, filename: &str) -> Option<PathBuf>
 const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 
 /// So many files may be lost at once, and the server starts without them. When it is more,
-/// and more than half of all, somebody has to say that this is meant.
+/// and more than half of those that were there, somebody has to say that this is meant.
 const MAY_BE_LOST: usize = 20;
 
-/// Set to `yes` for one start by an operator whose uploads are gone for good.
+/// `new`: how many are lost now and were there the last time. `there`: how many that was.
+/// Losing all of them says the same on a small server; one or two files say nothing.
+fn too_many_are_lost(new: usize, there: usize) -> bool {
+    (new > MAY_BE_LOST && new * 2 > there) || (new > 2 && new == there)
+}
+
+/// For one start, by an operator whose uploads are gone for good: how many that are. The
+/// refused start names the number, so a setting that is forgotten lets nothing else pass.
 pub const ACCEPT_LOST_UPLOADS: &str = "WABI_ACCEPT_LOST_UPLOADS";
 
-pub fn accepts_lost_uploads() -> bool {
-    std::env::var(ACCEPT_LOST_UPLOADS).is_ok_and(|value| value.trim() == "yes")
+pub fn accepted_losses() -> Option<usize> {
+    std::env::var(ACCEPT_LOST_UPLOADS).ok()?.trim().parse().ok()
 }
 
 /// What a start found out about the published files.
@@ -874,7 +1018,7 @@ struct Checked {
     /// Files that anybody may still open.
     open: usize,
     /// Those of them whose bytes are not there, and why.
-    lost: BTreeMap<String, String>,
+    lost: BTreeMap<String, Absent>,
 }
 
 /// Compares every published file with its record.
@@ -918,12 +1062,16 @@ fn check_published(
         let mut unchanged_since = existing.and_then(|existing| existing.unchanged_since);
         if !registry.revoked.contains(&record.filename) {
             checked.open += 1;
-            match find_bytes(uploads_dir, &record, unchanged_since) {
+            match find_or_recover(uploads_dir, &record, unchanged_since) {
                 Ok(found) => {
                     unchanged_since = found.written;
                     checked.read += usize::from(found.was_read);
                 }
-                Err(error) => drop(checked.lost.insert(record.filename.clone(), error.to_string())),
+                Err(absent) => {
+                    checked.lost.insert(record.filename.clone(), absent);
+                    // Whoever brings it back may bring its old date along, with other bytes.
+                    unchanged_since = None;
+                }
             }
         }
         match registry.files.get_mut(&record.filename) {
@@ -947,66 +1095,117 @@ fn check_published(
     Ok(checked)
 }
 
+/// What a look for the lost files found ([`UploadRegistry::look_again`]).
+pub struct Seen {
+    files: Vec<(String, Result<Found, Absent>)>,
+    /// Those that were to be erased, and are there again.
+    closed: Vec<String>,
+    _one_at_a_time: tokio::sync::OwnedMutexGuard<()>,
+}
+
 struct Found {
     /// When they were last written to.
     written: Option<DateTime<Utc>>,
     was_read: bool,
 }
 
-/// The published bytes of a file. An error says why nobody can have them. `unchanged_since`:
-/// what the registry noted when it knew them to be right.
+/// The published bytes are not there.
+struct Absent {
+    why: Lost,
+    /// In the words of the system.
+    said: String,
+}
+
+impl From<io::Error> for Absent {
+    fn from(error: io::Error) -> Self {
+        let why = if error.kind() == io::ErrorKind::NotFound { Lost::Missing } else { Lost::Unreadable };
+        Self { why, said: error.to_string() }
+    }
+}
+
+impl std::fmt::Display for Absent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.why {
+            Lost::Missing => f.write_str("missing"),
+            Lost::Changed => f.write_str("other bytes than the uploaded ones"),
+            Lost::Unreadable => write!(f, "cannot be read: {}", self.said),
+        }
+    }
+}
+
+/// The published bytes of a file. `unchanged_since`: what the registry noted when it knew
+/// them to be right.
 fn find_bytes(
     uploads_dir: &Path,
     record: &asset_projection::UploadAssetRecord,
     unchanged_since: Option<DateTime<Utc>>,
-) -> io::Result<Found> {
-    let other = || Err(io::Error::new(io::ErrorKind::InvalidData, "other bytes than the uploaded ones"));
+) -> Result<Found, Absent> {
+    let changed = || Err(Absent { why: Lost::Changed, said: String::new() });
     let path = uploads_dir.join(&record.filename);
     // Asked before the bytes are read: whoever writes to the file after this is noticed at
     // the next start.
-    let metadata = match std::fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            recover_staged_upload(uploads_dir, record)?;
-            std::fs::symlink_metadata(&path)?
-        }
-        found => found?,
-    };
+    let metadata = std::fs::symlink_metadata(&path)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() != record.size {
-        return other();
+        return changed();
     }
     let written = written_at(&metadata);
     let was_read = written.is_none() || written != unchanged_since;
     if was_read && sha256_of(&path)? != record.sha256 {
-        return other();
+        return changed();
     }
     Ok(Found { written, was_read })
 }
 
-/// What the operator reads about the lost files. `None`: there are none.
-fn lost_files(lost: &BTreeMap<String, String>, uploads_dir: &Path) -> Option<String> {
-    const NAMED: usize = 5;
-    if lost.is_empty() {
-        return None;
+/// The same for a start, when nobody writes yet: a server that was stopped may have left the
+/// bytes where they arrive.
+fn find_or_recover(
+    uploads_dir: &Path,
+    record: &asset_projection::UploadAssetRecord,
+    unchanged_since: Option<DateTime<Utc>>,
+) -> Result<Found, Absent> {
+    match find_bytes(uploads_dir, record, unchanged_since) {
+        Err(Absent { why: Lost::Missing, .. }) if recover_staged_upload(uploads_dir, record)? => {
+            find_bytes(uploads_dir, record, None)
+        }
+        found => found,
     }
-    let mut names: Vec<_> = lost.iter().take(NAMED).map(|(name, why)| format!("{name} ({why})")).collect();
+}
+
+/// The first few names, each with its reason.
+fn named(lost: &[(&String, &Absent)]) -> String {
+    const NAMED: usize = 5;
+    let mut names: Vec<_> = lost.iter().take(NAMED).map(|(name, absent)| format!("{name} ({absent})")).collect();
     if lost.len() > NAMED {
         names.push(format!("and {} more", lost.len() - NAMED));
     }
-    Some(format!(
-        "uploaded files that are not there: {}. Nobody gets them, and everything else works. An antivirus or a \
-         clean-up may have taken them out of {}. Admin › Storage lists them. Put them back and restart the server",
-        names.join(", "),
-        uploads_dir.display(),
-    ))
+    names.join(", ")
 }
 
-fn most_are_lost(lost: usize, open: usize, uploads_dir: &Path) -> String {
+/// What the operator reads about the lost files.
+fn lost_files(lost: &[(&String, &Absent)], uploads_dir: &Path) -> String {
     format!(
-        "{lost} of {open} uploaded files are not in {folder}, or are not the ones that were uploaded. This looks like \
-         another folder or half of a backup, so the server does not start; nothing was changed. Put the files back \
-         there, or name the right folder in WABI_UPLOADS_DIR. If they are gone for good, start once with \
-         {ACCEPT_LOST_UPLOADS}=yes",
+        "uploaded files that are not there: {}. Nobody gets them, and everything else works. An antivirus or a \
+         clean-up may have taken them out of {}. Admin › Storage lists them. Put them back under the same name: they \
+         open again within the hour, or when somebody looks at that page",
+        named(lost),
+        uploads_dir.display(),
+    )
+}
+
+fn most_are_lost(new: &[(&String, &Absent)], there: usize, uploads_dir: &Path) -> String {
+    let unreadable = new.iter().filter(|(_, absent)| absent.why == Lost::Unreadable).count();
+    let looks_like = if unreadable * 2 > new.len() {
+        "The server may not read them, or the disk has errors"
+    } else {
+        "This looks like another folder, half of a backup or a disk that is not there"
+    };
+    format!(
+        "{lost} of {there} uploaded files are not in {folder}, or are not the ones that were uploaded: {names}. \
+         {looks_like}, so the server does not start; nothing was changed. Put the files back there, or name the right \
+         folder in WABI_UPLOADS_DIR. If they are gone for good, start once with {ACCEPT_LOST_UPLOADS}={lost}",
+        lost = new.len(),
         folder = uploads_dir.display(),
+        names = named(new),
     )
 }
 
@@ -1016,21 +1215,17 @@ fn written_at(metadata: &std::fs::Metadata) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(i64::try_from(since_1970.as_secs()).ok()?, since_1970.subsec_nanos())
 }
 
+/// Put the bytes of a published file in place that are still where they arrived. `false`:
+/// the right ones are not there.
 fn recover_staged_upload(
     uploads_dir: &Path,
     record: &asset_projection::UploadAssetRecord,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let staging_dir = uploads_dir.join(".tmp");
-    let staging_meta = std::fs::symlink_metadata(&staging_dir).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "published upload bytes are missing",
-            )
-        } else {
-            error
-        }
-    })?;
+    let staging_meta = match std::fs::symlink_metadata(&staging_dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        found => found?,
+    };
     if !staging_meta.is_dir() || staging_meta.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -1052,10 +1247,7 @@ fn recover_staged_upload(
             || metadata.len() != record.size
             || sha256_of(&candidate)? != record.sha256
         {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "staged upload bytes differ from their publication record",
-            ));
+            return Ok(false);
         }
         // Read-only handles cannot be flushed on Windows (Access is denied);
         // the staged bytes were synced when written, as sync_directory is also
@@ -1066,12 +1258,9 @@ fn recover_staged_upload(
         std::fs::rename(&candidate, uploads_dir.join(&record.filename))?;
         sync_directory(uploads_dir)?;
         sync_directory(&staging_dir)?;
-        return Ok(());
+        return Ok(true);
     }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "published upload bytes are missing",
-    ))
+    Ok(false)
 }
 
 pub async fn sha256_file(path: &Path) -> io::Result<String> {
@@ -1486,7 +1675,7 @@ mod tests {
         let stale = UploadRegistry::new_persistent(&data).unwrap();
         assert_eq!(
             stale
-                .reconcile_published_assets(&uploads, &engine, false)
+                .reconcile_published_assets(&uploads, &engine, None)
                 .await
                 .unwrap(),
             1
@@ -1503,20 +1692,21 @@ mod tests {
         for spoil in [|file: &Path| std::fs::write(file, b"wrong").unwrap(), |file: &Path| std::fs::remove_file(file).unwrap()] {
             spoil(&file);
             let stale = UploadRegistry::new_persistent(&data).unwrap();
-            stale.reconcile_published_assets(&uploads, &engine, false).await.unwrap();
+            stale.reconcile_published_assets(&uploads, &engine, None).await.unwrap();
             assert_eq!(stale.get("restored.bin").await.unwrap().uploader_id, Some(7));
             assert!(stale.is_lost("restored.bin").await && !stale.is_revoked("restored.bin").await);
-            assert!(UploadRegistry::new_persistent(&data).unwrap().is_lost("restored.bin").await);
+            let why = if file.exists() { Lost::Changed } else { Lost::Missing };
+            assert_eq!(UploadRegistry::new_persistent(&data).unwrap().why_lost("restored.bin").await, Some(why));
         }
         std::fs::write(&file, b"right").unwrap();
         let whole = UploadRegistry::new_persistent(&data).unwrap();
-        whole.reconcile_published_assets(&uploads, &engine, false).await.unwrap();
+        whole.reconcile_published_assets(&uploads, &engine, None).await.unwrap();
         assert!(!whole.is_lost("restored.bin").await);
         assert!(!std::fs::read_to_string(&registry_path).unwrap().contains("lost"));
     }
 
-    /// Then it is another folder, or half of a backup. Somebody who lost them for good says
-    /// so once.
+    /// Then it is another folder, half of a backup or a disk that is away. Somebody who lost them
+    /// for good says so once, and how many that are.
     #[tokio::test]
     async fn a_start_without_most_of_the_files_is_refused_until_somebody_says_it_is_meant() {
         let temp = tempfile::tempdir().unwrap();
@@ -1535,21 +1725,86 @@ mod tests {
         let (half, one_more) = names.split_at(MAY_BE_LOST + 1);
         half.iter().for_each(|name| std::fs::remove_file(uploads.join(name)).unwrap());
         let before = std::fs::read(data.join("upload_registry.json")).unwrap();
-        assert!(start(false).await.unwrap().is_lost(&half[0]).await, "half of them is not most of them");
+        assert!(start(None).await.unwrap().is_lost(&half[0]).await, "half of them is not most of them");
         std::fs::write(data.join("upload_registry.json"), &before).unwrap();
         std::fs::remove_file(uploads.join(&one_more[0])).unwrap();
 
-        let told = start(false).await.unwrap_err().to_string();
-        for part in [&*uploads.to_string_lossy(), "22 of 42", "WABI_UPLOADS_DIR", "WABI_ACCEPT_LOST_UPLOADS=yes"] {
+        let told = start(None).await.unwrap_err().to_string();
+        let named = format!("{} (missing)", half[0]);
+        for part in [&*uploads.to_string_lossy(), "22 of 42", &named, "17 more", "WABI_UPLOADS_DIR", "WABI_ACCEPT_LOST_UPLOADS=22"] {
             assert!(told.contains(part), "{part}: {told}");
         }
         assert_eq!(std::fs::read(data.join("upload_registry.json")).unwrap(), before);
-        assert!(start(true).await.unwrap().is_lost(&one_more[0]).await);
-        let after = start(false).await.unwrap();
+        assert!(start(Some(21)).await.is_err(), "another number was said for another loss");
+        assert!(start(Some(22)).await.unwrap().is_lost(&one_more[0]).await);
+        let after = start(None).await.unwrap();
         assert!(after.is_lost(&one_more[0]).await && !after.is_lost(&one_more[1]).await, "said once");
         // Whoever deletes one that is lost is done with it.
         after.revoke_canonical(&half[0], &engine, 1).await.unwrap();
         assert!(!after.is_lost(&half[0]).await && after.is_revoked(&half[0]).await);
+
+        // It counts what was there the last time. Half of them, and then the other half, is not
+        // less than all.
+        one_more.iter().for_each(|name| drop(std::fs::remove_file(uploads.join(name))));
+        let told = start(None).await.unwrap_err().to_string();
+        assert!(told.contains("20 of 20"), "{told}");
+    }
+
+    /// Nobody loses exactly all files of a small server. The disk is not there yet.
+    #[test]
+    fn how_many_files_may_be_lost_at_once() {
+        for (new, there, refused) in [
+            (0, 0, false), (1, 1, false), (2, 2, false), (3, 3, true), (2, 3, false), (19, 20, false), (20, 20, true),
+            (20, 21, false), (21, 42, false), (22, 42, true), (499, 1000, false), (499, 501, true),
+        ] {
+            assert_eq!(too_many_are_lost(new, there), refused, "{new} of {there}");
+        }
+    }
+
+    /// The server does not have to be started again for it, and somebody can have deleted it
+    /// while it was away.
+    #[tokio::test]
+    async fn a_file_that_is_put_back_opens_again_or_goes() {
+        let temp = tempfile::tempdir().unwrap();
+        let (data, uploads) = (temp.path().join("data"), temp.path().join("uploads"));
+        let engine = test_engine(&data.join("wabidb")).await;
+        let registry = UploadRegistry::new_persistent(&data).unwrap();
+        for name in ["a.bin", "b.bin", "c.bin", "d.bin"] {
+            registry.publish_bytes(&uploads, &engine, name, name, None, None, Some(7), UploadKind::Avatar, b"right").await.unwrap();
+        }
+        let look = || async {
+            let seen = registry.look_again(&uploads, &engine).await.unwrap();
+            if let Some(seen) = seen { registry.note_seen(seen, &uploads, &engine).await.unwrap() }
+        };
+        for name in ["a.bin", "b.bin", "c.bin"] { std::fs::rename(uploads.join(name), temp.path().join(name)).unwrap() }
+        // `d.bin` is there all the time, so this is not all of them.
+        registry.reconcile_published_assets(&uploads, &engine, None).await.unwrap();
+        look().await;
+        assert_eq!(registry.all_lost().await, ["a.bin", "b.bin", "c.bin"]);
+
+        let put_back = |name: &str| std::fs::rename(temp.path().join(name), uploads.join(name)).unwrap();
+        put_back("a.bin");
+        std::fs::write(uploads.join("b.bin"), b"wrong").unwrap();
+        registry.revoke_canonical("c.bin", &engine, 1).await.unwrap();
+        let erase = || registry.erase_revoked_bytes(&uploads, &engine, "c.bin", || Ok(()));
+        assert!(!erase().await.unwrap(), "nothing is there");
+        look().await;
+        assert!(!registry.is_lost("a.bin").await && registry.why_lost("b.bin").await == Some(Lost::Changed));
+        // Deleted while it was away: it is gone when it comes back, also after a restart.
+        put_back("c.bin");
+        let registry = UploadRegistry::new_persistent(&data).unwrap();
+        let seen = registry.look_again(&uploads, &engine).await.unwrap().unwrap();
+        registry.note_seen(seen, &uploads, &engine).await.unwrap();
+        assert!(!uploads.join("c.bin").exists() && uploads.join("a.bin").exists());
+        assert!(!std::fs::read_to_string(data.join("upload_registry.json")).unwrap().contains("erase_when_back"));
+
+        // A live backup found one that cannot be read. It is fine when somebody looks.
+        registry.note_unreadable(&["a.bin", "c.bin", "nobody.bin"]).await.unwrap();
+        assert_eq!(registry.all_lost().await, ["a.bin", "b.bin"]);
+        put_back("b.bin");
+        let seen = registry.look_again(&uploads, &engine).await.unwrap().unwrap();
+        registry.note_seen(seen, &uploads, &engine).await.unwrap();
+        assert!(registry.look_again(&uploads, &engine).await.unwrap().is_none(), "nothing is missing any more");
     }
 
     /// A server with a terabyte of films starts as fast as one with a picture.
@@ -1560,7 +1815,7 @@ mod tests {
         let engine = test_engine(&data.join("wabidb")).await;
         let start = || async {
             let registry = UploadRegistry::new_persistent(&data).unwrap();
-            let restored = registry.reconcile_published_assets(&uploads, &engine, false).await.unwrap();
+            let restored = registry.reconcile_published_assets(&uploads, &engine, None).await.unwrap();
             (restored, registry.is_lost("one.bin").await)
         };
         let register = data.join("upload_registry.json");
@@ -1593,6 +1848,11 @@ mod tests {
         }
         write(b"longer", written);
         assert_eq!(start().await, (0, true));
+        // And one that was gone and comes back with its old date, as an undelete brings it.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(start().await, (0, true));
+        write(b"wrong", written);
+        assert_eq!(start().await, (0, true));
         // The right bytes again, as from a backup: read once.
         write(b"right", written + std::time::Duration::from_secs(9));
         assert_eq!(start().await, (0, false));
@@ -1616,7 +1876,7 @@ mod tests {
         // A start that ends in the middle has not read for nothing.
         old["files"]["two.bin"]["size"] = 9.into();
         std::fs::write(&register, old.to_string()).unwrap();
-        assert!(UploadRegistry::new_persistent(&data).unwrap().reconcile_published_assets(&uploads, &engine, false).await.is_err());
+        assert!(UploadRegistry::new_persistent(&data).unwrap().reconcile_published_assets(&uploads, &engine, None).await.is_err());
         assert_eq!(noted(), 1);
     }
 
