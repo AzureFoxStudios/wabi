@@ -237,7 +237,7 @@ impl SeenFiles {
             }
         });
         if self.is_there(name) && !self.was_read(name) {
-            tell(&format!("{} is there, and Wabi does not read it any more: this is in the database since the update, without what this file says. If the file was lost and is back now, stop the server and put back the whole data folder from before the update, with this file in it. If not, delete it", self.path(name).display()));
+            tell(&format!("{} is there, and Wabi does not read it any more: since the update this is in the database, and nothing of this file is. If it was lost and is back now, stop the server and put back the whole data folder from before the update, with this file in it. If not, delete it", self.path(name).display()));
         }
     }
 
