@@ -409,6 +409,17 @@ A new whiteboard tool draws how something flows: sources, stores, steps, exits a
 - An older app keeps the parts of a map but does not draw them, and somebody using it can still select or erase what they cannot see. Accepted by the owner on 2026-12-28: update the app; undo brings erased parts back.
 - Tested with unit tests, one server contract test and a two-person browser check (`frontend/scripts/flow-map-browser-smoke.mjs`), which also covers a phone-sized screen, reduced motion, the keyboard and a view-only person. Not tried on a real phone or in the desktop app.
 
+## Flow maps in any channel — in `main`, not tried on a real phone
+
+A flow map can also be written as text: a code block with the language `flow`. It plays in channels, announcements, direct messages, groups, forum posts, wiki pages, the Reader, notes, Lore documents and the journal. It is ordinary text on the server, so nothing about storage, encryption, search or permissions changed, and an older app or the terminal shows the lines.
+
+- One run is worked out first and every view plays it: the map, big numbers, a day, one visit step by step, a chart, and kinds of players next to each other. Readers can turn the numbers and leave parts out, only for themselves.
+- **Flow map** in the insert menus opens an editor with the map beside the text. **Change a copy** on any map opens the same. **Send to a channel** on the whiteboard turns the board's map into the text form; into a wiki it makes a page, or puts it in the place of the map with the same name after asking.
+- The player is fetched when a map comes near the screen. Until then a sketch made from the text stands there.
+- AI connections have one more tool, `flow_map_guide`, which only tells how to write one.
+- The board still has its own look and only its five kinds of parts. A text map cannot be put back on a board. The Documents workspace shows no maps.
+- Tested with unit tests (both engines give the same rounds) and two browser checks, `flow-cards-browser-smoke.mjs` and `flow-make-browser-smoke.mjs`, with a phone-sized screen, light and dark, and reduced motion. Not tried on a real phone, in Safari or in the desktop app.
+
 ## Friends and direct message repair — live, not checked on a real phone
 
 Friend requests and accepted friendships on one server, plus repairs of private

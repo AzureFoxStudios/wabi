@@ -11,6 +11,7 @@
 	import { buildStarter, FLOW_STARTERS, type FlowStarter } from '$lib/whiteboard/flowParts';
 	import { freeRoom, showFlow } from '$lib/whiteboard/flowFit';
 	import { flowNameWanted, flowRole, joinFlowNodes, placeFlowNode } from '$lib/whiteboard/flowTool';
+	import { sendFromBoard } from '$lib/flow/make';
 	import Icon from './ui/Icon.svelte';
 	import Select from './ui/Select.svelte';
 
@@ -70,6 +71,12 @@
 			boardStore.updateElementsBatch([{ id: el.id, partial: { rate } as Partial<BoardElement> }, { id: outs[0].id, partial: { amount: rate } as Partial<BoardElement> }], { recordHistory: typing !== key });
 			typing = key;
 		} else edit(el, 'rate', { rate });
+	}
+
+	/** The chosen parts, or the whole map. Nothing else of the board goes along. */
+	function send(): void {
+		const some = nodes.filter((el) => $selection.has(el.id)).map((el) => el.id);
+		void sendFromBoard($elements, (role) => $_(`wb.flow_${role}`), some.length > 1 ? new Set(some) : undefined);
 	}
 
 	/** The middle of what is in view, on the board. */
@@ -143,6 +150,8 @@
 	{#if node || link}
 		<button type="button" class="w-btn w-btn--quiet" onclick={() => boardStore.deleteElements([(node ?? link)!.id])}><Icon name="trash" size={16} /><span>{$_('common.delete')}</span></button>
 	{/if}
+
+	{#if links.length}<button type="button" class="w-btn" onclick={send}><Icon name="send" size={16} /><span>{$_('flow.send')}</span></button>{/if}
 
 	{#if $activeTool === 'flow'}
 		<details class="flow-starters">

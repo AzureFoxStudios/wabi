@@ -16,6 +16,7 @@
 	import { WritingController } from '$lib/editor/writingController.svelte';
 	import { insertAtSelection, insertText as insertTextAtSelection } from '$lib/editor/writingSurface';
 	import type { InsertKind } from '$lib/editor/writingMarkdown';
+	import { makeFlow } from '$lib/flow/write';
 
 	interface Props {
 		value: string;
@@ -49,12 +50,17 @@
 		if (controller.view && !readonly) insertTextAtSelection(controller.view, text);
 	}
 
+	/** Write a flow map, or change the one at the caret. */
+	export function flowMap(): void {
+		if (controller.view && !readonly) makeFlow(controller.view);
+	}
+
 	export function focus(): void {
 		controller.focus();
 	}
 </script>
 
-<WritingFrame {controller} {readonly} {hang} {onimage} {imageBusy} class="writing--value {className}">
+<WritingFrame {controller} {readonly} {hang} {onimage} {imageBusy} onflow={flowMap} class="writing--value {className}">
 	<CodeMirrorEditor code={value} language="markdown" prose {ariaLabel} {readonly} customExtensions={allExtensions} onupdate={onchange} />
 </WritingFrame>
 

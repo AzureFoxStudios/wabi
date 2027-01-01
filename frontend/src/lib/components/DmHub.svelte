@@ -41,6 +41,7 @@
   import Menu from '$lib/components/ui/Menu.svelte';
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import GroupAvatar from './GroupAvatar.svelte';
+  import { flowsAsWords } from '$lib/flow/fences';
   import { activeServerUrl } from '$lib/serverUrl';
   import { hasComputer as askComputer } from '$lib/computerChatsLive';
 
@@ -217,7 +218,7 @@
     if (last.type === 'file') return last.fileName || $_('dm_hub.file_placeholder');
     if (last.type === 'gif') return '[GIF]';
     if (last.type === 'emoji') return $_('dm_hub.emoji_placeholder');
-    return last.text || $_('dm_hub.message_fallback');
+    return flowsAsWords(last.text ?? '') || $_('dm_hub.message_fallback');
   }
 
   function lastMessageTime(msgs: Message[] | undefined): string {

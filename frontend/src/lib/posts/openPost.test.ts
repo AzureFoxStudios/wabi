@@ -27,6 +27,14 @@ test('its own title comes first', () => {
 	expect(opened('#porch', 'text', '# The pond\n\nIs dry.')).toEqual(['The pond', '#porch']);
 });
 
+test('why a message is kept on the device goes along', () => {
+	openPostInReader(message, 'About the pond.', { id: 'room', label: '#DM with gardener', kind: 'dm' }, { keepReason: 'encryption-pending' });
+	expect(get(readerSelection)).toMatchObject({ remoteMedia: false, post: { kept: 'encryption-pending' } });
+	openPostInReader(message, 'About the pond.', { id: 'room', label: '#porch' }, { keepReason: null });
+	expect(get(readerSelection)!.post!.kept).toBeUndefined();
+	expect(get(readerSelection)!.remoteMedia).toBeUndefined();
+});
+
 test('notes and bookmarks of a long direct message are still found', () => {
 	openPostInReader(message, 'About the pond.', { id: 'room', label: '#DM with gardener', kind: 'dm' });
 	const dm = get(readerSelection)!.docKey;
