@@ -246,6 +246,8 @@ a.media-meta:focus-visible {
 .files-gallery {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
+	/* What takes a whole row leaves no holes among the tiles. */
+	grid-auto-flow: dense;
 	gap: 4px;
 	max-width: 420px;
 	margin-top: 6px;
@@ -283,6 +285,25 @@ a.media-meta:focus-visible {
 }
 .files-gallery:has(.model-item) {
 	max-width: 560px;
+}
+/* A sound is a player with its name under it. In a tile only its first numbers were to be seen. */
+.gallery-file-item.audio-item {
+	grid-column: 1 / -1;
+	aspect-ratio: auto;
+	gap: 6px;
+	padding: 8px;
+	cursor: auto;
+}
+.gallery-file-audio {
+	width: 100%;
+	height: 40px;
+}
+.audio-file-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--w-text);
+	font: var(--w-t-caption);
 }
 .gallery-file-image,
 .gallery-file-video {

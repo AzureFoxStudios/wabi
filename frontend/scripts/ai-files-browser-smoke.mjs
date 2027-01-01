@@ -166,6 +166,8 @@ try {
 		await all.scrollIntoViewIfNeeded();
 		await page.waitForFunction(() => { const [video, audio] = [document.querySelector('.message video'), document.querySelector('.message audio')]; return video?.videoWidth === 640 && Math.round(audio?.duration) === 55; });
 		for (const [what, bytes] of [['video', clip], ['audio', tone]]) assert.equal(await fetched(page, await all.locator(what).evaluate((player) => player.currentSrc)), hash(bytes), `${what}: every byte of it, in order`);
+		const [player, row] = [await all.locator('audio').boundingBox(), await all.locator('.files-gallery').boundingBox()];
+		assert.ok(player.width > row.width - 24, `the sound has its whole player: ${player.width} of ${row.width}`);
 		const paper = all.locator('a', { hasText: 'print-it.pdf' }).first();
 		assert.equal(await fetched(page, await paper.getAttribute('href')), hash(sheet));
 		await all.locator('.zip-preview button').first().click();
