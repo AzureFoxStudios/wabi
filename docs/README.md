@@ -15,8 +15,9 @@ The product is deliberately **not a federated network**: one client may know man
 | Reviewing privacy expectations | [PRIVACY_STANCE.md](PRIVACY_STANCE.md) |
 | Reviewing auth/admin security | [SECURITY-MODEL.md](SECURITY-MODEL.md) |
 | Contributing code | [architecture/overview.md](architecture/overview.md), then `../AGENTS.md` |
-| Working on WabiDB | [architecture/COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md) | Building a community from a plan: format, routes, order of the steps (branch only) |
-| [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) and [ai/](ai/) |
+| Running it while you work on it | [local-dev.md](local-dev.md) |
+| Working on WabiDB | [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) and [ai/](ai/) |
+| Wondering why Wabi exists | [VISION.md](VISION.md) |
 
 **Status vocabulary:** `Available` means integrated with a real runtime path; `Optional` needs explicit configuration/helper software; `Experimental` is not a production guarantee; `Planned` is design/branch work only. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
@@ -36,7 +37,8 @@ The product is deliberately **not a federated network**: one client may know man
 | [architecture/GEOGRAPHIC_COMMUNITY_WEB.md](architecture/GEOGRAPHIC_COMMUNITY_WEB.md) | Master design for one community across regions: room ownership, recovery, regional delivery and voluntary bandwidth |
 | [architecture/INSTANCE_RECOVERY_INVENTORY.md](architecture/INSTANCE_RECOVERY_INVENTORY.md) | State paths and consistency boundary for whole-instance recovery |
 | [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md) | What Authority, helpers and Anchors do, and what several computers cannot do yet |
-| [architecture/ADDON_ARCHITECTURE.md](architecture/ADDON_ARCHITECTURE.md) · [ADDONS.md](ADDONS.md) | Curated integrations and runtime plugins |
+| [architecture/COMMUNITY_BLUEPRINTS.md](architecture/COMMUNITY_BLUEPRINTS.md) | Building a community from a plan: format, routes, order of the steps |
+| [architecture/ADDON_ARCHITECTURE.md](architecture/ADDON_ARCHITECTURE.md) · [ADDONS.md](ADDONS.md) | Built-in add-ons; plugins made by others cannot be loaded today |
 | [architecture/DOMAIN_MODULES.md](architecture/DOMAIN_MODULES.md) | Records and routes supplied by a crate outside this repository (first step) |
 | [architecture/ENGINEERING_STANDARDS.md](architecture/ENGINEERING_STANDARDS.md) | Engineering standards |
 
@@ -78,18 +80,18 @@ Current proposals include [Wabi as an AI organizing center](proposals/multi-comp
 
 The [AI workspace implementation handoff](plans/2026-09-27-ai-workspace-first-slice.md) defines the first bounded milestone and the evidence needed before expanding it.
 
-The [shared Project workspace](features/PROJECT_WORKSPACE.md) describes the current worktree's Authority-backed Plan and Wiki contract for people and authorized bots. It is not a deployed feature.
+The [shared Project workspace](features/PROJECT_WORKSPACE.md) describes the Plan and Wiki that people and authorized bots share, kept on the server. It is live.
 
 A dated plan may accurately describe what was true on the day it was written and still be stale today. Do not promote a statement from a plan/research/proposal into product documentation without checking current source and PROJECT_STATUS.
 
 ## Historical docs
 
-Older documentation and completed/stale plans are kept on the **`docs-history`** branch. The archive is useful for archaeology; it is not a second source of current truth.
+Old plans, reviews and test reports are still in `plans/`, `reviews/`, `testing/` and `research/`. They say what was true on their day. What left `main` is in the branch [`docs-archive`](https://github.com/AzureFoxStudios/wabi/tree/docs-archive), as it was on 31 December 2026. Some pages point to a branch called `docs-history`; that one is not on GitHub.
 
 ## Maintenance rules
 
 1. Keep `README.md`, `PROJECT_STATUS.md`, and the relevant architecture/deployment doc aligned when a feature changes maturity.
 2. Put dated implementation work under `plans/YYYY-MM-DD-*.md`; do not use a plan as the permanent operator manual.
 3. Mark optional/experimental dependencies honestly. A source file existing is not proof that a feature is release-ready.
-4. Never describe independent Wabi servers as federated, one Authority with helpers and Anchors as highly available, or current DMs/private rooms as E2EE.
+4. Never describe independent Wabi servers as federated, one Authority with helpers and Anchors as highly available, or the experimental encryption of private chats as anything more than [ENCRYPTION_STATUS.md](ENCRYPTION_STATUS.md) says.
 5. Keep the default single-Authority install boring. Advanced topology should be additive, explicit, and fail closed.
