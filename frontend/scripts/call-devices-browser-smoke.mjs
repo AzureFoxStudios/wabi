@@ -99,6 +99,9 @@ try {
 		await playsOn(ann, ['', ''], '');
 	}, { fresh: false });
 	await step('the microphone is unplugged: another one takes over, and people read which', async () => {
+		// The mouse lies where the notes come. Nobody moves it, so it holds up none of them.
+		const dock = await ann.page.locator('.call-dock').boundingBox();
+		await ann.page.mouse.move(dock.x + dock.width / 2, dock.y - 40);
 		await unplug(ann);
 		await ann.page.getByText(/^Your microphone is gone\. .+ is in use now\.$/).waitFor();
 		await ben.sees(ann, { sound: true }, 'through the one that took over');
