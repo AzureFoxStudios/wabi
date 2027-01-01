@@ -428,6 +428,14 @@
 	display: flex;
 	gap: 8px;
 }
+/* Three buttons beside a text would leave it a column of single words: they go below it. */
+.w-notice:has(> .w-notice__text) > .w-notice__actions:has(> :nth-child(3)) {
+	grid-column: 2 / -1;
+	grid-row: auto;
+	flex-wrap: wrap;
+	align-self: start;
+	margin-top: 8px;
+}
 /* A notice with no consequence line is one row: glyph and actions centre on the title. */
 .w-notice:not(:has(> .w-notice__text)) {
 	align-items: center;

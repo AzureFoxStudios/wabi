@@ -1,4 +1,5 @@
 import { signUploadUrl } from './fileLinks/uploadLinkStore';
+import { plainUploadText } from './fileLinks/uploadLinks';
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';
@@ -6,6 +7,10 @@ import { getServerUrl } from '$lib/serverUrl';
 import { groupMembership } from './groupAccess';
 import { limitRefusalText } from './limitRefusal';
 import type { User } from './socket-types';
+import { forumBody } from './forumBody';
+import type { ForumTry } from './forumDraftState';
+import { RequestTimeoutError } from './apiRequest';
+import { _ } from './i18n';
 import { forumAuthors } from './forumIdentity';
 import { labelsAsSaved, labelsOf, sameLabel, type ForumLabel } from './forumLabels';
 import { readForumExtras, type ForumExtras } from './forumExtras';
@@ -85,10 +90,17 @@ async function refusalReason(res: Response, fallback: string): Promise<string> {
 	return fallback;
 }
 
+const noAnswer = (cause: unknown): boolean => cause instanceof TypeError || cause instanceof RequestTimeoutError;
+/** What a form says when its post was not accepted. Without an answer nobody knows whether it was. */
+const whyNotPosted = (cause: unknown, fallback: string): string =>
+	noAnswer(cause) ? get(_)('refused.no_answer') : cause instanceof Error ? cause.message : fallback;
+
 // Each mounted Forum owns its navigation and request lifetime.
 export function createForumWorkspace() {
 	const forumThreads = writable<ForumPost[]>([]);
 	const forumPostsByThread = writable<Map<string, ForumPost[]>>(new Map());
+	/** The server has said which threads there are. An empty list alone can also be one that failed to load. */
+	const forumThreadsLoaded = writable(false);
 	const forumLoading = writable(false);
 	const forumError = writable<string | null>(null);
 	const forumSelectedThreadId = writable<string | null>(null);
@@ -97,6 +109,7 @@ export function createForumWorkspace() {
 	const forumExtras = writable<ForumExtras | null>(null);
 
 	const forumThreadsStore = forumThreads;
+	const forumThreadsLoadedStore = forumThreadsLoaded;
 	const forumPostsByThreadStore = forumPostsByThread;
 	const forumLoadingStore = forumLoading;
 	const forumErrorStore = forumError;
@@ -121,7 +134,7 @@ export function createForumWorkspace() {
 	function clear() {
 	 generation += 1;
 	 votes.clear();
-	 forumThreads.set([]); forumPostsByThread.set(new Map());
+	 forumThreads.set([]); forumThreadsLoaded.set(false); forumPostsByThread.set(new Map());
 	 forumSelectedThreadId.set(null); forumChannelId.set(null);
 	 forumLoading.set(false); forumError.set(null); forumExtras.set(null);
 	}
@@ -154,17 +167,6 @@ export function createForumWorkspace() {
 	// Images uploaded via the chat resumable path persist as `![name](url)` markdown
 	// appended to `body`; these helpers build and parse that markdown client-side.
 	const FORUM_IMAGE_MARKDOWN_RE = /!\[([^\]\n]*)\]\(([^)\s]+)\)/g;
-
-	function buildForumImageMarkdown(attachments: ForumAttachment[]): string {
-		if (attachments.length === 0) return '';
-		return attachments.map((a) => `![${a.name.replace(/[\[\]\n]/g, '')}](${a.url})`).join('\n');
-	}
-
-	function withForumImages(body: string, attachments: ForumAttachment[]): string {
-		const markdown = buildForumImageMarkdown(attachments);
-		if (!markdown) return body;
-		return body ? `${body}\n\n${markdown}` : markdown;
-	}
 
 	function extractForumAttachments(body: string): ForumAttachment[] {
 		const out: ForumAttachment[] = [];
@@ -258,6 +260,7 @@ export function createForumWorkspace() {
 	 const token = getAuthToken();
 		if (!token || !channelId) {
 			forumThreads.set([]);
+			forumThreadsLoaded.set(false);
 			forumPostsByThread.set(new Map());
 			forumChannelId.set(null);
 			return;
@@ -282,10 +285,12 @@ export function createForumWorkspace() {
 				withVotes(mapForumPost(t), askedAt)
 			);
 			forumThreads.set(threads);
+			forumThreadsLoaded.set(true);
 		} catch (err) {
 	 if (!isCurrent() || quiet) return;
 			forumError.set(err instanceof Error ? err.message : 'Failed to load forum threads');
 			forumThreads.set([]);
+			forumThreadsLoaded.set(false);
 		} finally {
 			if (isCurrent() && !quiet) forumLoading.set(false);
 		}
@@ -387,6 +392,7 @@ export function createForumWorkspace() {
 			if (!isCurrent()) return false;
 			const steppedBack = threads !== null && get(forumThreads) !== shownThreads;
 			if (threads && !steppedBack && !same(threads, shownThreads)) forumThreads.set(threads);
+			if (threads && !steppedBack) forumThreadsLoaded.set(true);
 
 			const open = get(forumThreads).find((thread) => thread.post_id === get(forumSelectedThreadId))?.thread_id;
 			const shownPosts = open ? get(forumPostsByThread).get(open) : undefined;
@@ -398,6 +404,19 @@ export function createForumWorkspace() {
 			return !steppedBack;
 		} catch { /* The next look tries again. What is on the page stays. */ }
 		return true;
+	}
+
+	/**
+	 * A post this person sent without getting an answer: here it is, if it arrived. The server knows a post by
+	 * no number, so without this look it would be posted twice. Throws when there is no answer again.
+	 */
+	async function findSent(channelId: string, threadId: string | null, author: number, tried: ForumTry): Promise<ForumPost | null> {
+		const res = await fetchChannel(channelId, `${apiBase()}/${encodeURIComponent(channelId)}/threads${threadId ? `/${encodeURIComponent(threadId)}/posts` : ''}`, { headers: headers() });
+		if (res.status === 404) return null;
+		if (!res.ok) throw Object.assign(new Error(await refusalReason(res, get(_)('refused.not_saved'))), { refused: true });
+		const rows: Record<string, unknown>[] = (await res.json())[threadId ? 'posts' : 'threads'] ?? [];
+		return rows.map(mapForumPost).find((post) => post.author_user_id === author && !post.is_deleted && post.created_at_micros > tried.after
+			&& plainUploadText(post.body.trim()) === plainUploadText(tried.body.trim()) && (!tried.title || post.title.trim() === tried.title)) ?? null;
 	}
 
 	async function createThread(
@@ -416,7 +435,7 @@ export function createForumWorkspace() {
 				headers: headers(),
 				body: JSON.stringify({
 					title,
-					body: withForumImages(body, attachments || []),
+					body: forumBody(body, attachments || []),
 					tags,
 					category,
 				}),
@@ -434,7 +453,7 @@ export function createForumWorkspace() {
 			return post;
 		} catch (err) {
 	 if (!isCurrent()) return null;
-			forumError.set(err instanceof Error ? err.message : 'Failed to create thread');
+			forumError.set(whyNotPosted(err, 'Failed to create thread'));
 			return null;
 		}
 	}
@@ -454,7 +473,7 @@ export function createForumWorkspace() {
 				{
 					method: 'POST',
 					headers: headers(),
-					body: JSON.stringify({ body: withForumImages(body, attachments || []), tags }),
+					body: JSON.stringify({ body: forumBody(body, attachments || []), tags }),
 				}
 			);
 			if (!res.ok) throw new Error(await refusalReason(res, `Failed to create post: ${res.statusText}`));
@@ -473,7 +492,7 @@ export function createForumWorkspace() {
 			return post;
 		} catch (err) {
 	 if (!isCurrent()) return null;
-			forumError.set(err instanceof Error ? err.message : 'Failed to create post');
+			forumError.set(whyNotPosted(err, 'Failed to create post'));
 			return null;
 		}
 	}
@@ -666,8 +685,8 @@ export function createForumWorkspace() {
 		return '';
 	}
 
-	return { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, buildForumImageMarkdown, withForumImages, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, refresh, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumLabel, findAuthor, formatForumTime, categorizeThread, tagClass, forumExtrasStore, loadExtras, saveLabels, giveAward, takeOffAward, dispose };
+	return { forumThreadsStore, forumThreadsLoadedStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, refresh, findSent, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumLabel, findAuthor, formatForumTime, categorizeThread, tagClass, forumExtrasStore, loadExtras, saveLabels, giveAward, takeOffAward, dispose };
 }
 
 // Compatibility facade for non-view callers and pure presentation helpers.
-export const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, buildForumImageMarkdown, withForumImages, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumLabel, findAuthor, formatForumTime, categorizeThread, tagClass } = createForumWorkspace();
+export const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, extractForumAttachments, stripForumImageMarkdown, resolveForumFileUrl, formatForumFileSize, loadThreads, loadPosts, createThread, createPost, votePost, markSolution, updateForumPost, deleteForumPost, renameForumLabel, findAuthor, formatForumTime, categorizeThread, tagClass } = createForumWorkspace();

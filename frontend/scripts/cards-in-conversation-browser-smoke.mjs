@@ -12,6 +12,7 @@ import net from 'node:net';
 import { chromium } from 'playwright';
 import { createServer } from './browser-check-setup.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-cards-ui-');
@@ -120,6 +121,13 @@ try {
 	const news = await open('activity', ana);
 	await news.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view: 'notifications' } })));
 	await news.locator('main.activity').waitFor();
+	// The server tells only those who are connected about a new card, and the page stands before it is.
+	await waitForState(news, async () => {
+		const { connected } = await import('/src/lib/socketConnectionState.ts');
+		let now = false;
+		connected.subscribe((value) => { now = value; })();
+		return now;
+	});
 	const row = title => news.locator('.activity-row').filter({ hasText: title });
 	assert.equal(await row('Book the room').count(), 0, 'Activity does not list a card from before it was open');
 

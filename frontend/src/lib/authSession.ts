@@ -100,6 +100,9 @@ export function currentSignInId(serverUrl?: string | null): string | null {
 	return signInIdOf(tokenClaims(getAuthToken(serverUrl)));
 }
 
+/** The sign-in of a guest: an account for this visit only. */
+export const isGuestToken = (token: string | null): boolean => tokenClaims(token)?.is_guest === true;
+
 /** Where something is kept that belongs to one account on this window's server. Null for guests and without a sign-in. */
 export function keyOfAccount(name: string, token: string | null | undefined = getAuthToken()): string | null {
 	const claims = tokenClaims(token ?? null);
@@ -136,6 +139,11 @@ function ownRememberedToken(serverUrl?: string | null): string | null {
 /** The browser still remembers a sign-in for this server. After a sign-out here that is another tab's. */
 export function browserRemembersSignIn(serverUrl?: string | null): boolean {
 	return browser && Boolean(normalizeSecret(safeLocalGet(persistentTokenKey(serverUrl))));
+}
+
+/** This window's sign-in is still there after the browser or the app was closed. */
+export function signInIsRemembered(serverUrl?: string | null): boolean {
+	return nativeRememberedScopes.has(resolveServerScope(serverUrl)) || ownRememberedToken(serverUrl) !== null;
 }
 
 /** Set in a tab that signed out while the browser remembers somebody else: it must not become them. */

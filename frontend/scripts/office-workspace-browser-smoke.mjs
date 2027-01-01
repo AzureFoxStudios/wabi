@@ -32,6 +32,8 @@ try {
         export const owner={scopeId:'acceptance:'+account.id,isCurrent:()=>true};
         export const notebookOwner=writable({owner});export const captureNotebookOwner=async()=>owner;
         export const getServerUrl=()=>location.origin;export const activeServerUrl=writable(location.origin);export const resolveServerUrl=()=>({url:location.origin,source:'acceptance'});
+        // The menus of files and sheets open tabs and links.
+        export const serverOfNewTab=getServerUrl,getConfiguredServerUrl=()=>null,setConfiguredServerUrl=()=>{},getConfiguredServerRememberPreference=()=>false;
         export const getAuthToken=()=>account.token;export const getStoredDbUserId=()=>account.id;
         export const getGuestSessionId=()=>null;export const onAuthSessionCleared=()=>()=>{};export const onSignedOutHere=()=>()=>{};
         // The add-on loader renews a stale token through $lib/api/authRefresh before it reads an
@@ -139,18 +141,18 @@ try {
                     await importInput.setInputFiles({name:fixture.name,mimeType:fixture.mimeType,buffer:fixture.buffer});
                     // .pptx is read in the browser as editable slides; only .odp goes through the converter.
                     if(/\.pptx$/i.test(fixture.name)){
-                        await a.getByRole('button',{name:'Create private deck',exact:true}).waitFor();
+                        await a.getByRole('button',{name:'Create presentation',exact:true}).waitFor();
                         assert.equal(uploads,0,'A PowerPoint file is read in the browser and never uploaded');checks++;
                     }else{
-                        await a.getByRole('heading',{name:'Convert a PowerPoint or OpenDocument presentation',exact:true}).waitFor();
+                        await a.getByRole('heading',{name:'Open an OpenDocument presentation',exact:true}).waitFor();
                         assert.equal(uploads,0,'Selecting an Office file must not upload it');checks++;
                         const converting=a.waitForResponse(response=>response.url().endsWith('/api/workspace/conversion')&&response.request().method()==='POST');
-                        await a.getByRole('button',{name:'Upload original for static conversion',exact:true}).click();
+                        await a.getByRole('button',{name:'Upload and open',exact:true}).click();
                         const converted=await converting;const output=await converted.json();assert.equal(converted.status(),200,JSON.stringify(output));
                         const pages=await a.evaluate(pdf=>window.workspaceTest.pdfText(pdf),output.pdf);
                         assert.equal(pages.length,1);assert(pages[0].includes(fixture.expected));assert(!pages.join('').includes('PRIVATE_'));checks++;
                     }
-                    await a.getByRole('button',{name:'Create private deck',exact:true}).click();
+                    await a.getByRole('button',{name:'Create presentation',exact:true}).click();
                     // Every slide has the layout field; a native PowerPoint slide is a canvas, which has no title field.
                     await a.getByLabel('Slide layout',{exact:true}).waitFor();
                     const records=await a.evaluate(()=>window.workspaceTest.records('present'));const imported=records.find(item=>item.title===fixture.name);
@@ -164,14 +166,14 @@ try {
             await a.getByRole('button',{name:'Add slide',exact:true}).click();await a.getByLabel('Slide title',{exact:true}).fill('HIDDEN_SLIDE_MUST_NEVER_REACH_AUDIENCE');await a.getByRole('switch',{name:'Visible to audience',exact:true}).click();
             await a.getByRole('button',{name:'Add slide',exact:true}).click();await a.getByLabel('Slide title',{exact:true}).fill('Visible final slide');
             await a.getByRole('button',{name:'Share…',exact:true}).click();await a.getByLabel('Person',{exact:true}).selectOption(String(host.accounts[1].id));await a.getByLabel('Recipient permission',{exact:true}).selectOption('viewer');await a.getByRole('button',{name:'Add person',exact:true}).click();await a.getByRole('button',{name:'Share',exact:true}).click();await a.getByRole('dialog',{name:/^Share /}).waitFor({state:'hidden'});
-            const starting=a.waitForResponse(response=>response.url().endsWith('/api/workspace/presentations')&&response.request().method()==='POST');await a.getByRole('button',{name:'Ways to present',exact:true}).click();await a.getByRole('menuitem',{name:/^Present to channel…/}).click();await a.getByRole('button',{name:'Start approved presentation',exact:true}).click();
+            const starting=a.waitForResponse(response=>response.url().endsWith('/api/workspace/presentations')&&response.request().method()==='POST');await a.getByRole('button',{name:'Ways to present',exact:true}).click();await a.getByRole('menuitem',{name:/^Present to a channel…/}).click();await a.getByRole('button',{name:'Start presentation',exact:true}).click();
             const response=await starting;assert.equal(response.status(),200);const session=await response.json();assert.equal(session.slides.length,2);checks++;
             await b.goto(origin+'?account=1&tool=audience');await b.waitForFunction(()=>!!window.workspaceTest);const payloads=[];b.on('response',response=>{if(response.url().includes('/api/workspace/'))void response.text().then(text=>payloads.push(text)).catch(()=>{});});await b.evaluate(id=>window.workspaceTest.open('audience',{sessionId:id}),session.id);await b.getByRole('heading',{name:'Visible first slide',exact:true}).waitFor();checks++;
             const before=await b.evaluate(id=>window.workspaceTest.api(`/presentations/${id}`),session.id);const forged=await b.evaluate(({id,generation,sequence})=>window.workspaceTest.api(`/presentations/${id}`,{action:'blank',generation,sequence}),{id:session.id,generation:before.body.generation,sequence:before.body.sequence});assert.equal(forged.status,403);checks++;
-            await b.getByRole('button',{name:'Browse independently',exact:true}).click();await a.getByRole('button',{name:'Next slide',exact:true}).click();await a.getByRole('heading',{name:'Visible final slide',exact:true}).waitFor();assert.equal(await b.getByRole('heading',{name:'Visible first slide',exact:true}).count(),1);checks++;
-            await b.getByRole('button',{name:'Back to presenter',exact:true}).click();await b.getByRole('heading',{name:'Visible final slide',exact:true}).waitFor();checks++;
+            await b.getByRole('button',{name:'Look around on your own',exact:true}).click();await a.getByRole('button',{name:'Next slide',exact:true}).click();await a.getByRole('heading',{name:'Visible final slide',exact:true}).waitFor();assert.equal(await b.getByRole('heading',{name:'Visible first slide',exact:true}).count(),1);checks++;
+            await b.getByRole('button',{name:'Back to the presenter',exact:true}).click();await b.getByRole('heading',{name:'Visible final slide',exact:true}).waitFor();checks++;
             await b.screenshot({path:path.join(artifacts,`${engineName}-audience.png`)});const joined=payloads.join('\n');assert(!joined.includes('PRIVATE_NOTES_MUST_NEVER_REACH_AUDIENCE'));assert(!joined.includes('HIDDEN_SLIDE_MUST_NEVER_REACH_AUDIENCE'));checks++;
-            await a.getByRole('button',{name:'Presentation options',exact:true}).click();await a.getByRole('menuitem',{name:/^Pass control…/}).click();await a.getByLabel('New presenter',{exact:true}).selectOption(String(host.accounts[1].id));await a.getByRole('button',{name:'Pass control',exact:true}).click();await b.getByRole('button',{name:'End presentation',exact:true}).waitFor();await b.getByRole('button',{name:'End presentation',exact:true}).click();await b.waitForFunction(()=>document.body.textContent.includes('This presentation has ended'));checks++;
+            await a.getByRole('button',{name:'More options',exact:true}).click();await a.getByRole('menuitem',{name:/^Pass control…/}).click();await a.getByLabel('New presenter',{exact:true}).selectOption(String(host.accounts[1].id));await a.getByRole('button',{name:'Pass control',exact:true}).click();await b.getByRole('button',{name:'End presentation',exact:true}).waitFor();await b.getByRole('button',{name:'End presentation',exact:true}).click();await b.waitForFunction(()=>document.body.textContent.includes('This presentation has ended'));checks++;
             const ended=await b.evaluate(id=>window.workspaceTest.api(`/presentations/${id}`),session.id);assert.equal(ended.body.ended,true);assert.deepEqual(ended.body.slides,[]);checks++;
             await a.evaluate(id=>window.workspaceTest.open('documents',{id}),id);await a.locator('.cm-content').waitFor();
             await b.evaluate(id=>window.workspaceTest.open('documents',{id}),id);await b.locator('.cm-content').waitFor();

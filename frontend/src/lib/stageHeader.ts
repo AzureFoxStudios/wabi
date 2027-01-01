@@ -58,6 +58,8 @@ export interface StageHeaderAction {
 	 */
 	accessibleName?: string;
 	disabled?: boolean;
+	/** Why it is disabled, for whoever points at it (text actions). */
+	title?: string;
 	/** Shortcut shown in the tooltip, e.g. "Ctrl F". */
 	shortcut?: string;
 	/**

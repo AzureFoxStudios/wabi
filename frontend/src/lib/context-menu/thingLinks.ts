@@ -8,6 +8,7 @@ import type { OwnKind } from '$lib/pendingNav';
 import { currentServer } from '$lib/fileLinks/uploadLinkStore';
 import { buildShareLink } from '$lib/shareToChannel';
 import { serverOfNewTab } from '$lib/serverUrl';
+import { workspaceLink, type ArtifactKind } from '$lib/workspaces/bridge';
 import type { ObjectRefRecord } from '$lib/objectRefRegistry';
 
 function placeLink(kind: string, about: Record<string, string>, server = currentServer()): string | null {
@@ -26,8 +27,13 @@ export const cardLink = (channelId: string, taskId: string): string | null => in
  * server, and none on a server chosen for this tab alone: another tab would start on a different one.
  */
 export function ownTab(what: OwnKind, id: string): (() => void) | undefined {
+	return hereOnly(`${window.location.origin}/c/?ref=${encodeURIComponent(`${what}:${id}`)}`);
+}
+/** The same for a document, a spreadsheet or a presentation that is on this device. */
+export const ownFileTab = (id: string, kind: ArtifactKind): (() => void) | undefined => hereOnly(workspaceLink(window.location.origin, id, kind));
+function hereOnly(address: string): (() => void) | undefined {
 	if (isPersonalWorkspace() || !currentServer() || serverOfNewTab() !== currentServer()) return undefined;
-	return () => void window.open(`${window.location.origin}/c/?ref=${encodeURIComponent(`${what}:${id}`)}`, '_blank', 'noopener');
+	return () => void window.open(address, '_blank', 'noopener');
 }
 /** A forum thread, a wiki page, a gallery work or a place on the map. */
 export const refLink = (record: ObjectRefRecord): string | null => (currentServer() ? buildShareLink(record, currentServer()) : null);

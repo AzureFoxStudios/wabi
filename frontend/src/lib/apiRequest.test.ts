@@ -227,7 +227,7 @@ test('a file gets the time that the slowest line the server accepts needs for it
 	for (const bytes of [0, 1, 18e6, 2e9]) expect(uploadTimeoutMs(bytes)).toBeGreaterThan((bytes / slowest) * 1000 + 300_000);
 	expect(uploadTimeoutMs(1e15)).toBe(2 ** 31 - 1); // more than a timer can hold would end at once
 	const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-	for (const [path, from] of [['./api/lore.ts', 'export async function uploadLoreFile('], ['./loreRecording.ts', 'export async function uploadRecordingToLoreServer(']]) {
+	for (const [path, from] of [['./api/lore.ts', 'export async function uploadLoreFile('], ['./loreRecording.ts', 'export async function putIntoRecordings(']]) {
 		expect(source(path).split(from)[1].split('\n}\n')[0]).toContain('timeoutMs: uploadTimeoutMs(');
 	}
 });

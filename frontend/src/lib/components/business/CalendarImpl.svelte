@@ -43,6 +43,7 @@
 	import { confirmAction } from '$lib/confirm';
 	import { occurrencesForRange } from '$lib/business/calendarOccurrences';
 	import { buildCalendarEventData } from '$lib/business/calendarForm';
+	import { changedFields } from '$lib/business/changedFields';
 	import { dateWords, plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
 	import { openPlannerTasksPanel, tasksListShown } from '$lib/business/plannerTasksPanel';
 	import { cardSaved, plannerTasks } from '$lib/business/projectDeadlines';
@@ -451,7 +452,9 @@
 		}
 
 		if (editingEvent) {
-			updateCalendarEvent(editingEvent.id, eventData);
+			updateCalendarEvent(editingEvent.id, changedFields(editingEvent, {
+				...eventData, createdBy: editingEvent.createdBy, signedBy: eventData.signedBy ?? legacySignedBy
+			}), editingEvent);
 		} else {
 			addCalendarEvent(eventData);
 		}

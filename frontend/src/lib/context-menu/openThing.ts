@@ -1,5 +1,5 @@
 /** The menu that is open now, for the one host that shows it. `thing.ts` explains the rest. */
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import type { MenuAnchor } from '$lib/components/context-menu/ContextMenu.svelte';
 import { thingWorld } from './thingActs';
 import { buildThingMenu, type ThingActions } from './thingItems';
@@ -74,3 +74,7 @@ export function openInNewTab(thing: Thing): boolean {
 }
 
 export const closeThingMenu = (): void => openThing.set(null);
+/** What the menu is about is gone from the page, and so is the menu. */
+export function closeMenuOf(node: HTMLElement | null): void {
+	if (node && get(openThing)?.over === node) closeThingMenu();
+}

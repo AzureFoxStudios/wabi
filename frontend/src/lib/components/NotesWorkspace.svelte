@@ -453,6 +453,7 @@
 	const draftProblem = $derived.by(() => {
 		const draft = $draftStore;
 		if (!draft?.error) return null;
+		if (draft.status === 'title') return { title: $_('notebook.title_not_taken'), text: `${draft.error} ${$_('notebook.title_old_stays', { values: { title: draft.note.title } })}` };
 		if (draft.status === 'failed') return { title: 'This note could not be saved', text: 'Your writing is still here. Retry, save a recovery copy or download the draft.' };
 		return { title: 'This note changed somewhere else', text: draft.error };
 	});
@@ -598,9 +599,11 @@
 								<div class="note-notices note-notices--editor">
 									<Notice title={draftProblem.title} text={draftProblem.text}>
 										{#snippet actions()}
+											{#if $draftStore.status === 'title'}<button type="button" class="w-btn w-btn--sm" onclick={() => editor?.update({ title: $draftStore.note.title })}>{$_('notebook.title_keep_old')}</button>{:else}
 											<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => recoverDraft()}>{$_('notebook.save_recovery')}</button>
 											{#if $draftStore.status === 'failed'}<button type="button" class="w-btn w-btn--sm" onclick={() => editor?.save()}>{$_('notebook.retry_save')}</button>{/if}
 											<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={useSavedVersion}>{$_('notebook.use_saved_version')}</button>
+											{/if}
 										{/snippet}
 									</Notice>
 								</div>
@@ -659,7 +662,7 @@
 							</div>
 							<!-- The save word: row A says it on center stage; the companion shows it only while
 							     the note is not settled (its Scratchpad band says "Saved on this device"). -->
-							<div class="note-foot"><span class="save-status" data-status={$draftStore.status} role={compact ? 'status' : undefined}>{#if $draftStore.status === 'failed' || $draftStore.status === 'conflict'}<span class="w-dot w-dot--danger" aria-hidden="true"></span>{:else if $draftStore.status === 'unsaved'}<span class="w-dot w-dot--warn" aria-hidden="true"></span>{/if}{saveStatus}</span></div>
+							<div class="note-foot"><span class="save-status" data-status={$draftStore.status} role={compact ? 'status' : undefined}>{#if $draftStore.status === 'failed' || $draftStore.status === 'conflict' || $draftStore.status === 'title'}<span class="w-dot w-dot--danger" aria-hidden="true"></span>{:else if $draftStore.status === 'unsaved'}<span class="w-dot w-dot--warn" aria-hidden="true"></span>{/if}{saveStatus}</span></div>
 						{:else}
 							<div class="note-blank note-blank--editor">
 								<Icon name="note" size={28} />

@@ -191,8 +191,7 @@ pub async fn secure_auth_delete(
 
 /// keyring's Android credential store encrypts SharedPreferences through the
 /// Android Keystore, but it needs ndk-context initialized with the Activity
-/// application context. `scripts/tauri-android-init.mjs` wires this method into
-/// the generated Tauri MainActivity after every `tauri android init`.
+/// application context. `MainActivity.kt` calls this when the app starts.
 #[cfg(target_os = "android")]
 #[allow(non_snake_case)]
 #[unsafe(no_mangle)]

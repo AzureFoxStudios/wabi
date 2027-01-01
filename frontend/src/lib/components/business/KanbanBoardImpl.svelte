@@ -28,6 +28,7 @@
 		upcomingEvents,
 		type Todo
 	} from '$lib/business';
+	import { changedFields } from '$lib/business/changedFields';
 	import type { TodoStatus, KanbanColumn } from '$lib/business/types';
 	import {
 		NO_FILTERS,
@@ -556,15 +557,15 @@
 			status: targetColumn,
 			completedAt,
 			assignedTo: formAssigneeId?.toString(),
-			createdBy: $currentUser?.dbUserId ? String($currentUser.dbUserId) : ($currentUser?.id || 'unknown'),
+			createdBy: editingTodo?.createdBy ?? ($currentUser?.dbUserId ? String($currentUser.dbUserId) : ($currentUser?.id || 'unknown')),
 			signatures: draftSignatures && draftSignatures.length > 0 ? [...draftSignatures] : undefined,
 			loreRefs: draftLoreRefs && draftLoreRefs.length > 0 ? [...draftLoreRefs] : undefined,
 			// Legacy single-signer mirror (first signer's name) for older clients.
-			signedBy: draftSignatures && draftSignatures.length > 0 ? draftSignatures[0].name : undefined
+			signedBy: draftSignatures && draftSignatures.length > 0 ? draftSignatures[0].name : legacySignedBy
 		};
 
 		if (editingTodo) {
-			updateTodo(editingTodo.id, todoData);
+			updateTodo(editingTodo.id, changedFields(editingTodo, todoData), editingTodo);
 		} else {
 			addTodo(todoData);
 		}

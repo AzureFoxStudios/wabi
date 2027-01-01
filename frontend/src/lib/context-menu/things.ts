@@ -8,14 +8,16 @@ export const THING_KINDS = [
 	'note',
 	'wiki_page',
 	'thread',
-	'work',
+	'work', 'album',
 	'event', 'day', 'task', 'card', 'project', 'day_entry',
 	'room',
-	'document', 'picture',
+	'document', 'picture', 'office_file',
+	'sheet', 'cell', 'chart',
+	'call_tile',
 	'link',
 	'gif', 'emote',
 	'game',
-	'place'
+	'place', 'spot', 'spot_list'
 ] as const;
 
 export type ThingKind = (typeof THING_KINDS)[number];

@@ -11,6 +11,7 @@
 	import { tick, untrack } from 'svelte';
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
 	import { plannerUserById, ensurePlannerDirectory } from '$lib/business/plannerUsers';
+	import { changedFields } from '$lib/business/changedFields';
 	import { addTodo, deleteTodo, updateTodo } from '$lib/business/store';
 	import type { Todo, TodoStatus } from '$lib/business/types';
 	import { completedAtFor, dateInputValue, dueDateForSave } from '$lib/business/plannerBoard';
@@ -100,10 +101,10 @@
 			signatures,
 			loreRefs: draftLoreRefs.length > 0 ? [...draftLoreRefs] : undefined,
 			// Legacy single-signer mirror (first signer's name) for older clients.
-			signedBy: signatures?.[0]?.name
+			signedBy: signatures?.[0]?.name ?? legacySignedBy
 		};
 		if (editing) {
-			updateTodo(editing.id, data);
+			updateTodo(editing.id, changedFields(editing, data), editing);
 		} else {
 			const actor = $currentUser;
 			addTodo({ ...data, createdBy: actor?.dbUserId ? String(actor.dbUserId) : (actor?.id ?? 'unknown') });

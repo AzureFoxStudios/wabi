@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 
 const channels = writable<any[]>([]);
 const currentChannel = writable('general');
@@ -34,6 +34,7 @@ mock.module('$lib/layoutStore', () => ({ layoutStore: {} }));
 mock.module('$lib/socket', () => ({ joinChannel: () => {} }));
 mock.module('$lib/channelNavigation', () => ({ openChannel: (id: string) => void opened.push(id) }));
 mock.module('$lib/pendingServerNavigation', () => ({ consumePendingChannelNavigation: () => { const id = elsewhere; elsewhere = null; return id; } }));
+mock.module('$lib/whereNow', () => ({ whereNow: () => `${server} ${get(currentChannel)}` }));
 mock.module('$lib/toast', () => ({ toast: (text: string) => void said.push(text) }));
 mock.module('$lib/i18n', () => ({ _: writable((key: string) => key) }));
 const presses = new Set<(event: any) => void>();

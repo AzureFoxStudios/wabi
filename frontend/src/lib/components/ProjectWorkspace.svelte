@@ -17,6 +17,7 @@
 	import GalleryChannel from './GalleryChannel.svelte';
 	import LoreWorkspace from './LoreWorkspace.svelte';
     import ProjectConnections from './ProjectConnections.svelte';
+	import { dropProjectDraft, projectDraftNews, projectDrafts, settleArrived, textOf, wordsOf } from '$lib/business/projectDrafts.svelte';
 	import { projectChannelBar, toggleProjectChannelBar } from '$lib/projectChrome';
     import { fetchPluginInventory } from '$lib/addonInventory';
     import { getServerUrl } from '$lib/serverUrl';
@@ -29,6 +30,7 @@
 	import Select from './ui/Select.svelte';
 	import EmptyState from './ui/EmptyState.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
+	import UnfinishedLine from './ui/UnfinishedLine.svelte';
 	let { discussionActive = false, discussionAvailable = false, onDiscussionChange = () => {} }: {
 		discussionActive?: boolean;
 		discussionAvailable?: boolean;
@@ -70,7 +72,7 @@
 	// Which project it is, as plain text: the objects are new whenever the list of channels comes again.
 	const selectedId = $derived(selected?.id ?? ''), selectedName = $derived(selected?.name ?? '');
 	/** A link to something in this project opens the tab that shows it; the tab then opens the thing itself. */
-	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery_work: 'gallery', project_card: 'plan' };
+	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery: 'gallery', gallery_work: 'gallery', project_card: 'plan' };
 	$effect(() => {
 		const link = $pendingNav;
 		const view = link && linkedView[link.kind];
@@ -85,6 +87,31 @@
 	/** A card that another page of this project asked the board to open. */
 	let openTaskId: string | null = $state(null);
 	function openCard(id: string): void { openTaskId = id; openView('plan'); }
+	let openNew = $state(false);
+	/** Words of this person that wait on the pages of this project, and the page each belongs to. */
+	const placeViews: Record<string, View> = { card: 'plan', decision: 'decisions', review: 'reviews', verdict: 'reviews', rule: 'automations', fill: 'automations', offer: 'workroom', checkin: 'workroom' };
+	const unfinished = $derived.by(() => {
+		void $projectDraftNews; void $currentUser?.id;
+		if (!selectedId) return [];
+		const room = selectedId;
+		return projectDrafts.places(room).map((place) => {
+			const words = projectDrafts.peek(room, place)?.words;
+			return { place, title: wordsOf(words), text: textOf(words), view: place.startsWith('decision:card:') ? 'briefing' as const : placeViews[place.split(':')[0]] ?? 'plan' };
+		});
+	});
+	let allUnfinished = $state(false);
+	let signal = $state(0);
+	// What was sent and did arrive, though its answer got lost, goes out of that list.
+	$effect(() => { void $projectDraftNews; void signal; if (selectedId) void settleArrived(selectedId); });
+	/** The draft somebody pressed Go on at: the page it belongs to opens that one. */
+	let goingOn = $state({ place: '', view: '' });
+	const wanted = $derived(goingOn.view === tab ? goingOn.place : '');
+	function goOn(place: string, view: View): void {
+		goingOn = { place, view };
+		if (place === 'card:new') openNew = true;
+		else if (place.startsWith('card:')) openTaskId = place.slice('card:'.length);
+		openView(view);
+	}
 	function openView(view: View): void {
 		tab = view;
 		onDiscussionChange(false);
@@ -228,7 +255,7 @@
 		aria-current={active ? 'page' : undefined}
 		items={sections.flatMap((section): MenuEntry[] => [
 			...(section.label && sections.length > 1 ? [{ id: section.label, type: 'kicker' as const, label: section.label }] : []),
-			...section.pages.map(page => ({ ...page, keepCase: true, role: 'menuitemradio' as const, checked: page.id === here, onSelect: () => go(page.id) }))
+			...section.pages.map(page => ({ ...page, keepCase: true, hint: unfinished.some((one) => one.view === page.id) ? $_('drafts.tag') : null, role: 'menuitemradio' as const, checked: page.id === here, onSelect: () => go(page.id) }))
 		])}>
 		{active ? active.label : label}<Icon name="chevDown" size={14} />
 	</Menu>
@@ -249,6 +276,7 @@
 	{/if}
 {/snippet}
 
+<svelte:window ononline={() => signal++} />
 <section class="project-workspace" class:discussion-active={discussionActive} aria-label={$_('pw.aria')}>
 	{#if selected}
 		<div class="project-mast" class:project-mast--full={ownMast} class:project-mast--named={nameOnTop} bind:this={mast} bind:clientWidth={mastWidth}>
@@ -307,12 +335,16 @@
 			{#key selected.id}
 				{#if tab === 'plan'}
 					<!-- Repository history belongs to Files, not a second strip above the Board. -->
-					<SharedProjectBoard channelId={selected.id} {openTaskId} onOpened={() => (openTaskId = null)} />
+					{#if unfinished.length}<div class="unfinished-lines">
+						{#each unfinished.slice(0, allUnfinished ? undefined : 3) as { place, title, text, view } (place)}<UnfinishedLine {title} {text} onopen={() => goOn(place, view)} ondiscard={() => dropProjectDraft(selected.id, place)} />{/each}
+						{#if unfinished.length > 3 && !allUnfinished}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => (allUnfinished = true)}>{$_('drafts.more', { values: { n: unfinished.length - 3 } })}</button>{/if}
+					</div>{/if}
+					<SharedProjectBoard channelId={selected.id} {openTaskId} {openNew} onOpened={() => { openTaskId = null; openNew = false; }} />
 				{:else if tab === 'briefing'}<ProjectBriefing channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
-				{:else if tab === 'decisions'}<ProjectDecisions channelId={selected.id} onOpenCard={openCard} />
-				{:else if tab === 'reviews'}<ProjectReviews channelId={selected.id} onOpenCard={openCard} />
+				{:else if tab === 'decisions'}<ProjectDecisions channelId={selected.id} {wanted} onOpenCard={openCard} />
+				{:else if tab === 'reviews'}<ProjectReviews channelId={selected.id} {wanted} onOpenCard={openCard} />
 				{:else if tab === 'workroom'}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />
-				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} onOpenCard={openCard} />
+				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} {wanted} onOpenCard={openCard} />
 				{:else if tab === 'calendar'}<ProjectCalendar channelId={selected.id} />
 				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
 				{:else if tab === 'wiki'}<WikiChannel channelId={selected.id} draftSurface="project" />
@@ -433,6 +465,7 @@
 
 	.project-content { flex: 1; display: flex; flex-direction: column; width: 100%; min-width: 0; min-height: 0; }
 	.project-content > :global(*) { flex: 1 1 auto; min-height: 0; }
+	.project-content > .unfinished-lines { flex: none; padding-inline: var(--w-gutter); }
 	.project-content :global(.wiki-channel), .project-content :global(.forum-channel), .project-content :global(.gallery-channel) { width: 100%; min-width: 0; }
 	.project-page { flex: 1 1 auto; box-sizing: border-box; min-height: 0; overflow-y: auto; padding: 24px var(--w-gutter) 40px; }
 

@@ -19,6 +19,9 @@ export function longpress(node: HTMLElement, options: LongPressOptions) {
 	let onLongPress = options.onLongPress;
 
 	function handleTouchStart(event: TouchEvent) {
+		cancel();
+		// Two fingers zoom or scroll.
+		if (event.touches.length > 1) return;
 		const touch = event.touches[0];
 		startX = touch.clientX;
 		startY = touch.clientY;

@@ -105,7 +105,7 @@
 			<p>{$_('gif_picker.none')}</p>
 		{:else}
 			{#each gifs as gif (gif.id)}
-				<button type="button" class="gif-item" use:thing={{ kind: 'gif', title: gif.title || 'GIF', actions: () => ({ open: { label: $_('thing_menu.send'), icon: 'send', run: () => selectGif(gif) }, copyLink: gif.images.fixed_height.url }) }} on:click={() => selectGif(gif)}>
+				<button type="button" class="gif-item" use:thing={{ kind: 'gif', title: gif.title || 'GIF', actions: () => ({ open: { label: $_('thing_menu.send'), icon: 'send', run: () => selectGif(gif) }, href: gif.images.fixed_height.url }) }} on:click={() => selectGif(gif)}>
 					<img src={gif.images.fixed_height_small.url} alt={gif.title} loading="lazy" decoding="async" />
 				</button>
 			{/each}

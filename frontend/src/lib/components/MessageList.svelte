@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { plainUploadUrl, smallUrl } from '$lib/fileLinks/uploadLinks';
 	import { watchStickerSound } from '$lib/stickers/preferences';
 	import { afterUpdate, beforeUpdate, onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
@@ -1914,10 +1914,19 @@
 	}
 	/** The name a file was shared under, for the viewer's title. */
 	function sharedFileName(url: string): string | null {
+		return sharedFile(url)?.fileName ?? null;
+	}
+	const sharedFileSize = (url: string): number | null => sharedFile(url)?.fileSize ?? null;
+	/** Its small copy, if it has one: the list has loaded that already. */
+	function sharedSmallCopy(url: string): string | null {
+		const file = sharedFile(url);
+		return file?.smallCopy && !file.attachmentEncryption ? smallUrl(url) : null;
+	}
+	function sharedFile(url: string) {
 		for (const message of messages) {
-			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message.fileName ?? null;
+			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message;
 			const file = message.files?.find((entry) => entry.fileUrl && getFileUrl(entry.fileUrl) === url);
-			if (file) return file.fileName;
+			if (file) return file;
 		}
 		return null;
 	}
@@ -2477,6 +2486,8 @@
 	{blendImportSubmitting}
 	{currentImageGallery}
 	{sharedFileName}
+	{sharedSmallCopy}
+	{sharedFileSize}
 	quickMentionEnabled={$displayEnhancementSettingsStore.quickMentionEnabled}
 	personalPinsEnabled={$displayEnhancementSettingsStore.personalPinsEnabled}
 	{isOwnMessage}

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
-	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+	import { createEventDispatcher, onDestroy, onMount, tick, type Component } from 'svelte';
 	import { askText } from '$lib/ask';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { fly, slide } from 'svelte/transition';
@@ -84,6 +84,7 @@
 	import { buildPushChannelRows, notifyAboutRoom, pushChannelsInFolder, roomCanNotify } from '$lib/pwa/pushChannels';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { canCreateInvites } from '$lib/inviteLink';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import { openPalette } from '$lib/jumpPalette';
@@ -310,6 +311,11 @@
 	$: dmUnreadCount = $channels
 		.filter((ch) => ch.type === 'dm' || ch.type === 'group')
 		.reduce((sum, ch) => sum + (Number($channelUnreadCounts[ch.id]) || 0), 0);
+	let InviteFriend: Component<{ onclose: () => void }> | null = null;
+	async function inviteFriend(): Promise<void> {
+		try { InviteFriend = (await import('$lib/components/InviteFriend.svelte')).default; }
+		catch { showToast($_('owner_reminder.not_loaded'), 'error'); }
+	}
 	$: canTogglePersistMessages = $currentUser?.highestRole === 'owner';
 	$: canManageWatchQueue = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: canManageVoiceSettings = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
@@ -1348,6 +1354,13 @@
 		</button>
 	{/snippet}
 
+	{#snippet inviteButton()}
+		<button class="channel-btn messages-hub-btn sb-invite" type="button" aria-haspopup="dialog" aria-label={$_('host_page.invite_friend')} on:click={() => void inviteFriend()}>
+			<span class="row-glyph" aria-hidden="true"><Icon name="userPlus" size={18} /></span>
+			<span class="row-name">{$_('host_page.invite_friend')}</span>
+		</button>
+	{/snippet}
+
 	<!-- Masthead: row A (community, Switch server) + row B (search), one hairline at --w-mast. -->
 	<header class="sb-mast">
 		<div class="sb-head">
@@ -1387,6 +1400,13 @@
 				<Tooltip text={$_('places.dms')} placement="right" describe={false}>{@render dmsButton()}</Tooltip>
 			{:else}
 				{@render dmsButton()}
+			{/if}
+			{#if canCreateInvites($currentUser?.highestRole)}
+				{#if isCompactSidebar}
+					<Tooltip text={$_('host_page.invite_friend')} placement="right" describe={false}>{@render inviteButton()}</Tooltip>
+				{:else}
+					{@render inviteButton()}
+				{/if}
 			{/if}
 		</div>
 
@@ -1577,6 +1597,7 @@
 	onSecondary={() => void confirmDeleteChannelPreserveChildren()}
 	onCancel={() => { if (!deletingChannel) showDeleteConfirm = false; }}
 />
+{#if InviteFriend}<InviteFriend onclose={() => (InviteFriend = null)} />{/if}
 <PinnedMessagesModal bind:isOpen={showPinnedModal} channelId={selectedChannelForPinned} />
 <UserPopout user={$currentUser} bind:isOpen={showOwnProfilePopout} anchorElement={ownProfilePopoutAnchor} isOwnProfile={true} on:close={() => (showOwnProfilePopout = false)} />
 {#if showChannelSettingsModal && selectedChannelForSettings}
