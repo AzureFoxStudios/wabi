@@ -24,6 +24,23 @@ mock.module('./api', () => ({ createChannelApi: async () => null, deleteChannelA
 mock.module('./api/channelAccess', () => ({ ensureChannelMembership: async () => {} }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: (id: string) => id !== 'group-gone' } }));
 
+/** What the server says about a work's album, and what reading every gallery would find. */
+let roomOfAlbum: () => Promise<string | null> = async () => null;
+let listedIn: string | undefined;
+let galleriesRead = 0;
+let untilListed: Promise<void> | undefined;
+mock.module('./galleryRef', () => ({ findWorkRoom: () => roomOfAlbum() }));
+mock.module('./referenceSources', () => ({ findReferenceRoom: async () => { galleriesRead += 1; await untilListed; return listedIn; } }));
+const said: string[] = [];
+const servers = await import('./serverUrl');
+const toasts = await import('./toast');
+mock.module('./toast', () => ({ ...toasts, toast: (words: string) => void said.push(words) }));
+const activeWorkspaceView = writable('chat');
+mock.module('./workspaceNavigationState', () => ({ activeWorkspaceView }));
+mock.module('./serverUrl', () => ({ ...servers, getServerUrl: () => 'https://wabi.test' }));
+const texts = await import('./i18n');
+mock.module('./i18n', () => ({ ...texts, _: writable((key: string) => key) }));
+
 const events: Array<Record<string, unknown>> = [];
 const target = new EventTarget();
 target.addEventListener('wabi:navigate', (event) => events.push((event as CustomEvent).detail));
@@ -32,6 +49,8 @@ target.addEventListener('wabi:navigate', (event) => events.push((event as Custom
 const { channels, currentChannel } = await import('./channelStore');
 const { openChannel } = await import('./channelNavigation');
 const { navigateToRef } = await import('./navigateToRef');
+const { nextLink } = await import('./linkTurn');
+const { peekPendingNav, clearPendingNav } = await import('./pendingNav');
 
 const ROOMS = [
 	{ id: 'ch_1', name: 'general', createdAt: 0, type: 'text' },
@@ -110,4 +129,98 @@ describe('every way to a channel uses the shared path', () => {
 			expect(source(path)).not.toContain('switchChannel(');
 		});
 	}
+});
+
+describe('a link to a work that does not say its room', () => {
+	const work = 'album-9-item-4';
+	function start(room: () => Promise<string | null>, listed?: string): void {
+		startInMiddleChat();
+		clearPendingNav();
+		roomOfAlbum = room;
+		listedIn = listed;
+		galleriesRead = said.length = 0;
+	}
+
+	test('is found with one question about its album', async () => {
+		start(async () => 'ch_2');
+		await navigateToRef({ kind: 'gallery_work', workId: work });
+		expect(get(currentChannel)).toBe('ch_2');
+		expect(peekPendingNav()).toEqual({ kind: 'gallery_work', workId: work, channelId: 'ch_2' });
+		expect(galleriesRead).toBe(0);
+	});
+
+	test('an album this account cannot see is said, and no gallery is read for it', async () => {
+		start(async () => null, 'ch_2');
+		await navigateToRef({ kind: 'gallery_work', workId: work });
+		expect([get(currentChannel), galleriesRead, said]).toEqual(['ch_1', 0, ['messages.jump.no_room']]);
+		expect(peekPendingNav()).toBeNull();
+	});
+
+	test('a number without an album is looked for the long way', async () => {
+		start(async () => null, 'ch_2');
+		await navigateToRef({ kind: 'gallery_work', workId: 'old-4' });
+		expect([get(currentChannel), galleriesRead, said]).toEqual(['ch_2', 1, []]);
+	});
+
+	test('without an answer it says so, and does not read every gallery over that line', async () => {
+		start(async () => { throw new TypeError('Failed to fetch'); }, 'ch_2');
+		await navigateToRef({ kind: 'gallery_work', workId: work });
+		expect([get(currentChannel), galleriesRead, said]).toEqual(['ch_1', 0, ['messages.jump.work_failed']]);
+	});
+
+	test('a link pressed anywhere else meanwhile counts as the last one too', async () => {
+		let answer!: (room: string) => void;
+		start(() => new Promise((resolve) => { answer = resolve; }));
+		const going = navigateToRef({ kind: 'gallery_work', workId: work });
+		await soon();
+		nextLink();
+		answer('ch_2');
+		await going;
+		expect([get(currentChannel), peekPendingNav(), said]).toEqual(['ch_1', null, []]);
+	});
+
+	test('a post or a wiki page that is still looked for gives way to a newer link too', async () => {
+		for (const ref of [{ kind: 'forum_post', postId: 'p1' }, { kind: 'wiki_page', pageId: 'w1' }] as const) {
+			let found!: () => void;
+			start(async () => null, 'ch_2');
+			untilListed = new Promise((resolve) => { found = resolve; });
+			const going = navigateToRef(ref);
+			await soon();
+			nextLink();
+			found();
+			await going;
+			untilListed = undefined;
+			expect([get(currentChannel), peekPendingNav()]).toEqual(['ch_1', null]);
+		}
+	});
+
+	const soon = () => new Promise((resolve) => setTimeout(resolve, 20));
+	for (const [where, go] of [
+		['another room', () => currentChannel.set('ch_3')],
+		['a private chat', () => layoutStore.openCenterDm('dm-2')],
+		['a workspace', () => activeWorkspaceView.set('planner')]
+	] as const) test(`whoever opened ${where} meanwhile stays there`, async () => {
+		let answer!: (room: string) => void;
+		activeWorkspaceView.set('chat');
+		start(() => new Promise((resolve) => { answer = resolve; }));
+		const going = navigateToRef({ kind: 'gallery_work', workId: work });
+		await soon();
+		go();
+		answer('ch_2');
+		await going;
+		expect([get(currentChannel) === 'ch_2', peekPendingNav(), said, events]).toEqual([false, null, [], []]);
+	});
+
+	test('of two links the last one counts', async () => {
+		const answers: Array<(room: string) => void> = [];
+		start(() => new Promise((resolve) => { answers.push(resolve); }));
+		const first = navigateToRef({ kind: 'gallery_work', workId: work });
+		await soon();
+		const second = navigateToRef({ kind: 'gallery_work', workId: 'album-9-item-5' });
+		await soon();
+		answers[0]('ch_1'); await first;
+		expect(peekPendingNav()).toBeNull();
+		answers[1]('ch_2'); await second;
+		expect([get(currentChannel), peekPendingNav()]).toEqual(['ch_2', { kind: 'gallery_work', workId: 'album-9-item-5', channelId: 'ch_2' }]);
+	});
 });

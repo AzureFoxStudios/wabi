@@ -3,6 +3,7 @@
  */
 import { galleryNavigation, loreLineRange, readShareLink, wikiNavigation } from '$lib/forumReferences';
 import { channels, currentChannel } from '$lib/channelStore';
+import { latestLink, nextLink } from '$lib/linkTurn';
 import { get } from 'svelte/store';
 import { getServerUrl, serverOfPage } from '$lib/serverUrl';
 import { homePath } from '$lib/place';
@@ -155,10 +156,10 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 
 /** A place that is no longer there: the map would show another one in its stead. */
 async function openPlace(target: Extract<WabiNavTarget, { kind: 'place' }>): Promise<void> {
-	const ask = asks, server = getServerUrl();
+	const ask = latestLink(), server = getServerUrl();
 	// It may be newer than the list that is here.
 	if (!getPlaceById(target.placeId)) await loadPlaceRegistry(get(placeRegistryLoaded));
-	if (asks !== ask || getServerUrl() !== server) return;
+	if (latestLink() !== ask || getServerUrl() !== server) return;
 	if (get(placeRegistryLoaded) && !getPlaceById(target.placeId)) toast(get(_)('messages.jump.place_gone'));
 	else await navigateToRef(target);
 }
@@ -166,13 +167,11 @@ async function openPlace(target: Extract<WabiNavTarget, { kind: 'place' }>): Pro
 let shellReady = false;
 /** Asked for before the app was there, with the server it is about: they may choose another one before signing in. */
 let waiting: { target: WabiNavTarget; server: string } | null = null;
-/** Counts what was asked for. A search for an older one opens nothing any more. */
-let asks = 0;
 
 /** Go to a place now, or as soon as the app is there to show it; the last one asked for wins. */
 export function askForPlace(target: WabiNavTarget): void {
 	noteAskedPlace();
-	asks += 1;
+	nextLink();
 	if (!shellReady) waiting = { target, server: getServerUrl() };
 	// A message can come from a room so new that the list lacks it; what a link names is in a listed one.
 	else if (isInsideRoom(target) && !hasRoom(target)) void lookFurther(target);
@@ -183,8 +182,10 @@ export function askForPlace(target: WabiNavTarget): void {
 async function lookFurther(target: WabiNavTarget): Promise<void> {
 	if (target.kind === 'gallery_work') {
 		// An old link can name the room somebody came from, and not the one the work is in.
-		const from = get(currentChannel), ask = asks, server = getServerUrl();
-		const wentOn = () => get(currentChannel) !== from || asks !== ask || getServerUrl() !== server;
+		const ask = latestLink(), room = get(currentChannel), server = getServerUrl();
+		const { whereNow } = await import('$lib/whereNow');
+		const from = whereNow();
+		const wentOn = () => whereNow() !== from || latestLink() !== ask || get(currentChannel) !== room || getServerUrl() !== server;
 		try {
 			const channelId = await (await import('$lib/galleryRef')).findWorkRoom(target.workId);
 			if (wentOn()) return;
@@ -220,7 +221,7 @@ export function startAskedPlaces(): () => void {
 		putCursorInRoom();
 	});
 	document.addEventListener('click', openPressedLink);
-	return () => { stop(); document.removeEventListener('click', openPressedLink); shellReady = false; waiting = null; asks += 1; };
+	return () => { stop(); document.removeEventListener('click', openPressedLink); shellReady = false; waiting = null; nextLink(); };
 }
 
 /** A copied link of this server, pressed in the app, opens here and not in a second copy of the app. */

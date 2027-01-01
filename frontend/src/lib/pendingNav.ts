@@ -14,6 +14,7 @@ export type NavRef =
 	| { kind: 'channel'; channelId: string }
 	| { kind: 'forum_post'; channelId?: string; postId: string }
 	| { kind: 'wiki_page'; channelId?: string; pageId: string }
+	| { kind: 'gallery'; channelId: string }
 	| { kind: 'gallery_work'; channelId?: string; workId: string }
 	| { kind: 'project_card'; channelId: string; taskId: string }
 	| { kind: 'place'; placeId: string; layerId?: string; poiId?: string };
