@@ -17,6 +17,13 @@ const MAX_FILE_NAME: usize = 1024;
 pub(crate) const MAX_FILES: usize = 500;
 const MAX_ENTITIES: usize = 200;
 const MAX_ENTITIES_JSON: usize = 64 * 1024;
+const MAX_UNKNOWN_ENTITIES_JSON: usize = 16 * 1024;
+const MAX_QUOTE_JSON: usize = 16 * 1024;
+/// What the app says about a file beside its address, name and size (`FileAttachment` in wabi-core).
+const ABOUT_A_FILE: [(&str, &[&str]); 2] = [
+    ("attachmentEncryption", &["scheme", "iv", "mimeType", "originalSize", "epoch", "chunkSize", "noncePrefix", "fileId"]),
+    ("attachmentStorage", &["scheme", "compressed", "codec", "originalSize", "storedSize", "atRestEncrypted"]),
+];
 /// The longest text of a message: what the app's own field takes. The same on every way in,
 /// and only for new words: a longer one from before is still read and deleted.
 pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
@@ -165,6 +172,43 @@ pub fn show_files(view: &mut Value, files: Vec<Value>) {
     } else {
         view["files"] = json!(files);
     }
+}
+
+/// A send as the room sees it and as it stays in memory: only the fields the app knows, each as
+/// long as it can be. `files` and `marked` are what `attachments` and `extras` read from it.
+pub fn show_sent(view: &mut Value, command: &Value, files: &[FileAttachmentRecord], marked: Option<String>) {
+    let text = |key: &str, limit: usize| command.get(key).and_then(Value::as_str).filter(|value| value.len() <= limit);
+    view["type"] = json!(text("type", MAX_NAME).unwrap_or("text"));
+    view["encrypted"] = json!(command.get("encrypted").and_then(Value::as_bool));
+    for (key, limit) in [("iv", MAX_NAME), ("gifUrl", MAX_URL), ("emojiUrl", MAX_URL), ("emojiName", MAX_NAME)] {
+        view[key] = json!(text(key, limit));
+    }
+    // An id, or the quoted message in a few words.
+    view["replyTo"] = json!(command.get("replyTo").filter(|quote| quote.to_string().len() <= MAX_QUOTE_JSON));
+    let shown = |file: &FileAttachmentRecord, sent: &Value| {
+        let mut shown = file_view(&file.file_url, &file.file_name, file.file_size);
+        for (key, known) in ABOUT_A_FILE {
+            if let Some(about) = sent.get(key).and_then(Value::as_object) {
+                shown[key] = known.iter().filter_map(|field| Some((field.to_string(), about.get(*field)?)))
+                    .filter(|(_, value)| value.is_boolean() || value.is_number() || value.as_str().is_some_and(|value| value.len() <= MAX_NAME))
+                    .map(|(field, value)| (field, value.clone()))
+                    .collect::<serde_json::Map<_, _>>().into();
+            }
+        }
+        shown
+    };
+    match command.get("files").and_then(Value::as_array).filter(|sent| !sent.is_empty()) {
+        Some(sent) => view["files"] = files.iter().zip(sent).map(|(file, sent)| shown(file, sent)).collect(),
+        None => if let (Some(file), Some(view)) = (files.first(), view.as_object_mut()) {
+            view.extend(shown(file, command).as_object().cloned().unwrap_or_default());
+        },
+    }
+    // A reference this server does not know yet is shown to who is there, unless there is a lot of it.
+    let few = |marks: &&Value| marks.as_array().is_some_and(|marks| marks.len() <= MAX_ENTITIES) && marks.to_string().len() <= MAX_UNKNOWN_ENTITIES_JSON;
+    view["entities"] = match command.get("entities").filter(few) {
+        Some(marks) => marks.clone(),
+        None => marked.and_then(|marks| serde_json::from_str(&marks).ok()).unwrap_or(Value::Null),
+    };
 }
 
 /// The type the app draws. The envelope of an encrypted message always reads

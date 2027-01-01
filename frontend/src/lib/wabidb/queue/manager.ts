@@ -1,6 +1,7 @@
 import type { QueuedAction, QueueFilter } from '../types';
 import { QueueDB } from './db';
 import { groupMembership } from '$lib/groupAccess';
+import { getServerUrl } from '$lib/serverUrl';
 import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR } from './groupPolicy';
 import type { MessageSettlement } from '$lib/messageDelivery';
 
@@ -29,7 +30,7 @@ export class QueueManager {
 		if (revision === null) throw new Error('You no longer have access to this group');
 		// Capture BEFORE any IndexedDB await. A later re-add is not permission
 		// to replay something composed in the previous membership lifecycle.
-		action = { ...action, authority: realm ? { realm, membershipRevision: revision } : undefined };
+		action = { ...action, server: getServerUrl(), authority: realm ? { realm, membershipRevision: revision } : undefined };
 		const id = crypto.randomUUID();
 		const record = this._serialize(action, id);
 		const key = `${action.scopeId}:${id}`;

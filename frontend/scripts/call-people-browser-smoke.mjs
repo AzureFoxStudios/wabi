@@ -93,5 +93,23 @@ try {
 		});
 		await steady(ann, ann);
 	});
+	await step('a call taken from the room has the camera for itself: the room does not see it, and it goes off with the call', async () => {
+		// In a room somebody with a picture stands there twice, once with their name only.
+		const roomSees = (wanted, why) => until(`bob ${wanted ? 'sees' : 'does not see'} ann's camera in the room, ${why}`, async () => {
+			const { people } = await bob.screen(), pictures = people.filter((shown) => shown.name === ann.name && 'moves' in shown);
+			return (wanted ? pictures.some(({ moves }) => moves) : !pictures.length) || people;
+		});
+		for (const video of [false, true]) {
+			const what = video ? 'a video call' : 'a call without pictures';
+			await ann.camera();
+			await roomSees(true, `before ${what}`);
+			await ann.ring(cat, video); await cat.answer();
+			await cat.sees(ann, { sound: true, camera: video ? 'moving' : 'none' }, `in ${what}`);
+			await roomSees(false, `while ann is in ${what}`);
+			await ann.hangUp(); await lab.ended(cat);
+			assert.equal((await ann.state()).videoOff, true, `the camera is on after ${what}`);
+			await roomSees(false, `after ${what}`);
+		}
+	}, { fresh: false });
 } finally { await lab.stop(); }
 end();

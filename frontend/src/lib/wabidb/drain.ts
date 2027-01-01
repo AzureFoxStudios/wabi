@@ -2,7 +2,7 @@ import { get } from 'svelte/store';
 import { getWabiDB } from './index';
 import { getSocket } from '$lib/socketConnection';
 import { connected } from '$lib/socket';
-import { groupQueueDecision, queueRejectionReason } from './queue/groupPolicy';
+import { groupQueueDecision, NO_SERVER_QUEUE_ERROR, queueRejectionReason } from './queue/groupPolicy';
 import { groupMembership } from '$lib/groupAccess';
 import { _queuedRows, _tellIfNoRow, _trackMessageDelivery, _updateOptimisticMessage } from '$lib/messageStore';
 import { mayGoAgain, messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
@@ -109,6 +109,9 @@ async function drainOnce(): Promise<void> {
 			if (current() && action.authority?.realm === realm && payload?.channelId && payload.clientMessageId) markUnconfirmed(payload.channelId, payload.clientMessageId, reason);
 			continue;
 		}
+		// Without an account only the address says whose it is.
+		if (!action.authority && !action.server) { await db.markFailed(action.id, NO_SERVER_QUEUE_ERROR, false); continue; }
+		if (!action.authority && action.server !== server) continue;
 		const eventName = DRAIN_DISPATCH[action.type];
 		if (!eventName) continue;
 		if (eventName === 'message') {

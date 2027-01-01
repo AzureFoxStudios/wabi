@@ -10,7 +10,7 @@ mock.module('./pinDms', () => ({ setPinnedDm: (id: string, pinned: boolean) => {
 const { SocketManager } = await import('./socketConnectionCore');
 const { channelMessages, channelUnreadCounts, unreadCount } = await import('./messageStore');
 const { channelHasMoreHistory } = await import('./messagePagination');
-const { askAsMember, askingAgain, channels, currentChannel, deleteChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, switchChannel } = await import('./channelStore');
+const { askAsMember, askingAgain, channels, currentChannel, deleteChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, settingsAnswer, switchChannel, updateChannelSettings } = await import('./channelStore');
 const { currentUser } = await import('./presenceStore');
 const { performGroupOperation } = await import('./groupOperations');
 const { insideRoom, onSentAway } = await import('./historyRuns');
@@ -33,6 +33,10 @@ const said = () => toasts.snapshot().current?.message;
 function lets(...replies: (() => Promise<Response>)[]): void {
 	globalThis.fetch = ((input: unknown) => String(input) !== `${SERVER}/api/channels/tonight/join` ? answer(input as string)
 		: (replies.length > 1 ? replies.shift()! : replies[0])()) as typeof fetch;
+}
+/** The rooms the server lists when it is asked for them. */
+function lists(rooms: object[]): void {
+	globalThis.fetch = ((input: unknown) => String(input) === `${SERVER}/api/channels` ? Promise.resolve(Response.json({ channels: rooms })) : answer(input as string)) as typeof fetch;
 }
 const yes = async () => Response.json({ joined: true, channelId: 'tonight' });
 const no = async () => Response.json({ error: 'This room is closed to you' }, { status: 403 });
@@ -328,20 +332,19 @@ test('the open room is gone: its reader hears why another one is there. Whoever 
 	const porch = { ...ROOMS[0], id: 'porch', name: 'the porch' };
 	// While the line was away, so nobody can say whether it was deleted or closed.
 	socket = await arrive([porch, ROOMS[1]]);
-	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false }]]);
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false, another: true }]]);
 	// Another room is missing, or none.
 	socket = await arrive([porch]);
 	socket = await arrive([porch, ...ROOMS]);
 	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', []]);
 	socket.receive('channel-deleted', { channelId: 'porch' });
-	expect([get(currentChannel), closed.splice(0)]).toEqual(['hall', [{ name: 'the porch', deleted: true }]]);
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['hall', [{ name: 'the porch', deleted: true, another: true }]]);
 	// A role was taken from them: the new list leaves the room out.
 	socket = await arrive([porch, ...ROOMS]);
-	globalThis.fetch = ((input: unknown) => String(input) === `${SERVER}/api/channels`
-		? Promise.resolve(Response.json({ channels: [porch, ROOMS[1]] })) : answer(input as string)) as typeof fetch;
+	lists([porch, ROOMS[1]]);
 	socket.receive('channel-access-policy-updated', undefined);
 	await until(() => get(currentChannel) !== 'hall');
-	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false }]]);
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false, another: true }]]);
 	switchChannel('hall');
 	// The live connection is often faster than the answer to the request.
 	socket = await arrive([porch, ...ROOMS]);
@@ -349,6 +352,48 @@ test('the open room is gone: its reader hears why another one is there. Whoever 
 	socket.receive('channel-deleted', { channelId: 'hall' });
 	await done;
 	expect([get(currentChannel), closed]).toEqual(['porch', []]);
+});
+
+test('their last room is gone: they hear it, and nobody claims that another one is shown', async () => {
+	const kai = { ...ROOMS[0], id: 'dm-user-1-user-2', name: 'Kai', type: 'dm' };
+	for (const left of [[], [kai]]) {
+		lists(left);
+		const ways: [() => unknown, boolean][] = [
+			[() => socket.receive('channel-access-revoked', { channelId: 'hall' }), false],
+			[() => socket.receive('channel-access-policy-updated', undefined), false],
+			[() => socket.receive('channel-deleted', { channelId: 'hall' }), true],
+			[() => arrive(left), false]
+		];
+		for (const [goes, deleted] of ways) {
+			socket = await arrive([ROOMS[0], ...left]);
+			switchChannel('hall');
+			closed.length = 0;
+			await goes();
+			await until(() => get(currentChannel) !== 'hall');
+			expect([get(currentChannel), closed]).toEqual([left[0]?.id ?? '', [{ name: 'hall', deleted, another: false }]]);
+		}
+	}
+});
+
+test('what is typed for a room stays on top until there is an answer. Without one the room is as the server said last', async () => {
+	const patience = settingsAnswer.within;
+	const hall = () => { const { name, forceSpoiler } = get(channels).find(({ id }) => id === 'hall')!; return [name, forceSpoiler]; };
+	/** Somebody else has covered the pictures as well, and given the room another name. */
+	const now = { name: 'kitchen', forceSpoiler: true };
+	try {
+		settingsAnswer.within = 40;
+		for (const says of [
+			() => socket.receive('channel-updated', { channelId: 'hall', ...now }),
+			() => socket.receive('init', { channels: [{ ...ROOMS[0], ...now }, ROOMS[1]], users: [], serverMembers: [] }),
+			() => { lists([{ ...ROOMS[0], ...now }, ROOMS[1]]); socket.receive('channel-access-policy-updated', undefined); }
+		]) {
+			socket = await arrive();
+			const saved = updateChannelSettings('hall', { name: 'attic', forceSpoiler: true });
+			says();
+			await settle();
+			expect([hall(), await saved, hall()]).toEqual([['attic', true], false, ['kitchen', true]]);
+		}
+	} finally { settingsAnswer.within = patience; }
 });
 
 test('the rules of a voice room stand after a lost connection, until they have been asked for anew', async () => {

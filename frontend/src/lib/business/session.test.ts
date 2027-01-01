@@ -45,3 +45,15 @@ test('two accounts never share the draft being written', async () => {
 	await Promise.all([a.flush(), b.flush()]);
 	expect(calls.sort()).toEqual(['A/1:Private A', 'B/1:Private B']);
 });
+
+test('what another tab saved is taken over, but never over something that is not saved here', async () => {
+	const session = new PlannerSession('A/1', snapshot('Mine'), 3, adapter(async (_scope, revision) => revision + 1), () => {});
+	expect(session.adopt({ revision: 3, data: snapshot('The same') })).toBe(false);
+	expect(session.adopt({ revision: 4, data: snapshot('From the other tab') })).toBe(true);
+	expect([session.revision, session.data.todos[0].title]).toEqual([4, 'From the other tab']);
+	session.edit(snapshot('Being changed here'));
+	expect(session.adopt({ revision: 5, data: snapshot('Newer') })).toBe(false);
+	expect(session.data.todos[0].title).toBe('Being changed here');
+	expect(await session.flush()).toBe(true);
+	expect(session.revision).toBe(5);
+});

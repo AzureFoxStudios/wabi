@@ -9,6 +9,7 @@ import { nativeAuthQueue } from './nativeAuthQueue';
 import { hydrateNativePersistentAuthToken } from './nativeAuthPersistence';
 import { recordSuccessfulServerConnection, renameLocalSavedServer } from './savedServerActions';
 import { isDesktopTauri, isTauriRuntime } from './tauri-platform';
+import { homePath } from './place';
 import type { HostAccount } from './hosting/status';
 export type { HostStatus, HostAccount } from './hosting/status';
 
@@ -38,7 +39,7 @@ export function leaveCommunityAccount(server: string): void {
 	clearAuthSession(server);
 	clearStoredIdentity(server);
 	if (!browserRemembersSignIn(server)) localStorage.removeItem('wabi_has_logged_in');
-	void dropAllShared().catch(() => {});
+	void dropAllShared(normalizeServerUrl(server) ?? server).catch(() => {});
 	if (typeof caches !== 'undefined') void caches.keys().then((all) => Promise.all(all.filter((name) => name.startsWith('media-cache-')).map((name) => caches.delete(name)))).catch(() => {});
 }
 
@@ -76,6 +77,6 @@ export async function openCommunity(server: string, instead = false): Promise<vo
 	// it; a store that asks for a password first goes on by itself.
 	await Promise.race([nativeAuthQueue.settled(normalizeServerUrl(server) || server), new Promise((resolve) => setTimeout(resolve, 2000))]);
 	// The root route reconnects through the existing scoped auth/socket bootstrap.
-	if (instead) window.location.replace('/');
-	else window.location.assign('/');
+	if (instead) window.location.replace(homePath());
+	else window.location.assign(homePath());
 }

@@ -69,7 +69,7 @@ export function createWikiWorkspace() {
 	 return () => !disposed && generation === version && get(wikiChannelId) === channelId
 	  && getAuthToken() === token && getServerUrl() === server;
 	}
-	const stopAuth = onAuthSessionCleared(clear);
+	const stopAuth = onAuthSessionCleared((server) => { if (server === getServerUrl()) clear(); });
 	const stopContext = groupMembership.onContextChanged(clear);
 	const stopRevocation = groupMembership.onRevoked(event => {
 	 if (event.channelId === get(wikiChannelId)) clear();

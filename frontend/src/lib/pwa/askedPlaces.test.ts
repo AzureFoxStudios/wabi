@@ -274,6 +274,10 @@ test('a link opened while another server is in use goes over to its own, and is 
 		href = 'https://wabi.test/?wabiNav=wiki_page&channelId=handbook&pageId=page_12';
 		expect(consumeWabiNavFromLocation()).toBeNull();
 		expect(switched).toHaveLength(2);
+		// A note is kept in this browser under the server in use, so there is nowhere to go over to.
+		href = 'https://wabi.test/c/?ref=note%3An1';
+		expect(consumeWabiNavFromLocation()).toEqual({ kind: 'own', what: 'note', id: 'n1' });
+		expect(switched).toHaveLength(2);
 		// A notification is about the server in use.
 		href = 'https://wabi.test/?wabiNav=channel&channelId=garden';
 		expect(consumeWabiNavFromLocation()).toMatchObject({ kind: 'channel', channelId: 'garden' });

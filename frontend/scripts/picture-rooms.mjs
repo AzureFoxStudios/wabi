@@ -108,8 +108,7 @@ export async function pictureRooms(chromium, name) {
 			await page.waitForTimeout(400); // whatever fades in is there by then
 			await page.screenshot({ path: `${folder}/${name}-${String(++shots).padStart(2, '0')}-${what}.png` });
 		},
-		/** What can be pressed in there and is less than a finger wide or high. */
-		// A hair under 44 counts as 44: while a dialog slides in, the browser gives 43.99999 for it.
+		/** What can be pressed in there and is less than a finger wide or high. A hair under 44 counts as 44: while a dialog slides in, the browser gives 43.99999 for it. */
 		tooSmall: (page, inside, except = '[role="switch"]') => page.evaluate(({ inside, except }) => [...document.querySelectorAll(`${inside} :is(button, label:not([for]), a, textarea)`)].flatMap((node) => {
 			const { width, height } = node.getBoundingClientRect();
 			return !node.matches(except) && width > 0 && (width < 43.9 || height < 43.9) ? [`${node.className} ${node.ariaLabel ?? node.textContent.trim()}: ${Math.round(width)} × ${Math.round(height)}`] : [];

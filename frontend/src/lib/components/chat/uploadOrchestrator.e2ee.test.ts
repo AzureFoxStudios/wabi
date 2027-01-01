@@ -43,6 +43,7 @@ mock.module('./uploadResumable', () => ({
 
 let copied: Record<string, unknown>[] = [];
 mock.module('./smallCopy', () => ({
+	makeSmallCopy: async () => null,
 	addSmallCopy: async (photo: Record<string, unknown>) => { copied.push(photo); return { width: 9, height: 6 }; }
 }));
 

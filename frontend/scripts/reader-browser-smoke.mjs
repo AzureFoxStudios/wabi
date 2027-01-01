@@ -30,7 +30,7 @@ try {
 		'src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/bookFile.ts', 'src/lib/readerPdf.ts', 'src/lib/ask.ts', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts', 'src/lib/readerDocumentScope.ts',
 		'src/lib/components/ReaderIcon.svelte', 'src/lib/components/readerTabHelpers.ts',
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
-		'src/lib/readerWorkspace.ts', 'src/lib/historyRuns.ts', 'src/lib/readerLibrary.ts', 'src/lib/readerCode.ts',
+		'src/lib/readerWorkspace.ts', 'src/lib/historyRuns.ts', 'src/lib/readerLibrary.ts', 'src/lib/listOfAllWindows.ts', 'src/lib/readerCode.ts',
 		'src/lib/prism.ts', 'src/lib/prismGrammars.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
 		'src/lib/readerKept.ts', 'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts', 'src/lib/flow/fences.ts',
 		// The Reader says its words through the catalog, so the fixture carries the real i18n module.
@@ -56,7 +56,7 @@ try {
 	await writeFile(path.join(fixture, 'dmE2eeState.js'), `import { writable } from 'svelte/store'; export const e2eeStatusRevision = writable(0); export const roomContentKeepReason = () => null;`);
 	await writeFile(path.join(fixture, 'messageLinks.js'), 'export const openMessage = (room, message) => { window.readerWentTo = [room, message]; };');
 	// The menus have a check of their own: right-click-browser-smoke.mjs.
-	await writeFile(path.join(fixture, 'thing.js'), 'export const thing = () => ({ update() {}, destroy() {} }); export const pictureThing = () => null;');
+	await writeFile(path.join(fixture, 'thing.js'), 'export const thing = () => ({ update() {}, destroy() {} }); export const pictureThing = () => null; export const openedThing = (thing) => thing; export default () => {};');
 	await writeFile(path.join(fixture, 'main.js'), `
 		import { mount } from 'svelte';
 		import { get } from 'svelte/store';
@@ -98,6 +98,8 @@ try {
 			{ find: '$lib/readerDocuments', replacement: path.join(fixture, 'readerDocuments.js') },
 			{ find: '$lib/privacy/contentEgress', replacement: path.join(fixture, 'contentEgress.js') },
 			{ find: '$lib/dm/dmE2eeState', replacement: path.join(fixture, 'dmE2eeState.js') },
+			{ find: '$lib/context-menu/openThing', replacement: path.join(fixture, 'thing.js') },
+			{ find: '$lib/context-menu/ThingDots.svelte', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib', replacement: path.join(fixture, 'src/lib') }
 		] },
 		// Its own cache, and every package found before the page loads: Vite otherwise reloads a page
@@ -365,6 +367,23 @@ try {
 	await page.waitForFunction(() => document.querySelectorAll('.drawn-page img')[119]?.src.startsWith('blob:'));
 	assert.match(await page.locator('.reader-pagination').innerText(), /Page 120 of 120/);
 	passed.push('PDF: pages drawn when near, forgotten when far, and the place is kept');
+
+	const sidebar = page.getByRole('button', { name: 'Toggle document sidebar', exact: true });
+	if (await sidebar.getAttribute('aria-expanded') === 'false') await sidebar.click();
+	await page.getByRole('button', { name: 'Bookmark this place', exact: true }).click();
+	await page.getByRole('button', { name: 'Notes', exact: true }).click();
+	await page.getByRole('textbox', { name: 'Note for this passage' }).fill('A thought about the last leaf.');
+	await page.getByRole('button', { name: 'Save note', exact: true }).click();
+	// Twice: the first start reads the device, and what it leaves out is gone for the second.
+	for (let start = 0; start < 2; start += 1) {
+		await page.reload();
+		await page.waitForFunction(() => !!window.readerTest);
+	}
+	await pick('leaves.pdf', pdf(120));
+	await page.locator('.reader-image-page').first().waitFor();
+	const inPdf = await page.evaluate(() => window.readerTest.state().record);
+	assert.deepEqual([inPdf?.notes.map((note) => note.text), inPdf?.bookmarks.length], [['A thought about the last leaf.'], 1]);
+	passed.push('PDF: notes and bookmarks survive a reload and reopening');
 
 	for (const file of (process.env.READER_EXTRA_BOOKS || '').split(':').filter(Boolean)) {
 		await page.locator('.reader-hidden-input').first().setInputFiles(file);

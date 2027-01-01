@@ -5,7 +5,7 @@ import en from '../../i18n/locales/en.json';
 // A photo that does not get through stays in the box. The reader has to learn why: "Please try again"
 // helps nobody who is muted, or whose conversation still waits for encryption.
 
-mock.module('$lib/authSession', () => ({ getAuthToken: () => 'test-token', getGuestSessionId: () => null, getStoredDbUserId: () => 1 }));
+mock.module('$lib/authSession', () => ({ getAuthToken: () => 'test-token', getGuestSessionId: () => null, getStoredDbUserId: () => 1, sameSignIn: (a: string, b: string) => a === b }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://wabi.test' }));
 mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'realm' }));
 mock.module('$lib/groupAccess', () => ({ captureGroupAccess: () => () => true }));
@@ -16,7 +16,7 @@ mock.module('$lib/api', () => ({
 	MediaAlbumApiError, createMediaAlbum: unused, listMediaAlbums: unused, addMediaAlbumItem: unused, deleteMediaAlbumItem: unused,
 	checkMediaAlbum: unused, listMediaAlbumItems: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
 }));
-mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
+mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined, makeSmallCopy: async () => null }));
 let sealing: Error | null = null;
 mock.module('$lib/e2ee', () => ({ encryptAttachmentForChannel: async () => { if (sealing) throw sealing; return null; }, getE2eeRoomStatus: unused, storedE2eeRoomStatus: () => null }));
 addMessages('en', en as never);
@@ -60,6 +60,18 @@ describe('a photo that did not get through says why', () => {
 		answers = { piece: refusal('Invalid upload token'), again: refusal(MUTED) };
 		expect(await said('text')).toBe(MUTED);
 		expect(asked).toEqual(['init', 'chunk', 'init']);
+	});
+
+	test('a limit of the server says what to do about it, in the language of the app', async () => {
+		for (const [code, status] of [['file_name_too_long', 400], ['too_many_uploads', 400], ['server_full', 507]] as const) {
+			asked = [];
+			answers = { init: Response.json({ code, error: 'The English of the server.' }, { status }) };
+			expect(await said('text')).toBe(en.limit_refusal[code]);
+			expect(asked).toEqual(['init']);
+		}
+		// One this version has no words for yet.
+		answers = { init: Response.json({ code: 'one_day', error: 'The English of the server.' }, { status: 400 }) };
+		expect(await said('text')).toBe('The English of the server.');
 	});
 
 	test('any other failure keeps its number to itself', async () => {

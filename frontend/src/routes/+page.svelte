@@ -632,7 +632,7 @@
 		clearStoredIdentity();
 		if (!browserRemembersSignIn()) localStorage.removeItem('wabi_has_logged_in');
 		// What another app shared and nobody sent goes with the person who signs out.
-		void dropAllShared().catch(() => {});
+		void dropAllShared(normalizeServerUrl(getApiBase()) ?? getApiBase()).catch(() => {});
 		// Finding 5: drop SW media cache so uploads don't outlive the session
 		if (typeof caches !== 'undefined') {
 			void caches.keys().then((keys) =>

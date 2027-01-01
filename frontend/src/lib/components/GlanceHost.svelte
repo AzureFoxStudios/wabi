@@ -15,7 +15,7 @@
  import { rowsAt } from '$lib/historyRuns';
  import { isNearMessageBottom } from '$lib/messageViewport';
  import { followGrowth } from '$lib/actions/followGrowth';
- import { onAuthSessionCleared } from '$lib/authSession';
+ import { onSignedOutHere } from '$lib/authSession';
  import { modalFocus } from '$lib/actions/modalFocus';
  import { portal } from '$lib/actions/portal';
  import { groupMembership } from '$lib/groupAccess';
@@ -109,7 +109,7 @@
   } catch { error = $_('glance.err_open'); }
  }
  onMount(() => {
-  const stopAuth = onAuthSessionCleared(closeGlance);
+  const stopAuth = onSignedOutHere(closeGlance);
   const stopRevocation = groupMembership.onRevoked(({channelId}) => { if ($glance && 'ref' in $glance && $glance.channelId === channelId) closeGlance(); });
   let server: string | undefined, account: number | undefined;
   const stopServer = activeServerUrl.subscribe(next => { if (server !== undefined && server !== next) closeGlance(); server = next; });
@@ -144,7 +144,7 @@
    <div class="glance-page" bind:this={page} onscroll={scrolled} use:followGrowth={() => Boolean(historyKey) && atEnd}>
     {#if loading}<p role="status">{$_('glance.loading')}</p>{/if}
     {#if error}<p role="alert">{error}</p>{/if}
-    {#if Component && channel?.type === 'text' && !messages.length}<p role="status">{$_(answered ? 'chan_sidebar.no_recent_messages' : !$connected ? 'messages.not_here_yet' : notOpened ? 'messages.did_not_open' : 'chan_sidebar.loading_recent')}</p>
+    {#if Component && channel?.type === 'text' && !messages.length}<p role="status">{$_(!$connected ? 'messages.not_here_yet' : answered ? 'chan_sidebar.no_recent_messages' : notOpened ? 'messages.did_not_open' : 'chan_sidebar.loading_recent')}</p>
     {:else if Component}{#key $glance}{#if channel?.type === 'text'}<Component {...props} {messages} {historyKey} />{:else}<Component {...props} />{/if}{/key}
     {:else if $glance && 'url' in $glance}
      {#if mediaKind === 'image'}<div class="glance-media"><img src={shownUrl($glance.url)} alt={title} onerror={() => error = $_('glance.err_image')} /></div>

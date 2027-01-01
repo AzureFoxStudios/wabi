@@ -1,3 +1,4 @@
+import { listedPicture } from '$lib/listedPicture';
 import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 import { getServerUrl } from '$lib/serverUrl';
 import type { MediaAlbum, MediaAlbumItem } from '$lib/api/albums';
@@ -112,6 +113,9 @@ export function resolveAlbumAssetUrl(attachmentUrl: string): string {
 	const normalizedPath = attachmentUrl.startsWith('/') ? attachmentUrl : `/${attachmentUrl}`;
 	return signUploadUrl(`${getServerUrl()}${normalizedPath}`);
 }
+
+/** What a list, a cover or a strip shows of a picture. */
+export const listedAlbumPicture = (item: MediaAlbumItem): string => listedPicture(resolveAlbumAssetUrl(item.attachmentUrl), item);
 
 export function isImageAlbumItem(item: MediaAlbumItem): boolean {
 	const mime = (item.attachmentMime || '').toLowerCase();

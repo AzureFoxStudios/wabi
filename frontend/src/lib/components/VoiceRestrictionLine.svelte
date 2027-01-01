@@ -4,13 +4,15 @@
 	import Icon from './ui/Icon.svelte';
 	import { voiceAdmissions } from '$lib/voiceAdmissionState';
 	import { voiceRestrictionText } from '$lib/voiceRestrictionText';
+	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 
 	let { channelId }: { channelId: string } = $props();
 	const text = $derived(voiceRestrictionText(channelId, $voiceAdmissions[channelId], $_));
+	const noSignal = $derived($wabidbPictureTrouble.get(channelId)?.has('own:voice'));
 </script>
 
-{#if text}
-	<p class="voice-why" role="status"><Icon name="micOff" size={14} /><span>{text}</span></p>
+{#if text || noSignal}
+	<p class="voice-why" role="status"><Icon name={text ? 'micOff' : 'signal'} size={14} /><span>{text || $_('calls.no_signal')}</span></p>
 {/if}
 
 <style>

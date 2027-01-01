@@ -4,6 +4,7 @@ import { _ } from '$lib/i18n';
 import { confirmAction } from '$lib/confirm';
 import type { Thing } from '$lib/context-menu/openThing';
 import type { Choice, Remove } from '$lib/context-menu/thingItems';
+import { cardLink, ownTab } from '$lib/context-menu/thingLinks';
 import { completedAtFor, laneLabel } from './plannerBoard';
 import type { ProjectTask } from './projectCalendar';
 import { deleteTodo, updateTodo, visibleKanbanColumns } from './store';
@@ -25,6 +26,7 @@ export function taskThing(todo: Todo | ProjectTask, { open, readOnly = false }: 
 		title: todo.title,
 		actions: () => ({
 			open,
+			...(card ? { href: cardLink(todo.card.channelId, todo.card.taskId) } : { newTab: ownTab('task', todo.id) }),
 			copyText: words(todo.title, todo.description),
 			...(card || readOnly ? {} : {
 				choices: [moveTo(get(visibleKanbanColumns), todo.status, (status) => updateTodo(todo.id, { status, completedAt: completedAtFor(status, todo.completedAt) }))],
@@ -45,7 +47,7 @@ export const askDeleteTask = (todo: Todo): Promise<boolean> => {
 };
 
 /** A shared card. `claim`, `move` and `archive` only where the board offers them. */
-export function cardThing(card: { title: string; description?: string | null }, { open, claim, move, archive }: {
+export function cardThing(card: { channelId: string; taskId: string; title: string; description?: string | null }, { open, claim, move, archive }: {
 	open: () => void;
 	claim?: { label: string; run: () => unknown } | false;
 	move?: Choice;
@@ -56,6 +58,7 @@ export function cardThing(card: { title: string; description?: string | null }, 
 		title: card.title,
 		actions: () => ({
 			open,
+			href: cardLink(card.channelId, card.taskId),
 			copyText: words(card.title, card.description),
 			own: claim ? [{ id: 'claim', label: claim.label, icon: 'check', onSelect: () => void claim.run() }] : [],
 			choices: move ? [move] : [],

@@ -54,10 +54,10 @@
 	import { users as presenceUsers, currentUser as presenceCurrentUser } from '$lib/presenceIdentity';
 	import type { User } from '$lib/socket-types';
 	import { forumAuthors } from '$lib/forumIdentity';
-	import { forumShareItems } from '$lib/forumMenus';
 	import { refActions, refEntry } from '$lib/context-menu/refThing';
 	import { refLink } from '$lib/context-menu/thingLinks';
-	import type { Thing } from '$lib/context-menu/openThing';
+	import { openedThing, type Thing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { pendingNav, completePendingNavAfterRender, peekPendingNav, clearPendingNav } from '$lib/pendingNav';
 	import { confirmAction } from '$lib/confirm';
 	import { getServerUrl } from '$lib/serverUrl';
@@ -246,7 +246,7 @@
 		restoreDraft();
 		creatingPage = false;
 	}
-	const stopAuth = onAuthSessionCleared(retireDraft);
+	const stopAuth = onAuthSessionCleared((server) => { if (server === getServerUrl()) retireDraft(); });
 	const stopContext = groupMembership.onContextChanged(retireDraft);
 	const stopRevocation = groupMembership.onRevoked(({ channelId }) => {
 		if (channelId === draftChannel) retireDraft();
@@ -745,7 +745,6 @@
 		$forumAuthors.get(page.authorUserId)?.highestRole,
 		$channels.find((channel) => channel.id === effectiveChannel)?.type
 	);
-	$: canDeletePage = !!selectedPage && mayDelete(selectedPage);
 
 	const pageRecord = (page: WikiPage) => ({
 		kind: 'wiki_page' as const,
@@ -841,23 +840,18 @@
 	});
 	$: if (!editMode && !viewRevision && !creatingPage && !deletingPage && saveState !== 'saving' && !isLoading) live?.settled();
 
-	$: shareRecord = selectedPage && effectiveChannel && $forumAuthors ? pageRecord(selectedPage) : null;
-
-	// The page's ⋯: its own actions first, then the share actions every object offers.
-	$: pageMenuItems = shareRecord ? [
-		...(canWrite && !viewRevision ? [
-			{ id: 'subpage', label: $_('wiki.new_subpage'), icon: 'plus', onSelect: () => handleNewChild(selectedPage) }
-		] satisfies MenuEntry[] : []),
-		{ id: 'history', label: $_('wiki.history'), icon: 'history', onSelect: handleHistory },
-		{ id: 'citation', label: $_('wiki.copy_citation'), disabled: !!viewRevision, icon: 'quote', onSelect: () => void copyWikiCitation() },
-		{ id: 'reload', label: 'Reload pages', icon: 'refresh', disabled: isLoading || saveState === 'saving', onSelect: () => { if (effectiveChannel) void loadWiki(effectiveChannel); } },
-		{ id: 'share-sep', type: 'separator' },
-		...forumShareItems(shareRecord),
-		...(canDeletePage ? [
-			{ id: 'delete-sep', type: 'separator' },
-			{ id: 'delete', label: $_('wiki.delete_page'), icon: 'trash', danger: true, disabled: deletingPage || saveState === 'saving', onSelect: () => void handleDeletePage() }
-		] satisfies MenuEntry[] : [])
-	] satisfies MenuEntry[] : [];
+	// The open page's ⋯: what it has in the list, and what only the open one can do.
+	$: openPageThing = selectedPage && effectiveChannel ? openedThing(pageThing(selectedPage, canWrite && !viewRevision), (actions) => ({
+		...actions,
+		copyText: viewRevision ? null : actions.copyText,
+		edit: editMode ? undefined : actions.edit,
+		own: [
+			...(actions.own ?? []),
+			{ id: 'history', label: $_('wiki.history'), icon: 'history', onSelect: handleHistory },
+			{ id: 'citation', label: $_('wiki.copy_citation'), disabled: !!viewRevision, icon: 'quote', onSelect: () => void copyWikiCitation() },
+			{ id: 'reload', label: 'Reload pages', icon: 'refresh', disabled: isLoading || saveState === 'saving', onSelect: () => { if (effectiveChannel) void loadWiki(effectiveChannel); } }
+		]
+	})) : null;
 
 	$: insertItems = [
 		{ id: 'insert-source', label: $_('wiki.add_source'), icon: 'link', onSelect: () => void inWriteMode(() => { addingSource = true; }) },
@@ -1191,8 +1185,8 @@
 							<Tooltip text={expandedReading ? 'Exit fullscreen' : 'Fullscreen'} placement="bottom">
 								<button type="button" class="w-ibtn" aria-label={expandedReading ? 'Exit fullscreen' : 'Fullscreen'} on:click={toggleReading}><Icon name={expandedReading ? 'collapse' : 'expand'} /></button>
 							</Tooltip>
-							{#if pageMenuItems.length}
-								<Menu class="w-ibtn" label="Page actions" triggerLabel="Page actions" heading={selectedPage.title} align="end" items={pageMenuItems}><Icon name="more" /></Menu>
+							{#if openPageThing}
+								<ThingDots class="w-ibtn" label="Page actions" size={18} thing={openPageThing} />
 							{/if}
 						</div>
 					{/if}

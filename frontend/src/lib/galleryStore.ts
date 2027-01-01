@@ -509,6 +509,19 @@ export function createGalleryWorkspace() {
 		}
 	}
 
+	/** A work that was just added here: on the page at once, without reading everything again. */
+	function showNew(album: MediaAlbum, entry: MediaAlbumItem): void {
+		if (get(galleryError) !== null) return;
+		const work = toGalleryItem(album, entry);
+		if (!work) return;
+		outdated = looks;
+		const works = [work, ...get(galleryItems).filter((item) => item.id !== work.id)].sort((a, b) => b.uploadedAt - a.uploadedAt);
+		const creators = applyCreatorLabels(works, knownPeople());
+		galleryItems.set(works);
+		galleryCreators.set(creators);
+		readAgain(album.scopeId);
+	}
+
 	async function uploadGalleryImages(
 		channelId: string,
 		files: File[],
@@ -599,8 +612,10 @@ export function createGalleryWorkspace() {
 					break;
 				}
 				try {
-					await uploads.put(channelId, targetAlbum.id, file, { mime: resolveGalleryMime(file), spoiler, isCurrent });
+					const entry = await uploads.put(channelId, targetAlbum.id, file, { mime: resolveGalleryMime(file), spoiler, isCurrent });
 					result.uploaded++;
+					// A second try can find it in the album the first one went to.
+					if (isCurrent()) showNew(albums.find((album) => album.id === entry.albumId) ?? targetAlbum, entry);
 					result.failed = result.failed.filter((other) => other !== file);
 				} catch (error) {
 					noteRefusal(error);
@@ -615,7 +630,8 @@ export function createGalleryWorkspace() {
 			result.errors.push(error instanceof Error ? error.message : 'Failed to upload to gallery');
 		}
 
-		if (result.uploaded > 0 && isCurrent()) {
+		// Its works are on the page already, one by one. A gallery that never came is read now.
+		if (result.uploaded > 0 && isCurrent() && (get(galleryChannelId) !== channelId || get(galleryError) !== null)) {
 			await loadGallery(channelId);
 		}
 

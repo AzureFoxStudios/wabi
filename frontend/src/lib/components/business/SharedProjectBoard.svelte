@@ -4,6 +4,7 @@
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { limitRefusalText } from '$lib/limitRefusal';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
 	import type { Todo, TodoStatus } from '$lib/business/types';
@@ -17,6 +18,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
+	import { toast } from '$lib/toast';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import ProjectTable from './ProjectTable.svelte';
 	import { archiving, cardThing, moveTo } from '$lib/business/plannerThings';
@@ -202,11 +204,11 @@
 		return () => { live?.stop(); stopAuth(); handleDragEnd(); resetVisit(); };
 	});
 	$: if (!saving && !modalOpen) live?.settled();
-	// A card pressed in the Discussion or in Activity opens here, once the board has it. A card that
-	// is gone by then is dropped, so it cannot open by surprise later.
+	// A card pressed in the Discussion or in Activity, or named by a link, opens here once the board has
+	// it. A card that is gone by then says so, and cannot open by surprise later.
 	$: if (shown && !saving && !modalOpen && $pendingNav?.kind === 'project_card') {
 		const ref = takePendingNav('project_card', channelId);
-		if (ref?.kind === 'project_card') handleCardClick({ id: ref.taskId });
+		if (ref?.kind === 'project_card' && !handleCardClick({ id: ref.taskId })) toast($_('messages.jump.card_gone'));
 	}
 
 	// The history loads when the overview or the burndown comes up, however that happens, and then
@@ -238,14 +240,15 @@
 		modalOpen = true;
 		error = '';
 	}
-	function handleCardClick(todo: Pick<Todo, 'id'>): void {
+	function handleCardClick(todo: Pick<Todo, 'id'>): boolean {
 		void loadMembers();
 		const task = tasks.find(item => item.taskId === todo.id);
-		if (!task) return;
+		if (!task) return false;
 		editing = task;
 		createOperationId = null;
 		modalOpen = true;
 		error = '';
+		return true;
 	}
 	$: if (openTaskId && shown && !modalOpen) { handleCardClick({ id: openTaskId }); onOpened(); }
 	function closeCard(): void { modalOpen = false; error = ''; }
@@ -269,6 +272,9 @@
 						? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } })
 						: $_('spb.card_removed'));
 				}
+				const limit = limitRefusalText(await response.json().catch(() => null));
+				if (!currentVisit(owner)) return false;
+				if (limit) throw new Error(limit);
 				throw new Error(response.status === 403 ? $_('spb.no_edit_access') : $_('spb.save_failed_status', { values: { status: response.status } }));
 			}
 			if (!task && owner) {
@@ -424,7 +430,7 @@
 				{saving} />
 		{:else}
 		<div class="board-lanes">
-			<KanbanBoardColumns layout="grid"
+			<KanbanBoardColumns layout="grid" {channelId}
 				colorOf={(todo) => ink(lens.mode, groupKey({ ...todo, assigneeUserId: todo.assignedTo ? Number(todo.assignedTo) : null }, lens.mode))} columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
 				addLabel={$_('spb.add_card')}
 				formatEstimateHours={hoursOf}

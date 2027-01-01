@@ -35,6 +35,8 @@
 	import { confirmAction } from '$lib/confirm';
 	import { thing, type Thing } from '$lib/context-menu/thing';
 	import { pictureThing } from '$lib/context-menu/pictureThing';
+	import { openedThing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { DAY_MS, sameDay, startOfDay } from '$lib/business/plannerCalendar';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import SignatureRow from './SignatureRow.svelte';
@@ -252,6 +254,9 @@
 		isEditing = false;
 	}
 
+	// Another tab may have written, changed or deleted this day: whoever only reads sees that.
+	$: if ($diaryEntries && selectedDate && !isEditing) loadEntry();
+
 	function resetForm() {
 		editorGeneration++;
 		editorMode = 'write';
@@ -306,7 +311,11 @@
 			copyText: entry.content.trim() || null,
 			edit: isReadOnly ? undefined : () => selectEntry(entry, true),
 			remove: isReadOnly ? undefined : { label: $_('diary.delete_entry'), asks: 'itself', run: async () => {
-				if (await askDelete(new Date(entry.date))) deleteDiaryEntry(entry.id);
+				if (!await askDelete(new Date(entry.date))) return;
+				deleteDiaryEntry(entry.id);
+				if (currentEntry?.id !== entry.id) return;
+				currentEntry = null;
+				resetForm();
 			} }
 		})
 	});
@@ -474,11 +483,12 @@
 			<header class="jr-day">
 				{#if relativeDay(selectedDate)}<p class="jr-kicker">{relativeDay(selectedDate)}</p>{/if}
 				<h2 class="jr-day__title" aria-live="polite">{longDate.format(selectedDate)}</h2>
+				{#if currentEntry && !isEditing}<ThingDots class="w-ibtn jr-day__more" size={18} thing={openedThing(entryThing(currentEntry))} />{/if}
 			</header>
 
 			{#if isEditing}
 				<!-- The editor, inline on the page. -->
-				<form class="jr-editor" on:submit|preventDefault={handleSave}>
+				<form class="jr-editor" data-holds-planner on:submit|preventDefault={handleSave}>
 					<div class="jr-toolbar" role="toolbar" aria-label="Formatting">
 						<Tooltip text={$_('diary.bold')}><button type="button" class="w-ibtn" aria-label={$_('diary.bold')} on:click={() => insertFormatting('**', '**')}><Icon name="bold" /></button></Tooltip>
 						<Tooltip text={$_('diary.heading')}><button type="button" class="w-ibtn" aria-label={$_('diary.heading')} on:click={() => insertFormatting('## ')}><Icon name="heading" /></button></Tooltip>

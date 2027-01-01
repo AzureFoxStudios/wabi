@@ -73,7 +73,7 @@ mock.module('$lib/e2ee', () => ({
 		return { file: new File(['sealed'], `${file.name}.${epoch}`), metadata: { epoch, fileId: crypto.randomUUID() } };
 	}
 }));
-mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
+mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined, makeSmallCopy: async () => null }));
 class UploadRefusedError extends Error {}
 mock.module('./uploadResumable', () => ({
 	UploadRefusedError,
