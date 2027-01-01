@@ -1,5 +1,6 @@
 import type { Call, ScreenShare } from './calling';
 import type { CallSessionParticipant } from './callSessionTypes';
+import { videoStreamKey } from './pictureStreams';
 
 export type RenderTileKind = 'video' | 'screen' | 'avatar';
 
@@ -32,6 +33,8 @@ export interface RenderTile {
 	kind: RenderTileKind;
 	stream: MediaStream | null;
 	isLocal: boolean;
+	/** As in ParticipantMedia. */
+	isDown?: boolean;
 	isMuted?: boolean;
 	isScreenSharing?: boolean;
 	listed?: boolean;
@@ -128,10 +131,11 @@ export function buildRenderTiles(participantsList: ParticipantMedia[], shareList
 	const tiles: RenderTile[] = [];
 
 	const screenSharingIds = new Set(shareList.map((share) => share.participantId));
-	function tileFlags(participantId: string, participant?: ParticipantMedia): Pick<RenderTile, 'isMuted' | 'isScreenSharing' | 'listed'> {
+	function tileFlags(participantId: string, participant?: ParticipantMedia): Pick<RenderTile, 'isDown' | 'isMuted' | 'isScreenSharing' | 'listed'> {
 		return {
 			isMuted: participant?.isMuted,
 			isScreenSharing: screenSharingIds.has(participantId),
+			...(participant?.isDown ? { isDown: true } : {}),
 			...(participant?.listed ? { listed: true } : {})
 		};
 	}
@@ -187,6 +191,13 @@ export function buildRenderTiles(participantsList: ParticipantMedia[], shareList
 	}
 
 	return tiles.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** In a group a camera can come straight from the other computer as well as through the server (`overServer`). Whether this tile
+ *  shows the straight one, and whether that way is open; null for the one through the server. */
+export function straightWay(tile: RenderTile, overServer: ReadonlyMap<string, MediaStream>): 'open' | 'down' | null {
+	if (tile.kind !== 'video' || tile.isLocal || !tile.stream || tile.stream === overServer.get(videoStreamKey(tile.participantId))) return null;
+	return tile.isDown ? 'down' : 'open';
 }
 
 export function buildActiveSpeakerLevels(
