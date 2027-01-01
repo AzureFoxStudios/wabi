@@ -79,6 +79,7 @@
 	let choosing = $state(false);
 	let cardHeight = $state(0);
 	let stageWidth = $state(0);
+	let stageHeight = $state(0);
 
 	const word = $derived(card?.kind ? $_(`street_map.kinds.${card.kind}`) : '');
 	const title = $derived(!card ? '' : card.name || $_(`street_map.is_${card.of}`));
@@ -475,7 +476,7 @@
 	const standard = (): string => { const { latitude, longitude, zoom } = card ? spotOf(card) : lastView() ?? home() ?? world(); return `https://www.openstreetmap.org/#map=${Math.round(zoom)}/${latitude.toFixed(5)}/${longitude.toFixed(5)}`; };
 </script>
 
-<div class="vector-stage" bind:clientWidth={stageWidth} style:--card-room={(card || asking) && stageWidth <= 560 ? `${cardHeight + 12}px` : '0px'}>
+<div class="vector-stage" class:low={stageHeight > 0 && stageHeight < 480} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} style:--card-room={(card || asking) && stageWidth <= 560 ? `${cardHeight + 12}px` : '0px'}>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div bind:this={host} class="map-host" class:asking={asking || placingPin} tabindex="0" role="application" use:thing={tilted ? null : underPointer} oncontextmenucapture={notePress} ontouchstartcapture={notePress} onmousedowncapture={notePress} onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
 	<LoadLine active={busy && !error} label={$_('map_stage.loading_street')} style="position:absolute;inset:0 0 auto;z-index:4" />
@@ -546,7 +547,6 @@
 		flex: 1;
 		height: 100%;
 		min-height: 320px;
-		container: street-map / size;
 		background: var(--w-sink);
 	}
 	.map-host {
@@ -742,10 +742,8 @@
 	}
 
 	/* Low, as in a panel beside the chat: the wheel, two fingers and + - zoom there too. */
-	@container street-map (max-height: 480px) {
-		.map-host :global(.maplibregl-ctrl-group:not(.own-controls)) {
-			display: none;
-		}
+	.vector-stage.low :global(.maplibregl-ctrl-group:not(.own-controls)) {
+		display: none;
 	}
 	@media (pointer: coarse) {
 		.map-status {
