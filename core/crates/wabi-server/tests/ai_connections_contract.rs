@@ -1341,9 +1341,10 @@ async fn a_status_somebody_just_set_is_not_written_over_in_silence() {
     let at = format!("/api/projects/{}/tasks/{}", w.project, made["taskId"].as_str().unwrap());
     let set = |status: &str, revision: Value| w.json(Method::PUT, &at, &owner, json!({"title": "Oil the gate", "priority": "low", "expectedRevision": revision, "status": status}));
     let mut revision = made["revision"].clone();
-    for round in 0..40 {
+    // Not more: an AI may write only so often in a minute.
+    for round in 0..14 {
         let person = async {
-            tokio::time::sleep(std::time::Duration::from_micros(round * 250)).await;
+            tokio::time::sleep(std::time::Duration::from_micros(round * 400)).await;
             set("done", revision.clone()).await.0
         };
         let (theirs, (said, refused)) = tokio::join!(person, r.short("set_status", json!({"card": "Oil the gate", "status": "in_progress"})));
@@ -1356,6 +1357,7 @@ async fn a_status_somebody_just_set_is_not_written_over_in_silence() {
             _ => false,
         };
         assert!(heard, "round {round}: {theirs}, the card is {}, the AI heard: {said}", now["status"]);
+        println!("round {round}: {theirs}: {said}");
         let (status, again) = set("todo", now["revision"].clone()).await;
         assert_eq!(status, StatusCode::OK, "{again}");
         revision = again["revision"].clone();
