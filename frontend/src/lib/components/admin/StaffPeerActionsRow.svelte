@@ -122,13 +122,13 @@
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label" id="staff-peer-actions-label">{$_('rnp.peer_label')}</p>
-				<p class="w-srow__hint" id="staff-peer-actions-hint">{$_(isOwner ? 'rnp.peer_hint' : 'rnp.peer_hint_admin')}</p>
+				<p class="w-srow__hint" id="staff-peer-actions-hint">{$_(isOwner ? 'rnp.peer_short' : 'rnp.peer_short_admin')}</p>
 			</div>
 			<div class="w-srow__control">
 				{#key switchKey}
 					<Switch
 						labelledby="staff-peer-actions-label"
-						describedby="staff-peer-actions-hint staff-peer-actions-warning"
+						describedby="staff-peer-actions-hint"
 						checked={shownOn}
 						disabled={!canToggle}
 						onchange={onToggle}
@@ -136,7 +136,11 @@
 				{/key}
 			</div>
 		</div>
-		<p class="peer-warning" id="staff-peer-actions-warning">{$_(isOwner ? 'rnp.peer_warning' : 'rnp.peer_warning_admin')}</p>
+		<details>
+			<summary>{$_('owner_setup.more')}</summary>
+			<p>{$_(isOwner ? 'rnp.peer_hint' : 'rnp.peer_hint_admin')}</p>
+			<p>{$_(isOwner ? 'rnp.peer_warning' : 'rnp.peer_warning_admin')}</p>
+		</details>
 		{#if !isOwner}<p class="peer-note">{$_('rnp.peer_owner_only')}</p>{/if}
 		{#if $staffPeerActions.state === 'loading'}
 			<p class="peer-note" role="status">{$_('rnp.peer_loading')}</p>
@@ -150,7 +154,9 @@
 		{/if}
 		{#if confirming && isOwner}
 			<form class="peer-confirm" onsubmit={confirmOn}>
-				<label>{$_('rnp.peer_password')}<input bind:this={passwordInput} type="password" name="staff-peer-actions-password" autocomplete="current-password" bind:value={password} disabled={saving} required /></label>
+				<!-- Folded away above, but never for whoever is about to turn it on. -->
+				<p class="peer-warning" id="staff-peer-actions-warning">{$_('rnp.peer_warning')}</p>
+				<label>{$_('rnp.peer_password')}<input bind:this={passwordInput} type="password" name="staff-peer-actions-password" autocomplete="current-password" aria-describedby="staff-peer-actions-warning" bind:value={password} disabled={saving} required /></label>
 				<div class="peer-actions">
 					<button type="button" onclick={cancelConfirm} disabled={saving}>{$_('common.cancel')}</button>
 					<button type="submit" class="peer-primary" disabled={saving || !password}>{$_('rnp.peer_confirm')}</button>
@@ -167,8 +173,12 @@
 
 <style>
 	.peer-row { display: grid; gap: 8px; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
-	.peer-warning, .peer-note { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
+	.peer-row > .w-srow { padding-bottom: 0; border-bottom: 0; }
+	.peer-warning, .peer-note, details p { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
 	.peer-warning { color: var(--w-text); }
+	details p { margin-top: 8px; }
+	summary { width: fit-content; }
+	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.peer-note.is-error { color: var(--w-danger); }
 	.peer-confirm { display: grid; gap: 8px; }
 	.peer-confirm label { display: grid; gap: 5px; font: 600 calc(12px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); }
