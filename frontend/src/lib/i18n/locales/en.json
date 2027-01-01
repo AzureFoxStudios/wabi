@@ -11441,11 +11441,23 @@
     "hint": "On: a bot you added can fetch any stored file, and its uploader, room and name, if it knows the file's fingerprint (a long code made from what is in the file). People, guests and helper machines are not affected.",
     "warning": "Turning this off stops bot programs that fetch files this way. It does not remove bots, stop them uploading, or close links to files in chats, which anyone with the link can still open."
   },
+  "owner_reminder": {
+    "closed_title": "Your own place “{name}” is closed",
+    "closed_text": "Your friends can’t get in. It closes when the computer is off or Wabi is shut.",
+    "alone_title": "Only you get into your own place “{name}”",
+    "alone_text": "It runs, but it is not open to your Wi-Fi. After every start you open it yourself.",
+    "not_now": "Not now",
+    "later": "In a week",
+    "codes_title": "You have no recovery codes yet",
+    "codes_text": "Forget your password and one of these codes gets you back in. Without one, only somebody at the server machine itself can help you. It takes a minute.",
+    "not_loaded": "That did not load. Try again when the connection is better.",
+    "invite_shut": "New accounts are switched off here, so an invitation would not get anybody in. The owner can switch them on in Admin."
+  },
   "owner_setup": {
     "title": "First-time set-up",
     "review_button": "Review set-up choices",
     "intro": "{total} parts. Nothing is saved until you press a save button. You can skip any part, or all of them: what you do not save stays as it is now, and the server works either way.",
-    "one_time": "This is a one-time thing: it opens by itself only until you finish or skip it. To come back: {place}, then “{button}”.",
+    "one_time": "You need this only once. To come back later: {place}, then “{button}”.",
     "again": "The choices show what holds now. You can close this at any time.",
     "limits": "The choices in the first parts are the main rules that only you, as the owner, can set. Admins can also change the rules for members and the roles. The full list is in {place}. Rules decide what people can do in the app; they hide nothing from whoever runs the server machine.",
     "parts_label": "Parts of the set-up",
@@ -11513,7 +11525,7 @@
     "load_failed_text": "Try again, or skip: the server stays as it is now.",
     "unreadable": "The server cannot read its settings file",
     "unreadable_text": "The greyed-out choices cannot be saved until whoever runs the server machine repairs it. The two last parts still work, and you can close this.",
-    "done_failed": "Set-up is closed. The server could not note that, so it may open once more.",
+    "done_failed": "Set-up is closed. The server could not note that, so Admin may offer it once more.",
     "rules_intro": "Write what people should know before they join in. New members see it when they arrive, and you can ask them to accept it before they post.",
     "rules_public": "Everyone who signs in to this server can read these rules, and so can whoever runs the server machine.",
     "rules_desk": "The welcome text and posters of the Reference Desk are under {place}.",
@@ -11529,7 +11541,9 @@
     "moved": "The set-up closed because the server or account changed. What was not saved there is lost.",
     "part_recovery": "If you lose your password",
     "recovery_intro": "You can skip this and do it later in {place}.",
-    "part_community": "Rooms and roles"
+    "part_community": "Rooms and roles",
+    "waits": "Rooms and roles, guests, bots, and what admins may do. Do it now, some other day or never: the server works either way.",
+    "waits_open": "Start set-up"
   },
   "staff_resets": {
     "title": "Password resets by staff",

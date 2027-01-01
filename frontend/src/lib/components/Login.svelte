@@ -248,6 +248,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				// Owner account created — continue to the join-policy step before entering.
 				pendingOwnerLogin = { username: result.user.username, token: result.accessToken };
 				wizardStep = 2;
+				// OwnerReminder.svelte opens the plan for them once the room is there.
+				if (starterTemplate === 'plan') try { sessionStorage.setItem('wabi.planRooms', getServerUrl()); } catch { /* the set-up waits in Admin */ }
 			}
 			else dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', newlyRegistered: true });
 		} catch (err) { error = failure(err, 'login.errors.registration_failed', 'login.errors.no_answer_account'); }

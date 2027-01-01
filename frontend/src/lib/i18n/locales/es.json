@@ -11441,11 +11441,23 @@
     "hint": "Activado: un bot que hayas añadido puede obtener cualquier archivo guardado, y quién lo subió, su sala y su nombre, si conoce la huella del archivo (un código largo hecho a partir de su contenido). No afecta a personas, invitados ni máquinas auxiliares.",
     "warning": "Al desactivarlo dejan de funcionar los programas de bots que obtienen archivos así. No quita los bots, no les impide subir archivos ni cierra los enlaces a archivos de los chats, que cualquiera con el enlace puede seguir abriendo."
   },
+  "owner_reminder": {
+    "closed_title": "Tu propio lugar «{name}» está cerrado",
+    "closed_text": "Tus amigos no pueden entrar. Se cierra cuando el ordenador está apagado o cierras Wabi.",
+    "alone_title": "Solo tú entras en tu propio lugar «{name}»",
+    "alone_text": "Funciona, pero no está abierto a tu wifi. Después de cada inicio lo abres tú.",
+    "not_now": "Ahora no",
+    "later": "En una semana",
+    "codes_title": "Todavía no tienes códigos de recuperación",
+    "codes_text": "Si olvidas la contraseña, uno de estos códigos te deja entrar de nuevo. Sin él, solo puede ayudarte alguien en la propia máquina del servidor. Se tarda un minuto.",
+    "not_loaded": "No se cargó. Inténtalo otra vez cuando la conexión vaya mejor.",
+    "invite_shut": "Aquí no se pueden crear cuentas nuevas, así que una invitación no serviría. Quien es dueño puede permitirlo en Administración."
+  },
   "owner_setup": {
     "title": "Primera configuración",
     "review_button": "Revisar las opciones de configuración",
     "intro": "{total} partes. No se guarda nada hasta que pulses un botón de guardar. Puedes saltarte cualquier parte, o todas: lo que no guardes queda como está ahora, y el servidor funciona igualmente.",
-    "one_time": "Esto es cosa de una sola vez: se abre solo hasta que lo termines o lo saltes. Para volver: {place} y luego «{button}».",
+    "one_time": "Esto hace falta una sola vez. Para volver más tarde: {place} y luego «{button}».",
     "again": "Las opciones muestran lo que rige ahora. Puedes cerrar esto en cualquier momento.",
     "limits": "Las opciones de las primeras partes son las reglas principales que solo tú, como propietario, puedes fijar. Los administradores también pueden cambiar las reglas para los miembros y los roles. La lista completa está en {place}. Las reglas deciden qué puede hacer la gente en la aplicación; no ocultan nada a quien administra la máquina del servidor.",
     "parts_label": "Partes de la configuración",
@@ -11513,7 +11525,7 @@
     "load_failed_text": "Inténtalo de nuevo o sáltalo: el servidor queda como está ahora.",
     "unreadable": "El servidor no puede leer su archivo de ajustes",
     "unreadable_text": "Las opciones en gris no se pueden guardar hasta que quien administra la máquina del servidor lo repare. Las dos últimas partes funcionan, y puedes cerrar esto.",
-    "done_failed": "La configuración está cerrada. El servidor no pudo anotarlo, así que puede abrirse una vez más.",
+    "done_failed": "La configuración está cerrada. El servidor no pudo anotarlo, así que Administración puede ofrecerla una vez más.",
     "rules_intro": "Escribe lo que la gente debe saber antes de participar. Los miembros nuevos lo ven al llegar, y puedes pedirles que lo acepten antes de publicar.",
     "rules_public": "Todo el que inicie sesión en este servidor puede leer estas normas, y también quien administra la máquina del servidor.",
     "rules_desk": "El texto de bienvenida y los carteles del mostrador de referencia están en {place}.",
@@ -11529,7 +11541,9 @@
     "moved": "La configuración se cerró porque cambió el servidor o la cuenta. Lo que no se guardó ahí se perdió.",
     "part_recovery": "Si pierdes tu contraseña",
     "recovery_intro": "Puedes saltarte esto y hacerlo más tarde en {place}.",
-    "part_community": "Salas y roles"
+    "part_community": "Salas y roles",
+    "waits": "Salas y roles, invitados, bots y lo que pueden hacer los administradores. Hazlo ahora, otro día o nunca: el servidor funciona igual.",
+    "waits_open": "Empezar la configuración"
   },
   "staff_resets": {
     "title": "Contraseñas restablecidas por el equipo",
