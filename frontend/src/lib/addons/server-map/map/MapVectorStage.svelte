@@ -733,16 +733,18 @@
 			{#if panel}
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 				<section class="map-drop" aria-label={$_(panel === 'saved' ? 'street_map.saved_spots' : 'street_map.tools')} onkeydown={(event) => { if (event.key !== 'Escape' || event.defaultPrevented) return; event.preventDefault(); event.stopPropagation(); panel = null; host.focus({ preventScroll: true }); }}>
-					{#if panel === 'saved'}
-						<SavedSpots {pins} {lists} language={speech} {pinThing} {listThing} onpin={openPin} onlist={(one) => void openList(one)} onnewlist={() => void newList()} />
-					{:else}
-						<div class="tools">
-							<button type="button" class="w-btn w-btn--sm" onclick={() => measure()}>{$_('street_map.measure')}</button>
-							<button type="button" class="w-btn w-btn--sm" aria-pressed={tilted} onclick={() => setView(!tilted)}>{tilted ? $_('map_stage.return_2d') : $_('map_stage.explore_3d')}</button>
-							<Select label={$_('map_stage.style')} options={styles} bind:value={palette} onchange={recolor} />
-							{#if tilted}<label class="building-control">{$_('map_stage.buildings')} <input class="w-range" aria-label={$_('map_stage.building_opacity')} type="range" min="0" max="1" step="0.05" bind:value={buildingOpacity} oninput={updateBuildingOpacity} /><output>{Math.round(buildingOpacity * 100)}%</output></label>{/if}
-						</div>
-					{/if}
+					<div class="map-drop-rows">
+						{#if panel === 'saved'}
+							<SavedSpots {pins} {lists} language={speech} {pinThing} {listThing} onpin={openPin} onlist={(one) => void openList(one)} onnewlist={() => void newList()} />
+						{:else}
+							<div class="tools">
+								<button type="button" class="w-btn w-btn--sm" onclick={() => measure()}>{$_('street_map.measure')}</button>
+								<button type="button" class="w-btn w-btn--sm" aria-pressed={tilted} onclick={() => setView(!tilted)}>{tilted ? $_('map_stage.return_2d') : $_('map_stage.explore_3d')}</button>
+								<Select label={$_('map_stage.style')} options={styles} bind:value={palette} onchange={recolor} />
+								{#if tilted}<label class="building-control">{$_('map_stage.buildings')} <input class="w-range" aria-label={$_('map_stage.building_opacity')} type="range" min="0" max="1" step="0.05" bind:value={buildingOpacity} oninput={updateBuildingOpacity} /><output>{Math.round(buildingOpacity * 100)}%</output></label>{/if}
+							</div>
+						{/if}
+					</div>
 				</section>
 			{/if}
 		</div>
@@ -859,14 +861,17 @@
 		inset-block-start: calc(100% + 8px);
 		inset-inline: 0;
 		box-sizing: border-box;
-		max-height: min(460px, 60dvh);
 		padding: 8px;
-		overflow: auto;
-		overscroll-behavior: contain;
 		border: var(--w-bw) solid var(--w-line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--w-lift);
 		box-shadow: var(--w-shadow);
+	}
+	/* Scrolls inside the frame, as in the search. */
+	.map-drop-rows {
+		max-height: min(440px, 55dvh);
+		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	.tools {
 		display: flex;

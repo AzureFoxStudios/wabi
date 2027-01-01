@@ -97,7 +97,8 @@
 		<!-- The field keeps the focus: a row that is pressed must not take it, or the list would be gone before. -->
 		<div class="found" role="presentation" onmousedown={(event) => event.preventDefault()}>
 			{#if !found}<p role="status">{note}</p>{/if}
-			<div bind:this={list} id={`${id}-list`} role="listbox" aria-label={$_('street_map.search')}>
+			<!-- It scrolls in here, inside the frame: where the frame itself scrolls over a map, Chromium leaves a black field under it. -->
+			<div class="rows" bind:this={list} id={`${id}-list`} role="listbox" aria-label={$_('street_map.search')}>
 				{#each sections as section (section.id)}
 					<div role="group" aria-label={section.label}>
 						<div class="w-kicker" role="presentation">{section.label}</div>
@@ -134,14 +135,16 @@
 		inset-block-start: calc(100% + 8px);
 		inset-inline: 0;
 		z-index: 5;
-		max-height: min(460px, 60dvh);
 		padding: 8px;
-		overflow: auto;
-		overscroll-behavior: contain;
 		border: var(--w-bw) solid var(--w-line-strong);
 		border-radius: var(--radius-lg);
 		background: var(--w-lift);
 		box-shadow: var(--w-shadow);
+	}
+	.rows {
+		max-height: min(440px, 55dvh);
+		overflow: auto;
+		overscroll-behavior: contain;
 	}
 	p {
 		margin: 4px 8px 8px;
