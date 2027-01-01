@@ -35,7 +35,8 @@ try {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (!path.startsWith('/api/')) return route.continue();
-    const body = path.endsWith('/join') ? { joined: true, channelId: path.split('/').at(-2) } : {};
+    const body = path.endsWith('/join') ? { joined: true, channelId: path.split('/').at(-2) }
+      : path.startsWith('/api/e2ee/channels/') ? { enabled: false, devices: [], missingUserIds: [], keyEnvelopes: [] } : {};
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__group_membership`);
@@ -152,6 +153,8 @@ try {
   });
   assert.equal(await sent('message'), undefined);
   await page.evaluate(async () => { window.__group.init(window.__group.group('5')); await window.__group.drain(); });
+  // Open words that waited for a group leave only once the server has said that the group is not encrypted.
+  await page.waitForFunction(() => window.__group.sent().some(([event]) => event === 'message'));
   const message = await sent('message'); assert.equal(message.clientMessageId, 'fresh-draft');
   let queue = await page.evaluate(() => window.__group.queueState());
   assert.equal(queue.find(action => action.payload.clientMessageId === 'fresh-draft').status, 'pending');

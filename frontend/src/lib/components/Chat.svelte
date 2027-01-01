@@ -27,6 +27,7 @@
 		type Channel
 	} from '$lib/socket';
 	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { holdOwnBox } from '$lib/composerHandoff';
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
 	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
@@ -70,6 +71,7 @@
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
 
 	const dispatch = createEventDispatcher();
+	holdOwnBox();
 
 	/**
 	 * Which channel this view shows. Center stage leaves it unset and follows the sidebar's

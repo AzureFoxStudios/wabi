@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, sockets, toasts, told, until, waiting } from '../../test/lineFixture';
+import { arrive, back, channelMessages, device, drawn, kept, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, sockets, toasts, told, until, waiting } from '../../test/lineFixture';
 
 const { sendMessage } = await import('./messageStore');
 const { messageDeliveries } = await import('./messageDelivery');
@@ -8,10 +8,13 @@ const { askingAgain } = await import('./channelStore');
 const { editMessage, refusedEdits } = await import('./messageEdits');
 const { editRefusalText, sendRefusalText } = await import('./limitRefusal');
 const { composerHandoff, takeComposerHandoff } = await import('./composerHandoff');
-const { editUnsent, lastWritten, unsentActs } = await import('./unsentActions');
+const { editUnsent, lastWritten, unsentActs, unsentSince } = await import('./unsentActions');
 const { startUnsentMessages } = await import('./unsentNotice');
 const { patience, takeUnsent, unsentMessages, unsentRow, waitingMessages } = await import('./unsentMessages');
 const { latestStored } = await import('./historyWindow');
+const { closeRun, historyRun, openRun } = await import('./historyRuns');
+const { setAppLocale } = await import('./i18n');
+const { startAskedPlaces } = await import('./pwa/deepLink');
 const { disableScope, enableScope, getScopeState } = await import('./wabidb/scopes/registry');
 const { getWabiDB } = await import('./wabidb');
 patience.ask = patience.late = 0;
@@ -373,20 +376,138 @@ test('two quick presses are one', async () => {
 	expect(kept.size).toBe(1);
 });
 
-test('the Up key opens the last message that is in the room. One that was not sent comes first only when it was written later, and when its words can go back into the box', () => {
-	const at = (id: string, timestamp: number, more = {}) => mine(id, id, { timestamp, ...more });
-	const notSent = { deliveryState: 'failed', deliveryOutcome: 'rejected' };
-	const words = (timestamp: number) => at('optimistic:words', timestamp, notSent);
-	const photo = at('optimistic:photo', 40, { ...notSent, fileUrl: '/api/uploads/cat.png' });
-	const sent = at('m1', 20);
+test('the Up key opens what waits for a connection, the last of it, or else the last message that is in the room or just going there. One that was refused is left to its buttons', () => {
+	const one = (id: string, more = {}) => mine(id, id, more);
+	const waits = (id: string, more = {}) => one(`optimistic:${id}`, { deliveryState: 'queued', ...more });
+	const failed = (deliveryOutcome: string, more = {}) => one('optimistic:failed', { deliveryState: 'failed', deliveryOutcome, ...more });
+	const sent = one('m1');
 	const opens = (...own: any[]) => { const last = lastWritten('hall', own); return last && [last.row.id, Boolean(last.edit)]; };
-	expect(opens(sent, photo)).toEqual(['m1', false]);
-	expect(opens(sent, words(10))).toEqual(['m1', false]);
-	expect(opens(sent, words(30))).toEqual(['optimistic:words', true]);
-	expect(opens(sent, words(30), photo)).toEqual(['optimistic:words', true]);
-	expect(opens(sent, at('optimistic:going', 50, { deliveryState: 'sending' }))).toEqual(['optimistic:going', false]);
-	expect(opens({ ...sent, deliveryState: 'queued' }, photo)).toEqual(['m1', false]);
-	expect([opens(photo), opens()]).toEqual([null, null]);
+	expect(opens(sent, waits('a'))).toEqual(['optimistic:a', true]);
+	expect(opens(sent, waits('a'), waits('b'), failed('rejected'))).toEqual(['optimistic:b', true]);
+	// The words of a photo cannot go back into the box.
+	expect(opens(sent, waits('photo', { fileUrl: '/api/uploads/cat.png' }))).toEqual(['m1', false]);
+	expect(opens(sent, failed('rejected'))).toEqual(['m1', false]);
+	expect(opens(sent, failed('unknown'))).toEqual(['m1', false]);
+	expect(opens(sent, one('optimistic:going', { deliveryState: 'sending' }))).toEqual(['optimistic:going', false]);
+	// Here only the edit waits.
+	expect(opens({ ...sent, deliveryState: 'queued' }, failed('rejected'))).toEqual(['m1', false]);
+	expect([opens(failed('rejected')), opens()]).toEqual([null, null]);
+});
+
+test('opened for an edit while it was on its way: what the box does with it depends on what became of it since', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'helo');
+	const sent = () => line.all('message').at(-1);
+	const { clientMessageId: opened } = sent();
+	const now = () => unsentSince('hall', opened);
+	const isRefused = async () => { line.receive('message-error', refused(sent())); await settle(); toasts.clear(); };
+	expect(now()).toBeUndefined();
+	await isRefused();
+	expect(now()).toMatchObject({ id: opened, text: 'helo', deliveryState: 'failed' });
+	// Once more is a new message. It is still the one that was opened.
+	unsentActs('hall', rows()[0])!.tryAgain!();
+	await moment();
+	expect(line.all('message')).toHaveLength(2);
+	expect(now()).toBeUndefined();
+	await isRefused();
+	expect(now()?.id).toBe(sent().clientMessageId);
+	unsentActs('hall', rows()[0])!.remove!();
+	await settle();
+	expect([rows(), now()]).toEqual([[], null]);
+	toasts.snapshot().current!.onAction!();
+	await settle();
+	expect(now()).toMatchObject({ text: 'helo' });
+	unsentActs('hall', rows()[0])!.tryAgain!();
+	await moment();
+	line.receive('message-accepted', taken(sent()));
+	await settle();
+	expect([rows()[0].id, now()]).toEqual(['m1', undefined]);
+	// Nobody has the room here, so nobody can say.
+	expect(unsentSince('attic', 'optimistic:x')).toBeUndefined();
+});
+
+test('the words of a photo that did not go cannot be edited beside it, and whoever tries reads why it did not go', async () => {
+	const line = await openPage();
+	for (const [more, why] of [
+		[{}, 'Not sent: You are muted here.'],
+		[{ code: 'persistence_unconfirmed', outcome: 'unknown' }, 'Delivery not confirmed. Check this conversation before sending again.']
+	] as const) {
+		await sendMessage('hall', 'our cat', 'text', { fileUrl: '/api/uploads/cat.png' });
+		const { clientMessageId } = line.all('message').at(-1);
+		expect(await editMessage('hall', clientMessageId, 'my cat')).toBe(false);
+		expect(told()).toEqual(['This message has not arrived yet. Save it again in a moment.']);
+		line.receive('message-error', refused(line.all('message').at(-1), more));
+		await moment();
+		line.receive('channel-messages', hall());
+		await moment();
+		expect(row(clientMessageId)).toMatchObject({ deliveryState: 'failed' });
+		expect(unsentActs('hall', row(clientMessageId)!)!.edit).toBeUndefined();
+		toasts.clear();
+		expect(await editMessage('hall', clientMessageId, 'my cat')).toBe(false);
+		expect(told()).toEqual([`The edit was not saved. ${why}`]);
+		toasts.clear();
+	}
+});
+
+test('in another language the reasons are in that one too, also those of what was refused before', async () => {
+	const line = await openPage([mine('m0', 'question')]);
+	await sendMessage('hall', 'hello');
+	line.receive('message-error', refused(line.all('message')[0]));
+	await editMessage('hall', 'm0', 'another question');
+	line.receive('edit-error', { messageId: 'm0', code: 'muted', error: 'Muted.' });
+	await settle();
+	const reasons = () => [rows()[1].deliveryError, get(refusedEdits).m0.reason];
+	expect(reasons()).toEqual(['Not sent: You are muted here.', 'You are muted here.']);
+	try {
+		await setAppLocale('es');
+		expect(reasons()).toEqual(['No enviado: El equipo te silenció aquí.', 'El equipo te silenció aquí.']);
+	} finally { await setAppLocale('en'); }
+	expect(reasons()).toEqual(['Not sent: You are muted here.', 'You are muted here.']);
+});
+
+test('refused in a room that is open here: its row says so. When nobody can see that row, it is told as well', async () => {
+	const line = await openPage();
+	const view = historyRun('hall');
+	openRun(view);
+	try {
+		for (const [there, covered, isTold] of [[true, false, false], [true, true, true], [false, false, true]]) {
+			await sendMessage('hall', 'hello');
+			const sent = line.all('message').at(-1);
+			Object.assign(drawn, { id: there ? sent.clientMessageId : '', covered });
+			line.receive('message-error', refused(sent));
+			await settle();
+			expect([there, covered, told()]).toEqual([there, covered, isTold ? ['Not sent to hall: You are muted here.'] : []]);
+			toasts.clear();
+		}
+	} finally { closeRun(view); Object.assign(drawn, { id: '', covered: false }); }
+});
+
+test('its group is gone: the notice leads to Settings, where the message stands with its reason', async () => {
+	// Whoever has left a group once is let into it again only by its next revision, so this is not the one from above.
+	const trip = { id: 'group-2', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
+	const places: unknown[] = [];
+	const { dispatchEvent } = globalThis;
+	globalThis.dispatchEvent = (event) => Boolean(places.push((event as CustomEvent).detail));
+	let stop = () => {};
+	ROOMS.push(trip);
+	try {
+		await openPage();
+		stop = startAskedPlaces();
+		await moment();
+		channelMessages.update((state) => ({ ...state, 'group-2': [] }));
+		await lose();
+		await sendMessage('group-2', 'see you at eight');
+		ROOMS.pop();
+		await back();
+		expect([told(), kept.size]).toEqual([['Not sent: You are no longer in this group.'], 1]);
+		places.length = 0;
+		toasts.snapshot().current!.onAction!();
+		expect(places).toEqual([{ view: 'settings', section: 'storage' }]);
+	} finally {
+		stop();
+		globalThis.dispatchEvent = dispatchEvent;
+		if (ROOMS.includes(trip)) ROOMS.pop();
+	}
 });
 
 test('when it cannot go once more either, it stays as it was', async () => {
@@ -424,20 +545,20 @@ test('it can go back into another field than the message box, and waits on when 
 	expect(kept.size).toBe(0);
 });
 
-test('taken back into the message box with what it answered. Without a box that can take it, it stays', async () => {
+test('taken back into the message box with what it answered, and covered as it was. Without a box that can take it, it stays', async () => {
 	await openPage([mine('m0', 'question')]);
 	await lose();
-	await sendMessage('hall', 'anser', 'text', { replyTo: 'm0' });
+	await sendMessage('hall', 'anser', 'text', { replyTo: 'm0', isSpoiler: true });
 	await editUnsent('hall', rows()[1]);
 	await settle();
 	expect(rows()).toMatchObject([{ id: 'm0' }, { text: 'anser', deliveryState: 'queued' }]);
 	expect(waiting()).toHaveLength(1);
 
 	const inTheBox: unknown[] = [];
-	const box = composerHandoff.subscribe((item) => { if (item) inTheBox.push([takeComposerHandoff(item.id, 'hall'), item.returned?.replyTo]); });
+	const box = composerHandoff.subscribe((item) => { if (item) inTheBox.push([takeComposerHandoff(item.id, 'hall'), item.returned]); });
 	await editUnsent('hall', rows()[1]);
 	box();
-	expect(inTheBox).toEqual([['anser', 'm0']]);
+	expect(inTheBox).toEqual([['anser', { replyTo: 'm0', entities: undefined, isSpoiler: true }]]);
 	expect(texts()).toEqual(['question']);
 	expect(kept.size).toBe(0);
 	expect(get(composerHandoff)).toBeNull();

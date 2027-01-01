@@ -261,11 +261,13 @@ export async function joinChannel(channelId: string, once = false): Promise<bool
 		for (let pause = askingAgain.first, time = API_TIMEOUT_MS; ; pause = Math.min(pause * 2, askingAgain.longest), time = 2 * API_TIMEOUT_MS) {
 			const refusal = await askToJoin(channelId, time);
 			if (!refusal) return true;
+			/** Nobody is looking at it, and it was asked only for words that wait for it. Those say themselves what became of them. */
+			const unseen = !once && !onScreen() && words.wait(channelId);
 			if (!refusal.later || gone()) words.noWay(channelId);
 			if (gone()) return true;
 			if (once || !refusal.later) {
 				markNotOpened(channelId);
-				showToast(refusal.later ? get(_)('messages.room_no_answer') : refusal.why instanceof Error ? refusal.why.message : 'Could not open channel', 'error');
+				if (!unseen) showToast(refusal.later ? get(_)('messages.room_no_answer') : refusal.why instanceof Error ? refusal.why.message : 'Could not open channel', 'error');
 				return false;
 			}
 			if (!wanted()) {

@@ -64,6 +64,24 @@ test('the room comes back with it before the answer does: it stands there once, 
 	expect([rows().length, kept.size]).toEqual([1, 0]);
 });
 
+test('others have written since: one that was there the first time stands before them, as in the room itself', async () => {
+	const line = await openPage([mine('m0', 'earlier')]);
+	await sendMessage('hall', 'hello');
+	const first = Date.now();
+	await lose();
+	const next = await back();
+	expect(sent(next)).toEqual(sent(line));
+	const KAI = { user: 'kai', userId: 'user-2', senderStableId: 'user-2' };
+	next.receive('message', { channelId: 'hall', message: mine('m2', 'who is there?', { ...KAI, timestamp: first + 5_000 }) });
+	await sendMessage('hall', 'me');
+	const shown = () => rows().map(({ text }) => text);
+	expect(shown()).toEqual(['earlier', 'who is there?', 'hello', 'me']);
+	next.receive('message-accepted', { ...sent(next)[0], messageId: 'm1', timestamp: first });
+	await settle();
+	expect(shown()).toEqual(['earlier', 'hello', 'who is there?', 'me']);
+	expect(row('m1')?.deliveryState).toBeUndefined();
+});
+
 test('to an older server, or when it went to an older one, it does not go again: its room is asked, and its writer decides', async () => {
 	for (const [before, after] of [['one', undefined], [undefined, 'two']]) {
 		server.run = before;

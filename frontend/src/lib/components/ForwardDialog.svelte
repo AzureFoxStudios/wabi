@@ -4,6 +4,7 @@
 	import { _ } from '$lib/i18n';
 	import { forwardMessage } from '$lib/forwardMessage';
 	import { quotedWords, quoteState } from '$lib/messageQuote';
+	import { connected } from '$lib/socketConnectionState';
 	import { isCovered } from '$lib/spoilers';
 	import { showToast } from '$lib/toast';
 	import ChannelPickerDialog from './ChannelPickerDialog.svelte';
@@ -23,7 +24,7 @@
 		const sent = message;
 		const result = await forwardMessage(channelId, sent, roomHides).catch((error) => { console.warn('[forward] not sent:', error); return null; });
 		if (result?.ok) {
-			if (result.queuedOffline) showToast($_('delivery.queued'), 'info');
+			if (result.queuedOffline) showToast($_($connected ? 'delivery.waiting' : 'delivery.queued'), 'info');
 			// On a slow line the person may have closed it meanwhile, and opened it for another message.
 			if (message === sent) visible = false;
 		}

@@ -71,6 +71,8 @@ export interface RefusedEdit extends EditPayload {
 	/** Null when this device cannot open them. */
 	words: string | null;
 	reason: string;
+	/** What `reason` says, whatever the language. */
+	answer: Answer;
 	/** There is no message any more that it could stand beside. */
 	gone: boolean;
 	/** The queue holds it. */
@@ -189,13 +191,17 @@ function saved(edit: Edit): void {
 }
 
 type Answer = { code?: unknown; until?: unknown; error?: string };
+const why = (answer: Answer): string => refusalReason(answer) ?? answer.error?.trim() ?? '';
+/** Wabi speaks another language now. */
+export const _editsInOtherWords = (): void => refused.update((all) =>
+	Object.fromEntries(Object.entries(all).map(([messageId, edit]) => [messageId, { ...edit, reason: why(edit.answer) }])));
 /** `known`: the queue has it already, maybe from another tab, and its writer was told there. */
 function refuse(edit: Edit, answer: Answer, known = false): void {
 	end(edit);
 	sealedAnew.delete(edit.messageId);
 	if (edit.before) paint(edit, { ...edit.before, ...NOTHING_UNDER_WAY });
-	const reason = refusalReason(answer) ?? answer.error?.trim() ?? '';
-	put({ ...payloadOf(edit), words: edit.words, reason, gone: answer.code === 'message_gone', kept: known || edit.kept });
+	const reason = why(answer);
+	put({ ...payloadOf(edit), words: edit.words, reason, answer, gone: answer.code === 'message_gone', kept: known || edit.kept });
 	if (known) return;
 	void getWabiDB()?.settleEdit(payloadOf(edit), { error: reason, reason: typeof answer.code === 'string' ? answer.code : undefined }).catch(warn);
 	tell(get(refused)[edit.messageId]);
@@ -242,8 +248,12 @@ export function whenEditRefused(say: typeof tell): void { tell = say; }
 
 // ---------------------------------------------------------------- writing one
 
-/** The id a message has now. It may have got its real one from the server after it was opened for editing. */
-function presentId(channelId: string, messageId: string): string {
+/** A message that goes out once more has another name from then on. */
+const wentAs = new Map<string, string>();
+export const _wentAs = (before: string, now: string): void => void wentAs.set(before, now);
+/** The id a message has now. It may have got another one after it was opened for editing. */
+export function _presentId(channelId: string, messageId: string): string {
+	for (let now: string | undefined; (now = wentAs.get(messageId)); ) messageId = now;
 	if (!isUnsentRow({ id: messageId })) return messageId;
 	const state = get(channelMessages);
 	return runsOf(channelId).flatMap((key) => state[key] ?? [])
@@ -260,8 +270,12 @@ export async function editMessage(channelId: string, messageId: string, newText:
 		if (!byItself) showToast(words ?? get(_)('delivery.edit_offline'), 'error');
 		return false;
 	};
-	messageId = presentId(channelId, messageId);
-	if (isUnsentRow({ id: messageId })) return no(get(_)('delivery.edit_too_early'));
+	messageId = _presentId(channelId, messageId);
+	if (isUnsentRow({ id: messageId })) {
+		const row = findRow(get(channelMessages), channelId, messageId);
+		if (row?.deliveryState !== 'failed') return no(get(_)('delivery.edit_too_early'));
+		return no(get(_)('delivery.edit_not_saved', { values: { reason: row.deliveryOutcome === 'unknown' ? get(_)('delivery.unconfirmed') : row.deliveryError ?? '' } }));
+	}
 	newText = plainUploadText(newText);
 	if (newText.length > MOST_CHARACTERS && [...newText].length > MOST_CHARACTERS) return no(editRefusalText({ code: 'message_too_long' }));
 	const sameSession = _sameSession();
@@ -496,22 +510,37 @@ export function _messageWithEditGone(channelId: string, messageId: string): void
 	const gone = { code: 'message_gone' };
 	if (edit) { edit.before = undefined; refuse(edit, gone); }
 	else if (words) {
-		const lost: RefusedEdit = { channelId, messageId, newText: words, words, reason: refusalReason(gone) ?? '', gone: true, kept: false };
+		const lost: RefusedEdit = { channelId, messageId, newText: words, words, reason: why(gone), answer: gone, gone: true, kept: false };
 		put(lost);
 		tell(lost);
 	}
 }
-/** Its writer removes the message, and the edit with it. */
-export function _withoutItsEdit(messageId: string): void {
+/** Its writer removes the message, and the edit with it. Returns the way back, for when the message stays after all. */
+export function _withoutItsEdit(messageId: string): () => void {
+	const words = typed.get(messageId);
 	typed.delete(messageId);
 	const edit = underWay.get(messageId);
+	const db = getWabiDB();
+	let taken: Promise<QueuedAction | null> | undefined;
 	if (edit) {
 		end(edit);
 		// One that never left changed nothing on the server.
 		paint(edit, { ...(edit.left ? null : edit.before), ...NOTHING_UNDER_WAY });
-		void getWabiDB()?.settleEdit(payloadOf(edit)).catch(warn);
+		taken = db?.settleEdit(payloadOf(edit)).catch((error) => { warn(error); return null; });
 	}
-	forgetRefusedEdit(messageId);
+	const putBack = forgetRefusedEdit(messageId);
+	return () => {
+		if (words !== undefined) typed.set(messageId, words);
+		putBack();
+		if (!edit || get(refused)[messageId] || underWay.has(messageId)) return;
+		edit.kept = false;
+		goesOn(edit);
+		void taken?.then(async (entry) => {
+			if (!entry || !isCurrent(edit)) return;
+			await db!.putBack(entry);
+			edit.kept = true;
+		}).catch(warn);
+	};
 }
 
 // ---------------------------------------------------------------- being written
@@ -537,6 +566,7 @@ export function _forgetEdits(): void {
 	sentElsewhere = [];
 	underWay.clear();
 	sealedAnew.clear();
+	wentAs.clear();
 	typed.clear();
 	refused.set({});
 }
@@ -562,7 +592,7 @@ export async function _readEdits(here: boolean): Promise<string[]> {
 			if (ours?.newText === newText) refuse(ours, answer, !here);
 			// One without a name of its own is from an earlier Wabi, which did not say why. Settings counts it.
 			else if (!ours && !get(refused)[messageId] && action.id.startsWith('edit:')) {
-				put({ ...payload, words, reason: refusalReason(answer) ?? action.error ?? '', gone: action.reason === 'message_gone', kept: true });
+				put({ ...payload, words, reason: why(answer), answer, gone: action.reason === 'message_gone', kept: true });
 			}
 		} else if (!ours && !here && !sentElsewhere.includes(action) && get(refused)[messageId]?.newText !== newText) {
 			const row = findRow(get(channelMessages), payload.channelId, messageId);

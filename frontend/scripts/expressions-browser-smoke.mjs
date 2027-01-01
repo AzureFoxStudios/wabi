@@ -395,7 +395,7 @@ try {
 
 	await row.hover();
 	await row.getByRole('button', { name: 'Edit message', exact: true }).click();
-	const inlineEdit = page.locator('.chat-container .edit-textarea');
+	const inlineEdit = page.locator('.chat-container').getByRole('textbox', { name: 'Edit message', exact: true });
 	await inlineEdit.fill('Updated :he');
 	await choices.first().waitFor();
 	await inlineEdit.pressSequentially('art');

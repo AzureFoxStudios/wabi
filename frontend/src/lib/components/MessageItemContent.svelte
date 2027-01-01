@@ -26,12 +26,13 @@
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { isUnsentRow } from '$lib/messageStore';
-	import { refusedEditActs, unsentActs } from '$lib/unsentActions';
+	import { intoOwnBox, refusedEditActs, unsentActs } from '$lib/unsentActions';
 	import type { RefusedEdit } from '$lib/messageEdits';
 
 	export let message: Message;
 	export let messageDomId = '';
 	$: notOnServer = isUnsentRow(message);
+	const takeBack = intoOwnBox();
 	export let author: User | undefined;
 	export let displayUsername: string;
 	export let replyToMsg: Message | undefined;
@@ -372,7 +373,7 @@
 			deliveryState={message.deliveryState}
 			deliveryOutcome={message.deliveryOutcome}
 			deliveryError={message.deliveryError}
-			acts={notOnServer ? unsentActs(currentChannel, message) : null}
+			acts={notOnServer ? unsentActs(currentChannel, message, takeBack) : null}
 		/>
 		{#if refusedEdit && editingMessageId !== message.id}
 			<MessageDeliveryRow

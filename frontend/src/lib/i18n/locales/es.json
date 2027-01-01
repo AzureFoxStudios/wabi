@@ -401,6 +401,7 @@
       "commands": "Comandos",
       "editing": "Editando mensaje",
       "escape_to_cancel": "Presiona Escape para cancelar",
+      "cover_hint": "Oculto hasta que se hace clic",
       "replying_to": "Respondiendo a {user}:",
       "replying_to_earlier": "Respondiendo a un mensaje anterior",
       "attachment": "Adjunto",
@@ -3375,6 +3376,7 @@
     "messages_here": "{count, plural, one {# mensaje no ha llegado al servidor.} other {# mensajes no han llegado al servidor.}}",
     "edits_here": "{count, plural, one {No se guardó # cambio.} other {No se guardaron # cambios.}}",
     "room_gone": "Una sala que ya no puedes abrir",
+    "room_not_here": "Una sala cuyo nombre aún no se ha cargado",
     "retry_failed": "El reintento no se inició.",
     "change_not_saved": "Ese cambio no se guardó.",
     "older_saved": "Archivos guardados anteriores",
@@ -10598,6 +10600,7 @@
   },
   "delivery": {
     "queued": "En cola: se enviará al recuperar la conexión",
+    "waiting": "En espera: Wabi lo enviará en cuanto pueda",
     "sending": "Enviando…",
     "checking": "Wabi está comprobando si llegó.",
     "unconfirmed": "Entrega sin confirmar. Revisa esta conversación antes de volver a enviar.",

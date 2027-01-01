@@ -58,6 +58,7 @@
 		on:input={event => { if (!(event instanceof InputEvent && event.isComposing)) suggestions?.update(); }}
 		on:compositionend={() => suggestions?.update()}
 		class="edit-textarea"
+		aria-label={$_('context_menu.edit_message')}
 		rows="3"
 		readonly={saving}
 		use:begin

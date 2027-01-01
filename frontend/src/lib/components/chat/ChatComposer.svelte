@@ -3,7 +3,7 @@
 
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
 	import { composerDrafts, type ComposerDraft } from '$lib/composerDraftState';
-	import { lastWritten } from '$lib/unsentActions';
+	import { editUnsent, intoOwnBox, lastWritten, unsentSince } from '$lib/unsentActions';
 	import { sendComposerBatch } from '$lib/composerSendBatch';
 	import { captureDraft, settleComposerEdit, settleComposerExtra, settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
 	import { captureGroupAccess } from '$lib/groupAccess';
@@ -15,7 +15,7 @@
 	import { channelCallPanelOpen, isInCall } from '$lib/callingStateStores';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { pasteTable } from '$lib/tablePaste';
-	import { appendHandoffText, composerHandoff, dismissComposerHandoff, takeComposerHandoff } from '$lib/composerHandoff';
+	import { appendHandoffText, composerHandoff, dismissComposerHandoff, ownBox, takeComposerHandoff } from '$lib/composerHandoff';
 import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
 	import { readSettingsCommand, settingsCommandIsComplete } from '$lib/commands/settingsCommands';
@@ -122,6 +122,8 @@ import type { MediaAlbum } from '$lib/api';
 	// let a later channel selection redirect an upload or a split message.
 	const draftChannel = untrack(() => channelId || get(currentChannel));
 	const draftOwner = composerDrafts.open(draftChannel, captureGroupAccess(draftChannel), untrack(() => draftSurface));
+	const box = ownBox();
+	const takeBack = intoOwnBox();
 	const restoredDraft = draftOwner.initial;
 	let mounted = true;
 	let isSending = $state(draftOwner.isSending());
@@ -387,22 +389,24 @@ import type { MediaAlbum } from '$lib/api';
 	}
 
 	export function focus(): void { textareaElement?.focus(); }
+	/** Only its id when it is too far back to be loaded here. */
+	const messageOf = (id: string): Message => (get(channelMessages)[effectiveChannel] ?? []).find((message: Message) => message.id === id) ?? { id } as Message;
 	// "Discuss in chat" of a document: its reference goes into the box of that room, and is not sent.
 	$effect(() => {
 		const waiting = $composerHandoff;
-		if (!waiting || waiting.channelId !== effectiveChannel || postingBlocked || editingMessage) return;
+		if (!waiting || waiting.channelId !== effectiveChannel || (waiting.box && waiting.box !== box) || postingBlocked || editingMessage) return;
 		untrack(() => {
 			const next = appendHandoffText(messageInput, waiting.text, composerInputMaxLength ?? 0);
-			const { replyTo, entities = [] } = waiting.returned ?? {};
-			// What stands here answers another message. Together, one of the two would go to the wrong place.
-			const elsewhere = Boolean(replyTo && replyingTo && replyingTo.id !== replyTo && (messageInput.trim() || selectedFiles.length));
+			const { replyTo, entities = [], isSpoiler } = waiting.returned ?? {};
+			// What stands here answers another message, or only one of the two is an answer. Together, one would go to the wrong place.
+			const elsewhere = Boolean(waiting.returned && replyingTo?.id !== replyTo && (messageInput.trim() || selectedFiles.length));
 			if (next === null || elsewhere) { dismissComposerHandoff(waiting.id); if (!waiting.returned) showToast($_('chat_composer.reference_too_long'), 'error'); return; }
 			if (takeComposerHandoff(waiting.id, effectiveChannel) === null) return;
 			const at = next.length - waiting.text.length;
 			composerEntities = [...reconcileMessageEntities(messageInput, next, composerEntities), ...entities.map(entity => ({ ...entity, start: entity.start + at, end: entity.end + at }))];
 			messageInput = next; previousComposerInput = next;
-			// The message it answers can be too far back to be loaded here.
-			if (replyTo) replyingTo = ($channelMessages[effectiveChannel] ?? []).find((message: Message) => message.id === replyTo) ?? { id: replyTo } as Message;
+			if (replyTo) replyingTo = messageOf(replyTo);
+			if (isSpoiler) markAsSpoiler = true;
 			textareaElement?.focus();
 		});
 	});
@@ -411,7 +415,7 @@ import type { MediaAlbum } from '$lib/api';
 	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked || refusesFiles()) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
 	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; suggestions?.close(); textareaElement?.focus(); }
 	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
-		const last = lastWritten(effectiveChannel, messages.filter((m: Message) => isOwnMessage(m, $currentUser))); if (last?.edit) last.edit(); else if (last) { editingMessage = last.row; messageInput = last.row.text; composerEntities = []; previousComposerInput = messageInput; } }
+		const last = lastWritten(effectiveChannel, messages.filter((m: Message) => isOwnMessage(m, $currentUser)), takeBack); if (last?.edit) last.edit(); else if (last) { editingMessage = last.row; messageInput = last.row.text; composerEntities = []; previousComposerInput = messageInput; } }
 	function syncComposerEntities() { composerEntities = reconcileMessageEntities(previousComposerInput, messageInput, composerEntities); previousComposerInput = messageInput; }
 	function resetComposerEntityState() { composerEntities = []; previousComposerInput = messageInput; }
 	function resolveOutgoingPlaceEntities(text: string): MessageEntity[] { if (!composerEntities.length || !text) return []; return rebaseMessageEntitiesForText(text, composerEntities); }
@@ -547,14 +551,33 @@ import type { MediaAlbum } from '$lib/api';
 			commandBusy = false;
 		}
 	}
-	async function handleSubmit(asMessage = false) {
+	/** What was opened for an edit while it was on its way has not arrived. It goes, and what stands here is the message now. False when that did not work, or when it may have arrived after all: then it is only a draft. */
+	async function insteadOf(row: Message): Promise<boolean> {
+		let taken = false;
+		commandBusy = true;
+		try {
+			await editUnsent(effectiveChannel, row, (_channelId, words, { replyTo, entities = [], isSpoiler }) => {
+				if (!operationCurrent()) return false;
+				editingMessage = null;
+				composerEntities = [...reconcileMessageEntities(words, messageInput, entities), ...composerEntities];
+				replyingTo = replyTo ? messageOf(replyTo) : null;
+				if (isSpoiler) markAsSpoiler = true;
+				return (taken = true);
+			});
+		} finally { commandBusy = false; }
+		if (!taken || row.deliveryOutcome !== 'unknown') return taken;
+		showToast($_('delivery.check_history'), 'warning');
+		return false;
+	}
+	/** `corrected`: the words of an edit that became a message. They are taken as they stand, and the files beside them stay in their card. */
+	async function handleSubmit(asMessage = false, corrected = false) {
 		if (isUploading && operationCurrent() && (waitingFiles.length || (messageInput.trim() && messageInput !== goingWords))) showToast($_('chat_composer.rest_waits'), 'info');
 		if (isSending || commandBusy || isUploading || !operationCurrent()) return;
 		const hasFiles = selectedFiles.length > 0;
 		const hasText = Boolean(messageInput.trim());
 		if (!hasFiles && !hasText) return;
 		// The person's own shortcut first, so that it can stand for a command. The field keeps what was typed.
-		const typed = editingMessage ? messageInput : expandInputWithChatAlias(messageInput);
+		const typed = editingMessage || corrected ? messageInput : expandInputWithChatAlias(messageInput);
 		// Before files, edits and the room's own commands: a settings command, mistyped or not, stays on this device.
 		const settingsCommand = readSettingsCommand(typed);
 		if (settingsCommand) {
@@ -574,10 +597,17 @@ import type { MediaAlbum } from '$lib/api';
 			return;
 		}
 		// An edit first. The files beside it stay in their card for the next message.
-		if (hasFiles && !(editingMessage && hasText)) {
+		if (hasFiles && !((editingMessage || corrected) && hasText)) {
 			void uploadSelectedFiles();
 			return;
 		}
+		const unsent = editingMessage ? unsentSince(effectiveChannel, editingMessage.id) : undefined;
+		if (unsent) {
+			if (await insteadOf(unsent)) await handleSubmit(true, true);
+			return;
+		}
+		// Nothing is left to change. The words stay in the field, and the next press sends them.
+		if (unsent === null) { editingMessage = null; showToast($_('delivery.why_message_gone'), 'warning'); return; }
 		if (editingMessage) {
 			const { id } = editingMessage;
 			const edited = filterOutgoing(processOutgoingText(messageInput.trim(), { writeUpperCaseEnabled: false, unicodeEmojisEnabled, emojis: $emojis as unknown as Emoji[] }));
@@ -684,7 +714,7 @@ import type { MediaAlbum } from '$lib/api';
 						return next;
 					});
 					const expectedText = pendingText;
-					const clearSpoiler = remaining.length === 0 && !channelForceSpoiler;
+					const clearSpoiler = remaining.length === 0 && !channelForceSpoiler && !selectedFiles.length;
 					transaction.settle(draft => settleComposerText(draft, { expectedText, text, entities, replyId, spoiler, clearSpoiler }));
 					pendingText = text;
 				}
@@ -1038,7 +1068,7 @@ import type { MediaAlbum } from '$lib/api';
 		{/if}
 		<TextSuggestions bind:this={suggestions} field={textareaElement} providers={editingMessage ? proseProviders : isPrivateConversationType(roomType) ? privateChatProviders : chatProviders}
 			includeGames={!editingMessage} replace={insertSuggestion} />
-		<EditReplyStatus {editingMessage} {replyingTo} roomCovered={channelForceSpoiler} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
+		<EditReplyStatus {editingMessage} {replyingTo} roomCovered={channelForceSpoiler} covered={markAsSpoiler && !channelForceSpoiler && !waitingPreviews.length && !isUploading} onCancelEdit={cancelEdit} onCancelReply={cancelReply} onUncover={() => { markAsSpoiler = false; if (!$isMobile) textareaElement?.focus(); }} />
 		{#if waitingPreviews.length > 0}<FileUploadPreview filePreviews={waitingPreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:album={uploadAlbum} {suggestedAlbumName} onAlbumUploadToggle={handleAlbumUploadToggle} onAlbumsWanted={() => { if (!albumsAsked) void loadUploadAlbums(); }} onCancelUpload={() => { waitingFiles.forEach(removeFile); noAlbum(); }} onRemoveFile={removeFile} />{/if}
 		{#if photoPreviewNotice}<p class="composer__notice" data-photo-preview-notice><Icon name="info" size={14} /><span>{$_('chat.compose.photo_preview_notice')}</span></p>{/if}
 		<div class="composer__sending" class:composer__sending--landing={$arrival.stage === 'landing'} style:height={$arrival.stage === 'landing' ? `${$arrival.height}px` : null} bind:this={sendingBox}>

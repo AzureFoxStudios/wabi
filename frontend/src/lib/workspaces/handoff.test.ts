@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { appendHandoffText, composerHandoff, stageComposerHandoff, takeComposerHandoff, dismissComposerHandoff } from '../composerHandoff';
+import { appendHandoffText, composerHandoff, returnToComposer, stageComposerHandoff, takeComposerHandoff, dismissComposerHandoff } from '../composerHandoff';
 import { linkAnchor, rangeAnchor, slideAnchor } from './anchors';
 beforeEach(() => composerHandoff.set(null));
 
@@ -32,6 +32,16 @@ test('a second handoff does not silently replace an unconsumed reference', () =>
     dismissComposerHandoff('wrong');
     expect(get(composerHandoff)!.text).toBe('Original');
     dismissComposerHandoff(id);
+    expect(get(composerHandoff)).toBeNull();
+});
+test('what its writer takes back names the box it is for, with all that belongs to it. It is gone only when a box took it', async () => {
+    const box = {}, returned = { replyTo: 'm0', isSpoiler: true }, taken: unknown[] = [];
+    const stop = composerHandoff.subscribe((item) => { if (item?.box === box) taken.push([takeComposerHandoff(item.id, 'room'), item.returned]); });
+    expect(await returnToComposer('room', 'Soup at seven', returned, box)).toBe(true);
+    // The same room, open a second time beside it.
+    expect(await returnToComposer('room', 'Soup at seven', returned, {})).toBe(false);
+    stop();
+    expect(taken).toEqual([['Soup at seven', returned]]);
     expect(get(composerHandoff)).toBeNull();
 });
 test('selection references retain stable identities without cell contents or slide titles', () => {

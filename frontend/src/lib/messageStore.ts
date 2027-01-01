@@ -25,7 +25,7 @@ import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { isLiveRetention } from '../../../shared/messageRetention.js';
 import { keepsMessages } from './retentionDisplay';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
-import { isStoredRow, unsentLast } from './historyWindow';
+import { byItsTime, isStoredRow, unsentLast } from './historyWindow';
 import { showToast } from './toast';
 import { E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
 
@@ -452,7 +452,7 @@ export function _accepted({ channelId, clientMessageId, messageId, timestamp }: 
 	// The server's row has its place among the others and everything that happened to it since.
 	channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => {
 		const [first, ...more] = rows.filter((row) => row.id === messageId);
-		if (!more.length) return rows;
+		if (!more.length) return byItsTime(rows, messageId);
 		const kept = [first, ...more].find((row) => row.clientMessageId !== clientMessageId) ?? first;
 		return rows.filter((row) => row === kept || row.id !== messageId).map((row) => (row === kept ? { ...row, clientMessageId } : row));
 	}));
@@ -488,10 +488,10 @@ export function _trackMessageDelivery(sock: object, channelId: string, clientMes
 	});
 }
 
-/** A row hidden by a delete the server has not yet answered, and where it stood, so a refusal can put it back. */
-const pendingDeletes = new Map<string, { channelId: string; row: Message; places: Map<string, { nextId?: string; previousId?: string }> }>();
+/** A row hidden by a delete the server has not yet answered, where it stood, and the way back for what else went with it, so a refusal can put it back. */
+const pendingDeletes = new Map<string, { channelId: string; row: Message; places: Map<string, { nextId?: string; previousId?: string }>; putBack: () => void }>();
 
-function rememberPendingDelete(channelId: string, messageId: string): void {
+function rememberPendingDelete(channelId: string, messageId: string, putBack: () => void): void {
 	const state = get(channelMessages);
 	const row = findRow(state, channelId, messageId);
 	if (!row) return;
@@ -501,7 +501,7 @@ function rememberPendingDelete(channelId: string, messageId: string): void {
 		const index = rows.findIndex((m) => m.id === messageId);
 		if (index >= 0) places.set(key, { nextId: rows[index + 1]?.id, previousId: rows[index - 1]?.id });
 	}
-	pendingDeletes.set(messageId, { channelId, row, places });
+	pendingDeletes.set(messageId, { channelId, row, places, putBack });
 }
 
 /** The server removed this message (`message-deleted`): the copies of its files go too. Call it while the row is still known. */
@@ -529,6 +529,7 @@ export function rejectPendingDelete(messageId: string, error?: string): boolean 
 		const at = next >= 0 ? next : previous + 1;
 		return [...rows.slice(0, at), pending.row, ...rows.slice(at)];
 	}));
+	pending.putBack();
 	showToast(error || 'Message was not deleted.', 'error');
 	return true;
 }
@@ -568,8 +569,8 @@ export function _notDeleted(messageId: string, why: { code?: string; error?: str
 	if (!rejectPendingDelete(messageId, words)) showToast(words, 'error');
 }
 
-/** What else is known of a message its writer removes. Set by unsentMessages.ts, which imports this module. */
-let letGo: (messageId: string) => void = () => {};
+/** What else is known of a message its writer removes, and the way back. Set by unsentMessages.ts, which imports this module. */
+let letGo: (messageId: string) => () => void = () => () => {};
 export function whenDeleting(forget: typeof letGo): void { letGo = forget; }
 
 export async function deleteMessage(channelId: string, messageId: string): Promise<void> {
@@ -578,9 +579,8 @@ export async function deleteMessage(channelId: string, messageId: string): Promi
 	// Between two attempts to connect there is no socket at all.
 	const online = sock && get(connected);
 	if (!online && !db) return;
-	// An edit goes first: should the server refuse the delete, the row comes back as the server has it.
-	letGo(messageId);
-	rememberPendingDelete(channelId, messageId);
+	// An edit goes first: should the message stay, its row comes back as the server has it, and then the edit.
+	rememberPendingDelete(channelId, messageId, letGo(messageId));
 	removeOptimisticMessage(channelId, messageId);
 	if (online) _askToDelete(sock, { channelId, messageId });
 	try { await db?.keepDelete({ channelId, messageId }, Boolean(online)); }

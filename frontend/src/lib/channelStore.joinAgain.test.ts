@@ -21,7 +21,7 @@ mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...par
 mock.module('./toast', () => ({ showToast: (words: string) => { toasts.push(words); } }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));
 mock.module('./messagePagination', () => ({ _showsSomething: () => false }));
-const { askingAgain, channels, currentChannel, joinChannel } = await import('./channelStore');
+const { askingAgain, channels, currentChannel, joinChannel, whenWordsWait } = await import('./channelStore');
 const { roomsNotOpened } = await import('./roomsNotOpened');
 
 const realTimeout = globalThis.setTimeout;
@@ -101,4 +101,18 @@ test('a room that is deleted while Wabi waits is not asked for again, and nobody
 	await later();
 	expect(asked).toBe(1);
 	expect(toasts).toEqual([]);
+});
+
+test('a room that nobody looks at is closed by now, and words wait for it: those say what became of them, and nobody hears it twice', async () => {
+	const closed: string[] = [];
+	whenWordsWait({ wait: () => true, noWay: (channelId) => { closed.push(channelId); } });
+	try {
+		for (const [room, once, said] of [['attic', false, 0], ['attic', true, 1], ['room', false, 1]] as const) {
+			closed.length = toasts.length = 0;
+			answers = [new Error('You may not open this room')];
+			void joinChannel(room, once);
+			await settle();
+			expect([room, once, closed, toasts.length]).toEqual([room, once, [room], said]);
+		}
+	} finally { whenWordsWait({ wait: () => false, noWay() {} }); }
 });

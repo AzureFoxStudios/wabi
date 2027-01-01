@@ -12,6 +12,9 @@
 	export let roomCovered = false;
 	export let onCancelEdit: () => void;
 	export let onCancelReply: () => void;
+	/** What stands in the field goes out under a cover. Files have a switch for that in their card. */
+	export let covered = false;
+	export let onUncover: () => void = () => {};
 	$: state = replyingTo ? quoteState(replyingTo, $isCovered, roomCovered) : 'open';
 	$: words = quotedWords(replyingTo?.text);
 	$: loaded = replyingTo?.type !== undefined;
@@ -46,5 +49,14 @@
 			</span>{/if}
 		</div>
 		<button type="button" class="cancel-reply" aria-label={$_('common.cancel')} title={$_('common.cancel')} on:click={onCancelReply}><Icon name="x" size={14} /></button>
+	</div>
+{/if}
+{#if covered && !editingMessage}
+	<div class="cover-bar">
+		<div class="cover-info">
+			<span class="cover-label">{$_('gallery.spoiler')}</span>
+			<span class="cover-hint">{$_('chat.compose.cover_hint')}</span>
+		</div>
+		<button type="button" class="cancel-cover" aria-label={$_('gallery.unmark_spoiler')} title={$_('gallery.unmark_spoiler')} on:click={onUncover}><Icon name="x" size={14} /></button>
 	</div>
 {/if}

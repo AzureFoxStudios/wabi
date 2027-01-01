@@ -43,6 +43,22 @@ export function unsentLast(rows: Message[]): Message[] {
 }
 
 /**
+ * A message the server has named stands where its time says, as it will when the room is loaded again: in front of the
+ * latest ones that are later. One that was sent a second time was in the room already, and others have come since.
+ */
+export function byItsTime(rows: Message[], id: string): Message[] {
+	const at = rows.findIndex((row) => row.id === id);
+	const time = Number(rows[at]?.timestamp);
+	let to = at;
+	for (let i = at - 1; i >= 0; i--) {
+		if (!isStoredRow(rows[i])) continue;
+		if (!(Number(rows[i].timestamp) > time)) break;
+		to = i;
+	}
+	return to === at ? rows : [...rows.slice(0, to), rows[at], ...rows.slice(to, at), ...rows.slice(at + 1)];
+}
+
+/**
  * Keep `max` stored rows from one end. `cut` says whether rows fell off the other end.
  * Rows of one moment stay together: a cursor between two of them could lose or repeat one.
  */

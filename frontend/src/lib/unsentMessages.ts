@@ -25,7 +25,7 @@ import { connected as lineStands } from './socketConnectionState';
 import { atLiveDoor, channels, joinChannel, roomsOnScreen, whenWordsWait } from './channelStore';
 import { groupMembership } from './groupAccess';
 import { currentUser } from './presenceStore';
-import { findRow, inRuns, roomsInView, runsOf } from './historyRuns';
+import { findRow, inRuns, runsOf } from './historyRuns';
 import { isLocalRow, isStoredRow } from './historyWindow';
 import {
 	isOwnMessage, mayGoAgain, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, UNCONFIRMED_MESSAGE, type MessageFailure, type MessageReceiptKey, type MessageSettlement
@@ -34,9 +34,10 @@ import { forgetReadable, prepareIncomingE2eeMessage } from './e2ee';
 import { wayOf, whenOpenWordsWait } from './openWords';
 import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, sealedForGroup, wireTextOf } from './e2eeEnvelope';
 import { isPrivateConversationType } from './privacy/privacyState';
+import { _ } from './i18n';
 import { keepsMessages } from './retentionDisplay';
 import { refusalReason, sendRefusalText } from './limitRefusal';
-import { _editsElsewhere, _editsGoOn, _editsWait, _editsWithoutRoom, _openEditsWait, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
+import { _editsElsewhere, _editsGoOn, _editsInOtherWords, _editsWait, _editsWithoutRoom, _openEditsWait, _readEdits, _repaintEdits, _roomsWithEdits, _wentAs, _withoutItsEdit } from './messageEdits';
 import {
 	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenEarlierWaits, whenUnanswered, _accepted, _askedToDelete, _howKept, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
@@ -139,7 +140,7 @@ export function followUnsentMessages(): () => void {
 	let stop: Array<() => void> = [];
 	void openWabiDB().then((db) => {
 		if (over) return;
-		stop = [db.onChange(changed), groupMembership.onContextChanged(start), connected.subscribe(_repaintEdits),
+		stop = [db.onChange(changed), groupMembership.onContextChanged(start), connected.subscribe(_repaintEdits), _.subscribe(inOtherWords),
 			onAuthSessionCleared((server) => void db.signedOut(server, whose).catch(notRead))];
 		start();
 	}).catch(notRead);
@@ -153,6 +154,13 @@ export function followUnsentMessages(): () => void {
 		clearTimeout(others);
 		kept.set([]);
 	};
+}
+
+/** Wabi speaks another language now, and so does what it says about a message that was not sent. */
+function inOtherWords(): void {
+	_editsInOtherWords();
+	for (const action of get(kept)) if (action.status === 'failed' && action.reason) _updateOptimisticMessage(of(action).channelId,
+		(row) => row.clientMessageId === of(action).clientMessageId && row.deliveryState === 'failed' && row.deliveryOutcome !== 'unknown', stateOf(action));
 }
 
 const NOBODY_KNOWS = { deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined } satisfies Partial<Message>;
@@ -533,17 +541,17 @@ export function _sealFirst({ channelId, clientMessageId }: MessagePayload): void
 
 // ---------------------------------------------------------------- telling, and what its writer can do
 
-/** Shown to whoever does not have the room open. Set by the app shell, which knows names and places. */
-let tell: (channelId: string, reason: string | null) => void = () => {};
+/** Shown to whoever does not see the message itself. Set by the app shell, which knows names and places. */
+let tell: (channelId: string, clientMessageId: string, reason: string | null) => void = () => {};
 export function whenNotSent(say: typeof tell): void { tell = say; }
 const inWords = (code: string | undefined, error = ''): string => refusalReason({ code }) ?? error.replace(/^Not sent: /, '');
 /** Told once, by the name of the message. */
 const toldOf = new Set<string>();
 /** `reason`: null when nobody knows whether it arrived. */
 function tellOf(channelId: string, clientMessageId: string, reason: string | null): void {
-	if (toldOf.has(clientMessageId) || roomsInView().includes(channelId)) return;
+	if (toldOf.has(clientMessageId)) return;
 	toldOf.add(clientMessageId);
-	tell(channelId, reason);
+	tell(channelId, clientMessageId, reason);
 }
 
 /** Being sent once more: a second press does nothing, and the old try is not put back. */
@@ -579,6 +587,7 @@ export async function sendAgain(channelId: string, row: Message, byItself?: { gr
 	finally { if (!result?.ok) { goingAgain.delete(old); paint({ deliveryState, deliveryOutcome, deliveryError }); } }
 	if (!result.ok) return result;
 	// Before anything else is waited for: the server can answer at once.
+	_wentAs(old, result.clientMessageId);
 	if (byItself) {
 		mended.add(result.clientMessageId);
 		takesItsPlace(channelId, String(row.id), result.clientMessageId);

@@ -21,7 +21,7 @@ test('the upload sends what it was given, not what the field holds by then', () 
 
 test('Enter saves an edit before it sends the files beside it', () => {
 	const submit = between('async function handleSubmit(', 'async function handleGifSelect(');
-	expect(submit).toContain('if (hasFiles && !(editingMessage && hasText)) {');
+	expect(submit).toContain('if (hasFiles && !((editingMessage || corrected) && hasText)) {');
 	expect(submit.indexOf('uploadSelectedFiles()')).toBeLessThan(submit.indexOf('editMessage('));
 	expect(composer).toMatch(/const sendLabel = \$derived\(editingMessage && messageInput\.trim\(\) \? \$_\('common\.save'\)/);
 });

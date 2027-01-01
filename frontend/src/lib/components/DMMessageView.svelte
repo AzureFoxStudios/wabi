@@ -44,6 +44,7 @@
 	import { createHistoryReader } from '$lib/historyView';
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
+	import { holdOwnBox } from '$lib/composerHandoff';
 	import PinnedMessagesModal from './PinnedMessagesModal.svelte';
 	import { formatTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
@@ -55,6 +56,7 @@
 	export let channel: Channel | undefined = undefined;
 
 	const dispatch = createEventDispatcher<{ openSettings: { paymentSurface: 'connections' } }>();
+	holdOwnBox();
 	let chatComposer: ChatComposer;
 	// Files dragged in from the desktop are staged in this conversation's composer, as in a
 	// channel. Refused while there is no composer to take them (sending paused).

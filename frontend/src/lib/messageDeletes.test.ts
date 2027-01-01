@@ -1,9 +1,10 @@
 /** Deleting a message holds until the server has answered: the line can go while it is on its way. */
 import { expect, test } from 'bun:test';
+import { get } from 'svelte/store';
 import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, rows, settle, SERVER, told, until } from '../../test/lineFixture';
 
 const { deleteMessage } = await import('./messageStore');
-const { editMessage } = await import('./messageEdits');
+const { editMessage, refusedEdits, rememberTypedEdit, typedEdit } = await import('./messageEdits');
 const { QueueManager } = await import('./wabidb/queue/manager');
 
 type Line = Awaited<ReturnType<typeof openPage>>;
@@ -12,6 +13,7 @@ const gone = (line: Line, messageId = 'm1') => line.receive('message-deleted', {
 const refuses = (line: Line, answer: object) => line.receive('delete-error', answer);
 const both = () => [mine('m1', 'regretted'), mine('m2', 'after it')];
 const left = () => rows().map(({ id }) => id);
+const onTheDevice = () => [...kept.values()].map(({ type }) => type);
 const NOT_DELETED = 'The message was not deleted. ';
 
 test('without a connection: it goes out with the next one, and with the one after that, until there is an answer', async () => {
@@ -79,20 +81,47 @@ test('refused: the message is back where it was, with the reason, and nothing as
 	}
 });
 
-test('refused for a message with an edit that has no answer: it is back as the server has it, and nothing is left of the edit', async () => {
+test('refused for a message with an edit that has no answer: the edit is back with it, and goes on', async () => {
 	for (const withALine of [false, true]) {
 		let line = await openPage(both());
 		if (!withALine) await lose();
 		await editMessage('hall', 'm1', 'better words');
 		await deleteMessage('hall', 'm1');
-		if (!withALine) line = await back();
-		refuses(line, { messageId: 'm1', code: 'rank', error: 'No.' });
 		await settle();
-		// One that left over this line came before the delete.
-		expect(rows()[0]).toMatchObject({ id: 'm1', text: withALine ? 'better words' : 'regretted' });
-		expect([rows()[0].deliveryState, Boolean(rows()[0].isEdited), kept.size]).toEqual([undefined, withALine, 0]);
-		expect(line.all('edit-message')).toHaveLength(withALine ? 1 : 0);
+		expect([left(), onTheDevice()]).toEqual([['m2'], ['delete-message']]);
+		if (!withALine) line = await back();
+		const joined = line.all('join-channel').length;
+		refuses(line, { messageId: 'm1', code: 'rank', error: 'No.' });
+		await moment();
+		expect(rows()[0]).toMatchObject({ id: 'm1', text: 'better words' });
+		expect(onTheDevice()).toEqual(['edit-message']);
+		// The room says whether the server has it. One that left over this line came before the delete.
+		expect(line.all('join-channel').slice(joined)).toContain('hall');
+		const now = withALine ? 'better words' : 'regretted';
+		line.receive('channel-messages', { channelId: 'hall', messages: [mine('m1', now), mine('m2', 'after it')] });
+		await settle();
+		expect(line.all('edit-message')).toHaveLength(1);
+		if (!withALine) line.receive('message-edited', { channelId: 'hall', messageId: 'm1', newText: 'better words' });
+		await settle();
+		expect(rows()[0]).toMatchObject({ id: 'm1', text: 'better words' });
+		expect([rows()[0].deliveryState, kept.size]).toEqual([undefined, 0]);
 	}
+});
+
+test('refused for a message whose edit was refused before: that one stands beside it again, and what was being typed is not lost either', async () => {
+	const line = await openPage(both());
+	await editMessage('hall', 'm1', 'better words');
+	line.receive('edit-error', { messageId: 'm1', code: 'muted', error: 'Muted.' });
+	await settle();
+	rememberTypedEdit('m1', 'third try');
+	await deleteMessage('hall', 'm1');
+	await settle();
+	expect([get(refusedEdits).m1, typedEdit('m1'), onTheDevice()]).toEqual([undefined, undefined, ['delete-message']]);
+	refuses(line, { messageId: 'm1', code: 'rank', error: 'No.' });
+	await moment();
+	expect(rows()[0]).toMatchObject({ id: 'm1', text: 'regretted' });
+	expect(get(refusedEdits).m1).toMatchObject({ words: 'better words', reason: 'You are muted here.', kept: true });
+	expect([typedEdit('m1'), onTheDevice()]).toEqual(['third try', ['edit-message']]);
 });
 
 test('the server does not find it: it is gone, and that is what was wanted', async () => {
@@ -103,13 +132,20 @@ test('the server does not find it: it is gone, and that is what was wanted', asy
 	expect([left(), kept.size, told()]).toEqual([['m2'], 0, []]);
 });
 
-test('a device that can keep nothing: without a connection the message stays, and its writer knows why', async () => {
+test('a device that can keep nothing: without a connection the message stays, its edit still waits, and its writer knows why', async () => {
 	await openPage(both());
 	await lose();
+	await editMessage('hall', 'm1', 'better words');
 	device.full = true;
 	await deleteMessage('hall', 'm1');
-	expect(left()).toEqual(['m1', 'm2']);
+	await settle();
+	expect(rows()).toMatchObject([{ id: 'm1', text: 'better words', deliveryState: 'queued' }, { id: 'm2' }]);
 	expect(told()).toEqual([`${NOT_DELETED}This device could not keep it for later.`]);
+	device.full = false;
+	const line = await back();
+	line.receive('channel-messages', { channelId: 'hall', messages: both() });
+	await settle();
+	expect(line.all('edit-message')).toEqual([{ channelId: 'hall', messageId: 'm1', newText: 'better words' }]);
 });
 
 test('somebody joined the group meanwhile: it goes out all the same, for as long as its writer is in there. After that they are told that the message is still there', async () => {

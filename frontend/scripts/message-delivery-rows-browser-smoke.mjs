@@ -46,6 +46,9 @@ try {
 			await page.evaluate(() => window.__deliveryRows.setDelivery('queued'));
 			await changing.getByRole('status').filter({ hasText: 'Queued — will send when online' }).waitFor();
 			assert.equal(await changing.locator('.is-failed').count(), 0, 'waiting offline is not an error');
+			await page.evaluate(() => window.__deliveryRows.setConnected(true));
+			await changing.getByRole('status').filter({ hasText: 'Waiting — Wabi sends it as soon as it can' }).waitFor();
+			await page.evaluate(() => window.__deliveryRows.setConnected(false));
 			await page.evaluate(() => window.__deliveryRows.setDelivery('sending'));
 			await changing.getByRole('status').filter({ hasText: 'Sending…' }).waitFor();
 			assert.equal(await changing.getByRole('status').getAttribute('aria-live'), 'polite');
@@ -86,8 +89,23 @@ try {
 	}
 	await page.evaluate(() => window.__deliveryRows.setDelivery('failed'));
 	await changing.getByRole('status').filter({ hasText: 'Delivery not confirmed.' }).waitFor();
+	// A button that goes away under the keyboard leaves the focus at its message, or at the one that stood next to it. A pointer has no place to lose.
+	const focused = () => page.evaluate(() => document.activeElement?.id || 'nowhere');
+	const notSent = () => page.evaluate(() => { document.activeElement?.blur(); window.__deliveryRows.setDelivery('failed', 'Not sent: You are muted here.', true, 'rejected', true, true); });
+	const button = name => changing.getByRole('button', { name, exact: true });
+	for (const keyboard of [true, false]) {
+		await notSent();
+		await (keyboard ? button('Try again').press('Enter') : button('Try again').click());
+		await page.evaluate(() => window.__deliveryRows.setDelivery('sending'));
+		await changing.getByRole('status').filter({ hasText: 'Sending…' }).waitFor();
+		assert.equal(await focused(), keyboard ? 'changing-message' : 'nowhere', 'focus after Try again');
+		await notSent();
+		await (keyboard ? button('Remove').press('Enter') : button('Remove').click());
+		await changing.waitFor({ state: 'detached' });
+		assert.equal(await focused(), keyboard ? 'next-message' : 'nowhere', 'focus after Remove');
+	}
 	assert.deepEqual(errors, []);
-	console.log(JSON.stringify({ status: 'passed', evidence, checks: ['live sending/failure/confirmation', 'own-message scope', 'safe exact errors', 'retained legacy warnings without Retry', 'dark/light at 1100/390/320px', 'long-error wrapping', 'polite status semantics', 'no status animation'] }));
+	console.log(JSON.stringify({ status: 'passed', evidence, checks: ['live sending/failure/confirmation', 'own-message scope', 'safe exact errors', 'retained legacy warnings without Retry', 'dark/light at 1100/390/320px', 'long-error wrapping', 'polite status semantics', 'no status animation', 'focus after a button that goes away'] }));
 } finally {
 	await browser?.close();
 	await vite.close();

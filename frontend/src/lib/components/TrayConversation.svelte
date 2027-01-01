@@ -17,12 +17,13 @@
 	import { settleComposerText } from '$lib/composerSendSettlement';
 	import { dmSendGate } from '$lib/dm/dmConversationCopy';
 	import { cachedE2eeStatus, e2eeStatusRevision, ensureE2eeStatus, refreshE2eeStatus, whyNoKeyHere } from '$lib/dm/dmE2eeState';
-	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { channelMessages, isUnsentRow, sendMessage } from '$lib/messageStore';
+	import { quotedWords, quoteState } from '$lib/messageQuote';
 	import { userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { currentUser } from '$lib/presenceStore';
 	import type { Message, User } from '$lib/socket-types';
+	import { isCovered } from '$lib/spoilers';
 	import { showToast, toast } from '$lib/toast';
 	import { unsentActs } from '$lib/unsentActions';
 	import { isOwnMessage } from '$lib/userLookupStore';
@@ -98,10 +99,16 @@
 		void tick().then(() => field?.focus());
 		return true;
 	}
-	// What one line cannot hold goes back to the message box of the conversation.
+	// What one line cannot hold is corrected in the conversation itself.
 	const actsOf = (row: Message) => isUnsentRow(row)
-		? unsentActs(id, row, row.replyTo || row.entities?.length || row.text.includes('\n') ? undefined : takeBack)
+		? unsentActs(id, row, row.replyTo || row.entities?.length || row.isSpoiler || row.text.includes('\n') ? null : takeBack)
 		: null;
+	/** Nothing can be uncovered here, so what is covered stays covered. What its writer still has to send stands as it was typed. */
+	function wordsOf(row: Message): string {
+		const unsent = isUnsentRow(row);
+		const state = quoteState(row, unsent ? () => false : $isCovered);
+		return state === 'sealed' ? $_('messages.opening_encrypted') : state === 'covered' ? $_('gallery.spoiler') : unsent ? row.text : quotedWords(row.text);
+	}
 
 	function handleKeydown(event: KeyboardEvent): void {
 		// Enter that ends a word of an input method is not Enter.
@@ -120,8 +127,8 @@
 			{@const own = row.senderStableId === $currentUser?.id || isOwnMessage(row, $currentUser)}
 			<div class="micro-dm-row" class:own>
 				<span class="micro-dm-meta">{time(row.timestamp)}</span>
-				<span class="micro-dm-text">{isE2eeEnvelopeText(row.text) ? $_('messages.opening_encrypted') : row.text}</span>
-				<MessageDeliveryRow ownMessage={own} deliveryState={row.deliveryState} deliveryOutcome={row.deliveryOutcome} deliveryError={row.deliveryError} acts={actsOf(row)} />
+				<span class="micro-dm-text" id={`${uid}-${row.id}`}>{wordsOf(row)}</span>
+				<MessageDeliveryRow ownMessage={own} deliveryState={row.deliveryState} deliveryOutcome={row.deliveryOutcome} deliveryError={row.deliveryError} about={`${uid}-${row.id}`} acts={actsOf(row)} />
 			</div>
 		{:else}
 			<p class="micro-dm-empty">{$_('qrp.no_messages')}</p>

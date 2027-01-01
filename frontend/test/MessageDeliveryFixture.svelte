@@ -10,26 +10,30 @@
 	let acts = $state<UnsentActs | null>(null);
 	/** The buttons somebody pressed. */
 	let pressed: string[] = [];
+	let removed = $state(false);
 
-	export function setDelivery(state: 'queued' | 'sending' | 'failed' | undefined, error?: string, own = true, outcome?: 'rejected' | 'unknown', withActs = false) {
+	export function setDelivery(state: 'queued' | 'sending' | 'failed' | undefined, error?: string, own = true, outcome?: 'rejected' | 'unknown', withActs = false, removes = false) {
 		deliveryState = state;
 		deliveryError = error;
 		ownMessage = own;
 		deliveryOutcome = outcome;
 		pressed = [];
-		acts = withActs ? { tryAgain: () => pressed.push('again'), edit: () => pressed.push('edit'), copy: () => pressed.push('copy'), remove: () => pressed.push('remove') } : null;
+		removed = false;
+		acts = withActs ? { tryAgain: () => pressed.push('again'), edit: () => pressed.push('edit'), copy: () => pressed.push('copy'), remove: () => { pressed.push('remove'); removed = removes; } } : null;
 	}
 	export const wasPressed = () => pressed;
 </script>
 
 <main>
 	<h1>Message delivery</h1>
-	<div class="fixture-message" id="changing-message">
-		<div class="fixture-author">You <small>09:41</small></div>
-		<div>I’ll bring the project notes to our call.</div>
-		<MessageDeliveryRow {ownMessage} {deliveryState} {deliveryOutcome} {deliveryError} {acts} />
-	</div>
-	<div class="fixture-message">
+	{#if !removed}
+		<div class="fixture-message" id="changing-message" data-message-id="changing">
+			<div class="fixture-author">You <small>09:41</small></div>
+			<div>I’ll bring the project notes to our call.</div>
+			<MessageDeliveryRow {ownMessage} {deliveryState} {deliveryOutcome} {deliveryError} {acts} />
+		</div>
+	{/if}
+	<div class="fixture-message" id="next-message" data-message-id="next">
 		<div class="fixture-author">You <small>09:42</small></div>
 		<div>The latest mockup is ready to review.</div>
 		<MessageDeliveryRow ownMessage={true} deliveryState="failed" deliveryError="Delivery not confirmed — the connection closed before the server replied. Check this conversation before sending again." />

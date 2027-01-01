@@ -61,6 +61,7 @@
   import { createHistoryReader } from '$lib/historyView';
   import { isNearMessageBottom } from '$lib/messageViewport';
   import { channelPins, pinnedIn } from '$lib/channelPins';
+  import { holdOwnBox } from '$lib/composerHandoff';
   import PinnedMessagesModal from './PinnedMessagesModal.svelte';
   import ConversationPayment, { type PaymentPrefill } from '$lib/payments/ConversationPayment.svelte';
   import { askPaymentAccess, paymentAccessStore, paymentRefusalKey } from '$lib/payments/paymentAccessStore';
@@ -82,6 +83,7 @@
   export let otherUserProp: User | null = null;
   export let channelProp: Channel | null = null;
   const dispatch = createEventDispatcher<{ openSettings: { paymentSurface: 'connections' } }>();
+  holdOwnBox();
 
   let lastJoinedChannelId = '';
   /** Below a 720px conversation the Shared notes / Group settings words hide (see the

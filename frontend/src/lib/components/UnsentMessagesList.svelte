@@ -14,17 +14,27 @@
   import type { MessagePayload } from '$lib/wabidb/types';
   import MessageDeliveryRow from './message/MessageDeliveryRow.svelte';
 
+  const uid = $props.id();
   let rows = $state.raw<Array<{ id: string; channelId: string; findable: boolean; message: Message }>>([]);
+  let again = $state(0);
   $effect(() => {
+    void again;
     let over = false;
+    let later: ReturnType<typeof setTimeout> | undefined;
     void Promise.all($unsentMessages.map(async (action) => ({
       id: action.id, channelId: (action.payload as MessagePayload).channelId, findable: isInItsRoom(action), message: await unsentRow(action)
-    // One that is on its way at this moment is nothing to look after.
-    }))).then((read) => { if (!over) rows = read.filter(({ message }) => message.deliveryState !== 'sending' || message.deliveryOutcome === 'unknown'); });
-    return () => { over = true; };
+    }))).then((read) => {
+      if (over) return;
+      rows = read;
+      // An answer that does not come changes nothing that could be followed.
+      if (read.some(({ message }) => message.deliveryState === 'sending' && !message.deliveryOutcome)) later = setTimeout(() => (again += 1), 5_000);
+    });
+    return () => { over = true; clearTimeout(later); };
   });
 
-  const roomFor = (channelId: string, messageId?: string) => ($channels && $userLookup ? roomOfUnsent(channelId, messageId) : null);
+  const roomFor = (channelId: string, messageId: string) => ($channels && $userLookup ? roomOfUnsent(channelId, messageId) : null);
+  /** Opened without a connection, Wabi does not have its rooms yet. */
+  const noRoom = $derived($_($channels.length ? 'storage_settings.room_gone' : 'storage_settings.room_not_here'));
   /** Its words, or what it is. A sealed file has a made-up name. */
   function said(message: Message): string {
     const files = message.files?.length ? message.files : message.fileUrl ? [message] : [];
@@ -39,43 +49,45 @@
 </script>
 
 {#each rows as { id, channelId, findable, message } (id)}
-  {@const room = roomFor(channelId)}
+  {@const room = roomFor(channelId, message.id)}
   <div class="w-srow">
     <div class="w-srow__text">
-      <p class="w-srow__label">{room?.name ?? $_('storage_settings.room_gone')}</p>
-      <p class="unsent__words">{said(message)}</p>
+      <p class="w-srow__label">{room?.name ?? noRoom}</p>
+      <p class="unsent__words" id={`${uid}-${message.id}`}>{said(message)}</p>
       <MessageDeliveryRow
         ownMessage
         deliveryState={message.deliveryState}
         deliveryOutcome={message.deliveryOutcome}
         deliveryError={message.deliveryError}
+        about={`${uid}-${message.id}`}
         acts={actsHere(channelId, message, room !== null)}
       />
     </div>
-    {#if room && findable}{@render way(room.show)}{/if}
+    {#if room && findable}{@render way(room.show, message.id)}{/if}
   </div>
 {/each}
 {#each Object.values($refusedEdits) as edit (edit.messageId)}
   {@const room = roomFor(edit.channelId, edit.messageId)}
   <div class="w-srow">
     <div class="w-srow__text">
-      <p class="w-srow__label">{room?.name ?? $_('storage_settings.room_gone')}</p>
-      <p class="unsent__words">{edit.words ?? $_('messages.message')}</p>
+      <p class="w-srow__label">{room?.name ?? noRoom}</p>
+      <p class="unsent__words" id={`${uid}-${edit.messageId}`}>{edit.words ?? $_('messages.message')}</p>
       <MessageDeliveryRow
         ownMessage
         deliveryState="failed"
         deliveryOutcome="rejected"
         deliveryError={$_('delivery.edit_not_saved', { values: { reason: edit.reason } })}
+        about={`${uid}-${edit.messageId}`}
         acts={refusedEditActs(edit)}
       />
     </div>
-    {#if room && !edit.gone}{@render way(room.show)}{/if}
+    {#if room && !edit.gone}{@render way(room.show, edit.messageId)}{/if}
   </div>
 {/each}
 
-{#snippet way(show: () => void)}
+{#snippet way(show: () => void, messageId: string)}
   <div class="w-srow__control">
-    <button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={show}>{$_('panels.show')}</button>
+    <button type="button" class="w-btn w-btn--sm w-btn--quiet" aria-describedby={`${uid}-${messageId}`} onclick={show}>{$_('panels.show')}</button>
   </div>
 {/snippet}
 

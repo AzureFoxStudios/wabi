@@ -30,3 +30,11 @@ test('a spoiler stays a spoiler', () => {
 test('a message that is not opened yet does not show its envelope', () => {
 	expect(strip({ text: 'wabi-e2ee-v1:{"c":"x"}' })).not.toContain('wabi-e2ee');
 });
+
+test('words that go out under a cover: the strip says so, for as long as nothing is being edited', () => {
+	const covered = { replyingTo: null, covered: true, onUncover() {} };
+	expect(strip({}, covered)).toBe('Spoiler Hidden until clicked');
+	expect(strip({ text: 'Soup at seven?' }, { covered: true })).toMatch(/Soup at seven\? Spoiler Hidden until clicked$/);
+	expect(strip({}, { ...covered, editingMessage: { id: 'm1' } })).toBe('Editing message Press Escape to cancel');
+	expect(strip({}, { ...covered, covered: false })).toBe('');
+});

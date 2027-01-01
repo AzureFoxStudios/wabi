@@ -37,7 +37,7 @@ import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefus
 import { messageDeliveries, noteKnowsRepeats, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
-import { isLocalRow, placePage, unsentLast } from './historyWindow';
+import { byItsTime, isLocalRow, placePage, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived, _roomNotGiven, _wentAgain } from './unsentMessages';
 import { _editRefused, _messageEdited, _messageOfEdit, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
@@ -1235,9 +1235,9 @@ export class SocketManager {
 			channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows, key) => {
 				const index = at(rows);
 				if (index < 0 && !_acceptsNewMessage(key)) return rows;
-				return unsentLast(dedupeMessagesKeepOrder(index >= 0
+				return unsentLast(dedupeMessagesKeepOrder(byItsTime(index >= 0
 					? rows.map((candidate, i) => (i === index ? mergeMessageRow(candidate, message) : candidate))
-					: [...rows, message]));
+					: [...rows, message], message.id)));
 			}));
 			// Also for a message of our own, which was drawn as it was written.
 			boundHistory(channelId);

@@ -817,6 +817,14 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	function handleWabiNavigate(event: Event): void {
 		const detail = (event as CustomEvent).detail || {};
+		if (detail.view === 'settings') {
+			openSettings();
+			// Settings itself drops names it does not know (resolveSettingsRequest).
+			requestedSettingsTab = detail.section ?? null;
+			return;
+		}
+		// It would lie over the place somebody goes to.
+		showSettings = false;
 		if (detail.view === 'chat') {
 			activeView = 'chat';
 			layoutStore.showMobileChannels.set(false);
@@ -847,7 +855,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			openFriendsHub();
 			return;
 		}
-		if (detail.view === 'settings') { if (detail.section === 'notifications') openNotificationSettings(); else openSettings(); }
 		if (detail.view === 'notifications' || detail.view === 'activity') handleWorkspaceViewSelect('notifications');
 	}
 
