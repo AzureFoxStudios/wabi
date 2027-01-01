@@ -91,6 +91,11 @@ async fn left_by_an_older_version(s: &Server, files: &[(&str, &str)]) {
 const NOBODY_DELETED: (&str, &str) = (DELETED, r#"{"channels":{}}"#);
 const NO_ENCRYPTION: (&str, &str) = (ENCRYPTION, r#"{"devices":[],"rooms":{}}"#);
 
+/// The same, with these times.
+async fn times_in_the_file(s: &Server, text: &str) {
+    left_by_an_older_version(s, &[(TIMES, text), NOBODY_DELETED, NO_ENCRYPTION]).await;
+}
+
 fn kept(dir: &Path, name: &str) -> Vec<Vec<u8>> {
     std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path())
         .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("{name}.damaged-")))
@@ -160,7 +165,7 @@ async fn a_data_folder_without_its_database_does_not_become_a_new_server() {
 #[tokio::test]
 async fn a_refused_start_names_the_file_what_it_is_for_and_what_to_do() {
     let s = Server::start().await;
-    left_by_an_older_version(&s, &[(TIMES, r#"{"channels":{}}"#), NOBODY_DELETED, NO_ENCRYPTION]).await;
+    times_in_the_file(&s, r#"{"channels":{}}"#).await;
     for (name, purpose) in [
         ("bots.json", "bot"), ("server_center.json", "rules"), (TIMES, "keeps its messages"), (DELETED, "private chats"), (ENCRYPTION, "encryption"),
         ("node_registry.json", "helper machines"), ("ai_connections.json", "AI"), ("upload_registry.json", "file"),
@@ -582,7 +587,7 @@ async fn a_missing_file_opens_nothing_that_was_closed() {
     }
     // The next start sees them all; a list from then on says so.
     let had = first.after_a_crash().await;
-    left_by_an_older_version(&had, &[(TIMES, r#"{"channels":{"ch_staff":"1h"}}"#), NOBODY_DELETED, NO_ENCRYPTION]).await;
+    times_in_the_file(&had, r#"{"channels":{"ch_staff":"1h"}}"#).await;
     for name in ["server_center.json", TIMES, DELETED, ENCRYPTION] {
         let dir = copy_of(had.dir.path());
         std::fs::remove_file(dir.path().join(name)).unwrap();
@@ -656,7 +661,7 @@ async fn sign_up(s: &Server, path: &str, body: Value) -> StatusCode {
 async fn no_message_is_deleted_while_the_list_of_times_is_missing() {
     let s = Server::start().await;
     let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
-    left_by_an_older_version(&s, &[(TIMES, &json!({"channels": {&room: "forever"}}).to_string())]).await;
+    times_in_the_file(&s, &json!({"channels": {&room: "forever"}}).to_string()).await;
     let before = s.state.wdb.send_message(&room, s.owner, "keep me", false, &[]).await.unwrap();
     let dir = copy_of(s.dir.path());
     std::fs::remove_file(dir.path().join(TIMES)).unwrap();
