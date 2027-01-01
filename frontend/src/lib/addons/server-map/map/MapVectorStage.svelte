@@ -119,6 +119,7 @@
 	]);
 	const questionLines = $derived([why, found ? $_('street_map.home_found') : closer ? $_('street_map.tap_closer') : asking === 'home' ? $_('street_map.tap_home') : why ? '' : $_('street_map.tap_me'), asking === 'home' ? $_('street_map.only_here') : '']);
 	const wayOf = (spots: On[]): string => (spots.length > 1 ? $_('street_map.straight', { values: { distance: farWords(lengthOf(spots), speech) } }) : '');
+	const cardOpen = $derived(Boolean(card || asking || measuring || list));
 	const measureTitle = $derived(!measuring?.length ? $_('street_map.measure_first') : measuring.length === 1 ? $_('street_map.measure_next') : farWords(lengthOf(measuring), speech));
 	const measureLines = $derived(measuring && measuring.length > 1 ? [$_('street_map.measured')] : []);
 	const calm = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches || get(accessibilityReducedMotion);
@@ -718,7 +719,7 @@
 	};
 </script>
 
-<div class="vector-stage" class:low={stageHeight > 0 && stageHeight < 480} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} style:--card-room={(card || asking || measuring || list) && stageWidth <= 560 ? `${cardHeight + 12}px` : '0px'}>
+<div class="vector-stage" class:low={stageHeight > 0 && stageHeight < 480} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} style:--card-height={cardOpen ? `${cardHeight + 12}px` : '0px'} style:--card-room={cardOpen && stageWidth <= 800 ? `${cardHeight + 12}px` : '0px'}>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div bind:this={host} class="map-host" class:asking={asking || measuring} tabindex="0" role="application" use:thing={tilted ? null : underPointer} oncontextmenucapture={openMenu} ontouchstartcapture={notePress} onmousedowncapture={notePress} onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
 	<p class="sr-only" role="status">{asking ? [$_(asking === 'home' ? 'street_map.ask_home' : 'street_map.ask_me'), ...questionLines].filter(Boolean).join('. ') : measuring ? [measureTitle, ...measureLines].filter(Boolean).join('. ') : card ? [title, ...lines].filter(Boolean).join('. ') : list ? [list.name, ...listLines].filter(Boolean).join('. ') : ''}</p>
@@ -754,7 +755,8 @@
 			<button type="button" aria-label={$_('street_map.is_home')} title={$_('street_map.is_home')} onclick={goHome}><Icon name="home" size={18} /></button>
 		</div>
 		<div bind:this={marks.spot} class="mark mark--spot" aria-hidden="true"><svg viewBox="0 0 30 38" width="30" height="38"><path d="M15 37C15 37 2 23 2 14a13 13 0 0 1 26 0c0 9-13 23-13 23z" /><circle cx="15" cy="14" r="4.5" /></svg></div>
-		<button bind:this={marks.home} type="button" class="mark mark--home" aria-label={$_('street_map.is_home')} onclick={(event) => { event.stopPropagation(); if (measuring && homeView) measuring = [...measuring, { latitude: homeView.latitude, longitude: homeView.longitude }]; else if (!asking) goHome(); }}><Icon name="home" size={16} /></button>
+		<!-- It lies on the map, so it takes the press before the map counts it too. A question wants the map's answer. -->
+		<button bind:this={marks.home} type="button" class="mark mark--home" aria-label={$_('street_map.is_home')} onclickcapture={(event) => { if (asking) return; event.stopPropagation(); panel = null; if (measuring && homeView) measuring = [...measuring, { latitude: homeView.latitude, longitude: homeView.longitude }]; else goHome(); }}><Icon name="home" size={16} /></button>
 		<div bind:this={marks.me} class="mark mark--me" aria-hidden="true"></div>
 	</div>
 
@@ -940,7 +942,9 @@
 		font: var(--w-t-small);
 	}
 	.navigation-help {
-		inset-block-end: 64px;
+		/* Over the card and over two lines of the names of the map's makers, beside the buttons. */
+		inset-block-end: calc(var(--card-height) + 24px + 44px * var(--w-fs, 1));
+		max-width: calc(100% - 88px);
 		pointer-events: none;
 	}
 	.map-status {

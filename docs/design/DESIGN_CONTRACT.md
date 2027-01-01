@@ -348,6 +348,8 @@ All primitives live in `styles/controls-kit.css` (controls) and the new `styles/
   - Text fields, marked text, links inside written text and Shift + right button keep the browser's own menu.
   - What is open has ⋯ on top with the same menu, without "Open" (`openedThing`): nothing hangs on a long press alone. In a dialog with Save and Cancel (`BaseModal menu`, `thingInForm`) it only takes the thing elsewhere, because the fields and buttons there change it.
   - A project card has an address anybody in the room can use. Notes and My Planner live in one browser, so they get "Open in a new tab" and no "Copy link", and the desktop app has neither (`thingLinks.ts`). An address that opens nothing says the same whether the thing is private or was never there.
+  - In Sheets the cell, the head of a row or column, the tab and the chart are things too. Several selected rows or columns stay selected, and the menu then has only what goes for all of them.
+  - Two fingers never open a menu: they zoom and scroll.
   - A new kind needs one line, `use:thing={{ kind, title, actions }}` (`lib/context-menu/`), its name in `things.ts` and its place in `things.fixture.ts`. `right-click-browser-smoke.mjs` holds the list of what stands in each menu; `thingMenus.guard.test.ts` finds lists without one.
 
 ### 7.5 Segmented `.w-seg`

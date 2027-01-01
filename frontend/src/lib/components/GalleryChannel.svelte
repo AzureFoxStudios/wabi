@@ -2,7 +2,7 @@
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { isWaiting, plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
-	import { downloadFile, hasTabs, isOwnDrag, markOwnDrag, openInTab, showsInTab } from '$lib/fileLinks/takeFile';
+	import { hasTabs, isOwnDrag, markOwnDrag, openInTab, showsInTab } from '$lib/fileLinks/takeFile';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { currentChannel, currentUser, channels, serverMembers, users } from '$lib/socket';
@@ -43,7 +43,10 @@
 	import { _, dateLocale } from '$lib/i18n';
 	import { inkFor } from '$lib/theme/identity';
 	import { confirmAction } from '$lib/confirm';
-	import ContextMenu, { type MenuAnchor, type MenuEntry } from './context-menu/ContextMenu.svelte';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { refActions, refEntry } from '$lib/context-menu/refThing';
+	import { canCopyPicture, copyPicture, downloadStored, storedFile } from '$lib/context-menu/thingActs';
 	import EmptyState from './ui/EmptyState.svelte';
 	import Icon from './ui/Icon.svelte';
 	import LoadLine from './ui/LoadLine.svelte';
@@ -62,8 +65,7 @@
 	import { coverAgain, isCovered, isCoveredForAll, uncover } from '$lib/spoilers';
 	import { toast } from '$lib/toast';
 	import { initObjectRefRegistry, registerObjectRef } from '$lib/objectRefRegistry';
-	import { openShareModal } from '$lib/shareStore';
-	import { buildShareLink, buildShareRefText, copyToClipboard } from '$lib/shareToChannel';
+	import { buildShareLink } from '$lib/shareToChannel';
 	import { pendingNav, takePendingNav, type NavRef } from '$lib/pendingNav';
 	import { navigateToRef } from '$lib/navigateToRef';
 	import { openModelAssetAt } from '$lib/modelOpenActions';
@@ -141,7 +143,6 @@
 	function resetChannelState() {
 		lightboxVisible = false;
 		lightboxItems = [];
-		menu = null;
 		lightboxIndex = 0;
 		searchQuery = '';
 		activeTypeFilter = 'all';
@@ -181,33 +182,11 @@
 		for (const item of allItems) registerObjectRef(listedGalleryRef(item, effectiveChannel, coveredNow(item), coveredOutside(item)));
 	}
 
-	/** The works' one menu: under the three dots that opened it, or where the right-click was. */
-	let menu: { id: string; from: string; opener: HTMLElement; x: number; y: number; under: MenuAnchor | null } | null = null;
-	$: menuWork = menu ? allItems.find((item) => item.id === menu?.id) : undefined;
-	$: if (menu && !menuWork) closeMenu();
-	function closeMenu() {
-		menu = null;
-	}
-	function openMenu(event: MouseEvent, item: GalleryItem, from: string) {
-		const opener = event.currentTarget as HTMLElement;
-		const { left, top, right, bottom } = opener.getBoundingClientRect();
-		// The keyboard's menu key can come without a place of its own.
-		const atPointer = event.type === 'contextmenu' && (event.clientX > 0 || event.clientY > 0);
-		menu = { id: item.id, from, opener, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom } };
-	}
-
 	/** What a tab of its own shows: the file, if a browser can, or else Wabi with this work open. There a cover stays on. */
 	$: tabAddress = (item: GalleryItem): string => {
 		return showsInTab(item.attachmentUrl) && !coveredNow(item) ? plainUploadUrl(mediaUrl(item.attachmentUrl)) : buildShareLink(sharedGalleryRef(item, effectiveChannel, coveredOutside(item)));
 	};
 
-	/** The tile's menu starts with what a press on the tile does. */
-	$: tileActions = (item: GalleryItem, strip: boolean): MenuEntry[] => [
-		coveredNow(item)
-			? { id: 'open', label: $_('gallery.uncover'), icon: 'eye', onSelect: () => uncover(item.id) }
-			: { id: 'open', label: $_('common.open'), icon: 'expand', onSelect: () => openWork(item, strip ? recentItems : mainItems) },
-		...workActions(item)
-	];
 	function openWork(item: GalleryItem, items: GalleryItem[]) {
 		wanted = null;
 		const place = items.findIndex((other) => other.id === item.id);
@@ -216,37 +195,39 @@
 		else openLightbox(place, items);
 	}
 
-	/** What can be done with a work: the same list on its tile and in the viewer. */
-	$: workActions = (item: GalleryItem): MenuEntry[] => {
-		const ref = sharedGalleryRef(item, effectiveChannel, coveredOutside(item));
-		return [
-			...(hasTabs() ? [{ id: 'tab', label: $_('messages.viewer.open_new_tab'), icon: 'externalLink' as const, onSelect: () => openInTab(tabAddress(item)) }] : []),
-			{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => copy(buildShareLink(ref), $_('image_viewer.link_copied')) },
-			{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => copy(buildShareRefText(ref), $_('gallery.ref_copied')) },
-			{ id: 'download', label: $_('context_menu.download'), icon: 'download', onSelect: () => downloadFile(plainUploadUrl(mediaUrl(item.attachmentUrl)), fileNameOf(item)) },
-			{ id: 'share', label: $_('gallery.share'), icon: 'share', onSelect: () => openShareModal(ref) },
-			...(mayReword(item) ? [{ id: 'words', label: $_('gallery.edit_words'), icon: 'pencil' as const, onSelect: () => { rewording = item; } }] : []),
-			...(mayCover(item) ? [
-				{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => markSpoiler(item, !item.spoiler) },
-				{ id: 'remove', label: $_('gallery.remove'), icon: 'trash' as const, danger: true, disabled: $galleryLeavingStore.has(item.id), onSelect: () => takeOut(item) }
-			] : [])
-		];
+	/** A work with its menu, the same on its tile and in the viewer. `strip`: its tile in the row of new ones. */
+	$: workThing = (item: GalleryItem, strip = false): Thing => {
+		const covered = coveredNow(item), others = coveredOutside(item);
+		return {
+			kind: 'work',
+			title: covered ? $_('gallery.spoiler') : item.attachmentName,
+			actions: () => {
+				const ref = sharedGalleryRef(item, effectiveChannel, others);
+				const { href, share } = refActions(ref);
+				return {
+					open: covered
+						? { run: () => uncover(item.id), label: $_('gallery.uncover'), icon: 'eye' }
+						: () => openWork(item, strip ? recentItems : mainItems),
+					newTab: () => openInTab(tabAddress(item)),
+					copyLink: href,
+					copyPicture: !covered && kindOf(item) === 'image' && canCopyPicture() ? () => copyPicture(() => storedFile(item.attachmentUrl)) : undefined,
+					share,
+					download: () => downloadStored(fileNameOf(item), item.attachmentUrl),
+					edit: mayReword(item) ? { run: () => { rewording = item; }, label: $_('gallery.edit_words') } : undefined,
+					own: [
+						...(mayCover(item) ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => markSpoiler(item, !item.spoiler) }] : []),
+						refEntry(ref)
+					],
+					remove: mayCover(item) ? { asks: 'itself', label: $_('gallery.remove'), run: () => takeOut(item, strip) } : undefined
+				};
+			}
+		};
 	};
 
-	async function copy(text: string, said: string) {
-		try {
-			await copyToClipboard(text);
-			toast(said);
-		} catch {
-			toast($_('image_viewer.copy_failed'), { tone: 'error' });
-		}
-	}
-
 	/** Take a work out of the gallery for everybody, after a second press. */
-	async function takeOut(item: GalleryItem) {
+	async function takeOut(item: GalleryItem, strip: boolean) {
 		if (takingOut.has(item.id)) return;
 		takingOut.add(item.id);
-		const strip = menu?.from.startsWith('recent-card') ?? false;
 		const row = strip ? recentItems : mainItems;
 		const place = row.findIndex((other) => other.id === item.id);
 		const next = (row[place + 1] ?? row[place - 1])?.id;
@@ -711,19 +692,19 @@
 	{@const creator = named ? creatorOf(item) : null}
 	{@const covered = coveredNow(item)}
 	{@const going = $galleryLeavingStore.has(item.id)}
-	{@const dots = `${hook} ${item.id}`}
-	<li class="work" class:work--leaving={going} aria-busy={going || undefined} style="--shape: {shapeOf(item, shapes)}">
+	{@const menu = workThing(item, hook === 'recent-card')}
+	<li class="work" class:work--leaving={going} aria-busy={going || undefined} use:thing={menu} style="--shape: {shapeOf(item, shapes)}">
 		<a
 			class="work__open {hook}"
 			href={shownUrl(tabAddress(item))}
 			data-sveltekit-preload-data="off"
 			data-work={item.id}
+			data-thing-link
 			aria-label={covered ? $_('gallery.show_spoiler') : $_('gallery.open_work', { values: { name: item.attachmentName } })}
 			title={covered ? $_('gallery.show_spoiler') : undefined}
 			on:click={(event) => followTile(event, index, items)}
 			on:auxclick={(event) => followTile(event, index, items)}
 			on:keydown={(event) => { if (event.key === ' ') { event.preventDefault(); if (!event.repeat) pressWork(index, items); } }}
-			on:contextmenu|preventDefault|stopPropagation={(event) => openMenu(event, item, `${dots} right-click`)}
 		><SpoilerCover on={covered}>{@render cover(item, covered)}</SpoilerCover></a>
 		<div class="work__line">
 			{#if creator}
@@ -734,15 +715,7 @@
 				<span class="work__name" title={item.attachmentName}>{labelOf(item)}</span>
 			{/if}
 			<time>{formatGalleryTime(item.uploadedAt, $dateLocale)}</time>
-			<button
-				type="button"
-				class="w-ibtn work__more"
-				aria-haspopup="menu"
-				aria-expanded={menu?.from === dots}
-				aria-label={$_('gallery.work_actions', { values: { name: covered ? $_('gallery.spoiler') : item.attachmentName } })}
-				title={$_('messages.viewer.more_actions')}
-				on:click={(event) => openMenu(event, item, dots)}
-			><Icon name="more" /></button>
+			<ThingDots thing={menu} always class="w-ibtn work__more" label={$_('gallery.work_actions', { values: { name: menu.title } })} />
 		</div>
 	</li>
 {/snippet}
@@ -870,19 +843,6 @@
 
 	{#if isDragOver}<div class="gallery-drop" aria-hidden="true"><span><Icon name="upload" size={20} />{$_('gallery_drop_hint')}</span></div>{/if}
 
-	<ContextMenu
-		open={!!menuWork}
-		x={menu?.x ?? 0}
-		y={menu?.y ?? 0}
-		anchor={menu?.under ?? null}
-		align="end"
-		items={menuWork && menu ? tileActions(menuWork, menu.from.startsWith('recent-card')) : []}
-		ariaLabel={$_('messages.viewer.more_actions')}
-		headerLabel={menuWork ? (coveredNow(menuWork) ? $_('gallery.spoiler') : menuWork.attachmentName) : null}
-		returnFocus={menu?.opener ?? null}
-		onClose={closeMenu}
-	/>
-
 	{#if rewording}
 		{@const item = rewording}
 		<GalleryWorkWords title={titleOf(item)} caption={item.caption ?? ''} save={(title, caption) => saveWords(item, title, caption)} onclose={() => (rewording = null)} />
@@ -898,7 +858,7 @@
 		onFilterByCreator={handleLightboxFilterByCreator}
 		covered={coveredNow}
 		{coveredOutside}
-		{workActions}
+		{workThing}
 		leaving={$galleryLeavingStore}
 	/>
 </div>
@@ -961,7 +921,7 @@
 	.work__kind { position: absolute; inset-block-end: 8px; inset-inline-start: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); background: var(--w-bg); color: var(--w-text); }
 	.work__line { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 6px; color: var(--w-mute); font: var(--w-t-small); }
 	/* Taller than its line, it reaches into the gaps above and below: the rows keep their height. */
-	.work__more { margin: -7px -4px -7px -4px; }
+	.work__line > :global(.work__more) { margin: -7px -4px -7px -4px; }
 	.work__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.work__by { min-width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 	.work__by:hover { color: var(--w-text); text-decoration: underline; text-underline-offset: 3px; }
@@ -972,7 +932,7 @@
 		.gallery-channel :global(.w-seg > button) { min-width: 44px; }
 		/* Room for what a finger can press under the picture, or the strip scrolls up and down as well. */
 		.strip { padding-bottom: 14px; }
-		.work__more { margin: -13px -8px; }
+		.work__line > :global(.work__more) { margin: -13px -8px; }
 		.work__by { min-width: 44px; margin-block: -14px; padding-block: 14px; text-align: start; }
 	}
 	.work__line time { flex: none; margin-inline-start: auto; color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }

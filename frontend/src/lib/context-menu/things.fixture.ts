@@ -7,7 +7,7 @@ import { get } from 'svelte/store';
 import type { Channel } from '$lib/socket-types';
 import type { ThingKind } from './things';
 
-export interface Rooms { wiki: string; forum: string; project: string; lore: string }
+export interface Rooms { wiki: string; forum: string; project: string; lore: string; talk: string }
 interface Shown { component: Promise<{ default: unknown }>; props?: Record<string, unknown>; at?: string }
 
 const DOT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -41,6 +41,28 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 	room: async ({ wiki }) => {
 		(await import('$lib/following')).followChannel(wiki);
 		return { component: import('$lib/components/FollowingFeed.svelte') };
+	},
+	album: async ({ talk }) => {
+		(await import('$lib/channelStore')).currentChannel.set(talk);
+		return { component: import('$lib/components/media-albums/MediaAlbumsTabImpl.svelte') };
+	},
+	office_file: async () => {
+		const { scope } = await workbook();
+		const nothing = () => {};
+		await import('$lib/workspaces/workspace.css');
+		return { component: import('$lib/workspaces/ArtifactLibrary.svelte'), props: { scope, kind: 'sheets', label: 'Sheets', accept: '.csv', onopen: nothing, onnew: nothing, onimport: nothing } };
+	},
+	sheet: async () => ({ component: import('$lib/workspaces/sheets/SheetsGrid.svelte'), props: { session: await workbook() } }),
+	cell: async () => ({ component: import('$lib/workspaces/sheets/SheetsGrid.svelte'), props: { session: await workbook() } }),
+	chart: async () => ({ component: import('$lib/workspaces/sheets/SheetsGrid.svelte'), props: { session: await workbook() } }),
+	call_tile: async () => {
+		const nothing = () => {}, me = `user-${get((await import('$lib/presenceIdentity')).currentUser)?.dbUserId}`;
+		return { component: import('$lib/components/CallParticipantTile.svelte'), props: {
+			tile: { id: `avatar:${me}`, participantId: me, label: 'owner_fixture', kind: 'avatar', stream: null, isLocal: false },
+			name: 'owner_fixture', person: { avatarUrl: null, color: undefined, initial: 'O' }, hero: false, isPinned: false, isSpeaking: false, isMuted: false, isAway: false, trouble: null, isDirect: false,
+			onPin: nothing, presenterOverlayVisible: false, activePresenterOverlayTileId: '', presenterOverlayTool: 'pen', presenterOverlayColor: '#fff', presenterOverlayStrokeWidth: 2,
+			presenterOverlayElements: [], onPresenterOverlayChange: nothing, onPresenterOverlayActivate: nothing
+		} };
 	},
 	document: async () => {
 		const reader = await import('$lib/readerWorkspace');
@@ -84,6 +106,20 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 		} };
 	}
 };
+
+let kept: Promise<import('$lib/workspaces/session').ArtifactSession> | undefined;
+/** One workbook on this device, with two sheets and a chart. */
+const workbook = () => (kept ??= (async () => {
+	const [{ captureScope }, { createArtifact }, model, { addChart }] = await Promise.all([import('$lib/workspaces/bridge'), import('$lib/workspaces/session'), import('$lib/workspaces/sheets/model'), import('$lib/workspaces/sheets/charts')]);
+	return createArtifact(await captureScope(), 'sheets', 'Budget', (doc) => {
+		const data = doc.getMap('data');
+		model.initialize(data);
+		model.addSheet(data, 'Sheet 2', 20, 5);
+		const { id, rows, columns } = model.snapshot(data).sheets[0];
+		[['Rice', '12'], ['Milk', '8']].forEach((line, row) => line.forEach((words, column) => model.setCell(data, id, rows[row].id, columns[column].id, words, null)));
+		addChart(data, id, { kind: 'bar', r0: rows[0].id, c0: columns[0].id, r1: rows[1].id, c1: columns[1].id }, null);
+	});
+})());
 
 async function files(lore: string): Promise<Shown> {
 	const { channels } = await import('$lib/channelStore');

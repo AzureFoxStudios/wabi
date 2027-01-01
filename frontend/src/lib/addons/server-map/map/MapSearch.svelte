@@ -134,7 +134,7 @@
 		inset-block-start: calc(100% + 8px);
 		inset-inline: 0;
 		z-index: 5;
-		max-height: min(420px, 55dvh);
+		max-height: min(460px, 60dvh);
 		padding: 8px;
 		overflow: auto;
 		overscroll-behavior: contain;
