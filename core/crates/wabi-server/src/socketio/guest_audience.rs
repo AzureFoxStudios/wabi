@@ -93,7 +93,7 @@ pub(crate) async fn announce_account(app: &AppState, id: i64) {
 /// meetings. The addition stands whatever happens
 /// here, and nobody waits for it: it runs on its own.
 pub fn announce_new_shared_members(app: &AppState, channel_id: &str, joiner: i64) {
-    tell_newcomer_of_meetings(app, channel_id, joiner);
+    tell_newcomer_of_meetings(app, channel_id, (joiner != EVERYBODY).then_some(joiner));
     let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
     let guests = connected_guests(&io);
     if guests.is_empty() { return; }
@@ -103,7 +103,8 @@ pub fn announce_new_shared_members(app: &AppState, channel_id: &str, joiner: i64
 }
 
 /// A room may have become shared again (a gate removed, a ban lifted): send
-/// each guest in it the people it shares the room with now.
+/// each guest in it the people it shares the room with now, and tell everybody
+/// who can read it again to look at its meetings.
 pub(crate) fn announce_room_shared_again(app: &AppState, channel_id: &str) {
     announce_new_shared_members(app, channel_id, EVERYBODY);
 }

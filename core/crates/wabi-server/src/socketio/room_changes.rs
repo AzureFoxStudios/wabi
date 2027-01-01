@@ -25,16 +25,18 @@ fn announce_room_changes(app: &Arc<AppState>) {
     });
 }
 
-/// Somebody came into a room. Their page read the meetings of the rooms they were in
-/// before, and asks for no others: it is told to look at this one, if it has any.
-fn tell_newcomer_of_meetings(state: &AppState, channel_id: &str, newcomer: i64) {
+/// Somebody came into a room, or (`None`) a gate of it was lifted. A page read the meetings
+/// of the rooms it was in before, and asks for no others: it is told to look at this one, if
+/// it has any. On a task of its own, because whoever lets people in holds the gate that
+/// `tell_readers_among` waits for. Whoever is still shut out is told nothing.
+fn tell_newcomer_of_meetings(state: &AppState, channel_id: &str, newcomer: Option<i64>) {
     if !state.wdb.meetings_now(chrono::Utc::now().timestamp_millis()).iter().any(|meeting| meeting.channel_id == channel_id) { return; }
-    let Some(io) = state.socket_io().and_then(|io| io.of("/")) else { return };
-    for device in io.sockets() {
-        if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == newcomer) {
-            let _ = device.emit(ROOM_CHANGED, &json!({ "channelId": channel_id, "kind": "meetings" }));
-        }
-    }
+    let Some(live) = live_state(state) else { return };
+    let channel_id = channel_id.to_string();
+    let operations = live.app.instance_operations.clone();
+    operations.spawn(async move {
+        tell_readers_among(&live.app, &channel_id, ROOM_CHANGED, &json!({ "channelId": &channel_id, "kind": "meetings" }), newcomer).await;
+    });
 }
 
 async fn announce_room_change(state: &AppState, change: &crate::adapter::room_changes::RoomChange) {
@@ -48,6 +50,11 @@ async fn announce_room_change(state: &AppState, change: &crate::adapter::room_ch
 /// account's list, also a guest's), and would tell people who are not in a room
 /// that somebody is writing there. Any doubt means no event.
 pub(crate) async fn tell_readers(state: &AppState, channel_id: &str, event: &str, payload: &Value) {
+    tell_readers_among(state, channel_id, event, payload, None).await;
+}
+
+/// The same for one account only, if one is given.
+async fn tell_readers_among(state: &AppState, channel_id: &str, event: &str, payload: &Value, only: Option<i64>) {
     // `io.sockets()` panics while the namespace is not there yet, and a panic
     // would end this task, and with it every later announcement.
     let Some(io) = state.socket_io().and_then(|io| io.of("/")) else { return };
@@ -58,6 +65,7 @@ pub(crate) async fn tell_readers(state: &AppState, channel_id: &str, event: &str
     for device in io.sockets() {
         let Some(identity) = device.extensions.get::<SioIdentity>() else { continue };
         let user_id = identity.user_id;
+        if only.is_some_and(|only| only != user_id) { continue; }
         let may_read = match audience.get(&user_id) {
             Some(may_read) => *may_read,
             None => {

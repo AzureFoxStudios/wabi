@@ -390,6 +390,12 @@ async fn a_reader_is_told_of_every_change_a_person_makes() {
     assert_eq!(newcomer.changes_until(&w.project).await, [changed(&w.project, "meetings")]);
     w.change_the_square().await;
     assert_eq!(reader.changes_until(&w.square).await, [changed(&w.square, "forum")], "nothing was announced twice");
+    // A gate shuts the reader out and is lifted: they come back without joining again.
+    let gate = format!("/api/server-center/channel-gates/{}", w.project);
+    for role in ["moderator", "member"] {
+        w.done(&w.person(w.owner), Method::PUT, &gate, json!({"minRole": role})).await;
+    }
+    assert_eq!(reader.changes_until(&w.project).await, [changed(&w.project, "meetings")]);
 }
 
 /// Announcing takes the same locks as writers, sign-ins and changes of who may

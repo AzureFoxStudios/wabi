@@ -79,22 +79,26 @@ async fn may_change(state: &AppState, user_id: i64, made_by: u64) -> bool {
             && state.outranks(user_id, made_by).await
 }
 
-/// As one reader sees them: with what they may do, and without a voice room that is
-/// closed to them.
 /// A room of this account's list, also one they have never been in: a press lets them in.
-async fn listed(state: &AppState, auth: &AuthUser, channel_id: &str) -> Option<Channel> {
-    let blacklist = state.get_blacklist().await?;
-    let room = state.wdb.get_channel(channel_id).await.ok()??;
-    channel_access::shown_in_room_list(state, &blacklist, auth.user_id, &room).await.unwrap_or(false).then_some(room)
+async fn listed(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<Channel>> {
+    let Some(blacklist) = state.get_blacklist().await else {
+        return Err(AppError::Internal("the list of bans is not there yet".into()));
+    };
+    let Some(room) = state.wdb.get_channel(channel_id).await.map_err(|e| AppError::Internal(format!("wdb get_channel: {e}")))? else {
+        return Ok(None);
+    };
+    Ok(channel_access::shown_in_room_list(state, &blacklist, auth.user_id, &room).await?.then_some(room))
 }
 
+/// As one reader sees them: with what they may do, and without a voice room that is
+/// closed to them, or of which that can't be told.
 async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<Meeting>) -> Vec<Value> {
     let (mut may, mut open) = (HashMap::new(), HashMap::new());
     let mut shown = Vec::with_capacity(rows.len());
     for mut row in rows {
         if let Some(voice) = row.record.voice_channel_id.take() {
             if !open.contains_key(&voice) {
-                open.insert(voice.clone(), listed(state, auth, &voice).await.is_some());
+                open.insert(voice.clone(), matches!(listed(state, auth, &voice).await, Ok(Some(_))));
             }
             row.record.voice_channel_id = open[&voice].then_some(voice);
         }
@@ -258,12 +262,12 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
     let mut voice = body.voice_channel_id.filter(|id| !id.is_empty());
     // Whoever may not see the voice room was not shown it, and cannot mean to take it away.
     if let (None, Some(kept)) = (&voice, before.and_then(|before| before.voice_channel_id.as_ref())) {
-        if listed(state, auth, kept).await.is_none() {
+        if listed(state, auth, kept).await?.is_none() {
             voice = Some(kept.clone());
         }
     }
     if let Some(voice) = voice.as_ref().filter(|voice| before.is_none_or(|before| before.voice_channel_id.as_ref() != Some(*voice))) {
-        if listed(state, auth, voice).await.is_none_or(|room| room.channel_kind != ChannelKind::Voice) {
+        if listed(state, auth, voice).await?.is_none_or(|room| room.channel_kind != ChannelKind::Voice) {
             return Err(AppError::BadRequest("Pick a voice room for it".into()));
         }
     }
