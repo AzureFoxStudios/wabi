@@ -10,6 +10,7 @@ import type { Socket } from 'socket.io-client';
 import type { PeerConnectionState, CallMediaScope } from './callingTypes';
 import {
 	activeGroupCall,
+	isInCall,
 	isSharing,
 	localScreenStream,
 	localScreenShareSessionId,
@@ -223,7 +224,6 @@ export function startScreenShare(socket: Socket | null): Promise<MediaStream | n
 /** `lineGone`: a lost connection may have ended it. That is worth saying; nobody needs to be told of their own Stop. */
 function stopOwnedShare(owner: ShareOwner, notify: boolean, lineGone = false): void {
 	if (shareOwner !== owner) return;
-	const stillAdmitted = ownerCurrent(owner);
 	shareOwner = null; // onended/late permission cannot stop a replacement
 	owner.socket.off('disconnect', owner.disconnected);
 	owner.controller.abort();
@@ -239,11 +239,12 @@ function stopOwnedShare(owner: ShareOwner, notify: boolean, lineGone = false): v
 	for (const [key, state] of peerConnections) {
 		if (state.type === 'screen-share-outbound' && state.mediaRequestId === owner.id) cleanupPeerConnection(key);
 	}
-	if (notify && stillAdmitted) owner.socket.emit('stop-screen-share', {
+	// Also with another call on top by now: the room still shows this screen.
+	if (notify && !lineBroke(owner)) owner.socket.emit('stop-screen-share', {
 		...wireScope(owner.scope), requestId: owner.id, targetUserId: owner.scope.peerUserId
 	});
 	// The calls hear that a connection goes before it is gone, and a sign-out goes the same way: a moment later it is clear which it was.
-	else if (lineGone && shown) queueMicrotask(() => { if (lineBroke(owner) && stillInCall(owner)) say(get(_)('calls.share_line_broke')); });
+	else if (lineGone && shown) queueMicrotask(() => { if (lineBroke(owner) && get(isInCall)) say(get(_)('calls.share_line_broke')); });
 	syncSpatialAudioGraph();
 }
 

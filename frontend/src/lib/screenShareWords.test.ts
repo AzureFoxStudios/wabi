@@ -292,6 +292,25 @@ describe('after the picker: a screen that is not shared says why', () => {
 		}
 	});
 
+	test('a screen shown in a voice room, with a private call on top by now: a broken line says so, and a Stop reaches the room', async () => {
+		const shown = async () => {
+			const socket = await inRoom();
+			await press(socket);
+			await inPrivateCall(socket);
+			expect([get(calling.isSharing), words()]).toEqual([true, []]);
+			return socket;
+		};
+		lose(await shown());
+		await settle();
+		expect([get(calling.isSharing), words()]).toEqual([false, [expect.stringContaining('The connection broke')]]);
+		calling.cleanupAllConnections();
+
+		const socket = await shown();
+		calling.stopScreenShare(socket as never);
+		expect(socket.all('stop-screen-share')).toEqual([expect.objectContaining({ channelId: 'room' })]);
+		expect([get(calling.isSharing), words()]).toEqual([false, []]);
+	});
+
 	test('a picker from before the line broke, answered while another screen is shared, says nothing about that one', async () => {
 		let picked!: (screen: MediaStream) => void;
 		pick(() => new Promise(resolve => { picked = resolve; }));
