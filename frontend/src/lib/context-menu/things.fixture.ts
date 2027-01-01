@@ -61,6 +61,12 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 			draft: [{ key: 'steam:620', title: 'Portal 2', platform: 'PC', tags: [], note: '', rotation: false, favorite: false, invitations: true, visibility: 'server' }]
 		}
 	}),
+	spot: async () => {
+		// Home and a last view, or the map would ask for them first.
+		const { keepView } = await import('$lib/addons/server-map/map/streetMemory');
+		keepView({ latitude: 13.7563, longitude: 100.5018, zoom: 16 });
+		return { component: import('$lib/addons/server-map/map/MapVectorStage.svelte') };
+	},
 	place: async () => {
 		const { placeThing } = await import('$lib/addons/server-map/map/placeThing');
 		const nothing = () => {};

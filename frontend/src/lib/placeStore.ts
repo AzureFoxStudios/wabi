@@ -32,6 +32,12 @@ function resetPlaceRegistry() {
 }
 groupMembership.onContextChanged(resetPlaceRegistry);
 
+/**
+ * No server can store a place yet: saving one always failed. Until one can, nobody is offered to add, change
+ * or delete a place.
+ */
+export const SERVER_KEEPS_PLACES = false as boolean;
+
 export async function loadPlaceRegistry(force = false): Promise<PlaceRecord[]> {
 	if (!browser) return [];
 	const realm = groupMembership.realm(), server = getServerUrl();

@@ -30,7 +30,8 @@ const MENUS = {
 	gif: ['Send', '-', 'Copy link'],
 	emote: ['Use', '-', 'Add to favorites'],
 	game: ['Open', '-', 'View on Steam', 'Join'],
-	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
+	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete'],
+	spot: ['Open in a new tab', '-', 'Copy link', 'Put in chat', '-', 'Save for me', 'Home is here', 'Open in Google Maps', 'Open in OpenStreetMap']
 };
 const COLORS = ['Color:', 'No color', 'Theme color', 'Green', 'Amber', 'Red', 'Blue', 'Gray'];
 /**

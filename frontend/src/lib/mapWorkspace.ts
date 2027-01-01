@@ -1,5 +1,7 @@
 import { derived, get, writable } from 'svelte/store';
 import { layoutStore } from '$lib/layoutStore';
+import { isMobile } from '$lib/layoutStoreStates';
+import { askedSpot, type MapSpot } from '$lib/mapSpot';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { getPlaceById, loadPlaceRegistry, type PlaceRecord } from '$lib/placeRegistry';
 import { placeRegistry } from '$lib/placeStore';
@@ -142,6 +144,18 @@ export async function openPreferredMapSurface(
 		return openFullMapTab(placeId, options);
 	}
 	return openMapPanel(placeId, options);
+}
+
+/**
+ * Shows a spot from a link. Beside the chat where there is room; on a phone the map takes the stage, and a
+ * map that has the stage already stays there.
+ */
+export function openMapSpot(spot: MapSpot): void {
+	askedSpot.set(spot);
+	if (get(isMobile)) {
+		layoutStore.closeRightPanel();
+		mobileTabQueue.openAddonTab(MAP_ADDON_ID);
+	} else if (get(mobileTabQueue.activeTabId) !== mobileTabQueue.toAddonTabId(MAP_ADDON_ID)) layoutStore.showMapTab();
 }
 
 export function getSelectedMapPlace(): PlaceRecord | null {

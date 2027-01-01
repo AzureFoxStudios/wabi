@@ -1,0 +1,47 @@
+/**
+ * What the street map keeps for one person on this device: where they left it, where home is, and their
+ * pins. None of it is ever sent.
+ */
+import { get } from 'svelte/store';
+import { getStoredDbUserId } from '$lib/authSession';
+import { currentUser } from '$lib/presenceIdentity';
+import { getServerUrl } from '$lib/serverUrl';
+import { normalizeWaypoints, type MapWaypoint } from './mapWaypoints';
+
+export interface MapView { latitude: number; longitude: number; zoom: number }
+
+/** The account's number is known before the connection is there, and without one. */
+function owner(): string {
+	const account = getStoredDbUserId(getServerUrl());
+	return account ? `user-${account}` : get(currentUser)?.id || 'offline';
+}
+const key = (what: 'view' | 'home' | 'waypoints'): string => `wabi:map-${what}:v1:${encodeURIComponent(getServerUrl())}:${owner()}`;
+
+function read(what: Parameters<typeof key>[0]): unknown {
+	try { return JSON.parse(localStorage.getItem(key(what)) ?? 'null'); } catch { return null; }
+}
+/** False when this device keeps nothing, as in a private window that is full or closed for storage. */
+function write(what: Parameters<typeof key>[0], value: unknown): boolean {
+	try {
+		if (value === null) localStorage.removeItem(key(what));
+		else localStorage.setItem(key(what), JSON.stringify(value));
+		return true;
+	} catch { return false; }
+}
+
+export function asView(value: unknown): MapView | null {
+	const { latitude, longitude, zoom } = (value ?? {}) as Partial<MapView>;
+	if (![latitude, longitude, zoom].every(Number.isFinite) || Math.abs(latitude!) > 85 || Math.abs(longitude!) > 180) return null;
+	return { latitude: latitude!, longitude: longitude!, zoom: Math.min(22, Math.max(0, zoom!)) };
+}
+
+export const lastView = (): MapView | null => asView(read('view'));
+export const keepView = (view: MapView): boolean => write('view', view);
+export const home = (): MapView | null => asView(read('home'));
+export const keepHome = (view: MapView | null): boolean => write('home', view);
+export const pins = (): MapWaypoint[] => normalizeWaypoints(read('waypoints'));
+export const keepPins = (list: MapWaypoint[]): boolean => write('waypoints', list);
+
+/** The whole world, turned to the side this device's clock says it is on. Nobody is asked for that. */
+export const world = (minutesBehind = new Date().getTimezoneOffset()): MapView =>
+	({ latitude: 20, longitude: Math.max(-180, Math.min(180, -minutesBehind / 4)), zoom: 1 });

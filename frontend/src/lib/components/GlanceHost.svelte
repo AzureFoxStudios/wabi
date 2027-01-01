@@ -94,6 +94,7 @@
     if (node.dataset.refKind === 'gallery_work') ref = {kind:'gallery_work',workId:id};
    }
    if (node instanceof HTMLAnchorElement) ref = forumShareNavigation(node.href, getServerUrl() || location.origin) || ref;
+   if (ref?.kind === 'spot') return;
    const opened = ref ? openGlance(ref) : node instanceof HTMLAnchorElement && openWebsiteGlance(node.href, node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || undefined);
    if (opened || ref) {event.preventDefault();event.stopImmediatePropagation();}
   }

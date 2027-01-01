@@ -1,157 +1,552 @@
+<!--
+	The street map. It opens where this person left it, says what was tapped, and passes a spot on: into a
+	chat, to their own pins, or to another map. Where they are and where home is stays on this device.
+-->
 <script lang="ts">
+	import { onMount, untrack } from 'svelte';
+	import { get } from 'svelte/store';
+	import { locale } from 'svelte-i18n';
+	import type { GeoJSONSource, Map as VectorMap, Marker as MapMarker } from 'maplibre-gl';
+	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { _ } from '$lib/i18n';
- import { get } from 'svelte/store';
- import { currentUser } from '$lib/presenceIdentity';
- import { getServerUrl } from '$lib/serverUrl';
- import { normalizeWaypoints, waypointVolumes, type MapWaypoint } from './mapWaypoints';
- import type { GeoJSONSource } from 'maplibre-gl';
- import { onMount } from 'svelte';
- import type { Map as VectorMap } from 'maplibre-gl';
- import 'maplibre-gl/dist/maplibre-gl.css';
- import Select from '$lib/components/ui/Select.svelte';
- let { latitude = 22.2975, longitude = 114.1723 }: { latitude?: number; longitude?: number } = $props();
- let host: HTMLDivElement;
- let map: VectorMap | undefined;
- let ready = $state(false);
- let error = $state('');
- let palette = $state('atlas');
- let tilted = $state(false);
- const styles = $derived(['atlas', 'parchment', 'moonlight', 'sakura'].map((value) => ({ value, label: $_(`map_stage.style_${value}`) })));
- let pins = $state<MapWaypoint[]>([]);
- let placingPin = $state(false);
- let selectedPin = $state('');
- let pinName = $state($_('map_stage.waypoint'));
- let pinHeight = $state(0);
- let pinStorageKey = '';
- function updatePins() {
-  if (!map?.getSource('wabi-waypoints')) return;
-  const pointData = { type: 'FeatureCollection' as const, features: pins.map(pin => ({ type: 'Feature' as const, properties: { name: pin.name }, geometry: { type: 'Point' as const, coordinates: [pin.longitude, pin.latitude] } })) };
-  (map.getSource('wabi-waypoints') as GeoJSONSource).setData(pointData);
-  (map.getSource('wabi-waypoint-volumes') as GeoJSONSource).setData(waypointVolumes(pins));
-  map.setLayoutProperty('wabi-waypoint-3d', 'visibility', tilted ? 'visible' : 'none');
-  map.setLayoutProperty('wabi-waypoint-flat', 'visibility', tilted ? 'none' : 'visible');
- }
- function savePins() {
-  try { localStorage.setItem(pinStorageKey, JSON.stringify(pins)); } catch { error = $_('map_stage.save_failed'); }
-  updatePins();
- }
- function editPin() {
-  if (!Number.isFinite(pinHeight)) return;
-  pins = pins.map(pin => pin.id === selectedPin ? { ...pin, name: pinName.trim().slice(0,80) || $_('map_stage.waypoint'), height: Math.min(500, Math.max(0,pinHeight)) } : pin);
-  savePins();
- }
- let buildingOpacity = $state(0.65);
- function setView(immersive: boolean) {
-  tilted = immersive;
-  if (!map) return;
-  map.dragRotate[immersive ? 'enable' : 'disable']();
-  map.touchZoomRotate[immersive ? 'enableRotation' : 'disableRotation']();
-  map.easeTo({ pitch: immersive ? 55 : 0, bearing: immersive ? -25 : 0, duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350 });
-  updateBuildingOpacity();
-  updatePins();
- }
- function navigate(event: KeyboardEvent) {
-  if (!tilted || (event.target !== host && !(event.target instanceof HTMLCanvasElement)) || !map || event.altKey || event.ctrlKey || event.metaKey) return;
-  const key = event.key.toLowerCase();
-  const step = event.shiftKey ? 90 : 35;
-  const offsets: Record<string, [number, number]> = { w: [0, -step], s: [0, step], a: [-step, 0], d: [step, 0] };
-  if (offsets[key]) { event.preventDefault(); map.panBy(offsets[key], { duration: 0 }); }
-  else if (key === 'q' || key === 'e') { event.preventDefault(); map.setBearing(map.getBearing() + (key === 'q' ? -5 : 5)); }
-  else if (key === 'escape') { event.preventDefault(); setView(false); }
- }
- function updateBuildingOpacity() {
-  if (!map?.getStyle()?.layers) return;
-  for (const layer of map.getStyle().layers) {
-   if (layer.type === 'fill-extrusion' && layer.id !== 'wabi-waypoint-3d') map.setPaintProperty(layer.id, 'fill-extrusion-opacity', tilted ? buildingOpacity : 0);
-  }
-  try { localStorage.setItem('wabi:map-building-opacity:v1', String(buildingOpacity)); } catch { /* Keep the current view without persistence. */ }
- }
- const colors: Record<string, { land: string; water: string; park: string; road: string; building: string; text: string }> = {
-  atlas: { land: '#f3edda', water: '#8bcde3', park: '#cad8ae', road: '#ffdda0', building: '#d8cbb3', text: '#423f37' },
-  parchment: { land: '#ead9b6', water: '#a9c4bf', park: '#b8bc91', road: '#faf0d4', building: '#bd9e75', text: '#51402c' },
-  moonlight: { land: '#252b43', water: '#131c32', park: '#344e53', road: '#5d668a', building: '#8992b8', text: '#f2eafc' },
-  sakura: { land: '#f4e5ed', water: '#b3d6e3', park: '#c8d7c1', road: '#fff2d8', building: '#d8a8bb', text: '#654658' }
- };
- function recolor() {
-  if (!map?.getStyle()?.layers) return;
-  try { localStorage.setItem('wabi:map-palette:v1', palette); } catch { /* Rendering remains available without device storage. */ }
-  const c = colors[palette];
-  for (const layer of map.getStyle().layers) {
-   const source = 'source-layer' in layer ? layer['source-layer'] : '';
-   if (layer.type === 'background') map.setPaintProperty(layer.id, 'background-color', c.land);
-   else if (layer.type === 'fill') {
-    const color = source === 'water' ? c.water : source === 'building' ? c.building : source === 'park' || source === 'landcover' ? c.park : c.land;
-    if (color) map.setPaintProperty(layer.id, 'fill-color', color);
-   } else if (layer.type === 'line' && source === 'transportation') map.setPaintProperty(layer.id, 'line-color', c.road);
-   else if (layer.type === 'symbol' && layer.layout?.['text-field']) {
-    map.setPaintProperty(layer.id, 'text-color', c.text);
-    map.setPaintProperty(layer.id, 'text-halo-color', c.land);
-   } else if (layer.type === 'fill-extrusion' && layer.id !== 'wabi-waypoint-3d') { map.setPaintProperty(layer.id, 'fill-extrusion-color', c.building); map.setPaintProperty(layer.id, 'fill-extrusion-opacity', tilted ? buildingOpacity : 0); }
-  }
- }
- onMount(() => {
-  try { const stored = localStorage.getItem('wabi:map-palette:v1'); if (stored && Object.hasOwn(colors, stored)) palette = stored; } catch { /* Use the default palette. */ }
-  try { const value = Number(localStorage.getItem('wabi:map-building-opacity:v1') ?? '0.65'); if (Number.isFinite(value)) buildingOpacity = Math.min(1, Math.max(0, value)); } catch { /* Use the default translucency. */ }
-  pinStorageKey = `wabi:map-waypoints:v1:${encodeURIComponent(getServerUrl())}:${get(currentUser)?.id || 'offline'}`;
-  try { pins = normalizeWaypoints(JSON.parse(localStorage.getItem(pinStorageKey) || '[]')); } catch { pins = []; }
-  let disposed = false;
-  let resize: ResizeObserver | undefined;
-  const loadingDeadline = setTimeout(() => { if (!ready) error = $_('map_stage.slow_loading'); }, 25000);
-  void import('maplibre-gl').then(({ Map, NavigationControl, FullscreenControl }) => {
-   if (disposed) return;
-   map = new Map({ container: host, style: import.meta.env.VITE_WABI_MAP_STYLE_URL || 'https://tiles.openfreemap.org/styles/liberty', center: [longitude, latitude], zoom: 15, pitch: 0, bearing: 0, maxPitch: 70, fadeDuration: 0, maxTileCacheSize: 64, attributionControl: { compact: true } });
-   map.dragRotate.disable();
-   map.touchZoomRotate.disableRotation();
-   map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
-   map.addControl(new FullscreenControl({ container: host.parentElement! }), 'bottom-right');
-   map.on('load', () => {
-    if (!map) return;
-    const existing = map.getStyle().layers;
-    if (!existing.some(layer => layer.type === 'fill-extrusion')) {
-     const building = existing.find(layer => 'source-layer' in layer && layer['source-layer'] === 'building');
-     if (building && 'source' in building) map.addLayer({ id: 'wabi-buildings', type: 'fill-extrusion', source: building.source, 'source-layer': 'building', minzoom: 14, paint: { 'fill-extrusion-color': colors[palette].building, 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0 } }, existing.find(layer => layer.type === 'symbol')?.id);
-    }
-    map.addSource('wabi-waypoints', {type:'geojson',data:{type:'FeatureCollection',features:[]}});
-    map.addSource('wabi-waypoint-volumes', {type:'geojson',data:{type:'FeatureCollection',features:[]}});
-    map.addLayer({id:'wabi-waypoint-flat',type:'circle',source:'wabi-waypoints',paint:{'circle-radius':7,'circle-color':'#f59e0b','circle-stroke-color':'#ffffff','circle-stroke-width':2}});
-    map.addLayer({id:'wabi-waypoint-3d',type:'fill-extrusion',source:'wabi-waypoint-volumes',paint:{'fill-extrusion-base':['get','base'],'fill-extrusion-height':['get','top'],'fill-extrusion-color':'#f59e0b','fill-extrusion-opacity':0.95}});
-    map.on('click', event => {
-     if (!placingPin || pins.length >= 100) return;
-     const pin = {id:crypto.randomUUID(),name:$_('map_stage.waypoint'),latitude:event.lngLat.lat,longitude:event.lngLat.lng,height:0};
-     pins = [...pins,pin]; selectedPin = pin.id; pinName = pin.name; pinHeight = 0; placingPin = false; savePins();
-    });
-    updatePins(); recolor(); ready = true; error = ''; clearTimeout(loadingDeadline);
-   });
-   map.on('error', () => { if (!ready) error = $_('map_stage.tiles_failed'); });
-   resize = new ResizeObserver(() => map?.resize()); resize.observe(host);
-  }).catch(() => { error = $_('map_stage.could_not_start'); });
-  return () => { disposed = true; clearTimeout(loadingDeadline); resize?.disconnect(); map?.remove(); map = undefined; };
- });
- $effect(() => { const lat = latitude, lon = longitude; if (ready) map?.jumpTo({ center: [lon, lat] }); });
+	import { accessibilityReducedMotion } from '$lib/accessibility';
+	import { hasMessageBox } from '$lib/channelGlyph';
+	import { openChannel } from '$lib/channelNavigation';
+	import { currentChannel } from '$lib/channelStore';
+	import { composerHandoff, dismissComposerHandoff, stageComposerHandoff } from '$lib/composerHandoff';
+	import ChannelPickerDialog from '$lib/components/ChannelPickerDialog.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import LoadLine from '$lib/components/ui/LoadLine.svelte';
+	import Menu from '$lib/components/ui/Menu.svelte';
+	import Select from '$lib/components/ui/Select.svelte';
+	import { copyWords, thingWorld } from '$lib/context-menu/thingActs';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import type { ThingActions } from '$lib/context-menu/thingItems';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { isDetachedWindow } from '$lib/detachedSession';
+	import { currentServer } from '$lib/fileLinks/uploadLinkStore';
+	import { askedSpot, spotLink, spotMessage, type MapSpot } from '$lib/mapSpot';
+	import { currentUser } from '$lib/presenceIdentity';
+	import { getDMOtherUser, userLookup } from '$lib/userLookupStore';
+	import type { Channel } from '$lib/socket-types';
+	import { isTauriRuntime } from '$lib/tauri-platform';
+	import { toast } from '$lib/toast';
+	import { elsewhere } from './elsewhere';
+	import { waypointVolumes, type MapWaypoint } from './mapWaypoints';
+	import StreetCard from './StreetCard.svelte';
+	import { home, keepHome, keepPins, keepView, lastView, pins as keptPins, world, type MapView } from './streetMemory';
+	import { thingAt, type At, type StreetThing } from './streetThings';
+	import { whereAmI } from './whereAmI';
+
+	/** `latitude` and `longitude`: a saved place of this server, which the map shows instead of the last view. */
+	/** `glance`: only a look at it. It asks nothing, keeps nothing and leaves a spot from a link to the real map. */
+	let { latitude, longitude, glance = false }: { latitude?: number; longitude?: number; glance?: boolean } = $props();
+
+	const STYLE = import.meta.env.VITE_WABI_MAP_STYLE_URL || 'https://tiles.openfreemap.org/styles/liberty';
+	const MAX_PINS = 100;
+	/** From here on a tap means a neighbourhood and not half a country. */
+	const HOME_ZOOM = 11;
+	const CLOSE_ZOOM = 16;
+
+	let host: HTMLDivElement;
+	let ownControls: HTMLDivElement;
+	let marks: Record<'spot' | 'home' | 'me', HTMLElement | undefined> = $state({ spot: undefined, home: undefined, me: undefined });
+	let map: VectorMap | undefined;
+	/** Where the map opens, as long as it is not there yet. */
+	let start = world();
+	let Marker: typeof MapMarker | undefined;
+	const placed = new Map<string, MapMarker>();
+	let ready = $state(false);
+	let busy = $state(true);
+	let error = $state('');
+	let holes = $state(false);
+	let palette = $state('atlas');
+	let tilted = $state(false);
+	let buildingOpacity = $state(0.65);
+	let pins = $state<MapWaypoint[]>([]);
+	let homeView = $state<MapView | null>(null);
+	let me = $state<{ latitude: number; longitude: number; accuracy: number } | null>(null);
+	const styles = $derived(['atlas', 'parchment', 'moonlight', 'sakura'].map((value) => ({ value, label: $_(`map_stage.style_${value}`) })));
+
+	// ---- what is on the card ----
+	type Card = StreetThing & { of: 'spot' | 'home' | 'me' | 'pin'; pin?: string; /** Came with a link: the sender's name for it stays. */ sent?: boolean };
+	let card = $state<Card | null>(null);
+	/** The map waits for a tap: on home, or on where this person is. */
+	let asking = $state<'home' | 'me' | null>(null);
+	let found = $state<MapView | null>(null);
+	let closer = $state(false);
+	let why = $state('');
+	let choosing = $state(false);
+	let cardHeight = $state(0);
+	let stageWidth = $state(0);
+
+	const word = $derived(card?.kind ? $_(`street_map.kinds.${card.kind}`) : '');
+	const title = $derived(!card ? '' : card.name || $_(`street_map.is_${card.of}`));
+	const near = $derived(card?.near ? $_('street_map.near', { values: { street: card.near } }) : '');
+	const lines = $derived(!card ? [] : [
+		[word, card.local].filter(Boolean).join(' · '),
+		near,
+		card.of === 'me' && me && me.accuracy > 30 ? $_('street_map.give_or_take', { values: { distance: me.accuracy < 1000 ? `${Math.round(me.accuracy / 10) * 10} m` : `${Math.round(me.accuracy / 1000)} km` } }) : '',
+		card.of === 'home' || card.of === 'pin' ? $_('street_map.only_here') : ''
+	]);
+	const pinOfCard = $derived(card && pins.find((pin) => pin.id === card!.pin || (Math.abs(pin.latitude - card!.latitude) < 2e-5 && Math.abs(pin.longitude - card!.longitude) < 2e-5)));
+	const calm = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches || get(accessibilityReducedMotion);
+
+	function mark(what: 'spot' | 'home' | 'me', at: { latitude: number; longitude: number } | null): void {
+		const element = marks[what];
+		if (!map || !Marker || !element) return;
+		if (!at) { placed.get(what)?.remove(); placed.delete(what); return; }
+		let marker = placed.get(what);
+		if (!marker) placed.set(what, marker = new Marker({ element, anchor: what === 'spot' ? 'bottom' : 'center' }));
+		marker.setLngLat([at.longitude, at.latitude]).addTo(map);
+	}
+
+	function show(next: Card | null): void {
+		card = next;
+		mark('spot', next && (next.of === 'spot' || next.of === 'pin') ? next : null);
+	}
+
+	/** Near by it glides there; far away it is there at once, and nothing on the way is fetched. */
+	function go({ latitude, longitude, zoom }: MapView): void {
+		if (!map) { start = { latitude, longitude, zoom }; return; }
+		const to = map.project([longitude, latitude]), { clientWidth, clientHeight } = host;
+		const close = Math.abs(to.x - clientWidth / 2) < clientWidth * 2 && Math.abs(to.y - clientHeight / 2) < clientHeight * 2;
+		const view = { center: [longitude, latitude] as [number, number], zoom };
+		if (close && !calm()) map.easeTo({ ...view, duration: 500 });
+		else map.jumpTo(view);
+	}
+
+	const language = (): string => (get(locale) ?? 'en').split('-')[0];
+	const reachOf = (event: unknown): number => ((event as PointerEvent | undefined)?.pointerType === 'mouse' ? 6 : 14);
+
+	function tap(at: At, reach: number): void {
+		if (!map) return;
+		if (asking) return answer(at);
+		const pin = ready ? map.queryRenderedFeatures([[at.x - reach, at.y - reach], [at.x + reach, at.y + reach]], { layers: ['wabi-waypoint-flat', 'wabi-waypoint-3d'] })[0]?.properties.id : undefined;
+		const kept = pins.find(({ id }) => id === pin);
+		if (kept) return showPin(kept);
+		show({ ...thingAt(map, at, reach, language()), of: 'spot' });
+	}
+
+	function showPin(pin: MapWaypoint): void {
+		show({ latitude: pin.latitude, longitude: pin.longitude, name: pin.name, local: '', kind: '', near: '', of: 'pin', pin: pin.id });
+	}
+
+	/** What the map learned since the card came: the street beside it, and what it is that a link names. */
+	function learn(): void {
+		if (!map || !ready || !card || (!card.sent && (card.near || card.kind))) return;
+		const seen = thingAt(map, map.project([card.longitude, card.latitude]), 14, language());
+		const same = Boolean(seen.name) && [seen.name, seen.local].includes(card.name);
+		if (same) card = { ...card, name: seen.name, local: seen.local, kind: seen.kind, near: seen.near, sent: false };
+		else if (!card.near) {
+			const near = seen.near || (seen.kind === 'street' ? seen.name : '');
+			if (near) card = { ...card, near };
+		}
+	}
+
+	// ---- home, and where this person is ----
+	let question = 0;
+	function ask(what: 'home' | 'me'): void {
+		question += 1;
+		show(null);
+		asking = what; found = null; why = '';
+		closer = (map?.getZoom() ?? 0) < HOME_ZOOM;
+	}
+	function stopAsking(): void {
+		question += 1;
+		if (asking === 'home' && !lastView()) remember();
+		asking = null; found = null;
+		mark('home', homeView);
+	}
+	function answer(at: At): void {
+		if (!map) return;
+		const { lng, lat } = map.unproject([at.x, at.y]).wrap(), zoom = map.getZoom();
+		if (zoom < HOME_ZOOM) { go({ latitude: lat, longitude: lng, zoom: Math.min(HOME_ZOOM + 2, zoom + 4) }); return; }
+		if (asking === 'me') { question += 1; asking = null; arrived({ latitude: lat, longitude: lng, accuracy: 0 }, zoom); return; }
+		found = { latitude: lat, longitude: lng, zoom };
+		mark('home', found);
+	}
+	function setHome(view: MapView): void {
+		homeView = { ...view, zoom: Math.max(HOME_ZOOM, view.zoom) };
+		const kept = keepHome(homeView);
+		mark('home', homeView);
+		toast($_(kept ? 'street_map.home_kept' : 'street_map.not_kept'), kept ? {} : { tone: 'error' });
+		question += 1; asking = null; found = null;
+	}
+	function goHome(): void {
+		if (!homeView) return ask('home');
+		asking = null;
+		go(homeView);
+		show({ ...homeView, name: '', local: '', kind: '', near: '', of: 'home' });
+	}
+	function forgetHome(): void {
+		const before = homeView;
+		homeView = null; keepHome(null); mark('home', null); show(null);
+		toast($_('street_map.home_gone'), { action: $_('settings_cmd.undo'), onAction: () => { if (before) { homeView = before; keepHome(before); mark('home', before); } } });
+	}
+	function arrived(here: NonNullable<typeof me>, zoom: number): void {
+		me = here;
+		mark('me', here);
+		drawReach();
+		go({ ...here, zoom });
+		show({ latitude: here.latitude, longitude: here.longitude, name: '', local: '', kind: '', near: '', of: 'me' });
+	}
+	async function findMe(): Promise<void> {
+		const forHome = asking === 'home';
+		if (!forHome) ask('me');
+		const mine = ++question;
+		why = $_('street_map.looking');
+		const here = await whereAmI();
+		if (mine !== question || !map) return;
+		if (typeof here === 'string') { why = $_(`street_map.nowhere_${here}`); return; }
+		why = '';
+		const zoom = Math.max(HOME_ZOOM, Math.min(CLOSE_ZOOM, Math.round(24 - Math.log2(Math.max(here.accuracy, 50)))));
+		if (!forHome) { asking = null; arrived(here, zoom); return; }
+		found = { ...here, zoom: Math.min(zoom, 15) };
+		go(found);
+		mark('home', found);
+	}
+
+	// ---- passing a spot on ----
+	/** Close enough that whoever opens it sees the same shop. */
+	const spotOf = (from: Card): MapSpot => ({ latitude: from.latitude, longitude: from.longitude, zoom: Math.max(from.kind && from.near ? CLOSE_ZOOM : 1, map?.getZoom() ?? CLOSE_ZOOM), name: from.name });
+	/** Somebody's home and where they stand keep those words for themselves: others read which street it is at. */
+	const wordsFor = (from: Card): string => from.name || (from.near ? $_('street_map.near', { values: { street: from.near } }) : $_('street_map.a_spot'));
+
+	function putInChat(): void {
+		if (!card) return;
+		// A window of its own has no chat beside it.
+		if (isDetachedWindow()) void copyWords(spotMessage(wordsFor(card), spotLink(spotOf(card), currentServer())), $_('street_map.copied_for_chat'));
+		else choosing = true;
+	}
+	const nameOf = (channel: Channel): string => (channel.type === 'dm' && getDMOtherUser(channel, $currentUser, $userLookup)?.username) || channel.name;
+	async function putInto(channelId: string): Promise<void> {
+		if (!card) return;
+		const server = currentServer(), account = get(currentUser)?.id;
+		const waiting = get(composerHandoff);
+		if (waiting) dismissComposerHandoff(waiting.id);
+		try { stageComposerHandoff(channelId, spotMessage(wordsFor(card), spotLink(spotOf(card), server)), () => currentServer() === server && get(currentUser)?.id === account); }
+		catch (problem) { console.warn('[map] the spot did not reach the message box', problem); toast($_('street_map.not_in_chat'), { tone: 'error' }); return; }
+		choosing = false;
+		if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+		openChannel(channelId);
+		toast($_('street_map.in_the_box'));
+	}
+	const places = $derived(card ? elsewhere(spotOf(card), navigator.userAgent, isTauriRuntime()).map(({ id, href }) => ({
+		id, label: $_(`street_map.on_${id}`), icon: 'externalLink' as const, keepCase: true,
+		// A phone's own map app takes `geo:` from the page itself; a new tab would stay empty.
+		onSelect: () => { if (href.startsWith('geo:')) window.location.href = href; else thingWorld().newTab(href); }
+	})) : []);
+
+	/** Another map may be open beside this one: what it kept meanwhile stays. */
+	function changePins(change: (now: MapWaypoint[]) => MapWaypoint[]): boolean {
+		pins = change(keptPins());
+		const kept = keepPins(pins);
+		if (!kept) toast($_('map_stage.save_failed'), { tone: 'error' });
+		updatePins();
+		return kept;
+	}
+	function saveForMe(): void {
+		if (!card) return;
+		if (pins.length >= MAX_PINS) { toast($_('street_map.pins_full', { values: { count: MAX_PINS } }), { tone: 'error' }); return; }
+		const pin: MapWaypoint = { id: crypto.randomUUID(), name: wordsFor(card), latitude: card.latitude, longitude: card.longitude, height: 0 };
+		if (changePins((now) => [...now, pin])) toast($_('street_map.saved'));
+		card = { ...card, pin: pin.id };
+	}
+	function removePin(pin: MapWaypoint): void {
+		changePins((now) => now.filter(({ id }) => id !== pin.id));
+		if (selectedPin === pin.id) selectedPin = '';
+		if (card?.of === 'pin') show(null);
+		toast($_('street_map.pin_gone'), { action: $_('settings_cmd.undo'), onAction: () => changePins((now) => [...now, pin]) });
+	}
+
+	function actionsOf(from: Card): ThingActions {
+		const kept = pinOfCard;
+		return {
+			href: spotLink(spotOf(from), currentServer()),
+			share: { label: $_('street_map.put_in_chat'), icon: 'chat', run: putInChat },
+			own: [
+				...(kept ? [] : [{ id: 'save-spot', label: $_('street_map.save_for_me'), icon: 'pin' as const, onSelect: saveForMe }]),
+				...(from.of === 'home'
+					? [{ id: 'move-home', label: $_('street_map.move_home'), icon: 'home' as const, onSelect: () => ask('home') }]
+					: [{ id: 'set-home', label: $_('street_map.home_is_here'), icon: 'home' as const, onSelect: () => setHome({ latitude: from.latitude, longitude: from.longitude, zoom: map?.getZoom() ?? CLOSE_ZOOM }) }]),
+				...places.map((place) => ({ ...place, label: $_('street_map.open_in', { values: { name: place.label } }) }))
+			],
+			remove: from.of === 'home' ? { label: $_('street_map.forget_home'), asks: 'undo', run: forgetHome }
+				: kept ? { label: $_('street_map.remove_pin'), asks: 'undo', run: () => removePin(kept) } : undefined
+		};
+	}
+	/** Where the finger, the mouse or the keyboard was when the menu, or a tab of its own, was asked for. */
+	let pressed: { at: At; reach: number } | null = null;
+	const notePress = (event: MouseEvent | TouchEvent): void => {
+		const byKey = event.type === 'contextmenu' && (event as MouseEvent).button !== 2 && !event.ctrlKey && (event as PointerEvent).pointerType !== 'touch';
+		const from = 'touches' in event ? event.touches[0] : byKey ? null : event;
+		const box = host.getBoundingClientRect();
+		pressed = { at: from ? { x: from.clientX - box.left, y: from.clientY - box.top } : { x: box.width / 2, y: box.height / 2 }, reach: 'touches' in event ? 14 : 6 };
+	};
+	/** The same menu as everywhere: it is about the spot under the pointer, which gets its card too. */
+	const underPointer: Thing = {
+		kind: 'spot',
+		get title() { return title; },
+		actions: () => {
+			if (!map || asking || !pressed) return {};
+			tap(pressed.at, pressed.reach);
+			return card ? actionsOf(card) : {};
+		}
+	};
+	const ofCard = $derived<Thing | null>(card && { kind: 'spot', title, actions: () => actionsOf(card!) });
+
+	// ---- pins ----
+	let placingPin = $state(false);
+	let selectedPin = $state('');
+	let pinName = $state('');
+	let pinHeight = $state(0);
+	function updatePins(): void {
+		if (!map?.getSource('wabi-waypoints')) return;
+		(map.getSource('wabi-waypoints') as GeoJSONSource).setData({ type: 'FeatureCollection', features: pins.map((pin) => ({ type: 'Feature', properties: { id: pin.id }, geometry: { type: 'Point', coordinates: [pin.longitude, pin.latitude] } })) });
+		(map.getSource('wabi-waypoint-volumes') as GeoJSONSource).setData(waypointVolumes(pins));
+		map.setLayoutProperty('wabi-waypoint-3d', 'visibility', tilted ? 'visible' : 'none');
+		map.setLayoutProperty('wabi-waypoint-flat', 'visibility', tilted ? 'none' : 'visible');
+	}
+	function editPin(): void {
+		if (!Number.isFinite(pinHeight)) return;
+		changePins((now) => now.map((pin) => pin.id === selectedPin ? { ...pin, name: pinName.trim().slice(0, 80) || $_('map_stage.waypoint'), height: Math.min(500, Math.max(0, pinHeight)) } : pin));
+		const pin = pins.find(({ id }) => id === selectedPin);
+		if (pin) showPin(pin);
+	}
+	function placePin(at: At): void {
+		const { lng, lat } = map!.unproject([at.x, at.y]).wrap();
+		const pin: MapWaypoint = { id: crypto.randomUUID(), name: $_('map_stage.waypoint'), latitude: lat, longitude: lng, height: 0 };
+		changePins((now) => [...now, pin]);
+		selectedPin = pin.id; pinName = pin.name; pinHeight = 0; placingPin = false;
+	}
+
+	// ---- how it looks ----
+	function drawReach(): void {
+		const source = map?.getSource('wabi-me') as GeoJSONSource | undefined;
+		if (!source) return;
+		const ring = me && me.accuracy > 15 ? Array.from({ length: 49 }, (_unused, n) => {
+			const north = me!.accuracy / 111_320, turn = (n % 48) * Math.PI / 24;
+			return [me!.longitude + Math.cos(turn) * north / Math.cos(me!.latitude * Math.PI / 180), me!.latitude + Math.sin(turn) * north];
+		}) : null;
+		source.setData({ type: 'FeatureCollection', features: ring ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } }] : [] });
+	}
+	function setView(immersive: boolean): void {
+		tilted = immersive;
+		if (!map) return;
+		map.dragRotate[immersive ? 'enable' : 'disable']();
+		map.touchZoomRotate[immersive ? 'enableRotation' : 'disableRotation']();
+		map.easeTo({ pitch: immersive ? 55 : 0, bearing: immersive ? -25 : 0, duration: calm() ? 0 : 350 });
+		updateBuildingOpacity();
+		updatePins();
+	}
+	function navigate(event: KeyboardEvent): void {
+		if ((event.target !== host && !(event.target instanceof HTMLCanvasElement)) || !map || event.altKey || event.ctrlKey || event.metaKey) return;
+		const key = event.key.toLowerCase();
+		if (key === 'enter') { event.preventDefault(); tap({ x: host.clientWidth / 2, y: host.clientHeight / 2 }, 14); return; }
+		if (key === 'escape' && (card || asking)) { event.preventDefault(); event.stopPropagation(); if (asking) stopAsking(); else show(null); return; }
+		if (!tilted) return;
+		const step = event.shiftKey ? 90 : 35;
+		const offsets: Record<string, [number, number]> = { w: [0, -step], s: [0, step], a: [-step, 0], d: [step, 0] };
+		if (offsets[key]) { event.preventDefault(); map.panBy(offsets[key], { duration: 0 }); }
+		else if (key === 'q' || key === 'e') { event.preventDefault(); map.setBearing(map.getBearing() + (key === 'q' ? -5 : 5)); }
+		else if (key === 'escape') { event.preventDefault(); setView(false); }
+	}
+	function updateBuildingOpacity(): void {
+		if (!map?.getStyle()?.layers) return;
+		for (const layer of map.getStyle().layers) {
+			if (layer.type === 'fill-extrusion' && layer.id !== 'wabi-waypoint-3d') map.setPaintProperty(layer.id, 'fill-extrusion-opacity', tilted ? buildingOpacity : 0);
+		}
+		try { localStorage.setItem('wabi:map-building-opacity:v1', String(buildingOpacity)); } catch { /* Keep the current view without persistence. */ }
+	}
+	const colors: Record<string, { land: string; water: string; park: string; road: string; building: string; text: string }> = {
+		atlas: { land: '#f3edda', water: '#8bcde3', park: '#cad8ae', road: '#ffdda0', building: '#d8cbb3', text: '#423f37' },
+		parchment: { land: '#ead9b6', water: '#a9c4bf', park: '#b8bc91', road: '#faf0d4', building: '#bd9e75', text: '#51402c' },
+		moonlight: { land: '#252b43', water: '#131c32', park: '#344e53', road: '#5d668a', building: '#8992b8', text: '#f2eafc' },
+		sakura: { land: '#f4e5ed', water: '#b3d6e3', park: '#c8d7c1', road: '#fff2d8', building: '#d8a8bb', text: '#654658' }
+	};
+	function recolor(): void {
+		if (!map?.getStyle()?.layers) return;
+		try { localStorage.setItem('wabi:map-palette:v1', palette); } catch { /* Rendering remains available without device storage. */ }
+		const c = colors[palette];
+		for (const layer of map.getStyle().layers) {
+			if (layer.id.startsWith('wabi-') && layer.id !== 'wabi-buildings') continue;
+			const source = 'source-layer' in layer ? layer['source-layer'] : '';
+			if (layer.type === 'background') map.setPaintProperty(layer.id, 'background-color', c.land);
+			else if (layer.type === 'fill') {
+				map.setPaintProperty(layer.id, 'fill-color', source === 'water' ? c.water : source === 'building' ? c.building : source === 'park' || source === 'landcover' ? c.park : c.land);
+			} else if (layer.type === 'line' && source === 'transportation') map.setPaintProperty(layer.id, 'line-color', c.road);
+			else if (layer.type === 'symbol' && layer.layout?.['text-field']) {
+				map.setPaintProperty(layer.id, 'text-color', c.text);
+				map.setPaintProperty(layer.id, 'text-halo-color', c.land);
+			} else if (layer.type === 'fill-extrusion') { map.setPaintProperty(layer.id, 'fill-extrusion-color', c.building); map.setPaintProperty(layer.id, 'fill-extrusion-opacity', tilted ? buildingOpacity : 0); }
+		}
+	}
+	/** Our own layers, as soon as the map knows what it looks like. Its pieces may still be on their way. */
+	function dress(): void {
+		if (!map) return;
+		const existing = map.getStyle().layers;
+		if (!existing.some((layer) => layer.type === 'fill-extrusion')) {
+			const building = existing.find((layer) => 'source-layer' in layer && layer['source-layer'] === 'building');
+			if (building && 'source' in building) map.addLayer({ id: 'wabi-buildings', type: 'fill-extrusion', source: building.source as string, 'source-layer': 'building', minzoom: 14, paint: { 'fill-extrusion-color': colors[palette].building, 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0 } }, existing.find((layer) => layer.type === 'symbol')?.id);
+		}
+		for (const id of ['wabi-me', 'wabi-waypoints', 'wabi-waypoint-volumes']) map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+		map.addLayer({ id: 'wabi-me', type: 'fill', source: 'wabi-me', paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.14 } });
+		map.addLayer({ id: 'wabi-waypoint-flat', type: 'circle', source: 'wabi-waypoints', paint: { 'circle-radius': 7, 'circle-color': '#f59e0b', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
+		map.addLayer({ id: 'wabi-waypoint-3d', type: 'fill-extrusion', source: 'wabi-waypoint-volumes', paint: { 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-color': '#f59e0b', 'fill-extrusion-opacity': 0.95 } });
+		updatePins(); recolor(); drawReach();
+		ready = true; error = '';
+	}
+
+	// ---- opening it ----
+	function remember(): void {
+		if (!map || glance) return;
+		const { lng, lat } = map.getCenter().wrap();
+		keepView({ latitude: lat, longitude: lng, zoom: map.getZoom() });
+	}
+	function openSpot(spot: MapSpot): void {
+		question += 1; asking = null;
+		go(spot);
+		show({ latitude: spot.latitude, longitude: spot.longitude, name: spot.name, local: '', kind: '', near: '', of: 'spot', sent: true });
+	}
+	/** Every map on the screen gets to see it before it is gone. */
+	const takeSpot = (spot: MapSpot): void => queueMicrotask(() => askedSpot.update((now) => (now === spot ? null : now)));
+	function again(): void {
+		if (!map) return;
+		if (!ready) { error = ''; map.setStyle(STYLE); return; }
+		holes = false;
+		for (const [id, { type }] of Object.entries(map.getStyle().sources)) if (type === 'vector' || type === 'raster') map.refreshTiles(id);
+	}
+
+	onMount(() => {
+		try { const stored = localStorage.getItem('wabi:map-palette:v1'); if (stored && Object.hasOwn(colors, stored)) palette = stored; } catch { /* Use the default palette. */ }
+		try { const value = Number(localStorage.getItem('wabi:map-building-opacity:v1') ?? '0.65'); if (Number.isFinite(value)) buildingOpacity = Math.min(1, Math.max(0, value)); } catch { /* Use the default translucency. */ }
+		pins = keptPins();
+		homeView = home();
+		const place = latitude != null && longitude != null ? { latitude, longitude, zoom: 15 } : null;
+		start = place ?? lastView() ?? homeView ?? start;
+		if (!glance && !get(askedSpot) && !place && !lastView() && !homeView) ask('home');
+
+		let disposed = false, resize: ResizeObserver | undefined;
+		const slow = setTimeout(() => { if (!ready && !error) error = $_('map_stage.slow_loading'); }, 25_000);
+		void import('maplibre-gl').then((maplibre) => {
+			if (disposed) return;
+			Marker = maplibre.Marker;
+			map = new maplibre.Map({ container: host, style: STYLE, center: [start.longitude, start.latitude], zoom: start.zoom, pitch: 0, bearing: 0, maxPitch: 70, fadeDuration: 0, maxTileCacheSize: 64, attributionControl: { compact: true } });
+			map.dragRotate.disable();
+			map.touchZoomRotate.disableRotation();
+			map.addControl(new maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
+			map.addControl(new maplibre.FullscreenControl({ container: host.parentElement! }), 'bottom-right');
+			map.addControl({ onAdd: () => ownControls, onRemove: () => ownControls.remove() }, 'bottom-right');
+			mark('home', homeView);
+			if (card) mark('spot', card);
+			map.on('style.load', () => { clearTimeout(slow); dress(); });
+			map.on('click', (event) => {
+				if (placingPin) { if (pins.length < MAX_PINS) placePin(event.point); return; }
+				tap(event.point, reachOf(event.originalEvent));
+			});
+			map.on('dblclick', () => { if (!asking) show(null); });
+			map.on('moveend', () => { if (!asking) remember(); });
+			map.on('zoomend', () => { closer = map!.getZoom() < HOME_ZOOM; });
+			map.on('dataloading', () => { busy = true; });
+			map.on('idle', () => { busy = false; learn(); });
+			map.on('error', () => { if (ready) holes = true; else error = $_('street_map.no_map'); });
+			resize = new ResizeObserver(() => map?.resize());
+			resize.observe(host);
+		}).catch((problem) => { console.warn('[map] did not start', problem); error = $_('map_stage.could_not_start'); });
+		const online = () => { if (error || holes) again(); };
+		window.addEventListener('online', online);
+		return () => { disposed = true; clearTimeout(slow); window.removeEventListener('online', online); resize?.disconnect(); map?.remove(); map = undefined; };
+	});
+
+	const place = $derived(latitude != null && longitude != null ? `${latitude},${longitude}` : '');
+	$effect(() => { if (place) untrack(() => go({ latitude: latitude!, longitude: longitude!, zoom: 15 })); });
+	// The card is there before the map is: what a friend sent can be read, and opened elsewhere, on any line.
+	$effect(() => { const spot = $askedSpot; if (spot && !glance) untrack(() => { takeSpot(spot); openSpot(spot); }); });
+	// On a narrow map the card lies over the foot of it: whatever it is about moves up, out from under it.
+	const about = $derived(card ? `${card.latitude},${card.longitude}` : '');
+	$effect(() => {
+		if (!about || !cardHeight || stageWidth > 560) return;
+		untrack(() => {
+			if (!card || !map || map.isMoving()) return;
+			const at = map.project([card.longitude, card.latitude]), floor = host.clientHeight - cardHeight - 32;
+			if (at.y > floor && at.y < host.clientHeight) map.panBy([0, at.y - floor + 24], { duration: calm() ? 0 : 200 });
+		});
+	});
+	const standard = (): string => { const { latitude, longitude, zoom } = card ? spotOf(card) : lastView() ?? home() ?? world(); return `https://www.openstreetmap.org/#map=${Math.round(zoom)}/${latitude.toFixed(5)}/${longitude.toFixed(5)}`; };
 </script>
-<div class="vector-stage">
- <div bind:this={host} class="map-host" tabindex="0" role="application" onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
- <div class="map-style-controls">
-  <Select label={$_('map_stage.style')} options={styles} bind:value={palette} onchange={recolor} />
-  <button type="button" class="w-btn w-btn--quiet" aria-pressed={tilted} onclick={() => setView(!tilted)}>{tilted ? $_('map_stage.return_2d') : $_('map_stage.explore_3d')}</button>
-  {#if tilted}<label class="building-control">{$_('map_stage.buildings')} <input class="w-range" aria-label={$_('map_stage.building_opacity')} type="range" min="0" max="1" step="0.05" bind:value={buildingOpacity} oninput={updateBuildingOpacity} /><output>{Math.round(buildingOpacity * 100)}%</output></label>{/if}
-  <details class="waypoints"><summary class="w-btn w-btn--quiet">{$_('map_stage.waypoints')}<span class="w-count">{pins.length}</span></summary><div class="waypoint-menu">
-   <p>{$_('map_stage.personal_waypoints')}</p>
-   <button type="button" class="w-btn w-btn--sm" disabled={!ready || pins.length >= 100} aria-pressed={placingPin} onclick={() => placingPin = !placingPin}>{placingPin ? $_('map_stage.cancel_placement') : $_('map_stage.place_on_map')}</button>
-   {#if placingPin}<p>{$_('map_stage.click_location')}</p>{/if}
-   {#each pins as pin (pin.id)}<button type="button" class="w-btn w-btn--sm" onclick={() => { selectedPin = pin.id; pinName = pin.name; pinHeight = pin.height; map?.easeTo({center:[pin.longitude,pin.latitude]}); }}>{pin.name} · {pin.height} m</button>{/each}
-   {#if selectedPin}<label>{$_('messages.viewer.details_name')} <input class="w-field" aria-label={$_('map_stage.waypoint_name')} maxlength="80" bind:value={pinName} /></label><label>{$_('map_stage.height')} <input class="w-field" aria-label={$_('map_stage.waypoint_height')} type="number" min="0" max="500" bind:value={pinHeight}/></label><button type="button" class="w-btn w-btn--sm" onclick={editPin}>{$_('map_stage.save_waypoint')}</button><button type="button" class="w-btn w-btn--sm" onclick={() => {pins = pins.filter(pin => pin.id !== selectedPin); selectedPin = ''; savePins();}}>{$_('map_stage.remove_waypoint')}</button>{/if}
-  </div></details>
- </div>
- {#if tilted}<div id="map-navigation-help" class="navigation-help">{$_('map_stage.nav_help')}</div>{/if}
- {#if !ready}<div class="map-status" role="status">{error || $_('map_stage.loading_street')}{#if error}<a href={`https://www.openstreetmap.org/#map=15/${latitude}/${longitude}`} target="_blank" rel="noopener noreferrer">{$_('map_stage.open_standard')} ↗</a>{/if}</div>{/if}
+
+<div class="vector-stage" bind:clientWidth={stageWidth} style:--card-room={(card || asking) && stageWidth <= 560 ? `${cardHeight + 12}px` : '0px'}>
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div bind:this={host} class="map-host" class:asking={asking || placingPin} tabindex="0" role="application" use:thing={tilted ? null : underPointer} oncontextmenucapture={notePress} ontouchstartcapture={notePress} onmousedowncapture={notePress} onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
+	<LoadLine active={busy && !error} label={$_('map_stage.loading_street')} style="position:absolute;inset:0 0 auto;z-index:4" />
+
+	<div class="map-style-controls">
+		<Select label={$_('map_stage.style')} options={styles} bind:value={palette} onchange={recolor} />
+		<button type="button" class="w-btn w-btn--quiet" aria-pressed={tilted} onclick={() => setView(!tilted)}>{tilted ? $_('map_stage.return_2d') : $_('map_stage.explore_3d')}</button>
+		{#if tilted}<label class="building-control">{$_('map_stage.buildings')} <input class="w-range" aria-label={$_('map_stage.building_opacity')} type="range" min="0" max="1" step="0.05" bind:value={buildingOpacity} oninput={updateBuildingOpacity} /><output>{Math.round(buildingOpacity * 100)}%</output></label>{/if}
+		<details class="waypoints"><summary class="w-btn w-btn--quiet">{$_('map_stage.waypoints')}<span class="w-count">{pins.length}</span></summary><div class="waypoint-menu">
+			<p>{$_('map_stage.personal_waypoints')}</p>
+			<button type="button" class="w-btn w-btn--sm" disabled={!ready || pins.length >= MAX_PINS} aria-pressed={placingPin} onclick={() => placingPin = !placingPin}>{placingPin ? $_('map_stage.cancel_placement') : $_('map_stage.place_on_map')}</button>
+			{#if placingPin}<p>{$_('map_stage.click_location')}</p>{/if}
+			{#each pins as pin (pin.id)}<button type="button" class="w-btn w-btn--sm pin-row" onclick={() => { selectedPin = pin.id; pinName = pin.name; pinHeight = pin.height; go({ ...pin, zoom: Math.max(15, map?.getZoom() ?? 0) }); showPin(pin); }}>{pin.name}{pin.height ? ` · ${pin.height} m` : ''}</button>{/each}
+			{#if selectedPin}<label>{$_('messages.viewer.details_name')} <input class="w-field" aria-label={$_('map_stage.waypoint_name')} maxlength="80" bind:value={pinName} /></label><label>{$_('map_stage.height')} <input class="w-field" aria-label={$_('map_stage.waypoint_height')} type="number" min="0" max="500" bind:value={pinHeight} /></label><button type="button" class="w-btn w-btn--sm" onclick={editPin}>{$_('map_stage.save_waypoint')}</button><button type="button" class="w-btn w-btn--sm" onclick={() => { const pin = pins.find(({ id }) => id === selectedPin); if (pin) removePin(pin); }}>{$_('map_stage.remove_waypoint')}</button>{/if}
+		</div></details>
+	</div>
+
+	<!-- MapLibre takes these out and puts them where they belong. -->
+	<div hidden>
+		<div bind:this={ownControls} class="maplibregl-ctrl maplibregl-ctrl-group own-controls">
+			<button type="button" aria-label={$_('street_map.where_am_i')} title={$_('street_map.where_am_i')} onclick={() => void findMe()}><Icon name="pointer" size={18} /></button>
+			<button type="button" aria-label={$_('street_map.is_home')} title={$_('street_map.is_home')} onclick={goHome}><Icon name="home" size={18} /></button>
+		</div>
+		<div bind:this={marks.spot} class="mark mark--spot" aria-hidden="true"><svg viewBox="0 0 30 38" width="30" height="38"><path d="M15 37C15 37 2 23 2 14a13 13 0 0 1 26 0c0 9-13 23-13 23z" /><circle cx="15" cy="14" r="4.5" /></svg></div>
+		<button bind:this={marks.home} type="button" class="mark mark--home" aria-label={$_('street_map.is_home')} onclick={(event) => { event.stopPropagation(); if (!asking) goHome(); }}><Icon name="home" size={16} /></button>
+		<div bind:this={marks.me} class="mark mark--me" aria-hidden="true"></div>
+	</div>
+
+	{#if tilted}<div id="map-navigation-help" class="navigation-help">{$_('map_stage.nav_help')}</div>{/if}
+	{#if error || holes}
+		<div class="map-status" role="status">
+			<span>{error || $_('street_map.holes')}</span>
+			<button type="button" class="w-btn w-btn--sm" onclick={again}>{$_('common.retry')}</button>
+			{#if error}<a href={standard()} target="_blank" rel="noopener noreferrer">{$_('map_stage.open_standard')} ↗</a>{/if}
+		</div>
+	{/if}
+
+	{#if asking}
+		<StreetCard title={$_(asking === 'home' ? 'street_map.ask_home' : 'street_map.ask_me')} bind:height={cardHeight} onclose={stopAsking}
+			lines={[why, found ? $_('street_map.home_found') : closer ? $_('street_map.tap_closer') : asking === 'home' ? $_('street_map.tap_home') : why ? '' : $_('street_map.tap_me'), asking === 'home' ? $_('street_map.only_here') : '']}>
+			{#snippet actions()}
+				{#if asking === 'home'}
+					<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={!found} onclick={() => { if (found) setHome(found); }}>{$_('street_map.home_is_here')}</button>
+					<button type="button" class="w-btn w-btn--sm" onclick={() => void findMe()}>{$_('street_map.where_am_i')}</button>
+				{/if}
+				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={stopAsking}>{$_('street_map.not_now')}</button>
+			{/snippet}
+		</StreetCard>
+	{:else if card}
+		<StreetCard {title} {lines} bind:height={cardHeight} onclose={() => show(null)}>
+			{#snippet dots()}{#if ofCard}<ThingDots thing={ofCard} />{/if}{/snippet}
+			{#snippet actions()}
+				<button type="button" class="w-btn w-btn--sm w-btn--primary" onclick={putInChat}>{$_('street_map.put_in_chat')}</button>
+				{#if pinOfCard}<button type="button" class="w-btn w-btn--sm" onclick={() => { if (pinOfCard) removePin(pinOfCard); }}>{$_('street_map.remove_pin')}</button>
+				{:else}<button type="button" class="w-btn w-btn--sm" onclick={saveForMe}>{$_('street_map.save_for_me')}</button>{/if}
+				<Menu items={places} label={$_('street_map.open_elsewhere')} heading={title} class="w-btn w-btn--sm">{$_('street_map.open_elsewhere')}</Menu>
+			{/snippet}
+		</StreetCard>
+	{/if}
 </div>
+
+{#if choosing && card}
+	<ChannelPickerDialog title={$_('street_map.put_in_chat')} what={wordsFor(card)} action={$_('street_map.put_in_chat')} first={$currentChannel} focusSearch={false} {nameOf} fits={(channel) => hasMessageBox(channel.type)} onpick={putInto} onclose={() => (choosing = false)} />
+{/if}
 <style>
 	.vector-stage {
 		position: relative;
 		flex: 1;
 		height: 100%;
-		min-height: 400px;
+		min-height: 320px;
 		background: var(--w-sink);
 	}
 	.map-host {
@@ -172,7 +567,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 4px;
-		max-width: calc(100% - 150px);
+		max-width: calc(100% - 24px);
 		padding: 3px;
 		border: var(--w-bw) solid var(--w-line-strong);
 		border-radius: calc(var(--radius-md) + 3px);
@@ -289,13 +684,72 @@
 		color: var(--w-mute);
 	}
 
-	@media (max-width: 480px) {
-		.map-style-controls {
-			inset-block-start: 56px;
-			max-width: calc(100% - 24px);
+	/* A card over the foot of a narrow map: the buttons and the names of the map's makers stand above it. */
+	.vector-stage :global(.maplibregl-ctrl-bottom-right),
+	.vector-stage :global(.maplibregl-ctrl-bottom-left) {
+		inset-block-end: var(--card-room);
+	}
+	.map-host.asking :global(.maplibregl-canvas) {
+		cursor: crosshair;
+	}
+	.own-controls button {
+		display: grid;
+		place-items: center;
+		color: var(--w-text);
+	}
+	.pin-row {
+		justify-content: flex-start;
+		text-align: start;
+	}
+
+	/* On the map itself: the same signs on every style of it, day or night. */
+	.mark--spot svg {
+		display: block;
+		fill: #dc2626;
+		stroke: #ffffff;
+		stroke-width: 2;
+	}
+	.mark--spot circle {
+		fill: #ffffff;
+		stroke: none;
+	}
+	.mark--spot {
+		pointer-events: none;
+	}
+	.mark--home {
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		padding: 0;
+		border: 2px solid #ffffff;
+		border-radius: 50%;
+		background: #166534;
+		color: #ffffff;
+		cursor: pointer;
+	}
+	.mark--home:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: 2px;
+	}
+	.mark--me {
+		width: 16px;
+		height: 16px;
+		border: 3px solid #ffffff;
+		border-radius: 50%;
+		background: #2563eb;
+		pointer-events: none;
+	}
+
+	@media (pointer: coarse) {
+		.vector-stage :global(.maplibregl-ctrl-group button) {
+			width: 44px;
+			height: 44px;
 		}
-		.map-status {
-			inset-block-start: 108px;
+		/* Two fingers zoom; the room is for the map. */
+		.vector-stage :global(.maplibregl-ctrl-zoom-in),
+		.vector-stage :global(.maplibregl-ctrl-zoom-out) {
+			display: none;
 		}
 	}
 </style>

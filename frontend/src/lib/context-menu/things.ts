@@ -15,7 +15,7 @@ export const THING_KINDS = [
 	'link',
 	'gif', 'emote',
 	'game',
-	'place'
+	'place', 'spot'
 ] as const;
 
 export type ThingKind = (typeof THING_KINDS)[number];

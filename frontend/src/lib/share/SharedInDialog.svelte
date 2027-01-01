@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
 	import { get } from 'svelte/store';
+	import { hasMessageBox } from '$lib/channelGlyph';
 	import { _ } from '$lib/i18n';
 	import { currentUser, getDMOtherUser, userLookup } from '$lib/socket';
 	import type { Channel } from '$lib/socket-types';
@@ -16,7 +17,6 @@
 	let { item, oncancel, onchoose }: Props = $props();
 
 	/** Rooms that open on something else than a message box. */
-	const NO_MESSAGE_BOX = new Set(['category', 'planning', 'lore']);
 	const limit = get(composerEnhancementSettingsStore).splitLargeMessagesInputMaxLength;
 	const given = untrack(() => ({ text: sharedText(item), ...usableFiles(item) }));
 	// A message box holds so much text; more than that travels as a text file, whole.
@@ -43,7 +43,7 @@
 	ready={Boolean(text.trim()) || rows.length > 0}
 	focusSearch={false}
 	{nameOf}
-	fits={(channel) => !NO_MESSAGE_BOX.has(channel.type ?? '')}
+	fits={(channel) => hasMessageBox(channel.type)}
 	onpick={(channelId) => onchoose(channelId, neverACommand(text.trim()), rows.map(({ file }) => file))}
 	onclose={oncancel}
 >
