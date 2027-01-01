@@ -1986,43 +1986,43 @@ export class SocketManager {
 		}) => {
 			if (!payload?.transferId || !payload.senderId || !payload.offer) return;
 			void import('./p2pFileTransfer').then(({ handleP2PIncomingOffer }) =>
-				handleP2PIncomingOffer({
+				currentConnection() ? handleP2PIncomingOffer({
 					transferId: payload.transferId!,
 					senderId: payload.senderId!,
 					senderUsername: payload.senderUsername || 'User',
 					offer: payload.offer!,
 					fileName: payload.fileName || '',
 					fileSize: payload.fileSize || 0
-				})
+				}) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle P2P offer:', error));
 		});
 
 		on('p2p-error', (payload: { transferId?: string }) => {
 			if (!payload?.transferId) return;
 			void import('./p2pFileTransfer').then(({ handleP2PRefused }) =>
-				handleP2PRefused({ transferId: payload.transferId! })
+				currentConnection() ? handleP2PRefused({ transferId: payload.transferId! }) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle P2P refusal:', error));
 		});
 
 		on('p2p-answer', (payload: { transferId?: string; senderId?: string; answer?: RTCSessionDescriptionInit }) => {
 			if (!payload?.transferId || !payload.senderId || !payload.answer) return;
 			void import('./p2pFileTransfer').then(({ handleP2PAnswer }) =>
-				handleP2PAnswer({
+				currentConnection() ? handleP2PAnswer({
 					transferId: payload.transferId!,
 					senderId: payload.senderId!,
 					answer: payload.answer!
-				})
+				}) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle P2P answer:', error));
 		});
 
 		on('p2p-ice-candidate', (payload: { transferId?: string; senderId?: string; candidate?: RTCIceCandidateInit }) => {
 			if (!payload?.transferId || !payload.senderId || !payload.candidate) return;
 			void import('./p2pFileTransfer').then(({ handleP2PIceCandidate }) =>
-				handleP2PIceCandidate({
+				currentConnection() ? handleP2PIceCandidate({
 					transferId: payload.transferId!,
 					senderId: payload.senderId!,
 					candidate: payload.candidate!
-				})
+				}) : undefined
 			).catch((error) => console.warn('[Socket] Failed to handle P2P ICE candidate:', error));
 		});
 

@@ -1,7 +1,9 @@
 import { getApiBase, fetchWithTimeout } from './utils';
 import { fetchChannel } from './channelAccess';
 import { whenServerHasTime } from './busyServer';
-import { getStoredDbUserId } from '../authSession';
+import { accountTokenSubject, API_TIMEOUT_MS, PATIENT_TIMEOUT_MS } from '../apiRequest';
+import { getAuthToken } from '../authSession';
+import { inTime } from '../channelMembership';
 
 export type MediaAlbumScopeType = 'channel' | 'dm';
 
@@ -66,9 +68,12 @@ function normalizeAlbum(raw: any): MediaAlbum {
 	};
 }
 
+/** How long the rest of an answer may take once it has begun: a list on a weak line needs longer than one entry. */
+export const albumAnswer = { within: API_TIMEOUT_MS, listWithin: PATIENT_TIMEOUT_MS };
+
 /** What the server answered, or an error that knows the status. The body is read once: a second reading finds nothing. */
-async function answer(res: Response, failed: string): Promise<Record<string, any>> {
-	const text = await res.text().catch(() => '');
+async function answer(res: Response, failed: string, within = albumAnswer.within): Promise<Record<string, any>> {
+	const text = await inTime(res.text(), within).catch(() => '');
 	let body: Record<string, any> | null = null;
 	try { body = JSON.parse(text); } catch { /* something on the way answered instead of the server */ }
 	if (!res.ok) throw new MediaAlbumApiError(typeof body?.error === 'string' && body.error ? body.error : failed, res.status);
@@ -90,8 +95,9 @@ interface WhileWanted { signal?: AbortSignal; isCurrent?: () => boolean }
 /** A sign-in belongs to one server and one account. Says whether both are still the ones from when this was called. */
 function sameSession(): () => boolean {
 	const server = getApiBase();
-	const account = getStoredDbUserId(server);
-	return () => getApiBase() === server && getStoredDbUserId(server) === account;
+	const account = () => accountTokenSubject(getAuthToken(server));
+	const before = account();
+	return () => getApiBase() === server && account() === before;
 }
 
 /** With `wanted`, a request the server has no time for is sent again, as long as it is still wanted and this sign-in still counts. Without it the first answer stands. */
@@ -126,12 +132,13 @@ export async function listMediaAlbums(
 	token: string,
 	scopeType: MediaAlbumScopeType,
 	scopeId: string,
-	limit = 100
+	limit = 100,
+	signal?: AbortSignal
 ): Promise<MediaAlbum[]> {
 	// Albums made while uploading in a group used to be filed under 'channel', and the server lists one word
 	// at a time. Both have to answer: with half a list an album that exists looks like it is gone.
 	const words: MediaAlbumScopeType[] = scopeType === 'dm' && !/^dm[-_]/.test(scopeId) ? ['dm', 'channel'] : [scopeType];
-	const lists = await Promise.all(words.map((word) => listAlbumsFiledUnder(token, word, scopeId, limit)));
+	const lists = await Promise.all(words.map((word) => listAlbumsFiledUnder(token, word, scopeId, limit, signal)));
 	if (lists.length === 1) return lists[0];
 	const albums = [...new Map(lists.flat().map((album) => [album.id, album])).values()];
 	return albums.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
@@ -141,7 +148,8 @@ async function listAlbumsFiledUnder(
 	token: string,
 	scopeType: MediaAlbumScopeType,
 	scopeId: string,
-	limit: number
+	limit: number,
+	signal?: AbortSignal
 ): Promise<MediaAlbum[]> {
 	const params = new URLSearchParams({
 		scopeType,
@@ -152,9 +160,10 @@ async function listAlbumsFiledUnder(
 		method: 'GET',
 		headers: {
 			Authorization: `Bearer ${token}`
-		}
+		},
+		signal
 	});
-	const { albums } = await answer(res, 'Failed to list media albums');
+	const { albums } = await answer(res, 'Failed to list media albums', albumAnswer.listWithin);
 	// An answer without a list is not a room without albums.
 	if (!Array.isArray(albums)) throw new MediaAlbumApiError('Invalid list of media albums', res.status);
 	return albums.map(normalizeAlbum);
@@ -211,9 +220,10 @@ export async function listMediaAlbumItems(
 		method: 'GET',
 		headers: {
 			Authorization: `Bearer ${token}`
-		}
+		},
+		signal: wanted?.signal
 	}), wanted);
-	const { album, items } = await answer(res, 'Failed to list media album items');
+	const { album, items } = await answer(res, 'Failed to list media album items', albumAnswer.listWithin);
 	if (!Array.isArray(items)) throw new MediaAlbumApiError('Invalid list of media album items', res.status);
 	return { album: normalizeAlbum(album), items: items.map(normalizeAlbumItem) };
 }

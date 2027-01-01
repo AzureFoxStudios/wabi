@@ -2,7 +2,7 @@
 	import { stopPropagation } from 'svelte/legacy';
 
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
-	import { composerDrafts, type ComposerDraft } from '$lib/composerDraftState';
+	import { composerDraftRealm, composerDrafts, type ComposerDraft } from '$lib/composerDraftState';
 	import { isUnsentRow } from '$lib/messageStore';
 	import { sendComposerBatch } from '$lib/composerSendBatch';
 	import { captureDraft, settleComposerEdit, settleComposerExtra, settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
@@ -40,7 +40,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { placeComposerPicker } from '$lib/suggestions/placement';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
-	import { orchestrateUpload } from './uploadOrchestrator';
+	import { notPosted, orchestrateUpload } from './uploadOrchestrator';
 	import { albumIsGone, NoAlbumHereError, uploadFailureText } from './uploadFailure';
 	import { NotSent } from '$lib/privacy/photoPlace';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
@@ -881,6 +881,7 @@ import type { MediaAlbum } from '$lib/api';
 		const stop = new AbortController();
 		uploadStop = stop; uploadStopState = 'ready';
 		const uploadCurrent = () => operationCurrent() && !stop.signal.aborted;
+		const account = composerDraftRealm();
 		try {
 			const captionEntities = resolveOutgoingPlaceEntities(caption.text);
 			for (let again = false; ; again = true) {
@@ -899,6 +900,8 @@ import type { MediaAlbum } from '$lib/api';
 					const result = await sendComposerBatch({ payloads: [spec], canContinue: operationCurrent,
 						send: payload => sendChatMessage(draftChannel, payload.text, payload.type, payload.options, { filesStillHere: true }),
 						accepted: () => transaction.settle(draft => settleComposerUpload(draft, { ...submitted, text: goingWords ?? '' }, !channelForceSpoiler)) });
+					// Also when they look at another room by now: nobody else does it then.
+					if (result.reason) await notPosted(submitted.files, draftChannel);
 					if (!operationCurrent()) return;
 					if (!again && (result.reason === 'files_stay' || result.reason === 'files_old_key')) {
 						// The chat was encrypted, or got another key, after they went up. Nothing was posted: they go up once more, for the chat as it is now.
@@ -916,7 +919,10 @@ import type { MediaAlbum } from '$lib/api';
 				} finally { transaction.finish(); recheckRoomPrivacy(); }
 			}
 		} catch (error) {
-			if (!operationCurrent()) { /* the editor left: its upload ends without a word */ }
+			if (!operationCurrent()) {
+				// The editor left: its upload ends without a word. Only what an album still shows of a chat that is encrypted by now is said.
+				if (error instanceof NoAlbumHereError && error.stillIn && composerDraftRealm() === account) toast(uploadFailureText(error), { tone: 'error', timeout: 12000 });
+			}
 			// Also after Stop: an album of a chat that is encrypted by now may still have some of them.
 			else if (!(error instanceof NoAlbumHereError) && (stop.signal.aborted || error instanceof NotSent)) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
 			else {

@@ -20,6 +20,9 @@ mock.module('./share/androidShare', () => ({ isAndroidApp: () => android, openAn
 const STUN = [{ urls: 'stun:home.example' }];
 let help = STUN;
 mock.module('./turnConfig', () => ({ buildRTCConfig: () => ({ iceServers: help }), getStunServers: () => help, getTurnConfig: () => null, prefetchTurnCredentials: async () => {} }));
+/** What becomes of a picked photo before it goes (privacy/photoPlace.ts). */
+let look = async (picked: File): Promise<File> => picked;
+mock.module('./privacy/photoPlace', () => ({ withoutPlace: (picked: File) => look(picked) }));
 installFakeLine();
 
 (await import('$lib/i18n')).initI18n();
@@ -77,7 +80,7 @@ async function until(good: () => unknown): Promise<void> {
 }
 /** Lets things run on while the clock stands still. */
 async function turns(): Promise<void> {
-	for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+	for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
 }
 
 /** kai offers a file. */
@@ -150,6 +153,7 @@ beforeEach(() => {
 afterEach(() => {
 	// Nothing of one test is still on its way in the next.
 	clearAuthSession(HOME);
+	look = async (picked) => picked;
 	jest.useRealTimers();
 });
 
@@ -214,6 +218,17 @@ describe('a file sent straight to another device', () => {
 		expect(channel.bytes()).toBe(200_000);
 	});
 
+	test('ends and says so when the line takes nothing more, though it calls itself open', async () => {
+		const id = await offered(file('hello'));
+		const channel = peer().channel!;
+		await answer(id, { type: 'answer', sdp: 'his answer' });
+		channel.open();
+		channel.send = () => { throw new Error('OperationError'); };
+		channel.receive(READY);
+		await until(() => row(id)?.status === 'failed');
+		expect(row(id)).toMatchObject({ status: 'failed', note: { key: 'transfer.why_lost' } });
+	});
+
 	test('ends when the other person says no, on all their devices', async () => {
 		const id = await offered(file('hello'));
 		await answer(id, { type: 'declined' });
@@ -275,6 +290,47 @@ describe('a file sent straight to another device', () => {
 		expect(get(transferHistory)).toEqual([]);
 		jest.advanceTimersByTime(11_000);
 		expect(get(activeTransfers).map((transfer) => [transfer.id, transfer.status])).toEqual([[offers()[1].transferId, 'requesting']]);
+	});
+});
+
+describe('a file that says where it was taken', () => {
+	test('goes without that, and so does the next try', async () => {
+		const looked: string[] = [];
+		look = async (picked) => { looked.push(await picked.text()); return file('sea', picked.name); };
+		const id = await offered(file('sea, and where', 'boat.jpg'));
+		await answer(id, { type: 'declined' });
+		restartTransfer(id);
+		await settled();
+		peer().gathered();
+		await settled();
+		// The picked one is looked at again: the choice can be another one by then.
+		expect([looked, offers().map(({ fileName, fileSize }) => [fileName, fileSize])]).toEqual([['sea, and where', 'sea, and where'], [['boat.jpg', 3], ['boat.jpg', 3]]]);
+	});
+
+	test('stays here when they are asked about it and choose that; one picked along with it is asked about after it', async () => {
+		const asked: string[] = [], answers: ((yes: boolean) => void)[] = [];
+		look = (picked) => new Promise((go, stay) => { asked.push(picked.name); answers.push((yes) => (yes ? go(picked) : stay(new Error('not sent')))); });
+		void send(file('one', 'one.mp4'));
+		void send(file('two', 'two.mp4'));
+		await settled();
+		expect([asked, get(activeTransfers)]).toEqual([['one.mp4'], []]);
+		answers[0](false);
+		await settled();
+		expect([asked, get(activeTransfers)]).toEqual([['one.mp4', 'two.mp4'], []]);
+		answers[1](true);
+		await settled();
+		expect(get(activeTransfers).map(({ fileName }) => fileName)).toEqual(['two.mp4']);
+	});
+
+	test('goes nowhere when somebody else is signed in by the time they answer', async () => {
+		let done = () => {};
+		look = (picked) => new Promise((go) => { done = () => go(picked); });
+		const going = send(file('hello'));
+		await settled();
+		currentUser.set({ id: 'socket-9', dbUserId: 9, username: 'tomo' } as never);
+		done();
+		await going;
+		expect([get(activeTransfers), said]).toEqual([[], []]);
 	});
 });
 

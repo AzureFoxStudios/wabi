@@ -57,7 +57,9 @@ type Wanted = { isCurrent?: () => boolean; signal?: AbortSignal };
 const still = (wanted: Wanted = {}) => { if (wanted.signal?.aborted || wanted.isCurrent?.() === false) throw new Error('Upload context changed'); };
 
 const session = await import('$lib/authSession');
-mock.module('$lib/authSession', () => ({ ...session, getAuthToken: () => 'token', getStoredDbUserId: () => 1 }));
+/** The key of this window is that of account 1. In another window of this browser account 2 signed in since. */
+const KEY = `key.${btoa(JSON.stringify({ sub: '1' }))}.of-mira`;
+mock.module('$lib/authSession', () => ({ ...session, getAuthToken: () => KEY, getStoredDbUserId: () => 2 }));
 mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => account }));
 mock.module('$lib/fileLinks/uploadLinks', () => ({ plainUploadUrl: (url: string) => url }));
 const ask = () => (known = { enabled: epoch !== null, pendingDefault: waiting });
@@ -118,7 +120,7 @@ mock.module('$lib/api', () => ({
 	}
 }));
 
-const { orchestrateUpload } = await import('./uploadOrchestrator');
+const { notPosted, orchestrateUpload } = await import('./uploadOrchestrator');
 const { albumIsGone, FileNotSealedError, NoAlbumHereError } = await import('./uploadFailure');
 const { photoPlaceOut } = await import('$lib/privacy/photoPlace');
 
@@ -165,6 +167,16 @@ describe('send pressed again after the line broke off', () => {
 		await press();
 		await press({ channelId: 'attic' });
 		expect(sent).toHaveLength(4);
+	});
+
+	test('each photo remembers how it went up: one that kept its place goes up again, also when the choice changed in the middle of a try', async () => {
+		then = { 'lake.png': () => photoPlaceOut.set(false) };
+		dead.add('pier.png');
+		await expect(press()).rejects.toThrow('fetch');
+		[then, dead] = [{}, new Set()];
+		photoPlaceOut.set(true);
+		await press();
+		expect(sent).toEqual(['lake.png', 'boat.png', 'boat.png', 'pier.png']);
 	});
 
 	test('in an encrypted chat with the key it went up with, and never when it went up readable or for an older key', async () => {
@@ -311,6 +323,26 @@ describe('encryption that begins, or gets a new key, while files are going up', 
 			await expect(press(chat)).rejects.toBeInstanceOf(FileNotSealedError);
 			expect([sent.length, albums.at(-1)!.entries]).toEqual([3, []]);
 		}
+	});
+
+	test('the message itself did not go: where the chat is encrypted by now nothing stays in the album, and otherwise the pictures wait there for the next press', async () => {
+		for (const [begin, left] of [[() => {}, 3], [() => { epoch = 1; }, 0], [() => { waiting = true; }, 0]] as const) {
+			[files, epoch, waiting] = [photos(), null, false];
+			await press(lake);
+			begin();
+			// A message asks how the chat stands before it goes.
+			ask();
+			await notPosted(files, 'attic');
+			expect(albums.at(-1)!.entries).toHaveLength(3);
+			await notPosted(files, 'garden');
+			expect(albums.at(-1)!.entries).toHaveLength(left);
+		}
+		[files, epoch, waiting] = [photos(), null, false];
+		await press(lake);
+		epoch = 1;
+		ask();
+		dead.add('take');
+		expect(await noAlbum(notPosted(files, 'garden'))).toBe('Summer');
 	});
 
 	test('they look at another room meanwhile: every picture still comes out. Stop, or another account, ends it', async () => {

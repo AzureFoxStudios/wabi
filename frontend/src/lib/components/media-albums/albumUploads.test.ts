@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { writable } from 'svelte/store';
 
 // A file goes to the server once and into its album once, also when an answer gets lost on the way.
 
@@ -20,6 +21,9 @@ let wordsEnd: number;
 const failed = (status?: number) => Object.assign(new Error('no'), status === undefined ? {} : { status });
 
 mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token' }));
+/** Photos lose their place. */
+const photoPlaceOut = writable(true);
+mock.module('$lib/privacy/photoPlace', () => ({ photoPlaceOut }));
 mock.module('$lib/fileLinks/uploadLinks', () => ({ plainUploadUrl: (url: string) => url.split('?')[0] }));
 mock.module('./mediaAlbumUpload', () => ({
 	uploadAlbumFile: async (_room: string, file: File) => {
@@ -89,6 +93,20 @@ describe('putting a file into an album', () => {
 		looking = 'ok';
 		expect((await uploads.put('room', boats, file)).id).toBe('item_1' as never);
 		expect([sent, asked.length]).toEqual([['lake.png'], 1]);
+	});
+
+	test('photos lose their place from now on: the next try sends it anew, and the copy of before is out of its album first', async () => {
+		const uploads = albumUploads();
+		photoPlaceOut.set(false);
+		[ending, looking] = ['lost', 'down'];
+		await expect(uploads.put('room', boats, file)).rejects.toThrow('no');
+		photoPlaceOut.set(true);
+		// Still no line: nothing goes before the earlier copy is out.
+		await expect(uploads.put('room', boats, file)).rejects.toThrow('no');
+		expect(sent).toHaveLength(1);
+		[ending, looking] = ['ok', 'ok'];
+		await uploads.put('room', boats, file);
+		expect(inAlbum[boats as never].map((one: Entry) => one.attachmentUrl)).toEqual(['/uploads/2-lake.png']);
 	});
 
 	test('a caption that was changed between two tries is the one that counts', async () => {
