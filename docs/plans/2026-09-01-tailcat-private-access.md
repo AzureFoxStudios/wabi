@@ -219,6 +219,11 @@ After this update the address of an existing server changes once more. Then it s
 saved key and the relay setting stay. The desktop app asks the server for the address, so it needs
 another way there to get the new one; somebody who only comes over private access gets it from the host.
 
+A server that stops says goodbye: it closes the members' connections and waits 150 ms before it ends
+the listener. In five short breaks between two homes the friend had the host's next line 1 to 7
+seconds after it was written. Without the goodbye it took 25 to 35, because their app only noticed
+after 27. A crash or a power cut still takes that long.
+
 Known limits:
 
 - On Windows a command line holds 32,767 characters, and the list of devices travels in it: about 440

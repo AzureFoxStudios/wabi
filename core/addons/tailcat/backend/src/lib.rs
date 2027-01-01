@@ -345,6 +345,10 @@ impl TailcatManager {
     /// and its owned child without disabling private access on the next launch.
     pub async fn shutdown(&self) {
         self.stop_forwarder().await;
+        // Cut off without a word, the members' apps only notice after half a minute.
+        if self.inner.read().await.running {
+            tokio::time::sleep(GOODBYE).await;
+        }
         if let Some(tx) = self.shutdown_tx.get() {
             let _ = tx.send(true);
             let keepers = std::mem::take(&mut *self.keepers.lock().unwrap_or_else(|e| e.into_inner()));
@@ -1390,7 +1394,8 @@ mod lifecycle_tests {
         let mut manager = TailcatManager::new(3001, dir.path());
         Arc::get_mut(&mut manager).unwrap().binary_path = program;
         manager.inner.write().await.binary_version_checked = true;
-        let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
+        let port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+        let settings = PersistedSettings { pipe_port: Some(port), ..manager.store.load_settings() };
         manager.store.save_settings(&settings).unwrap();
         std::fs::write(manager.store.dir().join("door.private.json"), "{}").unwrap();
         manager
@@ -1409,7 +1414,17 @@ mod lifecycle_tests {
         assert_eq!(inner.listener_generation, 2, "a new device must reach the listener");
         assert!(inner.running_allow.as_deref().is_some_and(|keys| keys.contains(&"b".repeat(64))));
         drop(inner);
+
+        // A server that stops closes the members' connections first, and the program
+        // gets the time to tell them: without that they wait for half a minute.
+        use tokio::io::AsyncReadExt;
+        let mut member = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let began = std::time::Instant::now();
+        let closed = tokio::spawn(async move { let _ = member.read_u8().await; began.elapsed() });
         manager.shutdown().await;
+        let (closed, whole) = (closed.await.unwrap(), began.elapsed());
+        assert!(whole >= closed + GOODBYE / 2, "closed after {closed:?}, over after {whole:?}");
     }
 
     /// A saved key that cannot be read is never replaced and never retried in a

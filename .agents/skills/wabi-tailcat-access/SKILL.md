@@ -107,6 +107,8 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
     A damaged one is never replaced by itself: a new key shuts everybody out, so a person decides.
     A running client does not come back by itself after the listener started again: it has to dial
     anew. So open connections are closed right before (`hang_up`), and the client notices at once.
+    `shutdown` does the same and waits a moment (`GOODBYE`): a listener that is killed first leaves
+    every member waiting for half a minute.
 13. **`WABI_TAILCAT_HOLD=1` keeps private access shut after a start** although it is switched on. The
     desktop app sets it while the owner lets nobody in: a place starts shut.
 
