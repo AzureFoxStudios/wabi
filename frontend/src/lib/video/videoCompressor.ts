@@ -9,7 +9,7 @@ interface VideoCompressionPreset {
 }
 
 type CaptureCapableVideoElement = HTMLVideoElement & {
-	captureStream?: () => MediaStream;
+	captureStream: () => MediaStream;
 };
 
 export interface CompressVideoForUploadOptions {
@@ -116,6 +116,15 @@ const PRESETS: Record<VideoCompressionPresetId, VideoCompressionPreset> = {
 
 function isMediaRecorderSupported(): boolean {
 	return typeof window !== 'undefined' && typeof window.MediaRecorder !== 'undefined';
+}
+
+/**
+ * Whether a video made smaller here keeps its sound. Only Chromium hands over a video's sound
+ * (Windows and Android app). The web engines of the Linux and the Mac app don't, and the recorder of the
+ * Linux one (WebKitGTK 2.52) writes a file without one readable picture as soon as it gets sound as well.
+ */
+export function smallerVideoKeepsSound(): boolean {
+	return typeof HTMLVideoElement !== 'undefined' && 'captureStream' in HTMLVideoElement.prototype;
 }
 
 function supportsMimeType(mimeType: string): boolean {
@@ -338,6 +347,9 @@ export async function compressVideoFileForUpload(
 			false
 		);
 	}
+	if (!smallerVideoKeepsSound()) {
+		throw createVideoCompressionError('unsupported_runtime', 'The video would lose its sound here.', false);
+	}
 	if (!isVideoFile(file)) {
 		throw createVideoCompressionError('not_video_file', 'Only video files can be compressed.', false);
 	}
@@ -405,12 +417,9 @@ export async function compressVideoFileForUpload(
 		}
 
 		canvasStream = canvas.captureStream(preset.frameRate);
-		const captureCapableVideo = video as CaptureCapableVideoElement;
-		if (typeof captureCapableVideo.captureStream === 'function') {
-			sourceStream = captureCapableVideo.captureStream();
-			for (const audioTrack of sourceStream.getAudioTracks()) {
-				canvasStream.addTrack(audioTrack);
-			}
+		sourceStream = (video as CaptureCapableVideoElement).captureStream();
+		for (const audioTrack of sourceStream.getAudioTracks()) {
+			canvasStream.addTrack(audioTrack);
 		}
 
 		const mimeType = pickMimeType();

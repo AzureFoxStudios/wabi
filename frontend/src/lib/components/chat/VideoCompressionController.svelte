@@ -9,6 +9,7 @@
 		inferVideoCodecHint,
 		isVideoFile,
 		sampleVideoCompressionInputMetadata,
+		smallerVideoKeepsSound,
 		type VideoCompressionEstimate,
 		type VideoCompressionInputMetadata,
 		type VideoCompressionPresetId
@@ -81,7 +82,7 @@
 	export async function maybeCompressVideoFile(file: File): Promise<File | null> {
 		const runtime = resolveVideoCompressionRuntime();
 		const runtimeProfile = getVideoCompressionRuntimeProfile(runtime);
-		if (!runtimeProfile.enabled) return file;
+		if (!runtimeProfile.enabled || !smallerVideoKeepsSound()) return file;
 		if (!isVideoCompressionEnabled()) return file;
 		if (!isVideoFile(file)) return file;
 		if (runtimeProfile.maxInputBytes !== null && file.size > runtimeProfile.maxInputBytes) {

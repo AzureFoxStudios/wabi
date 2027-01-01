@@ -1,11 +1,11 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
-import { compressVideoFileForUpload } from './videoCompressor';
+import { compressVideoFileForUpload, smallerVideoKeepsSound } from './videoCompressor';
 
 /**
  * A made-up browser. One step is one second: the video plays one picture on, whoever asked to draw is called, but not
  * behind another tab, and the recorder writes down what stands on the canvas. The file it makes is the list of those pictures.
  */
-const real = { window: globalThis.window, document: globalThis.document, MediaRecorder: globalThis.MediaRecorder };
+const real = { window: globalThis.window, document: globalThis.document, MediaRecorder: globalThis.MediaRecorder, HTMLVideoElement: globalThis.HTMLVideoElement };
 let video: MadeUpVideo, recorder: MadeUpRecorder;
 let drawn: number[] = [], now = 0, asked = 0;
 let drawers = new Map<number, () => void>();
@@ -22,7 +22,10 @@ class MadeUpVideo extends EventTarget {
 	pause() { this.paused = true; }
 	removeAttribute() {}
 	load() {}
+	captureStream() { return { getAudioTracks: () => [sound], getTracks: () => [sound] }; }
 }
+const sound = { kind: 'audio', stop() {} };
+let recorded: unknown[] = [];
 class MadeUpRecorder extends EventTarget {
 	static isTypeSupported = (type: string) => type.startsWith(MadeUpRecorder.writes);
 	static writes = 'video/webm';
@@ -61,13 +64,14 @@ function looksAway(hidden: boolean): void {
 const smaller = () => compressVideoFileForUpload(new File(['x'.repeat(5000)], 'holiday.mov', { type: 'video/quicktime' }), { preset: 'balanced_720p', timeoutMs: 60_000 });
 
 beforeEach(() => {
-	drawn = []; now = asked = 0; drawers = new Map(); timers = new Map(); MadeUpRecorder.writes = 'video/webm';
+	recorded = []; drawn = []; now = asked = 0; drawers = new Map(); timers = new Map(); MadeUpRecorder.writes = 'video/webm';
 	const canvas = {
 		getContext: () => ({ drawImage: (from: MadeUpVideo) => { drawn.push(from.currentTime); } }),
-		captureStream: () => ({ addTrack() {}, getTracks: () => [] })
+		captureStream: () => ({ addTrack: (track: unknown) => recorded.push(track), getTracks: () => [] })
 	};
 	Object.assign(globalThis, {
 		MediaRecorder: MadeUpRecorder,
+		HTMLVideoElement: MadeUpVideo,
 		document: Object.assign(new EventTarget(), { hidden: false, createElement: (name: string) => name === 'video' ? (video = new MadeUpVideo()) : canvas }),
 		window: {
 			MediaRecorder: MadeUpRecorder,
@@ -99,4 +103,18 @@ test('a browser that records mp4 makes a file that opens as one', async () => {
 	await seconds(8);
 	const { name, type } = await file;
 	expect([name, type]).toEqual(['holiday-compressed.mp4', 'video/mp4']);
+});
+
+test('a video made smaller keeps its sound', async () => {
+	const file = smaller();
+	await seconds(8);
+	await file;
+	expect(recorded).toEqual([sound]);
+});
+
+test('where the sound would be lost, no video is made smaller', async () => {
+	Object.assign(globalThis, { HTMLVideoElement: class {} }); // Linux app, Mac app
+	expect(smallerVideoKeepsSound()).toBe(false);
+	await expect(smaller()).rejects.toThrow('lose its sound');
+	expect(recorded).toEqual([]);
 });

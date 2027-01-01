@@ -3635,6 +3635,7 @@
     "reset_layout": "Reset layout…",
     "video_comp": "Video compression",
     "video_hint": "Shrinks large video uploads before they are sent ({runtime}).",
+    "video_no_sound": "Not in this app: a video made smaller would lose its sound. It goes out as it is.",
     "default_quality": "Default quality",
     "video_turn_on": "Turn on video compression to choose a quality.",
     "quality_default": "Quality the upload dialog starts with.",
