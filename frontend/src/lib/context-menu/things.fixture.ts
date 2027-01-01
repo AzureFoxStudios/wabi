@@ -55,10 +55,10 @@ const SHOWN: Record<ThingKind, (rooms: Rooms) => Shown | Promise<Shown>> = {
 	sheet: async () => ({ component: import('$lib/workspaces/sheets/SheetsGrid.svelte'), props: { session: await workbook() } }),
 	cell: async () => ({ component: import('$lib/workspaces/sheets/SheetsGrid.svelte'), props: { session: await workbook() } }),
 	chart: async () => ({ component: import('$lib/workspaces/sheets/SheetsGrid.svelte'), props: { session: await workbook() } }),
-	call_tile: () => {
-		const nothing = () => {};
+	call_tile: async () => {
+		const nothing = () => {}, me = `user-${get((await import('$lib/presenceIdentity')).currentUser)?.dbUserId}`;
 		return { component: import('$lib/components/CallParticipantTile.svelte'), props: {
-			tile: { id: 'avatar:user-1', participantId: 'user-1', label: 'owner_fixture', kind: 'avatar', stream: null, isLocal: false },
+			tile: { id: `avatar:${me}`, participantId: me, label: 'owner_fixture', kind: 'avatar', stream: null, isLocal: false },
 			name: 'owner_fixture', person: { avatarUrl: null, color: undefined, initial: 'O' }, hero: false, isPinned: false, isSpeaking: false, isMuted: false, isAway: false, trouble: null, isDirect: false,
 			onPin: nothing, presenterOverlayVisible: false, activePresenterOverlayTileId: '', presenterOverlayTool: 'pen', presenterOverlayColor: '#fff', presenterOverlayStrokeWidth: 2,
 			presenterOverlayElements: [], onPresenterOverlayChange: nothing, onPresenterOverlayActivate: nothing

@@ -3,7 +3,6 @@ import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { personById } from '$lib/callPeople';
 import { currentUser, serverMembers, users } from '$lib/presenceIdentity';
-import { openProfilePanel } from '$lib/profilePanelNavigation';
 import type { Thing } from './openThing';
 
 export const callThing = ({ title, userId, pin, open }: {
@@ -17,11 +16,12 @@ export const callThing = ({ title, userId, pin, open }: {
 	title,
 	actions: () => {
 		const t = get(_);
-		const person = userId === 'local' ? get(currentUser) : personById([...get(users), ...get(serverMembers)], userId);
+		const me = get(currentUser);
+		const person = userId === 'local' ? me : personById([...(me ? [me] : []), ...get(users), ...get(serverMembers)], userId);
 		return {
 			open: open && { run: open, label: t('calls.strip_open') },
 			pin: pin && { ...pin, label: t(pin.pinned ? 'call_tile.unpin_tile' : 'call_tile.pin_tile') },
-			own: person ? [{ id: 'profile', label: t('profile_card.view_profile'), icon: 'user', onSelect: () => void openProfilePanel(person) }] : []
+			own: person ? [{ id: 'profile', label: t('profile_card.view_profile'), icon: 'user', onSelect: async () => (await import('$lib/profilePanelNavigation')).openProfilePanel(person) }] : []
 		};
 	}
 });
