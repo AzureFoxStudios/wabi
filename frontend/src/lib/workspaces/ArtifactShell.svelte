@@ -607,7 +607,7 @@
 				{/if}
 				{#each $sessionState.reviews as item (item.id)}
 					<article class="workspace-review">
-						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta"> · {word(item.parentId ? 'reply' : item.kind, 'kind')} · {word(item.state, 'state')}</span></p>
+						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta">{' · '}{word(item.parentId ? 'reply' : item.kind, 'kind')} · {word(item.state, 'state')}</span></p>
 						{#if item.anchor}
 							<button type="button" class="workspace-review__anchor" disabled={!onanchor || references[item.id]?.missing} onclick={() => onanchor?.(item.anchor!)}>{references[item.id]?.missing ? $_('office.comments.removed', { values: { place: placeName(references[item.id]) } }) : placeName(references[item.id])}</button>
 							{#if references[item.id]?.quote}<blockquote class="workspace-review__quote">{references[item.id].quote}</blockquote>{/if}

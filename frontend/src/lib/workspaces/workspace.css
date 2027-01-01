@@ -310,6 +310,9 @@
 	padding-bottom: 16px;
 	border-bottom: var(--w-bw) solid var(--w-line);
 }
+.workspace-reviews__composer > .w-btn {
+	justify-self: start;
+}
 .workspace-reviews__context {
 	display: flex;
 	flex-wrap: wrap;
