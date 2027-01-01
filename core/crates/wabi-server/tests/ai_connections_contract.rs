@@ -818,6 +818,9 @@ impl Rooms {
             if ["comment_on_review", "end_review"].contains(name) {
                 args["reviewId"] = self.review["reviewId"].clone();
             }
+            if *name == "end_review" {
+                args["expectedRevision"] = json!(2); // the comment came before
+            }
             if *name == "answer_handover" {
                 args["handoverId"] = self.offer["handoverId"].clone();
             }
@@ -1133,7 +1136,7 @@ async fn a_whole_server_ai_writes_only_where_its_member_may_write_now() {
     let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 600;
     let writes: Vec<_> = r.covered().await.into_iter()
         .filter(|(name, _)| !(name.starts_with("read_") || name.starts_with("list_") || ["project_brief", "may_i_answer", "catch_up", "next_cards", "workroom", "search"].contains(name))).collect();
-    assert_eq!(writes.len(), 16);
+    assert_eq!(writes.len(), 17);
     let all = [&w.project, &r.chat, &r.forum];
 
     for room in all {
