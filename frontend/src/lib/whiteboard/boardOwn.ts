@@ -66,8 +66,8 @@ export function noteOwn(own: OwnChanges, before: SharedBoard, after: SharedBoard
 
 /** What this person erased of others before it was in a saved board, how it was and when. Its owner's save can still bring it. */
 export type Erased = Map<string, { was: Thing; at: number }>;
-/** After that it was not on its way any more: somebody put it back. */
-const STILL_COMING_MS = 60_000;
+/** After that it was not on its way any more: somebody put it back. The longest save may take eight minutes. */
+const STILL_COMING_MS = 10 * 60_000;
 
 /** `erased` after these changes of this person. `own` has them too, and `saved` is the board as the server has it. */
 export function noteErased(erased: Erased, own: OwnChanges, changes: Difference[], saved: { elements?: object[]; layers?: object[] } | null): Erased {
@@ -190,7 +190,7 @@ const byOthers = (there: Thing, known: Thing[]): string[] =>
  * The fields this person changed, also those that are back as they were: the server can have what was told between. If it
  * has something else, somebody changed that, and this person in the end did not. `live`: what others change is heard
  * before it is saved, so that something else is a place on the way of what this person moved. But for the order and the
- * layer of things: those only come with a save, and there is nothing on the way.
+ * layer of things: those change at once, and there is nothing on the way.
  */
 function changedHere(there: Thing, known: Thing[], now: Thing, live = false): string[] {
 	const theirs = byOthers(there, known).filter((field) => !live || ['order', 'zIndex', 'layerId'].includes(field));

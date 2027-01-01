@@ -201,10 +201,49 @@ test('a layer that somebody locked after it came back does not go again', async 
 	await all.pass();
 	hers.redo();
 	await everywhere(all, (board) => expect([names(board).length, lies(board)['on sketch']]).toEqual([3, 'sketch']));
+	// It waits until the lock is open, and nothing else goes in its place.
+	his.setLayerLocked('sketch', false);
+	his.select(['on sketch']);
+	his.assignSelectionToLayer('high');
+	his.addElement(rect('bens', 'high'));
+	await all.pass();
+	hers.redo();
+	await everywhere(all, (board) => expect([names(board), lies(board)]).toEqual([['low', 'high'], { 'on low': 'low', 'on high': 'high', 'on sketch': 'high', bens: 'high' }]));
+});
+
+test('undo takes back what this person did, also when somebody has locked the layer since', async () => {
+	const { all, stores: [hers, his] } = await open(['ann', 'ben']);
+	hers.addElement(rect('hers', 'low'));
+	hers.addLayer({ id: 'new', name: 'New' });
+	await all.pass();
+	his.setLayerLocked('new', true);
+	await all.pass();
+	hers.undo();
+	await everywhere(all, (board) => expect([names(board), lies(board).hers]).toEqual([['low', 'sketch', 'high'], 'low']));
+});
+
+test('a paint layer comes back with its newest paint, whatever an old backup put there in between', async () => {
+	const { all, people: [ann], stores: [hers] } = await open(['ann', 'ben'], { message: 20, upload: 50 });
+	const { id } = hers.addRasterLayer('Paint'), layer = () => hers.getSnapshotDocument().layers.find((one: Any) => one.id === id);
+	await ann.stroke(100, 100, '#ff0000');
+	await all.pass();
+	const old = { ...layer(), holds: [layer().assetId] };
+	await ann.stroke(200, 200, '#00ff00');
+	await all.pass();
+	const newest = layer().assetId;
+	hers.deleteLayer(id);
+	await all.pass();
+	hers.bringBack({ elements: [], layers: [old] });
+	await all.pass();
+	hers.undo();
+	await all.pass();
+	hers.undo();
+	await all.pass();
+	expect([newest !== old.assetId, layer().assetId, ann.screen(id).size]).toEqual([true, newest, 48]);
 });
 
 test('a paint layer comes back with what somebody had painted there before they left', async () => {
-	for (const wait of [0, 10, 30, 100, 300]) {
+	for (const wait of [0, 10, 30, 100, 300]) for (const looksAway of [false, true]) {
 		const { all, people: [ann, ben], stores: [hers] } = await open(['ann', 'ben'], { message: 20, upload: 50 }, 1 + wait);
 		const { id } = hers.addRasterLayer('Paint');
 		await ann.stroke(100, 100, '#ff0000');
@@ -215,9 +254,15 @@ test('a paint layer comes back with what somebody had painted there before they 
 		await all.pass(wait);
 		hers.deleteLayer(id);
 		await all.pass();
-		hers.undo();
+		if (looksAway) {
+			ann.leave();
+			await all.pass();
+			ann.open();
+			await all.pass();
+		}
+		ann.app.boardStore.undo();
 		await all.pass();
-		expect([wait, ann.screen(id).size]).toEqual([wait, 48]);
+		expect([wait, looksAway, ann.screen(id).size]).toEqual([wait, looksAway, 48]);
 	}
 });
 
@@ -226,7 +271,7 @@ test('what its owner puts back long after somebody erased it stays', async () =>
 	his.addElement(rect('bens', 'sketch'));
 	await all.pass(300);
 	hers.deleteLayer('sketch');
-	await all.pass(90_000);
+	await all.pass(11 * 60_000);
 	// Nobody hears of it before it is saved, as with a backup.
 	all.loses = (_, event, { patch }) => event === 'whiteboard:patch' && patch.op === 'create';
 	ben.app.boardStore.addElement(rect('bens', 'low'));

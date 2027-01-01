@@ -32,7 +32,9 @@ import {
 	type BoardDocument,
 	type PaintedStep,
 	type Step,
-	type Way
+	type Way,
+	heldByLock,
+	paintedSince
 } from './boardUndo';
 import { changedFields, confirmOwn, differences, eraseAgain, mergeOwn, noteErased, noteOthers, noteOwn, pick, sameAsBefore, stillTold, tellOwn, thing, withHeard, wouldLose as losesOwn, type Difference, type Erased, type OwnChanges, type SharedBoard, type Thing } from './boardOwn';
 import { applyChange, changeOfThing, fieldsOf, keysOf, type BoardChange, type ThingChange } from './boardChange';
@@ -129,7 +131,7 @@ function defaultState(): BoardState {
 
 const _boards = new Map<string, ReturnType<typeof writable<BoardState>>>();
 /** Where this person was on a board they left and, for the last one, what they can take back there. */
-const _places = new Map<string, Pick<BoardState, 'viewport' | 'activeLayerId' | 'undoStack' | 'redoStack'>>();
+const _places = new Map<string, Pick<BoardState, 'viewport' | 'activeLayerId' | 'undoStack' | 'redoStack' | 'savedBefore'>>();
 let _activeBoardId = '';
 const activeBoardStore = writable<ReturnType<typeof writable<BoardState>>>(getStore(_activeBoardId));
 
@@ -267,7 +269,7 @@ function underOwn(s: BoardState, painted: string[]): BoardState['heard'] {
 	return new Map([...s.heard].filter(([key]) => used.has(key) || (key.startsWith('layers:') && s.own.has(key))));
 }
 
-function gonePaint({ saved, savedBefore }: BoardState, now: WhiteboardLayer[]): WhiteboardLayer[] {
+function gonePaint({ saved, savedBefore }: Pick<BoardState, 'saved' | 'savedBefore'>, now: WhiteboardLayer[]): WhiteboardLayer[] {
 	const known = new Map([...savedBefore, ...saved].filter(({ assetId }) => assetId).map((layer) => [layer.id, layer]));
 	for (const { id } of now) known.delete(id);
 	return [...known.values()];
@@ -305,8 +307,8 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const left: OwnChanges = unsaved ? stillTold(mine, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
 		const own = unsavedOfOthers ? sameAsBefore(left, mine, s, now) : left;
 		showPictures(boardId, layers);
-		const place = _places.get(boardId), { undoStack = [], redoStack = [] } = place ?? {};
-		if (place) _places.set(boardId, { ...place, undoStack: [], redoStack: [] });
+		const place = _places.get(boardId), { undoStack = [], redoStack = [], savedBefore = [] } = place ?? {};
+		if (place) _places.set(boardId, { ...place, undoStack: [], redoStack: [], savedBefore: [] });
 		return {
 			...s,
 			opened: true,
@@ -327,7 +329,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			erased,
 			ownAt: s.ownAt + 1,
 			saved: theirLayers,
-			savedBefore: sameBoard ? gonePaint(s, theirLayers) : [],
+			savedBefore: sameBoard ? gonePaint({ ...s, savedBefore: [...savedBefore, ...s.savedBefore] }, theirLayers) : [],
 			server: doc,
 			heard,
 			isDirty: own.size > 0
@@ -435,9 +437,9 @@ function forget(boardId: string, left = false): void {
 	const s = get(getStore(boardId));
 	if (!left) _places.delete(boardId);
 	else if (s.opened || _places.has(boardId)) {
-		const { viewport, undoStack, redoStack } = s.opened ? s : { ..._places.get(boardId)!, viewport: s.viewport };
-		for (const [id, place] of _places) _places.set(id, { ...place, undoStack: [], redoStack: [] });
-		_places.set(boardId, { viewport, activeLayerId: ownLayer(boardId, s), undoStack, redoStack });
+		const { viewport, undoStack, redoStack, savedBefore } = s.opened ? { ...s, savedBefore: gonePaint(s, []) } : { ..._places.get(boardId)!, viewport: s.viewport };
+		for (const [id, place] of _places) _places.set(id, { ...place, undoStack: [], redoStack: [], savedBefore: [] });
+		_places.set(boardId, { viewport, activeLayerId: ownLayer(boardId, s), undoStack, redoStack, savedBefore });
 	}
 	getStore(boardId).set({ ...defaultState(), boardId });
 }
@@ -733,7 +735,7 @@ function take(way: Way, stays?: ReadonlySet<Step>): void {
 	const [from, to] = way === 'undo' ? ['undoStack', 'redoStack'] as const : ['redoStack', 'undoStack'] as const;
 	for (;;) {
 		const s = get(activeStore()), step = s[from].at(-1);
-		if (!step || stays?.has(step)) return;
+		if (!step || stays?.has(step) || (way === 'redo' && heldByLock(step, s.layers))) return;
 		const move = (now: BoardState, taken?: Step) => ({ [from]: s[from].slice(0, -1), ...(taken && { [to]: withStep(now[to], taken) }) });
 		if (!('changes' in step)) {
 			const there = s.layers.some(({ id }) => id === step.layerId);
@@ -742,7 +744,7 @@ function take(way: Way, stays?: ReadonlySet<Step>): void {
 			if (there) return;
 			continue;
 		}
-		const board = { ...s, ...takeStep(step, { ...s, saved: [...s.saved, ...s.savedBefore] }) }, changes = differences(s, board);
+		const board = { ...s, ...takeStep(step, { ...s, saved: [...s.saved, ...paintedSince(step, s.savedBefore)] }) }, changes = differences(s, board);
 		if (!changes.length) {
 			activeStore().update((now) => ({ ...now, ...move(now) }));
 			continue;
@@ -903,7 +905,7 @@ export const isDirty = deriveActiveStore((s) => s.isDirty);
 export const policy = deriveActiveStore((s) => s.policy);
 export const meta = deriveActiveStore((s) => s.meta);
 export const canUndo = deriveActiveStore((s) => canTake(s.undoStack, s.layers));
-export const canRedo = deriveActiveStore((s) => canTake(s.redoStack, s.layers));
+export const canRedo = deriveActiveStore((s) => canTake(s.redoStack, s.layers) && !heldByLock(s.redoStack.at(-1), s.layers));
 export const boardState = deriveActiveStore((s) => s);
 
 export const boardStore = {
