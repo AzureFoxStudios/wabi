@@ -11,7 +11,7 @@ use axum::{
     extract::{Path, Query, State},
     Json, Router,
 };
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use wabidb::{
@@ -296,81 +296,78 @@ fn replace_hidden(body: &str, instead: impl Fn(&str) -> String) -> String {
     out + &body[done..]
 }
 
-/// Code and formulas: a `||` in there is no mark, so the next one begins what is hidden and does not end it.
-static NO_MARKS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?s)```.*?```|``[^\n]*?``|`[^`\n]+`|\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)|\\begin\{.*?\\end\{[^}]*\}|\$[^\s$][^$\n]*\$").expect("a fixed pattern")
-});
-/// Where a whole block of code is hidden, and how one ends.
-static BLOCK_BEGINS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\|\|[\s>]*```+").expect("a fixed pattern"));
-static BLOCK_ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"```+([\s>]*\|\|)?").expect("a fixed pattern"));
+/// What can hold several lines and still stand between two `||` of the page: a block of code, a formula.
+const MORE_LINES: [&str; 5] = ["```", "$$", "\\[", "\\(", "\\begin{"];
 /// A cover that somebody typed as a tag, also behind a `<` or `>` in the quotes of that tag.
 static TYPED_COVER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)<span\b(?:[^<]*|(?:"[^"]*"|'[^']*'|[^>"'])*(?:"[^"]*|'[^']*)?)\bspoiler\b"#).expect("a fixed pattern")
+    Regex::new(r#"(?i)<[a-z](?:[^<]*|(?:"[^"]*"|'[^']*'|[^>"'])*)\bclass\b(?:[^<]*|(?:"[^"]*"|'[^']*'|[^>"'])*(?:"[^"]*|'[^']*)?)\bspoiler\b"#)
+        .expect("a fixed pattern")
 });
 
 /// Where a text hides something, from mark to mark. The page knows exactly which marks count
-/// (`hiddenWords.ts`). Here it is whatever could be hidden there: a piece too much only shortens an
-/// excerpt, and one too few would tell it.
+/// (`markdown.ts`). Here it is whatever could be hidden there: a piece too much only shortens an
+/// excerpt, and one too few would tell it. Goes through the text once, however long it is.
 fn hidden(body: &str) -> Vec<(usize, usize)> {
-    let mut found = Vec::new();
-    if let Some(tag) = TYPED_COVER.find(body) {
-        // To the last tag that could end it.
-        let end = body.to_ascii_lowercase().rfind("</span>").map_or(0, |at| at + "</span>".len());
-        found.push((tag.start(), if end > tag.start() { end } else { body.len() }));
-    }
-    if let Some(last) = body.rfind("||") {
-        found.extend(pairs(body));
-        // The same again with code and formulas as one word each, which may have lines of their own.
-        found.extend(pairs(&NO_MARKS.replace_all(body, |part: &Captures| "x".repeat(part[0].len()))));
-        for block in BLOCK_BEGINS.find_iter(body).filter(|block| begins_hidden(body, block.start())) {
-            let end = BLOCK_ENDS.captures(&body[block.end()..]).and_then(|end| end.get(1)).map(|marks| block.end() + marks.end());
-            if last > block.start() {
-                found.push((block.start(), end.unwrap_or(last + 2)));
-            }
-        }
-    }
-    found.sort_unstable();
-    let mut whole: Vec<(usize, usize)> = Vec::new();
-    for (from, to) in found {
-        match whole.last_mut() {
-            Some(before) if from < before.1 => before.1 = before.1.max(to),
-            _ => whole.push((from, to)),
-        }
-    }
-    whole
-}
-
-/// Code or a formula may be in there, and then a `||` may be no mark.
-fn has_signs(part: &str) -> bool {
-    part.contains(['`', '$', '\\'])
-}
-
-/// Not the marks that end something hidden in the same line, as in `||it||` above a block of code.
-fn begins_hidden(body: &str, at: usize) -> bool {
-    // Between two prices there can be real marks: what holds any stays, and counts as a sign.
-    let line = NO_MARKS.replace_all(&body[body[..at].rfind('\n').map_or(0, |end| end + 1)..at], |part: &Captures| {
-        if part[0].contains("||") { part[0].to_owned() } else { String::new() }
-    });
-    has_signs(&line) || line.matches("||").count() % 2 == 0
-}
-
-/// Something between two `||` on one line. With code or a formula in the line, all between its first and its last.
-fn pairs(body: &str) -> Vec<(usize, usize)> {
-    let (mut found, mut line_at) = (Vec::new(), 0);
+    // Where a typed cover ends is the browser's to say, so the rest goes with it.
+    let typed = TYPED_COVER.find(body).map(|tag| (tag.start(), body.len()));
+    let end = body.rfind("||").map_or(0, |at| at + 2);
+    let (mut found, mut at) = (Vec::new(), 0);
     for line in body.split_inclusive('\n') {
-        if has_signs(line) && line.matches("||").count() > 2 {
-            found.extend(line.find("||").zip(line.rfind("||")).map(|(from, to)| (line_at + from, line_at + to + 2)));
+        let next = at + line.len();
+        if let Some(first) = line.find("||") {
+            if goes_on(line, first + 2, &body[next..]) {
+                // At least one character between the marks.
+                if end > at + first + 4 {
+                    found.push((at + first, end));
+                }
+                break;
+            }
+            found.extend(pairs(line).into_iter().map(|(from, to)| (at + from, at + to)));
         }
-        let mut at = 0;
-        while let Some(start) = line[at..].find("||").map(|start| at + start) {
-            // At least one character, which may itself be a `|`.
-            let Some(first) = line[start + 2..].chars().next() else { break };
-            let inside = start + 2 + first.len_utf8();
-            let Some(end) = line[inside..].find("||") else { break };
-            at = inside + end + 2;
-            found.push((line_at + start, line_at + at));
-        }
-        line_at += line.len();
+        at = next;
+    }
+    let Some((cut, rest)) = typed else { return found };
+    found.retain(|(from, _)| *from < cut);
+    match found.last_mut() {
+        Some(before) if before.1 > cut => before.1 = rest,
+        _ => found.push((cut, rest)),
+    }
+    found
+}
+
+/// Code or a formula may be in there, and then a `||` may be no mark. The page's covers also end at the
+/// rarer signs for a new line.
+fn has_signs(part: &str) -> bool {
+    part.trim_end().contains(['`', '$', '\\', '\r', '\u{2028}', '\u{2029}'])
+}
+
+/// Whether something hidden in this line can go on below it. Its first `||` ends at `from`.
+fn goes_on(line: &str, from: usize, below: &str) -> bool {
+    let behind = &line[from..];
+    let blank = |c: char| c.is_whitespace() || c == '>' || c == '\u{feff}';
+    if MORE_LINES.iter().any(|begins| behind.contains(begins)) {
+        return true;
+    }
+    // Marks at its end, and a block of code right under it. In `||it||` those are the marks that end it.
+    line.trim_end_matches(blank).ends_with("||")
+        && (has_signs(behind) || behind.matches("||").count() % 2 == 0)
+        && below.trim_start_matches(blank).starts_with("```")
+}
+
+/// What one line hides. With code or a formula in it, all between its first `||` and its last.
+fn pairs(line: &str) -> Vec<(usize, usize)> {
+    if has_signs(line) {
+        let all = line.find("||").zip(line.rfind("||")).filter(|(from, to)| *to > from + 2);
+        return all.map(|(from, to)| (from, to + 2)).into_iter().collect();
+    }
+    let (mut found, mut at) = (Vec::new(), 0);
+    while let Some(start) = line[at..].find("||").map(|start| at + start) {
+        // At least one character, which may itself be a `|`.
+        let Some(first) = line[start + 2..].chars().next() else { break };
+        let inside = start + 2 + first.len_utf8();
+        let Some(end) = line[inside..].find("||") else { break };
+        at = inside + end + 2;
+        found.push((start, at));
     }
     found
 }
@@ -409,6 +406,15 @@ mod tests {
     }
 
     #[test]
+    fn a_long_text_full_of_marks_takes_no_longer_than_any_other() {
+        let began = std::time::Instant::now();
+        for piece in ["||```", "||\n", "|| \n\n", "||`a`", "`a`", "$5 ||", "\\[", "<b class=", "<b \"", "||```\n"] {
+            hide_spoilers(&format!("{}||", piece.repeat(200_000 / piece.len())));
+        }
+        assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+    }
+
+    #[test]
     fn a_short_text_starts_where_it_changed_and_never_shows_what_is_hidden() {
         assert_eq!(lines("# A\n\n---\nb\nc\nd\ne", 0), ["# A", "b", "c", "d"]);
         assert_eq!(lines("a\nb\nc", 1), ["b", "c"]);
@@ -427,6 +433,9 @@ mod tests {
             "It`s `a || b` that counts, not ||two||", "||one|| `a || b` ||two|| `c || d`", "||````\n```\na || 1\ntwo\n```\n````||",
             "<span class=\"spoiler\">two <span>two</span> two</span> a", "<SPAN class=spoiler>two",
             "<span title=\"a > b < c\" class=\"spoiler\">two</span>", "`a || b` ||```\ntwo\n```||", "||It was $5|| and $6 ||```\ntwo\n```||",
+            "It cost $5 ||$$\ntwo\n$$||", "||\\[\ntwo\n\\]||", "||so \\begin{x}\ntwo\n\\end{x}||", "`a || b` ||\n> ```\ntwo\n```||",
+            "a || b\u{2028}||two||", "a || b\r||two||", "||one||\r\n||two||\r\n", "|||\n```\ntwo\n```||", "<em class=\"spoiler\">two</em>",
+            "<span class=\"spoiler\">two <span>x</span> two", "||one|| <span class=\"spoiler\">two ||two</span> two|| two",
         ] {
             assert!(!hide_spoilers(text).contains("two"), "{text:?} {:?}", hide_spoilers(text));
             assert!(!cover_spoilers(text).contains("two"), "{text:?}");
@@ -438,7 +447,10 @@ mod tests {
         assert_eq!(hide_spoilers("```\na || b\nc || d\n```"), "```\na || b\nc || d\n```");
         assert_eq!(hide_spoilers("||it||\n```\na || b\n```\nlater\n||it||"), "•••\n```\na || b\n```\nlater\n•••");
         assert_eq!(hide_spoilers("Run `make` for ||it||\n```sh\nmake\n```\nlater\n||it||"), "Run `make` for •••\n```sh\nmake\n```\nlater\n•••");
-        assert_eq!(hide_spoilers("||```\nit\n```||\nlater ||it||"), "•••\n\n\nlater •••");
+        assert_eq!(hide_spoilers("||```\nit\n```||\nlater ||it||"), "•••\n\n\n", "up to the last marks");
+        assert_eq!(hide_spoilers("Vec<u8> and no spoiler, a || b"), "Vec<u8> and no spoiler, a || b");
+        assert_eq!(hide_spoilers("||it||, and $$x$$"), "•••, and $$x$$");
+        assert_eq!(hide_spoilers("a ||it|| c\r\n||it||\r\n"), "a ••• c\r\n•••\r\n");
         assert_eq!(lines("||```\ntwo\n```||\nafter", 0), ["after"]);
         assert_eq!(lines("||two||\nafter", 0), ["•••", "after"]);
         let long = format!("{}||the butler||", "a".repeat(295));
