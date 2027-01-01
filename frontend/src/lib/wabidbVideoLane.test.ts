@@ -522,8 +522,8 @@ describe('a weak line in a call', () => {
 		expect(shows()).toEqual(['camera,screen']);
 	});
 
-	test('a piece that the server swapped with the word that its picture ends does not bring it back, and the next picture does', () => {
-		const { comes, hears } = inTheRoom(), there = () => get(wabidbRemoteVideoStreams).has('user-3:camera');
+	test('a piece that the server swapped with the word that its picture ends: the old picture does not come back, and the next one stays', () => {
+		const { lane, comes, hears } = inTheRoom(), there = () => get(wabidbRemoteVideoStreams).has('user-3:camera');
 		comes('3', 'camera', 500);
 		expect(there()).toBe(true);
 		hears('3', { source: 'camera', at: 520 });
@@ -531,6 +531,12 @@ describe('a weak line in a call', () => {
 		expect(there()).toBe(false);
 		comes('3', 'camera', 530);
 		expect(there()).toBe(true);
+		// The other way round: the word is about the picture before this one.
+		hears('3', { source: 'camera', at: 520 });
+		expect(there()).toBe(true);
+		// It was loaded again and says over its new connection that nothing is on. There the clock begins anew.
+		lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: '3', kind: 'video', seq: 0, payload: '', ended: true, source: 'camera', at: 20, senderSocket: 'another' });
+		expect(there()).toBe(false);
 	});
 
 	test('in a call of two a picture that begins while there is no room for any gets its word too', async () => {

@@ -195,8 +195,8 @@ export class WabidbVideoLane {
   private readonly receivers = new Map<string, PictureReceiver>();
   private readonly viewer: PictureViewer;
   private readonly cameAt = new Map<string, number>();
-  /** The connection each picture comes over: a person can have more than one. */
-  private readonly cameOver = new Map<string, string>();
+  /** The connection each picture comes over, because a person can have more than one, and when its last piece was sent, by the clock there. */
+  private readonly cameOver = new Map<string, { from: string; at?: number }>();
   /** When somebody said that a picture ends, for good or for now, by this clock and by theirs. */
   private readonly ended = new Map<string, { now: number; at?: number }>();
   /** Whose screens have a sound. */
@@ -566,7 +566,7 @@ export class WabidbVideoLane {
     this.deaf = env.at === undefined;
     this.got.at = Math.max(this.got.at, env.at ?? 0);
     if (this.overtaken(key, now, env)) return;
-    this.cameOver.set(key, from);
+    this.cameOver.set(key, { from, at: env.at });
     this.sayWhatCame(now);
     this.line.heard(this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now));
     // While this one is left out it is only what was still under way.
@@ -602,7 +602,9 @@ export class WabidbVideoLane {
   private hear(env: WabidbMediaEnvelope, from: string, now: number): void {
     if (env.source) {
       if (env.goesOn) return;
-      const key = videoStreamKey(env.userId, env.source);
+      const key = videoStreamKey(env.userId, env.source), last = this.cameOver.get(key);
+      // The server may swap the two: then this word is about the picture before the one that is here.
+      if (last?.from === from && last.at !== undefined && env.at !== undefined && last.at > env.at) return;
       this.ended.set(key, { now, at: env.at });
       // Without this the last picture would stay on screen.
       if (!env.why) { this.forgetPicture(key); return; }
@@ -757,7 +759,7 @@ export class WabidbVideoLane {
   /** Somebody is gone, or only one connection of theirs: then the pictures that come over another one stay. */
   stopRemoteUser(rawUserId: string, connection?: string): void {
     for (const key of this.pictures()) {
-      if (key.startsWith(`${stableUserPrefix(rawUserId)}:`) && (!connection || (this.cameOver.get(key) ?? connection) === connection)) this.forgetPicture(key);
+      if (key.startsWith(`${stableUserPrefix(rawUserId)}:`) && (!connection || (this.cameOver.get(key)?.from ?? connection) === connection)) this.forgetPicture(key);
     }
   }
 
