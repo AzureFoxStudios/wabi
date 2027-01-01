@@ -2,6 +2,8 @@
 kind: new
 area: Rooms
 headline: Make a meeting
+picture: meetings.webp
+picture-text: A meeting between the messages, with its day and time, who is coming and until when it stays
 ---
 Just want to talk? Paperclip › Hop in now, and you're in the voice room.
 

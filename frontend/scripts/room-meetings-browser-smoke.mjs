@@ -24,6 +24,8 @@ try {
 	};
 	const room = await make('night-market', 'text'), lounge = await make('Lounge', 'voice');
 	for (const person of [theo, ana]) await api(`/channels/${room}/join`, { token: person.token, body: {} });
+	// Or the welcome page opens in front of the room after a reload.
+	for (const person of [mina, theo, ana]) assert.equal((await api('/server-center/reception/complete', { token: person.token, body: {} })).status, 200);
 
 	const errors = [];
 	const open = async (context, person) => {
