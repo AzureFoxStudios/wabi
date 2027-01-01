@@ -587,8 +587,10 @@ successful decode calls or queued messages.
 All calls of a page share one audio graph that lives as long as the page, and a
 player there runs until it is told to end: `stop()` tells every one of them, or
 each voice ever heard would go on taking processor time. Each time somebody's
-voice begins over a new connection, the decoders and players of their earlier
-ones go, if nothing has come over those for a minute (`endOldVoices`).
+voice begins over a new connection, the players of their earlier ones end, if
+nothing has come over those for a minute (`endOldVoices`). Their decoders stay, the
+newest three: one takes only some memory, and without it a voice that goes on after
+all could not be read any more. Its player comes again by itself.
 
 After 500 ms of microphone PCM has rendered for a participant, that participant's
 redundant P2P **receive track** is suppressed. Screen audio and another peer's
