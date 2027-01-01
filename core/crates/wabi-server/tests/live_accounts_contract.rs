@@ -130,8 +130,9 @@ async fn a_websocket_takes_little_before_somebody_signs_in() {
     let mut nobody = stranger(at).await;
     // It may end while this is still on its way, and long before the time to sign in is over.
     let _ = nobody.send(part(begin, Data::Text, false)).await;
-    let over = tokio::time::timeout(Duration::from_secs(10), until(&mut nobody, "never")).await;
-    assert!(over.expect("it is still open").is_none());
+    // Nothing more is said: an answer to a ping inside an unfinished message would end it as well.
+    let over = async { while let Some(Ok(_)) = nobody.next().await {} };
+    tokio::time::timeout(Duration::from_secs(10), over).await.expect("it is still open");
 
     let mut anna = signed_in(&s, at, s.anna).await;
     anna.send(part(begin, Data::Text, false)).await.unwrap();

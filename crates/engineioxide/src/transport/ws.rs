@@ -599,8 +599,12 @@ mod tests {
             socket(&engine).emit(said.to_owned()).unwrap();
         }
         let mut pieces = vec![];
-        for _ in 0..4 {
-            pieces.push(frame(&mut client).await);
+        while pieces.len() < 4 {
+            let piece = frame(&mut client).await;
+            // The ping of the heartbeat.
+            if piece.1 != b"2" {
+                pieces.push(piece);
+            }
         }
         let heads: Vec<_> = pieces.iter().map(|(kind, bytes)| (*kind, bytes.len())).collect();
         let rest = 1 + text.len() - 2 * FRAME_BYTES;
