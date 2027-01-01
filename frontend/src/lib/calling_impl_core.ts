@@ -21,7 +21,7 @@ import { brandName } from './branding';
 import { showToast } from './toast';
 import { forgetTroubles, tellTrouble } from './pictureTrouble';
 import type { PictureKind } from './pictureBrake';
-import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbForget, wabidbSayGone, serverWay } from './callingWabidb';
+import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSayWhatIsOff, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbForget, wabidbSayGone, serverWay } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
@@ -45,7 +45,7 @@ export {
 	screenShareTargetsCurrent,
 	rejectScreenShare
 } from './callingScreenShare';
-import { initScreenShareDeps, cancelChannelScreenShare, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
+import { initScreenShareDeps, cancelChannelScreenShare, screenShareLostItsWay, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
 import {
 	acceptAnswer, acceptOffer, carriesCamera, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, saidAll, setPeerCamera, watchClosing, whileOpen, word,
 	PeerQueue, type CallDescription
@@ -423,7 +423,7 @@ function resumeDirectRelay(socket: Socket): void {
 function endLostDirectCall(peerId: string, reason: string): void {
 	if (!directCallCurrent(peerId) || directWayOpen(peerId)) return;
 	const socket = relayWait?.socket ?? directRouteContext?.socket ?? getSocket();
-	if (socket) sayCallIsOver(socket, 'call-end', { participants: [peerId] });
+	if (socket) sayItIsOver(socket, 'call-end', { participants: [peerId] });
 	handleDirectCallFailure(peerId, 'error', get(_)(reason));
 }
 
@@ -470,6 +470,7 @@ async function joinDirectRelay(peerId: string, socket: Socket): Promise<void> {
 		stopRelayWait();
 		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
 		await resumeRelayCamera(peerId, current);
+		wabidbSayWhatIsOff(peerId); // in a group the server says who was gone, here nobody does
 	} catch (error) {
 		if (!current()) return interrupted();
 		const wait = relayWait;
@@ -734,7 +735,8 @@ initScreenShareDeps({
 	captureScope: captureCallMediaScope,
 	receiveScope: captureIncomingMediaScope,
 	directAllowed: directConnectionsAllowed,
-	syncSpatialAudioGraph: () => syncSpatialAudioGraph()
+	syncSpatialAudioGraph: () => syncSpatialAudioGraph(),
+	sayItIsOver
 });
 
 export function captureCallMediaScope(): CallMediaScope | null {
@@ -858,11 +860,11 @@ function liveSocket(socket: Socket): Socket {
 	return now?.connected && serverOf(now) === serverOf(socket) ? now : socket;
 }
 
-/** That a direct call is over, said while nothing was connected. The next connection to that server says it. */
+/** That a direct call is over, or the screen shown in it, said while nothing was connected. The next connection to that server says it. */
 let endsUnsaid: { event: string; data: object; server: string | undefined; at: number }[] = [];
 const END_UNSAID_MS = 60_000;
 
-function sayCallIsOver(socket: Socket, event: 'call-cancel' | 'call-end', data: object): void {
+function sayItIsOver(socket: Socket, event: 'call-cancel' | 'call-end' | 'stop-screen-share', data: object): void {
 	const out = liveSocket(socket);
 	if (out.connected) out.emit(event, data);
 	else endsUnsaid.push({ event, data, server: serverOf(socket), at: Date.now() });
@@ -924,8 +926,14 @@ function createPeerConnection(
 	if (type === 'call') showWay(targetId); // the new one does not stand yet
 	// Drain ICE candidates that arrived before this PC existed (trickle race).
 	flushOrphanIceCandidates(peerConnections, key);
-	connectionState.set('signaling');
+	/** How the call does. A shared screen has a connection of its own beside it, which says nothing about the call. */
+	const callIs = (now: ConnectionLifecycleState) => {
+		if (type !== 'call') return;
+		connectionState.set(now);
+		callConnectionDiagnostics.update((current) => ({ ...current, connectionState: now }));
+	};
 	if (type === 'call') {
+		connectionState.set('signaling');
 		startCallDiagnosticsPolling(() => [...peerConnections.values()].filter((state) => state.type === 'call'), {
 			screenOf: ({ targetId, channelId }) => {
 				const share = peerConnections.get(getConnectionKey(targetId, 'screen-out'));
@@ -957,8 +965,7 @@ function createPeerConnection(
 				state.lifecycleState = 'connected';
 				clearTimeout(state.recoveryTimer);
 				state.recoveryTimer = undefined;
-				connectionState.set('connected');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'connected' }));
+				callIs('connected');
 				if (state.type === 'call' && state.channelId && !transportSwitchInFlight && callSessionManager.get(state.channelId)?.transport !== 'wabidb') {
 					callSessionManager.markConnected(state.channelId, 'p2p');
 				}
@@ -973,17 +980,15 @@ function createPeerConnection(
 				break;
 			case 'disconnected':
 				state.lifecycleState = 'disconnected';
-				connectionState.set('disconnected');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'disconnected' }));
+				callIs('disconnected');
 				if (state.type === 'call' && !state.channelId) directRoutes.directDisconnected(state.targetId);
 				recoverConnection(key, state, socket);
 				break;
 			case 'failed':
 				state.lifecycleState = 'failed';
-				connectionState.set('failed');
-				callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'failed' }));
+				callIs('failed');
 				if (state.type === 'call' && !state.channelId) directRoutes.directFailed(state.targetId);
-				recoverConnection(key, state, socket);
+				if (state.type === 'call') recoverConnection(key, state, socket); else giveUpScreen(key, state);
 				break;
 			case 'closed':
 				cleanupPeerConnection(key);
@@ -998,8 +1003,7 @@ function createPeerConnection(
 
 		if (pc.iceConnectionState === 'checking') {
 			state.lifecycleState = 'connecting';
-			connectionState.set('connecting');
-			callConnectionDiagnostics.update((current) => ({ ...current, connectionState: 'connecting' }));
+			callIs('connecting');
 		}
 	};
 
@@ -1247,6 +1251,15 @@ function repeatDirectWords(socket: Socket): void {
 			else await tellWhatWaited(key, state, socket);
 		}).catch(error => console.warn('[WebRTC] Could not repeat the offer:', error));
 	}
+}
+
+/**
+ * Nobody looks for another way for a shared screen, and one that has failed does not come back. Without this its last picture
+ * would stay for the rest of the call, and the person who shares it would not know.
+ */
+function giveUpScreen(key: string, state: PeerConnectionState): void {
+	if (state.type === 'screen-share-inbound') cleanupPeerConnection(key);
+	else if (!state.channelId) screenShareLostItsWay(); // in a group the others may still see it
 }
 
 /** The network changed under a running call: look for another way to the same person. */
@@ -2608,7 +2621,7 @@ export async function startCall(
 		outgoingRingDeadline.arm(requestId, () => {
 			const pending = get(outgoingCall);
 			if (pending?.requestId !== requestId) return;
-			sayCallIsOver(socket, 'call-cancel', { targetUserId });
+			sayItIsOver(socket, 'call-cancel', { targetUserId });
 			teardownCallSessionOnly();
 			callOfflineNotice.set(pending.status === 'ringing'
 				? noAnswerNotice(pending.username)
@@ -3118,7 +3131,7 @@ export function cancelOutgoingCall(socket: Socket) {
 		if (pending.scope === 'group' && pending.channelId) {
 			socket.emit('call-cancel', { channelId: pending.channelId });
 		} else if (pending.targetUserId) {
-			sayCallIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
+			sayItIsOver(socket, 'call-cancel', { targetUserId: pending.targetUserId });
 		}
 	}
 	endCall(socket);
@@ -3405,7 +3418,7 @@ export function endCall(socket: Socket) {
 	// This avoids broadcasting a fake "call ended" event when an outgoing
 	// call never connected or was rejected before peer negotiation started.
 	if ((endingMode === 'channel' || participantIds.size > 0) && endingMode !== 'group') {
-		sayCallIsOver(socket, 'call-end', {
+		sayItIsOver(socket, 'call-end', {
 			participants: Array.from(participantIds)
 		});
 	}

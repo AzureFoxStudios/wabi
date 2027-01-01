@@ -255,6 +255,11 @@ export class WabidbVideoLane {
     }, NEWCOMER_MS);
   }
 
+  /** In the middle of a call this lane took the place of one that could not say any more that it ends. Without this the others would keep the last picture of whatever did not come along. */
+  sayWhatIsOff(): void {
+    for (const source of ['camera', 'screen'] as const) if (!this.senders.has(source)) this.say({ source });
+  }
+
   /** A word about a picture says when it was, because the server may swap it with a piece of that picture. */
   private say(words: Partial<WabidbMediaEnvelope>): void {
     if (this.canSend()) this.socket.emit('wabidb-media', {

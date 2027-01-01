@@ -313,13 +313,25 @@ place; it is not built anew when a camera goes on or off. The rules are in
 - After 1.5 seconds without a path the placing side makes an offer with an ICE
   restart, the other side asks for one a second later. A plan with a server
   fallback still moves to the relay after five seconds.
-- Each direction of a screen share has its own connection.
+- Each direction of a screen share has its own connection. Nobody looks for another
+  way for it, and one that has `failed` (measured: about 17 seconds without a path)
+  does not come back, while the call itself goes on over the relay. So both sides
+  give it up at `failed`: the watcher takes the picture away, the sharer's app stops
+  the share and offers "Share again". In a group only the watcher does, because the
+  others may still see it. Shorter gaps heal by themselves. Only the connection of
+  the call itself sets `connectionState`, never the one of a screen.
+- A share ends with the Socket.IO connection it began on. In a group or voice room
+  the others hear from the Authority that this person was gone. In a direct call
+  nobody tells them, so the sharer's app says `stop-screen-share` over its next
+  connection (`sayItIsOver`, kept for a minute).
 - Known limit: offers are addressed to an account, not a device. In a group call
   set to direct-only, two devices of one account cannot both take part.
 
 On the relay a camera or screen that stops sends one `wabidb-media` envelope
 with `ended: true` and no payload. Older receivers pass it over and keep the
-last picture.
+last picture. A direct call whose way through the relay is built anew sends one for
+the camera and the screen that did not come along (`sayWhatIsOff`): the old way could
+not say any more that they ended.
 
 When one device answers or declines, the Authority sends `call-cancelled` to
 the account's other devices only. A group call refused as `busy` does not.

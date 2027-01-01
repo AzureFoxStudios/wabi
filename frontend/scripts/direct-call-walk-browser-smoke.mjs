@@ -71,7 +71,11 @@ try {
 		const picked = await ann.device('videoinput');
 		await ann.camera(); await ann.camera();
 		await bob.sees(ann, { camera: 'moving', sound: true }, 'with another camera');
-		const sent = await ann.page.evaluate(() => window.__peers.flatMap((pc) => pc.getSenders()).filter(({ track }) => track?.kind === 'video' && track.readyState === 'live').map(({ track }) => track.getSettings().deviceId));
+		const sent = await ann.page.evaluate(async () => {
+			let throughServer; (await import('/src/lib/callingVideoState.ts')).selectedLocalVideo.subscribe((streams) => { throughServer = streams.get('camera')?.getVideoTracks() ?? []; })();
+			const tracks = [...window.__peers.flatMap((pc) => pc.getSenders()).map(({ track }) => track), ...throughServer];
+			return tracks.filter((track) => track?.kind === 'video' && track.readyState === 'live').map((track) => track.getSettings().deviceId);
+		});
 		assert.deepEqual(sent, [picked], 'the camera that was picked');
 	});
 	await step('hanging up, each side', async () => {
@@ -111,7 +115,8 @@ try {
 		await ann.sees(bob, { sound: true }, 'after bob answered'); await bob.sees(ann, { sound: true }, 'after bob answered');
 		await ann.hangUp(); await lab.ended(ann, bob);
 	});
-	await step('hanging up in the middle of an agreement: the next call connects', async () => {
+	// Through the server there is no such agreement.
+	if (mode !== 'wabidb') await step('hanging up in the middle of an agreement: the next call connects', async () => {
 		// The browser never finishes a step on a connection that is closed under it.
 		for (const [one, other, during] of [[ann, bob, 'setLocalDescription'], [bob, ann, 'setRemoteDescription']]) {
 			await one.page.evaluate(async (during) => {
@@ -197,7 +202,7 @@ try {
 		await bob.sees(ann, { screen: true, sound: true }, 'at first');
 		assert.equal(await again.count(), 0, 'offered while the screen is shown');
 		await reconnects(ann);
-		await bob.sees(ann, { screen: false, sound: true }, 'after the connection broke');
+		await bob.sees(ann, { screen: false, screenShown: false, sound: true }, 'after the connection broke: not its last picture either');
 		await again.click();
 		await bob.sees(ann, { screen: true, sound: true }, 'after "Share again"');
 		await again.waitFor({ state: 'detached' });

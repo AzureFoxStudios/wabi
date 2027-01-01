@@ -261,6 +261,9 @@ export function wabidbSendsVideo(source: 'camera' | 'screen', channelId: string)
 	return Boolean(session) && (videoOwners.get(source)?.session === session || videoStarts.get(source)?.session === session);
 }
 
+/** The way of this call through the server was built anew: the others hear which pictures did not come along. */
+export function wabidbSayWhatIsOff(channelId: string): void { videoSessions.get(channelId)?.lane.sayWhatIsOff(); }
+
 /** Somebody joined: they need a full picture before they can show anything. */
 export function wabidbSomebodyCame(channelId?: string): void {
 	for (const session of videoSessions.values()) if (!channelId || session.channelId === channelId) session.lane.somebodyCame();

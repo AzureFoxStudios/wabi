@@ -67,6 +67,8 @@ export type ScreenShareDeps = {
 		stream: MediaStream
 	) => Promise<void>;
 	syncSpatialAudioGraph: () => void;
+	/** Says it over this connection, or over the next one to the same server. */
+	sayItIsOver: (socket: Socket, event: 'stop-screen-share', data: object) => void;
 };
 
 let deps: ScreenShareDeps | null = null;
@@ -116,9 +118,16 @@ export const brokenShare = derived([brokenIn, callSessions, connected], ([$broke
 	if (!session) return null;
 	return $connected && session.lifecycle === 'connected' && session.focus === 'focused' ? 'again' : 'broken';
 });
-const shareBroke = (owner: ShareOwner) => { const id = sessionOf(owner); if (get(isInCall) && get(callSessions).has(id)) brokenIn.set(id); };
 /** The connection this share began on is gone, and the share with it. */
 const lineBroke = (owner: ShareOwner) => !owner.socket.connected || owner.socket.id !== owner.socketId;
+const stopped = (owner: ShareOwner) => ({ ...wireScope(owner.scope), requestId: owner.id, targetUserId: owner.scope.peerUserId });
+/** The call goes on without the screen. Nobody but this app tells the other side of a private call, where its last picture would stay. */
+function shareBroke(owner: ShareOwner): void {
+	const id = sessionOf(owner);
+	if (!get(isInCall) || !get(callSessions).has(id)) return;
+	brokenIn.set(id);
+	if (lineBroke(owner)) requireDeps().sayItIsOver(owner.socket, 'stop-screen-share', stopped(owner));
+}
 const ownerCurrent = (owner: ShareOwner) => shareOwner === owner && owner.scope.current() && !lineBroke(owner);
 /** While its line is down, a group call is not `current`, but the person is still in it. */
 const stillInCall = (owner: ShareOwner) => owner.scope.current() || (!!owner.scope.channelId && get(activeGroupCall)?.id === owner.scope.channelId);
@@ -268,9 +277,7 @@ function stopOwnedShare(owner: ShareOwner, notify: boolean, lineGone = false): v
 		if (state.type === 'screen-share-outbound' && state.mediaRequestId === owner.id) cleanupPeerConnection(key);
 	}
 	// Also with another call on top by now: the room still shows this screen.
-	if (notify && !lineBroke(owner)) owner.socket.emit('stop-screen-share', {
-		...wireScope(owner.scope), requestId: owner.id, targetUserId: owner.scope.peerUserId
-	});
+	if (notify && !lineBroke(owner)) owner.socket.emit('stop-screen-share', stopped(owner));
 	// The calls hear that a connection goes before it is gone, and a sign-out goes the same way: a moment later it is clear which it was.
 	else if (lineGone && shown) queueMicrotask(() => { if (lineBroke(owner)) shareBroke(owner); });
 	syncSpatialAudioGraph();
@@ -283,6 +290,14 @@ export function stopScreenShare(_socket: Socket | null): void {
 /** The call this screen was shown in is over: the next call with the same person starts without it. */
 export function stopEndedScreenShare(): void {
 	if (shareOwner && !shareOwner.scope.current()) stopOwnedShare(shareOwner, false);
+}
+
+/** The way the shared screen took to the other person is gone for good, and the call goes on. */
+export function screenShareLostItsWay(): void {
+	const owner = shareOwner;
+	if (!owner) return;
+	stopOwnedShare(owner, true);
+	shareBroke(owner);
 }
 
 export function cancelChannelScreenShare(channelId: string): void {

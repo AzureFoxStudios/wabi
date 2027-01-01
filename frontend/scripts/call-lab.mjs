@@ -392,7 +392,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 					microphone: (read(c.localStream)?.getTracks() ?? []).filter((track) => track.readyState === 'live').length,
 					others: read(c.activeCalls).map((call) => call.userId), shares: read(c.screenShares).map((share) => share.userId) };
 			}),
-			/** What this person gets from another one now: is a camera picture shown, does it move, is there sound. */
+			/** What this person gets from another one now: is a camera picture shown, does it move, is there sound. `screen`: it moves;
+			 *  `screenShown`: it is there, moving or not. */
 			gets: (other) => page.evaluate(async ({ id, audible }) => {
 				const read = (store) => { let value; store.subscribe((next) => { value = next; })(); return value; };
 				const c = await import('/src/lib/calling.ts'), { selectedRemoteVideo } = await import('/src/lib/callingVideoState.ts');
@@ -421,8 +422,10 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				const [camera, screen] = await Promise.all([look(direct ?? relayed('camera')), look(share?.stream ?? relayed('screen')), new Promise((resolve) => setTimeout(resolve, 1300))]);
 				const after = await sound();
 				stopListening();
+				// A screen may still come straight while the call itself goes through the server: what sounds there is not the voice.
+				const throughServer = read(c.callTransportState).activeTransport === 'wabidb' || window.__peers.every((pc) => pc.connectionState !== 'connected');
 				// 'still': the app shows a camera picture that does not move.
-				return { camera: camera > 3 ? 'moving' : direct || relayed('camera') ? 'still' : 'none', screen: screen > 0, sound: after - before > audible || (window.__peers.every((pc) => pc.connectionState !== 'connected') && heard) };
+				return { camera: camera > 3 ? 'moving' : direct || relayed('camera') ? 'still' : 'none', screen: screen > 0, screenShown: Boolean(share || relayed('screen')), sound: throughServer ? heard : after - before > audible };
 			}, { id: other.stable, audible: AUDIBLE }),
 			sees: (other, wanted, why = '', timeout = 20_000) => until(`${name} gets ${JSON.stringify(wanted)} from ${other.name}${why && `, ${why}`}`, async () => {
 				const got = await me.gets(other);
