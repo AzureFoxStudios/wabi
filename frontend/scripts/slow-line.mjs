@@ -54,7 +54,7 @@ export async function slowLine(target, first = {}) {
 	const line = { up: 0, down: 0, delay: 0, dead: false, loss: 0, queue: 2000, ...first };
 	const { hostname, port } = new URL(target);
 	const ways = { up: way(line, 'up'), down: way(line, 'down') };
-	const sockets = new Set();
+	const sockets = new Set(), open = new Set(), left = new WeakSet();
 	const pass = (from, to, through) => {
 		let held = 0;
 		from.on('data', (data) => {
@@ -68,11 +68,13 @@ export async function slowLine(target, first = {}) {
 			}
 			if (held >= WAITING) from.pause();
 		});
-		from.on('close', () => through.put(0, () => to.destroy()));
+		from.on('close', () => { if (!left.has(from)) through.put(0, () => to.destroy()); });
 		from.on('error', () => {});
 	};
 	const between = net.createServer({ allowHalfOpen: false }, (person) => {
 		const server = net.connect(Number(port), hostname);
+		open.add(person);
+		person.once('close', () => open.delete(person));
 		for (const socket of [person, server]) {
 			socket.setNoDelay(true);
 			sockets.add(socket);
@@ -105,6 +107,8 @@ export async function slowLine(target, first = {}) {
 	return {
 		origin: `http://127.0.0.1:${between.address().port}`,
 		change(next) { Object.assign(line, next); ways.up.send(); ways.down.send(); },
+		/** This person is in another network all at once: their page loses every connection, and the server hears nothing of it. */
+		elsewhere() { for (const person of open) { left.add(person); person.destroy(); } },
 		/** The address in an ICE candidate, exchanged for its door. Only UDP on this machine goes through: '' for any other. */
 		async candidate(whose, text) {
 			const words = text.split(' ');

@@ -195,6 +195,8 @@ export class WabidbVideoLane {
   private readonly receivers = new Map<string, PictureReceiver>();
   private readonly viewer: PictureViewer;
   private readonly cameAt = new Map<string, number>();
+  /** The connection each picture comes over: a person can have more than one. */
+  private readonly cameOver = new Map<string, string>();
   /** When somebody said that a picture ends, for good or for now, by this clock and by theirs. */
   private readonly ended = new Map<string, { now: number; at?: number }>();
   /** Whose screens have a sound. */
@@ -555,15 +557,16 @@ export class WabidbVideoLane {
     if (isSelf) return;
     this.diag.receiver.envelopesReceived++;
     this.line.heard();
-    const now = performance.now();
+    const now = performance.now(), from = String(raw.senderSocket ?? env.userId);
     if (env.ended) {
-      this.hear(env, String(raw.senderSocket ?? env.userId), now);
+      this.hear(env, from, now);
       return;
     }
     const key = videoStreamKey(env.userId, env.source);
     this.deaf = env.at === undefined;
     this.got.at = Math.max(this.got.at, env.at ?? 0);
     if (this.overtaken(key, now, env)) return;
+    this.cameOver.set(key, from);
     this.sayWhatCame(now);
     this.line.heard(this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now));
     // While this one is left out it is only what was still under way.
@@ -751,10 +754,11 @@ export class WabidbVideoLane {
     this.goOn();
   }
 
-  /** Stop decoding/exposing one remote feed (`stableUserId` + optional source). */
-  stopRemoteUser(rawUserId: string, source?: WabidbVideoSource): void {
-    const keys = source ? [videoStreamKey(rawUserId, source)] : this.pictures().filter(key => key.startsWith(`${stableUserPrefix(rawUserId)}:`));
-    for (const key of keys) this.forgetPicture(key);
+  /** Somebody is gone, or only one connection of theirs: then the pictures that come over another one stay. */
+  stopRemoteUser(rawUserId: string, connection?: string): void {
+    for (const key of this.pictures()) {
+      if (key.startsWith(`${stableUserPrefix(rawUserId)}:`) && (!connection || (this.cameOver.get(key) ?? connection) === connection)) this.forgetPicture(key);
+    }
   }
 
   /** Every picture of somebody else that anything is known about. */
@@ -765,6 +769,7 @@ export class WabidbVideoLane {
   private forgetPicture(key: string): void {
     this.rest(key);
     this.sounds.delete(key);
+    this.cameOver.delete(key);
     this.receivers.get(key)?.close();
     this.receivers.delete(key);
     setWabidbRemoteVideoStream(key, null, this, this.viewSessionId);

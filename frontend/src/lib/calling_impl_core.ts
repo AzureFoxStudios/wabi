@@ -2309,7 +2309,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		if (deafened) error = new Error(deafened);
 		const told = error instanceof VoiceTimeoutError ? error.message : deafened;
 		const selfDbId = callAccountId();
-		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`);
+		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`, socketId);
 		// A failed setup still owns peers and possibly screen/capture work.
 		// Reuse scoped leave rather than maintaining a second partial teardown.
 		await leaveVoiceChannel(socket, channelId, {
@@ -3230,7 +3230,9 @@ export function handleVoiceParticipantJoined(userId: string, username: string, c
 	}
 }
 
-export function handleVoiceParticipantLeft(userId: string, channelId?: string): void {
+/** `connection`: only this one of theirs is gone. They are still there with another one, and nobody is told anything. */
+export function handleVoiceParticipantLeft(userId: string, channelId?: string, connection?: string): void {
+	if (connection) return wabidbStopRemoteVideo(userId, channelId, connection);
 	const connectedToChannel = !channelId || get(listeningVoiceChannels).includes(channelId);
 	if (connectedToChannel) {
 		playCallActionSound('leave', sessionSoundOptionsFor(channelId));

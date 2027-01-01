@@ -23,6 +23,7 @@ import { requestServerRoleChange } from './serverRoleCommands';
 import { activeServerUrl } from './serverUrl';
 import { getAuthToken } from './authSession';
 import { users, serverMembers, currentUser } from './presenceIdentity';
+import { peopleIn, withNews, withoutConnection } from './voiceRoster';
 export { users, serverMembers, currentUser } from './presenceIdentity';
 
 // ============================================================================
@@ -41,6 +42,9 @@ export interface VoiceChannelParticipant {
 	screenShareEnabled?: boolean;
 	connectionState?: string;
 	profilePicture?: string;
+	isListeningOnly?: boolean;
+	/** Only when they are there with more than one connection: each of them, the newest last. */
+	connections?: VoiceChannelParticipant[];
 }
 
 export interface RoleDefinition {
@@ -427,11 +431,14 @@ export function _setActiveVoiceChannel(channel: string | { id: string; name?: st
 	activeVoiceChannel.set(typeof channel === 'string' ? channel : channel?.id ?? null);
 }
 
-export function _setVoiceChannelMembers(channelId: string, members: VoiceChannelParticipant[]): void {
-	voiceChannelMembers.update((channels) => ({
-		...channels,
-		[channelId]: members
-	}));
+const changeVoiceRoom = (channelId: string, change: (people: VoiceChannelParticipant[]) => VoiceChannelParticipant[]): void =>
+	voiceChannelMembers.update((rooms) => ({ ...rooms, [channelId]: change(rooms[channelId] ?? []) }));
+
+/** Returns the people in it: the server lists connections, and a person can have more than one. */
+export function _setVoiceChannelMembers(channelId: string, members: VoiceChannelParticipant[]): VoiceChannelParticipant[] {
+	const people = peopleIn(members);
+	changeVoiceRoom(channelId, () => people);
+	return people;
 }
 
 export function _setRoleDefinitions(roles: Array<Partial<RoleDefinition> & { roleName?: string; displayName?: string; name?: string; priority?: number }>): void {
@@ -450,41 +457,13 @@ export function _setRoleDefinitions(roles: Array<Partial<RoleDefinition> & { rol
 }
 
 export function _updateVoiceChannelMember(channelId: string, userId: string, updates: Partial<VoiceChannelParticipant>): void {
-	voiceChannelMembers.update((channels) => {
-		const members = channels[channelId] || [];
-		const existing = members.find((m) => m.userId === userId);
-		if (existing) {
-			return {
-				...channels,
-				[channelId]: members.map((m) =>
-					m.userId === userId ? { ...m, ...updates } : m
-				),
-			};
-		}
-		const newMember: VoiceChannelParticipant = {
-			userId,
-			username: userId,
-			isSpeaking: false,
-			isMuted: false,
-			isDeafened: false,
-			profilePicture: existing?.profilePicture ?? updates.profilePicture,
-			...updates,
-		};
-		return {
-			...channels,
-			[channelId]: [...members, newMember],
-		};
-	});
+	changeVoiceRoom(channelId, (people) => withNews(people, userId, updates));
 }
 
-export function _removeVoiceChannelMember(channelId: string, userId: string): void {
-	voiceChannelMembers.update((channels) => {
-		const members = channels[channelId] || [];
-		return {
-			...channels,
-			[channelId]: members.filter((m) => m.userId !== userId)
-		};
-	});
+/** Takes one connection of somebody out, or all of them when `socketId` is missing. Returns whether they are gone. */
+export function _removeVoiceChannelMember(channelId: string, userId: string, socketId?: string): boolean {
+	changeVoiceRoom(channelId, (people) => withoutConnection(people, userId, socketId));
+	return !get(voiceChannelMembers)[channelId].some((one) => one.userId === userId);
 }
 
 // ============================================================================

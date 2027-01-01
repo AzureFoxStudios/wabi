@@ -273,9 +273,10 @@ export function wabidbSomebodyCame(channelId?: string): void {
 	for (const session of videoSessions.values()) if (!channelId || session.channelId === channelId) session.lane.somebodyCame();
 }
 
-export function wabidbStopRemoteVideo(userId: string, channelId?: string): void {
+/** `connection`: only what came over this one of theirs. */
+export function wabidbStopRemoteVideo(userId: string, channelId?: string, connection?: string): void {
 	for (const session of videoSessions.values()) {
-		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId);
+		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId, connection);
 	}
 }
 

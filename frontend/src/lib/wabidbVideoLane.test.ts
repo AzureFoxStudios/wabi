@@ -311,6 +311,24 @@ describe('wabidb video lane receiver display path', () => {
 		sender.stopAll(); lane.stopAll();
 	});
 
+	test('a connection of somebody who is still there with another one takes only its own pictures along', () => {
+		const lane = makeLane(), shown = () => [...get(wabidbRemoteVideoSessions).get('channel:c1')?.keys() ?? []].sort();
+		const over = (senderSocket: string, source: 'camera' | 'screen', seq = 0) => lane.handleRemoteEnvelope({ ...screenEnvelopeFrom('6', seq, new Uint8Array([1, 2]))[0], source, senderSocket });
+		over('old', 'camera'); over('old', 'screen');
+		over('new', 'camera', 1); // the camera came back after their network changed, the screen did not
+		lane.stopRemoteUser('user-6', 'old');
+		expect(shown()).toEqual(['user-6:camera']);
+		// Of a picture that their line had no room for only a word has come.
+		const word = () => get(wabidbPictureTrouble).get('channel:c1')?.get('user-6:screen');
+		lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: '6', kind: 'video', source: 'screen', seq: 0, payload: '', ended: true, why: 'line', senderSocket: 'old' });
+		expect(word()).toBe('off');
+		lane.stopRemoteUser('user-6', 'old');
+		expect([word(), shown()]).toEqual([undefined, ['user-6:camera']]);
+		lane.stopRemoteUser('user-6');
+		expect(shown()).toEqual([]);
+		lane.stopAll();
+	});
+
 	test('a picture that a weak line took away keeps its place with a word, until it is switched off', async () => {
 		const lane = makeLane(), key = 'user-6:screen';
 		const say = (words: object) => lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: '6', kind: 'video', source: 'screen', seq: 0, payload: '', ended: true, ...words, senderSocket: 'sock-other' });

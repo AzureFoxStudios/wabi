@@ -10,7 +10,7 @@ const lab = await startCallLab(chromium, { mode: 'auto', talk: true });
 const { step, person, ringing, decline, reconnects, end } = callWalk(lab, 'auto');
 
 try {
-	const ann = await person('people_ann'), bob = await person('people_bob', { direct: false }), cat = await person('people_cat');
+	const ann = await person('people_ann'), bob = await person('people_bob', { direct: false }), cat = await person('people_cat'), dan = await person('people_dan', { line: {} });
 	/** `others` and nobody else stand on the screen next to this person themselves. */
 	const shows = (one, others, why, more = () => true) => until(`${one.name} sees ${others.map((other) => other.name).join(' and ') || 'nobody else'} on the call screen, ${why}`, async () => {
 		const screen = await one.screen(), people = screen.people.filter((shown) => shown.name !== 'You' && shown.name !== one.name);
@@ -83,8 +83,9 @@ try {
 		for (const [one, other] of [[ann, cat], [cat, ann]]) await shows(one, [other], 'after bob left');
 		await cat.hangUp(); await ann.hangUp(); await lab.ended(ann, bob, cat);
 	}, { fresh: false });
+	let room;
 	await step('a voice room: who speaks is marked', async () => {
-		const room = await lab.room(ann, bob);
+		room = await lab.room(ann, bob, cat, dan);
 		await ann.enter(room); await bob.enter(room);
 		for (const [one, other] of [[ann, bob], [bob, ann]]) await speaks(one, other, 'in the voice room');
 		await until('ann sees the mark on their own name', async () => {
@@ -111,5 +112,33 @@ try {
 			await roomSees(false, `after ${what}`);
 		}
 	}, { fresh: false });
+	// The server notices up to 45 seconds later that the connection from the old network is gone. Until then it lists Dan with both.
+	await step('somebody in the room is in another network all at once: everybody has them once, and the last picture of their screen goes', async () => {
+		await dan.enter(room); await dan.camera(); await dan.call('startScreenShare');
+		for (const one of [ann, bob]) await one.sees(dan, { sound: true, camera: 'moving', screenShown: true }, 'before');
+		const told = [ann, bob, cat].map((one) => [one, one.console.length]);
+		await ann.page.evaluate(async (id) => {
+			const socket = (await import('/src/lib/socketConnection.ts')).getSocket();
+			const hears = (word) => new Promise((resolve) => socket.on(word, ({ userId }) => { if (userId === id) resolve(); }));
+			window.hearsOfDan = { back: hears('voice-channel-user-joined'), left: hears('voice-channel-user-left') };
+		}, dan.stable);
+		dan.line.elsewhere();
+		await ann.page.evaluate(() => window.hearsOfDan.back);
+		await cat.enter(room);
+		const everybodyOnce = async (why) => {
+			for (const one of [ann, bob, cat]) {
+				await one.sees(dan, { sound: true, camera: 'moving', screenShown: false }, why);
+				await until(`${one.name} has everybody on the call screen once, ${why}`, async () => {
+					// Somebody with a picture has a second tile for it.
+					const screen = await one.screen(), names = screen.people.filter((shown) => !('moves' in shown)).map((shown) => shown.name).sort();
+					return names.join() === [ann, bob, cat, dan].map((other) => other.name).sort().join() || screen;
+				});
+			}
+			for (const [one, from] of told) assert.deepEqual(one.console.slice(from).filter((line) => line.startsWith('pageerror')), [], `the page of ${one.name} broke, ${why}`);
+		};
+		await everybodyOnce('with both connections');
+		await ann.page.evaluate(() => window.hearsOfDan.left);
+		await everybodyOnce('after the server gave up the old one');
+	});
 } finally { await lab.stop(); }
 end();

@@ -750,6 +750,16 @@ The list of people the Authority stores for a call is not used here: it keeps
 somebody whose app crashed. A voice room has a list of its own from the server
 (`voiceChannelMembers`).
 
+The Authority lists connections there, not people. Somebody with two devices is in it
+twice, and so is somebody whose network changed, until their old connection is given
+up. The lists on the screen are keyed by person, and Svelte stops drawing when a key
+comes twice. So `voiceRoster.ts` makes people out of connections: everybody is there
+once and goes with their last connection. Of the two words for a leave only
+`voice-channel-user-left` names the connection, so the app goes by that one and passes
+over `voice-channel-left`. A picture belongs to the connection it comes over
+(`cameOver` in `wabidbVideoLane.ts`): it goes with that one, and those over another one
+stay.
+
 Who speaks is heard on this device and said by nobody else. `speakingUsers` holds
 `user-<number>`, also for a voice from the relay, which names people by number. In a
 group one voice can come twice, over the relay and over a direct connection, and only
@@ -766,7 +776,8 @@ the Linux app's own sound engine (`WABI_NATIVE_VOICE=1`) marks people at a quiet
 sound (`AUDIBLE` in `crates/wabi-voice`).
 
 `frontend/scripts/call-people-browser-smoke.mjs` checks this in real browser pages,
-without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.
+without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app, and another
+one changes networks in a voice room.
 
 ## Pictures over the relay, and a weak line (2026-12-30)
 

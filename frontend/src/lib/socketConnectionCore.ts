@@ -1586,8 +1586,7 @@ export class SocketManager {
 
 		on('voice-channel-state', (payload: { channelId?: string; members?: any[] }) => {
 			if (!payload?.channelId) return;
-			const members = Array.isArray(payload.members) ? payload.members : [];
-			_setVoiceChannelMembers(payload.channelId, members);
+			const members: any[] = _setVoiceChannelMembers(payload.channelId, Array.isArray(payload.members) ? payload.members : []);
 			// Phase 2.5: full-roster snapshots also populate the call session
 			// model — without this, session participant lists stay empty until
 			// the next incremental join/leave event.
@@ -2000,17 +1999,13 @@ export class SocketManager {
 			});
 		});
 
-		on('voice-channel-left', (payload: { channelId?: string; userId?: string }) => {
+		// The server also says 'voice-channel-left' right before this one, but not which connection of theirs has left.
+		on('voice-channel-user-left', (payload: { channelId?: string; userId?: string; socketId?: string }) => {
 			if (!payload?.channelId || !payload.userId) return;
-			_removeVoiceChannelMember(payload.channelId, payload.userId);
-		});
-
-		on('voice-channel-user-left', (payload: { channelId?: string; userId?: string }) => {
-			if (!payload?.channelId || !payload.userId) return;
-			_removeVoiceChannelMember(payload.channelId, payload.userId);
+			const gone = _removeVoiceChannelMember(payload.channelId, payload.userId, payload.socketId);
 			// Phase 2: attributed leave sound for channels we are connected to.
 			void import('./calling').then((m) => {
-				m.handleVoiceParticipantLeft(payload.userId, payload.channelId);
+				m.handleVoiceParticipantLeft(payload.userId, payload.channelId, gone ? undefined : payload.socketId);
 			}).catch(() => undefined);
 		});
 
