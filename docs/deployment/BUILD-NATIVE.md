@@ -34,6 +34,8 @@ node scripts/build-desktop-host.mjs
 bunx @tauri-apps/cli@2.11.4 build --ci -- --locked
 ```
 
+On Linux the AppImage needs one more step before the last command, see [Media parts of the AppImage](#media-parts-of-the-appimage).
+
 On macOS, use `node scripts/build-desktop-host.mjs --target universal-apple-darwin` and stage both pinned Tailcat architectures as in the release workflow. The `build-desktop-host` step compiles and stages the Authority bundled in desktop installers. Tauri's `beforeBuildCommand` then builds the frontend with its native configuration. Do not substitute adapter-node output. See [Fresh install](FRESH_INSTALL.md) for the standalone server path.
 
 Unless `CARGO_TARGET_DIR` overrides the destination, bundles are under `src-tauri/target/release/bundle/`; universal macOS bundles use `src-tauri/target/universal-apple-darwin/release/bundle/`.
@@ -121,11 +123,14 @@ The AppImage brings its own WebKitGTK, and that engine only finds the media part
 sudo apt-get install -y $(scripts/linux-appimage-media/parts.sh --packages)
 scripts/linux-appimage-media/parts.sh /tmp/media-parts       # Fedora: … /tmp/media-parts /usr/lib64/gstreamer-1.0
 GSTREAMER_PLUGINS_DIR=/tmp/media-parts bunx @tauri-apps/cli build …
-scripts/linux-appimage-media/smoke.sh src-tauri/target/release/bundle/appimage/*.AppImage
 ```
 
-Without the variable the bundler takes every media part of an Ubuntu or Debian computer, and stops on Fedora, which keeps them elsewhere. `smoke.sh` runs the engine out of the finished file with a made-up microphone: it has to hear the tone, make sound, read a sound in one go, pack the pictures of a call and play a video. `.deb` and `.rpm` use the engine and the media parts of the system and need none of this.
+Without the variable the bundler takes every media part of an Ubuntu or Debian computer, the ones under the GPL too, and stops on Fedora, which keeps them elsewhere.
 
-The `.deb` requires `gstreamer1.0-libav`: without it no video and no voice recording from a phone (MP4, M4A) plays on a fresh Linux Mint. It is a requirement and no recommendation because Mint's own installer, which opens on a double click, passes over recommended packages.
+`scripts/linux-appimage-media/smoke.sh FILE.AppImage` runs the engine out of the finished file with a made-up microphone: it has to hear the tone, make sound, read a sound in one go, pack the pictures of a call and play a video. It also looks for parts that are not on the list, and for libraries they need that are not in the file. Run it in a container or on a build machine, never on the computer you sit at: of the packages it needs (`smoke.sh --packages`), PulseAudio pushes out the sound of PipeWire.
 
-Known limits of the AppImage: videos from phones have a picture but no sound (AAC is not packed), and its camera and shared screen look for PipeWire where Ubuntu keeps it.
+`.deb` and `.rpm` use the engine and the media parts of the system and need none of this.
+
+The `.deb` recommends `gstreamer1.0-libav`: without it no video and no voice recording from a phone (MP4, M4A) plays on a fresh Linux Mint. `apt install ./FILE.deb` takes it along; Mint's own installer, which opens on a double click, does not. It must not become a requirement: the app updates itself with `dpkg -i`, which fetches nothing. Where the package is missing, such an update stops half-way, and `apt` refuses everything until `apt --fix-broken install`.
+
+Known limits of the AppImage, as measured with the finished file: a video from an iPhone (HEVC) and a voice recording from a phone (M4A) do not play, other videos from phones (H.264) have no sound, because AAC is not packed. Its camera does not work: WebKitGTK 2.50 asks PipeWire's part for something that came with PipeWire 0.3.64, and Ubuntu 22.04, where the file is built, has 0.3.48. Untried: a shared screen, a USB camera without PipeWire, and a call between two people.

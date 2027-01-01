@@ -117,7 +117,7 @@ jobs:
             build-essential \
             libssl-dev
           # The AppImage brings its own web engine, which hears, sounds and shows nothing without its media parts.
-          sudo apt-get install -y $(scripts/linux-appimage-media/parts.sh --packages)
+          sudo apt-get install -y $(scripts/linux-appimage-media/parts.sh --packages) $(scripts/linux-appimage-media/smoke.sh --packages)
           scripts/linux-appimage-media/parts.sh "$RUNNER_TEMP/media-parts"
           echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/media-parts" >> "$GITHUB_ENV"
 

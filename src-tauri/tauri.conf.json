@@ -56,7 +56,9 @@
       "deb": {
         "depends": [
           "openssl",
-          "libssl3",
+          "libssl3"
+        ],
+        "recommends": [
           "gstreamer1.0-libav"
         ]
       },

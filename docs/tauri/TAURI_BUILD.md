@@ -123,7 +123,7 @@ sudo dnf install libappindicator-gtk3 libappindicator-gtk3-devel
 
 ### Runtime dependencies (bundled in packages):
 - `openssl` / `libssl3`
-- `gstreamer1.0-libav` (`.deb` only: videos and sound files from phones)
+- `gstreamer1.0-libav` (`.deb` only, recommended: videos and sound files from phones)
 - `libappindicator-gtk3`
 - `webkit2gtk3`
 - `gtk3`
