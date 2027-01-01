@@ -160,7 +160,7 @@ async fn sw_and_manifest_revalidate() {
     let tmp = tempfile::TempDir::new().unwrap();
     let app = fresh_server(tmp.path()).await;
 
-    for path in ["/sw.js", "/manifest.webmanifest", "/computer/connect.mjs", "/computer/wabi-t3.mjs", "/computer/dispatch.mjs", "/computer/chats.mjs"] {
+    for path in ["/sw.js", "/manifest.webmanifest", "/computer/connect.mjs", "/computer/wabi-t3.mjs", "/computer/dispatch.mjs", "/computer/chats.mjs", "/computer/words.mjs"] {
         let (status, headers, _body) = get(&app, path).await;
         assert_eq!(status, StatusCode::OK, "GET {path}");
         assert_eq!(

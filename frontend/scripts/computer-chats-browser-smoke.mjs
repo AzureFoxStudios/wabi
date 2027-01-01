@@ -2,10 +2,12 @@
 // program for the computer reads a pretend T3 Code (two machines, made-up chats), and its owner
 // finds, reads and leaves chats at the width of a computer and of a phone. Also: news comes by
 // itself, a half-written answer stays away, markup in a chat stays text and loads nothing, every
-// language, a computer that keeps its chats to itself, and another member who sees none of it.
+// language, a computer that keeps its chats to itself, and another member who sees none of it. And
+// writing: only where the computer allows it, once on a line that breaks off, and what T3 Code refuses.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { Reader } from '../static/computer/chats.mjs';
+import { head, Writer } from '../static/computer/words.mjs';
 import { AiAppClient } from './ai-app-client.mjs';
 import { startApp } from './signed-in-page.mjs';
 import { openDmHub } from './smoke-shell.mjs';
@@ -43,13 +45,24 @@ const words = {
 		{ position: 42, type: 'assistant_message', text: 'Here is the list.\n\n- Ann: beans, and the last tomatoes\n- Ben: peas\n- Mia: dill and a box of jars\n- Tom: nothing yet, he looks tonight' },
 		{ position: 43, type: 'assistant_message', status: 'running', runId: 'now', text: 'Half a sent' }
 	],
+	water: [{ position: 1, type: 'user_message', createdBy: 'user', text: 'It is going to be dry. Who waters when?' }, { position: 2, type: 'assistant_message', text: 'Two people a week, in the evening. Ann and Tom take the first one.\n\nThe barrel by the shed holds enough for three days. Shall I ask the others for the weeks after that?' }],
+	beds: [{ position: 1, type: 'assistant_message', text: 'Six beds, all the same size.' }],
 	greenhouse: [{ position: 1, type: 'user_message', createdBy: 'user', text: 'The door sticks.' }, { position: 2, type: 'assistant_message', text: 'It is the lower hinge.' }]
 };
+const sent = [];
 const t3 = { async tool(name, args = {}) {
 	if (name === 't3_environment_links') return { links: [{ environmentId: 'z', label: 'Shed laptop', status: 'reachable' }, { environmentId: 'o', label: 'Attic box', status: 'expired' }] };
 	if (name === 't3_thread_list') return { threads: args.environmentId ? there : here, nextCursor: null };
 	if (name === 't3_project_list') return { projects: [{ id: 'garden', title: 'Garden' }] };
 	if (name === 't3_pending_request') return args.action === 'list' ? { requestIds: ['q'] } : { questions: [{ question: 'Who may take the last tomatoes?', options: [{ label: 'Whoever asks first' }, { label: 'Ann' }] }] };
+	if (name === 't3_thread_send') {
+		if (args.threadId === 'beds') throw Object.assign(new Error('Thread runs above this caller'), { refused: true });
+		const same = sent.findIndex((one) => one.clientRequestId === args.clientRequestId);
+		if (same >= 0) return { messageId: `m${same}` };
+		sent.push(args);
+		words[args.threadId].push({ position: words[args.threadId].length + 1, type: 'user_message', createdBy: 'agent', messageId: `m${sent.length - 1}`, text: args.message });
+		return { messageId: `m${sent.length - 1}` };
+	}
 	if (name === 't3_thread_read') {
 		const all = (words[args.threadId] ?? []).map((item) => ({ updatedAt: ago(5), ...item }));
 		const fits = all.filter((item) => args.afterPosition !== undefined ? item.position > args.afterPosition : args.beforePosition !== undefined ? item.position < args.beforePosition : true);
@@ -71,14 +84,17 @@ try {
 	await program.finish(returnUrl);
 
 	const choice = { show: 'all', told: true };
-	const reader = new Reader({ shown: { read: () => ({ ...choice }), write: (show, told) => Object.assign(choice, { show, told }) }, t3, log: console.log, SignedOut: class extends Error {} });
+	const parts = { shown: { read: () => ({ ...choice }), write: (show, told) => Object.assign(choice, { show, told }) }, t3, log: console.log, SignedOut: class extends Error {} };
+	const reader = new Reader(parts), writer = new Writer({ ...parts, reader, state: {}, save() {} });
 	const report = { computerId: 'c', projects: [], sessions: [], updates: [], limits: [{ provider: 'claudeAgent', checkedAtMillis: Date.now(), windows: [{ id: 'seven_day', windowMinutes: 10080, usedPercent: 62, resetsAtMillis: Date.now() + 3e8 }] }] };
 	computer = (async () => {
 		while (calling) {
-			const answer = await program.tool('sync_computer', { report, chats: await reader.bring() });
+			const answer = await program.tool('sync_computer', { report, chats: await reader.bring(), words: writer.bring() });
 			assert.ok(!answer.refused, answer.refused);
 			reader.took(answer.chats);
-			await new Promise((next) => { setTimeout(next, reader.due ? 300 : 700); });
+			writer.took(answer.words);
+			await writer.send();
+			await new Promise((next) => { setTimeout(next, reader.due || writer.due ? 300 : 700); });
 		}
 	})();
 	computer.catch(() => undefined);
@@ -151,6 +167,59 @@ try {
 	assert.doesNotMatch(await text(page).innerText(), /tomatoes/);
 	await list(page).getByRole('searchbox').fill('');
 
+	// ── Writing ─────────────────────────────────────────────────────────────
+	await list(page).getByRole('button', { name: /Watering plan/ }).click();
+	await text(page).getByText('Ann and Tom take the first one.').waitFor();
+	await text(page).getByText('Only to read.').waitFor();
+	assert.equal(await text(page).locator('textarea').count(), 0, 'not before the computer allows it');
+	choice.into = 'all';
+	const box = text(page).getByRole('textbox', { name: 'Write to this chat' });
+	await box.waitFor();
+	assert.equal(await text(page).getByText('Only to read.').count(), 0);
+	// The first try gets lost on its way. Wabi takes the words of the second one, and its answer gets lost. Whether
+	// there is a third depends on what comes first: it, or the news that Wabi has the words.
+	let tries = 0;
+	await page.route('**/api/my-computer/say', async (route) => {
+		tries += 1;
+		if (tries === 1) return route.abort();
+		if (tries === 2) { await route.fetch(); return route.abort(); }
+		return route.continue();
+	});
+	await box.fill('Yes, ask them. Leave out Mia,');
+	await box.press('Shift+Enter');
+	await box.pressSequentially('she is away in August.');
+	await box.press('Enter');
+	const wrote = 'Yes, ask them. Leave out Mia,\nshe is away in August.';
+	assert.equal(await box.inputValue(), '');
+	await text(page).locator('article:not([data-words])', { hasText: 'she is away in August.' }).waitFor({ timeout: 20_000 });
+	await page.waitForTimeout(2500);
+	assert.ok(tries > 1, 'it asked again');
+	assert.equal(await text(page).locator('article', { hasText: 'she is away in August.' }).count(), 1, 'on the page once');
+	assert.equal(await text(page).locator('article').last().locator('.who b').innerText(), 'You, from Wabi');
+	assert.doesNotMatch(await text(page).innerText(), /read_my_persons_words/, 'the line for the chat is not for the reader');
+	const [only] = sent;
+	assert.equal(sent.length, 1);
+	assert.equal(only.message, head('hana_fixture', only.clientRequestId.slice('wabi-'.length)) + wrote);
+	words.water.push({ position: 4, type: 'assistant_message', text: 'Done. I asked Ben and Milo, and left out Mia.' });
+	await text(page).getByText('left out Mia').waitFor();
+	await app.picture(page, '4-writing');
+
+	// A chat with more rights, and one that waits for an answer.
+	await list(page).getByRole('button', { name: /Raised beds/ }).click();
+	await box.fill('Make them higher.');
+	await text(page).getByRole('button', { name: 'Send', exact: true }).click();
+	await text(page).getByText('Not sent: this chat may do more').waitFor();
+	await text(page).getByRole('button', { name: 'Put it back in the box' }).click();
+	assert.equal(await box.inputValue(), 'Make them higher.');
+	assert.equal(await text(page).locator('article[data-words]').count(), 0);
+	await list(page).getByRole('button', { name: /Seed swap/ }).click();
+	await text(page).getByText('Answer it in T3 Code.').waitFor();
+	assert.equal(await text(page).locator('textarea').count(), 0);
+	await list(page).getByRole('button', { name: /Raised beds/ }).click();
+	await box.waitFor();
+	assert.equal(await box.inputValue(), 'Make them higher.', 'what was not sent stays in the box of its chat');
+	ok('writing: only where it is allowed, once, marked for the chat, and a refusal says why');
+
 	for (const language of await app.languages(page)) {
 		await app.setLanguage(page, language);
 		await page.waitForTimeout(150);
@@ -173,6 +242,11 @@ try {
 		assert.equal(await list(phone).isVisible(), false, 'one at a time');
 		assert.deepEqual(await out(), [], `the chat in ${language}`);
 		if (language === 'en') await app.picture(phone, '2-phone-chat');
+		await phone.goBack();
+		await list(phone).locator('[data-chat="here|water"]').click();
+		await text(phone).locator('textarea').waitFor();
+		assert.deepEqual(await out(), [], `writing in ${language}`);
+		if (language === 'en') await app.picture(phone, '5-phone-writing');
 		await phone.goBack();
 		await list(phone).waitFor();
 	}

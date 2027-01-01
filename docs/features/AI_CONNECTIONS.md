@@ -295,6 +295,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 | `send_to_coding_session` | Passes instructions to one session, by its exact id |
 | `start_coding_session` | Starts a new named session in an approved project; gives its id and link |
 | `read_coding_request` | What became of an order |
+| `read_my_persons_words` | What the member wrote in Wabi into one of their T3 Code chats, by its number: the words, when, and for which chat |
 
 - **An order needs the member's own words.** It names a forum post that this member wrote in the last
   24 hours, in a forum the AI reaches. A post by anybody else, or by an AI, is refused. One post is
@@ -322,7 +323,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   first (`!chats beans` searches the names). `!open 3` shows number 3: what it was told last, its newest words and what it asks.
   This covers all AIs and the projects you chose to show in Wabi (`wabi-t3.mjs show`, see **Your computer** below), not only
   those approved for orders. A project you left out is out of reach here too. Your own chat with the computer stays, whatever its
-  project; when you chose none, `!chats` lists nothing. What is shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats: while one is
+  project; when you chose none, `!chats` lists nothing. What is shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats from this private chat (**Your computer** below can): while one is
   open, nothing you write is sent anywhere, and `!back` returns to your own chat with the computer.
 - If T3 Code on that computer is linked to another machine of yours, `!chats` lists the chats there too and names the machine.
   One that does not answer is named as missing.
@@ -333,8 +334,8 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 - Work that takes longer than ten minutes gets one line, "Still working on it". When nothing has happened for a while, the program
   asks Wabi every five seconds instead of every three.
 - Several questions of the AI in your own chat are asked one after another, and the answers go to T3 Code together.
-- **Your computer** in the DMs shows the same chats as a list, who needs you on top, and reads one beside it. Reading only:
-  you write in T3 Code. This is what holds there:
+  Each says that it was given in Wabi, so that the AI does not take it for one typed in T3 Code. A question that takes only its exact options has no room for that and is answered in T3 Code.
+- **Your computer** in the DMs shows the same chats as a list, who needs you on top, and reads one beside it. This is what holds there:
   - The program asks once, at setup, which projects may show (all, some, none). `wabi-t3.mjs show` changes it. Until it was
     asked, none is shown. A new choice holds from the next call on, also while the program runs: Wabi first drops the old list. A chat that is not on the list cannot be read through Wabi, whoever asks.
   - Names go to the server only while you have the list open, the text of a chat only while you have that chat open.
@@ -346,6 +347,22 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   - What an AI is still writing is not passed on. A message comes when it is finished.
   - Words from a chat are shown as plain text: no pictures, no links of theirs.
   - The list sends only what changed, about every eight seconds while somebody looks.
+- **Writing into a chat from there** is a choice of its own. After the projects that may show, the program asks which of them you
+  may also write to; Enter means none, and a choice made before this existed allows none. The computer checks it at every message,
+  and asks T3 Code whether the chat has moved to another project since.
+  - T3 Code takes words only from a sign-in with at least the rights of the chat. For chats with Full access, choose Full access when
+    the program signs in at T3 Code, and for a linked machine in that link too. The program's key can then do what those chats
+    can. T3 Code's refusal is shown with the way out.
+  - The words wait in the server's memory until the computer fetches them, 15 minutes at most. After that they are not sent, and
+    the page says so. Sent twice on a weak line, they are one message, also when
+    the server was restarted in between: the number comes from the page's own number for the message. The computer counts the 15 minutes
+    too. A restart of the server drops what was still waiting.
+  - They reach the chat through T3 Code's tools. So T3 Code marks them as not typed there, and they begin with a line that says
+    who wrote them in Wabi and under which number. Anybody could write such a line. The chat looks the number up with
+    `read_my_persons_words`, for which its AI needs its own connection to this Wabi server. It gets the words, when they were written and for which chat.
+    Only the AIs of that same member get an answer, for a day at most (only the newest 200 messages or 1 MB are kept), and it rests on that member's sign-in and on whoever runs the server.
+    The answer says how far it counts: for everyday things. Deleting, money and keys need the person in T3 Code itself.
+  - A question or a request for permission is still answered in T3 Code.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.

@@ -51,6 +51,6 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: entry.children', why: goes },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: outline', why: goes },
 	{ where: 'routes/host/+page.svelte: others', why: 'Before anybody is signed in: one row, one thing to do.' },
-	{ where: 'lib/components/ComputerChats.svelte: group.chats', why: 'A chat on the own computer, only to read: opening it is all there is to do.' },
+	{ where: 'lib/components/ComputerChats.svelte: group.chats', why: 'A chat on the own computer: opening it is all there is to do in the list, writing happens in the chat.' },
 	{ where: 'routes/opening/+page.svelte: $savedServers', why: 'Before anybody is signed in: one row, one thing to do.' }
 ];

@@ -139,7 +139,7 @@ test('the choice on the computer: all, some or none', async () => {
 	assert.deepEqual(shown.read(), { show: null, told: true }, 'nobody asked yet');
 	const say = console.log; console.log = () => {};
 	try {
-		const with_ = async (...answers) => { await chooseShown(shown, t3, SignedOut, async () => answers.shift()); assert.equal(shown.read().told, false); return shown.read().show; };
+		const with_ = async (...answers) => { await chooseShown(shown, t3, SignedOut, async () => answers.shift() ?? ''); assert.equal(shown.read().told, false); return shown.read().show; };
 		assert.equal(await with_(''), 'all'); assert.equal(await with_('none'), null);
 		assert.deepEqual(await with_('7', '2'), [{ id: 'q', title: 'Secret' }]);
 	} finally { console.log = say; }
