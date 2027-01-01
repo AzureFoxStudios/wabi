@@ -2798,6 +2798,7 @@
     "continue": "Continuar"
   },
   "media_albums": {
+    "album_label": "Álbum",
     "sort": "Ordenar elementos",
     "view": "Vista de elementos",
     "select_channel": "Selecciona un canal para explorar los álbumes.",
