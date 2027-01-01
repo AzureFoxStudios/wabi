@@ -18,6 +18,8 @@ describe('what a person reads about an error', () => {
 		expect(spoken(new TypeError('undefined is not a function'), say, 'x', '')).toBe('office.trouble.failed {}');
 		const quiet = spyOn(console, 'error').mockImplementation(() => {});
 		expect(spoken(new WorkspaceError(403, 'forbidden'), say, 'this file', 'cause')).toBe('office.trouble.readonly.title {"file":"this file"}');
+		expect(spoken(new WorkspaceError(429, 'Wait a while', 'too_much_written'), say, 'this file', 'cause')).toBe('limit_refusal.too_much_written {"file":"this file"}');
+		expect(spoken(new WorkspaceError(429, 'Too many requests'), say, 'this file', 'cause')).toBe('office.trouble.later.title {"file":"this file"}');
 		quiet.mockRestore();
 	});
 });
