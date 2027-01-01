@@ -885,13 +885,9 @@ pub async fn admit_album_write<'a>(
 /// server does not record who added it to a conversation. So in a new room
 /// that a participant switched to server-readable, a bot may post only once
 /// every current human member has made that choice themselves; while the room
-/// is pending or encrypted, never. Call under `retention_policy_lock`, with
-/// the bot's admitted credential, whose registry snapshot classifies members.
-pub(crate) async fn require_bot_post_allowed(
-    state: &AppState,
-    credential: &crate::auth_extractor::CurrentAuthorizationGuard,
-    channel_id: &str,
-) -> Result<()> {
+/// is pending or encrypted, never. That goes for its files too. Call under
+/// `retention_policy_lock`; it waits for no key (`BotRegistry::is_bot`).
+pub(crate) async fn require_bot_post_allowed(state: &AppState, channel_id: &str) -> Result<()> {
     let data = read_data(&state.config.data_dir)?;
     if data.rooms.get(channel_id).is_some_and(|room| room.enabled)
         || data.new_room_policies.get(channel_id).is_some_and(|policy| policy.mode == NewRoomMode::PendingEncryption)
@@ -903,7 +899,7 @@ pub(crate) async fn require_bot_post_allowed(
     let Some(policy) = data.new_room_policies.get(channel_id) else { return Ok(()) };
     for member in state.wdb.list_channel_members(channel_id).await? {
         let Ok(user_id) = i64::try_from(member.user_id) else { continue };
-        if !credential.is_bot_user(state, member.user_id).await && !policy.consenting_user_ids.contains(&user_id) {
+        if !state.bot_registry.is_bot(member.user_id).await && !policy.consenting_user_ids.contains(&user_id) {
             return Err(AppError::BadRequest(
                 "Bots can post in this conversation only after every member has confirmed server-readable messages on their own device.".into(),
             ));

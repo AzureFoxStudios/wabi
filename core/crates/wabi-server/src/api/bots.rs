@@ -1213,7 +1213,7 @@ async fn authorize_bot_post<'a>(
         crate::channel_access::require_unrestricted(state, member.id, channel_id).await?;
     }
     crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
-    crate::api::e2ee::require_bot_post_allowed(state, &credential, channel_id).await?;
+    crate::api::e2ee::require_bot_post_allowed(state, channel_id).await?;
     if state
         .channel_auto_delete_label
         .read()

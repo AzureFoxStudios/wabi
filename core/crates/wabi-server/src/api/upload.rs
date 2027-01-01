@@ -761,6 +761,12 @@ async fn finalize_upload(
         // name is recorded or the bytes are published.
         if session.for_album {
             drop(crate::api::e2ee::admit_album_write(state, &channel, auth.user_id).await?);
+        } else if session.used_for == Some(UsedFor::Message) {
+            // A file of an AI goes where its text goes.
+            if crate::channel_access::is_conversation(channel.channel_kind) {
+                let _policy = state.retention_policy_lock.read().await;
+                crate::api::e2ee::require_bot_post_allowed(state, &channel.channel_id).await?;
+            }
         } else {
             drop(
                 crate::api::e2ee::admit_channel_upload(state, &channel, auth.user_id, &session.file_name, &session.mime_type)
