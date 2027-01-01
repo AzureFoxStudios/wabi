@@ -1737,8 +1737,10 @@ more than 150 KB also makes a copy of at most 960 pixels a side, and the message
 **A deleted room closes its files too** (in `main` since 24 December 2026, built 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
 something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.
-Office documents count too: their owner still opens them. The bytes of the files stay on the disk. Closing breakout rooms
-deletes them, so their files close the same way.
+Office documents count too: their owner still opens them. Within a minute the bytes of the closed files are erased, whatever
+the owner's rule below says, also those of files that were closed before (not in `main` yet, built 1 January 2027; the
+owner decided that a deleted room is really erased). An open report keeps a file on the disk until it is closed, by the rules
+below, and each erase is written down first, as there. Closing breakout rooms deletes them, so their files go the same way.
 
 **What was written in a deleted room is erased** (owner's answer to H2, 30 December 2026): messages and everything the
 room's tools held, from the database, within seconds and also after a stop in between. What stays is listed in
@@ -1778,8 +1780,7 @@ While it is on, a file that a deleted message closes is erased from the uploads 
 - **A stop at any moment** leaves a file that does not open. What was still to be erased is noted beforehand in
   `upload_closings.json` and done at the next start. When the disk refuses, it is tried again every ten minutes.
 - **Switching the rule** either way ends the waiting: what waits for a report then stays on the disk for good.
-- **Not erased:** files closed before the rule was on, files of messages that ran out, of a cleared channel or a deleted
-  room, the entry and name of the file in the server's records, copies in the store by fingerprint (`/api/blobs`), in
+- **Not erased:** files closed before the rule was on, files of messages that ran out or of a cleared channel, the entry and name of the file in the server's records, copies in the store by fingerprint (`/api/blobs`), in
   Lore, on helper machines, in backups, and what people saved. The disk itself may
   keep the bytes until it writes over them. The server's own copy of the message text is another matter:
   see [the privacy stance](PRIVACY_STANCE.md).

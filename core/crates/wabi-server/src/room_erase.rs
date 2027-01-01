@@ -1,4 +1,5 @@
-//! Erase what was in a deleted room: its messages, and everything its tools held.
+//! Erase what was in a deleted room: its messages, everything its tools held, and
+//! at last the files uploaded there (`upload_uses::erase_files_of_rooms`).
 //!
 //! The delete itself notes in the database what there is to erase
 //! (`wabidb::projections::deleted_rooms`). A stop at any moment therefore loses
@@ -51,16 +52,17 @@ pub(crate) async fn finish(state: &AppState, rooms: &[String]) -> Result<Erased>
 }
 
 /// Erase what is left of every deleted room: of one with very many messages, or
-/// after an error or a stop.
+/// after an error or a stop. Then its files.
 pub async fn finish_pending(state: &AppState) {
-    let _one = ONE_AT_A_TIME.lock().await;
     let done = async {
+        let _one = ONE_AT_A_TIME.lock().await;
         let rooms = deleted_rooms::to_erase(state.wdb.engine().projection_state())?;
         erase(state, &rooms, None).await
     };
     if let Err(error) = done.await {
         not_yet(&error);
     }
+    crate::upload_uses::erase_files_of_rooms(state).await;
 }
 
 fn not_yet(error: &crate::error::AppError) {

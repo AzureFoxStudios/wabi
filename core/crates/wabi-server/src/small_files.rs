@@ -91,7 +91,7 @@ pub const FILES: &[SmallFile] = &[
         |state| !crate::api::staff_resets::file_reads(&state.config.data_dir)),
     file("tailcat/keys.json", "the devices for private access and which of them are blocked", "",
         |state| state.tailcat.check_keys_readable().is_err()),
-    file("upload_closings.json", "which files of deleted messages are still being closed",
+    file("upload_closings.json", "which files of deleted messages and rooms are still being closed or erased",
         "The next deleted message with a file starts a new one.", |state| state.pending_closings.file_is_damaged()),
     file("upload_registry.json", "whose each uploaded file is and which ones were closed",
         "", |state| crate::upload_registry::UploadRegistry::new_persistent(&state.config.data_dir).is_err()),

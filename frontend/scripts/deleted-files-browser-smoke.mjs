@@ -142,7 +142,7 @@ try {
 	await row('after-the-rule.png').scrollIntoViewIfNeeded();
 	await picture('storage-not-on-disk');
 
-	// ---- Deleting a room closes its files and erases none -----------------------------------------------
+	// ---- Deleting a room erases its files, except one that another room uses ------------------------------
 	const alone = await post(leaving, 'only-there.png');
 	const shared = await post(leaving, 'used-elsewhere.png');
 	await page.evaluate(async ({ channelId, fileUrl }) => {
@@ -153,13 +153,15 @@ try {
 	await chat();
 	await page.getByRole('button', { name: /leaving/ }).first().click({ button: 'right' });
 	await page.getByRole('menuitem', { name: /delete/i }).click();
-	await question.getByText('Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy stays in the server’s storage and backups.', { exact: false }).waitFor();
+	await question.getByText('Files uploaded in what you delete are erased too, except any that something elsewhere still uses. Backups made before still have everything.', { exact: false }).waitFor();
 	await picture('room-question');
 	await question.getByRole('button', { name: 'Delete channel' }).click();
 	await question.waitFor({ state: 'hidden' });
 	await waitForState(page, async (address) => (await fetch(address)).status === 410, server.origin + alone);
 	assert.equal(await answers(shared), 200);
-	assert.deepEqual(await state('only-there.png'), [['On disk', false], ['Revoked', true]]);
+	// Its bytes go within a minute.
+	for (const until = Date.now() + 90_000; (await state('only-there.png'))[0][0] === 'On disk' && Date.now() < until;) await page.waitForTimeout(2_000);
+	assert.deepEqual(await state('only-there.png'), [['Not on disk', false], ['Revoked', true]]);
 	assert.deepEqual(await state('used-elsewhere.png'), [['On disk', false]]);
 
 	// ---- A narrow phone, in each language ----------------------------------------------------------------

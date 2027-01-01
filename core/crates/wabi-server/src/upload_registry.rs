@@ -402,15 +402,19 @@ impl UploadRegistry {
         revocation_is_saved(engine, filename)
     }
 
-    /// The files recorded as uploaded to one of `rooms` that still open.
-    pub async fn open_files_of_rooms(&self, rooms: &[String]) -> Vec<String> {
+    /// The files recorded as uploaded to one of `rooms`: those that still open, and the closed ones.
+    pub async fn files_of_rooms(&self, rooms: &[String]) -> (Vec<String>, Vec<String>) {
         let guard = self.inner.read().await;
         let mut names: Vec<String> = guard.files.values()
-            .filter(|file| file.channel_id.as_ref().is_some_and(|room| rooms.contains(room)) && !guard.revoked.contains(&file.filename))
+            .filter(|file| file.channel_id.as_ref().is_some_and(|room| rooms.contains(room)))
             .map(|file| file.filename.clone())
             .collect();
         names.sort();
-        names
+        names.into_iter().partition(|name| !guard.revoked.contains(name))
+    }
+
+    pub async fn open_files_of_rooms(&self, rooms: &[String]) -> Vec<String> {
+        self.files_of_rooms(rooms).await.0
     }
 
     /// Erase the bytes of a file that is closed for good. `Ok(false)`: nothing was

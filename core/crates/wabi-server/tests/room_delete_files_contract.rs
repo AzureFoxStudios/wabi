@@ -1,7 +1,7 @@
-//! Deleting a community room closes the files uploaded in it: each answers 410
-//! "removed" from then on, except a file something outside the deleted rooms
-//! still uses. Nothing is erased, also with the owner's rule to erase the files
-//! of deleted messages. All accounts, rooms and files are made up.
+//! Deleting a community room closes the files uploaded in it, and erases them
+//! within a minute, except a file something outside the deleted rooms still
+//! uses. The owner's rule about the files of deleted messages has no say in it.
+//! All accounts, rooms and files are made up.
 #[path = "fixtures/deleted_files.rs"]
 mod deleted_files;
 #[path = "fixtures/private_chat_server.rs"]
@@ -13,6 +13,7 @@ use axum::http::StatusCode;
 use deleted_files::*;
 use private_chat_server::Server;
 use serde_json::{json, Value};
+use wabi_server::room_erase::finish_pending;
 use wabi_server::upload_uses::{upload_in_use_elsewhere, upload_in_use_outside_rooms};
 use wabidb::engine::wabi_store::WabiStore;
 
@@ -23,15 +24,19 @@ async fn delete_room(server: &Server, room: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn deleting_a_room_closes_its_files_and_keeps_what_another_room_uses() {
+async fn deleting_a_room_erases_its_files_and_keeps_what_another_room_uses() {
     let server = Server::start().await;
-    erase_rule(&server, true);
+    erase_rule(&server, false);
     let (room, other) = (community_room(&server, "going").await, community_room(&server, "staying").await);
     let (alone, _) = post(&server, server.anna, &room).await;
     let (forwarded, _) = post(&server, server.anna, &room).await;
     send_files(&server, server.ben, &other, &[&forwarded]).await;
     let never_sent = server.upload(&room, server.ben, BYTES).await;
     let (elsewhere, _) = post(&server, server.anna, &other).await;
+    // Closed before, when nothing was to be erased.
+    let (earlier, message) = post(&server, server.anna, &room).await;
+    deleted(&server, server.anna, &room, &message).await;
+    assert!(opens(&server, &earlier).await == StatusCode::GONE && on_disk(&server, &earlier));
 
     let answer = delete_room(&server, &room).await;
     assert_eq!((&answer["filesStopped"], &answer["filesStillUsed"], &answer["filesNotStopped"]), (&json!(2), &json!(1), &json!(0)));
@@ -39,14 +44,37 @@ async fn deleting_a_room_closes_its_files_and_keeps_what_another_room_uses() {
     assert_eq!(opens(&server, &never_sent).await, StatusCode::GONE);
     assert_eq!(opens(&server, &forwarded).await, StatusCode::OK, "another room shows it");
     assert_eq!(opens(&server, &elsewhere).await, StatusCode::OK, "another room's own file");
-    for name in [&alone, &never_sent, &forwarded] {
-        assert!(on_disk(&server, name), "nothing is erased by deleting a room");
+    finish_pending(&server.state).await;
+    for (name, there) in [(&alone, false), (&never_sent, false), (&earlier, false), (&forwarded, true), (&elsewhere, true)] {
+        assert_eq!(on_disk(&server, name), there, "{name}");
     }
-    assert_eq!(erase_log(&server), Vec::<Value>::new());
+    let log = erase_log(&server);
+    let by = |name: &str| log.iter().find(|line| line["filename"] == name).map(|line| (line["actorUserId"].as_u64(), line["authorUserId"].as_u64()));
+    assert_eq!((log.len(), by(&alone), by(&never_sent)), (3, Some((Some(server.owner), Some(server.anna))), Some((Some(server.owner), Some(server.ben)))));
+    assert!(log.iter().all(|line| line["channelId"] == room && line.get("messageId").is_none()), "{log:?}");
     assert_eq!(noted(&server), json!({"closings": []}));
     let again = server.after_a_crash().await;
     assert_eq!(opens(&again, &alone).await, StatusCode::GONE);
     assert_eq!(opens(&again, &forwarded).await, StatusCode::OK);
+}
+
+/// The log first: no file goes without a line that says who did it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_cannot_be_erased_yet_is_tried_again() {
+    let server = Server::start().await;
+    let room = community_room(&server, "stubborn").await;
+    let (name, _) = post(&server, server.anna, &room).await;
+    let log = server.file("erased_message_files.jsonl");
+    std::fs::create_dir(&log).unwrap();
+    delete_room(&server, &room).await;
+    finish_pending(&server.state).await;
+    assert!(opens(&server, &name).await == StatusCode::GONE && on_disk(&server, &name));
+    // A later start, and it can be written.
+    let again = server.after_a_crash().await;
+    std::fs::remove_dir(again.file("erased_message_files.jsonl")).unwrap();
+    finish_pending(&again.state).await;
+    assert!(!on_disk(&again, &name));
+    assert_eq!((erase_log(&again).len(), noted(&again)), (1, json!({"closings": []})));
 }
 
 /// What lies in the room is no use. What lies outside it, or cannot be told, is.
@@ -124,6 +152,11 @@ async fn a_stop_after_the_delete_is_finished_at_the_next_start() {
     let again = server.after_a_crash().await;
     assert_eq!(opens(&again, &first).await, StatusCode::GONE);
     assert_eq!(opens(&again, &second).await, StatusCode::OK, "that room was not deleted");
+    assert_eq!(noted(&again), json!({"closings": [], "room_files": [{"deleter": server.owner, "files": [first]}]}), "closed, and not erased yet");
+    // And another stop in between.
+    let again = again.after_a_crash().await;
+    finish_pending(&again.state).await;
+    assert!(!on_disk(&again, &first) && on_disk(&again, &second));
     assert_eq!(noted(&again), json!({"closings": []}));
 }
 
@@ -190,7 +223,8 @@ async fn closing_breakout_rooms_closes_their_files() {
     assert_eq!(opens(&server, &alone).await, StatusCode::GONE);
     assert_eq!(opens(&server, &forwarded).await, StatusCode::OK, "another room shows it");
     assert_eq!(opens(&server, &parents).await, StatusCode::OK, "the voice room is still there");
-    assert!(on_disk(&server, &alone), "nothing is erased by this");
+    finish_pending(&server.state).await;
+    assert!(!on_disk(&server, &alone) && on_disk(&server, &forwarded) && on_disk(&server, &parents));
 }
 
 async fn delete_chat(server: &Server, user: u64, dm: &str) {

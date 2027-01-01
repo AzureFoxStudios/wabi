@@ -11285,7 +11285,7 @@
     "gone_with_rooms": "{name} and the {count, plural, one {# room} other {# rooms}} inside it are erased for everyone, with everything written in them. This can’t be undone.",
     "folder_holds": "{name} holds {count, plural, one {# channel or room} other {# channels and rooms}}. You can keep them, outside the folder, or erase them with it, with everything written in them.",
     "folder_empty": "{name} is removed for everyone. This can’t be undone.",
-    "stays": "Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy of them stays in the server’s storage. Backups made before still have everything.",
+    "stays": "Files uploaded in what you delete are erased too, except any that something elsewhere still uses. Backups made before still have everything.",
     "stays_project": "The files of its Lore repository stay on the server. To erase them too, delete the repository first.",
     "erased": "{count, plural, one {# message} other {# messages}} erased",
     "still_erasing": "The room is gone. The server is still erasing its {count, plural, one {# message} other {# messages}}."

@@ -15,6 +15,7 @@ use deleted_files::*;
 use private_chat_server::Server;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
+use wabi_server::room_erase::finish_pending;
 use wabidb::engine::wabi_store::WabiStore;
 
 /// Whether the file went within a few seconds.
@@ -297,6 +298,27 @@ async fn an_old_report_from_a_deleted_room_holds_the_file_too() {
     assert!(stays(&server, &name).await);
     assert_eq!(settle(&server, server.owner, &id, "dismissed").await, StatusCode::OK);
     assert!(goes(&server, &name).await);
+}
+
+/// A deleted room takes its files with it, also while the rule is off. What a report is about
+/// waits until that is closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_holds_a_file_of_a_deleted_room_too() {
+    let server = Server::start().await;
+    erase_rule(&server, false);
+    let room = community_room(&server, "reported").await;
+    let (name, message) = post(&server, server.anna, &room).await;
+    let (other, _) = post(&server, server.anna, &room).await;
+    let id = report(&server, server.ben, &room, &message).await;
+    let (status, answer) = server.call("DELETE", &format!("/channels/{room}"), server.owner, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    finish_pending(&server.state).await;
+    assert_eq!(opens(&server, &name).await, StatusCode::GONE);
+    assert!(on_disk(&server, &name) && !on_disk(&server, &other));
+    assert_eq!(settle(&server, server.owner, &id, "resolved").await, StatusCode::OK);
+    finish_pending(&server.state).await;
+    assert!(!on_disk(&server, &name));
+    assert_eq!(noted(&server), json!({"closings": []}));
 }
 
 /// The report is about another message that had the same file, and that is gone too.

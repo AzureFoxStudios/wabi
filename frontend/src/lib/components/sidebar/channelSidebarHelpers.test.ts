@@ -339,7 +339,7 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 		expect(channelNoun(undefined)).toBe('channel');
 	});
 
-	const stays = 'Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy of them stays in the server’s storage. Backups made before still have everything.';
+	const stays = 'Files uploaded in what you delete are erased too, except any that something elsewhere still uses. Backups made before still have everything.';
 
 	test('a voice room or group is never called a channel', () => {
 		const room = deleteConfirmCopy('voice room', 'Studio lounge', 0, t);

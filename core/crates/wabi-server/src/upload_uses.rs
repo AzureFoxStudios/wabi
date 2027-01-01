@@ -1,5 +1,5 @@
-//! Where an uploaded file is used, closing the files of a deleted message or
-//! room, and erasing the files of a deleted message.
+//! Where an uploaded file is used, and closing and erasing the files of a
+//! deleted message or room.
 //!
 //! Nothing records who uses a file, so it is looked for by its stored name in
 //! everything that is stored. The search does not work from a list of places
@@ -24,11 +24,12 @@
 //!
 //! Any error while looking counts as "in use": the file stays open.
 //!
-//! **Erasing** happens only while the owner's rule `erase_deleted_message_files`
-//! is on, only for files a deleted message closed while it was on, and only for
-//! its author or somebody above them. A file to be erased is noted in
-//! `upload_closings.json` before it is closed and struck off after it is gone,
-//! so a stop at any moment leaves a closed file and the rest is done later.
+//! **Erasing.** The files of a deleted room always go: whoever may delete it
+//! erases everything in it. Those of a deleted message go only while the owner's
+//! rule `erase_deleted_message_files` is on, only if it was on when they were
+//! closed, and only for its author or somebody above them. A file to be erased is
+//! noted in `upload_closings.json` before it is closed and struck off after it is
+//! gone, so a stop at any moment leaves a closed file and the rest is done later.
 //!
 //! **Locks**, in this order: `closing` (one close or erase at a time), then the
 //! `gate` of `UploadWrites`, then for a moment each `session_messages`, the
@@ -723,6 +724,13 @@ struct Waiting {
     files: Vec<String>,
 }
 
+/// Closed files of deleted rooms that are still to be erased.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct RoomFiles {
+    deleter: i64,
+    files: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Pending {
     #[serde(default)]
@@ -732,6 +740,17 @@ struct Pending {
     /// An older version drops it at its next save: the files stay on the disk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     waiting: Vec<Waiting>,
+    /// The same goes for these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    room_files: Vec<RoomFiles>,
+}
+
+/// Whether the files that are closed are erased afterwards.
+enum Erase<'a> {
+    No,
+    /// As this says, with the files it is about.
+    OfMessage(&'a Waiting),
+    OfRooms,
 }
 
 /// Noted before the message is deleted and forgotten when its files are closed,
@@ -860,7 +879,8 @@ pub(crate) async fn close_files_of_deleted_message(state: &AppState, closing: &C
         files: Vec::new(),
     });
     let _one_at_a_time = state.wdb.upload_writes.closing.lock().await;
-    let result = close_unused(state, open, Except { message: message_id, rooms: &[] }, *deleter, waiting.as_ref()).await;
+    let erasing = waiting.as_ref().map_or(Erase::No, Erase::OfMessage);
+    let result = close_unused(state, open, Except { message: message_id, rooms: &[] }, *deleter, erasing).await;
     if result.stopped > 0 {
         tracing::info!(message_id, files = result.stopped, deleter, "the files of a deleted message are closed");
     }
@@ -882,7 +902,8 @@ pub(crate) struct Closed {
 }
 
 /// Close every file uploaded to those of the noted rooms that are gone, except what
-/// something outside them uses. It erases nothing. Call it without the membership gate.
+/// something outside them uses. `erase_files_of_rooms` erases them, and those that were
+/// closed before. Call it without the membership gate.
 pub(crate) async fn close_files_of_noted_rooms(state: &AppState, noted: &RoomsClosing) -> Closed {
     if state.seen_files.is_waiting() { return Closed::default(); }
     let mut gone = RoomsClosing { rooms: Vec::new(), deleter: noted.deleter };
@@ -896,8 +917,13 @@ pub(crate) async fn close_files_of_noted_rooms(state: &AppState, noted: &RoomsCl
         }
     }
     let _one_at_a_time = state.wdb.upload_writes.closing.lock().await;
-    let open = state.upload_registry.open_files_of_rooms(&gone.rooms).await;
-    let result = close_unused(state, open, Except { message: "", rooms: &gone.rooms }, gone.deleter, None).await;
+    let (open, closed) = state.upload_registry.files_of_rooms(&gone.rooms).await;
+    let uploads = Path::new(&state.config.uploads_dir);
+    let closed: Vec<String> = closed.into_iter().filter(|name| uploads.join(name).exists()).collect();
+    if !closed.is_empty() {
+        state.pending_closings.change(|pending| pending.room_files.push(RoomFiles { deleter: gone.deleter, files: closed }));
+    }
+    let result = close_unused(state, open, Except { message: "", rooms: &gone.rooms }, gone.deleter, Erase::OfRooms).await;
     if result != Closed::default() {
         tracing::info!(rooms = ?gone.rooms, deleter = gone.deleter, ?result, "the files of deleted rooms are closed");
     }
@@ -986,9 +1012,9 @@ pub(crate) async fn close_unused_of_chat(state: &AppState, looked: &ChatFiles<'_
     Ok(closing)
 }
 
-/// Close what nothing else uses. With `erase` each file is also noted there as
-/// waiting to be erased, before it is closed. The caller holds `closing`.
-async fn close_unused(state: &AppState, open: Vec<String>, except: Except<'_>, deleter: i64, erase: Option<&Waiting>) -> Closed {
+/// Close what nothing else uses. A file to be erased is noted as waiting for that
+/// before it is closed. The caller holds `closing`.
+async fn close_unused(state: &AppState, open: Vec<String>, except: Except<'_>, deleter: i64, erase: Erase<'_>) -> Closed {
     let mut result = Closed::default();
     if open.is_empty() {
         return result;
@@ -1011,9 +1037,15 @@ async fn close_unused(state: &AppState, open: Vec<String>, except: Except<'_>, d
         if names.is_empty() {
             continue;
         }
-        if let Some(erase) = erase {
-            // Not noted: closed all the same, and never erased.
-            state.pending_closings.change(|pending| pending.waiting.push(Waiting { files: names.clone(), ..erase.clone() }));
+        // Not noted: closed all the same, and never erased.
+        match erase {
+            Erase::No => {}
+            Erase::OfMessage(waiting) => {
+                state.pending_closings.change(|pending| pending.waiting.push(Waiting { files: names.clone(), ..waiting.clone() }));
+            }
+            Erase::OfRooms => {
+                state.pending_closings.change(|pending| pending.room_files.push(RoomFiles { deleter, files: names.clone() }));
+            }
         }
         if let Err(error) = state.upload_registry.revoke_all(&names, state.wdb.engine(), deleter.max(0) as u64).await {
             tracing::warn!(%error, files = ?names, deleter, "closing the files of something deleted could not be saved");
@@ -1049,6 +1081,73 @@ pub(crate) async fn sweep_waiting(state: &AppState) {
         let _one_at_a_time = state.wdb.upload_writes.closing.lock().await;
         erase_noted(state, None, None).await;
     }
+}
+
+/// So many files of deleted rooms are erased before a live backup gets its turn.
+const ERASED_AT_ONCE: usize = 50;
+
+/// Erase the closed files of deleted rooms. Whether something else uses them was looked
+/// for when they were closed, and nobody could open them since, so no later use counts.
+/// The owner's rule is not asked: it is about messages.
+pub(crate) async fn erase_files_of_rooms(state: &AppState) {
+    // The missing file may hold the reports.
+    if state.seen_files.is_waiting() { return; }
+    let Ok(pending) = state.pending_closings.saved.get() else { return };
+    let now = chrono::Utc::now().timestamp();
+    if pending.room_files.is_empty() || now < state.pending_closings.try_again.load(Ordering::Relaxed) { return; }
+    let engine = state.wdb.engine();
+    let (mut ready, mut done) = (Vec::new(), Vec::new());
+    for RoomFiles { deleter, files } in &pending.room_files {
+        let held = held_by_reports(state, "", files).await;
+        for (name, held) in files.iter().zip(held) {
+            match state.upload_registry.is_closed_for_good(name, engine) {
+                Ok(true) if !held => ready.push((*deleter, name.as_str())),
+                // It was found in use after all. Or closing it is still to be finished.
+                Ok(false) if pending.rooms.is_empty() => done.push(name.as_str()),
+                _ => {}
+            }
+        }
+    }
+    let strike_off = |done: &[&str]| state.pending_closings.change(|pending| {
+        pending.room_files.iter_mut().for_each(|waiting| waiting.files.retain(|name| !done.contains(&name.as_str())));
+        pending.room_files.retain(|waiting| !waiting.files.is_empty());
+    });
+    if !done.is_empty() { strike_off(&done); }
+    for files in ready.chunks(ERASED_AT_ONCE) {
+        let (erased, problem) = state.instance_operations.run(async {
+            let (mut erased, mut problem) = (Vec::new(), None);
+            for (deleter, name) in files {
+                match erase_file_of_room(state, *deleter, name).await {
+                    Ok(()) => erased.push(*name),
+                    Err(error) => problem = Some((name, error)),
+                }
+            }
+            (erased, problem)
+        }).await;
+        if let Some((name, error)) = problem {
+            state.pending_closings.try_again.store(now + TRY_AGAIN_SECONDS, Ordering::Relaxed);
+            tracing::warn!(%error, file = %name, "a file of a deleted room could not be erased and stays on the disk; it is tried again");
+        }
+        // One file may be in the way. When not one of them went, the disk refuses all.
+        if erased.is_empty() || !strike_off(&erased) { return; }
+    }
+    if !ready.is_empty() {
+        tracing::info!(files = ready.len(), "the files of deleted rooms are erased from the disk");
+    }
+}
+
+async fn erase_file_of_room(state: &AppState, deleter: i64, name: &str) -> std::io::Result<()> {
+    let file = state.upload_registry.get(name).await;
+    let line = serde_json::json!({
+        "atMicros": chrono::Utc::now().timestamp_micros(),
+        "actorUserId": deleter,
+        "authorUserId": file.as_ref().and_then(|file| file.uploader_id),
+        "channelId": file.as_ref().and_then(|file| file.channel_id.as_deref()),
+        "filename": name,
+    });
+    let log = || add_to_erase_log(&state.config.data_dir, &line);
+    state.upload_registry.erase_revoked_bytes(Path::new(&state.config.uploads_dir), state.wdb.engine(), name, log).await?;
+    state.small_copies.remove(name).await
 }
 
 /// `just_closed`: only the files of this message, whose uses were looked for a
@@ -1127,7 +1226,8 @@ async fn erase_noted(state: &AppState, just_closed: Option<&str>, released: Opti
 }
 
 /// For each file of a deleted message whether a member's open report still needs
-/// it: one about this message, or one about another message that had it.
+/// it: one about this message, or one about another message that had it. Without a
+/// `message_id` the files are those of a deleted room.
 async fn held_by_reports(state: &AppState, message_id: &str, names: &[String]) -> Vec<bool> {
     let mut held = vec![false; names.len()];
     for report in crate::api::server_center::reports_holding_evidence(state).await {
@@ -1138,7 +1238,7 @@ async fn held_by_reports(state: &AppState, message_id: &str, names: &[String]) -
 }
 
 async fn report_needs(state: &AppState, report: &crate::api::server_center::HeldEvidence, message_id: &str, names: &[String]) -> Vec<bool> {
-    if report.message_id == message_id {
+    if report.message_id == message_id && !message_id.is_empty() {
         return vec![true; names.len()];
     }
     let files = match &report.files {
@@ -1158,8 +1258,7 @@ async fn report_needs(state: &AppState, report: &crate::api::server_center::Held
 
 const ERASE_LOG: &str = "erased_message_files.jsonl";
 
-/// One line for a file that is about to be erased, on the disk before it goes.
-/// Whoever runs the machine can read and change it. A private chat is not named.
+/// The line for a file of a deleted message. A private chat is not named.
 fn log_erase(data_dir: &str, waiting: &Waiting, name: &str, released_by: Option<i64>) -> std::io::Result<()> {
     let mut line = serde_json::json!({
         "atMicros": chrono::Utc::now().timestamp_micros(),
@@ -1174,6 +1273,14 @@ fn log_erase(data_dir: &str, waiting: &Waiting, name: &str, released_by: Option<
     if let Some(user) = released_by {
         line["reportClosedByUserId"] = user.into();
     }
+    add_to_erase_log(data_dir, &line)?;
+    tracing::info!(file = %name, message_id = waiting.message_id, deleter = waiting.deleter, "a deleted message's file is erased from the disk");
+    Ok(())
+}
+
+/// One line for a file that is about to be erased, on the disk before it goes.
+/// Whoever runs the machine can read and change it.
+fn add_to_erase_log(data_dir: &str, line: &Value) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.create(true).read(true).append(true);
     #[cfg(unix)]
@@ -1190,9 +1297,7 @@ fn log_erase(data_dir: &str, waiting: &Waiting, name: &str, released_by: Option<
     }
     let start = if last == *b"\n" { "" } else { "\n" };
     file.write_all(format!("{start}{line}\n").as_bytes())?;
-    file.sync_data()?;
-    tracing::info!(file = %name, message_id = waiting.message_id, deleter = waiting.deleter, "a deleted message's file is erased from the disk");
-    Ok(())
+    file.sync_data()
 }
 
 #[cfg(test)]
