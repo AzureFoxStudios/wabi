@@ -1,7 +1,7 @@
 import { browser } from '$app/environment';
 import { init, locale, addMessages, _ } from 'svelte-i18n';
 import { derived, writable } from 'svelte/store';
-import enDoor from './door/en';
+import enLight from './light/en';
 import { BASE_LOCALE, getLanguagePack, listLanguagePacks } from './packs';
 
 export { registerLanguagePack } from './packs';
@@ -23,6 +23,8 @@ let initialized = false;
 let switchGeneration = 0;
 /** Set once the app behind the sign-in page, or a page of its own, is wanted. */
 let wantsAll = false;
+/** An invitation, which says little: the words of the sign-in page are not wanted yet. */
+let light = false;
 let chosen: string | null = null;
 const whole = new Map<string, Promise<void>>();
 
@@ -37,10 +39,11 @@ function getInitialLocale(): string {
 	return normalizeLocale(localStorage.getItem(LOCALE_STORAGE_KEY));
 }
 
-export function initI18n(): void {
+export function initI18n(forInvitation = false): void {
 	if (initialized) return;
 	initialized = true;
-	addMessages(BASE_LOCALE, enDoor);
+	light = forInvitation;
+	addMessages(BASE_LOCALE, enLight);
 	// English renders immediately; a stored language replaces it as soon as its pack arrives.
 	init({ fallbackLocale: BASE_LOCALE, initialLocale: BASE_LOCALE });
 	appLocaleStore.set(BASE_LOCALE);
@@ -70,6 +73,14 @@ function rememberNativeLanguage(code: string): void {
 	void import('@tauri-apps/api/core')
 		.then(({ invoke }) => invoke('set_native_language', { code }))
 		.catch(() => { /* an older desktop build without the command: nothing to remember */ });
+}
+
+/** The layout of every page but an invitation brings these in English (door/en.ts). The language in use follows. */
+export function addDoorWords(english: Parameters<typeof addMessages>[1]): void {
+	addMessages(BASE_LOCALE, english);
+	if (!light) return;
+	light = false;
+	if (!wantsAll && chosen && chosen !== BASE_LOCALE) void setAppLocale(chosen);
 }
 
 /** The whole text of one language, once. A failed download is forgotten, so asking again tries again. */
@@ -127,9 +138,8 @@ export async function setAppLocale(nextLocale: string): Promise<void> {
 		return;
 	}
 	try {
-		const messages = wantsAll || !pack.loadDoor
-			? loadWhole(pack.code, pack.load)
-			: pack.loadDoor().then((door) => addMessages(pack.code, door));
+		const part = (light && pack.loadLight) || pack.loadDoor;
+		const messages = wantsAll || !part ? loadWhole(pack.code, pack.load) : part().then((words) => addMessages(pack.code, words));
 		await Promise.all([messages, pack.loadFonts?.()]);
 		if (generation !== switchGeneration) return; // a newer choice won
 		locale.set(pack.code);

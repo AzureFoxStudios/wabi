@@ -95,8 +95,13 @@
 			// another, and each step costs a round trip. scripts/build.mjs fills in the names.
 			(() => {
 				const files = /*__WABI_VISIT_FILES__*/null;
+				if (!files) return;
+				// The app itself, or a copied link into it (forumReferences.ts), an invitation, or the opening page.
+				const shown = window.__wabiPageAt(location) || location.pathname;
+				const first = /^\/(?:c\/.*)?$/.test(shown) ? 'door' : /^\/join\/?$/.test(shown) ? 'join' : shown === '/opening' ? 'opening' : 'other';
+				window.__wabiStyles = files.styles[first];
 				// The desktop app has its files on the device: nothing gets lost there.
-				if (!files || !/^https?:$/.test(location.protocol)) return;
+				if (!/^https?:$/.test(location.protocol)) return;
 				const words = () => {
 					try { return files.languages[localStorage.getItem('wabi_locale')] || files.languages.en; }
 					catch (_) { return files.languages.en; }
@@ -107,15 +112,6 @@
 						Object.keys(storage).some((key) => /^wabi_(persisted_)?auth_token:/.test(key) && storage.getItem(key))
 					);
 				} catch (_) {}
-				// An invitation is opened once, on a phone, wherever somebody stands. A stylesheet of that page that
-				// got lost ended in an error page, and the invitation was gone. So they are asked for until they
-				// are in the browser's store, and the page starts when they are (__wabiLook).
-				const keepAsking = async (href) => {
-					for (;;) {
-						try { return await (await fetch(href)).arrayBuffer(); }
-						catch (_) { await new Promise((again) => setTimeout(again, 2000)); }
-					}
-				};
 				// What the page starts with itself.
 				const ask = (href) => {
 					const link = document.createElement('link');
@@ -168,9 +164,7 @@
 					}
 					return file.here;
 				};
-				// The app itself, or a copied link into it (forumReferences.ts), an invitation, or the opening page.
-				const shown = window.__wabiPageAt(location) || location.pathname;
-				const page = /^\/(?:c\/.*)?$/.test(shown) ? files.door : /^\/join\/?$/.test(shown) ? files.join : shown === '/opening' ? files.opening : null;
+				const page = files[first]; // none for the other pages
 				window.__wabiFetchText = () => Promise.all(words().app.map(bring));
 				// The sign-in page and an invitation call this when somebody starts to type there. `tell` hears
 				// how many of the bytes have arrived.
@@ -182,15 +176,10 @@
 					listening.add(hear);
 					return Promise.all(wanted.map(bring)).finally(() => listening.delete(hear));
 				};
-				if (!page) return;
+				if (!page) return window.__wabiStyles.forEach(ask);
 				window.__wabiStartSize = page === files.opening ? files.size.opening : files.size.join; // for the line on the start screen of these two
 				// The door first: it opens the live connection while the others are still arriving.
-				const styles = [];
-				for (const href of new Set([...page, ...words().door])) {
-					if (page !== files.door && href.endsWith('.css')) styles.push(keepAsking(href));
-					else ask(href);
-				}
-				window.__wabiPageStyles = Promise.all(styles);
+				for (const href of new Set([...page, ...words()[first === 'join' ? 'light' : 'door']])) ask(href);
 				if (signedIn && page === files.door) window.__wabiFetchApp().catch(() => {});
 			})();
 		</script>
@@ -729,10 +718,10 @@
 			})();
 		</script>
 		<script>
-			// The app's stylesheets would keep the whole screen empty until they are here: twenty seconds on a
-			// weak signal, while this page could already say whose place it is. scripts/build.mjs marks them:
-			// they come as if for printing and are switched on when they are here. The app waits for them
-			// (src/hooks.client.ts).
+			// A page's stylesheets would keep the whole screen empty until they are here: twenty seconds on a
+			// weak signal, while this page could already say whose place it is. So they come as if for printing
+			// and are switched on when they are here. The page waits for them (src/hooks.client.ts). An
+			// invitation is opened once, wherever somebody stands: one lost stylesheet must not end it.
 			(() => {
 				const ours = (link) => link.dataset && 'wabiLook' in link.dataset;
 				let asked = false, ready;
@@ -763,7 +752,17 @@
 					}
 				};
 				document.addEventListener('error', ({ target }) => { if (ours(target)) askAgain(target); }, true);
-				window.__wabiLook = () => { asked = true; look(); return Promise.all([here, window.__wabiPageStyles]); };
+				window.__wabiLook = () => { asked = true; look(); return here; };
+				// Before the scripts do it, and in the same order. They leave the ones they find here alone.
+				for (const href of window.__wabiStyles || []) {
+					const link = document.createElement('link');
+					link.rel = 'stylesheet';
+					link.media = 'print';
+					link.crossOrigin = ''; // like the request above, or it is loaded twice
+					link.dataset.wabiLook = '';
+					link.href = href;
+					document.head.append(link);
+				}
 			})();
 		</script>
 		%sveltekit.head%

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fails when the sign-in page starts to load much more again. Looks at a finished static build:
+// Fails when the sign-in page or an invitation starts to load much more again. Looks at a finished static build:
 //
 //   STATIC_BUILD=1 npm run build && node scripts/check-first-visit.mjs
 //
@@ -9,15 +9,17 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
-import { DOOR_SECTIONS } from '../src/lib/i18n/door/sections.ts';
+import { DOOR_SECTIONS, lightPart } from '../src/lib/i18n/door/sections.ts';
 
 const LIMITS = {
 	'sign-in page': { files: 20, kB: 430 },
 	'app after sign-in, on top': { files: 14, kB: 720 },
+	// A person with one bar of signal waits for every one of these before they can type their name.
+	'invitation': { files: 16, kB: 140 },
 	'a page of its own, on top (the largest)': { files: 12, kB: 90 }
 };
 /** Pages somebody may open first, with nothing loaded yet. The others open out of the app. */
-const OWN_PAGES = /\/src\/routes\/(?:join|opening|host|privacy|terms|connect-ai)\//;
+const OWN_PAGES = /\/src\/routes\/\(app\)\/(?:opening|host|privacy|terms|connect-ai)\//;
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const text = (path) => readFileSync(root + path, 'utf8');
@@ -42,12 +44,13 @@ const holding = (module) => [...chunks.values()].filter((chunk) => chunk.modules
 
 const door = withImports([...named, ...visit.door.map(plain)]);
 const app = new Set([...withImports([...visit.app, ...visit.languages.en.app].map(plain))].filter((file) => !door.has(file)));
-const groups = { 'sign-in page': door, 'app after sign-in, on top': app };
-const frame = withImports(named);
+const invitation = withImports([...named, ...visit.join.map(plain)]);
+const groups = { 'sign-in page': door, 'app after sign-in, on top': app, invitation };
+const frame = withImports(named), layout = withImports([...named, ...holding(/\/src\/routes\/\(app\)\/\+(?:layout|error)\.svelte$/)]);
 for (const chunk of chunks.values()) if (/\/nodes\//.test(chunk.file)) {
 	const files = withImports([chunk.file]);
 	if (![...files].some((file) => chunks.get(file)?.modules.some((id) => OWN_PAGES.test(id)))) continue;
-	const extra = new Set([...files].filter((file) => !frame.has(file)));
+	const extra = new Set([...files].filter((file) => !layout.has(file)));
 	const before = groups['a page of its own, on top (the largest)'];
 	const kB = (set) => [...set].reduce((sum, file) => sum + size(file), 0);
 	if (!before || kB(extra) > kB(before)) groups['a page of its own, on top (the largest)'] = extra;
@@ -72,21 +75,24 @@ if (holding(/\/src\/lib\/components\/LayoutRouter\.svelte$/).some((file) => door
 if (holding(/\/src\/lib\/wabidbVideoLane\.ts$/).some((file) => door.has(file))) problems.push('The sign-in page loads what only a call needs (src/lib/wabidbVideoLane.ts). The screens take their stores from pictureStreams.ts and pictureTrouble.ts.');
 // An invitation and the opening page open on a phone with nothing loaded yet: they ask for all of their files at once.
 for (const [name, files] of [['invitation', visit.join], ['opening page', visit.opening]]) {
-	const needed = withImports(holding(name === 'invitation' ? /\/src\/routes\/join\/\+page\.svelte$/ : /\/src\/routes\/opening\/\+page\.svelte$/)), asked = new Set([...frame, ...files.map(plain)]);
+	const needed = withImports(holding(name === 'invitation' ? /\/src\/routes\/join\/\+page\.svelte$/ : /\/src\/routes\/\(app\)\/opening\/\+page\.svelte$/)), asked = new Set([...frame, ...files.map(plain)]);
 	for (const file of needed) if (!asked.has(file)) problems.push(`index.html does not ask for a file of the ${name} at once: ${file}`);
 	if (!needed.size) problems.push(`No file holds the ${name}: this check no longer finds what it should measure.`);
 }
 if (!(visit.size?.join > 0 && visit.size.opening > 0 && visit.size.app > 0 && visit.languages.en.size > 0)) problems.push('index.html does not know how big the files of a first page are (scripts/build.mjs).');
 
-// Every text the sign-in page can name has to be in the part of the language file it comes with.
+// Every text a page can name before the whole language file is there has to be in the part it comes with.
 const catalog = JSON.parse(text('src/lib/i18n/locales/en.json'));
-for (const file of door) for (const id of chunks.get(file)?.modules ?? []) {
-	if (!/\/frontend\/src\/.*\.(?:svelte|ts)$/.test(id)) continue;
-	for (const [, section, rest] of readFileSync(id, 'utf8').matchAll(/['"`]([a-z][a-z0-9_]*)\.([a-z0-9_.]*)/g)) {
-		if (!(section in catalog) || DOOR_SECTIONS.includes(section)) continue;
-		// `messages.${kind}` counts, and so does a whole key; an event name or a file name does not.
-		const value = rest.split('.').filter(Boolean).reduce((node, key) => node?.[key], catalog[section]);
-		if (value !== undefined) problems.push(`src/lib/i18n/door/sections.ts lacks "${section}": ${id.replace(/.*\/frontend\//, '')} uses ${section}.${rest}`);
+const at = (words, key) => key.split('.').filter(Boolean).reduce((node, part) => node?.[part], words);
+const light = lightPart(catalog);
+for (const [files, comes, list] of [[door, (section) => DOOR_SECTIONS.includes(section), 'DOOR_SECTIONS'], [invitation, (section, key) => at(light, key) !== undefined, 'LIGHT_SECTIONS']]) {
+	for (const file of files) for (const id of chunks.get(file)?.modules ?? []) {
+		if (!/\/frontend\/src\/.*\.(?:svelte|ts)$/.test(id)) continue;
+		for (const [, section, rest] of readFileSync(id, 'utf8').matchAll(/['"`]([a-z][a-z0-9_]*)\.([a-z0-9_.]*)/g)) {
+			const key = `${section}.${rest}`;
+			// `messages.${kind}` counts, and so does a whole key; an event name or a file name does not.
+			if (section in catalog && at(catalog, key) !== undefined && !comes(section, key)) problems.push(`${list} in src/lib/i18n/door/sections.ts lacks "${section}": ${id.replace(/.*\/frontend\//, '')} uses ${key}`);
+		}
 	}
 }
 

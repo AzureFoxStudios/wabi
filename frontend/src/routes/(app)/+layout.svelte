@@ -1,26 +1,27 @@
 <script lang="ts">
 	import { isShowcaseMode } from '$lib/showcase/mode';
-	import '../styles/fonts.css';
-	import '../styles/styles.css';
-	import '../styles/character.css';
-	import '../styles/typography.css';
-	import '../styles/stream.css';
-	import '../styles/shell.css';
-	import '../styles/ink.css';
-	import '../styles/login-skin.css';
-	import '../styles/controls-kit.css';
-	import '../styles/stage-skin.css';
-	import '../styles/settings-skin.css';
-	import '../styles/modal-skin.css';
-	import '../styles/panels-skin.css';
-	import '../styles/desktop-shell.css';
+	import '../../styles/fonts.css';
+	import '../../styles/styles.css';
+	import '../../styles/character.css';
+	import '../../styles/typography.css';
+	import '../../styles/stream.css';
+	import '../../styles/shell.css';
+	import '../../styles/ink.css';
+	import '../../styles/login-skin.css';
+	import '../../styles/controls-kit.css';
+	import '../../styles/stage-skin.css';
+	import '../../styles/settings-skin.css';
+	import '../../styles/modal-skin.css';
+	import '../../styles/panels-skin.css';
+	import '../../styles/desktop-shell.css';
 	import DesktopTitlebar from '$lib/components/DesktopTitlebar.svelte';
 	// Phase 4 boot optimization: katex/prism CSS moved next to their JS usage
 	// in $lib/markdown.ts so they load with the lazy app chunk, not at login.
 	import { onMount, onDestroy } from 'svelte';
 	import SyncLoadingOverlay from '$lib/components/SyncLoadingOverlay.svelte';
 	import { isTauriRuntime as isRunningInTauri } from '$lib/tauri-platform';
-	import { initI18n, _ } from '$lib/i18n';
+	import { initI18n, addDoorWords, _ } from '$lib/i18n';
+	import enDoor from '$lib/i18n/door/en';
 	import { isNeutralBrandingEnabled, injectNeutralBranding } from '$lib/components/loginHelpers';
 	import { openWabiDB, getWabiDB } from '$lib/wabidb';
 	import { drainOutboundQueue } from '$lib/wabidb/drain';
@@ -58,6 +59,7 @@
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 
 	initI18n();
+	addDoorWords(enDoor);
 	startSocketErrorToasts();
 	// A screen loaded on demand that cannot be fetched used to fail without a word.
 	startFailedScreenLoadNotice(() => toast(get(_)('main_layout.screen_load_failed'), { tone: 'error' }));
@@ -66,13 +68,13 @@
 	// session/bootstrap readiness. Reveal standalone pages and route errors
 	// after they mount, including navigation away from a pending workspace.
 	afterNavigate(({ type }) => {
-		if ($page.route.id !== '/' || $page.error) {
+		if ($page.route.id !== '/(app)' || $page.error) {
 			window.dispatchEvent(new CustomEvent('wabi:boot-hide', { detail: { failed: Boolean($page.error) } }));
 		}
 		// A link into the app that was followed inside it. The one it was opened with is read in onMount.
 		const place = type === 'enter' ? null : consumeWabiNavFromLocation();
 		if (place) askForPlace(place);
-		if ($page.route.id === '/') showPlaceInAddress();
+		if ($page.route.id === '/(app)') showPlaceInAddress();
 	});
 
 let relayInitTimer: ReturnType<typeof setTimeout> | null = null;

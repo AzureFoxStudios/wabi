@@ -27,7 +27,7 @@ try {
         'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
 		'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts',
         // The Reader says its words through the catalog, so the fixture carries the real i18n module.
-        'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/door/en.ts', 'src/lib/i18n/door/es.ts', 'src/lib/i18n/door/th.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
+        'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/door/en.ts', 'src/lib/i18n/door/es.ts', 'src/lib/i18n/door/th.ts', 'src/lib/i18n/light/en.ts', 'src/lib/i18n/light/es.ts', 'src/lib/i18n/light/th.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
     ]) {
         await mkdir(path.dirname(path.join(fixture,relative)),{recursive:true});
         await copyFile(path.join(frontend,relative),path.join(fixture,relative));

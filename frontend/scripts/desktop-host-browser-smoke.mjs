@@ -51,7 +51,7 @@ async function native(name, args) {
   else if(name !== 'host_open_folder' && name !== 'host_quit') throw new Error('Unexpected native command '+name);
   return {...host};
 }
-const entry = `import '${appPage}'; import {mount} from 'svelte'; import Host from '/src/routes/host/+page.svelte'; import Join from '/src/routes/join/+page.svelte'; import '/src/styles/styles.css'; mount(location.pathname==='/join'?Join:Host,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
+const entry = `import '${appPage}'; import {mount} from 'svelte'; import Host from '/src/routes/(app)/host/+page.svelte'; import Join from '/src/routes/join/+page.svelte'; import '/src/styles/styles.css'; mount(location.pathname==='/join'?Join:Host,{target:document.querySelector('#fixture')}); window.fixtureReady=true;`;
 const plugin = {
   name:'desktop-host-synthetic-boundaries',enforce:'pre',
   resolveId(id, importer) {

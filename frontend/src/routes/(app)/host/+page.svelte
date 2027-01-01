@@ -32,7 +32,7 @@
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import PasswordField from '$lib/components/ui/PasswordField.svelte';
-	import '../../styles/components/desktop-hosting.css';
+	import '../../../styles/components/desktop-hosting.css';
 
 	const GUIDE = 'https://github.com/AzureFoxStudios/wabi/blob/main/docs/deployment/SELF-HOST-GUIDE.md';
 	const languages = getAvailableLocales();

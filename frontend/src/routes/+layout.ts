@@ -12,7 +12,7 @@ export const ssr = !dev;
  * page still opens, and its words appear as soon as they arrive.
  */
 export async function load({ route }: { route: { id: string | null } }): Promise<void> {
-	if (!browser || route.id === '/' || route.id === '/join' || route.id === '/opening') return;
+	if (!browser || route.id === '/(app)' || route.id === '/join' || route.id === '/(app)/opening') return;
 	const text = async () => { await window.__wabiFetchText?.(); await loadAllMessages(); };
 	await withRetries(text).catch((error) => {
 		console.warn('[i18n] could not load the text of this page', error);

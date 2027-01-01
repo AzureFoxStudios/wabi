@@ -136,13 +136,14 @@ try {
 		await page.goto(await invite(), { waitUntil: 'commit' });
 		await page.locator('#new-name').waitFor();
 		const looks = await page.locator('link[data-wabi-look]').evaluateAll((links) => links.map((link) => [new URL(link.href).pathname, link.media, link.sheet?.cssRules.length > 0]));
-		assert.ok(looks.length && looks.every(([path, media, rules]) => cut.get(path) === 3 && media === 'all' && rules), JSON.stringify(looks));
+		assert.equal(looks.length, files.styles.join.length);
+		assert.ok(looks.every(([path, media, rules]) => cut.get(path) === 3 && media === 'all' && rules), JSON.stringify(looks));
 		letGo();
 		await page.context().close();
 	}
 
 	{ // One that is gone from the server: the page opens without it.
-		const { page } = await phone(), gone = /<link href="([^"]+)"[^>]* data-wabi-look>/.exec(html)[1];
+		const { page } = await phone(), [gone] = files.styles.join;
 		trouble = (path) => path === gone ? 'gone' : undefined;
 		await page.goto(await invite(), { waitUntil: 'commit' });
 		await page.locator('#new-name').waitFor();

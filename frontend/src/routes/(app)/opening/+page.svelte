@@ -14,7 +14,7 @@
 	import { serverHostLabel } from '$lib/serverSwitcherLabels';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { initializeTheme } from '$lib/theme/initTheme';
-	import '../../styles/public-pages.css';
+	import '../../../styles/public-pages.css';
 
 	const APP = 'https://github.com/AzureFoxStudios/wabi/releases/tag/dev';
 	const GUIDE = 'https://github.com/AzureFoxStudios/wabi/blob/main/docs/deployment/SELF-HOST-GUIDE.md';

@@ -2,20 +2,24 @@
 // Why, and what each part brought: docs/plans/2026-12-23-first-visit.md.
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
-import { doorPart } from '../src/lib/i18n/door/sections';
+import { doorPart, lightPart, LIGHT_SECTIONS } from '../src/lib/i18n/door/sections';
 
-/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts. */
+/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, and an invitation's in light/*.ts. */
 export function doorMessages(): Plugin {
 	return {
 		name: 'wabi-door-messages',
 		apply: 'build',
 		enforce: 'pre',
 		load(id) {
-			const code = /\/src\/lib\/i18n\/door\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/'))?.[1];
+			const [, kind, code] = /\/src\/lib\/i18n\/(door|light)\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/')) ?? [];
 			if (!code) return null;
 			const file = new URL(`../src/lib/i18n/locales/${code}.json`, import.meta.url);
 			this.addWatchFile(file.pathname);
-			return `export default JSON.parse(${JSON.stringify(JSON.stringify(doorPart(JSON.parse(readFileSync(file, 'utf8')))))});`;
+			const all = JSON.parse(readFileSync(file, 'utf8'));
+			const part = kind === 'light' ? lightPart(all) : doorPart(all);
+			// Every page has the light words in English already.
+			if (kind === 'door' && code === 'en') for (const section of LIGHT_SECTIONS) delete part[section];
+			return `export default JSON.parse(${JSON.stringify(JSON.stringify(part))});`;
 		}
 	};
 }
@@ -25,7 +29,9 @@ export function doorMessages(): Plugin {
  * the sign-in page. Over HTTP/1.1 a browser fetches six at a time, so each six cost a round trip.
  * These groups put what is always loaded together into one file each:
  *
- * - `frame`: what every page needs (the start of the app and the root layout);
+ * - `frame`: what every page needs (the start of the app and the outermost layout and error page);
+ * - `light`: what an invitation shares with the rest. It needs none of the groups below;
+ * - `shell`: the layout of every other page;
  * - `door`:  what the page at `/` needs on top, with the sign-in form;
  * - `app`:   what opens after signing in, with the panels that are open then.
  *
@@ -36,20 +42,24 @@ export function doorMessages(): Plugin {
  * Everything that is loaded later on demand keeps its own files.
  */
 interface Group { name: string; roots: RegExp[]; sharedWith?: RegExp[] }
-const DOOR = [/\/src\/routes\/\+page\.svelte$/];
+const INVITATION = [/\/src\/routes\/join\/\+layout\.svelte$/, /\/src\/routes\/join\/\+page\.svelte$/];
+const SHELL = [/\/src\/routes\/\(app\)\/\+layout\.svelte$/, /\/src\/routes\/\(app\)\/\+error\.svelte$/];
+const DOOR = [/\/src\/routes\/\(app\)\/\+page\.svelte$/];
 const APP = [/\/src\/lib\/components\/(LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/];
-const OWN_PAGES = [/\/src\/routes\/(?!detached\/|showcase\/|personal\/|__)[^/]+\/.*\+page\.svelte$/, /\/src\/lib\/effects\/(MouseFeeler|AmbientBackground)\.svelte$/];
+const OWN_PAGES = [/\/src\/routes\/\(app\)\/(?!detached\/|showcase\/|personal\/|__)[^/]+\/.*\+page\.svelte$/, /\/src\/lib\/effects\/(MouseFeeler|AmbientBackground)\.svelte$/];
 const GROUPS: Group[] = [
-	{ name: 'frame', roots: [/\/generated\/client-optimized\/app\.js$/, /\/kit\/src\/runtime\/client\/entry\.js$/, /\/src\/routes\/\+layout\.(svelte|ts)$/, /\/src\/routes\/\+error\.svelte$/] },
+	{ name: 'frame', roots: [/\/generated\/client-optimized\/app\.js$/, /\/kit\/src\/runtime\/client\/entry\.js$/, /\/client-optimized\/nodes\/[01]\.js$/] },
+	{ name: 'light', roots: INVITATION, sharedWith: [...SHELL, ...DOOR, ...OWN_PAGES] },
+	{ name: 'shell', roots: SHELL },
 	{ name: 'small', roots: DOOR, sharedWith: OWN_PAGES },
 	{ name: 'door', roots: DOOR },
 	{ name: 'pages', roots: APP, sharedWith: OWN_PAGES },
-	{ name: 'window', roots: APP, sharedWith: [/\/src\/routes\/detached\/\+page\.svelte$/] },
+	{ name: 'window', roots: APP, sharedWith: [/\/src\/routes\/\(app\)\/detached\/\+page\.svelte$/] },
 	{ name: 'app', roots: APP }
 ];
 
 /** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the opening page, the app behind them. */
-export interface VisitFiles { door: string[]; join: string[]; opening: string[]; app: string[]; languages: Record<string, { door: string[]; app: string[] }> }
+export interface VisitFiles { door: string[]; join: string[]; opening: string[]; app: string[]; styles: Record<'door' | 'join' | 'opening' | 'other', string[]>; languages: Record<string, { door: string[]; light: string[]; app: string[] }> }
 
 export function firstVisitChunks(): Plugin {
 	const groupOf = new Map<string, string>();
@@ -72,7 +82,9 @@ export function firstVisitChunks(): Plugin {
 			};
 			for (const { name, roots, sharedWith } of GROUPS) {
 				const shared = sharedWith && neededBy(sharedWith);
-				for (const id of neededBy(roots)) if (!groupOf.has(id) && (!shared || shared.has(id))) groupOf.set(id, name);
+				// A sheet of src/styles that several pages share stays a file of its own: in `light` it would come
+				// before the app's sheets on every page, and these would win over it.
+				for (const id of neededBy(roots)) if (name !== 'light' || !/\/src\/styles\//.test(id.replaceAll('\\', '/'))) if (!groupOf.has(id) && (!shared || shared.has(id))) groupOf.set(id, name);
 			}
 		},
 		// scripts/build.mjs writes this list into index.html and does not publish the file itself.
@@ -81,13 +93,14 @@ export function firstVisitChunks(): Plugin {
 			handler(_options, bundle) {
 				if (this.environment.name !== 'client') return;
 				const chunks = Object.values(bundle).filter((output) => output.type === 'chunk');
+				const holding = (module: RegExp) => {
+					const found = chunks.find((chunk) => Object.keys(chunk.modules).some((id) => module.test(id.replaceAll('\\', '/'))) || module.test((chunk.facadeModuleId ?? '').replaceAll('\\', '/')));
+					if (!found) this.error(`First visit: no file holds ${module}`);
+					return found;
+				};
 				const filesOf = (...wanted: RegExp[]) => {
 					const files = new Set<string>();
-					const waiting = wanted.map((module) => {
-						const found = chunks.find((chunk) => Object.keys(chunk.modules).some((id) => module.test(id.replaceAll('\\', '/'))) || module.test((chunk.facadeModuleId ?? '').replaceAll('\\', '/')));
-						if (!found) this.error(`First visit: no file holds ${module}`);
-						return found;
-					});
+					const waiting = wanted.map(holding);
 					for (let chunk; (chunk = waiting.pop()); ) {
 						if (files.has(chunk.fileName)) continue;
 						files.add(chunk.fileName);
@@ -96,14 +109,31 @@ export function firstVisitChunks(): Plugin {
 					}
 					return [...files].map((file) => `/${file}`);
 				};
-				const door = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/client-optimized\/nodes\/2\.js$/);
-				const join = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/src\/routes\/join\/\+page\.svelte$/);
-				const opening = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/src\/routes\/opening\/\+page\.svelte$/);
+				/** Their stylesheets, in the order they have in the page. The app's own come first there: the parts are made to win over them. */
+				const stylesOf = (...wanted: RegExp[]) => {
+					const layout = wanted.includes(SHELL[0]) ? holding(SHELL[0]).viteMetadata?.importedCss ?? [] : [];
+					const styles = new Set([...layout].map((css) => `/${css}`)), seen = new Set<string>();
+					const add = (chunk: (typeof chunks)[number]) => {
+						if (seen.has(chunk.fileName)) return;
+						seen.add(chunk.fileName);
+						for (const file of chunk.imports) { const next = bundle[file]; if (next?.type === 'chunk') add(next); }
+						for (const css of chunk.viteMetadata?.importedCss ?? []) styles.add(`/${css}`);
+					};
+					wanted.map(holding).forEach(add);
+					return [...styles];
+				};
+				const frame = [/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/];
+				const pages = { door: [...frame, ...SHELL, ...DOOR], join: [...frame, ...INVITATION], opening: [...frame, ...SHELL, /\/src\/routes\/\(app\)\/opening\/\+page\.svelte$/] };
+				const [door, join, opening] = [pages.door, pages.join, pages.opening].map((roots) => filesOf(...roots));
+				const styles = { door: stylesOf(...pages.door), join: stylesOf(...pages.join), opening: stylesOf(...pages.opening), other: stylesOf(...frame, ...SHELL) };
 				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/, /\/src\/lib\/prismGrammars\.ts$/, /\/src\/lib\/prism\.ts$/).filter((file) => !door.includes(file));
 				const words = (code: string) => filesOf(new RegExp(`/src/lib/i18n/locales/${code}\\.json$`)).filter((file) => !door.includes(file));
-				const languages: VisitFiles['languages'] = { en: { door: [], app: words('en') } };
-				for (const code of ['es', 'th']) languages[code] = { door: filesOf(new RegExp(`/src/lib/i18n/door/${code}\\.ts$`)).filter((file) => !door.includes(file)), app: words(code) };
-				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, opening, app, languages } satisfies VisitFiles, null, 2) });
+				const languages: VisitFiles['languages'] = { en: { door: [], light: [], app: words('en') } };
+				for (const code of ['es', 'th']) {
+					const part = (kind: string) => filesOf(new RegExp(`/src/lib/i18n/${kind}/${code}\\.ts$`)).filter((file) => !door.includes(file));
+					languages[code] = { door: part('door'), light: part('light'), app: words(code) };
+				}
+				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, opening, app, styles, languages } satisfies VisitFiles, null, 2) });
 			}
 		},
 		outputOptions(options) {

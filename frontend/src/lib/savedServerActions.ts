@@ -6,7 +6,7 @@
 import { browser, building } from '$app/environment';
 import { get } from 'svelte/store';
 import type { SavedServerEntry } from './savedServers';
-import { getLaunchPageConfigFrom, getPublicFrontendAppMetadata } from './api';
+import { getLaunchPageConfigFrom, getPublicFrontendAppMetadata } from './api/config';
 import { authSessionGeneration, getAuthToken, getGuestSessionId, getStoredDbUserId, getStoredUsername, setAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
 import { canCarrySessionTo, getPinnedCommunityRoster } from './communityRoster';
 import { getConfiguredServerRememberPreference, normalizeServerUrl, resolveServerUrl, setConfiguredServerUrl, useServerInThisTab } from './serverUrl';

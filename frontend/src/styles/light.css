@@ -1,0 +1,11 @@
+/* For a page that opens without the app: an invitation, an address that leads nowhere. The same sheets
+   as in routes/(app)/+layout.svelte and in the same order, without those for chat, calls and panels. */
+@import './fonts.css';
+@import './tokens.css';
+@import './ui-size.css';
+@import './base.css';
+@import './components/controls.css';
+@import './typography.css';
+@import './login-skin.css';
+@import './controls-kit.css';
+@import './desktop-shell.css';

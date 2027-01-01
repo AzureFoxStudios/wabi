@@ -44,7 +44,7 @@ const FORBIDDEN_ANY_CASE = [/end-to-end encrypt/i, /operator-blind/i, /stores no
 const FORBIDDEN_EXACT = [/(['"`>]|\s)E2EE(['"`<]|\s|\.)/];
 
 // Developer-only surfaces (they 404 outside dev builds or never ship to members).
-const DEV_ONLY = ['/routes/__', '/lib/showcase/'];
+const DEV_ONLY = ['/routes/(app)/__', '/lib/showcase/'];
 
 describe('member-facing words stay truthful', () => {
 	const files = svelteFiles(SRC).filter((path) => !DEV_ONLY.some((part) => path.includes(part)));
@@ -74,7 +74,7 @@ describe('member-facing words stay truthful', () => {
 
 	test('the privacy explanation is the contract’s words where privacy is explained', () => {
 		const EXPLANATION = "New DMs and groups start encryption-pending and use experimental encryption once everyone's devices are ready. Sending server-readable instead needs each sender's choice. The encryption has not been independently verified, and it does not hide everything from the server operator.";
-		expect(inEnglish(readFileSync(join(SRC, 'routes/privacy/+page.svelte'), 'utf8'))).toContain(EXPLANATION);
+		expect(inEnglish(readFileSync(join(SRC, 'routes/(app)/privacy/+page.svelte'), 'utf8'))).toContain(EXPLANATION);
 		expect(inEnglish(readFileSync(join(SRC, 'lib/components/admin/PrivacyCenter.svelte'), 'utf8'))).toContain(EXPLANATION);
 	});
 });

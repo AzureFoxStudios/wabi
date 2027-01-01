@@ -6,7 +6,7 @@ const eagerImports = (source: string) => [...source.matchAll(/^\s*import\s+(?:[\
 
 describe('visual effects download when someone switches one on', () => {
 	test('nothing every visitor loads pulls in an effect', () => {
-		const everyone = [...eagerImports(read('../../routes/+layout.svelte')), ...eagerImports(read('./LocalVisualEffectsHost.svelte'))];
+		const everyone = [...eagerImports(read('../../routes/(app)/+layout.svelte')), ...eagerImports(read('./LocalVisualEffectsHost.svelte'))];
 		expect(everyone.length).toBeGreaterThan(10);
 		expect(everyone.filter((path) => /AmbientBackground|LookScene|sceneRenderer|MouseFeeler\.svelte|built-in|registry/.test(path))).toEqual([]);
 	});

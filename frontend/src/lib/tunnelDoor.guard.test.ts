@@ -61,12 +61,13 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
 	{ where: 'lib/pictureClock.ts: worker', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },
-	{ where: 'routes/business/+page.svelte: page', why: ownPage },
-	{ where: 'routes/host/+page.svelte: page', why: 'Only in a browser, which has no tunnel: an invitation opens on the page of its own server.' },
-	{ where: 'routes/opening/+page.svelte: page', why: 'Only in a browser, which has no tunnel: somebody typed where to go.' },
-	{ where: 'routes/personal/+page.svelte: page', why: ownPage },
-	{ where: 'routes/showcase/+page.svelte: page', why: ownPage },
-	{ where: 'routes/connect-ai/[id]/+page.svelte: page', why: 'It goes back to the AI program that asked, never to the server.' }
+	{ where: 'routes/(app)/business/+page.svelte: page', why: ownPage },
+	{ where: 'routes/join/+layout.svelte: page', why: ownPage },
+	{ where: 'routes/(app)/host/+page.svelte: page', why: 'Only in a browser, which has no tunnel: an invitation opens on the page of its own server.' },
+	{ where: 'routes/(app)/opening/+page.svelte: page', why: 'Only in a browser, which has no tunnel: somebody typed where to go.' },
+	{ where: 'routes/(app)/personal/+page.svelte: page', why: ownPage },
+	{ where: 'routes/(app)/showcase/+page.svelte: page', why: ownPage },
+	{ where: 'routes/(app)/connect-ai/[id]/+page.svelte: page', why: 'It goes back to the AI program that asked, never to the server.' }
 ];
 
 /** The requests of a worker leave without the page, so each worker that loads is named. */
@@ -77,7 +78,7 @@ const WORKERS_THAT_LOAD: Record<string, string> = {
 async function sources(): Promise<[string, string][]> {
 	const all: [string, string][] = [];
 	for await (const path of new Glob('**/*.{ts,js,svelte,html}').scan(SRC)) {
-		if (/\.test\.ts$|^lib\/tunnelDoor\.ts$|^lib\/showcase\/|^routes\/__|\.d\.ts$/.test(path)) continue;
+		if (/\.test\.ts$|^lib\/tunnelDoor\.ts$|^lib\/showcase\/|^routes\/\(app\)\/__|\.d\.ts$/.test(path)) continue;
 		const text = await Bun.file(SRC + path).text();
 		all.push([path, withoutComments(text)]);
 	}

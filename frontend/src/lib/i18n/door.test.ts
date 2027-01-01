@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import en from './locales/en.json';
 import es from './locales/es.json';
 import th from './locales/th.json';
-import { DOOR_SECTIONS, doorPart } from './door/sections';
+import { DOOR_SECTIONS, doorPart, LIGHT_SECTIONS, lightPart } from './door/sections';
 import { listLanguagePacks } from './packs';
 
 describe('the text that comes with the sign-in page', () => {
@@ -20,17 +20,24 @@ describe('the text that comes with the sign-in page', () => {
 	});
 
 	test('an invitation brings all its words with it: its page does not wait for the whole file', async () => {
-		const files = ['routes/join/+page.svelte', 'lib/hosting/plainProblem.ts', 'lib/hosting/community.ts', 'lib/hosting/joining.ts', 'lib/components/ui/PasswordField.svelte'];
+		const files = ['routes/join/+page.svelte', 'lib/hosting/GetOnWithIt.svelte', 'lib/hosting/plainProblem.ts', 'lib/hosting/community.ts', 'lib/hosting/joining.ts', 'lib/components/ui/PasswordField.svelte'];
 		const text = (await Promise.all(files.map((file) => Bun.file(new URL(`../../${file}`, import.meta.url)).text()))).join('\n');
-		const named = [...text.matchAll(/'([a-z_]+)\.[a-z_.]+'/g)].map((match) => match[1]).filter((section) => section in en);
-		expect(new Set(named).size).toBeGreaterThan(2);
-		for (const section of named) expect(DOOR_SECTIONS as readonly string[]).toContain(section);
+		const at = (words: object, key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], words);
+		const named = new Set([...text.matchAll(/'([a-z_]+\.[a-z_.]+)'/g)].map((match) => match[1]).filter((key) => at(en, key) !== undefined));
+		expect(named.size).toBeGreaterThan(40);
+		for (const catalog of [en, es, th]) expect([...named].filter((key) => typeof at(lightPart(catalog), key) !== 'string')).toEqual([]);
 	});
 
-	test('a language of our own has both forms and is known to be complete', () => {
+	test('the words of an invitation stay few, and the parts English leaves out of the door belong to it', () => {
+		expect(JSON.stringify(lightPart(en)).length).toBeLessThan(JSON.stringify(doorPart(en)).length / 5);
+		for (const section of LIGHT_SECTIONS) expect(DOOR_SECTIONS as readonly string[]).toContain(section);
+	});
+
+	test('a language of our own has all its forms and is known to be complete', () => {
 		for (const pack of listLanguagePacks()) {
 			expect(pack.complete).toBe(true);
 			expect(pack.loadDoor).toBeFunction();
+			expect(pack.loadLight).toBeFunction();
 		}
 	});
 });
