@@ -39,7 +39,7 @@ On a phone it runs in the browser:
 | You have | Take the file that ends in | How well it's tried |
 |---|---|---|
 | Windows | `_x64-setup.exe` | Tested on Windows 11, by one person so far. It isn't signed, so Windows may warn you: press **More info**, then **Run anyway**. |
-| Debian, Ubuntu, Mint | `.deb` | Best tried of all of them. You can't record voice messages in it (a browser can), and on Mint it can't share your screen. |
+| Debian, Ubuntu, Mint | `.deb` | Best tried of all of them. On Mint it can't share your screen. |
 | Fedora and relatives | `.rpm` | Same app as the `.deb`, tried less. On Bazzite or a Steam Deck the browser is easier. |
 | Mac | `.app.tar.gz` | Can be older than the others, and nobody has tried it. |
 | Android | `.apk` | A test build. The browser is the better choice for now. |
