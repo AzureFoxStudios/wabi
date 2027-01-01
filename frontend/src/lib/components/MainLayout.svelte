@@ -43,6 +43,7 @@ import { closeComputer, computerView, openComputer, openComputerChat } from '$li
 	import NotificationsCenter from '$lib/components/NotificationsCenter.svelte';
 	import { friendships, startFriendshipSync } from '$lib/friendships';
 	import { remoteFriendRequests, startRemoteFriendRequestPoller } from '$lib/crossServerFriendRequests';
+	import { startFollowNotificationPoller } from '$lib/followNotifier';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { NOTIFICATIONS_ADDON_ID } from '$lib/notificationsWorkspace';
 	import { currentSavedServer } from '$lib/savedServers';
@@ -618,6 +619,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		};
 	});
 	onMount(startRemoteFriendRequestPoller);
+	onMount(startFollowNotificationPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
 	onMount(startMessageLinks);

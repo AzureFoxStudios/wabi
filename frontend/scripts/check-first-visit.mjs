@@ -78,6 +78,8 @@ for (const [what, module, instead] of [
 	if (files.some((file) => app.has(file) || door.has(file))) problems.push(`The app loads ${what} at the start. ${instead}`);
 }
 if (holding(/\/src\/lib\/components\/LayoutRouter\.svelte$/).some((file) => door.has(file))) problems.push('The sign-in page loads the app behind it.');
+const words = holding(/\/src\/lib\/hiddenWords\.ts$/);
+if (!words.length || words.some((file) => door.has(file))) problems.push('The sign-in page loads what reads the words of messages (src/lib/hiddenWords.ts), or that file is gone. It asks about notifications with src/lib/notificationPermission.ts, which brings nothing else.');
 if (holding(/\/src\/lib\/wabidbVideoLane\.ts$/).some((file) => door.has(file))) problems.push('The sign-in page loads what only a call needs (src/lib/wabidbVideoLane.ts). The screens take their stores from pictureStreams.ts and pictureTrouble.ts.');
 // An invitation and the opening page open on a phone with nothing loaded yet: they ask for all of their files at once.
 for (const [name, files] of [['invitation', visit.join], ['opening page', visit.opening]]) {
