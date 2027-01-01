@@ -228,3 +228,27 @@ export function blueprintFromDiscord(template: DiscordTemplate, { everybody = ''
 		idle: unused.map((role) => names.get(role.id)!)
 	};
 }
+
+/**
+ * The owner changed the plan by hand (`now`, made from `before`) and then answered one of the questions
+ * above, which gives `next`. What they changed stays; a room has the same key in all three.
+ */
+export function keepChanges(before: Blueprint, now: Blueprint, next: Blueprint): Blueprint {
+	const was = new Map(before.rooms.map((room) => [room.key, room])), is = new Map(now.rooms.map((room) => [room.key, room]));
+	const roles = new Set(next.roles.map((role) => role.key));
+	const sameAccess = (a?: Access, b?: Access) => JSON.stringify(a) === JSON.stringify(b);
+	return {
+		...next,
+		...(now.newMembersWait ? { newMembersWait: true } : {}),
+		rooms: next.rooms.flatMap((room) => {
+			const old = was.get(room.key), own = is.get(room.key);
+			if (!old) return [room];
+			if (!own) return [];
+			const { access, ...rest } = room;
+			// A role that does not come along any more cannot open a room.
+			const chosen = !sameAccess(old.access, own.access) && (own.access?.who !== 'role' || roles.has(own.access.role));
+			const opens = chosen ? own.access : access;
+			return [{ ...rest, name: own.name === old.name ? room.name : own.name, ...(opens ? { access: opens } : {}) }];
+		})
+	};
+}

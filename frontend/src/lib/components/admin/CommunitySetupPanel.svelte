@@ -9,7 +9,7 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { applySetup, abandonSetup, previewSetup, resumeSetup, setupStatus, SetupError, type SetupPreview, type SetupRemark, type SetupStatus } from '$lib/api/communitySetup';
 	import { blueprintFromForm, blueprintPrompt, emptyForm, FORM_EXAMPLES, readBlueprintText, ROOM_KINDS, type Access, type Blueprint, type CommunityForm, type FormRoom } from '$lib/communityBlueprint';
-	import { askTemplate, blueprintFromDiscord, DiscordTemplateError, type DiscordTemplate, type FromDiscord } from '$lib/communityFromDiscord';
+	import { askTemplate, blueprintFromDiscord, DiscordTemplateError, keepChanges, type DiscordTemplate, type FromDiscord } from '$lib/communityFromDiscord';
 	import { getAuthToken } from '$lib/authSession';
 	import { copyToClipboard } from '$lib/shareToChannel';
 	import { retentionTitle } from '$lib/privacy/privacyState';
@@ -97,10 +97,11 @@
 				return;
 			}
 		}
-		moved = blueprintFromDiscord(template, { everybody, idle: withIdle, taken: await roleNames() });
-		blueprint = moved.blueprint;
+		const next = blueprintFromDiscord(template, { everybody, idle: withIdle, taken: await roleNames() });
+		blueprint = moved && blueprint ? keepChanges(moved.blueprint, $state.snapshot(blueprint) as Blueprint, next.blueprint) : next.blueprint;
+		moved = next;
 		shown = null;
-		shown = await previewSetup(server, moved.blueprint);
+		shown = await previewSetup(server, $state.snapshot(blueprint) as Blueprint);
 		stale = false;
 	});
 	async function copyNote() {

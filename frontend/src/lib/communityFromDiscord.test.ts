@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { askTemplate, blueprintFromDiscord, DiscordTemplateError, readTemplate, templateCode } from './communityFromDiscord';
+import { askTemplate, blueprintFromDiscord, DiscordTemplateError, keepChanges, readTemplate, templateCode } from './communityFromDiscord';
 import en from './i18n/locales/en.json';
 
 const VIEW = 1 << 10, SEND = 1 << 11, CONNECT = 1 << 20, ALL = VIEW | SEND | CONNECT;
@@ -125,6 +125,18 @@ describe('from a template to a plan', () => {
 		expect(move(channels, [crew, role(2, 'Blue')], { idle: false }).blueprint.roles.map((one) => one.name)).toEqual(['Crew']);
 		// Then nothing is said about them either.
 		expect(move(channels, [crew, mod], { idle: false, taken: ['Mod'] }).look).toEqual([]);
+	});
+
+	test('what the owner changed by hand stays when they answer a question afterwards', () => {
+		const channels = [channel(1, 0, 'hall', null, hidden(1)), channel(2, 0, 'bridge', null, hidden(2)), channel(3, 0, 'old', null, hidden(1)), channel(4, 0, 'deck', null, hidden(1))];
+		const before = move(channels, [crew, captain]).blueprint, next = move(channels, [crew, captain], { everybody: '1' }).blueprint;
+		const now = { ...before, newMembersWait: true, rooms: before.rooms.filter((room) => room.name !== 'old').map((room) =>
+			room.name === 'hall' ? { ...room, name: 'Great hall' } : room.name === 'bridge' ? { ...room, access: { who: 'role' as const, role: 'r1' } } : { ...room, access: { who: 'admins' as const } }) };
+		const kept = keepChanges(before, now, next);
+		expect(kept.newMembersWait).toBe(true);
+		// The hall follows the answer; the bridge cannot stay with a role that is gone; the deck stays as chosen.
+		expect(kept.rooms.map((room) => [room.name, room.access])).toEqual([['Great hall', { who: 'members' }], ['bridge', { who: 'role', role: 'r2' }], ['deck', { who: 'admins' }]]);
+		expect(keepChanges(before, before, next)).toEqual(next);
 	});
 
 	test('rights beyond 32 bits are read from the text, a server without its first role is refused', () => {

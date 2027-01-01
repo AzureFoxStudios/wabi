@@ -95,9 +95,18 @@ try {
 		await picture('2-plan');
 	});
 
+	await step('a change by hand stays when a question is answered afterwards', async () => {
+		await panel.locator('.row').nth(2).getByLabel('Room name').fill('hello');
+		await panel.locator('.row').nth(2).getByLabel('Room name').blur();
+		await panel.getByRole('button', { name: 'Leave out keys', exact: true }).click();
+		await panel.getByRole('button', { name: 'Check my changes', exact: true }).waitFor();
+	});
+
 	await step('the role everybody got: its rooms are for members, and the role is not needed', async () => {
 		await again(() => panel.getByLabel('Did everybody get the same role when they came in?').selectOption('Member'));
 		for (const name of ['general', 'plans', 'ideas', 'Deck']) assert.equal(await opens(name), 'Members', name);
+		assert.equal(await opens('hello'), 'Members');
+		assert.equal(await panel.locator('.row').count(), 13);
 		assert.match(await opens('tools'), /Builder/);
 		assert.equal(asked.length, 1, 'Discord is not asked again');
 		await again(() => panel.getByLabel(/^Take along/).uncheck());
@@ -112,9 +121,9 @@ try {
 		await picture('4-built');
 		const names = async (person) => { const answer = await api('/channels', person); return (Array.isArray(answer) ? answer : answer.channels).map((room) => room.name); };
 		const all = await names(owner), hers = await names(robin);
-		for (const name of ['Start here', 'rules', 'say-hello', 'The raft', 'general', 'plans', 'ideas', 'Deck', 'Workshop', 'tools', 'Show and tell', 'Crew only', 'mod-talk', 'keys']) assert.ok(all.includes(name), `${name} is there`);
-		for (const name of ['rules', 'say-hello', 'plans', 'ideas', 'Deck']) assert.ok(hers.includes(name), `a member sees ${name}`);
-		for (const name of ['tools', 'Show and tell', 'mod-talk', 'keys', 'Workshop', 'Crew only']) assert.ok(!hers.includes(name), `a member does not see ${name}`);
+		for (const name of ['Start here', 'rules', 'hello', 'The raft', 'general', 'plans', 'ideas', 'Deck', 'Workshop', 'tools', 'Show and tell', 'Crew only', 'mod-talk']) assert.ok(all.includes(name), `${name} is there`);
+		for (const name of ['rules', 'hello', 'plans', 'ideas', 'Deck']) assert.ok(hers.includes(name), `a member sees ${name}`);
+		for (const name of ['tools', 'Show and tell', 'mod-talk', 'Workshop', 'Crew only']) assert.ok(!hers.includes(name), `a member does not see ${name}`);
 		const { roles } = await api('/server-center/community-roles', owner);
 		assert.deepEqual(roles.map((role) => role.name), ['Builder']);
 	});
