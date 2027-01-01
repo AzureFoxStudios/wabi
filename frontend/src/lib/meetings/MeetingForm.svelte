@@ -78,7 +78,7 @@
 	const names = $derived(asked.length > 3 ? $_('meet.n_people', { values: { n: asked.length } }) : new Intl.ListFormat($currentLocale ?? undefined, { type: 'conjunction' }).format(asked.map(nameOf)));
 	const fate = $derived(keep === null || start === null ? '' : keep === 'forever' ? $_('meet.stays') : goneWords(start + length * MINUTE + (keepMillisOf(keep) ?? 0), $now, $currentLocale ?? undefined, $_));
 	/** Folded until somebody wants it, and open for one that already says more than when. */
-	const more = !!old;
+	let more = $state(untrack(() => !!old));
 	const ready = $derived(start !== null && !passed && (everybody || asked.length > 0) && !saving);
 	const lengths = $derived((LENGTHS.includes(length) ? LENGTHS : [...LENGTHS, length]).map((minutes) => ({
 		value: minutes,
@@ -144,7 +144,7 @@
 				{#if noPeople}<Notice tone="warn" title={$_('meet.no_people')} onretry={() => void readPeople()} />{/if}
 			{/if}
 		</div>
-		<details open={more}>
+		<details bind:open={more}>
 			<summary>{$_('meet.more_choices')}</summary>
 			<div class="folded">
 				<div><span class="w-label" id="{id}-long">{$_('meet.how_long')}</span><Segmented labelledby="{id}-long" options={lengths} bind:value={length} /></div>
