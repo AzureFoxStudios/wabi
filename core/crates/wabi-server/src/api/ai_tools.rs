@@ -650,12 +650,12 @@ mod tests {
     fn only_a_connection_for_the_whole_server_has_room_tools() {
         let names = |reach| tools(&reach).iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         let project = names(Reach::Project("ch_1".into()));
-        assert_eq!(project.len(), 25);
+        assert_eq!(project.len(), 26);
         assert!(tools(&Reach::Project("ch_1".into())).iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_null()));
         let whole = names(Reach::WholeServer);
         assert_eq!(whole[0], "list_rooms");
-        assert_eq!(whole[1..26], project);
-        assert_eq!(whole[26..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "prepare_gallery_image", "publish_gallery_image",
+        assert_eq!(whole[1..27], project);
+        assert_eq!(whole[27..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "prepare_gallery_image", "publish_gallery_image",
             "prepare_chat_picture", "post_in_chat", "nothing_to_add", "message_my_person", "read_my_private_chat",
             "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request",
             "read_my_person_notifications", "change_my_person_notifications"]);
