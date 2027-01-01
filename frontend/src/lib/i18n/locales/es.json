@@ -2046,6 +2046,7 @@
       "document_import": "Este texto es demasiado largo para un solo documento: tiene {count, number} caracteres y caben {max, number}. Divídelo en archivos más pequeños.",
       "wording": "Al texto que propones {over, plural, one {le sobra # carácter} other {le sobran # caracteres}}.",
       "wordings": "En este documento ya no caben más propuestas de texto. Escribe un comentario o haz una copia privada y cámbiala.",
+      "wordings_delete": "Volverá a haber sitio cuando se elimine alguna propuesta antigua.",
       "slide_import": "No se puede abrir esta presentación. {part, select, title {Al título} other {Al texto}} de la diapositiva {number} {over, plural, one {le sobra # carácter} other {le sobran # caracteres}}."
     },
     "frame": {

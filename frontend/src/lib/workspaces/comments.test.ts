@@ -19,6 +19,7 @@ test('a file is full with 200 open ones, 500 altogether or too much text, and on
 	expect([fullOf(many(199, 'open'), 'open'), fullOf(many(200, 'open'), 'open')]).toEqual([null, 'open']);
 	expect([fullOf(many(499, 'resolved'), 'open'), fullOf(many(500, 'resolved'), 'open')]).toEqual([null, 'kept']);
 	expect([fullOf(many(200, 'resolved'), 'open'), fullOf(many(200, 'resolved'), 'all'), fullOf(many(199, 'resolved'), 'all')]).toEqual([null, 'kept', null]);
+	expect(fullOf([...many(200, 'open'), ...many(300, 'resolved')], 'open')).toBe('kept'); // resolving one makes no room then
 	const thai = 'ก'.repeat(8192);
 	expect([fullOf(many(290, 'resolved', thai), 'open'), fullOf(many(300, 'resolved', thai), 'open')]).toEqual([null, 'kept']);
 });

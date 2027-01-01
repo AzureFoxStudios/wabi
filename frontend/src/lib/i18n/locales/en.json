@@ -2046,6 +2046,7 @@
       "document_import": "This text is too long for one document: it has {count, number} characters, and {max, number} fit. Split it into smaller files.",
       "wording": "The wording you suggest is {over, plural, one {# character} other {# characters}} too long.",
       "wordings": "This document holds as many suggested wordings as fit. Write a comment instead, or make a private copy and change that.",
+      "wordings_delete": "There is room again once an old suggestion is deleted.",
       "slide_import": "This presentation can’t be opened. The {part, select, title {title} other {text}} of slide {number} is {over, plural, one {# character} other {# characters}} too long."
     },
     "frame": {

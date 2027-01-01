@@ -22,8 +22,9 @@ export function answersTo(reviews: Review[], id: string): Review[] {
 /** Why the server takes no more comments for this file: too many are open, or too many are kept. */
 export function fullOf(reviews: Review[], counts: 'open' | 'all'): 'open' | 'kept' | null {
 	if (counts === 'all') return reviews.length >= MOST_OPEN ? 'kept' : null;
-	if (stillOpen(reviews) >= MOST_OPEN) return 'open';
 	// The longest one somebody can send fits as long as this says nothing: 8,192 letters, and its place.
-	const text = reviews.reduce((sum, item) => sum + bytes(item.body) + bytes(item.anchor ?? ''), 0);
-	return reviews.length >= MOST_KEPT || text > MOST_TEXT - 32768 - 4096 ? 'kept' : null;
+	const room = MOST_TEXT - 32768 - 4096, all = (size: (text: string) => number) => reviews.reduce((sum, item) => sum + size(item.body) + size(item.anchor ?? ''), 0);
+	// A letter takes three bytes at most, so the bytes are counted only when it gets close.
+	if (reviews.length >= MOST_KEPT || (all((text) => text.length) * 3 > room && all(bytes) > room)) return 'kept';
+	return stillOpen(reviews) >= MOST_OPEN ? 'open' : null;
 }

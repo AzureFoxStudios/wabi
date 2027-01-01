@@ -1787,7 +1787,8 @@ async fn a_comment_goes_with_its_answers_when_its_writer_or_the_owner_says_so() 
     assert_eq!(again["meta"]["revision"], gone["meta"]["revision"], "nothing was written for it");
     // Whoever still sees it hears that it is gone, and not that the file is.
     for action in [json!({"action":"resolve","id":first}), json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"Too late","parentId":first})] {
-        assert_eq!(reviewed(&app, &id, &owner, action).await.0, StatusCode::GONE);
+        let (status, gone) = reviewed(&app, &id, &owner, action).await;
+        assert_eq!((status, &gone["type"]), (StatusCode::GONE, &json!("Gone")), "{gone}");
     }
     assert_eq!(reviewed(&app, &id, &anna, json!({"action":"delete","id":other,"answers":vec![other.clone(); 501]})).await.0, StatusCode::FORBIDDEN);
     assert_eq!(reviewed(&app, &id, &ben, json!({"action":"delete","id":other,"answers":vec![other.clone(); 501]})).await.0, StatusCode::BAD_REQUEST);

@@ -127,6 +127,31 @@ try {
 	}
 	console.log('- the owner deletes what somebody else wrote, and who still sees it hears what happened');
 
+	// ---- Ben answered himself on the phone, and his computer doesn't know it yet ----
+	const phone = await tab(ben);
+	await open(phone, 'documents', file);
+	await phone.getByRole('button', { name: /^(Comments|Review)/ }).first().click(); await panel(phone).waitFor();
+	await say(phone, 'Who drives?'); await reads(b, 'Who drives?');
+	{
+		let go; const held = new Promise((done) => { go = done; });
+		await b.route(/\/artifacts\/[^/]+\/sync$/, async (route) => { await held; await route.continue(); });
+		await say(phone, 'I can', 'Who drives?');
+		const asked = b.waitForResponse((answer) => answer.url().endsWith('/reviews'));
+		await button(row(b, 'Who drives?'), 'Delete').click();
+		assert.equal((await asked).status(), 409); go();
+		await question(b).getByText('The reply from ben goes too.').waitFor({ timeout: 30_000 });
+		await b.unroute(/\/artifacts\/[^/]+\/sync$/);
+	}
+	await button(question(b), 'Cancel').click(); await question(b).waitFor({ state: 'hidden' });
+	assert.deepEqual(await bodies(b), ['Who drives?', 'I can']);
+	// An answer under a resolved comment still counts above.
+	await button(row(a, 'Who drives?'), 'Resolve').click();
+	await a.getByRole('button', { name: 'Review, 1 open', exact: true }).waitFor({ timeout: 30_000 });
+	await button(row(b, 'Who drives?'), 'Delete').click(); await reads(b); await reads(a); await reads(phone);
+	assert.equal(await question(b).count(), 0, 'all of it is his own, and he saw it');
+	await phone.context().close();
+	console.log('- an answer of their own from another device is asked about too');
+
 	// ---- Full, and room again ----
 	const put = (action) => app.api(`/workspace/artifacts/${file.id}/reviews`, { token: anna.token, body: action });
 	const ids = Array.from({ length: 200 }, () => crypto.randomUUID());

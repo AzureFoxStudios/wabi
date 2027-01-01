@@ -104,7 +104,8 @@
 	const references = $derived.by(() => { $sessionState.tick; return Object.fromEntries($sessionState.reviews.map((item) => [item.id, describeAnchor(session.doc, item.anchor)])); });
 	const stagedReviews = $derived(Object.entries($sessionState.drafts).filter(([, draft]) => draft.kind === 'review'));
 	const draftCount = $derived(Object.keys($sessionState.drafts).length);
-	const openReviews = $derived(stillOpen($sessionState.reviews));
+	/** Also an answer under a resolved one: somebody isn't done with it. */
+	const openReviews = $derived($sessionState.reviews.filter((item) => item.state === 'open').length);
 	/** An older server can't delete comments and refuses to be asked. */
 	const canDelete = $derived($sessionState.meta?.reviewDelete === true);
 	/** The server takes no more comments for this file, and why. */
@@ -304,7 +305,7 @@
 			const over = tooMany(proposal, DOCUMENT_TEXT, await askCounts(session.scope));
 			if (over) throw new Said($_('office.limits.wording', { values: { over } }));
 		}
-		if ($sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings') + (canDelete ? ` ${$_('office.comments.full_delete')}` : ''));
+		if ($sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings') + (canDelete ? ` ${$_('office.limits.wordings_delete')}` : ''));
 	}
 	async function sendReview(sequence: number | null) {
 		const sent = { id: reviewId, body: comment, proposal: suggestion ? proposal : null };
@@ -333,11 +334,11 @@
 	}
 	const onComment = (id: string, action: string) => session.review({ action, id }).catch((e) => unlessGone(e));
 	const mine = (item: Review) => item.authorUserId === Number($currentUser?.dbUserId);
-	/** With the answers under it. What others wrote there goes only after a question that names them, and only what stood there when it was asked. */
+	/** With the answers under it. What others wrote there goes only after a question that names them, and only what stood there when it was asked. So does an answer of their own that came from another device meanwhile. */
 	async function deleteComment(id: string) {
-		const agreed = new Set<string>();
+		const own = new Set(answersTo(session.record.reviews, id).filter(mine).map((item) => item.id)), agreed = new Set<string>();
 		for (let left = 3; ; left--) {
-			const answers = answersTo(session.record.reviews, id), others = answers.filter((item) => !mine(item));
+			const answers = answersTo(session.record.reviews, id), others = answers.filter((item) => !own.has(item.id));
 			if (others.some((item) => !agreed.has(item.id))) {
 				const names = new Intl.ListFormat($dateLocale, { type: 'conjunction' }).format(new Set(others.map((item) => item.authorName)));
 				if (!(await confirmAction({
@@ -354,8 +355,10 @@
 			catch (e) {
 				// An answer came since. What was under way already may still be from before it.
 				if (!left || !alive || !(e instanceof WorkspaceError) || e.status !== 409) throw e;
-				await session.sync();
-				if (answersTo(session.record.reviews, id).length <= answers.length) await session.sync();
+				try {
+					await session.sync();
+					if (answersTo(session.record.reviews, id).length <= answers.length) await session.sync();
+				} catch { throw e; }
 			}
 		}
 		if (alive && parentGone && !comment && !proposal) await clearComposer();
@@ -602,7 +605,7 @@
 							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={sending} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
 						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_(wordingClash === 'unknown' ? 'office.comments.clash_unknown' : 'office.comments.clash')}</p>{/if}
-						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{full === 'open' ? $_('office.comments.full_open', { values: { max: openReviews } }) : $_('office.comments.full', { values: { max: $sessionState.reviews.length } })}{#if full === 'kept' && canDelete}{' '}{$_('office.comments.full_delete')}{/if}</p>{/if}
+						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop">{full === 'open' ? $_('office.comments.full_open', { values: { max: stillOpen($sessionState.reviews) } }) : $_('office.comments.full', { values: { max: $sessionState.reviews.length } })}{#if full === 'kept' && canDelete}{' '}{$_('office.comments.full_delete')}{/if}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
@@ -615,7 +618,7 @@
 				{#each $sessionState.reviews as item (item.id)}
 					<article class="workspace-review">
 						<p class="workspace-review__by"><strong>{item.authorName}</strong><span class="workspace-review__meta">{#if !item.parentId}{' · '}{word(item.kind, 'kind')}{/if}{#if !item.parentId || item.state !== 'open'}{' · '}{word(item.state, 'state')}{/if}</span></p>
-						{#if item.parentId && comments.has(item.parentId)}{@const to = comments.get(item.parentId)!}<p class="workspace-review__to">{$_('office.comments.reply_to', { values: { name: to.authorName } })}{#if to.body}: {to.body}{/if}</p>{/if}
+						{#if item.parentId && comments.has(item.parentId)}{@const to = comments.get(item.parentId)!}<p class="workspace-review__to">{$_('office.comments.reply_to', { values: { name: to.authorName } })}{#if to.body}: {[...to.body.slice(0, 300)].slice(0, 140).join('')}{/if}</p>{/if}
 						{#if item.anchor}
 							<button type="button" class="workspace-review__anchor" disabled={!onanchor || references[item.id]?.missing} onclick={() => onanchor?.(item.anchor!)}>{references[item.id]?.missing ? $_('office.comments.removed', { values: { place: placeName(references[item.id]) } }) : placeName(references[item.id])}</button>
 							{#if references[item.id]?.quote}<blockquote class="workspace-review__quote">{references[item.id].quote}</blockquote>{/if}

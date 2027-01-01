@@ -189,6 +189,7 @@ impl IntoResponse for AppError {
             Self::PasswordChecksBusy => "PasswordChecksBusy",
             Self::Forbidden(_) | Self::Restricted { .. } => "Forbidden",
             Self::NotFound(_) => "NotFound",
+            Self::Gone(_) => "Gone",
             Self::Conflict(_) => "Conflict",
             Self::Incomplete(_) => "Incomplete",
             Self::TooLarge(_) => "TooLarge",
