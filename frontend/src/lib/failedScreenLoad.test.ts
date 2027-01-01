@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isFailedModuleLoad } from './failedScreenLoad';
+import { isFailedModuleLoad, startFailedScreenLoadNotice, withoutNotice } from './failedScreenLoad';
 
 describe('a screen that fails to load', () => {
 	test('is recognised from each browser\'s wording', () => {
@@ -18,5 +18,39 @@ describe('a screen that fails to load', () => {
 		expect(isFailedModuleLoad(new Error('Request failed (500)'))).toBe(false);
 		expect(isFailedModuleLoad(undefined)).toBe(false);
 		expect(isFailedModuleLoad({ message: 'dynamically imported module' })).toBe(false);
+	});
+});
+
+describe('a part whose loss somebody else takes care of', () => {
+	/** What the page tells while `work` runs; `lose` is the event the build raises for a part that did not come. */
+	async function told(work: (lose: (address: string) => void) => Promise<unknown>): Promise<number> {
+		const had = Object.getOwnPropertyDescriptor(globalThis, 'window');
+		const page = new EventTarget();
+		Object.defineProperty(globalThis, 'window', { value: page, configurable: true, writable: true });
+		let notices = 0;
+		const stop = startFailedScreenLoadNotice(() => { notices++; }, 0);
+		try {
+			await work((address) => { page.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: new TypeError(`Failed to fetch dynamically imported module: ${address}`) })); });
+		} finally {
+			stop();
+			if (had) Object.defineProperty(globalThis, 'window', had); else delete (globalThis as { window?: unknown }).window;
+		}
+		return notices;
+	}
+
+	test('raises no notice, although the notice listened first', async () => {
+		expect(await told((lose) => withoutNotice(async () => lose('/a.js')))).toBe(0);
+	});
+
+	test('only that part is kept quiet', async () => {
+		const isA = (reason: unknown) => String(reason).includes('/a.js');
+		expect(await told((lose) => withoutNotice(async () => { lose('/a.js'); lose('/b.js'); }, isA))).toBe(1);
+	});
+
+	test('and only while it loads, also when it fails', async () => {
+		expect(await told(async (lose) => {
+			await withoutNotice(async () => { lose('/a.js'); throw new Error('lost'); }).catch(() => {});
+			lose('/a.js');
+		})).toBe(1);
 	});
 });

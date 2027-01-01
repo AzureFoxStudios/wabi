@@ -357,39 +357,38 @@ function restoreCodeRegions(
  * Supports $$...$$, $...$, \\[...\\], \\(...\\), and \\begin{env}...\\end{env}.
  * Caller must protect code regions first.
  */
-function extractMathPlaceholders(text: string): { text: string; slots: Formula[] } {
+export function extractMathPlaceholders(text: string): { text: string; slots: Formula[] } {
 	const slots: Formula[] = [];
+	/** Somebody wrote such a word themselves. Without that, each stands in the text once. */
+	const named = text.includes('WABIMATH');
 	let out = text;
 
-	const take = (source: string, tex: string, displayMode: boolean): string => {
+	/** `signs`: how many stand before the formula, and as many after it. */
+	const take = (match: string, signs: number, displayMode: boolean): string => {
+		// One that was found before and stands inside this one goes back to what was written.
+		const source = named ? match : match.replace(/WABIMATH(\d+)X/g, (_token, index) => slots[Number(index)].source);
 		const token = `WABIMATH${slots.length}X`;
-		slots.push({ token, tex, displayMode, source });
+		slots.push({ token, tex: source.slice(signs, source.length - signs), displayMode, source });
 		return token;
 	};
 
 	// Display $$...$$ (non-greedy, allow newlines)
-	out = out.replace(/\$\$([\s\S]+?)\$\$/g, (m, tex: string) => take(m, tex, true));
+	out = out.replace(/\$\$[\s\S]+?\$\$/g, (m) => take(m, 2, true));
 
 	// \\[ ... \\]
-	out = out.replace(/\\\[([\s\S]+?)\\\]/g, (m, tex: string) => take(m, tex, true));
+	out = out.replace(/\\\[[\s\S]+?\\\]/g, (m) => take(m, 2, true));
 
 	// \\begin{env}...\\end{env}
-	out = out.replace(
-		/\\begin\{([a-zA-Z*]+)\}([\s\S]*?)\\end\{\1\}/g,
-		(m) => take(m, m, true)
-	);
+	out = out.replace(/\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\1\}/g, (m) => take(m, 0, true));
 
 	// \\( ... \\)
-	out = out.replace(/\\\(([\s\S]+?)\\\)/g, (m, tex: string) => take(m, tex, false));
+	out = out.replace(/\\\([\s\S]+?\\\)/g, (m) => take(m, 2, false));
 
 	// Inline $...$ — single-line, non-empty, no leading/trailing space inside
 	// Avoid currency like $5 by requiring a non-digit start after $
-	out = out.replace(
-		/(?<![\\$])\$([^\s$][^$\n]*?[^\s$])\$(?!\$)/g,
-		(m, tex: string) => take(m, tex, false)
-	);
+	out = out.replace(/(?<![\\$])\$[^\s$][^$\n]*?[^\s$]\$(?!\$)/g, (m) => take(m, 1, false));
 	// Single-char math: $x$
-	out = out.replace(/(?<![\\$])\$([^\s$])\$(?!\$)/g, (m, tex: string) => take(m, tex, false));
+	out = out.replace(/(?<![\\$])\$[^\s$]\$(?!\$)/g, (m) => take(m, 1, false));
 
 	return { text: out, slots };
 }
@@ -598,19 +597,20 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 		FORBID_ATTR: ['style', 'onerror', 'onload']
 	});
 
+	// 4) The formulas go in AFTER sanitize; they draw themselves (formulas.ts)
+	const withMath = placeFormulas(clean, mathSlots);
+
 	// Content kept on the device: on the parsed, sanitized DOM, anything that would fetch from
 	// another host becomes a link (a regex before sanitizing can be bypassed by the parser).
-	const kept = remoteImages ? clean : neutralizeRemoteMediaHtml(clean, { noAudioVideo: true });
-
-	// 4) The formulas go in AFTER sanitize; they draw themselves (formulas.ts)
-	const withMath = placeFormulas(kept, mathSlots);
+	// Last of all: what looks like a formula in the address of a picture is part of that address.
+	const kept = remoteImages ? withMath : neutralizeRemoteMediaHtml(withMath, { noAudioVideo: true });
 
 	// "5 minutes ago" goes stale, so it is worked out again each time.
 	if (!/<t:-?\d+:R>/.test(cacheKey)) {
-		markdownRenderCache.set(cacheKey, withMath);
+		markdownRenderCache.set(cacheKey, kept);
 		pruneMarkdownRenderCache();
 	}
-	return withMath;
+	return kept;
 }
 
 /**

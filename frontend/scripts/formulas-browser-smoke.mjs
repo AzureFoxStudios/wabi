@@ -113,6 +113,8 @@ try {
 	await open('sums');
 	await until('both are asked for and lost', () => count(isScript) > from.script && count(isStyle) > from.style);
 	const alarm = page.getByText('Part of Wabi could not be loaded');
+	await page.waitForTimeout(500); // the notice goes away after 5 s, so now is the time to look for it
+	assert.equal(await alarm.count(), 0, 'no alarm for something that comes again by itself');
 	const lost = { script: count(isScript), style: count(isStyle) };
 	trouble = (path) => isStyle(path) ? 'cut' : undefined;
 	await until('both are asked for again, and the styles get lost once more', () => count(isScript) > lost.script && count(isStyle) > lost.style);
@@ -121,7 +123,7 @@ try {
 	letGo();
 	await page.locator('.ml-stream .katex-display').waitFor({ timeout: 40_000 });
 	assert.deepEqual([count(isScript) - lost.script, count(isStyle) - lost.style], [1, 2], 'the script was there already and is not fetched twice');
-	assert.equal(await alarm.count(), 0, 'no alarm for something that comes again by itself');
+	assert.equal(await alarm.count(), 0, 'nor after the second time');
 	console.log('- a script and styles that got lost come again by themselves, each only as often as it has to');
 
 	// ---- Drawn ----

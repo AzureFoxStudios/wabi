@@ -3,6 +3,7 @@
 //
 // A formula is an element of its own, because the text around it reaches the page as a string, in seven places: it
 // draws itself wherever it turns up, and no place has to ask whether KaTeX has arrived meanwhile.
+import { withoutNotice } from './failedScreenLoad';
 import formulaStyles from 'katex/dist/katex.min.css?url';
 import './formulas.css';
 
@@ -80,17 +81,14 @@ const getScript = once(async () => {
 	const address = addressIn(String(askForKatex), import.meta.url);
 	// The app asks for a reload when a part of it is missing (failedScreenLoad.ts). Not for a formula: it can be read,
 	// and it is asked for again. Safari does not say which part is missing, so there the notice comes all the same.
-	const quiet = (event: Event & { payload?: unknown }) => { if (address && String(event.payload).includes(address)) event.stopImmediatePropagation(); };
-	addEventListener('vite:preloadError', quiet, true);
-	try {
-		// Chrome never asks a second time for the address of a script it could not load.
-		const file = scriptTries++ && address ? await import(/* @vite-ignore */ `${address}${address.includes('?') ? '&' : '?'}again=${scriptTries}`) : await askForKatex();
-		const katex = katexIn(file);
-		if (!katex) throw new Error('The script of the formulas holds no KaTeX');
-		return katex;
-	} finally {
-		removeEventListener('vite:preloadError', quiet, true);
-	}
+	// Chrome never asks a second time for the address of a script it could not load.
+	const file = await withoutNotice<Record<string, unknown>>(
+		() => scriptTries++ && address ? import(/* @vite-ignore */ `${address}${address.includes('?') ? '&' : '?'}again=${scriptTries}`) : askForKatex(),
+		(reason) => address !== null && String(reason).includes(address)
+	);
+	const katex = katexIn(file);
+	if (!katex) throw new Error('The script of the formulas holds no KaTeX');
+	return katex;
 });
 
 /** Not as an import of the script: a stylesheet that got lost is not asked for a second time that way. */
