@@ -60,7 +60,7 @@ const LEAST_HEIGHT = 56;
 /** People read in rows. So columns have to be this much better for each tile. */
 const COLUMNS = 0.08;
 /** The biggest is tried as much smaller or bigger than it should be, for a better shape. */
-const SIZES = [0.55, 0.65, 0.78, 0.9, 1, 1.15, 1.35, 1.6, 2];
+const SIZES = [0.25, 0.4, 0.55, 0.7, 0.85, 1, 1.15, 1.35, 1.6, 2];
 /** How much it counts that somebody stays where they are. */
 const STAYS = 3;
 /** With more than this it looks at fewer arrangements: they differ less, and there are many more of them. */
@@ -146,10 +146,11 @@ function costOf(item: Item, { x, y, width, height }: TileRect, gap: number, acro
 		cost = gone * gone + Math.max(0, keeps - seen) * 8;
 	}
 	const size = Math.log2((w * h * (item.whole ? seen : 1)) / item.wants);
-	cost += size * size * (size < 0 ? 0.6 : 0.25);
+	// A click that hardly shows is worse than one that moves somebody.
+	cost += size * size * (size > 0 ? 0.25 : item.rank ? 1.3 : 0.6);
 	const least = item.kind === 'person' ? 0.7 : 0.9;
 	const far = item.was ? Math.hypot(x + width / 2 - item.was.x, y + height / 2 - item.was.y) / across : 0;
-	return item.care * cost + far * STAYS + 6 * (Math.max(0, (LEAST_WIDTH * least) / w - 1) + Math.max(0, (LEAST_HEIGHT * least) / h - 1));
+	return item.care * cost + far * STAYS + 15 * (Math.max(0, (LEAST_WIDTH * least) / w - 1) + Math.max(0, (LEAST_HEIGHT * least) / h - 1));
 }
 
 /** Tries arrangements in one room. */
@@ -218,12 +219,14 @@ class Arranger {
 		const count = others.length;
 		if (!count) return { cost: costOf(big, area, this.gap, this.across), rects: [area] };
 		const down = [...others].sort(byRow), sizes = count > MANY ? SIZES.filter((_, i) => i % 2 === 0) : SIZES;
-		const found: { cost: number; groups: Item[][]; areas: TileRect[]; rects: TileRect[][] }[] = [];
+		const found: { cost: number; groups: Item[][]; areas: TileRect[]; rects: TileRect[] }[] = [];
+		const together = (groups: Item[][], sides: TileRect[][], middle: TileRect) => inOrder(items, [...groups.map((group, i): [Item[], TileRect[]] => [group, sides[i]]), [[big], [middle]]]);
 		for (const [top, left, right, bottom] of sidesFor(count)) {
 			const between = down.slice(top, count - bottom).sort(byColumn);
 			const groups = [down.slice(0, top), between.slice(0, left).sort(byRow), between.slice(between.length - right).sort(byRow), down.slice(count - bottom)];
-			const weights = groups.map((group) => sum(group.map(({ weight }) => weight)));
 			for (const rowsFirst of (top || bottom) && (left || right) ? [true, false] : [true]) for (const size of sizes) {
+				// Two screens of the same rank get bigger and smaller together.
+				const weights = groups.map((group) => sum(group.map(({ weight, rank }) => (rank === big.rank ? weight * size : weight))));
 				const areas = frame(area, big.weight * size, weights, rowsFirst);
 				let cost = costOf(big, areas[4], this.gap, this.across);
 				const limit = found.length >= tries ? found[found.length - 1].cost : Infinity;
@@ -234,23 +237,22 @@ class Arranger {
 					rects.push(plan.rects);
 				}
 				if (cost >= limit) continue;
+				const all = together(groups, rects, areas[4]);
+				cost += outOfOrder(items, all);
+				if (cost >= limit) continue;
 				const at = found.findIndex((other) => other.cost > cost);
-				found.splice(at < 0 ? found.length : at, 0, { cost, groups, areas, rects });
+				found.splice(at < 0 ? found.length : at, 0, { cost, groups, areas, rects: all });
 				if (found.length > tries) found.pop();
 			}
 		}
 		let best: Plan = { cost: Infinity, rects: [] };
 		for (const { cost, groups, areas, rects } of found) {
-			const whole = (sides: TileRect[][]) => inOrder(items, [...groups.map((group, i): [Item[], TileRect[]] => [group, sides[i]]), [[big], [areas[4]]]]);
+			if (cost < best.cost) best = { cost, rects };
 			// A side may hold the second one: then it is arranged in the same way.
 			const inner = groups.map((group, side) => this.around(group, areas[side], Math.max(1, tries >> 2)));
-			for (const plan of [
-				{ cost, rects: whole(rects) },
-				{ cost: sum(inner.map((one) => one.cost)) + costOf(big, areas[4], this.gap, this.across), rects: whole(inner.map((one) => one.rects)) }
-			]) {
-				const all = plan.cost + outOfOrder(items, plan.rects);
-				if (all < best.cost) best = { cost: all, rects: plan.rects };
-			}
+			const all = together(groups, inner.map((one) => one.rects), areas[4]);
+			const costs = sum(inner.map((one) => one.cost)) + costOf(big, areas[4], this.gap, this.across) + outOfOrder(items, all);
+			if (costs < best.cost) best = { cost: costs, rects: all };
 		}
 		return best;
 	}
@@ -314,7 +316,7 @@ function inOrder(items: Item[], groups: [Item[], TileRect[]][]): TileRect[] {
 function outOfOrder(items: Item[], rects: TileRect[]): number {
 	const sizes = items.map((item, i) => ({ rank: item.rank || Infinity, size: rects[i].width * rects[i].height }));
 	let cost = 0;
-	for (const a of sizes) if (a.rank !== Infinity) for (const b of sizes) if (a.rank < b.rank) cost += Math.max(0, (b.size * 1.25) / a.size - 1) * 6;
+	for (const a of sizes) if (a.rank !== Infinity) for (const b of sizes) if (a.rank < b.rank) cost += Math.max(0, (b.size * 1.3) / a.size - 1) * 12;
 	return cost;
 }
 
@@ -358,7 +360,7 @@ export function arrangeTiles(tiles: readonly CallTile[], picked: readonly string
 		const total = sum(items.map(({ weight }) => weight));
 		for (const item of items) {
 			item.wants = (inner.width * inner.height * item.weight) / total;
-			item.care = item.rank ? Math.sqrt(items.length) * (item.kind === 'screen' ? 1.5 : 1) : 1;
+			item.care = item.rank ? Math.sqrt(items.length) * (item.kind === 'screen' ? 2.5 : 1) : 1;
 			item.was = was.get(item.id) ?? null;
 		}
 		return items;
