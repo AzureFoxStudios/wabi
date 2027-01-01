@@ -3,14 +3,20 @@
 
 	With `over` they lie on the end of the row and come with the pointer or the focus; whatever stands
 	there and has `data-thing-tail` steps aside meanwhile. The row holds `use:thing` and these dots.
+
+	On top of a thing that is open they always show (`openedThing`), with a `label` where it has one of its own.
 -->
 <script lang="ts">
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { _ } from '$lib/i18n';
-	import { closeThingMenu, openThing, showThingMenu, type Thing } from './openThing';
+	import { closeThingMenu, openThing, showThingMenu, thingMenu, type Thing } from './openThing';
+	import { host } from './thing';
 
-	let { thing, over = false, class: className = 'w-ibtn w-ibtn--sm' }: { thing: Thing; over?: boolean; class?: string } = $props();
+	let { thing, over = false, label, size = 16, class: className = 'w-ibtn w-ibtn--sm' }: { thing: Thing; over?: boolean; label?: string; size?: number; class?: string } = $props();
+	host();
 	let button = $state<HTMLButtonElement | null>(null);
+	// A row always has its menu; dots by themselves would open nothing where nothing can be done.
+	const any = $derived(over || thingMenu(thing).length > 0);
 	const open = $derived($openThing !== null && $openThing.from === button);
 
 	function press(event: MouseEvent) {
@@ -21,6 +27,7 @@
 </script>
 
 <!-- Over a row the arrow keys and Tab go from row to row; its menu is on the menu key there. -->
+{#if any}
 <button
 	bind:this={button}
 	type="button"
@@ -28,12 +35,13 @@
 	tabindex={over ? -1 : undefined}
 	aria-haspopup="menu"
 	aria-expanded={open}
-	aria-label={$_('thing_menu.more_for', { values: { name: thing.title } })}
+	aria-label={label ?? $_('thing_menu.more_for', { values: { name: thing.title } })}
 	onclick={press}
-	onkeydown={(event) => event.stopPropagation()}
+	onkeydown={over ? (event) => event.stopPropagation() : undefined}
 >
-	<Icon name="more" size={16} />
+	<Icon name="more" {size} />
 </button>
+{/if}
 
 <style>
 	:global([data-thing]:has(> .thing-dots--over)) { position: relative; }

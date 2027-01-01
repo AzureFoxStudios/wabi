@@ -143,6 +143,7 @@
 	outline: none;
 }
 .wiki-tree-row {
+	position: relative;
 	display: grid;
 	grid-template-columns: 16px minmax(0, 1fr);
 	align-items: center;
@@ -217,6 +218,13 @@
 	}
 	.wiki-tree-row:hover > .wiki-tree-add {
 		display: grid;
+	}
+	/* The three dots of a page belong to its own row: the item around it holds its sub-pages too. */
+	.wiki-tree-row:is(:hover, :focus-within, :has(> .thing-dots--open)) {
+		padding-right: 38px;
+	}
+	.wiki-tree-row:is(:hover, :focus-within) > .thing-dots {
+		opacity: 1;
 	}
 }
 .wiki-tree-empty {

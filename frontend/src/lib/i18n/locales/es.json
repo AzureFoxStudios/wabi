@@ -540,6 +540,8 @@
       "gone": "Ese mensaje ya no está aquí.",
       "failed": "No se cargó el mensaje.",
       "no_room": "No puedes abrir la sala a la que lleva este enlace.",
+      "card_gone": "Esa tarjeta ya no está en el tablero.",
+      "nothing_here": "Este enlace no abre nada aquí. Las notas y lo que hay en Mi agenda solo se abren en el navegador donde se crearon.",
       "show_in_room": "Mostrar en la conversación",
       "quoted": "Mensaje citado. Pulsa para verlo.",
       "hidden": "Ese mensaje no se muestra: acaba de caducar o tu filtro de palabras lo oculta.",

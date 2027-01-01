@@ -8,7 +8,6 @@
 	import { resolvePlaceAssetUrl } from '$lib/placeRegistry';
 
 	import { thing, type Thing } from '$lib/context-menu/thing';
-	import { refActions, refEntry } from '$lib/context-menu/refThing';
 
 	const places = directoryNavigation(true);
 	export let variant: 'compact' | 'full' | 'detached';
@@ -28,27 +27,12 @@
 		return resolvePlaceAssetUrl(firstLayerImage || place.mapImageUrl || null);
 	}
 
-	const placeThing = (place: PlaceRecord): Thing => {
-		const record = { kind: 'place' as const, id: place.id, slug: place.slug, title: place.name, channelId: '' };
-		const manage = canManagePlaces && variant !== 'compact';
-		return {
-			kind: 'place',
-			title: place.name,
-			actions: () => ({
-				open: () => dispatch('selectPlace', place),
-				...refActions(record),
-				edit: manage ? () => dispatch('editPlace', place) : undefined,
-				own: [refEntry(record)],
-				remove: manage ? { asks: 'itself', run: () => dispatch('deletePlace', place) } : undefined
-			})
-		};
-	};
+	export let placeMenu: (place: PlaceRecord) => Thing;
 
 	const dispatch = createEventDispatcher<{
 		refresh: void;
 		newPlace: void;
 		editPlace: PlaceRecord | undefined;
-		deletePlace: PlaceRecord;
 		selectPlace: PlaceRecord;
 		searchChange: string;
 	}>();
@@ -97,7 +81,7 @@
 		<div class="place-list" use:places.list role="list">
 			{#each visiblePlaces as place (place.id)}
 				{@const placePreviewUrl = getPlacePreviewUrl(place)}
-				<button type="button" class="place-item" use:thing={placeThing(place)} class:active={activePlace?.id === place.id && editorMode === 'view'} on:click={() => dispatch('selectPlace', place)}>
+				<button type="button" class="place-item" use:thing={placeMenu(place)} class:active={activePlace?.id === place.id && editorMode === 'view'} on:click={() => dispatch('selectPlace', place)}>
 					<div class="place-thumb" class:has-preview={Boolean(placePreviewUrl)}>
 						{#if placePreviewUrl}
 							<img src={placePreviewUrl} alt="" loading="lazy" decoding="async" />

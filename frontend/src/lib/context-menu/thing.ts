@@ -21,7 +21,7 @@ export type { Thing } from './openThing';
 
 let hosted = false;
 /** The menu itself, once per window: no page has to remember it, a panel in its own window included. */
-function host(): void {
+export function host(): void {
 	if (hosted) return;
 	hosted = true;
 	// By itself: mounted from within a row, it would go still with that row, and a menu whose entry takes
@@ -96,7 +96,9 @@ export function thing(node: HTMLElement, given: Thing | null) {
 	}
 	/** Without this the wheel button starts to scroll the page on Windows. */
 	function onWheelDown(event: MouseEvent): void {
-		if (event.button === 1 && mine(event.target) && !byItself(event.target) && current!.actions().href) event.preventDefault();
+		if (event.button !== 1 || !mine(event.target) || byItself(event.target)) return;
+		const { href, newTab } = current!.actions();
+		if (href || newTab) event.preventDefault();
 	}
 
 	/** A link that opens the thing is a button to whoever uses the keyboard: Space presses it too. */

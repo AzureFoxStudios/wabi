@@ -6,20 +6,21 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { waitForState } from './office-state-wait.mjs';
 import { startApp } from './signed-in-page.mjs';
 
 const LANES = ['Move to:', 'Ideas', 'To do', 'In progress', 'Done'];
 const MENUS = {
 	file: ['Open', 'Open in a new tab', '-', 'Copy link', 'Download'],
 	folder: ['Open', '-', 'Upload into this folder'],
-	note: ['Open', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Open a copy in Reader', '-', 'Move to Trash'],
+	note: ['Open', 'Open in a new tab', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Open a copy in Reader', '-', 'Move to Trash'],
 	wiki_page: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', 'Share to a room…', '-', 'Edit', 'New subpage', 'Copy reference', '-', 'Delete page'],
 	thread: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Change labels…', 'Copy reference', '-', 'Remove thread'],
 	work: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Copy reference'],
-	event: ['Open', '-', 'Copy text', '-', 'Delete event'],
-	day: ['Open the day', '-', 'Add event'],
-	task: ['Open', '-', 'Copy text', '-', 'Due date…', 'Assignee…', 'Priority…', '-', ...LANES, '-', 'Delete task'],
-	card: ['Open', '-', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
+	event: ['Open', 'Open in a new tab', '-', 'Copy text', '-', 'Delete event'],
+	day: ['Open the day', 'Open in a new tab', '-', 'Add event'],
+	task: ['Open', 'Open in a new tab', '-', 'Copy text', '-', 'Due date…', 'Assignee…', 'Priority…', '-', ...LANES, '-', 'Delete task'],
+	card: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
 	project: ['Open', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
 	day_entry: ['Open', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
 	picture: ['Open', '-', 'Copy picture', 'Download'],
@@ -31,6 +32,24 @@ const MENUS = {
 	game: ['Open', '-', 'View on Steam', 'Join'],
 	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
 };
+const COLORS = ['Color:', 'No color', 'Theme color', 'Green', 'Amber', 'Red', 'Blue', 'Gray'];
+/**
+ * What the dots on top of an open thing give: the menu of the list without "Open", so nothing hangs on
+ * a long press alone. A dialog changes the thing with its own fields, so there it only takes it elsewhere.
+ */
+const OPENED = {
+	file: ['Open in a new tab', '-', 'Copy link', 'Download'],
+	note: ['Open in a new tab', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Add a drawing', 'Open a copy in Reader', '-', ...COLORS, '-', 'Move to Trash'],
+	wiki_page: ['Open in a new tab', '-', 'Copy link', 'Copy text', 'Share to a room…', '-', 'Edit', 'New subpage', 'Copy reference', 'History', 'Copy citation', 'Reload pages', '-', 'Delete page'],
+	thread: ['Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Change labels…', 'Copy reference', '-', 'Remove thread'],
+	event: ['Open in a new tab', '-', 'Copy text'],
+	day: ['Open in a new tab'],
+	task: ['Open in a new tab', '-', 'Copy text'],
+	card: ['Open in a new tab', '-', 'Copy link', 'Copy text'],
+	project: ['Edit', 'Add sub-project', '-', 'Delete project…'],
+	day_entry: ['Copy text', '-', 'Edit', '-', 'Delete entry'],
+	document: ['Copy text']
+};
 /** Things with an address are real links, for the wheel button and Ctrl. */
 const LINKS = ['file', 'wiki_page', 'room'];
 
@@ -39,7 +58,10 @@ const app = await startApp(chromium);
 const { api } = app;
 const wrong = [];
 const right = async (what, step) => {
-	try { await step(); } catch (error) { wrong.push(what); console.error(`WRONG ${what}: ${error.message}`); }
+	try { await step(); } catch (error) { wrong.push(what); console.error(`WRONG ${what}: ${error.message}`);
+		const pages = app.browser.contexts().flatMap((context) => context.pages());
+		for (const [index, page] of pages.entries()) await app.picture(page, `wrong-${what.replace(/\W+/g, '-')}-${index}`).catch(() => {});
+	}
 	// One red thing leaves no menu open over the next.
 	for (const page of app.browser.contexts().flatMap((context) => context.pages())) if (await page.locator('[role=menu]').count()) await page.keyboard.press('Escape');
 };
@@ -252,6 +274,89 @@ try {
 		await context.close();
 	});
 
+	// Addresses: a card for whoever is in the room; notes and the Planner only in the browser that has them.
+	await right('addresses of cards, notes and dates', async () => {
+		const { body: { tasks: [card] } } = await api(`/projects/${rooms.project}/tasks`, { token: owner.token, method: 'GET' });
+		const context = await app.device({ deviceScaleFactor: 1 });
+		const page = await open(context);
+		const said = (tab, words) => tab.getByText(words).first().waitFor({ timeout: 20_000 });
+		const at = async (ref, room = '') => { await page.goto(`${app.address}/c/${room}?ref=${encodeURIComponent(ref)}`); return page; };
+		const dialog = page.getByRole('dialog').first();
+		await at(`project_card:${card.taskId}`, rooms.project);
+		await dialog.waitFor({ timeout: 20_000 });
+		assert.ok(await dialog.evaluate((node) => node.textContent.includes('Paint the fence') || [...node.querySelectorAll('input, textarea')].some((field) => field.value === 'Paint the fence')), 'the card opens');
+		await at('project_card:gone', rooms.project);
+		await said(page, 'That card isn’t on the board any more.');
+		assert.equal(await dialog.count(), 0);
+
+		// What a menu opens in a tab is the thing itself, in the same browser.
+		await page.goto(app.address);
+		for (const [kind, shows] of [['note', 'Shopping'], ['task', 'Water the plants'], ['event', 'Dentist'], ['day', 'Add Event']]) {
+			const thing = await show(page, kind);
+			await page.evaluate(() => { window.open = (address) => { window.__asked = address; return null; }; });
+			await thing.click({ button: 'right', ...(kind === 'day' ? { position: { x: 6, y: 6 } } : {}) });
+			await page.getByRole('menuitem', { name: 'Open in a new tab' }).click();
+			const asked = new URL(await page.evaluate(() => window.__asked));
+			assert.match(asked.searchParams.get('ref'), new RegExp(`^${kind}:`));
+			const tab = await app.tab(context, owner, { at: `${app.address}${asked.pathname}${asked.search}` });
+			await tab.waitForFunction((shows) => [...document.querySelectorAll('[role=dialog], .main-content')]
+				.some((part) => part.textContent.includes(shows) || [...part.querySelectorAll('input, textarea')].some((field) => field.value === shows)), shows, { timeout: 20_000 });
+			if (kind !== 'note') await tab.getByRole('dialog').first().waitFor();
+			await app.picture(tab, `address-${kind}`);
+			if (kind === 'task') {
+				// One tab saves, the other has it without a reload, and can then save too.
+				const change = (where, title) => where.evaluate(async (title) => {
+					const store = await import('/src/lib/business/store.ts');
+					let id; store.todos.subscribe((all) => { id = all[0].id; })();
+					store.updateTodo(id, { title });
+				}, title);
+				const has = (where, title) => waitForState(where, async (title) => {
+					const store = await import('/src/lib/business/store.ts');
+					let now; store.todos.subscribe((all) => { now = all[0].title; })();
+					return now === title;
+				}, title, { timeout: 5000 });
+				await page.evaluate(() => document.activeElement?.blur());
+				await tab.keyboard.press('Escape');
+				await tab.getByRole('dialog').first().waitFor({ state: 'detached' });
+				await change(tab, 'Water the ferns');
+				await has(page, 'Water the ferns');
+				await tab.evaluate(() => document.activeElement?.blur());
+				await change(page, 'Water the plants');
+				await has(tab, 'Water the plants');
+				// A form that is open holds the old words: what the other tab saves waits until it is closed.
+				await thing.click({ button: 'right' });
+				await page.getByRole('menuitem', { name: 'Open', exact: true }).click();
+				await dialog.waitFor();
+				await change(tab, 'Water the moss');
+				await page.waitForTimeout(2500);
+				assert.equal(await page.evaluate(async () => {
+					const store = await import('/src/lib/business/store.ts');
+					let now; store.todos.subscribe((all) => { now = all[0].title; })();
+					return now;
+				}), 'Water the plants', 'nothing changes under an open form');
+				await page.keyboard.press('Escape');
+				await dialog.waitFor({ state: 'detached' });
+				await has(page, 'Water the moss');
+				await change(page, 'Water the plants');
+			}
+			await tab.close();
+		}
+		const gone = 'This link opens nothing here.';
+		for (const ref of ['note:nobody-has-it', 'task:nobody-has-it', 'event:nobody-has-it']) { await at(ref); await said(page, gone); }
+
+		// Somebody else: the note that exists and the one that doesn't say the same, and so do the rooms.
+		const note = await page.evaluate(async () => {
+			const [{ captureNotebookOwner }, { LocalNotebook }] = await Promise.all([import('/src/lib/notes/scope.ts'), import('/src/lib/notes/db.ts')]);
+			return (await new LocalNotebook(await captureNotebookOwner()).list())[0].id;
+		});
+		const other = await app.tab(await app.device({ deviceScaleFactor: 1 }), await api.register('other_fixture'));
+		for (const id of [note, 'nobody-has-it']) { await other.goto(`${app.address}/c/?ref=note%3A${id}`); await said(other, gone); }
+		assert.equal(await other.getByText('Shopping').count(), 0);
+		for (const [room, id] of [['ch_nowhere', card.taskId], ['ch_nowhere', 'gone']]) { await other.goto(`${app.address}/c/${room}?ref=project_card%3A${id}`); await said(other, 'You cannot open the room this link points to.'); }
+		await other.context().close();
+		await context.close();
+	});
+
 	const phone = await open(await app.device({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true }));
 	const touch = await phone.context().newCDPSession(phone);
 	const hold = async (x, y) => {
@@ -273,6 +378,28 @@ try {
 		assert.deepEqual(rows.filter((row) => row !== 'Share…'), entries(MENUS[kind]).filter((row) => row !== 'Open in a window'));
 		await close(phone);
 	});
+	const wide = await open(await app.device({ deviceScaleFactor: 1 }));
+	for (const [where, page] of [['a computer', wide], ['a phone', phone]]) for (const [kind, rows] of Object.entries(OPENED)) await right(`an open ${kind} on ${where}`, async () => {
+		const thing = await show(page, kind);
+		await thing.scrollIntoViewIfNeeded();
+		if (['day', 'day_entry'].includes(kind)) await thing.click({ button: 'right', position: { x: 6, y: 6 } });
+		else await thing.click({ button: 'right' });
+		await page.getByRole('menuitem', { name: MENUS[kind][0], exact: true }).click();
+		await page.locator('[role=menu]').waitFor({ state: 'detached' });
+		const dots = page.locator(['event', 'day', 'task', 'card'].includes(kind) ? '[role=dialog] .w-dialog__head .thing-dots'
+			: kind === 'thread' ? '#things [aria-label="Thread actions"]' : '#things .thing-dots:not(.thing-dots--over)').first();
+		await dots.waitFor({ timeout: 10_000 });
+		await app.picture(page, `opened-${page === phone ? 'phone-' : ''}${kind}`);
+		await dots.click();
+		const seen = await menu(page);
+		await app.picture(page, `opened-${page === phone ? 'phone-' : ''}${kind}-menu`);
+		if (page === phone) assert.deepEqual(entries(seen).filter((row) => row !== 'Share…'), entries(rows));
+		else assert.deepEqual(seen, rows);
+		await close(page);
+		assert.ok(await dots.evaluate((node) => node === document.activeElement), 'the focus comes back to the dots');
+		if (await page.getByRole('dialog').count()) { await page.keyboard.press('Escape'); await page.getByRole('dialog').first().waitFor({ state: 'detached' }); }
+	});
+	await wide.context().close();
 	// A link card in a message: one press opens one menu, and beside the card the message still gets it.
 	await right('a thing in something else with a long press', async () => {
 		const box = await (await show(phone, 'link')).boundingBox();
