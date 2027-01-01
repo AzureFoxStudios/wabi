@@ -184,6 +184,17 @@ try {
 	await b.waitForTimeout(1000); await app.picture(b, 'too-late');
 	assert.equal(await b.getByText(words.en.office.trouble.refused.title.split('{')[0]).count(), 0, 'nothing about a document the server refuses');
 	assert.equal(await field(b).inputValue(), 'Too late');
+	// The same with the comments closed before the answer is there: then it stands above the document.
+	heard = false; await b.unroute(/\/artifacts\/[^/]+\/reviews$/);
+	await panel(b).locator('.workspace-reviews__hint--stop').waitFor({ state: 'hidden', timeout: 30_000 });
+	let go; const closed = new Promise((done) => { go = done; });
+	await b.route(/\/artifacts\/[^/]+\/reviews$/, async (route) => { await closed; heard = true; await route.continue(); });
+	await button(panel(b).locator('.workspace-reviews__composer'), 'Comment').click();
+	await button(panel(b), words.en.office.comments.close).click(); await panel(b).waitFor({ state: 'detached' }); go();
+	await b.getByText('200 comments are still open').waitFor({ timeout: 30_000 }); await app.picture(b, 'too-late-closed');
+	assert.equal(await b.getByText(words.en.office.trouble.refused.title.split('{')[0]).count(), 0);
+	await b.getByRole('button', { name: /^Review/ }).first().click(); await panel(b).waitFor();
+	assert.equal(await field(b).inputValue(), 'Too late');
 	await b.unroute(/\/artifacts\/[^/]+\/sync$/); await b.unroute(/\/artifacts\/[^/]+\/reviews$/);
 	await button(panel(b).locator('.workspace-reviews__composer'), 'Discard draft').click();
 	console.log('- who comes a moment too late reads that the file is full, and keeps the text');

@@ -110,6 +110,7 @@
 	const canDelete = $derived($sessionState.meta?.reviewDelete === true);
 	/** The server takes no more comments for this file, and why. */
 	const full = $derived(fullOf($sessionState.reviews, canDelete ? 'open' : 'all'));
+	const fullWords = $derived(full === 'open' ? $_('office.comments.full_open', { values: { max: stillOpen($sessionState.reviews) } }) : $_('office.comments.full', { values: { max: $sessionState.reviews.length } }) + (canDelete ? ` ${$_('office.comments.full_delete')}` : ''));
 	const comments = $derived(new Map($sessionState.reviews.map((item) => [item.id, item])));
 	/** What is written here answers a comment that somebody deleted since. */
 	const parentGone = $derived(!!replyTo && !comments.has(replyTo));
@@ -313,11 +314,11 @@
 		const arrived = session.review({ action: 'add', id: sent.id, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: sequence } : {}) });
 		try { await (replyTo ? arrived.catch((e) => unlessGone(e, 'parent_gone')) : arrived); }
 		catch (e) {
-			// Somebody else's took the last place a moment ago. Then the line above the button says so, and how there is room again.
-			if (e instanceof WorkspaceError && e.status === 400) for (let ask = 2; ask; ask--) {
-				// The first may only be a round that had begun before.
-				await session.sync().catch(() => {});
-				if (full) return;
+			if (e instanceof WorkspaceError && e.status === 400) {
+				await session.look().catch(() => {});
+				// Somebody else's took the last place a moment ago. The line above the button says so, unless they closed it meanwhile.
+				if (full && reviewOpen) return;
+				if (full) throw new Said(fullWords);
 			}
 			throw e;
 		}
@@ -338,7 +339,7 @@
 	/** Somebody deleted the comment this was about. Everything else is for others to say. */
 	async function unlessGone(e: unknown, gone = 'gone'): Promise<never> {
 		if (!(e instanceof WorkspaceError) || e.status !== 410) throw e;
-		await session.sync().catch(() => {});
+		await session.look().catch(() => {});
 		throw new Said($_(`office.comments.${gone}`));
 	}
 	const onComment = (id: string, action: string) => session.review({ action, id }).catch((e) => unlessGone(e));
@@ -362,12 +363,9 @@
 			if (!alive) return;
 			try { await session.review({ action: 'delete', id, answers: answers.map((item) => item.id) }); break; }
 			catch (e) {
-				// An answer came since. What was under way already may still be from before it.
+				// An answer came since.
 				if (!left || !alive || !(e instanceof WorkspaceError) || e.status !== 409) throw e;
-				try {
-					await session.sync();
-					if (answersTo(session.record.reviews, id).length <= answers.length) await session.sync();
-				} catch { throw e; }
+				try { await session.look(); } catch { throw e; }
 			}
 		}
 		if (alive && parentGone && !comment && !proposal) await clearComposer();
@@ -614,7 +612,7 @@
 							<textarea class="w-field workspace-reviews__field workspace-reviews__field--tall" aria-label={$_('office.comments.proposed_field')} value={proposal} readonly={sending} oninput={(event) => { proposal = event.currentTarget.value; stageReview(); }} maxlength="1048576"></textarea>
 						{/if}
 						{#if wordingClash}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="alert">{$_(wordingClash === 'unknown' ? 'office.comments.clash_unknown' : 'office.comments.clash')}</p>{/if}
-						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="status">{full === 'open' ? $_('office.comments.full_open', { values: { max: stillOpen($sessionState.reviews) } }) : $_('office.comments.full', { values: { max: $sessionState.reviews.length } })}{#if full === 'kept' && canDelete}{' '}{$_('office.comments.full_delete')}{/if}</p>{/if}
+						{#if full}<p class="workspace-reviews__hint workspace-reviews__hint--stop" role="status">{fullWords}</p>{/if}
 						<div class="workspace-reviews__actions">
 							{#if comment || proposal}
 								<span class="workspace-reviews__hint">{$_('office.comments.not_sent')}</span>
