@@ -134,6 +134,9 @@ small.md-subtext strong {
 	overflow-wrap: anywhere;
 	word-break: normal;
 }
+.markdown-content a code {
+	color: inherit;
+}
 
 /* code blocks: sink, hairline, md corners, mono 13/20; only the block scrolls sideways */
 .markdown-content pre {
