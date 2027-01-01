@@ -24,7 +24,7 @@
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { brandConfig } from '$lib/branding';
 	import { parseInvitation } from '$lib/hostInvites';
-	import { communityServerBefore } from '$lib/serverAddress';
+	import { serverMeantBy } from '$lib/serverAddress';
 	import { normalizeServerUrl, schemeFor } from '$lib/serverUrl';
 	import { confirmAction, isConfirmOpen } from '$lib/confirm';
 	import { layoutStore } from '$lib/layoutStore';
@@ -125,7 +125,8 @@
 	let askingServer = false;
 	/** Grows with each question to a server and whenever the form changes: an answer that comes later belongs to nobody. */
 	let question = 0;
-	let addressWrong = false;
+	/** What is wrong with what was typed, as a line of the word files. */
+	let addressProblem = '';
 	let addServerInput: HTMLInputElement | null = null;
 	let addServerPanel: HTMLElement | null = null;
 	let addServerButton: HTMLButtonElement | null = null;
@@ -271,33 +272,58 @@
 		stopEditingFolder();
 	}
 
+	function refuseAddress(problem: string): void {
+		addressProblem = problem;
+		addServerInput?.focus();
+	}
+
+	/** The link, when it is a whole invitation. Typed without "https://" it has http only where an invitation may: in one's own network. */
+	function wholeInvitation(given: string): string | null {
+		for (const link of /^https?:\/\//i.test(given) ? [given] : [`${schemeFor(given)}://${given}`, `https://${given}`]) {
+			try {
+				parseInvitation(link);
+				return link;
+			} catch {
+				// Not the whole link, or not with this beginning.
+			}
+		}
+		return null;
+	}
+
+	function openInvitation(link: string): void {
+		// In a browser an invitation opens on the page of its own server.
+		const to = new URL(isTauriRuntime() ? `/join#ticket=${encodeURIComponent(link)}` : link, window.location.href).href;
+		const samePage = to.split('#')[0] === window.location.href.split('#')[0];
+		window.location.assign(to);
+		// From one invitation to another only the part behind "#" changes. That loads nothing, and the page reads it when it loads.
+		if (samePage) window.location.reload();
+	}
+
 	async function handleOpenManualServer(): Promise<void> {
 		if (askingServer) return;
 		const given = manualServerUrl.trim();
-		let typed: string | null = null;
-		if (/\/join#/.test(given)) {
-			const link = /^https?:\/\//i.test(given) ? given : `${schemeFor(given)}://${given}`;
-			try {
-				parseInvitation(link);
-				// In a browser an invitation opens on the page of its own server.
-				window.location.assign(isTauriRuntime() ? `/join#ticket=${encodeURIComponent(link)}` : link);
-				return;
-			} catch {
-				// Not the whole link.
-			}
-		} else typed = normalizeServerUrl(given);
-		addressWrong = !typed;
-		if (!typed) {
-			addServerInput?.focus();
+		// Every Wabi has its page for invitations there, so this is one, or what is left of one.
+		if (/^[^?#]*\/join\/?(?:[?#]|$)/i.test(given)) {
+			const link = wholeInvitation(given);
+			if (link) openInvitation(link);
+			else refuseAddress('join_page.problem_link');
 			return;
 		}
-		// "https://host/test" is what a browser shows of a community with an address of its own. The server is what comes before it.
+		const typed = normalizeServerUrl(given);
+		if (!typed) {
+			refuseAddress('opening_page.problem_address');
+			return;
+		}
 		const mine = ++question;
 		askingServer = true;
-		const before = await communityServerBefore(typed);
+		const server = await serverMeantBy(typed);
 		if (mine !== question) return;
 		askingServer = false;
-		openUnsavedServer(before && before !== 'unreachable' ? before : typed);
+		if (!server) {
+			refuseAddress(typed.startsWith('http:') ? 'join_page.problem_unreachable_home' : 'join_page.problem_unreachable');
+			return;
+		}
+		openUnsavedServer(server);
 		manualServerUrl = '';
 		addServerExpanded = false;
 	}
@@ -313,7 +339,7 @@
 	function forgetQuestion(): void {
 		question += 1;
 		askingServer = false;
-		addressWrong = false;
+		addressProblem = '';
 	}
 
 	async function closeAddServerPanel(): Promise<void> {
@@ -1086,7 +1112,7 @@
 						bind:this={addServerInput}
 						bind:value={manualServerUrl}
 						placeholder="{brandConfig.domain} {$_('switcher.or')} https://staging.example.com"
-						aria-invalid={addressWrong || undefined}
+						aria-invalid={!!addressProblem || undefined}
 						aria-describedby="{addInputId}-foot"
 						on:input={forgetQuestion}
 						on:keydown={(event) => {
@@ -1098,7 +1124,7 @@
 						}}
 					/>
 					<p class="switcher-add-hint" id="{addInputId}-foot">
-						{#if addressWrong}<span class="w-field-error" role="alert"><Icon name="alert" />{$_('opening_page.problem_address', { values: { example: 'wabi.example.org' } })}</span>
+						{#if addressProblem}<span class="w-field-error" role="alert"><Icon name="alert" />{$_(addressProblem, { values: { example: 'wabi.example.org' } })}</span>
 						{:else}{$_('switcher.add_hint')}{/if}
 					</p>
 					<div class="switcher-editor-actions">
