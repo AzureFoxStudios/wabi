@@ -65,14 +65,19 @@ const ways: Record<string, (socket: FixtureSocket, video?: boolean) => Promise<v
 		await starting;
 	}
 };
-/** In a voice room, with a group that can be called. */
-async function room(): Promise<FixtureSocket> {
+/** With a group that can be called. */
+function online(): FixtureSocket {
 	const socket = connect();
 	groupMembership.beginConnection();
 	const realm = groupMembership.realm()!;
 	groupMembership.apply({ id: 'group', name: 'Group', type: 'group', createdAt: 0, ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' } as never, realm);
 	groupMembership.finishInit(realm);
-	await calling.joinVoiceChannel(socket as never, 'room');
+	return socket;
+}
+/** In a voice room, or only listening to it. */
+async function room(listenOnly = false): Promise<FixtureSocket> {
+	const socket = online();
+	await calling.joinVoiceChannel(socket as never, 'room', { listenOnly });
 	return socket;
 }
 /** Where one page of sound from the microphone goes. */
@@ -177,6 +182,35 @@ describe('a call taken from a voice room', () => {
 	});
 });
 
+describe('a call, and a room this person only listens to', () => {
+	const listens = (socket: FixtureSocket) => calling.joinVoiceChannel(socket as never, 'room', { listenOnly: true });
+	/** What is on screen, whether the room is still heard, and how often the server was told that this person has left it. */
+	const now = (socket: FixtureSocket) => ({ rooms: get(calling.listeningVoiceChannels), calls: callSessionManager.list().map(({ id }) => id), mode: get(calling.callMode), on: get(calling.isInCall),
+		heard: Boolean(serverWay('room')), left: socket.all('voice-channel-unsubscribe').length });
+	const goesOn = { rooms: ['room'], calls: ['room'], mode: 'channel' as const, on: true, heard: true, left: 0 };
+
+	for (const [what, begin] of Object.entries(ways)) for (const before of [true, false]) {
+		test(`${what}: whoever has listened ${before ? 'from before it' : 'since it began'} goes on after it`, async () => {
+			const socket = online();
+			if (before) await listens(socket);
+			await begin(socket);
+			if (!before) await listens(socket);
+			calling.endCall(socket as never);
+			await settle();
+			expect(now(socket)).toEqual(goesOn);
+			expect(await heardIn(socket)).toEqual([]); // and nobody there hears this person
+		});
+	}
+
+	test('the other one hangs up: it goes on as well', async () => {
+		const socket = await room(true);
+		await ways['a call I answer'](socket);
+		calling.handleRemoteDirectCallEnded('user-2');
+		await settle();
+		expect(now(socket)).toEqual(goesOn);
+	});
+});
+
 describe('the own mute in a voice room, and a call taken from it', () => {
 	/** What the server holds for this person in the voice room. */
 	const told = (socket: FixtureSocket) => socket.sent.filter(([event]) => ['voice-self-state', 'voice-channel-join', 'voice-channel-subscribe'].includes(event)).at(-1)![1].muted;
@@ -203,15 +237,17 @@ describe('the own mute in a voice room, and a call taken from it', () => {
 		});
 	}
 
-	test('somebody whose voice goes to every room stays muted in this one during the call', async () => {
-		const socket = await room();
-		calling.toggleMute();
+	for (const listenOnly of [false, true]) test(`somebody whose voice goes to every room stays muted in ${listenOnly ? 'one they only listen to' : 'this one'} during the call, and after it`, async () => {
 		calling.voiceTransmitMode.set('all-listening');
+		const socket = await room(listenOnly);
+		calling.toggleMute();
 		await ways['a call I make'](socket);
 		expect([told(socket), await heardIn(socket)]).toEqual([true, ['dm:user-1:user-2']]);
 		// Pressed twice in the call: that is about the call.
 		calling.toggleMute(); calling.toggleMute();
 		expect([told(socket), await heardIn(socket)]).toEqual([true, ['dm:user-1:user-2']]);
+		calling.endCall(socket as never);
+		expect([get(calling.isMuted), told(socket), await heardIn(socket)]).toEqual([true, true, []]);
 	});
 
 	test('a call that fails while it is answered gives the mute and the room back', async () => {

@@ -1165,9 +1165,12 @@ async function syncLocalAudioState(): Promise<void> {
 
 }
 
+/** In a voice room, or only listening to one: that goes on when a call taken from it is over. */
+const inVoiceRoom = (): boolean => Boolean(activeVoiceChannelId || get(listeningVoiceChannels).length);
+
 /** A direct or group call starts with the microphone on. A voice room it is taken from hears nothing of it. */
 function giveMicrophoneToCall(): void {
-	if (activeVoiceChannelId && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
+	if (inVoiceRoom() && !keptRoomMute()) keepRoomMute({ muted: get(isMuted), byRoom: isMutedByRoom() });
 	setMutedByRoom(false);
 	isMuted.set(false);
 	emitVoiceSelfState();
@@ -1179,7 +1182,7 @@ function giveMicrophoneBack(): void {
 	forgetCameraWish();
 	const kept = keptRoomMute();
 	keepRoomMute(null);
-	if (!activeVoiceChannelId) return;
+	if (!inVoiceRoom()) return;
 	if (kept) {
 		setMutedByRoom(kept.byRoom);
 		// Deafened during the call: that lasts, and so does the mute that comes with it.
@@ -1466,14 +1469,14 @@ function giveCameraToCall(isVideoCall: boolean): void {
 /** The voice room a call was taken from keeps the microphone, not the camera of the call. */
 const stopCallCamera = () => giveCameraToCall(false);
 
-// Tears down only the DM/group call session, preserving an active primary voice
-// channel so listen-only (TeamSpeak-style) voice survives the call. Falls back
-// to a full teardown when no voice channel is running, keeping the legacy
-// single-call behavior intact.
+// Tears down only the DM/group call session, preserving the voice channels this
+// person is in or listens to, so listen-only (TeamSpeak-style) voice survives the
+// call. Falls back to a full teardown when no voice channel is running, keeping
+// the legacy single-call behavior intact.
 function teardownCallSessionOnly(): void {
 	outgoingRingDeadline.clear();
 	endDirectRoute();
-	if (!activeVoiceChannelId) {
+	if (!inVoiceRoom()) {
 		finalizeLocalCallEndState();
 		return;
 	}
@@ -2646,14 +2649,14 @@ export async function startCall(
 		callOfflineNotice.set('Could not start the call. Check your connection and try again.');
 		stopCallCamera();
 		const leakedStream = get(localStream);
-		if (leakedStream && !activeVoiceChannelId) {
+		if (leakedStream && !inVoiceRoom()) {
 			leakedStream.getTracks().forEach(track => track.stop());
 			localStream.set(null);
 		}
 		handleMediaError(error as DOMException, 'starting');
 		activeCallSessionId.set(null);
 		outgoingCall.set(null);
-		if (!activeVoiceChannelId) {
+		if (!inVoiceRoom()) {
 			isInCall.set(false);
 		}
 		giveMicrophoneBack();
@@ -3082,7 +3085,7 @@ export async function answerCall(
 		void disconnectWabidbChannel(callerId);
 		groupCallRingingTargets.set([]);
 		stopCallCamera();
-		if (!activeVoiceChannelId) {
+		if (!inVoiceRoom()) {
 			// Release the mic/camera acquired for the failed answer. Nulling the
 			// store alone leaves the tracks live — the browser mic indicator
 			// stays on and the raw capture session keeps the device open
@@ -3425,13 +3428,13 @@ export function endCall(socket: Socket | null) {
 		});
 	}
 
-	// Multi-call: ending a DM/group call keeps a distinct primary voice channel
-	// alive as a listen-only backdrop (TeamSpeak style). If the call's channel
+	// Multi-call: ending a DM/group call keeps the distinct voice channels alive
+	// that this person is in or listens to (TeamSpeak style). If the call's channel
 	// IS the voice channel (e.g. a group call on a voice channel), tear down
 	// everything as before.
 	const groupCallChannelId = endingMode === 'group' ? endingGroupCall?.id : null;
 	const voiceChannelIsSameAsCall = endingVoiceChannelId != null && endingVoiceChannelId === groupCallChannelId;
-	if (endingCallSessionId && endingVoiceChannelId && !voiceChannelIsSameAsCall) {
+	if (endingCallSessionId && !voiceChannelIsSameAsCall) {
 		teardownCallSessionOnly();
 		return;
 	}
