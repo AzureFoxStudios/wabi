@@ -95,6 +95,60 @@ try {
 		await ann.hangUp(); await lab.ended(ann); await other.context.close();
 		for (const one of [cat, dan]) if ((await one.state()).incoming) await decline(one);
 	});
+	/** What somebody has on the screen of the open call: a picture, a face, and whether words stand at it. */
+	const shows = (one, wanted, why) => until(`the screen of ${one.name}, ${why}`, async () => {
+		const seen = Object.fromEntries(await one.page.locator('.media-tile').evaluateAll((all) => all.map((tile) => {
+			const video = tile.querySelector('video:not([hidden])');
+			return [tile.querySelector('.name > span').textContent, `${!video ? 'face' : video.videoWidth ? 'picture' : 'nothing yet'}${tile.querySelector('.away') ? ' and words' : ''}`];
+		})));
+		return Object.entries(wanted).every(([name, what]) => seen[name] === what) || seen;
+	});
+	const later = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+	// Cameras that were on from the start come straight as well; one that goes on during the call only comes through the server.
+	if (mode === 'auto') await step('a video call in the group: a weak way through the server takes only the picture that comes that way', async () => {
+		await start(ann, true);
+		for (const one of [bob, cat, dan]) await ringing(one, ann);
+		await decline(dan);
+		for (const one of [bob, cat]) { await one.answer(); await inCall(one, 'after answering with a camera'); }
+		for (const one of [bob, cat]) await ann.seesInGroup(one, 'camera', true, 'with a camera from the start');
+		await cat.camera(); await ann.seesInGroup(cat, 'camera', false, 'after cat switched the camera off');
+		await cat.camera(); await ann.seesInGroup(cat, 'camera', true, 'after cat switched it on again');
+		await ann.press('openChannelCallPanel');
+		await shows(ann, { [bob.name]: 'picture', [cat.name]: 'picture' }, 'before');
+		const server = (trouble) => ann.page.evaluate(async ({ channelId, others, trouble }) => {
+			const { tellTrouble } = await import('/src/lib/pictureTrouble.ts');
+			window.__server ??= { viewSessionId: channelId };
+			for (const id of others) tellTrouble(window.__server, `${id}:camera`, trouble);
+		}, { channelId, others: [bob.stable, cat.stable], trouble });
+		await server('off');
+		await shows(ann, { [cat.name]: 'face and words' }, 'with a weak way through the server');
+		await later(3);
+		await shows(ann, { [bob.name]: 'picture', [cat.name]: 'face and words' }, 'three seconds later');
+		await server(null);
+		for (const one of team) await one.hangUp();
+		await lab.ended(...team);
+	});
+	if (mode === 'auto') await step('a video call in the group between two homes: nothing comes straight, and both still see each other', async () => {
+		await cat.apart(true);
+		await start(ann, true);
+		for (const one of [bob, cat, dan]) await ringing(one, ann);
+		await decline(bob); await decline(dan);
+		await cat.answer(); await inCall(cat, 'after answering with a camera');
+		for (const one of [ann, cat]) await one.press('openChannelCallPanel');
+		const words = (one) => one.page.locator('.call-head').evaluate((head) => head.querySelector('.call-head__status')?.textContent ?? 'none');
+		const both = async (why) => {
+			await shows(ann, { [cat.name]: 'picture' }, why); await shows(cat, { [ann.name]: 'picture' }, why);
+			for (const one of [ann, cat]) assert.equal(await words(one), 'none', `the call of ${one.name} doesn't say it is connecting, ${why}`);
+		};
+		await both('at the beginning');
+		// A tile that waits for the straight way gives up after about four seconds.
+		await later(6);
+		await both('six seconds later');
+		assert.ok(await ann.page.evaluate(() => window.__peers.every((pc) => pc.connectionState !== 'connected')), 'something came straight after all');
+		await cat.apart(false);
+		for (const one of [ann, cat]) await one.hangUp();
+		await lab.ended(ann, cat);
+	});
 	await step('a group rings everybody; one declines, two answer, three talk', async () => {
 		await start(ann);
 		for (const one of [bob, cat, dan]) await ringing(one, ann);
