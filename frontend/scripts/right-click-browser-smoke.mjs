@@ -26,6 +26,12 @@ const MENUS = {
 	picture: ['Open', '-', 'Copy picture', 'Download'],
 	room: ['Open', 'Open in a new tab', 'Open in a window', '-', 'Copy link', '-', 'Unfollow', '-', 'Tell me about:', 'Silent', 'Mentions', 'All Posts', 'Priority'],
 	document: ['Open', '-', 'Copy text'],
+	album: ['Open album', '-', 'Add file', '-', 'Delete album'],
+	office_file: ['Open', 'Open in a new tab'],
+	sheet: ['Rename sheet', 'Move right', '-', 'Remove sheet'],
+	cell: ['Cut', 'Copy', '-', 'Insert row above', 'Insert row below', 'Insert column left', 'Insert column right', '-', 'Merge cells', 'Fill down', 'Clear contents', '-', 'Delete row', 'Delete column'],
+	chart: ['Swap rows and columns', '-', 'Another kind of chart:', 'Bar chart', 'Line chart', 'Pie chart', '-', 'Remove chart'],
+	call_tile: ['Pin tile', 'View profile'],
 	link: ['Open', '-', 'Copy link'],
 	gif: ['Send', '-', 'Copy link'],
 	emote: ['Use', '-', 'Add to favorites'],
@@ -74,8 +80,9 @@ try {
 		return body.id ?? body.channel_id;
 	};
 	const talk = await room('sabi-talk', 'text');
-	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'planning'), lore: 'ch_9065' };
+	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'planning'), lore: 'ch_9065', talk };
 	const made = async (path, body) => { const answer = await api(path, { token: owner.token, body }); assert.ok(answer.status < 300, `${path} ${JSON.stringify(answer.body)}`); };
+	await made('/albums', { scopeType: 'channel', scopeId: talk, name: 'Holiday' });
 	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Herons', body: 'They stand still.' });
 	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Storks', body: 'They clap.' });
 	await made(`/forum/${rooms.forum}/threads`, { title: 'A quiet one', body: 'Nobody has answered this yet.' });
@@ -135,13 +142,14 @@ try {
 			await close(page);
 			assert.deepEqual(rows, MENUS[kind], `${kind}, right button`);
 
-			const target = (await thing.evaluate((node) => node.tabIndex >= 0)) ? thing : inner;
+			// A cell has no focus of its own: the table has it.
+			const target = kind === 'cell' ? page.locator('#things .sheet-grid') : (await thing.evaluate((node) => node.tabIndex >= 0)) ? thing : inner;
 			for (const key of ['ContextMenu', 'Shift+F10']) {
 				await target.focus();
 				await page.keyboard.press(key);
 				assert.deepEqual(await menu(page), MENUS[kind], `${kind}, ${key}`);
 				await close(page);
-				assert.ok(await thing.evaluate((node) => node.contains(document.activeElement)), `${kind}: the focus comes back from the menu`);
+				assert.ok(await (kind === 'cell' ? target : thing).evaluate((node) => node.contains(document.activeElement)), `${kind}: the focus comes back from the menu`);
 			}
 
 			const dots = thing.locator('.thing-dots').first();
@@ -196,8 +204,8 @@ try {
 			assert.equal(await page.locator('#things [data-forum-row]').count(), 1, 'the list still stands here');
 		});
 		// What takes a thing away for good asks first, and doing nothing keeps it. A note only goes to the
-		// Trash; for a place the map around the list asks.
-		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && kind !== 'place')) await right(`${kind}: the question before it goes`, async () => {
+		// Trash, a spreadsheet takes back whatever goes; for a place the map around the list asks.
+		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && !['place', 'sheet', 'cell', 'chart'].includes(kind))) await right(`${kind}: the question before it goes`, async () => {
 			const thing = await show(page, kind);
 			await thing.click({ button: 'right', ...(kind === 'day_entry' ? { position: { x: 6, y: 6 } } : {}) });
 			await page.getByRole('menuitem', { name: MENUS[kind].at(-1), exact: true }).click();

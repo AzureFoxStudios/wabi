@@ -46,8 +46,6 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/components/profile/ProfileBlock.svelte: links', why: outside },
 	{ where: 'lib/components/settings/SettingsParts.svelte: parts', why: goes },
 	{ where: 'lib/games/GamesWorkspace.svelte: draft', why: 'The row unfolds its own settings; the shelf on the profile has the menu.' },
-	{ where: 'lib/workspaces/ArtifactLibrary.svelte: local', why: later },
-	{ where: 'lib/workspaces/ArtifactLibrary.svelte: shared', why: later },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: entry.children', why: goes },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: outline', why: goes },
 	{ where: 'routes/host/+page.svelte: others', why: 'Before anybody is signed in: one row, one thing to do.' },

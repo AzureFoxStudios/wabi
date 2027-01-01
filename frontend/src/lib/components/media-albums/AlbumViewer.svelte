@@ -2,9 +2,10 @@
 	import { _ } from '$lib/i18n';
 	import { isConfirmOpen } from '$lib/confirm';
 	import MediaViewer from '../message/MediaViewer.svelte';
-	import ContextMenu, { type MenuAnchor, type MenuEntry } from '../context-menu/ContextMenu.svelte';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { openedThing } from '$lib/context-menu/openThing';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 	import Icon from '../ui/Icon.svelte';
-	import Menu from '../ui/Menu.svelte';
 	import PhotoInSteps from '../ui/PhotoInSteps.svelte';
 	import PhotoProgress from '../ui/PhotoProgress.svelte';
 	import ZoomButtons from '../ui/ZoomButtons.svelte';
@@ -26,8 +27,8 @@
 	/** Absent for whoever may not add anything here. */
 	export let onAddMedia: (() => void) | undefined = undefined;
 
-	/** What can be done with an item: the same list as in the album, without Open. */
-	export let itemActions: (item: MediaAlbumItem) => MenuEntry[] = () => [];
+	/** An item with the menu it has in the list. */
+	export let itemThing: (item: MediaAlbumItem) => Thing;
 
 	$: item = items[index];
 	$: hidden = covered(item);
@@ -35,16 +36,6 @@
 	$: canZoom = !hidden && !isVideoAlbumItem(item);
 	/** How far the picture itself is, behind its small copy. */
 	let stage: 'coming' | 'here' | 'failed' = 'coming';
-
-	/** A right-click on the open item: the menu of the three dots, where the pointer is. */
-	let menu: { id: number; x: number; y: number; under: MenuAnchor | null } | null = null;
-	$: if (menu && menu.id !== item?.id) menu = null;
-	function openMenu(event: MouseEvent): void {
-		const { left, top, right, bottom } = (event.target as HTMLElement).getBoundingClientRect();
-		// The keyboard's menu key can come without a place of its own.
-		const atPointer = event.clientX > 0 || event.clientY > 0;
-		menu = { id: item.id, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom } };
-	}
 
 	function step(by: number): void {
 		if (items.length > 1) onStep(items[(index + by + items.length) % items.length]);
@@ -85,11 +76,11 @@
 	{#snippet actions()}
 		{#if canZoom}<ZoomButtons {zoom} />{/if}
 		{#if onAddMedia}<button type="button" class="w-btn w-btn--quiet" on:click={onAddMedia}>{$_('chat.compose.add_media')}</button>{/if}
-		<Menu label={$_('messages.viewer.more_actions')} triggerLabel={$_('messages.viewer.more_actions')} align="end" items={itemActions(item)}><Icon name="more" /></Menu>
+		<ThingDots thing={openedThing(itemThing(item))} class="w-ibtn" label={$_('messages.viewer.more_actions')} />
 	{/snippet}
 
 	<div class="album">
-		<div class="stand" use:zoom.frame role="group" on:contextmenu|preventDefault={openMenu}>
+		<div class="stand" use:zoom.frame role="group" use:thing={openedThing(itemThing(item))}>
 			{#key item.id}
 				{#if hidden}
 					<button type="button" class="lid" aria-label={$_('gallery.show_spoiler')} on:click={() => onUncover(item)}><SpoilerCover on hug>{@render picture(item)}</SpoilerCover></button>
@@ -118,17 +109,6 @@
 		{/if}
 	</div>
 </MediaViewer>
-
-<ContextMenu
-	open={!!menu}
-	x={menu?.x ?? 0}
-	y={menu?.y ?? 0}
-	anchor={menu?.under ?? null}
-	items={itemActions(item)}
-	ariaLabel={$_('messages.viewer.more_actions')}
-	headerLabel={hidden ? $_('gallery.spoiler') : item.attachmentName}
-	onClose={() => (menu = null)}
-/>
 
 <style>
 	.album { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 12px; width: 100%; height: 100%; min-width: 0; min-height: 0; }

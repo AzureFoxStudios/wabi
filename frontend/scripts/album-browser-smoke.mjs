@@ -90,7 +90,7 @@ try {
 
 	// "Feature" is offered neither in the header nor in the album's menu.
 	await page.locator('.album-card').first().click({ button: 'right' });
-	const menu = page.getByRole('menu', { name: 'Album actions: Holiday', exact: true });
+	const menu = page.getByRole('menu', { name: 'What you can do: Holiday', exact: true });
 	await menu.waitFor();
 	assert.ok(await menu.getByRole('menuitem').count() >= 2);
 	assert.doesNotMatch(await menu.textContent() + await page.locator('.items-header').textContent(), /feature/i);

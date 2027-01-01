@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { albumItemKind, formatBytes, formatTimestamp, isImageAlbumItem, isVideoAlbumItem, listedAlbumPicture, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
 	import { _, dateLocale } from '$lib/i18n';
-	import Icon from '../ui/Icon.svelte';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 	import SpoilerCover from '../ui/SpoilerCover.svelte';
 	import type { MediaAlbumItem } from '$lib/api';
 
 	export let item: MediaAlbumItem;
+	export let menu: Thing;
 	export let dragging = false;
 	export let canDrag = false;
 	export let deleting = false;
@@ -13,14 +15,11 @@
 	export let covered = false;
 
 	export let onOpen: () => void = () => {};
-	/** Its menu: under the three dots, or where the right-click was. */
-	export let onMenu: (event: MouseEvent, opener: HTMLElement) => void = () => {};
 	export let onUncover: () => void = () => {};
 	export let onDragStart: () => void = () => {};
 	export let onDragEnd: () => void = () => {};
 	export let onDrop: () => void = () => {};
 
-	let dots: HTMLButtonElement;
 	$: kind = albumItemKind(item);
 	$: kindLabel = kind.key ? $_(kind.key) : kind.name;
 </script>
@@ -34,7 +33,7 @@
 	draggable={canDrag}
 	on:dragstart={onDragStart}
 	on:dragend={onDragEnd}
-	on:contextmenu|preventDefault={(event) => onMenu(event, dots)}
+	use:thing={menu}
 	on:dragover|preventDefault
 	on:drop|preventDefault={onDrop}
 >
@@ -57,7 +56,7 @@
 	{:else if covered}
 		<button type="button" class="item-preview" title={$_('gallery.show_spoiler')} aria-label={$_('gallery.show_spoiler')} on:click={onUncover}><SpoilerCover on small><span></span></SpoilerCover></button>
 	{:else}
-		<a class="item-preview" href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer" title={item.attachmentName}>
+		<a class="item-preview" data-thing-link href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer" title={item.attachmentName}>
 			<div class="item-preview-fallback">{kindLabel}</div>
 		</a>
 	{/if}
@@ -65,7 +64,7 @@
 		{#if covered}
 			<button type="button" class="item-hidden" title={$_('gallery.show_spoiler')} on:click={onUncover}>{$_('gallery.spoiler')}</button>
 		{:else}
-			<a href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer">{item.attachmentName}</a>
+			<a data-thing-link href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer">{item.attachmentName}</a>
 		{/if}
 		<div class="item-kind-pill">{kindLabel}</div>
 		{#if item.caption && !covered}
@@ -78,13 +77,5 @@
 		{/if}
 		<div>{formatTimestamp(item.uploadedAt, $dateLocale)}</div>
 	</div>
-	<button
-		bind:this={dots}
-		type="button"
-		class="w-ibtn item-more"
-		aria-haspopup="menu"
-		aria-label={$_('gallery.work_actions', { values: { name: covered ? $_('gallery.spoiler') : item.attachmentName } })}
-		title={$_('messages.viewer.more_actions')}
-		on:click={(event) => onMenu(event, dots)}
-	><Icon name="more" /></button>
+	<ThingDots thing={menu} always class="w-ibtn item-more" label={$_('gallery.work_actions', { values: { name: menu.title } })} />
 </div>

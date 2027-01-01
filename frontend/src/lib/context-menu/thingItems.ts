@@ -22,7 +22,7 @@ type Run = () => unknown;
 export type Act = Run | { run?: Run; label?: string; icon?: IconName; hint?: string; /** Grey, with the reason. */ off?: string | null | false };
 
 /** Something that takes the thing away says how the person is asked, or why nobody has to ask. */
-export type Remove = { run: Run; label?: string; off?: string | null | false } & (
+export type Remove = { run: Run; label?: string; hint?: string; off?: string | null | false } & (
 	| { ask: { title: string; body?: string; confirm?: string } }
 	/** `itself`: `run` asks. `undo`: it can be brought back, such as from the Trash. */
 	| { asks: 'itself' | 'undo' }
@@ -62,7 +62,8 @@ export interface ThingActions {
 	/** Lists to pick one from, each under its own heading: "Move to" with the lanes, "Color". */
 	choices?: Choice[];
 	report?: Act;
-	remove?: Remove;
+	/** More than one where a thing stands in several, such as the row and the column of a cell. */
+	remove?: Remove | Remove[];
 }
 
 /** What a menu does with the outside world. `thingActs.ts` has the real one. */
@@ -122,7 +123,7 @@ export function buildThingMenu(actions: ThingActions, world: ThingWorld): MenuEn
 			}))
 		]),
 		entry('report', actions.report, 'thing_menu.report', 'flag').map((row) => ({ ...row, seal: true })),
-		actions.remove ? entry('remove', removing(actions.remove, world), 'thing_menu.delete', 'trash').map((row) => ({ ...row, danger: true })) : []
+		[actions.remove ?? []].flat().flatMap((remove, index) => entry(index ? `remove-${index}` : 'remove', removing(remove, world), 'thing_menu.delete', 'trash').map((row) => ({ ...row, danger: true })))
 	];
 
 	return groups
@@ -136,6 +137,7 @@ function removing(remove: Remove, { ask, t }: ThingWorld): Act {
 	const { title, body, confirm } = remove.ask;
 	return {
 		label,
+		hint: remove.hint,
 		off: remove.off,
 		run: async () => {
 			if (await ask({ title, body, confirm: confirm ?? label, cancel: t('common.cancel'), danger: true })) await remove.run();

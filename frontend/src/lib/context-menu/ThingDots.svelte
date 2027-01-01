@@ -7,17 +7,23 @@
 	On top of a thing that is open they always show (`openedThing`), with a `label` where it has one of its own.
 -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { _ } from '$lib/i18n';
-	import { closeThingMenu, openThing, showThingMenu, thingMenu, type Thing } from './openThing';
+	import { closeMenuOf, closeThingMenu, openThing, showThingMenu, thingMenu, type Thing } from './openThing';
 	import { host } from './thing';
 
-	let { thing, over = false, label, size = 16, class: className = 'w-ibtn w-ibtn--sm' }: { thing: Thing; over?: boolean; label?: string; size?: number; class?: string } = $props();
+	let { thing, over = false, always = over, label, size = 16, class: className = 'w-ibtn w-ibtn--sm' }: { thing: Thing; over?: boolean; /** There is always something in the menu: a long list need not look. */ always?: boolean; label?: string; size?: number; class?: string } = $props();
 	host();
 	let button = $state<HTMLButtonElement | null>(null);
-	// A row always has its menu; dots by themselves would open nothing where nothing can be done.
-	const any = $derived(over || thingMenu(thing).length > 0);
+	// Dots by themselves would open nothing where nothing can be done.
+	const any = $derived(always || thingMenu(thing).length > 0);
 	const open = $derived($openThing !== null && $openThing.from === button);
+
+	// Its row can go while the menu is open; the button is unbound by then.
+	let was: HTMLButtonElement | null = null;
+	$effect(() => { if (button) was = button; });
+	onDestroy(() => closeMenuOf(was));
 
 	function press(event: MouseEvent) {
 		event.stopPropagation();
