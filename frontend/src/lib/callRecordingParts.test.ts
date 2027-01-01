@@ -114,6 +114,13 @@ describe('the picture', () => {
 		const call = { userId: 'user-2', username: 'Bob', stream: bob, isVideoEnabled: true, isAudioEnabled: true, isSpeaking: false };
 		expect(tiles({ activeCalls: [call] })).toEqual([['Ann', 'avatar', expect.anything()], ['Bob', 'video', bob]]);
 	});
+
+	test('a direct connection that broke leaves no last picture; the one over the server is taken if there is one', () => {
+		const [bob, relayed] = [stream(), stream()];
+		const call = { userId: 'user-2', username: 'Bob', stream: bob, isDown: true, isVideoEnabled: true, isAudioEnabled: true, isSpeaking: false };
+		expect(tiles({ activeCalls: [call] }).map(([label, kind]) => [label, kind])).toEqual([['Ann', 'avatar'], ['Bob', 'avatar']]);
+		expect(tiles({ activeCalls: [call], remoteVideo: new Map([['user-2:camera', relayed]]) })).toContainEqual(['Bob', 'video', relayed]);
+	});
 });
 
 describe('where everybody is in the picture', () => {

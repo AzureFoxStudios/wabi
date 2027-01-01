@@ -17,6 +17,7 @@ import {
 import { computeCallLayout, DEFAULT_ACTIVE_SPEAKER_STATE, type ActiveSpeakerState } from './callLayoutManager';
 import type { CallRecordingPresetConfig, CallRecordingSnapshot, PictureNote, TileRect } from './callRecordingTypes';
 import { colorFromLabel } from './callRecordingUtils';
+import { putStream } from './mediaStreamBinding';
 
 /** Everybody in the call with their camera, and every shared screen, whichever way they come in. */
 export function whoIsInThePicture(snapshot: CallRecordingSnapshot): { participants: ParticipantMedia[]; shares: ShareMedia[] } {
@@ -24,9 +25,11 @@ export function whoIsInThePicture(snapshot: CallRecordingSnapshot): { participan
 	const camera = snapshot.localVideo.get('camera') ?? null, screen = snapshot.localVideo.get('screen') ?? (snapshot.isSharing ? snapshot.localScreenStream : null);
 	const names = Object.fromEntries(everybody.filter((one) => !one.isLocal).map((one) => [one.id, one.label]));
 	const named = (label: string, screenOf = false) => (snapshot.myName ? `${snapshot.myName}${screenOf ? "'s Screen" : ''}` : label);
+	const direct = new Map(everybody.map((one) => [one.id, one.stream]));
 	return {
 		participants: buildWabidbAwareParticipants(everybody, snapshot.remoteVideo, camera, screen, {})
-			.map((one) => (one.isLocal ? { ...one, label: named(one.label) } : one)),
+			// The way to their computer broke and the server has no picture of them either: the last one would only look as if they sat very still.
+			.map((one) => (one.isLocal ? { ...one, label: named(one.label) } : one.isDown && one.stream === direct.get(one.id) ? { ...one, hasVideo: false } : one)),
 		shares: mergeScreenShareEntries(snapshot.remoteVideo, snapshot.screenShares, screen, names)
 			.map((share) => ({ id: share.key, participantId: share.ownerId, label: share.isLocal ? named(share.label, true) : share.label, isLocal: share.isLocal, stream: share.stream }))
 	};
@@ -146,17 +149,16 @@ export class RecordingVideoComposer {
 		for (const [tileId, stream] of desired.entries()) {
 			const existing = this.videoElements.get(tileId);
 			if (existing) {
-				if (existing.srcObject !== stream) {
-					existing.srcObject = stream;
-					void existing.play().catch(() => undefined);
-				}
+				const before = existing.srcObject;
+				putStream(existing, stream);
+				if (existing.srcObject !== before) void existing.play().catch(() => undefined);
 				continue;
 			}
 			const video = document.createElement('video');
 			video.autoplay = true;
 			video.muted = true;
 			video.playsInline = true;
-			video.srcObject = stream;
+			putStream(video, stream);
 			void video.play().catch(() => undefined);
 			this.videoElements.set(tileId, video);
 		}
