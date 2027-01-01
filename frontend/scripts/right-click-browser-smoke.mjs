@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { waitForState } from './office-state-wait.mjs';
 import { pretendMap } from './pretend-map.mjs';
 import { startApp } from './signed-in-page.mjs';
+import { runInPage } from './smoke-shell.mjs';
 
 const LANES = ['Move to:', 'Ideas', 'To do', 'In progress', 'Done'];
 const MENUS = {
@@ -107,7 +108,9 @@ try {
 		return page;
 	}
 	const show = async (page, kind) => {
-		const at = await page.evaluate(async ({ kind, rooms }) => (await import('/src/lib/context-menu/things.fixture.ts')).showThing(kind, rooms), { kind, rooms });
+		// Not awaited over the debugging link: that lost the answer in 6 of 16 runs.
+		await runInPage(page, async ({ kind, rooms }) => { window.__shownAt = await (await import('/src/lib/context-menu/things.fixture.ts')).showThing(kind, rooms); }, { kind, rooms }, { timeout: 20_000 });
+		const at = await page.evaluate(() => window.__shownAt);
 		// A phone has the contents instead of the list beside the page.
 		const thing = page.viewportSize().width < 600 && kind === 'wiki_page' ? page.locator('#things .wiki-contents-page').first() : page.locator(at).first();
 		await thing.waitFor({ timeout: 20_000 });
