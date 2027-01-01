@@ -6,5 +6,5 @@ export default async ({ page, open, world }) => {
 	for (const item of items.slice(1, 3)) await world.ask(`/albums/${albums[0].id}/items/${item.id}/spoiler`, 'mira', { spoiler: true }, 'PUT');
 	await open.room('sketches');
 	await page.locator('.gallery-card .cover').nth(1).waitFor();
-	return page.locator('.works');
+	return page.locator('.works').first();
 };
