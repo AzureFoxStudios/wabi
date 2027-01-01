@@ -177,6 +177,12 @@ struct Words {
     arrived: bool,
 }
 
+impl Words {
+    fn size(&self) -> usize {
+        self.text.len() + self.answer.as_ref().map_or(0, |answer| answer.answers.iter().map(|(key, all)| key.len() + all.iter().map(String::len).sum::<usize>()).sum())
+    }
+}
+
 /// A question of a chat, as the member can answer it here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -216,7 +222,7 @@ pub struct Answer {
     pub answers: BTreeMap<String, Vec<String>>,
 }
 impl Answer {
-    pub fn fits(&self) -> bool { serde_json::to_string(self).is_ok_and(|answer| answer.len() <= 3 * MAX_SAID) }
+    pub fn fits(&self) -> bool { serde_json::to_string(self).is_ok_and(|answer| answer.len() <= 5 * MAX_SAID) }
     fn is_for(&self, form: &Form) -> bool {
         self.form == form.id && self.answers.keys().all(|key| form.questions.iter().any(|question| question.id == *key))
             && form.questions.iter().all(|question| !question.must || self.answers.get(&question.id).is_some_and(|answer| answer.iter().any(|text| !text.trim().is_empty())))
@@ -779,7 +785,7 @@ impl ComputerChats {
             };
             let number = words.number.clone();
             desk.words.push(words);
-            while desk.words.len() > MAX_WORDS || desk.words.iter().map(|words| words.text.len()).sum::<usize>() > MAX_WORDS_BYTES {
+            while desk.words.len() > MAX_WORDS || desk.words.iter().map(Words::size).sum::<usize>() > MAX_WORDS_BYTES {
                 let Some(oldest) = desk.words.iter().position(|words| !words.stage.is_open()) else { break };
                 desk.words.remove(oldest);
             }

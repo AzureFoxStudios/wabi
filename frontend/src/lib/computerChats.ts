@@ -128,7 +128,8 @@ export function answerOf(form: ChatForm, picks: ChatPicks): { text: string; answ
 export function pickFor(question: ChatQuestion, old: ChatPicks[string] | undefined, now: { label: string } | { own: string }): ChatPicks[string] {
 	const { picked, own } = old ?? { picked: [], own: '' };
 	if ('own' in now) return { picked: question.several || !now.own.trim() ? picked : [], own: now.own };
-	if (!question.several) return { picked: [now.label], own: '' };
+	// Pressed once more: one that may be skipped can be emptied again.
+	if (!question.several) return { picked: !question.must && picked.includes(now.label) ? [] : [now.label], own: '' };
 	return { picked: picked.includes(now.label) ? picked.filter((label) => label !== now.label) : [...picked, now.label], own };
 }
 /** An answer to this question is on its way or arrived, so nobody needs to give it again. */

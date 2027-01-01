@@ -8508,6 +8508,7 @@
     "own_words": "O con tus propias palabras",
     "own_only": "Tu respuesta",
     "own_more": "Y algo más",
+    "too_long": "Es demasiado largo: todas las respuestas juntas pueden tener 20 000 caracteres.",
     "pick_several": "Puedes elegir varias.",
     "pick_least": "Elige al menos {count}.",
     "optional": "Esta puedes saltártela.",

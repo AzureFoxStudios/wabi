@@ -23,6 +23,7 @@ export const computerSaid = writable<Record<string, WrittenWords[]>>({});
 export const computerPutAway = writable<string[]>([]);
 
 const server = () => normalizeServerUrl(get(activeServerUrl)) ?? '';
+let refusedWith = 0;
 /** Null when it was refused, or when another server or account is signed in by now. */
 async function ask(path: string, body?: object): Promise<Record<string, unknown> | null> {
 	const at = server(), account = authSessionGeneration(at);
@@ -32,6 +33,7 @@ async function ask(path: string, body?: object): Promise<Record<string, unknown>
 	const response = await fetch(`${at}/api/my-computer${path}`, {
 		method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(45_000), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {})
 	});
+	refusedWith = response.ok ? 0 : response.status;
 	const answer = response.ok ? await response.json() : null;
 	return here() ? answer : null;
 }
@@ -63,7 +65,7 @@ export async function askComputer(): Promise<void> {
 			const told = (answer as { chat?: { key: string; words?: { own: string }[] } } | null)?.chat, ours = told && get(computerSaid)[told.key];
 			if (told?.words && ours?.length) computerSaid.update((all) => ({ ...all, [told.key]: stillOurs(ours, told.words ?? [], now, Date.now()) }));
 			// A server that went back to an older version does not know this part of the question.
-			if (!answer) computerData.update((data) => (data.text?.growing || data.text?.form ? { ...data, text: { ...data.text, growing: null, form: null } } : data));
+			if (!answer && [400, 422].includes(refusedWith)) computerData.update((data) => (data.text?.growing || data.text?.form ? { ...data, text: { ...data.text, growing: null, form: null } } : data));
 			computerTrouble.set(!answer);
 		}
 	} catch { if (looking) computerTrouble.set(true); }
@@ -162,7 +164,7 @@ export function closeComputer(): void {
 }
 
 /** Another person or another server: nothing of this one stays on the page. */
-function leave(): void { computerView.set({ open: false, chat: null }); computerData.set(nothing()); computerDrafts.set({}); computerSaid.set({}); computerPutAway.set([]); turns.clear(); }
+function leave(): void { computerView.set({ open: false, chat: null }); computerData.set(nothing()); computerDrafts.set({}); computerSaid.set({}); computerPicks.set({}); computerPutAway.set([]); turns.clear(); }
 onAuthSessionCleared(leave);
 let was: string | null = null;
 activeServerUrl.subscribe((url) => { if (was !== null && was !== (url ?? '')) leave(); was = url ?? ''; });

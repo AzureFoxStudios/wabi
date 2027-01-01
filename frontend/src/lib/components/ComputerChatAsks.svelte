@@ -10,6 +10,7 @@
 	let { chatKey, form, sent }: { chatKey: string; form: ChatForm; sent: () => void } = $props();
 	const picks = $derived($computerPicks[form.id] ?? {});
 	const ready = $derived(answerOf(form, picks));
+	const tooLong = $derived(!!ready && [...ready.text].length > 20_000);
 	const uid = $props.id();
 
 	const pick = (question: ChatQuestion, now: { label: string } | { own: string }) =>
@@ -17,7 +18,7 @@
 	const ownWords = ({ options, several }: ChatQuestion) => !options.length ? 'own_only' : several ? 'own_more' : 'own_words';
 	function send(event: SubmitEvent): void {
 		event.preventDefault();
-		if (!ready) return;
+		if (!ready || tooLong) return;
 		sent();
 		writeToComputer(chatKey, ready.text, ready.answer);
 	}
@@ -29,9 +30,9 @@
 			<legend>{question.text}</legend>
 			{#if question.several && question.options.length > 1}<p class="note">{question.least > 1 ? $_('computer_chats.pick_least', { values: { count: question.least } }) : $_('computer_chats.pick_several')}</p>{/if}
 			{#if !question.must}<p class="note">{$_('computer_chats.optional')}</p>{/if}
-			{#each question.options as option (option.label)}
+			{#each question.options as option, at (at)}
 				<label>
-					<input type={question.several ? 'checkbox' : 'radio'} class:w-check={question.several} name="{uid}-{n}" checked={picks[question.id]?.picked.includes(option.label) ?? false} onchange={() => pick(question, { label: option.label })} />
+					<input type={question.several ? 'checkbox' : 'radio'} class:w-check={question.several} name="{uid}-{n}" checked={picks[question.id]?.picked.includes(option.label) ?? false} onclick={() => { if (question.several || !question.must || !picks[question.id]?.picked.includes(option.label)) pick(question, { label: option.label }); }} />
 					<span>{option.label}{#if option.about}<small>{option.about}</small>{/if}</span>
 				</label>
 			{/each}
@@ -39,7 +40,8 @@
 				placeholder={$_(`computer_chats.${ownWords(question)}`)} aria-label="{question.text}: {$_(`computer_chats.${ownWords(question)}`)}"></textarea>
 		</fieldset>
 	{/each}
-	<button type="submit" class="w-btn w-btn--primary" disabled={!ready}>{$_('computer_chats.answer')}</button>
+	{#if tooLong}<p class="note" role="status">{$_('computer_chats.too_long')}</p>{/if}
+	<button type="submit" class="w-btn w-btn--primary" disabled={!ready || tooLong}>{$_('computer_chats.answer')}</button>
 </form>
 
 <style>

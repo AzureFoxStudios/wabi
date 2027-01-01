@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { webLink } from './dispatch.mjs';
-import { exact, head } from './words.mjs';
+import { exact, head, stamp } from './words.mjs';
 
 const LOOK = 8000; // Between two looks at the list while somebody has it open.
 const MOST = 250;
@@ -243,7 +243,7 @@ export class Reader {
 				if (own) mine.set(item.position, own.number);
 				return {
 					position: item.position, who: item.type === 'assistant_message' ? 'ai' : item.createdBy === 'user' ? 'person' : 'other',
-					text: clip((line && item.text.startsWith(line) ? item.text.slice(line.length) : item.text).trim(), 20_000), cut: !!item.textTruncated, atMillis: Date.parse(item.updatedAt) || 0,
+					text: clip((!own ? item.text : item.text.startsWith(line) ? item.text.slice(line.length) : item.text.replaceAll(` ${stamp(own.by, own.number)}`, '')).trim(), 20_000), cut: !!item.textTruncated, atMillis: Date.parse(item.updatedAt) || 0,
 				};
 			});
 			if (!forward) earlier = got.earlierPosition != null;

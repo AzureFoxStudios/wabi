@@ -61,7 +61,9 @@ const t3 = { async tool(name, args = {}) {
 	if (name === 't3_project_list') return { projects: [{ id: 'garden', title: 'Garden' }] };
 	if (name === 't3_pending_request') {
 		if (args.action === 'list') return { requestIds: pending ? ['q'] : [] };
-		if (args.action === 'respond') { answers.push(args.answers); pending = false; Object.assign(here.find(({ threadId }) => threadId === 'board'), { waitingForInput: false, status: 'running' }); return {}; }
+		if (args.action === 'respond') { answers.push(args.answers); pending = false;
+			words.board.push({ position: 44, type: 'user_message', createdBy: 'agent', messageId: `async-answer:${args.requestId}`, text: questions.map(({ id, question }) => `${question}\n${args.answers[id]}`).join('\n\n') });
+		 Object.assign(here.find(({ threadId }) => threadId === 'board'), { waitingForInput: false, status: 'running' }); return {}; }
 		return { questions };
 	}
 	if (name === 't3_thread_send') {
@@ -300,7 +302,7 @@ try {
 	await phone.goBack();
 	await list(phone).waitFor();
 
-	// What a chat asks is answered here, once, and the answer stands above what came after it.
+	// What a chat asks is answered here, once, and T3 Code's message of it is the person's.
 	await list(phone).locator('[data-chat="here|board"]').click();
 	const give = text(phone).getByRole('button', { name: 'Answer', exact: true });
 	await text(phone).getByRole('radio', { name: 'Ann' }).check();
@@ -314,14 +316,17 @@ try {
 	await text(phone).getByRole('textbox', { name: /^What do we put/ }).fill('a box for seeds');
 	await app.picture(phone, '8-phone-answer');
 	await give.click();
-	await text(phone).locator('article[data-words="sent"]').waitFor();
 	await text(phone).locator('.asks').waitFor({ state: 'detached' });
+	await text(phone).locator('article:not([data-words])', { hasText: 'a box for seeds' }).waitFor();
+	await text(phone).locator('article[data-words]').waitFor({ state: 'detached' });
+	assert.doesNotMatch(await text(phone).innerText(), /read_my_persons_words/);
 	assert.equal(answers.length, 1);
 	assert.match(answers[0]['Who may take the last tomatoes?'], /^Ann \(answered in Wabi by hana_fixture, not in T3 Code\..*number [\da-f-]+\)$/);
 	assert.match(answers[0].two, /^Pens and labels, a box for seeds \(answered in Wabi/);
-	words.board.push({ position: 44, type: 'assistant_message', text: 'Good, Ann gets them.', updatedAt: new Date(Date.now() + 1000).toISOString() });
+	words.board.push({ position: 45, type: 'assistant_message', text: 'Good, Ann gets them.' });
 	await text(phone).getByText('Good, Ann gets them.').waitFor();
-	assert.deepEqual(await text(phone).locator('article').evaluateAll((all) => all.slice(-2).map((node) => node.dataset.words ?? node.dataset.who)), ['sent', 'ai']);
+	assert.deepEqual(await text(phone).locator('article').evaluateAll((all) => all.slice(-2).map((node) => node.dataset.who)), ['person', 'ai']);
+	assert.equal(await text(phone).locator('article', { hasText: 'a box for seeds' }).count(), 1, 'there once');
 	ok('a question: answered on the phone, once, and marked for the chat');
 	await phone.goBack();
 	await list(phone).waitFor();

@@ -367,7 +367,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   - A question of the chat is answered there too, with its options or in own words, all parts together. T3 Code sets no mark of its own on
     an answer and takes one answer only, so each carries who gave it in Wabi and the number to look it up by. A question that
     takes only its exact options has no room for that, and neither has a bare number, date or address: those are answered in T3 Code, and so is a request
-    for permission. T3 Code does not list answers among the messages, so an answer stands in the chat in Wabi for an hour.
+    for permission. T3 Code adds the question and its answer to the chat as a message, and Wabi shows that one as the person's.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
