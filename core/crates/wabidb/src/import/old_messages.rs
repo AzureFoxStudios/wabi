@@ -15,7 +15,7 @@ use crate::projections::messages::{
 };
 use crate::store::messages::{self as rows, Found};
 use crate::store::{sql_error, Opened, ProjectionState};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 /// The record. The fields are in the order in which they came. Never change it.
@@ -237,9 +237,60 @@ fn each(sql: &Connection, table: &str, mut each: impl FnMut(&str, &str, &[u8]) -
     Ok(())
 }
 
+/// What the two tables have of a message: its record, and the message in it when it can be
+/// read. Both have the same one. In a file that was copied while it changed they can contradict
+/// each other. Then `latest`, the one from `messages`, counts if it is of this message, and
+/// otherwise the last one that has a place in the room.
+fn record_of(
+    sql: &Connection,
+    old: &str,
+    (room, id): (&str, &str),
+    latest: Option<Vec<u8>>,
+) -> Result<(Vec<u8>, Option<OldMessage>)> {
+    let read = |record: &Vec<u8>| decode(record).ok().filter(|it| it.channel_id == room && it.message_id == id);
+    if let Some(message) = latest.as_ref().and_then(read) {
+        return Ok((latest.unwrap_or_default(), Some(message)));
+    }
+    let find = format!(
+        "SELECT record FROM {old}message_versions WHERE channel_id = ?1 AND message_id = ?2 ORDER BY key DESC LIMIT 1"
+    );
+    let placed: Option<Vec<u8>> = sql
+        .prepare_cached(&find)
+        .and_then(|mut statement| statement.query_row([room, id], |row| row.get(0)).optional())
+        .map_err(sql_error)?;
+    let message = placed.as_ref().and_then(read);
+    let record = if message.is_some() { placed } else { latest.or(placed) };
+    Ok((record.unwrap_or_default(), message))
+}
+
+/// The message with this id in the tables of today.
+fn find(sql: &Connection, (room, id): (&str, &str)) -> Result<Option<Found>> {
+    match rows::room(sql, room)? {
+        Some(room) => rows::find_in(sql, room, id),
+        None => Ok(None),
+    }
+}
+
+/// How many messages there are today, also deleted ones.
+fn count(sql: &Connection) -> Result<i64> {
+    let both = "SELECT (SELECT count(*) FROM main.messages) + (SELECT count(*) FROM main.deleted_messages)";
+    sql.query_row(both, [], |row| row.get(0)).map_err(sql_error)
+}
+
 /// Take the messages from two tables of the old form, in the order in which the
 /// pages of a room had them. `old` is how the names of the tables begin.
 pub(super) fn bring_over(sql: &Connection, old: &str) -> Result<()> {
+    let take = |room: &str, id: &str, latest: Option<(i64, Vec<u8>)>, (created, seq): (i64, u64)| -> Result<()> {
+        let (author, latest) = latest.unzip();
+        let (record, message) = record_of(sql, old, (room, id), latest)?;
+        if let Some(message) = message {
+            return store(sql, message, seq);
+        }
+        tracing::warn!("message {id} of room {room} cannot be read, and could not before; it stays as it is");
+        let (rest, flags) = (Some(Unreadable::rest(&record)), rows::flag::MAY_NAME_FILES);
+        let (id, author) = (id.to_owned(), author.unwrap_or(0) as u64);
+        rows::put(sql, room, Found::There(rows::Stored { id, author, created, flags, rest, ..rows::Stored::default() }))
+    };
     let mut statement = sql
         .prepare(&format!(
             "SELECT version.key, version.channel_id, version.message_id, latest.author_user_id, latest.record \
@@ -254,23 +305,34 @@ pub(super) fn bring_over(sql: &Connection, old: &str) -> Result<()> {
         };
         Ok((row.get(0)?, row.get(1)?, row.get(2)?, latest))
     };
-    let mut found = statement.query([]).map_err(sql_error)?;
+    let (mut found, mut only_placed) = (statement.query([]).map_err(sql_error)?, 0);
     while let Some(row) = found.next().map_err(sql_error)? {
         let (key, room, id, latest) = read(row).map_err(sql_error)?;
-        let (author, record) =
-            latest.ok_or_else(|| corrupt(format!("message {id} of room {room} is only in one of its two tables")))?;
-        let (created, seq) =
-            place_in(&key, &room).ok_or_else(|| corrupt(format!("message {id} of room {room} has a key that is too short")))?;
-        match decode(&record) {
-            Ok(message) => store(sql, message, seq)?,
-            Err(error) => {
-                tracing::warn!("message {id} of room {room} cannot be read, and could not before; it stays as it is: {error}");
-                let rest = Some(Unreadable::rest(&record));
-                let flags = rows::flag::MAY_NAME_FILES;
-                let message = rows::Stored { id, author: author as u64, created, flags, rest, ..rows::Stored::default() };
-                rows::put(sql, &room, Found::There(message))?;
-            }
+        if latest.is_none() && find(sql, (&room, &id))?.is_none() {
+            only_placed += 1;
         }
+        take(&room, &id, latest, place_in(&key, &room).unwrap_or_default())?;
+    }
+    let there: i64 =
+        sql.query_row(&format!("SELECT count(*) FROM {old}messages"), [], |row| row.get(0)).map_err(sql_error)?;
+    if count(sql)? - only_placed == there {
+        return Ok(());
+    }
+    // No page showed the others. They go to the end of their rooms.
+    let mut statement = sql
+        .prepare(&format!(
+            "SELECT channel_id, message_id, author_user_id, record FROM {old}messages AS latest WHERE NOT EXISTS \
+             (SELECT 1 FROM {old}message_versions AS version \
+              WHERE version.channel_id = latest.channel_id AND version.message_id = latest.message_id) ORDER BY key"
+        ))
+        .map_err(sql_error)?;
+    let mut found = statement.query([]).map_err(sql_error)?;
+    while let Some(row) = found.next().map_err(sql_error)? {
+        let read = || -> rusqlite::Result<(String, String, (i64, Vec<u8>))> {
+            Ok((row.get(0)?, row.get(1)?, (row.get(2)?, row.get(3)?)))
+        };
+        let (room, id, latest) = read().map_err(sql_error)?;
+        take(&room, &id, Some(latest), (0, 0))?;
     }
     Ok(())
 }
@@ -278,40 +340,37 @@ pub(super) fn bring_over(sql: &Connection, old: &str) -> Result<()> {
 /// How the messages differ from the ones in two tables of the old form. `None`:
 /// each of them is there with everything that is kept of it, and there is no other.
 pub(super) fn difference(sql: &Connection, old: &str) -> Result<Option<String>> {
-    let (mut before, mut other) = (0, None);
-    let find = |room: &str, id: &str| match rows::room(sql, room)? {
-        Some(room) => rows::find_in(sql, room, id),
-        None => Ok(None),
-    };
-    each(sql, &format!("{old}messages"), |room, id, record| {
-        let is_same = match decode(record) {
-            Ok(message) => {
-                let wanted = MessageRecord::from(message);
-                let found = find(&wanted.channel_id, &wanted.message_id)?;
-                let found = found.map(|found| MessageRecord::of(wanted.channel_id.clone(), found)).transpose()?;
-                found.is_some_and(|found| found == wanted)
-            }
-            Err(_) => match find(room, id)? {
-                Some(Found::There(found)) => Unreadable::record(&found) == record,
+    let compare = |table: &str, is_latest: bool| -> Result<(i64, Option<String>)> {
+        let (mut messages, mut other) = (0, None);
+        each(sql, table, |room, id, record| {
+            let (record, message) = record_of(sql, old, (room, id), is_latest.then(|| record.to_vec()))?;
+            let is_same = match (message, find(sql, (room, id))?) {
+                (Some(wanted), Some(found)) => MessageRecord::of(room.to_owned(), found)? == MessageRecord::from(wanted),
+                (None, Some(Found::There(found))) => Unreadable::record(&found) == record,
                 _ => false,
-            },
-        };
-        before += 1;
-        if !is_same {
-            other = Some(format!("message {id} is not the same"));
-        }
-        Ok(is_same)
-    })?;
+            };
+            messages += 1;
+            if !is_same {
+                other = Some(format!("message {id} is not the same"));
+            }
+            Ok(is_same)
+        })?;
+        Ok((messages, other))
+    };
+    let (mut before, mut other) = compare(&format!("{old}messages"), true)?;
+    let now = count(sql)?;
+    if other.is_none() && now != before {
+        let only_placed = format!(
+            "{old}message_versions AS version WHERE NOT EXISTS (SELECT 1 FROM {old}messages AS latest \
+             WHERE latest.channel_id = version.channel_id AND latest.message_id = version.message_id) \
+             GROUP BY channel_id, message_id"
+        );
+        let (more, another) = compare(&only_placed, false)?;
+        (before, other) = (before + more, another);
+    }
     if other.is_some() {
         return Ok(other);
     }
-    let now: i64 = sql
-        .query_row(
-            "SELECT (SELECT count(*) FROM main.messages) + (SELECT count(*) FROM main.deleted_messages)",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
     Ok((now != before).then(|| format!("there were {before} messages, and now there are {now}")))
 }
 
@@ -696,6 +755,36 @@ mod tests {
         assert!(decode(&record("c")).is_err());
         here.execute("ATTACH DATABASE ?1 AS back", [second.to_str().unwrap()]).unwrap();
         assert_eq!(difference(&here, "back.").unwrap(), None);
+    }
+
+    /// Such a file was copied while it changed. Where the log has the messages they come from
+    /// there, and where it does not, this is what is left of them.
+    #[test]
+    fn two_tables_that_contradict_each_other_give_all_that_they_have() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("old");
+        let there = [("room", "a"), ("room", "b"), ("room", "c"), ("other", "d"), ("room", "e")];
+        let there = there.into_iter().zip(1..).map(|((room, id), seq)| (seq, message(room, id, seq as i64 * 10)));
+        old_file(&file, &there.collect::<Vec<_>>());
+        let old = Connection::open(&file).unwrap();
+        old.execute_batch(
+            "DELETE FROM messages WHERE message_id = 'a';
+             DELETE FROM message_versions WHERE message_id IN ('b', 'd');
+             UPDATE messages SET record = (SELECT record FROM messages WHERE message_id = 'e') WHERE message_id = 'c'",
+        )
+        .unwrap();
+        drop(old);
+        let here = brought_over(&file);
+        // Nothing says where `b` stood.
+        assert_eq!((room(&here, "room"), room(&here, "other")), (["a", "c", "e", "b"].map(String::from).to_vec(), vec!["d".into()]));
+        for id in ["a", "b", "c", "d", "e"] {
+            let Found::There(found) = rows::find(&here, id).unwrap().remove(0).1 else { panic!("{id}") };
+            assert_eq!(found.body, format!("words of {id}"));
+            here.execute_batch("SAVEPOINT one").unwrap();
+            assert_eq!(here.execute("DELETE FROM messages WHERE id = ?1", [id]).unwrap(), 1);
+            assert!(difference(&here, "old.").unwrap().is_some(), "{id}");
+            here.execute_batch("ROLLBACK TO one; RELEASE one").unwrap();
+        }
     }
 
     #[test]
