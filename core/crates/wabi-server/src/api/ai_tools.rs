@@ -296,7 +296,7 @@ fn room_list(rooms: Vec<Value>, bot: &AuthUser, connection: &Connection, args: &
 }
 
 async fn cards(state: &Arc<AppState>, bot: &AuthUser, channel: &str) -> Result<Vec<Value>> {
-    let Json(mut value) = project_tasks::list_tasks(State(state.clone()), bot.clone(), Path(channel.into())).await?;
+    let mut value = project_tasks::all_tasks(state, bot, channel).await?;
     Ok(list(&mut value, "tasks"))
 }
 

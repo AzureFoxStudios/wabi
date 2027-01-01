@@ -731,6 +731,7 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     crate::api::voice_policy::remove_socket_admissions(&state.app.config.data_dir, &socket_id);
     crate::api::voice_self_state::remove_socket(&socket_id);
     wabidb_header_cache_forget_socket(&socket_id);
+    signs_forget_device(&socket_id);
     let departed_stable = get_my_stable_id(&socket, &state.app.config.jwt_secret);
     let account_still_connected = io.sockets().iter().any(|other|
         other.id != socket.id && other.connected()
@@ -744,22 +745,18 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         peers
     };
 
-    // Recording transparency cleanup (2026-08-27 round 5): a disconnected
-    // recorder stops recording — tell the members of every channel they
-    // recorded so no stale REC badge survives on other screens.
-    // A direct-call recorder's audience is the DM peer. The recorder's own
-    // stable-id room is always added, so this never becomes a namespace-wide
-    // emit (socketioxide treats an empty room list as "every socket").
-    if let Some(entry) = recording_presence_remove(&socket_id) {
-        let mut rooms = recording_presence_departure_rooms(&state, &entry).await;
-        if entry.scope == "direct" {
-            if account_still_connected {
-                rooms.extend(dm_link_peers(&departed_stable));
-            } else {
-                rooms.extend(direct_call_peers.iter().cloned());
-            }
+    // A lost connection does not end a recording at once: the page records on
+    // for a minute while it looks for a new one, so the sign has to stay as
+    // well. An older page cannot take its recording up again and is taken off
+    // now.
+    if let Some(entry) = recording_presence_get(&socket_id) {
+        let audience = recording_presence_audience(&state, &entry).await;
+        recording_presence_keep_told(&socket_id, audience);
+        if entry.recording_id.is_empty() {
+            end_lost_recording(&io, &socket_id).await;
+        } else {
+            end_recording_later(&io, &socket_id);
         }
-        broadcast_recording_presence(&io, &entry, false, rooms).await;
     }
 
     let departed = {

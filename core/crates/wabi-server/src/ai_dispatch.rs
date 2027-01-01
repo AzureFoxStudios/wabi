@@ -218,7 +218,7 @@ fn cut(text: &mut String, most: usize) {
     }
 }
 
-fn web(link: &str) -> bool {
+pub(crate) fn web(link: &str) -> bool {
     link.len() <= 1_000 && link.starts_with("https://") && !link.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 

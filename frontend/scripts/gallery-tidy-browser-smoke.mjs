@@ -21,7 +21,8 @@ const dots = (page, name) => work(page, name).getByRole('button', { name: `Actio
 const row = (page, name) => page.getByRole('menuitem', { name, exact: true });
 const rows = (page) => page.getByRole('menuitem').allTextContents().then((all) => all.map((text) => text.trim()));
 /** What everybody can do with a work, on its tile and in the viewer. */
-const ANYBODY = ['Open in new tab', 'Copy link', 'Copy reference', 'Download', 'Share to a channel'];
+/** In the order every menu of Wabi has. `mine`: what only whoever added it may do. */
+const offers = (mine = false) => ['Open in a new tab', 'Copy link', 'Copy picture', 'Share to a room…', 'Download', ...(mine ? ['Edit title and caption', 'Mark as spoiler'] : []), 'Copy reference', ...(mine ? ['Remove from gallery'] : [])];
 const question = (page) => page.getByRole('alertdialog');
 const said = (page, text) => page.locator('.w-toast__msg', { hasText: text }).waitFor();
 const add = (page, files) => page.locator('.gallery-channel input[type=file]').setInputFiles(files.map(([name, buffer]) => ({ name, mimeType: name.endsWith('.png') ? 'image/png' : 'application/octet-stream', buffer })));
@@ -83,7 +84,7 @@ try {
 		await viewer(other).waitFor();
 		await dots(page, 'wrong.png').click();
 		await row(page, 'Remove from gallery').waitFor();
-		assert.deepEqual(await rows(page), ['Open', ...ANYBODY, 'Edit title and caption', 'Mark as spoiler', 'Remove from gallery']);
+		assert.deepEqual(await rows(page), ['Open', ...offers(true)]);
 		await picture(page, 'menu');
 		await row(page, 'Remove from gallery').click();
 		await question(page).getByRole('heading', { name: 'Remove “wrong.png” from the gallery?' }).waitFor();
@@ -193,7 +194,7 @@ try {
 		const box = await card(other, 'cliff.png').boundingBox();
 		await card(other, 'cliff.png').click({ button: 'right', position: { x: 60, y: 40 } });
 		await row(other, 'Copy link').waitFor();
-		assert.deepEqual(await rows(other), ['Open', ...ANYBODY]);
+		assert.deepEqual(await rows(other), ['Open', ...offers()]);
 		const menu = await other.getByRole('menu').boundingBox();
 		assert.ok(Math.abs(menu.x - box.x - 60) < 12 && Math.abs(menu.y - box.y - 40) < 12, `the menu is at the pointer: ${JSON.stringify({ box, menu })}`);
 		await other.keyboard.press('Escape');
@@ -222,7 +223,7 @@ try {
 		};
 		await newTab(() => tile.click({ button: 'middle' }));
 		await newTab(() => tile.click({ modifiers: ['ControlOrMeta'] }));
-		await newTab(() => fromMenu('Open in new tab'));
+		await newTab(() => fromMenu('Open in a new tab'));
 		await comesDown(() => fromMenu('Download'));
 
 		const { stepupToken } = await call('/auth/stepup', 'POST', { password: app.password }, mira);
@@ -237,7 +238,7 @@ try {
 		await openRoom(other, 'art');
 		await tile.waitFor();
 		assert.equal((await newTab(() => tile.click({ button: 'middle' }))).searchParams.get('lk'), '1');
-		assert.equal((await newTab(() => fromMenu('Open in new tab'))).searchParams.get('lk'), '1');
+		assert.equal((await newTab(() => fromMenu('Open in a new tab'))).searchParams.get('lk'), '1');
 		await comesDown(() => fromMenu('Download'));
 		// Pressed before the link is there: the tab opens once it is, and never an empty page.
 		let ready;
@@ -304,7 +305,7 @@ try {
 		const box = await viewer(other).locator('.stand').boundingBox();
 		await viewer(other).locator('.stand').click({ button: 'right', position: { x: 80, y: 60 } });
 		await row(other, 'Download').waitFor();
-		assert.deepEqual(await rows(other), ANYBODY);
+		assert.deepEqual(await rows(other), offers());
 		await picture(other, 'viewer-menu');
 		// Something changes in the gallery meanwhile: the menu stays where somebody is about to press.
 		const [{ album, attachment_url }] = await entries(art);
@@ -349,7 +350,7 @@ try {
 		await lid.waitFor();
 		await lid.click({ button: 'right' });
 		await row(other, 'Show spoiler').waitFor();
-		assert.deepEqual(await rows(other), ['Show spoiler', ...ANYBODY]);
+		assert.deepEqual(await rows(other), ['Show spoiler', ...offers().filter((name) => name !== 'Copy picture')]);
 		await other.keyboard.press('Escape');
 		const [tab] = await Promise.all([theirs.waitForEvent('page'), lid.click({ button: 'middle' })]);
 		await viewer(tab).getByRole('button', { name: 'Spoiler. Click to show it', exact: true }).waitFor();
@@ -663,7 +664,7 @@ try {
 	await step('a copied link opens that work in a new tab, also for somebody else and with an old one', async () => {
 		await dots(page, 'harbour.png').click();
 		await row(page, 'Copy link').click();
-		await said(page, 'Link copied.');
+		await said(page, 'Link copied');
 		link = await page.evaluate(() => navigator.clipboard.readText());
 		assert.match(link, new RegExp(`^${origin}/c/${art}\\?ref=gallery_work%3Aalbum-.+-item-.+$`));
 		for (const context of [mine, theirs]) {
@@ -717,7 +718,7 @@ try {
 		await tab.goto(link);
 		await viewer(tab).waitFor();
 		assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
-		assert.equal(await tab.evaluate(() => localStorage.getItem('wabi.serverUrl')), 'http://127.0.0.1:9');
+		assert.deepEqual(await tab.evaluate(() => ['wabi.serverUrl', 'wabi.nextWindow.serverUrl'].map((key) => localStorage.getItem(key))), ['http://127.0.0.1:9', 'http://127.0.0.1:9']);
 		// This tab stays there, also after a reload.
 		await tab.reload();
 		await tab.locator('.main-content .chat-surface').first().waitFor();
@@ -747,7 +748,7 @@ try {
 		assert.equal(await tab.locator('.gallery-upload, .gallery-hide').count(), 0);
 		await dots(tab, 'cliff.png').click();
 		await row(tab, 'Copy link').waitFor();
-		assert.deepEqual(await rows(tab), ['Open', ...ANYBODY]);
+		assert.deepEqual(await rows(tab), ['Open', ...offers()]);
 		await tab.keyboard.press('Escape');
 		await paste(tab, 'mine.png', paintings[4]);
 		await said(tab, "You're not allowed to add anything here.");
@@ -763,7 +764,7 @@ try {
 		await card(tab, 'beach.png').click();
 		await viewer(tab).getByRole('button', { name: 'More actions', exact: true }).click();
 		await row(tab, 'Copy link').click();
-		await said(tab, 'Link copied.');
+		await said(tab, 'Link copied');
 		await closeViewer(tab);
 		await tab.locator('.gallery-search input').focus();
 		await tab.keyboard.press('ControlOrMeta+v');

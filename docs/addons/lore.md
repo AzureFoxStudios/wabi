@@ -171,16 +171,14 @@ Key takeaways for a newcomer:
 | **WabiDB trait** | `core/crates/wabidb/src/engine/wabi_store.rs` | `WabiStore` trait — the abstract DB interface. Lore methods (`lore_create_repo`, `lore_get_repo`, `lore_commit`, **`list_lore_repos`**) live here. |
 | **WabiDB adapter** | `core/crates/wabi-server/src/adapter/mod.rs` | `WdbAdapter` implements `WabiStore`; its Lore methods persist/query the `lore_repos` / `lore_commits` projections. |
 | **Lore projection** | `core/crates/wabidb/src/projections/lore.rs` | `LoreRepoProjection` / `LoreCommitProjection` — decode the Lore events into queryable indexes. |
-| **Frontend types** | `frontend/src/lib/callRecordingTypes.ts` | `CallRecordingState` (incl. `loreUploadStatus*`), `RecordingArtifactExport.blob`, `RecordingExportResult.mainBlob`. |
-| **Frontend core** | `frontend/src/lib/callRecording.ts` | The recording state machine. `stopCallRecording()` triggers the Lore upload. |
-| **Frontend Lore helper (NEW)** | `frontend/src/lib/loreRecording.ts` | `uploadRecordingToLoreServer()` — the *only* file in the recording core that touches Lore. Runtime-guarded. |
+| **Frontend, recordings** | `frontend/src/lib/loreRecording.ts` | `recordingsRoom()` asks where a recording would go and who can open it there; `putIntoRecordings()` sends it. The only file of call recording that touches Lore. |
 | **Frontend Lore API** | `frontend/src/lib/api/lore.ts` | `uploadLoreFile()`, `checkLoreHealth()`, `loreUrl()` (exported). |
-| **Frontend UI** | `frontend/src/lib/components/CallRecordingPanel.svelte` | Renders the `loreUploadStatus` line. |
+| **Frontend UI** | `frontend/src/lib/components/CallRecordingCard.svelte` | The card after a recording, with the button that puts it into the recordings room. |
 
 A mental model: **the addon crate owns the "what Lore can do" logic; the server's
 `api/lore.rs` owns the "how HTTP maps to that logic"; WabiDB owns "what we
-remember about Lore"; and the frontend's `loreRecording.ts` owns "when a
-recording should be pushed to Lore."**
+remember about Lore"; and the person who recorded decides whether a recording
+goes to Lore, every time.**
 
 ---
 
@@ -427,6 +425,13 @@ Tests: `core/crates/wabi-server/tests/lore_change_set_contract.rs` with a stand-
 **A project that follows a Git repository:** `scripts/lore_from_git.py` brings a project to an exact commit through this
 route, sends only what changed, and stops when somebody changed the project meanwhile.
 
+To keep it in step, start once with `--begin`. Look at `--dry-run --names` before that: files that Git doesn't have are
+removed unless `--keep` names them. From then on, run it every few minutes or after every merge with the same `--state`
+file, and fetch the repository first, because the script doesn't. Up to 30 waiting commits of the branch (a merge counts as
+one, not the commits inside it) go in one by one, each as a change of its own; more than 30 go in as one. When the project is
+at that commit already, nothing is sent, and exit code 3 still tells when somebody changed the project. So nobody else
+should write to the project's own branch.
+
 **Work on such a project:** `scripts/lore_review.py send` puts a Git commit onto a review branch of its own, and `take`
 makes a Git commit out of it again: the bytes come from Lore, author, time and words from the commit that was sent.
 Nothing is merged inside Lore, so the project's own branch only ever follows Git. Links and program marks stay in Git;
@@ -572,10 +577,11 @@ token whose holder is no longer a member of that repository's channel gets 403
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/addons/lore/recordings` | Upload a finished call recording to the configured **Recordings** Asset Storage channel. |
+| `GET` | `/api/addons/lore/recordings` | Which room a recording would go to, and who can open it: `{ channelId, name, minRole, roles, asSeen }`. Only somebody whose upload would be taken gets an answer; `minRole` is null and `roles` empty when everybody can open the room, and a hidden role is `null` in `roles` (test: `core/crates/wabi-server/tests/lore_upload_streaming_contract.rs::the_recordings_room_is_named_only_to_somebody_who_may_send_there`). |
+| `POST` | `/api/addons/lore/recordings` | Upload a finished call recording to the configured **Recordings** Asset Storage channel. With `asSeen` from the answer above, a room that has changed since, or that others can open now, is refused with 409 before anything is sent. |
 
-This is the **only** Lore endpoint that does **not** take a `channel_id` in the
-path. Instead:
+These two are the **only** Lore endpoints that do **not** take a `channel_id` in the
+path. For the upload:
 
 - **Body:** the raw file bytes (`Content-Type: application/octet-stream`).
 - **Query params:** `?filename=...` (destination file name) and
@@ -601,125 +607,41 @@ path. Instead:
 
 ## 9. The Call-Recording → Lore Integration
 
-This is the headline user-facing feature: when a call ends, the recording is
-saved locally *and*, if Lore is available, automatically pushed to the
-"Recordings" channel. Below is the full journey, front to back.
+A call recording is made on the device of the person who records, and stays there.
+Nothing is sent by itself. When it is finished, a card says where the file is
+(`CallRecordingCard.svelte`), and if this server has a recordings room and this
+person may add files to it, the card has a button: **Also put it into
+Recordings**, with the name the room has here. Under it stands who can open the
+room. The button is a choice for that one recording: the next one asks again.
+(Until December 2026 every finished recording was uploaded without asking.)
 
-### 9.1 Client-side recording (no Lore involved yet)
+### 9.1 What happens
 
-1. A user starts a recording via `startCallRecording()`
-   (`callRecording.ts`). MediaRecorder captures audio/video into `Blob` chunks.
-2. On stop, `CallRecordingSession.stop()` resolves each artifact's
-   `stopPromise`. The **main** ("mixed") artifact is `exports[0]`.
-3. `exportRecordingArtifact(blob, fileName)` saves the file locally (Tauri
-   desktop save, or a browser download) **and now also retains the `blob`** on
-   the `RecordingArtifactExport` it returns.
-4. `stop()` returns a `RecordingExportResult` that includes `mainBlob` — the
-   main recording's `Blob`.
+1. The recording ends and is saved: as a download in a browser, in
+   `Documents/WabiRecordings` in the desktop app. See
+   `docs/features/CALL_RECORDING_PLAN.md`.
+2. The card asks the server for the room (`GET /recordings`, §8.6). No Lore on
+   this server, no such room, or no right to add files: no answer, no button.
+3. On a press, `putIntoRecordings()` sends the main file, never the extra files
+   with single voices. The browser reads it from the device while it goes out.
+4. The card says that it is there, or that it did not arrive and is still on the
+   device, with the button to try again.
 
-> Why carry the blob? Previously the blob was created and immediately discarded
-> after the local save. To forward it to Lore, we had to keep a reference. The
-> `blob` field on `RecordingArtifactExport` (and `mainBlob` on
-> `RecordingExportResult`) is that reference.
+The recordings room decides who can open the file from then on. Client-side
+encryption of an uploaded recording does not exist (§15).
 
-### 9.2 The upload trigger
-
-In `stopCallRecording()` (`callRecording.ts`):
-
-```ts
-const exported = await session.stop();
-const fileName = get(callRecordingState).fileName;
-callRecordingState.update(/* ... set status: 'idle', saved paths ... */);
-
-// Optional: auto-upload the main recording to the Lore "Recordings" channel.
-if (exported.mainBlob && fileName) {
-    void uploadRecordingToLore(exported.mainBlob, fileName);
-}
-```
-
-`uploadRecordingToLore()` (a private helper in `callRecording.ts`) flips the
-state to `loreUploadStatus: 'uploading'`, then awaits
-`uploadRecordingToLoreServer(...)` and maps the result to state:
-
-| Outcome | `loreUploadStatus` | Notes |
-|---|---|---|
-| success | `done` | `loreUploadedPath` set to `recordings/{filename}` |
-| channel missing / not asset-storage | `no-channel` | server returned 404 |
-| other error | `error` | `loreUploadError` set |
-| Lore not present at all | `none` | `checkLoreHealth` failed → silent no-op |
-
-The upload is **fire-and-forget** (`void ...`) so it never blocks the UI.
-
-### 9.3 The isolated helper (`loreRecording.ts`) — the only Lore-aware file
-
-```ts
-export async function uploadRecordingToLoreServer(blob, fileName) {
-    if (!(await isLoreAvailable())) return { status: 'unavailable' };
-    const file = new File([blob], fileName, { type: blob.type });
-    const url  = `${loreUrl('/recordings')}?filename=...&message=...`;
-    const res  = await fetchWithTimeout(url, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
-        body: await file.arrayBuffer()
-    });
-    if (res.status === 404) return { status: 'no-channel' };
-    if (!res.ok)            return { status: 'error', message: ... };
-    return { status: 'done', path: data.path || fileName };
-}
-```
-
-Key design points:
-
-- **`isLoreAvailable()` is cached.** The first call hits `checkLoreHealth`;
-  thereafter it returns the cached boolean. So a minimal server is probed **once
-  per session**, not on every recording.
-- **The core recording module stays Lore-agnostic.** `callRecording.ts` imports
-  only the `uploadRecordingToLoreServer` function from `loreRecording.ts`. All
-  Lore specifics (URL, health check, headers) are sealed inside the helper. If
-  you removed `loreRecording.ts`, the recording core would compile and run
-  unchanged — it would just never upload.
-- **`resetLoreRecordingCache()`** (also exported) clears the cached health
-  result — intended to be called on logout / server switch so a stale
-  "unavailable" doesn't persist.
-
-### 9.4 The 6-second reset and why it matters
-
-`stopCallRecording()` schedules a `setTimeout(..., 6_000)` that resets most of
-the recording state back to `INITIAL_STATE` (clearing the "saved" banner). We
-**explicitly preserve** the three `loreUpload*` fields across that reset, so an
-upload that's still in flight (or finishes a moment later) stays visible to the
-user instead of being wiped by the timer.
-
-### 9.5 UI
-
-`CallRecordingPanel.svelte` renders the status line whenever
-`loreUploadStatus !== 'none'` and the call isn't actively recording:
-
-- `uploading` → "Saving recording to Lore…"
-- `done` → "Saved to Lore Recordings"
-- `no-channel` → "Lore Recordings channel not found"
-- `error` → "Lore upload failed: <message>"
-
-### 9.6 Server side
-
-See §8.6. In short: resolve the "Recordings" channel by name, prove it's a real
-Lore repo, write the bytes, commit, record the `lore_commit` event, return the
-path.
-
-### 9.7 Setup checklist (operator)
+### 9.2 Setup checklist (operator)
 
 1. Build `wabi-server` with `--features wabi-lore` and set
    `[addons.lore] enabled = true`.
 2. Create an **Asset Storage** channel named exactly `Recordings` (or whatever
    `recordings_channel_name` is set to). Give it `asset_storage: true` when
    creating it via the API — this auto-creates its Lore repo.
-3. Make a call, stop the recording, and watch `CallRecordingPanel` show
-   "Saving recording to Lore…" then "Saved to Lore Recordings."
-4. Browse the `Recordings` channel's Lore repo (via the Lore UI / API) to see
-   `recordings/<timestamp>.webm`.
+3. Set who can open that channel. People read it before they send a recording there.
+4. Record a call, stop, press **Also put it into Recordings**, and look for
+   `recordings/Wabi call with …` in the channel's Lore repo.
 
-If step 2 is skipped, the client shows "Lore Recordings channel not found" and
-the local save still succeeds — Lore upload is purely additive.
+Without step 2 there is no button, and the file on the device is all there is.
 
 ---
 
@@ -884,11 +806,12 @@ surface to the user.
 
 ### 12.2 "Recordings aren't uploading"
 
+0. Did somebody press **Also put it into …**? Nothing goes there by itself.
 1. Is the server built with `--features wabi-lore`? (Check `/health`.)
 2. Is `[addons.lore] enabled = true` and did the service pass its startup
    health check? (Look for `[lore] Health check failed` in logs.)
-3. Does an **Asset Storage** channel named exactly `Recordings` exist? (The
-   client shows "Lore Recordings channel not found" if not.)
+3. Does an **Asset Storage** channel named exactly `Recordings` exist, and may
+   this person add files to it? (If not, the button isn't there.)
 4. Was that channel created with `asset_storage: true`? (Otherwise no Lore repo
    exists and you'll see the same 404 / "not an Asset Storage channel" message.)
 5. After a restart, did rehydration log `Rehydrated N Lore repo(s) from WDB`?

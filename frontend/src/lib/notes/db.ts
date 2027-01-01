@@ -305,7 +305,7 @@ export class LocalNotebook {
 				const incoming = await request(tx.objectStore('links').index('target').getAll([note.scopeId, id])) as NotebookLink[];
 				for (const sourceId of new Set(incoming.map(link => link.sourceId))) {
 					const overlapping = await request(tx.objectStore('links').get([note.scopeId, sourceId, note.normalizedTitle])) as NotebookLink | undefined;
-					if (overlapping?.targetId && overlapping.targetId !== id) throw new NotebookError('conflict', 'An incoming note already links this title to a deleted note. Relink that reference or choose another title before renaming.');
+					if (overlapping?.targetId && overlapping.targetId !== id) throw new NotebookError('title-taken', 'An incoming note already links this title to a deleted note. Relink that reference or choose another title before renaming.');
 					const source = sourceId === id ? note : await request(tx.objectStore('notes').get([note.scopeId, sourceId])) as NotebookNote | undefined;
 					if (!source) continue;
 					// Rewrite only references actually bound to this UUID.

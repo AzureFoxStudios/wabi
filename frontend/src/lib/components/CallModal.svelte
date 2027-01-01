@@ -87,9 +87,10 @@
 	import {
 		directCallRecordingParticipants,
 		groupCallRecordingParticipants,
+		namesRecorders,
 		voiceCallRecordingParticipants
 	} from '$lib/callRecordingPresence';
-	import { callRecordingState, startCallRecording, stopCallRecording, confirmLeaveWhileRecording } from '$lib/callRecording';
+	import { callRecordingState, confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { showCallNotification, playCallRingtone, stopCallRingtone } from '$lib/notifications';
 	import { queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { boardOfCall } from '$lib/callBoard';
@@ -111,6 +112,7 @@
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 	import CallControls from './CallControls.svelte';
+	import RecordKey from './RecordKey.svelte';
 	import IncomingCallModal from './IncomingCallModal.svelte';
 	import OutgoingCallModal from './OutgoingCallModal.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -127,9 +129,7 @@
 		peopleCountLabel,
 		recordingNoteWords,
 		recordingReadout,
-		recordingResultWords,
-		recordingUploadWords,
-		sessionConnectionState
+		shownConnectionState
 	} from '$lib/callShell';
 	import { onDestroy, afterUpdate, onMount } from 'svelte';
 
@@ -266,9 +266,7 @@
 			: 1 + others.length;
 	$: callPeopleLabel = peopleCountLabel(callPeopleCount);
 	$: dockedRegionLabel = minimizedCallLabel(callTitle);
-	$: callStatusWords = connectionWords(
-		stageChannelId && stageSession && !$isInCall ? sessionConnectionState(stageSession.lifecycle) : $connectionState
-	) ?? ($wabidbPictureTrouble.get(stageChannelId ?? $mediaViewSessionId ?? '')?.has('own:voice') ? $_('calls.no_signal') : null);
+	$: callStatusWords = connectionWords(shownConnectionState(stageSession, $connectionState, $isInCall)) ?? ($wabidbPictureTrouble.get(stageChannelId ?? $mediaViewSessionId ?? '')?.has('own:voice') ? $_('calls.no_signal') : null);
 	$: compactDock = $layoutStore.isMobile;
 	// The camera store defaults to "on" outside a call; a listen-only room has no camera to show.
 	$: cameraOn = $isInCall && !$isVideoOff;
@@ -358,10 +356,6 @@
 	$: tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
 	$: captureAvailable = shares.length > 0;
 	$: activeSpeakerLevels = buildActiveSpeakerLevels(participants, $activeCalls, $isLocalSpeaking, $isMuted, $isDeafened, $speakingUsers);
-	// After a recording: plain words, never the file path or the raw error (§7.16); the error is
-	// logged once instead.
-	$: recordingLabel = recordingResultWords($callRecordingState);
-	$: logRecordingError($callRecordingState.status === 'error' ? $callRecordingState.lastError : null);
 	$: selfStableUserId =
 		typeof $currentUser?.dbUserId === 'number'
 			? `user-${$currentUser.dbUserId}`
@@ -397,11 +391,12 @@
 	$: recordingPillText = recordingReadout(
 		$callRecordingState.status,
 		formatRecordingElapsed($callRecordingState.elapsedMs),
-		activeRecordingCount
+		activeRecordingCount,
+		$callRecordingState.paused
 	);
 	// Who is recording, by name once the presence echo arrives; your own recording is named by its
 	// state until then ("starting", then "You're recording" once the readout runs).
-	$: recordingPresenceCopy = recordingNoteWords(
+	$: recordingPresenceCopy = $callRecordingState.paused ? $_('recording.paused_note') : recordingNoteWords(
 		$callRecordingState.status,
 		$callRecordingState.elapsedMs,
 		activeRecordingCount > 0 ? formatRecordingPresenceCopy(activeScopeRecordingParticipants, selfStableUserId) : ''
@@ -623,14 +618,6 @@
 		if (showSpatialDebugOverlay && callViewportMode === 'docked') {
 			setViewportMode('embedded');
 		}
-	}
-
-	async function handleToggleRecording() {
-		if ($callRecordingState.status === 'recording' || $callRecordingState.status === 'saving') {
-			await stopCallRecording();
-			return;
-		}
-		await startCallRecording();
 	}
 
 	async function handleToggleVideo() {
@@ -948,12 +935,6 @@
 		connectionDetailsWereOpen = open;
 	}
 
-	let loggedRecordingError: string | null = null;
-	function logRecordingError(error: string | null | undefined): void {
-		if (error && error !== loggedRecordingError) console.warn('[CallModal] recording failed:', error);
-		loggedRecordingError = error ?? null;
-	}
-
 	/**
 	 * The call foot takes its height from the workspace above it; a stream that was showing its
 	 * newest message keeps showing it (the composer's own rule for a growing field).
@@ -1193,6 +1174,7 @@
 		</div>
 		<div class="docked-actions">
 			<button type="button" class="w-btn w-btn--sm" on:click={() => setViewportMode('embedded')}>{$_('call_modal.open')}</button>
+			{#if !compactDock}<RecordKey />{/if}
 			<button
 				type="button"
 				class="w-ibtn docked-mic"
@@ -1281,9 +1263,7 @@
 			</header>
 
 			{#if showRecordingPresenceBanner && recordingPresenceCopy}
-				<p class="call-recording-note" role="status">{recordingPresenceCopy}</p>
-			{:else if recordingLabel && !showRecordingPresenceBanner}
-				<p class="call-recording-note" role="status">{[recordingLabel, recordingUploadWords($callRecordingState)].filter(Boolean).join(' · ')}</p>
+				<p class="call-recording-note" role="status" use:namesRecorders={activeScopeRecordingParticipants.map((one) => one.userId)}>{recordingPresenceCopy}</p>
 			{/if}
 
 			{#if $callMode === 'group' && $groupCallRingingTargets.length > 0}
@@ -1399,7 +1379,6 @@
 				canScreenShare={canScreenShare()}
 				{captureAvailable}
 				{captureBusy}
-				callRecordingStatus={$callRecordingState.status}
 				{presenterOverlayVisible}
 				{presenterOverlayAvailable}
 				{presenterOverlayCanUndo}
@@ -1414,7 +1393,6 @@
 				onTogglePresenterOverlay={togglePresenterOverlay}
 				onCaptureToWhiteboard={handleCaptureToWhiteboard}
 				onOpenWhiteboard={openWhiteboardFromCall}
-				onToggleRecording={handleToggleRecording}
 				onEndCall={handleEndCall}
 				onPresenterOverlayToolChange={(tool) => (presenterOverlayTool = tool)}
 				onPresenterOverlayColorChange={(color) => (presenterOverlayColor = color)}

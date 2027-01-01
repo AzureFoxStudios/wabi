@@ -136,6 +136,14 @@ try {
 	assert.equal(await files.locator('li img').count(), 0);
 	await phone.screenshot({ path: `${shots}/3-hidden.png` });
 	ok('a file that is covered here is found without its name, and nothing of it is fetched');
+	await files.locator('li button').click({ button: 'right' });
+	const menu = phone.getByRole('menu');
+	await menu.waitFor();
+	assert.doesNotMatch(await phone.locator('.menu-layer').evaluate((layer) => layer.outerHTML), /tile|Download|Copy/);
+	await phone.keyboard.press('Escape');
+	await menu.waitFor({ state: 'detached' });
+	assert.deepEqual(asked, []);
+	ok('its menu knows no more: no name, no download and nothing to copy');
 	await files.locator('li button').click();
 	await phone.locator('.viewer').getByText('Spoiler', { exact: true }).first().waitFor();
 	await phone.waitForTimeout(600);

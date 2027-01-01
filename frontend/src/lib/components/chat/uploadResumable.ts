@@ -3,6 +3,7 @@ import { getServerUrl } from '$lib/serverUrl';
 import { composerDraftRealm } from '$lib/composerDraftState';
 import { captureGroupAccess } from '$lib/groupAccess';
 import { whenServerHasTime } from '$lib/api/busyServer';
+import { withoutPlace } from '$lib/privacy/photoPlace';
 
 export type UploadVideoCompressionMetadata = {
 	scheme: 'wabi-video-compression-v1';
@@ -100,7 +101,8 @@ async function uploadRefusal(response: Response, fallback: string): Promise<Erro
 	const limit = typeof payload?.code === 'string' ? await import('$lib/limitRefusal').then((known) => known.limitRefusalText(payload), () => null) : null;
 	const spoken = response.status === 403 || payload?.code;
 	const words = limit || (spoken && typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback);
-	return Object.assign(new Error(words), { status: response.status });
+	// `said`: the words are for the person who uploads, not for the console. `limit`: without the file it would go through.
+	return Object.assign(new Error(words), { status: response.status, said: words !== fallback, limit: !!limit });
 }
 
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {
@@ -140,6 +142,7 @@ export async function uploadFileResumable(
 		return response;
 	}, signal);
 	assertCurrent();
+	file = await withoutPlace(file);
 	const resumeKey = getResumeStorageKey(realm, channelId, file);
 	const previousUploadId = allowPersistentResume ? localStorage.getItem(resumeKey) || undefined : undefined;
 

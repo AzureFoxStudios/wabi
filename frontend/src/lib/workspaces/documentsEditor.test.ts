@@ -12,7 +12,7 @@ describe('the page', () => {
 	test('errors are a notice at the top of the page, raw errors are logged, not shown', () => {
 		expect(page).toContain('{@render failure()}');
 		expect(page).toContain('error={errorDetail}');
-		expect(page).toContain('e instanceof WorkspaceError || (e instanceof Error && e.constructor === Error) ? e.message : cause');
+		expect(page).toContain("error = spoken(e, $_, $_('office.trouble.document'), cause);");
 		expect(page).not.toContain('workspace-home-note');
 	});
 });

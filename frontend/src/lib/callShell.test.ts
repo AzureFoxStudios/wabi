@@ -10,14 +10,14 @@ import {
 	minimizedCallLabel,
 	peopleCountLabel,
 	recordingReadout,
-	recordingResultWords,
-	recordingUploadWords,
 	sessionConnectionState,
+	shownConnectionState,
 	stampColumns,
 	visibleStamps,
 	voiceStateWord,
 	type DockMenuState
 } from './callShell';
+import { recordMenuItems } from './callRecordMenu';
 import { inEnglish } from './i18n/sourceEnglish';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -30,7 +30,6 @@ const actions = {
 	onTogglePresenterOverlay: noop,
 	onCaptureToWhiteboard: noop,
 	onOpenWhiteboard: noop,
-	onToggleRecording: noop,
 	onOpenDevices: noop
 };
 const base: DockMenuState = {
@@ -42,7 +41,7 @@ const base: DockMenuState = {
 	presenterOverlayAvailable: false,
 	captureAvailable: false,
 	captureBusy: false,
-	callRecordingStatus: 'idle'
+	recordItems: [{ id: 'record' }, { id: 'record-sound' }]
 };
 
 describe('call header words', () => {
@@ -74,6 +73,27 @@ describe('call header words', () => {
 		expect(connectionWords(sessionConnectionState(null))).toBeNull();
 	});
 
+	test('a group over the server says how that goes, whatever becomes of the direct connections in it', () => {
+		const group = (lifecycle: 'joining' | 'connected' | 'reconnecting', transport: 'wabidb' | 'sfu' | 'p2p' | null) =>
+			({ kind: 'group', lifecycle, transport }) as const;
+		for (const direct of ['signaling', 'connecting', 'failed', 'disconnected'] as const) {
+			expect(shownConnectionState(group('connected', 'wabidb'), direct, true)).toBe('connected');
+			expect(shownConnectionState(group('connected', 'sfu'), direct, true)).toBe('connected');
+			// Direct connections only, or no way yet: then theirs is the state of the call.
+			expect(shownConnectionState(group('connected', 'p2p'), direct, true)).toBe(direct);
+			expect(shownConnectionState(group('joining', null), direct, true)).toBe(direct);
+		}
+		// One that stands doesn't hide that the way through the server is gone.
+		expect(shownConnectionState(group('reconnecting', 'wabidb'), 'connected', true)).toBe('reconnecting');
+	});
+
+	test('a private call, and a room one speaks in, go by the shared state; a room one only hears by its own', () => {
+		expect(shownConnectionState({ kind: 'direct', lifecycle: 'connected', transport: 'wabidb' }, 'reconnecting', true)).toBe('reconnecting');
+		expect(shownConnectionState({ kind: 'channel', lifecycle: 'connected', transport: 'wabidb' }, 'reconnecting', true)).toBe('reconnecting');
+		expect(shownConnectionState({ kind: 'channel', lifecycle: 'joining', transport: null }, 'idle', false)).toBe('connecting');
+		expect(shownConnectionState(null, 'connecting', true)).toBe('connecting');
+	});
+
 	test('recording readout is the same words for everyone, with the time for the recorder', () => {
 		expect(recordingReadout('recording', '02:14', 0)).toBe('Recording 02:14');
 		expect(recordingReadout('idle', '00:00', 2)).toBe('Recording');
@@ -81,20 +101,8 @@ describe('call header words', () => {
 		expect(recordingReadout('idle', '00:00', 0)).toBe('');
 	});
 
-	test('after a recording: plain words, never the file path or the raw error', () => {
-		const path = '/home/mira/Recordings/call-2026-10-30.webm';
-		expect(recordingResultWords({ status: 'idle', savedFileCount: 1, savedPath: path })).toBe('Recording saved on this device');
-		expect(recordingResultWords({ status: 'idle', savedFileCount: 0, savedPath: path })).toBe('Recording saved on this device');
-		expect(recordingResultWords({ status: 'idle', savedFileCount: 3, savedPath: path })).toBe('Recording saved on this device · 3 files');
-		const failed = recordingResultWords({ status: 'error', lastError: 'NotAllowedError: Permission denied', savedPath: path });
-		expect(failed).toBe('Recording failed. Nothing was saved.');
-		for (const words of [failed, recordingResultWords({ status: 'idle', savedFileCount: 1, savedPath: path })]) {
-			expect(words).not.toContain(path);
-			expect(words).not.toMatch(/Error|Permission/);
-		}
-		expect(recordingResultWords({ status: 'saving', savedFileCount: 0 })).toBe('Saving recording…');
-		expect(recordingResultWords({ status: 'recording', savedFileCount: 0 })).toBe('');
-		expect(recordingResultWords({ status: 'idle', savedFileCount: 0 })).toBe('');
+	test('a pause says so, with the time so far', () => {
+		expect(recordingReadout('recording', '02:14', 1, true)).toBe('Recording paused 02:14');
 	});
 
 	test('the minimized call is named without saying "Call" twice', () => {
@@ -156,11 +164,12 @@ describe('audio stage', () => {
 describe('call dock', () => {
 	test('phones keep Mic and Sound on the bar and move Camera and Share screen into More', () => {
 		expect(dockBarControls(true, true)).toEqual(['mic', 'sound']);
-		expect(dockBarControls(false, true)).toEqual(['mic', 'sound', 'camera', 'screen']);
-		expect(dockBarControls(false, false)).toEqual(['mic', 'sound', 'camera']);
+		expect(dockBarControls(false, true)).toEqual(['mic', 'sound', 'camera', 'screen', 'record']);
+		expect(dockBarControls(false, false)).toEqual(['mic', 'sound', 'camera', 'record']);
 		const phone = dockMoreItems({ ...base, compact: true }, actions).map((item) => item.id);
-		expect(phone.slice(0, 2)).toEqual(['camera', 'screen']);
+		expect(phone.slice(0, 5)).toEqual(['record', 'record-sound', 'sep-record', 'camera', 'screen']);
 		const desktop = dockMoreItems(base, actions).map((item) => item.id);
+		expect(desktop).not.toContain('record');
 		expect(desktop).not.toContain('camera');
 		expect(desktop).not.toContain('screen');
 	});
@@ -171,14 +180,8 @@ describe('call dock', () => {
 			'draw',
 			'capture',
 			'whiteboard',
-			'record',
 			'devices'
 		]);
-		const record = items.find((item) => item.id === 'record');
-		expect(record?.role).toBe('menuitemcheckbox');
-		expect(record?.checked).toBe(false);
-		// Start recording has its own glyph (a static dot), so its 16px slot is not empty.
-		expect(record?.icon).toBe('record');
 		// One meaning per glyph (§6): drawing on the screen and the whiteboard do not share a glyph.
 		const glyphs = items.filter((item) => item.icon).map((item) => item.icon);
 		expect(new Set(glyphs).size).toBe(glyphs.length);
@@ -194,12 +197,33 @@ describe('call dock', () => {
 		const drawable = dockMoreItems({ ...base, presenterOverlayAvailable: true }, actions).find((item) => item.id === 'draw');
 		expect(drawable?.disabled).toBe(false);
 		expect(drawable?.hint).toBe('Only on your screen');
-		const recording = dockMoreItems({ ...base, callRecordingStatus: 'recording' }, actions).find((item) => item.id === 'record');
-		expect(recording?.label).toBe('Stop recording');
-		expect(recording?.checked).toBe(true);
-		const saving = dockMoreItems({ ...base, callRecordingStatus: 'saving' }, actions).find((item) => item.id === 'record');
-		expect(saving?.disabled).toBe(true);
 		expect(dockMoreItems({ ...base, canScreenShare: false }, actions).some((item) => item.id === 'capture')).toBe(false);
+	});
+});
+
+describe('Record', () => {
+	const t = (key: string) => key;
+	const able = { status: 'idle' as const, starting: false, why: null, whyNoPictures: null };
+
+	test('with pictures or sound only, and Stop while it runs or starts', () => {
+		const pressed: (string | undefined)[] = [];
+		const press = (mode?: string) => void pressed.push(mode);
+		for (const item of recordMenuItems(t, able, press)) item.onSelect?.();
+		for (const state of [{ ...able, status: 'recording' as const }, { ...able, starting: true }]) {
+			const [stop, ...others] = recordMenuItems(t, state, press);
+			expect([stop.label, stop.checked, others.length]).toEqual(['recording.stop', true, 0]);
+			stop.onSelect?.();
+		}
+		expect(pressed).toEqual(['video', 'audio', undefined, undefined]);
+		expect(recordMenuItems(t, { ...able, status: 'saving' }, press)[0].disabled).toBe(true);
+	});
+
+	test('who or what cannot record reads why before trying', () => {
+		const none = recordMenuItems(t, { ...able, why: 'No connection' }, noop);
+		expect(none.map((item) => item.disabled)).toEqual([true, true]);
+		expect(none[0].hint).toBe('No connection');
+		const sound = recordMenuItems(t, { ...able, whyNoPictures: 'Only sound here' }, noop);
+		expect(sound.map((item) => [item.disabled, item.hint])).toEqual([[true, 'Only sound here'], [false, 'recording.sound_only_hint']]);
 	});
 });
 
@@ -213,11 +237,6 @@ describe('call shell markup (member UI)', () => {
 			expect(controls).toMatch(/class="call-dock call-controls"/);
 			expect(controls).toMatch(/class="w-btn w-btn--danger call-dock__leave end"/);
 		}
-	});
-
-	test('one recording readout, plain-word results, no raw errors or paths', () => {
-		expect(recordingUploadWords({ loreUploadStatus: 'error' })).toBe("Couldn't save to Lore");
-		expect(recordingUploadWords({ loreUploadStatus: 'none' })).toBe('');
 	});
 });
 

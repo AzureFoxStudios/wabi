@@ -1,8 +1,12 @@
 export interface LongPressOptions {
 	duration?: number;
 	cancelOnMove?: number;
-	onLongPress: (event: TouchEvent) => void;
+	/** Give back `false` when this press was not meant for the node: then whatever is around it gets it. */
+	onLongPress: (event: TouchEvent) => unknown;
 }
+
+/** One press, one answer: a link card in a message opens its own menu and not the message's behind it. */
+const taken = new WeakSet<TouchEvent>();
 
 export function longpress(node: HTMLElement, options: LongPressOptions) {
 	let timer: ReturnType<typeof setTimeout> | null = null;
@@ -15,14 +19,18 @@ export function longpress(node: HTMLElement, options: LongPressOptions) {
 	let onLongPress = options.onLongPress;
 
 	function handleTouchStart(event: TouchEvent) {
+		cancel();
+		// Two fingers zoom or scroll.
+		if (event.touches.length > 1) return;
 		const touch = event.touches[0];
 		startX = touch.clientX;
 		startY = touch.clientY;
 		fired = false;
 
 		timer = setTimeout(() => {
-			fired = true;
-			onLongPress(event);
+			if (taken.has(event)) return;
+			fired = onLongPress(event) !== false;
+			if (fired) taken.add(event);
 		}, duration);
 	}
 
