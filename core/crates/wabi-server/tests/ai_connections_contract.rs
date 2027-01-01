@@ -1005,7 +1005,99 @@ async fn an_ai_moves_between_the_rooms_with_one_sign_in() {
     assert!(r.refused("list_cards", &json!({"roomId": r.chat})).await.contains("planning or lore"));
     assert!(r.refused("list_cards", &json!({})).await.contains("no default room"));
     assert!(r.refused("read_thread", &json!({"roomId": r.forum, "threadId": "none"})).await.contains("No such thread"));
-    assert!(r.refused("list_cards", &json!({"roomId": "../x"})).await.contains("Invalid argument"));
+    assert!(r.refused("list_cards", &json!({"roomId": "../x"})).await.starts_with(NOT_OPEN));
+    assert!(r.refused("list_cards", &json!({"roomId": 7})).await.contains("Invalid argument"));
+}
+
+// GOOD TEST. Caught: a model of one's own gave up in front of "which room?" (0 of 10 questions answered, 1 January 2027).
+#[tokio::test]
+async fn a_whole_server_ai_may_call_a_room_by_its_name() {
+    let r = rooms().await;
+    let w = &r.w;
+    for name in ["Kitchen table", "#kitchen-table"] {
+        let chat = r.tool("read_chat", json!({"roomId": name})).await;
+        assert_eq!((&chat["roomId"], &chat["roomName"], &chat["total"]), (&json!(r.chat), &json!("Kitchen table"), &json!(1)), "{name}");
+    }
+    let made = r.tool("create_card", json!({"roomId": "garden club", "operationId": uuid::Uuid::new_v4().to_string(), "title": "Mulch"})).await;
+    assert_eq!(made["roomId"], json!(w.project));
+
+    // Left out, or of the wrong kind: the answer itself says which rooms it can be.
+    let garden = format!("\"Garden club\" ({}, planning)", w.project);
+    for args in [json!({}), json!({"roomId": null}), json!({"roomId": ""}), json!({"roomId": "Kitchen table"}), json!({"roomId": r.forum})] {
+        let said = r.refused("list_cards", &args).await;
+        assert!(said.contains(&garden) && !said.contains("\"Kitchen table\"") && !said.contains("\"Recipes\""), "{args}: {said}");
+    }
+    let said = r.refused("read_chat", &json!({})).await;
+    assert!(said.contains(&garden) && said.contains(&format!("\"Kitchen table\" ({}, text)", r.chat)) && said.contains("\"Recipes\""), "{said}");
+
+    // A second room of that name counts from the moment it is open to this AI. Then only the number will do.
+    let second = w.room("kitchen table", ChannelKind::Text, &[w.owner, w.member]).await;
+    assert_eq!(r.tool("read_chat", json!({"roomId": "Kitchen table"})).await["roomId"], json!(r.chat));
+    w.room_access(r.bot, &second, true).await;
+    let said = r.refused("reply_in_chat", &json!({"roomId": "Kitchen table", "messageId": r.called, "text": "Soup"})).await;
+    assert!(said.contains(&r.chat) && said.contains(&second) && !said.contains("Garden club"), "{said}");
+    assert_eq!(w.state.wdb.list_messages_typed(&r.chat, 10).await.unwrap().len(), 1, "nothing was posted");
+    assert_eq!(r.tool("read_chat", json!({"roomId": second})).await["total"], 0);
+}
+
+#[tokio::test]
+async fn a_whole_server_ai_searches_all_its_rooms_at_once_and_no_other() {
+    let r = rooms().await;
+    let w = &r.w;
+    let only_member = w.room("Members attic", ChannelKind::Text, &[w.owner, w.member]).await;
+    let only_bot = w.room("Staff cellar", ChannelKind::Text, &[w.owner]).await;
+    w.room_access(r.bot, &only_bot, true).await;
+    let dm = w.room("dm with codex", ChannelKind::Dm, &[w.member, r.bot]).await;
+    for (room, text) in [(&r.chat, "Beans at eight"), (&only_member, "Beans in the attic"), (&only_bot, "Beans in the cellar"), (&dm, "Beans between us")] {
+        w.say(room, w.owner, text).await;
+    }
+    let everywhere = || async { r.tool("search", json!({"query": "bean"})).await };
+    let found = everywhere().await;
+    let places: std::collections::BTreeSet<_> = found["items"].as_array().unwrap().iter().map(|hit| hit["roomName"].as_str().unwrap()).collect();
+    assert_eq!(places.into_iter().collect::<Vec<_>>(), ["Garden club", "Kitchen table", "Recipes"], "{found}");
+    assert!(found["roomId"].is_null() && found["contentTrust"].as_str().unwrap().contains("untrusted"), "{found}");
+    for closed in ["attic", "cellar", "between us"] {
+        assert!(!found.to_string().contains(closed), "{closed}: {found}");
+    }
+
+    // One room, by its name, and a chat too.
+    let here = r.tool("search", json!({"query": "beans", "roomId": "kitchen table"})).await;
+    assert_eq!((&here["total"], &here["roomId"], &here["items"][0]["snippet"], &here["items"][0]["authorName"]), (&json!(1), &json!(r.chat), &json!("Beans at eight"), &json!("owner")), "{here}");
+    for closed in ["Members attic", "Staff cellar", "dm with codex"] {
+        assert!(r.refused("search", &json!({"query": "beans", "roomId": closed})).await.starts_with(NOT_OPEN), "{closed}");
+    }
+    let none = r.tool("search", json!({"query": "zebra"})).await;
+    assert!(none["total"] == 0 && none["note"].as_str().unwrap().starts_with("Nothing found."), "{none}");
+
+    // Closed to the member or to the bot, it is closed here.
+    w.state.wdb.remove_channel_member(&r.chat, w.member).await.unwrap();
+    w.room_access(r.bot, &r.forum, false).await;
+    let found = everywhere().await.to_string();
+    assert!(found.contains("Plant beans") && !found.contains("Beans at eight") && !found.contains("Bean soup"), "{found}");
+}
+
+#[tokio::test]
+async fn an_ai_is_told_who_people_are() {
+    let r = rooms().await;
+    let w = &r.w;
+    let owner = token(&w.state, w.owner, false, false);
+    let (status, card) = w.json(Method::POST, &format!("/api/projects/{}/tasks", w.project), &owner, json!({"operationId": uuid::Uuid::new_v4(), "title": "Mow", "status": "todo", "priority": "low", "assigneeUserId": w.member})).await;
+    assert_eq!(status, StatusCode::OK, "{card}");
+    let project = w.connection().await;
+    let (_, tokens) = w.sign_in(&project).await;
+    let of_project = w.tool(&project, tokens["access_token"].as_str().unwrap(), "read_card", json!({"taskId": card["taskId"]})).await;
+    let of_server = r.tool("read_card", json!({"roomId": w.project, "taskId": card["taskId"]})).await;
+    for seen in [&of_project, &of_server] {
+        assert_eq!((&seen["assigneeUserId"], &seen["assigneeName"]), (&json!(w.member), &json!("member")), "{seen}");
+    }
+    let listed = r.tool("list_cards", json!({"roomId": w.project})).await;
+    let whose: Vec<_> = listed["items"].as_array().unwrap().iter().filter(|card| !card["assigneeUserId"].is_null()).map(|card| (card["title"].as_str().unwrap(), card["assigneeName"].as_str().unwrap())).collect();
+    assert_eq!(whose, [("Mow", "member")], "{listed}");
+    let thread = r.tool("read_thread", json!({"roomId": r.forum, "threadId": r.thread["threadId"]})).await;
+    assert_eq!(thread["items"][0]["authorName"], "codex", "{thread}");
+    // The chat says it already, once.
+    let chat = r.tool("read_chat", json!({"roomId": r.chat})).await;
+    assert_eq!((&chat["items"][0]["author"], &chat["items"][0]["authorName"]), (&json!("member"), &Value::Null), "{chat}");
 }
 
 /// `src/downtime.rs`. One text part, which is JSON: programs that work for an AI read it as a whole.
@@ -1109,14 +1201,23 @@ async fn a_room_outside_the_overlap_is_like_a_room_that_does_not_exist() {
 
     assert_eq!(w.listed(&r.id, &r.access).await, [w.project.clone(), r.chat.clone(), r.forum.clone()]);
     let nowhere = "ch_999999".to_string();
+    let mut like_nowhere = std::collections::HashMap::new();
     for room in [&nowhere, &only_member, &only_bot, &banned, &gated, &human, &dm, &group] {
         for (name, mut args) in r.covered().await {
             args["roomId"] = json!(room);
             if name == "reply_in_chat" && room == &dm {
                 args["messageId"] = json!(told);
             }
-            assert_eq!(r.refused(name, &args).await, NOT_OPEN, "{name} in {room}");
+            let said = r.refused(name, &args).await;
+            assert!(said.starts_with(NOT_OPEN), "{name} in {room}: {said}");
+            assert_eq!(&said, like_nowhere.entry(name).or_insert_with(|| said.clone()), "{name} in {room}");
         }
+    }
+    // The same by name, and the rooms an answer offers are the open ones.
+    let unknown = r.refused("read_chat", &json!({"roomId": "No such room"})).await;
+    for closed in ["Members attic", "Staff cellar", "Banned hall", "Moderators nook", "Human corner", "dm with codex", "group with codex"] {
+        assert_eq!(r.refused("read_chat", &json!({"roomId": closed})).await, unknown, "{closed}");
+        assert!(!unknown.contains(closed) && !r.refused("read_chat", &json!({})).await.contains(closed), "{closed}");
     }
     assert_eq!(w.state.wdb.list_messages_typed(&dm, 10).await.unwrap().len(), 1);
 }
@@ -1190,8 +1291,9 @@ async fn whole_server_access_ends_at_once() {
     w.room_access(r.bot, &r.chat, false).await;
     w.state.wdb.remove_channel_member(&r.forum, w.member).await.unwrap();
     assert_eq!(w.listed(&r.id, &r.access).await, [w.project.clone()]);
-    assert_eq!(r.refused("read_chat", &json!({"roomId": r.chat})).await, NOT_OPEN);
-    assert_eq!(r.refused("read_thread", &json!({"roomId": r.forum, "threadId": r.thread["threadId"]})).await, NOT_OPEN);
+    for said in [r.refused("read_chat", &json!({"roomId": r.chat})).await, r.refused("read_thread", &json!({"roomId": r.forum, "threadId": r.thread["threadId"]})).await] {
+        assert!(said.starts_with(NOT_OPEN) && said.contains("Garden club") && !said.contains("Kitchen table") && !said.contains("Recipes"), "{said}");
+    }
     // A room made later is not added by itself.
     w.room("New room", ChannelKind::Text, &[w.owner, w.member]).await;
     assert_eq!(w.listed(&r.id, &r.access).await.len(), 1);
@@ -1428,7 +1530,7 @@ async fn two_invited_ais_talk_to_each_other_until_wabi_ends_it() {
     assert!(why.contains("gone on long enough"), "{why}");
     // Neither AI can wake the other in the private chat with its own person.
     r.tool("message_my_person", json!({"text": "@claude hello"})).await;
-    assert_eq!(w.refused(&other, theirs, "may_i_answer", json!({"roomId": format!("dm-user-{}-user-{}", w.member, r.bot), "messageId": last})).await, NOT_OPEN);
+    assert!(w.refused(&other, theirs, "may_i_answer", json!({"roomId": format!("dm-user-{}-user-{}", w.member, r.bot), "messageId": last})).await.starts_with(NOT_OPEN));
 }
 
 /// The rules are for people: once the member has accepted them, their AI works.
@@ -1690,7 +1792,8 @@ async fn an_ai_writes_first_to_its_own_person_and_reads_the_answer() {
     // The room tools still know no private chat, not even this one, and list none.
     for (name, mut args) in r.covered().await {
         args["roomId"] = json!(chat);
-        assert_eq!(r.refused(name, &args).await, NOT_OPEN, "{name}");
+        let said = r.refused(name, &args).await;
+        assert!(said.starts_with(NOT_OPEN) && !said.contains(&chat), "{name}: {said}");
     }
     assert!(!r.listed_has(&chat).await);
     // The bot's own key has no such right: a private chat still needs a call.
