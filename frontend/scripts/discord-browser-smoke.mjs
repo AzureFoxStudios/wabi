@@ -126,8 +126,10 @@ try {
 		await picture(page, 'waiting');
 		await popup.locator('#no').click();
 		await popup.getByText('Nothing was saved', { exact: false }).waitFor();
+		await picture(popup, 'said-no-page');
 		await stage(page).getByText('You said no at Discord. Nothing was saved.').waitFor();
 		await stage(page).getByRole('button', { name: 'Connect Discord' }).waitFor();
+		await picture(page, 'said-no');
 		await popup.close();
 	});
 
@@ -155,6 +157,7 @@ try {
 		await popup.locator('#yes').click();
 		await stage(page).getByRole('heading', { name: 'The Raft' }).waitFor();
 		await popup.getByRole('heading').waitFor();
+		await picture(popup, 'connected-page');
 		assert.equal(discord.open.size, 0, 'no key to the account is left');
 		await popup.close();
 		const names = await column(page).locator('.name').allInnerTexts();
@@ -290,10 +293,11 @@ try {
 		await column(page).getByRole('button', { name: /The Raft/ }).click();
 		await stage(page).getByRole('heading', { name: 'The Raft' }).waitFor();
 		await stage(page).getByText("Wabi's server doesn't answer right now.").waitFor();
+		await picture(page, 'no-line');
 		await context.unroute('**/api/discord/**');
 	});
 
-	await step('light and dark, and the narrow column', async () => {
+	await step('the narrow column', async () => {
 		await column(page).getByRole('button', { name: /AI Game Jam/ }).click();
 		await page.setViewportSize({ width: 900, height: 800 });
 		await page.waitForTimeout(500);
