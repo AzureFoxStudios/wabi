@@ -83,7 +83,7 @@
 		buildWabidbAwareParticipants,
 		buildWabidbScreenShares,
 		buildShares,
-		comesStraight,
+		straightWay,
 		type RenderTile
 	} from '$lib/callRenderModel';
 	import {
@@ -356,7 +356,7 @@
 	})();
 	$: renderTiles = buildRenderTiles(participants, shares);
 	$: tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
-	$: straightCameras = $activeGroupCall ? renderTiles.filter((tile) => comesStraight(tile, $wabidbRemoteVideoStreams)).map((tile) => videoStreamKey(tile.participantId)) : [];
+	$: straightCameras = $activeGroupCall ? renderTiles.filter((tile) => straightWay(tile, $wabidbRemoteVideoStreams) === 'open').map((tile) => videoStreamKey(tile.participantId)) : [];
 	$: captureAvailable = shares.length > 0;
 	$: activeSpeakerLevels = buildActiveSpeakerLevels(participants, $activeCalls, $isLocalSpeaking, $isMuted, $isDeafened, $speakingUsers);
 	// After a recording: plain words, never the file path or the raw error (§7.16); the error is

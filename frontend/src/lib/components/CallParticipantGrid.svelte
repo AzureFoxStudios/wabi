@@ -6,7 +6,7 @@
 	 */
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
-	import { comesStraight, type RenderTile } from '$lib/callRenderModel';
+	import { straightWay, type RenderTile } from '$lib/callRenderModel';
 	import type { CallLayoutTemplate } from '$lib/callLayoutManager';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { isMuted } from '$lib/calling';
@@ -51,7 +51,7 @@
 	};
 	/** Why this picture is not what it should be. */
 	const troubleOf = (tile: RenderTile) => $selectedPictureTrouble.get(keyOf(tile)) ?? null;
-	const isDirect = (tile: RenderTile) => Boolean($activeGroupCall) && comesStraight(tile, $selectedRemoteVideo);
+	const straightOf = (tile: RenderTile) => ($activeGroupCall ? straightWay(tile, $selectedRemoteVideo) : null);
 	const mutedOf = (tile: RenderTile) => tile.kind !== 'screen' && Boolean(tile.isLocal ? $isMuted : tile.isMuted);
 </script>
 
@@ -67,7 +67,7 @@
 			isMuted={mutedOf(tile)}
 			isAway={awayOf(tile)}
 			trouble={troubleOf(tile)}
-			isDirect={isDirect(tile)}
+			straight={straightOf(tile)}
 			{onPin}
 			{presenterOverlayVisible}
 			{activePresenterOverlayTileId}

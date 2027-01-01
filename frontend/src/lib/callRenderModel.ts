@@ -193,10 +193,11 @@ export function buildRenderTiles(participantsList: ParticipantMedia[], shareList
 	return tiles.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-/** In a group a camera can come straight from the other computer as well as through the server (`overServer`): whether this
- *  tile shows the straight one, and that way stands. */
-export function comesStraight(tile: RenderTile, overServer: ReadonlyMap<string, MediaStream>): boolean {
-	return tile.kind === 'video' && !tile.isLocal && !tile.isDown && !!tile.stream && tile.stream !== overServer.get(videoStreamKey(tile.participantId));
+/** In a group a camera can come straight from the other computer as well as through the server (`overServer`). Whether this tile
+ *  shows the straight one, and whether that way is open; null for the one through the server. */
+export function straightWay(tile: RenderTile, overServer: ReadonlyMap<string, MediaStream>): 'open' | 'down' | null {
+	if (tile.kind !== 'video' || tile.isLocal || !tile.stream || tile.stream === overServer.get(videoStreamKey(tile.participantId))) return null;
+	return tile.isDown ? 'down' : 'open';
 }
 
 export function buildActiveSpeakerLevels(

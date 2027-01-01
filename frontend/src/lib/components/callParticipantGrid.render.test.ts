@@ -15,14 +15,16 @@ const { default: Grid } = await import('./CallParticipantGrid.svelte');
 const { activeGroupCall } = await import('$lib/callingStateStores');
 
 test('a picture that stands still, whichever way it comes', () => {
-	const shows = (trouble: 'small' | 'still' | 'off' | 'gone' | null, still: boolean, straight: boolean) => { const { said, blank } = state.cameraShows(trouble, still, straight); return `${said ?? 'nothing'}, ${blank ? 'a face' : 'the picture'}`; };
-	const ways = (trouble: Parameters<typeof shows>[0]) => [shows(trouble, false, false), shows(trouble, true, false), shows(trouble, false, true), shows(trouble, true, true)];
+	const shows = (...[trouble, still, straight]: Parameters<typeof state.cameraShows>) => { const { said, blank } = state.cameraShows(trouble, still, straight); return `${said ?? 'nothing'}, ${blank ? 'a face' : 'the picture'}`; };
+	const ways = (trouble: Parameters<typeof shows>[0]) => [shows(trouble, false, null), shows(trouble, true, null), shows(trouble, false, 'open'), shows(trouble, true, 'open')];
 	// Through the server while it moves and while it stands, straight while it moves and while it stands.
 	expect(ways(null)).toEqual(['nothing, the picture', 'nothing, a face', 'nothing, the picture', 'nothing, a face']);
 	expect(ways('small')).toEqual(['small, the picture', 'small, a face', 'nothing, the picture', 'small, a face']);
 	expect(ways('still')).toEqual(['still, the picture', 'still, the picture', 'nothing, the picture', 'still, a face']);
 	expect(ways('off')).toEqual(['off, a face', 'off, a face', 'nothing, the picture', 'off, a face']);
 	expect(ways('gone')).toEqual(['gone, a face', 'gone, a face', 'nothing, the picture', 'gone, a face']);
+	// The straight way is down, and the first picture through the server is still to come: it is not there to be looked at.
+	expect([shows('still', false, 'down'), shows('still', true, 'down')]).toEqual(['still, the picture', 'still, a face']);
 });
 
 const stream = {} as MediaStream;

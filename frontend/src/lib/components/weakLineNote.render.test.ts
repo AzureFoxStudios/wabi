@@ -36,4 +36,7 @@ test('in a group some come straight from the other computer: only what is really
 	expect(note(['own:pictures', 'user-2:camera', 'user-3:camera'], ['user-2:camera'])).toContain(SOME);
 	expect(note(['own:pictures', 'user-2:camera', 'user-2:screen'], ['user-2:camera'])).toContain('[Bring it all back]');
 	expect(note(['own:sound', 'own:cameras', 'user-2:camera'], ['user-2:camera'])).toContain(SOME); // the sound of the screen
+	// Whoever shares has the weak line, and the screen is there: nothing is missing because of one's own.
+	expect(note(['own:cameras', 'user-2:camera', 'user-3:screen'], ['user-2:camera'])).toBe('');
+	expect(note(['own:pictures', 'user-2:camera', 'user-3:screen'], ['user-2:camera'])).toContain(SOME);
 });

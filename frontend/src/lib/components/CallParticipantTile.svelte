@@ -22,7 +22,7 @@
 		isMuted: boolean;
 		isAway: boolean;
 		trouble: PictureTrouble | null;
-		isDirect: boolean;
+		straight: 'open' | 'down' | null;
 		onPin: (tileId: string) => void;
 		presenterOverlayVisible: boolean;
 		activePresenterOverlayTileId: string;
@@ -34,7 +34,7 @@
 		onPresenterOverlayActivate: () => void;
 	}
 	let {
-		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, isDirect, onPin,
+		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, trouble, straight, onPin,
 		presenterOverlayVisible, activePresenterOverlayTileId, presenterOverlayTool, presenterOverlayColor,
 		presenterOverlayStrokeWidth, presenterOverlayElements, onPresenterOverlayChange, onPresenterOverlayActivate
 	}: Props = $props();
@@ -49,7 +49,7 @@
 		return watchCameraFrames(video, (next) => (still = next));
 	});
 
-	const { said, blank } = $derived(cameraShows(trouble, still, isDirect));
+	const { said, blank } = $derived(cameraShows(trouble, still, straight));
 
 	const pinWords = $derived(isPinned ? $_('call_tile.unpin_tile') : $_('call_tile.pin_tile'));
 </script>

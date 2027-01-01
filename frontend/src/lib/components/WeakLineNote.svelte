@@ -10,7 +10,9 @@
 	let { callId, straight = [] }: { callId: string; straight?: string[] } = $props();
 	const own = $derived($wabidbPictureTrouble.get(callId));
 	const away = $derived(own?.has('own:pictures') ? 'calls.pictures_away' : own?.has('own:sound') ? 'calls.screen_sound_away' : own?.has('own:cameras') ? 'calls.cameras_away' : null);
-	const missing = $derived(own?.has('own:sound') || [...(own?.keys() ?? [])].some((key) => !key.startsWith('own:') && !straight.includes(key)));
+	/** What this line leaves out: every picture, or only the cameras. A shared screen that stays can have a trouble of its own, from the line of whoever shares it. */
+	const leftOut = $derived([...(own?.keys() ?? [])].filter((key) => !key.startsWith('own:') && (own?.has('own:pictures') || key.endsWith(':camera'))));
+	const missing = $derived(own?.has('own:sound') || leftOut.some((key) => !straight.includes(key)));
 	const words = $derived(!away || !straight.length ? away : missing ? 'calls.some_away' : null);
 </script>
 
