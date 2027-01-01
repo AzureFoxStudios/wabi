@@ -530,7 +530,7 @@
     "room_behind": "The server has not answered yet, so messages can be missing here. Wabi keeps asking.",
     "time_unknown": "The server did not answer, so the new time may or may not be saved. Check it before trying again.",
     "time_not_saved": "The change was not saved. Your earlier choice still holds.",
-    "rest_not_saved": "The connection was lost, so some of your changes may not be saved. Open the settings and check.",
+    "rest_not_saved": "The server did not answer, so some of your changes may not be saved. Open the settings and check.",
     "did_not_open": "This room's messages didn't come.",
     "pagination": {
       "loading": "Loading…",
@@ -11100,7 +11100,8 @@
     "discard_body": "What you changed in this text is deleted from this device. The original stays."
   },
   "server": {
-    "room_closed_to_you": "You no longer have access to “{room}”, so another room is shown."
+    "room_closed_to_you": "You no longer have access to “{room}”, so another room is shown.",
+    "room_deleted": "“{room}” was deleted, so another room is shown."
   },
   "audience_ws": {
     "to_decks": "Go to presentations"

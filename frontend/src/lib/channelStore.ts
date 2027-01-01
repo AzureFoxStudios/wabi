@@ -353,7 +353,12 @@ export function descendantIds(all: Channel[], channelId: string): Set<string> {
 	return out;
 }
 
+/** Rooms that are being deleted from here. The live connection can say so before the answer is back. */
+const deleting = new Set<string>();
+export const _isDeleting = (channelId: string): boolean => deleting.has(channelId);
+
 export async function deleteChannel(channelId: string, options: { preserveChildren?: boolean } = {}): Promise<void> {
+	deleting.add(channelId);
 	try {
 		await deleteChannelApi(channelId, options);
 		const removedIds = descendantIds(get(channels), channelId);
@@ -374,6 +379,8 @@ export async function deleteChannel(channelId: string, options: { preserveChildr
 	} catch (e) {
 		console.error('[channelStore] Failed to delete channel:', e);
 		throw e;
+	} finally {
+		deleting.delete(channelId);
 	}
 }
 
@@ -536,6 +543,29 @@ async function persistVoicePolicy(channelId: string, value: NonNullable<Channel[
 	}
 }
 
+/** How long the server may take to say what became of new settings. */
+export const settingsAnswer = { within: 30_000 };
+/** Gives the server new settings over the live connection: saved, or why not. Null: no answer came, so they may be saved or not. */
+function saveOverLine(sock: Socket, channelId: string, settings: object): Promise<'saved' | { why: string } | null> {
+	return new Promise((resolve) => {
+		const stops: (() => void)[] = [];
+		const end = (answer: 'saved' | { why: string } | null) => {
+			for (const stop of stops.splice(0)) stop();
+			resolve(answer);
+		};
+		const hear = (event: string, then: (payload?: { channelId?: string; error?: string }) => void) => {
+			sock.on(event, then);
+			stops.push(() => sock.off(event, then));
+		};
+		hear('channel-settings-updated', (payload) => { if (payload?.channelId === channelId) end('saved'); });
+		// Not every refusal names its room.
+		hear('channel-settings-error', (payload) => { if ((payload?.channelId ?? channelId) === channelId) end({ why: payload?.error ?? '' }); });
+		const timer = setTimeout(() => end(null), settingsAnswer.within);
+		stops.push(() => clearTimeout(timer), connected.subscribe((stands) => { if (!stands) end(null); }));
+		sock.emit('update-channel-settings', { channelId, settings });
+	});
+}
+
 /** Saves what is given here; the server keeps the rest. False when something of it was not saved, and then the person has been told. */
 export async function updateChannelSettings(channelId: string, settings: {
 	name?: string;
@@ -581,22 +611,33 @@ export async function updateChannelSettings(channelId: string, settings: {
 	const numbers = (liveTtlMs !== undefined || liveCap !== undefined) && time === 'saved' && !lifetimePicks.has(context) && isLiveRoom(getChannelById(channelId))
 		? { autoDeleteAfter, ...(liveTtlMs !== undefined ? { liveTtlMs } : {}), ...(liveCap !== undefined ? { liveCap } : {}) } : {};
 	const changes = { ...rest, ...numbers };
-	let lost = false;
+	/** `lost`: with no line it never left. */
+	let other: 'saved' | 'not saved' | 'lost' | 'unknown' | null = null;
 	if (Object.keys(changes).length > 0) {
 		const sock = getSocket();
-		lost = !sock || !get(connected);
-		if (!lost) {
+		if (!sock || !get(connected)) other = 'lost';
+		else {
+			const before = getChannelById(channelId);
 			show(rest);
-			sock!.emit('update-channel-settings', { channelId, settings: changes });
+			const answer = await saveOverLine(sock, channelId, changes);
+			if (!isCurrent()) return false;
+			other = answer === 'saved' ? 'saved' : answer ? 'not saved' : 'unknown';
+			if (answer !== 'saved') {
+				// It shows again what was there before, unless somebody else has changed it since. Saved after all, the server says so to everybody.
+				const now = getChannelById(channelId);
+				const typed = (Object.keys(rest) as (keyof Channel)[]).filter((name) => now?.[name] === rest[name]);
+				show(Object.fromEntries(typed.map((name) => [name, before?.[name]])));
+				if (answer) showToast(answer.why || get(_)('messages.time_not_saved'), 'error');
+			}
 		}
 	}
-	if (lost || voice === 'unknown') {
+	if (other === 'lost' || [voice, other].includes('unknown')) {
 		// With nothing saved at all the earlier settings hold, and a time that was not saved has said so.
-		const nothing = (time === null || time === 'not saved' || time === 'skipped') && (voice === null || voice === 'not saved');
+		const nothing = (time === null || time === 'not saved' || time === 'skipped') && (voice === null || voice === 'not saved') && other !== 'unknown';
 		if (!nothing) say('rest_not_saved');
 		else if (time !== 'not saved') say('time_not_saved');
 	}
-	return !lost && [time, voice].every((part) => part === null || part === 'saved' || part === 'skipped');
+	return [time, voice, other].every((part) => part === null || part === 'saved' || part === 'skipped');
 }
 
 export function _updatePinnedChannels(): void { updatePinnedChannels(); }

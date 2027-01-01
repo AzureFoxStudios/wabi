@@ -8,9 +8,9 @@ const unpinned: string[] = [];
 mock.module('./pinDms', () => ({ setPinnedDm: (id: string, pinned: boolean) => { if (!pinned) unpinned.push(id); } }));
 
 const { SocketManager } = await import('./socketConnectionCore');
-const { channelMessages, channelUnreadCounts } = await import('./messageStore');
+const { channelMessages, channelUnreadCounts, unreadCount } = await import('./messageStore');
 const { channelHasMoreHistory } = await import('./messagePagination');
-const { askAsMember, askingAgain, channels, currentChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, switchChannel } = await import('./channelStore');
+const { askAsMember, askingAgain, channels, currentChannel, deleteChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, switchChannel } = await import('./channelStore');
 const { currentUser } = await import('./presenceStore');
 const { insideRoom, onSentAway } = await import('./historyRuns');
 const { createHistoryReader } = await import('./historyView');
@@ -53,6 +53,10 @@ async function arrive(rooms = ROOMS): Promise<FixtureSocket> {
 	return socket;
 }
 
+/** What the shell hears about rooms that are gone from the middle. */
+const closed: unknown[] = [];
+(globalThis as any).dispatchEvent = (event: CustomEvent) => { if (event.type === 'wabi-room-closed') closed.push(event.detail); return true; };
+
 const views: { stop: () => void }[] = [];
 /** A view that can read back. It goes after the test, whatever became of that. */
 function view() {
@@ -70,7 +74,7 @@ beforeEach(async () => {
 	socket = await arrive();
 	switchChannel('hall');
 	await settle();
-	socket.sent.length = 0;
+	socket.sent.length = closed.length = 0;
 	toasts.clear();
 });
 const patience = { ...askingAgain };
@@ -298,6 +302,52 @@ test('a room that was deleted or closed while the line was away leaves nothing b
 	expect([held('tonight'), held('hall'), held(own), away.sort()]).toEqual([[], [], [], ['hall', 'tonight']]);
 	expect(socket.all('join-channel')).toEqual(['porch']);
 	stop();
+});
+
+test('a room that is gone counts no more as unread', async () => {
+	channelUnreadCounts.set({ hall: 1, tonight: 3 });
+	unreadCount.set(4);
+	socket = await arrive([ROOMS[0]]);
+	expect([get(channelUnreadCounts), get(unreadCount)]).toEqual([{ hall: 1 }, 1]);
+});
+
+test('the open room is gone: its reader hears why another one is there. Whoever deletes it knows', async () => {
+	const porch = { ...ROOMS[0], id: 'porch', name: 'the porch' };
+	// While the line was away, so nobody can say whether it was deleted or closed.
+	socket = await arrive([porch, ROOMS[1]]);
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false }]]);
+	// Another room is missing, or none.
+	socket = await arrive([porch]);
+	socket = await arrive([porch, ...ROOMS]);
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', []]);
+	socket.receive('channel-deleted', { channelId: 'porch' });
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['hall', [{ name: 'the porch', deleted: true }]]);
+	// A role was taken from them: the new list leaves the room out.
+	socket = await arrive([porch, ...ROOMS]);
+	globalThis.fetch = ((input: unknown) => String(input) === `${SERVER}/api/channels`
+		? Promise.resolve(Response.json({ channels: [porch, ROOMS[1]] })) : answer(input as string)) as typeof fetch;
+	socket.receive('channel-access-policy-updated', undefined);
+	await until(() => get(currentChannel) !== 'hall');
+	expect([get(currentChannel), closed.splice(0)]).toEqual(['porch', [{ name: 'hall', deleted: false }]]);
+	switchChannel('hall');
+	// The live connection is often faster than the answer to the request.
+	socket = await arrive([porch, ...ROOMS]);
+	const done = deleteChannel('hall');
+	socket.receive('channel-deleted', { channelId: 'hall' });
+	await done;
+	expect([get(currentChannel), closed]).toEqual(['porch', []]);
+});
+
+test('the rules of a voice room stand after a lost connection, until they have been asked for anew', async () => {
+	const den = { id: 'den', name: 'den', type: 'voice', position: 2, createdAt: 0, autoDeleteAfter: null };
+	const limit = () => get(channels).find(({ id }) => id === 'den')?.voiceSettings?.userLimit;
+	globalThis.fetch = ((input: unknown) => String(input).endsWith('/api/voice-policy/den')
+		? Promise.resolve(Response.json({ voiceSettings: { userLimit: 10 } })) : answer(input as string)) as typeof fetch;
+	await arrive([...ROOMS, den] as typeof ROOMS);
+	await until(() => limit() === 10);
+	globalThis.fetch = answer;
+	await arrive([...ROOMS, den] as typeof ROOMS);
+	expect(limit()).toBe(10);
 });
 
 test('a private chat that is deleted takes its pin along. One that is only missing from the list keeps it', async () => {

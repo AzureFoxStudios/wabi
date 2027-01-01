@@ -3,7 +3,7 @@ import { groupMembership } from './groupAccess';
 import { landingRoom } from './channelTypes';
 import { channels, currentChannel, channelLoadedArchives, channelAvailableArchives, channelLoadingOlder,
   _updatePinnedChannels, moveOnTo } from './channelStore';
-import { channelUnreadCounts, unreadCount } from './messageStore';
+import { _forgetUnread } from './messageStore';
 import { voiceChannelMembers } from './presenceStore';
 import { _clearTypingUsers } from './typingStore';
 import { incomingCall } from './callingStateStores';
@@ -24,9 +24,7 @@ export function removeConversationView(id: string): void {
   channels.update(list => list.filter(channel => channel.id !== id));
   _forgetHistory(id);
   _forgetPins(id);
-  const unread = get(channelUnreadCounts)[id] || 0;
-  omitChannel(channelUnreadCounts, id);
-  unreadCount.update(count => Math.max(0, count - unread));
+  _forgetUnread(id);
   omitChannel(channelLoadedArchives, id);
   omitChannel(channelAvailableArchives, id);
   omitChannel(channelLoadingOlder, id);

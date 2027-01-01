@@ -39,14 +39,14 @@ import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow, placePage } from './historyWindow';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
-import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
+import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage, _tellIfNoRow } from './messageStore';
+import { channelMessages, channelUnreadCounts, openEnvelopes, _letGoOfLiveRoom, _incrementUnreadCount, _forgetUnread, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage, _tellIfNoRow } from './messageStore';
 import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
@@ -67,14 +67,20 @@ import {
 } from './layoutStoreStates';
 import { forgetAccountPlaces } from './accountPlaces';
 
-/** Rooms that are on screen here, or of which something is held. */
-const roomsHere = (): Set<string> => new Set([...roomsOnScreen(), ...Object.keys(get(channelMessages)).filter((key) => !isRun(key))]);
+/** Rooms that are on screen here, or of which something is held. A live room nobody is in only counts as unread. */
+const roomsHere = (): Set<string> => new Set([...roomsOnScreen(), ...Object.keys(get(channelMessages)).filter((key) => !isRun(key)), ...Object.keys(get(channelUnreadCounts))]);
 
-/** A room this person has no part in any more: nobody stays inside of it, and what was said there goes from this device. */
+/** A room this person has no part in any more: nobody stays inside of it, what was said there goes from this device, and it does not count as unread. */
 function letGoOf(channelId: string): void {
 	sendAway(channelId);
 	_forgetHistory(channelId);
 	_forgetPins(channelId);
+	_forgetUnread(channelId);
+}
+
+/** The room in the middle is gone, and another one is there. The shell says why; this module raises no toasts. */
+function sayRoomGone(room: Channel | undefined, deleted = false): void {
+	if (room && room.type !== 'dm' && room.type !== 'group' && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: room.name, deleted } }));
 }
 
 /** Stable identity for message list rows. Prefer server id once accepted. */
@@ -817,8 +823,13 @@ export class SocketManager {
 			void refreshRoleHolders();
 			aiListChanged();
 			// Empty only at the start, and after somebody signed out.
-			const inUse = get(channels).length > 0;
-			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels));
+			const before = get(channels);
+			const inUse = before.length > 0;
+			const wasOpen = before.find((room) => room.id === get(currentChannel));
+			// This list does not say the rules of a voice room. Those known here stand until they have been asked for anew.
+			const voiceRules = new Map(before.map((room) => [room.id, room.voiceSettings]));
+			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels)).map((room) =>
+				room.voiceSettings || !voiceRules.get(room.id) ? room : { ...room, voiceSettings: voiceRules.get(room.id) });
 			const nextChannels = offered.filter(channel => channel.type !== 'group' || (realm && groupMembership.apply(channel, realm)));
 			if (realm) {
 				const present = new Set(nextChannels.filter(channel => channel.type === 'group').map(channel => channel.id));
@@ -868,6 +879,7 @@ export class SocketManager {
 			// After a lost connection the open room stays open. The remembered one is where to begin, and all tabs share it.
 			const open = inUse && known(active) ? active
 				: known(remembered) ? remembered! : known(active) ? active : nextChannels.length > 0 ? landingRoom(nextChannels) : '';
+			if (open && wasOpen && !known(wasOpen.id)) sayRoomGone(wasOpen);
 			moveOnTo(open);
 			// And every other room that is on screen, private chats above all: what came while the connection
 			// was down is not in it, and nothing would say so.
@@ -977,6 +989,7 @@ export class SocketManager {
 					const active = get(currentChannel);
 					if (!allowed.has(active)) {
 						const next = visible.find(channel => channel.type !== 'category')?.id ?? '';
+						if (next) sayRoomGone(previous.get(active));
 						moveOnTo(next);
 						if (next) joinChannel(next);
 					} else if (active && reloadOpenRoom) joinChannel(active);
@@ -1009,7 +1022,7 @@ export class SocketManager {
 				gone.add(revoked);
 				letGoOf(revoked);
 				if (get(currentChannel) === revoked) {
-					if (old && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: old.name } }));
+					sayRoomGone(old);
 					const next = get(channels).find(channel => channel.type !== 'category')?.id ?? '';
 					moveOnTo(next);
 					if (next) joinChannel(next);
@@ -1296,6 +1309,7 @@ export class SocketManager {
 			const deletedId = payload?.channelId;
 			if (!deletedId) return;
 			const all = get(channels);
+			const wasOpen = all.find((room) => room.id === get(currentChannel));
 			const removed = descendantIds(all, deletedId);
 			for (const id of payload.channelIds || []) removed.add(id);
 			removed.add(deletedId);
@@ -1315,6 +1329,8 @@ export class SocketManager {
 			const active = get(currentChannel);
 			if (removed.has(active)) {
 				const next = landingRoom(get(channels));
+				// Whoever deletes a room knows it.
+				if (next && !_isDeleting(deletedId)) sayRoomGone(wasOpen, true);
 				moveOnTo(next);
 				if (next) joinChannel(next);
 			}
