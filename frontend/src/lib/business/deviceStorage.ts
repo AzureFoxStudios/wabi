@@ -62,6 +62,15 @@ async function catchUp(): Promise<void> {
 	apply(captured.data);
 	publish();
 }
+/** What another tab saved, also while a form is open: for one that compares before it saves. */
+export async function latestPlanner(): Promise<void> {
+	const captured = session, ticket = epoch;
+	if (!captured || !(await captured.flush())) return;
+	const record = await plannerPersistence.read(captured.scope).catch(() => null);
+	if (!record || session !== captured || epoch !== ticket || !owner?.isCurrent() || !captured.adopt(record)) return;
+	apply(captured.data);
+	publish();
+}
 function lookAgain(): void { behind = true; void catchUp(); }
 function changed() {
 	if (applying || isPersistSuppressed() || !session || !owner?.isCurrent()) return;

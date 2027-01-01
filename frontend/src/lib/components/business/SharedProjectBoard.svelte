@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { _, dateLocale } from '$lib/i18n';
-	import { onMount } from 'svelte';
+	import { onMount, type ComponentProps } from 'svelte';
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
-	import { limitRefusalText } from '$lib/limitRefusal';
+	import { showToast } from '$lib/toast';
+	import { ArrivedBefore, whyNot, WorkflowError } from '$lib/business/projectRefusal';
+	import { changeCard, createCard } from '$lib/business/projectCardApi';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
 	import type { Todo, TodoStatus } from '$lib/business/types';
@@ -45,6 +47,8 @@
 	export let channelId: string;
 	/** A card another page of the project asked for: it opens once the board is there. */
 	export let openTaskId: string | null = null;
+	/** Another page wants the new card that was begun here to be open again. */
+	export let openNew = false;
 	export let onOpened: () => void = () => {};
 
 	$: columns = projectColumns($_);
@@ -55,8 +59,7 @@
 	let error = '';
 	let modalOpen = false;
 	let editing: ProjectCard | null = null;
-	let createOperationId: string | null = null;
-	let newStatus: TodoStatus = 'todo';
+	let newStatus: TodoStatus | undefined;
 	let showBurn = false;
 	let history: BurnRevision[] = [];
 	let historyError = '';
@@ -232,10 +235,9 @@
 			history = []; historyError = cause instanceof Error ? cause.message : $_('spb.history_failed');
 		}
 	}
-	function openAddModal(column: TodoStatus): void {
+	function openAddModal(column?: TodoStatus): void {
 		void loadMembers();
 		editing = null;
-		createOperationId = crypto.randomUUID();
 		newStatus = column;
 		modalOpen = true;
 		error = '';
@@ -245,62 +247,54 @@
 		const task = tasks.find(item => item.taskId === todo.id);
 		if (!task) return false;
 		editing = task;
-		createOperationId = null;
 		modalOpen = true;
 		error = '';
 		return true;
 	}
-	$: if (openTaskId && shown && !modalOpen) { handleCardClick({ id: openTaskId }); onOpened(); }
+	$: if (openTaskId && shown && !modalOpen) { if (!handleCardClick({ id: openTaskId })) showToast($_('drafts.gone'), 'error'); onOpened(); }
+	$: if (openNew && shown && !modalOpen) { openAddModal(); onOpened(); }
 	function closeCard(): void { modalOpen = false; error = ''; }
-	async function write(task: ProjectCard | null, body: Record<string, unknown>): Promise<boolean> {
+	async function write(task: ProjectCard | null, send: () => Promise<ProjectCard>): Promise<boolean> {
 		const owner = tracker;
 		// An earlier poll must not announce our own card before the POST receipt.
 		if (!task) requestEpoch++;
 		saving = true;
 		try {
-			const response = await fetchChannel(channelId, path(task?.taskId), {
-				method: task ? 'PUT' : 'POST', headers: headers(), body: JSON.stringify(body)
-			});
+			const receipt = await send();
 			if (!currentVisit(owner)) return false;
-			if (!response.ok) {
-				if (response.status === 409) {
-					await load();
-					if (!currentVisit(owner)) return false;
-					const current = task ? tasks.find(item => item.taskId === task.taskId) : null;
-					if (modalOpen && current) editing = current;
-					throw new Error(current
-						? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } })
-						: $_('spb.card_removed'));
-				}
-				const limit = limitRefusalText(await response.json().catch(() => null));
-				if (!currentVisit(owner)) return false;
-				if (limit) throw new Error(limit);
-				throw new Error(response.status === 403 ? $_('spb.no_edit_access') : $_('spb.save_failed_status', { values: { status: response.status } }));
-			}
-			if (!task && owner) {
-				const receipt = await response.json();
-				if (!currentVisit(owner)) return false;
-				owner.createdHere(receipt.taskId);
-			}
+			if (!task) owner?.createdHere(receipt.taskId);
 			await load();
-			if (!currentVisit(owner)) return false;
-			return true;
+			return currentVisit(owner);
 		} catch (cause) {
 			if (!currentVisit(owner)) return false;
-			error = cause instanceof Error ? cause.message : $_('spb.save_failed');
+			if (cause instanceof WorkflowError && cause.status === 409) {
+				await load();
+				if (!currentVisit(owner)) return false;
+			}
+			error = reason(cause, task);
 			return false;
 		} finally { saving = false; }
 	}
-	async function save(fields: ReturnType<typeof cardFields>): Promise<void> {
+	/** After a conflict the newer card is handed to the dialog, which keeps what was typed. */
+	function reason(cause: unknown, task: ProjectCard | null): string {
+		if (cause instanceof ArrivedBefore) return whyNot(cause);
+		const current = task && tasks.find(item => item.taskId === task.taskId);
+		if (modalOpen && current && cause instanceof WorkflowError && cause.status === 409) editing = current;
+		return whyNot(cause, {
+			changed: current ? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } }) : $_('spb.card_removed'),
+			notAllowed: $_('spb.no_edit_access')
+		});
+	}
+	type SendCard = Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1];
+	async function save(fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
 		if (!fields.title || saving) return;
 		const task = editing;
-		const body = task ? { expectedRevision: task.revision, ...fields }
-			: { operationId: createOperationId ?? (createOperationId = crypto.randomUUID()), ...fields };
-		if (await write(task, body)) { modalOpen = false; createOperationId = null; }
+		if (await write(task, () => send(({ operationId, correct, onto }) => task ? changeCard(onto ?? task, fields) : createCard(channelId, operationId, fields, correct)))) modalOpen = false;
 	}
-	async function archive(fields: ReturnType<typeof cardFields>): Promise<void> {
-		if (!editing || saving) return;
-		if (await write(editing, { expectedRevision: editing.revision, ...fields })) modalOpen = false;
+	async function archive(fields: ReturnType<typeof cardFields>, send: SendCard): Promise<void> {
+		const task = editing;
+		if (!task || saving) return;
+		if (await write(task, () => send(({ onto }) => changeCard(onto ?? task, fields)))) modalOpen = false;
 	}
 	function handleDragStart(event: DragEvent, todo: Todo): void {
 		draggedId = todo.id;
@@ -325,9 +319,7 @@
 	async function moveTask(id: string, nextStatus: TodoStatus): Promise<void> {
 		const task = tasks.find(item => item.taskId === id);
 		if (!task || task.status === nextStatus || saving) return;
-		await write(task, { expectedRevision: task.revision, title: task.title,
-			description: task.description, status: nextStatus, priority: task.priority,
-			dueDateMillis: task.dueDateMillis, assigneeUserId: task.assigneeUserId });
+		await write(task, () => changeCard(task, { status: nextStatus }));
 	}
 	async function claimTask(todo: Todo): Promise<void> {
         const task = tasks.find(item => item.taskId === todo.id);
@@ -337,7 +329,12 @@
             const response = await fetchChannel(channelId, `${path(task.taskId)}/claim`, {method:'POST', headers:headers(), body:JSON.stringify({expectedRevision:task.revision})});
             if (!response.ok) throw new Error(response.status===409?$_('spb.claim_conflict'):$_('spb.claim_failed'));
             error=''; await load();
-        } catch (cause) { await load(); error=cause instanceof Error?cause.message:$_('spb.claim_failed'); }
+        } catch (cause) {
+            await load();
+            // The answer may be all that got lost: then the card is already theirs.
+            const now = tasks.find(item => item.taskId === task.taskId);
+            if (now?.assigneeUserId !== currentUserId || now?.status !== 'in_progress') error=cause instanceof Error?cause.message:$_('spb.claim_failed');
+        }
         finally { saving=false; }
     }
 	function claimAllowed(user: number | null, assignee: number | null, status: TodoStatus) {
@@ -459,8 +456,8 @@
 </div>
 
 {#if modalOpen}
-	{#key editing?.taskId ?? createOperationId}
-		<ProjectCardDialog card={editing} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields) => void save(fields)} onarchive={(fields) => void archive(fields)} onclose={closeCard} />
+	{#key editing?.taskId}
+		<ProjectCardDialog {channelId} card={editing} status={newStatus} cards={tasks} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void archive(fields, send)} onclose={closeCard} />
 	{/key}
 {/if}
 

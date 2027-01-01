@@ -2,7 +2,8 @@
  * The workroom of a project: who says they are at work, who offers a card, and what nobody knows.
  * What somebody said stays apart from what is guessed; this file guesses nothing.
  */
-import { ask, type CardLine, type HandoverState } from './projectWorkflow';
+import { idOf, sendChange, sendNew, TakenBack } from './projectRefusal';
+import { ask, myId, type CardLine, type HandoverState } from './projectWorkflow';
 
 export const DOINGS = ['working', 'needs_person', 'waiting', 'free'] as const;
 export type Doing = (typeof DOINGS)[number];
@@ -33,9 +34,31 @@ export const fetchOpenCards = async (channelId: string) =>
 	(await ask<{ tasks: (CardLine & { isArchived?: boolean })[] }>(channelId, 'tasks')).tasks.filter((card) => !card.isArchived && !['done', 'scrapped', 'archived'].includes(card.status));
 export const checkIn = (channelId: string, said: { state: Doing; taskId?: string; note: string }) => ask<CheckIn>(channelId, 'workroom/me', said);
 export const checkOut = (channelId: string) => ask<unknown>(channelId, 'workroom/me', undefined, 'DELETE');
-export const offerCard = (channelId: string, offer: { operationId: string; taskId: string; toUserId?: number; done: string; left: string }) => ask<Handover>(channelId, 'handovers', offer);
-export const answerOffer = (channelId: string, row: Handover, answer: 'accept' | 'decline' | 'take_back') =>
-	ask<Handover>(channelId, `handovers/${encodeURIComponent(row.handoverId)}/answer`, { expectedRevision: row.revision, answer });
+export const offerNow = async (channelId: string, id: string) => {
+	const { offers, answered } = await fetchWorkroom(channelId);
+	return [...offers, ...answered].find((one) => one.handoverId === id);
+};
+export interface Offer { taskId: string; toUserId?: number; done: string; left: string }
+export const offerHolds = (row: Handover, offer: Offer): boolean =>
+	row.taskId === offer.taskId && row.toUserId === (offer.toUserId ?? null) && row.done === offer.done && row.left === offer.left;
+export const offerCard = (channelId: string, { operationId, ...offer }: Offer & { operationId: string }, correct = true): Promise<Handover> => sendNew(
+	correct,
+	() => ask<Handover>(channelId, 'handovers', { operationId, ...offer }),
+	() => offerNow(channelId, idOf('handover', operationId)),
+	(there) => offerHolds(there, offer),
+	// Nobody has answered it yet: it goes, and the newer words come in its place.
+	async (there) => {
+		if (there.state !== 'offered') return null;
+		await answerOffer(channelId, there, 'take_back');
+		throw new TakenBack();
+	}
+);
+const ANSWERED = { accept: 'accepted', decline: 'declined', take_back: 'taken_back' } as const;
+export const answerOffer = (channelId: string, row: Handover, answer: keyof typeof ANSWERED): Promise<Handover> => sendChange(
+	() => ask<Handover>(channelId, `handovers/${encodeURIComponent(row.handoverId)}/answer`, { expectedRevision: row.revision, answer }),
+	() => offerNow(channelId, row.handoverId),
+	(now) => now.state === ANSWERED[answer] && (answer !== 'accept' || now.answeredByUserId === myId())
+);
 
 /** Whole minutes since then, never less than none: two clocks can disagree. */
 export const minutesAgo = (micros: number, nowMicros: number): number => Math.max(0, Math.floor((nowMicros - micros) / 60_000_000));

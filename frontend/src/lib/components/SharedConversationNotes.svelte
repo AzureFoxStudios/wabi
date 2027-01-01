@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { askBeforeLeaving } from '$lib/askBeforeLeaving';
 	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import { onMount, untrack } from 'svelte';
@@ -165,6 +166,8 @@
 		});
 	});
 
+	// A chat can be encrypted, so none of this goes to the disk: the browser asks before it is gone.
+	onMount(() => askBeforeLeaving(() => changed));
 	onMount(() => {
 		let socket: ReturnType<typeof getSocket> = null;
 		const updated = (event: { channelId?: string }) => { if (event?.channelId === channelId) void load(); };
