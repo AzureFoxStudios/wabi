@@ -1,3 +1,4 @@
+import { RequestTimeoutError } from '../apiRequest';
 import { getApiBase, fetchWithTimeout } from './utils';
 import { fetchChannel } from './channelAccess';
 import { whenServerHasTime } from './busyServer';
@@ -68,7 +69,10 @@ function normalizeAlbum(raw: any): MediaAlbum {
 
 /** What the server answered, or an error that knows the status. The body is read once: a second reading finds nothing. */
 async function answer(res: Response, failed: string): Promise<Record<string, any>> {
-	const text = await res.text().catch(() => '');
+	const text = await res.text().catch((error) => {
+		if (res.ok && error instanceof RequestTimeoutError) throw error; // it is done, only the answer broke off
+		return '';
+	});
 	let body: Record<string, any> | null = null;
 	try { body = JSON.parse(text); } catch { /* something on the way answered instead of the server */ }
 	if (!res.ok) throw new MediaAlbumApiError(typeof body?.error === 'string' && body.error ? body.error : failed, res.status);

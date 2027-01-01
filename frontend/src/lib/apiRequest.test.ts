@@ -221,3 +221,64 @@ test('a file gets the time that the slowest line the server accepts needs for it
 		expect(source(path).split(from)[1].split('\n}\n')[0]).toContain('timeoutMs: uploadTimeoutMs(');
 	}
 });
+
+describe('an answer that stops halfway', () => {
+	/** A real server that sends `pieces`, one every `pause` ms, and after the last one either ends or says nothing any more. */
+	function answers(pieces: (string | Uint8Array<ArrayBuffer>)[], pause: number, ends: boolean) {
+		const server = Bun.serve({ port: 0, fetch: () => new Response(new ReadableStream({
+			async start(answer) {
+				for (const piece of pieces) { answer.enqueue(typeof piece === 'string' ? new TextEncoder().encode(piece) : piece); await Bun.sleep(pause); }
+				if (ends) answer.close();
+			},
+		}), { headers: { 'Content-Type': 'application/json' } }) });
+		const request = createApiRequester({
+			base: () => server.url.href, fetch: (url, options) => fetch(url, options), refresh: async () => false, silenceMs: 1000,
+			session: () => ({ generation: 0, accountId: null, token: null }),
+		});
+		return { request, [Symbol.dispose]: () => void server.stop(true) };
+	}
+
+	test('is given up once nothing new comes, in the words of a timeout', async () => {
+		using line = answers(['{"rooms":', '["one"'], 10, false);
+		for (const read of ['json', 'text'] as const) {
+			const response = await line.request('/api/channels');
+			expect(response.ok).toBe(true);
+			await expect(response[read]()).rejects.toMatchObject({ name: 'RequestTimeoutError', begun: true });
+			await expect((await line.request('/api/channels')).clone()[read]()).rejects.toBeInstanceOf(RequestTimeoutError);
+		}
+	});
+
+	test('may take far longer than the limit while something keeps coming', async () => {
+		const bytes = new TextEncoder().encode(JSON.stringify({ name: 'Zoë ภาษาไทย 🎉' })); // cut in the middle of letters
+		using line = answers(Array.from({ length: Math.ceil(bytes.length / 4) }, (_, n) => bytes.slice(n * 4, n * 4 + 4)), 150, true);
+		const from = performance.now();
+		expect(await (await line.request('/api/channels', { timeoutMs: 900 })).json()).toEqual({ name: 'Zoë ภาษาไทย 🎉' });
+		expect(performance.now() - from).toBeGreaterThan(1100);
+	});
+
+	test('can still be read piece by piece, with any pause between', async () => {
+		using line = answers(['first ', 'second'], 1300, true);
+		const reader = (await line.request('/api/ai')).body!.getReader();
+		let whole = '';
+		for (let piece = await reader.read(); !piece.done; piece = await reader.read()) whole += new TextDecoder().decode(piece.value);
+		expect(whole).toBe('first second');
+	});
+
+	test('reads the same after clone(), and an empty answer is an empty text', async () => {
+		using line = answers(['{"a":1}'], 1, true);
+		const response = await line.request('/api/channels');
+		const copy = response.clone();
+		expect([await response.json(), await copy.json()]).toEqual([{ a: 1 }, { a: 1 }]);
+		using nothing = answers([], 1, true);
+		expect(await (await nothing.request('/api/channels')).text()).toBe('');
+	});
+
+	test('somebody who leaves the page still ends it at once', async () => {
+		using line = answers(['{"rooms":'], 10, false);
+		const leaves = new AbortController();
+		const response = await line.request('/api/channels', { signal: leaves.signal });
+		const read = response.json();
+		leaves.abort(new Error('left'));
+		await expect(read).rejects.toThrow('left');
+	});
+});

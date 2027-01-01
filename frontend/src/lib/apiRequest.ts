@@ -19,7 +19,8 @@ export class ApiRequestSessionChangedError extends Error {
 /** The server may be there: the answer just did not come in time. So whatever was asked may have happened.
  * These words reach people who see an error as it came. */
 export class RequestTimeoutError extends Error {
-	constructor() { super('The server did not answer in time. Check your connection and try again.'); this.name = 'RequestTimeoutError'; }
+	/** `begun`: the answer had begun and broke off. What was asked has happened then, if its status says so. */
+	constructor(readonly begun = false) { super('The server did not answer in time. Check your connection and try again.'); this.name = 'RequestTimeoutError'; }
 }
 
 export const API_TIMEOUT_MS = 15_000;
@@ -27,6 +28,8 @@ export const API_TIMEOUT_MS = 15_000;
  * can come after half a minute, and giving up before that only means asking again. */
 export const PATIENT_TIMEOUT_MS = 60_000;
 export const RETRY_DELAYS_MS = [600, 2000];
+/** An answer that has begun may take as long as it needs. Without a single new byte for this long, the line is dead. */
+export const SILENCE_MS = 60_000;
 
 /** For a request that carries a file. The server lets it take as long as it needs while at least 256 KB
  * arrive every 30 seconds, and answers within five minutes after the last byte. This is what such a file
@@ -82,6 +85,29 @@ export async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Pr
 	finally { remove(); }
 }
 
+/** The time limit of a request ends when the answer begins. From there on, `json()` and `text()` give up once
+ * nothing new has come for `silenceMs`. Whoever reads `body` piece by piece, like an AI's answer, sees the pauses there. */
+function notSilentFor(silenceMs: number, response: Response, attempt: AbortController): Response {
+	const whole = response.text.bind(response), copy = response.clone.bind(response);
+	const text = async (): Promise<string> => {
+		if (!response.body) return whole(); // nothing in it, or an engine that doesn't hand it over
+		const reader = response.body.getReader(), decoder = new TextDecoder();
+		let said = '', silence: ReturnType<typeof setTimeout> | undefined;
+		try {
+			while (true) {
+				clearTimeout(silence);
+				silence = setTimeout(() => attempt.abort(new RequestTimeoutError(true)), silenceMs);
+				const { done, value } = await reader.read();
+				if (done) return said + decoder.decode();
+				said += decoder.decode(value, { stream: true });
+			}
+		} catch (error) {
+			throw attempt.signal.aborted ? aborted(attempt.signal) : error; // engines name it differently
+		} finally { clearTimeout(silence); }
+	};
+	return Object.assign(response, { text, json: async () => JSON.parse(await text()), clone: () => notSilentFor(silenceMs, copy(), attempt) });
+}
+
 function delay(ms: number, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		if (signal.aborted) { reject(aborted(signal)); return; }
@@ -102,6 +128,7 @@ export function createApiRequester(dependencies: {
 	refresh: (server: string) => Promise<boolean>;
 	onSessionCleared?: (listener: (server: string) => void) => () => void;
 	retryDelays?: number[];
+	silenceMs?: number;
 }) {
 	return async function request(url: string, options: RequestWithTimeout = {}): Promise<Response> {
 		const { timeoutMs: requestedTimeout, retries: requestedRetries = 0, refreshOn401 = true, signal: external, ...init } = options;
@@ -146,9 +173,9 @@ export function createApiRequester(dependencies: {
 				const signal = external && typeof AbortSignal.any === 'function' ? AbortSignal.any([attempt.signal, external]) : attempt.signal;
 				let retry = false;
 				try {
-					const response = await untilAborted(dependencies.fetch(destination.url, {
+					const response = notSilentFor(dependencies.silenceMs ?? SILENCE_MS, await untilAborted(dependencies.fetch(destination.url, {
 						...init, headers: new Headers(headers), credentials: init.credentials ?? 'include', signal,
-					}), attempt.signal);
+					}), attempt.signal), attempt);
 					check();
 					if (attempt.signal.aborted) throw aborted(attempt.signal);
 					if (!refreshOn401 || response.status !== 401 || !/\bjson\b/i.test(response.headers.get('Content-Type') ?? '') ||
