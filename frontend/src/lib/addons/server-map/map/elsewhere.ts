@@ -16,3 +16,12 @@ export function elsewhere({ latitude, longitude, zoom, name }: MapSpot, agent: s
 	if (/Android/.test(agent) && !inApp) found.push({ id: 'phone', href: `geo:${at}?q=${at}${name ? `(${called.replaceAll('(', '%28').replaceAll(')', '%29')})` : ''}` });
 	return found;
 }
+
+/** The same words looked for on another map, near where ours stands: to a kilometre, never to the door. */
+export function searchElsewhere(words: string, near: { latitude: number; longitude: number } | null): Elsewhere[] {
+	const called = encodeURIComponent(words), at = near && [near.latitude.toFixed(2), near.longitude.toFixed(2)];
+	return [
+		{ id: 'google', href: `https://www.google.com/maps/search/${called}${at ? `/@${at.join(',')},14z` : ''}` },
+		{ id: 'osm', href: `https://www.openstreetmap.org/search?query=${called}${at ? `#map=14/${at.join('/')}` : ''}` }
+	];
+}

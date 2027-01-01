@@ -141,11 +141,132 @@ try {
 		await press(page);
 		await card(page).getByRole('button', { name: 'Save for me' }).click();
 		await until(() => kept(page, 'waypoints'), (pins) => pins?.length === 1 && pins[0].name === TOWN.noodles.english, 'the pin is kept');
-		await card(page).getByRole('button', { name: 'Remove pin' }).click();
+		await card(page).getByRole('button', { name: /^More for/ }).click();
+		await page.getByRole('menuitem', { name: 'Remove pin' }).click();
 		await until(() => kept(page, 'waypoints'), (pins) => pins?.length === 0, 'the pin is gone');
 		await page.getByRole('button', { name: 'Undo' }).click();
 		await until(() => kept(page, 'waypoints'), (pins) => pins?.length === 1, 'the pin is back');
 	});
+	for (const [name, { page, context }, touch] of [['computer', desk, false], ['phone', phone, true]]) {
+		const bar = page.locator('.map-bar'), search = page.getByRole('combobox', { name: 'Search this map' });
+		const tap = (button) => (touch ? button.tap() : button.click());
+		const still = () => page.waitForTimeout(600);
+		const ask = async (title, answer) => {
+			const dialog = page.getByRole('dialog', { name: title });
+			await dialog.getByRole('textbox').fill(answer);
+			await dialog.getByRole('textbox').press('Enter');
+			await dialog.waitFor({ state: 'detached' });
+		};
+		await step(`${name}: the search finds what is on the map, and tells nobody`, async () => {
+			await openMap(page);
+			await page.evaluate(async ([longitude, latitude]) => (await import('/src/lib/mapSpot.ts')).askedSpot.set({ latitude, longitude, zoom: 17, name: '' }), TOWN.noodles.at);
+			await card(page).waitFor();
+			await card(page).getByRole('button', { name: 'Close' }).click();
+			const asked = [];
+			const hear = (request) => asked.push(decodeURIComponent(request.url()) + (request.postData() ?? ''));
+			context.on('request', hear);
+			await search.fill('old sta');
+			await page.getByRole('option', { name: /Old Station/ }).waitFor();
+			await app.picture(page, `map-${name}-search`);
+			await search.press('Enter');
+			await card(page).getByRole('heading', { name: 'Old Station' }).waitFor();
+			// By what it is, and by the sign at the door.
+			for (const typed of ['noodles', 'food', 'ก๋วย']) {
+				await search.fill(typed);
+				await page.getByRole('option', { name: /Boat Noodles/ }).waitFor();
+			}
+			await tap(page.getByRole('option', { name: /Boat Noodles/ }));
+			await card(page).getByRole('heading', { name: TOWN.noodles.english }).waitFor();
+			await card(page).getByText('Near Canal Road').waitFor();
+			await search.fill('qqq');
+			await page.getByText(/^Nothing called that here/).waitFor();
+			const before = context.pages().length;
+			await search.press('Enter');
+			await page.waitForTimeout(500);
+			assert.equal(context.pages().length, before, 'Enter alone does not leave Wabi');
+			await page.getByRole('button', { name: 'Clear the search' }).click();
+			context.off('request', hear);
+			assert.deepEqual(asked.filter((one) => /old sta|food|ก๋วย|qqq/i.test(one)), []);
+		});
+		await step(`${name}: a list of three spots, and how far it is`, async () => {
+			await tap(bar.getByRole('button', { name: 'Saved' }));
+			await tap(page.getByRole('button', { name: 'New list' }));
+			await ask('Name of the list', 'Saturday');
+			await card(page).getByRole('heading', { name: 'Saturday' }).waitFor();
+			for (const north of [0, 130, -60]) {
+				await page.evaluate(([longitude, latitude]) => import('/src/lib/mapSpot.ts').then(({ askedSpot }) => askedSpot.set({ latitude, longitude, zoom: 17, name: '' })), TOWN.noodles.at);
+				await still();
+				await press(page, 0, north, touch);
+				await still();
+				await tap(card(page).getByRole('button', { name: 'Add to Saturday' }));
+				await card(page).getByRole('heading', { name: 'Saturday' }).waitFor();
+			}
+			const [list] = await kept(page, 'lists');
+			assert.equal(list.pins.length, 3);
+			// 130 metres up, and 190 down again.
+			await card(page).getByText('3 spots · 320 m in a straight line').waitFor();
+			await tap(card(page).getByRole('button', { name: 'Show all' }));
+			await still();
+			await app.picture(page, `map-${name}-list`);
+			await card(page).getByRole('button', { name: 'More for Canal Road' }).click();
+			await page.getByRole('menuitem', { name: 'Move up' }).click();
+			await card(page).getByText('3 spots · 190 m in a straight line').waitFor();
+			await tap(card(page).getByRole('button', { name: 'Put in chat' }));
+			await page.getByRole('radio', { name: 'lunch' }).check({ force: true });
+			await page.locator('.w-dialog__foot').getByRole('button', { name: 'Put in chat' }).click();
+			const text = await until(() => field(page).inputValue(), (text) => text.startsWith('Saturday'), 'it waits in the message box');
+			assert.equal(text.split('\n').filter((line) => /^\d\. \[.+\]\(.+ref=spot#/.test(line)).length, 3, text);
+			await field(page).fill('');
+			await openMap(page);
+		});
+		await step(`${name}: a spot of one’s own is found by its name`, async () => {
+			await search.fill('noodles');
+			await tap(page.getByRole('group', { name: 'Yours' }).getByRole('option', { name: /Boat Noodles/ }));
+			await card(page).getByText('In Saturday').waitFor();
+			await card(page).getByRole('button', { name: /^More for/ }).click();
+			await page.getByRole('menuitem', { name: 'Rename' }).click();
+			await ask('Name of the spot', 'Grandma’s');
+			await card(page).getByRole('heading', { name: 'Grandma’s' }).waitFor();
+			await card(page).getByRole('button', { name: 'Close' }).click();
+			await search.fill('grandma');
+			await tap(page.getByRole('option', { name: /^Grandma/ }));
+			await card(page).getByRole('heading', { name: 'Grandma’s' }).waitFor();
+			await tap(bar.getByRole('button', { name: 'Saved' }));
+			await page.locator('.map-panel').getByText('Saturday').waitFor();
+			await app.picture(page, `map-${name}-saved`);
+			const words = await page.locator('.vector-stage').innerText();
+			assert.ok(!/\b(id|slug|poi|latitude|longitude)\b/i.test(words), words);
+			// The list goes and comes back; its spots stay.
+			const row = page.locator('.map-panel li').filter({ hasText: 'Saturday' });
+			await row.getByRole('button', { name: /Saturday/ }).first().focus();
+			await page.keyboard.press('ContextMenu');
+			await page.getByRole('menuitem', { name: 'Delete list' }).click();
+			await until(() => kept(page, 'lists'), (lists) => lists.length === 0, 'the list is gone');
+			assert.ok((await kept(page, 'waypoints')).length >= 3, 'its spots are still there');
+			await page.getByRole('button', { name: 'Undo' }).click();
+			await until(() => kept(page, 'lists'), (lists) => lists[0]?.pins.length === 3, 'the list is back');
+		});
+		await step(`${name}: measuring with two taps`, async () => {
+			await page.evaluate(([longitude, latitude]) => import('/src/lib/mapSpot.ts').then(({ askedSpot }) => askedSpot.set({ latitude, longitude, zoom: 17, name: '' })), TOWN.noodles.at);
+			await still();
+			await tap(bar.getByRole('button', { name: 'Map tools' }));
+			await app.picture(page, `map-${name}-tools`);
+			await tap(page.getByRole('button', { name: 'Measure' }));
+			await card(page).getByRole('heading', { name: 'Tap the first spot' }).waitFor();
+			await press(page, 0, 0, touch);
+			await card(page).getByRole('heading', { name: 'Tap the next one' }).waitFor();
+			// Two quick taps would be a double tap, which zooms.
+			await still();
+			await press(page, 0, 130, touch);
+			const far = await until(() => card(page).locator('h3').textContent(), (title) => / m$/.test(title), 'how far it is');
+			assert.ok(Math.abs(Number.parseInt(far, 10) - 130) <= 10, far);
+			await app.picture(page, `map-${name}-measure`);
+			await tap(card(page).getByRole('button', { name: 'Take back' }));
+			await card(page).getByRole('heading', { name: 'Tap the next one' }).waitFor();
+			await tap(card(page).getByRole('button', { name: 'Done' }));
+			assert.equal(await card(page).count(), 0);
+		});
+	}
 	await step('computer: other maps get the name', async () => {
 		const { page } = desk;
 		await press(page);

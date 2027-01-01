@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { elsewhere } from './elsewhere';
+import { elsewhere, searchElsewhere } from './elsewhere';
 import { lighter } from './streetStyle';
+import { roadColour, LOOKS } from './streetLook';
+import { ALSO, listsNamed, namesHere, pinsNamed, plain } from './streetSearch';
 import { distanceTo, kindOf, nameOf } from './streetThings';
 
 const noodles = { class: 'restaurant', subclass: 'restaurant', name: 'ก๋วยเตี๋ยวเรือ', 'name:en': 'Boat Noodles', 'name:latin': 'Kuaitiao Ruea' };
@@ -66,4 +68,69 @@ test('far out a name stands there once, and the painted mountains are not fetche
 	const [step, , once, from, close] = (style.layers[0] as unknown as { layout: { 'text-field': unknown[] } }).layout['text-field'];
 	expect([step, from, close]).toEqual(['step', 8, both]);
 	expect(once).toEqual(['coalesce', ['get', 'name:th'], ['get', 'name:en'], ['get', 'name_en'], ['get', 'name:latin'], ['get', 'name']]);
+});
+
+test('a search elsewhere takes the words along, and the place only to a kilometre', () => {
+	expect(searchElsewhere('som tam & co', { latitude: 13.756331, longitude: 100.501765 }).map(({ href }) => href)).toEqual([
+		'https://www.google.com/maps/search/som%20tam%20%26%20co/@13.76,100.50,14z',
+		'https://www.openstreetmap.org/search?query=som%20tam%20%26%20co#map=14/13.76/100.50'
+	]);
+	expect(searchElsewhere('a/b', null)[0].href).toBe('https://www.google.com/maps/search/a%2Fb');
+});
+
+const CENTRE = { lng: 100.5, lat: 13.75 };
+const town = (layers: Record<string, unknown[]>) => ({
+	getStyle: () => ({ sources: { relief: { type: 'raster' }, streets: { type: 'vector' } } }),
+	getCenter: () => ({ wrap: () => CENTRE }),
+	querySourceFeatures: (_source: string, { sourceLayer }: { sourceLayer: string }) => layers[sourceLayer] ?? []
+}) as never;
+const at = (east: number, properties: object) => ({ properties, geometry: { type: 'Point', coordinates: [CENTRE.lng + east, CENTRE.lat] } });
+const words = (kind: string) => (kind === 'cafe' ? ['Café', 'coffee', 'espresso'] : [kind]);
+
+test('the names on the map are found without accents, in both writings, the closest first', () => {
+	const map = town({ poi: [
+		at(0.004, { class: 'cafe', name: 'Café Far' }), at(0.001, { class: 'cafe', name: 'Café Near' }), at(0.002, noodles),
+		// The same shop, in two pieces of the map.
+		at(0.001, { class: 'cafe', name: 'Café Near' })
+	] });
+	const names = (query: string) => namesHere(map, query, 'en', words).map(({ name }) => name);
+	expect(names('cafe')).toEqual(['Café Near', 'Café Far']);
+	expect(names('ก๋วยเตี๋ยว')).toEqual(['Boat Noodles']);
+	expect(names('กวยเตียว')).toEqual(['Boat Noodles']);
+	expect(names('COFFEE')).toEqual(['Café Near', 'Café Far']);
+	// "e" stands in "coffee" too, and would list every shop there is.
+	expect(names('z')).toEqual([]);
+	expect(names(' ')).toEqual([]);
+});
+
+test('a street in many pieces is one street, at the spot of it that is closest', () => {
+	const street = (from: number, to: number) => ({ properties: { class: 'tertiary', name: 'Canal Road' }, geometry: { type: 'LineString', coordinates: [[CENTRE.lng + from, CENTRE.lat], [CENTRE.lng + to, CENTRE.lat]] } });
+	const found = namesHere(town({ transportation_name: [street(0.03, 0.02), street(0.02, 0.001)] }), 'canal', 'en', words);
+	expect(found).toHaveLength(1);
+	expect(found[0].longitude).toBeCloseTo(CENTRE.lng + 0.001);
+	expect(found[0].kind).toBe('street');
+});
+
+test('own spots and lists are found by name, a list also by what is in it', () => {
+	const pins = [['a', 'Joe’s Café'], ['b', 'Café'], ['c', 'Pier']].map(([id, name]) => ({ id, name, latitude: 0, longitude: 0, height: 0 }));
+	expect(pinsNamed('cafe', pins).map(({ id }) => id)).toEqual(['b', 'a']);
+	const lists = [{ id: '1', name: 'Saturday', pins: ['c', 'gone'] }, { id: '2', name: 'Pier trips', pins: [] }];
+	expect(listsNamed('pier', lists, pins).map(({ id }) => id)).toEqual(['2', '1']);
+	expect(plain(' ÉCLAIR ')).toBe('eclair');
+});
+
+test('the other words for a kind stand in every language', () => {
+	for (const language of ['en', 'es', 'th']) {
+		const also = JSON.parse(readFileSync(new URL(`../../../i18n/locales/${language}.json`, import.meta.url), 'utf8')).street_map.also;
+		expect(Object.keys(also).sort()).toEqual([...ALSO].sort());
+	}
+});
+
+test('big roads look different from small ones, in every style', () => {
+	for (const look of Object.values(LOOKS)) {
+		const seen = ['road_motorway', 'bridge_trunk_primary', 'road_minor', 'road_motorway_casing', 'road_major_rail'].map((id) => roadColour(id, look));
+		expect(new Set(seen).size).toBe(5);
+		expect(roadColour('road_secondary_tertiary', look)).toBe(look.major);
+		expect(roadColour('tunnel_motorway_link', look)).toBe(look.highway);
+	}
 });

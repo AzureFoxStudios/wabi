@@ -1,12 +1,13 @@
 /**
- * What the street map keeps for one person on this device: where they left it, where home is, and their
- * pins. None of it is ever sent.
+ * What the street map keeps for one person on this device: where they left it, where home is, their
+ * pins and their lists. None of it is ever sent.
  */
 import { get, writable } from 'svelte/store';
 import { getStoredDbUserId } from '$lib/authSession';
 import { currentUser } from '$lib/presenceIdentity';
 import { getServerUrl } from '$lib/serverUrl';
 import { normalizeWaypoints, type MapWaypoint } from './mapWaypoints';
+import { normalizeLists, type SpotList } from './spotLists';
 
 export interface MapView { latitude: number; longitude: number; zoom: number }
 
@@ -15,12 +16,12 @@ function owner(): string {
 	const account = getStoredDbUserId(getServerUrl());
 	return account ? `user-${account}` : get(currentUser)?.id || 'offline';
 }
-const key = (what: 'view' | 'home' | 'waypoints'): string => `wabi:map-${what}:v1:${encodeURIComponent(getServerUrl())}:${owner()}`;
+const key = (what: 'view' | 'home' | 'waypoints' | 'lists'): string => `wabi:map-${what}:v1:${encodeURIComponent(getServerUrl())}:${owner()}`;
 
-/** Goes up when home or a pin changed, so that every map on the screen shows it. Another window tells through the storage. */
+/** Goes up when home, a pin or a list changed, so that every map on the screen shows it. Another window tells through the storage. */
 export const changed = writable(0);
 export function watchOtherWindows(): () => void {
-	const heard = ({ key: one }: StorageEvent) => { if (one === null || one === key('home') || one === key('waypoints')) changed.update((n) => n + 1); };
+	const heard = ({ key: one }: StorageEvent) => { if (one === null || (['home', 'waypoints', 'lists'] as const).some((what) => one === key(what))) changed.update((n) => n + 1); };
 	window.addEventListener('storage', heard);
 	return () => window.removeEventListener('storage', heard);
 }
@@ -50,6 +51,8 @@ export const home = (): MapView | null => asView(read('home'));
 export const keepHome = (view: MapView | null): boolean => write('home', view);
 export const pins = (): MapWaypoint[] => normalizeWaypoints(read('waypoints'));
 export const keepPins = (list: MapWaypoint[]): boolean => write('waypoints', list);
+export const lists = (): SpotList[] => normalizeLists(read('lists'));
+export const keepLists = (all: SpotList[]): boolean => write('lists', all);
 
 /** The whole world, turned to the side this device's clock says it is on. Nobody is asked for that. Just below 1 it is one piece of 50 KB, from 1 on it is four of 110. */
 export const world = (minutesBehind = new Date().getTimezoneOffset()): MapView =>

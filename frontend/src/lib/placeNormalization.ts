@@ -56,6 +56,12 @@ export function normalizePoiThemePreset(value: unknown): PlacePoiThemePreset {
 	return 'classic';
 }
 
+/** Null where a spot has no look of its own: then it follows its place. */
+function ownThemePreset(value: unknown): PlacePoiThemePreset | null {
+	const preset = normalizePoiThemePreset(value);
+	return preset === value ? preset : null;
+}
+
 export function normalizePoiIconPreset(value: unknown): PlacePoiIconPreset {
 	const iconPreset = value as string;
 	if (
@@ -99,8 +105,7 @@ export function normalizePoiRecord(raw: unknown): PlacePoiRecord | null {
 		layerId: safeString(record.layerId) || null,
 		description: safeString(record.description),
 		renderMode: normalizePoiRenderMode(record.renderMode),
-		// Without a look of its own it follows its place.
-		themePreset: normalizePoiThemePreset(record.themePreset) === record.themePreset ? record.themePreset : null,
+		themePreset: ownThemePreset(record.themePreset),
 		iconPreset: normalizePoiIconPreset(record.iconPreset),
 		iconGlyph: safeString(record.iconGlyph),
 		iconColor: safeString(record.iconColor)

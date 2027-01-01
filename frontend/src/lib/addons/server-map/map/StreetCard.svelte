@@ -7,11 +7,13 @@
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
-	let { title, lines = [], height = $bindable(0), dots, actions, onclose }: {
+	let { title, lines = [], height = $bindable(0), dots, body, actions, onclose }: {
 		title: string;
 		lines?: string[];
 		height?: number;
 		dots?: Snippet;
+		/** Between the words and the buttons, such as the spots of a list. */
+		body?: Snippet;
 		actions?: Snippet;
 		onclose: () => void;
 	} = $props();
@@ -34,6 +36,7 @@
 		{@render dots?.()}
 		<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('street_map.close')} onclick={onclose}><Icon name="x" size={16} /></button>
 	</div>
+	{@render body?.()}
 	{#if actions}<div class="street-card__actions">{@render actions()}</div>{/if}
 </section>
 
