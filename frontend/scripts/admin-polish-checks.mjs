@@ -310,7 +310,12 @@ export async function runAdminPolishChecks(page, scratch) {
         await risk.filter({ visible: true }).waitFor();
         await peers.locator('summary').click();
         await peers.getByRole('switch').click();
-        await peers.locator('form').getByText('add the new sign-in\'s device without asking', { exact: false }).waitFor();
+        const whole = peers.locator('form').getByText('add the new sign-in\'s device without asking', { exact: false });
+        await whole.waitFor();
+        assert.ok(await whole.evaluate(node => node === document.activeElement), 'the warning comes first, not the password');
+        await finishFiniteAnimations(page);
+        const start = await whole.evaluate(node => { const { left, top } = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(left + 8, top + 8)); });
+        assert.ok(start, `the first line of the warning is on the screen at ${size.width}px`);
         await page.screenshot({ path: `${scratch}/admin-peer-confirm-${size.width}.png` });
         await peers.locator('form').getByRole('button', { name: 'Cancel' }).click();
         await peers.locator('form').waitFor({ state: 'detached' });

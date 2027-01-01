@@ -24,7 +24,7 @@
 	let password = $state('');
 	let saving = $state(false);
 	let note = $state<{ text: string; error: boolean } | null>(null);
-	let passwordInput = $state<HTMLInputElement | null>(null);
+	let warning = $state<HTMLElement | null>(null);
 	/** Re-mounts the Switch after a cancel or a save, so it always shows the server's value. */
 	let switchKey = $state(0);
 
@@ -57,7 +57,8 @@
 		note = null;
 		if (on) {
 			confirming = true;
-			queueMicrotask(() => passwordInput?.focus());
+			// Not the password field: on a phone that would scroll the warning away before anybody has read it.
+			queueMicrotask(() => warning?.focus());
 			return;
 		}
 		if (confirming) {
@@ -155,8 +156,8 @@
 		{#if confirming && isOwner}
 			<form class="peer-confirm" onsubmit={confirmOn}>
 				<!-- Folded away above, but never for whoever is about to turn it on. -->
-				<p class="peer-warning" id="staff-peer-actions-warning">{$_('rnp.peer_warning')}</p>
-				<label>{$_('rnp.peer_password')}<input bind:this={passwordInput} type="password" name="staff-peer-actions-password" autocomplete="current-password" aria-describedby="staff-peer-actions-warning" bind:value={password} disabled={saving} required /></label>
+				<p class="peer-warning" id="staff-peer-actions-warning" tabindex="-1" bind:this={warning}>{$_('rnp.peer_warning')}</p>
+				<label>{$_('rnp.peer_password')}<input type="password" name="staff-peer-actions-password" autocomplete="current-password" aria-describedby="staff-peer-actions-warning" bind:value={password} disabled={saving} required /></label>
 				<div class="peer-actions">
 					<button type="button" onclick={cancelConfirm} disabled={saving}>{$_('common.cancel')}</button>
 					<button type="submit" class="peer-primary" disabled={saving || !password}>{$_('rnp.peer_confirm')}</button>
@@ -175,7 +176,7 @@
 	.peer-row { display: grid; gap: 8px; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
 	.peer-row > .w-srow { padding-bottom: 0; border-bottom: 0; }
 	.peer-warning, .peer-note, details p { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
-	.peer-warning { color: var(--w-text); }
+	.peer-warning { color: var(--w-text); outline: none; }
 	details p { margin-top: 8px; }
 	summary { width: fit-content; }
 	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
