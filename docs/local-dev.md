@@ -1,96 +1,60 @@
-# Wabi Local Development Setup
+# Working on Wabi on your own computer
 
-Wabi has two explicitly different local modes. Do not blur them:
+You need Git, Rust through [rustup](https://rustup.rs) (the repository picks its own version), a C compiler, Node.js 22 with npm, and [Bun](https://bun.sh) 1.4.4 or newer. On Debian or Ubuntu the rest comes with `sudo apt install build-essential pkg-config libssl-dev curl unzip`. There is no database to start: WabiDB runs inside the server.
 
-- `dev:mock` is frontend-only visual smoke.
-- `dev:local` is real development: Rust server + SpacetimeDB + frontend.
+Never point a server you are trying things with at the data of a real community. Give it a folder of its own, as below.
 
-Shared server state belongs in SpacetimeDB. Browser-local client caches belong in IndexedDB.
+## The app with a real server
 
-## Prerequisites
-
-- Bun 1.1+
-- Rust and Cargo
-- Git
-- Docker or a working Podman/Compose setup for local SpacetimeDB services
-- The Wabi SpacetimeDB module at `spacetimedb/wabi_state_bridge`
-
-## Install dependencies
+Once, and again when the packages change:
 
 ```bash
-bun install
+cd frontend
+npm ci --no-audit --no-fund
+sh scripts/fetch-openmoji.sh   # emoji pictures; not in Git
+STATIC_BUILD=1 npm run build   # the server takes this in when it is compiled
+cd ..
 ```
 
-## Development modes
+Then in two terminals:
 
-### Frontend-only mock mode
+```bash
+# 1: the server
+cargo run -p wabi-server --bin wabi-server -- --data-dir ~/wabi-dev-data --host 127.0.0.1 --port 3001
+```
+
+```bash
+# 2: the app; changes show up at once
+cd frontend && VITE_SOCKET_URL=http://127.0.0.1:3001 bun run dev -- --host 127.0.0.1
+```
+
+Open `http://127.0.0.1:5173`. The first account you make owns the server. Without `VITE_SOCKET_URL` the app looks for a server on port 3000. An address that isn't this computer also needs `VITE_ALLOW_REMOTE_DEV=true`.
+
+The data folder is outside the repository on purpose: it holds the keys of your test server, and Git would offer to add them. The shortcuts `bun run dev:local`, `dev:backend:local` and `start` in the root `package.json` don't work at the moment (1 January 2027). Use the commands above.
+
+## Only the look
 
 ```bash
 bun run dev:mock
 ```
 
-Use this only for quick layout and visual smoke checks.
+This has no server. Accounts, uploads and permissions in there are made up, so it proves nothing beyond how something looks.
 
-What it does:
-
-- starts Vite on `http://127.0.0.1:5173/`
-- uses an in-browser mock socket
-- uses browser-local fake data
-- does not verify real auth, uploads, profile pictures, permissions, reducers, or STDB state
-
-Mock mode must never be treated as real dev verification.
-
-### Real local dev mode
+## Checks
 
 ```bash
-bun run dev:local
+curl http://127.0.0.1:3001/readyz     # the server is ready
+cd frontend && bun run check          # types
+cd frontend && bun test --isolate src/lib
+cargo test --workspace                # needs frontend/build from above
 ```
 
-What it expects:
-
-- SpacetimeDB on `http://127.0.0.1:3030`
-- STDB proxy on `http://127.0.0.1:3100`
-- Rust `wabi-server` on `http://127.0.0.1:3001`
-- Vite frontend on `http://127.0.0.1:5173`
-
-`dev:local` refuses to silently fall back to mock or legacy persistence. If `spacetimedb/wabi_state_bridge` is missing, or Docker/Compose is unavailable, it exits with a specific error.
-
-## Verification
-
-For mock mode:
-
-1. Open `http://127.0.0.1:5173/`.
-2. Confirm the UI shell renders.
-3. Treat all backend-dependent behavior as unverified.
-
-For real local mode:
-
-1. Open `http://127.0.0.1:5173/`.
-2. Confirm backend health:
-   ```bash
-   curl http://127.0.0.1:3001/health
-   ```
-3. Register or guest-login through the real Rust backend.
-4. Verify profile pictures, permissions, uploads, messages, and settings through the real stack.
+More: [run the checks](testing/RUN_THE_CHECKS.md). A change people can notice needs a change note: [changes/README.md](../changes/README.md).
 
 ## Ports
 
-- Frontend dev server: `5173`
-- Rust backend: `3001`
-- SpacetimeDB direct HTTP: `3030`
-- STDB proxy: `3100`
-- Optional Chromium remote debugging for smoke tests: `9223`-`9229`
-
-## Troubleshooting
-
-- Missing `spacetimedb/wabi_state_bridge`: restore/add the STDB module before using real dev mode.
-- Docker permission denied: fix Docker socket access, configure Podman Compose, or start STDB/Rust services separately and point the frontend at them.
-- Need pure visual smoke: use `bun run dev:mock`, but do not treat that as backend verification.
-
-## Useful checks
-
-```bash
-cd frontend && bun run check
-cd frontend && bun run build:only
-cargo check -p wabi-server
-```
+| Port | What |
+| --- | --- |
+| 5173 | the app while you work on it (Vite) |
+| 3001 | the server |
+| 3000 | the server inside its container, or started by hand as in [Install](deployment/INSTALL.md) |

@@ -30,6 +30,12 @@ describe('the menu of a thing', () => {
 		expect(buildThingMenu({}, world())).toEqual([]);
 	});
 
+	test('a cell stands in a row and a column, and either can go: both at the end', () => {
+		const rows = buildThingMenu({ remove: [{ run, asks: 'undo', label: 'Delete row' }, { run, asks: 'undo', label: 'Delete column' }], own: [{ id: 'cut', label: 'Cut' }] }, world());
+		expect(arrangeOf(rows)).toBe('cut | remove remove-1');
+		expect(rows.slice(2).every((row) => row.danger)).toBe(true);
+	});
+
 	test('what only a setting blocks is grey, says why, and does nothing', () => {
 		const [row] = buildThingMenu({ download: { run, off: 'Turned off by the owner' } }, world());
 		expect(row).toMatchObject({ disabled: true, hint: 'Turned off by the owner' });

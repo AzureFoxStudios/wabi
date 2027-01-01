@@ -8,7 +8,10 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
 	import { listLocal, onCommitted, type LocalRow } from './session';
-	import { request, openWorkspace, type Scope, type ArtifactKind, type Meta } from './bridge';
+	import { request, openWorkspace, workspaceLink, type Scope, type ArtifactKind, type Meta } from './bridge';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { openHere, ownFileTab } from '$lib/context-menu/thingLinks';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Skeleton from '$lib/components/ui/Skeleton.svelte';
@@ -90,6 +93,9 @@
 		const sameDay = date.toDateString() === today.toDateString();
 		return say('edited_at', { time: new Intl.DateTimeFormat($dateLocale, sameDay ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' }).format(date) });
 	};
+	/** What is only on this device has an address for a new tab and none to give away. */
+	const localThing = ({ id, title }: LocalRow): Thing => ({ kind: 'office_file', title, actions: () => ({ open: () => onopen(id), newTab: ownFileTab(id, kind) }) });
+	const sharedThing = ({ id, title }: Meta): Thing => ({ kind: 'office_file', title, actions: () => ({ open: () => onopen(id), href: workspaceLink(scope.server, id, kind) }) });
 	const roleWord = (role: Meta['role']) => $_(role === 'owner' ? 'server_policy.role_owner' : `office.share.${role}`);
 	onMount(() => {
 		void refreshLocal().then(refreshShared);
@@ -129,13 +135,17 @@
 			{:else if local.length}
 				<div class="workspace-library__cards">
 					{#each local as item (item.id)}
-						<button type="button" class="workspace-card" onclick={() => onopen(item.id)}>
-							<span class="workspace-card__title">{item.title}</span>
-							<span class="workspace-card__meta">
-								<span>{edited(item.updatedAt)}</span>
-								{#if item.waiting}<span class="w-tag workspace-card__waiting">{say(item.waiting)}</span>{/if}
-							</span>
-						</button>
+						{@const menu = localThing(item)}
+						<div class="workspace-library__card" use:thing={menu}>
+							<button type="button" class="workspace-card" data-thing-link onclick={() => onopen(item.id)}>
+								<span class="workspace-card__title">{item.title}</span>
+								<span class="workspace-card__meta">
+									<span>{edited(item.updatedAt)}</span>
+									{#if item.waiting}<span class="w-tag workspace-card__waiting">{say(item.waiting)}</span>{/if}
+								</span>
+							</button>
+							<ThingDots thing={menu} over />
+						</div>
 					{/each}
 				</div>
 			{:else}
@@ -160,13 +170,17 @@
 			{:else if shared.length}
 				<div class="workspace-library__cards">
 					{#each shared as item (item.id)}
-						<button type="button" class="workspace-card" onclick={() => onopen(item.id)}>
-							<span class="workspace-card__title">{item.title}</span>
-							<span class="workspace-card__meta">
-								<span class="w-seal workspace-card__seal"><Icon name="lockOpen" />{$_('privacy.state.server_readable')}</span>
-								<span>{roleWord(item.role)} · {say(item.mode)}</span>
-							</span>
-						</button>
+						{@const menu = sharedThing(item)}
+						<div class="workspace-library__card" use:thing={menu}>
+							<a class="workspace-card" data-thing-link href={workspaceLink(scope.server, item.id, kind)} onclick={(event) => openHere(event, () => onopen(item.id))}>
+								<span class="workspace-card__title">{item.title}</span>
+								<span class="workspace-card__meta">
+									<span class="w-seal workspace-card__seal"><Icon name="lockOpen" />{$_('privacy.state.server_readable')}</span>
+									<span>{roleWord(item.role)} · {say(item.mode)}</span>
+								</span>
+							</a>
+							<ThingDots thing={menu} over />
+						</div>
 					{/each}
 				</div>
 			{:else}

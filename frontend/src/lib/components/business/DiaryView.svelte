@@ -13,7 +13,7 @@
 	 *
 	 * Svelte 4 (`export let`) — matches the business tree.
 	 */
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
@@ -36,6 +36,8 @@
 	import { pictureThing } from '$lib/context-menu/pictureThing';
 	import { openedThing } from '$lib/context-menu/openThing';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { ownTab } from '$lib/context-menu/thingLinks';
+	import { plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
 	import { DAY_MS, sameDay, startOfDay } from '$lib/business/plannerCalendar';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import SignatureRow from './SignatureRow.svelte';
@@ -307,6 +309,7 @@
 		title: kickerDate.format(new Date(entry.date)),
 		actions: () => ({
 			open: () => selectEntry(entry),
+			newTab: ownTab('journal', entry.id),
 			copyText: entry.content.trim() || null,
 			edit: isReadOnly ? undefined : () => selectEntry(entry, true),
 			remove: isReadOnly ? undefined : { label: $_('diary.delete_entry'), asks: 'itself', run: async () => {
@@ -344,6 +347,13 @@
 		loadEntry();
 		if (edit) void startEditing();
 	}
+
+	onMount(() => plannerOpenRequest.subscribe((request) => {
+		const asked = request && takePlannerOpenRequest('journal');
+		const entry = asked && $diaryEntries.find((item) => item.id === asked.id);
+		// What is being written stays where it is.
+		if (entry && !isEditing) selectEntry(entry);
+	}));
 
 	function writeToday() {
 		goToToday();

@@ -32,6 +32,8 @@ try {
         export const owner={scopeId:'acceptance:'+account.id,isCurrent:()=>true};
         export const notebookOwner=writable({owner});export const captureNotebookOwner=async()=>owner;
         export const getServerUrl=()=>location.origin;export const activeServerUrl=writable(location.origin);export const resolveServerUrl=()=>({url:location.origin,source:'acceptance'});
+        // The menus of files and sheets open tabs and links.
+        export const serverOfNewTab=getServerUrl,getConfiguredServerUrl=()=>null,setConfiguredServerUrl=()=>{},getConfiguredServerRememberPreference=()=>false;
         export const getAuthToken=()=>account.token;export const getStoredDbUserId=()=>account.id;
         export const getGuestSessionId=()=>null;export const onAuthSessionCleared=()=>()=>{};
         // The add-on loader renews a stale token through $lib/api/authRefresh before it reads an
