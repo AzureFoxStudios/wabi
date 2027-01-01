@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { connect, liveTracks, lose, pass, reconnect, settle, type FixtureSocket } from '../../test/callCoreFixture';
+import { connect, FixturePeer, liveTracks, lose, pass, reconnect, settle, type FixtureSocket } from '../../test/callCoreFixture';
 import * as serverUrl from './serverUrl';
 import * as toast from './toast';
 
 const calling = await import('./calling_impl_core');
 const { disconnectWabidbCall } = await import('./callingWabidb');
-const { rejectScreenShare } = await import('./callingScreenShare');
+const { brokenShare, forgetBrokenShare, rejectScreenShare } = await import('./callingScreenShare');
 const { setLivekitChannelid, setLivekitRoom } = await import('./callingLivekit');
 const { sfuMediaActive } = await import('./callingStateStores');
 const { groupMembership } = await import('./groupAccess');
@@ -215,17 +215,18 @@ describe('after the picker: a screen that is not shared says why', () => {
 	});
 
 	for (const [where, begin] of Object.entries({ 'a voice room': inRoom, 'a group call': inGroupCall, 'a private call': inPrivateCall })) {
-		const broke = [expect.stringContaining('The connection broke')];
+		// The call window says it for as long as it is so, not a message that passes by.
+		const told = () => [get(brokenShare), words()], broke: ReturnType<typeof told> = ['broken', []];
 
 		test(`a line that breaks in ${where}: while a screen is picked, while the server is asked, and while the others see it`, async () => {
 			let picked!: (screen: MediaStream) => void;
 			pick(() => new Promise(resolve => { picked = resolve; }));
 			let socket = await begin(), sharing = press(socket);
 			lose(socket);
-			expect(words()).toEqual([]);
+			expect(told()).toEqual([null, []]);
 			picked(await own.screen.call(navigator.mediaDevices));
 			await sharing;
-			expect([words(), liveTracks('video')]).toEqual([broke, 0]);
+			expect([told(), liveTracks('video')]).toEqual([broke, 0]);
 			calling.cleanupAllConnections();
 
 			pick(own.screen);
@@ -235,26 +236,26 @@ describe('after the picker: a screen that is not shared says why', () => {
 			await settle();
 			lose(socket);
 			await sharing;
-			expect([words(), liveTracks('video')]).toEqual([broke, 0]);
+			expect([told(), liveTracks('video')]).toEqual([broke, 0]);
 			calling.cleanupAllConnections();
 
 			socket = await begin();
 			await press(socket);
-			expect([get(calling.isSharing), words()]).toEqual([true, []]);
+			expect([get(calling.isSharing), told()]).toEqual([true, [null, []]]);
 			lose(socket);
 			await settle();
-			expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([false, broke, 0]);
+			expect([get(calling.isSharing), told(), liveTracks('video')]).toEqual([false, broke, 0]);
 		});
 
-		test(`the app lets go of a silent connection in ${where}: the shared screen ends and says so, once`, async () => {
+		test(`the app lets go of a silent connection in ${where}: the shared screen ends, and the call window says so`, async () => {
 			const socket = await begin();
 			await press(socket);
 			replace(socket);
 			await settle();
-			expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([false, broke, 0]);
+			expect([get(calling.isSharing), told(), liveTracks('video')]).toEqual([false, broke, 0]);
 			calling.stopScreenShare(socket as never);
 			await settle();
-			expect(words()).toEqual(broke);
+			expect(told()).toEqual(broke);
 		});
 
 		test(`signing out while a screen is shared in ${where} is no broken line`, async () => {
@@ -264,7 +265,7 @@ describe('after the picker: a screen that is not shared says why', () => {
 			replace(socket);
 			calling.cleanupAllConnections();
 			await settle();
-			expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([false, [], 0]);
+			expect([get(calling.isSharing), told(), liveTracks('video')]).toEqual([false, [null, []], 0]);
 		});
 
 		test(`closing the picker in ${where} is an answer, also when the line broke meanwhile`, async () => {
@@ -274,7 +275,7 @@ describe('after the picker: a screen that is not shared says why', () => {
 			lose(socket);
 			close();
 			await sharing;
-			expect(words()).toEqual([]);
+			expect(told()).toEqual([null, []]);
 		});
 	}
 
@@ -287,7 +288,7 @@ describe('after the picker: a screen that is not shared says why', () => {
 			end(socket as never);
 			replace(socket);
 			await settle();
-			expect([get(calling.isSharing), words()]).toEqual([false, []]);
+			expect([get(calling.isSharing), get(brokenShare), words()]).toEqual([false, null, []]);
 			calling.cleanupAllConnections();
 		}
 	});
@@ -302,7 +303,7 @@ describe('after the picker: a screen that is not shared says why', () => {
 		};
 		lose(await shown());
 		await settle();
-		expect([get(calling.isSharing), words()]).toEqual([false, [expect.stringContaining('The connection broke')]]);
+		expect([get(calling.isSharing), get(brokenShare), words()]).toEqual([false, 'broken', []]);
 		calling.cleanupAllConnections();
 
 		const socket = await shown();
@@ -322,7 +323,105 @@ describe('after the picker: a screen that is not shared says why', () => {
 		expect(get(calling.isSharing)).toBe(true);
 		picked(await own.screen.call(navigator.mediaDevices));
 		expect(await old).toBeNull();
-		expect([get(calling.isSharing), words(), liveTracks('video')]).toEqual([true, [], 1]);
+		expect([get(calling.isSharing), get(brokenShare), words(), liveTracks('video')]).toEqual([true, null, [], 1]);
+	});
+
+	/** The app has a new connection, and the server takes the person back into the call. */
+	async function comesBack(): Promise<FixtureSocket> {
+		const socket = await reconnect();
+		const asked = socket.all('call-initiate').at(-1);
+		if (!asked) return socket;
+		expect(get(brokenShare)).toBe('broken'); // the server has not let them back in
+		socket.receive('group-call-started', { ...asked, established: true });
+		await settle();
+		return socket;
+	}
+	/** This one goes straight to the other person, and stays up while the server is away. */
+	async function straight(): Promise<FixtureSocket> {
+		const socket = await inPrivateCall();
+		await calling.handleCallOffer(socket as never, 'user-2', 'Ann', { type: 'offer', sdp: '' });
+		await settle();
+		FixturePeer.all.at(-1)!.becomes('connected');
+		return socket;
+	}
+	for (const [where, begin] of Object.entries({ 'a voice room': inRoom, 'a group call': inGroupCall, 'a private call': straight })) {
+		test(`after a broken line the screen is offered again in ${where}, once the call is back`, async () => {
+			const first = await begin();
+			await press(first);
+			expect(get(brokenShare)).toBeNull();
+			lose(first);
+			await settle();
+			expect(get(brokenShare)).toBe('broken'); // nobody could see it yet
+			const socket = await comesBack();
+			expect(get(brokenShare)).toBe('again');
+			await press(socket);
+			expect([get(calling.isSharing), get(brokenShare), words()]).toEqual([true, null, []]);
+			// Their own Stop is no broken line.
+			calling.stopScreenShare(socket as never);
+			expect(get(brokenShare)).toBeNull();
+		});
+	}
+
+	test('the offer is gone with a no, with a sign-out, and with the call', async () => {
+		const offered = async () => {
+			const socket = await inRoom();
+			await press(socket);
+			lose(socket);
+			const next = await comesBack();
+			expect(get(brokenShare)).toBe('again');
+			return next;
+		};
+		await offered();
+		forgetBrokenShare();
+		expect(get(brokenShare)).toBeNull();
+		calling.cleanupAllConnections();
+
+		await offered();
+		calling.cleanupAllConnections();
+		expect(get(brokenShare)).toBeNull();
+
+		await calling.leaveVoiceChannel(await offered() as never, 'room');
+		await inRoom();
+		expect(get(brokenShare)).toBeNull();
+	});
+
+	test('somebody who leaves in the moment the line breaks is offered nothing when they come back to that room', async () => {
+		const first = await inRoom();
+		await press(first);
+		lose(first);
+		await calling.leaveVoiceChannel(first as never, 'room');
+		await calling.joinVoiceChannel(await reconnect() as never, 'room');
+		expect(get(brokenShare)).toBeNull();
+	});
+
+	test('a screen that goes on a good line is no broken one: staff mute this person, or they are out of the call', async () => {
+		for (const [begin, end] of [
+			[inRoom, async (socket: FixtureSocket) => calling.handleVoiceRestrictions(socket as never, { channelId: 'room', ...muted })],
+			[inRoom, (socket: FixtureSocket) => calling.leaveVoiceChannel(socket as never, 'room')],
+			[inGroupCall, async () => calling.revokeGroupCall('group')]
+		] as const) {
+			const socket = await begin(), shown = new Set<unknown>();
+			await press(socket);
+			const stop = brokenShare.subscribe(now => shown.add(now));
+			await end(socket);
+			await settle();
+			stop();
+			clearVoiceAdmissions();
+			expect([get(calling.isSharing), [...shown]]).toEqual([false, [null]]);
+			calling.cleanupAllConnections();
+		}
+	});
+
+	test('a screen that was shown in a room is not offered to the private call on top of it', async () => {
+		const first = await inRoom();
+		await press(first);
+		await inPrivateCall(first);
+		lose(first);
+		const socket = await comesBack();
+		expect(get(brokenShare)).toBe('broken');
+		calling.endCall(socket as never);
+		await settle();
+		expect(get(brokenShare)).toBe('again');
 	});
 
 	test('a screen that is taken back in the bar of the browser while the server is asked is not shared', async () => {

@@ -171,6 +171,38 @@ try {
 			for (const one of [ann, bob]) await until(`${one.name} has closed every connection`, () => one.page.evaluate(() => window.__peers.every((pc) => pc.connectionState === 'closed')));
 		}
 	});
+	await step('a video call shows its pictures on both sides by itself, and stays folded for whoever folds it', async () => {
+		const pictureOf = (other, why) => (one) => until(`${one.name} sees ${other.name} without opening the call, ${why}`, async () => {
+			const { people } = await one.screen({ open: false });
+			return people.some((shown) => shown.name === other.name && shown.moves) || people;
+		});
+		await lab.connect(ann, bob, true);
+		await pictureOf(bob, 'who called')(ann); await pictureOf(ann, 'who answered')(bob);
+		await ann.page.getByRole('button', { name: 'Minimize call' }).click();
+		await bob.camera(); await bob.camera();
+		await ann.sees(bob, { camera: 'moving' }, 'after his camera was off and on');
+		assert.deepEqual((await ann.screen({ open: false })).people, [], 'ann folded the call, and it came up again');
+		await ann.hangUp(); await lab.ended(ann, bob);
+		await lab.connect(ann, bob); await ann.camera();
+		await bob.sees(ann, { camera: 'moving' }, 'in a call that began without pictures');
+		for (const one of [ann, bob]) assert.deepEqual((await one.screen({ open: false })).people, [], `a call without pictures came up over what ${one.name} was reading`);
+		await ann.hangUp(); await lab.ended(ann, bob);
+	});
+	await step('the connection breaks while a screen is shared: one press shows it again', async () => {
+		const again = ann.page.getByRole('button', { name: 'Share again' });
+		// Another tab keeps ann present, as her old connection does until the server notices.
+		const tab = await secondTab(ann);
+		await lab.connect(ann, bob);
+		await ann.call('startScreenShare');
+		await bob.sees(ann, { screen: true, sound: true }, 'at first');
+		assert.equal(await again.count(), 0, 'offered while the screen is shown');
+		await reconnects(ann);
+		await bob.sees(ann, { screen: false, sound: true }, 'after the connection broke');
+		await again.click();
+		await bob.sees(ann, { screen: true, sound: true }, 'after "Share again"');
+		await again.waitFor({ state: 'detached' });
+		await ann.hangUp(); await lab.ended(ann, bob); await tab.context.close();
+	});
 	await step('the server restarts while it rings: the ringing stops', async () => {
 		await ann.ring(bob); await ringing(bob, ann);
 		await lab.server.restart();

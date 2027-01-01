@@ -554,6 +554,8 @@ type GroupCallRun = {
 	suspended: boolean; membershipRevision: string; name: string; localName: string;
 	/** Answers a ring, rather than starting the call. */
 	answers?: boolean;
+	/** Started or answered as a video call. */
+	pictures: boolean;
 	/** How often each person has left this call. */
 	departures: Map<string, number>;
 	/** When each person left it last. */
@@ -1493,12 +1495,13 @@ function teardownCallSessionOnly(): void {
 	incomingCall.set(null);
 	groupCallRingingTargets.set([]);
 	// Auto-dissolve applies to the call that ended; a surviving voice-channel
-	// session inherits focus from the manager, so re-spawn the panel for it —
-	// unless the user explicitly dismissed the shell during this call.
+	// session inherits focus from the manager, so the panel comes back for it if
+	// it was open there before — unless the user explicitly dismissed the shell
+	// during this call.
 	const survivingChannelSession = activeVoiceChannelId
 		? callSessionManager.get(activeVoiceChannelId)
 		: null;
-	const reopenForSurvivor = !callPanelDismissedByUser && Boolean(survivingChannelSession);
+	const reopenForSurvivor = roomPanelWasOpen && !callPanelDismissedByUser && Boolean(survivingChannelSession);
 	channelCallPanelOpen.set(false);
 
 	if (peerConnections.size === 0) {
@@ -2662,7 +2665,7 @@ async function enterEstablishedGroupCall(
 	if (!alreadyInSameGroupCall) {
 		isInCall.set(true);
 		callMode.set('group');
-		autoOpenChannelCallPanel();
+		autoOpenChannelCallPanel(options.run.pictures);
 		// Keep an active primary voice channel as a listen-only backdrop
 		// (TeamSpeak style) instead of tearing it down.
 		if (!activeVoiceChannelId) {
@@ -2778,7 +2781,7 @@ function beginGroupCall(
 		channelId, socket, socketId: socket.id, access, controller: new AbortController(),
 		ready, prepared, rejectReady, established: false, cameraTracks: new Set(), departures: new Map(), leftAt: new Map(),
 		operation: null as unknown as Promise<MediaStream>,
-		suspended: false, answers: callerId !== undefined, membershipRevision: groupMembership.revision(channelId) ?? '0',
+		suspended: false, answers: callerId !== undefined, pictures: isVideoCall, membershipRevision: groupMembership.revision(channelId) ?? '0',
 		name: channelName, localName: options.localDisplayName?.trim() || `${brandName} User`,
 		disconnected: () => suspendGroupCall(socket)
 	};
@@ -2883,7 +2886,7 @@ export function beginEstablishedDirectCall(): boolean {
 	const stream = get(localStream);
 	isInCall.set(true);
 	callMode.set('direct');
-	autoOpenChannelCallPanel();
+	autoOpenChannelCallPanel(pending.isVideoCall);
 	// Keep an active primary voice channel as a listen-only backdrop
 	// (TeamSpeak style) instead of tearing it down.
 	if (!activeVoiceChannelId) {
@@ -2958,7 +2961,7 @@ export async function answerCall(
 			const activeTransport = plan ? plan.primary : await resolveActiveTransport();
 			isInCall.set(true);
 			callMode.set('direct');
-			autoOpenChannelCallPanel();
+			autoOpenChannelCallPanel(isVideoCall);
 			// Keep an active primary voice channel as a listen-only backdrop
 			// (TeamSpeak style) instead of tearing it down.
 			if (!activeVoiceChannelId) {
@@ -4118,20 +4121,28 @@ export function presentRemoteScreenShare(sharerStableId: string, username?: stri
 // join resets the dismissal. Teardown paths keep using plain set(false) —
 // only user intent goes through dismissChannelCallPanel.
 let callPanelDismissedByUser = false;
+/** Whether the panel showed the voice room when a private or group call came on top of it. */
+let roomPanelWasOpen = false;
 
 export function dismissChannelCallPanel(): void {
 	callPanelDismissedByUser = true;
 	channelCallPanelOpen.set(false);
 }
 
-function autoOpenChannelCallPanel(): void {
+/** `withPictures`: a private or group call that began as a video call. Its pictures show as soon as somebody has answered (2027-01-01). */
+function autoOpenChannelCallPanel(withPictures = false): void {
 	// 2026-08-27: channel joins must NOT force a call surface over the chat
 	// (Discord model — the roster lands in the sidebar, the Calls panel peeks).
 	// channelCallPanelOpen drove the old translucent CallModal spawn; the
 	// explicit panel toggle (openChannelCallPanel from the sidebar/panel
 	// buttons) still sets it.
+	roomPanelWasOpen = get(channelCallPanelOpen);
 	callPanelDismissedByUser = false;
-	summonCallsStubOnJoin();
+	if (withPictures) {
+		channelCallPanelSessionId.set(null); // this call, not a room that was looked at before
+		channelCallPanelOpen.set(true);
+	}
+	summonCallsStubOnJoin(!withPictures);
 }
 
 /**
@@ -4139,12 +4150,13 @@ function autoOpenChannelCallPanel(): void {
  * the stub is ADDED to the edge strip if missing (persistent, discoverable)
  * and the panel PEEKS when nothing is pinned — visible confirmation without
  * stealing chat width. A pinned panel is left alone (user intent wins).
+ * No peek for a call that shows itself: it would cover the pictures and Leave.
  */
-function summonCallsStubOnJoin(): void {
+function summonCallsStubOnJoin(peek: boolean): void {
 	try {
 		addStub('calls');
 		// On a phone a panel is a sheet over everything, and the voice strip already says it.
-		if (get(rightPanelMode) === 'none' && !get(isMobile)) {
+		if (peek && get(rightPanelMode) === 'none' && !get(isMobile)) {
 			peekPanel('calls');
 		}
 	} catch {

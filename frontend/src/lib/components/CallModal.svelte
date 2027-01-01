@@ -96,6 +96,7 @@
 	import { showCallNotification, playCallRingtone, stopCallRingtone } from '$lib/notifications';
 	import { queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { boardOfCall } from '$lib/callBoard';
+	import { brokenShare, forgetBrokenShare } from '$lib/callingScreenShare';
 	import {
 		PRESENTER_OVERLAY_COLORS,
 		PRESENTER_OVERLAY_WIDTHS,
@@ -1092,6 +1093,21 @@
 				type="button"
 				class="w-ibtn w-ibtn--sm"
 				on:click={() => callOfflineNotice.set(null)}
+				title={$_('call_modal.dismiss')}
+				aria-label={$_('call_modal.dismiss_notice')}
+			><Icon name="x" size={16} /></button>
+		</div>
+	</div>
+{:else if $brokenShare}
+	<div class="call-offline-banner w-notice w-notice--warn" transition:fade={{ duration: 160 }} role="alert">
+		<Icon name="screen" size={16} />
+		<p class="w-notice__title">{$_('calls.share_broke')}</p>
+		<div class="w-notice__actions">
+			{#if $brokenShare === 'again'}<button type="button" class="w-btn w-btn--sm" on:click={handleToggleScreenShare}>{$_('calls.share_again')}</button>{/if}
+			<button
+				type="button"
+				class="w-ibtn w-ibtn--sm"
+				on:click={forgetBrokenShare}
 				title={$_('call_modal.dismiss')}
 				aria-label={$_('call_modal.dismiss_notice')}
 			><Icon name="x" size={16} /></button>

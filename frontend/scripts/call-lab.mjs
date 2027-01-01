@@ -353,9 +353,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 			/** What comes out of this person's speakers for `ms`, when the other one was opened with `tones`: see hearTones. */
 			listens: (ms) => page.evaluate(hearTones, { ...TONES, ms }),
 			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
-			 *  a picture of them moves and whether they are marked as speaking or muted. */
-			screen: () => page.evaluate(async () => {
-				(await import('/src/lib/calling.ts')).openChannelCallPanel();
+			 *  a picture of them moves and whether they are marked as speaking or muted. `open: false`: as it is, nobody opens it. */
+			screen: ({ open = true } = {}) => page.evaluate(async (open) => {
+				if (open) (await import('/src/lib/calling.ts')).openChannelCallPanel();
 				await new Promise((resolve) => setTimeout(resolve, 100));
 				const text = (within, what) => within.querySelector(what)?.textContent.trim().replace(/\s+/g, ' ') ?? null;
 				const all = [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person, .cstage-chip, .cstage-tile)')];
@@ -366,7 +366,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 					...(one.querySelector('video') ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
 					...(one.querySelector('[aria-label="Muted"], .cstage-mark--muted') ? { muted: true } : {}),
 					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };
-			}),
+			}, open),
 			/** How often the mark of who speaks comes or goes on somebody's tile in a call, within four seconds. */
 			markChanges: (other) => page.evaluate((name) => new Promise((resolve, reject) => {
 				const shown = () => [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person)')].find((one) => one.querySelector('.name > span, .cstage-person__name')?.textContent.trim() === name);

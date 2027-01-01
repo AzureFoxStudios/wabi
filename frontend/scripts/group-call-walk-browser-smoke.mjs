@@ -116,7 +116,8 @@ try {
 		await cat.camera(); await ann.seesInGroup(cat, 'camera', true, 'after cat switched a camera on');
 		await cat.camera(); await ann.seesInGroup(cat, 'camera', false, 'after cat switched the camera off');
 		await cat.camera(); await ann.seesInGroup(cat, 'camera', true, 'after cat switched it on again');
-		await ann.press('openChannelCallPanel');
+		// It came up by itself, but not for somebody who answered with sound only.
+		assert.deepEqual((await cat.screen({ open: false })).people, [], 'the screen of cat, who answered without a camera');
 		await shows(ann, { [bob.name]: 'picture', [cat.name]: 'picture' }, 'before');
 		const server = (trouble) => ann.page.evaluate(async ({ channelId, others, trouble }) => {
 			const { tellTrouble } = await import('/src/lib/pictureTrouble.ts');
@@ -159,7 +160,6 @@ try {
 		for (const one of [bob, cat, dan]) await ringing(one, ann);
 		await decline(bob); await decline(dan);
 		await cat.answer(); await inCall(cat, 'after answering with a camera');
-		for (const one of [ann, cat]) await one.press('openChannelCallPanel');
 		const words = (one) => one.page.locator('.call-head').evaluate((head) => head.querySelector('.call-head__status')?.textContent ?? 'none');
 		const both = async (why) => {
 			await shows(ann, { [cat.name]: 'picture' }, why); await shows(cat, { [ann.name]: 'picture' }, why);
@@ -193,6 +193,16 @@ try {
 		for (const one of [bob, cat]) await one.seesInGroup(ann, 'screen', true, 'while ann shares the screen');
 		await ann.call('stopScreenShare');
 		for (const one of [bob, cat]) await one.seesInGroup(ann, 'screen', false, 'after ann stopped sharing');
+	}, { fresh: false });
+	await step('the connection of somebody who shares the screen breaks: one press shows it again', async () => {
+		const again = ann.page.getByRole('button', { name: 'Share again' });
+		const seen = (shown, why) => Promise.all([bob, cat].map((one) => one.seesInGroup(ann, 'screen', shown, why)));
+		await ann.call('startScreenShare'); await seen(true, 'before the connection breaks');
+		await reconnects(ann); await seen(false, 'after it broke');
+		await again.click(); await seen(true, 'after "Share again"');
+		await again.waitFor({ state: 'detached' });
+		await ann.call('stopScreenShare'); await seen(false, 'after ann stopped sharing again');
+		for (const one of team) await hears(one, team.filter((other) => other !== one), 'after the break');
 	}, { fresh: false });
 	await step('mute in the group', async () => {
 		await bob.press('toggleMute');

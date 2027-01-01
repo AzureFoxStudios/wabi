@@ -3,7 +3,7 @@
  * Import this before the call modules. Nothing leaves the process.
  */
 import { jest, mock } from 'bun:test';
-import { readable } from 'svelte/store';
+import { readable, writable } from 'svelte/store';
 
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false, version: '' }));
 mock.module('../src/lib/callSounds', () => ({ playCallActionSound: () => {} }));
@@ -212,7 +212,8 @@ Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
 } });
 
 let socketNow: FixtureSocket | null = null;
-mock.module('../src/lib/socketConnection', () => ({ getSocket: () => socketNow, connected: readable(true), socket: readable(null) }));
+const online = writable(true);
+mock.module('../src/lib/socketConnection', () => ({ getSocket: () => socketNow, connected: online, socket: readable(null) }));
 // Vite builds the list of addons; there is none here.
 mock.module('../src/lib/addonInventory', () => ({ hasAddonCapability: () => false }));
 
@@ -230,10 +231,11 @@ init({ fallbackLocale: 'en', initialLocale: 'en' });
 const { callSocketDisconnected, callSocketInitialized } = await import('../src/lib/callSocketLifecycle');
 let connections = 0;
 /** The app's connection from now on. */
-export function connect(uri = SERVER): FixtureSocket { socketNow = new FixtureSocket(`socket-${++connections}`, uri); return socketNow; }
+export function connect(uri = SERVER): FixtureSocket { socketNow = new FixtureSocket(`socket-${++connections}`, uri); online.set(true); return socketNow; }
 /** The connection is gone: the app hears of it before it lets go of the socket. */
 export function lose(socket: FixtureSocket): void {
 	socket.connected = false;
+	online.set(false);
 	callSocketDisconnected(socket as never);
 	socket.receive('disconnect', 'transport close');
 }
