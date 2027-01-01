@@ -323,6 +323,7 @@ async fn send_message(
             let msgs = session.entry(req.channel_id.clone()).or_default();
             if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
             msgs.push(view.clone());
+            state.latest_bytes.added(&mut session, &req.channel_id, crate::event_budget::Weight::bytes(&view));
         }
         drop(retention_guard);
 

@@ -7,23 +7,27 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 const host = read('./WorkspaceHost.svelte');
 const shell = read('./ArtifactShell.svelte');
 const header = read('./OfficeEditorHeader.svelte');
+const words = JSON.parse(read('../i18n/locales/en.json')).office;
 
 describe('office host', () => {
-	test('the add-on gate says OPTIONAL ADD-ON · PREVIEW and keeps the consent facts verbatim', () => {
-		expect(host).toContain('This addon is off on this device. Enabling it does not share files or enable the other office addon. Its editor loads only while you open the workspace.');
+	test('the card before Sheets or Present is turned on says what that does and doesn’t do', () => {
+		expect(host).toContain("$_('office.gate.off')");
+		expect(words.gate.off).toBe('It’s off on this device. Turning it on shares nothing, and turns on nothing else. It loads only while you have it open.');
 	});
 });
 
 describe('editor header in row A', () => {
 	test('the header carries the crumb, PREVIEW, the title field and the truthful locality', () => {
-		expect(header).toContain('Private · this device');
-		expect(header).toContain('Server-readable');
+		for (const key of ['office.frame.private_here', 'privacy.state.server_readable', 'office.frame.server_reads']) expect(header).toContain(`$_('${key}')`);
+		expect(words.frame.private_here).toBe('Private · this device');
+		expect(words.frame.server_reads).toBe('Whoever runs this server can read this file.');
 	});
 });
 
 describe('share and discuss dialogs', () => {
 	test('share is a kit dialog with a people picker, a role per person and no raw account ids', () => {
-		expect(shell).toContain('The server operator can read this document. No public link is created.');
+		expect(shell).toContain("$_('office.share.truth'");
+		expect(words.share.truth).toBe('Goes to {host}. Whoever runs that server can read it. There is no public link.');
 	});
 });
 

@@ -60,6 +60,9 @@ export async function optimizeSender(
 		for (const encoding of params.encodings) {
 			if (kind === 'audio') {
 				encoding.maxBitrate = runtimeConfig.audioMaxBitrate;
+				// Without this a voice takes the same on every line, and on one bar of signal it comes seconds late. With it the
+				// browser sends less and in longer pieces while the line is weak. Firefox and Safari do not know it.
+				(encoding as { adaptivePtime?: boolean }).adaptivePtime = true;
 			} else {
 				const screenShareQuality = getScreenShareQualityProfile();
 				if (source === 'screen-share') {
