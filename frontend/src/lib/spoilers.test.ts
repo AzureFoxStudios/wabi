@@ -4,7 +4,7 @@ import { addMessages, locale } from 'svelte-i18n';
 import { displayEnhancementSettingsStore } from './displayEnhancements';
 import { galleryRef, listedGalleryRef, sharedGalleryRef } from './galleryRef';
 import type { GalleryItem } from './galleryStore';
-import { coverAgain, isCovered, isCoveredForAll, uncover } from './spoilers';
+import { coverAgain, coverAll, isCovered, isCoveredForAll, uncover } from './spoilers';
 
 const before = get(displayEnhancementSettingsStore);
 afterEach(() => displayEnhancementSettingsStore.set(before));
@@ -15,6 +15,10 @@ test('a marked picture is covered until this person opens it, and again when it 
 	uncover('a');
 	expect(covered()).toEqual([false, true, false]);
 	coverAgain('a');
+	expect(covered()).toEqual([true, true, false]);
+	// Somebody else signs in on this device.
+	uncover('a');
+	coverAll();
 	expect(covered()).toEqual([true, true, false]);
 });
 

@@ -426,6 +426,7 @@ pub(super) async fn list_for_gallery(
         }
         Some(album_id) => {
             state.wdb.get_album("channel", channel_id, album_id).await?
+                .filter(|album| !album.is_deleted)
                 .ok_or_else(|| AppError::NotFound("Album not found in this Gallery".into()))?;
             let mut items = state.wdb.list_items(album_id).await?;
             items.sort_by_key(|item| (item.sort_order, item.item_id.clone()));

@@ -12,6 +12,9 @@ export function uncover(id: string): void {
 	opened.update((ids) => new Set(ids).add(keyOf(id)));
 }
 
+/** With who signs out goes what they had opened: the next person on this device presses for themselves. */
+export const coverAll = (): void => opened.set(new Set());
+
 /** For somebody who marks a picture they had open: it goes under its cover for them too. */
 export function coverAgain(id: string): void {
 	opened.update((ids) => new Set([...ids].filter((other) => other !== keyOf(id))));

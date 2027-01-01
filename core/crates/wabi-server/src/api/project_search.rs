@@ -108,6 +108,9 @@ struct Hit {
     state: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<String>,
+    /// It says neither what it is nor its name. A file of an album has no message that a page from before this could open, so this is not its state.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    covered: bool,
     /// The number of a picture in the gallery of that room.
     #[serde(skip_serializing_if = "Option::is_none")]
     work_id: Option<String>,
@@ -161,6 +164,7 @@ impl Hunt<'_> {
             snippet: shown.map(|at| snippet(texts[at], &self.words)).unwrap_or_default(),
             state: None,
             link: None,
+            covered: false,
             work_id: None,
             author_user_id: row.author,
             at_micros: row.at,
@@ -176,7 +180,7 @@ impl Hit {
         self.title.clear();
         self.snippet.clear();
         self.link = None;
-        self.state = Some(json!("spoiler"));
+        self.covered = true;
     }
 }
 
@@ -355,6 +359,9 @@ async fn messages_in(state: &AppState, room: &Channel, cutoff: Option<i64>, hunt
             if let Some(hit) = hunt.look(room, row(Kind::Message, ""), &[&message.content]) {
                 if veiled {
                     hit.veil();
+                    hit.state = Some(json!("spoiler"));
+                    // One line for a covered message: a second one would only say that it has a file.
+                    continue;
                 }
             }
             for file in &message.files {
@@ -362,6 +369,7 @@ async fn messages_in(state: &AppState, room: &Channel, cutoff: Option<i64>, hunt
                     if veiled {
                         // Without their names several would be the same line.
                         hit.veil();
+                        hit.state = Some(json!("spoiler"));
                         break;
                     }
                     hit.state = Some(json!("message"));

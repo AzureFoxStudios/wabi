@@ -688,11 +688,11 @@ async fn a_search_finds_a_covered_picture_and_keeps_it_covered() {
     };
     for words in ["ending", "gardener"] {
         let hit = find(words).await;
-        assert_eq!((&hit["title"], &hit["snippet"], &hit["state"], hit.get("link")), (&json!(""), &json!(""), &json!("spoiler"), None), "{hit}");
+        assert_eq!((&hit["title"], &hit["snippet"], &hit["covered"], hit.get("link"), hit.get("state")), (&json!(""), &json!(""), &json!(true), None, None), "{hit}");
         assert_eq!(hit["workId"], format!("album-{}-item-{}", album.id, covered["item"]["id"].as_str().unwrap()));
     }
     let open = find("anna.png").await;
-    assert_eq!((&open["title"], &open["link"], open.get("state")), (&json!("anna.png"), &json!("/uploads/anna.png"), None), "{open}");
+    assert_eq!((&open["title"], &open["link"], open.get("covered")), (&json!("anna.png"), &json!("/uploads/anna.png"), None), "{open}");
 
     // A room that covers everything covers this one too, and what it says to those who follow it.
     let said = server.state.wdb.send_message(&album.room, server.ben, "it was the gardener", false, &[]).await.unwrap();
@@ -700,7 +700,12 @@ async fn a_search_finds_a_covered_picture_and_keeps_it_covered() {
     let heard = server.call("POST", "/following/poll", server.anna, follow.clone()).await.1;
     assert_eq!(heard["channels"][0]["messages"][0]["text"], "it was the gardener", "{said:?} {heard}");
     server.state.wdb.update_channel(&album.room, &json!({"force_spoiler": true}), server.owner).await.unwrap();
-    assert_eq!(find("anna.png").await["state"], "spoiler");
+    assert_eq!(find("anna.png").await["covered"], true);
+    // A word that is in a covered message and in the name of its file gives one line.
+    let file = [wabidb::projections::messages::FileAttachmentRecord { file_url: "/uploads/raft.png".into(), file_name: "raft.png".into(), file_size: 1 }];
+    server.state.wdb.send_message(&album.room, server.ben, "on the raft", false, &file).await.unwrap();
+    let (_, both) = server.call("GET", &format!("/projects/{}/search?q=raft", album.room), server.anna, Value::Null).await;
+    assert_eq!((both["total"].as_u64(), &both["items"][0]["state"]), (Some(1), &json!("spoiler")), "{both}");
     let heard = server.call("POST", "/following/poll", server.anna, follow).await.1;
     assert_eq!(heard["channels"][0]["messages"][0]["text"], "Spoiler message", "{heard}");
 }
