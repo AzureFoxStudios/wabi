@@ -1,20 +1,25 @@
-import { beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 
 const sent: unknown[] = [];
-type Reply = (channelId: string) => [event: string, payload: object] | null;
-const taken: Reply = (channelId) => ['channel-settings-updated', { channelId }];
+type Reply = (channelId: string, settings: Record<string, unknown>) => [event: string, payload: object] | null;
+/** Like the server: of what it was sent it names these four. */
+const taken: Reply = (channelId, settings) => ['channel-settings-updated', Object.fromEntries([['channelId', channelId],
+	...Object.entries(settings).filter(([name]) => ['name', 'description', 'forceSpoiler', 'autoDeleteAfter'].includes(name))])];
 /** What the server says to new settings of a room. Null: nothing at all. */
 let reply = taken;
 function aLine(...name: string[]) {
 	const heard: [string, (payload: unknown) => void][] = [];
+	const say = (event: string, payload: object) => { for (const [on, then] of [...heard]) if (on === event) then(payload); };
 	return {
+		say,
 		on(event: string, then: (payload: unknown) => void) { heard.push([event, then]); },
 		off(event: string, then: (payload: unknown) => void) { heard.splice(heard.findIndex(([on, one]) => on === event && one === then), 1); },
 		emit(...what: unknown[]) {
 			sent.push([...name, ...what]);
-			const answer = what[0] === 'update-channel-settings' ? reply((what[1] as { channelId: string }).channelId) : null;
-			if (answer) queueMicrotask(() => { for (const [event, then] of [...heard]) if (event === answer[0]) then(answer[1]); });
+			const { channelId, settings } = (what[1] ?? {}) as { channelId: string; settings: Record<string, unknown> };
+			const answer = what[0] === 'update-channel-settings' ? reply(channelId, settings) : null;
+			if (answer) queueMicrotask(() => say(...answer));
 		}
 	};
 }
@@ -244,17 +249,14 @@ test('a new name is saved when the server says so, and only then', async () => {
 		const all = await updateChannelSettings('r1', { name: 'kitchen', description: '' });
 		return [all, get(channels)[0].name, get(channels)[0].description, ...said.map(([words]) => words)];
 	};
-	const as = (name: string): null => { channels.update((list) => list.map((room) => ({ ...room, name }))); return null; };
 	const before = [false, 'hall', 'Say hi'];
 	try {
 		expect(await save(taken)).toEqual([true, 'kitchen', '']);
 		// The line is dead and nobody has noticed. What the server says about another room is no answer.
 		expect(await save(() => null, 5)).toEqual([...before, look]);
-		expect(await save(() => taken('r2'), 5)).toEqual([...before, look]);
+		expect(await save((_, settings) => taken('r2', settings), 5)).toEqual([...before, look]);
 		// It breaks while the answer is on its way.
 		expect(await save(() => { online.set(false); return null; })).toEqual([...before, look]);
-		// Somebody else gives the room another name meanwhile.
-		expect(await save(() => as('attic'), 5)).toEqual([false, 'attic', 'Say hi', look]);
 		for (const room of [{ channelId: 'r1' }, {}]) {
 			expect(await save(() => ['channel-settings-error', { ...room, error: 'Choose another description' }])).toEqual([...before, 'Choose another description']);
 		}
@@ -264,6 +266,93 @@ test('a new name is saved when the server says so, and only then', async () => {
 		reply = taken;
 		online.set(true);
 	}
+});
+
+describe('saves under way at the same time', () => {
+	const look = ['The server did not answer, so some of your changes may not be saved. Open the settings and check.', 'error'];
+	const patience = settingsAnswer.within;
+	const save = (settings: object, room = 'r1') => updateChannelSettings(room, settings as never);
+	const shown = () => get(channels).map(({ name, description }) => `${name}: ${description}`);
+	/** All that can happen without an answer, and before any time is up. */
+	const soon = async () => { for (let n = 0; n < 50; n++) await Promise.resolve(); };
+	beforeEach(async () => {
+		initI18n();
+		await loadAllMessages();
+		channels.set([{ id: 'r1', name: 'hall', description: 'Say hi', createdAt: 0, type: 'text' }, { id: 'r2', name: 'shop', description: 'Open', createdAt: 0, type: 'text' }] as any);
+	});
+	afterEach(() => { settingsAnswer.within = patience; reply = taken; online.set(true); });
+
+	test('each save of a room has an answer of its own', async () => {
+		for (const [second, words] of [
+			[() => ['channel-settings-error', { channelId: 'r1', error: 'Choose another description' }], ['Choose another description', 'error']],
+			[() => { online.set(false); return null; }, look]
+		] as [Reply, string[]][]) {
+			channels.update(([hall, shop]) => [{ ...hall, name: 'hall' }, shop]);
+			reply = (room, settings) => ('name' in settings ? taken : second)(room, settings);
+			const saves = [save({ name: 'kitchen' }), save({ description: 'Tea at six' })];
+			expect(shown()[0]).toBe('kitchen: Tea at six');
+			expect([await Promise.all(saves), shown()[0], said.splice(0)]).toEqual([[true, false], 'kitchen: Say hi', [words]]);
+			online.set(true);
+		}
+	});
+
+	test('an answer that comes late confirms nothing that was saved after it', async () => {
+		settingsAnswer.within = 5;
+		let late: ReturnType<Reply> = null;
+		reply = (room, settings) => { late = taken(room, settings); return null; };
+		expect(await save({ name: 'kitchen' })).toBe(false);
+		const first = late;
+		reply = () => first;
+		expect([await save({ description: 'Tea at six' }), shown()[0], said]).toEqual([false, 'hall: Say hi', [look, look]]);
+	});
+
+	test('two names in a row and no answer to either: the room has the name again that the server knows', async () => {
+		settingsAnswer.within = 5;
+		reply = () => null;
+		const saves = [save({ name: 'kitchen' }), save({ name: 'attic' })];
+		await soon();
+		// The second one goes out when the first is through, and its name stays on the screen until then.
+		expect([sent.length, shown()[0], await saves[0], shown()[0], await saves[1], shown()[0], sent.length])
+			.toEqual([1, 'attic: Say hi', false, 'attic: Say hi', false, 'hall: Say hi', 2]);
+		// Only the first one gets there.
+		reply = (room, settings) => (settings.name === 'kitchen' ? taken(room, settings) : null);
+		expect([await Promise.all([save({ name: 'kitchen' }), save({ name: 'attic' })]), shown()[0]]).toEqual([[true, false], 'kitchen: Say hi']);
+	});
+
+	test('another room does not wait, and a refusal that names no room ends neither of two', async () => {
+		reply = () => null;
+		const saves = [save({ name: 'kitchen' }), save({ name: 'attic' }, 'r2')];
+		await soon();
+		expect(sent.length).toBe(2);
+		fakeSocket.say('channel-settings-error', { error: 'Failed to update settings' });
+		for (const [room, name] of [['r1', 'kitchen'], ['r2', 'attic']]) fakeSocket.say(...taken(room, { name })!);
+		expect([await Promise.all(saves), shown(), said]).toEqual([[true, true], ['kitchen: Say hi', 'attic: Open'], []]);
+	});
+
+	test('the numbers of a live room that wait behind another save do not undo a time picked since', async () => {
+		globalThis.fetch = (async () => yes()) as unknown as typeof fetch;
+		reply = () => null;
+		const saves = [save({ name: 'kitchen' }), save({ autoDeleteAfter: 'live', liveCap: 50 })];
+		await turn();
+		await save({ autoDeleteAfter: '7d' });
+		fakeSocket.say(...taken('r1', { name: 'kitchen' })!);
+		expect([await Promise.all(saves), sent.length, row().autoDeleteAfter]).toEqual([[true, true], 1, '7d']);
+	});
+});
+
+test('a switch the server does not keep goes back, and the person hears it', async () => {
+	initI18n();
+	await loadAllMessages();
+	const save = async (settings: object) => {
+		channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'text' } as any]);
+		said.length = 0;
+		const all = await updateChannelSettings('r1', settings as never);
+		const { name, watchQueueEnabled, persistMessages } = get(channels)[0];
+		return [all, name, Boolean(watchQueueEnabled), Boolean(persistMessages), ...said.map(([words]) => words)];
+	};
+	expect(await save({ watchQueueEnabled: true })).toEqual([false, 'hall', false, false, 'The change was not saved. Your earlier choice still holds.']);
+	expect(await save({ persistMessages: true, name: 'kitchen' }))
+		.toEqual([false, 'kitchen', false, false, 'The server did not answer, so some of your changes may not be saved. Open the settings and check.']);
 });
 
 test('voice rules the server refuses are said in its words, and the rest goes out', async () => {

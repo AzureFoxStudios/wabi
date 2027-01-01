@@ -39,7 +39,7 @@ import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow, placePage } from './historyWindow';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
-import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
+import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _isDeleting, _keepTyped, _updatePinnedChannels, readLastChannel, moveOnTo, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
@@ -861,7 +861,7 @@ export class SocketManager {
 				}
 			}
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
-			channels.set(nextChannels);
+			channels.set(nextChannels.map((room) => _keepTyped(room.id, room)));
 			_updatePinnedChannels();
 			// A DM deleted on another device while this one was away, or a room that was deleted or closed for
 			// this person: it is not in the list any more, so nothing of it may stay on the screen either.
@@ -987,7 +987,7 @@ export class SocketManager {
 							).catch(error => console.warn('[Socket] Could not close revoked voice channel:', error));
 						}
 					}
-					channels.set(visible.map(channel => roomOverKnown(previous.get(channel.id), channel)));
+					channels.set(visible.map(channel => roomOverKnown(previous.get(channel.id), _keepTyped(channel.id, channel))));
 					for (const id of roomsHere()) if (!allowed.has(id)) letGoOf(id);
 					channelMessages.update(current => withoutRooms(current, id => !allowed.has(id)));
 					_updatePinnedChannels();
@@ -1289,21 +1289,13 @@ export class SocketManager {
 		on('channel-updated', (payload: any) => {
 			const id = payload?.channelId || payload?.id;
 			if (!id) return;
-			channels.update((list) =>
-				list.map((ch) =>
-					ch.id === id
-						? {
-								...ch,
-								...(payload.name != null ? { name: payload.name } : {}),
-								...(payload.description != null ? { description: payload.description } : {}),
-								...(payload.forceSpoiler != null ? { forceSpoiler: payload.forceSpoiler } : {}),
-								...('autoDeleteAfter' in (payload || {})
-									? { autoDeleteAfter: payload.autoDeleteAfter ?? null }
-									: {})
-						  }
-						: ch
-				)
-			);
+			const now = _keepTyped(id, {
+				...(payload.name != null ? { name: payload.name } : {}),
+				...(payload.description != null ? { description: payload.description } : {}),
+				...(payload.forceSpoiler != null ? { forceSpoiler: payload.forceSpoiler } : {}),
+				...('autoDeleteAfter' in payload ? { autoDeleteAfter: payload.autoDeleteAfter ?? null } : {})
+			});
+			channels.update((list) => list.map((ch) => (ch.id === id ? { ...ch, ...now } : ch)));
 			// Renames propagate to live call session labels too.
 			if (typeof payload?.name === 'string' && payload.name.trim()) {
 				backfillCallSessionChannelNames([{ id, name: payload.name }]);

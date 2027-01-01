@@ -10,7 +10,7 @@ mock.module('./pinDms', () => ({ setPinnedDm: (id: string, pinned: boolean) => {
 const { SocketManager } = await import('./socketConnectionCore');
 const { channelMessages, channelUnreadCounts, unreadCount } = await import('./messageStore');
 const { channelHasMoreHistory } = await import('./messagePagination');
-const { askAsMember, askingAgain, channels, currentChannel, deleteChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, switchChannel } = await import('./channelStore');
+const { askAsMember, askingAgain, channels, currentChannel, deleteChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, settingsAnswer, switchChannel, updateChannelSettings } = await import('./channelStore');
 const { currentUser } = await import('./presenceStore');
 const { insideRoom, onSentAway } = await import('./historyRuns');
 const { createHistoryReader } = await import('./historyView');
@@ -360,6 +360,27 @@ test('their last room is gone: they hear it, and nobody claims that another one 
 			expect([get(currentChannel), closed]).toEqual([left[0]?.id ?? '', [{ name: 'hall', deleted, another: false }]]);
 		}
 	}
+});
+
+test('what is typed for a room stays on top until there is an answer. Without one the room is as the server said last', async () => {
+	const patience = settingsAnswer.within;
+	const hall = () => { const { name, forceSpoiler } = get(channels).find(({ id }) => id === 'hall')!; return [name, forceSpoiler]; };
+	/** Somebody else has covered the pictures as well, and given the room another name. */
+	const now = { name: 'kitchen', forceSpoiler: true };
+	try {
+		settingsAnswer.within = 40;
+		for (const says of [
+			() => socket.receive('channel-updated', { channelId: 'hall', ...now }),
+			() => socket.receive('init', { channels: [{ ...ROOMS[0], ...now }, ROOMS[1]], users: [], serverMembers: [] }),
+			() => { lists([{ ...ROOMS[0], ...now }, ROOMS[1]]); socket.receive('channel-access-policy-updated', undefined); }
+		]) {
+			socket = await arrive();
+			const saved = updateChannelSettings('hall', { name: 'attic', forceSpoiler: true });
+			says();
+			await settle();
+			expect([hall(), await saved, hall()]).toEqual([['attic', true], false, ['kitchen', true]]);
+		}
+	} finally { settingsAnswer.within = patience; }
 });
 
 test('the rules of a voice room stand after a lost connection, until they have been asked for anew', async () => {
