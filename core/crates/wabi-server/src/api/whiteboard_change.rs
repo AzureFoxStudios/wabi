@@ -113,14 +113,47 @@ pub(crate) fn differ(keys: &HashSet<String>, one: &Value, other: &Value) -> bool
     found(one) != found(other)
 }
 
+/// Everything on a board has a name of its own, for a change says what it is about by name. Our apps always give one. The
+/// same board gets the same names each time, so it does not matter whether it was saved since.
+pub(crate) fn with_names(mut board: Value) -> Value {
+    for list in LISTS {
+        let Some(things) = board.get_mut(list).and_then(Value::as_array_mut) else { continue };
+        let name = |thing: &Value| match &thing["id"] {
+            Value::String(id) => id.trim().to_owned(),
+            Value::Number(id) => id.to_string(),
+            _ => String::new(),
+        };
+        if things.iter().all(|thing| thing["id"].as_str().is_some_and(|id| !id.is_empty() && id.trim() == id)) { continue; }
+        let mut taken: HashSet<String> = things.iter().map(name).collect();
+        for (at, thing) in things.iter_mut().enumerate() {
+            let mut id = name(thing);
+            if id.is_empty() {
+                id = format!("unnamed-{at}");
+                while !taken.insert(id.clone()) { id.push('-'); }
+            }
+            if let Some(thing) = thing.as_object_mut() { thing.insert("id".into(), json!(id)); }
+        }
+    }
+    board
+}
+
 /// Which things the last saves of each board touched. It is only in memory: what is missing here is a conflict, after which
 /// the app puts its change on top of the board as it is now.
 #[derive(Default)]
-pub(crate) struct Touched(HashMap<String, VecDeque<(u64, HashSet<String>)>>);
-/// So many saves of one board, things in them, and boards are kept.
+pub(crate) struct Touched {
+    boards: HashMap<String, VecDeque<(u64, HashSet<String>)>>,
+    /// About what all of them take in memory.
+    bytes: usize,
+}
+/// So many saves of one board are kept, and so many bytes of one board and of all.
 const SAVES: usize = 512;
-const THINGS: usize = 20_000;
-const BOARDS: usize = 500;
+const BYTES: usize = 2_000_000;
+const ALL_BYTES: usize = 50_000_000;
+
+/// A name has no longest length, so it is not enough to count them.
+fn weight(keys: &HashSet<String>) -> usize {
+    200 + keys.iter().map(|key| key.len() + 50).sum::<usize>()
+}
 
 pub(crate) fn touched() -> MutexGuard<'static, Touched> {
     static TOUCHED: OnceLock<Mutex<Touched>> = OnceLock::new();
@@ -132,25 +165,32 @@ impl Touched {
     pub(crate) fn since(&self, board: &str, base: u64, now: u64) -> Option<HashSet<String>> {
         let missing = usize::try_from(now.checked_sub(base)?).ok()?;
         if missing == 0 { return Some(HashSet::new()); }
-        let saves = self.0.get(board)?;
+        let saves = self.boards.get(board)?;
         let after: Vec<_> = saves.iter().filter(|(version, _)| *version > base && *version <= now).collect();
         (after.len() == missing).then(|| after.into_iter().flat_map(|(_, keys)| keys.iter().cloned()).collect())
     }
 
     pub(crate) fn note(&mut self, board: &str, version: u64, keys: HashSet<String>) {
-        if !self.0.contains_key(board) && self.0.len() >= BOARDS { self.0.clear(); }
-        let saves = self.0.entry(board.to_owned()).or_default();
         // Another way to save came between, which does not say what it touched.
-        if saves.back().is_some_and(|(last, _)| last + 1 != version) { saves.clear(); }
+        if self.boards.get(board).and_then(VecDeque::back).is_some_and(|(last, _)| last + 1 != version) { self.forget(board); }
+        let more = weight(&keys);
+        if more > BYTES { return self.forget(board); }
+        if self.bytes + more > ALL_BYTES { *self = Self::default(); }
+        let saves = self.boards.entry(board.to_owned()).or_default();
         saves.push_back((version, keys));
-        let mut things: usize = saves.iter().map(|(_, keys)| keys.len()).sum();
-        while saves.len() > SAVES || things > THINGS {
-            things -= saves.pop_front().map_or(0, |(_, keys)| keys.len());
+        self.bytes += more;
+        let mut bytes: usize = saves.iter().map(|(_, keys)| weight(keys)).sum();
+        while saves.len() > SAVES || bytes > BYTES {
+            let least = saves.pop_front().map_or(0, |(_, keys)| weight(&keys));
+            bytes -= least;
+            self.bytes -= least;
         }
     }
 
     pub(crate) fn forget(&mut self, board: &str) {
-        self.0.remove(board);
+        if let Some(saves) = self.boards.remove(board) {
+            self.bytes -= saves.iter().map(|(_, keys)| weight(keys)).sum::<usize>();
+        }
     }
 }
 
@@ -205,13 +245,29 @@ mod tests {
         assert_eq!(touched.since("a", 5, 7), None);
         assert_eq!(touched.since("a", 6, 7), Some(keys(&["w"])));
         for version in 8..2000 { touched.note("a", version, keys(&["v"])); }
-        assert_eq!(touched.0["a"].len(), SAVES);
+        assert_eq!(touched.boards["a"].len(), SAVES);
         assert_eq!(touched.since("a", 7, 1999), None);
-        touched.note("a", 2000, (0..THINGS + 1).map(|n| n.to_string()).collect());
-        assert!(touched.0["a"].is_empty());
-        for board in 0..BOARDS + 5 { touched.note(&format!("many {board}"), 1, keys(&[])); }
-        assert!(touched.0.len() <= BOARDS);
-        touched.forget("many 501");
-        assert_eq!(touched.since("many 501", 0, 1), None);
+        // Much at once, or with long names, is not kept.
+        touched.note("a", 2000, (0..40_000).map(|n| n.to_string()).collect());
+        assert_eq!(touched.since("a", 1999, 2000), None);
+        for version in 1..100 { touched.note("long", version, keys(&[&"x".repeat(100_000)])); }
+        assert_eq!(touched.since("long", 98, 99).map(|keys| keys.len()), Some(1));
+        assert_eq!(touched.since("long", 1, 99), None);
+        for board in 0..2_000 { touched.note(&format!("many {board}"), 1, keys(&[&"x".repeat(100_000)])); }
+        let held: usize = touched.boards.values().flatten().map(|(_, keys)| weight(keys)).sum();
+        assert_eq!(held, touched.bytes);
+        assert!(held > ALL_BYTES / 10 && held <= ALL_BYTES, "{held}");
+        touched.forget("many 1999");
+        assert_eq!(touched.since("many 1999", 0, 1), None);
+    }
+
+    #[test]
+    fn everything_gets_a_name_and_keeps_it() {
+        let board = json!({"elements": [{"x": 1}, {"id": "unnamed-0"}, {"id": ""}, {"id": 7}, 5], "layers": [{"id": " a "}, {"id": null}], "version": 3});
+        let named = with_names(board.clone());
+        assert_eq!(named, json!({"elements": [{"id": "unnamed-0-", "x": 1}, {"id": "unnamed-0"}, {"id": "unnamed-2"}, {"id": "7"}, 5], "layers": [{"id": "a"}, {"id": "unnamed-1"}], "version": 3}));
+        assert_eq!(with_names(board), named);
+        assert_eq!(with_names(named.clone()), named);
+        assert_eq!(with_names(json!({"elements": {}})), json!({"elements": {}}));
     }
 }

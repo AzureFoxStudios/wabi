@@ -141,6 +141,8 @@ export class BoardPeople {
 	/** Why it does not open the board, if it does not, and whether everybody may only look at it. */
 	closed = '';
 	looksOnly = false;
+	/** Whether this message from the server never arrives. */
+	loses: (to: Any, event: string, payload: Any) => boolean = () => false;
 	/** Which things each version changed, as far as the server knows. */
 	changed = new Map<number, string[]>();
 
@@ -220,7 +222,10 @@ export class BoardPeople {
 			from.say('whiteboard:ack', { patchId: null, version: this.board.version });
 		} else if (event === 'whiteboard:save' && !this.lines.old) {
 			if (this.chance() < (this.lines.dropped ?? 0)) return;
-			const refuse = (code: string) => from.say('whiteboard:error', { code, saveId });
+			const refuse = (code: string) => from.say('whiteboard:error', { code, saveId, maxBytes: this.lines.largest ?? 2 * 1024 * 1024 });
+			// Like the server with the address of a file from somewhere else.
+			const sent = JSON.stringify(change);
+			change = JSON.parse(sent, (_, value) => typeof value === 'string' && value.startsWith('elsewhere/') ? undefined : value);
 			if (this.chance() < (this.lines.refused ?? 0)) return refuse('RATE_LIMITED');
 			if (refuses) return refuse(refuses);
 			const next = applyChange(board, change, board.version + 1) as Any;
@@ -236,7 +241,7 @@ export class BoardPeople {
 			this.changed.set(next.version, keysOf(change));
 			toOthers('whiteboard:saved', { version: next.version, change }, (line) => line.changes);
 			toOthers('whiteboard:snapshot', { document: this.board }, (line) => !line.changes);
-			from.say('whiteboard:ack', { patchId: null, version: next.version, saveId });
+			from.say('whiteboard:ack', { patchId: null, version: next.version, saveId, ...(JSON.stringify(change) === sent ? {} : { differs: true }) });
 		}
 	}
 
@@ -272,6 +277,7 @@ class Line {
 		if (!this.broken) this.#send('up', () => { if (!this.broken || this.all.chance() < 0.5) this.all.hear(this, event, sent); });
 	}
 	say(event: string, payload: Any) {
+		if (this.all.loses(this, event, payload)) return;
 		const told = JSON.stringify({ boardId: BOARD, ...payload });
 		this.#send('down', () => { if (!this.broken) for (const run of [...(this.#heard.get(event) ?? [])]) run(JSON.parse(told)); });
 	}

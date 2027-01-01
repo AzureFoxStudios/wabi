@@ -235,7 +235,7 @@ describe('for the others', () => {
 	test('a turn goes back as a whole, also when somebody else changed the font meanwhile', () => {
 		put(thing('a', { type: 'text', text: 'a', fontSize: 16, fontFamily: 'serif' }), thing('b', { x: 300 }));
 		turn(QUARTER);
-		boardStore.updateElementSilent('a', { fontFamily: 'monospace' } as Any);
+		boardStore.updateElementsSilent([{ id: 'a', partial: { fontFamily: 'monospace' } as Any }]);
 		undo();
 		expect([now('a').x, now('a').y, now('a').angle ?? 0, now('a').fontFamily]).toEqual([0, 0, 0, 'monospace']);
 	});
