@@ -3,6 +3,7 @@
 	import { onMount, type ComponentProps } from 'svelte';
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
+	import { lineFailed } from '$lib/channelMembership';
 	import { getServerUrl } from '$lib/serverUrl';
 	import { showToast } from '$lib/toast';
 	import { ArrivedBefore, whyNot, WorkflowError } from '$lib/business/projectRefusal';
@@ -159,7 +160,7 @@
 		askingFor = undefined;
 		if (people && askAgain) void loadMembers();
 	}
-	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. `anew`: nothing that is here already counts. */
+	/** When only the line fails or the server is busy, the board already on screen stays. `quiet` is a look nobody asked for: it says nothing then. `anew`: nothing that is here already counts. */
 	async function load({ quiet = false, anew = false } = {}): Promise<void> {
 		const origin = getServerUrl();
 		const user = getStoredDbUserId(origin);
@@ -172,10 +173,11 @@
 		} else if (!members.length) void loadMembers();
 		const owner = tracker;
 		const epoch = ++requestEpoch;
-		let refused = false;
+		let answered = false, refused = false;
 		if (anew) forgetCards(origin, user, channelId);
 		try {
 			const { response, cards } = await readCards<ProjectCard>(origin, user, channelId, (query) => fetchChannel(channelId, `${path()}${query}`, { headers: headers() }));
+			answered = true;
 			refused = response.status === 401 || response.status === 403 || response.status === 404;
 			if (!response.ok) throw new Error(response.status === 403 ? $_('project_schedule.access_removed') : $_('spb.load_failed_status', { values: { status: response.status } }));
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
@@ -193,9 +195,11 @@
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
-			if (quiet && shown && !refused) return;
-			tasks = []; shown = false;
-			error = cause instanceof Error ? cause.message : $_('spb.load_failed');
+			const noAnswer = lineFailed(cause);
+			const stays = shown && !refused && (quiet || answered || noAnswer);
+			if (stays && quiet) return;
+			if (!stays) { tasks = []; shown = false; }
+			error = cause instanceof Error && !noAnswer ? cause.message : $_('spb.load_failed');
 		} finally {
 			if (epoch === requestEpoch) loading = false;
 		}
@@ -299,7 +303,9 @@
 		const current = task && tasks.find(item => item.taskId === task.taskId);
 		if (modalOpen && current && cause instanceof WorkflowError && cause.status === 409) editing = current;
 		return whyNot(cause, {
-			changed: current ? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } }) : $_('spb.card_removed'),
+			// Still the same version here: the newer one couldn't be read, so nobody knows whose it is.
+			changed: current?.revision === task?.revision ? $_('refused.changed_meanwhile')
+				: current ? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } }) : $_('spb.card_removed'),
 			notAllowed: $_('spb.no_edit_access')
 		});
 	}
