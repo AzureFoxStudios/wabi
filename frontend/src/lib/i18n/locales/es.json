@@ -1432,6 +1432,7 @@
     "pictures_away": "Tu conexión es débil. No ves las imágenes, para que lleguen las voces.",
     "cameras_away": "Tu conexión es débil. No ves las cámaras, para que lleguen las voces. La pantalla compartida sigue.",
     "screen_sound_away": "Tu conexión es débil. Solo te queda la pantalla compartida, sin su sonido, para que lleguen las voces.",
+    "some_away": "Tu conexión es débil. Te falta parte de lo que muestran los demás, para que lleguen las voces.",
     "pictures_back": "Mostrarlas otra vez",
     "all_back": "Recuperarlo todo",
     "no_signal": "Sin señal ahora mismo"

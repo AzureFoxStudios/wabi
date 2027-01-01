@@ -118,10 +118,14 @@ try {
 		const server = (trouble) => ann.page.evaluate(async ({ channelId, others, trouble }) => {
 			const { tellTrouble } = await import('/src/lib/pictureTrouble.ts');
 			window.__server ??= { viewSessionId: channelId };
-			for (const id of others) tellTrouble(window.__server, `${id}:camera`, trouble);
+			for (const key of ['own:pictures', ...others.map((id) => `${id}:camera`)]) tellTrouble(window.__server, key, trouble);
 		}, { channelId, others: [bob.stable, cat.stable], trouble });
 		await server('off');
 		await shows(ann, { [cat.name]: 'face and words' }, 'with a weak way through the server');
+		await until('ann reads that only some of it is missing', async () => {
+			const words = await ann.page.locator('.call-weak-line p').allTextContents();
+			return /Some of what the others show/.test(words[0]) || words;
+		});
 		await later(3);
 		await shows(ann, { [bob.name]: 'picture', [cat.name]: 'face and words' }, 'three seconds later');
 		await server(null);

@@ -56,6 +56,7 @@
 		selectedLocalScreenStream as localScreenStream,
 		mediaViewSessionId
 	} from '$lib/callingVideoState';
+	import { videoStreamKey } from '$lib/pictureStreams';
 	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/context-menu/types';
@@ -80,6 +81,7 @@
 		buildWabidbAwareParticipants,
 		buildWabidbScreenShares,
 		buildShares,
+		straightWay,
 		type RenderTile
 	} from '$lib/callRenderModel';
 	import {
@@ -312,6 +314,7 @@
 	})();
 	$: renderTiles = buildRenderTiles(participants, shares);
 	$: tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
+	$: straightCameras = $activeGroupCall ? renderTiles.filter((tile) => straightWay(tile, $wabidbRemoteVideoStreams) === 'open').map((tile) => videoStreamKey(tile.participantId)) : [];
 	$: captureAvailable = shares.length > 0;
 	$: activeSpeakerLevels = buildActiveSpeakerLevels(participants, $activeCalls, $isLocalSpeaking, $isMuted, $isDeafened, $speakingUsers);
 	$: selfStableUserId =
@@ -1256,7 +1259,7 @@
 				</div>
 			{/if}
 
-			<div class="call-weak-line"><WeakLineNote callId={stageSession?.id ?? $mediaViewSessionId ?? ''} /></div>
+			<div class="call-weak-line"><WeakLineNote callId={stageSession?.id ?? $mediaViewSessionId ?? ''} straight={hasChannelStage ? [] : straightCameras} /></div>
 
 			<div class="call-stage" class:call-stage--grid={!hasChannelStage} bind:this={callStageElement}>
 				{#if hasChannelStage && stageSession}

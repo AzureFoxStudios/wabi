@@ -20,6 +20,13 @@ export const PICTURE_WORDS: Record<PictureTrouble, string> = {
 };
 /** The last picture would only look as if somebody sat very still. */
 export const nothingToSee = (trouble?: PictureTrouble | null): boolean => trouble === 'off' || trouble === 'gone';
+/** What stands at somebody's camera in a call, and whether a face takes the place of the picture. `still`: no new picture has come
+ *  for a while. A picture that comes `straight` (`straightWay`) does not care how the way through the server is, as long as it
+ *  moves. Through the server one picture now and then looks as if none came: that one stays. */
+export function cameraShows(trouble: PictureTrouble | null, still: boolean, straight: 'open' | 'down' | null): { said: PictureTrouble | null; blank: boolean } {
+  const said = straight === 'open' && !still ? null : trouble;
+  return { said, blank: nothingToSee(said) || (still && (straight !== null || said !== 'still')) };
+}
 export const selectedLocalVideoActive = derived(selectedLocalVideo, streams => streams.size > 0);
 export const selectedScreenShares = derived([screenShares, mediaViewSessionId], ([shares, id]) =>
   shares.filter(share => id !== null && (share.channelId ?? `direct:${share.userId}`) === id));
