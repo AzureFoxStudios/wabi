@@ -48,6 +48,8 @@
 	const coverOf = (hit: Hit) => hit.workId ?? (hit.kind === 'file' && hasOwnCover({ fileName: hit.title }, false) ? attachmentCover(hit.id, { fileUrl: hit.link }) : hit.id);
 	const isHidden = (hit: Hit) => Boolean(hit.covered) || hit.state === 'spoiler'
 		|| ((hit.kind === 'message' || hit.kind === 'file') && $isCovered(coverOf(hit), false, roomOf(hit)?.forceSpoiler === true));
+	/** A server from before this finds a picture of an album and does not say whether it is covered. Then it is not loaded here. */
+	const tellsCovers = (hit: Hit) => Boolean(hit.workId || hit.state);
 	function standing(hit: Hit): string {
 		if (isHidden(hit)) return $_('pflow.se_spoiler');
 		if (!hit.state || hit.state === 'message') return '';
@@ -122,7 +124,7 @@
 				{@const hidden = isHidden(hit)}
 				<li>
 					<button type="button" onclick={() => open(hit)}>
-						{#if !hidden && hit.link && isPicture({ label: hit.title, role: 'reference', link: hit.link, lore: null })}<img src={mediaUrl(hit.link)} alt="" loading="lazy" />{:else}<Icon name={ICONS[hit.kind]} size={16} />{/if}
+						{#if !hidden && hit.link && tellsCovers(hit) && isPicture({ label: hit.title, role: 'reference', link: hit.link, lore: null })}<img src={mediaUrl(hit.link)} alt="" loading="lazy" />{:else}<Icon name={ICONS[hit.kind]} size={16} />{/if}
 						<span class="body">
 							{#if hit.title && !hidden}<span class="title">{@render words(hit.title)}</span>{/if}
 							{#if hit.snippet && !hidden}<span class="snippet">{@render words(hit.snippet)}</span>{/if}
