@@ -111,7 +111,7 @@ Without Docker, or from source: [Install](docs/deployment/INSTALL.md).
 |---|---|
 | Rooms, private chats, groups, roles, forum, wiki, gallery | Works |
 | Project boards, whiteboards, notes, reader, 3D viewer, maps | Works. The whiteboard is still getting a lot of repairs |
-| Calls, camera, screen sharing | Works. On a weak line, calls over the server drop the picture before the voice. A direct call between two people doesn't do that yet, so switch the cameras off there. Big calls, and video with more than two people, still need work |
+| Calls, camera, screen sharing | Works. On a weak line, calls over the server drop the picture before the voice. A direct call between two people doesn't do that yet, so switch the cameras off there. Big calls still need work |
 | Encryption of private chats | Experimental, [see below](#who-can-read-what) |
 | Documents, spreadsheets, presentations | Preview. Keep a copy of anything you can't lose |
 | Your own place from the desktop app | New. Tried on Linux, not yet on a real Windows PC or Mac |
