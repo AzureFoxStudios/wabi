@@ -537,30 +537,38 @@ if (wanted.includes('index')) {
 	// As in a copy of a running server: the log alone.
 	await rm(`${engine}/projections`, { recursive: true });
 
-	const complete = await fingerprints(`${home}/data`), first = await open(newer, home);
-	expect('without a file of the index the new version does not start', Boolean(first.refusal), 'it starts');
-	expect('it names the file and says what helps', first.refusal?.includes(hole) && first.refusal.includes('Put the complete folder global/commit-index here'), first.refusal);
-	const touched = Object.entries(await fingerprints(`${home}/data`)).filter(([name, print]) => complete[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
-	expect('and changes nothing', !touched.length, touched.join());
-	console.log(`    without ${hole} the new version says: ${short(first.refusal)}`);
+	// Who has such a folder may have started the old version on it already. It reads the index up
+	// to the hole, says nothing, and the message behind it is not in the tables it saves.
+	const used = await copyHome(home, join(root, 'index-used'));
+	await stop(await start(older, used));
+	for (const [folder, what] of [[home, `without ${hole}`], [used, 'and after the old version was started on it']]) {
+		const complete = await fingerprints(`${folder}/data`), first = await open(newer, folder);
+		expect(`${what} the new version does not start`, Boolean(first.refusal), 'it starts');
+		const helps = ['Put the complete folder back from a backup, or from the original. Do not go back to the older version', 'start once with WABIDB_ACCEPT_MISSING_CHANGES=yes'];
+		expect(`${what} it names the file and says what helps`, [hole, ...helps].every(part => first.refusal?.includes(part)), first.refusal);
+		const touched = Object.entries(await fingerprints(`${folder}/data`)).filter(([name, print]) => complete[name] !== print && !name.endsWith('.lock')).map(([name]) => name);
+		expect(`${what} it changes nothing`, !touched.length, touched.join());
+		console.log(`    ${what} the new version says: ${short(first.refusal)}`);
 
-	// There is no complete copy anywhere, so the last thing it says is done.
-	await stop(await start(older, home));
-	const server = await start(newer, home), person = owner(server);
-	await person.connect();
-	const there = (await person.enter(room)).map(({ text }) => text);
-	person.disconnect();
-	expect('then it goes on without what is missing', there.includes(texts[0]) && !there.includes(texts[1]) && there.includes(texts[2]), texts.map(text => there.includes(text)).join());
-	let told;
-	for (let tries = 0; !told && tries < 50; tries++) {
-		told = server.output().split('\n').find(line => line.includes('stay until you delete them')) ?? '';
-		if (!told) await pause(100);
+		// There is no complete copy anywhere, so the last thing it says is done, once.
+		for (const env of [{ WABIDB_ACCEPT_MISSING_CHANGES: 'yes' }, {}]) {
+			const server = await start(newer, folder, { env }), person = owner(server);
+			await person.connect();
+			const there = (await person.enter(room)).map(({ text }) => text);
+			person.disconnect();
+			expect(`${what} only the missing message is missing`, there.includes(texts[0]) && !there.includes(texts[1]) && there.includes(texts[2]), texts.map(text => there.includes(text)).join());
+			let told;
+			for (let tries = 0; !told && tries < 50; tries++) {
+				told = server.output().split('\n').find(line => line.includes('stay until you delete them')) ?? '';
+				if (!told) await pause(100);
+			}
+			expect(`${what} it says so at every start`, told.includes(hole), told || 'nothing');
+			await stop(server);
+		}
+		const note = await readFile(`${folder}/data/wabidb/before-sqlite/about-these-files.txt`, 'utf8');
+		expect(`${what} the older files say it too`, note.includes('Wabi does not delete them'), 'they do not');
+		await throwAway(folder);
 	}
-	expect('and says so at every start', told.includes(hole) && told.includes('does not name'), told || 'nothing');
-	expect('the older files say it too', (await readFile(`${engine}/before-sqlite/about-these-files.txt`, 'utf8')).includes('Wabi does not delete them'), 'they do not');
-	console.log(`    after the old version was started once: ${short(told)}`);
-	await stop(server);
-	await throwAway(home);
 }
 
 // ---------------------------------------------------------------- who owns the server

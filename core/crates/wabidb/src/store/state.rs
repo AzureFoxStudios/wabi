@@ -450,7 +450,7 @@ impl ProjectionState {
 
     /// Begin one change of the group. Hand the result to [`Self::undo`] if it
     /// fails.
-    pub(super) fn begin_one(&self) -> Result<Undo> {
+    pub(crate) fn begin_one(&self) -> Result<Undo> {
         self.write_with(|writing| {
             run(&writing.sql, "SAVEPOINT one")?;
             writing.erased = false;
@@ -460,7 +460,7 @@ impl ProjectionState {
 
     /// The change stays. Returns whether it removed text that must not stay in
     /// the write-ahead log.
-    pub(super) fn keep(&self) -> Result<bool> {
+    pub(crate) fn keep(&self) -> Result<bool> {
         self.write_with(|writing| {
             run(&writing.sql, "RELEASE one")?;
             Ok(std::mem::take(&mut writing.erased))
@@ -469,7 +469,7 @@ impl ProjectionState {
 
     /// Take back one change; the others of the group stay. `Err`: SQLite has
     /// given up the whole group, for example because the disk is full.
-    pub(super) fn undo(&self, one: Undo) -> Result<()> {
+    pub(crate) fn undo(&self, one: Undo) -> Result<()> {
         self.write_with(|writing| {
             writing.erased = false;
             writing.made.truncate(one.made);
@@ -523,7 +523,7 @@ impl Default for ProjectionState {
 
 /// Where the group was before one change of it.
 #[must_use]
-pub(super) struct Undo {
+pub(crate) struct Undo {
     made: usize,
 }
 
