@@ -1006,8 +1006,8 @@ mod tests {
         };
         let uploaded = json!({"uploadId": "a-1", "uploadToken": "b-2"});
         for old in ["prepare_gallery_image", "prepare_chat_picture"] {
-            for (given, kept) in [("beans.png", "beans.png"), ("beans", "beans.jpg")] {
-                let (name, args) = now(old, json!({"roomId": "ch_1", "fileName": given, "fileSize": 12, "mimeType": "image/jpeg"})).unwrap();
+            for (given, kind, kept) in [("beans.png", "image/png", "beans.png"), ("beans", "image/jpeg", "beans.jpg")] {
+                let (name, args) = now(old, json!({"roomId": "ch_1", "fileName": given, "fileSize": 12, "mimeType": kind})).unwrap();
                 assert_eq!((name.as_str(), args), ("prepare_file", json!({"fileName": kept, "fileSize": 12})));
             }
         }

@@ -1447,7 +1447,7 @@ async fn a_room_called_all_is_a_room() {
     // A name that is no project open to the AI changes no card of another one. It may have been one a moment ago.
     for named in ["All", "none", "Pond"] {
         let said = r.denies("set_status", json!({"project": named, "card": "Plant beans", "status": "done"})).await;
-        assert!(said.ends_with("There are: \"Garden club\", \"everyone\"."), "{named}: {said}");
+        assert!(said.ends_with("There are: \"everyone\", \"Garden club\"."), "{named}: {said}");
     }
     assert!(r.says("cards", json!({"card": "Plant beans"})).await.contains("to do"), "nobody touched it");
     assert!(r.says("new_card", json!({"project": "Everyone", "title": "Paint the gate"})).await.starts_with("Made the card \"Paint the gate\" in \"everyone\"."));
@@ -3136,7 +3136,8 @@ async fn a_refused_message_leaves_no_file_behind() {
     // As much as an account may write in an hour.
     w.state.message_budget.write_for_tests(r.bot, 50 * 1024 * 1024);
     for (tool, args) in [("reply_in_chat", say("Bean soup")), ("message_my_person", json!({"text": "Bean soup", "files": [file["uploadId"]]}))] {
-        assert!(r.refused(tool, &args).await.contains("an hour"), "{tool}");
+        let said = r.refused(tool, &args).await;
+        assert!(said.contains("a great deal in the last hour"), "{tool}: {said}");
     }
     assert_eq!((r.uploads(), w.state.upload_registry.list().await.len()), (0, 0));
     w.state.message_budget.pass_an_hour_for_tests();
@@ -3244,7 +3245,7 @@ async fn posts_with_pictures_end_while_rooms_and_keys_change() {
             }
             state.bot_write_budget.pass_a_minute_for_tests();
             // A private chat has rules of its own, which are asked under the same locks.
-            let own = n.ready("own.png").await;
+            let own = n.tool("prepare_file", json!({"fileName": "own.txt", "text": "Beans"})).await;
             n.tool("message_my_person", json!({"text": "For you", "files": [own["uploadId"]]})).await;
             state.bot_write_budget.pass_a_minute_for_tests();
         }
