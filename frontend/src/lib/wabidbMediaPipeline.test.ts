@@ -166,6 +166,13 @@ describe('relay streaming media integration', () => {
 		expect([hears(), hears(true), f.relay.has('user-2')]).toEqual([false, false, false]);
 		here('2'); here('2');
 		expect([hears(), hears(true), met]).toEqual([false, true, ['user-2', 'user-2']]);
+		// However soon that was: what came out of here before proves nothing, half a second of the new sound does.
+		f.page('remote-again'); f.workers[1].onmessage({ data: [new Float32Array(960)] });
+		await tick();
+		f.worklets[1].port.onmessage({ data: { type: 'rendered', samples: 23999 } });
+		expect([hears(), f.readyUsers, f.unavailable]).toEqual([false, ['user-2', 'user-2'], ['user-2', 'user-2']]);
+		f.worklets[1].port.onmessage({ data: { type: 'rendered', samples: 1 } });
+		expect([hears(), f.readyUsers]).toEqual([true, ['user-2', 'user-2', 'user-2']]);
 		setSystemTime();
 	});
 	test('encoder restart and teardown invalidate late worker output', async () => {

@@ -387,9 +387,11 @@ export class WabidbMediaRelay {
   /** Nothing at all has come from this person for seconds. */
   silent(userId: string): boolean { return Date.now() - (this.personsHeard.get(normalizeStableUserId(userId)) ?? -Infinity) > THIN_GONE_MS; }
 
-  /** This person has left. Should they come back, it may be without this way. */
+  /** This person has left. Should they come back, it may be without this way: their voice has to come out of here anew. */
   forget(userId: string): void {
-    const user = normalizeStableUserId(userId);
+    const user = normalizeStableUserId(userId), isThem = (one: string) => normalizeStableUserId(one) === user;
+    this.nativePlayback?.markUnavailable(isThem);
+    for (const one of this.readyUsers) if (isThem(one)) this.markAudioUnavailable(one);
     for (const kept of [this.personsHeard, this.heardHere, this.unplayedSince]) kept.delete(user);
   }
 
@@ -620,7 +622,7 @@ export class WabidbMediaRelay {
     if (this.roomReady && (this.peer || this.onPersonHeard)) this.sayHere('ask');
     if (this.roomReady && this.peer) this.askTimer = setInterval(() => this.askPeer(), ASK_PEER_MS);
     if (!this.roomReady) {
-      this.nativePlayback?.markAllUnavailable();
+      this.nativePlayback?.markUnavailable();
       for (const user of this.readyUsers) this.markAudioUnavailable(user);
       this.micCapture.stop();
       this.screenCapture.stop();

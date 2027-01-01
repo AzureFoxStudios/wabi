@@ -203,13 +203,13 @@ export class NativeRelayPlayback {
 		return { ...this.latest, decodeFail: this.latest.decodeFail + this.pushFailures };
 	}
 
-	/** The room was lost: nobody is audible until audio plays again. */
-	markAllUnavailable(): void {
-		for (const user of [...this.readyUsers]) this.markUnavailable(user);
-		for (const stream of this.streams.values()) stream.readyBase = stream.played;
+	/** The room was lost, or this person has left: not audible until audio plays again. */
+	markUnavailable(who: (userId: string) => boolean = () => true): void {
+		for (const user of [...this.readyUsers]) if (who(user)) this.takeOut(user);
+		for (const stream of this.streams.values()) if (who(stream.userId)) stream.readyBase = stream.played;
 	}
 
-	private markUnavailable(user: string): void {
+	private takeOut(user: string): void {
 		if (!this.readyUsers.delete(user)) return;
 		this.lastProgressAt.delete(user);
 		this.callbacks.onRemoteAudioUnavailable?.(user);
@@ -246,10 +246,7 @@ export class NativeRelayPlayback {
 			if (known && !known.screen) this.callbacks.onRemoteAudioActivity?.(known.userId);
 		}
 		for (const user of [...this.readyUsers]) {
-			if (!roomReady || now - (this.lastProgressAt.get(user) ?? 0) > STALL_MS) {
-				this.markUnavailable(user);
-				for (const stream of this.streams.values()) if (stream.userId === user) stream.readyBase = stream.played;
-			}
+			if (!roomReady || now - (this.lastProgressAt.get(user) ?? 0) > STALL_MS) this.markUnavailable(one => one === user);
 		}
 	}
 
@@ -257,7 +254,7 @@ export class NativeRelayPlayback {
 		if (this.stopped) return;
 		this.stopped = true;
 		playbacks.delete(this);
-		for (const user of [...this.readyUsers]) this.markUnavailable(user);
+		for (const user of [...this.readyUsers]) this.takeOut(user);
 		this.streams.clear();
 		void invoke('voice_remove_group', { prefix: this.prefix }).catch(() => undefined);
 		releaseEngineIfIdle();
