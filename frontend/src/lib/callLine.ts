@@ -146,6 +146,9 @@ export class CallLine {
 		return Math.max(0, Math.max(Math.min(...this.trips), oldest) - quiet);
 	}
 
+	/** What an answer takes there and back on a quiet moment, as the line is now. */
+	get trip(): number { return this.quiet; }
+
 	/** The same for the voices. */
 	voicesLate(): number { return this.late(this.quietForVoices); }
 

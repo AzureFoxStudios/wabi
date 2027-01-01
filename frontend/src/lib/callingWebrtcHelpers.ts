@@ -4,7 +4,7 @@ import {
 	getScreenShareQualityProfile
 } from './mediaRuntime';
 import type { PeerConnectionState, SenderMediaKind, VideoSource } from './callingTypes';
-import { addPeerMicrophone, gatePeerMicrophone } from './peerMicrophone';
+import { addPeerMicrophone } from './peerMicrophone';
 
 /** Both people may show their screen at once, so each direction has a connection of its own. */
 export type ConnectionKeyType = 'call' | 'screen-out' | 'screen-in';
@@ -102,11 +102,4 @@ export async function addOptimizedTrack(
 		? addPeerMicrophone(pc, track, stream)
 		: pc.addTrack(track, stream);
 	await optimizeSender(sender, pc, track.kind as SenderMediaKind, source);
-}
-
-export async function setPeerAudioSendEnabled(
-	pc: RTCPeerConnection,
-	enabled: boolean
-): Promise<void> {
-	gatePeerMicrophone(pc, enabled);
 }

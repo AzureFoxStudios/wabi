@@ -77,7 +77,7 @@ function talk(line: Line) {
 				if (now % 200 === 0) {
 					calls.tick();
 					room.look(now, calls.measured ? calls.late() : 0, calls.silent(), false);
-					room.tryAgain(now, (bytes, back) => calls.tryWith(bytes, back));
+					room.tryAgain(now, calls.trip, (bytes, back) => calls.tryWith(bytes, back));
 				}
 			}
 			const of = (all: number[]) => { const sorted = all.toSorted((a, b) => a - b); return { middle: sorted[sorted.length >> 1] ?? 0, most: sorted.at(-1) ?? 0, pieces: sorted.length }; };
@@ -124,33 +124,56 @@ test('a good line keeps the full voice, and half a second without anything now a
 	stop();
 });
 
+test('a line that stands still for two seconds now and then has the full voice back at once, however often it does', () => {
+	const { for: go, line, room, stop } = talk({ ...GOOD });
+	let thin = 0, looks = 0;
+	go(1_200, (second) => {
+		Object.assign(line, second > 10 && second % 45 < 2 ? DEAD : { up: GOOD.up, down: GOOD.down });
+		looks++;
+		if (room.thin) thin++;
+	});
+	stop();
+	expect(thin / looks).toBeWithin(0.01, 0.1);
+});
+
 test('it is not tried while words are late', () => {
 	const room = new VoiceRoom();
 	let tries = 0;
 	room.begin(0, 1_000);
 	for (const [now, late] of [[200, 400], [400, 400], [600, 0], [800, 0]]) {
 		room.look(now, late, 0, false);
-		room.tryAgain(now, () => { tries++; });
+		room.tryAgain(now, 80, () => { tries++; });
 		expect(tries).toBe(late ? 0 : 1);
 	}
 });
 
 test('when the line gets good again so does the voice, and it stays', () => {
 	const { for: go, line, room, stop } = talk({ ...ONE_BAR });
-	/** Weak for so long, then good. It is tried again and again, but at least every eight minutes. */
-	const goodAgain = (weak: number, after: number) => {
+	const goodAgain = (weak: number, good: Line, after: number) => {
 		Object.assign(line, ONE_BAR);
 		go(weak);
 		expect(room.thin).toBe(true);
-		Object.assign(line, GOOD);
+		Object.assign(line, good);
 		go(after);
 		expect(room.thin).toBe(false);
 		go(300, () => expect(room.thin).toBe(false));
 	};
-	goodAgain(30, 70);
-	goodAgain(2_400, 485);
-	goodAgain(30, 70); // the long wait is forgotten
+	// The way is as long as before, and only takes more. That shows when it is tried, at least every eight minutes.
+	const wider = { ...GOOD, delay: ONE_BAR.delay };
+	goodAgain(30, wider, 70);
+	goodAgain(2_400, wider, 485);
+	goodAgain(30, wider, 70); // the long wait is forgotten
+	// The answers come much quicker than when it was tried last: that is another line.
+	goodAgain(2_400, GOOD, 5);
 	stop();
+});
+
+test('a weak line whose way is now longer and now shorter is not tried more often for that', () => {
+	const { for: go, line, room, stop } = talk({ ...ONE_BAR });
+	const { tries } = go(2_400, (second) => { if (second % 30 === 0) line.delay = second % 60 ? 220 : 300; });
+	stop();
+	expect(room.thin).toBe(true);
+	expect(tries).toBeLessThan(12);
 });
 
 test('in a room with others too, when the line carries the usual voices', () => {
@@ -206,6 +229,29 @@ test('the next call begins as the line is then, and a slow answer of the server 
 	stop();
 });
 
+test('a slow beginning is only a guess until words are late or two tries fail: nothing else has to give way before', () => {
+	const { for: go, line, room, begin, stop } = talk({ ...GOOD });
+	begin(2_000);
+	go(1, () => expect(room.weak).toBe(false));
+	Object.assign(line, ONE_BAR);
+	begin();
+	expect([room.thin, room.weak]).toEqual([true, false]);
+	go(3);
+	expect([room.thin, room.weak]).toEqual([true, false]); // one answer may come late because this computer has so much to do
+	go(7);
+	expect(room.weak).toBe(true);
+	begin(); // the next connection is over the same line
+	expect(room.weak).toBe(true);
+	Object.assign(line, GOOD);
+	go(70);
+	expect([room.thin, room.weak]).toEqual([false, false]);
+	stop();
+	const late = new VoiceRoom();
+	late.begin(0, 2_000);
+	late.look(200, 800, 0, false);
+	expect(late.weak).toBe(true);
+});
+
 test('a connection that is replaced on a weak line goes on thin, also when the server is near', () => {
 	const { for: go, room, begin, stop } = talk({ ...ONE_BAR, delay: 60 });
 	go(20);
@@ -237,6 +283,20 @@ test.each([0, 1])('something big comes in while she talks and %i others do: her 
 	stop();
 	expect(out.pieces).toBeGreaterThan(160); // of 166
 	expect(out.middle).toBeLessThan(200);
+});
+
+test.each([['good', GOOD, true], ['weak', ONE_BAR, false]] as const)('nothing comes from the server any more on a line that was %s before', (_, before, gone) => {
+	const { for: go, line, room, stop } = talk({ ...before });
+	go(40);
+	Object.assign(line, DEAD);
+	go(3);
+	expect([room.stuck, room.gone]).toEqual([true, false]);
+	go(9);
+	expect([room.stuck, room.gone]).toEqual([true, gone]); // a weak line is the reason itself
+	Object.assign(line, ONE_BAR);
+	go(20);
+	expect([room.stuck, room.gone]).toEqual([false, false]);
+	stop();
 });
 
 test('words that would get out only seconds later are not kept, until there is room for them again', () => {

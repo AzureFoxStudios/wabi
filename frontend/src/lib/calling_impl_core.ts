@@ -1,5 +1,5 @@
 import { get } from 'svelte/store';
-import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
+import { gatePeerMicrophone, microphoneOf, releasePeerMicrophones, replacePeerMicrophone, restPeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
 import { _, currentLocale } from './i18n';
 import { callRefusedOnPhone } from './refusedOnPhone';
@@ -20,7 +20,7 @@ import { brandName } from './branding';
 import { showToast } from './toast';
 import { forgetTroubles, tellTrouble } from './pictureTrouble';
 import type { PictureKind } from './pictureBrake';
-import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbSayGone } from './callingWabidb';
+import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbForget, wabidbSayGone, serverWay } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
@@ -114,8 +114,7 @@ import {
 	getConnectionKey,
 	keyTypeFromPCType,
 	optimizeSender,
-	queueIceCandidate as queuePendingIceCandidate,
-	setPeerAudioSendEnabled
+	queueIceCandidate as queuePendingIceCandidate
 } from './callingWebrtcHelpers';
 import {
 	markExperimentalWabidbCallAttempt,
@@ -887,6 +886,7 @@ function createPeerConnection(
 
 	const state: PeerConnectionState = {
 		...metadata,
+		hearsYou: type === 'call' && metadata.channelId ? serverWay(metadata.channelId)?.hears(targetId) ?? false : undefined,
 		viewSessionId: metadata.channelId ?? directCallSessionKey(targetId),
 		pc,
 		type,
@@ -911,6 +911,14 @@ function createPeerConnection(
 			},
 			getsPictures: ({ targetId, remoteCamera, remoteHeldBack }) => (remoteCamera === true && !remoteHeldBack?.includes('camera'))
 				|| (peerConnections.has(getConnectionKey(targetId, 'screen-in')) && !remoteHeldBack?.includes('screen')),
+			throughServer: (state, comesStraight) => {
+				if (!state.channelId) return null;
+				const server = serverWay(state.channelId);
+				state.hearsYou = server?.hears(state.targetId) ?? false;
+				state.cutOff = comesStraight && server?.silent(state.targetId);
+				gateVoice(state);
+				return server && { weak: server.weak, weakThere: server.needsThin(state.targetId) };
+			},
 			inTurn: (state, work) => workOn(getConnectionKey(state.targetId, 'call'), state, work),
 			say: (state, more) => sayWhatIsHeldBack(state, socket, more)
 		});
@@ -1077,6 +1085,24 @@ export function shouldSendAudioToChannel(channelId?: string): boolean {
 	return shouldTransmitToChannel(channelId);
 }
 
+/**
+ * Whether the own voice stays off this connection. In a group each voice goes through the server, and straight as well only to
+ * somebody who does not hear it there: on a weak line the second copies made all of them seconds late. Whoever has lost the
+ * way through the server cannot say so. But their voice comes straight again, and nothing of theirs that way.
+ */
+function voiceRests({ channelId, targetId, remoteHearsYou, cutOff }: PeerConnectionState): boolean {
+	const server = channelId ? serverWay(channelId) : null;
+	if (!server) return false; // silence goes out as well then: that is how the others notice
+	if (!shouldSendAudioToChannel(channelId)) return true; // silence takes room
+	if (!server.speaks) return false;
+	return remoteHearsYou === undefined ? server.thin && server.has(targetId) : remoteHearsYou && !cutOff; // an older app does not say
+}
+
+function gateVoice(state: PeerConnectionState): void {
+	gatePeerMicrophone(state.pc, shouldSendAudioToChannel(state.channelId));
+	restPeerMicrophone(state.pc, voiceRests(state));
+}
+
 async function syncLocalAudioState(): Promise<void> {
 	const stream = get(localStream);
 	if (stream) {
@@ -1097,10 +1123,7 @@ async function syncLocalAudioState(): Promise<void> {
 		);
 	}
 
-	peerConnections.forEach((state) => {
-		if (state.type !== 'call') return;
-		tasks.push(setPeerAudioSendEnabled(state.pc, shouldSendAudioToChannel(state.channelId)));
-	});
+	for (const state of peerConnections.values()) if (state.type === 'call') gateVoice(state);
 
 	if (tasks.length > 0) {
 		await Promise.allSettled(tasks);
@@ -1506,11 +1529,13 @@ function remoteCameraOff(userId: string): boolean {
 
 /**
  * After a description from the other side: show the picture, or take it away, and say why when its line is too weak for it.
- * In a group it comes through the server then, and that way says how it arrives.
+ * In a group it comes through the server then, and that way says how it arrives. And the own voice goes this way as well, or not.
  */
-function showRemoteCamera(userId: string): void {
+function heed(userId: string): void {
 	const state = peerConnections.get(getConnectionKey(userId, 'call')), said = state?.remoteCamera;
-	if (!state || said === undefined) return; // an older app does not say
+	if (!state) return;
+	gateVoice(state);
+	if (said === undefined) return; // an older app does not say
 	const held = (one: PictureKind) => state.remoteHeldBack?.includes(one);
 	if (!state.channelId) {
 		tellTrouble(state, `${userId}:camera`, said && held('camera') ? 'off' : null);
@@ -1646,7 +1671,8 @@ function updateRemoteTrackState(targetId: string, track: MediaStreamTrack, type:
 				if (track.kind === 'video') {
 					return { ...call, isVideoEnabled: !track.muted && track.enabled && !remoteCameraOff(targetId) };
 				} else if (track.kind === 'audio') {
-					return { ...call, isAudioEnabled: !track.muted };
+					// In a group a voice that stops here may come through the server: that is no mute.
+					return { ...call, isAudioEnabled: !track.muted || peerConnections.get(getConnectionKey(targetId, 'call'))?.remoteHearsYou !== undefined };
 				}
 			}
 			return call;
@@ -3283,6 +3309,7 @@ export function handleGroupCallParticipantLeft(data: { channelId: string; userId
 		return;
 	}
 	wabidbStopRemoteVideo(data.userId, data.channelId);
+	wabidbForget(data.userId, data.channelId);
 	callSessionManager.removeParticipant(data.channelId, data.userId);
 	for (const [key, state] of peerConnections) {
 		if (state.targetId === data.userId && state.channelId === data.channelId) cleanupPeerConnection(key);
@@ -3439,7 +3466,7 @@ async function replaceLocalAudioProcessing(): Promise<void> {
 	tasks.push(syncWabidbCapture(shouldSendAudioToChannel));
 	peerConnections.forEach((state) => {
 		if (state.type !== 'call') return;
-		const sender = state.pc.getSenders().find(s => s.track?.kind === 'audio');
+		const sender = microphoneOf(state.pc);
 		if (!sender) return;
 		tasks.push(replacePeerMicrophone(sender, nextSession.outputTrack));
 		tasks.push(optimizeSender(sender, state.pc, 'audio'));
@@ -3664,7 +3691,7 @@ export async function createCallOffer(
 				await addTrackWithOptimizations(pc, track, stream!);
 				if (track.kind === 'video') state.camera = track;
 			}
-			await setPeerAudioSendEnabled(pc, shouldSendAudioToChannel(options?.channelId));
+			gateVoice(state);
 			const offer = await makeOffer(state);
 			if (!offer || peerConnections.get(key) !== state || !wanted()) throw new DOMException('P2P offer superseded or call ended', 'AbortError');
 			socket.emit('call-offer', { offer, targetId, channelId: options?.channelId });
@@ -3748,7 +3775,7 @@ export async function handleCallOffer(
 		if (offer.word) {
 			if (!open || !existing.keepsConnection) return;
 			hear(existing, offer);
-			showRemoteCamera(senderId);
+			heed(senderId);
 			if (existing.answersOffer || !offer.word.wantsOffer) return;
 			if (offer.camera) expectCamera(existing.pc);
 			await whileOpen(existing, () => tellPeer(key, existing, socket, { offer: true, iceRestart: offer.word!.newPath }));
@@ -3771,7 +3798,7 @@ export async function handleCallOffer(
 					return makeAnswer(existing);
 				});
 				if (peerConnections.get(key) !== existing || !wanted()) return;
-				showRemoteCamera(senderId);
+				heed(senderId);
 				socket.emit('call-answer-sdp', { answer, targetId: senderId, channelId });
 				return;
 			} catch (error) {
@@ -3804,9 +3831,10 @@ async function answerWithNewConnection(
 				await addTrackWithOptimizations(pc, track, stream!);
 				if (track.kind === 'video') state.camera = track;
 			}
-			await setPeerAudioSendEnabled(pc, shouldSendAudioToChannel(channelId));
+			gateVoice(state);
 			await acceptOffer(state, offer);
 			check();
+			heed(senderId);
 			state.hasRemoteDescription = true;
 			await flushIceCandidateQueue(key);
 			const answer = await makeAnswer(state);
@@ -3833,7 +3861,7 @@ export async function handleCallAnswer(senderId: string, answer: CallDescription
 			await whileOpen(state, async () => {
 				if (!await acceptAnswer(state, answer) || peerConnections.get(key) !== state || !scope.current()) return;
 				clearTimeout(state.answerTimer);
-				showRemoteCamera(senderId);
+				heed(senderId);
 				state.hasRemoteDescription = true;
 				await flushIceCandidateQueue(key);
 				const socket = getSocket();

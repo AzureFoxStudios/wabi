@@ -94,7 +94,7 @@ class End {
 				{ type: 'inbound-rtp', kind: 'audio', ...counted }, { type: 'remote-inbound-rtp', kind: 'audio', fractionLost: 0 }].map((one) => [one.type, one])) as unknown as RTCStatsReport;
 			const pair = { id: 'a', currentRoundTripTime: (this.answer + wait + this.answersWait) / 1000, ...(this.kind === 'firefox' ? {} : { availableOutgoingBitrate: thinks.call * 1000 }) } as CandidatePair;
 			await lookAtLine(this.state, wayOf(this.state.pc, stats, pair, this.at), {
-				screenOf: () => wanted.includes('screen') ? this.screen : undefined, getsPictures: () => false, inTurn: (_, work) => work(),
+				screenOf: () => wanted.includes('screen') ? this.screen : undefined, getsPictures: () => false, throughServer: () => null, inTurn: (_, work) => work(),
 				say: (state) => { if (state.tooMuchHere) seen.asked++; state.tooMuchHere = false; }
 			});
 			if (wanted.some((one) => goes(this.pictures[one]) && !going.includes(one))) seen.tries++;

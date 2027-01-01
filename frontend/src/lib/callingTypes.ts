@@ -138,6 +138,11 @@ export interface PeerConnectionState {
 	remoteHeldBack?: PictureKind[];
 	tooMuchHere?: boolean;
 	tooMuchThere?: boolean;
+	hearsYou?: boolean;
+	saidHearsYou?: boolean;
+	remoteHearsYou?: boolean;
+	/** In a group: that one has lost the way through the server. */
+	cutOff?: boolean;
 	remoteCertificate?: string;
 	offerWaiting?: boolean;
 	closed?: Promise<never>;

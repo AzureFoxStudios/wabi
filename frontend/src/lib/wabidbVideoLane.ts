@@ -212,7 +212,7 @@ export class WabidbVideoLane {
 
   private readonly voices: VoiceRoom;
   /** Whose lines have room for thin voices only, by connection, and how long that holds. */
-  private readonly thinFor = new Map<string, number>();
+  private readonly thinFor = new Map<string, { user: string; until: number }>();
   private pictureAt = -Infinity;
   private askedThin: number | null = null;
   /** The own screen has a sound, and it waits for more room. */
@@ -502,12 +502,18 @@ export class WabidbVideoLane {
       this.say({ voice: voices.thin ? 'thin' : 'full' });
       this.askedThin = voices.thin ? now : null;
     }
-    voices.tryAgain(now, (bytes, back) => line.tryWith(bytes, back));
-    const asked = [...this.thinFor.values()].some(until => until > now);
+    voices.tryAgain(now, line.trip, (bytes, back) => line.tryWith(bytes, back));
+    const asked = [...this.thinFor.values()].some(({ until }) => until > now);
     // On the own weak line every word counts, so it changes at once. For somebody else's it waits for a moment nobody hears.
     this.cfg.onVoice?.(voices.thin || asked ? 'thin' : 'full', asked && !voices.thin);
     this.cfg.onVoiceStuck?.(voices.stuck);
     tellTrouble(this, 'own:voice', silent > NO_SIGNAL_MS || voices.full ? 'gone' : null);
+  }
+
+  /** That person's line has room for thin voices only, as their app says again and again. */
+  needsThin(userId: string): boolean {
+    const now = performance.now();
+    return [...this.thinFor.values()].some(({ user, until }) => user === stableUserPrefix(userId) && until > now);
   }
 
   private limitOf(live: WabidbVideoSource[], now: number): number | null {
@@ -609,7 +615,7 @@ export class WabidbVideoLane {
       this.said.set(from, { room: env.room, until: now + SAID_LASTS_MS, without: env.without });
       this.heed(now); // whatever still went out would come on top of what waits there already
     }
-    if (env.voice === 'thin') this.thinFor.set(from, now + SAID_LASTS_MS);
+    if (env.voice === 'thin') this.thinFor.set(from, { user: stableUserPrefix(env.userId), until: now + SAID_LASTS_MS });
     else if (env.voice) this.thinFor.delete(from);
     for (const source of env.shows ?? []) {
       const key = videoStreamKey(env.userId, source);

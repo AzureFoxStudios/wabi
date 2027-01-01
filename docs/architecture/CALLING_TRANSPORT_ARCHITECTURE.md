@@ -300,7 +300,9 @@ place; it is not built anew when a camera goes on or off. The rules are in
   a word.
 - A description also names the pictures that are on and held back for a weak line
   (`heldBack`), and says when the words from the other side come in pieces
-  (`tooMuch`). See "The pictures of a direct call give way".
+  (`tooMuch`). See "The pictures of a direct call give way". In a group it says
+  whether the other one is heard through the Authority as well (`hearsYou`). See
+  "In a group each voice goes out once".
 - An app that does not send `keepsConnection` is an older one and never gets a
   word. If it answered the call, it gets a real offer for each change, for which
   it builds its connection anew. If it placed the call, it takes no offers and
@@ -540,9 +542,80 @@ seconds without render acknowledgments restores the existing P2P receive path.
 Stale relay teardown cannot override a replacement relay's selection.
 
 Crucially, receive proof does not prove the outgoing direction. Handover does
-not close a bidirectional P2P connection or its camera/sender. This intentionally
-retains backup transport bandwidth; retiring it safely would require additional
-bidirectional coordination, not a decode counter.
+not close a bidirectional P2P connection or its camera/sender.
+
+### In a group each voice goes out once (2027-01-01)
+
+In a group everybody has two ways to everybody: through the Authority, and straight
+where two computers reach each other. Each voice went over both and one of the two was
+thrown away. One bar of signal has room for one.
+
+So each side says whether it hears the other one through the Authority (`hearsYou` in a
+description), and whoever is heard there keeps their voice off the straight connection
+(`voiceRests` in `calling_impl_core.ts`, `restPeerMicrophone`). The connection stands:
+it carries pictures, and it is the way back. What counts as heard (`serverWay` in
+`callingWabidb.ts`, `WabidbMediaRelay.hears`):
+
+- Something of that voice has come out of the audio graph here. Silence after that
+  changes nothing: somebody who is muted and a line that has just got weak sound the
+  same.
+- Not while the relay's room is gone or the sound of the page stands still, and not when
+  pieces have come for two seconds and none was played.
+- On a line with room for thin voices only nobody waits for the proof, once anything at
+  all has come from that person there.
+
+Whoever is muted sends nothing over a straight connection of a group, not even silence:
+with its headers that is 17 kbit/s. The track is taken out of the sender
+(`replaceTrack(null)`), because Firefox goes on sending when an encoding is only marked
+as not active.
+
+The Authority keeps 128 packets for somebody whose line is full and loses what comes after
+that, such a word as well. So a word that the other side does not act on is said again
+every six seconds, the one that they are heard and the one that they no longer are.
+
+**When the way through the Authority fails** the voices go straight again, the silence of
+somebody who is muted too, because that is how the others notice:
+
+- The Authority has said nothing at all for four seconds, not even the answer to a mark
+  (`VoiceRoom.gone`). A weak line is as quiet for two now and then. Where the line was weak
+  before it fell silent this does not count: what goes straight goes over the same line and
+  keeps the way to the Authority shut.
+- Somebody has lost that way and cannot say so, because that word goes there as well. But
+  something of theirs comes straight again, and nothing has come through the Authority for
+  four seconds (`cutOff`).
+- No pieces of the own voice go out to the Authority (`WabidbMediaRelay.speaks`). A phone
+  can take the sound away from a page, for example while somebody rings.
+
+An older app does not say what it hears. It gets the voice both ways, except from somebody
+whose own line has room for thin voices only, once it has been there through the Authority
+as well. When somebody leaves the group all of this is forgotten (`forget`).
+
+How late the words of the others are, one person on one bar, no cameras, half a minute and a
+minute after the line got weak (Chromium 151 in the test box, the way itself takes 0.3 s):
+
+| | without | with it |
+|---|---|---|
+| Three people, all talking: what the one on that line hears | 9.5 and 8.9 s | 1.3 and 1.0 s |
+| what somebody else hears of them | 3.3 and 3.2 s | 0.9 and 0.9 s |
+| Four people, two of them quiet: what the one on that line hears | 1.4 and 5.2 s, a quarter to a third missing | 1.3 and 1.0 s |
+| what somebody else hears of them | 3.2 and 3.1 s, up to half missing | 0.9 and 0.9 s |
+
+What this does not do:
+
+- Three others who talk at the same time do not fit into one bar: a thin voice without pauses takes
+  35 kbit/s. They come 4 to 10 seconds late and the connection can be lost.
+- With cameras on, a line that suddenly gets weak still falls silent for a minute or more: by
+  the time the app has asked for no pictures, so many of them are on the way that nothing
+  else gets through. That has to be repaired in the Authority.
+- When the Authority stands still while somebody's line is weak, that voice does not go
+  straight.
+- The first call on a device still has to load what packs and unpacks a voice. On a line
+  with room for thin voices only nobody waits for the proof, so up to two seconds of the
+  first words can be missing there.
+- An older app makes its camera worse when the voice that it gets straight is late. That
+  voice rests, so its camera stays as it was.
+- Whether two people sit behind the same weak line nobody knows. They lose the straight
+  pictures between them as well.
 
 Manual channel switches can only target the relay; a switch to P2P is refused
 with its reason (community voice, above). DM/group manual switching and multiple
@@ -624,11 +697,12 @@ somebody whose app crashed. A voice room has a list of its own from the server
 
 Who speaks is heard on this device and said by nobody else. `speakingUsers` holds
 `user-<number>`, also for a voice from the relay, which names people by number. In a
-group one voice comes twice, over the relay and over a direct connection, and only
+group one voice can come twice, over the relay and over a direct connection, and only
 one of the two is played. So each side says when it hears somebody and neither that
 it does not: the mark goes 0.7 seconds after the last sound (`heard` in
 `callingAudioMonitors.ts`). For the same reason "Muted" goes by what arrives over a
-direct connection (`Call.isAudioEnabled`), not by whether Wabi plays it.
+direct connection (`Call.isAudioEnabled`), not by whether Wabi plays it, and in a group
+a voice that stops there is no mute: it may rest because it comes through the Authority.
 
 Three limits. The mark belongs to a person, not to a call: somebody who talks in a
 group call is also marked in a voice room where they only listen. LiveKit keeps who
@@ -776,6 +850,14 @@ the words here are about the Authority's way, so they are not said at a picture 
 comes straight, and the line above the pictures counts it as there (`straightWay`,
 `cameraShows`).
 
+The straight one gives way when the words of the others are late. In a group they come
+through the Authority, so that way says when they are (`weak` of `serverWay`), and then
+all straight pictures of this person give way at once. Two things are no reason: pictures
+that the Authority's way has no room for, because the straight ones are the better ones,
+and a slow answer at the beginning of the call, which a slow computer gives as well. There
+two tries have to fail first. Nobody tries a picture on the line of somebody whose app asks
+for thin voices. Somebody who is heard only straight is measured as in a direct call.
+
 Checks: `madeUpCall.test.ts` holds whole calls over many lines in made-up time
 (`frontend/test/madeUpCall.ts`), with the real lane, line, brakes and thin voice.
 In real browser pages: `picture-holds-browser-smoke.mjs` and
@@ -809,7 +891,10 @@ in the same row: its own, and those of the others.
   have come later. Who hears that sends thin for 8 seconds from then on.
 - As soon as words are on time one larger mark (3 kB) tries whether the line takes
   more. When it comes back about as fast as a small one, all voices are full again.
-  When it does not, the next try comes a minute later, then two, four and eight.
+  When it does not, the next try comes a minute later, then two, four and eight. It comes
+  at once when answers are back in well under the time they took at that try: that is
+  another line. And a line on which nothing came at all for half a second only stood still,
+  which is no reason to wait longer.
 - The own words are not kept while nothing at all has come for 1.5 seconds, or while
   they would wait that long on the way out. The call then says "No signal right now",
   after three seconds when nothing comes and at once when nothing gets out. Whoever

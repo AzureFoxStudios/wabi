@@ -338,6 +338,8 @@ function watchCapture(): void {
 export class NativeRelayCapture {
 	private current: MediaStreamTrack | null = null;
 
+	get runs(): boolean { return this.current !== null; }
+
 	/** `track` is the page's microphone track; only its live/enabled state is used. */
 	async start(_context: AudioContext, track: MediaStreamTrack, emit: Emit): Promise<void> {
 		if (this.current === track && subscribers.has(this)) return;
