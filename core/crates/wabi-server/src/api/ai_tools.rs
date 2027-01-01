@@ -8,7 +8,7 @@
 //! needs their right to write there now, and a connection for the whole server
 //! reaches only rooms they can open now. Both are asked at every call.
 
-use super::{ai_chat_post, ai_connect::Member, ai_dispatch, ai_files, ai_gallery, ai_notifications, ai_private_chat, ai_seen, ai_workflow, bots, forum, messages, project_tasks, wiki};
+use super::{ai_chat_post, ai_connect::Member, ai_dispatch, ai_files, ai_gallery, ai_notifications, ai_private_chat, ai_seen, ai_short, ai_workflow, bots, forum, messages, project_tasks, wiki};
 use crate::{
     ai_connections::{Connection, Reach},
     auth_extractor::AuthUser,
@@ -114,8 +114,8 @@ fn bundled(reach: &Reach) -> Vec<Value> {
     out
 }
 
-/// Answer one JSON-RPC message. `None` is a notification.
-pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &Connection, message: Value) -> Option<Value> {
+/// Answer one JSON-RPC message. `None` is a notification. `short`: the app asked for the short list (`ai_short`).
+pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &Connection, message: Value, short: bool) -> Option<Value> {
     let id = message.get("id").cloned();
     let fail = |id: Value, code: i64, words: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":words}});
     let method = match message["method"].as_str() {
@@ -132,16 +132,30 @@ pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, 
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "wabi", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": match connection.reach {
+                    _ if short => ai_short::INSTRUCTIONS.to_owned(),
                     Reach::Project(_) => format!("{}\n\n{}", INSTRUCTIONS.trim_end(), ai_workflow::INSTRUCTIONS),
                     Reach::WholeServer | Reach::OwnAi => format!("{}\n\n{}\n\n{PRIVATE_CHAT_INSTRUCTIONS}\n\n{}", ROOMS_INSTRUCTIONS.trim_end(), ai_workflow::INSTRUCTIONS, ai_dispatch::INSTRUCTIONS),
                 },
             })
         }
         "ping" => json!({}),
+        "tools/list" if short => json!({"tools": ai_short::list(&state, &bot, &member).await}),
         "tools/list" => json!({"tools": tools(&connection.reach)}),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").filter(|v| !v.is_null()).cloned().unwrap_or(json!({}));
+            if short {
+                let down = state.downtime.words().map(|words| format!("\n\n{words}")).unwrap_or_default();
+                let (text, refused) = match ai_short::call(state, bot, member, connection, name, &args).await {
+                    Ok(text) => (text, false),
+                    Err(why) => (why, true),
+                };
+                let mut result = json!({"content": [{"type": "text", "text": format!("{text}{down}")}]});
+                if refused {
+                    result["isError"] = json!(true);
+                }
+                return Some(json!({"jsonrpc":"2.0","id":id,"result":result}));
+            }
             let mut done = call(state.clone(), bot, member, connection, name, args).await;
             // Not a program that asks every few seconds for work.
             if name != ai_dispatch::SYNC {
@@ -157,10 +171,12 @@ pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, 
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
+pub(super) const CHANGED: &str = "Conflict: reload the current revision before editing.";
+
 /// What the AI is told. Internal detail stays in the server log.
 pub(super) fn words(error: AppError) -> String {
     match error {
-        AppError::Conflict(why) => format!("Conflict: reload the current revision before editing. {why}"),
+        AppError::Conflict(why) => format!("{CHANGED} {why}"),
         AppError::Forbidden(why) | AppError::Restricted { message: why, .. } => format!("Access refused. {why}"),
         AppError::Unauthorized(_) => "Access refused. This connection has ended.".into(),
         AppError::BadRequest(why) | AppError::NotFound(why) | AppError::TooManyRequests(why) => why,
@@ -200,7 +216,7 @@ async fn member_may_write(state: &AppState, member: Member, channel: &str, name:
     Ok(())
 }
 
-async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &Connection, name: &str, mut args: Value) -> std::result::Result<Value, String> {
+pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &Connection, name: &str, mut args: Value) -> std::result::Result<Value, String> {
     // For the whole server before anything else: this also asks about a pause,
     // which is then the answer whatever was sent.
     let rooms = match connection.reach {
@@ -338,7 +354,7 @@ fn meant<'a>(rooms: &'a [Value], asked: &str) -> std::result::Result<&'a Value, 
 }
 
 /// A name without what people leave out when they say it: capital letters, the # in front, dashes instead of spaces.
-fn said(name: &str) -> String {
+pub(super) fn said(name: &str) -> String {
     let name = name.trim().trim_start_matches('#').to_lowercase();
     name.split(|c: char| c.is_whitespace() || c == '-' || c == '_').filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }
@@ -362,7 +378,7 @@ fn in_words<'a>(rooms: impl Iterator<Item = &'a Value>) -> String {
 
 /// An AI cannot tell anybody who number 9 is. So each account in an answer has its name as well,
 /// the one `read_chat` gives: `assigneeUserId` gets `assigneeName` beside it.
-async fn name_people(state: &AppState, out: &mut Value) {
+pub(super) async fn name_people(state: &AppState, out: &mut Value) {
     use wabidb::engine::wabi_store::WabiStore;
     let mut names = BTreeMap::new();
     people_in(out, &mut names);
@@ -460,6 +476,10 @@ pub(super) fn room_name(room: &Value) -> Value {
     json!(excerpt(room["name"].as_str().unwrap_or(""), 0, 200))
 }
 
+pub(super) fn no_rooms(connection: &Connection) -> &'static str {
+    if connection.reach == Reach::OwnAi { NO_ROOMS_YET } else { NO_ROOMS }
+}
+
 fn room_list(rooms: Vec<Value>, bot: &AuthUser, connection: &Connection, args: &Value) -> Value {
     let none = rooms.is_empty();
     let rows = rooms.iter().map(|room| {
@@ -475,17 +495,17 @@ fn room_list(rooms: Vec<Value>, bot: &AuthUser, connection: &Connection, args: &
     out["defaultRoomId"] = Value::Null;
     out["contentTrust"] = json!(ROOM_TRUST);
     if none {
-        out["note"] = json!(if connection.reach == Reach::OwnAi { NO_ROOMS_YET } else { NO_ROOMS });
+        out["note"] = json!(no_rooms(connection));
     }
     out
 }
 
-async fn cards(state: &Arc<AppState>, bot: &AuthUser, channel: &str) -> Result<Vec<Value>> {
+pub(super) async fn cards(state: &Arc<AppState>, bot: &AuthUser, channel: &str) -> Result<Vec<Value>> {
     let mut value = project_tasks::all_tasks(state, bot, channel).await?;
     Ok(list(&mut value, "tasks"))
 }
 
-async fn pages(state: &Arc<AppState>, bot: &AuthUser, channel: &str) -> Result<Vec<Value>> {
+pub(super) async fn pages(state: &Arc<AppState>, bot: &AuthUser, channel: &str) -> Result<Vec<Value>> {
     let _membership = room_reader(state, bot, channel).await?;
     let Json(mut value) = wiki::list_pages(State(state.clone()), Path(channel.into())).await?;
     Ok(list(&mut value, "pages"))

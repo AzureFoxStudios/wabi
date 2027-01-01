@@ -8921,6 +8921,8 @@
     "create": "Create invite",
     "copy": "Copy invite",
     "copied": "Copied",
+    "small": "For a small model that runs on a computer at home",
+    "small_hint": "The AI then gets a short list of simple tools, and names instead of numbers. Small models get lost in the long list.",
     "safe": "Safe to send: it holds no password.",
     "invite_allow": "Your browser opens. Press Allow.",
     "connected": "Connected by:",

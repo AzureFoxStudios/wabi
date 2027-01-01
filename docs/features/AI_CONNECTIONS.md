@@ -103,6 +103,19 @@ open rooms, chats too. The separate helper of [the plugin](PROJECT_PLUGIN.md) st
 
 **People by name:** next to the number of an account stands its name, for example `assigneeName` beside `assigneeUserId`.
 
+**A small model on a computer at home** gets a short list of tools. Tick **For a small model that runs on a computer at
+home** beside the address (**Settings › My AI › Another app**, or the invite in **Server Center > AI**); that puts `?short`
+at its end. The AI then has eight tools: `look_up` (searches everything at once), `cards`, `decisions`, `wiki`, `chat`,
+`new_card`, `set_status` and `say`. They take the names of rooms, cards, pages and people and answer in sentences, and what
+is not there is said too. Rooms, rights, limits and the pause are those of the long list. It has no forum beyond the newest
+posts, no gallery, no reviews, no private chat and no way to a computer. The server keeps nothing about the choice: the same
+address without `?short` gives the long list again, and a connection for one Project takes no notice of it.
+(`core/crates/wabi-server/src/api/ai_short.rs`)
+
+A program around the model hands over tools of its own as well, and every one of them costs time in every step. In
+[Odysseus](https://github.com/odysseus-dev/odysseus), switch off the ones you don't use under **Settings › Agent Tools ›
+Built-in Tools**.
+
 **A new channel:** the form for making one has a box "AI can use this channel", for the
 owner and only while an AI is connected to the whole server. It lets every such AI in and
 asks for no password: the room is new and empty, and the owner let these AIs onto the

@@ -262,6 +262,23 @@ try {
 	const again = (await api('/api/bot/ais', owner.accessToken)).ais;
 	assert.deepEqual(again.map((ai) => [ai.name, ai.botUserId]), [['herald', bot]]);
 	ok('connected again under its name, it is the same account');
+
+	// ---- A model on somebody's own computer ----------------------------------------------------------
+	await add.click();
+	await form.getByRole('button', { name: 'Other', exact: true }).click();
+	await form.getByLabel('Name').fill('tiny');
+	await form.getByLabel('Your Wabi password').fill(password);
+	await form.getByRole('button', { name: 'Create invite' }).click();
+	await row('tiny').getByText('Nobody is signed in').waitFor();
+	await row('tiny').getByRole('checkbox', { name: 'For a small model that runs on a computer at home' }).check();
+	await row('tiny').getByRole('button', { name: 'Copy invite' }).click();
+	const address = (await page.evaluate(() => navigator.clipboard.readText())).match(/https?:\/\/\S+\/mcp\/\S+/)[0];
+	assert.match(address, /\?short$/);
+	await shot('10-small-model');
+	const tiny = await connect(address, 'neighbour');
+	assert.deepEqual((await tiny.rpc('tools/list')).result.tools.map((tool) => tool.name), ['look_up', 'cards', 'decisions', 'wiki', 'chat', 'new_card', 'set_status', 'say']);
+	assert.match((await tiny.rpc('tools/call', { name: 'chat', arguments: { room: 'porch' } })).result.content[0].text, /^neighbour, .+: @claude are the beans up\?/);
+	ok('an invite for a small model: the address says so, and the AI gets the short list');
 	await other.context().close();
 	assert.deepEqual(errors, []);
 	console.log(JSON.stringify({ passed: passed.length, shots }));
