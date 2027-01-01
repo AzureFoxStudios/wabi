@@ -239,7 +239,7 @@ async fn erase_rooms_tools(state: &AppState, channel_id: &str, actor: u64, left:
 /// share one entry there, and nothing tells that they were.
 async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut usize, looked: Option<&ChatFiles<'_>>) -> Result<bool> {
     let folder = Path::new(&state.config.uploads_dir);
-    let (mut open, mut unsaved, mut going) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut open, mut unsaved, mut going, mut away) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut all = true;
     for file in state.upload_registry.by_channel(channel_id).await {
         // The registry only holds names it made, but this deletes: look again.
@@ -249,6 +249,7 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         let revoked = state.upload_registry.is_revoked(&file.filename).await;
         let saved = state.upload_registry.is_closed_for_good(&file.filename, state.wdb.engine())?;
         if saved && !folder.join(&file.filename).exists() {
+            away.push(file.filename);
             continue;
         }
         let outside = looked.map_or(OutsideUse::Unknown, |looked| looked.about(&file.filename));
@@ -261,6 +262,9 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         }
         if saved { going.push(file.filename) } else if revoked { unsaved.push(file.filename) } else { open.push(file.filename) }
     }
+    // Almost all of these were erased already. One that is only away, as with its disk, goes
+    // when it comes back.
+    state.upload_registry.erase_when_back(&away).await?;
     // Closed in memory only, by a closing that could not be saved. A start that finds a
     // file neither closed nor on the disk calls it lost, so that is saved first.
     if !unsaved.is_empty() {
@@ -279,7 +283,7 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         state.small_copies.remove(&name).await?;
         match tokio::fs::remove_file(folder.join(&name)).await {
             Ok(()) => removed = true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => state.upload_registry.erase_when_back(&name).await?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => state.upload_registry.erase_when_back(&[name]).await?,
             Err(error) => return Err(error.into()),
         }
     }

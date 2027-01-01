@@ -1,7 +1,7 @@
 //! Local operator control for owned, bounded encrypted core checkpoint jobs.
 //! This module is outside normal operation admission; it never promotes a copy.
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     fs::{self, OpenOptions},
     io::Write,
     net::SocketAddr,
@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 const HISTORY: usize = 16;
 const MAX_DIRECTORY_ENTRIES: usize = 512;
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
+const REFUSED_BEFORE_IT_BEGAN: [&str; 2] = ["storage_budget_failed", "checkpoint_uploads_missing"];
 
 /// Trusted local startup configuration; no request can select a key or path.
 #[derive(Clone)]
@@ -415,10 +416,10 @@ impl CheckpointJobs {
             // First of all the next one may begin: perhaps it failed because the disk does
             // not answer, and then its record does not get there either.
             manager.end(job.clone());
-            // No journal was allocated when the initial resource reserve was
-            // refused. Persisting those refusals would itself bypass the disk
+            // No journal was allocated when it was refused before it began.
+            // Persisting those refusals would itself bypass the disk
             // and directory ceilings with an unlimited stream of failed jobs.
-            if failure != "storage_budget_failed" {
+            if !REFUSED_BEFORE_IT_BEGAN.contains(&failure) {
                 if let Err(error) = manager.save(&policy, &job).await {
                     tracing::warn!("The record of a failed backup was not saved: {error:#}");
                 }
@@ -478,15 +479,26 @@ fn failed(code: &'static str, reason: impl std::fmt::Display) -> &'static str {
     code
 }
 
-/// A backup has what was there. Whoever relies on it has to know what was not. `unreadable`:
-/// uploads that it could not read, which is how the server learns of them.
-async fn say_what_is_missing(state: &AppState, id: &str, unreadable: &[String]) {
+/// What the disk with the uploads says before anybody has to wait: the files that are gone, and
+/// that the server does not know of yet. A backup without most of them is none, and would be taken
+/// for one.
+async fn look_at_the_uploads(state: &AppState, at_most: Duration) -> Result<Vec<String>> {
+    let (uploads, engine) = (Path::new(&state.config.uploads_dir), state.wdb.engine());
+    let gone = tokio::time::timeout(at_most, state.upload_registry.gone_since_the_last_look(uploads, engine));
+    Ok(gone.await.context("the disk with the uploaded files does not answer")??)
+}
+
+/// A backup has what was there. Whoever relies on it has to know what was not. `gone` is what the
+/// look before it found, and `unreadable` are the uploads that it could not read, which is how the
+/// server learns of them.
+async fn say_what_is_missing(state: &AppState, id: &str, gone: Vec<String>, unreadable: &[String]) {
     let names: Vec<_> = unreadable.iter().filter_map(|path| path.rsplit('/').next()).collect();
     let noted = state.instance_operations.run(state.upload_registry.note_unreadable(&names)).await;
     if let Err(error) = noted {
         tracing::warn!(%error, "the uploads that cannot be read were not noted");
     }
-    let lost = state.upload_registry.all_lost().await;
+    let mut lost: BTreeSet<String> = state.upload_registry.all_lost().await.into_iter().collect();
+    lost.extend(gone);
     if !lost.is_empty() {
         let first = lost.iter().take(5).map(String::as_str).collect::<Vec<_>>().join(", ");
         let more = if lost.len() > 5 { " and more" } else { "" };
@@ -560,6 +572,9 @@ async fn execute(
     })
     .await
     .map_err(|error| failed("storage_budget_failed", error))?;
+    let gone = look_at_the_uploads(&state, policy.export_limits.copy_timeout)
+        .await
+        .map_err(|error| failed("checkpoint_uploads_missing", format!("{error:#}. A backup would be without them, so none was made")))?;
     job.phase = CheckpointPhase::Draining;
     manager.save(&policy, &job).await.map_err(|error| failed("receipt_persistence_failed", error))?;
     manager.show(job.clone());
@@ -588,7 +603,7 @@ async fn execute(
         .await
         .map_err(|error| failed("checkpoint_copy_failed", error))?
         .map_err(|error| failed("checkpoint_copy_failed", error))?;
-    say_what_is_missing(&state, &job.id, &receipt.unreadable).await;
+    say_what_is_missing(&state, &job.id, gone, &receipt.unreadable).await;
     if let (Some(source), Some(directory)) = (source, manager.0.source_directory.clone()) {
         // The completed export is tied to the identity captured under both
         // guards. No caller can supply its own claims or signing bytes.
@@ -742,7 +757,7 @@ async fn status(
         return response;
     }
     let status = CheckpointStatus {
-        lost_uploads: state.upload_registry.all_lost().await.len(),
+        lost_uploads: state.upload_registry.how_many_lost().await,
         ..state.checkpoint_jobs.status()
     };
     Json(status).into_response()

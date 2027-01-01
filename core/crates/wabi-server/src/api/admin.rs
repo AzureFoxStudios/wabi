@@ -3056,7 +3056,7 @@ async fn get_dashboard_stats(
             "activeUsers": active_users,
             "usersSeenLast24h": seen_24h,
             "channelsByKind": kind_counts,
-            "health": dashboard_health(&state, state.upload_registry.all_lost().await.len()),
+            "health": dashboard_health(&state, state.upload_registry.how_many_lost().await),
             "auditCoverage": ["server_roles", "channel_settings"],
             // Additive read-model metadata: zero/empty placeholders below do
             // not claim real counts or an absence of activity. Old clients

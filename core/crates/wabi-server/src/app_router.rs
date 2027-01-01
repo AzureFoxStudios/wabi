@@ -84,9 +84,7 @@ async fn upload_response(
         return (StatusCode::GONE, "File has been revoked").into_response();
     }
     if state.upload_registry.is_lost(&filename).await {
-        // Nobody deleted it, so a copy on somebody's own device stays, and they see that one.
-        let lost = [(crate::lost_uploads::HEADER, "lost")];
-        return (StatusCode::NOT_FOUND, lost, "This file is not on the server any more").into_response();
+        return not_there(&state, &filename).await;
     }
     let uploads_dir = PathBuf::from(&state.config.uploads_dir);
     let file_path = uploads_dir.join(&filename);
@@ -99,12 +97,12 @@ async fn upload_response(
     match (canonical, file_canonical) {
         (Some(root), Some(file)) if file.starts_with(&root) => {}
         (Some(_), Some(_)) => return (StatusCode::FORBIDDEN, "Forbidden").into_response(),
-        _ => return (StatusCode::NOT_FOUND, "File not found").into_response(),
+        _ => return not_there(&state, &filename).await,
     }
     let metadata = match tokio::fs::symlink_metadata(&file_path).await {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => metadata,
         Ok(_) => return (StatusCode::FORBIDDEN, "Forbidden").into_response(),
-        Err(_) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
+        Err(_) => return not_there(&state, &filename).await,
     };
     let canonical_record = match state.wdb.engine().projection_state().get(
         wabidb::projections::upload_assets::INDEX,
@@ -118,7 +116,7 @@ async fn upload_response(
     };
     let etag = if let Some(record) = canonical_record {
         let record = match wabidb::projections::upload_assets::decode(&record) {
-            Ok(record) if record.filename == filename && record.size == metadata.len() => record,
+            Ok(record) if record.filename == filename => record,
             _ => {
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -127,7 +125,14 @@ async fn upload_response(
                     .into_response()
             }
         };
-        Some(format!("\"sha256-{}\"", record.sha256))
+        // Other bytes than the uploaded ones.
+        if record.size != metadata.len() {
+            return not_there(&state, &filename).await;
+        }
+        // Somebody wrote to it, and until the next look nobody knows what. So no device keeps it
+        // under the name of the uploaded bytes.
+        let is_untouched = state.upload_registry.is_untouched(&filename, &metadata).await;
+        is_untouched.then(|| format!("\"sha256-{}\"", record.sha256))
     } else {
         None
     };
@@ -193,7 +198,7 @@ async fn upload_response(
     };
     let mut file = match tokio::fs::File::open(&file_path).await {
         Ok(file) => file,
-        Err(_) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
+        Err(_) => return not_there(&state, &filename).await,
     };
     let (status, start, length) = match range {
         Some((start, end)) => {
@@ -225,6 +230,21 @@ async fn upload_response(
         }
     });
     (status, headers, Body::from_stream(stream)).into_response()
+}
+
+/// There is nothing to hand out. Nobody may have deleted it: then a copy on somebody's own device
+/// stays, and they see that one (`uploadHandler` in `frontend/static/sw.js`).
+async fn not_there(state: &AppState, filename: &str) -> Response {
+    let registry = &state.upload_registry;
+    // It can have been deleted a moment ago.
+    if registry.is_revoked(filename).await {
+        return (StatusCode::GONE, "File has been revoked").into_response();
+    }
+    if registry.get(filename).await.is_none() {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    }
+    let lost = [(crate::lost_uploads::HEADER, "lost")];
+    (StatusCode::NOT_FOUND, lost, "This file is not on the server any more").into_response()
 }
 
 /// The small copy of a photo that may be opened. Its mark for caches comes from the photo's: a copy is

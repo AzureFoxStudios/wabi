@@ -59,7 +59,8 @@ limits or decryption keys.
 
 The checkpoint directory accepts at most 512 regular files. The current
 status retains sixteen recent job records in memory. Older artifacts are
-retained on disk. Storage-budget refusals remain only in memory so repeated
+retained on disk. Refusals before a backup begins (`storage_budget_failed`,
+`checkpoint_uploads_missing`) remain only in memory so repeated
 refusals cannot consume more disk with failure records. Explicitly move or remove archives and their matching job
 records according to the operator's retention policy. No automatic deletion
 of recovery material occurs. Other processes can consume disk after the
@@ -99,7 +100,11 @@ begin, also when the disk with the backups does not answer. Then its record cann
 written either: it is only in the memory of the running server, and later requests fail
 with `storage_budget_failed` until that disk answers again. When the copy of the database
 is still being written after its limit, the next request fails with
-`checkpoint_drain_failed` until that copy has ended. An interrupted admitted
+`checkpoint_drain_failed` until that copy has ended. With `checkpoint_uploads_missing`
+most of the uploaded files are gone at once, as with a disk that is away: such a backup
+would be taken for a whole one, so none is made. Files that the server starts without,
+because you said that they are gone for good, do not count
+([lost files](BACKUP_AND_RECOVERY.md#upload-registry-and-revocations)). An interrupted admitted
 application operation still vetoes further checkpoints until restart/recovery.
 
 A completed job produces `<id>.age` and a private `<id>.json` record. Receipts

@@ -3239,7 +3239,8 @@ async fn delete_report_evidence(
 /// Admin > Storage. A non-owner admin is not listed a file recorded as stored
 /// in a DM or group they are not in, unless they uploaded it (fifth reply,
 /// answer 4); the totals and per-kind summary still count every row, and
-/// `hiddenPrivateFiles` says how many rows were left out.
+/// `hiddenPrivateFiles` says how many rows were left out, and `hiddenLostFiles`
+/// how many of those are missing: Overview counts them too.
 async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let caller = match crate::api::admin::admin_auth(&headers, &state).await { Ok(caller) => caller, Err(resp) => return resp };
     let is_owner = state.is_owner(caller).await;
@@ -3258,7 +3259,8 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
     }
     let file_count = uploads.len();
     let mut total_bytes = 0u64;
-    let mut hidden_private_files = 0usize;
+    let (mut hidden_private_files, mut hidden_lost_files) = (0usize, 0usize);
+    let uploads_dir = FsPath::new(&state.config.uploads_dir);
     let mut hidden_cache: HashMap<String, bool> = HashMap::new();
     let mut by_kind: HashMap<String, (u64, u64)> = HashMap::new();
     let mut files = Vec::with_capacity(uploads.len());
@@ -3271,28 +3273,32 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
             upload.created_at.timestamp_micros(), &mut hidden_cache,
         ).await {
             Ok(false) => {}
-            Ok(true) => { hidden_private_files += 1; continue; }
+            Ok(true) => {
+                hidden_private_files += 1;
+                hidden_lost_files += usize::from(state.upload_registry.is_lost(&upload.filename).await);
+                continue;
+            }
             Err(error) => {
                 tracing::error!(%error, "failed to check storage rows against private chats");
                 return json_error(StatusCode::SERVICE_UNAVAILABLE, "Storage could not be checked");
             }
         }
         let revoked = state.upload_registry.is_revoked(&upload.filename).await;
-        let on_disk = FsPath::new(&state.config.uploads_dir).join(&upload.filename).is_file();
+        let on_disk = uploads_dir.join(&upload.filename).is_file();
         let lost = state.upload_registry.why_lost(&upload.filename).await;
-        // Without a record in the database it was never finished, or is older than those records.
-        let tables = state.wdb.engine().projection_state();
-        let published = tables.get(wabidb::projections::upload_assets::INDEX, upload.filename.as_bytes());
+        // Nothing went missing when its upload has not ended.
+        let unfinished = !on_disk && crate::upload_registry::is_arriving(uploads_dir, &upload.filename);
         files.push(json!({
             "filename": upload.filename, "originalName": upload.original_name, "channelId": upload.channel_id,
             "uploaderId": upload.uploader_id, "kind": kind, "size": upload.size, "createdAt": upload.created_at,
-            "revoked": revoked, "onDisk": on_disk, "lost": lost, "published": !matches!(published, Ok(None)),
+            "revoked": revoked, "onDisk": on_disk, "lost": lost, "unfinished": unfinished,
         }));
     }
     let summary: Vec<_> = by_kind.into_iter().map(|(kind, (count, bytes))| json!({ "kind": kind, "count": count, "bytes": bytes })).collect();
     Json(json!({
         "totalBytes": total_bytes, "fileCount": file_count, "summary": summary, "files": files,
         "hiddenPrivateFiles": hidden_private_files,
+        "hiddenLostFiles": hidden_lost_files,
         // For whoever has to put a file back.
         "folder": is_owner.then(|| std::path::absolute(&state.config.uploads_dir).ok()).flatten().map(|folder| folder.display().to_string()),
     })).into_response()
@@ -3389,7 +3395,7 @@ async fn delete_storage_file(
     let removed = match tokio::fs::remove_file(&target).await {
         Ok(()) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if let Err(error) = state.upload_registry.erase_when_back(&filename).await {
+            if let Err(error) = state.upload_registry.erase_when_back(&[filename.clone()]).await {
                 tracing::warn!(%error, file=%filename, "should the bytes of a deleted file come back, they stay");
             }
             false
