@@ -1,9 +1,12 @@
 // @ts-nocheck — TS 6.0 typed-array generics vs Web Crypto BufferSource types; verified runtime-safe.
+import { get } from 'svelte/store';
 import { browser } from '$app/environment';
 import { getAuthToken } from '$lib/authSession';
 import { tryRefresh } from '$lib/api/authRefresh';
 import { canKeepKeys } from '$lib/canKeepKeys';
 import { getServerUrl } from '$lib/serverUrl';
+import { connected, socket } from '$lib/socketConnectionState';
+import { serverKnowsRepeats } from '$lib/messageDelivery';
 import type { Message } from '$lib/socket-types';
 import { E2eeNoKeyError, classifyUnreadable, unreadableMessageText, type E2eeUnreadableClass } from './e2eeUnreadable';
 import { E2eeUnansweredError } from './e2eeSendFailure';
@@ -363,6 +366,20 @@ export async function ensureE2eeDeviceRegistered(): Promise<LocalIdentity> {
 	finally { if (deviceRegistrationInFlight.get(key) === pending) deviceRegistrationInFlight.delete(key); }
 }
 
+/**
+ * The identity this device seals and opens with in a conversation. Where the list of its devices has this one,
+ * with exactly these keys, the server has nothing to add: that saves a request for every message, and it works
+ * without a line. The server looks at the device again when the message arrives.
+ */
+async function identityIn(status: E2eeRoomStatus): Promise<LocalIdentity> {
+	if (storedDeviceExists()) {
+		const mine = await loadLocalIdentity();
+		if (status.devices.some((device) => device.deviceId === mine.deviceId && !device.revokedAt &&
+			device.encryptionPublicKey === mine.encryptionPublicKey && device.signingPublicKey === mine.signingPublicKey)) return mine;
+	}
+	return ensureE2eeDeviceRegistered();
+}
+
 export async function allowServerReadableRoom(channelId: string): Promise<void> {
 	await responseJson(await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}/allow-server-readable`, { method: 'POST' }));
 }
@@ -564,6 +581,7 @@ function cachedRoomStatus(channelId: string): E2eeRoomStatus | null {
 /** This device no longer goes by "not encrypted" there: only the server can say it from now on, asked anew. */
 export function forgetReadable(channelId: string): void {
 	const key = roomStatusStorageKey(channelId);
+	said.delete(key);
 	if (cachedRoomStatus(channelId)?.enabled) return;
 	forgotten.set(key, (forgotten.get(key) ?? 0) + 1);
 	unwritten.delete(key);
@@ -575,22 +593,71 @@ export function storedE2eeRoomStatus(channelId: string): E2eeRoomStatus | null {
 	try { return cachedRoomStatus(channelId); } catch { return null; }
 }
 
-/** One question to the server. A "not encrypted" is written down only when `counts` says that it still holds. */
-async function askForRoomStatus(channelId: string, allowCached: boolean, counts = () => true): Promise<E2eeRoomStatus> {
-	let answered = false;
+/** Nothing speaks against open words there: it is not encrypted or about to be, and where somebody chose server-readable, this person agreed. */
+const takesReadable = (status: E2eeRoomStatus): boolean =>
+	!status.enabled && !status.pendingDefault && !(status.serverReadableSelected && !status.serverReadableAllowedByMe);
+/** The connection that stands, once this account is signed in over it. From then on the server also says over it when a conversation gets encrypted. */
+const line = (): object | null => {
+	const sock = get(connected) ? get(socket) : null;
+	return sock && serverKnowsRepeats(sock) !== undefined ? sock : null;
+};
+/** What the server said last about a conversation, and over which connection that holds. */
+const said = new Map<string, { over: object; readable: boolean }>();
+/** Whether open words may leave for a conversation now. `unknown`: only the server can say, over the connection that stands. */
+export function standing(channelId: string): 'sealed' | 'readable' | 'unknown' {
+	try {
+		const key = roomStatusStorageKey(channelId);
+		if (cachedRoomStatus(channelId)?.enabled) return 'sealed';
+		const word = turningOn.has(key) ? undefined : said.get(key);
+		return !word || word.over !== line() ? 'unknown' : word.readable ? 'readable' : 'sealed';
+	} catch { return 'unknown'; }
+}
+/** As far as this device knows, open words may go there. Whether they still may, only the server can say. */
+export function knownReadable(channelId: string): boolean {
+	const status = storedE2eeRoomStatus(channelId);
+	return Boolean(status && takesReadable(status));
+}
+/** Hears it whenever the server has said how a conversation stands. Set by openWords.ts. */
+let told: (channelId: string) => void = () => {};
+export function whenTold(then: typeof told): void { told = then; }
+
+/** Questions are numbered as they go out. What an earlier one brings never replaces what a later one has brought. */
+let questions = 0;
+const newest = new Map<string, number>();
+
+/**
+ * One question to the server. A "not encrypted" is written down only when `counts` says that it still holds.
+ * `allowCached`: without an answer this device goes by what it knows, or, with `sealed`, by nothing but a known "encrypted".
+ */
+async function askForRoomStatus(channelId: string, allowCached: boolean | 'sealed', counts = () => true): Promise<E2eeRoomStatus> {
+	const key = roomStatusStorageKey(channelId);
+	const turn = ++questions;
+	const over = line();
+	let code = 0;
 	try {
 		const response = await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}`);
-		// From 502 on somebody else speaks, for a Wabi that is just starting again or cannot be reached.
-		answered = response.status < 502;
+		code = response.status;
 		const status = await responseJson(response) as E2eeRoomStatus;
 		if (typeof status?.enabled !== 'boolean') throw new Error('The answer does not say whether this conversation is encrypted.');
-		return status.enabled || counts() ? cacheRoomStatus(channelId, status) : status;
+		if (roomStatusStorageKey(channelId) !== key) throw new Error('This answer is for somebody else.');
+		if (!status.enabled && !counts()) return status;
+		const known = cachedRoomStatus(channelId);
+		if (known && turn < (newest.get(key) ?? 0) && (known.enabled || !status.enabled)) return known;
+		newest.set(key, turn);
+		const now = cacheRoomStatus(channelId, status);
+		if (over && over === line()) {
+			said.set(key, { over, readable: takesReadable(now) });
+			queueMicrotask(() => told(channelId));
+		}
+		return now;
 	} catch (error) {
-		const cached = allowCached ? cachedRoomStatus(channelId) : null;
+		const cached = allowCached && roomStatusStorageKey(channelId) === key ? cachedRoomStatus(channelId) : null;
+		// From 502 on somebody else speaks, for a Wabi that is just starting again or cannot be reached.
+		const answered = code > 0 && code < 502;
 		// Without a line this device goes by what it knows. An answer that is of no use can hide that
 		// the conversation is encrypted by now, so an older "not encrypted" does not count beside it.
-		if (cached && (cached.enabled || !answered)) return cached;
-		throw new E2eeUnansweredError(error);
+		if (cached && (cached.enabled || (allowCached !== 'sealed' && !answered))) return cached;
+		throw new E2eeUnansweredError(error, code);
 	}
 }
 
@@ -599,7 +666,7 @@ async function askForRoomStatus(channelId: string, allowCached: boolean, counts 
  * encryption is being turned on here, or was turned on meanwhile, that comes first and the server is asked anew.
  * The attempt that turns it on asks `itself` and does not wait for its own end.
  */
-async function askHowItIs(channelId: string, allowCached: boolean, itself = false): Promise<E2eeRoomStatus> {
+async function askHowItIs(channelId: string, allowCached: boolean | 'sealed', itself = false): Promise<E2eeRoomStatus> {
 	const key = roomStatusStorageKey(channelId);
 	for (;;) {
 		const before = forgotten.get(key);
@@ -610,32 +677,65 @@ async function askHowItIs(channelId: string, allowCached: boolean, itself = fals
 	}
 }
 
-export async function getE2eeRoomStatus(channelId: string, allowCached = true): Promise<E2eeRoomStatus> {
-	return askHowItIs(channelId, allowCached);
+/** The newest question about each conversation that has no answer yet, and the connection it went out beside. */
+const asked = new Map<string, { over: object | null; question: Promise<E2eeRoomStatus> }>();
+
+export async function getE2eeRoomStatus(channelId: string, allowCached: boolean | 'sealed' = true): Promise<E2eeRoomStatus> {
+	const key = roomStatusStorageKey(channelId);
+	const mine = { over: line(), question: askHowItIs(channelId, allowCached) };
+	asked.set(key, mine);
+	try { return await mine.question; }
+	finally { if (asked.get(key) === mine) asked.delete(key); }
 }
 
-/**
- * One room-status request for reading messages (shared per conversation by hydrationRoomStatus).
- * A request that gets no answer in time falls back to this device's stored status, so a row is
- * never left waiting on the network forever. Sending and key changes do not use this: they ask
- * the server afresh.
- */
-const READ_STATUS_TIMEOUT_MS = 12_000;
+/** Find out how a conversation stands now (`standing`). One that is being asked about already is not asked about twice. */
+export async function askStanding(channelId: string): Promise<void> {
+	const already = asked.get(roomStatusStorageKey(channelId));
+	await (already && already.over === line() ? already.question : getE2eeRoomStatus(channelId, 'sealed'));
+}
 
-async function roomStatusForReading(channelId: string): Promise<E2eeRoomStatus> {
+/** Ask for the status, but go by what this device knows when no answer comes in time. `allowCached`: see askForRoomStatus. */
+async function roomStatusWithin(channelId: string, patience: number, allowCached: true | 'sealed' = true): Promise<E2eeRoomStatus> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const late = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error('Room status did not arrive in time.')), READ_STATUS_TIMEOUT_MS);
+		timer = setTimeout(() => reject(new E2eeUnansweredError(new Error('Room status did not arrive in time.'))), patience);
 	});
 	try {
-		return await Promise.race([getE2eeRoomStatus(channelId), late]);
+		return await Promise.race([getE2eeRoomStatus(channelId, allowCached), late]);
 	} catch (error) {
 		const cached = cachedRoomStatus(channelId);
-		if (cached) return cached;
+		if (cached && (cached.enabled || allowCached === true)) return cached;
 		throw error;
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+/**
+ * One room-status request for reading messages (shared per conversation by hydrationRoomStatus): a row is
+ * never left waiting on the network forever.
+ */
+const READ_STATUS_TIMEOUT_MS = 12_000;
+const roomStatusForReading = (channelId: string) => roomStatusWithin(channelId, READ_STATUS_TIMEOUT_MS);
+
+/**
+ * Sealing asks first, because that saves a refusal. A conversation that this device knows to be encrypted is
+ * not held up for long by it, and without a connection not at all, because the question would only hang too:
+ * nothing goes out readable there, and the server checks the key, the members and their devices again when
+ * the message arrives. Where it is not known to be encrypted, only the answer counts, also without a connection: that
+ * can be back before the words leave, and somebody can have turned encryption on meanwhile. Words that `canWait` hold
+ * nobody up either: without an answer, or without a connection, they stay here until the server has said how it stands
+ * there (openWords.ts).
+ */
+export const sealing = { patience: 4_000 };
+async function roomStatusForSealing(channelId: string, canWait: boolean): Promise<E2eeRoomStatus> {
+	const known = cachedRoomStatus(channelId);
+	const readable = canWait && knownReadable(channelId);
+	if (!get(connected)) {
+		if (known?.enabled) return known;
+		if (readable) throw new E2eeUnansweredError(new Error('There is no connection.'));
+	}
+	return known?.enabled || readable ? roomStatusWithin(channelId, sealing.patience, 'sealed') : getE2eeRoomStatus(channelId, 'sealed');
 }
 
 function roomKeyCanonical(channelId: string, epoch: number, revision: string, envelope: Omit<WrappedRoomKey, 'signature'>): string {
@@ -733,7 +833,7 @@ async function currentRoomKey(channelId: string, epoch: number, status?: E2eeRoo
 	if (!room.enabled || room.epoch !== epoch) {
 		throw new E2eeNoKeyError('This device does not have the historical E2EE key for that message epoch.');
 	}
-	const identity = await ensureE2eeDeviceRegistered();
+	const identity = await identityIn(room);
 	const envelope = room.keyEnvelopes.find((entry) => entry.recipientDeviceId === identity.deviceId);
 	if (!envelope) throw new E2eeNoKeyError('This device was not a recipient of the current E2EE room key. Rekey the room from a participant device.');
 	const sender = room.devices.find((device) => device.deviceId === envelope.senderDeviceId);
@@ -797,7 +897,8 @@ async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boole
 		})
 	}));
 	await cacheRoomKey(channelId, epoch, roomKey);
-	// It is on. That stays known here, whatever becomes of the last question.
+	// It is on. That stays known here, whatever becomes of the last question, or of one from before.
+	newest.set(roomStatusStorageKey(channelId), ++questions);
 	cacheRoomStatus(channelId, {
 		...status, enabled: true, pendingDefault: false, serverReadableSelected: false, serverReadableAllowedByMe: false,
 		epoch, membershipRevision: status.currentMembershipRevision, needsRekey: false, missingUserIds: [],
@@ -852,13 +953,15 @@ function opaqueFileRefs(options: Record<string, unknown>): Array<{ fileUrl: stri
 	return refs;
 }
 
+/** Null: it goes as it is, because the conversation is readable. `canWait`: it can stay on this device until somebody has said how the conversation stands. */
 export async function encryptMessageForChannel(
-	channelId: string, text: string, type: string, options: Record<string, unknown> = {},
-): Promise<null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number }> {
+	channelId: string, text: string, type: string, options: Record<string, unknown> = {}, canWait = false,
+): Promise<null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number; membershipRevision: string }> {
 	await turnedOn(roomStatusStorageKey(channelId));
-	let status = await getE2eeRoomStatus(channelId);
+	let status = await roomStatusForSealing(channelId, canWait);
 	if (!status.enabled) {
-		if (status.pendingDefault) throw new Error('Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.');
+		// With every device ready it starts when somebody opens the conversation (dm/dmE2eeState.ts). Forwarding and sharing do not open it.
+		if (status.pendingDefault) throw new Error(status.missingUserIds.length ? 'Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.' : 'Encryption is pending. It starts when this conversation is opened.');
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages on your own device before sending.');
 		return null;
 	}
@@ -866,7 +969,7 @@ export async function encryptMessageForChannel(
 	// that appeared since the view last looked must not fail the send when the member chose to
 	// have keys updated for the devices the server lists.
 	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
-	const identity = await ensureE2eeDeviceRegistered();
+	const identity = await identityIn(status);
 	const roomKeyBytes = await currentRoomKey(channelId, status.epoch, status);
 	const roomKey = await requireCrypto().importKey('raw', roomKeyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 	const payload: E2eePayload = { v: 1, text, type, options: sealedFields(options) };
@@ -891,6 +994,7 @@ export async function encryptMessageForChannel(
 		wireType: 'text',
 		wireOptions: { encrypted: true, ...(refs.length ? { files: refs } : {}) },
 		epoch: status.epoch,
+		membershipRevision: status.membershipRevision,
 	};
 }
 
@@ -1045,11 +1149,15 @@ function fileAad(channelId: string, epoch: number, fileId: string, index: number
 	return encoder.encode(`wabi-e2ee-file-v1|${channelId}|${epoch}|${fileId}|${index}`);
 }
 
+export interface SealedAttachment { file: File; metadata: E2eeAttachmentMeta; originalName: string }
+
+/** `before`: this same file as it was sealed for a try that did not get through. It is given back while the conversation still has that key. */
 export async function encryptAttachmentForChannel(
-	channelId: string, file: File,
-): Promise<null | { file: File; metadata: E2eeAttachmentMeta; originalName: string }> {
+	channelId: string, file: File, before?: SealedAttachment,
+): Promise<null | SealedAttachment> {
 	await turnedOn(roomStatusStorageKey(channelId));
-	let status = await getE2eeRoomStatus(channelId);
+	// Only the answer says that a file may go up as it is, as for words (roomStatusForSealing).
+	let status = await getE2eeRoomStatus(channelId, 'sealed');
 	if (!status.enabled) {
 		if (status.pendingDefault) throw new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.');
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages before uploading a file.');
@@ -1060,6 +1168,7 @@ export async function encryptAttachmentForChannel(
 	// have keys updated for the devices the server lists.
 	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
 	const keyBytes = await currentRoomKey(channelId, status.epoch, status);
+	if (before?.metadata.epoch === status.epoch) return before;
 	const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
 	const noncePrefix = crypto.getRandomValues(new Uint8Array(8));
 	const fileId = crypto.randomUUID();
@@ -1093,11 +1202,13 @@ export async function decryptAttachmentBlob(
 	channelId: string, encrypted: Blob, metadata: AttachmentEncryptionMeta,
 ): Promise<Blob> {
 	const epoch = Number(metadata.epoch || 0);
-	const originalSize = Number(metadata.originalSize || 0);
+	// 0 is a real size: an empty file has no parts to check, so it has to arrive empty.
+	const originalSize = metadata.originalSize == null ? Number.NaN : Number(metadata.originalSize);
 	const chunkSize = Number(metadata.chunkSize || FILE_CHUNK_SIZE);
 	const fileId = String(metadata.fileId || '');
 	const prefix = base64ToBytes(String(metadata.noncePrefix || metadata.iv || ''));
-	if (!epoch || !originalSize || !fileId || prefix.length !== 8 || !chunkSize) throw new Error('Encrypted attachment metadata is incomplete.');
+	const sizeKnown = Number.isSafeInteger(originalSize) && (originalSize > 0 || (originalSize === 0 && encrypted.size === 0));
+	if (!epoch || !sizeKnown || !fileId || prefix.length !== 8 || !chunkSize) throw new Error('Encrypted attachment metadata is incomplete.');
 	const keyBytes = await currentRoomKey(channelId, epoch);
 	const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
 	const parts: ArrayBuffer[] = [];

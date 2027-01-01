@@ -165,7 +165,7 @@ const storage = () => {
 	return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, String(value)); }, removeItem: (key: string) => { kept.delete(key); } };
 };
 Object.assign(page, {
-	window: page, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, location: new URL(SERVER), document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', cookie: '', documentElement: { setAttribute() {} } },
+	window: page, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, location: new URL(SERVER), CSS: { escape: String }, document: { addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [], visibilityState: 'visible', cookie: '', documentElement: { setAttribute() {} } },
 	addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, MediaStream: FixtureStream, AudioContext: FixtureAudioContext, WebSocket: FixtureWebSocket, RTCPeerConnection: FixturePeer,
 	fetch: (input: unknown) => {
 		const path = String(input);

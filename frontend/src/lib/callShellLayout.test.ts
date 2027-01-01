@@ -21,6 +21,7 @@ import { get } from 'svelte/store';
 import { compile } from 'svelte/compiler';
 import {
 	CORNER_BADGE_ZONE,
+	MESSAGE_BOX_ZONE,
 	DOCK_MENU_GAP,
 	callCornerClearance,
 	cornerClearance,
@@ -65,6 +66,10 @@ describe('the connection badge keeps clear of the call foot and the dock', () =>
 		expect(cornerClearance(box(0, 0, 0, 0), phone)).toBe(0);
 		expect(cornerClearance(box(0, 900, 390, 60), phone)).toBe(0);
 		expect(CORNER_BADGE_ZONE.width).toBeGreaterThanOrEqual(140);
+		// A message box on the phone's navigation, and one in the side panel over the open tray: in the way of the badge as well.
+		expect(cornerClearance(box(0, 690, 390, 98), phone)).toBe(0);
+		expect(cornerClearance(box(0, 690, 390, 98), phone, MESSAGE_BOX_ZONE)).toBe(phone.height - 690);
+		expect(cornerClearance(box(1188, 590, 304, 90), { width: 1536, height: 960 }, MESSAGE_BOX_ZONE)).toBe(370);
 	});
 
 	test('the badge stays above the highest bar, and returns when the bars go', () => {

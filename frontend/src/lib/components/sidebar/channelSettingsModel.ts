@@ -6,6 +6,7 @@ import { samePicked } from '$lib/announcementAis';
 import { retentionLabel } from '$lib/privacy/privacyState';
 import type { Translate } from '$lib/i18n/translate';
 import type { SelectOption } from '$lib/components/ui/Select.svelte';
+import type { Channel } from '$lib/socket-types';
 import {
 	LIVE_RETENTION,
 	MESSAGE_RETENTION_PRESETS,
@@ -219,7 +220,8 @@ export function entryModeChoices(t: Translate, isOwner: boolean, stored: StoredV
 	}));
 }
 
-export interface ChannelDraftBaseline {
+/** What a room says about itself, as the window's fields hold it. */
+export interface RoomFields {
 	name: string;
 	description: string;
 	forceSpoiler: boolean;
@@ -228,14 +230,33 @@ export interface ChannelDraftBaseline {
 	voiceForceSolo: boolean;
 	voiceEntryMode: string;
 	voiceListenOnlySpeakers: string;
+}
+
+export const roomFields = (room: Channel): RoomFields => ({
+	name: room.name || '',
+	description: room.description || '',
+	forceSpoiler: room.forceSpoiler || false,
+	persistMessages: room.persistMessages || false,
+	voiceUserLimit: room.voiceSettings?.userLimit ? String(room.voiceSettings.userLimit) : '',
+	voiceForceSolo: room.voiceSettings?.forceSolo === true,
+	voiceEntryMode: effectiveEntryMode(room.voiceSettings),
+	voiceListenOnlySpeakers: effectiveListenOnlySpeakers(room.voiceSettings)
+});
+
+/** A field nobody has touched goes on following the room. `before`: what the fields were filled in with. */
+export function followRoom(mine: RoomFields, before: RoomFields, now: RoomFields): RoomFields {
+	const next: Record<string, unknown> = { ...now };
+	for (const field of Object.keys(now) as (keyof RoomFields)[]) if (mine[field] !== before[field]) next[field] = mine[field];
+	return next as unknown as RoomFields;
+}
+
+export interface ChannelDraftBaseline extends RoomFields {
 	renderWindow: number;
 	gate: RoomAccess | null;
 	/** Human space or AI space; null until the server has said what it is. */
 	aiSpace: string | null;
 	/** The AIs that may post in an announcement channel; null until known, and in other kinds. */
 	announcementAis: number[] | null;
-	/** Live rooms: post a line when someone goes away or comes back. The client default is on. */
-	afkAnnounce: boolean;
 }
 
 export type ChannelDraft = ChannelDraftBaseline & {
@@ -261,9 +282,45 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 		draft.voiceForceSolo !== base.voiceForceSolo ||
 		draft.voiceEntryMode !== base.voiceEntryMode ||
 		draft.voiceListenOnlySpeakers !== base.voiceListenOnlySpeakers ||
-		draft.renderWindow !== base.renderWindow ||
-		draft.afkAnnounce !== base.afkAnnounce
+		draft.renderWindow !== base.renderWindow
 	);
+}
+
+export interface ChangedSettings {
+	name?: string;
+	description?: string;
+	forceSpoiler?: boolean;
+	persistMessages?: boolean;
+	/** The server keeps what a save leaves out; `null` takes a limit away. */
+	voiceSettings?: { userLimit?: number | null; forceSolo?: boolean; entryMode?: VoiceEntryMode; listenOnlySpeakers?: ListenOnlySpeakers };
+}
+
+/** How many people a voice room holds, as typed. Null for none. */
+function userLimit(typed: string): number | null {
+	const wanted = parseInt(typed.trim(), 10);
+	return Number.isFinite(wanted) ? Math.min(99, Math.max(1, wanted)) : null;
+}
+
+/**
+ * What this person changed, and nothing else: whatever somebody else changed meanwhile stays, and a line that breaks
+ * has nothing to lose that was not touched.
+ */
+export function changedSettings(draft: ChannelDraft, base: ChannelDraftBaseline): ChangedSettings {
+	const name = draft.name.trim();
+	const voice = {
+		...(draft.voiceUserLimit.trim() !== base.voiceUserLimit ? { userLimit: userLimit(draft.voiceUserLimit) } : {}),
+		...(draft.voiceForceSolo !== base.voiceForceSolo ? { forceSolo: draft.voiceForceSolo } : {}),
+		// An older listen-only room keeps its stricter rule until somebody really chooses another.
+		...(draft.voiceEntryMode !== base.voiceEntryMode ? { entryMode: draft.voiceEntryMode as VoiceEntryMode } : {}),
+		...(draft.voiceListenOnlySpeakers !== base.voiceListenOnlySpeakers ? { listenOnlySpeakers: draft.voiceListenOnlySpeakers as ListenOnlySpeakers } : {})
+	};
+	return {
+		...(name && name !== base.name ? { name } : {}),
+		...(draft.description !== base.description ? { description: draft.description } : {}),
+		...(draft.forceSpoiler !== base.forceSpoiler ? { forceSpoiler: draft.forceSpoiler } : {}),
+		...(draft.persistMessages !== base.persistMessages ? { persistMessages: draft.persistMessages } : {}),
+		...(Object.keys(voice).length ? { voiceSettings: voice } : {})
+	};
 }
 
 /** Next tab for a key in a vertical tablist (↑/↓, Home/End); null when the key does nothing. */

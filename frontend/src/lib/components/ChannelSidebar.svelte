@@ -99,7 +99,7 @@
 	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
-	import { isTextLikeChannelType } from '$lib/channelTypes';
+	import { isLiveRoom, isTextLikeChannelType } from '$lib/channelTypes';
 	import {
 		FOLLOW_ALERT_LEVEL_KEYS,
 		currentServerFollowedChannels,
@@ -404,6 +404,8 @@
 		dispatch('close');
 	}
 	$: glimpseChannel = glimpseChannelId ? ($channels.find((c) => c.id === glimpseChannelId) || null) : null;
+	/** What is said in a live room is for those inside: from here there is only its promise. */
+	$: glimpseLive = isLiveRoom(glimpseChannel);
 	// Store-reactive ($channelMessages auto-subscribes; an imperative get()
 	// here would freeze the peek on its first evaluation). Chat order,
 	// oldest→newest — the popout opens auto-scrolled to the bottom.
@@ -1537,7 +1539,7 @@
 					>
 						#{glimpseChannel.name}
 					</button>
-					<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>
+					{#if !glimpseLive}<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>{/if}
 				</div>
 				<button
 					type="button"
@@ -1549,7 +1551,9 @@
 					{followedChannelIds.has(glimpseChannel.id) ? $_('chan_sidebar.following') : $_('chan_sidebar.follow')}
 				</button>
 			</div>
-			{#if glimpseChannelMessages.length > 0}
+			{#if glimpseLive}
+				<p class="channel-glimpse-empty">{$_('live.promise')}</p>
+			{:else if glimpseChannelMessages.length > 0}
 				<div class="channel-glimpse-messages" bind:this={glimpseMessagesEl}>
 					{#each glimpseChannelMessages as message, messageIndex (message.id || message.clientMessageId || `glimpse-${messageIndex}`)}
 						<div class="channel-glimpse-message">

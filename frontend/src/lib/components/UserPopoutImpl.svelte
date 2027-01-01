@@ -314,7 +314,8 @@
 
 	/** Enter saves (Shift Enter is a new line); Esc puts the saved text back. */
 	function handleNoteKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+		if (event.isComposing || event.keyCode === 229) return;
+		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
 			void saveUserNoteDraft();
 		} else if (event.key === 'Escape' && userNoteDraft !== userNote) {
@@ -362,6 +363,7 @@
 	}
 
 	function handleNicknameKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			saveLocalNickname();

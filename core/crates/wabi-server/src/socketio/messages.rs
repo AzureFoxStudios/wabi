@@ -237,6 +237,32 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         fail("authentication_required", "rejected", "Sign in before sending a message.");
         return;
     }
+    let carries = crate::message_content::carried(&cmd);
+    let sent = crate::message_repeats::Sent {
+        user_id: user_id_num, channel_id: &channel_id, client_message_id: client_message_id.as_deref(), text: &text, carries: &carries,
+    };
+    // True when this message is here already, or nobody can tell. Its writer hears the first receipt
+    // once more and nobody else hears anything. Asked before the checks: somebody who was timed out
+    // since would otherwise be told that it wasn't sent.
+    let repeated = || async {
+        match sent.known(&state.app).await {
+            Ok(None) => return false,
+            Ok(Some(known)) => {
+                let _ = socket.emit("message-accepted", &json!({
+                    "channelId": channel_id, "messageId": known.message_id, "clientMessageId": client_message_id, "timestamp": known.timestamp,
+                }));
+                if known.deleted {
+                    let _ = socket.emit("message-deleted", &json!({ "channelId": channel_id, "messageId": known.message_id }));
+                }
+            }
+            Err(error) => {
+                warn!("[sio] could not look for an earlier copy of a message: {error}");
+                fail("persistence_unconfirmed", "unknown", "Delivery could not be confirmed. Check history before sending again.");
+            }
+        }
+        true
+    };
+    if repeated().await { return; }
     let reached_by = socket.req_parts();
     let reached_by = reached_by.headers.get(axum::http::header::HOST).and_then(|host| host.to_str().ok())
         .or_else(|| reached_by.uri.authority().map(|host| host.as_str())).unwrap_or("");
@@ -311,6 +337,9 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     // Encryption transitions and durable message writes share one ordering
     // boundary, including the new-room pending state and explicit fallback.
     let retention_guard = state.app.retention_policy_lock.read().await;
+    // Of two copies at once the second waits here until the first is written, and then sees it.
+    let turn = sent.turn(&state.app).await;
+    if repeated().await { return; }
     if restricted().await { return; }
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "send_message") {
         warn!("[sio] local room write refused: {error}");
@@ -347,12 +376,19 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     };
     // Recheck current access after waiting and retain it through publication.
     let _turn = crate::channel_access::message_turn(&state.app, &channel_id).await;
-    if require_socket_channel(&socket, &state, &channel_id, "message-error").await.is_none() { return; }
+    let Some(identity) = resolve_identity(&socket, &state).await else {
+        fail("authentication_required", "rejected", "Sign in before sending a message.");
+        return;
+    };
+    if !can_access_channel(&state, identity.user_id, &channel_id).await {
+        fail("access_denied", "rejected", "You do not have access to this channel.");
+        return;
+    }
     if restricted().await { return; }
     let message_id;
     // Policy transitions and message commits share one ordering boundary.
     // Otherwise a message can select an old mode but land in a new epoch.
-    let timestamp = state.app.wdb.now_in(&channel_id) / 1000;
+    let mut timestamp = state.app.wdb.now_in(&channel_id) / 1000;
     let is_live = channel_is_live(&state.app, &channel_id).await;
     let requested_spoiler = cmd.get("isSpoiler").and_then(|v| v.as_bool()).unwrap_or(false);
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
@@ -392,14 +428,14 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
 
     let marked = extras.entities_json.clone();
     if is_live {
-        message_id = format!("live_{}", uuid::Uuid::new_v4());
+        message_id = sent.message_id(true);
         if e2ee {
             state.app.live_encrypted_files.remember(&message_id, files.iter()
                 .filter_map(|file| crate::upload_uses::upload_name(&file.file_url)).map(str::to_owned).collect());
         }
     } else {
-        match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras).await {
-            Ok(wdb_id) => message_id = wdb_id,
+        match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras, sent.message_id(false)).await {
+            Ok((wdb_id, stored_at)) => { message_id = wdb_id; timestamp = stored_at / 1000; }
             Err(wabidb::error::WabiError::Validation { command, .. })
                 if command == "room_owner_precondition" => {
                     fail("room_not_local", "rejected", "This room changed owners before the message could be saved. Reconnect and try again.");
@@ -448,10 +484,12 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         let mut session = state.app.session_messages.write().await;
         let msgs = session.entry(channel_id.clone()).or_default();
         let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
-        if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
+        state.app.live_sent.make_room(msgs, cap as usize);
         msgs.push(message_view.clone());
+        if is_live { state.app.live_sent.remember(&message_id, timestamp); }
         state.app.latest_bytes.added(&mut session, &channel_id, crate::event_budget::Weight::bytes(&message_view));
     }
+    drop(turn);
     drop(retention_guard);
 
     if let Some(rule) = safety_flag {
@@ -656,8 +694,8 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         let _ = socket.emit("delete-error", &json!({"messageId": message_id, "code": "room_not_local", "error": "This room cannot be changed through this node."}));
         return None;
     }
-    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
-        let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
+    if let Some(missing) = message_missing(&state, identity.user_id, &channel_id, &message_id).await {
+        let _ = socket.emit("delete-error", &missing);
         return None;
     }
     let user_id = identity.user_id;

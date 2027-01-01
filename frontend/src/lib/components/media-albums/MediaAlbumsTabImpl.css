@@ -171,13 +171,10 @@
 }
 .media-albums-tab .album-meta {
 	text-align: start;
-}
-.media-albums-tab .album-meta span:first-child {
-	white-space: nowrap;
+	text-wrap: pretty;
 }
 .media-albums-tab .album-meta span + span::before {
-	content: '·';
-	margin-inline: 2px 6px;
+	content: '· ';
 }
 .media-albums-tab .album-card-actions {
 	display: inline-flex;

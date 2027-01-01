@@ -1,13 +1,15 @@
 /** Hidden words that nobody has opened there. */
 export const CLOSED = '.spoiler[data-spoiler="true"]:not(.revealed)';
+/** Said on what holds the words when somebody opens or closes a cover in them, where the words are not drawn anew for it. */
+export const COVER_TURNED = 'wabi-cover-turned';
 /**
  * What a page holds and does not say: rules, the letter in place of a picture, a word for a screen reader,
  * the keys that come up under the pointer. And the clock in the name line, which says the same as the one
  * in the margin: a row shows only one of them.
  */
 export const UNSAID = 'style, script, .avatar-placeholder, .sr-only, .message-actions, .timestamp:not(.timestamp--full)';
-/** No words either: what a player says where it cannot play. */
-const NO_WORDS = `audio, video, ${UNSAID}`;
+/** No words either: what a player says where it cannot play, and a drawn flow map, whose lines stand in front of it. */
+const NO_WORDS = `audio, video, .flow-place, ${UNSAID}`;
 const TABLE_PART = /^(?:t[dhr]|thead|tbody|tfoot)$/;
 const BLOCK = /^(?:article|blockquote|div|dd|dl|dt|figcaption|figure|h[1-6]|li|ol|p|pre|section|table|tr|ul)$/;
 

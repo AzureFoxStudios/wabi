@@ -22,6 +22,11 @@ use wabidb::{
     engine::wabi_store::WabiStore,
 };
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+#[path = "fixtures/private_chat_server.rs"]
+mod private_chat_server;
+
 const ORIGIN: &str = "https://wabi.example";
 const BACK: &str = "http://127.0.0.1:36085/callback";
 
@@ -299,7 +304,7 @@ async fn a_member_presses_allow_and_the_app_works_as_the_bot() {
     let access = tokens["access_token"].as_str().unwrap();
     let (_, hello) = w.rpc(&id, access, "initialize", json!({"protocolVersion": "2025-06-18"})).await;
     assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(w.rpc(&id, access, "tools/list", json!({})).await.1["result"]["tools"].as_array().unwrap().len(), 25);
+    assert_eq!(w.rpc(&id, access, "tools/list", json!({})).await.1["result"]["tools"].as_array().unwrap().len(), 26);
 
     let card = w.tool(&id, access, "create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant beans"})).await;
     let (task, bot) = (card["taskId"].as_str().unwrap(), card["createdByUserId"].as_u64());
@@ -540,7 +545,10 @@ async fn pausing_all_bots_stops_a_connected_ai_until_they_are_resumed() {
     let card = w.tool(&id, access, "create_card", json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Plant beans"})).await;
     let page = w.tool(&id, access, "create_wiki", json!({"title": "Secret beans", "body": "Sow in May"})).await;
     let listed = w.rpc(&id, access, "tools/list", json!({})).await.1;
-    let calls = every_tool(&card, &page);
+    let mut calls = every_tool(&card, &page);
+    calls.push(("flow_map_guide", json!({})));
+    let guide = w.tool(&id, access, "flow_map_guide", json!({})).await;
+    assert!(guide["guide"].as_str().unwrap().contains("```flow"), "{guide}");
     for tool in listed["result"]["tools"].as_array().unwrap() {
         assert!(calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
     }
@@ -834,10 +842,10 @@ impl Rooms {
         let calls = self.calls();
         let listed = self.w.rpc(&self.id, &self.access, "tools/list", json!({})).await.1;
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 48);
+        assert_eq!(tools.len(), 49);
         for tool in tools {
-            // The tools for pictures have their own tests, at `gallery` and at `news`.
-            assert!(["prepare_chat_picture", "post_in_chat", "nothing_to_add", "list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request", "read_my_person_notifications", "change_my_person_notifications"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
+            // The tools for pictures have their own tests, at `gallery` and at `news`. `flow_map_guide` takes no room.
+            assert!(["flow_map_guide", "prepare_chat_picture", "post_in_chat", "nothing_to_add", "list_rooms", "message_my_person", "read_my_private_chat", "list_gallery", "prepare_gallery_image", "publish_gallery_image", "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request", "read_my_person_notifications", "change_my_person_notifications"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
         }
         calls
     }
@@ -891,7 +899,7 @@ async fn a_whole_server_connection_is_a_separate_choice_of_the_owner() {
     let (_, tokens) = w.sign_in(&project).await;
     assert_eq!(tokens["scope"], "project:read project:write");
     let listed = w.rpc(&project, tokens["access_token"].as_str().unwrap(), "tools/list", json!({})).await.1;
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 25);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 26);
     let again = wabi_server::ai_connections::AiConnections::load(w._dir.path(), Default::default()).unwrap();
     for connection in [&project, &id] {
         assert_eq!(again.connection(connection).await.unwrap().reach, w.state.ai_connections.connection(connection).await.unwrap().reach);
@@ -1246,6 +1254,7 @@ async fn pausing_all_bots_stops_every_tool_of_a_whole_server_ai() {
     calls.push(("list_coding_sessions", json!({})));
     calls.push(("send_to_coding_session", json!({})));
     calls.push(("sync_computer", json!({})));
+    calls.push(("flow_map_guide", json!({})));
     r.w.pause(true).await;
     for (name, args) in &calls {
         let said = r.refused(name, args).await;
@@ -1696,6 +1705,20 @@ async fn an_ai_writes_first_to_its_own_person_and_reads_the_answer() {
     // The bot's own key has no such right: a private chat still needs a call.
     let rooms = w.json(Method::GET, &format!("/api/bot/channel-access?botUserId={}", r.bot), &token(&w.state, w.owner, false, false), json!(null)).await.1;
     assert!(!rooms.to_string().contains(&chat), "{rooms}");
+}
+
+/// An app that is open hears of the new chat with what it would hear at sign-in, also how long
+/// the chat keeps its messages.
+#[tokio::test]
+async fn an_open_app_hears_how_long_the_new_chat_keeps_its_messages() {
+    let r = rooms().await;
+    let from = r.w.app.clone().layer(axum::Extension(ConnectInfo("127.0.0.1:9".parse::<SocketAddr>().unwrap())));
+    let mut app = private_chat_server::Socket::knock(&from, &token(&r.w.state, r.w.member, false, false)).await.0;
+    app.emit("join", json!("name")).await;
+    app.first(&["init"]).await;
+    r.tool("message_my_person", json!({"text": "The beans are planted"})).await;
+    let heard = app.first(&["dm-channel-added"]).await.1;
+    assert_eq!((&heard["channelId"], &heard["channel"]["autoDeleteAfter"]), (&json!(private_chat(r.w.member, r.bot)), &json!("24h")), "{heard}");
 }
 
 /// Seen by its person only, in every list and after a restart. The owner is in the

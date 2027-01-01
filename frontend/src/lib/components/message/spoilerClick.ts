@@ -1,14 +1,14 @@
 import { tick } from 'svelte';
-import { CLOSED, copiedText } from '$lib/copiedText';
+import { CLOSED, copiedText, COVER_TURNED } from '$lib/copiedText';
 
 export { CLOSED };
 
 /** What takes its own press in words that are open. */
-const PRESSED = 'a, button, [data-ref-kind], .mention-token';
+const PRESSED = 'a, button, .flow-place, [data-ref-kind], .mention-token';
 
 /**
  * Whether the list leaves a click on a spoiler to what was clicked. Words toggle between hidden and
- * shown, but a link, a mention or a button in them takes its own press. An opened picture or video
+ * shown, but a link, a mention, a button or a flow map in them takes its own press. An opened picture or video
  * does not hide again: the next click enlarges or plays it.
  */
 export function spoilerKeepsClick(spoiler: Element, revealAll: boolean, target?: Element): boolean {
@@ -83,6 +83,7 @@ export function opensHidden(page: HTMLElement, { label, changed }: { label: stri
 		event.preventDefault();
 		event.stopPropagation();
 		changed?.();
+		page.dispatchEvent(new Event(COVER_TURNED));
 	};
 	const key = (event: KeyboardEvent) => {
 		if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).matches('.spoiler')) press(event);

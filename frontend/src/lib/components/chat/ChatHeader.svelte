@@ -132,7 +132,8 @@
 		userLookup,
 		type Message
 	} from '$lib/socket';
-	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { NO_ROOM_YET, askAsMember } from '$lib/channelStore';
+	import { onServerEvent } from '$lib/serverEvent';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { showToast } from '$lib/toast';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
@@ -190,6 +191,7 @@
 	// ---------------------------------------------------------------- privacy summary (fail closed)
 	let privacySummary = $state<ChannelPrivacySummary | null>(null);
 	let privacyRequestKey = '';
+	let privacyRequest = 0;
 	$effect(() => {
 		const value = privacySummary;
 		privacySummaryStore.set(value);
@@ -200,18 +202,23 @@
 	});
 
 	async function refreshPrivacySummary(id: string, requestKey: string): Promise<void> {
+		const ticket = ++privacyRequest;
+		const current = () => ticket === privacyRequest && `${get(activeServerUrl)}|${channelId}` === requestKey;
 		privacySummary = null;
 		const server = get(activeServerUrl);
-		const token = getAuthToken(server);
-		if (!token) return;
+		if (!getAuthToken(server)) return;
 		try {
-			const response = await fetch(`${server}/api/privacy/channels/${encodeURIComponent(id)}`, {
-				headers: { Authorization: `Bearer ${token}` },
-				credentials: 'include'
+			const response = await askAsMember(id, async () => {
+				if (!current()) return null;
+				const answer = await fetch(`${server}/api/privacy/channels/${encodeURIComponent(id)}`, {
+					headers: { Authorization: `Bearer ${getAuthToken(server)}` },
+					credentials: 'include'
+				});
+				return answer.status === 403 ? null : answer;
 			});
-			if (!response.ok) return;
+			if (!response?.ok) return;
 			const value = await response.json();
-			if (`${get(activeServerUrl)}|${channelId}` === requestKey) privacySummary = value;
+			if (current()) privacySummary = value;
 		} catch {
 			// Privacy labels fail closed by disappearing; never invent a policy.
 		}
@@ -265,22 +272,18 @@
 	});
 
 	onMount(() => {
-		const live = getSocket();
-		const onChannelUpdated = (payload: { channelId?: string; autoDeleteAfter?: unknown }) => {
-			if (payload?.channelId !== channelId || !('autoDeleteAfter' in payload)) return;
-			requestPrivacySummary(true);
-		};
-		const onPolicyUpdated = () => {
-			// Policy changes are not silent: refresh the visible contract now and say so.
-			requestPrivacySummary(true);
-			showToast($_('chat_header.policy_changed'), 'info');
-		};
-		live?.on('channel-updated', onChannelUpdated);
-		live?.on('privacy-policy-updated', onPolicyUpdated);
-		return () => {
-			live?.off('channel-updated', onChannelUpdated);
-			live?.off('privacy-policy-updated', onPolicyUpdated);
-		};
+		// Over every connection that comes: after a reconnect it is a new one. Nothing is asked again for that.
+		const stops = [
+			onServerEvent('channel-updated', (payload?: { channelId?: string; autoDeleteAfter?: unknown }) => {
+				if (payload?.channelId === channelId && 'autoDeleteAfter' in payload) requestPrivacySummary(true);
+			}),
+			onServerEvent('privacy-policy-updated', () => {
+				// Policy changes are not silent: refresh the visible contract now and say so.
+				requestPrivacySummary(true);
+				showToast($_('chat_header.policy_changed'), 'info');
+			})
+		];
+		return () => stops.forEach((stop) => stop());
 	});
 
 	// ---------------------------------------------------------------- display chips (words, no emoji)
@@ -507,19 +510,23 @@
 
 	async function loadRoomAi(id: string, server: string): Promise<void> {
 		const ticket = ++roomAiRequest;
-		const token = getAuthToken(server);
-		if (!token) return;
+		if (!getAuthToken(server)) return;
+		const failed = () => {
+			if (ticket !== roomAiRequest) return;
+			roomAi = null;
+			roomAiFailed = true;
+		};
 		try {
-			const answer = await loadRoomAiSpace({ server, token }, id);
+			const answer = await askAsMember(id, async () => ticket !== roomAiRequest ? null
+				: loadRoomAiSpace({ server, token: getAuthToken(server) ?? '' }, id).catch((why) => { if (why?.status === 403) return null; throw why; }), failed);
+			if (!answer) return failed();
 			if (ticket !== roomAiRequest) return;
 			roomAi = answer;
 			roomAiFailed = false;
 			// Whose they are. A room without AI accounts needs no second question.
 			if ((answer.state === 'ready' || answer.state === 'unreadable') && (answer.bots.length || $roomAiListOf(id))) void refreshRoomAis(id);
 		} catch {
-			if (ticket !== roomAiRequest) return;
-			roomAi = null;
-			roomAiFailed = true;
+			failed();
 		}
 	}
 

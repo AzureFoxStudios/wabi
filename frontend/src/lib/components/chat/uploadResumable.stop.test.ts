@@ -53,11 +53,11 @@ const { uploadFileResumable } = await import('./uploadResumable');
 
 const file = new File([new Uint8Array(3 * MIB)], 'recording.bin', { type: 'application/octet-stream', lastModified: 1 });
 
-async function uploadAndStopDuringSecondChunk() {
+async function uploadAndStopDuringSecondChunk(resume: Parameters<typeof uploadFileResumable>[3] = true) {
 	const stop = new AbortController();
 	duringChunk = (request) => { if (request === 2) stop.abort(); };
 	const progress: number[] = [];
-	const outcome = await uploadFileResumable(file, 'general', (pct) => progress.push(Math.round(pct)), true, undefined, () => true, stop.signal)
+	const outcome = await uploadFileResumable(file, 'general', (pct) => progress.push(Math.round(pct)), resume, undefined, () => true, stop.signal)
 		.then(() => 'finished', (error: unknown) => error);
 	duringChunk = null;
 	return { outcome, progress, stop };
@@ -100,6 +100,18 @@ describe('stopping a resumable upload', () => {
 		expect(stored.size).toBe(0);
 		// An upload started without a Stop sends no signal: its requests are as they were before.
 		expect(signals.every((signal) => signal === undefined)).toBe(true);
+	});
+
+	test('one whose number is held in memory goes on the same way, and nothing about it is written on the device', async () => {
+		const held: { uploadId?: string } = {};
+		await uploadAndStopDuringSecondChunk(held);
+		expect([held.uploadId, stored.size]).toEqual(['upload-1', 0]);
+		const arrived = serverBytes;
+		expect(arrived).toBeGreaterThan(0);
+		chunkOffsets = [];
+		await uploadFileResumable(file, 'general', () => {}, held);
+		expect(inits.map((init) => init.uploadId)).toEqual([undefined, 'upload-1']);
+		expect([chunkOffsets[0], serverBytes, stored.size]).toEqual([arrived, 3 * MIB, 0]);
 	});
 
 	test('a signal that is already stopped sends nothing', async () => {

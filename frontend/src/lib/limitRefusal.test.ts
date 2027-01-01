@@ -13,7 +13,7 @@ mock.module('$lib/socket', () => {
 	const { writable } = require('svelte/store');
 	return { users: writable([]), serverMembers: writable([]), currentUser: writable(null), channels: writable([]) };
 });
-const { editRefusalText, limitRefusalText, sendRefusalText } = await import('./limitRefusal');
+const { editRefusalText, limitRefusalText, refusalReason, sendRefusalText } = await import('./limitRefusal');
 const { createForumWorkspace } = await import('./forumStore');
 const { createWikiWorkspace } = await import('./wikiStore');
 const locales = {
@@ -40,8 +40,31 @@ test('each length and hourly limit has words of its own in every language', () =
 });
 
 test('any other refusal keeps the server’s words', () => {
-	for (const other of [null, 'text', {}, { code: 'toString' }, { code: 'muted', error: 'You are muted' }, { error: 'A message can have at most 20,000 characters' }]) {
+	for (const other of [null, 'text', {}, { code: 'toString' }, { code: 'safety_rule', error: 'No links to shops here' }, { error: 'A message can have at most 20,000 characters' }]) {
 		expect([limitRefusalText(other), sendRefusalText(other), editRefusalText(other)]).toEqual([null, null, null]);
+	}
+});
+
+test('whoever may not write here reads why, in every language, and until when', () => {
+	const until = '2027-01-02T09:30:00Z', today = new Date(new Date().setHours(23, 59, 0, 0));
+	for (const code of Object.keys(locales)) {
+		locale.set(code);
+		const words = locales[code as keyof typeof locales].delivery;
+		expect(refusalReason({ code: 'muted', error: 'You are muted' })).toBe(words.why_muted);
+		expect(sendRefusalText({ code: 'timed_out' })).toBe(words.not_sent.replace('{reason}', words.why_timed_out));
+		expect(refusalReason({ code: 'timed_out', until })).toBe(words.why_timed_out_until.replace('{when}', new Date(until).toLocaleString(code, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })));
+		expect(refusalReason({ code: 'timed_out', until: today.toISOString() })).toBe(words.why_timed_out_until.replace('{when}', today.toLocaleString(code, { hour: 'numeric', minute: '2-digit' })));
+		// It was not decided whether the person may: that is said, and not that they may not.
+		expect(refusalReason({ code: 'rules_unavailable' })).toBe(words.why_could_not_check);
+	}
+	locale.set('en');
+});
+
+test('every reason the app gives has its words', () => {
+	const words = locales.en.delivery as Record<string, string>;
+	for (const key of Object.keys(words).filter((name) => name.startsWith('why_') && !name.startsWith('why_timed_out_until'))) {
+		const code = key.slice(4);
+		if (code !== 'could_not_check') expect(refusalReason({ code })).toBe(words[key]);
 	}
 });
 

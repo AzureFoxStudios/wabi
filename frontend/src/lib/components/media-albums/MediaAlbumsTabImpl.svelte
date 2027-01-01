@@ -4,6 +4,7 @@
 	import GalleryWorkWords from '../GalleryWorkWords.svelte';
 	import { afterwards, desks, fileIsIn, forgetAll, formWith, leave, left, missed, pickUp, sending, settleIn, type Desk, type Form, type Upload, type Words } from './albumDrafts';
 	import { composerPostingBlocked } from '../chat/composerPrivacy';
+	import { getMediaAlbumScope } from '../chat/fileHandlers';
 	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import './MediaAlbumsTabImpl.css';
@@ -56,7 +57,9 @@
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { albumsCanOpenByAgreement, albumsUnavailable } from '$lib/privacy/contentEgress';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
-	import { channels, currentChannel, currentUser, sendMessage, serverMembers, socket as liveSocket, users } from '$lib/socket';
+	import { centerDmChannelId } from '$lib/layoutStoreStates';
+	import { mediaAlbumsRoom } from '$lib/mediaAlbumsWorkspace';
+	import { channels, currentChannel, currentUser, getDMOtherUser, sendMessage, serverMembers, socket as liveSocket, userLookup, users } from '$lib/socket';
 	import { activeServerUrl, getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { isDesktopTauri } from '$lib/tauri-platform';
@@ -68,8 +71,10 @@
 
 	export let variant: 'compact' | 'full' = 'compact';
 
-	$: activeChannel = $channels.find((channel) => channel.id === $currentChannel) || null;
-	$: scopeType = (activeChannel?.type === 'dm' || activeChannel?.type === 'group' ? 'dm' : 'channel') as MediaAlbumScopeType;
+	// The chat the page was opened from, else what the stage holds: a private chat lies over the channel.
+	$: activeChannel = [variant === 'full' ? $mediaAlbumsRoom : '', $centerDmChannelId, $currentChannel]
+		.map((id) => (id ? $channels.find((channel) => channel.id === id) : undefined)).find(Boolean) ?? null;
+	$: scopeType = (getMediaAlbumScope(activeChannel)?.scopeType ?? 'channel') as MediaAlbumScopeType;
 	$: scopeId = activeChannel?.id || '';
 	$: scopeKey = scopeId ? `${scopeType}:${scopeId}` : '';
 	// Albums are server-readable (file names, captions, the files themselves). A DM or group with
@@ -100,7 +105,8 @@
 	$: scopeLabel = (() => {
 		if (!scopeId) return $_('media_albums.select_channel');
 		if (scopeType === 'dm') {
-			return activeChannel?.name ? $_('media_albums.conversation_albums_named', { values: { name: activeChannel.name } }) : $_('media_albums.conversation_albums');
+			const name = (activeChannel?.type === 'dm' ? getDMOtherUser(activeChannel, $currentUser, $userLookup)?.username : null) || activeChannel?.name;
+			return name ? $_('media_albums.conversation_albums_named', { values: { name } }) : $_('media_albums.conversation_albums');
 		}
 		return activeChannel?.name ? $_('media_albums.channel_albums_named', { values: { name: activeChannel.name } }) : $_('media_albums.channel_albums');
 	})();
@@ -715,6 +721,7 @@
 	}
 
 	onDestroy(() => {
+		if (variant === 'full') mediaAlbumsRoom.set('');
 		stopWaiting();
 		desks.delete(desk);
 		closed = true;

@@ -27,12 +27,13 @@ Product rule (Ronin / PRIVACY_STANCE): **default timed chat; keep-forever is opt
 - `wiring_handlers.rs`: null → forever label
 - `api/channels.rs` + `api/auth.rs` first-user seed: 24h on create
 - `ChannelSettingsModal.svelte`: chooseRetention confirms + purge offer
-- `MessageList.svelte`: client countdown uses default 24h when unset
+- `MessageList.svelte`: the countdown goes by the server's timeline (`GET /channels/{id}/retention`)
+- `frontend/src/lib/retentionDisplay.ts` `roomRetention(room)`: the one reader of a room's `autoDeleteAfter`
 
 ## Semantics
 
 - **null** autoDeleteAfter = keep forever (opt-in)
-- **undefined** / missing = effective **24h** (not forever)
+- **undefined** / missing = **not known** (an older server does not say it): show no time, tick no row. The server does apply 24h to a room nobody chose for, but then it says `"24h"`
 - Do not use `autoDeleteAfter || null` in UI — collapses unset into forever
 
 ## Third class: Live (session-only, no disk) — added 2026-07-17
@@ -53,7 +54,7 @@ Do NOT add a field to the `Channel` domain struct — a trailing postcard field 
 ### Frontend (shared/ import + type)
 - `MessageRetentionDuration` is a **generated protocol type** (`packages/wabi-protocol/.../generated`). Do NOT edit it to add 'live'. Add a plain `LIVE_RETENTION = 'live'` const + `isLiveRetention()` helper to `shared/messageRetention.ts` AND the `.js` twin.
 - In components use a local `type RetentionChoice = MessageRetentionDuration | null | 'live'` and cast at the dispatch boundary; guard row badges with `isLiveRetention(channel.autoDeleteAfter)` (direct `=== 'live'` fails typecheck: no overlap).
-- `effectiveAutoDelete`: live stays live; undefined→24h; null→forever.
+- `effectiveAutoDelete` (room settings): what the server answered, null = forever; undefined while it has not answered.
 - LIVE pill on `TextChannelList.svelte`; `.live-tag` style beside `.nsfw-tag` in `sidebar-core-part1.css`.
 - History load-more is already gated on `persistMessages === true`, so Live channels don't fetch durable history — no extra guard needed.
 

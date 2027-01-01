@@ -2,6 +2,8 @@ import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { onAuthSessionCleared } from '$lib/authSession';
+import { insideRoom } from '$lib/historyRuns';
+import type { KeepReason } from '$lib/privacy/contentEgress';
 import { getServerUrl } from '$lib/serverUrl';
 import { inferReaderCodeLanguage, isReaderCodeFile } from '$lib/readerCode';
 import { BookError } from '$lib/readerEpub';
@@ -56,7 +58,15 @@ export interface ReaderPost {
 	roomId: string;
 	room: string;
 	messageId: string;
+	/** Why this message is kept on the device, when it is (privacy/contentEgress.ts). */
+	kept?: KeepReason;
 	pictures: { name: string; url: string; shown: string; alt: string; width?: number; height?: number }[];
+}
+
+/** The room a text came from, and why it may not go to one the server can read. */
+export interface ReaderKept {
+	reason: KeepReason;
+	roomId: string;
 }
 
 export interface ReaderDocumentSelection {
@@ -78,6 +88,8 @@ export interface ReaderDocumentSelection {
 	remoteMedia?: boolean;
 	/** A message, shown as a post (posts/postHtml.ts). */
 	post?: ReaderPost;
+	/** A document that was made from a kept message is as private as the message. */
+	kept?: ReaderKept;
 }
 
 export interface ReaderStableDocumentInput {
@@ -87,6 +99,7 @@ export interface ReaderStableDocumentInput {
 	format: ReaderDocumentFormat;
 	language?: string;
 	sourceDocKey?: string;
+	kept?: ReaderKept | null;
 }
 
 export interface ReaderPreferences {
@@ -248,7 +261,8 @@ function pushReaderHistory(entry: ReaderDocumentSelection): void {
 
 function openReaderSelection(next: ReaderDocumentSelection): void {
 	readerSelection.set(next);
-	pushReaderHistory(next);
+	// Said in a live room: closing it here is the end of it.
+	if (!next.post || !insideRoom(next.post.roomId)) pushReaderHistory(next);
 	mobileTabQueue.openAddonTab(READER_ADDON_ID);
 }
 
@@ -327,7 +341,10 @@ export function openReaderStableDocument(input: ReaderStableDocumentInput): void
 		updatedAt: Date.now(),
 		source: 'document',
 		contentType: 'text',
-		...(language ? { language } : {})
+		...(language ? { language } : {}),
+		...(input.kept ? { kept: input.kept } : {}),
+		// Without a room it is only a guess (documentKept), and a guess takes nobody's pictures away.
+		...(input.kept?.roomId ? { remoteMedia: false } : {})
 	});
 }
 

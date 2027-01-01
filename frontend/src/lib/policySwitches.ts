@@ -1,6 +1,7 @@
 /** The settings of `policySwitch.ts` wired to the app: who is signed in where, and the live connection. */
 import { derived } from 'svelte/store';
-import { currentUser, socket } from '$lib/socket';
+import { currentUser } from '$lib/socket';
+import { onServerEvent } from '$lib/serverEvent';
 import { activeServerUrl } from '$lib/serverUrl';
 import { getAuthToken } from '$lib/authSession';
 import { getAdminPolicy, saveAdminPolicy, type AdminPolicyKey } from '$lib/api/admin';
@@ -8,24 +9,6 @@ import { requestStepupToken } from '$lib/api/stepup';
 import { getApiBaseFor } from '$lib/api/utils';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { createPolicySwitch, type PolicySwitchScope } from './policySwitch';
-
-type EventSocket = { on: (event: string, fn: () => void) => void; off: (event: string, fn: () => void) => void };
-
-/** Calls `onEvent` for this event on whatever connection is current; returns the unsubscribe. */
-export function onServerEvent(event: string, onEvent: () => void): () => void {
-	let bound: EventSocket | null = null;
-	const stop = socket.subscribe((next: EventSocket | null) => {
-		if (next === bound) return;
-		bound?.off(event, onEvent);
-		bound = next ?? null;
-		bound?.on(event, onEvent);
-	});
-	return () => {
-		stop();
-		bound?.off(event, onEvent);
-		bound = null;
-	};
-}
 
 const scope = derived([activeServerUrl, currentUser], ([$server, $user]): PolicySwitchScope => ({
 	server: $server ?? '',

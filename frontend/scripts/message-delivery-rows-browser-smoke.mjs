@@ -46,6 +46,9 @@ try {
 			await page.evaluate(() => window.__deliveryRows.setDelivery('queued'));
 			await changing.getByRole('status').filter({ hasText: 'Queued — will send when online' }).waitFor();
 			assert.equal(await changing.locator('.is-failed').count(), 0, 'waiting offline is not an error');
+			await page.evaluate(() => window.__deliveryRows.setConnected(true));
+			await changing.getByRole('status').filter({ hasText: 'Waiting — Wabi sends it as soon as it can' }).waitFor();
+			await page.evaluate(() => window.__deliveryRows.setConnected(false));
 			await page.evaluate(() => window.__deliveryRows.setDelivery('sending'));
 			await changing.getByRole('status').filter({ hasText: 'Sending…' }).waitFor();
 			assert.equal(await changing.getByRole('status').getAttribute('aria-live'), 'polite');
@@ -64,16 +67,45 @@ try {
 			assert.equal(await page.evaluate(() => window.fixtureXss), undefined);
 			assert.ok(await changing.getByRole('status').evaluate(node => node.scrollWidth <= node.clientWidth), 'long errors wrap inside narrow messages');
 			assert.ok(await changing.getByRole('status').evaluate(node => node.getAnimations().length === 0), 'status changes add no animation');
+			// It left, and nobody has answered: that is neither "sending" nor an error yet.
+			await page.evaluate(() => window.__deliveryRows.setDelivery('sending', undefined, true, 'unknown'));
+			await changing.getByRole('status').filter({ hasText: 'Wabi is checking whether it arrived.' }).waitFor();
+			assert.equal(await changing.locator('.is-failed').count(), 0, 'finding out is not an error');
+			// What its writer can do with one that was not sent stands beside it, and fits.
+			await page.evaluate(() => window.__deliveryRows.setDelivery('failed', 'Not sent: You are muted here.', true, 'rejected', true));
+			await changing.getByRole('status').filter({ hasText: 'You are muted here.' }).waitFor();
+			for (const name of ['Try again', 'Edit', 'Copy', 'Remove']) {
+				const button = changing.getByRole('button', { name, exact: true });
+				assert.ok(await button.evaluate(node => { const box = node.getBoundingClientRect(), row = node.closest('.fixture-message').getBoundingClientRect(); return box.left >= row.left - 1 && box.right <= row.right + 1; }), `${name} stays inside its message`);
+				await button.click();
+			}
+			assert.deepEqual(await page.evaluate(() => window.__deliveryRows.wasPressed()), ['again', 'edit', 'copy', 'remove']);
+			await page.screenshot({ path: `${evidence}/${theme}-${width}-not-sent.png`, fullPage: true });
 			await page.evaluate(() => window.__deliveryRows.setDelivery(undefined));
 			await changing.getByRole('status').waitFor({ state: 'hidden' });
-			await page.evaluate(() => window.__deliveryRows.setDelivery('failed', 'Private sender diagnostic', false));
-			assert.equal(await changing.getByRole('status').count(), 0, 'received message must not show another sender’s local error');
+			await page.evaluate(() => window.__deliveryRows.setDelivery('failed', 'Private sender diagnostic', false, 'rejected', true));
+			assert.equal(await changing.locator('[role="status"], button').count(), 0, 'received message must not show another sender’s local error');
 		}
 	}
 	await page.evaluate(() => window.__deliveryRows.setDelivery('failed'));
 	await changing.getByRole('status').filter({ hasText: 'Delivery not confirmed.' }).waitFor();
+	// A button that goes away under the keyboard leaves the focus at its message, or at the one that stood next to it. A pointer has no place to lose.
+	const focused = () => page.evaluate(() => document.activeElement?.id || 'nowhere');
+	const notSent = () => page.evaluate(() => { document.activeElement?.blur(); window.__deliveryRows.setDelivery('failed', 'Not sent: You are muted here.', true, 'rejected', true, true); });
+	const button = name => changing.getByRole('button', { name, exact: true });
+	for (const keyboard of [true, false]) {
+		await notSent();
+		await (keyboard ? button('Try again').press('Enter') : button('Try again').click());
+		await page.evaluate(() => window.__deliveryRows.setDelivery('sending'));
+		await changing.getByRole('status').filter({ hasText: 'Sending…' }).waitFor();
+		assert.equal(await focused(), keyboard ? 'changing-message' : 'nowhere', 'focus after Try again');
+		await notSent();
+		await (keyboard ? button('Remove').press('Enter') : button('Remove').click());
+		await changing.waitFor({ state: 'detached' });
+		assert.equal(await focused(), keyboard ? 'next-message' : 'nowhere', 'focus after Remove');
+	}
 	assert.deepEqual(errors, []);
-	console.log(JSON.stringify({ status: 'passed', evidence, checks: ['live sending/failure/confirmation', 'own-message scope', 'safe exact errors', 'retained legacy warnings without Retry', 'dark/light at 1100/390/320px', 'long-error wrapping', 'polite status semantics', 'no status animation'] }));
+	console.log(JSON.stringify({ status: 'passed', evidence, checks: ['live sending/failure/confirmation', 'own-message scope', 'safe exact errors', 'retained legacy warnings without Retry', 'dark/light at 1100/390/320px', 'long-error wrapping', 'polite status semantics', 'no status animation', 'focus after a button that goes away'] }));
 } finally {
 	await browser?.close();
 	await vite.close();

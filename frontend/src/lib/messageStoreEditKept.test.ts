@@ -15,10 +15,10 @@ const sealed: Array<{ text: string; type: string; options: Record<string, unknow
 
 mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
 let line = true;
-const online = writable(true);
-mock.module('./socketConnection', () => ({ getSocket: () => (line ? socket : null), connected: online }));
-let keepForLater: null | (() => Promise<string>) = null;
-mock.module('$lib/wabidb', () => ({ getWabiDB: () => keepForLater && { enqueue: keepForLater } }));
+mock.module('./socketConnection', () => ({ getSocket: () => (line ? socket : null), connected: writable(true) }));
+/** There is a queue on this device. */
+let waits = false;
+mock.module('$lib/wabidb', () => ({ getWabiDB: () => (waits ? { keepEdit: async () => {}, settleEdit: async () => {} } : null) }));
 const toasts: string[] = [];
 mock.module('./toast', () => ({ showToast: (text: string) => { toasts.push(text); } }));
 mock.module('./e2ee', () => ({
@@ -27,16 +27,24 @@ mock.module('./e2ee', () => ({
 		sealed.push({ text, type, options });
 		return encryptResult;
 	},
-	prepareIncomingE2eeMessage: async (_channelId: string, message: any) => message
+	prepareIncomingE2eeMessage: async (_channelId: string, message: any) => message,
+	forgetReadable: () => {},
+	knownReadable: () => false,
+	standing: () => 'readable',
+	askStanding: async () => {},
+	whenTold: () => {}
 }));
 const channels = writable<any[]>([]);
-mock.module('./channelStore', () => ({ channels }));
+mock.module('./channelStore', () => ({ channels, joinChannel: () => {} }));
 
-const { editMessage, channelMessages, rejectPendingEdit, settlePendingEdit, _updateOptimisticMessage } = await import('./messageStore');
+const { channelMessages, _updateOptimisticMessage } = await import('./messageStore');
+const { editMessage } = await import('./messageEdits');
 const { contentStaysOnDevice } = await import('./privacy/contentEgress');
 const { keepE2eeRead, markE2eeObserved, rememberE2eeRead } = await import('./e2eeEnvelope');
 const { currentUser } = await import('./presenceStore');
 const { initI18n } = await import('./i18n');
+// The app does this with the real queue: without it nothing says that sending later is on.
+(await import('./wabidb/scopes/registry')).bootstrapCoreScopes();
 initI18n();
 addMessages('en', en);
 const base = { user: 'me', userId: 'user-1', timestamp: 1, type: 'text' };
@@ -47,8 +55,7 @@ beforeEach(() => {
 	encryptResult = null;
 	toasts.length = 0;
 	line = true;
-	online.set(true);
-	keepForLater = null;
+	waits = false;
 });
 
 describe('editMessage and kept content', () => {
@@ -135,79 +142,35 @@ describe('an edit of an encrypted message', () => {
 	});
 });
 
-describe('an edit that cannot leave', () => {
-	const said = () => toasts.at(-1) ?? '';
+describe('an edit of a message that has just been sent', () => {
 	const row = () => (get(channelMessages).general[0] as any);
 	beforeEach(() => {
 		channels.set([{ id: 'general', type: 'text' }]);
 		currentUser.set({ id: 'user-1', dbUserId: 1, username: 'me' } as any);
-		channelMessages.set({ general: [{ ...base, id: 'm20', clientMessageId: 'optimistic:a', text: 'teh cat' } as any] });
 	});
 
-	test('reaches a message that got its id while it was being corrected', async () => {
+	test('reaches it when it got its id while it was being corrected', async () => {
+		channelMessages.set({ general: [{ ...base, id: 'm20', clientMessageId: 'optimistic:a', text: 'teh cat' } as any] });
 		expect(await editMessage('general', 'optimistic:a', 'the cat')).toBe(true);
 		expect(emitted.at(-1)?.payload).toEqual({ channelId: 'general', messageId: 'm20', newText: 'the cat' });
 	});
 
-	test('waits in its field for a message that has not arrived, and says so', async () => {
+	test('waits in its field when the message has not arrived, and says so', async () => {
 		channelMessages.set({ general: [{ ...base, id: 'optimistic:a', clientMessageId: 'optimistic:a', deliveryState: 'sending', text: 'teh cat' } as any] });
 		expect(await editMessage('general', 'optimistic:a', 'the cat')).toBe(false);
-		expect([emitted.length, row().text, said()]).toEqual([0, 'teh cat', en.delivery.edit_too_early]);
+		expect([emitted.length, row().text, toasts.at(-1)]).toEqual([0, 'teh cat', en.delivery.edit_too_early]);
 	});
 
-	test('is taken back when there is no line, or no room to keep it for later', async () => {
+	test('a guest needs a connection: nothing written here belongs to an account', async () => {
+		channelMessages.set({ general: [{ ...base, id: 'm20', text: 'teh cat' } as any] });
 		line = false;
-		expect(await editMessage('general', 'm20', 'the cat')).toBe(false);
-		expect([row().text, said()]).toEqual(['teh cat', en.delivery.edit_offline]);
-		line = true;
-		online.set(false);
-		keepForLater = async () => { throw new Error('no space left'); };
+		waits = true;
 		expect(await editMessage('general', 'm20', 'the cat')).toBe(false);
 		expect(row().text).toBe('teh cat');
-		expect(said()).toContain(en.delivery.why_not_kept);
-	});
-});
-
-describe('a refused edit', () => {
-	test('restores the previous text and shows the server reason', async () => {
-		channels.set([{ id: 'general', type: 'text' }]);
-		channelMessages.set({ general: [{ ...base, id: 'm9', text: 'hello' } as any] });
-		await editMessage('general', 'm9', 'hello badword');
-		expect((get(channelMessages).general[0] as any).text).toBe('hello badword');
-		expect(emitted.at(-1)?.event).toBe('edit-message');
-
-		// The server answered edit-error { messageId, code: 'safety_warning', error }.
-		rejectPendingEdit('m9', 'Warning: that word is not allowed here');
-
-		const row = get(channelMessages).general[0] as any;
-		expect(row.text).toBe('hello');
-		expect(row.isEdited).toBeFalsy();
-		expect(toasts.at(-1)).toContain('not allowed');
-	});
-
-	test('two quick edits refused restore the text the server still holds', async () => {
-		channels.set([{ id: 'general', type: 'text' }]);
-		channelMessages.set({ general: [{ ...base, id: 'm11', text: 'first', isEdited: true } as any] });
-		await editMessage('general', 'm11', 'second');
-		await editMessage('general', 'm11', 'third');
-		rejectPendingEdit('m11', 'muted');
-		const row = get(channelMessages).general[0] as any;
-		expect(row.text).toBe('first');
-		expect(row.isEdited).toBe(true);
-	});
-
-	test('an unknown or already settled id changes nothing', async () => {
-		channels.set([{ id: 'general', type: 'text' }]);
-		channelMessages.set({ general: [{ ...base, id: 'm10', text: 'kept' } as any] });
-		const before = toasts.length;
-		rejectPendingEdit('m10', 'x');
-		expect((get(channelMessages).general[0] as any).text).toBe('kept');
-
-		await editMessage('general', 'm10', 'accepted');
-		settlePendingEdit('m10');
-		rejectPendingEdit('m10', 'x');
-		expect((get(channelMessages).general[0] as any).text).toBe('accepted');
-		expect(toasts.length).toBe(before);
+		expect(toasts.at(-1)).toContain(en.delivery.why_needs_account);
+		waits = false;
+		expect(await editMessage('general', 'm20', 'the cat')).toBe(false);
+		expect(toasts.at(-1)).toBe(en.delivery.edit_offline);
 	});
 });
 

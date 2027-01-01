@@ -168,7 +168,7 @@
 {/if}
 
 <ReportMessageDialog visible={showReportDialog} message={reportMessage} channelId={reportChannelId} onClose={closeReport} />
-<ForwardDialog bind:visible={showForwardDialog} bind:message={forwardMessage} />
+<ForwardDialog bind:visible={showForwardDialog} bind:message={forwardMessage} roomId={reportChannelId} />
 
 <ConfirmDialog
 	isOpen={showDeleteConfirm}

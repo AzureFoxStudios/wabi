@@ -12,7 +12,8 @@
  *   read itself (a DM or group opened in the channel stream). Display only: the send path in
  *   `messageStore.sendMessage` decides encryption from the server's room status on every send
  *   and never reads these.
- * - Retention: the masthead's member privacy summary, only when it is for this channel.
+ * - Retention: the masthead's member privacy summary, only when it is for this channel; else the
+ *   room's own row.
  */
 import { writable, type Readable } from 'svelte/store';
 import {
@@ -20,6 +21,9 @@ import {
 	type PrivacyPolicy,
 	type PrivacySubjectInput
 } from '../../privacy/privacyState';
+import { isGuestAccount } from '../../guestAccount';
+import { isLiveRetention } from '../../../../../shared/messageRetention.js';
+import { roomRetention } from '../../retentionDisplay';
 
 // ---------------------------------------------------------------- colophon presence
 
@@ -77,6 +81,25 @@ export function announcementMenuLimits(
 	return { canEdit: open, canRespond: open, canPromote: open };
 }
 
+/**
+ * Why this person sends no files here, as the key of its sentence. The server takes none from a guest.
+ * A live room saves nothing, but a file that is sent there would stay on the server's disk.
+ */
+export function composerNoFiles(
+	user: Parameters<typeof isGuestAccount>[0], roomType: string | null | undefined, autoDeleteAfter: unknown
+): 'chat_composer.guest_no_files' | 'chat_composer.live_no_files' | null {
+	if (isGuestAccount(user)) return 'chat_composer.guest_no_files';
+	return !isPrivateConversationType(roomType) && isLiveRetention(autoDeleteAfter) ? 'chat_composer.live_no_files' : null;
+}
+
+const FILE_ROWS = new Set(['file', 'straight', 'gallery', 'photo', 'audio']);
+/** The attach menu where only words go, without a rule left over on top. */
+export function rowsWithoutFiles<Row extends { id: string; type?: string }>(rows: Row[]): Row[] {
+	const left = rows.filter((row) => !FILE_ROWS.has(row.id));
+	while (left[0]?.type === 'separator') left.shift();
+	return left;
+}
+
 /** DMs and groups are the only rooms whose policy the composer reads. */
 export function composerReadsRoomStatus(channelType: string | null, hostGaveStatus: boolean): boolean {
 	return !hostGaveStatus && isPrivateConversationType(channelType);
@@ -101,7 +124,8 @@ export type ChannelRetentionSummary = { channelId?: string | null; retention?: s
 
 /**
  * Retention for the colophon's chip: what the host passed, else the masthead's summary when it
- * describes this channel. Null when nothing authoritative is known (no chip, never a guess).
+ * describes this channel, else the room's own row (a room in a side panel, or one whose summary
+ * is still on its way). Null when nothing authoritative is known (no chip, never a guess).
  *
  * `mastheadSaysIt`: the masthead already shows this summary's retention on screen (the desktop
  * DM/group seal chip in ChatHeader), so the colophon does not repeat it: retention is said once
@@ -111,12 +135,12 @@ export function composerRetention(
 	given: PrivacyPolicy | string | null | undefined,
 	summary: ChannelRetentionSummary,
 	channelId: string | null | undefined,
-	options: { mastheadSaysIt?: boolean } = {}
+	options: { mastheadSaysIt?: boolean; room?: { autoDeleteAfter?: unknown } } = {}
 ): PrivacyPolicy | string | null {
 	if (given !== undefined) return given;
 	if (options.mastheadSaysIt) return null;
-	if (!summary || !channelId || summary.channelId !== channelId) return null;
-	return typeof summary.retention === 'string' ? summary.retention : null;
+	const told = channelId && summary?.channelId === channelId ? summary.retention : null;
+	return typeof told === 'string' ? told : roomRetention(options.room);
 }
 
 /** What the masthead knows about AI accounts in its room, and whether it says so on screen. */

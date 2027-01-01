@@ -25,24 +25,14 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { tick } from 'svelte';
-	import { get } from 'svelte/store';
-	import { composerHandoff, dismissComposerHandoff, stageComposerHandoff } from '$lib/composerHandoff';
-	import { _removeOptimisticMessage, isUnsentRow } from '$lib/messageStore';
-	import { showToast } from '$lib/toast';
+	import { isUnsentRow } from '$lib/messageStore';
+	import { intoOwnBox, refusedEditActs, unsentActs } from '$lib/unsentActions';
+	import type { RefusedEdit } from '$lib/messageEdits';
 
 	export let message: Message;
 	export let messageDomId = '';
 	$: notOnServer = isUnsentRow(message);
-	const removeRow = () => _removeOptimisticMessage(currentChannel, message.id);
-	/** The text goes back into the message box; the row goes once the box has it. */
-	async function takeBack(): Promise<void> {
-		try { stageComposerHandoff(currentChannel, message.text, () => true); } catch { showToast($_('delivery.box_closed'), 'error'); return; }
-		const waiting = get(composerHandoff);
-		await tick();
-		if (waiting && get(composerHandoff)?.id === waiting.id) { dismissComposerHandoff(waiting.id); showToast($_('delivery.box_closed'), 'error'); return; }
-		removeRow();
-	}
+	const takeBack = intoOwnBox();
 	export let author: User | undefined;
 	export let displayUsername: string;
 	export let replyToMsg: Message | undefined;
@@ -75,6 +65,9 @@
 	export let emojis: Emoji[];
 	export let editingMessageId: string | null;
 	export let editText: string;
+	/** The last edit of this message, if the server did not take it. */
+	export let refusedEdit: RefusedEdit | undefined = undefined;
+	export let onEditAgain: (message: Message, words: string) => void = () => {};
 	export let mobileActionsMessageId: string | null;
 	export let albumAnnouncementUploadName: string | null;
 	export let highlightedMessageId: string | null;
@@ -332,6 +325,7 @@
 		<!-- Message Content or Edit Mode -->
 		{#if editingMessageId === message.id}
 			<MessageEditForm
+				messageId={message.id}
 				{editText}
 				onSave={(text) => onSaveEdit(message.id, text)}
 				onCancel={onCancelEdit}
@@ -375,10 +369,20 @@
 		<MessageDeliveryRow
 			{ownMessage}
 			deliveryState={message.deliveryState}
+			deliveryOutcome={message.deliveryOutcome}
 			deliveryError={message.deliveryError}
-			onTakeBack={notOnServer && message.text?.trim() ? takeBack : undefined}
-			onRemove={notOnServer ? removeRow : undefined}
+			acts={notOnServer ? unsentActs(currentChannel, message, takeBack) : null}
 		/>
+		{#if refusedEdit && editingMessageId !== message.id}
+			<MessageDeliveryRow
+				{ownMessage}
+				deliveryState="failed"
+				deliveryOutcome="rejected"
+				deliveryError={$_('delivery.edit_not_saved', { values: { reason: refusedEdit.reason } })}
+				words={refusedEdit.words}
+				acts={refusedEditActs(refusedEdit, canEdit ? (words) => onEditAgain(message, words) : undefined)}
+			/>
+		{/if}
 		{#if ownMessage && !message.deliveryState && message.persistenceState}
 			<MessagePersistenceRow
 				persistenceState={message.persistenceState}

@@ -16,11 +16,12 @@ mock.module('./authSession', () => ({
 	getAuthToken: () => 'one', getStoredDbUserId: () => '1', getStoredUsername: () => '1',
 	authSessionGeneration: () => 0, onAuthSessionCleared: () => () => {}
 }));
-mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://one.example' }));
+mock.module('./serverUrl', () => ({ getServerUrl: () => 'https://one.example', resolveServerUrl: () => ({ url: 'https://one.example' }) }));
 mock.module('./openingSurfacePreference', () => ({ accountPreferenceKey: (...parts: string[]) => parts.join('|') }));
 mock.module('./toast', () => ({ showToast: (words: string) => { toasts.push(words); } }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: () => true } }));
-const { channels, joinChannel } = await import('./channelStore');
+mock.module('./messagePagination', () => ({ _showsSomething: () => false }));
+const { askingAgain, channels, currentChannel, joinChannel, whenWordsWait } = await import('./channelStore');
 const { roomsNotOpened } = await import('./roomsNotOpened');
 
 const realTimeout = globalThis.setTimeout;
@@ -29,7 +30,7 @@ const settle = () => new Promise<void>((done) => realTimeout(done, 0));
 /** The pause before the next try is over. */
 const later = async () => { const now = waiting; waiting = []; now.forEach((go) => go()); await settle(); };
 beforeEach(() => {
-	fakeSocket = make(); answers = []; asked = 0; toasts.length = 0; waiting = []; channels.set([]);
+	fakeSocket = make(); answers = []; asked = 0; toasts.length = 0; waiting = []; channels.set([]); currentChannel.set('room');
 	globalThis.setTimeout = ((go: () => void) => { waiting.push(go); return 0; }) as unknown as typeof setTimeout;
 });
 afterEach(() => { globalThis.setTimeout = realTimeout; });
@@ -52,15 +53,26 @@ test('a refusal is said at once and not asked again', async () => {
 	expect(get(roomsNotOpened).room).toBe(true);
 });
 
-test('it gives up after a while and says so', async () => {
-	answers = Array.from({ length: 20 }, () => new RequestTimeoutError());
+test('while it is on screen it is asked for until it opens. After a while an empty one says so itself', async () => {
+	const { say } = askingAgain;
+	askingAgain.say = 0;
+	answers = [...Array.from({ length: 10 }, () => new RequestTimeoutError()), null];
 	joinChannel('room');
 	await settle();
-	for (let n = 0; n < 10; n++) await later();
-	expect(asked).toBe(4);
-	expect(toasts).toHaveLength(1);
-	expect(get(roomsNotOpened).room).toBe(true);
-	expect(fakeSocket.sent).toEqual([]);
+	for (let n = 0; n < 9; n++) await later();
+	expect([asked, get(roomsNotOpened).room, toasts, fakeSocket.sent]).toEqual([10, true, [], []]);
+	await later();
+	expect([asked, get(roomsNotOpened).room, toasts, fakeSocket.sent]).toEqual([11, false, [], ['room']]);
+	askingAgain.say = say;
+});
+
+test('a room nobody looks at any more is not asked for again', async () => {
+	answers = [new RequestTimeoutError(), null];
+	joinChannel('room');
+	await settle();
+	currentChannel.set('elsewhere');
+	await later();
+	expect([asked, toasts, fakeSocket.sent]).toEqual([1, [], []]);
 });
 
 test('asking again by hand, or a new connection, ends the older wish', async () => {
@@ -89,4 +101,18 @@ test('a room that is deleted while Wabi waits is not asked for again, and nobody
 	await later();
 	expect(asked).toBe(1);
 	expect(toasts).toEqual([]);
+});
+
+test('a room that nobody looks at is closed by now, and words wait for it: those say what became of them, and nobody hears it twice', async () => {
+	const closed: string[] = [];
+	whenWordsWait({ wait: () => true, noWay: (channelId) => { closed.push(channelId); } });
+	try {
+		for (const [room, once, said] of [['attic', false, 0], ['attic', true, 1], ['room', false, 1]] as const) {
+			closed.length = toasts.length = 0;
+			answers = [new Error('You may not open this room')];
+			void joinChannel(room, once);
+			await settle();
+			expect([room, once, closed, toasts.length]).toEqual([room, once, [room], said]);
+		}
+	} finally { whenWordsWait({ wait: () => false, noWay() {} }); }
 });

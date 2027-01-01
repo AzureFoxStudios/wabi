@@ -53,7 +53,7 @@ describe('copying', () => {
 	/** A page as a server on plain http has it: no clipboard, only the old command, which may refuse. */
 	function plainPage(works: boolean) {
 		const copied: string[] = [];
-		const field = { value: '', readOnly: false, style: { cssText: '' }, chosen: '', select() { this.chosen = this.value; }, setSelectionRange(from: number, to: number) { this.chosen = this.value.slice(from, to); }, remove() {} };
+		const field = { value: '', readOnly: false, style: { cssText: '' }, chosen: '', focus() {}, setSelectionRange(from: number, to: number) { this.chosen = this.value.slice(from, to); }, remove() {} };
 		put('HTMLElement', class {});
 		put('navigator', {});
 		put('document', { activeElement: null, body: { append() {} }, createElement: () => field, execCommand: () => { if (works) copied.push(field.chosen); return works; } });

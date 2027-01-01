@@ -35,6 +35,7 @@
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import { parseMessage } from '$lib/markdown';
 	import { opensHidden } from '$lib/components/message/spoilerClick';
+	import { flowMaps } from '$lib/flow/show';
 	import { journalCodeBlock } from '$lib/business/journalFormatting';
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
 	import {
@@ -640,7 +641,7 @@
 									{/if}
 								</div>
 								{#if entry.content.trim()}
-									<div class="w-prose jr-prose" use:opensHidden={{ label: $_('gallery.show_spoiler') }}>{@html parseMessage(entry.content, [], { allowTables: true })}</div>
+									<div class="w-prose jr-prose" use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: entry.content }}>{@html parseMessage(entry.content, [], { allowTables: true })}</div>
 								{/if}
 								{#if entry.images?.length}
 									<div class="jr-gallery">
@@ -709,7 +710,7 @@
 
 					{#if joined}<Notice tone="info" title={$_('drafts.day_joined')} />{/if}
 					{#if editorMode === 'preview'}
-						<div class="w-prose jr-prose jr-preview" aria-label={$_('diary.preview')} use:opensHidden={{ label: $_('gallery.show_spoiler') }}>
+						<div class="w-prose jr-prose jr-preview" aria-label={$_('diary.preview')} use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: formContent, mode: 'page' }}>
 							{#if formContent.trim()}
 								{@html parseMessage(formContent, [], { allowTables: true })}
 							{:else}
@@ -767,7 +768,7 @@
 			{:else if currentEntry}
 				<article class="jr-entry jr-entry--page">
 					{#if currentEntry.content.trim()}
-						<div class="w-prose jr-prose" use:opensHidden={{ label: $_('gallery.show_spoiler') }}>{@html parseMessage(currentEntry.content, [], { allowTables: true })}</div>
+						<div class="w-prose jr-prose" use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html: currentEntry.content, mode: 'page' }}>{@html parseMessage(currentEntry.content, [], { allowTables: true })}</div>
 					{/if}
 					{#if currentEntry.images?.length}
 						<div class="jr-gallery jr-gallery--page">

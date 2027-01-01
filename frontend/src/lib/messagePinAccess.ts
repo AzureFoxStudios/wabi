@@ -1,6 +1,6 @@
 import { derived } from 'svelte/store';
 import { channels } from './channelStore';
-import { looksLikePrivateConversationId } from './dm/dmE2eeState';
+import { looksLikePrivateConversationId } from './e2eeChannelPolicy';
 import { canPinMessage } from './messagePermissions';
 import { currentUser, serverMembers, users } from './presenceIdentity';
 import type { Message } from './socket-types';

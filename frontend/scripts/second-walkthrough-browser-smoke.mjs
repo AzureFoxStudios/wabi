@@ -79,8 +79,8 @@ try {
 	await unsent.hover();
 	assert.equal(await unsent.locator('.message-actions, .hover-tools, [aria-label="More actions"]').count(), 0, 'nothing is offered that cannot work');
 	await app.picture(page, 'unsent');
-	await unsent.getByRole('button', { name: 'Back to the message box' }).click();
-	assert.equal(await box(page).inputValue(), 'too fast');
+	await unsent.getByRole('button', { name: 'Edit', exact: true }).click();
+	await page.waitForFunction(() => document.querySelector('.composer__input')?.value === 'too fast');
 	assert.equal(await page.locator('.messages-pane .message', { hasText: 'too fast' }).count(), 0);
 	await box(page).fill('');
 

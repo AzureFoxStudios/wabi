@@ -6,7 +6,8 @@ export class RoomNotReachedError extends Error {
 }
 /** No answer came. Anything else is an answer, and asking again brings the same one. */
 export const lineFailed = (error: unknown): boolean => error instanceof RequestTimeoutError || error instanceof RoomNotReachedError || error instanceof TypeError;
-const TOO_BUSY = new Set([429, 502, 503, 504]);
+/** A no comes with 401, 403 or 404. 408 is a request that took too long to get there, and from 500 up it is the trouble of the server or of something in front of it. */
+const hadTrouble = (status: number): boolean => status === 408 || status === 429 || status >= 500;
 
 /** The answer has begun, but on a dead line its end may never come. */
 export function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -21,6 +22,8 @@ export function createChannelMembership(deps: {
 	token: () => string | null;
 	fetch: (url: string, options: RequestWithTimeout) => Promise<Response>;
 	access?: (channelId: string) => () => boolean;
+	/** Another value on every connection: a join that hangs on a lost one is not waited for on the next. */
+	line?: () => number;
 }) {
 	const pending = new Map<string, Promise<{ server: string; token: string }>>();
 	function subject(token: string): string | null {
@@ -46,7 +49,7 @@ export function createChannelMembership(deps: {
 		const server = deps.server();
 		const token = deps.token();
 		if (!channelId || !token) return Promise.reject(new Error('Sign in to open this channel'));
-		const key = JSON.stringify([server, token, channelId]);
+		const key = JSON.stringify([server, token, channelId, deps.line?.() ?? 0]);
 		const existing = pending.get(key);
 		if (existing) return existing;
 		const work = (async () => {
@@ -62,7 +65,7 @@ export function createChannelMembership(deps: {
 				const words = body?.error || `Cannot open channel (${response.status})`;
 				// A server that ends a sign-in takes the token away here. With the token still there, only its renewal got lost.
 				const renewalLost = response.status === 401 && Boolean(deps.token());
-				throw renewalLost || TOO_BUSY.has(response.status) ? new RoomNotReachedError(words) : new Error(words);
+				throw renewalLost || hadTrouble(response.status) ? new RoomNotReachedError(words) : new Error(words);
 			}
 			if (body?.joined !== true || body?.channelId !== channelId) {
 				throw new Error('Server did not confirm channel membership');

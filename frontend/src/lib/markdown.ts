@@ -14,6 +14,7 @@ import { builtInEmojiUrl } from './builtInEmoji';
 import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
+import { flowBlock } from './flow/fences';
 import { readTable } from './messageTables';
 import { BLOCK, holdsPlace, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip } from './hiddenWords';
 
@@ -32,7 +33,7 @@ let emojiCacheVersion = 0;
 let emoteCacheVersion = 0;
 let emojiByName = new Map<string, { name: string; url: string }>();
 
-function clearMarkdownRenderCache(): void {
+export function clearMarkdownRenderCache(): void {
 	markdownRenderCache.clear();
 }
 
@@ -107,6 +108,9 @@ const renderer = {
     let lang = token.lang;
     // The block that holds the place of a hidden one is not there itself.
     if (!code && holdsPlace(lang ?? '')) return escapeHtml(lang);
+    // A flow map: lib/flow/show.ts draws it over these lines.
+    const map = flowBlock(lang, code);
+    if (map) return map;
 
     // Map common aliases to full language names
     if (lang && languageAliases[lang.toLowerCase()]) {

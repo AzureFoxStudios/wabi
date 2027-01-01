@@ -128,6 +128,7 @@
 	import { hydrateWorkspaceAddons, workspaceAddonEnabled } from '$lib/workspaces/addonState';
 	import { businessSyncAvailable } from '$lib/business/sync';
 	import { openRightPanel } from '$lib/layoutStoreRightPanel';
+	import { activeTransfers, incomingFileOffers, isOpen, showFullList, transferHistory } from '$lib/fileTransfers';
 	import type { WorkspacePanelId } from '$lib/docking/layoutSchema';
 	import ContextMenu, { type MenuAnchor, type MenuEntry } from './context-menu/ContextMenu.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -491,6 +492,13 @@
 		{ id: 'wiki', label: () => $_('places.wiki'), detail: 'read this community’s pages' },
 		{ id: 'forum', label: () => $_('places.forum'), detail: 'longer conversations' }
 	];
+	// A phone has no rail with a badge. As long as the lists hold something, they are found here.
+	const offersWaiting = $derived($incomingFileOffers.length);
+	const transfersOpen = $derived($activeTransfers.filter(isOpen).length);
+	const transfersDetail = $derived([
+		offersWaiting && $_('rstub.incoming', { values: { count: offersWaiting } }),
+		transfersOpen && $_('rstub.in_progress', { values: { count: transfersOpen } })
+	].filter(Boolean).join(', ') || $_('transfer_center.history'));
 
 	function chooseFromSheet(id: WorkspaceViewKey): void {
 		if (disabled(id)) return;
@@ -500,6 +508,7 @@
 
 	async function openSidePanel(id: WorkspacePanelId): Promise<void> {
 		sheetOpen = false;
+		if (id === 'transfers') showFullList();
 		await tick();
 		openRightPanel(id);
 	}
@@ -547,6 +556,14 @@
 				</span>
 			</button>
 		{/each}
+		{#if offersWaiting || $activeTransfers.length || $transferHistory.length}
+			<button type="button" class="w-sheet__row w-folio-sheet__row" onclick={() => void openSidePanel('transfers')}>
+				<span class="w-folio-sheet__words">
+					<span class="w-folio-sheet__label">{$_('places.transfers')}{#if offersWaiting}<span class="w-badge w-badge--sm" aria-hidden="true">{offersWaiting}</span>{/if}</span>
+					<span class="w-folio-sheet__detail">{transfersDetail}</span>
+				</span>
+			</button>
+		{/if}
 	</Sheet>
 {:else}
 	<nav class="w-folio" aria-label={$_('folio.label')} bind:this={root}>

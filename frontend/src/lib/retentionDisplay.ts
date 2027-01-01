@@ -18,6 +18,19 @@ export function currentRetentionFromPrivacy(value: unknown, channelId: string): 
     return aliases[milliseconds] || label;
 }
 
+/**
+ * How long a room keeps its messages, from its row in the room list: 'forever' (the row says null or
+ * the word), 'live', or a label such as '24h'. Null when the server has not said, as an older one
+ * never does. Then no place may show a time, and "forever" is one as well.
+ */
+export function roomRetention(room: { autoDeleteAfter?: unknown } | null | undefined): string | null {
+    const kept = room?.autoDeleteAfter;
+    return kept === null ? 'forever' : currentRetentionFromPrivacy({ channelId: 'room', retention: kept }, 'room');
+}
+
+/** The room is known to keep what is written there, for a while or for good. False for a live room, and where nobody knows: it may be one. */
+export const keepsMessages = (room: Parameters<typeof roomRetention>[0]): boolean => !['live', null].includes(roomRetention(room));
+
 /** Saving a name/description must not overwrite the current retention. */
 export function explicitRetentionUpdate(choice: string | null | undefined): { autoDeleteAfter?: string | null } {
     return choice === undefined ? {} : { autoDeleteAfter: choice };

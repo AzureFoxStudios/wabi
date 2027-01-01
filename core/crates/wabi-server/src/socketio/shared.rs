@@ -1798,17 +1798,31 @@ async fn require_socket_channel(socket: &SocketRef, state: &SioState, channel_id
 /// the durable message's parent even for administrators and original authors.
 /// A message that is hidden from this person (a DM they deleted once) is not
 /// in the channel for them.
-async fn message_in_channel(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> bool {
-    match (dm_cutoff(state, user_id, channel_id).await, crate::message_content::message_time(&state.app, channel_id, message_id).await) {
-        (Ok(None), _) => {}
-        (Ok(Some(cutoff)), Ok(Some(written))) if written >= cutoff => {}
-        _ => return false,
+async fn message_in_channel(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> crate::error::Result<bool> {
+    if let Some(cutoff) = dm_cutoff(state, user_id, channel_id).await? {
+        match crate::message_content::message_time(&state.app, channel_id, message_id).await? {
+            Some(written) if written >= cutoff => {}
+            _ => return Ok(false),
+        }
     }
-    match state.app.wdb.get_message_typed(message_id).await {
-        Ok(Some(message)) => message.channel_id == channel_id && !message.is_deleted,
-        Ok(None) => state.app.session_messages.read().await.get(channel_id)
+    Ok(match state.app.wdb.get_message_typed(message_id).await? {
+        Some(message) => message.channel_id == channel_id && !message.is_deleted,
+        None => state.app.session_messages.read().await.get(channel_id)
             .is_some_and(|messages| messages.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(message_id))),
-        Err(_) => false,
+    })
+}
+
+/// Why nothing can be done with this message, as the app is told, or `None` when it is there.
+/// A lookup that failed is an answer of its own: from "not found" an app learns that the
+/// message is gone, and lets go of what somebody wanted to change.
+async fn message_missing(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> Option<Value> {
+    match message_in_channel(state, user_id, channel_id, message_id).await {
+        Ok(true) => None,
+        Ok(false) => Some(json!({"messageId": message_id, "error": "Message not found in channel"})),
+        Err(error) => {
+            warn!("[sio] could not look for message {message_id}: {error}");
+            Some(json!({"messageId": message_id, "code": "authorization_unavailable", "error": "The message could not be looked up. Nothing was changed."}))
+        }
     }
 }
 

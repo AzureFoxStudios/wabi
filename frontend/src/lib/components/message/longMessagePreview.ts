@@ -1,3 +1,4 @@
+import { outsideFlows } from '../../flow/fences';
 import { quotedWords } from '../../messageQuote';
 import { outsideTables } from '../../messageTables';
 
@@ -33,8 +34,9 @@ export function createLongMessageExcerpt(
 	return `${head.slice(0, end).trimEnd()}…`;
 }
 
+/** The lines of a flow map are not read by anybody: it shows as a picture. */
 export function getLongMessageStats(text: string): LongMessageStats {
-	const normalized = text.trim();
+	const normalized = outsideFlows(text).trim();
 	const characterCount = Array.from(normalized).length;
 	const words = normalized ? normalized.split(/\s+/).filter(Boolean) : [];
 	const wordCount = words.length;

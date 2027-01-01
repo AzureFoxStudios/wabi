@@ -66,6 +66,7 @@ pub mod member_ai;
 pub mod member_ai_use;
 pub mod member_ai_wake;
 pub(crate) mod message_content;
+pub(crate) mod message_repeats;
 pub mod metrics;
 pub mod named_accounts;
 pub mod nodes;

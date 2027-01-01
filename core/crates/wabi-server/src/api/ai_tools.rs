@@ -23,6 +23,9 @@ const TOOLS: &str = include_str!("../../assets/ai_connect/tools.json");
 const INSTRUCTIONS: &str = include_str!("../../assets/ai_connect/instructions.txt");
 const LINKS: &str = include_str!("../../assets/ai_connect/code-link-guidance.txt");
 const ROOMS: &str = include_str!("../../assets/ai_connect/whole-server.json");
+/// How to write the diagrams that run in a text (docs/architecture/FLOW_MAPS.md).
+const FLOW_MAP: &str = include_str!("../../assets/ai_connect/flow-map.json");
+const FLOW_MAP_GUIDE: &str = include_str!("../../assets/ai_connect/flow-map-guide.txt");
 const PRIVATE_CHAT: &str = include_str!("../../assets/ai_connect/private-chat.json");
 const PRIVATE_CHAT_INSTRUCTIONS: &str = "One private chat is open to you: yours with the person who connected you. message_my_person writes to them there, and read_my_private_chat shows what they wrote. All other private chats stay closed.";
 const NO_CHAT: &str = "There is no private chat between you and this person at the moment.";
@@ -47,7 +50,10 @@ fn tools(reach: &Reach) -> Vec<Value> {
     // Not in the helper yet.
     let workflow: Vec<Value> = serde_json::from_str(ai_workflow::TOOLS).expect("bundled workflow tools");
     tools.extend(workflow);
+    // Nor this one, which needs no room.
+    let flow_map: Vec<Value> = serde_json::from_str(FLOW_MAP).expect("bundled flow map tool");
     if matches!(reach, Reach::Project(_)) {
+        tools.extend(flow_map);
         return tools;
     }
     // Put together as the helper does: list_rooms first, and a roomId on all others.
@@ -76,6 +82,7 @@ fn tools(reach: &Reach) -> Vec<Value> {
     out.extend(computer);
     let notifications: Vec<Value> = serde_json::from_str(ai_notifications::TOOLS).expect("bundled notification tools");
     out.extend(notifications);
+    out.extend(flow_map);
     out
 }
 
@@ -178,6 +185,11 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
     let tools = tools(&connection.reach);
     let tool = tools.iter().find(|tool| tool["name"] == name).ok_or("Unknown Project tool.")?;
     validate(tool, &args)?;
+    if name == "flow_map_guide" {
+        // No room to ask, so a pause is asked about here.
+        let _credential = bot.admit_current(&state).await.map_err(words)?;
+        return Ok(json!({"guide": FLOW_MAP_GUIDE}));
+    }
     if name == "search" && matches!(connection.reach, Reach::Project(_)) {
         args[ai_workflow::WITHOUT_TALK] = json!(true);
     }
@@ -650,15 +662,16 @@ mod tests {
     fn only_a_connection_for_the_whole_server_has_room_tools() {
         let names = |reach| tools(&reach).iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         let project = names(Reach::Project("ch_1".into()));
-        assert_eq!(project.len(), 25);
+        assert_eq!(project.len(), 26);
+        assert_eq!(project[25], "flow_map_guide");
         assert!(tools(&Reach::Project("ch_1".into())).iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_null()));
         let whole = names(Reach::WholeServer);
         assert_eq!(whole[0], "list_rooms");
-        assert_eq!(whole[1..26], project);
+        assert_eq!(whole[1..26], project[..25]);
         assert_eq!(whole[26..], ["read_chat", "may_i_answer", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "list_gallery", "prepare_gallery_image", "publish_gallery_image",
             "prepare_chat_picture", "post_in_chat", "nothing_to_add", "message_my_person", "read_my_private_chat",
             "read_usage_limits", "list_coding_sessions", "send_to_coding_session", "start_coding_session", "read_coding_request",
-            "read_my_person_notifications", "change_my_person_notifications"]);
+            "read_my_person_notifications", "change_my_person_notifications", "flow_map_guide"]);
         // Whose notifications these are follows from the sign-in.
         assert!(tools(&Reach::WholeServer)[46..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["offset", "limit", "turnOn", "turnOff"].contains(&key.as_str()))));
         // The private chat is the member's own: nothing to choose.

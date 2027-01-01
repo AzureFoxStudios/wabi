@@ -60,6 +60,8 @@
 		open = false;
 	}
 	function onkeydown(event: KeyboardEvent) {
+		// These keys are still choosing characters.
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 			event.preventDefault();
 			open = true;

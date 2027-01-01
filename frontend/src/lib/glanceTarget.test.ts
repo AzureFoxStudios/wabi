@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {readFileSync} from 'node:fs';
 import {resolveGlanceChannel, websiteGlanceUrl, glanceMediaKind} from './glanceTarget';
 const channels = [{id:'wiki',name:'Guides'},{id:'chat',name:'General'}];
 test('Wiki target resolves without navigation and inaccessible owners are rejected',()=>{
@@ -23,4 +24,8 @@ test('uploaded media uses a viewer rather than a blocked webpage iframe',()=>{
  expect(glanceMediaKind('https://example.com/song.mp3')).toBe('audio');
  expect(glanceMediaKind('https://example.com/?filename=image.png')).toBeNull();
  expect(glanceMediaKind('not a URL')).toBeNull();
+});
+test('a room without messages: the preview asks for the connection first. Without one nobody knows what is in it now',()=>{
+ const preview = readFileSync(new URL('./components/GlanceHost.svelte', import.meta.url), 'utf8');
+ expect(preview).toContain("!messages.length}<p role=\"status\">{$_(!$connected ? 'messages.not_here_yet' : answered ? 'chan_sidebar.no_recent_messages'");
 });

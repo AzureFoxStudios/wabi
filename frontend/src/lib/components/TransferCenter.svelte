@@ -1,27 +1,22 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { activeTransfers, incomingFileOffers, isOpen, transferHistory, transfersTab, transferSize, type IncomingFileOffer } from '$lib/fileTransfers';
+	import { getUserIdentityKey } from '$lib/localNicknames';
 	import {
-		activeTransfers,
-		incomingFileOffers,
-		transferHistory,
-		transferSettings,
 		acceptFileTransfer,
 		rejectFileTransfer,
 		cancelTransfer,
 		pauseTransfer,
 		resumeTransfer,
 		restartTransfer,
-		type IncomingFileOffer,
-		type TransferSettings
+		saveTransfer,
+		removeTransfer
 	} from '$lib/p2pFileTransfer';
+	import { acceptsWithoutAsking, alwaysAcceptFrom, askAgainAbout, atOnce, changeTransferSettings, transferSettings } from '$lib/transferSettings';
 	import TransferCard from './TransferCard.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Switch from './ui/Switch.svelte';
-	import { getSocket } from '$lib/socket';
-	import { showToast } from '$lib/toast';
 	import { serverMembers, users } from '$lib/presenceIdentity';
-
-	let activeTab: 'incoming' | 'active' | 'outgoing' | 'history' | 'settings' = 'incoming';
 
 	$: incoming = $incomingFileOffers;
 	$: active = $activeTransfers;
@@ -29,115 +24,84 @@
 	$: settings = $transferSettings;
 
 	$: incomingCount = incoming.length;
-	$: activeCount = active.filter(
-		(t) => t.status !== 'complete' && t.status !== 'cancelled' && t.status !== 'failed'
-	).length;
 	$: outgoing = active.filter((t) => t.direction === 'send');
-	$: activeQueue = active.filter(
-		(t) =>
-			t.direction === 'receive' &&
-			t.status !== 'complete' &&
-			t.status !== 'cancelled' &&
-			t.status !== 'failed'
-	);
+	$: arriving = active.filter((t) => t.direction === 'receive');
 	// A new offer brings its list forward once; after that the person chooses what to look at.
 	let offersSeen = 0;
 	$: {
-		if (incomingCount > offersSeen && activeTab === 'active') activeTab = 'incoming';
+		if (incomingCount > offersSeen && $transfersTab === 'active') $transfersTab = 'incoming';
 		offersSeen = incomingCount;
 	}
 	$: tabs = [
 		{ id: 'incoming', label: $_('transfer_center.incoming'), count: incomingCount },
-		{ id: 'active', label: $_('transfer_center.active'), count: activeCount },
-		{ id: 'outgoing', label: $_('transfer_center.outgoing'), count: 0 },
+		{ id: 'active', label: $_('transfer_center.active'), count: arriving.filter(isOpen).length },
+		{ id: 'outgoing', label: $_('transfer_center.outgoing'), count: outgoing.filter(isOpen).length },
 		{ id: 'history', label: $_('transfer_center.history'), count: 0 }
 	] as const;
-	$: shown = activeTab === 'active' ? activeQueue : activeTab === 'outgoing' ? outgoing : [];
+	$: shown = $transfersTab === 'active' ? arriving : $transfersTab === 'outgoing' ? outgoing : [];
 
-	function formatBytes(bytes: number): string {
-		if (bytes === 0) return '0 B';
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		const i = Math.floor(Math.log(bytes) / Math.log(1024));
-		const val = bytes / Math.pow(1024, i);
-		return `${val.toFixed(i > 0 ? 1 : 0)} ${units[i]}`;
+	function accept(id: string) {
+		void acceptFileTransfer(id);
+		// That was the last one: what happens now is in the next list.
+		if (!$incomingFileOffers.length) $transfersTab = 'active';
 	}
 
-	async function handleAccept(offer: IncomingFileOffer) {
-		const socket = getSocket();
-		if (!socket) return;
-		try {
-			await acceptFileTransfer(socket, offer.transferId);
-		} catch (error) {
-			// e.g. a web engine without WebRTC: say why instead of failing silently.
-			showToast(error instanceof Error ? error.message : String(error), 'warning');
-		}
+	/** This one, what else they have on the list, and everything after it. What is always asked about still is. */
+	function acceptAlways({ id, person }: IncomingFileOffer) {
+		alwaysAcceptFrom(person.id);
+		for (const offer of incoming) if (offer.id === id || (offer.person.id === person.id && acceptsWithoutAsking($transferSettings, person.id, offer.fileSize))) accept(offer.id);
 	}
 
-	function handleReject(offer: IncomingFileOffer) {
-		rejectFileTransfer(offer.transferId);
+	/** The field shows what holds, also after a number that is none. */
+	function setAtOnce(field: 'maxSimultaneousDownloads' | 'maxSimultaneousUploads', input: HTMLInputElement) {
+		const count = atOnce(input.valueAsNumber);
+		changeTransferSettings({ [field]: count });
+		input.value = String(count);
 	}
 
-	function handleCancel(transferId: string) {
-		cancelTransfer(transferId);
-	}
-
-	function handlePause(transferId: string) {
-		pauseTransfer(transferId);
-	}
-
-	function handleResume(transferId: string) {
-		resumeTransfer(transferId);
-	}
-
-	function handleRestart(transferId: string) {
-		restartTransfer(transferId, getSocket());
-	}
-
-	function handleSettingsChange(field: keyof TransferSettings, value: boolean | number) {
-		transferSettings.update((s) => ({ ...s, [field]: value }));
-	}
-
-	/** Trusted senders by name; an id with no known person stays readable instead of a raw id. */
-	function trustedName(id: string): string {
-		const person = [...$serverMembers, ...$users].find((user) => String(user.dbUserId ?? '') === id || user.id === id || user.username === id);
-		return person?.username || $_('transfer_center.someone');
-	}
+	/** By name; somebody who is not known here stays readable instead of a number. */
+	$: trusted = settings.autoAcceptUsers.map((id) => ({
+		id,
+		name: [...$serverMembers, ...$users].find((user) => getUserIdentityKey(user) === id)?.username || $_('transfer_center.someone')
+	}));
 </script>
 
 <div class="transfers">
 	<div class="tabs" role="group" aria-label={$_('transfer_center.title')}>
 		{#each tabs as tab (tab.id)}
-			<button type="button" aria-pressed={activeTab === tab.id} on:click={() => (activeTab = tab.id)}>{tab.label}{#if tab.count > 0}<span class="w-count">{tab.count}</span>{/if}</button>
+			<button type="button" aria-pressed={$transfersTab === tab.id} on:click={() => ($transfersTab = tab.id)}>{tab.label}{#if tab.count > 0}<span class="w-count">{tab.count}</span>{/if}</button>
 		{/each}
-		<button type="button" class="w-ibtn w-ibtn--sm" aria-pressed={activeTab === 'settings'} on:click={() => (activeTab = 'settings')} title={$_('transfer_center.settings_title')} aria-label={$_('transfer_center.settings_title')}><Icon name="gear" size={16} /></button>
+		<button type="button" class="w-ibtn w-ibtn--sm" aria-pressed={$transfersTab === 'settings'} on:click={() => ($transfersTab = 'settings')} title={$_('transfer_center.settings_title')} aria-label={$_('transfer_center.settings_title')}><Icon name="gear" size={16} /></button>
 	</div>
 
 	<div class="body">
-		{#if activeTab === 'incoming'}
-			{#each incoming as offer (offer.transferId)}
+		{#if $transfersTab === 'incoming'}
+			{#if incomingCount > 0}<p class="none">{$_('transfer.ip_note')}</p>{/if}
+			{#each incoming as offer (offer.id)}
 				<article class="offer">
 					<Icon name="file" size={16} />
 					<div class="what">
-						<strong title={offer.fileName}>{offer.fileName}</strong>
-						<span><b>{formatBytes(offer.fileSize)}</b> {$_('transfer_center.from', { values: { name: offer.senderUsername } })}</span>
+						<strong title={offer.fileName}>{offer.fileName || $_('messages.file')}</strong>
+						<span><b>{transferSize(offer.fileSize)}</b> {$_('transfer_center.from', { values: { name: offer.person.name } })}</span>
 					</div>
 					<div class="acts">
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => handleReject(offer)} title={$_('transfer_center.decline_title')}>{$_('transfer_center.reject')}</button>
-						<button type="button" class="w-btn w-btn--sm" on:click={() => handleAccept(offer)} title={$_('transfer_center.accept_title')}>{$_('transfer_center.download')}</button>
+						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => rejectFileTransfer(offer.id)} title={$_('transfer_center.decline_title')}>{$_('transfer_center.reject')}</button>
+						<button type="button" class="w-btn w-btn--sm" on:click={() => accept(offer.id)} title={$_('transfer_center.accept_title')}>{$_('transfer_center.download')}</button>
 					</div>
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm always" on:click={() => acceptAlways(offer)}>{$_('transfer_center.always_from', { values: { name: offer.person.name } })}</button>
 				</article>
 			{:else}
 				<p class="none">{$_('transfer_center.no_offers')}</p>
 			{/each}
-		{:else if activeTab === 'active' || activeTab === 'outgoing'}
+		{:else if $transfersTab === 'active' || $transfersTab === 'outgoing'}
 			{#each shown as transfer (transfer.id)}
-				<TransferCard {transfer} on:cancel={() => handleCancel(transfer.id)} on:pause={() => handlePause(transfer.id)} on:resume={() => handleResume(transfer.id)} on:restart={() => handleRestart(transfer.id)} />
+				<TransferCard {transfer} on:cancel={() => cancelTransfer(transfer.id)} on:pause={() => pauseTransfer(transfer.id)} on:resume={() => resumeTransfer(transfer.id)} on:restart={() => restartTransfer(transfer.id)} on:save={() => saveTransfer(transfer.id)} on:remove={() => removeTransfer(transfer.id)} />
 			{:else}
-				<p class="none">{activeTab === 'active' ? $_('transfer_center.no_active') : $_('transfer_center.no_outgoing')}</p>
+				<p class="none">{$transfersTab === 'active' ? $_('transfer_center.no_active') : $_('transfer_center.no_outgoing')}</p>
 			{/each}
-		{:else if activeTab === 'history'}
+		{:else if $transfersTab === 'history'}
 			{#each history as entry (entry.transfer.id + entry.completedAt)}
-				<TransferCard transfer={entry.transfer} on:restart={() => handleRestart(entry.transfer.id)} />
+				<TransferCard transfer={entry.transfer} on:restart={() => restartTransfer(entry.transfer.id)} on:save={() => saveTransfer(entry.transfer.id)} on:remove={() => removeTransfer(entry.transfer.id)} />
 			{:else}
 				<p class="none">{$_('transfer_center.no_history')}</p>
 			{/each}
@@ -145,25 +109,27 @@
 			<h3 class="w-kicker">{$_('transfer_center.settings_heading')}</h3>
 			<div class="setting">
 				<span id="transfer-ask">{$_('transfer_center.ask_before')}</span>
-				<Switch labelledby="transfer-ask" checked={settings.askEveryTime} onchange={(on) => handleSettingsChange('askEveryTime', on)} />
+				<Switch labelledby="transfer-ask" checked={settings.askEveryTime} onchange={(askEveryTime) => changeTransferSettings({ askEveryTime })} />
 			</div>
 			<div class="setting">
 				<span id="transfer-trusted">{$_('transfer_center.auto_trusted')}</span>
-				<Switch labelledby="transfer-trusted" checked={settings.autoAcceptTrusted} onchange={(on) => handleSettingsChange('autoAcceptTrusted', on)} />
+				<Switch labelledby="transfer-trusted" checked={settings.autoAcceptTrusted} disabled={!settings.askEveryTime} onchange={(autoAcceptTrusted) => changeTransferSettings({ autoAcceptTrusted })} />
 			</div>
+			<p class="none">{$_('transfer_center.big_ask')} {$_('transfer.ip_note')}</p>
 			<label class="setting">
 				<span>{$_('transfer_center.max_downloads')}</span>
-				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousDownloads} on:change={(e) => handleSettingsChange('maxSimultaneousDownloads', Math.max(1, Math.min(10, parseInt(e.currentTarget.value) || 1)))} />
+				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousDownloads} on:change={(e) => setAtOnce('maxSimultaneousDownloads', e.currentTarget)} />
 			</label>
 			<label class="setting">
 				<span>{$_('transfer_center.max_uploads')}</span>
-				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousUploads} on:change={(e) => handleSettingsChange('maxSimultaneousUploads', Math.max(1, Math.min(10, parseInt(e.currentTarget.value) || 1)))} />
+				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousUploads} on:change={(e) => setAtOnce('maxSimultaneousUploads', e.currentTarget)} />
 			</label>
 			<p class="none">{$_('transfer_center.settings_note')}</p>
 
 			<h3 class="w-kicker">{$_('transfer_center.trusted_title')}</h3>
-			{#each settings.autoAcceptUsers as userId (userId)}
-				<p class="setting" title={userId}>{trustedName(userId)}</p>
+			{#each trusted as person (person.id)}
+				{@const remove = $_('common.remove_named', { values: { name: person.name } })}
+				<p class="setting">{person.name}<button type="button" class="w-ibtn w-ibtn--sm" title={remove} aria-label={remove} on:click={() => askAgainAbout(person.id)}><Icon name="x" size={16} /></button></p>
 			{:else}
 				<p class="none">{$_('transfer_center.trusted_empty')}</p>
 			{/each}
@@ -268,6 +234,18 @@
 	.acts .w-btn--quiet {
 		order: 2;
 	}
+	/* Its words stand under the name of the file. A long name goes on in the next line instead of out of the panel. */
+	.always {
+		grid-column: 2;
+		justify-self: start;
+		height: auto;
+		max-width: 100%;
+		margin-left: -10px;
+		padding-block: 5px;
+		overflow-wrap: anywhere;
+		text-align: left;
+		white-space: normal;
+	}
 	h3 {
 		margin: 0;
 		padding: 20px 0 8px;
@@ -282,10 +260,17 @@
 		margin: 0;
 		border-bottom: var(--w-bw) solid var(--w-line);
 		font: var(--w-t-ui);
+		overflow-wrap: anywhere;
 	}
 	.setting input {
 		width: 64px;
 		font: var(--w-t-mono);
 		text-align: center;
+	}
+	@media (pointer: coarse) {
+		.tabs {
+			box-sizing: content-box;
+			height: 44px;
+		}
 	}
 </style>

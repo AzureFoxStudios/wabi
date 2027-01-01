@@ -134,15 +134,16 @@ export function computeStreamMarks(rows: readonly StreamRow[], options: StreamMa
 		marks.push(mark);
 		if (!rendered) continue;
 		const dayKey = localDayKey(row.timestamp);
-		if (dayKey && dayKey !== previousDay) {
+		// Only forwards: a message that was not sent stands at the end, also one from an earlier day.
+		if (dayKey > previousDay) {
 			mark.day = formatDayLabel(row.timestamp, now, options.locale, options.words);
+			previousDay = dayKey;
 		}
 		mark.unread = Boolean(options.firstUnreadId) && row.id === options.firstUnreadId;
 		if (previousIndex >= 0 && !mark.day && !mark.unread && !options.breakBefore?.(index) && continues(rows[previousIndex], row, windowMs)) {
 			mark.groupedWithPrevious = true;
 			marks[previousIndex].groupedWithNext = true;
 		}
-		if (dayKey) previousDay = dayKey;
 		previousIndex = index;
 	}
 	return marks;

@@ -116,6 +116,7 @@
 	}
 
 	function submitOnEnter(event: KeyboardEvent) {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter' && canSubmit) {
 			event.preventDefault();
 			void onSubmit();

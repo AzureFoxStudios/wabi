@@ -6,7 +6,7 @@ Object.assign(globalThis, { localStorage: { getItem: (key: string) => kept.get(k
 mock.module('$app/environment', () => ({ browser: true }));
 mock.module('$lib/api', () => ({ getApiBase: () => server }));
 let key: string | null = null;
-mock.module('$lib/authSession', () => ({ getAuthToken: () => key }));
+mock.module('$lib/authSession', () => ({ getAuthToken: () => key, getStoredDbUserId: () => null }));
 const { loadLayoutState, mergeIntoServerContainer } = await import('./layoutPersistence');
 
 test('each server has its own layout, and the one from before goes to whoever comes first', async () => {

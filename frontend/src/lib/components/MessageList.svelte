@@ -11,7 +11,9 @@
 	import { deletionModeChannel, userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
-	import { canReactToMessages } from '$lib/messagePermissions';
+	import { canLinkRolesToReactions, canReactToMessages } from '$lib/messagePermissions';
+	import { refusedEdits } from '$lib/messageEdits';
+	import { isLiveRoom } from '$lib/channelTypes';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import { announcementMenuLimits } from './chat/composerPrivacy';
@@ -134,7 +136,7 @@
 	} from '$lib/placeRegistry';
 	import { messageLink } from '$lib/messageLinks';
 	import { loadNewerHistory } from '$lib/messagePagination';
-	import { WINDOW_ROWS, WINDOW_SLACK } from '$lib/historyWindow';
+	import { latestStored, WINDOW_ROWS, WINDOW_SLACK } from '$lib/historyWindow';
 	import { navigateToRef, type NavRef } from '$lib/navigateToRef';
 	import { openFullMapTab, openMapPanel, openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
@@ -671,10 +673,7 @@
 	// An Announcement channel offers a member only what the server lets them do there.
 	$: roomLimits = announcementMenuLimits(activeMessageChannel?.type, $currentUser?.highestRole);
 	// Role reactions: staff link emoji on a message in a shared room to roles.
-	$: canSetRoleReactions =
-		['owner', 'admin'].includes(($currentUser?.highestRole ?? '').toLowerCase()) &&
-		activeMessageChannel?.type !== 'dm' &&
-		activeMessageChannel?.type !== 'group';
+	$: canSetRoleReactions = canLinkRolesToReactions($currentUser, activeMessageChannel);
 	let roleReactionsMessageId: string | null = null;
 	let roleReactionsChannelId: string | null = null;
 	function handleRoleReactions(): void {
@@ -700,6 +699,11 @@
 		editingMessageId = contextMenuMessage.id;
 		editText = contextMenuMessage.text;
 		contextMenuVisible = false;
+	}
+	/** Once more, with the words that were not saved. */
+	function editAgain(message: Message, words: string): void {
+		editingMessageId = message.id;
+		editText = words;
 	}
 	/** False while the edit has to stay open: the chat filter or the encryption kept it back, and said so. */
 	async function saveEdit(messageId: string, text?: string): Promise<boolean> {
@@ -1032,7 +1036,7 @@
 	}
 
 	function openAlbumPanel(): void {
-		openMediaAlbumsSurface();
+		openMediaAlbumsSurface(activeChannelId);
 	}
 
 	function handleAlbumAnnouncementActivate(meta: AlbumAnnouncementMeta, hasFiles: boolean, message?: Message): void {
@@ -1051,8 +1055,16 @@
 		handleAlbumAnnouncementActivate(meta, hasFiles, message);
 	}
 
+	/** Nothing said in a live room is saved, but the server would keep a file that goes into an album from there. */
+	function noFilesFromHere(): boolean {
+		if (!isLiveRoom(activeMessageChannel)) return false;
+		showToast(get(_)('chat_composer.live_no_files'), 'info');
+		return true;
+	}
+
 	function triggerAlbumAnnouncementUpload(meta: AlbumAnnouncementMeta, message?: Message): void {
 		if (blockedForServerReadable('album', message)) return;
+		if (noFilesFromHere()) return;
 		if (albumAnnouncementUploadName) return;
 		pendingAlbumUploadMeta = meta;
 		pendingAlbumUploadMessage = message ?? null;
@@ -1065,6 +1077,7 @@
 		message: Message | null = null
 	): Promise<void> {
 		if (blockedForServerReadable('album', message)) return;
+		if (noFilesFromHere()) return;
 		const token = getAuthToken();
 		if (!token) {
 			showToast(get(_)('msgl.login_upload_albums'), 'warning');
@@ -1299,8 +1312,8 @@
 	}
 
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
-	// Guests see reactions but the server refuses theirs.
-	$: canReact = canReactToMessages($currentUser);
+	// Guests see reactions but the server refuses theirs; a live room has none.
+	$: canReact = canReactToMessages($currentUser, activeMessageChannel);
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: deletionModeEnabled = canUseDeletionMode && Boolean(activeChannelId) && $deletionModeChannel === activeChannelId;
 	// Leaving the channel ends it: one click there deletes for everyone.
@@ -1729,13 +1742,13 @@
 		lastChannelForRenderWindow = activeChannelId;
 		messageRenderLimit = MESSAGE_RENDER_BATCH;
 		lastObservedMessageCount = messages.length;
-		lastObservedLastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+		lastObservedLastMessageId = latestStored(messages)?.id ?? null;
 		burstArrivalTimestamps = [];
 		burstAnimationSuppressed = false;
 		clearBurstAnimationReset();
 	}
 	$: {
-		const latestMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+		const latestMessageId = latestStored(messages)?.id ?? null;
 		if (
 			lastObservedLastMessageId !== null &&
 			latestMessageId !== null &&
@@ -1902,7 +1915,7 @@
 		};
 	}
 	$: {
-		const latestKey = messageKeyOf(messages[messages.length - 1]);
+		const latestKey = messageKeyOf(latestStored(messages));
 		if (latestKey !== lastSeenLatestKey) {
 			// Pages loaded on the way down are not new messages.
 			if (lastSeenLatestKey && awayFromLatest && messages.length > lastSeenCount && !goesOn && !wentOn) {
@@ -2001,6 +2014,9 @@
 			</button>
 		</div>
 	</div>
+{:else if messages.length > 0 && historyKey && $channelHasMoreHistory[historyKey] === undefined}
+	<!-- The server has not said yet whether the room begins here. -->
+	<div class="stream-older"></div>
 {:else if messages.length > 0}
 	<div class="stream-start" bind:this={streamStart} tabindex="-1">
 		{#if streamChannelName && !activeChannelIsPrivateConversation}
@@ -2094,6 +2110,8 @@
 			personalPinnedMessageIdSet={personalPinnedMessageIdSet}
 			editingMessageId={editingMessageId}
 			editText={editText}
+			refusedEdit={$refusedEdits[message.id]}
+			onEditAgain={editAgain}
 			mobileActionsMessageId={mobileActionsMessageId}
 			{nowMs}
 			albumAnnouncementUploadName={albumAnnouncementUploadName}

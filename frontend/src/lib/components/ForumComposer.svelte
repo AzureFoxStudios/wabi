@@ -23,6 +23,7 @@
 	import TextSuggestions from './TextSuggestions.svelte';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { pasteTable } from '$lib/tablePaste';
+	import { makeFlowIn } from '$lib/flow/make';
 
 	export let placeholder = $_('forum.write_reply_placeholder');
 	/** New-thread form (title, labels, body) instead of the reply dock. */
@@ -525,6 +526,9 @@
 						disabled={isSubmitting || selectedFiles.length >= MAX_FORUM_IMAGES}
 					><Icon name="image" /></button>
 				</Tooltip>{/if}
+				<Tooltip text={$_('flow.map')}>
+					<button type="button" class="w-ibtn" aria-label={$_('flow.map')} on:click={() => makeFlowIn(textarea, (text) => { bodyValue = text; tick().then(autosize); })} disabled={isSubmitting || view === 'preview'}><Icon name="flow" /></button>
+				</Tooltip>
 				{#if draftShown}
 					<span class="forum-draft-note"><DraftNote kept={forumDrafts.keeps(channelId)} /></span>
 				{/if}

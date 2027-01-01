@@ -31,8 +31,6 @@
 	import { currentServer } from '$lib/fileLinks/uploadLinkStore';
 	import { askedSpot, spotLink, spotMessage, spotName, type MapSpot } from '$lib/mapSpot';
 	import { currentUser } from '$lib/presenceIdentity';
-	import { getDMOtherUser, userLookup } from '$lib/userLookupStore';
-	import type { Channel } from '$lib/socket-types';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { toast } from '$lib/toast';
 	import { elsewhere, searchElsewhere } from './elsewhere';
@@ -288,7 +286,6 @@
 		if (text.length > MAX_HANDOFF) toast($_('street_map.list_too_long'), { tone: 'error' });
 		else send(one.name, text);
 	}
-	const nameOf = (channel: Channel): string => (channel.type === 'dm' && getDMOtherUser(channel, $currentUser, $userLookup)?.username) || channel.name;
 	async function putInto(channelId: string): Promise<void> {
 		if (!sending) return;
 		const { text } = sending;
@@ -852,7 +849,7 @@
 </div>
 
 {#if sending}
-	<ChannelPickerDialog title={$_('street_map.put_in_chat')} what={sending.what} action={$_('street_map.put_in_chat')} first={$currentChannel} focusSearch={false} {nameOf} fits={(channel) => hasMessageBox(channel.type)} onpick={putInto} onclose={() => (sending = null)} />
+	<ChannelPickerDialog title={$_('street_map.put_in_chat')} what={sending.what} action={$_('street_map.put_in_chat')} first={$currentChannel} focusSearch={false} fits={(channel) => hasMessageBox(channel.type)} onpick={putInto} onclose={() => (sending = null)} />
 {/if}
 <style>
 	.vector-stage {

@@ -47,6 +47,15 @@ describe('upsertBreakoutRooms', () => {
 		expect(out[0].parentChannelId).toBe('parent');
 	});
 
+	test('a breakout room is Live, timed or kept as the server says, and says nothing when it does not', () => {
+		const time = (list: Channel[], rooms: object[]) => upsertBreakoutRooms(list, { parentChannelId: 'main', rooms })[0];
+		for (const autoDeleteAfter of ['live', '7d', null]) expect(time([], [{ id: 'br1', autoDeleteAfter }]).autoDeleteAfter as unknown).toBe(autoDeleteAfter);
+		expect('autoDeleteAfter' in time([], [{ id: 'br1' }])).toBe(false);
+		// An older server has it told by a change only: that word stays.
+		const known = { id: 'br1', name: 'br1', type: 'voice', autoDeleteAfter: 'live' } as unknown as Channel;
+		expect(time([known], [{ id: 'br1' }]).autoDeleteAfter as unknown).toBe('live');
+	});
+
 	test('skips rooms without ids and returns the same list for empty payloads', () => {
 		const list = [textChannel('a')];
 		expect(upsertBreakoutRooms(list, { rooms: [] })).toBe(list);

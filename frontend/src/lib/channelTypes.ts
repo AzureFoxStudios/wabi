@@ -1,4 +1,5 @@
 import type { Channel } from './socket-types';
+import { isLiveRetention } from '../../../shared/messageRetention.js';
 
 export type RoutedChannelType = 'forum' | 'gallery' | 'wiki' | 'stage' | 'lore' | 'planning';
 export type ChannelType = NonNullable<Channel['type']> | RoutedChannelType | 'reception';
@@ -70,7 +71,14 @@ export function isTextLikeChannelType(type: string | null | undefined): boolean 
 }
 
 /** Community rooms with a message box. */
-const holdsChat = (room: Channel): boolean => isTextLikeChannelType(room.type) && !['dm', 'group', 'category', 'reception'].includes(room.type ?? '');
+export const holdsChat = (room: Channel): boolean => isTextLikeChannelType(room.type) && !['dm', 'group', 'category', 'reception'].includes(room.type ?? '');
+
+/**
+ * A community room set to Live. Nothing that is said there is kept, so it has a door: this device hears of it, and
+ * holds what is said, only while somebody here has gone in (historyRuns.ts). A private chat has a time of its own and no door.
+ */
+export const isLiveRoom = (room: Pick<Channel, 'type' | 'autoDeleteAfter'> | null | undefined): boolean =>
+	Boolean(room) && room!.type !== 'dm' && room!.type !== 'group' && isLiveRetention(room!.autoDeleteAfter);
 
 /**
  * The room somebody lands in when none was chosen: a new device, or the room they were in went away.

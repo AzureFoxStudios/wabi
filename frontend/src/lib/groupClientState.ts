@@ -2,8 +2,8 @@ import { get, type Writable } from 'svelte/store';
 import { groupMembership } from './groupAccess';
 import { landingRoom } from './channelTypes';
 import { channels, currentChannel, channelLoadedArchives, channelAvailableArchives, channelLoadingOlder,
-  _updatePinnedChannels, persistLastChannel } from './channelStore';
-import { channelUnreadCounts, unreadCount } from './messageStore';
+  _updatePinnedChannels, moveOnTo } from './channelStore';
+import { _forgetUnread } from './messageStore';
 import { voiceChannelMembers } from './presenceStore';
 import { _clearTypingUsers } from './typingStore';
 import { incomingCall } from './callingStateStores';
@@ -24,9 +24,7 @@ export function removeConversationView(id: string): void {
   channels.update(list => list.filter(channel => channel.id !== id));
   _forgetHistory(id);
   _forgetPins(id);
-  const unread = get(channelUnreadCounts)[id] || 0;
-  omitChannel(channelUnreadCounts, id);
-  unreadCount.update(count => Math.max(0, count - unread));
+  _forgetUnread(id);
   omitChannel(channelLoadedArchives, id);
   omitChannel(channelAvailableArchives, id);
   omitChannel(channelLoadingOlder, id);
@@ -38,11 +36,7 @@ export function removeConversationView(id: string): void {
   if (get(centerDmChannelId) === id) { centerDmChannelId.set(null); centerDmOtherUser.set(null); }
   if (get(centerGroupChannel)?.id === id) centerGroupChannel.set(null);
   _updatePinnedChannels();
-  if (get(currentChannel) === id) {
-    const next = landingRoom(get(channels));
-    currentChannel.set(next);
-    persistLastChannel(next);
-  }
+  if (get(currentChannel) === id) moveOnTo(landingRoom(get(channels)));
 }
 
 // Registered once for the shared browser/Tauri state, not once per socket.

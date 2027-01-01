@@ -4,10 +4,19 @@
  */
 
 import { voiceModeratorOutranks } from './voiceModerationRank';
+import { isLiveRetention } from '../../../shared/messageRetention.js';
 
-/** Guests cannot react (socketio/media_reactions_signaling.rs, `on_add_emoji_reaction`). */
-export function canReactToMessages(user: { isRegistered?: boolean } | null | undefined): boolean {
-	return user?.isRegistered !== false;
+/**
+ * Guests cannot react (socketio/media_reactions_signaling.rs, `on_add_emoji_reaction`). Nor does anybody
+ * in a live room: the server writes a reaction to its disk and keeps it after its message is gone.
+ */
+export function canReactToMessages(user: { isRegistered?: boolean } | null | undefined, room?: { autoDeleteAfter?: unknown } | null): boolean {
+	return user?.isRegistered !== false && !isLiveRetention(room?.autoDeleteAfter);
+}
+
+/** The owner and admins tie the reactions of a message to roles: in a shared room, where a message can carry reactions. */
+export function canLinkRolesToReactions(user: { isRegistered?: boolean; highestRole?: string | null } | null | undefined, room?: { type?: string | null; autoDeleteAfter?: unknown } | null): boolean {
+	return ['owner', 'admin'].includes((user?.highestRole ?? '').toLowerCase()) && room?.type !== 'dm' && room?.type !== 'group' && canReactToMessages(user, room);
 }
 
 /** Guests cannot vote on forum posts: the server refuses and counts nothing. */

@@ -42,6 +42,11 @@
 		max-width: 100%;
 		border-radius: var(--radius-md);
 	}
+	/* An opened flow map is as wide as anywhere else and has a frame of its own. */
+	.spoiler.spoiler.revealed:has(> .flow-place) {
+		width: auto;
+		background: none;
+	}
 	/* A picture on a page is a block of its own. Its cover takes the same room, and a press on it reaches the cover. */
 	span.spoiler:has(img:not(.emote, .emoji-inline)) {
 		display: inline-block;

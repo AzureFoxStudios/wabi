@@ -11,6 +11,8 @@ export class GroupOperationError extends Error {
   constructor(public code: string, message: string) { super(message); this.name = 'GroupOperationError'; }
 }
 
+export const uncertain = () => new GroupOperationError('OUTCOME_UNKNOWN', 'No server confirmation. The group may have changed; reconnect and review before retrying.');
+
 /** One correlated application result, not Socket.IO's emit/transport receipt.
  * Never buffer membership edits offline or guess whether a timed-out write ran. */
 export function requestGroupOperation(
@@ -32,7 +34,6 @@ export function requestGroupOperation(
       signal?.removeEventListener('abort', cancelled);
       if (error) reject(error); else resolve(result!);
     };
-    const uncertain = () => new GroupOperationError('OUTCOME_UNKNOWN', 'No server confirmation. The group may have changed; reconnect and review before retrying.');
     const acknowledged = (reply: any) => {
       if (reply?.requestId !== data.requestId || reply?.operation !== operation ||
           (operation !== 'create' && reply?.channelId !== data.channelId)) return;

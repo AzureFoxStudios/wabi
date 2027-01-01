@@ -3,6 +3,7 @@
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
+	import { flowMaps } from '$lib/flow/show';
 	import { emojis } from '$lib/emoji-store';
 	import { isSticker, largeEmotes } from '$lib/emoteSize';
 	import { bundledSticker, namesPicture } from '$lib/stickers/catalog';
@@ -42,6 +43,7 @@
 	import LoreChatCitation from '$lib/components/lore/LoreChatCitation.svelte';
 	import RemoteMediaGate from './RemoteMediaGate.svelte';
 	import { albumsHint, keepReasonFor } from '$lib/privacy/contentEgress';
+	import { serverReadableActionBlock } from './messageListGuards';
 	import { isWabiServerMediaUrl, remoteAttachmentUrls } from '$lib/privacy/remoteMedia';
 	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
@@ -117,6 +119,8 @@
 	$: keepReason = keepReasonFor(message, roomKeep);
 	$: contentOnDevice = keepReason !== null;
 	$: drawing = { remoteImages: !contentOnDevice, reader: $currentUser?.username };
+	// A flow map can be sent on from the map itself: the same rule as Forward.
+	$: mapKept = serverReadableActionBlock('forward', message, roomKeep);
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
 	// exactly what would load.
 	$: remoteAttachments = contentOnDevice ? remoteAttachmentUrls(message) : [];
@@ -212,6 +216,8 @@
 			const root = getComputedStyle(document.documentElement);
 			const scale = Number.parseFloat(root.getPropertyValue('--w-fs')) || 1;
 			// A table is looked over at one glance, so it gets twice the room before it folds.
+			// A flow map is for looking at whole, and its player has its own way to open big. Not when it is only its lines.
+			if (body.querySelector('.flow-place') && !body.querySelector('.flow-raw, pre.language-flow:not([style*="none"])')) { textCollapsible = false; return; }
 			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};
@@ -494,9 +500,10 @@
 		/>
 		{/if}
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
+			{@const beside = showTranslation ? '' : dress(parseMessage(messageText, picked, drawing))}
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" class:spoiler={covered} {...cover} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
-				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(parseMessage(messageText, picked, drawing))}{/if}
+			<div class="markdown-content" class:spoiler={covered} {...cover} use:flowMaps={{ html: covered ? '' : beside, kept: mapKept }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
+				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html beside}{/if}
 			</div>
 		{/if}
 	{:else if sentAsEmote && message.emojiUrl}
@@ -520,14 +527,15 @@
 			text={messageText}
 			room={{ id: currentChannel, label: longMessageContextLabel, kind: currentChannelRecord?.type }}
 			spoiler={covered}
-			keepOnDevice={contentOnDevice}
+			{keepReason}
 		/>
 	{:else}
 		{@const body = showTranslation ? '' : parseMessage(messageText, picked, drawing)}
+		{@const drawn = showTranslation ? '' : dress(body)}
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded && !covered} use:measureLongText>
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
-				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html dress(body)}{/if}
+			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} use:flowMaps={{ html: covered ? '' : drawn, kept: mapKept }} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
+				{#if showTranslation}<span class="translated-text">{@html translation}</span>{:else}{@html drawn}{/if}
 			</div>
 		</div>
 		{#if textCollapsible && !covered}

@@ -71,7 +71,6 @@ export {
 	markMessagesAsRead,
 	markChannelAsRead,
 	sendMessage,
-	editMessage,
 	deleteMessage,
 	togglePinMessage,
 	_incrementUnreadCount,
@@ -79,6 +78,7 @@ export {
 	_removeOptimisticMessage,
 	_updateOptimisticMessage
 } from './messageStore';
+export { editMessage } from './messageEdits';
 
 // ============================================================================
 // RE-EXPORTS FROM messagePagination.ts

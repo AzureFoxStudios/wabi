@@ -33,6 +33,17 @@ describe('channel membership ordering', () => {
 		await expect(access.ensure('ch')).rejects.toThrow('Conversation membership required');
 		expect(calls).toBe(2);
 	});
+	test('does not wait on a new connection for a join that hangs on the old one', async () => {
+		let line = 0, calls = 0;
+		const access = createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), line: () => line,
+			fetch: () => { calls++; return calls === 1 ? new Promise(() => {}) : Promise.resolve(joined()); } });
+		void access.ensure('ch');
+		void access.ensure('ch');
+		expect(calls).toBe(1);
+		line += 1;
+		await access.ensure('ch');
+		expect(calls).toBe(2);
+	});
 	test('rejects an HTML fallback or wrong-channel success', async () => {
 		for (const response of [new Response('<html>SPA</html>'), joined('other')]) {
 			const access = createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), fetch: async () => response });
@@ -41,8 +52,8 @@ describe('channel membership ordering', () => {
 	});
 	test('an answer that got lost or a busy server is told apart from a refusal', async () => {
 		const answer = (response: Response) => createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), fetch: async () => response });
-		for (const status of [401, 429, 502, 503, 504]) await expect(answer(new Response('busy', { status })).ensure('ch')).rejects.toBeInstanceOf(RoomNotReachedError);
-		for (const status of [403, 404, 500]) await expect(answer(new Response('no', { status })).ensure('ch')).rejects.not.toBeInstanceOf(RoomNotReachedError);
+		for (const status of [401, 408, 429, 500, 502, 503, 504, 520]) await expect(answer(new Response('busy', { status })).ensure('ch')).rejects.toBeInstanceOf(RoomNotReachedError);
+		for (const status of [403, 404]) await expect(answer(new Response('no', { status })).ensure('ch')).rejects.not.toBeInstanceOf(RoomNotReachedError);
 		const cut = new Response(new ReadableStream({ start: (way) => way.error(new TypeError('network error')) }));
 		await expect(answer(cut).ensure('ch')).rejects.toBeInstanceOf(TypeError);
 	});

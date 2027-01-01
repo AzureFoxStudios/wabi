@@ -118,14 +118,40 @@ describe('the colophon never claims encryption that is not happening', () => {
 		// messageStore.sendMessage asks the room, every time, and stops instead of sending plaintext
 		// into a pending room (encryptMessageForChannel throws) — no options flag can skip it.
 		const send = messageStore.slice(messageStore.indexOf('export async function sendMessage('), messageStore.indexOf('const clientMessageId = createClientMessageId(channelId);'));
-		expect(send).toContain('if (await shouldAttemptE2eeForChannel(channelId)) {');
-		expect(send).toContain('const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options);');
-		expect(send).toContain("return { ok: false, reason: 'queue_failed' };");
+		expect(send).toContain('if (await _shouldAttemptE2ee(channelId)) {');
+		expect(send).toContain('const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options, canWait);');
+		expect(send).toContain("return { ok: false, reason: 'queue_failed', told };");
+		// Without an answer nothing goes out. Only words for a conversation known to be readable may wait here for one.
+		expect(send).toContain('waits = canWait && error instanceof E2eeUnansweredError && knownReadable(channelId);');
+		expect(send).toContain('const online = !waits && Boolean(sock && get(connected) && sock.connected !== false);');
 		expect(send).not.toMatch(/encryptSend|options\.encrypt/);
 		const encryptAt = e2ee.indexOf('export async function encryptMessageForChannel(');
-		const encrypt = e2ee.slice(encryptAt, e2ee.indexOf('const identity = await ensureE2eeDeviceRegistered();', encryptAt));
-		expect(encrypt).toContain('let status = await getE2eeRoomStatus(channelId);');
+		const encrypt = e2ee.slice(encryptAt, e2ee.indexOf('const identity = await identityIn(status);', encryptAt));
+		expect(encrypt).toContain('let status = await roomStatusForSealing(channelId, canWait);');
+		// What this device remembers may only stand in for the answer where it says "encrypted", with a connection or without.
+		expect(e2ee).toContain("return known?.enabled || readable ? roomStatusWithin(channelId, sealing.patience, 'sealed') : getE2eeRoomStatus(channelId, 'sealed');");
+		expect(e2ee).toContain("if (known?.enabled) return known;\n\t\tif (readable) throw new E2eeUnansweredError(new Error('There is no connection.'));\n\t}\n");
 		expect(encrypt).toContain('if (status.pendingDefault) throw');
+	});
+
+	test('files go up for the kind of room the field is open for, and a kind nobody knows is never taken for a shared channel', () => {
+		const upload = composer.split('\n').find((line) => line.includes('await orchestrateUpload('))!;
+		expect(upload).toContain('channelType: roomType,');
+		// A private chat that is missing in the list of rooms is still one, and an unknown room is asked about.
+		expect([undefined, null].map((stored) => composerChannelType(undefined, stored, true))).toEqual(['dm', 'dm']);
+		expect(composerChannelType(null, null, false)).toBeNull();
+	});
+
+	test('files that went up before the chat was encrypted stay in the card, and the toast says what happened', () => {
+		expect(composer).toContain("showToast($_(result.reason === 'files_stay' ? 'chat_composer.encrypted_meanwhile' : 'chat_composer.uploaded_not_sent'), 'error');");
+	});
+
+	test('what may still be in an album is said as well: an earlier copy, and files of a chat that is encrypted by now, also after Stop', () => {
+		expect(composer).toContain("onEarlierCopyStays: (file, album) => showToast($_('chat_composer.earlier_copy_stays', { values: { file, album } }), 'warning', 12000)");
+		expect(composer).toContain('else if (!(error instanceof NoAlbumHereError) && (stop.signal.aborted || error instanceof NotSent))');
+		// What it says is about the last try: it goes when the files are on their way again.
+		expect(composer).toContain('uploadNotice = toast(uploadFailureText(error), {');
+		expect(composer).toMatch(/isUploading = true;\s+uploadNotice\?\.dismiss\(\);/);
 	});
 
 	test('the composer reads DM status display-only: no enable, rekey or server-readable choice from here', () => {

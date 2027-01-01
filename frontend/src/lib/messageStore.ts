@@ -6,23 +6,28 @@
 import { filesOf, forgetMediaCopies } from './fileLinks/mediaCopies';
 import { plainUploadText, plainUploadUrl } from './fileLinks/uploadLinks';
 import { writable, readable, get, type Readable } from 'svelte/store';
-import type { Message } from './socket-types';
+import type { Channel, Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
 import { getSocket, connected } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
+import { getScopeState } from './wabidb/scopes/registry';
 import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { isOwnMessage, messageDeliveries, UNCONFIRMED_MESSAGE } from './messageDelivery';
+import { isOwnMessage, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, type MessageAcceptance, type MessageReceiptKey } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
-import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
-import { E2EE_OBSERVED, E2EE_READ, isE2eeObserved, isE2eeRead, keepE2eeRead, rememberE2eeRead, sealedBesideWords } from './e2eeEnvelope';
+import type { DeletePayload } from './wabidb/types';
+import { deleteRefusalText, sendRefusalText } from './limitRefusal';
+import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, knownReadable, prepareIncomingE2eeMessage } from './e2ee';
+import { E2EE_OBSERVED, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
+import { isLiveRetention } from '../../../shared/messageRetention.js';
+import { keepsMessages } from './retentionDisplay';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
+import { byItsTime, isStoredRow, unsentLast } from './historyWindow';
 import { showToast } from './toast';
-import { _ } from './i18n';
-import { encryptionFailureText } from './e2eeSendFailure';
+import { E2eeUnansweredError, encryptionFailureText } from './e2eeSendFailure';
 
 export const channelMessages = writable<Record<string, Message[]>>({ general: [] });
 export const unreadCount = writable(0);
@@ -155,8 +160,14 @@ function updateOptimisticMessage(channelId: string, matcher: (message: Message) 
 			// The echo of an edit made here brings the envelope this device sealed: its words are known.
 			return keepE2eeRead(message, { ...message, ...patch });
 		});
-		return changed ? nextMessages : existing;
+		// One that is in the room now goes before those that still are not.
+		return changed ? unsentLast(nextMessages) : existing;
 	}));
+}
+
+async function knownChannel(channelId: string): Promise<Channel | undefined> {
+	const { channels } = await import('./channelStore');
+	return get(channels).find((candidate) => candidate.id === channelId);
 }
 
 /**
@@ -164,14 +175,36 @@ function updateOptimisticMessage(channelId: string, matcher: (message: Message) 
  * If the channel has not hydrated yet, keep the old fail-closed behavior and
  * attempt E2EE rather than assuming plaintext is allowed.
  */
-async function shouldAttemptE2eeForChannel(channelId: string): Promise<boolean> {
+export async function _shouldAttemptE2ee(channelId: string): Promise<boolean> {
 	try {
-		const { channels } = await import('./channelStore');
-		const channel = get(channels).find((candidate) => candidate.id === channelId);
-		return shouldAttemptE2eeForChannelType(channel?.type);
+		return shouldAttemptE2eeForChannelType((await knownChannel(channelId))?.type);
 	} catch {
 		return true;
 	}
+}
+
+/** True as long as the account and the server are the ones of this moment. Encryption can cross a reconnect, a sign-out or a change of server. */
+export function _sameSession(): () => boolean {
+	const server = normalizeServerUrl(getServerUrl());
+	const generation = authSessionGeneration(server);
+	const realm = groupMembership.realm();
+	const guest = getGuestSessionId();
+	return () => normalizeServerUrl(getServerUrl()) === server && authSessionGeneration(server) === generation &&
+		groupMembership.realm() === realm && getGuestSessionId() === guest;
+}
+
+/**
+ * What this device keeps of something written in a room. `notLater`: why it cannot wait here for a connection.
+ * `meanwhile`: where it is held while it is on its way. That may be a live room when nobody knows how long the
+ * room keeps things (an older server does not say), so then nothing of it is written down.
+ */
+export async function _howKept(channelId: string): Promise<{ notLater: 'live_offline' | 'later_off' | null; meanwhile: 'disk' | 'memory' | null }> {
+	const channel = await knownChannel(channelId).catch(() => undefined);
+	const off = !getScopeState('corechat')?.enabled;
+	return {
+		notLater: isLiveRetention(channel?.autoDeleteAfter) ? 'live_offline' : off ? 'later_off' : null,
+		meanwhile: off ? null : keepsMessages(channel) ? 'disk' : 'memory'
+	};
 }
 
 export function markMessagesAsRead(): void {
@@ -194,6 +227,14 @@ export function markChannelAsRead(channelId: string, options: { keepDivider?: bo
 	getSocket()?.emit('mark-channel-as-read', { channelId });
 }
 
+/** A room that is gone for this person counts no more. */
+export function _forgetUnread(channelId: string): void {
+	const { [channelId]: gone, ...rest } = get(channelUnreadCounts);
+	if (gone === undefined) return;
+	channelUnreadCounts.set(rest);
+	unreadCount.update((count) => Math.max(0, count - gone));
+}
+
 /** Drop a channel's "new" divider, once the reader has moved on from it. */
 export function forgetFirstUnread(channelId: string): void {
 	if (!(channelId in get(channelFirstUnread))) return;
@@ -205,10 +246,11 @@ export function forgetFirstUnread(channelId: string): void {
 
 export type SendMessageResult =
 	| { ok: true; clientMessageId: string; queuedOffline?: boolean }
-	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' };
+	/** `told`: the person has already been told why. */
+	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay' | 'files_old_key' | 'group_changed'; told?: boolean };
 
 /** Message fields as they may be sent and stored: plain addresses only. */
-function plainOutgoing(options: Record<string, unknown>, textChanged: boolean): Record<string, unknown> {
+export function _plainOutgoing(options: Record<string, unknown>, textChanged: boolean): Record<string, unknown> {
 	const plain = (fields: Record<string, unknown>): Record<string, unknown> => {
 		const next = { ...fields };
 		for (const key of ['fileUrl', 'gifUrl', 'emojiUrl']) if (typeof next[key] === 'string') next[key] = plainUploadUrl(next[key] as string);
@@ -225,18 +267,31 @@ export async function sendMessage(
 	channelId: string,
 	content: string,
 	type: MessageType = 'text',
-	options: Record<string, unknown> = {}
+	options: Record<string, unknown> = {},
+	/**
+	 * `filesFromElsewhere`: its files lie open, or were sealed for another room. `filesStillHere`: whoever sends them has
+	 * them and can have them go up once more. `sealed`: it was sealed before, so it never goes open. `byItself`: nobody
+	 * pressed a key for it just now, so no toast says why it cannot go, and it goes only to the people it was written for
+	 * (`group`: the membership revision of that moment).
+	 */
+	{ filesFromElsewhere = false, filesStillHere = false, sealed = false, byItself }: { filesFromElsewhere?: boolean; filesStillHere?: boolean; sealed?: boolean; byItself?: { group?: string } } = {}
 ): Promise<SendMessageResult> {
 	if (!channelId || !groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
 	// The secret part of a file link never leaves this device inside a message.
 	const trimmed = plainUploadText(content.trim());
-	options = plainOutgoing(options, trimmed !== content.trim());
+	options = _plainOutgoing(options, trimmed !== content.trim());
 	if (!trimmed && type === 'text') return { ok: false, reason: 'empty' };
 
-	const server = normalizeServerUrl(getServerUrl());
-	const generation = authSessionGeneration(server);
-	const realm = groupMembership.realm();
-	const guest = getGuestSessionId();
+	const sameSession = _sameSession();
+	/** The people it is written for, as they are now. Until it leaves, somebody can have joined. */
+	const group = byItself?.group ?? (groupMembership.tracks(channelId) ? groupMembership.revision(channelId) ?? undefined : undefined);
+	const told = !byItself;
+	const tell = (text: string) => { if (told) showToast(text, 'error'); };
+	/** There is no connection, and nothing may wait here for the next one. */
+	const neither = (code: string): SendMessageResult => {
+		tell(sendRefusalText({ code }) ?? 'Not sent.');
+		return { ok: false, reason: 'no_socket', told };
+	};
 	const db = getWabiDB();
 	const initialSocket = getSocket();
 	if ((!initialSocket || !get(connected) || initialSocket.connected === false) && !db) {
@@ -247,31 +302,50 @@ export async function sendMessage(
 	let wireType: MessageType = type;
 	let wireOptions: Record<string, unknown> = options;
 	let e2eeEpoch: number | null = null;
-	if (await shouldAttemptE2eeForChannel(channelId)) {
+	/** Nobody said in time how the conversation stands. So it stays here until somebody does (openWords.ts), as it would without a connection. */
+	let waits = false;
+	if (await _shouldAttemptE2ee(channelId)) {
+		const { notLater } = await _howKept(channelId);
+		const now = getSocket();
+		// Then that is the reason, and how the conversation stands is not asked at all.
+		if (notLater && !byItself && !(now && get(connected) && now.connected !== false)) return neither(notLater);
+		const canWait = Boolean(db) && !byItself && !sealed && !notLater;
 		try {
-			const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options);
+			const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options, canWait);
+			if (!encrypted && sealed) throw new Error('A sealed message never goes out readable.');
 			if (encrypted) {
+				// A sealed chat takes only files that were sealed for it. One that lies open can have gone up a moment before the chat was sealed.
+				const files = [...(options.fileUrl ? [options] : []), ...((options.files as Record<string, unknown>[] | undefined) ?? [])];
+				if (files.some((file) => filesFromElsewhere || !file.attachmentEncryption)) return { ok: false, reason: 'files_stay' };
+				// Whoever joined since they were sealed gets the key of this message and not the one of before.
+				if (filesStillHere && files.some((file) => (file.attachmentEncryption as { epoch: number }).epoch !== encrypted.epoch)) return { ok: false, reason: 'files_old_key' };
+				if (byItself?.group !== undefined && encrypted.membershipRevision !== byItself.group) return { ok: false, reason: 'group_changed' };
 				wireText = encrypted.wireText;
 				wireType = encrypted.wireType as MessageType;
 				wireOptions = encrypted.wireOptions;
 				e2eeEpoch = encrypted.epoch;
 			}
 		} catch (error) {
-			console.warn('[e2ee] send not encrypted:', error);
-			showToast(encryptionFailureText(error, 'message'), 'error');
-			return { ok: false, reason: 'queue_failed' };
+			waits = canWait && error instanceof E2eeUnansweredError && knownReadable(channelId);
+			if (!waits) {
+				console.warn('[e2ee] send not encrypted:', error);
+				tell(encryptionFailureText(error, 'message'));
+				return { ok: false, reason: 'queue_failed', told };
+			}
 		}
 	}
-	// Encryption can cross a reconnect, logout, or server switch. A stale socket
-	// must never receive a message prepared for another account or server.
-	if (normalizeServerUrl(getServerUrl()) !== server || authSessionGeneration(server) !== generation ||
-		groupMembership.realm() !== realm || getGuestSessionId() !== guest) {
-		return { ok: false, reason: 'no_socket' };
-	}
+	const { notLater, meanwhile } = await _howKept(channelId);
+	// A stale socket must never receive a message prepared for another account or server.
+	if (!sameSession()) return { ok: false, reason: 'no_socket' };
 	if (!groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
+	const later = notLater ? null : db;
 	const sock = getSocket();
-	const online = Boolean(sock && get(connected) && sock.connected !== false);
-	if (!online && !db) return { ok: false, reason: 'no_socket' };
+	const online = !waits && Boolean(sock && get(connected) && sock.connected !== false);
+	/** What was written there before has not left yet. So this one goes after it, through the queue. */
+	const behind = online && later !== null && !byItself && earlierWaits(channelId);
+	// The one it replaces is still here, and waits in its place (unsentMessages.ts).
+	if (!online && (!db || byItself)) return { ok: false, reason: 'no_socket' };
+	if (!online && notLater) return neither(notLater);
 
 	const clientMessageId = createClientMessageId(channelId);
 	const me = get(currentUser);
@@ -317,23 +391,19 @@ export async function sendMessage(
 			timestamp: _ts, deliveryState: _state, ...sent } = optimisticMessage;
 		rememberE2eeRead(optimisticMessage, wireText, sent);
 	}
+	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
 	addOwnRow(channelId, optimisticMessage);
 
-	if (db && !online) {
-		const groupRealm = groupMembership.realm();
+	if (later && (!online || behind)) {
+		const server = normalizeServerUrl(getServerUrl());
 		const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 		let sessionCurrent = true;
 		const unsubscribe = onAuthSessionCleared(clearedServer => {
 			if (normalizeServerUrl(clearedServer) === server) sessionCurrent = false;
 		});
-		const canUpdate = () => sessionCurrent && authSessionGeneration(server) === generation && normalizeServerUrl(getServerUrl()) === server &&
-			groupMembership.realm() === groupRealm && getGuestSessionId() === guest && (!lease || groupMembership.current(lease));
+		const canUpdate = () => sessionCurrent && sameSession() && (!lease || groupMembership.current(lease));
 		try {
-			await db.enqueue({
-				scopeId: 'corechat',
-				type: 'send-message',
-				payload: { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId }
-			});
+			await later.enqueue({ scopeId: 'corechat', type: 'send-message', payload }, group);
 			if (canUpdate()) updateOptimisticMessage(
 				channelId,
 				(m) => m.clientMessageId === clientMessageId && m.deliveryState === 'sending' &&
@@ -345,31 +415,61 @@ export async function sendMessage(
 					if (canUpdate() && get(connected)) return drainOutboundQueue();
 				}).catch(error => console.warn('[queue] Could not dispatch newly queued message', error));
 			}
-			return { ok: true, clientMessageId, queuedOffline: true };
+			return { ok: true, clientMessageId, ...(online ? {} : { queuedOffline: true }) };
 		} catch (error) {
-			if (canUpdate()) updateOptimisticMessage(
-				channelId,
-				(m) => m.clientMessageId === clientMessageId,
-				{ deliveryState: 'failed', deliveryError: error instanceof Error && error.message === MESSAGE_QUEUE_OWNERSHIP_ERROR
-					? 'Not queued — offline messages require a signed-in account. Your draft is still available.'
-					: 'Not queued — local storage failed. Your draft is still available.' }
-			);
-			return { ok: false, reason: 'queue_failed' };
+			console.warn('[queue] Could not keep a message for later:', error);
+			if (!canUpdate()) return { ok: false, reason: 'queue_failed' };
+			// With a connection it leaves all the same: better out of turn than not at all.
+			if (!online || getSocket() !== sock || !get(connected)) {
+				// Whoever sent it still has the words and the files: a row here would only repeat them.
+				removeOptimisticMessage(channelId, clientMessageId);
+				const code = error instanceof Error && error.message === MESSAGE_QUEUE_OWNERSHIP_ERROR ? 'needs_account' : 'not_kept';
+				tell(sendRefusalText({ code }) ?? 'Not sent.');
+				return { ok: false, reason: 'queue_failed', told };
+			}
 		} finally { unsubscribe(); }
 	}
 
 	_trackMessageDelivery(sock!, channelId, clientMessageId);
-	try {
-		sock!.emit('message', { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId });
-	} catch {
-		messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
-		return { ok: false, reason: 'no_socket' };
-	}
-	return { ok: true, clientMessageId };
+	let left = true;
+	try { sock!.emit('message', payload); } catch { left = false; }
+	// Written down while it is on its way, never before: a slow disk must not hold a message up.
+	const sentTo = serverKnowsRepeats(sock!) || undefined;
+	const noted = meanwhile ? db?.noteAttempt(payload, sentTo, meanwhile === 'disk', group, notLater === 'live_offline') : undefined;
+	noted?.catch((error) => console.warn('[queue] Could not keep what is being sent', error));
+	if (left) return { ok: true, clientMessageId };
+	messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
+	// One that goes again by itself must not wait in the message box as well.
+	return noted && sentTo ? { ok: true, clientMessageId } : { ok: false, reason: 'no_socket' };
 }
 
-export function _trackMessageDelivery(sock: object, channelId: string, clientMessageId: string,
-	onUnknown: () => void = () => {}): void {
+/** The server has a message of this person: its row gets the name and the time it has there. */
+export function _accepted({ channelId, clientMessageId, messageId, timestamp }: MessageAcceptance): void {
+	updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isOwnMessage(message, get(currentUser)) &&
+		(!isStoredRow(message) || message.id === messageId),
+		{ id: messageId, timestamp, deliveryState: undefined, deliveryError: undefined, deliveryOutcome: undefined });
+	// Sent a second time, it may have come with the room's messages already: then it stands here twice.
+	// The server's row has its place among the others and everything that happened to it since.
+	channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => {
+		const [first, ...more] = rows.filter((row) => row.id === messageId);
+		if (!more.length) return byItsTime(rows, messageId);
+		const kept = [first, ...more].find((row) => row.clientMessageId !== clientMessageId) ?? first;
+		return rows.filter((row) => row === kept || row.id !== messageId).map((row) => (row === kept ? { ...row, clientMessageId } : row));
+	}));
+}
+
+/** On its way, and nobody has answered: whether it arrived is being found out. */
+export const NO_ANSWER_YET = { deliveryState: 'sending', deliveryOutcome: 'unknown', deliveryError: undefined } satisfies Partial<Message>;
+
+/** Finds out what became of a message without an answer. Set by unsentMessages.ts, which imports this module. */
+let lookFor: (message: MessageReceiptKey, sock: object) => void = () => {};
+export function whenUnanswered(look: typeof lookFor): void { lookFor = look; }
+/** Whether something that was written in a room before still has to leave. Set by unsentMessages.ts too. */
+let earlierWaits: (channelId: string) => boolean = () => false;
+export function whenEarlierWaits(ask: typeof earlierWaits): void { earlierWaits = ask; }
+
+/** The server answers in time, or whether the message arrived has to be found out. */
+export function _trackMessageDelivery(sock: object, channelId: string, clientMessageId: string): void {
 	const realm = groupMembership.realm();
 	const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 	const server = normalizeServerUrl(getServerUrl());
@@ -379,128 +479,19 @@ export function _trackMessageDelivery(sock: object, channelId: string, clientMes
 	const cancel = messageDeliveries.start(sock, { channelId, clientMessageId }, () => {
 		if (sessionCurrent && normalizeServerUrl(getServerUrl()) === server && groupMembership.realm() === realm &&
 			getGuestSessionId() === guest && (!lease || groupMembership.current(lease))) {
-			updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === 'sending',
-				{ deliveryState: 'failed', deliveryError: UNCONFIRMED_MESSAGE, deliveryOutcome: 'unknown' });
+			updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === 'sending', NO_ANSWER_YET);
+			lookFor({ channelId, clientMessageId }, sock);
 		}
-		onUnknown();
-	}, () => unsubscribe());
+	}, () => unsubscribe(), serverKnowsRepeats(sock) ? PATIENT_RECEIPT_MS : undefined);
 	unsubscribe = onAuthSessionCleared(clearedServer => {
 		if (normalizeServerUrl(clearedServer) === server) { sessionCurrent = false; cancel(); }
 	});
 }
 
-/** The row as it stood before an edit the server has not yet answered, so a refusal can restore it. */
-const pendingEdits = new Map<string, { channelId: string; previous: Partial<Message> }>();
+/** A row hidden by a delete the server has not yet answered, where it stood, and the way back for what else went with it, so a refusal can put it back. */
+const pendingDeletes = new Map<string, { channelId: string; row: Message; places: Map<string, { nextId?: string; previousId?: string }>; putBack: () => void }>();
 
-function rememberPendingEdit(channelId: string, messageId: string): void {
-	// A second edit before the first is answered keeps the last state the server holds.
-	if (pendingEdits.has(messageId)) return;
-	const row = findRow(get(channelMessages), channelId, messageId) as any;
-	if (!row) return;
-	pendingEdits.set(messageId, {
-		channelId,
-		previous: {
-			text: row.text, isEdited: row.isEdited, encrypted: row.encrypted, e2ee: row.e2ee,
-			e2eeVerified: row.e2eeVerified, e2eeEpoch: row.e2eeEpoch,
-			[E2EE_OBSERVED]: row[E2EE_OBSERVED], [E2EE_READ]: row[E2EE_READ]
-		} as Partial<Message>
-	});
-}
-
-/** The server accepted an edit of this message: its own text is now the truth. */
-export function settlePendingEdit(messageId: string): void {
-	pendingEdits.delete(messageId);
-}
-
-/** The server refused an edit (`edit-error`): put the previous text back and say why. False when no edit of it was pending. */
-export function rejectPendingEdit(messageId: string, error?: string): boolean {
-	const pending = pendingEdits.get(messageId);
-	if (!pending) return false;
-	pendingEdits.delete(messageId);
-	updateOptimisticMessage(pending.channelId, (m) => m.id === messageId, pending.previous);
-	showToast(error || 'Edit was not saved.', 'error');
-	return true;
-}
-
-/** The id a message has now. It may have got its real one from the server after it was opened for editing. */
-function presentId(channelId: string, messageId: string): string {
-	if (!isUnsentRow({ id: messageId })) return messageId;
-	const state = get(channelMessages);
-	return runsOf(channelId).flatMap((key) => state[key] ?? [])
-		.find((row) => row.clientMessageId === messageId && isOwnMessage(row, get(currentUser)))?.id ?? messageId;
-}
-
-/** True once the new words are on their way or wait for the connection. False when nothing changed; the person has been told why. */
-export async function editMessage(channelId: string, messageId: string, newText: string): Promise<boolean> {
-	const refused = (why: string) => {
-		showToast(get(_)(`delivery.${why}`), 'error');
-		return false;
-	};
-	const sock = getSocket();
-	if (!sock) return refused('edit_offline');
-	messageId = presentId(channelId, messageId);
-	if (isUnsentRow({ id: messageId })) return refused('edit_too_early');
-	const matches = (m: Message) => m.id === messageId;
-	newText = plainUploadText(newText);
-
-	let wireText = newText;
-	if (await shouldAttemptE2eeForChannel(channelId)) {
-		try {
-			const row = findRow(get(channelMessages), channelId, messageId);
-			const beside = sealedBesideWords(row);
-			if (!beside) return refused('edit_not_open');
-			const kept = { type: beside.type, options: plainOutgoing(beside.options, true) };
-			const encrypted = await encryptMessageForChannel(channelId, newText, kept.type, kept.options);
-			if (encrypted) wireText = encrypted.wireText;
-			else if (isE2eeObserved(row)) throw new Error('A sealed message is never replaced by readable words.');
-			// An encrypted edit marks the row (privacy/contentEgress.ts), even when it replaces an
-			// older plaintext message: the new text must not reach previews or embeds before the echo.
-			rememberPendingEdit(channelId, messageId);
-			const sealed = encrypted ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: encrypted.epoch } : {};
-			updateOptimisticMessage(channelId, matches, {
-				text: newText,
-				isEdited: true,
-				...sealed,
-				...(encrypted ? { [E2EE_OBSERVED]: true, [E2EE_READ]: { envelope: wireText, fields: { ...kept.options, type: kept.type, text: newText, ...sealed } } } : {})
-			});
-		} catch (error) {
-			console.warn('[e2ee] edit not encrypted:', error);
-			showToast(encryptionFailureText(error, 'edit'), 'error');
-			return false;
-		}
-	} else {
-		rememberPendingEdit(channelId, messageId);
-		updateOptimisticMessage(channelId, matches, { text: newText, isEdited: true });
-	}
-
-	const db = getWabiDB();
-	const online = get(connected);
-	if (db && !online) {
-		try {
-			await db.enqueue({
-				scopeId: 'corechat',
-				type: 'edit-message',
-				payload: { channelId, messageId, newText: wireText }
-			});
-		} catch (error) {
-			console.warn('[queue] Could not keep an edit for later:', error);
-			const why = get(_)('delivery.edit_not_saved', { values: { reason: get(_)('delivery.why_not_kept') } });
-			if (!rejectPendingEdit(messageId, why)) showToast(why, 'error');
-			return false;
-		}
-		settlePendingEdit(messageId);
-		updateOptimisticMessage(channelId, (m) => m.id === messageId,
-			{ deliveryState: 'failed', deliveryError: 'Queued — will send when online' });
-		return true;
-	}
-	sock.emit('edit-message', { channelId, messageId, newText: wireText });
-	return true;
-}
-
-/** A row hidden by a delete the server has not yet answered, and where it stood, so a refusal can put it back. */
-const pendingDeletes = new Map<string, { channelId: string; row: Message; places: Map<string, { nextId?: string; previousId?: string }> }>();
-
-function rememberPendingDelete(channelId: string, messageId: string): void {
+function rememberPendingDelete(channelId: string, messageId: string, putBack: () => void): void {
 	const state = get(channelMessages);
 	const row = findRow(state, channelId, messageId);
 	if (!row) return;
@@ -510,7 +501,7 @@ function rememberPendingDelete(channelId: string, messageId: string): void {
 		const index = rows.findIndex((m) => m.id === messageId);
 		if (index >= 0) places.set(key, { nextId: rows[index + 1]?.id, previousId: rows[index - 1]?.id });
 	}
-	pendingDeletes.set(messageId, { channelId, row, places });
+	pendingDeletes.set(messageId, { channelId, row, places, putBack });
 }
 
 /** The server removed this message (`message-deleted`): the copies of its files go too. Call it while the row is still known. */
@@ -538,35 +529,77 @@ export function rejectPendingDelete(messageId: string, error?: string): boolean 
 		const at = next >= 0 ? next : previous + 1;
 		return [...rows.slice(0, at), pending.row, ...rows.slice(at)];
 	}));
+	pending.putBack();
 	showToast(error || 'Message was not deleted.', 'error');
 	return true;
 }
 
+/** What each connection was asked to delete: the room of each message, or null once the server has answered. */
+const askedToDelete = new WeakMap<object, Map<string, string | null>>();
+export const _askedToDelete = (sock: object, messageId: string): boolean => askedToDelete.get(sock)?.has(messageId) ?? false;
+/** Without an answer the next connection is asked again (wabidb/drain.ts). What is gone stays gone. */
+export function _askToDelete(sock: NonNullable<ReturnType<typeof getSocket>>, { channelId, messageId }: DeletePayload): void {
+	askedToDelete.set(sock, (askedToDelete.get(sock) ?? new Map<string, string | null>()).set(messageId, channelId));
+	sock.emit('delete-message', { channelId, messageId });
+}
+/** The server has answered. Nothing of it waits here any more. */
+export function _deleteAnswered(sock: object, messageId: string): void {
+	if (!_askedToDelete(sock, messageId)) return;
+	askedToDelete.get(sock)!.set(messageId, null);
+	void getWabiDB()?.settleDelete(messageId).catch((error) => console.warn('[queue] Could not record the answer to a delete', error));
+}
+/**
+ * The server did not delete a message (`delete-error`). One that it does not find is gone already, and that is what was
+ * asked for. Without a message it means the whole room. False when nothing of that was asked here.
+ */
+export function _deleteRefused(sock: object, answer: { messageId?: string; channelId?: string; code?: string; error?: string }): boolean {
+	const { messageId, channelId, error = '' } = answer;
+	const asked = messageId ? [messageId] : [...askedToDelete.get(sock) ?? []].filter(([, room]) => room === channelId).map(([id]) => id);
+	const ours = asked.filter((id) => pendingDeletes.has(id) || _askedToDelete(sock, id));
+	for (const id of ours) {
+		if (/^message not found/i.test(error)) { forgetFilesOfMessage(channelId ?? '', id); settlePendingDelete(id); }
+		else _notDeleted(id, messageId ? answer : { code: 'access_denied' });
+		_deleteAnswered(sock, id);
+	}
+	return ours.length > 0;
+}
+/** It is still there. Its row comes back, if this page knows it, and its writer hears why. */
+export function _notDeleted(messageId: string, why: { code?: string; error?: string }): void {
+	const words = deleteRefusalText(why);
+	if (!rejectPendingDelete(messageId, words)) showToast(words, 'error');
+}
+
+/** What else is known of a message its writer removes, and the way back. Set by unsentMessages.ts, which imports this module. */
+let letGo: (messageId: string) => () => void = () => () => {};
+export function whenDeleting(forget: typeof letGo): void { letGo = forget; }
+
 export async function deleteMessage(channelId: string, messageId: string): Promise<void> {
 	const sock = getSocket();
-	if (!sock) return;
-	rememberPendingDelete(channelId, messageId);
-	removeOptimisticMessage(channelId, messageId);
 	const db = getWabiDB();
-	const online = get(connected);
-	if (db && !online) {
-		settlePendingDelete(messageId);
-		await db.enqueue({ scopeId: 'corechat', type: 'delete-message', payload: { channelId, messageId } });
-		return;
+	// Between two attempts to connect there is no socket at all.
+	const online = sock && get(connected);
+	if (!online && !db) return;
+	// An edit goes first: should the message stay, its row comes back as the server has it, and then the edit.
+	rememberPendingDelete(channelId, messageId, letGo(messageId));
+	removeOptimisticMessage(channelId, messageId);
+	if (online) _askToDelete(sock, { channelId, messageId });
+	try { await db?.keepDelete({ channelId, messageId }, Boolean(online)); }
+	catch (error) {
+		console.warn('[queue] Could not keep a delete:', error);
+		if (!online) rejectPendingDelete(messageId, deleteRefusalText({ code: 'not_kept' }));
 	}
-	sock.emit('delete-message', { channelId, messageId });
 }
 
 export async function togglePinMessage(channelId: string, messageId: string): Promise<void> {
 	const sock = getSocket();
-	if (!sock) return;
 	const db = getWabiDB();
-	const online = get(connected);
+	const online = sock && get(connected);
+	if (!online && !db) return;
 	if (db && !online) {
 		await db.enqueue({ scopeId: 'corechat', type: 'toggle-pin-message', payload: { channelId, messageId } });
 		return;
 	}
-	sock.emit('toggle-pin-message', { channelId, messageId });
+	sock!.emit('toggle-pin-message', { channelId, messageId });
 }
 
 export function _incrementUnreadCount(channelId: string, messageId: string): void {
@@ -579,6 +612,15 @@ export function _incrementUnreadCount(channelId: string, messageId: string): voi
 export function _appendOptimisticMessage(channelId: string, message: Message): void { addOwnRow(channelId, message); }
 /** A row the server has given no id yet, or refused: no edit, reaction, reply or delete can reach it. */
 export const isUnsentRow = (message: { id?: string }): boolean => String(message.id ?? '').startsWith('optimistic:');
+/** Nobody here is inside this live room: what was said there goes. What this person could not send stays, or their words would be lost. */
+export function _letGoOfLiveRoom(channelId: string): void {
+	channelMessages.update((state) => runsOf(channelId).reduce((left, key) => {
+		if (!left[key]) return left;
+		const { [key]: rows, ...rest } = left;
+		const unsent = rows.filter(isUnsentRow);
+		return unsent.length ? { ...rest, [key]: unsent } : rest;
+	}, state));
+}
 export function _removeOptimisticMessage(channelId: string, messageId: string): void { removeOptimisticMessage(channelId, messageId); }
 export function _updateOptimisticMessage(channelId: string, matcher: (message: Message) => boolean, patch: Partial<Message>): void {
 	updateOptimisticMessage(channelId, matcher, patch);

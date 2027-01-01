@@ -26,13 +26,15 @@
 	export let albumEligibleSelection = false;
 	export let createAlbumFromUpload = false;
 	export let uploadAlbumName = '';
-	export let buildDefaultUploadAlbumName: () => string;
+	export let suggestedAlbumName = '';
 	export let onAlbumUploadToggle: (checked: boolean) => void;
+	/** Somebody goes for the choice of an album. A draft that waited in its room comes back without the list. */
+	export let onAlbumsWanted: () => void = () => {};
 	export let onCancelUpload: () => void;
-	export let onRemoveFile: (index: number) => void;
+	export let onRemoveFile: (file: File) => void;
 	export let albums: { id: number; name: string }[] = [];
-	export let targetAlbumId: number;
-	export let onAlbumTargetChange: (albumId: number) => void = () => {};
+	/** The album the files go into. Null for a new one. */
+	export let album: { id: number; name: string } | null = null;
 
 	let list: HTMLUListElement | undefined;
 	/** The one file being played. Keyed by the File, so removing a row never hands it to a neighbour. */
@@ -94,7 +96,7 @@
 
 	/** Removing a row keeps the keyboard where it was: on the row that took its place. */
 	async function removeAt(index: number): Promise<void> {
-		onRemoveFile(index);
+		onRemoveFile(filePreviews[index].file);
 		await tick();
 		const keys = list?.querySelectorAll<HTMLButtonElement>('.staged-file__remove');
 		if (keys?.length) keys[Math.min(index, keys.length - 1)].focus();
@@ -171,30 +173,31 @@
 					<span>{$_('file_upload_preview.album_toggle')}</span>
 				</label>
 				{#if createAlbumFromUpload}
-					<div class="staged-album__fields">
+					<!-- svelte-ignore a11y_no_static_element_interactions (only loads the list of albums) -->
+					<div class="staged-album__fields" on:pointerenter={onAlbumsWanted} on:focusin={onAlbumsWanted}>
 						{#if albums.length > 0}
 							<label class="staged-field">
 								<span>{$_('context_menu.add_to_album')}</span>
 								<select
 									class="w-field w-field--chrome"
-									value={targetAlbumId}
-									on:change={(event) => onAlbumTargetChange(Number((event.currentTarget as HTMLSelectElement).value))}
+									value={album?.id ?? 0}
+									on:change={(event) => (album = albums.find(({ id }) => String(id) === event.currentTarget.value) ?? null)}
 								>
 									<option value={0}>{$_('file_upload_preview.create_album_opt')}</option>
-									{#each albums as album (album.id)}
-										<option value={album.id}>{album.name}</option>
+									{#each albums as { id, name } (id)}
+										<option value={id}>{name}</option>
 									{/each}
 								</select>
 							</label>
 						{/if}
-						{#if targetAlbumId === 0}
+						{#if !album}
 							<label class="staged-field">
 								<span>{$_('file_upload_preview.album_name')}</span>
-								<input class="w-field w-field--chrome" type="text" bind:value={uploadAlbumName} placeholder={buildDefaultUploadAlbumName()} maxlength="80" />
+								<input class="w-field w-field--chrome" type="text" bind:value={uploadAlbumName} placeholder={suggestedAlbumName} maxlength="80" />
 							</label>
 						{/if}
 						<p class="staged-album__hint">
-							{targetAlbumId > 0 ? $_('file_upload_preview.files_added') : $_('file_upload_preview.name_shows')}
+							{album ? $_('file_upload_preview.files_added') : $_('file_upload_preview.name_shows')}
 						</p>
 					</div>
 				{/if}

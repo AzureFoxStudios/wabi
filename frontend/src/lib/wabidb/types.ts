@@ -11,11 +11,24 @@ export interface WabiDB {
 	get(scopeId: string, key: string): Promise<unknown>;
 	delete(scopeId: string, key: string): Promise<void>;
 	query(scopeId: string, query: Query): Promise<unknown[]>;
-	enqueue(action: Omit<QueuedAction, 'id' | 'status' | 'createdAt'>): Promise<string>;
+	enqueue(action: Omit<QueuedAction, 'id' | 'status' | 'createdAt'>, group?: string): Promise<string>;
 	listQueue(filter?: QueueFilter): Promise<QueuedAction[]>;
 	markSynced(actionId: string): Promise<void>;
-	markFailed(actionId: string, error: string, retryable?: boolean): Promise<void>;
-	claimMessage(actionId: string): Promise<boolean>;
+	markFailed(actionId: string, error: string, retryable?: boolean, reason?: string): Promise<void>;
+	claimMessage(actionId: string, sentTo?: string, kept?: boolean): Promise<boolean>;
+	claimRepeat(actionId: string): Promise<boolean>;
+	releaseMessage(actionId: string): Promise<void>;
+	isElsewhere(action: QueuedAction, within?: number): boolean;
+	noteAttempt(payload: MessagePayload, sentTo: string | undefined, kept: boolean, group?: string, live?: boolean): Promise<void>;
+	noteSentTo(clientMessageId: string, sentTo: string): Promise<void>;
+	signedOut(server: string, realm?: string | null): Promise<void>;
+	keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean, group?: string, unwritten?: QueuedAction['unwritten']): Promise<void>;
+	settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<QueuedAction | null>;
+	keepDelete(payload: DeletePayload, attempted: boolean): Promise<void>;
+	settleDelete(messageId: string): Promise<boolean>;
+	takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null>;
+	putBack(action: QueuedAction): Promise<void>;
+	onChange(listener: QueueChange): () => void;
 	retryFailed(): Promise<void>;
 	getUsage(): Promise<StorageReport>;
 	estimateDownload(scopeId: string, items: string[]): Promise<number>;
@@ -74,10 +87,54 @@ export interface QueuedAction {
 	retryable?: boolean;
 	/** Local cancellation scope, never proof of server authorization. */
 	authority?: { realm: string; membershipRevision?: string };
-	/** A durable send attempt is never automatically repeated without server idempotency. */
+	/** When it was first sent. */
 	attemptedAt?: number;
+	/** The server it went to, if that one recognises a message it already has. Without it, it never goes again by itself (`mayGoAgain`). */
+	sentTo?: string;
+	/** When it last went once more by itself, from whichever tab. */
+	again?: number;
+	/** When it was sent, the room was known to keep what is written there (`keepsMessages`). Without it, it goes again only into a room that keeps nothing. */
+	kept?: boolean;
+	/** It stays in the memory of this page: for ever when it was said in a live room, or when its writer wants nothing kept here. Where nobody knows whether the room is one, or this device has no space left, only for as long as it is on its way. */
+	unwritten?: 'ever' | 'on its way';
 	/** A classified rejection is stronger evidence than a missing reply. */
 	deliveryOutcome?: 'rejected' | 'unknown';
+	/** Why it was not sent, as a code: whoever reads it gets the words in their language (limitRefusal.ts). */
+	reason?: string;
+	/** For an edit: what the server may have had when it was written, as it goes over the wire. More than one when earlier edits were not answered yet. */
+	was?: string[];
+}
+
+/** A message that the server has now, and what it is called there. `realm`: whose it is. */
+export interface Accepted {
+	realm: string;
+	channelId: string;
+	clientMessageId: string;
+	messageId: string;
+	timestamp: number;
+}
+export type QueueChange = (here: boolean, accepted?: Accepted) => void;
+
+/** What a message in the queue holds: exactly what goes out, sealed where the room is sealed. */
+export interface MessagePayload {
+	channelId: string;
+	clientMessageId: string;
+	text: string;
+	type: string;
+	[field: string]: unknown;
+}
+
+/** What an edit in the queue holds: the new words, or the envelope they are sealed in. */
+export interface EditPayload {
+	channelId: string;
+	messageId: string;
+	newText: string;
+}
+
+/** A message that its writer, or somebody who looks after the room, took away. */
+export interface DeletePayload {
+	channelId: string;
+	messageId: string;
 }
 
 export interface QueueFilter {
