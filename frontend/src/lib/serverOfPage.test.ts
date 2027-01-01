@@ -40,6 +40,25 @@ test('the desktop app and the dev server are pages of no server', async () => {
 	}
 });
 
+test('the app asks nobody before somebody has picked a server in it, and its drawer keeps its name', async () => {
+	address = new URL('https://tauri.localhost/');
+	page.__TAURI_INTERNALS__ = {};
+	const app = await newWindow(), drawer = app.resolveServerUrl().url;
+	// Notes written in the app before a server was picked are filed under this name.
+	expect(drawer).toBe('https://wabi.chat');
+	expect([app.noServerYet(), app.goesToNobody(`${drawer}/api/public/launch-page`), app.goesToNobody(drawer), app.goesToNobody('https://wabi.chat.test/api')]).toEqual([true, true, true, false]);
+	app.setConfiguredServerUrl('https://mine.test', true);
+	expect([app.noServerYet(), app.goesToNobody(`${drawer}/api/setup/status`)]).toEqual([false, false]);
+	// Somebody whose server really has that name reaches it.
+	app.setConfiguredServerUrl(drawer, true);
+	expect(app.goesToNobody(`${drawer}/api/setup/status`)).toBe(false);
+	// A page that a server delivers always has one.
+	delete page.__TAURI_INTERNALS__;
+	address = new URL('https://wabi.test/');
+	kept.clear();
+	expect((await newWindow()).noServerYet()).toBe(false);
+});
+
 test('a link brings one tab to its server, and the choice for all tabs stays until somebody makes a new one', async () => {
 	choose('https://other.test');
 	const { moveToServerAddress, resolveServerUrl, serverIsThisWindowsOnly, setConfiguredServerUrl, useServerInThisTab } = await newWindow();

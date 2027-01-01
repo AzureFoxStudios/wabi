@@ -5,6 +5,7 @@ export interface BrandConfig {
 	shortName: string;
 	tagline: string;
 	description: string;
+	/** An address as it stands in empty fields, as an example. Nobody's real server. */
 	domain: string;
 	logoUrl: string;
 	logoSmallUrl: string;
@@ -26,7 +27,7 @@ export const brandConfig: BrandConfig = {
 	shortName: 'Wabi',
 	tagline: 'A place to talk, create, and work together.',
 	description: 'Open-source, self-hosted communication and collaboration for small communities, with chat, calls, shared workspaces, and creative review.',
-	domain: 'wabi.chat',
+	domain: 'wabi.example.org',
 	logoUrl: '/wabi-logo.png',
 	logoSmallUrl: '/wabi-logo-small.webp',
 	bootLogoUrl: '/wabi-logo-boot.webp',
