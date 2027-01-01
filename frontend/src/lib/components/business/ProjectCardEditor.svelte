@@ -70,7 +70,11 @@
 		const status = cause instanceof WorkflowError ? cause.status : 0;
 		if (cause instanceof ArrivedBefore) return whyNot(cause);
 		if (status === 409) {
-			cards = await fetchCards(channelId, true).catch(() => cards);
+			const before = card?.revision;
+			// `changeCard` has just asked for all cards anew.
+			cards = await fetchCards(channelId).catch(() => cards);
+			// Still the same version here: the newer one couldn't be read, so nobody knows whose it is.
+			if (card?.revision === before) return $_('refused.changed_meanwhile');
 			return card
 				? $_('spb.card_changed', { values: { name: members.find((member) => member.id === card.updatedByUserId)?.name ?? $_('project_schedule.member_id', { values: { id: card.updatedByUserId } }) } })
 				: $_('spb.card_removed');
