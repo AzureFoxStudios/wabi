@@ -3,9 +3,11 @@
  * The original stays available to local monitoring/recording and the relay.
  */
 interface MicrophoneSender {
+	/** What goes out here, or would if it did not rest. */
 	track: MediaStreamTrack;
 	pending: Set<MediaStreamTrack>;
 	enabled: boolean;
+	rests: boolean;
 	closed: boolean;
 	queue: Promise<void>;
 }
@@ -16,7 +18,7 @@ export function addPeerMicrophone(pc: RTCPeerConnection, source: MediaStreamTrac
 	track.enabled = false; // fail closed until this destination's routing is applied
 	try {
 		const sender = pc.addTrack(track, stream);
-		microphones.set(sender, { track, pending: new Set(), enabled: false, closed: false, queue: Promise.resolve() });
+		microphones.set(sender, { track, pending: new Set(), enabled: false, rests: false, closed: false, queue: Promise.resolve() });
 		return sender;
 	} catch (error) { track.stop(); throw error; }
 }
@@ -31,6 +33,24 @@ export function gatePeerMicrophone(pc: RTCPeerConnection, enabled: boolean): voi
 	}
 }
 
+/**
+ * Nothing of the microphone goes over this connection while it rests, not even silence: that takes room as well. Firefox goes
+ * on sending when it is only told that this encoding is not active, so the track is taken out. Muting does not wait for that.
+ */
+export function restPeerMicrophone(pc: RTCPeerConnection, rests: boolean): void {
+	for (const sender of pc.getSenders()) {
+		const state = microphones.get(sender);
+		if (!state || state.closed || state.rests === rests) continue;
+		state.rests = rests;
+		state.queue = state.queue.then(async () => {
+			if (!state.closed) await sender.replaceTrack(state.rests ? null : state.track);
+		}).catch(() => { state.rests = !rests; }); // whoever asks again tries again
+	}
+}
+
+/** The sender of the microphone, also while it rests and has no track. */
+export const microphoneOf = (pc: RTCPeerConnection): RTCRtpSender | undefined => pc.getSenders().find((sender) => microphones.has(sender));
+
 export function replacePeerMicrophone(sender: RTCRtpSender, source: MediaStreamTrack): Promise<void> {
 	const state = microphones.get(sender);
 	if (!state || state.closed) return Promise.reject(new Error('Microphone sender no longer owned'));
@@ -40,7 +60,7 @@ export function replacePeerMicrophone(sender: RTCRtpSender, source: MediaStreamT
 	const run = state.queue.then(async () => {
 		if (state.closed) return;
 		try {
-			await sender.replaceTrack(next);
+			if (!state.rests) await sender.replaceTrack(next);
 			if (!state.closed) {
 				state.track.stop();
 				state.track = next;

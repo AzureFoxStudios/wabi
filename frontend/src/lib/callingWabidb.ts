@@ -367,6 +367,36 @@ export async function disconnectWabidbChannel(targetChannelId: string,
 	}
 }
 
+/** How a call does on its way through the server. Each voice and picture of a group comes that way, and straight as well where two computers reach each other. */
+export interface ServerWay {
+	/** That one's voice comes out of here, or would if they spoke. */
+	hears: (userId: string) => boolean;
+	/** That one has this way as well. */
+	has: (userId: string) => boolean;
+	/** Nothing at all has come from that one here for seconds. */
+	silent: (userId: string) => boolean;
+	/** Their line has room for thin voices only. */
+	needsThin: (userId: string) => boolean;
+	/** The own voice goes out here. */
+	speaks: boolean;
+	/** This person's line has room for thin voices only, as far as anybody knows by now. */
+	thin: boolean;
+	/** And that is no guess: words were late. */
+	weak: boolean;
+}
+
+/** Null when this call does not go through the server, or not just now: also when the server has said nothing for seconds. */
+export function serverWay(channelId: string): ServerWay | null {
+	const relay = wabidbMediaRelays.get(channelId), { thin, weak, gone } = voiceRoom;
+	if (!relay?.isRoomReady() || gone || getStoredCallTransportMode() === 'p2p-only') return null;
+	// On a line that hardly carries one voice nobody waits for the proof that it comes this way.
+	return { hears: userId => relay.hears(userId, thin), has: userId => relay.has(userId), silent: userId => relay.silent(userId),
+		needsThin: userId => relay.needsThin(userId), speaks: relay.speaks, thin, weak };
+}
+
+/** This person has left a group call. */
+export function wabidbForget(userId: string, channelId: string): void { wabidbMediaRelays.get(channelId)?.forget(userId); }
+
 /** Tells the other side of a direct call, past the server, that this side hangs up. */
 export function wabidbSayGone(peerId: string): void {
 	wabidbMediaRelays.get(peerId)?.sayGone();

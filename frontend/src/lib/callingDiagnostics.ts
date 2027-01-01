@@ -1,4 +1,5 @@
 import { get } from 'svelte/store';
+import { callSessionManager } from './callSessionManager';
 import { callConnectionDiagnostics, connectionState } from './callingStateStores';
 import type { ConnectionLifecycleState, PeerConnectionState } from './callingTypes';
 import { lookAtLine, wayOf, type CandidatePair, type LineHandlers } from './directLineWatch';
@@ -11,9 +12,12 @@ const STRAIGHT_EVERY_MS = 1_000, SERVER_EVERY_MS = 2_000;
 let diagnosticsPrevBytesSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
 let getCallStates: CallStateProvider = () => [];
 let line: LineHandlers | null = null;
-/** A look that a browser never answers must not be the last one. */
+/** A look that a browser never answers must not be the last one, and nobody else waits for it. */
 const GIVES_UP_AFTER_MS = 10_000;
 let samplingSince = -Infinity;
+const lookingSince = new WeakMap<RTCPeerConnection, number>();
+/** The way through the server had numbers when it was last asked. */
+let serverTells = true;
 
 export function resetCallConnectionDiagnostics(state: ConnectionLifecycleState = 'idle'): void {
 	diagnosticsPrevBytesSample = null;
@@ -32,6 +36,9 @@ export function resetCallConnectionDiagnostics(state: ConnectionLifecycleState =
 		throughHelper: null
 	});
 }
+
+/** Null when it got less: one of several connections has ended. */
+const kbps = (bytes: number, before: number, seconds: number): number | null => bytes < before ? null : (bytes - before) * 8 / seconds / 1000;
 
 function roundMetric(value: number | null, digits = 1): number | null {
 	if (value == null || !Number.isFinite(value)) return null;
@@ -61,25 +68,36 @@ function goesThroughHelper(stats: RTCStatsReport): boolean | null {
 	return ends.every(Boolean) ? false : null;
 }
 
+/** Relays + a socket RTT echo cover ping/jitter/loss/bitrate. `onlyWay`: this call has no straight connection. */
+async function showServerNumbers(onlyWay: boolean): Promise<void> {
+	const numbers = await sampleWabidbTransportDiagnostics();
+	serverTells = numbers !== null;
+	if (numbers) callConnectionDiagnostics.set(numbers);
+	else if (onlyWay) resetCallConnectionDiagnostics(get(connectionState));
+}
+
+async function look(state: PeerConnectionState, stats: RTCStatsReport, now: number): Promise<void> {
+	if (!line || now - (lookingSince.get(state.pc) ?? -Infinity) < GIVES_UP_AFTER_MS) return;
+	lookingSince.set(state.pc, now);
+	try {
+		await lookAtLine(state, wayOf(state.pc, stats, selectedPairOf(stats), now), line);
+	} catch (error) {
+		console.warn('[WebRTC] Failed to look at a line:', error);
+	} finally {
+		if (lookingSince.get(state.pc) === now) lookingSince.delete(state.pc);
+	}
+}
+
 async function sampleCallConnectionDiagnostics(): Promise<void> {
-	const since = Date.now();
-	if (since - samplingSince < GIVES_UP_AFTER_MS) return;
+	const since = Date.now(), callStates = getCallStates();
+	// The numbers are those of the way the call goes. A group goes through the server, and its straight connections carry
+	// pictures at most; a voice room has none at all (2026-08-27: diagnostics must work on BOTH transports). The look at
+	// the lines does not wait for them.
+	const overServer = callStates.every((state) => callSessionManager.get(state.viewSessionId)?.transport === 'wabidb');
+	if (overServer) showServerNumbers(!callStates.length).catch((error) => console.warn('[Wabidb] Failed to sample connection diagnostics:', error));
+	if (!callStates.length || since - samplingSince < GIVES_UP_AFTER_MS) return;
 	samplingSince = since;
 	try {
-		const callStates = getCallStates();
-		if (!callStates.length) {
-			// No WebRTC peer connections — we may be riding the wabidb relay
-			// transport (2026-08-27: diagnostics must work on BOTH transports).
-			// Relays + a socket RTT echo cover ping/jitter/loss/bitrate.
-			const sampled = await sampleWabidbTransportDiagnostics();
-			if (sampled) {
-				callConnectionDiagnostics.set(sampled);
-			} else {
-				resetCallConnectionDiagnostics(get(connectionState));
-			}
-			return;
-		}
-
 		const connected = callStates.filter((state) => state.pc.connectionState === 'connected');
 		const reports = await Promise.all((connected.length ? connected : callStates.slice(0, 1)).map((state) => state.pc.getStats()));
 		// The numbers are those of one connection. Which way it goes is asked of each: in a group one
@@ -144,13 +162,13 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 		if (diagnosticsPrevBytesSample) {
 			const elapsedSec = (now - diagnosticsPrevBytesSample.timestamp) / 1000;
 			if (elapsedSec > 0) {
-				outboundKbps = ((bytesSent - diagnosticsPrevBytesSample.bytesSent) * 8) / elapsedSec / 1000;
-				inboundKbps = ((bytesReceived - diagnosticsPrevBytesSample.bytesReceived) * 8) / elapsedSec / 1000;
+				outboundKbps = kbps(bytesSent, diagnosticsPrevBytesSample.bytesSent, elapsedSec);
+				inboundKbps = kbps(bytesReceived, diagnosticsPrevBytesSample.bytesReceived, elapsedSec);
 			}
 		}
 		diagnosticsPrevBytesSample = { bytesSent, bytesReceived, timestamp: now };
 
-		callConnectionDiagnostics.set({
+		if (!overServer || !serverTells) callConnectionDiagnostics.set({
 			pingMs: roundMetric(pingMs, 0),
 			jitterMs: roundMetric(jitterMs, 1),
 			outboundPacketLossPct: roundMetric(outboundPacketLossPct, 2),
@@ -165,7 +183,7 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			throughHelper: helped.includes(true) || (helped.includes(null) ? null : false)
 		});
 
-		for (const [i, state] of connected.entries()) if (line) await lookAtLine(state, wayOf(state.pc, reports[i], selectedPairOf(reports[i]), now), line);
+		for (const [i, state] of connected.entries()) void look(state, reports[i], now);
 	} catch (error) {
 		console.warn('[WebRTC] Failed to sample connection diagnostics:', error);
 	} finally {
@@ -235,11 +253,12 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 		}
 	}
 
-	// RTT echo — one probe per sampler tick (2s), EMA'd.
+	// RTT echo — one probe every 2s at most, EMA'd.
 	const socket = getSocket();
 	if (socket && socket.connected) {
 		if (pingedSocket !== socket) {
 			pingedSocket = socket;
+			wabidbPingInFlightAt = 0;
 			lastWabidbRttMs = null; // that was the line before
 			socket.on('wabidb-pong', (payload: unknown) => {
 				const sentAt = typeof (payload as { t?: number })?.t === 'number' ? (payload as { t: number }).t : 0;
@@ -248,8 +267,10 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 				lastWabidbRttMs = lastWabidbRttMs == null ? rtt : lastWabidbRttMs * 0.7 + rtt * 0.3;
 			});
 		}
-		wabidbPingInFlightAt = Date.now();
-		socket.emit('wabidb-ping', { t: wabidbPingInFlightAt });
+		if (Date.now() - wabidbPingInFlightAt > SERVER_EVERY_MS - STRAIGHT_EVERY_MS / 2) {
+			wabidbPingInFlightAt = Date.now();
+			socket.emit('wabidb-ping', { t: wabidbPingInFlightAt });
+		}
 	}
 
 	const now = Date.now();
@@ -258,8 +279,8 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 	if (wabidbPrevSample) {
 		const elapsedSec = (now - wabidbPrevSample.timestamp) / 1000;
 		if (elapsedSec > 0) {
-			outboundKbps = ((bytesSent - wabidbPrevSample.bytesSent) * 8) / elapsedSec / 1000;
-			inboundKbps = ((bytesReceived - wabidbPrevSample.bytesReceived) * 8) / elapsedSec / 1000;
+			outboundKbps = kbps(bytesSent, wabidbPrevSample.bytesSent, elapsedSec);
+			inboundKbps = kbps(bytesReceived, wabidbPrevSample.bytesReceived, elapsedSec);
 		}
 	}
 	wabidbPrevSample = { bytesSent, bytesReceived, timestamp: now };

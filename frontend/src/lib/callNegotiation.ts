@@ -6,7 +6,8 @@
  * cross, and nobody has to take one back: after that Chromium receives the next picture and does
  * not show it. The connection itself is kept and changed in place.
  *
- * Each message also says whether the sender's camera is on, and which pictures a weak line holds back.
+ * Each message also says whether the sender's camera is on, and which pictures a weak line holds back. In a group,
+ * where each voice comes through the server as well, it says whether the other one is heard there.
  * The lane for the picture stays open once it was used, so most changes need no offer at all, only the word.
  *
  * An older app does it differently. As the side that answered it builds a new connection for every
@@ -28,6 +29,8 @@ export interface CallDescription extends RTCSessionDescriptionInit {
 	heldBack?: PictureKind[];
 	/** The words that come from there arrive in pieces, so please no pictures for a while. */
 	tooMuch?: boolean;
+	/** Only in a group: that voice comes through the server, so it need not come over this connection as well. */
+	hearsYou?: boolean;
 	/** No offer (its `sdp` is empty): only the word about the camera, and perhaps a wish for an offer. */
 	word?: { wantsOffer: boolean; newPath?: boolean };
 }
@@ -51,6 +54,10 @@ export interface NegotiatedPeer {
 	/** What the other side sends is too much here, and still has to be said; and the other side said it. */
 	tooMuchHere?: boolean;
 	tooMuchThere?: boolean;
+	/** In a group: whether the other one is heard here through the server, what this side last said about that, and what the other side said. */
+	hearsYou?: boolean;
+	saidHearsYou?: boolean;
+	remoteHearsYou?: boolean;
 	/** Certificate of the connection at the other end. */
 	remoteCertificate?: string;
 	/** Another offer has to follow when the one under way is answered. */
@@ -90,14 +97,15 @@ export function hear(peer: NegotiatedPeer, description: CallDescription): void {
 	const held: unknown = description.heldBack;
 	peer.remoteHeldBack = (['camera', 'screen'] as const).filter((one) => Array.isArray(held) && held.includes(one));
 	if (description.tooMuch === true) peer.tooMuchThere = true;
+	peer.remoteHearsYou = typeof description.hearsYou === 'boolean' ? description.hearsYou : undefined;
 }
 
 /** A camera that is off is not held back. */
 const heldBack = (peer: NegotiatedPeer) => (peer.heldBack ?? []).filter((one) => one !== 'camera' || peer.camera);
 
-/** Whether the other side knows already what there is to say about this side's pictures. */
+/** Whether the other side knows already what there is to say. */
 export function saidAll(peer: NegotiatedPeer): boolean {
-	return !peer.tooMuchHere && peer.saidCamera === Boolean(peer.camera) && (peer.saidHeldBack ?? '') === heldBack(peer).join();
+	return !peer.tooMuchHere && peer.saidCamera === Boolean(peer.camera) && (peer.saidHeldBack ?? '') === heldBack(peer).join() && peer.saidHearsYou === peer.hearsYou;
 }
 
 /** What goes to the other side. */
@@ -106,9 +114,10 @@ export function describe(peer: NegotiatedPeer, description: RTCSessionDescriptio
 	peer.saidCamera = Boolean(peer.camera);
 	peer.saidHeldBack = held.join();
 	peer.tooMuchHere = false;
+	peer.saidHearsYou = peer.hearsYou;
 	return {
 		type: description.type, sdp: description.sdp, keepsConnection: true, camera: peer.saidCamera,
-		...(held.length ? { heldBack: held } : {}), ...(tooMuch ? { tooMuch } : {})
+		...(held.length ? { heldBack: held } : {}), ...(tooMuch ? { tooMuch } : {}), ...(peer.hearsYou === undefined ? {} : { hearsYou: peer.hearsYou })
 	};
 }
 

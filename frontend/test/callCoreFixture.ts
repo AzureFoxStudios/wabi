@@ -62,6 +62,8 @@ class FixtureNode {
 	disconnect() {}
 	getByteTimeDomainData(data: Uint8Array) { data.fill(128); }
 	getByteFrequencyData(data: Uint8Array) { data.fill(0); }
+	/** Somebody speaks, at any time. */
+	getFloatTimeDomainData(data: Float32Array) { data.fill(0.1); }
 }
 class FixtureAudioContext {
 	state = 'running'; sampleRate = 48000; currentTime = 0; destination = new FixtureNode(this);
@@ -80,9 +82,12 @@ export function speak(): void {
 	for (const recorder of recorders) if (recorder.running) recorder.ondataavailable(new Uint8Array([1, 2, 3]));
 }
 mock.module('opus-recorder', () => ({ default: class {
-	running = false; ondataavailable = (_page: Uint8Array) => {}; initialize = Promise.resolve();
+	running = false; ondataavailable = (_page: Uint8Array) => {}; onstart = () => {}; initialize = Promise.resolve();
 	constructor() { recorders.add(this); }
-	start() { this.running = true; return Promise.resolve(); }
+	start() { this.running = true; this.onstart(); return Promise.resolve(); }
+	pause() { this.running = false; return Promise.resolve(); }
+	resume() { this.running = true; }
+	stop() { this.running = false; return Promise.resolve(); }
 	close() { this.running = false; recorders.delete(this); return Promise.resolve(); }
 } }));
 
@@ -109,12 +114,11 @@ export class FixturePeer {
 	getStats() { return Promise.resolve(new Map()); }
 	createOffer() { return Promise.resolve({ type: 'offer', sdp: '' }); }
 	createAnswer() { return Promise.resolve({ type: 'answer', sdp: '' }); }
-	setLocalDescription(description: { type: string }) { this.localDescription = description; return this.now(description.type === 'offer' ? 'have-local-offer' : 'stable'); }
-	setRemoteDescription(description: { type: string }) { this.remoteDescription = description; return this.now(description.type === 'offer' ? 'have-remote-offer' : 'stable'); }
-	/** With the answer both sides agree on what each lane carries. */
-	private now(state: string) {
-		this.signalingState = state;
-		if (state === 'stable') for (const lane of this.lanes) lane.currentDirection = lane.direction;
+	setLocalDescription(description: { type: string }) { this.localDescription = description; return this.takes(description, 'have-local-offer'); }
+	setRemoteDescription(description: { type: string }) { this.remoteDescription = description; return this.takes(description, 'have-remote-offer'); }
+	private takes({ type }: { type: string }, offered: string) {
+		if (type === 'answer') for (const lane of this.lanes) lane.currentDirection = lane.direction; // that is agreed now
+		this.signalingState = type === 'offer' ? offered : 'stable';
 		return Promise.resolve();
 	}
 	addIceCandidate() { return Promise.resolve(); }

@@ -34,7 +34,7 @@ export interface Way {
 	madeUp?: number | null;
 	/** The other one hears the words from here only in pieces. */
 	tooMuch?: boolean;
-	/** The browser gives the own voice less than it may take. */
+	/** The browser gives the own voice less than it may take, or the other one's app asks for thin voices. */
 	voiceSmall?: boolean;
 	/** Nobody speaks here now. */
 	silent?: boolean;
