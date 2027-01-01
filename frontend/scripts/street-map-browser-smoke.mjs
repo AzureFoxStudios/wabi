@@ -254,6 +254,8 @@ try {
 				await page.bringToFront();
 				assert.match(address, /\/Boat Noodles\/@/);
 			};
+			// Other maps get the sign only once this one has found it.
+			await card(page).getByText(/^Restaurant · /).waitFor();
 			await google();
 			await card(page).getByRole('button', { name: 'Close' }).click();
 			await search.fill('grandma');
@@ -309,6 +311,7 @@ try {
 	await step('computer: other maps get the name', async () => {
 		const { page } = desk;
 		await press(page);
+		await card(page).getByText(/^Restaurant · /).waitFor();
 		await card(page).getByRole('button', { name: 'Open elsewhere' }).click();
 		const menu = page.getByRole('menu');
 		await menu.getByRole('menuitem', { name: 'Google Maps' }).waitFor();
