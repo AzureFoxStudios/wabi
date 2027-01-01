@@ -4,6 +4,7 @@
 // A formula is an element of its own, because the text around it reaches the page as a string, in seven places: it
 // draws itself wherever it turns up, and no place has to ask whether KaTeX has arrived meanwhile.
 import { withoutNotice } from './failedScreenLoad';
+import { escapeHtml as escape, putIntoHtml } from './putIntoHtml';
 import formulaStyles from 'katex/dist/katex.min.css?url';
 import './formulas.css';
 
@@ -12,8 +13,6 @@ type Katex = Pick<typeof import('katex').default, 'renderToString'>;
 const AGAIN_AFTER_MS = [2_000, 5_000, 15_000, 60_000];
 const DRAWN_LIMIT = 500;
 
-const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
 /** What stands in the text. It goes in after the sanitizer, which takes this element out of anything a person wrote. */
 export const formulaHtml = (tex: string, displayMode: boolean): string =>
 	`<wabi-math class="is-coming"${displayMode ? ' data-display' : ''}>${escape(tex)}</wabi-math>`;
@@ -21,18 +20,12 @@ export const formulaHtml = (tex: string, displayMode: boolean): string =>
 /** `token` holds its place while the text is worked on, `source` is how it was written, with its signs. */
 export type Formula = { token: string; tex: string; displayMode: boolean; source: string };
 
-/**
- * Puts the formulas where their tokens stand, in sanitized HTML. In one pass: a token inside a formula stays a word.
- * Inside a tag (the address or the title of a link) there is no room for an element: its quotes would end the
- * attribute, and the rest of the tag would become part of the page. There it goes back to what was written.
- */
+/** Puts the formulas where their tokens stand. In the address or the title of a link one goes back to what was written. */
 export function placeFormulas(html: string, formulas: Formula[]): string {
 	if (!formulas.length) return html;
 	const known = new Map(formulas.map((formula) => [formula.token, formula]));
-	const put = (text: string, as: (formula: Formula) => string) => text.replace(/WABIMATH\d+X/g, (token) => { const formula = known.get(token); return formula ? as(formula) : token; });
-	return html.replace(/<(?:[^>"]|"[^"]*")*>|[^<]+/g, (part) => part.startsWith('<')
-		? put(part, ({ source }) => escape(source))
-		: put(part, ({ tex, displayMode }) => formulaHtml(tex, displayMode)));
+	const put = (as: (formula: Formula) => string) => (token: string) => { const formula = known.get(token); return formula ? as(formula) : token; };
+	return putIntoHtml(html, /WABIMATH\d+X/g, put(({ tex, displayMode }) => formulaHtml(tex, displayMode)), put(({ source }) => source));
 }
 
 export function drawFormula(katex: Katex, tex: string, displayMode: boolean): string {
@@ -80,11 +73,9 @@ let scriptTries = 0;
 const getScript = once(async () => {
 	const address = addressIn(String(askForKatex), import.meta.url);
 	// The app asks for a reload when a part of it is missing (failedScreenLoad.ts). Not for a formula: it can be read,
-	// and it is asked for again. Safari does not say which part is missing, so there the notice comes all the same.
-	// Chrome never asks a second time for the address of a script it could not load.
-	const file = await withoutNotice<Record<string, unknown>>(
-		() => scriptTries++ && address ? import(/* @vite-ignore */ `${address}${address.includes('?') ? '&' : '?'}again=${scriptTries}`) : askForKatex(),
-		(reason) => address !== null && String(reason).includes(address)
+	// and it is asked for again. Chrome never asks a second time for the address of a script it could not load.
+	const file = await withoutNotice<Record<string, unknown>>(() =>
+		scriptTries++ && address ? import(/* @vite-ignore */ `${address}${address.includes('?') ? '&' : '?'}again=${scriptTries}`) : askForKatex()
 	);
 	const katex = katexIn(file);
 	if (!katex) throw new Error('The script of the formulas holds no KaTeX');

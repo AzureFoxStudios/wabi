@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import {
 	buildWikiTree,
 	canDeleteWikiPage,
+	placeWikiLinks,
 	wikiChildPages,
 	wikiRevisionCaption,
 	extractWikiHeadings,
@@ -412,5 +413,18 @@ describe('wiki research', () => {
 		const huge = wikiChanges('x\n'.repeat(2000), 'y\n'.repeat(2000));
 		expect(huge.limited).toBe(true);
 		expect(huge.changes.length).toBeLessThanOrEqual(200);
+	});
+});
+
+describe('links between pages, put into the finished text', () => {
+	const links = [{ html: '<a href="#wikipage-1" class="wiki-link">Plan &amp; map</a>', written: '[[Plan|Plan & "map"]]' }];
+
+	test('stand where they were written', () => {
+		expect(placeWikiLinks('<p>See wabiwikilinkx0x.</p>', links)).toBe('<p>See <a href="#wikipage-1" class="wiki-link">Plan &amp; map</a>.</p>');
+	});
+
+	test('in the address or the title of another link they stay words, and that link stays whole', () => {
+		expect(placeWikiLinks('<p><a href="https://a.example/wabiwikilinkx0x" title="1 > 0 wabiwikilinkx0x">x</a> wabiwikilinkx7x</p>', links))
+			.toBe('<p><a href="https://a.example/[[Plan|Plan &amp; &quot;map&quot;]]" title="1 > 0 [[Plan|Plan &amp; &quot;map&quot;]]">x</a> </p>');
 	});
 });

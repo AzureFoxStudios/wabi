@@ -62,7 +62,7 @@
 	import WikiSourceForm from './WikiSourceForm.svelte';
 	import { afterWikiEdit, indexWikiSources, type WikiSource } from '$lib/wikiEvidence';
 	import { toast } from '$lib/toast';
-	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
+	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, placeWikiLinks, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -838,16 +838,16 @@
 		return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 	}
 	function renderWikiBody(markdown: string, target = linkTarget): string {
-		const links: string[] = [];
+		const links: { html: string; written: string }[] = [];
 		const staged = mapWikiLinks(markdown, (title, label) => {
 			const page = target(title);
 			const text = escapeWikiText(label || title);
-			links.push(page
+			links.push({ written: label ? `[[${title}|${label}]]` : `[[${title}]]`, html: page
 				? `<a href="#wikipage-${escapeWikiText(String(page.pageId))}" class="wiki-link">${text}</a>`
-				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${text}</a>`);
+				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${text}</a>` });
 			return `wabiwikilinkx${links.length - 1}x`;
 		});
-		return parseMessage(staged, [], { allowTables: true }).replace(/wabiwikilinkx(\d+)x/g, (_m, i: string) => links[Number(i)] ?? '');
+		return placeWikiLinks(parseMessage(staged, [], { allowTables: true }), links);
 	}
 	let mentionedUser = null as User | null;
 	let mentionAnchor = null as HTMLElement | null;

@@ -29,11 +29,9 @@ try {
 		const code = parseMessage('```text\nfirst\n  indented\n```', [], { allowTables: true });
 		// Content that stays on the device. What looks like a formula in the address of a picture is part of the address.
 		const pictures = (text) => [...new DOMParser().parseFromString(parseMessage(text, [], { remoteImages: false }), 'text/html').querySelectorAll('img')].map(image => image.getAttribute('src'));
-		const elsewhere = (address) => { try { return new URL(address, location.href).origin !== location.origin; } catch { return false; } };
 		const addresses = ['https://files.example/$a$.gif', '/$a$.gif', String.raw`/\(x.files.example\)`, String.raw`/\[x.files.example\]`, String.raw`/\begin{a}.files.example/p.gif\end{a}`];
 		return {
 			keptPictures: addresses.flatMap(address => pictures(`![a](${address})`)),
-			keptElsewhere: addresses.flatMap(address => pictures(`![a](${address})`)).filter(elsewhere),
 			keptFormula: parseMessage('a $x$ b', [], { remoteImages: false }).includes('<wabi-math class="is-coming">x</wabi-math>'),
 			headers: [...document.querySelectorAll('th')].map(node => node.textContent),
 			cells: [...document.querySelectorAll('td')].map(node => node.textContent),
@@ -48,8 +46,7 @@ try {
 	assert.deepEqual(result.cells, ['Monday', 'Open studio']);
 	assert.equal(result.chatApart, true, 'chat and wiki each draw a table their own way, also from the cache');
 	assert.equal(result.chatKept, true, 'an encrypted room draws the same table');
-	assert.ok(result.keptPictures.includes('/$a$.gif'), `a picture of this server stays: ${result.keptPictures}`);
-	assert.deepEqual(result.keptElsewhere, [], 'and no formula takes one to another host');
+	assert.deepEqual(result.keptPictures, ['/$a$.gif'], 'a picture of this server stays, and no formula makes another one look like it');
 	assert.equal(result.keptFormula, true, 'a formula stays one in kept content');
 	assert.equal(result.unsafeTags, 0, 'unsafe elements remain removed');
 	assert.equal(result.unsafeAttributes, 0, 'event handlers and unsafe URLs remain removed');

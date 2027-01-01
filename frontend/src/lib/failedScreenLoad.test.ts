@@ -22,15 +22,20 @@ describe('a screen that fails to load', () => {
 });
 
 describe('a part whose loss somebody else takes care of', () => {
-	/** What the page tells while `work` runs; `lose` is the event the build raises for a part that did not come. */
-	async function told(work: (lose: (address: string) => void) => Promise<unknown>): Promise<number> {
+	/** What the page tells when these parts get lost: as the build does it, the event first, then the same error. */
+	async function told(work: (lose: (address: string) => Promise<never>) => Promise<unknown>): Promise<number> {
 		const had = Object.getOwnPropertyDescriptor(globalThis, 'window');
 		const page = new EventTarget();
 		Object.defineProperty(globalThis, 'window', { value: page, configurable: true, writable: true });
 		let notices = 0;
 		const stop = startFailedScreenLoadNotice(() => { notices++; }, 0);
 		try {
-			await work((address) => { page.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: new TypeError(`Failed to fetch dynamically imported module: ${address}`) })); });
+			await work(async (address) => {
+				const error = new TypeError(`Failed to fetch dynamically imported module: ${address}`);
+				page.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: error }));
+				throw error;
+			});
+			await new Promise((done) => setTimeout(done, 5));
 		} finally {
 			stop();
 			if (had) Object.defineProperty(globalThis, 'window', had); else delete (globalThis as { window?: unknown }).window;
@@ -39,18 +44,15 @@ describe('a part whose loss somebody else takes care of', () => {
 	}
 
 	test('raises no notice, although the notice listened first', async () => {
-		expect(await told((lose) => withoutNotice(async () => lose('/a.js')))).toBe(0);
+		expect(await told((lose) => withoutNotice(() => lose('/a.js')).catch(() => {}))).toBe(0);
+		expect(await told((lose) => withoutNotice(async () => (await lose('/a.js') as { default: unknown }).default).catch(() => {}))).toBe(0);
 	});
 
-	test('only that part is kept quiet', async () => {
-		const isA = (reason: unknown) => String(reason).includes('/a.js');
-		expect(await told((lose) => withoutNotice(async () => { lose('/a.js'); lose('/b.js'); }, isA))).toBe(1);
+	test('another part that gets lost while it loads is told', async () => {
+		expect(await told((lose) => withoutNotice(async () => { await lose('/b.js').catch(() => {}); }))).toBe(1);
 	});
 
-	test('and only while it loads, also when it fails', async () => {
-		expect(await told(async (lose) => {
-			await withoutNotice(async () => { lose('/a.js'); throw new Error('lost'); }).catch(() => {});
-			lose('/a.js');
-		})).toBe(1);
+	test('and whoever asks without it is told', async () => {
+		expect(await told((lose) => lose('/a.js').catch(() => {}))).toBe(1);
 	});
 });
