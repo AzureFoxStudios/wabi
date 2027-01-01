@@ -93,7 +93,12 @@ export function thingAt(map: VectorMap, at: At, reach: number, language: string)
 	const source = Object.entries(style?.sources ?? {}).find(([, { type }]) => type === 'vector')?.[0];
 	if (!source) return spot;
 	const onScreen = (place: [number, number]): At => map.project(place);
-	const named = (layer: string, { properties }: MapGeoJSONFeature) => ({ ...nameOf(properties, language), kind: kindOf(layer, properties) });
+	const named = (layer: string, { properties }: MapGeoJSONFeature) => {
+		const kind = kindOf(layer, properties);
+		// The pavement of a road has the road's name: then it is the road.
+		const road = kind === 'path' && streets.find((one) => one.properties.name === properties.name && kindOf(layer, one.properties) !== 'path');
+		return { ...nameOf(properties, language), kind: road ? kindOf(layer, road.properties) : kind };
+	};
 	const nearest = <T extends { geometry: MapGeoJSONFeature['geometry'] }>(all: T[], within: number): T | undefined => {
 		let best: T | undefined, least = within;
 		for (const one of all) { const far = distanceTo(one.geometry, at, onScreen); if (far <= least) { least = far; best = one; } }

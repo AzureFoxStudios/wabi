@@ -59,9 +59,10 @@ const letters = (range) => {
 const label = (id, sourceLayer, more = {}, layout = {}) => ({ id, type: 'symbol', source: 'openmaptiles', 'source-layer': sourceLayer, ...more, layout: { 'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']], 'text-font': ['Noto Sans Regular'], 'text-size': 13, ...layout }, paint: { 'text-color': '#333333' } });
 const STYLE = {
 	version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-	sources: { openmaptiles: { type: 'vector', tiles: ['https://tiles.openfreemap.org/pretend/{z}/{x}/{y}.pbf'], maxzoom: 14, attribution: '<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' } },
+	sources: { relief: { type: 'raster', tiles: ['https://tiles.openfreemap.org/natural_earth/{z}/{x}/{y}.png'], tileSize: 256 }, openmaptiles: { type: 'vector', tiles: ['https://tiles.openfreemap.org/pretend/{z}/{x}/{y}.pbf'], maxzoom: 14, attribution: '<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' } },
 	layers: [
 		{ id: 'background', type: 'background', paint: { 'background-color': '#eeeeee' } },
+		{ id: 'relief', type: 'raster', source: 'relief' },
 		{ id: 'street', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation_name', paint: { 'line-color': '#ffcc66', 'line-width': 8 } },
 		label('street-name', 'transportation_name', { minzoom: 13 }, { 'symbol-placement': 'line' }),
 		label('poi', 'poi', { minzoom: 14 }),

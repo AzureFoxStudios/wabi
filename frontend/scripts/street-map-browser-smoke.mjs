@@ -345,6 +345,7 @@ try {
 			await app.picture(page, `map-${page.viewportSize().width}-${language}`);
 		}
 	});
+	assert.ok(![...desk.line.asked, ...phone.line.asked].some((address) => address.includes('natural_earth')), 'the painted mountains stay where they are');
 	assert.deepEqual(errors, [], 'no error on any page');
 	assert.deepEqual(wrong, []);
 	console.log('the street map holds');

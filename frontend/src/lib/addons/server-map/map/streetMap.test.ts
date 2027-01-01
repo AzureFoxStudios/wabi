@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { elsewhere } from './elsewhere';
+import { lighter } from './streetStyle';
 import { distanceTo, kindOf, nameOf } from './streetThings';
 
 const noodles = { class: 'restaurant', subclass: 'restaurant', name: 'ก๋วยเตี๋ยวเรือ', 'name:en': 'Boat Noodles', 'name:latin': 'Kuaitiao Ruea' };
@@ -52,4 +53,17 @@ test('other maps get the name, and a phone its own map app', () => {
 	for (const { href } of elsewhere(shop, 'Android iPhone', false)) expect(new URL(href).href).toContain('13.7563');
 	expect(elsewhere(shop, 'Android', false)[0].href).toBe('https://www.google.com/maps/search/Joe%E2%80%99s%20(Bar)%20%26%20Grill/@13.756300,100.501800,17z');
 	expect(elsewhere({ ...shop, name: '' }, '', false)[0].href).toBe('https://www.google.com/maps/search/?api=1&query=13.756300%2C100.501800');
+});
+
+test('far out a name stands there once, and the painted mountains are not fetched', () => {
+	const both = ['concat', ['get', 'name:latin'], ['get', 'name:nonlatin']];
+	const country = { id: 'country', type: 'symbol', source: 'map', layout: { 'text-field': both, 'text-size': 12 } };
+	const shop = { ...country, id: 'shop', minzoom: 15 }, number = { ...country, id: 'number', layout: { 'text-field': ['get', 'ref'] } };
+	const style = lighter({ version: 8, sources: { map: { type: 'vector' }, relief: { type: 'raster' } }, layers: [{ id: 'relief', type: 'raster', source: 'relief' }, country, shop, number] } as never, 'th');
+	expect(Object.keys(style.sources)).toEqual(['map']);
+	expect(style.layers.map(({ id }) => id)).toEqual(['country', 'shop', 'number']);
+	expect(style.layers.slice(1)).toEqual([shop, number] as never);
+	const [step, , once, from, close] = (style.layers[0] as unknown as { layout: { 'text-field': unknown[] } }).layout['text-field'];
+	expect([step, from, close]).toEqual(['step', 8, both]);
+	expect(once).toEqual(['coalesce', ['get', 'name:th'], ['get', 'name:en'], ['get', 'name_en'], ['get', 'name:latin'], ['get', 'name']]);
 });

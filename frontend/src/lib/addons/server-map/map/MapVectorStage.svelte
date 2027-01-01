@@ -37,6 +37,7 @@
 	import { waypointVolumes, type MapWaypoint } from './mapWaypoints';
 	import StreetCard from './StreetCard.svelte';
 	import { changed, home, keepHome, keepPins, keepView, lastView, pins as keptPins, world, watchOtherWindows, type MapView } from './streetMemory';
+	import { lighter } from './streetStyle';
 	import { thingAt, type At, type StreetThing } from './streetThings';
 	import { whereAmI } from './whereAmI';
 
@@ -456,7 +457,7 @@
 	function again(): void {
 		clearTimeout(soon); soon = undefined;
 		if (!map) { void begin(); return; }
-		if (!ready) { map.setStyle(STYLE); return; }
+		if (!ready) { fetchStyle(map); return; }
 		failed = false;
 		for (const [id, { type }] of Object.entries(map.getStyle().sources)) if (type === 'vector' || type === 'raster') map.refreshTiles(id);
 	}
@@ -478,6 +479,7 @@
 		return () => { gone = true; question += 1; clearTimeout(slow); clearTimeout(soon); stopWatching(); window.removeEventListener('online', online); resize?.disconnect(); map?.remove(); map = undefined; };
 	});
 
+	const fetchStyle = (of: VectorMap): unknown => of.setStyle(STYLE, { diff: false, transformStyle: (_before, style) => lighter(style, language()) });
 	let gone = false, starting = false;
 	let resize: ResizeObserver | undefined;
 	async function begin(): Promise<void> {
@@ -487,7 +489,7 @@
 			const maplibre = await import('maplibre-gl');
 			if (gone) return;
 			Marker = maplibre.Marker;
-			const made = map = new maplibre.Map({ container: host, style: STYLE, center: [start.longitude, start.latitude], zoom: start.zoom, pitch: 0, bearing: 0, maxPitch: 70, fadeDuration: 0, maxTileCacheSize: 64, attributionControl: { compact: true } });
+			const made = map = new maplibre.Map({ container: host, center: [start.longitude, start.latitude], zoom: start.zoom, pitch: 0, bearing: 0, maxPitch: 70, fadeDuration: 0, maxTileCacheSize: 64, attributionControl: { compact: true } });
 			error = '';
 			made.dragRotate.disable();
 			made.touchZoomRotate.disableRotation();
@@ -497,6 +499,7 @@
 			mark('home', homeView);
 			if (card) mark('spot', card);
 			made.on('style.load', dress);
+			fetchStyle(made);
 			made.on('click', (event) => {
 				if (placingPin) { if (pins.length < MAX_PINS) placePin(event.point); return; }
 				tap(event.point, reachOf(event.originalEvent));
