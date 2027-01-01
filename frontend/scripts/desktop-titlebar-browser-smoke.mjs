@@ -28,7 +28,7 @@ const plugin = {
 	configureServer(server) {
 		server.middlewares.use((request, response, next) => {
 			const path = request.url.split('?')[0];
-			if (path === '/' || path === '/host') {
+			if (['/', '/host', '/join'].includes(path)) {
 				response.setHeader('content-type', 'text/html');
 				response.end('<!doctype html><html lang="en"><body><div id="fixture"></div><main id="app" style="position:fixed;inset:60px 0 0;">page</main><script type="module" src="/__titlebar_entry.js"></script></body></html>');
 			} else next();
@@ -153,6 +153,19 @@ try {
 	await page.keyboard.press('Escape');
 	await menu.waitFor({ state: 'detached' });
 	assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Wabi menu', 'Escape returns focus to the menu button');
+
+	// 5. On the page for invitations a second invitation takes the place of the first. Only what stands
+	// behind "#" differs, which loads nothing by itself, and the page reads its invitation when it loads.
+	const invitation = digit => `https://friends.example.org/join#invite=${digit.repeat(64)}`;
+	await open(`/join#ticket=${encodeURIComponent(invitation('1'))}`);
+	await page.evaluate(() => { window.firstInvitation = true; });
+	await press(menuButton);
+	await press(row('All servers'));
+	await list.getByRole('button', { name: 'Add server', exact: true }).click();
+	await list.getByLabel('Open another server').fill(invitation('2').replace('https://', ''));
+	await page.keyboard.press('Enter');
+	await page.waitForFunction(() => window.fixtureReady && !window.firstInvitation);
+	assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('ticket'), invitation('2'));
 
 	assert.deepEqual(pageErrors, []);
 	console.log('Desktop titlebar: a real press works on every kind of row, and All servers opens with or without a community shell.');
