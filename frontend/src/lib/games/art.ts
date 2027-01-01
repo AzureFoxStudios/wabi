@@ -2,12 +2,12 @@
  * Pictures of games. They come from this Wabi server, never from Steam, so Steam does not see who looks.
  * The address needs a sign-in, which an <img> cannot send; the picture is fetched and shown from memory.
  */
-import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { getAuthToken, onSignedOutHere } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { steamAppId } from './model';
 
 const shown = new Map<string, Promise<string | null>>();
-onAuthSessionCleared(() => {
+onSignedOutHere(() => {
 	for (const picture of shown.values()) void picture.then((url) => { if (url) URL.revokeObjectURL(url); });
 	shown.clear();
 });

@@ -24,7 +24,7 @@ Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value:
 } });
 for (const key of ['VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_TURN_USERNAME', 'VITE_TURN_PASSWORD', 'VITE_USE_TURNS', 'VITE_ENABLE_GOOGLE_STUN']) delete process.env[key];
 mock.module('$app/environment', () => ({ browser: true }));
-mock.module('../src/lib/serverUrl', () => ({ activeServerUrl, getServerUrl: () => active, normalizeServerUrl: (value: string) => value.replace(/\/+$/, '') }));
+mock.module('../src/lib/serverUrl', () => ({ activeServerUrl, getServerUrl: () => active, goesToNobody: () => false, normalizeServerUrl: (value: string) => value.replace(/\/+$/, '') }));
 mock.module('../src/lib/relaySelector', () => ({ selectedTurnRelay, getPreferredTurnRelayId: () => relayId }));
 mock.module('../src/lib/authSession', () => ({
 	getAuthToken: (server = active) => sessions.get(server)?.token ?? null,
@@ -32,6 +32,7 @@ mock.module('../src/lib/authSession', () => ({
 	clearAuthToken: (server = active) => { sessions.get(server)!.token = null; },
 	getStoredDbUserId: (server = active) => sessions.get(server)?.account ?? null,
 	authSessionGeneration: (server = active) => sessions.get(server)?.generation ?? 0,
+	isKeyOfAnotherServer: () => false,
 	onAuthSessionCleared: (listener: (server: string) => void) => { clearListeners.add(listener); return () => clearListeners.delete(listener); },
 	persistRememberedAuthAfterRefresh: (server: string) => { persistedServers.push(server); },
 	getPersistedRefreshToken: () => null,

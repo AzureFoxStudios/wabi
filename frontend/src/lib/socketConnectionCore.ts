@@ -16,7 +16,7 @@ import { browser } from '$app/environment';
 import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
-import { getServerUrl, normalizeServerUrl } from './serverUrl';
+import { getServerUrl, normalizeServerUrl, resolveServerUrl, stillInUse } from './serverUrl';
 import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared } from './authSession';
 import { authRejectionOutcome } from './authRejection';
 import { getRefreshToken, tryRefresh } from './api/authRefresh';
@@ -330,7 +330,9 @@ export class SocketManager {
 
 	// ==================== PUBLIC API ====================
 
+	/** The connection to this window's server. One that still goes to another server is nobody's to send on. */
 	getSocket(): Socket | null {
+		if (this.currentServerUrl && normalizeServerUrl(resolveServerUrl().url) !== this.currentServerUrl) return null;
 		return this.socketInstance;
 	}
 
@@ -617,8 +619,7 @@ export class SocketManager {
 			this.lossTold = false;
 			// Drain any queued outbound actions now that we're connected.
 			drainOutboundQueue();
-			const connectedUrl = normalizeServerUrl(getServerUrl()) || this.currentServerUrl;
-			this.currentServerUrl = connectedUrl;
+			stillInUse();
 			if (this.currentServerUrl) {
 				this.reconnect.primeFailoverCandidates(this.currentServerUrl);
 				void this.reconnect.refreshFailoverCandidates(this.currentServerUrl);
@@ -1445,6 +1446,8 @@ export class SocketManager {
 		});
 
 		on('ai-seen', (payload: unknown) => _aiSeen(payload));
+		// Only the page that shows the chats of the person's computer listens, and then asks for what is new.
+		on('my-computer', () => window.dispatchEvent(new CustomEvent('wabi-my-computer')));
 
 		on('user-joined', (user: User) => {
 			if (!user?.id) return;

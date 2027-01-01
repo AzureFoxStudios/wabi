@@ -266,12 +266,21 @@ async fn renew(state: &WorkspaceState, session: &Session, pointer: Option<Pointe
         },
     );
 }
+/// Whether this person may write where the presentation is shown: ask, steer, keep the floor.
+async fn may_post(state: &WorkspaceState, session: &Session, user: i64, is_bot: bool) -> bool {
+    match &session.channel_id {
+        Some(channel) => channel_access::require_contribution(&state.app, user, is_bot, channel).await.is_ok(),
+        None => true,
+    }
+}
 async fn response(
     state: &WorkspaceState,
     session: &Session,
     user: i64,
     edition: Option<&str>,
 ) -> Value {
+    // Before the lock: it reads files, and everybody's presentations wait for that one.
+    let may_ask = may_post(state, session, user, false).await;
     let active = state.runtime.presentations.lock().await;
     let presence = active.get(&session.id).filter(|presence| {
         presence.generation == session.controller_generation && presence.seen.elapsed() < LEASE
@@ -281,7 +290,7 @@ async fn response(
         .filter(|presence| presence.pointer_at.elapsed() < Duration::from_secs(3))
         .and_then(|presence| presence.pointer.clone())
         .filter(|pointer| pointer.slide_id == session.slide_id);
-    json!({"id":session.id,"artifactId":if session.owner_user_id==user as u64{Some(&session.artifact_id)}else{None},"controller":session.controller,"canControl":session.controller==user as u64&&!session.ended,"generation":session.controller_generation,"sequence":session.sequence,"slideId":session.slide_id,"edition":session.edition,"slides":if session.ended{Some(Vec::<Slide>::new())}else if edition==Some(session.edition.as_str()){None}else{Some(session.slides.clone())},"sourceSequence":session.source_sequence,"blank":session.blank,"paused":session.paused,"ended":session.ended,"aspect":session.aspect,"controllerConnected":connected,"controllerLost":session.controller_lost,"pointer":if connected{pointer}else{None},"questions":session.questions})
+    json!({"id":session.id,"artifactId":if session.owner_user_id==user as u64{Some(&session.artifact_id)}else{None},"controller":session.controller,"canControl":session.controller==user as u64&&!session.ended,"generation":session.controller_generation,"sequence":session.sequence,"slideId":session.slide_id,"edition":session.edition,"slides":if session.ended{Some(Vec::<Slide>::new())}else if edition==Some(session.edition.as_str()){None}else{Some(session.slides.clone())},"sourceSequence":session.source_sequence,"blank":session.blank,"paused":session.paused,"ended":session.ended,"aspect":session.aspect,"controllerConnected":connected,"controllerLost":session.controller_lost,"pointer":if connected{pointer}else{None},"questions":session.questions,"mayAsk":may_ask})
 }
 async fn store(
     state: &WorkspaceState,
@@ -365,6 +374,8 @@ async fn start(
 
     }).await
 }
+/// The slides whoever asks has already. They are left out of the answer then: with pictures in them
+/// they are megabytes, and a click on a weak line would wait for them.
 #[derive(Deserialize)]
 struct Read {
     edition: Option<String>,
@@ -430,17 +441,13 @@ async fn heartbeat(
                     "Refresh and explicitly resume the current presentation".into(),
                 ));
             }
-            if let Some(pointer) = &input.pointer {
-                if !pointer.x.is_finite()
-                    || !pointer.y.is_finite()
-                    || !(0.0..=1.0).contains(&pointer.x)
-                    || !(0.0..=1.0).contains(&pointer.y)
-                    || pointer.slide_id != session.slide_id
-                {
-                    return Err(bad("Pointer is outside the current published slide"));
-                }
-            }
-            renew(&state, &session, input.pointer).await;
+            // A pointer that rests on the slide before this one isn't drawn. The presenter is still there.
+            let pointer = input.pointer.filter(|pointer| {
+                (0.0..=1.0).contains(&pointer.x)
+                    && (0.0..=1.0).contains(&pointer.y)
+                    && pointer.slide_id == session.slide_id
+            });
+            renew(&state, &session, pointer).await;
             Ok(Json(
                 json!({"accepted":true,"generation":session.controller_generation}),
             ))
@@ -461,6 +468,7 @@ async fn control(
     State(state): State<WorkspaceState>,
     auth: AuthUser,
     Path(id): Path<String>,
+    Query(known): Query<Read>,
     Json(input): Json<Control>,
 ) -> Result<Json<Value>> {
     let turn = turn(&state, &auth, &id).await?;
@@ -577,6 +585,12 @@ async fn control(
                         return Err(missing());
                     }
                     allowed(&state, &session, user as i64).await?;
+                    // Everything a presenter does is refused to somebody who can't post there.
+                    if account.is_bot
+                        || !may_post(&state, &session, user as i64, false).await
+                    {
+                        return Err(bad("This person can't present in this channel"));
+                    }
                     session.controller = user;
                     session.controller_generation += 1;
                     session.controller_lost = false;
@@ -625,7 +639,7 @@ async fn control(
             } else {
                 renew(&state, &session, None).await;
             }
-            Ok(Json(response(&state, &session, auth.user_id, None).await))
+            Ok(Json(response(&state, &session, auth.user_id, known.edition.as_deref()).await))
         })
         .await
 }
@@ -641,6 +655,7 @@ async fn question(
     State(state): State<WorkspaceState>,
     auth: AuthUser,
     Path(id): Path<String>,
+    Query(known): Query<Read>,
     Json(input): Json<QuestionAction>,
 ) -> Result<Json<Value>> {
     let turn = turn(&state, &auth, &id).await?;
@@ -669,7 +684,7 @@ async fn question(
                     if question.author_user_id != auth.user_id as u64 {
                         return Err(bad("Question ID is already in use"));
                     }
-                    return Ok(Json(response(&state, &session, auth.user_id, None).await));
+                    return Ok(Json(response(&state, &session, auth.user_id, known.edition.as_deref()).await));
                 }
                 let slide = input
                     .slide_id
@@ -715,7 +730,7 @@ async fn question(
             }
             session.sequence += 1;
             store(&state, &row, &session, auth.user_id as u64).await?;
-            Ok(Json(response(&state, &session, auth.user_id, None).await))
+            Ok(Json(response(&state, &session, auth.user_id, known.edition.as_deref()).await))
         })
         .await
 }

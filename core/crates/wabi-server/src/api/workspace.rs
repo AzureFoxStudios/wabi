@@ -10,7 +10,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, OnceLock},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -82,6 +82,13 @@ pub(super) struct Capabilities {
 /// All suggested wordings of one document together, in bytes. They lie in its own record, and one record
 /// of the store takes 16 MiB: without a limit, enough of them would leave no room for the document itself.
 const MAX_SUGGESTED: usize = 8 * 1024 * 1024;
+/// So many comments of one file can be open at once. What is dealt with doesn't count.
+const MAX_OPEN_REVIEWS: usize = 200;
+/// So many are kept with one file altogether. Each answer of the server brings all of them, also over a weak line.
+const MAX_REVIEWS: usize = 500;
+/// One comment, and the place it is about, in bytes.
+const MAX_REVIEW: usize = 32768;
+const MAX_ANCHOR: usize = 4096;
 pub(super) struct Runtime {
     pub instance: String,
     budget: Mutex<BTreeMap<i64, (Instant, u32)>>,
@@ -318,7 +325,7 @@ pub(super) async fn require_edit_participation(
     Ok(())
 }
 pub(super) fn meta(row: &WorkspaceRecord, artifact: &Artifact, role: Role) -> Value {
-    json!({"id":artifact.id,"kind":artifact.kind,"format":artifact.format,"title":artifact.title,"mode":artifact.mode,"generation":artifact.generation,"accessRevision":artifact.access_revision,"sequence":artifact.sequence,"revision":row.revision,"ownerUserId":artifact.owner_user_id,"role":role,"grants":if role==Role::Owner{Some(&artifact.grants)}else{None},"channelId":artifact.channel_id,"channelRole":artifact.channel_role,"updatedAt":artifact.updated_at,"protectedRanges":artifact.protected_ranges})
+    json!({"id":artifact.id,"kind":artifact.kind,"format":artifact.format,"title":artifact.title,"mode":artifact.mode,"generation":artifact.generation,"accessRevision":artifact.access_revision,"sequence":artifact.sequence,"revision":row.revision,"ownerUserId":artifact.owner_user_id,"role":role,"grants":if role==Role::Owner{Some(&artifact.grants)}else{None},"channelId":artifact.channel_id,"channelRole":artifact.channel_role,"updatedAt":artifact.updated_at,"protectedRanges":artifact.protected_ranges,"reviewDelete":true})
 }
 pub(super) async fn save(
     state: &WorkspaceState,
@@ -590,6 +597,35 @@ struct ReviewAction {
     proposal: Option<String>,
     base_sequence: Option<u64>,
     parent_id: Option<String>,
+    /// Only for `delete`: the answers that the person knows go with it.
+    answers: Option<Vec<String>>,
+}
+/// Everything under one comment: its answers, and the answers to those.
+fn under<'a>(reviews: &'a [Review], id: &'a str) -> BTreeSet<&'a str> {
+    let mut found = BTreeSet::from([id]);
+    // An answer always stands behind what it answers.
+    for review in reviews {
+        if review.parent_id.as_deref().is_some_and(|parent| found.contains(parent)) {
+            found.insert(&review.id);
+        }
+    }
+    found.remove(id);
+    found
+}
+/// How many are still to be dealt with. The answers to one that is dealt with are so too.
+fn still_open(reviews: &[Review]) -> usize {
+    let mut open = BTreeSet::new();
+    for review in reviews {
+        if review.state == "open" && review.parent_id.as_deref().is_none_or(|parent| open.contains(parent)) {
+            open.insert(review.id.as_str());
+        }
+    }
+    open.len()
+}
+/// Whether one more comment of this length fits. All of them together take no more than 200 of the longest.
+fn takes_one_more(reviews: &[Review], length: usize) -> bool {
+    let kept: usize = reviews.iter().map(|review| review.body.len() + review.anchor.as_ref().map_or(0, String::len)).sum();
+    reviews.len() < MAX_REVIEWS && still_open(reviews) < MAX_OPEN_REVIEWS && kept + length <= 200 * (MAX_REVIEW + MAX_ANCHOR)
 }
 async fn review(
     State(state): State<WorkspaceState>,
@@ -610,9 +646,18 @@ async fn review(
                 .await
                 .ok_or_else(missing)?;
             require_cap(&state, &artifact.kind)?;
-            require_edit_participation(&state, &artifact, &auth).await?;
-            if rights < Role::Commenter {
-                return Err(AppError::Forbidden("Comment permission required".into()));
+            // Taking your own words away is not writing: somebody who can't write here right now, or only reads by now, still may.
+            let takes_own = payload.action == "delete"
+                && artifact
+                    .reviews
+                    .iter()
+                    .find(|review| review.id == payload.id)
+                    .is_none_or(|review| review.author_user_id == auth.user_id as u64);
+            if !takes_own {
+                require_edit_participation(&state, &artifact, &auth).await?;
+                if rights < Role::Commenter {
+                    return Err(AppError::Forbidden("Comment permission required".into()));
+                }
             }
             let mut lost = 0;
             if payload.action == "add" {
@@ -630,13 +675,11 @@ async fn review(
                 }
                 let kind = payload.kind.unwrap_or_else(|| "comment".into());
                 let body = payload.body.unwrap_or_default();
-                if artifact.reviews.len() >= 200
+                let anchor = payload.anchor.as_ref().map_or(0, String::len);
+                if !takes_one_more(&artifact.reviews, body.len() + anchor)
                     || !["comment", "suggestion"].contains(&kind.as_str())
-                    || body.len() > 32768
-                    || payload
-                        .anchor
-                        .as_ref()
-                        .is_some_and(|anchor| anchor.len() > 4096)
+                    || body.len() > MAX_REVIEW
+                    || anchor > MAX_ANCHOR
                 {
                     return Err(bad("Review exceeds supported limits"));
                 }
@@ -651,7 +694,7 @@ async fn review(
                         .reviews
                         .iter()
                         .find(|review| review.id == parent)
-                        .ok_or_else(|| bad("Reply target was not found"))?;
+                        .ok_or(AppError::Gone("Reply target was not found"))?;
                     if kind != "comment" {
                         return Err(bad("Suggestions must be separate review entries"));
                     }
@@ -698,12 +741,37 @@ async fn review(
                     created_at: now(),
                     parent_id,
                 });
+            } else if payload.action == "delete" {
+                let Some(gone) = artifact.reviews.iter().find(|review| review.id == payload.id) else {
+                    // It is gone already: somebody was faster, or the answer got lost on the way.
+                    return Ok(Json(
+                        json!({"meta":meta(&row,&artifact,rights),"reviews":artifact.reviews}),
+                    ));
+                };
+                if rights != Role::Owner && gone.author_user_id != auth.user_id as u64 {
+                    return Err(AppError::Forbidden(
+                        "Only the author or the owner of the file may delete this review".into(),
+                    ));
+                }
+                let answers = under(&artifact.reviews, &payload.id);
+                let known = payload.answers.unwrap_or_default();
+                if known.len() > MAX_REVIEWS {
+                    return Err(bad("Review exceeds supported limits"));
+                }
+                // Also when it is their own, written on another device: nothing goes that this one didn't show.
+                let known: BTreeSet<&str> = known.iter().map(String::as_str).collect();
+                if !answers.is_subset(&known) {
+                    return Err(AppError::Conflict("This review has more answers by now".into()));
+                }
+                let mut gone: BTreeSet<String> = answers.into_iter().map(Into::into).collect();
+                gone.insert(payload.id);
+                artifact.reviews.retain(|review| !gone.contains(&review.id));
             } else {
                 let index = artifact
                     .reviews
                     .iter()
                     .position(|review| review.id == payload.id)
-                    .ok_or_else(missing)?;
+                    .ok_or(AppError::Gone("This review was deleted"))?;
                 if rights < Role::Editor
                     && artifact.reviews[index].author_user_id != auth.user_id as u64
                 {
@@ -749,6 +817,57 @@ async fn review(
             ))
         })
         .await
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    fn review(id: usize, parent: Option<usize>, state: &str, body: &str) -> Review {
+        Review {
+            id: id.to_string(),
+            author_user_id: 1,
+            author_name: "Somebody".into(),
+            kind: "comment".into(),
+            body: body.into(),
+            anchor: None,
+            proposal: None,
+            base_hash: None,
+            state: state.into(),
+            created_at: 0,
+            parent_id: parent.map(|parent| parent.to_string()),
+        }
+    }
+
+    #[test]
+    fn what_is_dealt_with_counts_no_more_and_neither_do_its_answers() {
+        let reviews = [
+            review(1, None, "open", ""),
+            review(2, None, "resolved", ""),
+            review(3, Some(2), "open", ""),
+            review(4, Some(3), "open", ""),
+            review(5, Some(1), "open", ""),
+            review(6, Some(1), "resolved", ""),
+            review(7, None, "accepted", ""),
+            review(8, None, "rejected", ""),
+        ];
+        assert_eq!(still_open(&reviews), 2);
+        assert_eq!(under(&reviews, "2"), BTreeSet::from(["3", "4"]));
+        assert!(under(&reviews, "4").is_empty());
+    }
+
+    #[test]
+    fn a_file_keeps_only_so_many_comments_however_they_stand() {
+        let mut reviews: Vec<_> = (0..MAX_REVIEWS - 1).map(|id| review(id, None, "resolved", "")).collect();
+        assert!(takes_one_more(&reviews, 10));
+        reviews.push(review(MAX_REVIEWS, None, "resolved", ""));
+        assert!(!takes_one_more(&reviews, 10));
+        // Nor more text than 200 of the longest.
+        let long = "A".repeat(MAX_REVIEW + MAX_ANCHOR);
+        let reviews: Vec<_> = (0..199).map(|id| review(id, None, "resolved", &long)).collect();
+        assert!(takes_one_more(&reviews, long.len()));
+        assert!(!takes_one_more(&reviews, long.len() + 1));
+    }
 }
 
 #[cfg(test)]

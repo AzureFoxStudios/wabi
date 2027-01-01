@@ -15,8 +15,9 @@ import {
 	type ShareMedia
 } from './callRenderModel';
 import { computeCallLayout, DEFAULT_ACTIVE_SPEAKER_STATE, type ActiveSpeakerState } from './callLayoutManager';
-import type { CallRecordingPresetConfig, CallRecordingSnapshot, TileRect } from './callRecordingTypes';
+import type { CallRecordingPresetConfig, CallRecordingSnapshot, PictureNote, TileRect } from './callRecordingTypes';
 import { colorFromLabel } from './callRecordingUtils';
+import { putStream } from './mediaStreamBinding';
 
 /** Everybody in the call with their camera, and every shared screen, whichever way they come in. */
 export function whoIsInThePicture(snapshot: CallRecordingSnapshot): { participants: ParticipantMedia[]; shares: ShareMedia[] } {
@@ -24,12 +25,21 @@ export function whoIsInThePicture(snapshot: CallRecordingSnapshot): { participan
 	const camera = snapshot.localVideo.get('camera') ?? null, screen = snapshot.localVideo.get('screen') ?? (snapshot.isSharing ? snapshot.localScreenStream : null);
 	const names = Object.fromEntries(everybody.filter((one) => !one.isLocal).map((one) => [one.id, one.label]));
 	const named = (label: string, screenOf = false) => (snapshot.myName ? `${snapshot.myName}${screenOf ? "'s Screen" : ''}` : label);
+	const direct = new Map(everybody.map((one) => [one.id, one.stream]));
 	return {
 		participants: buildWabidbAwareParticipants(everybody, snapshot.remoteVideo, camera, screen, {})
-			.map((one) => (one.isLocal ? { ...one, label: named(one.label) } : one)),
+			// The way to their computer broke and the server has no picture of them either: the last one would only look as if they sat very still.
+			.map((one) => (one.isLocal ? { ...one, label: named(one.label) } : one.isDown && one.stream === direct.get(one.id) ? { ...one, hasVideo: false } : one)),
 		shares: mergeScreenShareEntries(snapshot.remoteVideo, snapshot.screenShares, screen, names)
 			.map((share) => ({ id: share.key, participantId: share.ownerId, label: share.isLocal ? named(share.label, true) : share.label, isLocal: share.isLocal, stream: share.stream }))
 	};
+}
+
+/** What stands at a picture that came over the server. It keeps its place, as on the call's own page. */
+export function noteAt(tile: RenderTile, snapshot: Pick<CallRecordingSnapshot, 'remoteVideo' | 'pictureNotes'>): PictureNote | undefined {
+	if (!tile.stream) return undefined;
+	for (const [key, note] of snapshot.pictureNotes) if (snapshot.remoteVideo.get(key) === tile.stream) return note;
+	return undefined;
 }
 
 /** The clock of the picture. A page in the background gets its own timers about once a second; a worker's go on. */
@@ -59,6 +69,7 @@ export class RecordingVideoComposer {
 	private stopClock: (() => void) | null = null;
 	private orderedTiles: RenderTile[] = [];
 	private heroTileIds: string[] = [];
+	private notes = new Map<string, PictureNote>();
 
 	constructor(preset: CallRecordingPresetConfig) {
 		this.width = preset.width;
@@ -112,6 +123,7 @@ export class RecordingVideoComposer {
 		this.orderedTiles = layoutResult.tileIds
 			.map((tileId) => tileById.get(tileId))
 			.filter((tile): tile is RenderTile => Boolean(tile));
+		this.notes = new Map(this.orderedTiles.flatMap((tile) => { const note = noteAt(tile, snapshot); return note ? [[tile.id, note] as const] : []; }));
 		this.syncVideoElements();
 	}
 
@@ -137,17 +149,16 @@ export class RecordingVideoComposer {
 		for (const [tileId, stream] of desired.entries()) {
 			const existing = this.videoElements.get(tileId);
 			if (existing) {
-				if (existing.srcObject !== stream) {
-					existing.srcObject = stream;
-					void existing.play().catch(() => undefined);
-				}
+				const before = existing.srcObject;
+				putStream(existing, stream);
+				if (existing.srcObject !== before) void existing.play().catch(() => undefined);
 				continue;
 			}
 			const video = document.createElement('video');
 			video.autoplay = true;
 			video.muted = true;
 			video.playsInline = true;
-			video.srcObject = stream;
+			putStream(video, stream);
 			void video.play().catch(() => undefined);
 			this.videoElements.set(tileId, video);
 		}
@@ -197,14 +208,14 @@ export class RecordingVideoComposer {
 		ctx.fillStyle = '#111827';
 		ctx.fillRect(x, y, width, height);
 
-		const video = this.videoElements.get(tile.id);
-		if (video && video.readyState >= 2) {
+		const video = this.videoElements.get(tile.id), note = this.notes.get(tile.id);
+		if (!note?.blank && video && video.readyState >= 2) {
 			this.drawVideo(video, x, y, width, height, tile.kind === 'screen' ? 'contain' : 'cover');
 		} else {
 			this.drawAvatarCard(tile, x, y, width, height);
 		}
 
-		this.drawTileLabel(tile.label, x, y, width, height);
+		this.drawTileLabel(note ? [tile.label, note.words] : [tile.label], x, y, width, height);
 		ctx.restore();
 	}
 
@@ -260,16 +271,17 @@ export class RecordingVideoComposer {
 		ctx.fillText(getInitial(tile.label), circleX, circleY + 2);
 	}
 
-	private drawTileLabel(label: string, x: number, y: number, width: number, height: number): void {
+	private drawTileLabel(lines: string[], x: number, y: number, width: number, height: number): void {
 		const ctx = this.context;
-		const labelHeight = 34;
+		const line = 22, labelHeight = 12 + line * lines.length;
 		ctx.fillStyle = 'rgba(2, 6, 23, 0.66)';
 		ctx.fillRect(x, y + height - labelHeight, width, labelHeight);
 		ctx.fillStyle = '#f8fafc';
 		ctx.font = '600 16px sans-serif';
 		ctx.textAlign = 'left';
 		ctx.textBaseline = 'middle';
-		ctx.fillText(label, x + 14, y + height - labelHeight / 2);
+		// The words get a line of their own, and small letters rather than an end nobody sees.
+		lines.forEach((words, n) => ctx.fillText(words, x + 14, y + height - labelHeight + 6 + line * (n + 0.5), width - 28));
 	}
 
 	private roundRectPath(

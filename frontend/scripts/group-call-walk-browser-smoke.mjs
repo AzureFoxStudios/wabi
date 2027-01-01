@@ -132,6 +132,24 @@ try {
 		await later(3);
 		await shows(ann, { [bob.name]: 'picture', [cat.name]: 'face and words' }, 'three seconds later');
 		await server(null);
+		// The menu of a tile. The profile comes beside the call, on a phone in front of it, and the call goes on.
+		for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+			await ann.page.setViewportSize(size);
+			await ann.press('openChannelCallPanel');
+			const tile = ann.page.locator('.media-tile').filter({ hasText: bob.name });
+			await tile.locator('.thing-dots').click();
+			const menu = ann.page.locator('[role=menu]');
+			assert.deepEqual(await menu.locator('[role^=menuitem]').allInnerTexts(), ['Pin tile', 'View profile']);
+			await menu.getByRole('menuitem', { name: 'View profile' }).click();
+			const profile = ann.page.locator('.profile-panel').filter({ hasText: bob.name }).first();
+			await profile.waitFor();
+			await later(1);
+			if (process.env.WABI_SMOKE_SCREENSHOTS) await ann.page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/call-profile-${size.width}.png` });
+			const { x, y, width } = await profile.boundingBox();
+			assert.ok(await ann.page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.profile-panel'), [x + width / 2, y + 60]), 'the profile can be seen');
+			await inCall(ann, 'with a profile open');
+		}
+		await ann.page.setViewportSize({ width: 1280, height: 800 });
 		for (const one of team) await one.hangUp();
 		await lab.ended(...team);
 	});

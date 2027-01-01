@@ -190,10 +190,11 @@ function failed(error: unknown): void {
 }
 
 /** Hands the files over as soon as they are whole, and puts up the card that says where they are. */
-async function keep(saving: Promise<SavedRecording | null>, problem: CallRecordingProblem | null): Promise<void> {
+async function keep(saving: Promise<SavedRecording | null>, ended: CallRecordingProblem | null): Promise<void> {
 	const by = recordedBy;
 	const saved = await saving;
 	if (!saved) return;
+	const problem = saved.onlyVoices ? 'only-voices' : ended;
 	if (pageGone) await pageGone;
 	const files = saved.files.map((file) => ({ ...file }));
 	// The Android app's page can't download. There the card has the button.

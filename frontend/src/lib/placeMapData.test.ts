@@ -63,4 +63,9 @@ describe('place map data', () => {
 			pois: [{ id: 'meeting-point', x: 0.25, y: 0.75, layerId: 'trail-map' }]
 		});
 	});
+
+	test('a spot on a plan keeps the look of its place until somebody gives it one', () => {
+		const look = (themePreset?: unknown) => normalizeRegistryPayload([{ name: 'Campus', poiThemePreset: 'campus', pois: [{ name: 'Door', themePreset }] }])[0].pois[0].themePreset;
+		expect([look(), look('unheard of'), look('classic'), look('quest')]).toEqual([null, null, 'classic', 'quest']);
+	});
 });

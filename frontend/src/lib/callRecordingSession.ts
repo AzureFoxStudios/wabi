@@ -14,6 +14,8 @@ export interface SavedRecording {
 	files: FinishedFile[];
 	keepers: RecordingKeeper[];
 	startedAt: number;
+	/** The file with everybody in it stayed empty: these are single voices. */
+	onlyVoices: boolean;
 }
 
 /** What the parts of a file name are called, in the language of the app. */
@@ -129,7 +131,7 @@ export class CallRecordingSession implements RecorderSession<SavedRecording> {
 			if (!whole.length || !(done[0].reason instanceof NothingRecorded)) throw done[0].reason;
 			console.warn('[CallRecording] only the extra files have something in them:', done[0].reason);
 		}
-		return { files: whole.map((one) => one.file), keepers: whole.map((one) => one.keep), startedAt: this.startedAt };
+		return { files: whole.map((one) => one.file), keepers: whole.map((one) => one.keep), startedAt: this.startedAt, onlyVoices: done[0].status === 'rejected' };
 	}
 
 	discard(): void {

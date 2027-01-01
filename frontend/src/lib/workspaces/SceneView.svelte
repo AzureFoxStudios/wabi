@@ -1,28 +1,29 @@
 <!-- A native canvas slide. It draws inside AudienceSlide and takes its face from the slide tokens
      (--slide-face, the exports' Arial), so canvas text matches the PPTX subset (sceneExport.ts). -->
 <script lang="ts">
+    import { _ } from '$lib/i18n';
     import { cleanDesign, scenePalette, tableRows, chartRows, type SlideDesign } from './scene';
     let { design }: { design: SlideDesign } = $props();
     const safe = $derived.by(() => { try { return cleanDesign(design); } catch { return null; } });
 </script>
 {#if safe}
-    <div class="scene" style:background={scenePalette[safe.theme].background} aria-label="Slide canvas">
+    <div class="scene" style:background={scenePalette[safe.theme].background} aria-label={$_('office.slides.slide')}>
         {#each safe.objects as object (object.id)}
             <div class="object" style:left={`${object.x*100}%`} style:top={`${object.y*100}%`} style:width={`${object.w*100}%`} style:height={`${object.h*100}%`} style:background={object.fill} style:color={object.color} style:font-size={`${object.fontSize/10}cqw`} style:text-align={object.align} class:ellipse={object.kind==='ellipse'}>
                 {#if object.kind==='text'}<div class="text">{object.text}</div>
                 {:else if object.kind==='image' && object.image}<img src={object.image} alt={object.text} style:object-fit={object.fit} style:object-position={`${object.cropX*100}% ${object.cropY*100}%`} draggable="false"/>
-                {:else if object.kind==='line'}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={object.text || 'Line'}><line x1="0" y1="0" x2="100" y2="100" stroke={object.color} stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+                {:else if object.kind==='line'}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={object.text || $_('office.slides.line')}><line x1="0" y1="0" x2="100" y2="100" stroke={object.color} stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
                 {:else if object.kind==='table'}
                     {@const rows=tableRows(object.text)}
-                    {#if rows.length}<table><tbody>{#each rows as row,index}<tr>{#each row as cell}{#if index===0}<th scope="col">{cell}</th>{:else}<td>{cell}</td>{/if}{/each}</tr>{/each}</tbody></table>{:else}<p class="invalid">Table requires at most 20 rows and 8 tab-separated columns.</p>{/if}
+                    {#if rows.length}<table><tbody>{#each rows as row,index}<tr>{#each row as cell}{#if index===0}<th scope="col">{cell}</th>{:else}<td>{cell}</td>{/if}{/each}</tr>{/each}</tbody></table>{:else}<p class="invalid">{$_('office.slides.table_broken')}</p>{/if}
                 {:else if object.kind==='chart'}
                     {@const rows=chartRows(object.text)}{@const maximum=Math.max(1,...rows.map(row=>Math.abs(row.value)))}
-                    {#if rows.length}<div class="chart" role="img" aria-label={rows.map(row=>`${row.label}: ${row.value}`).join(', ')}>{#each rows as row}<div class="chart-row"><span>{row.label}</span><div class="bar-space"><i class="axis"></i><i class="bar" style:left={`${row.value<0?50-Math.abs(row.value)/maximum*50:50}%`} style:width={`${Math.abs(row.value)/maximum*50}%`} style:background={scenePalette[safe.theme].accent}></i></div><span>{row.value}</span></div>{/each}</div>{:else}<p class="invalid">Chart requires label and numeric value columns separated by a tab.</p>{/if}
+                    {#if rows.length}<div class="chart" role="img" aria-label={rows.map(row=>`${row.label}: ${row.value}`).join(', ')}>{#each rows as row}<div class="chart-row"><span>{row.label}</span><div class="bar-space"><i class="axis"></i><i class="bar" style:left={`${row.value<0?50-Math.abs(row.value)/maximum*50:50}%`} style:width={`${Math.abs(row.value)/maximum*50}%`} style:background={scenePalette[safe.theme].accent}></i></div><span>{row.value}</span></div>{/each}</div>{:else}<p class="invalid">{$_('office.slides.chart_broken')}</p>{/if}
                 {/if}
             </div>
         {/each}
     </div>
-{:else}<p role="alert">This slide design is unavailable or exceeds its safety limits.</p>{/if}
+{:else}<p role="alert">{$_('office.slides.scene_broken')}</p>{/if}
 <style>
     .scene {position:absolute;inset:0;overflow:hidden;container-type:inline-size;}
     .object {position:absolute;box-sizing:border-box;overflow:hidden;line-height:1.25;font-family:var(--slide-face, Arial, sans-serif);letter-spacing:0;}
