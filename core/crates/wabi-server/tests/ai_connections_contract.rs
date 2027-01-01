@@ -853,6 +853,11 @@ impl Rooms {
 }
 
 const NOT_OPEN: &str = "This room is not open to this connection. Call list_rooms and use one of the rooms it gives; do not try others.";
+/// The refusal says which rooms are open instead; that part depends on the rooms of the test.
+#[track_caller]
+fn assert_not_open(said: &str) {
+    assert!(said.starts_with(NOT_OPEN), "{said}");
+}
 const SECRETS: [&str; 9] = ["Garden club", "Kitchen table", "Recipes", "Plant beans", "Secret beans", "Sow in May", "Bean soup", "Soak overnight", "dinner"];
 
 fn tells_nothing(text: &str) {
@@ -2279,7 +2284,7 @@ async fn what_does_not_belong_in_a_gallery_stays_out() {
     for (name, args) in [("prepare_gallery_image", picture(&r.chat, PNG.len())), ("list_gallery", json!({"roomId": r.chat}))] {
         assert!(r.refused(name, &args).await.contains("kind gallery"), "{name}");
     }
-    assert_eq!(r.refused("prepare_gallery_image", &picture(&closed, PNG.len())).await, NOT_OPEN);
+    assert_not_open(&r.refused("prepare_gallery_image", &picture(&closed, PNG.len())).await);
     for (key, value) in [("mimeType", json!("image/svg+xml")), ("mimeType", json!("text/html")), ("fileName", json!("../beans.png")), ("fileSize", json!(10_485_761))] {
         let mut args = picture(&room, PNG.len());
         args[key] = value.clone();
@@ -2361,7 +2366,7 @@ async fn whatever_stops_an_ai_stops_its_pictures() {
 
     r.w.room_access(r.bot, &room, false).await;
     for (name, args) in &writes {
-        assert_eq!(r.refused(name, args).await, NOT_OPEN, "{name}");
+        assert_not_open(&r.refused(name, args).await);
     }
     r.w.room_access(r.bot, &room, true).await;
     r.tool("publish_gallery_image", publish(&room, &receipt)).await;
@@ -2655,7 +2660,7 @@ async fn an_ai_posts_uncalled_in_an_ordinary_room_only_where_the_owner_allowed_i
     let sent = r.tool("post_in_chat", with_picture).await;
     let stored = r.w.state.wdb.get_message_typed(sent["messageId"].as_str().unwrap()).await.unwrap().unwrap();
     assert_eq!((stored.author_user_id, stored.files.len()), (r.bot, 1));
-    assert_eq!(r.refused("post_in_chat", &json!({"roomId": "ch_none", "text": "x"})).await, NOT_OPEN);
+    assert_not_open(&r.refused("post_in_chat", &json!({"roomId": "ch_none", "text": "x"})).await);
 }
 
 /// "Nothing to add" is only about a person's message that the AI may answer, in a room it reaches.
@@ -2677,7 +2682,7 @@ async fn an_ai_says_it_has_nothing_to_add_only_where_it_could_answer() {
     assert!(r.refused("nothing_to_add", &own).await.contains("no such post"));
     let mut elsewhere = here;
     elsewhere["roomId"] = json!("ch_none");
-    assert_eq!(r.refused("nothing_to_add", &elsewhere).await, NOT_OPEN);
+    assert_not_open(&r.refused("nothing_to_add", &elsewhere).await);
 }
 
 #[tokio::test]
