@@ -96,6 +96,7 @@ try {
 		// Somebody types, and the app's files begin to come: the first half of each, then nothing more.
 		await page.locator('#new-name').waitFor();
 		assert.equal(await page.locator('link[data-wabi-look]').evaluateAll((links) => links.every((link) => link.media === 'all')), true, 'the page has its styles');
+		assert.equal(await page.locator('#new-name').evaluate((field) => getComputedStyle(field).borderTopWidth), '1px', 'the field has its edge before anything of the app is here');
 		trouble = (path) => app.includes(path) ? 'half' : undefined;
 		await page.locator('#new-name').fill('Mia');
 		await until('typing starts the download', () => waiting.size >= 4);
@@ -201,6 +202,39 @@ try {
 		await page.getByRole('heading', { name: "That link doesn't work" }).waitFor();
 		assert.equal(await page.locator('#new-password').count(), 0);
 		assert.deepEqual(others, [], 'and that server hears nothing');
+		await page.context().close();
+	}
+
+	{ // From a page of the app to an invitation and back, as the desktop app does it: each has its own sheets, so the app loads anew.
+		const { page, broken } = await phone();
+		const go = async (to) => {
+			await page.evaluate((to) => { window.before = true; const link = Object.assign(document.createElement('a'), { href: to, id: 'go' }); document.querySelector('.app-content-layer, .public-page').append(link); link.click(); }, to);
+			await page.waitForURL((url) => url.pathname === to, { waitUntil: 'commit' });
+		};
+		const anew = () => page.evaluate(() => !window.before).catch(() => false);
+		await page.goto(`http://${home}/privacy`);
+		await page.locator('.public-page').waitFor();
+		await go('/join');
+		await page.getByRole('heading', { name: 'Open your invitation again' }).waitFor();
+		assert.equal(await anew(), false, 'the way there is one inside the page');
+		await page.goBack();
+		await until('Back loads the app anew', anew);
+		await page.locator('.public-page').waitFor();
+		assert.equal(new URL(page.url()).pathname, '/privacy');
+		await go('/join');
+		await page.getByRole('heading', { name: 'Open your invitation again' }).waitFor();
+		await go('/terms');
+		await until('so does a link', anew);
+		await page.locator('.public-page').waitFor();
+
+		// An address that leads nowhere has no layout around it, and the way out of it loads anew too.
+		await page.goto(`http://${home}/nowhere/at/all`);
+		await page.locator('#error-title').waitFor();
+		await page.evaluate(() => { window.before = true; });
+		await page.getByRole('navigation').getByRole('link', { name: 'Privacy' }).click();
+		await until('a link on the error page loads anew', anew);
+		await page.locator('.public-page').waitFor();
+		assert.deepEqual(broken, []);
 		await page.context().close();
 	}
 

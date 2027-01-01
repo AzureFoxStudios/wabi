@@ -81,6 +81,14 @@ for (const [name, files] of [['invitation', visit.join], ['opening page', visit.
 }
 if (!(visit.size?.join > 0 && visit.size.opening > 0 && visit.size.app > 0 && visit.languages.en.size > 0)) problems.push('index.html does not know how big the files of a first page are (scripts/build.mjs).');
 
+// A value from a sheet of the app that an invitation uses, but no sheet of its own sets: a field without
+// an edge, until the app behind it is there. Looking at the page too late does not show it.
+const sheets = (files) => files.map((file) => readFileSync(`${root}build/${plain(file)}`, 'utf8')).join('\n');
+const sets = (css) => new Set([...css.matchAll(/[{;](--[\w-]+):/g)].map((match) => match[1]));
+const own = sheets(visit.styles.join), set = sets(own), inApp = sets(sheets(visit.styles.door));
+if (!inApp.size || !set.size) problems.push('The sheets of a first page set no values: this check no longer finds what it should measure.');
+for (const name of new Set([...own.matchAll(/var\((--[\w-]+)\)/g)].map((match) => match[1]))) if (!set.has(name) && inApp.has(name)) problems.push(`src/styles/light.css lacks the sheet that sets ${name}: an invitation uses it.`);
+
 // Every text a page can name before the whole language file is there has to be in the part it comes with.
 const catalog = JSON.parse(text('src/lib/i18n/locales/en.json'));
 const at = (words, key) => key.split('.').filter(Boolean).reduce((node, part) => node?.[part], words);

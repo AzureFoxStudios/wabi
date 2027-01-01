@@ -72,11 +72,11 @@ if (env.STATIC_BUILD) {
 	for (const part of ['door', 'join', 'opening']) visit[part] = visit[part].filter((file) => !named.includes(file));
 	// For the lines that show how much is still missing.
 	visit.size = { door: await bytes(visit.door), join: await bytes([...named, ...visit.join]), opening: await bytes([...named, ...visit.opening]), app: await bytes(visit.app) };
-	for (const words of Object.values(visit.languages)) words.size = await bytes(words.app);
+	for (const words of Object.values(visit.languages)) { words.size = await bytes(words.app); words.doorSize = await bytes(words.door); }
 	if (!page.includes(visitMarker)) throw new Error('[build] index.html has no place for the files of the first visit');
 	// The script in src/app.html brings each page its stylesheets, so that the start screen shows before they are here.
 	if (/rel="stylesheet"/.test(page)) throw new Error('[build] index.html names a stylesheet itself now: it would keep the start screen empty. Import it in a layout below src/routes/ instead of the outermost one.');
-	if (!visit.styles.door.length || !visit.styles.join.length) throw new Error('[build] The first visit has no stylesheets');
+	for (const [name, styles] of Object.entries(visit.styles)) if (!styles.length) throw new Error(`[build] The first visit has no stylesheets for: ${name}`);
 	await writeFile(pagePath, page.replace(visitMarker, () => JSON.stringify(visit)));
 	await rm(visitPath);
 

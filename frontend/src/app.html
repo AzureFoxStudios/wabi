@@ -170,8 +170,8 @@
 				// how many of the bytes have arrived.
 				window.__wabiFetchApp = (tell) => {
 					const text = words(), more = page !== files.door;
-					const wanted = [...(more ? files.door : []), ...files.app, ...text.app];
-					const all = (more ? files.size.door : 0) + files.size.app + text.size;
+					const wanted = [...(more ? [...files.door, ...text.door] : []), ...files.app, ...text.app];
+					const all = (more ? files.size.door + text.doorSize : 0) + files.size.app + text.size;
 					const hear = () => tell && tell(wanted.reduce((sum, href) => sum + (coming.get(href)?.bytes || 0), 0), all);
 					listening.add(hear);
 					return Promise.all(wanted.map(bring)).finally(() => listening.delete(hear));

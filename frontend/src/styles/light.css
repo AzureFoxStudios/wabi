@@ -5,6 +5,9 @@
 @import './ui-size.css';
 @import './base.css';
 @import './components/controls.css';
+@import './motion.css';
+@import './polish.css';
+@import './character.css';
 @import './typography.css';
 @import './login-skin.css';
 @import './controls-kit.css';

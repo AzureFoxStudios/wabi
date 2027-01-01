@@ -1,7 +1,7 @@
 //! The address of the community's page: `/`, or one of its own such as `/test`.
 //!
 //! With `WABI_COMMUNITY_PATH=test` the community opens at `/test`, and `/` shows a page that belongs to
-//! no server in particular (`frontend/src/routes/opening`). Only the page moves. The API, the live
+//! no server in particular (`frontend/src/routes/(app)/opening`). Only the page moves. The API, the live
 //! connection, uploads, invitations and copied links stay where they are, so apps, connected AIs and
 //! sign-ins go on working.
 

@@ -99,7 +99,7 @@ The whole takes as long as the app is heavy: 543 kB until the form, about 1 MB m
 | a script lost on the way cannot be asked for again without a reload (see below) | the start screen says so and offers "Try again"; the link stays, and so does the name typed before |
 | after joining, the app opened at once and showed its sign-in form until its files had come | the invitation page stays, with a line that shows how much has arrived |
 
-Since 1 January 2027 a lost stylesheet of the sign-in page and of the app's frame is asked for in the same way. Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to the error page.
+The app's frame was covered by this before. Since 1 January 2027 the sheets that only the sign-in page has are asked for in the same way too. Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to the error page.
 
 ## An invitation without the app around it, 1 January 2027
 
@@ -118,6 +118,9 @@ Times from one run each on a made line (100 kbit/s down, 50 up, 600 ms there and
 - The words: `LIGHT_SECTIONS` in `src/lib/i18n/door/sections.ts` is what an invitation says. Everything else comes with the layout of the app.
 - The stylesheets: `index.html` names none any more. The script in `src/app.html` asks for those of the page that is opened, in the order the app needs (`styles` in `scripts/first-visit-build.ts`).
 - What only the desktop app, the Android app or the showcase needs is loaded there (`src/hooks.client.ts`).
+- Gone from `/join`, on purpose: the sign for a lost connection and the line before an update (both belong to the live connection, which this page does not have), and the scenery behind some looks. The worker for the offline copy is no longer set up there either: it would fetch the whole app in the background, on the same weak line. It is set up when the app opens.
+- Going from the app to an invitation and back loads the app anew, because the sheets of both on one page would mix.
+- The form was compared with the one before in all 22 looks, before anything is typed, style by style for every element: only the scenery is gone. `check-first-visit.mjs` fails when an invitation uses a value that only a sheet of the app sets.
 
 What still weighs the most: the Svelte and SvelteKit runtime, the reader for plural forms in texts, the colours of the themes and the icons.
 

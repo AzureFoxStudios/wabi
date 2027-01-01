@@ -2,8 +2,8 @@
 	// An invitation opens on a phone with one bar of signal. So it has a layout of its own, without anything
 	// of the app: what this file and the page import is all that somebody waits for.
 	import '../../styles/light.css';
-	import { onMount, type Component, type Snippet } from 'svelte';
-	import { afterNavigate, beforeNavigate } from '$app/navigation';
+	import { onDestroy, onMount, type Component, type Snippet } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
 	import { initI18n, loadAllMessages } from '$lib/i18n';
 	import { injectNeutralBranding, isNeutralBrandingEnabled } from '$lib/components/loginHelpers';
 	import { isDesktopTauri } from '$lib/tauri-platform';
@@ -21,11 +21,8 @@
 		window.dispatchEvent(new CustomEvent('wabi:boot-hide', { detail: { failed: false } }));
 	});
 	// So the app loads anew, or it would look a little different until the next start.
-	beforeNavigate(({ to, willUnload, cancel }) => {
-		if (!fromApp || willUnload || !to) return;
-		cancel();
-		location.assign(to.url);
-	});
+	// The address is the next page's already here, after a link as well as after Back.
+	onDestroy(() => { if (fromApp) location.reload(); });
 
 	onMount(() => {
 		injectNeutralBranding(isNeutralBrandingEnabled());
