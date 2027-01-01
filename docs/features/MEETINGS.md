@@ -2,7 +2,7 @@
 
 Somebody says when, the others say if they come. A meeting belongs to one server room (text, announcement, project) and stands between its messages where it was made; the next one is a line on top of the room.
 
-**Maturity:** on a branch since 1 January 2027, not live. The server has its own tests; the page was looked at in Chromium on Linux with made-up answers, at computer and phone size. Page and server together (`frontend/scripts/room-meetings-browser-smoke.mjs`) have not run yet. Not tried: a real phone, its calendar app, a push on a sleeping phone, Safari, the desktop app. The Spanish and Thai words have had no native reader.
+**Maturity:** on a branch since 1 January 2027, not live. The server has its own tests; page and server ran together in Chromium on Linux, with three accounts, at computer and phone size (`frontend/scripts/room-meetings-browser-smoke.mjs`), up to two people connected in the voice room. Not tried: a real phone, its calendar app, a push on a sleeping phone, Safari, the desktop app. The Spanish and Thai words have had no native reader.
 
 ## What people do
 
