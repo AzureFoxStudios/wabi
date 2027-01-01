@@ -55,6 +55,14 @@ caller with 400 and the words to start again — the same shape as Steam's retur
 `NON_ACCOUNT_OR_BODY_FIRST` with its reason. That list is what the fence reads, so the fix is
 pinned, not hidden.
 
+`test` then failed too, twice, and the cause was this branch's own: it runs
+`tests/rooms_and_handovers_contract.rs`, which asks **every** route of the server about hidden rooms
+and about rooms that are not there and requires the answers to be word for word the same. A
+per-account limit of eight a minute on `POST /discord/unlink` made the eleventh identical call
+answer differently from the second. The limit is gone: unlinking forgets one record, repeating it
+changes nothing, and two identical calls must be told apart by nothing at all. The limit on
+`/link/start` stays, where it belongs.
+
 ## The states that were rendered
 
 Each of these was rendered from the real component, not from a copy, and the assertions are about

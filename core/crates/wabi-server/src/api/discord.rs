@@ -619,8 +619,10 @@ async fn unlink(auth: AuthUser, State(state): State<Arc<AppState>>) -> Result<Js
         return Err(AppError::Forbidden("Guests have no Discord account here".into()));
     }
     {
+        // No rate limit here on purpose: this forgets one record and repeating it changes
+        // nothing, and two identical calls must be told apart by nothing at all
+        // (`tests/rooms_and_handovers_contract.rs` asks every route that question).
         let mut waiting = pending().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        waiting.admit(auth.user_id, "unlink", 8)?;
         waiting.flows.retain(|_, flow| flow.user != auth.user_id);
     }
     change_links(&state, |links| {

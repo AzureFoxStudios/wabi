@@ -96,7 +96,7 @@ turns the companion off and writes one line to the log rather than half-working.
 | `GET /api/discord/status` | the signed-in person | `{configured, redirectUri, scopes}` and, if linked, `{linked, account, guilds, scopes, linkedAt}`. Guests are refused |
 | `POST /api/discord/link/start` | the signed-in person | `{authorizeUrl, expiresIn}`, plus the state cookie. Four tries a minute, one pending link per account |
 | `GET /api/discord/link/callback` | anonymous, by necessity | Discord's return. Strictly `code`, `state`, `error`, `error_description`, once each |
-| `POST /api/discord/unlink` | the signed-in person | Forgets that account's record. Eight tries a minute |
+| `POST /api/discord/unlink` | the signed-in person | Forgets that account's record. No limit: repeating it changes nothing, and two identical calls must answer the same |
 
 These are the only routes, and the module fetches nothing else from Discord: no messages, no
 channels, no members, no voice. Requests to Discord go through one client that refuses plain http,
