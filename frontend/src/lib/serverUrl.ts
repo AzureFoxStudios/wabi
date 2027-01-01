@@ -17,6 +17,12 @@ const TAB_URL_KEY = 'wabi.serverUrlOfTab';
 /** Where a window kept its server with "remember" off until January 2027. Only read. */
 const SESSION_URL_KEY = 'wabi.serverUrlSession';
 const URL_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+/**
+ * Where the app files things while nobody has picked a server in it. Only the name of a drawer, kept
+ * because notes from before lie in it. Nothing is asked there: a name on the internet can belong to
+ * somebody else one day, and whoever owns it would decide what the app's first screen looks like.
+ */
+const NO_SERVER_YET = 'https://wabi.chat';
 
 /**
  * The server chosen for this window, or null while nobody chose one. It is read once, when the page
@@ -371,6 +377,16 @@ export function serverOfNewTab(): string | null {
 	return unchosenServer().url;
 }
 
+/** The app is open and nobody has picked a server in it yet, so there is nobody to ask. */
+export function noServerYet(): boolean {
+	return browser && !chosenHere && unchosenServer().source === 'prod_tauri';
+}
+
+/** A request that would go to the drawer's name instead of a server somebody picked. */
+export function goesToNobody(url: string): boolean {
+	return noServerYet() && (url === NO_SERVER_YET || url.startsWith(`${NO_SERVER_YET}/`));
+}
+
 /** The server whose own address this page was opened at. Null where the page is no server's (desktop app, dev server). */
 export function serverOfPage(): string | null {
 	return browser && unchosenServer().url === window.location.origin ? window.location.origin : null;
@@ -404,7 +420,7 @@ function unchosenServer(): { url: string; source: string } {
 		if (import.meta.env.DEV) {
 			return { url: `${protocol}//${hostname}:3000`, source: 'dev_tauri' };
 		}
-		return { url: `https://${brandConfig.domain}`, source: 'prod_tauri' };
+		return { url: NO_SERVER_YET, source: 'prod_tauri' };
 	}
 
 	// 3. Vite dev server — use the page's hostname with backend port 3001

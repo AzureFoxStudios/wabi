@@ -189,6 +189,8 @@ try {
 	await chatter;
 	const list = Array.from({ length: 9 }, (_, n) => `Row ${n + 1}`);
 	for (const title of list) { await make(bot, title); await card(title).waitFor({ state: 'attached' }); await pause(450); }
+	// On a slow machine the last one has not begun to fall yet.
+	await talk.waitForFunction(() => window.fell['Row 9']);
 	const fell = await talk.evaluate(() => window.fell);
 	console.log('fell', JSON.stringify(fell));
 	for (const title of ['Hang the street portraits', 'Print the captions', 'stamp Print the captions', ...names, ...list]) assert.equal(fell[title], 1, `${title} falls once`);
