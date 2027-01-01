@@ -964,22 +964,22 @@
       "checking_short": "Comprobando…"
     },
     "sentence": {
-      "server_readable": "El operador del servidor puede leer los mensajes de este canal.",
-      "server_readable_conversation": "El operador del servidor puede leer los mensajes de esta conversación.",
+      "server_readable": "Quien lleva este servidor puede leer los mensajes de este canal.",
+      "server_readable_conversation": "Quien lleva este servidor puede leer los mensajes de esta conversación.",
       "server_readable_by_choice": "Elegiste enviar sin cifrado en esta conversación.",
       "encryption_pending": "Los mensajes esperan a los dispositivos de todos. Puedes elegir enviarlos legibles por el servidor.",
       "experimental_encryption": "Sin verificación independiente."
     },
     "phone": {
-      "server_readable": "El operador puede leer este canal.",
-      "server_readable_conversation": "El operador puede leer esta conversación.",
+      "server_readable": "Quien lleva este servidor puede leerlo todo.",
+      "server_readable_conversation": "Quien lleva este servidor puede leerlo todo.",
       "server_readable_by_choice": "Elegiste legible por el servidor.",
       "encryption_pending": "Esperando dispositivos.",
       "experimental_encryption": "Sin verificación independiente."
     },
     "popover": {
-      "server_readable": "El operador del servidor puede leer los mensajes de este canal.",
-      "server_readable_conversation": "El operador del servidor puede leer los mensajes de esta conversación.",
+      "server_readable": "Quien lleva este servidor puede leer los mensajes de este canal.",
+      "server_readable_conversation": "Quien lleva este servidor puede leer los mensajes de esta conversación.",
       "server_readable_by_choice": "Elegiste enviar sin cifrado en esta conversación. El operador del servidor puede leer los mensajes enviados así.",
       "encryption_pending": "Los mensajes esperan a los dispositivos de todos. Puedes elegir enviarlos legibles por el servidor.",
       "experimental_encryption": "Los mensajes nuevos reciben cifrado experimental en el dispositivo de quien los envía antes de llegar al servidor. El operador del servidor aún puede ver quién está en esta conversación y cuándo se envían los mensajes. La mayoría de las fotos llevan una vista previa pequeña con el mismo cifrado. Por ella, el operador puede saber qué archivos son fotos y cuánto pesa cada vista previa. Los mensajes anteriores conservan la protección con la que se enviaron.",
@@ -11721,7 +11721,8 @@
     "connecting": "Conectando…",
     "reconnecting": "Reconectando…",
     "unreachable": "No se puede acceder al servidor",
-    "keeps_trying": "Wabi sigue intentándolo y se conecta solo cuando el servidor responda. Lo que escribiste sigue aquí."
+    "keeps_trying": "Wabi sigue intentándolo y se conecta solo cuando el servidor responda. Lo que escribiste sigue aquí.",
+    "home_hint": "Quizá el ordenador donde funciona está apagado, o no estás en su wifi."
   },
   "rdw": {
     "discard_title": "¿Descartar este borrador?",

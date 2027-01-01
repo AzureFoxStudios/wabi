@@ -236,7 +236,7 @@ A **look** gives a theme a material: its own title face, corners, selected row, 
 
 ### 5.3 Status marks
 
-Status is a 6–7px dot or a 12–14px glyph *plus a word*. Never a colored frame, stripe or left bar. One exception, asked for by the owner: while the app is offline there is a 4px `--w-danger` line across the top of the window and the corner badge turns solid red and says "Offline". A lost connection gets 4 seconds to come back first (`effects/connectionBadgeStatus.ts`). It covers no text and takes no clicks. Away = `--w-warn` dot; offline = hollow ring (`--w-faint` 1.5px); busy = `--w-danger` dot.
+Status is a 6–7px dot or a 12–14px glyph *plus a word*. Never a colored frame, stripe or left bar. One exception, asked for by the owner: while the app is offline there is a 4px `--w-danger` line across the top of the window and the corner badge turns solid red and says "Offline". On a server at a home address (plain http, private IPv4) a second line says what it may be: the computer is off, or this device is not on its Wi-Fi. A lost connection gets 4 seconds to come back first (`effects/connectionBadgeStatus.ts`). It covers no text and takes no clicks. Away = `--w-warn` dot; offline = hollow ring (`--w-faint` 1.5px); busy = `--w-danger` dot.
 
 ### 5.4 Required `roles.ts` changes (land first)
 
@@ -441,13 +441,13 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 
 | State | Glyph | Desktop words | Phone short sentence |
 |---|---|---|---|
-| Server-readable | Open lock | **Server-readable** · The server operator can read messages in this channel. | The operator can read this channel. |
+| Server-readable | Open lock | **Server-readable** · Whoever runs this server can read the messages in this channel. | Whoever runs this server can read it all. |
 | Server-readable by choice | Open lock | **Server-readable by choice** · You chose to send without encryption in this conversation. | You chose server-readable. |
 | Encryption pending | Hourglass | **Encryption pending** · Messages wait for everyone's devices. You can choose to send server-readable instead. | Waiting for devices. |
 | Experimental encryption | Closed lock | **Experimental encryption** · Not independently verified. | Not independently verified. |
 | Checking | Hourglass | **Checking privacy…** | Checking… |
 
-  On phones the state word plus the short sentence stay visible; never a bare glyph. In DMs "this channel" becomes "this conversation".
+  On phones the state word plus the short sentence stay visible; never a bare glyph. In DMs "this channel" becomes "this conversation"; the short sentence says "it all" in both.
 - **One state source:** `lib/privacy/privacyState.ts` exports `privacyStateFor({ channel, encryptSend, dmMode, policy })` → one of the states above. It produces only states the branch can actually derive (today: Server-readable from plaintext, Experimental encryption from `encryptSend`, Server-readable by choice when the sender turned encryption off in a room whose policy is encrypted, Encryption pending when the room policy reports pending devices, Checking while the policy request is in flight). It never infers encryption from retention. The composer, the DM header seal chip, the thread list chips and the palette all render from it (`PrivacyBadge.svelte`, variants `colophon | chip | popover`). The current composer label "End-to-end encrypted" is replaced by "Experimental encryption".
 - **Privacy popover** (click the colophon): title = state word with glyph; body: what the operator can read; facts `Room` (`#general · Common Ground`), `Kept` ("Until someone deletes them", "24 hours", "Live only · not saved"), `Encryption` ("Only for DMs and groups" in community channels; "Experimental · not independently verified" in encrypted rooms); footer link "How privacy works in Wabi" (opens `/privacy`).
 
@@ -705,7 +705,7 @@ Never: "Beta", "New", "NEW!" badges on features, "Available now", "Coming soon",
 
 | Situation | Exact words |
 |---|---|
-| Community channel or older room without encryption | "Server-readable" · "The server operator can read messages in this channel." |
+| Community channel or older room without encryption | "Server-readable" · "Whoever runs this server can read the messages in this channel." |
 | Sender chose plaintext fallback | "Server-readable by choice" |
 | New DM/group before devices are ready | "Encryption pending" · "Messages wait for everyone's devices. You can choose to send server-readable instead." |
 | Encrypted (new rooms, experimental) | "Experimental encryption" · "Not independently verified." |
