@@ -20,7 +20,7 @@ use wabidb::{
     projections::messages::MessagePageCursor,
 };
 
-use super::project_tasks::require_project;
+use super::{project_news::hide_spoilers, project_tasks::require_project};
 use crate::{
     ai_spaces::is_hidden,
     api::e2ee::{is_ciphertext, room_blocks_server_content},
@@ -160,8 +160,8 @@ impl Hunt<'_> {
             room_name: room.name.clone(),
             id: row.id.to_owned(),
             thread_id: None,
-            title: row.title.chars().take(200).collect(),
-            snippet: shown.map(|at| snippet(texts[at], &self.words)).unwrap_or_default(),
+            title: if matches!(row.kind, Kind::File) { row.title.chars().take(200).collect() } else { short_title(row.title) },
+            snippet: shown.map(|at| snippet(&hide_spoilers(texts[at]), &self.words)).unwrap_or_default(),
             state: None,
             link: None,
             covered: false,
@@ -184,7 +184,13 @@ impl Hit {
     }
 }
 
-/// The piece of a text around the first word that was found.
+/// A title without what it hides between `||`.
+fn short_title(title: &str) -> String {
+    hide_spoilers(title).chars().take(200).collect()
+}
+
+/// The piece of a text around the first word that was found. What the text hides is taken out before this:
+/// a word in there is found, and the piece does not say so.
 fn snippet(text: &str, words: &[String]) -> String {
     let chars: Vec<char> = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
     let small: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
@@ -307,7 +313,7 @@ async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut H
                 let row = Row { kind: Kind::Post, id: &post.post_id, title, author: Some(post.author_user_id), at: post.created_at_micros };
                 if let Some(hit) = hunt.look(room, row, &[&post.body]) {
                     hit.thread_id = Some(thread.thread_id.clone());
-                    hit.title = thread.title.chars().take(200).collect();
+                    hit.title = short_title(&thread.title);
                 }
             }
         }

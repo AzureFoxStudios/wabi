@@ -1,4 +1,5 @@
 import { derived, writable } from 'svelte/store';
+import { onAuthSessionCleared } from './authSession';
 import { displayEnhancementSettingsStore } from './displayEnhancements';
 import { activeServerSpoilAll, activeServerUnspoilAll } from './serverSettings';
 import { getServerUrl } from './serverUrl';
@@ -12,8 +13,8 @@ export function uncover(id: string): void {
 	opened.update((ids) => new Set(ids).add(keyOf(id)));
 }
 
-/** With who signs out goes what they had opened: the next person on this device presses for themselves. */
-export const coverAll = (): void => opened.set(new Set());
+// With who signs out, or whose sign-in ran out, goes what they had opened: the next person on this device presses for themselves.
+onAuthSessionCleared(() => opened.set(new Set()));
 
 /** For somebody who marks a picture they had open: it goes under its cover for them too. */
 export function coverAgain(id: string): void {

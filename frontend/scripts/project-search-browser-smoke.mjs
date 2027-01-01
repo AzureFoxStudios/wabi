@@ -136,6 +136,11 @@ try {
 	assert.equal(await files.locator('li img').count(), 0);
 	await phone.screenshot({ path: `${shots}/3-hidden.png` });
 	ok('a file that is covered here is found without its name, and nothing of it is fetched');
+	await files.locator('li button').click();
+	await phone.locator('.viewer').getByText('Spoiler', { exact: true }).first().waitFor();
+	await phone.waitForTimeout(600);
+	assert.deepEqual(asked, []);
+	ok('pressed, it opens in the gallery of its project, still under its cover');
 
 	assert.deepEqual(errors, []);
 	console.log(`${passed.length} checks passed; pictures in ${shots}`);

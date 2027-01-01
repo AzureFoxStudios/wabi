@@ -84,7 +84,8 @@
 		const here = hit.roomId === channelId;
 		// Under its cover it opens where it hangs, and is pressed there.
 		if (hit.workId && isHidden(hit)) {
-			if (roomOf(hit)?.type === 'gallery') void navigateToRef({ kind: 'gallery_work', channelId: hit.roomId, workId: hit.workId });
+			// A project has a gallery of its own among its tabs; albums of other rooms hang beside the chat.
+			if (['gallery', 'planning', 'lore'].includes(roomOf(hit)?.type ?? '')) void navigateToRef({ kind: 'gallery_work', channelId: hit.roomId, workId: hit.workId });
 			else openChannel(hit.roomId);
 		}
 		else if (hit.kind === 'message' || (hit.kind === 'file' && hit.state)) openMessage(hit.roomId, hit.id);
