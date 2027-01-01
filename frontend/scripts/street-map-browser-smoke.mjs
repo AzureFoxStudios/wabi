@@ -221,7 +221,7 @@ try {
 		await page.getByRole('radio', { name: 'lunch' }).check({ force: true });
 		await page.locator('.w-dialog__foot').getByRole('button', { name: 'Put in chat' }).click();
 		const text = await until(() => field(page).inputValue(), (text) => text.includes('ref=spot#'), 'it waits in the message box');
-		assert.doesNotMatch(text, /home/i);
+		assert.ok(!text.toLowerCase().includes('home'), text);
 		await field(page).fill('');
 		await openMap(page);
 		await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.showMapTab());
