@@ -384,6 +384,10 @@ async fn a_reader_is_told_of_every_change_a_person_makes() {
     let answer = format!("{meetings}/{}/answer", made["meetingId"].as_str().unwrap());
     w.done(&w.person(w.owner), Method::POST, &answer, json!({"coming": "maybe", "forMove": made["moves"]})).await;
     assert_eq!(reader.changes_until(&w.project).await, [changed(&w.project, "meetings")]);
+    // Somebody new comes in: their page has read nothing about this room yet.
+    let mut newcomer = w.connect(w.outsider).await;
+    w.done(&w.person(w.outsider), Method::POST, &format!("/api/channels/{}/join", w.project), json!(null)).await;
+    assert_eq!(newcomer.changes_until(&w.project).await, [changed(&w.project, "meetings")]);
     w.change_the_square().await;
     assert_eq!(reader.changes_until(&w.square).await, [changed(&w.square, "forum")], "nothing was announced twice");
 }

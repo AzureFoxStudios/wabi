@@ -25,6 +25,18 @@ fn announce_room_changes(app: &Arc<AppState>) {
     });
 }
 
+/// Somebody came into a room. Their page read the meetings of the rooms they were in
+/// before, and asks for no others: it is told to look at this one, if it has any.
+fn tell_newcomer_of_meetings(state: &AppState, channel_id: &str, newcomer: i64) {
+    if !state.wdb.meetings_now(chrono::Utc::now().timestamp_millis()).iter().any(|meeting| meeting.channel_id == channel_id) { return; }
+    let Some(io) = state.socket_io().and_then(|io| io.of("/")) else { return };
+    for device in io.sockets() {
+        if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == newcomer) {
+            let _ = device.emit(ROOM_CHANGED, &json!({ "channelId": channel_id, "kind": "meetings" }));
+        }
+    }
+}
+
 async fn announce_room_change(state: &AppState, change: &crate::adapter::room_changes::RoomChange) {
     let channel_id = change.channel_id.as_str();
     tell_readers(state, channel_id, ROOM_CHANGED, &json!({ "channelId": channel_id, "kind": change.kind.as_str() })).await;

@@ -1,5 +1,5 @@
 // Meetings in a room, with two people on a real, empty server: one asks on a computer, the other answers on a
-// phone, also without a signal; then it is moved, one begins, and one is cancelled. WABI_SMOKE_SCREENSHOTS
+// phone, also without a signal; then it is moved, one begins, both hop into the voice room, and one is cancelled. WABI_SMOKE_SCREENSHOTS
 // names a folder for pictures.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 
-const app = await startApp(chromium);
+const app = await startApp(chromium, {}, ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']);
 const { api } = app;
 const MINUTE = 60_000;
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
@@ -39,8 +39,8 @@ try {
 		await box.waitFor();
 		return page;
 	};
-	const computer = await app.device({ viewport: { width: 1360, height: 860 }, acceptDownloads: true, timezoneId: 'Asia/Bangkok' });
-	const pocket = await app.device({ ...phone, timezoneId: 'Europe/Madrid' });
+	const computer = await app.device({ viewport: { width: 1360, height: 860 }, acceptDownloads: true, permissions: ['microphone'], timezoneId: 'Asia/Bangkok' });
+	const pocket = await app.device({ ...phone, permissions: ['microphone'], timezoneId: 'Europe/Madrid' });
 	const desk = await open(computer, mina), hand = await open(pocket, theo);
 	const say = async (page, words) => { const box = page.getByPlaceholder('Message #night-market'); await box.fill(words); await page.getByRole('button', { name: 'Send message' }).click(); await page.locator('.messages').getByText(words).first().waitFor(); };
 	await say(desk, 'The noodle stall said yes. Now we need a plan for Sunday.');
@@ -189,6 +189,21 @@ try {
 		await app.picture(hand, `meeting-phone-${code}`);
 	}
 	ok('it stays over a reload, in every language');
+
+	// Into the voice room: one from the line on top, who has never been in it, the other without any meeting.
+	await app.setLanguage(hand, 'en');
+	const starts = await api(`/meetings/${room}`, { token: mina.token, body: { operationId: randomUUID(), title: 'Count the lamps', startsAtMillis: Date.now() + MINUTE, lengthMinutes: 30, voiceChannelId: lounge } });
+	assert.equal(starts.status, 200, JSON.stringify(starts.body));
+	await line(hand).getByText('Count the lamps').waitFor();
+	await line(hand).getByRole('button', { name: 'Join', exact: true }).click();
+	await desk.locator('nav.channel-sidebar').getByText('Theo', { exact: true }).waitFor({ timeout: 30_000 });
+	await desk.getByRole('button', { name: 'Attach a file' }).first().click();
+	assert.match(await hop.innerText(), /Lounge/, 'where somebody already is');
+	await hop.click();
+	await desk.getByRole('group', { name: 'Voice: Lounge' }).waitFor({ timeout: 30_000 });
+	await app.picture(desk, 'meeting-hopped-in');
+	await app.picture(hand, 'meeting-phone-hopped-in');
+	ok('both are in the voice room, one from the meeting and one with "Hop in now"');
 
 	// An older server knows no meetings: then nothing offers them.
 	const older = await app.device();

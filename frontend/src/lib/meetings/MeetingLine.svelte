@@ -32,9 +32,10 @@
 {/if}
 
 <style>
-	.line { position:relative; z-index:1; flex:none; display:flex; align-items:center; gap:8px; box-sizing:border-box; min-height:40px; padding-inline-end:16px; border-bottom:var(--w-bw) solid var(--w-line); background:var(--w-bg2); font:var(--w-t-ui); }
+	.line { position:relative; z-index:1; flex:none; display:flex; align-items:center; gap:8px; box-sizing:border-box; min-height:40px; border-bottom:var(--w-bw) solid var(--w-line); background:var(--w-bg2); font:var(--w-t-ui); }
 	.now { background:var(--w-accent-soft); }
-	.open { flex:1; display:flex; align-items:center; gap:4px 10px; min-width:0; min-height:40px; padding:4px 0 4px 32px; border:0; background:none; color:var(--w-mute); font:inherit; text-align:start; cursor:pointer; }
+	.open { flex:1; display:flex; align-items:center; gap:4px 10px; min-width:0; min-height:40px; padding:4px 16px 4px 32px; border:0; background:none; color:var(--w-mute); font:inherit; text-align:start; cursor:pointer; }
+	.line > :global(.w-btn) { margin-inline-end:16px; }
 	.open:focus-visible { outline-offset:-2px; }
 	.open:hover .what { text-decoration:underline; }
 	.open:hover .struck { text-decoration:line-through; }
@@ -45,8 +46,8 @@
 	.ask { color:var(--w-sig); }
 	@media (max-width: 768px) {
 		.line, .open { min-height:48px; }
-		.line { padding-inline-end:12px; }
-		.open { flex-wrap:wrap; padding-inline-start:14px; align-content:center; gap:0 8px; }
+		.line > :global(.w-btn) { margin-inline-end:12px; }
+		.open { flex-wrap:wrap; padding-inline:14px 12px; align-content:center; gap:0 8px; }
 		.what { flex:1 1 calc(100% - 26px); }
 		.when { margin-inline-start:24px; }
 	}

@@ -89,9 +89,11 @@ pub(crate) async fn announce_account(app: &AppState, id: i64) {
 
 /// Somebody was added to a room. If it is a guest, it is sent everybody it now
 /// shares the room with; every other guest in the room is sent the newcomer.
-/// Registered members get nothing new. The addition stands whatever happens
+/// Registered members get nothing new, except that the newcomer hears of the room's
+/// meetings. The addition stands whatever happens
 /// here, and nobody waits for it: it runs on its own.
 pub fn announce_new_shared_members(app: &AppState, channel_id: &str, joiner: i64) {
+    tell_newcomer_of_meetings(app, channel_id, joiner);
     let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
     let guests = connected_guests(&io);
     if guests.is_empty() { return; }

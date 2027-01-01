@@ -162,6 +162,7 @@ async fn a_moderator_who_repairs_a_word_changes_nothing_else() {
     let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo, w.moderator]).await;
     let shed = w.state.wdb.create_channel("Shed", ChannelKind::Voice, w.hana, true).await.unwrap();
     w.join(&shed, w.hana).await;
+    w.state.get_blacklist().await.unwrap().restrict_channel(&shed, w.moderator as i64, "test", None).await.unwrap();
     let (hana, moderator) = (w.person(w.hana), w.person(w.moderator));
     asked(&w, &room, &hana, json!({"voiceChannelId": shed, "askedUserIds": [w.moderator]})).await;
     let row = seen(&w, &room, &moderator).await.remove(0);
@@ -317,8 +318,8 @@ async fn only_people_of_the_room_and_not_in_private_chats() {
 async fn times_lengths_and_places_that_make_no_sense_are_refused() {
     let w = world().await;
     let room = w.room("Farm game", ChannelKind::Text, &[w.hana, w.milo]).await;
-    let shed = w.state.wdb.create_channel("Shed", ChannelKind::Voice, w.hana, true).await.unwrap();
-    w.join(&shed, w.hana).await;
+    // Neither of them has ever been in it. It is in their list, and a press lets them in.
+    let shed = w.state.wdb.create_channel("Shed", ChannelKind::Voice, w.owner, false).await.unwrap();
     let hana = w.person(w.hana);
     for wrong in [
         json!({"title": "  "}),
@@ -335,7 +336,10 @@ async fn times_lengths_and_places_that_make_no_sense_are_refused() {
     let row = asked(&w, &room, &hana, json!({"voiceChannelId": shed})).await;
     assert_eq!(row["voiceChannelId"], json!(shed));
     let milo = w.person(w.milo);
+    assert_eq!(seen(&w, &room, &milo).await[0]["voiceChannelId"], json!(shed));
+    w.state.get_blacklist().await.unwrap().restrict_channel(&shed, w.milo as i64, "test", None).await.unwrap();
     assert_eq!(seen(&w, &room, &milo).await[0]["voiceChannelId"], Value::Null, "a room that is closed to them");
+    assert_eq!(ask(&w, &room, &milo, json!({"voiceChannelId": shed})).await.0, 400);
     for _ in 1..20 {
         let row = asked(&w, &room, &hana, json!({})).await;
         cancel(&w, &hana, &row).await;

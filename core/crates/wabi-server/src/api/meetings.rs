@@ -81,13 +81,20 @@ async fn may_change(state: &AppState, user_id: i64, made_by: u64) -> bool {
 
 /// As one reader sees them: with what they may do, and without a voice room that is
 /// closed to them.
+/// A room of this account's list, also one they have never been in: a press lets them in.
+async fn listed(state: &AppState, auth: &AuthUser, channel_id: &str) -> Option<Channel> {
+    let blacklist = state.get_blacklist().await?;
+    let room = state.wdb.get_channel(channel_id).await.ok()??;
+    channel_access::shown_in_room_list(state, &blacklist, auth.user_id, &room).await.unwrap_or(false).then_some(room)
+}
+
 async fn shown(state: &AppState, auth: &AuthUser, rows: Vec<Meeting>) -> Vec<Value> {
     let (mut may, mut open) = (HashMap::new(), HashMap::new());
     let mut shown = Vec::with_capacity(rows.len());
     for mut row in rows {
         if let Some(voice) = row.record.voice_channel_id.take() {
             if !open.contains_key(&voice) {
-                open.insert(voice.clone(), channel_access::require_access(state, auth.user_id, &voice).await.is_ok());
+                open.insert(voice.clone(), listed(state, auth, &voice).await.is_some());
             }
             row.record.voice_channel_id = open[&voice].then_some(voice);
         }
@@ -251,13 +258,12 @@ async fn fields(state: &AppState, auth: &AuthUser, channel_id: &str, body: Meeti
     let mut voice = body.voice_channel_id.filter(|id| !id.is_empty());
     // Whoever may not see the voice room was not shown it, and cannot mean to take it away.
     if let (None, Some(kept)) = (&voice, before.and_then(|before| before.voice_channel_id.as_ref())) {
-        if channel_access::require_access(state, auth.user_id, kept).await.is_err() {
+        if listed(state, auth, kept).await.is_none() {
             voice = Some(kept.clone());
         }
     }
     if let Some(voice) = voice.as_ref().filter(|voice| before.is_none_or(|before| before.voice_channel_id.as_ref() != Some(*voice))) {
-        let room = channel_access::require_access(state, auth.user_id, voice).await?;
-        if room.channel_kind != ChannelKind::Voice {
+        if listed(state, auth, voice).await.is_none_or(|room| room.channel_kind != ChannelKind::Voice) {
             return Err(AppError::BadRequest("Pick a voice room for it".into()));
         }
     }

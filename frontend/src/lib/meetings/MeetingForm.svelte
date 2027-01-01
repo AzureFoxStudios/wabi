@@ -179,7 +179,7 @@
 	p { margin:0; }
 	.said { min-height:1.4em; color:var(--w-text); font-weight:600; }
 	.hint { color:var(--w-mute); font:var(--w-t-small); }
-	.under { margin-top:6px; }
+	.under, form div > :global(.pick) { margin-top:6px; }
 	footer { display:flex; flex-wrap:wrap; gap:8px; }
 	footer .w-btn { max-width:100%; }
 </style>

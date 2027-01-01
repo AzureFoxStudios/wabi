@@ -116,7 +116,7 @@
 	p { margin:0; line-height:inherit; }
 	.struck { text-decoration:line-through; }
 	.when time { font-weight:600; }
-	.when span { margin-inline-start:8px; color:var(--w-mute); }
+	.when span { display:inline-block; margin-inline-start:8px; color:var(--w-mute); }
 	.quiet .when time { font-weight:400; color:var(--w-mute); }
 	.state, .where, .waits { color:var(--w-mute); font:var(--w-t-small); }
 	.soon { color:var(--w-sig); }

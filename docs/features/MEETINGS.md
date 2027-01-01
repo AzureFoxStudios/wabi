@@ -17,7 +17,7 @@ Private chats and groups have no meetings, because the server would have to read
 
 ## What others can see
 
-Whoever can read the room sees the meeting, who was asked and who answered what. A voice room the reader may not enter is left out. A push says that there is something about a meeting, or that one begins in ten minutes, and in which room; it never says what the meeting is for. **Settings › Notifications** has a switch for it.
+Whoever can read the room sees the meeting, who was asked and who answered what. A voice room that is not in the reader's own list of rooms is left out; one they have never been in is shown, because a press lets them in. A push says that there is something about a meeting, or that one begins in ten minutes, and in which room; it never says what the meeting is for. **Settings › Notifications** has a switch for it.
 
 ## How long it stays
 
