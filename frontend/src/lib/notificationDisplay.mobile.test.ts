@@ -16,7 +16,8 @@ mock.module('./notificationSettings', () => ({
 mock.module('./notificationAudio', () => ({ playNotificationSound: () => {}, playCallRingtone: () => {} }));
 Object.defineProperty(globalThis, 'window', { value: {}, configurable: true });
 Object.defineProperty(globalThis, 'document', { value: { hidden: true }, configurable: true });
-const { showNotification, showCallNotification, requestNotificationPermission } = await import('./notificationDisplay');
+const { showNotification, showCallNotification } = await import('./notificationDisplay');
+const { requestNotificationPermission } = await import('./notificationPermission');
 
 beforeEach(() => { native = true; notify.mockClear(); delete (globalThis as { Notification?: unknown }).Notification; });
 

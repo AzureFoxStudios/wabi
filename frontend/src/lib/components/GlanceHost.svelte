@@ -9,9 +9,10 @@
  import { glance, closeGlance, openGlance, openWebsiteGlance } from '$lib/glance';
  import { navigateToRef } from '$lib/navigateToRef';
  import { forumShareNavigation } from '$lib/forumReferences';
+ import { isSpotLink } from '$lib/mapSpot';
  import { getServerUrl } from '$lib/serverUrl';
  import { channels, channelMessages, joinChannel } from '$lib/socket';
- import { onAuthSessionCleared } from '$lib/authSession';
+ import { onSignedOutHere } from '$lib/authSession';
  import { modalFocus } from '$lib/actions/modalFocus';
  import { portal } from '$lib/actions/portal';
  import { groupMembership } from '$lib/groupAccess';
@@ -76,7 +77,7 @@
   } catch { error = $_('glance.err_open'); }
  }
  onMount(() => {
-  const stopAuth = onAuthSessionCleared(closeGlance);
+  const stopAuth = onSignedOutHere(closeGlance);
   const stopRevocation = groupMembership.onRevoked(({channelId}) => { if ($glance && 'ref' in $glance && $glance.channelId === channelId) closeGlance(); });
   let server: string | undefined, account: number | undefined;
   const stopServer = activeServerUrl.subscribe(next => { if (server !== undefined && server !== next) closeGlance(); server = next; });
@@ -95,6 +96,7 @@
     if (node.dataset.refKind === 'gallery_work') ref = {kind:'gallery_work',workId:id};
    }
    if (node instanceof HTMLAnchorElement) ref = forumShareNavigation(node.href, getServerUrl() || location.origin) || ref;
+   if (ref?.kind === 'spot' || (node instanceof HTMLAnchorElement && isSpotLink(node.href))) return;
    const opened = ref ? openGlance(ref) : node instanceof HTMLAnchorElement && openWebsiteGlance(node.href, node.getAttribute('aria-label') || node.getAttribute('title') || readableText(node));
    if (opened || ref) {event.preventDefault();event.stopImmediatePropagation();}
   }

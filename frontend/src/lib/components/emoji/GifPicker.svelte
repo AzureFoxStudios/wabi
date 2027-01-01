@@ -2,7 +2,8 @@
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import Icon from '../ui/Icon.svelte';
-	import { createGifFeed } from './gifFeed';
+	import { createGifFeed, type Gif } from './gifFeed';
+	import { thing } from '$lib/context-menu/thing';
 
 	const dispatch = createEventDispatcher<{
 		select: string;
@@ -21,6 +22,8 @@
 		field.focus();
 		if (key) void feed.ask('');
 	}
+
+	const pick = (gif: Gif): void => { dispatch('select', gif.images.fixed_height.url); };
 
 	onMount(() => { if (key) void feed.ask(''); });
 	onDestroy(feed.stop);
@@ -49,7 +52,7 @@
 			<button type="button" class="w-btn w-btn--sm gif-retry" on:click={() => void feed.ask(words)}>{$_('common.retry')}</button>
 		{:else if $feed.gifs.length > 0}
 			{#each $feed.gifs as gif (gif.id)}
-				<button type="button" class="gif-item" on:click={() => dispatch('select', gif.images.fixed_height.url)}>
+				<button type="button" class="gif-item" use:thing={{ kind: 'gif', title: gif.title || 'GIF', actions: () => ({ open: { label: $_('thing_menu.send'), icon: 'send', run: () => pick(gif) }, href: gif.images.fixed_height.url }) }} on:click={() => pick(gif)}>
 					<img src={gif.images.fixed_height_small.url} alt={gif.title} loading="lazy" decoding="async" />
 				</button>
 			{/each}

@@ -175,3 +175,20 @@ test('a picture in the words of a link stays in them', () => {
 	expect(extractForumAttachments(body).map(({ url }) => url)).toEqual(['/uploads/b.png']);
 	expect(stripForumImageMarkdown(body)).toBe(`${link} and [the ![key](/uploads/key.png) room](https://plan.example/b)\n- [ ]`);
 });
+
+test('an empty list that failed to load is not a forum without threads', async () => {
+	respond = () => json({}, 503);
+	const w = createForumWorkspace(), loaded = () => get(w.forumThreadsLoadedStore);
+	await w.loadThreads('forum');
+	// Whoever closes the error has not loaded anything by that.
+	w.forumErrorStore.set(null);
+	expect(loaded()).toBe(false);
+	threads = [];
+	respond = serve;
+	await w.refresh('forum');
+	expect(loaded()).toBe(true);
+	await w.loadThreads('other');
+	expect(loaded()).toBe(true);
+	w.dispose();
+	expect(loaded()).toBe(false);
+});

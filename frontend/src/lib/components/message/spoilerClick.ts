@@ -37,10 +37,13 @@ export function namedUnderCover(page: ParentNode): string[] {
 	return names.closed.filter((name) => !names.open.includes(name));
 }
 
-/** What stands readable in a part of a page, for a list of headings, a bookmark or the name of a link. */
+/** What stands readable in a part of a page, for a list of headings, a bookmark or the name of a link. A formula (formulas.ts) is in it as it was written, drawn or not. */
 export function readableText(part: Element): string {
-	if (!part.querySelector(CLOSED)) return part.textContent ?? '';
+	const formulas = part.querySelectorAll<Element & { tex?: string | null }>('wabi-math');
+	if (!formulas.length && !part.querySelector(CLOSED)) return part.textContent ?? '';
 	const copy = part.cloneNode(true) as Element;
+	// A copy of a formula does not know any more how it was written.
+	copy.querySelectorAll('wabi-math').forEach((one, index) => { one.textContent = formulas[index].tex ?? formulas[index].textContent; });
 	for (const cover of copy.querySelectorAll(CLOSED)) cover.textContent = '•••';
 	return copy.textContent ?? '';
 }

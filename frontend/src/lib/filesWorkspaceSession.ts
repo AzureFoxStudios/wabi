@@ -101,6 +101,8 @@ export interface FilesWorkspaceSession {
 	openPreview: (channelId: number, path: string, knownFiles?: LoreFileInfo[]) => Promise<void>;
 	closePreview: () => void;
 	download: (channelId: number, path: string) => Promise<boolean>;
+	/** The bytes of a file, for handing them to another app. */
+	read: (channelId: number, path: string) => Promise<Blob>;
 	startUploads: (
 		channelId: number,
 		folder: string,
@@ -763,6 +765,15 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		clearPreviewStores();
 	}
 
+	async function read(channelId: number, path: string): Promise<Blob> {
+		const scope = capture(channelId);
+		const hasAccess = deps.captureAccess(toFilesChannelKey(channelId));
+		if (disposed || !scope.token) throw new Error('Not signed in');
+		const blob = await deps.downloadFile(scope.token, channelId, path);
+		if (disposed || !sessionAlive(scope) || !hasAccess()) throw new Error('The session is over');
+		return blob;
+	}
+
 	async function download(channelId: number, path: string): Promise<boolean> {
 		if (disposed) return false;
 		const channelKey = toFilesChannelKey(channelId);
@@ -991,6 +1002,7 @@ export function createFilesWorkspaceSession(overrides?: Partial<FilesWorkspaceDe
 		openPreview,
 		closePreview,
 		download,
+		read,
 		startUploads,
 		retryUpload,
 		dismissUpload,

@@ -12,9 +12,11 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import DecisionForm from './DecisionForm.svelte';
+	import { begunOn } from '$lib/business/projectDrafts.svelte';
 	import DecisionRow from './DecisionRow.svelte';
 
-	let { channelId, onOpenCard }: { channelId: string; onOpenCard: (taskId: string) => void } = $props();
+	/** `wanted` is the draft somebody wants to go on with. */
+	let { channelId, wanted = '', onOpenCard }: { channelId: string; wanted?: string; onOpenCard: (taskId: string) => void } = $props();
 	type Show = 'approved' | 'suggested' | 'past';
 	let rows = $state<Decision[]>([]);
 	let names = $state<Record<number, string>>({});
@@ -49,7 +51,16 @@
 		} finally { loading = false; }
 	}
 	onMount(() => {
-		void load().then(() => { if (!count('approved') && count('suggested')) show = 'suggested'; });
+		// What was begun here before is open again.
+		const begun = begunOn(channelId, wanted).filter((place) => place.startsWith('decision:') && !place.startsWith('decision:card:'));
+		writing = mayDecide && begun.includes('decision:new');
+		void load().then(() => {
+			if (!count('approved') && count('suggested')) show = 'suggested';
+			const changed = !writing && mayDecide && !replacing ? rows.find((row) => begun.includes(`decision:${row.decisionId}`)) : null;
+			if (!changed) return;
+			replacing = changed;
+			show = (['approved', 'suggested', 'past'] as const).find((what) => shows(changed, what)) ?? show;
+		});
 		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => writing || !!replacing, look: () => load(true) });
 		return () => live?.stop();
 	});

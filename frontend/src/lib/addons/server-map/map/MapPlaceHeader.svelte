@@ -4,8 +4,11 @@
 	import { createEventDispatcher } from 'svelte';
 	import { formatMapPlaceMeta } from '../mapWorkspaceHelpers';
 	import type { PlaceRecord } from '$lib/placeRegistry';
+	import type { Thing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 
 	export let stagePlace: PlaceRecord | null;
+	export let menu: Thing | null = null;
 	export let stageMapLayers: PlaceRecord['mapLayers'];
 	export let allStagePois: PlaceRecord['pois'];
 	export let surfaceHasCustom: boolean;
@@ -88,6 +91,7 @@
 				{/if}
 				<a class="w-btn w-btn--sm" href={shownUrl(modelUrl)} target="_blank" rel="noreferrer noopener">{$_('mp.open_model')}</a>
 			{/if}
+			{#if menu}<ThingDots thing={menu} />{/if}
 		</div>
 	</div>
 

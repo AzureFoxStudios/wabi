@@ -305,20 +305,6 @@ export function showCallNotification(
 	return notification;
 }
 
-export async function requestNotificationPermission(): Promise<NotificationPermission> {
-	if (!browser) return 'denied';
-
-	if (isTauriRuntime()) {
-		const { requestTauriNotificationPermission } = await import('$lib/tauri-notifications');
-		const granted = await requestTauriNotificationPermission();
-		return granted ? 'granted' : 'denied';
-	}
-
-	if (!('Notification' in window)) return 'denied';
-	if (Notification.permission === 'granted') return 'granted';
-	return Notification.requestPermission();
-}
-
 export function playNotificationSound() {
 	playNotificationSoundAudio(getNotificationSound(), getNotificationVolume());
 }

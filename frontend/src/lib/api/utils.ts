@@ -1,6 +1,6 @@
 import { getServerUrl } from '../serverUrl';
 import { tryRefresh } from './authRefresh';
-import { getAuthToken, getStoredDbUserId, authSessionGeneration, onAuthSessionCleared } from '../authSession';
+import { getAuthToken, getStoredDbUserId, authSessionGeneration, isKeyOfAnotherServer, onAuthSessionCleared } from '../authSession';
 import { createApiRequester, accountTokenSubject } from '../apiRequest';
 export { API_TIMEOUT_MS, PATIENT_TIMEOUT_MS, RequestTimeoutError, RETRY_DELAYS_MS, type RequestWithTimeout } from '../apiRequest';
 
@@ -23,6 +23,7 @@ export const fetchWithTimeout = createApiRequester({
 		return { token, generation: authSessionGeneration(server), accountId: getStoredDbUserId(server)?.toString() ?? accountTokenSubject(token) };
 	},
 	refresh: tryRefresh,
+	isKeyOfAnotherServer,
 	onSessionCleared: onAuthSessionCleared,
 });
 

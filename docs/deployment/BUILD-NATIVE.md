@@ -4,7 +4,7 @@ The native shell lives in repository-root `src-tauri/`; `frontend/` contains its
 
 ## Toolchain and dependencies
 
-Use the repository-pinned Rust toolchain (1.93, currently patch 1.93.1), Node 22.23.4 or newer in the 22.x line, **Bun 1.4.4 or newer**, and Tauri CLI 2.11.4. The Bun floor is a hard requirement: 1.3.14 and earlier carry the Brotli decoder RCE CVE-2026-111497 ("Node2Shell"), and every CI workflow and `oven/bun` image now asserts 1.4.4 with a runtime fingerprint step. Install frontend dependencies from the committed npm lockfile:
+Use the repository-pinned Rust toolchain (1.93, currently patch 1.93.1), Node 22.23.4 or newer in the 22.x line, **Bun 1.4.4 or newer**, and Tauri CLI 2.12.6. The Bun floor is a hard requirement: 1.3.14 and earlier carry the Brotli decoder RCE CVE-2026-111497 ("Node2Shell"), and every CI workflow and `oven/bun` image now asserts 1.4.4 with a runtime fingerprint step. Install frontend dependencies from the committed npm lockfile:
 
 ```bash
 cd frontend
@@ -31,7 +31,7 @@ From the repository root, with the pinned Bun executable available on `PATH`:
 ```bash
 cd frontend && npm run build:static && cd ..
 node scripts/build-desktop-host.mjs
-bunx @tauri-apps/cli@2.11.4 build --ci -- --locked
+bunx @tauri-apps/cli@2.12.6 build --ci -- --locked
 ```
 
 On macOS, use `node scripts/build-desktop-host.mjs --target universal-apple-darwin` and stage both pinned Tailcat architectures as in the release workflow. The `build-desktop-host` step compiles and stages the Authority bundled in desktop installers. Tauri's `beforeBuildCommand` then builds the frontend with its native configuration. Do not substitute adapter-node output. See [Fresh install](FRESH_INSTALL.md) for the standalone server path.
@@ -69,6 +69,17 @@ Keep the platform-specific Android/iOS configuration files. Mobile build and dev
 ## Phone builds and PWA
 
 `.github/workflows/mobile-native-build.yml` builds an **Android aarch64 debug APK** for client changes on `main`, matching pull requests, and manual runs. Download `wabi-android-aarch64-debug` from the workflow run's artifacts. It is suitable for device testing, not a signed store release. The run fails when the finished APK does not ask for the microphone, the camera and the state of the network, which a call needs. A call works while Wabi is in front: the app has no foreground service, so Android takes the microphone away when another app is or the phone is locked. The page asks for the screen to stay on during a call; **whether the Android app grants that has not been tried on a phone:** start a call and leave the phone alone for longer than its screen timeout. The Android Tauri configuration omits desktop Authority and Tailcat executables; a phone joins an existing server. iOS source/configuration exists, but this workflow does not build or sign an iOS app.
+
+**The key of the Android app.** Android installs a new version only over one that carries the same key. As long as Wabi has none of its own, GitHub makes one up for every build and forgets it, so each new file means removing the old Wabi first. The owner ends that once, on their own computer, with `scripts/make-android-key.sh`:
+
+- It keeps the key and its password in `~/wabi-android-key`, where only the owner and the programs they start can read them, and gives GitHub a copy in the environment `android-signing`, which lets only builds of `main` in. It shows neither. No AI runs it. When it was cut off, or GitHub lost something, running it again goes on with the same key.
+- **Whoever may put something on `main` can get at the key.** Whoever has it can make an app that installs over people's Wabi, and it cannot be exchanged for another. So the owner decides who may put something there (a rule for `main` in GitHub's settings) before the key is made.
+- **Two copies are needed**, and GitHub's does not count: nobody gets it back from there. Key and password lie in the same folder, so nobody else may get at a copy. Without the key no update installs any more; everybody would have to remove the app.
+- From then on the file in the `dev` release carries it (`publish-dev-apk`, `scripts/sign-android-apk.sh`), and only that one. What a run keeps as an artifact, on `main` too, and the files of pull requests and branches install only after the old Wabi was removed.
+- Right after the key was made, start a new run on `main` by hand: like a push, it replaces the file in `dev`. Do not repeat an old run, it would put a file with a throw-away key there.
+- The run's summary says which key the file carries, and the run fails when it is another one than the repository variable `WABI_ANDROID_CERT_SHA256` names, or when GitHub has only a part of key, password and that variable. Then the file in `dev` stays as it is. By hand: `apksigner verify --print-certs FILE`. The fingerprint of the real key belongs here too, so that a change shows: not made yet.
+
+Removing the app takes with it, on that phone, the sign-in, the keys of encrypted chats, notes that were only kept there and messages that were not sent yet. So before the one last time: sign in on another device and look whether the encrypted chats open there. They stay readable there; the older messages in them no longer open on this phone ([why](../ENCRYPTION_STATUS.md#known-gaps-with-their-state)).
 
 The same static frontend is installable as a PWA from an HTTPS Wabi server. A successful service-worker install caches the shell and every built immutable application asset, including code for screens the user has not opened yet. On this build that is roughly 8 MiB of one-time cache storage. The shell and those screens can reopen without reaching the server; live server data and calls still require connectivity. A failed asset download leaves the previous complete worker active rather than claiming offline readiness with a partial cache. `frontend/scripts/pwa-production-smoke.mjs` verifies the full asset cache, an offline reload, and offline fetching of an unvisited code chunk in Chromium. The release workflow runs that check after the static build.
 

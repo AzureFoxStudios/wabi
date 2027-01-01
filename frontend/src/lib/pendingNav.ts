@@ -7,6 +7,10 @@
  * NavRef lives here (not navigateToRef) to avoid a circular import.
  */
 import { writable, get } from 'svelte/store';
+import type { MapSpot } from './mapSpot';
+
+/** What is kept only in this browser and for this account (ownThings.ts). */
+export type OwnKind = 'note' | 'task' | 'event' | 'day' | 'project' | 'journal';
 
 export type NavRef =
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
@@ -17,6 +21,8 @@ export type NavRef =
 	| { kind: 'gallery'; channelId: string }
 	| { kind: 'gallery_work'; channelId?: string; workId: string }
 	| { kind: 'project_card'; channelId: string; taskId: string }
+	| { kind: 'own'; what: OwnKind; id: string }
+	| { kind: 'spot'; spot: MapSpot }
 	| { kind: 'place'; placeId: string; layerId?: string; poiId?: string };
 
 const pending = writable<NavRef | null>(null);

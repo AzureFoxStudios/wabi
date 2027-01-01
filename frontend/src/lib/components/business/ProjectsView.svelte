@@ -6,15 +6,19 @@
 		sprints,
 		addProject,
 		updateProject,
+		bringBackProject,
 		deleteProject,
 		addSprint,
 		updateSprint,
 		deleteSprint
 	} from '$lib/business/store';
+	import { changedFields } from '$lib/business/changedFields';
 	import type { Project, Sprint } from '$lib/business/types';
 	import { deleteProjectWords } from '$lib/business/plannerProjects';
 	import { onMount } from 'svelte';
 	import { confirmAction } from '$lib/confirm';
+	import { plannerOpenRequest, takePlannerOpenRequest } from '$lib/business/plannerBoard';
+	import { projectThing } from '$lib/business/plannerThings';
 	import ProjectDetail from './ProjectDetail.svelte';
 	import ProjectInventory from './ProjectInventory.svelte';
 	import ProjectModal from './ProjectModal.svelte';
@@ -75,6 +79,11 @@
 		}
 		const project = savedProjectId ? $projects.find((p) => p.id === savedProjectId) : undefined;
 		if (project) selectedProject = project;
+		return plannerOpenRequest.subscribe((request) => {
+			const asked = request && takePlannerOpenRequest('project');
+			const found = asked && $projects.find((p) => p.id === asked.id);
+			if (found) selectedProject = found;
+		});
 	});
 
 	$: if (selectedProject) {
@@ -84,8 +93,14 @@
 			// Storage blocked: the open project is remembered for this visit only.
 		}
 	}
-	// A project deleted elsewhere (another tab, an import) closes its page.
-	$: if (selectedProject && !$projects.some((p) => p.id === selectedProject?.id)) backToProjects();
+	// One changed elsewhere shows as it is now, and "Edit" starts from that.
+	$: if (selectedProject) {
+		const now = $projects.find((p) => p.id === selectedProject?.id);
+		if (now && now !== selectedProject) selectedProject = now;
+	}
+	// A project deleted elsewhere (another tab, an import) closes its page, once nobody writes in a task on it.
+	let writingTask = false;
+	$: if (!writingTask && selectedProject && !$projects.some((p) => p.id === selectedProject?.id)) backToProjects();
 
 	function openProjectModal(project?: Project, parentId?: string) {
 		if (project) {
@@ -135,19 +150,20 @@
 			color: projectColor,
 			startDate: projectStartDate ? new Date(projectStartDate).getTime() : undefined,
 			targetEndDate: projectTargetDate ? new Date(projectTargetDate).getTime() : undefined,
-			status: 'active' as const,
-			createdBy: $currentUser?.dbUserId ? String($currentUser.dbUserId) : ($currentUser?.id || 'unknown'),
+			status: editingProject?.status ?? ('active' as const),
+			createdBy: editingProject?.createdBy ?? ($currentUser?.dbUserId ? String($currentUser.dbUserId) : ($currentUser?.id || 'unknown')),
 			parentId: projectParentId || undefined,
 			channelId: projectChannelId || undefined,
 			signatures: projectDraftSignatures.length > 0 ? [...projectDraftSignatures] : undefined,
 			// Legacy single-signer mirror (first signer's name) for older clients.
-			signedBy: projectDraftSignatures.length > 0 ? projectDraftSignatures[0].name : undefined
+			signedBy: projectDraftSignatures.length > 0 ? projectDraftSignatures[0].name : projectLegacySignedBy
 		};
 
 		if (editingProject) {
-			updateProject(editingProject.id, projectData);
+			const changes = changedFields(editingProject, projectData);
+			updateProject(editingProject.id, changes, editingProject);
 			if (selectedProject?.id === editingProject.id) {
-				selectedProject = { ...selectedProject, ...projectData };
+				selectedProject = { ...selectedProject, ...changes };
 			}
 		} else {
 			const newProject = addProject(projectData);
@@ -173,6 +189,15 @@
 		if (selectedProject?.id === project.id) backToProjects();
 	}
 
+	const projectMenu = (project: Project) => projectThing(project, {
+		open: () => (selectedProject = project),
+		...(isReadOnly ? {} : {
+			edit: () => openProjectModal(project),
+			addSub: () => openProjectModal(undefined, project.id),
+			remove: () => handleDeleteProject(project)
+		})
+	});
+
 	function backToProjects() {
 		selectedProject = null;
 		showProjectTree = false;
@@ -183,7 +208,10 @@
 		}
 	}
 
+	/** The project whose sprint is in the form. Another window can remove it while that is open. */
+	let sprintProject: Project | null = null;
 	function openSprintModal(sprint?: Sprint) {
+		sprintProject = selectedProject;
 		if (sprint) {
 			editingSprint = sprint;
 			sprintName = sprint.name;
@@ -210,7 +238,7 @@
 	}
 
 	function handleSprintSubmit() {
-		if (!selectedProject || !sprintName.trim() || !sprintStartDate || !sprintEndDate) return;
+		if (!sprintProject || !sprintName.trim() || !sprintStartDate || !sprintEndDate) return;
 
 		const sprintData = {
 			name: sprintName.trim(),
@@ -218,17 +246,19 @@
 			endDate: new Date(sprintEndDate).getTime(),
 			goals: sprintGoals ? sprintGoals.split('\n').filter(g => g.trim()) : undefined,
 			status: editingSprint?.status || 'planned',
-			createdBy: $currentUser?.dbUserId ? String($currentUser.dbUserId) : ($currentUser?.id || 'unknown'),
+			createdBy: editingSprint?.createdBy ?? ($currentUser?.dbUserId ? String($currentUser.dbUserId) : ($currentUser?.id || 'unknown')),
 			signatures: sprintDraftSignatures.length > 0 ? [...sprintDraftSignatures] : undefined,
 			// Legacy single-signer mirror (first signer's name) for older clients.
-			signedBy: sprintDraftSignatures.length > 0 ? sprintDraftSignatures[0].name : undefined
+			signedBy: sprintDraftSignatures.length > 0 ? sprintDraftSignatures[0].name : sprintLegacySignedBy
 		};
 
 		if (editingSprint) {
-			updateSprint(editingSprint.id, sprintData);
+			updateSprint(editingSprint.id, changedFields(editingSprint, sprintData), editingSprint, sprintProject);
 		} else {
+			// Another window can have removed the project meanwhile. A sprint is nowhere without one.
+			bringBackProject(sprintProject);
 			addSprint({
-				projectId: selectedProject.id,
+				projectId: sprintProject.id,
 				...sprintData
 			});
 		}
@@ -251,23 +281,25 @@
 
 <div class="projects" class:projects--embedded={embedded} class:projects--tree={Boolean(selectedProject && showProjectTree)}>
 	{#if selectedProject && showProjectTree}
-		<ProjectSidebar bind:selectedProject bind:expandedProjects onOpenProjectModal={openProjectModal} />
+		<ProjectSidebar {projectMenu} bind:selectedProject bind:expandedProjects onOpenProjectModal={openProjectModal} />
 	{/if}
 	<main class="projects-main">
 		{#if selectedProject}
 			<ProjectDetail
 				{selectedProject}
+				bind:writing={writingTask}
 				{isReadOnly}
 				onSelectProject={(project) => (selectedProject = project)}
 				onOpenProjectModal={openProjectModal}
 				onDeleteProject={handleDeleteProject}
+				{projectMenu}
 				onOpenSprintModal={openSprintModal}
 				onBack={backToProjects}
 				treeOpen={showProjectTree}
 				onToggleTree={() => (showProjectTree = !showProjectTree)}
 			/>
 		{:else}
-			<ProjectInventory onSelect={(project) => (selectedProject = project)} onCreate={() => openProjectModal()} {isReadOnly} />
+			<ProjectInventory {projectMenu} onSelect={(project) => (selectedProject = project)} onCreate={() => openProjectModal()} {isReadOnly} />
 		{/if}
 	</main>
 </div>

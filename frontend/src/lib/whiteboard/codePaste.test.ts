@@ -91,11 +91,11 @@ describe('planPaste', () => {
 		expect(planPaste('   ').plan).toBeNull();
 	});
 
-	test('oversized paste is rejected with an error', () => {
+	test('says how large a paste is that is too large', () => {
 		const big = 'fn main() {\n' + '    let x = 1;\n'.repeat(12000) + '}';
-		const { plan, error } = planPaste(big);
+		const { plan, tooLarge } = planPaste(big);
 		expect(plan).toBeNull();
-		expect(error).toContain('too large');
+		expect(tooLarge).toEqual({ size: 176, most: 64 });
 	});
 
 	test('crlf is normalized', () => {

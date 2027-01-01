@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { thing } from '$lib/context-menu/thing';
+	import { pictureThing, uploadThing } from '$lib/context-menu/pictureThing';
 	import { _ } from '$lib/i18n';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -37,7 +39,10 @@
 		type ForumSort
 	} from '$lib/forumView';
 	import { watchArrivals } from '$lib/arrivals';
-	import { forumShareItems } from '$lib/forumMenus';
+	import { toast } from '$lib/toast';
+	import { refActions, refEntry } from '$lib/context-menu/refThing';
+	import { openedThing, type Thing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { SUGGESTED_LABELS, countLabels, hasLabels, labelsAsSaved, labelsOf, sameLabel, uniqueLabels, type ForumLabel } from '$lib/forumLabels';
 	import { canGiveAward, type ForumAward } from '$lib/forumExtras';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
@@ -49,12 +54,15 @@
 	import EmptyState from './ui/EmptyState.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 	const forumWorkspace = createForumWorkspace();
-	const { forumThreadsStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, loadThreads, loadPosts, refresh, createThread, createPost, votePost, markSolution, renameForumLabel, updateForumPost, deleteForumPost, formatForumTime, forumExtrasStore, loadExtras, saveLabels, giveAward, takeOffAward, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } = forumWorkspace;
+	const { forumThreadsStore, forumThreadsLoadedStore, forumPostsByThreadStore, forumLoadingStore, forumErrorStore, forumSelectedThreadIdStore, loadThreads, loadPosts, refresh, findSent, createThread, createPost, votePost, markSolution, renameForumLabel, updateForumPost, deleteForumPost, formatForumTime, forumExtrasStore, loadExtras, saveLabels, giveAward, takeOffAward, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } = forumWorkspace;
 
 	import ForumPostRow from './ForumPostRow.svelte';
 	import ForumReply from './ForumReply.svelte';
 	import ForumJumps from './ForumJumps.svelte';
 	import ForumComposer from './ForumComposer.svelte';
+	import UnfinishedLine from './ui/UnfinishedLine.svelte';
+	import { forumDrafts, sentAsIs, type ForumTry } from '$lib/forumDraftState';
+	import { draftsElsewhere } from '$lib/draftShelf';
 	import AiSeenLine from './chat/AiSeenLine.svelte';
 	import { expectInThread } from '$lib/aiSeenLive';
 	import type { AiNote } from '$lib/aiSeen';
@@ -151,7 +159,10 @@
 		deletingPostId = post.post_id;
 		try {
 			const { failure } = await runAction(() => deleteForumPost(channel, post.thread_id, post.post_id), (ok) => ok);
-			if (failure) sayAtPost(post, reply ? 'delete-reply' : 'remove-thread', failure);
+			if (!failure) return;
+			// Removed from the list: there is no open post to say it at.
+			if (post.thread_id === selectedThreadId && !browsing && !showNewThread) sayAtPost(post, reply ? 'delete-reply' : 'remove-thread', failure);
+			else { const { title, text } = forumActionCopy('remove-thread'); toast(`${title}. ${text}`, { tone: 'error' }); }
 		} finally {
 			deletingPostId = null;
 		}
@@ -293,7 +304,7 @@
 	}
 
 	async function toggleBrowse() {
-		if (!browsing && replyComposer && !(await replyComposer.confirmDiscard())) return;
+		if (!browsing && replyComposer && !replyComposer.mayLeave()) return;
 		closeLabels();
 		showNewThread = false;
 		browsing = !browsing;
@@ -359,19 +370,6 @@
 
 	$: threadStarterAuthor = threadStarter ? $forumAuthors.get(threadStarter.author_user_id) : undefined;
 	$: starterName = threadStarterAuthor?.username ?? (threadStarter ? $_('forum_channel.member_number', { values: { id: threadStarter.author_user_id } }) : '');
-	$: threadMenuItems = threadStarter
-		? forumShareItems(
-			{ kind: 'forum_post', id: threadStarter.post_id, slug: slugify(threadStarter.title), title: threadStarter.title, channelId: effectiveChannel, subtitle: threadStarterAuthor?.username },
-			[
-				...(canCurrentUserPost && canManageForumPost($currentUser, threadStarter.author_user_id)
-					? [{ id: 'labels', label: $_('forum_labels.change'), icon: 'pencil', onSelect: () => editLabels(threadStarter as ForumPost) } as MenuEntry]
-					: []),
-				...(canDeleteForumPost($currentUser, threadStarter.author_user_id)
-				? [{ id: 'remove-thread', label: $_('forum_channel.remove_thread'), icon: 'trash', danger: true, disabled: Boolean(deletingPostId), onSelect: () => void handleDeletePost(threadStarter as ForumPost) } as MenuEntry]
-				: []),
-			],
-		)
-		: [];
 	let starterActionsEl: HTMLElement | null = null;
 
 	// The server keeps one vote per account and says which one is the viewer's (ForumPost.my_vote).
@@ -385,8 +383,39 @@
 	// One primary per view (§2.4): an open reply dock owns it, so "New thread" steps back.
 	$: dockOpen = replyDockOpen && Boolean(selectedThread) && !showNewThread && !browsing;
 
+	/** The menu of a thread in the list and under "Browse topics". */
+	const threadThing = (thread: ForumPost): Thing => ({
+		kind: 'thread',
+		title: thread.title,
+		actions: () => {
+			const record = {
+				kind: 'forum_post' as const, id: thread.post_id, slug: slugify(thread.title), title: thread.title,
+				channelId: effectiveChannel, subtitle: $forumAuthors.get(thread.author_user_id)?.username
+			};
+			return {
+				...refActions(record),
+				open: () => selectThread(thread),
+				own: [
+					...(canCurrentUserPost && canManageForumPost($currentUser, thread.author_user_id)
+						? [{ id: 'labels', label: $_('forum_labels.change'), icon: 'pencil', onSelect: () => void changeLabels(thread) } satisfies MenuEntry]
+						: []),
+					refEntry(record)
+				],
+				remove: canDeleteForumPost($currentUser, thread.author_user_id)
+					? { label: $_('forum_channel.remove_thread'), asks: 'itself', run: () => handleDeletePost(thread) }
+					: undefined
+			};
+		}
+	});
+
+	/** The labels are changed on the open thread. */
+	async function changeLabels(thread: ForumPost) {
+		if (thread.post_id !== selectedThreadId || showNewThread || browsing) await selectThread(thread);
+		if (selectedThreadId === thread.post_id) editLabels(thread);
+	}
+
 	async function selectThread(thread: ForumPost) {
-		if (thread.post_id !== selectedThreadId && replyComposer && !(await replyComposer.confirmDiscard())) return;
+		if (thread.post_id !== selectedThreadId && replyComposer && !replyComposer.mayLeave()) return;
 		closeLabels();
 		showNewThread = false;
 		browsing = false;
@@ -480,7 +509,7 @@
 	}
 
 	async function handleNewThread() {
-		if (showNewThread || (replyComposer && !(await replyComposer.confirmDiscard()))) return;
+		if (showNewThread || (replyComposer && !replyComposer.mayLeave())) return;
 		closeLabels();
 		browsing = false;
 		showNewThread = true;
@@ -497,7 +526,7 @@
 			forumErrorStore.set(null);
 			return;
 		}
-		if (replyComposer && !(await replyComposer.confirmDiscard())) return;
+		if (replyComposer && !replyComposer.mayLeave()) return;
 		postNotice = null;
 		const from = selectedThreadId;
 		forumSelectedThreadIdStore.set(null);
@@ -505,10 +534,76 @@
 		if (from) revealRow(from, true);
 	}
 
+	/** Threads with an answer somebody has begun here, and the title of a new thread that waits (null: none). */
+	let begun = new Set<string>();
+	let begunThread: string | null = null;
+	let begunText = '';
+	async function lookForDrafts(..._changed: unknown[]) {
+		await tick(); // the form that closes has handed over its words by then
+		const channel = effectiveChannel;
+		if (!channel || draftSurface === 'glance') return;
+		const places = forumDrafts.places(channel);
+		const replies = `${draftSurface}:reply:`;
+		begun = new Set(places.filter((place) => place.startsWith(replies)).map((place) => place.slice(replies.length)));
+		const thread = places.includes(`${draftSurface}:new`) ? forumDrafts.peek(channel, `${draftSurface}:new`) : undefined;
+		begunThread = thread ? thread.title.trim() : null;
+		begunText = [thread?.title, thread?.body].filter((part) => part?.trim()).join('\n\n');
+		void settleTries(channel, places.filter((place) => place === `${draftSurface}:new` || place.startsWith(replies)));
+	}
+	/** The newest post of a list. Nothing loaded yet: then what somebody sent is at least not from before the last minutes. */
+	const newestOf = (posts: ForumPost[] | undefined, loaded = false): number => posts?.length ? Math.max(...posts.map((post) => post.created_at_micros)) : loaded ? 0 : (Date.now() - 300_000) * 1000;
+	/** A post that got no answer, when it arrived after all. */
+	const sentEarlier = (channel: string, threadId: string | null, tried: ForumTry) => findSent(channel, threadId, $currentUser?.dbUserId ?? 0, tried);
+	const looked = new Map<string, number>();
+	/** What waits in a form that is not open, and did arrive, is no draft any more. */
+	async function settleTries(channel: string, places: string[]): Promise<void> {
+		let settled = false;
+		for (const place of places) {
+			const open = showNewThread ? `${draftSurface}:new` : `${draftSurface}:reply:${selectedThreadId}`;
+			const draft = forumDrafts.peek(channel, place);
+			if (place === open || !draft?.tried || !sentAsIs(draft) || Date.now() - (looked.get(place) ?? 0) < 10_000) continue;
+			looked.set(place, Date.now());
+			const thread = place.startsWith(`${draftSurface}:reply:`) ? place.slice(`${draftSurface}:reply:`.length) : null;
+			const there = await sentEarlier(channel, thread, draft.tried).catch(() => null);
+			const now = there && forumDrafts.peek(channel, place);
+			if (!now || now.tried?.body !== draft.tried.body || !sentAsIs(now)) continue;
+			forumDrafts.drop(channel, place);
+			settled = true;
+		}
+		if (settled) void lookForDrafts();
+	}
+	$: void lookForDrafts(effectiveChannel, selectedThreadId, showNewThread, browsing, $currentUser?.dbUserId, $draftsElsewhere);
+
 	function handleCancelNewThread() {
 		showNewThread = false;
 		// The form's own error said what failed; it does not follow the reader back to the list.
 		forumErrorStore.set(null);
+	}
+
+	function showCreated(channel: string, post: ForumPost): void {
+		if (channel === effectiveChannel) {
+			showNewThread = false;
+			// The new thread is in the list, also when it carries other labels.
+			if (!hasLabels(post, chosenLabels)) chosenLabels = [];
+			void selectThread(post);
+		}
+		expectInThread(channel, post.thread_id, post);
+	}
+	/** Opening the thread closes the form. With other words in it by now it stays. */
+	async function findNewThread(tried: ForumTry, show: () => boolean): Promise<boolean> {
+		const channel = effectiveChannel;
+		const post = channel ? await sentEarlier(channel, null, tried) : null;
+		if (!channel || !post) return false;
+		if (channel === effectiveChannel) await loadThreads(channel, true);
+		if (show()) showCreated(channel, post);
+		return true;
+	}
+	async function findReply(tried: ForumTry): Promise<boolean> {
+		const channel = effectiveChannel, threadId = selectedThreadId;
+		const post = channel && threadId ? await sentEarlier(channel, threadId, tried) : null;
+		if (!channel || !threadId || !post) return false;
+		if (channel === effectiveChannel) await loadPosts(channel, threadId, true);
+		return true;
 	}
 
 	async function handleCreateNewThread(body: string, title?: string, labels: string[] = []): Promise<true | string | false> {
@@ -516,13 +611,7 @@
 		const submittingChannel = effectiveChannel;
 		// The form says its own failure (the server's reason); the store's line is not repeated anywhere else.
 		const { result: post, failure } = await runAction(() => createThread(submittingChannel, body, title, labelsAsSaved(labels).tags, labelsAsSaved(labels).category || undefined), (done) => Boolean(done));
-		if (post && submittingChannel === effectiveChannel) {
-			showNewThread = false;
-			// The new thread is in the list, also when it carries other labels.
-			if (!hasLabels(post, chosenLabels)) chosenLabels = [];
-			void selectThread(post);
-		}
-		if (post) expectInThread(submittingChannel, post.thread_id, post);
+		if (post) showCreated(submittingChannel, post);
 		return post ? true : (failure ?? false);
 	}
 
@@ -573,7 +662,7 @@
 	}
 
 	async function chooseLabels(labels: string[]) {
-		if (replyComposer && !(await replyComposer.confirmDiscard())) return;
+		if (replyComposer && !replyComposer.mayLeave()) return;
 		closeLabels();
 		postNotice = null;
 		browsing = false;
@@ -702,6 +791,7 @@
 			canEdit={extras?.canSetLabels ?? false}
 			onLabel={(name) => void chooseLabels([name])}
 			onOpen={(thread) => void selectThread(thread)}
+			{threadThing}
 			onSave={handleSaveLabels}
 		/>
 	{:else}
@@ -739,6 +829,9 @@
 						<Notice title={loadCopy.title} text={loadCopy.text} error={loadError} onretry={retryLoad} ondismiss={() => forumErrorStore.set(null)} />
 					</div>
 				{/if}
+				{#if begunThread !== null && !showNewThread && canCurrentUserPost}
+					<UnfinishedLine title={begunThread} text={begunText} onopen={() => void handleNewThread()} ondiscard={() => { if (effectiveChannel) forumDrafts.drop(effectiveChannel, `${draftSurface}:new`); begunThread = null; }} />
+				{/if}
 				{#if allThreads.length === 0}
 					<EmptyState
 						class="forum-empty"
@@ -760,13 +853,14 @@
 									{thread}
 									active={thread.post_id === selectedThreadId}
 									sortedByVotes={sort === 'top'}
+									begun={begun.has(thread.post_id)}
 									read={readMarks.has(thread.thread_id)}
 									fresh={forumHasNewReplies(thread, readMarks.get(thread.thread_id), $currentUser?.dbUserId)}
 									arrivals={newThreads}
 									{chosenLabels}
 									awards={awardsOn(extras?.awards, thread.post_id).length}
 									onClick={() => void selectThread(thread)}
-									channelId={effectiveChannel}
+									itself={threadThing(thread)}
 								/>
 							</li>
 						{/each}
@@ -786,6 +880,8 @@
 							channelId={effectiveChannel}
 							placeholder={$_('forum.reply_start_placeholder')}
 							onSubmit={handleCreateNewThread}
+							newest={() => newestOf($forumThreadsStore, $forumThreadsLoadedStore)}
+							findSent={findNewThread}
 							onCancel={handleCancelNewThread}
 						/>
 						{/key}
@@ -830,8 +926,8 @@
 								{#if starterAttachments.length > 0}
 									<div class="forum-files-gallery" class:has-more={starterAttachments.length > 4}>
 										{#each starterAttachments.slice(0, 4) as attachment, index}
-											<div class="forum-gallery-file-item" class:last-item={index === 3 && starterAttachments.length > 4}>
-												<a href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer" title={attachment.name}>
+											<div class="forum-gallery-file-item" use:thing={pictureThing({ title: attachment.name, url: attachment.url })} class:last-item={index === 3 && starterAttachments.length > 4}>
+												<a data-thing-link href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer" title={attachment.name}>
 													<img
 														src={resolveForumFileUrl(attachment.url)}
 														alt={attachment.name}
@@ -851,7 +947,7 @@
 									{#if starterAttachments.length > 4}
 										<div class="forum-file-card-list">
 											{#each starterAttachments.slice(4) as attachment}
-												<a class="forum-file-card" href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer">
+												<a class="forum-file-card" use:thing={uploadThing(attachment.name, attachment.url)} href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer">
 													<Icon name="file" size={18} />
 													<span class="forum-file-card-name">{attachment.name}</span>
 													{#if attachment.size}<span class="forum-file-card-size">{formatForumFileSize(attachment.size)}</span>{/if}
@@ -906,9 +1002,7 @@
 									{#if !givingAward && canGiveAward(extras, $currentUser?.dbUserId, threadStarter)}
 										<button type="button" class="w-btn w-btn--quiet forum-give-award" on:click={() => (givingAward = true)}><Icon name="award" size={14} />{$_('forum_awards.give')}</button>
 									{/if}
-									<Menu class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} triggerLabel={$_('forum_channel.thread_actions')} align="end" items={threadMenuItems}>
-										<Icon name="more" />
-									</Menu>
+									<ThingDots class="w-ibtn forum-more" label={$_('forum_channel.thread_actions')} size={18} thing={openedThing(threadThing(threadStarter))} />
 								</div>
 								{#if starterVoteNote}<p class="forum-vote-source">{starterVoteNote}</p>{/if}
 								<ForumAwards
@@ -992,6 +1086,8 @@
 							placeholder={$_('forum.write_reply_placeholder')}
 							channelId={effectiveChannel}
 							onSubmit={handleReply}
+							newest={() => newestOf(selectedPosts)}
+							findSent={findReply}
 							onExpandedChange={(open) => (replyDockOpen = open)}
 						/>
 						{/key}

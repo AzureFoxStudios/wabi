@@ -1,8 +1,10 @@
 import { get } from 'svelte/store';
+import { _ } from './i18n';
+import { toast } from './toast';
 import { channels } from './channelStore';
 import { openChannel } from './channelNavigation';
 import { objectRefStore } from './objectRefRegistry';
-import { openPreferredMapSurface } from './mapWorkspace';
+import { openMapSpot, openPreferredMapSurface } from './mapWorkspace';
 import { setPendingNav, type NavRef } from './pendingNav';
 import { isBookFile } from './bookFile';
 import { latestLink, nextLink } from './linkTurn';
@@ -56,12 +58,18 @@ export async function navigateToRef(ref: NavRef): Promise<void> {
 			setPendingNav(ref); openChannel(ref.channelId); break;
 		case 'gallery':
 		case 'project_card':
+			// Whoever isn't in the room learns nothing about the card.
+			if (!get(channels).some((channel) => channel.id === ref.channelId)) { toast(get(_)('messages.jump.no_room')); break; }
 			setPendingNav(ref); openChannel(ref.channelId); break;
+		case 'own':
+			await (await import('./ownThings')).openOwnThing(ref.what, ref.id); break;
 		case 'channel': {
 			const id = resolveChannelId(ref.channelId);
 			if (id) openChannel(id);
 			break;
 		}
+		case 'spot':
+			openMapSpot(ref.spot); break;
 		case 'place':
 			await openPreferredMapSurface(ref.placeId, {
 				layerId: ref.layerId ?? null,
