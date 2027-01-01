@@ -325,3 +325,28 @@ async fn nothing_a_moderator_sent_lands_after_admins_only_is_confirmed() {
         assert_eq!(handled(dir.path()), confirmed, "round {round}, {what}");
     }
 }
+
+/// The overview's number is the list's: what staff have not closed yet, as far as the person asking sees it.
+#[tokio::test]
+async fn the_overview_counts_the_open_reports_this_person_sees() {
+    let (_dir, state, app, r) = start().await;
+    let waiting = async |actor: u64| {
+        let (status, body) = request(&app, Method::GET, "/admin/stats", &jwt(&state, actor), json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!body["extra"]["unavailableMetrics"].as_array().unwrap().contains(&json!("openReports")));
+        body["overview"]["openReports"].as_u64().unwrap()
+    };
+    assert_eq!(waiting(r.owner).await, 0);
+    let about_mod = report_about(&state, &app, &r, r.mod_n, "buy my watches").await;
+    report_about(&state, &app, &r, r.admin_a, "buy my clocks").await;
+    assert_eq!((waiting(r.owner).await, waiting(r.admin_b).await), (2, 2));
+    // Nobody but the owner learns here that there is a report about themselves.
+    assert_eq!(waiting(r.admin_a).await, 1);
+    // Somebody looks into it: that is not closed yet.
+    let path = format!("/server-center/reports/{about_mod}/status");
+    let (status, body) = request(&app, Method::PUT, &path, &jwt(&state, r.admin_b), json!({"status": "reviewing", "assignToMe": true})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(waiting(r.owner).await, 2);
+    assert_eq!(handle(&state, &app, r.admin_b, &about_mod, "status").await.0, StatusCode::OK);
+    assert_eq!((waiting(r.owner).await, waiting(r.admin_a).await), (1, 0));
+}
