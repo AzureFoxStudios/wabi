@@ -571,6 +571,34 @@ async fn a_saved_change_goes_into_the_stored_board_and_is_told_in_the_form_each_
     }
 }
 
+/// A bot can store things without a name. A change speaks of them by name, so they get one, and the same each time.
+#[tokio::test]
+async fn things_without_a_name_get_one_and_can_be_changed() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let board = board(&state, owner, &[owner, member]).await;
+    let app = app(&state);
+    // As it was stored before today.
+    let stored = json!({"boardId":board, "version":4, "elements":[{"x":1}, {"id":"a"}], "layers":[{"name":"Main"}]});
+    state.wdb.put_whiteboard_doc(&board, &stored.to_string()).await.unwrap();
+    let mut anna = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    for _ in 0..2 {
+        anna.emit("whiteboard:join", json!({"boardId":board, "changes":true})).await;
+        let given = anna.event("whiteboard:joined").await["document"].clone();
+        assert_eq!((&given["elements"][0]["id"], &given["layers"][0]["id"]), (&json!("unnamed-0"), &json!("unnamed-0")));
+    }
+    let moved = json!({"elements":[{"id":"unnamed-0", "set":{"x":2}}], "layers":[{"id":"unnamed-0", "set":{"name":"Other"}}]});
+    assert_eq!(save(&mut anna, &board, 4, moved).await["version"], 5);
+    let now = saved(&state, &board).await;
+    assert_eq!(now["elements"], json!([{"id":"unnamed-0", "x":2}, {"id":"a"}]));
+    assert_eq!((now["layers"].as_array().unwrap().len(), &now["layers"][0]["name"]), (1, &json!("Other")));
+    // And from now on when it is stored.
+    let again = json!({"version":5, "elements":[{"x":1}], "layers":[]});
+    assert_eq!(put_document(&app, &state, owner, &board, again).await.0, StatusCode::OK);
+    assert_eq!(saved(&state, &board).await["elements"][0]["id"], "unnamed-0");
+}
+
 /// What a save of a change may do is what a save of the whole board may do, and every refusal names the save.
 #[tokio::test]
 async fn a_saved_change_is_held_to_the_rules_of_a_whole_board() {
