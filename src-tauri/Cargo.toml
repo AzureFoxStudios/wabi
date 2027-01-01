@@ -83,7 +83,7 @@ ndk-context = "0.1.1"
 # Android/iOS builds merely because desktop supports a separate viewer window.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
-if-addrs = "=0.15.0"
+if-addrs = "=0.16.0"
 wgpu = "0.19"
 winit = "0.29"
 gltf = "1.4"
