@@ -303,7 +303,7 @@
 		query: searchQuery,
 		type: activeTypeFilter,
 		uploaderId: activeCreatorFilter?.dbUserId ?? null,
-	});
+	}, coveredNow);
 
 	$: recentItems = splitGallerySections(filteredItems, GALLERY_RECENT_COUNT).recent;
 	// The strip is a shortcut to the newest works; when it would show every work there is, it only
