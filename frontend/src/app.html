@@ -130,15 +130,32 @@
 				const listening = new Set();
 				// Over plain http a browser opens six connections to a server, and what somebody presses waits
 				// until one is free. Behind six of these files that was a quarter of a minute on a weak signal.
-				let free = location.protocol === 'http:' ? 4 : Infinity;
+				// Somebody who joins waits for a few small answers, one after the other: one file at a time then.
+				const many = location.protocol === 'http:' ? 4 : Infinity;
+				let atOnce = first === 'join' ? 1 : many;
+				const running = new Set();
 				const waiting = [];
-				const load = async (href, file) => {
-					if (free) free--;
-					else await new Promise((turn) => waiting.push(turn));
+				const next = () => { while (running.size < atOnce && waiting.length) waiting.shift()(); };
+				// How many of these files may come at once. Nothing: as many as usual. 0: none, for 20 seconds at
+				// most, because whoever asked for that may have to wait much longer themselves. One that still
+				// needs more than three seconds begins again later: the biggest holds a weak line for half a minute.
+				let held;
+				window.__wabiFetchAtOnce = (files = many) => {
+					clearTimeout(held);
+					atOnce = files;
+					if (!files) {
+						held = setTimeout(() => window.__wabiFetchAtOnce(1), 20_000);
+						for (const one of running) if ((one.size - one.bytes) * (Date.now() - one.since) > 3000 * one.bytes) one.later();
+					}
+					next();
+				};
+				const load = async (href, file, now) => {
+					if (!now) await new Promise((turn) => { waiting.push(() => { running.add(file); turn(); }); next(); });
 					// A phone that changes from Wi-Fi to mobile data leaves requests hanging that neither end nor
 					// fail. A minute without a byte counts as lost, and whoever needs the file asks again.
 					const hangs = new AbortController();
-					let timer;
+					let timer, later = false;
+					Object.assign(file, { bytes: 0, since: Date.now(), size: files.bytes[href], later: () => { later = true; hangs.abort(); } });
 					const patience = () => { clearTimeout(timer); timer = setTimeout(() => hangs.abort(), 60_000); };
 					patience();
 					try {
@@ -149,23 +166,28 @@
 							file.bytes += part.value.length;
 							patience();
 						}
+						later = false;
+					} catch (error) {
+						if (!later) throw error;
 					} finally {
 						clearTimeout(timer);
-						if (waiting.length) waiting.shift()();
-						else free++;
+						running.delete(file);
+						next();
 					}
+					if (later) return load(href, file, now);
 				};
-				const bring = (href) => {
+				const bring = (href, now) => {
 					let file = coming.get(href);
 					if (!file) {
 						coming.set(href, (file = { bytes: 0 }));
-						file.here = load(href, file);
+						file.here = load(href, file, now);
 						file.here.catch(() => coming.delete(href)); // who needs it asks again
 					}
 					return file.here;
 				};
 				const page = files[first]; // none for the other pages
-				window.__wabiFetchText = () => Promise.all(words().app.map(bring));
+				window.__wabiFetchRoom = () => Promise.all(files.room.map((href) => bring(href, true))); // src/lib/firstRoom
+				window.__wabiFetchText = () => Promise.all(words().app.map((href) => bring(href)));
 				// The sign-in page and an invitation call this when somebody starts to type there. `tell` hears
 				// how many of the bytes have arrived.
 				window.__wabiFetchApp = (tell) => {
@@ -174,7 +196,7 @@
 					const all = (more ? files.size.door + text.doorSize : 0) + files.size.app + text.size;
 					const hear = () => tell && tell(wanted.reduce((sum, href) => sum + (coming.get(href)?.bytes || 0), 0), all);
 					listening.add(hear);
-					return Promise.all(wanted.map(bring)).finally(() => listening.delete(hear));
+					return Promise.all(wanted.map((href) => bring(href))).finally(() => listening.delete(hear));
 				};
 				if (!page) return window.__wabiStyles.forEach(ask);
 				window.__wabiStartSize = page === files.opening ? files.size.opening : files.size.join; // for the line on the start screen of these two
@@ -1275,6 +1297,6 @@
 		</script>
 		<!-- The app comes last. Its files may be on the device already while this page is still arriving on a
 		     weak signal: it started before the script above was here, and nobody took the start screen away. -->
-		<div style="display: contents">%sveltekit.body%</div>
+		<div style="display: contents" data-wabi-app>%sveltekit.body%</div>
 	</body>
 </html>

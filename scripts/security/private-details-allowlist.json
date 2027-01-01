@@ -38,6 +38,11 @@
       "reason": "The browser check maps this example address to 127.0.0.1. An invitation over plain http only counts on a home network's own address, so a documentation range would be refused. No real host."
     },
     {
+      "path": "frontend/scripts/first-room-browser-smoke.mjs",
+      "values": ["192.168.1.23"],
+      "reason": "The same mapped example address as in invitation-weak-signal-browser-smoke.mjs. No real host."
+    },
+    {
       "path": "frontend/scripts/desktop-host-browser-smoke.mjs",
       "values": ["192.168.1.25", "10.0.0.2", "192.168.1.77", "192.168.7.7"],
       "reason": "Smoke-test fixtures for the LAN sharing flow, with two of them for a computer whose address has changed. No real host."

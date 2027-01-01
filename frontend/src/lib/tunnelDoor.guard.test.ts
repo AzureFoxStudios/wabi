@@ -61,6 +61,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
 	{ where: 'lib/pictureClock.ts: worker', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },
+	{ where: 'lib/firstRoom/open.ts: page', why: ownPage },
 	{ where: 'routes/(app)/business/+page.svelte: page', why: ownPage },
 	{ where: 'routes/(app)/host/+page.svelte: page', why: 'Only in a browser, which has no tunnel: an invitation opens on the page of its own server.' },
 	{ where: 'routes/(app)/opening/+page.svelte: page', why: 'Only in a browser, which has no tunnel: somebody typed where to go.' },

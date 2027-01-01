@@ -20,3 +20,12 @@ export async function bringApp(tell: (share: number) => void, answers: () => Pro
 	}
 	tell(1);
 }
+
+/** The small room comes before the app (lib/firstRoom). Null when its files don't make it: then the app itself is waited for. */
+export async function bringRoom(pause = wait): Promise<typeof import('../firstRoom/open') | null> {
+	for (let tries = 0; tries < 4; tries++) {
+		try { await window.__wabiFetchRoom?.(); return await import('../firstRoom/open'); }
+		catch { await pause(1000 * 2 ** tries); }
+	}
+	return null;
+}

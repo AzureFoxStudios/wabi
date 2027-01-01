@@ -7,7 +7,7 @@
  * `node scripts/check-first-visit.mjs`, after a build, names a part that is used there and missing here.
  */
 export const DOOR_SECTIONS = [
-	'app_page', 'calls', 'channel_type', 'common', 'community_roles', 'connection_badge', 'delivery', 'desktop', 'device_keys', 'downtime', 'error_page', 'follow_level', 'guest_closing',
+	'app_page', 'calls', 'channel_type', 'common', 'community_roles', 'connection_badge', 'delivery', 'desktop', 'device_keys', 'downtime', 'error_page', 'first_room', 'follow_level', 'guest_closing',
 	'join_page', 'jump', 'layout', 'limit_refusal', 'login', 'login_connection', 'lore_viewer', 'main_layout', 'messages', 'outside_link',
 	'opening_page', 'owner_recovery', 'panels', 'password_wait', 'phone_share', 'privacy', 'recovery_codes', 'refused_on_phone', 'settings', 'shell', 'sidebar', 'titlebar', 'voice_rules'
 ] as const;
@@ -16,10 +16,15 @@ export const DOOR_SECTIONS = [
  * What an invitation says, and nothing else: it opens on a phone with one bar of signal. Whole parts, and
  * single words out of the others. It comes with every page, so English leaves the whole parts out of its door file.
  */
-export const LIGHT_SECTIONS = ['common', 'join_page', 'password_wait'] as const;
+export const LIGHT_SECTIONS = ['common', 'first_room', 'join_page', 'password_wait'] as const;
 const LIGHT_WORDS = [
 	'login.auth.password_placeholder', 'login.auth.show_password', 'login.auth.hide_password', 'login.field_handle',
-	'app_page.signout_not_confirmed', 'app_page.signout_not_confirmed_guest'
+	'app_page.signout_not_confirmed', 'app_page.signout_not_confirmed_guest',
+	// Who can read along, below the field of the small room (lib/firstRoom).
+	'privacy.state.server_readable', 'privacy.phone.server_readable', 'privacy.sentence.server_readable',
+	'privacy.retention.kept_for', 'privacy.retention.title_duration',
+	'privacy.duration.second_one', 'privacy.duration.second_many', 'privacy.duration.minute_one', 'privacy.duration.minute_many',
+	'privacy.duration.hour_one', 'privacy.duration.hour_many', 'privacy.duration.day_one', 'privacy.duration.day_many'
 ];
 
 export function doorPart<Messages extends object>(all: Messages): Messages {

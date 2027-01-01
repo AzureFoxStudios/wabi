@@ -5340,6 +5340,22 @@
     "stored_browser": "Guardado en este navegador. Exporta una copia de seguridad para conservar una copia aparte.",
     "sharing_off": "Compartir y la IA están desactivados."
   },
+  "first_room": {
+    "messages": "Mensajes",
+    "reading": "Cargando los últimos mensajes…",
+    "no_answer": "Aún no hay respuesta. Lo sigue intentando solo.",
+    "say_hello": "Saluda.",
+    "field": "Escribe en {room}",
+    "send": "Enviar",
+    "again": "Aún no hay respuesta. Se envía solo.",
+    "encrypted": "Cifrado. Podrás leerlo cuando Wabi haya cargado del todo.",
+    "spoiler": "Oculto como spoiler.",
+    "file": "Una imagen o un archivo. Aparece cuando Wabi haya cargado del todo.",
+    "refused": "No se ha enviado: {reason}",
+    "rest": "El resto de Wabi sigue cargando. Ya puedes escribir.",
+    "open": "Abrir Wabi",
+    "send_first": "Envía o borra lo que has escrito y se abrirá el resto de Wabi."
+  },
   "join_page": {
     "title": "Unirse a una comunidad — Wabi",
     "username": "Nombre de usuario",

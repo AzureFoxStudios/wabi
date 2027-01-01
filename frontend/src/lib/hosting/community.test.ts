@@ -57,9 +57,9 @@ const rooms = [
 	{ id: 'talk', name: 'general', channel_type: 'text', position: 2 }, { id: 'cats', name: 'cats', channel_type: 'text', position: 3 }
 ];
 test('the room to go into: the one the owner named, else general, else the first', () => {
-	expect(firstRoom(rooms, 'cats')).toBe('cats');
-	expect(firstRoom(rooms, 'deleted')).toBe('talk');
-	expect(firstRoom(rooms.filter(({ id }) => id !== 'talk'))).toBe('news');
+	expect(firstRoom(rooms, 'cats')?.id).toBe('cats');
+	expect(firstRoom(rooms, 'deleted')?.id).toBe('talk');
+	expect(firstRoom(rooms.filter(({ id }) => id !== 'talk'))?.id).toBe('news');
 	expect(firstRoom([rooms[0]])).toBeNull();
 });
 
@@ -76,28 +76,42 @@ test('the Welcome page counts as empty only when it has nothing to say or to ask
 });
 
 describe('past the Welcome page', () => {
-	async function join(answers: Record<string, unknown>, evenIfFull = false) {
+	async function join(answers: Record<string, unknown>, evenIfFull = false): Promise<unknown> {
 		setAuthToken('access', server);
 		const done: string[] = [];
+		let joined = '';
 		const previousFetch = globalThis.fetch;
 		globalThis.fetch = (async (url: string, options: RequestInit) => {
 			const path = url.replace(`${server}/api/`, '');
+			if (path.endsWith('/join')) { joined = path.split('/')[1]; return Response.json({ joined: true }); }
 			if (options.method === 'POST') { done.push(path); return Response.json({ ok: true }); }
+			if (path.endsWith('/retention') && path.split('/')[1] !== joined) return Response.json({ error: 'Channel access denied' }, { status: 403 });
 			expect((options.headers as Record<string, string>).Authorization).toBe('Bearer access');
 			return path in answers ? Response.json(answers[path]) : new Response('no', { status: 500 });
 		}) as unknown as typeof fetch;
-		try { await skipWelcome(server, evenIfFull).catch(() => done.push('failed')); } finally { globalThis.fetch = previousFetch; }
-		return { done, room: consumePendingChannelNavigation(server) };
+		let at: string[] | undefined;
+		try { at = await skipWelcome(server, evenIfFull).then((open) => open ? [open.id, open.kept!] : undefined, () => { done.push('failed'); return undefined; }); } finally { globalThis.fetch = previousFetch; }
+		return { done, room: consumePendingChannelNavigation(server), ...(at && { at }) };
 	}
-	const empty = { 'server-center/reception': { roles: [], rooms: [], waitingForRole: false }, 'server-center/rules': { rules: { text: '' } }, 'public/frontend-app-metadata': {}, channels: { channels: rooms } };
+	const empty = { 'server-center/reception': { roles: [], rooms: [], waitingForRole: false }, 'server-center/rules': { rules: { text: '' } }, 'public/frontend-app-metadata': {}, channels: { channels: rooms },
+		'channels/talk/retention': { epochs: [{ label: 'live' }, { label: '24h' }] }, 'channels/cats/retention': { epochs: [{ label: 'forever' }] } };
 	const full = { ...empty, 'public/frontend-app-metadata': { deskWelcomeText: 'Hello!', deskStartingRoomId: 'cats' } };
 
 	test('an empty one is left out, and the room opens', async () => {
-		expect(await join(empty)).toEqual({ done: ['server-center/reception/complete'], room: 'talk' });
+		expect(await join(empty)).toEqual({ done: ['server-center/reception/complete'], room: 'talk', at: ['talk', '24h'] });
 	});
 	test('one that says something comes first, unless the person does not want to hear it', async () => {
 		expect(await join(full)).toEqual({ done: [], room: null });
-		expect(await join(full, true)).toEqual({ done: ['server-center/reception/complete'], room: 'cats' });
+		expect(await join(full, true)).toEqual({ done: ['server-center/reception/complete'], room: 'cats', at: ['cats', 'forever'] });
+	});
+	test('with rules to agree to, the room is not open to write in at once', async () => {
+		const rules = { ...empty, 'server-center/rules': { rules: { text: 'Be kind.' } } };
+		expect(await join(rules, true)).toEqual({ done: ['server-center/reception/complete'], room: 'talk' });
+	});
+	test('a room that keeps nothing can not say whether a message arrived, so it waits for the app', async () => {
+		const live = { ...empty, 'channels/talk/retention': { epochs: [{ label: '24h' }, { label: 'live' }] } };
+		expect(await join(live)).toEqual({ done: ['server-center/reception/complete'], room: 'talk' });
+		expect(await join({ ...empty, 'channels/talk/retention': undefined })).toEqual({ done: ['server-center/reception/complete'], room: 'talk' });
 	});
 	test('nobody is let past while they wait to be given a role, nor when something could not be asked', async () => {
 		const waiting = { ...full, 'server-center/reception': { roles: [], rooms: [], waitingForRole: true } };

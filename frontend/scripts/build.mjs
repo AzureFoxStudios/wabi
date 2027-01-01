@@ -73,6 +73,8 @@ if (env.STATIC_BUILD) {
 	// For the lines that show how much is still missing.
 	visit.size = { door: await bytes(visit.door), join: await bytes([...named, ...visit.join]), opening: await bytes([...named, ...visit.opening]), app: await bytes(visit.app) };
 	for (const words of Object.values(visit.languages)) { words.size = await bytes(words.app); words.doorSize = await bytes(words.door); }
+	// How big each file is that may have to make room for something more urgent.
+	visit.bytes = Object.fromEntries(await Promise.all([...new Set([...visit.door, ...visit.app, ...Object.values(visit.languages).flatMap((words) => [...words.door, ...words.app])])].map(async (file) => [file, await bytes([file])])));
 	if (!page.includes(visitMarker)) throw new Error('[build] index.html has no place for the files of the first visit');
 	// The script in src/app.html brings each page its stylesheets, so that the start screen shows before they are here.
 	if (/rel="stylesheet"/.test(page)) throw new Error('[build] index.html names a stylesheet itself now: it would keep the start screen empty. Import it in a layout below src/routes/ instead of the outermost one.');

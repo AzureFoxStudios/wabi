@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { onMount, tick, type Snippet } from 'svelte';
+	import { writable } from 'svelte/store';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import { getAuthToken, getStoredUsername, isTemporaryGuestSession } from '$lib/authSession';
 	import { leaveCommunityAccount, openCommunity, readStoredSignIn, useCommunityAccount } from '$lib/desktopHosting';
 	import { cleanHandle, HANDLE_RULE, handleFromName, spareHandle } from '$lib/handleFromName';
 	import { parseInvitation, type JoinInvitation } from '$lib/hostInvites';
-	import { bringApp } from '$lib/hosting/bringApp';
+	import { bringApp, bringRoom } from '$lib/hosting/bringApp';
 	import GetOnWithIt from '$lib/hosting/GetOnWithIt.svelte';
-	import { askForFace, checkCommunityForJoin, faceOnThisPage, skipWelcome, type Face } from '$lib/hosting/community';
+	import { askForFace, checkCommunityForJoin, faceOnThisPage, skipWelcome, type Face, type Room } from '$lib/hosting/community';
 	import { joiningWith, MadeBefore } from '$lib/hosting/joining';
 	import { plainProblem, type Problem } from '$lib/hosting/plainProblem';
 	import { savedServers } from '$lib/savedServerStore';
@@ -49,7 +50,7 @@
 	let problem = $state<Problem | null>(null);
 	const at = $derived(!problem ? '' : /_name/.test(problem.text) ? 'name' : /_handle/.test(problem.text) ? 'handle' : /_password/.test(problem.text) ? 'password' : 'form');
 	/** How much of the app has arrived, 0 to 1. */
-	let arrived = $state(0);
+	const arrived = writable(0);
 	let header = $state<HTMLElement>();
 	let bringing: Promise<void> | null = null;
 	let reached: Promise<void> | null = null;
@@ -88,7 +89,7 @@
 		if (view === 'form') {
 			try { name = localStorage.getItem(TYPED) ?? ''; } catch { /* then it starts empty */ }
 			if (matchMedia('(pointer: fine)').matches) void focus('name');
-		} else void bring(); // they come to go in
+		} else { window.__wabiFetchAtOnce?.(); void bring(); } // they come to go in
 		void reach().catch(() => {});
 	}
 
@@ -104,9 +105,13 @@
 		});
 		return reached;
 	}
+	/** The room they write in while the app is still coming (lib/firstRoom). Only on the page the server itself
+	 *  sent: the desktop app has everything on the device already. Without it they wait for the app. */
+	const roomHere = () => inApp || isTauriRuntime() || server !== location.origin ? null : bringRoom();
+	let small: ReturnType<typeof roomHere> | undefined;
 	/** The app's own files take most of the time on a weak signal: they come while somebody types. */
 	function bring(): Promise<void> {
-		bringing ??= bringApp((share) => { arrived = Math.max(arrived, share); }, () => checkCommunityForJoin(server).then(() => true, () => false)); // never back, also when a file got lost
+		bringing ??= bringApp((share) => arrived.update((before) => Math.max(before, share)), () => checkCommunityForJoin(server).then(() => true, () => false)); // never back, also when a file got lost
 		return bringing;
 	}
 	async function focus(field: string) { await tick(); document.getElementById(`new-${field}`)?.focus(); }
@@ -151,6 +156,7 @@
 		nameIsDone();
 		const missing = wrong();
 		if (missing) return refuse(missing);
+		window.__wabiFetchAtOnce?.(0); // the account first, then the room
 		await run(skip ? 'skip' : 'join', async () => {
 			const account = await join({ username: name.trim(), handle, password }, () => { crowded = true; }).catch((cause) => {
 				if (cause instanceof MadeBefore) ({ username: name, handle: picked, password } = cause.person);
@@ -162,14 +168,21 @@
 			try { localStorage.removeItem(TYPED); } catch { /* it was never there */ }
 			await goIn(() => skipWelcome(server, skip));
 		});
+		if (view === 'form') window.__wabiFetchAtOnce?.(1); // not in yet: the app goes on coming while they change something
 	}
 	/** Leaving at once would throw away what is on its way, so the app opens when all of it is here. */
-	async function goIn(also?: () => Promise<void>) {
+	async function goIn(also?: () => Promise<Room | null>) {
 		view = 'in';
 		await tick();
 		header?.focus(); // the pressed button is gone; whoever listens hears where they are
-		const asked = also?.().then(() => true, () => false);
-		await Promise.all([bring(), asked]);
+		let room: Room | null = null;
+		const asked = also?.().then((open) => { room = open; return true; }, () => false);
+		// The app's files stand still meanwhile, so the small room's do not get for ever.
+		// On a good line the app is here by now. Then it opens, without a small room that is gone in a second.
+		const opens = await asked && room && $arrived < 1 && await Promise.race([small, new Promise<null>((resolve) => setTimeout(resolve, 15_000, null))]);
+		if (opens && room) return opens.openFirstRoom(server, room, face?.name || host, me, arrived, bring);
+		window.__wabiFetchAtOnce?.();
+		await bring();
 		// Leaving while nobody answers would end on the browser's own error page.
 		for (reached = null; !await reach().then(() => true, () => false);) await new Promise((resolve) => setTimeout(resolve, 3000));
 		// The signal was gone when it asked. A second no, and the Welcome page comes first.
@@ -232,7 +245,7 @@
 	</header>
 
 	{#if view === 'form'}
-		<form novalidate onfocusin={() => void bring()} oninput={typed} onsubmit={(event) => { event.preventDefault(); void accept(false); }}>
+		<form novalidate onfocusin={() => { small ??= roomHere(); void bring(); }} oninput={typed} onsubmit={(event) => { event.preventDefault(); void accept(false); }}>
 			{#if before}<p class="signs-out">{$_('join_page.signs_out', { values: { name: before } })}</p>{/if}
 			<label class="w-label" for="new-name">{$_('join_page.name')}</label>
 			<input class="w-field" id="new-name" bind:value={name} onblur={nameIsDone} onkeydown={next} disabled={!!busy} maxlength="32" autocomplete="nickname" autocapitalize="words" spellcheck="false" enterkeyhint="next" aria-invalid={at === 'name' || undefined} aria-describedby="new-name-foot" />
@@ -263,7 +276,7 @@
 	{:else if view === 'in'}
 		<section class="arriving">
 			{#if away}{@render trouble()}{:else}<p>{$_('join_page.app_loading')}</p>{/if}
-			<div class="arrived" role="progressbar" aria-label={$_('join_page.app_loading')} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(arrived * 100)}><span style:width="{Math.max(4, arrived * 100)}%"></span></div>
+			<div class="arrived" role="progressbar" aria-label={$_('join_page.app_loading')} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round($arrived * 100)}><span style:width="{Math.max(4, $arrived * 100)}%"></span></div>
 		</section>
 	{/if}
 	{#if inApp}<footer><a href="/host">{$_('join_page.my_communities')}</a></footer>{/if}

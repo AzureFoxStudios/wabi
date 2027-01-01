@@ -5340,6 +5340,22 @@
     "stored_browser": "Stored in this browser. Export a backup to keep a separate copy.",
     "sharing_off": "Sharing and AI are off."
   },
+  "first_room": {
+    "messages": "Messages",
+    "reading": "Loading the last messages…",
+    "no_answer": "No answer yet. It keeps trying by itself.",
+    "say_hello": "Say hello.",
+    "field": "Write in {room}",
+    "send": "Send",
+    "again": "No answer yet. It goes out by itself.",
+    "encrypted": "Encrypted. You can read it once all of Wabi is here.",
+    "spoiler": "Hidden as a spoiler.",
+    "file": "A picture or file. It shows once all of Wabi is here.",
+    "refused": "Not sent: {reason}",
+    "rest": "The rest of Wabi is still loading. You can write already.",
+    "open": "Open Wabi",
+    "send_first": "Send or clear what you wrote, then the rest of Wabi opens."
+  },
   "join_page": {
     "title": "Join a community — Wabi",
     "username": "Username",

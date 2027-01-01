@@ -45,11 +45,12 @@ interface Group { name: string; roots: RegExp[]; sharedWith?: RegExp[] }
 const INVITATION = [/\/src\/routes\/join\/\+layout\.svelte$/, /\/src\/routes\/join\/\+page\.svelte$/];
 const SHELL = [/\/src\/routes\/\(app\)\/\+layout\.svelte$/, /\/src\/routes\/\(app\)\/\+error\.svelte$/];
 const DOOR = [/\/src\/routes\/\(app\)\/\+page\.svelte$/];
-const APP = [/\/src\/lib\/components\/(LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/];
+const APP = [/\/src\/lib\/components\/(LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/, /\/src\/lib\/firstRoom\/appSide\.ts$/];
 const OWN_PAGES = [/\/src\/routes\/\(app\)\/(?!detached\/|showcase\/|personal\/|__)[^/]+\/.*\+page\.svelte$/, /\/src\/lib\/effects\/(MouseFeeler|AmbientBackground)\.svelte$/];
 const GROUPS: Group[] = [
 	{ name: 'frame', roots: [/\/generated\/client-optimized\/app\.js$/, /\/kit\/src\/runtime\/client\/entry\.js$/, /\/client-optimized\/nodes\/[01]\.js$/] },
 	{ name: 'light', roots: INVITATION, sharedWith: [...SHELL, ...DOOR, ...OWN_PAGES] },
+	{ name: 'room', roots: [/\/src\/lib\/firstRoom\/open\.ts$/], sharedWith: [...SHELL, ...DOOR, ...APP] },
 	{ name: 'shell', roots: SHELL },
 	{ name: 'small', roots: DOOR, sharedWith: OWN_PAGES },
 	{ name: 'door', roots: DOOR },
@@ -58,8 +59,8 @@ const GROUPS: Group[] = [
 	{ name: 'app', roots: APP }
 ];
 
-/** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the opening page, the app behind them. */
-export interface VisitFiles { door: string[]; join: string[]; opening: string[]; app: string[]; styles: Record<'door' | 'join' | 'opening' | 'other', string[]>; languages: Record<string, { door: string[]; light: string[]; app: string[] }> }
+/** Files the first page can ask for before the scripts that would ask for them have arrived: the sign-in page, an invitation, the small room after it, the opening page, the app behind them. */
+export interface VisitFiles { door: string[]; join: string[]; room: string[]; opening: string[]; app: string[]; styles: Record<'door' | 'join' | 'opening' | 'other', string[]>; languages: Record<string, { door: string[]; light: string[]; app: string[] }> }
 
 export function firstVisitChunks(): Plugin {
 	const groupOf = new Map<string, string>();
@@ -126,14 +127,15 @@ export function firstVisitChunks(): Plugin {
 				const pages = { door: [...frame, ...SHELL, ...DOOR], join: [...frame, ...INVITATION], opening: [...frame, ...SHELL, /\/src\/routes\/\(app\)\/opening\/\+page\.svelte$/] };
 				const [door, join, opening] = [pages.door, pages.join, pages.opening].map((roots) => filesOf(...roots));
 				const styles = { door: stylesOf(...pages.door), join: stylesOf(...pages.join), opening: stylesOf(...pages.opening), other: stylesOf(...frame, ...SHELL) };
-				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/, /\/src\/lib\/prismGrammars\.ts$/, /\/src\/lib\/prism\.ts$/).filter((file) => !door.includes(file));
+				const room = filesOf(/\/src\/lib\/firstRoom\/open\.ts$/).filter((file) => !join.includes(file));
+				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/, /\/src\/lib\/prismGrammars\.ts$/, /\/src\/lib\/prism\.ts$/, /\/src\/lib\/firstRoom\/appSide\.ts$/).filter((file) => !door.includes(file));
 				const words = (code: string) => filesOf(new RegExp(`/src/lib/i18n/locales/${code}\\.json$`)).filter((file) => !door.includes(file));
 				const languages: VisitFiles['languages'] = { en: { door: [], light: [], app: words('en') } };
 				for (const code of ['es', 'th']) {
 					const part = (kind: string) => filesOf(new RegExp(`/src/lib/i18n/${kind}/${code}\\.ts$`)).filter((file) => !door.includes(file));
 					languages[code] = { door: part('door'), light: part('light'), app: words(code) };
 				}
-				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, opening, app, styles, languages } satisfies VisitFiles, null, 2) });
+				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, room, opening, app, styles, languages } satisfies VisitFiles, null, 2) });
 			}
 		},
 		outputOptions(options) {

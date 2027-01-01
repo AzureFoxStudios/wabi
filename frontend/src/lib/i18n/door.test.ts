@@ -6,6 +6,7 @@ import es from './locales/es.json';
 import th from './locales/th.json';
 import { DOOR_SECTIONS, doorPart, LIGHT_SECTIONS, lightPart } from './door/sections';
 import { listLanguagePacks } from './packs';
+import { privacyWords, retentionLabel, retentionTitle } from '../privacy/privacyState';
 
 describe('the text that comes with the sign-in page', () => {
 	test('every part exists in every language, and nothing else is taken', () => {
@@ -20,12 +21,20 @@ describe('the text that comes with the sign-in page', () => {
 	});
 
 	test('an invitation brings all its words with it: its page does not wait for the whole file', async () => {
-		const files = ['routes/join/+page.svelte', 'lib/hosting/GetOnWithIt.svelte', 'lib/hosting/plainProblem.ts', 'lib/hosting/community.ts', 'lib/hosting/joining.ts', 'lib/components/ui/PasswordField.svelte'];
+		const files = ['routes/join/+page.svelte', 'lib/hosting/GetOnWithIt.svelte', 'lib/hosting/plainProblem.ts', 'lib/hosting/community.ts', 'lib/hosting/joining.ts', 'lib/firstRoom/FirstRoom.svelte', 'lib/components/ui/PasswordField.svelte'];
 		const text = (await Promise.all(files.map((file) => Bun.file(new URL(`../../${file}`, import.meta.url)).text()))).join('\n');
 		const at = (words: object, key: string) => key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], words);
 		const named = new Set([...text.matchAll(/'([a-z_]+\.[a-z_.]+)'/g)].map((match) => match[1]).filter((key) => at(en, key) !== undefined));
 		expect(named.size).toBeGreaterThan(40);
 		for (const catalog of [en, es, th]) expect([...named].filter((key) => typeof at(lightPart(catalog), key) !== 'string')).toEqual([]);
+
+		// What the small room after it says about who can read along is put together in privacyState.ts.
+		for (const catalog of [en, es, th]) {
+			const missing: string[] = [], says = (key: string) => { if (typeof at(lightPart(catalog), key) !== 'string') missing.push(key); return key; };
+			privacyWords('server-readable', { surface: 'phone', t: says });
+			for (const kept of ['5s', '1m', '30m', '1h', '24h', '7d']) { retentionLabel(kept, says); retentionTitle(kept, says); }
+			expect(missing).toEqual([]);
+		}
 	});
 
 	test('the words of an invitation stay few, and the parts English leaves out of the door belong to it', () => {
