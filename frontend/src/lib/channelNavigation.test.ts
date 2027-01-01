@@ -18,7 +18,8 @@ const layoutStore = {
 const isMobile = writable(false);
 mock.module('./layoutStoreStates', () => ({ ...states, isMobile }));
 mock.module('./layoutStore', () => ({ layoutStore }));
-mock.module('./mapWorkspace', () => ({ openPreferredMapSurface: async () => {} }));
+const spots: unknown[] = [];
+mock.module('./mapWorkspace', () => ({ openPreferredMapSurface: async () => {}, openMapSpot: (spot: unknown) => { spots.push(spot); } }));
 mock.module('./objectRefRegistry', () => ({ objectRefStore: writable(new Map()) }));
 mock.module('./api', () => ({ createChannelApi: async () => null, deleteChannelApi: async () => {} }));
 mock.module('./api/channelAccess', () => ({ ensureChannelMembership: async () => {} }));
@@ -85,6 +86,14 @@ describe('opening a channel while a private chat is in the middle', () => {
 		expect(get(currentChannel)).toBe('ch_2');
 		expect(get(layoutStore.centerDmChannelId)).toBeNull();
 		expect(events).toHaveLength(1);
+	});
+
+	test('a link to a spot goes to the map and leaves the room alone', async () => {
+		startInMiddleChat();
+		const spot = { latitude: 13.7, longitude: 100.5, zoom: 17, name: 'Noodles' };
+		await navigateToRef({ kind: 'spot', spot });
+		expect(spots).toEqual([spot]);
+		expect(get(currentChannel)).toBe('ch_1');
 	});
 
 	test('a link to a private chat opens it as a chat, not as a channel', () => {
