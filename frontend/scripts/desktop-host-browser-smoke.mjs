@@ -254,6 +254,18 @@ try {
     host.sharing='lan';await page.waitForTimeout(3000);await page.getByText('Closed',{exact:true}).waitFor(); // the app remembers the last choice of a server that is off
     await button('Open').click();await title("Your friends can't get in yet");await button('I know, get on with it').click();await opened();assert.equal(calls('host_account'),1);
   });
+  await check('What may have been lost in the move into one database is said on both pages, with the reason folded below',async()=>{
+    const doubt=page.getByRole('alert').filter({hasText:'Maybe not everything came along'}),reason='change 41 (message_created) is in no table';
+    await loadHost();await title('My communities');assert.equal(await doubt.count(),0);
+    host.olderFiles=`The files of the older version stay until you delete them: ${reason}`;
+    await loadHost();await title('My communities');await doubt.waitFor();
+    for(const shown of ['the overview','the settings']){
+      assert.equal(await page.getByText(reason).count(),0,`${shown}: the reason is folded`);
+      await button('What the computer says').click();await doubt.getByText(reason).waitFor();
+      if(shown==='the overview'){await shot('11-older-files');await button('Hosting settings').click();await title('Hosting settings');await doubt.waitFor();}
+    }
+    delete host.olderFiles;
+  });
   await check('A start that takes long can be stopped, and that is no failure',async()=>{
     switchedOff();await loadHost();await title("Your friends can't get in yet");
     const stops=calls('host_stop');slowStart=()=>{};

@@ -3,14 +3,17 @@
 //! copies the rows itself. The old file is opened for reading only.
 
 use super::old_messages;
-use crate::error::Result;
+use crate::error::{Result, WabiError};
 use crate::store::{at_rest, schema::MAX_COMMIT_SEQ, sql_error};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 
-/// The layout and the content the last version with a log wrote. A file with
-/// other numbers holds the same rows in another form.
-pub(super) const LAYOUT: (i64, i64) = (3, 6);
+/// The layout of the last versions with a log, since 12 November 2026.
+pub(super) const LAYOUT: i64 = 3;
+/// How those versions filled it. The ones before the last one kept every version of a message
+/// that was edited, and what a deleted one had said. Nothing of that comes over. Everything else
+/// is the same. A file with another number holds something else, and its rows come from the log.
+pub(super) const GENERATIONS: std::ops::RangeInclusive<i64> = 4..=6;
 
 /// The tables that are the same in the database, with all their columns.
 pub(super) const SAME_TABLES: [(&str, &[&str]); 3] = [
@@ -23,7 +26,7 @@ pub(super) const SAME_TABLES: [(&str, &[&str]); 3] = [
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Found {
     Nothing,
-    /// Whole, and it holds every change up to this one.
+    /// Whole, and it says that it holds every change up to this one.
     Usable { newest: u64 },
     /// Not to be used, with the reason. It says that it holds the changes up to
     /// this one; 0 when it does not even say that.
@@ -34,16 +37,21 @@ pub(super) fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("projections").join("read-model.sqlite3")
 }
 
+/// The file, for reading only.
+pub(super) fn open(data_dir: &Path) -> Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+    Connection::open_with_flags(at_rest(&path(data_dir))?, flags).map_err(sql_error)
+}
+
 pub(super) fn look(data_dir: &Path) -> Result<Found> {
-    let path = path(data_dir);
-    if !path.try_exists()? {
+    if !path(data_dir).try_exists()? {
         return Ok(Found::Nothing);
     }
     let unusable = |newest, why: String| Ok(Found::Unusable { newest, why });
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
-    let sql = match Connection::open_with_flags(at_rest(&path)?, flags) {
+    let sql = match open(data_dir) {
         Ok(sql) => sql,
-        Err(error) => return unusable(0, error.to_string()),
+        Err(error @ WabiError::Database { .. }) => return unusable(0, error.to_string()),
+        Err(error) => return Err(error),
     };
     let newest = match newest(&sql) {
         Ok(newest) => newest,
@@ -58,11 +66,13 @@ pub(super) fn look(data_dir: &Path) -> Result<Found> {
         })
         .optional();
     match layout {
-        Ok(Some(LAYOUT)) => {}
-        Ok(other) => return unusable(newest, format!("its layout is {other:?}, not {LAYOUT:?}")),
+        Ok(Some((LAYOUT, generation))) if GENERATIONS.contains(&generation) => {}
+        Ok(other) => return unusable(newest, format!("its layout is {other:?}, not {LAYOUT} with {GENERATIONS:?}")),
         Err(error) => return unusable(newest, error.to_string()),
     }
-    match sql.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)) {
+    // It compares the rows with the indexes too, which shows most files that were copied
+    // while the server wrote to them.
+    match sql.query_row("PRAGMA integrity_check(1)", [], |row| row.get::<_, String>(0)) {
         Ok(found) if found == "ok" => Ok(Found::Usable { newest }),
         Ok(found) => unusable(newest, found),
         Err(error) => unusable(newest, error.to_string()),

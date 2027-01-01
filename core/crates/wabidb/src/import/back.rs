@@ -128,7 +128,7 @@ fn messages_and_rooms(database: &Path, target: &Path, newest: u64) -> Result<()>
         run(&format!("INSERT INTO main.{table} ({columns}) SELECT {columns} FROM here.{table} ORDER BY key"))?;
     }
     store::look_at_rest(database, |here| old_messages::write(here, &sql))?;
-    let (layout, generation) = read_model::LAYOUT;
+    let (layout, generation) = (read_model::LAYOUT, *read_model::GENERATIONS.end());
     run(&format!(
         "INSERT INTO read_model_meta (id, schema_version, generation) VALUES (0, {layout}, {generation}); \
          INSERT INTO applied_commit_seq (projection, seq) \

@@ -167,7 +167,8 @@ fn blank_channel(channel_id: &str) -> Channel {
 }
 
 impl ChannelProjection {
-    fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// The channel that a `channel_created` event stores.
+    pub(crate) fn created(event: &DurableEvent) -> Result<Channel> {
         let mut channel = decode_created_payload(&event.payload)?;
         // Regular channels are created on the shared "channels" stream and
         // the engine assigns the id (ch_{commit_seq}). DM/group channels are
@@ -181,6 +182,11 @@ impl ChannelProjection {
         if channel.channel_id.is_empty() || channel.channel_id != event.stream_id {
             channel.channel_id = format!("ch_{:x}", event.commit_seq);
         }
+        Ok(channel)
+    }
+
+    fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let channel = Self::created(event)?;
         let key = channel.channel_id.as_bytes().to_vec();
         let value = serde_json::to_vec(&channel).map_err(|e| {
             crate::error::WabiError::Validation {
@@ -191,31 +197,30 @@ impl ChannelProjection {
         state.write(|conn| rows::put_channel(conn, &key, &value))
     }
 
-    /// Remove the channel row from the `channels` table, and how long the room
-    /// kept its messages. Payload is
-    /// `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
-    fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// The id of the channel that a `channel_deleted` event removes; `None` when it names
+    /// none. Payload is `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
+    pub(crate) fn deleted(event: &DurableEvent) -> Result<Option<String>> {
         let value: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
             crate::error::WabiError::Validation {
                 command: "channels_projection".into(),
                 reason: format!("failed to decode channel_deleted payload: {e}"),
             }
         })?;
-        let channel_id = value
-            .get("channel_id")
-            .or_else(|| value.get("row").and_then(|r| r.get("channel_id")))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if channel_id.is_empty() {
-            return Ok(());
-        }
-        state.write(|conn| rows::delete_channel(conn, channel_id.as_bytes()))?;
-        keep_times::forget(state, channel_id)
+        let channel_id = value.get("channel_id").or_else(|| value.get("row").and_then(|r| r.get("channel_id")));
+        Ok(channel_id.and_then(|v| v.as_str()).filter(|id| !id.is_empty()).map(str::to_owned))
     }
 
-    /// Merge a partial channel update (sent by the settings endpoint) into
-    /// the existing channel record. Unknown/missing fields are left as-is.
-    fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+    /// Remove the channel row from the `channels` table, and how long the room
+    /// kept its messages.
+    fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let Some(channel_id) = Self::deleted(event)? else { return Ok(()) };
+        state.write(|conn| rows::delete_channel(conn, channel_id.as_bytes()))?;
+        keep_times::forget(state, &channel_id)
+    }
+
+    /// The id of the channel that a `channel_updated` event changes, empty when it names none,
+    /// and its fields.
+    pub(crate) fn update(event: &DurableEvent) -> Result<(String, serde_json::Value)> {
         let patch: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
             crate::error::WabiError::Validation {
                 command: "channels_projection".into(),
@@ -223,11 +228,14 @@ impl ChannelProjection {
             }
         })?;
         let patch = patch.get("row").cloned().unwrap_or(patch);
-        let channel_id = patch
-            .get("channel_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let channel_id = patch.get("channel_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        Ok((channel_id, patch))
+    }
+
+    /// Merge a partial channel update (sent by the settings endpoint) into
+    /// the existing channel record. Unknown/missing fields are left as-is.
+    fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let (channel_id, patch) = Self::update(event)?;
         if channel_id.is_empty() {
             return Ok(());
         }
