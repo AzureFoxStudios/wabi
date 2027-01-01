@@ -43,6 +43,12 @@ test('a long message is read whole; order is kept; nothing is carried out twice'
 	assert.equal(launch.length, 1); assert.equal(launch[0][1].message, 'first half'); assert.equal(launch[0][1].runtimeMode, 'approval-required');
 	assert.deepEqual(t3.calls.filter(([name]) => name === 't3_thread_send').map(([, args]) => args.message), ['second']);
 });
+test('a text that begins like a command goes on as words, so that T3 Code can mark where it came from', async () => {
+	const t3 = door({ t3_pending_request: () => ({ requestIds: [] }), t3_thread_read: () => ({ items: [] }), t3_thread_send: () => ({ runId: 'r' }) });
+	const bridge = new Bridge({ ...base(), thread: 't' }, door({}), t3);
+	await bridge.take('/clear'); await bridge.take('$5 is fine'); await bridge.take('costs $5');
+	assert.deepEqual(t3.calls.filter(([name]) => name === 't3_thread_send').map(([, args]) => args.message), ['From Wabi:\n\n/clear', 'From Wabi:\n\n$5 is fine', 'costs $5']);
+});
 test('a question is shown once and a number answers it', async () => {
 	const said = []; const t3 = door({ t3_thread_wait: () => ({ status: 'running', timedOut: true }), t3_thread_read: () => ({ thread: { pendingRequestCount: 1 }, items: [] }), t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : action === 'read' ? { questions: [{ id: 'one', question: 'Which?', options: [{ label: 'Peas' }, { label: 'Beans' }] }] } : {} });
 	const bridge = new Bridge({ ...base(), thread: 't', run: 'r' }, door({}), t3); bridge.say = (text) => said.push(text);

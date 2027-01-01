@@ -291,6 +291,8 @@ export class Bridge {
 		}
 		if (!text) return;
 		if (state.thread && await this.answer(text)) return;
+		// T3 Code leaves its mark (not typed there) off a text that begins like a command.
+		if (/^(?:\/|\p{Sc})/u.test(text)) text = `From Wabi:\n\n${text}`;
 		if (state.thread) {
 			const { items } = await this.t3.tool('t3_thread_read', { threadId: state.thread, limit: 1 });
 			const sent = await this.t3.tool('t3_thread_send', { threadId: state.thread, message: text, mode: 'auto' });
