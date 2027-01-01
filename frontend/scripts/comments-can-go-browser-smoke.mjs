@@ -170,9 +170,18 @@ try {
 	await a.getByRole('menuitem', { name: words.en.office.menu.freeze }).click();
 	await button(a.getByRole('alertdialog'), words.en.office.menu.freeze).click();
 	await b.waitForFunction(() => document.querySelector('.cm-content')?.getAttribute('contenteditable') === 'false', undefined, { timeout: 30_000 });
+	// Ben may only read by now. His own words he can still take away.
+	const may = async (role) => {
+		const { body } = await app.api(`/workspace/artifacts/${file.id}/sync`, { token: anna.token, body: { vector: '' } });
+		const done = await app.api(`/workspace/artifacts/${file.id}/access`, { token: anna.token, body: { expectedRevision: body.meta.accessRevision, grants: { ...body.meta.grants, [ben.id]: role }, channelId: null, channelRole: 'viewer', mode: 'snapshot' } });
+		assert.equal(done.status, 200, JSON.stringify(done.body));
+	};
+	await may('viewer'); await field(b).waitFor({ state: 'detached', timeout: 30_000 });
+	assert.deepEqual(await canDelete(b), ['One more']);
 	await button(row(b, 'One more'), 'Delete').click();
 	await row(b, 'One more').waitFor({ state: 'detached' }); await row(a, 'One more').waitFor({ state: 'detached', timeout: 30_000 });
-	console.log('- a comment can go from a frozen file too');
+	await may('commenter'); await field(b).waitFor({ timeout: 30_000 });
+	console.log('- a comment can go from a frozen file too, also when its writer only reads by now');
 
 	// ---- 500 altogether, and a server from before, which can't delete and counts all of them ----
 	const pretend = (change) => b.route(/\/artifacts\/[^/]+\/sync$/, async (route) => {

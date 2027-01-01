@@ -646,9 +646,18 @@ async fn review(
                 .await
                 .ok_or_else(missing)?;
             require_cap(&state, &artifact.kind)?;
-            require_edit_participation(&state, &artifact, &auth).await?;
-            if rights < Role::Commenter {
-                return Err(AppError::Forbidden("Comment permission required".into()));
+            // Taking your own words away is not writing: somebody who can't write here right now, or only reads by now, still may.
+            let takes_own = payload.action == "delete"
+                && artifact
+                    .reviews
+                    .iter()
+                    .find(|review| review.id == payload.id)
+                    .is_none_or(|review| review.author_user_id == auth.user_id as u64);
+            if !takes_own {
+                require_edit_participation(&state, &artifact, &auth).await?;
+                if rights < Role::Commenter {
+                    return Err(AppError::Forbidden("Comment permission required".into()));
+                }
             }
             let mut lost = 0;
             if payload.action == "add" {

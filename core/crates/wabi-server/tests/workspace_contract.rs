@@ -1797,8 +1797,8 @@ async fn a_comment_goes_with_its_answers_when_its_writer_or_the_owner_says_so() 
     let (status, empty) = reviewed(&app, &id, &owner, json!({"action":"delete","id":other})).await;
     assert_eq!((status, left(&empty)), (StatusCode::OK, vec![]), "{empty}");
 
-    // Who may only read by now takes nothing away, not even their own.
-    let last = comment(&app, &id, &ben, "last", None).await;
+    // Who may only read by now still takes their own away, and nothing else.
+    let (last, kept) = (comment(&app, &id, &ben, "last", None).await, comment(&app, &id, &anna, "kept", None).await);
     let (_, now) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &owner, json!({"vector":""})).await;
     let mut grants = now["meta"]["grants"].clone();
     for role in grants.as_object_mut().unwrap().values_mut() {
@@ -1806,7 +1806,66 @@ async fn a_comment_goes_with_its_answers_when_its_writer_or_the_owner_says_so() 
     }
     let (status, shared) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &owner, json!({"expectedRevision":now["meta"]["accessRevision"],"grants":grants,"channelId":null,"channelRole":"viewer","mode":"live"})).await;
     assert_eq!(status, StatusCode::OK, "{shared}");
-    assert_eq!(reviewed(&app, &id, &ben, json!({"action":"delete","id":last})).await.0, StatusCode::FORBIDDEN);
+    for refused in [json!({"action":"delete","id":kept}), json!({"action":"resolve","id":last}), json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"comment","body":"Too late"})] {
+        assert_eq!(reviewed(&app, &id, &ben, refused).await.0, StatusCode::FORBIDDEN);
+    }
+    let (status, rest) = reviewed(&app, &id, &ben, json!({"action":"delete","id":last})).await;
+    assert_eq!((status, left(&rest)), (StatusCode::OK, vec!["kept"]), "{rest}");
+}
+
+/// Somebody is muted in the room a file is shared in, or only staff write there. Their own words they can still take away.
+#[tokio::test]
+async fn who_cannot_write_in_the_room_still_deletes_their_own_comment() {
+    use wabidb::domain::{ChannelKind, MemberRole};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let boss = state.wdb.create_user("room-boss", None, "hash").await.unwrap();
+    let anna = state.wdb.create_user("room-anna", None, "hash").await.unwrap();
+    let ben = state.wdb.create_user("room-ben", None, "hash").await.unwrap();
+    *state.owner_user_id.write().await = Some(boss as i64);
+    let [tb, ta, tn] = [boss, anna, ben].map(|user| jwt(&state, user));
+    for kind in [ChannelKind::Text, ChannelKind::Announcement] {
+        let room = state.wdb.create_channel(&format!("room-{kind:?}").to_lowercase(), kind, boss, false).await.unwrap();
+        for (user, role) in [(boss, MemberRole::Owner), (anna, MemberRole::Member), (ben, MemberRole::Member)] {
+            state.wdb.add_channel_member(&room, user, role).await.unwrap();
+        }
+        // The file is Anna's. She shares it with Ben, both write, and then the room goes along with it.
+        let id = uuid::Uuid::new_v4().to_string();
+        let (status, made) = request(&app, Method::POST, "/workspace/artifacts", &ta, json!({"id":id,"kind":"document","format":"markdown","mode":"live","update":encoded(&document())})).await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        let share = |revision: u64, channel: Value| json!({"expectedRevision":revision,"grants":{ben.to_string():"commenter",boss.to_string():"editor"},"channelId":channel,"channelRole":"viewer","mode":"live"});
+        let path = format!("/workspace/artifacts/{id}/access");
+        assert_eq!(request(&app, Method::POST, &path, &ta, share(1, Value::Null)).await.0, StatusCode::OK);
+        let hers = comment(&app, &id, &ta, "hers", None).await;
+        let his = comment(&app, &id, &tn, "his", None).await;
+        let other = comment(&app, &id, &tb, "the boss's", None).await;
+        if kind == ChannelKind::Text {
+            assert_eq!(request(&app, Method::POST, &path, &ta, share(2, json!(room))).await.0, StatusCode::OK);
+            for user in [anna, ben] {
+                state.wdb.mute_user(&room, boss, user, i64::MAX).await.unwrap();
+            }
+        } else {
+            in_room(&state, &id, &room).await;
+        }
+        for (token, own) in [(&tn, &his), (&ta, &hers)] {
+            assert_eq!(reviewed(&app, &id, token, json!({"action":"resolve","id":own})).await.0, StatusCode::FORBIDDEN);
+            // Also the owner of the file takes away only their own while they can't write there.
+            assert_eq!(reviewed(&app, &id, token, json!({"action":"delete","id":other})).await.0, StatusCode::FORBIDDEN);
+            let (status, gone) = reviewed(&app, &id, token, json!({"action":"delete","id":own})).await;
+            assert_eq!(status, StatusCode::OK, "{gone}");
+        }
+        let (status, rest) = reviewed(&app, &id, &tb, json!({"action":"resolve","id":other})).await;
+        assert_eq!((status, left(&rest)), (StatusCode::OK, vec!["the boss's"]), "{rest}");
+    }
+}
+/// As if the file had been shared there by somebody who may: a member can't put it into an Announcement room.
+async fn in_room(state: &Arc<AppState>, id: &str, room: &str) {
+    let row = state.wdb.workspace_get(&format!("artifact:{id}")).unwrap().unwrap();
+    let mut value = row.value.clone();
+    value["channelId"] = json!(room);
+    let owner = value["ownerUserId"].as_u64().unwrap();
+    state.wdb.workspace_put(owner, &row.key, row.revision, owner, value).await.unwrap();
 }
 
 #[tokio::test]

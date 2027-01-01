@@ -634,7 +634,7 @@
 								{/if}
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => onComment(item.id, item.state === 'resolved' ? 'reopen' : 'resolve'))}>{item.state === 'resolved' ? $_('office.comments.reopen') : $_('office.comments.resolve')}</button>
 							{/if}
-							{#if canDelete && ($sessionState.meta?.role === 'owner' || ($sessionState.meta?.role !== 'viewer' && mine(item)))}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => deleteComment(item.id))}>{$_('common.delete')}</button>{/if}
+							{#if canDelete && ($sessionState.meta?.role === 'owner' || mine(item))}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => run(() => deleteComment(item.id))}>{$_('common.delete')}</button>{/if}
 						</div>
 					</article>
 				{:else}
