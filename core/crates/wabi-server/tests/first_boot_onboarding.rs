@@ -213,7 +213,8 @@ async fn authority_rebuilds_stale_upload_metadata_only_from_matching_bytes() {
     std::fs::write(tmp.path().join("uploads/recover.bin"), b"wrong").unwrap();
     let state = writer_drain::app_state(&config).await.unwrap();
     assert!(state.upload_registry.is_lost("recover.bin").await);
-    let link = Request::get("/uploads/recover.bin").body(Body::empty()).unwrap();
+    let from = ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 3001)));
+    let link = Request::get("/uploads/recover.bin").extension(from).body(Body::empty()).unwrap();
     let answer = build_app_router(Arc::new(state)).oneshot(link).await.unwrap();
     assert_eq!(answer.status(), StatusCode::NOT_FOUND);
 }
