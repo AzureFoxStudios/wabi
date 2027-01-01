@@ -98,7 +98,7 @@ jobs:
         working-directory: .
         run: |
           echo "Starting Tauri build..."
-          bunx @tauri-apps/cli@2.11.4 build --ci -- --locked
+          bunx @tauri-apps/cli@2.12.6 build --ci -- --locked
         env:
           RUST_BACKTRACE: 1
           RUST_LOG: debug

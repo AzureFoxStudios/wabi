@@ -21,5 +21,8 @@ describe('what a review points at', () => {
 		const checks = [...checksFrom('Measured\n\n Counted ', 'passed'), ...checksFrom('Rain', 'not_run')];
 		expect(checks.map((check) => check.name)).toEqual(['Measured', 'Counted', 'Rain']);
 		expect(checksText(checks, 'passed')).toBe('Measured\nCounted');
+		// The note of an AI's check stays a note when the work comes back for another round.
+		const long = [{ name: 'Tests', result: 'passed' as const, note: 'x'.repeat(300) }];
+		expect(checksFrom(checksText(long, 'passed'), 'passed', long)).toEqual(long);
 	});
 });

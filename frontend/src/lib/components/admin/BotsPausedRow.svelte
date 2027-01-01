@@ -8,7 +8,7 @@
 	import { _ } from '$lib/i18n';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
-	import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+	import { getAuthToken, onSignedOutHere } from '$lib/authSession';
 	import { loadBotsPaused, loadWaiting, needsPassword, resumeFailure, resumeSummary, saveBotsPaused, type BotsPaused, type Waiting } from '$lib/botsPaused';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser, serverMembers, socket, users } from '$lib/socket';
@@ -100,7 +100,7 @@
 			bound = next ?? null;
 			bound?.on('bots-paused-updated', changed);
 		});
-		const stopSession = onAuthSessionCleared(clear);
+		const stopSession = onSignedOutHere(clear);
 		return () => { stop(); stopSession(); bound?.off('bots-paused-updated', changed); };
 	});
 	onDestroy(clear);

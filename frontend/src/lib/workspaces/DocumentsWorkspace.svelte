@@ -24,15 +24,16 @@
 	import type { OfficeHeaderModes } from './OfficeEditorHeader.svelte';
 	import { askCounts, bytes, characters, DOCUMENT_TEXT, tooMany, type Counts } from './textLimits';
 	import { ArtifactSession, createArtifact, openArtifact, listLocal, download, editText, Y, from64 } from './session';
-	import { captureScope, targets, WorkspaceError, type Scope, type Target } from './bridge';
-	import { currentHeading, documentFacts, documentHeadings, documentOutline, startedLine } from './documentPage';
+	import { captureScope, targets, type Scope, type Target } from './bridge';
+	import { currentHeading, documentFacts, documentHeadings, documentOutline, startedOn } from './documentPage';
 	import { currentUser, serverMembers } from '$lib/presenceIdentity';
 	import PlannerAvatar from '$lib/components/business/PlannerAvatar.svelte';
 	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import { toast } from '$lib/toast';
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
+	import { Said, spoken } from './serverWords';
 	import './workspace.css';
 	import './documents.css';
 
@@ -67,7 +68,15 @@
 	const outline = $derived(documentOutline(headings));
 	const section = $derived(currentHeading(headings, caret));
 	const sectionId = $derived(section >= 0 ? String(headings[section].offset) : null);
-	const facts = $derived.by(() => { tick; return active ? documentFacts(text, format, active.record.updatedAt) : null; });
+	/** Counting a long text takes a moment, so that waits until nobody types. One just opened is counted at once. */
+	let counted = $state(''), countedFile: ArtifactSession | null = null;
+	$effect(() => {
+		const now = text;
+		if (now.length < 20_000 || active !== countedFile) { counted = now; countedFile = active; return; }
+		const timer = setTimeout(() => (counted = now), 600);
+		return () => clearTimeout(timer);
+	});
+	const facts = $derived.by(() => { tick; return active ? documentFacts(counted, format, active.record.updatedAt, Date.now(), $dateLocale) : null; });
 	const shared = $derived.by(() => { tick; return !!active?.record.meta; });
 	const author = $derived.by(() => {
 		tick;
@@ -77,7 +86,7 @@
 		const person = $serverMembers.find((user) => user.dbUserId === owner);
 		return person ? { name: person.username, color: person.color, src: person.profilePicture } : null;
 	});
-	const started = $derived.by(() => { tick; return active?.record.createdAt ? startedLine(active.record.createdAt) : ''; });
+	const started = $derived.by(() => { tick; return active?.record.createdAt ? $_('office.words.started', { values: { date: startedOn(active.record.createdAt, Date.now(), $dateLocale) } }) : ''; });
 
 	// Page tiers by the page's own width: the full grid, then no right margin, then one column.
 	const tier = $derived(pageWidth >= 1160 ? 'wide' : pageWidth >= 1000 ? 'mid' : 'narrow');
@@ -92,8 +101,8 @@
 	});
 
 	const modes = $derived<OfficeHeaderModes>({
-		label: 'Document mode',
-		options: [{ value: 'write', label: 'Write' }, { value: 'read', label: 'Read' }],
+		label: $_('office.words.mode'),
+		options: [{ value: 'write', label: $_('office.words.write') }, { value: 'read', label: $_('office.words.read') }],
 		value: mode,
 		onchange: (value: string) => {
 			mode = value === 'read' ? 'read' : 'write';
@@ -101,26 +110,26 @@
 			if (mode === 'read') selectionAnchor = null;
 		}
 	});
-	const EXPORT_AS: Record<string, { label: string; extension: string; type: string }> = {
+	const exportAs: Record<string, { label: string; extension: string; type: string }> = $derived({
 		markdown: { label: 'Markdown (.md)', extension: 'md', type: 'text/markdown;charset=utf-8' },
 		html: { label: 'HTML (.html)', extension: 'html', type: 'text/html;charset=utf-8' },
-		text: { label: 'Plain text (.txt)', extension: 'txt', type: 'text/plain;charset=utf-8' },
-		code: { label: 'Plain text (.txt)', extension: 'txt', type: 'text/plain;charset=utf-8' }
-	};
+		text: { label: $_('office.words.plain'), extension: 'txt', type: 'text/plain;charset=utf-8' },
+		code: { label: $_('office.words.plain'), extension: 'txt', type: 'text/plain;charset=utf-8' }
+	});
 	const exports = $derived.by((): MenuEntry[] => {
-		const as = EXPORT_AS[format] ?? EXPORT_AS.text;
+		const as = exportAs[format] ?? exportAs.text;
 		const entries: MenuEntry[] = [];
 		// Word first for Markdown pages: it is the file most people expect to take away, and the headline Download uses the first entry.
-		if (format === 'markdown') entries.push({ id: 'export-docx', label: 'Word (.docx)', icon: 'download', hint: 'Headings, lists, tables and links', keepCase: true, onSelect: () => { void exportDocx(); } });
-		entries.push({ id: 'export-text', label: as.label, icon: 'download', hint: 'The text only', keepCase: true, onSelect: () => { if (active) download(`${active.title}.${as.extension}`, active.body.toString(), as.type); } });
+		if (format === 'markdown') entries.push({ id: 'export-docx', label: 'Word (.docx)', icon: 'download', hint: $_('office.words.word_hint'), keepCase: true, onSelect: () => { void exportDocx(); } });
+		entries.push({ id: 'export-text', label: as.label, icon: 'download', hint: $_('office.words.text_hint'), keepCase: true, onSelect: () => { if (active) download(`${active.title}.${as.extension}`, active.body.toString(), as.type); } });
 		return entries;
 	});
 	async function exportDocx() {
 		if (!active) return;
 		try {
 			const { markdownToDocx, DOCX_MIME } = await import('./docx/docxExport');
-			download(`${active.title || 'Document'}.docx`, await markdownToDocx(active.body.toString(), active.title), DOCX_MIME);
-		} catch (e) { fail(e, "Couldn't export the Word file"); }
+			download(`${active.title || $_('office.frame.untitled')}.docx`, await markdownToDocx(active.body.toString(), active.title), DOCX_MIME);
+		} catch (e) { fail(e, $_('office.words.word_failed')); }
 	}
 
 	const current = (own: number, owner: Scope) => alive && own === generation && owner.isCurrent();
@@ -131,13 +140,13 @@
 	 */
 	function fail(e: unknown, cause: string) {
 		errorDetail = e;
-		error = e instanceof WorkspaceError || (e instanceof Error && e.constructor === Error) ? e.message : cause;
+		error = spoken(e, $_, $_('office.trouble.document'), cause);
 	}
 	async function adopt(candidate: ArtifactSession, own: number, owner: Scope) {
 		if (!current(own, owner)) { await candidate.close(); return; }
 		if (candidate === active) { await candidate.close(); return; }
 		const old = active;
-		if (old && !(await old.close())) { await candidate.close(); throw new Error('Save the current document or export recovery before switching.'); }
+		if (old && !(await old.close())) { await candidate.close(); throw new Said($_('office.words.not_saved_yet')); }
 		if (!current(own, owner)) { await candidate.close(); return; }
 		stop();
 		active = candidate;
@@ -145,7 +154,7 @@
 		caret = 0;
 		stop = candidate.state.subscribe(() => tick++);
 	}
-	async function run(fn: (owner: Scope, own: number) => Promise<void>, cause = "Couldn't open the document") {
+	async function run(fn: (owner: Scope, own: number) => Promise<void>, cause = $_('office.words.open_failed')) {
 		const owner = scope;
 		if (!owner) return;
 		const own = ++generation;
@@ -159,18 +168,18 @@
 		await run(async (owner, own) => { initialShare = undefined; focusAnchor = null; await adopt(await openArtifact(owner, id, 'document'), own, owner); });
 	}
 	async function create() {
-		await run(async (owner, own) => { initialShare = undefined; focusAnchor = null; await adopt(await createArtifact(owner, 'document', 'Untitled document', () => {}, 'markdown'), own, owner); }, "Couldn't start a document");
+		await run(async (owner, own) => { initialShare = undefined; focusAnchor = null; await adopt(await createArtifact(owner, 'document', $_('office.words.untitled'), () => {}, 'markdown'), own, owner); }, $_('office.words.start_failed'));
 	}
 	async function library() {
 		await run(async (owner, own) => {
 			const old = active;
-			if (old && !(await old.close())) throw new Error('Local save failed. Export recovery before leaving.');
+			if (old && !(await old.close())) throw new Said($_('office.words.not_saved_yet'));
 			if (current(own, owner)) { stop(); active = null; initialShare = undefined; selectionAnchor = null; focusAnchor = null; }
-		}, "Couldn't return to the library");
+		}, $_('office.words.back_failed'));
 	}
 	/** One document takes only so much text. Said before one is made. */
 	function fits(body: string) {
-		if (tooMany(body, DOCUMENT_TEXT)) throw new Error($_('office.limits.document_import', { values: { count: characters(body), max: DOCUMENT_TEXT } }));
+		if (tooMany(body, DOCUMENT_TEXT)) throw new Said($_('office.limits.document_import', { values: { count: characters(body), max: DOCUMENT_TEXT } }));
 	}
 	// A server from before Wabi counted characters takes less in some scripts. It is asked only when that matters.
 	let counts = $state<Counts>('characters');
@@ -185,7 +194,7 @@
 	}
 	async function importFile(file: File) {
 		await run(async (owner, own) => {
-			if (file.size > 12 * 1024 * 1024) throw new Error('Document file exceeds the 12 MB import limit.');
+			if (file.size > 12 * 1024 * 1024) throw new Said($_('office.words.too_large', { values: { max: 12 } }));
 			if (/\.docx$/i.test(file.name)) {
 				// A Word file is read into Markdown here, on this device; the original is kept with the document.
 				const { docxToMarkdown } = await import('./docx/docxImport');
@@ -195,7 +204,7 @@
 				initialShare = undefined;
 				focusAnchor = null;
 				await adopt(await createArtifact(owner, 'document', imported.title || file.name.replace(/\.docx$/i, ''), (doc) => doc.getText('body').insert(0, imported.markdown), 'markdown', undefined, { name: file.name, type: file.type, blob: file }), own, owner);
-				if (imported.warnings.length) toast(imported.warnings.join(' '), { tone: 'info', timeout: 9000 });
+				if (imported.warnings.length) toast(imported.warnings.map(({ key, values }) => $_(key, { values })).join(' '), { tone: 'info', timeout: 9000 });
 				return;
 			}
 			const raw = await file.text();
@@ -203,7 +212,7 @@
 			let name = file.name, kind = /\.html?$/i.test(file.name) ? 'html' : /\.md$/i.test(file.name) ? 'markdown' : 'text', body = raw;
 			if (file.name.endsWith('.wabi.json')) {
 				const value = JSON.parse(raw);
-				if (value.schema !== 1 || value.kind !== 'document' || typeof value.update !== 'string' || !['text', 'markdown', 'html', 'code'].includes(value.format)) throw new Error('Not a supported Wabi document backup.');
+				if (value.schema !== 1 || value.kind !== 'document' || typeof value.update !== 'string' || !['text', 'markdown', 'html', 'code'].includes(value.format)) throw new Said($_('office.words.not_backup'));
 				const source = new Y.Doc();
 				try { Y.applyUpdate(source, from64(value.update)); name = source.getText('title').toString(); body = source.getText('body').toString(); kind = value.format; }
 				finally { source.destroy(); }
@@ -212,7 +221,7 @@
 			initialShare = undefined;
 			focusAnchor = null;
 			await adopt(await createArtifact(owner, 'document', name, (doc) => doc.getText('body').insert(0, body), kind, undefined, { name: file.name, type: file.type, blob: file }), own, owner);
-		}, "Couldn't import that file");
+		}, $_('office.words.import_failed'));
 	}
 	async function target(input: Target) {
 		await run(async (owner, own) => {
@@ -262,7 +271,7 @@
 					if (value.documents && value.documents !== previousTarget) { previousTarget = value.documents; void target(value.documents); }
 				});
 			} catch (e) {
-				if (alive) { loading = false; fail(e, "Couldn't open Documents"); }
+				if (alive) { loading = false; fail(e, $_('office.words.tool_failed')); }
 			}
 		})();
 	});
@@ -271,9 +280,9 @@
 
 {#snippet failure()}
 	{#if error}
-		<Notice class="document-notice" title={error} text={active ? 'Your document is still here on this device.' : 'Nothing was changed.'} error={errorDetail}>
+		<Notice class="document-notice" title={error} text={active ? $_('office.words.still_here') : $_('office.words.nothing_changed')} error={errorDetail}>
 			{#snippet actions()}
-				{#if active}<button type="button" class="w-btn w-btn--sm" onclick={() => download(`${active!.title}.wabi.json`, active!.recovery())}>Export recovery</button>{/if}
+				{#if active}<button type="button" class="w-btn w-btn--sm" onclick={() => download(`${active!.title}.wabi.json`, active!.recovery())}>{$_('office.trouble.export')}</button>{/if}
 			{/snippet}
 		</Notice>
 	{/if}
@@ -283,13 +292,13 @@
 	{#key active.id}
 		<ArtifactShell bind:this={shell} session={active} onlibrary={library} {initialShare} {selectionAnchor} onanchor={(anchor) => (focusAnchor = anchor)} oncopy={useCopy} beforeshare={obstacle} {cause} {modes} {exports}>
 			<div class="document-page document-page--{tier}" class:document-page--read={mode === 'read'} bind:clientWidth={pageWidth}>
-				<LoadLine active={loading} label="Opening document…" class="document-line" />
+				<LoadLine active={loading} label={$_('office.words.opening')} class="document-line" />
 				{@render failure()}
 				<div class="document-grid">
 					{#if tier !== 'narrow'}
-						<aside class="document-aside" aria-label="About this document">
-							<nav class="w-outline document-outline" aria-label="Contents">
-								<p class="w-outline__title">Contents</p>
+						<aside class="document-aside" aria-label={$_('office.words.about')}>
+							<nav class="w-outline document-outline" aria-label={$_('office.words.contents')}>
+								<p class="w-outline__title">{$_('office.words.contents')}</p>
 								<ol>
 									<li>
 										<button type="button" aria-current={section < 0 ? 'location' : undefined} onclick={() => void jump(-1)}>{title}</button>
@@ -313,12 +322,12 @@
 								</ol>
 							</nav>
 							{#if facts}
-								<p class="w-outline__title document-facts-title">Facts</p>
+								<p class="w-outline__title document-facts-title">{$_('office.words.facts')}</p>
 								<dl class="w-facts document-facts">
-									<dt>Words</dt><dd>{facts.words}</dd>
-									<dt>Reading</dt><dd>{facts.reading}</dd>
-									<dt>Edited</dt><dd>{facts.edited}</dd>
-									<dt>Format</dt><dd>{facts.format}</dd>
+									<dt>{$_('office.words.words')}</dt><dd>{facts.words}</dd>
+									<dt>{$_('office.words.reading')}</dt><dd>{facts.minutes ? $_('office.words.minutes', { values: { count: facts.minutes } }) : '—'}</dd>
+									<dt>{$_('office.words.edited')}</dt><dd>{facts.edited}</dd>
+									<dt>{$_('office.words.format')}</dt><dd>{format === 'text' || format === 'code' ? $_(`office.words.format_${format}`) : facts.format}</dd>
 								</dl>
 							{/if}
 						</aside>
@@ -332,8 +341,8 @@
 										rows="1"
 										maxlength="200"
 										spellcheck="true"
-										placeholder="Untitled"
-										aria-label="Document title on the page"
+										placeholder={$_('office.frame.untitled')}
+										aria-label={$_('office.words.title_field')}
 										value={title}
 										use:fitTitle
 										oninput={(event) => renameTitle(event.currentTarget.value)}
@@ -365,13 +374,13 @@
 	{/key}
 {:else if scope}
 	<section class="wabi-workspace document-library">
-		<LoadLine active={loading} label="Opening document…" class="document-line" />
+		<LoadLine active={loading} label={$_('office.words.opening')} class="document-line" />
 		{@render failure()}
-		<ArtifactLibrary {scope} kind="document" label="Documents" onopen={open} onnew={create} onimport={importFile} accept=".txt,.md,.markdown,.html,.htm,.docx,.wabi.json" />
+		<ArtifactLibrary {scope} kind="document" label={$_('places.documents')} onopen={open} onnew={create} onimport={importFile} accept=".txt,.md,.markdown,.html,.htm,.docx,.wabi.json" />
 	</section>
 {:else}
 	<section class="wabi-workspace document-library">
-		<LoadLine active={loading} label="Opening Documents…" class="document-line" />
+		<LoadLine active={loading} label={$_('office.words.opening_tool')} class="document-line" />
 		{@render failure()}
 	</section>
 {/if}

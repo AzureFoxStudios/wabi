@@ -26,11 +26,15 @@ export function unlockAudioContext(): void {
 	}
 }
 
+/** The track a MediaStreamAudioSourceNode takes by itself: the live one, or the first. */
+const firstTrack = (stream: MediaStream): MediaStreamTrack | undefined =>
+	stream.getAudioTracks().find((track) => track.readyState === 'live') ?? stream.getAudioTracks()[0];
+
 export class RecordingAudioMixer {
 	private readonly context = new AudioContext({ sampleRate: 48_000 });
 	private readonly compressor = this.context.createDynamicsCompressor();
 	private readonly destination = this.context.createMediaStreamDestination();
-	private readonly sourceNodes = new Map<string, { source: MediaStreamAudioSourceNode; gain: GainNode }>();
+	private readonly sourceNodes = new Map<string, { source: MediaStreamAudioSourceNode; gain: GainNode; track: MediaStreamTrack }>();
 	private readonly respectLocalMuteOverride: boolean | null;
 	private readonly resolveInputs: RecordingAudioInputResolver;
 	private readonly compressorEnabled: boolean;
@@ -66,7 +70,9 @@ export class RecordingAudioMixer {
 
 		for (const [sourceId, entry] of this.sourceNodes.entries()) {
 			const next = desired.get(sourceId);
-			if (!next) {
+			// Another microphone, or the other side came back over a new connection: the node goes on
+			// listening to the old track, which is silent now.
+			if (!next || firstTrack(next.stream) !== entry.track) {
 				retireStreamSource(entry.source);
 				entry.gain.disconnect();
 				this.sourceNodes.delete(sourceId);
@@ -77,13 +83,20 @@ export class RecordingAudioMixer {
 
 		for (const [sourceId, entry] of desired.entries()) {
 			if (this.sourceNodes.has(sourceId)) continue;
-			const source = this.context.createMediaStreamSource(entry.stream);
+			const track = firstTrack(entry.stream);
+			if (!track) continue;
+			const source = this.context.createMediaStreamSource(new MediaStream([track]));
 			const gain = this.context.createGain();
 			gain.gain.value = entry.gain;
 			source.connect(gain);
 			gain.connect(this.compressorEnabled ? this.compressor : this.destination);
-			this.sourceNodes.set(sourceId, { source, gain });
+			this.sourceNodes.set(sourceId, { source, gain, track });
 		}
+	}
+
+	/** The browser may put it to sleep, for example while the phone is locked. */
+	keepAwake(): void {
+		if (this.context.state !== 'running' && this.context.state !== 'closed') void this.context.resume().catch(() => undefined);
 	}
 
 	getOutputStream(): MediaStream {

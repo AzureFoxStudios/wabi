@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
  import { onMount } from 'svelte';
- import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+ import { getAuthToken, onSignedOutHere } from '$lib/authSession';
  import { getServerUrl } from '$lib/serverUrl';
  import { fetchChannel } from '$lib/api/channelAccess';
  import Icon from './ui/Icon.svelte';
@@ -41,7 +41,7 @@
  }
  onMount(()=>{
   void load();const poll=setInterval(()=>{if(!busy && document.visibilityState==='visible')void load();},5000);
-  const clear=onAuthSessionCleared(()=>{epoch++;workers=[];runs=[];members=[];enabled=false;error=$_('pjc.sign_in');});
+  const clear=onSignedOutHere(()=>{epoch++;workers=[];runs=[];members=[];enabled=false;error=$_('pjc.sign_in');});
   return()=>{clearInterval(poll);clear();epoch++;};
  });
 </script>

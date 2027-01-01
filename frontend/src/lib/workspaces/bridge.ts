@@ -2,7 +2,7 @@ import { get, writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { captureNotebookOwner, notebookOwner } from '$lib/notes/scope';
 import { getServerUrl, activeServerUrl } from '$lib/serverUrl';
-import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { getAuthToken, onSignedOutHere } from '$lib/authSession';
 import { tryRefresh } from '$lib/api/authRefresh';
 
 export type ArtifactKind = 'document' | 'sheets' | 'present';
@@ -14,6 +14,8 @@ export interface Meta {
     generation:number;accessRevision:number;sequence:number;revision:number;
     ownerUserId:number;role:Role;grants:Record<string,Role>|null;
     channelId:string|null;channelRole:Role;updatedAt:number;protectedRanges?:ProtectedRange[];
+    /** The server can delete comments, and counts only those still open. One from before counts all of them. */
+    reviewDelete?:boolean;
 }
 export interface Review {id:string;authorUserId:number;authorName:string;kind:'comment'|'suggestion';body:string;anchor:string|null;proposal:string|null;state:string;createdAt:number;parentId?:string|null;}
 export interface Target {id?:string;sessionId?:string;anchor?:string;source?:{title:string;content:string;format:string;sourceKey:string};shareMode?:'snapshot'|'live';}
@@ -32,7 +34,7 @@ activeServerUrl.subscribe(server=>{
     if(lastServer!==undefined&&server!==lastServer)targets.set({});
     lastServer=server;
 });
-onAuthSessionCleared(()=>targets.set({}));
+onSignedOutHere(()=>targets.set({}));
 
 /** The workspace view each office tab belongs to: a joined presentation is part of Present. */
 export type OfficeView = 'documents' | 'sheets' | 'present';

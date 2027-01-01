@@ -89,7 +89,7 @@ function without(text: string, start: string, end: string): string {
 describe('nothing asks with a browser box', () => {
 	/** No route reaches these files; they leave this list when they are deleted or rewritten. */
 	const UNREACHABLE = new Set([
-		'components/LoreChannel.svelte', 'components/map/mapDraftHelpers.ts', 'addons/server-map/map/mapDraftHelpers.ts',
+		'components/LoreChannel.svelte',
 		'components/settings/admin/AdminSettingsCommunityNodes.svelte', 'components/settings/admin/AdminSettingsPayments.svelte'
 	]);
 	const code = (text: string) => without(without(text, '<!--', '-->'), '/*', '*/').replace(/^\s*\/\/.*$/gm, '');

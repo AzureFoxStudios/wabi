@@ -46,6 +46,7 @@
 	import ServerSettingsTab from './settings/ServerSettingsTab.svelte';
 	import EncryptionDevicesCard from './settings/EncryptionDevicesCard.svelte';
 	import FileOfferPolicyRow from './settings/FileOfferPolicyRow.svelte';
+	import PhotoPlaceRow from './settings/PhotoPlaceRow.svelte';
 	import SettingsPart from './settings/SettingsPart.svelte';
 	import SettingsParts from './settings/SettingsParts.svelte';
 	import SettingsSearch from './settings/SettingsSearch.svelte';
@@ -576,6 +577,7 @@
 						</section>
 					</SettingsPart>
 					<SettingsPart page="privacy" part="files">
+						<PhotoPlaceRow />
 						<FileOfferPolicyRow />
 						<section class="settings-block" aria-labelledby="privacy-gallery-copy">
 							<h3 class="settings-block__title" id="privacy-gallery-copy">{$t('settings.private_gallery.title')}</h3>
