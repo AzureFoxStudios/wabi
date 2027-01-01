@@ -420,11 +420,12 @@ fn gallery_item(item: &Value) -> Value {
 
 pub(super) async fn list_for_gallery(
     state: &AppState,
-    channel_id: &str,
+    room: &wabidb::domain::Channel,
     album_id: Option<&str>,
     offset: usize,
     limit: usize,
 ) -> Result<Value> {
+    let channel_id = room.channel_id.as_str();
     let rows = match album_id {
         None => {
             let mut albums = state.wdb.list_albums("channel", channel_id).await?;
@@ -433,12 +434,16 @@ pub(super) async fn list_for_gallery(
         }
         Some(album_id) => {
             state.wdb.get_album("channel", channel_id, album_id).await?
+                .filter(|album| !album.is_deleted)
                 .ok_or_else(|| AppError::NotFound("Album not found in this Gallery".into()))?;
             let mut items = state.wdb.list_items(album_id).await?;
             items.sort_by_key(|item| (item.sort_order, item.item_id.clone()));
             let mut listed = Vec::with_capacity(items.len());
             for item in &items {
-                listed.push(gallery_item(&item_json_with_people(state, item).await));
+                let mut row = gallery_item(&item_json_with_people(state, item).await);
+                // A room can cover everything in it, whatever the picture itself says.
+                row["spoiler"] = json!(item.is_spoiler || room.force_spoiler);
+                listed.push(row);
             }
             listed
         }

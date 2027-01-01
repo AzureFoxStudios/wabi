@@ -144,10 +144,10 @@ try {
 		await choose(page, 'Ropes');
 		await page.waitForTimeout(300);
 		await call(`/albums/${secret}/items/${(await inAlbum(secret))[0].id}/spoiler`, 'PUT', { spoiler: true }, mira);
-		await card(page, 'Secrets').locator('.cover--on').waitFor();
+		await card(page, 'Secrets').locator('.cover').waitFor();
 		go();
 		await page.waitForTimeout(800);
-		assert.equal(await card(page, 'Secrets').locator('.cover--on').count(), 1);
+		assert.equal(await card(page, 'Secrets').locator('.cover').count(), 1);
 		await page.unroute(where);
 		await call(`/albums/${secret}`, 'DELETE', undefined, mira);
 		await card(page, 'Secrets').waitFor({ state: 'detached' });

@@ -11,7 +11,7 @@ const PASSWORD = 'Disposable-Pictures-2026!';
 export async function pictureRooms(chromium, name) {
 	const { origin, stop } = await emptyServer();
 	const browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
-	const errors = [];
+	const errors = [], refused = [];
 	const folder = process.env.WABI_SMOKE_SCREENSHOTS;
 	if (folder) await mkdir(folder, { recursive: true });
 	let shots = 0;
@@ -68,6 +68,8 @@ export async function pictureRooms(chromium, name) {
 			context.setDefaultTimeout(20_000);
 			context.on('page', (page) => {
 				page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
+				page.on('response', (answer) => { if (answer.status() >= 400) refused.push(`${answer.status()} ${answer.request().method()} ${new URL(answer.url()).pathname}`); });
+				page.on('requestfailed', (request) => refused.push(`${request.failure()?.errorText} ${request.method()} ${new URL(request.url()).pathname}`));
 				// Somebody has to listen all the time, or the first file window after a pause opens for real and nobody hears of it.
 				page.on('filechooser', () => {});
 			});
@@ -117,6 +119,7 @@ export async function pictureRooms(chromium, name) {
 			try {
 				await run();
 			} catch (error) {
+				console.log(`The last requests that did not get through:\n  ${refused.slice(-12).join('\n  ') || 'none'}`);
 				// What every page showed when it went wrong.
 				let n = 0;
 				if (folder) for (const page of browser.contexts().flatMap((context) => context.pages())) await page.screenshot({ path: `${folder}/${name}-failed-${n++}.png`, timeout: 5000 }).catch(() => {});

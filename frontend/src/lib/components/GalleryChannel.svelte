@@ -303,7 +303,7 @@
 		query: searchQuery,
 		type: activeTypeFilter,
 		uploaderId: activeCreatorFilter?.dbUserId ?? null,
-	});
+	}, coveredNow);
 
 	$: recentItems = splitGallerySections(filteredItems, GALLERY_RECENT_COUNT).recent;
 	// The strip is a shortcut to the newest works; when it would show every work there is, it only
@@ -672,12 +672,9 @@
 
 <svelte:window on:paste={handlePaste} on:pointerdown|capture={(event) => { pressedIn = galleryAround(event.target) ?? pressedIn; }} />
 
-{#snippet cover(item: GalleryItem, covered: boolean)}
+{#snippet cover(item: GalleryItem)}
 	{@const kind = kindOf(item)}
-	{#if kind === 'video' && covered}
-		<!-- Its first moment, and never playing under the cover. -->
-		<video src={shownUrl(item.attachmentUrl)} muted preload="metadata" playsinline on:loadedmetadata={(event) => noteShape(item.id, event.currentTarget.videoWidth, event.currentTarget.videoHeight)}><track kind="captions" /></video>
-	{:else if kind === 'video'}
+	{#if kind === 'video'}
 		<video
 			src={shownUrl(item.attachmentUrl)}
 			muted
@@ -691,9 +688,6 @@
 			on:mouseleave={() => setVideoHover(item.id, false)}
 		><track kind="captions" /></video>
 		<span class="work__kind"><Icon name="play" size={14} /></span>
-	{:else if covered && (kind === 'document' || kind === 'model')}
-		<!-- Its name is all there is to see of it, so there is nothing to blur. -->
-		<span class="sheet"></span>
 	{:else if kind === 'document' || kind === 'model'}
 		<span class="sheet" class:sheet--model={kind === 'model'}>
 			<span class="sheet__type"><Icon name={kind === 'model' ? 'box' : 'file'} size={16} />{(item.attachmentName.split('.').pop() || '').toUpperCase()}</span>
@@ -701,7 +695,7 @@
 			<span class="sheet__opens">{$_(kind === 'model' ? 'gallery.opens_model' : 'gallery.opens_document')}</span>
 		</span>
 	{:else}
-		<img src={shownUrl(listedPicture(item.attachmentUrl, item))} alt={covered ? '' : item.attachmentName} loading="lazy" decoding="async" on:load={(event) => { const image = event.currentTarget; if (image instanceof HTMLImageElement) noteShape(item.id, image.naturalWidth, image.naturalHeight); }} />
+		<img src={shownUrl(listedPicture(item.attachmentUrl, item))} alt={item.attachmentName} loading="lazy" decoding="async" on:load={(event) => { const image = event.currentTarget; if (image instanceof HTMLImageElement) noteShape(item.id, image.naturalWidth, image.naturalHeight); }} />
 	{/if}
 {/snippet}
 
@@ -722,7 +716,7 @@
 			on:click={(event) => followTile(event, index, items)}
 			on:auxclick={(event) => followTile(event, index, items)}
 			on:keydown={(event) => { if (event.key === ' ') { event.preventDefault(); if (!event.repeat) pressWork(index, items); } }}
-		><SpoilerCover on={covered}>{@render cover(item, covered)}</SpoilerCover></a>
+		><SpoilerCover on={covered}>{@render cover(item)}</SpoilerCover></a>
 		<div class="work__line">
 			{#if creator}
 				<button type="button" class="work__by" on:click={() => toggleCreatorFilter(creator)}>{creator.username}</button>

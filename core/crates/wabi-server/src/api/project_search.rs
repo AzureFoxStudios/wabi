@@ -20,7 +20,7 @@ use wabidb::{
     projections::messages::MessagePageCursor,
 };
 
-use super::project_tasks::require_project;
+use super::{project_news::hide_spoilers, project_tasks::require_project};
 use crate::{
     ai_spaces::is_hidden,
     api::e2ee::{is_ciphertext, room_blocks_server_content},
@@ -108,6 +108,12 @@ struct Hit {
     state: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<String>,
+    /// It says neither what it is nor its name. A file of an album has no message that a page from before this could open, so this is not its state.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    covered: bool,
+    /// The number of a picture in the gallery of that room.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work_id: Option<String>,
     author_user_id: Option<u64>,
     at_micros: i64,
     #[serde(skip)]
@@ -154,10 +160,12 @@ impl Hunt<'_> {
             room_name: room.name.clone(),
             id: row.id.to_owned(),
             thread_id: None,
-            title: row.title.chars().take(200).collect(),
-            snippet: shown.map(|at| snippet(texts[at], &self.words)).unwrap_or_default(),
+            title: if matches!(row.kind, Kind::File) { row.title.chars().take(200).collect() } else { short_title(row.title) },
+            snippet: shown.map(|at| snippet(&hide_spoilers(texts[at]), &self.words)).unwrap_or_default(),
             state: None,
             link: None,
+            covered: false,
+            work_id: None,
             author_user_id: row.author,
             at_micros: row.at,
             in_title: self.words.iter().all(|word| title.contains(word)),
@@ -166,7 +174,23 @@ impl Hunt<'_> {
     }
 }
 
-/// The piece of a text around the first word that was found.
+impl Hit {
+    /// Found, and still behind its veil until somebody opens it there: neither what it says nor its name.
+    fn veil(&mut self) {
+        self.title.clear();
+        self.snippet.clear();
+        self.link = None;
+        self.covered = true;
+    }
+}
+
+/// A title without what it hides between `||`.
+fn short_title(title: &str) -> String {
+    hide_spoilers(title).chars().take(200).collect()
+}
+
+/// The piece of a text around the first word that was found. What the text hides is taken out before this:
+/// a word in there is found, and the piece does not say so.
 fn snippet(text: &str, words: &[String]) -> String {
     let chars: Vec<char> = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
     let small: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
@@ -289,7 +313,7 @@ async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut H
                 let row = Row { kind: Kind::Post, id: &post.post_id, title, author: Some(post.author_user_id), at: post.created_at_micros };
                 if let Some(hit) = hunt.look(room, row, &[&post.body]) {
                     hit.thread_id = Some(thread.thread_id.clone());
-                    hit.title = thread.title.chars().take(200).collect();
+                    hit.title = short_title(&thread.title);
                 }
             }
         }
@@ -300,6 +324,10 @@ async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut H
                 let row = Row { kind: Kind::File, id: &item.item_id, title: &item.name, author: item.added_by_user_id, at: item.created_at_micros };
                 if let Some(hit) = hunt.look(room, row, &[item.caption.as_deref().unwrap_or_default(), &album.name]) {
                     hit.link = Some(item.url.clone());
+                    hit.work_id = Some(format!("album-{}-item-{}", album.album_id, item.item_id));
+                    if item.is_spoiler || room.force_spoiler {
+                        hit.veil();
+                    }
                 }
             }
         }
@@ -336,15 +364,22 @@ async fn messages_in(state: &AppState, room: &Channel, cutoff: Option<i64>, hunt
             let veiled = message.is_spoiler || room.force_spoiler;
             if let Some(hit) = hunt.look(room, row(Kind::Message, ""), &[&message.content]) {
                 if veiled {
-                    // Found, and still behind its veil until it is opened.
-                    hit.snippet.clear();
+                    hit.veil();
                     hit.state = Some(json!("spoiler"));
+                    // One line for a covered message: a second one would only say that it has a file.
+                    continue;
                 }
             }
             for file in &message.files {
                 if let Some(hit) = hunt.look(room, row(Kind::File, &file.file_name), &[]) {
-                    hit.state = Some(json!(if veiled { "spoiler" } else { "message" }));
-                    hit.link = (!veiled).then(|| file.file_url.clone());
+                    if veiled {
+                        // Without their names several would be the same line.
+                        hit.veil();
+                        hit.state = Some(json!("spoiler"));
+                        break;
+                    }
+                    hit.state = Some(json!("message"));
+                    hit.link = Some(file.file_url.clone());
                 }
             }
         }

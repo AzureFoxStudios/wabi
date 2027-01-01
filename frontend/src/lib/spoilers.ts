@@ -1,7 +1,8 @@
 import { derived, writable } from 'svelte/store';
+import { onAuthSessionCleared } from './authSession';
 import { displayEnhancementSettingsStore } from './displayEnhancements';
 import { activeServerSpoilAll, activeServerUnspoilAll } from './serverSettings';
-import { getServerUrl } from './serverUrl';
+import { getServerUrl, normalizeServerUrl } from './serverUrl';
 
 /** The pictures this person uncovered. Forgotten when the page is loaded again. */
 const opened = writable<ReadonlySet<string>>(new Set());
@@ -11,6 +12,13 @@ const keyOf = (id: string) => `${getServerUrl()} ${id}`;
 export function uncover(id: string): void {
 	opened.update((ids) => new Set(ids).add(keyOf(id)));
 }
+
+// With who signs out of a server, or whose sign-in there ran out, goes what they had opened on it: the next
+// person on this device presses for themselves.
+onAuthSessionCleared((server) => opened.update((ids) => new Set([...ids].filter((id) => {
+	const from = normalizeServerUrl(id.slice(0, id.indexOf(' ')));
+	return from && from !== server;
+}))));
 
 /** For somebody who marks a picture they had open: it goes under its cover for them too. */
 export function coverAgain(id: string): void {

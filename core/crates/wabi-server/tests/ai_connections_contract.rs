@@ -2149,6 +2149,18 @@ async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
     let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
     assert_eq!(listed["total"], 2);
     assert_eq!([&listed["items"][0]["spoiler"], &listed["items"][1]["spoiler"]], [&json!(false), &json!(true)], "{listed}");
+
+    // A room can cover everything in it: then the AI hears that of each picture and each message.
+    let said = r.w.say(&r.chat, r.w.member, "the gardener did it").await;
+    let chat = json!({"roomId": r.chat});
+    let heard = async || r.tool("read_chat", chat.clone()).await["items"].as_array().unwrap().iter().find(|row| row["messageId"] == said).unwrap()["spoiler"].clone();
+    assert_eq!(heard().await, false);
+    for covered in [&room, &r.chat] {
+        r.w.state.wdb.update_channel(covered, &json!({"force_spoiler": true}), r.w.owner).await.unwrap();
+    }
+    assert_eq!(heard().await, true);
+    let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
+    assert_eq!([&listed["items"][0]["spoiler"], &listed["items"][1]["spoiler"]], [&json!(true), &json!(true)], "{listed}");
 }
 
 /// A project holds its own forum and gallery beside its cards and wiki.
