@@ -409,5 +409,7 @@ async fn two_deletions_are_two_lines_in_the_history() {
     let words = |list: &Value| list.as_array().unwrap().iter().map(|line| line["message"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     let steps = ["step 5", "step 4", "step 3", "step 2", "step 1", "step 0"];
     assert_eq!(words(&r.get("/history").await), [&steps[..], &["without b", "without a", "start"]].concat());
-    assert_eq!(words(&r.get("/history/c.txt").await), steps);
+    let file = r.get("/history/c.txt").await;
+    assert_eq!(words(&file), steps);
+    assert!(file.as_array().unwrap().iter().all(|line| line["timestamp"].as_i64().is_some_and(|at| at > 1_700_000_000_000)), "{file}");
 }

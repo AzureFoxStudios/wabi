@@ -3642,6 +3642,7 @@ async fn file_level_history(
                     "hash": r.commit_hash,
                     "message": r.message,
                     "authorUserId": r.author_user_id,
+                    "timestamp": r.timestamp_micros / 1000, // what the page reads, as in the project's history
                     "timestampMicros": r.timestamp_micros,
                     "path": r.file_path,
                 })

@@ -353,7 +353,7 @@ pub(super) async fn briefing(
                     json!({
                         "reviewId": row.review_id, "title": row.title, "kind": row.kind, "state": row.state, "round": row.round,
                         "askedByUserId": row.asked_by_user_id, "askedByAi": row.asked_by_ai, "taskId": row.task_id,
-                        "updatedAtMicros": row.updated_at_micros, "revision": row.revision,
+                        "updatedAtMicros": row.updated_at_micros, "revision": row.revision, "wentInWith": row.went_in_with,
                     })
                 })
                 .collect(),
@@ -373,7 +373,7 @@ pub(super) async fn briefing(
         "questions": part(questions),
         "suggestions": of(&|row| row.state == DecisionState::Suggested),
         "reviews": of_reviews(&|row| row.state == ReviewState::Open),
-        "reviewed": of_reviews(&|row| matches!(row.state, ReviewState::Approved | ReviewState::ChangesRequested) && row.updated_at_micros > since),
+        "reviewed": of_reviews(&|row| (matches!(row.state, ReviewState::Approved | ReviewState::ChangesRequested) || row.went_in_with.is_some()) && row.updated_at_micros > since),
         "ready": part(ready),
         "heldUp": held_up,
         "blocked": part(blocked),

@@ -434,6 +434,9 @@ one, not the commits inside it) go in one by one, each as a change of its own; m
 at that commit already, nothing is sent, and exit code 3 still tells when somebody changed the project. So nobody else
 should write to the project's own branch.
 
+It only goes forward: a commit that doesn't contain the one the project stands at is refused, also after the branch was
+rewritten. `--back` allows it, and the project's files then become the ones of that commit.
+
 **Work on such a project:** `scripts/lore_review.py send` puts a Git commit onto a review branch of its own, and `take`
 makes a Git commit out of it again: the bytes come from Lore, author, time and words from the commit that was sent.
 Nothing is merged inside Lore, so the project's own branch only ever follows Git. Links and program marks stay in Git;

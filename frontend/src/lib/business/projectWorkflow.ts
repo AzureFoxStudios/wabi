@@ -39,6 +39,8 @@ export type HandoverState = 'offered' | 'accepted' | 'declined' | 'taken_back';
 export interface ReviewLine {
 	reviewId: string; title: string; kind: string; state: string; round: number; askedByUserId: number; askedByAi: boolean;
 	taskId: string | null; updatedAtMicros: number; revision: number;
+	/** What the work was taken over with; the state is `withdrawn` then. Null or missing otherwise. */
+	wentInWith?: string | null;
 }
 export interface Part<T> { items: T[]; total: number }
 export interface Briefing {

@@ -136,19 +136,19 @@ impl WdbAdapter {
     }
 
     /// Nobody has to look at it any more: whoever asked takes it back, or the work went in, and
-    /// `went_in_with` says with what. An AI can't say so while a person wants something changed.
+    /// `went_in_with` says with what. An AI can do neither while a person wants something changed.
     pub async fn withdraw_project_review(&self, channel_id: &str, review_id: &str, expected_revision: u64, went_in_with: Option<String>, actor: u64, actor_is_ai: bool) -> Result<ProjectReviewRecord, ReviewWriteError> {
         let _guard = self.project_task_write.lock().await;
         let mut record = self.current(channel_id, review_id, expected_revision)?;
         if actor_is_ai && record.asked_by_user_id != actor {
             return Err(ReviewWriteError::Forbidden("An AI account can only take back a review it asked for itself"));
         }
+        if actor_is_ai && record.state == ReviewState::ChangesRequested {
+            return Err(ReviewWriteError::Forbidden("A person asked for changes here. Bring the work back with them first"));
+        }
         if went_in_with.is_some() {
             if record.state == ReviewState::Withdrawn {
                 return Err(ReviewWriteError::Changed(OVER));
-            }
-            if actor_is_ai && record.state == ReviewState::ChangesRequested {
-                return Err(ReviewWriteError::Forbidden("A person asked for changes here. Bring the work back with them first"));
             }
             record.went_in_with = went_in_with;
         }

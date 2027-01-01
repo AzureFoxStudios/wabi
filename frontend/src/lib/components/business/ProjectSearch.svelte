@@ -43,7 +43,7 @@
 		if (!hit.state || hit.state === 'message') return '';
 		if (hit.state === 'spoiler') return $_('pflow.se_spoiler');
 		if (hit.kind === 'decision') return $_(`pflow.state_${hit.state}`);
-		if (hit.kind === 'review') return $_(`pflow.rv_state_${hit.state}`);
+		if (hit.kind === 'review') return $_(hit.state === 'withdrawn' ? 'pflow.rv_closed' : `pflow.rv_state_${hit.state}`);
 		return $_(`project_map.${hit.state === 'todo' ? 'to_do' : hit.state}`);
 	}
 	const facts = (hit: Hit) => [$_(`pflow.se_kind_${hit.kind}`), standing(hit), everywhere ? hit.roomName : '', hit.authorUserId == null ? '' : names[hit.authorUserId] ?? '', day(hit.atMicros)].filter(Boolean).join(' · ');

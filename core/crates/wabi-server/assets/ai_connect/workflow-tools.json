@@ -347,7 +347,7 @@
   },
   {
     "name": "end_review",
-    "description": "End a review you asked for yourself, so that nobody waits for it any more. If the work was taken over, say with what in wentInWith, for example commit 1a2b3c4; without it the review counts as taken back. That is not an approval. While a person wants changes, wentInWith is refused: bring the work back with ask_for_review first. No automatic retry on conflict.",
+    "description": "End a review you asked for yourself, so that nobody waits for it any more. If the work was taken over, say with what in wentInWith, for example commit 1a2b3c4; without it the review counts as taken back. That is not an approval. While a person wants changes, this is refused: bring the work back with ask_for_review first. No automatic retry on conflict.",
     "inputSchema": {
       "type": "object",
       "properties": {

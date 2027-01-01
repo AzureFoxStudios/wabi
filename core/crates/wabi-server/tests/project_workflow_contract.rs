@@ -304,9 +304,12 @@ async fn a_review_ends_with_what_the_work_went_in_with() {
     let (_, asked) = say(&w, &hana, &row, "request_changes", "It needs a door").await;
     let (status, no) = end(&maker.key, &asked, "commit 1a2b3c4").await;
     assert_eq!(status, 403, "a person stopped it: {no}");
+    assert_eq!(withdraw(&w, &maker.key, &asked).await.0, 403, "nor does it get rid of what the person said by taking the work back");
     let (_, second) = again(&w, &maker.key, &asked).await;
     let (status, went) = end(&maker.key, &second, "commit 1a2b3c4").await;
     assert_eq!((status, &went["state"], &went["wentInWith"]), (200, &json!("withdrawn"), &json!("commit 1a2b3c4")), "{went}");
+    let all = briefing(&w, &hana, 0).await;
+    assert_eq!((&all["reviews"]["total"], &all["reviewed"]["items"][0]["wentInWith"]), (&json!(0), &went["wentInWith"]), "Catch up says it too");
     assert_eq!(end(&maker.key, &went, "commit 5d6e7f8").await.0, 409, "it is over");
     assert_eq!(say(&w, &hana, &went, "approve", "").await.0, 409);
 

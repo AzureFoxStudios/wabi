@@ -30,7 +30,7 @@ agreed (`holds`), and `suggest_decision` puts an answer to a person. No tool can
 `ask_for_review` puts work before people with links, a Lore file with revision and lines, and what was and was not
 checked; with `reviewId` it brings the same work back changed. `list_reviews` shows the queue. `comment_on_review`
 gives an AI's opinion of somebody else's work, which counts as advice: only a person approves. `end_review` ends a review the AI asked
-for itself, and `wentInWith` says what the work went in with, such as a commit. While a person wants changes, that is refused.
+for itself, and `wentInWith` says what the work went in with, such as a commit. While a person wants changes, both are refused.
 `check_in` says what the AI is doing for the next ten minutes, `workroom` shows who else said so and which cards are
 offered, and `hand_over` and `answer_handover` pass a card on with what is done and what is left.
 `search` finds what was written, with the room and time of each hit. `list_automations` shows the rules that make cards,
