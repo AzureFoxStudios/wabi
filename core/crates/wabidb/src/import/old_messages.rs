@@ -357,20 +357,20 @@ pub(super) fn difference(sql: &Connection, old: &str) -> Result<Option<String>> 
         })?;
         Ok((messages, other))
     };
-    let (mut before, mut other) = compare(&format!("{old}messages"), true)?;
+    let only_placed = format!(
+        "{old}message_versions AS version WHERE NOT EXISTS (SELECT 1 FROM {old}messages AS latest \
+         WHERE latest.channel_id = version.channel_id AND latest.message_id = version.message_id) \
+         GROUP BY channel_id, message_id"
+    );
+    let mut before = 0;
+    for (table, is_latest) in [(format!("{old}messages"), true), (only_placed, false)] {
+        let (messages, other) = compare(&table, is_latest)?;
+        if other.is_some() {
+            return Ok(other);
+        }
+        before += messages;
+    }
     let now = count(sql)?;
-    if other.is_none() && now != before {
-        let only_placed = format!(
-            "{old}message_versions AS version WHERE NOT EXISTS (SELECT 1 FROM {old}messages AS latest \
-             WHERE latest.channel_id = version.channel_id AND latest.message_id = version.message_id) \
-             GROUP BY channel_id, message_id"
-        );
-        let (more, another) = compare(&only_placed, false)?;
-        (before, other) = (before + more, another);
-    }
-    if other.is_some() {
-        return Ok(other);
-    }
     Ok((now != before).then(|| format!("there were {before} messages, and now there are {now}")))
 }
 

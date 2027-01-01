@@ -858,21 +858,34 @@ async fn a_message_that_cannot_be_read_gets_the_new_form_and_goes_back_as_it_was
     }
 }
 
+/// One of its two rows is enough for a message: it has everything, and a page showed it or a
+/// quote named it until now.
 #[tokio::test]
-async fn a_message_that_is_only_half_there_stops_the_new_form_and_changes_nothing() {
-    for (damage, says) in [
-        ("DELETE FROM messages WHERE message_id = 'm-edited'", "only in one of its two tables"),
-        ("DELETE FROM message_versions WHERE message_id = 'm-edited'", "message m-edited is not the same"),
-    ] {
+async fn a_message_that_is_only_half_there_gets_the_new_form_like_the_others() {
+    for table in ["messages", "message_versions"] {
         let dir = old("stopped");
         drop(open(dir.path()).await);
         go_back_to_layout_1(dir.path());
-        rusqlite::Connection::open(store::path_in(dir.path())).unwrap().execute_batch(damage).unwrap();
-        let content = crate::inspect::fingerprint(&store::path_in(dir.path())).unwrap();
-        let told = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
-        assert!(told.contains(says) && told.contains("Nothing was changed"), "{damage}: {told}");
-        assert_eq!(crate::inspect::fingerprint(&store::path_in(dir.path())).unwrap(), content, "{damage}");
+        let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+        let half = format!("DELETE FROM {table} WHERE message_id = 'm-edited'");
+        assert_eq!(sql.execute(&half, []).unwrap(), 1);
+        drop(sql);
+        let engine = open(dir.path()).await;
+        assert_same(&rows(engine.projection_state()), &expected(), table);
     }
+}
+
+#[tokio::test]
+async fn a_new_form_that_fails_changes_nothing() {
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    go_back_to_layout_1(dir.path());
+    let database = store::path_in(dir.path());
+    // The last of the new tables has its name taken.
+    rusqlite::Connection::open(&database).unwrap().execute_batch("CREATE TABLE deleted_messages (id TEXT)").unwrap();
+    let content = crate::inspect::fingerprint(&database).unwrap();
+    WabiDbEngine::open(config(dir.path())).await.unwrap_err();
+    assert_eq!(crate::inspect::fingerprint(&database).unwrap(), content);
 }
 
 #[cfg(target_os = "linux")]
