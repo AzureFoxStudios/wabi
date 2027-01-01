@@ -4,13 +4,13 @@ import { API_TIMEOUT_MS, RequestTimeoutError, type RequestWithTimeout } from './
 export class RoomNotReachedError extends Error {
 	constructor(message: string) { super(message); this.name = 'RoomNotReachedError'; }
 }
+/** No answer came. Anything else is an answer, and asking again brings the same one. */
+export const lineFailed = (error: unknown): boolean => error instanceof RequestTimeoutError || error instanceof RoomNotReachedError || error instanceof TypeError;
 /** A no comes with 401, 403 or 404. 408 is a request that took too long to get there, and from 500 up it is the trouble of the server or of something in front of it. */
 const hadTrouble = (status: number): boolean => status === 408 || status === 429 || status >= 500;
-export const notReached = (error: unknown): boolean =>
-	error instanceof RoomNotReachedError || error instanceof RequestTimeoutError || error instanceof TypeError;
 
 /** The answer has begun, but on a dead line its end may never come. */
-function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
+export function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
 	let timer: ReturnType<typeof setTimeout>;
 	return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RequestTimeoutError()), ms); })]).finally(() => clearTimeout(timer));
 }

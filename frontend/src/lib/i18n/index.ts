@@ -34,7 +34,7 @@ function normalizeLocale(input: string | null | undefined): string {
 
 function getInitialLocale(): string {
 	if (!browser) return BASE_LOCALE;
-	return normalizeLocale(localStorage.getItem(LOCALE_STORAGE_KEY));
+	return localStorage.getItem(LOCALE_STORAGE_KEY) ?? BASE_LOCALE;
 }
 
 export function initI18n(): void {
@@ -48,11 +48,6 @@ export function initI18n(): void {
 
 	if (browser) {
 		appLocaleStore.subscribe((value) => {
-			try {
-				localStorage.setItem(LOCALE_STORAGE_KEY, normalizeLocale(value));
-			} catch {
-				/* storage unavailable: the choice just won't persist */
-			}
 			// Lets Translator Assist's "same as Wabi" target follow the language live.
 			window.dispatchEvent(new CustomEvent('wabi:locale-changed', { detail: normalizeLocale(value) }));
 			rememberNativeLanguage(normalizeLocale(value));
@@ -106,6 +101,16 @@ export async function loadAllMessages(): Promise<void> {
 	else await english;
 }
 
+/** Only a language that is here is kept. English that stands in for one that could not be loaded is no choice. */
+function keepChoice(code: string): void {
+	if (!browser) return;
+	try {
+		localStorage.setItem(LOCALE_STORAGE_KEY, code);
+	} catch {
+		/* storage unavailable: the choice just won't persist */
+	}
+}
+
 function applyDocumentLanguage(code: string, script: string): void {
 	if (!browser) return;
 	document.documentElement.lang = code;
@@ -121,6 +126,8 @@ export async function setAppLocale(nextLocale: string): Promise<void> {
 	chosen = normalizeLocale(nextLocale);
 	const pack = getLanguagePack(nextLocale);
 	if (!pack) {
+		// A stored language whose pack is not here (yet) stays stored.
+		if (nextLocale === BASE_LOCALE) keepChoice(BASE_LOCALE);
 		locale.set(BASE_LOCALE);
 		appLocaleStore.set(BASE_LOCALE);
 		applyDocumentLanguage(BASE_LOCALE, 'latin');
@@ -132,6 +139,7 @@ export async function setAppLocale(nextLocale: string): Promise<void> {
 			: pack.loadDoor().then((door) => addMessages(pack.code, door));
 		await Promise.all([messages, pack.loadFonts?.()]);
 		if (generation !== switchGeneration) return; // a newer choice won
+		keepChoice(pack.code);
 		locale.set(pack.code);
 		appLocaleStore.set(pack.code);
 		applyDocumentLanguage(pack.code, pack.script);

@@ -1,5 +1,5 @@
 import { ComposerDraftMemory } from './composerDrafts';
-import { getGuestSessionId, onAuthSessionCleared } from './authSession';
+import { getAuthToken, getGuestSessionId, isGuestToken, onAuthSessionCleared } from './authSession';
 import { groupContext, groupMembership } from './groupAccess';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import { currentUser } from './presenceIdentity';
@@ -19,7 +19,8 @@ export const draftOf = (text: string): ComposerDraft => ({
 });
 export function composerDraftRealm(): string | null {
   const account = groupContext();
-  if (account) return JSON.stringify([account.server, 'user', account.account]);
+  // A guest has a number on the server too, but it ends with the visit: nothing of theirs is kept.
+  if (account) return JSON.stringify([account.server, isGuestToken(getAuthToken()) ? 'guest' : 'user', account.account]);
   const guest = getGuestSessionId();
   return guest ? JSON.stringify([normalizeServerUrl(getServerUrl()), 'guest', guest]) : null;
 }

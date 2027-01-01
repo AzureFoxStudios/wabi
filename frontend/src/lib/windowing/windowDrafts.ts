@@ -5,6 +5,7 @@
  */
 import { composerDraftRealm, composerDrafts, ownWords, type ComposerDraft } from '$lib/composerDraftState';
 import type { ComposerDraftMemory } from '$lib/composerDrafts';
+import { keepDraftsNow } from '$lib/draftShelf';
 import { forumDrafts, type ForumDraft } from '$lib/forumDraftState';
 import { insideRoom } from '$lib/historyRuns';
 import { reconcileMessageEntities } from '$lib/placeRegistry';
@@ -19,6 +20,8 @@ interface Kind<T> {
 }
 
 const text = (...parts: string[]): string => parts.filter((part) => part.trim()).join('\n\n');
+/** Both windows can have begun with the same words: what is in the other one already is not said twice. */
+const oneOfBoth = (here: string, came: string): string | null => (here.includes(came.trim()) ? here : came.includes(here.trim()) ? came : null);
 
 const chat: Kind<ComposerDraft> = {
 	memory: composerDrafts,
@@ -35,10 +38,13 @@ const chat: Kind<ComposerDraft> = {
 const forum: Kind<ForumDraft> = {
 	memory: forumDrafts,
 	typed: (draft) => Boolean(draft.files.length || draft.title.trim() || draft.body.trim()),
-	join: (here, came) => ({
-		...here, title: here.title.trim() ? here.title : came.title, body: text(here.body, came.body),
-		files: [...here.files, ...came.files], uploaded: [...here.uploaded, ...came.uploaded]
-	})
+	join: (here, came) => {
+		const title = oneOfBoth(here.title, came.title), body = oneOfBoth(here.body, came.body);
+		return {
+			...here, title: title ?? here.title, body: title === null ? text(here.body, came.title, came.body) : body ?? text(here.body, came.body),
+			files: [...here.files, ...came.files], uploaded: [...here.uploaded, ...came.uploaded]
+		};
+	}
 };
 const wiki: Kind<WikiDraft> = {
 	memory: wikiDrafts,
@@ -69,6 +75,8 @@ export const hasUnsent = (): boolean => typedHere().length > 0;
 
 /** What goes along to the main window, or null when nothing is typed here. */
 export function draftsToMove(textOnly: boolean): WindowDrafts | null {
+	// On the device too, so that the other window finds there what it gets here and not an older one.
+	keepDraftsNow();
 	const realm = composerDraftRealm();
 	// A visit to a live room ends with this window, and with it what was being answered or changed there.
 	const drafts = typedHere().flatMap((one) => {

@@ -251,7 +251,7 @@ export const BUILTIN_WORKSPACE_PANELS: WorkspacePanelManifest[] = [
 		id: 'map',
 		label: 'Map',
 		icon: 'map',
-		description: 'Places shared in this community',
+		description: 'Find a spot and put it in the chat',
 		component: 'map',
 		capabilities: ['places', 'directions', 'shared-context'],
 		defaultDock: 'right',

@@ -23,6 +23,8 @@
 	export let read = false;
 	/** Others answered since it was open here (forumHasNewReplies). */
 	export let fresh = false;
+	/** An answer of this person waits here, not sent yet. */
+	export let begun = false;
 	/** The list goes by votes: then every row says its score. */
 	export let sortedByVotes = false;
 	export let onClick: () => void;
@@ -52,9 +54,10 @@
 <div class="forum-post-row" class:active class:is-read={read && !fresh} data-forum-row={thread.post_id} use:thing={itself} use:slideInWhenSeen={{ id: thread.post_id, arrivals }}>
 	<button type="button" class="forum-post-row-open" data-thing-link aria-current={active ? 'true' : undefined} on:click={onClick}>
 		<span class="forum-post-row-words">
-			{#if fresh || labels.length > 0 || solved}
+			{#if fresh || begun || labels.length > 0 || solved}
 				<span class="forum-post-row-kicker">
 					{#if fresh}<span class="w-kicker forum-post-row-fresh">{$_('forum.new_replies')}</span>{/if}
+					{#if begun}<span class="w-tag">{$_('drafts.tag')}</span>{/if}
 					<ForumLabelTags {labels} max={3} />
 					{#if solved}<span class="forum-solved"><Icon name="checkCircle" size={14} />{$_('forum.solved')}</span>{/if}
 				</span>

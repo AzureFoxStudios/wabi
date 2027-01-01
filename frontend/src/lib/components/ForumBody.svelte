@@ -8,6 +8,7 @@ import { thing } from '$lib/context-menu/thing';
  import { objectRefStore, resolveObjectRef } from '$lib/objectRefRegistry';
  import { forumAuthors } from '$lib/forumIdentity';
  import { currentUser } from '$lib/presenceIdentity';
+ import { isSpotLink } from '$lib/mapSpot';
  import { forumReferenceEntities, forumShareNavigation } from '$lib/forumReferences';
  import { openGlance, openWebsiteGlance } from '$lib/glance';
  import { navigateToRef, type NavRef } from '$lib/navigateToRef';
@@ -72,7 +73,7 @@ import { thing } from '$lib/context-menu/thing';
  $effect(() => {
   html; if (!container) return;
   lorePreviews = [...new Map([...container.querySelectorAll<HTMLAnchorElement>('a[href]')].map(a=>forumShareNavigation(a.href,getServerUrl() || location.origin)).filter((ref): ref is Extract<NavRef,{kind:'lore_file'}> => ref?.kind === 'lore_file').map(ref=>[`${ref.channelId}:${ref.filePath}:${ref.lines ? ref.lines.start + '-' + ref.lines.end : ''}`,ref])).values()].slice(0,4);
-  previewUrls = [...new Set([...container.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(a => !a.closest('code, pre') && !forumShareNavigation(a.href, getServerUrl() || location.origin)).map(a => a.href).filter(href => /^https?:\/\//.test(href)))].slice(0,4);
+  previewUrls = [...new Set([...container.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(a => !a.closest('code, pre') && !isSpotLink(a.href) && !forumShareNavigation(a.href, getServerUrl() || location.origin)).map(a => a.href).filter(href => /^https?:\/\//.test(href)))].slice(0,4);
  });
  let { text }: { text: string } = $props();
  let ready = $state(false);
@@ -122,8 +123,8 @@ import { thing } from '$lib/context-menu/thing';
   }
   if (target.dataset.placeId) ref = { kind: 'place', placeId: target.dataset.placeId, layerId: target.dataset.placeLayerId, poiId: target.dataset.placePoiId };
   if (target instanceof HTMLAnchorElement) ref = forumShareNavigation(target.href, getServerUrl() || location.origin);
-  if (ref) { event.preventDefault(); event.stopPropagation(); try { if (event.altKey) { if (!openGlance(ref)) navigationError = 'Preview unavailable for this reference.'; return; } await navigateToRef(ref); } catch { navigationError = 'Could not open this reference. Try again.'; } return; }
-  if (event.altKey && target instanceof HTMLAnchorElement && openWebsiteGlance(target.href)) { event.preventDefault(); event.stopPropagation(); return; }
+  if (ref) { event.preventDefault(); event.stopPropagation(); try { if (event.altKey && ref.kind !== 'spot') { if (!openGlance(ref)) navigationError = 'Preview unavailable for this reference.'; return; } await navigateToRef(ref); } catch { navigationError = 'Could not open this reference. Try again.'; } return; }
+  if (event.altKey && target instanceof HTMLAnchorElement && !isSpotLink(target.href) && openWebsiteGlance(target.href)) { event.preventDefault(); event.stopPropagation(); return; }
   if (target.classList.contains('mention-token')) {
    const name = target.textContent?.replace(/^@/, '').trim().toLowerCase();
    const user = [...$forumAuthors.values()].find(item => item.username.toLowerCase() === name || item.handle?.toLowerCase() === name);

@@ -3,11 +3,13 @@
  */
 import { galleryNavigation, loreLineRange, readShareLink, wikiNavigation } from '$lib/forumReferences';
 import { channels, currentChannel } from '$lib/channelStore';
+import { latestLink, nextLink } from '$lib/linkTurn';
 import { get } from 'svelte/store';
 import { getServerUrl, serverOfPage } from '$lib/serverUrl';
 import { homePath } from '$lib/place';
 import { navigateToRef } from '$lib/navigateToRef';
 import type { OwnKind } from '$lib/pendingNav';
+import type { MapSpot } from '$lib/mapSpot';
 import { browser } from '$app/environment';
 import { layoutStore } from '$lib/layoutStore';
 import { joinChannel } from '$lib/socket';
@@ -25,6 +27,7 @@ export type WabiNavTarget =
 	| { kind: 'forum_post'; channelId: string; postId: string }
 	| { kind: 'project_card'; channelId: string; taskId: string }
 	| { kind: 'place'; placeId: string }
+	| { kind: 'spot'; spot: MapSpot }
 	| { kind: 'own'; what: OwnKind; id: string }
 	| { kind: 'wiki_page'; channelId: string; pageId: string }
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
@@ -104,7 +107,7 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 		void openPlace(target).catch(() => {});
 		return;
 	}
-	if (target.kind === 'own') {
+	if (target.kind === 'own' || target.kind === 'spot') {
 		void navigateToRef(target).catch(() => {});
 		return;
 	}
@@ -163,10 +166,10 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 
 /** A place that is no longer there: the map would show another one in its stead. */
 async function openPlace(target: Extract<WabiNavTarget, { kind: 'place' }>): Promise<void> {
-	const ask = asks, server = getServerUrl();
+	const ask = latestLink(), server = getServerUrl();
 	// It may be newer than the list that is here.
 	if (!getPlaceById(target.placeId)) await loadPlaceRegistry(get(placeRegistryLoaded));
-	if (asks !== ask || getServerUrl() !== server) return;
+	if (latestLink() !== ask || getServerUrl() !== server) return;
 	if (get(placeRegistryLoaded) && !getPlaceById(target.placeId)) toast(get(_)('messages.jump.place_gone'));
 	else await navigateToRef(target);
 }
@@ -174,13 +177,11 @@ async function openPlace(target: Extract<WabiNavTarget, { kind: 'place' }>): Pro
 let shellReady = false;
 /** Asked for before the app was there, with the server it is about: they may choose another one before signing in. */
 let waiting: { target: WabiNavTarget; server: string } | null = null;
-/** Counts what was asked for. A search for an older one opens nothing any more. */
-let asks = 0;
 
 /** Go to a place now, or as soon as the app is there to show it; the last one asked for wins. */
 export function askForPlace(target: WabiNavTarget): void {
 	noteAskedPlace();
-	asks += 1;
+	nextLink();
 	if (!shellReady) waiting = { target, server: getServerUrl() };
 	// A message can come from a room so new that the list lacks it; what a link names is in a listed one.
 	else if (isInsideRoom(target) && !hasRoom(target)) void lookFurther(target);
@@ -191,8 +192,10 @@ export function askForPlace(target: WabiNavTarget): void {
 async function lookFurther(target: WabiNavTarget): Promise<void> {
 	if (target.kind === 'gallery_work') {
 		// An old link can name the room somebody came from, and not the one the work is in.
-		const from = get(currentChannel), ask = asks, server = getServerUrl();
-		const wentOn = () => get(currentChannel) !== from || asks !== ask || getServerUrl() !== server;
+		const ask = latestLink(), room = get(currentChannel), server = getServerUrl();
+		const { whereNow } = await import('$lib/whereNow');
+		const from = whereNow();
+		const wentOn = () => whereNow() !== from || latestLink() !== ask || get(currentChannel) !== room || getServerUrl() !== server;
 		try {
 			const channelId = await (await import('$lib/galleryRef')).findWorkRoom(target.workId);
 			if (wentOn()) return;
@@ -228,16 +231,17 @@ export function startAskedPlaces(): () => void {
 		putCursorInRoom();
 	});
 	document.addEventListener('click', openPressedLink);
-	return () => { stop(); document.removeEventListener('click', openPressedLink); shellReady = false; waiting = null; asks += 1; };
+	return () => { stop(); document.removeEventListener('click', openPressedLink); shellReady = false; waiting = null; nextLink(); };
 }
 
 /** A copied link of this server, pressed in the app, opens here and not in a second copy of the app. */
 function openPressedLink(event: MouseEvent): void {
 	if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
 	const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-	if (!link || link.origin !== new URL(getServerUrl() || window.location.origin).origin) return;
+	if (!link) return;
 	const target = readShareLink(new URL(link.href));
-	if (!target) return;
+	// A spot is the same one everywhere, also when it was sent from an address this device cannot reach.
+	if (!target || (target.kind !== 'spot' && link.origin !== new URL(getServerUrl() || window.location.origin).origin)) return;
 	event.preventDefault();
 	askForPlace(target);
 }
@@ -258,13 +262,14 @@ export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	const shared = readShareLink(new URL(window.location.href));
 	const target = shared ?? parseWabiNavFromSearch(window.location.search);
 	if (!target) return null;
-	// Own things lie in this browser, with the server in use.
-	if ((shared || isInsideRoom(target)) && target.kind !== 'own' && isForThisPagesServer()) return null;
+	// Own things lie in this browser, with the server in use. A spot is the same one on every server.
+	if ((shared || isInsideRoom(target)) && target.kind !== 'own' && target.kind !== 'spot' && isForThisPagesServer()) return null;
 	try {
 		const url = new URL(window.location.href);
 		if (shared) {
 			url.pathname = homePath();
 			url.searchParams.delete('ref');
+			if (target.kind === 'spot') url.hash = '';
 		}
 		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId', 'workId'].forEach((k) =>
 			url.searchParams.delete(k)

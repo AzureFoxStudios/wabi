@@ -14,7 +14,7 @@ dependencies. Here are its tests:
 
 | Test | Needs |
 |---|---|
-| `node --test unit-test.mjs dispatch-test.mjs` | nothing |
+| `node --test unit-test.mjs dispatch-test.mjs chats-test.mjs` | nothing |
 | `live-member-test.mjs` | an empty server with the built page, a separate T3 Code, Playwright. Two members, from the request to an order carried out by GPT |
 | `live-dispatch-test.mjs` | an empty server and a separate T3 Code. The same with the owner's shared AIs |
 | `live-test.mjs` | the same. The private chat |

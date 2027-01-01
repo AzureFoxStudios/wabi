@@ -46,10 +46,12 @@
   import Menu from '$lib/components/ui/Menu.svelte';
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import GroupAvatar from './GroupAvatar.svelte';
+  import { activeServerUrl } from '$lib/serverUrl';
+  import { hasComputer as askComputer } from '$lib/computerChatsLive';
 
   export let friendsOpenRequest = 0;
   export let messagesOpenRequest = 0;
-  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' } }>();
+  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' }; openComputer: void }>();
 
   let showPeoplePicker = false;
   /** The server lets only registered members start conversations or groups. */
@@ -66,6 +68,22 @@
   let friendQuery = '';
   let searchInput: HTMLInputElement | null = null;
 
+
+  /** The person has connected a computer of their own (Settings › My AI). */
+  let hasComputer = false;
+  let computerOf: unknown = null;
+  $: findComputer($currentUser?.dbUserId ? `${$activeServerUrl}|${$currentUser.dbUserId}` : null, $connected);
+  function findComputer(person: unknown, online: boolean) {
+    if (person !== computerOf) hasComputer = false;
+    computerOf = person;
+    // No answer changes nothing: the row does not come and go with the line.
+    if (person && online) void askComputer().then((has) => { if (has !== undefined && person === computerOf) hasComputer = has; });
+  }
+
+  function openMyComputer() {
+    selectTab('messages');
+    dispatch('openComputer');
+  }
 
   onMount(() => {
     const stopSync = startFriendshipSync();
@@ -485,6 +503,15 @@
     {/if}
 
     <div class="dm-hub-scroll">
+      {#if hasComputer && !batchMode && !hubQuery.trim()}
+        <button type="button" class="dm-hub-conversation dm-hub-computer" on:click={openMyComputer}>
+          <span class="dm-hub-avatar-wrap" aria-hidden="true"><span class="dm-hub-stamp"><Icon name="monitor" size={18} /></span></span>
+          <span class="dm-hub-body">
+            <span class="dm-hub-top"><span class="dm-hub-name">{$_('computer_chats.title')}</span></span>
+            <span class="dm-hub-bottom"><span class="dm-hub-preview">{$_('computer_chats.row_hint')}</span></span>
+          </span>
+        </button>
+      {/if}
       {#if listChannels.length === 0}
         <!-- The masthead's "New message" is this view's one primary, so these actions are default buttons. -->
         <EmptyState

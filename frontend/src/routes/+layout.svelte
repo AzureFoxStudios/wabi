@@ -15,10 +15,12 @@
 	import '../styles/panels-skin.css';
 	import '../styles/desktop-shell.css';
 	import DesktopTitlebar from '$lib/components/DesktopTitlebar.svelte';
-	// Phase 4 boot optimization: katex/prism CSS moved next to their JS usage
+	// Phase 4 boot optimization: prism CSS moved next to their JS usage
 	// in $lib/markdown.ts so they load with the lazy app chunk, not at login.
 	import { onMount, onDestroy } from 'svelte';
 	import SyncLoadingOverlay from '$lib/components/SyncLoadingOverlay.svelte';
+	// Here on every page, so that a sign-out always erases what somebody had not sent yet.
+	import '$lib/draftShelf';
 	import { isTauriRuntime as isRunningInTauri } from '$lib/tauri-platform';
 	import { initI18n, _ } from '$lib/i18n';
 	import { isNeutralBrandingEnabled, injectNeutralBranding } from '$lib/components/loginHelpers';

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { waitForState } from './office-state-wait.mjs';
+import { pretendMap } from './pretend-map.mjs';
 import { startApp } from './signed-in-page.mjs';
 
 const LANES = ['Move to:', 'Ideas', 'To do', 'In progress', 'Done'];
@@ -21,16 +22,24 @@ const MENUS = {
 	day: ['Open the day', 'Open in a new tab', '-', 'Add event'],
 	task: ['Open', 'Open in a new tab', '-', 'Copy text', '-', 'Due date…', 'Assignee…', 'Priority…', '-', ...LANES, '-', 'Delete task'],
 	card: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
-	project: ['Open', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
-	day_entry: ['Open', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
+	project: ['Open', 'Open in a new tab', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
+	day_entry: ['Open', 'Open in a new tab', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
 	picture: ['Open', '-', 'Copy picture', 'Download'],
 	room: ['Open', 'Open in a new tab', 'Open in a window', '-', 'Copy link', '-', 'Unfollow', '-', 'Tell me about:', 'Silent', 'Mentions', 'All Posts', 'Priority'],
 	document: ['Open', '-', 'Copy text'],
+	album: ['Open album', '-', 'Add file', '-', 'Delete album'],
+	office_file: ['Open', 'Open in a new tab'],
+	sheet: ['Rename sheet', 'Move right', '-', 'Remove sheet'],
+	cell: ['Cut', 'Copy', '-', 'Insert row above', 'Insert row below', 'Insert column left', 'Insert column right', '-', 'Merge cells', 'Fill down', 'Clear contents', '-', 'Delete row', 'Delete column'],
+	chart: ['Swap rows and columns', '-', 'Another kind of chart:', 'Bar chart', 'Line chart', 'Pie chart', '-', 'Remove chart'],
+	call_tile: ['Pin tile', 'View profile'],
 	link: ['Open', '-', 'Copy link'],
-	gif: ['Send', '-', 'Copy link'],
+	gif: ['Send', 'Open in a new tab', '-', 'Copy link'],
 	emote: ['Use', '-', 'Add to favorites'],
 	game: ['Open', '-', 'View on Steam', 'Join'],
-	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
+	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete'],
+	spot: ['Open in a new tab', '-', 'Copy link', 'Put in chat', '-', 'Save for me', 'Measure from here', 'Home is here', 'Open in Google Maps', 'Open in OpenStreetMap'],
+	spot_list: ['Open', '-', 'Put in chat', '-', 'Rename', '-', 'Delete list']
 };
 const COLORS = ['Color:', 'No color', 'Theme color', 'Green', 'Amber', 'Red', 'Blue', 'Gray'];
 /**
@@ -46,8 +55,8 @@ const OPENED = {
 	day: ['Open in a new tab'],
 	task: ['Open in a new tab', '-', 'Copy text'],
 	card: ['Open in a new tab', '-', 'Copy link', 'Copy text'],
-	project: ['Edit', 'Add sub-project', '-', 'Delete project…'],
-	day_entry: ['Copy text', '-', 'Edit', '-', 'Delete entry'],
+	project: ['Open in a new tab', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
+	day_entry: ['Open in a new tab', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
 	document: ['Copy text']
 };
 /** Things with an address are real links, for the wheel button and Ctrl. */
@@ -74,8 +83,9 @@ try {
 		return body.id ?? body.channel_id;
 	};
 	const talk = await room('sabi-talk', 'text');
-	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'planning'), lore: 'ch_9065' };
+	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'planning'), lore: 'ch_9065', talk };
 	const made = async (path, body) => { const answer = await api(path, { token: owner.token, body }); assert.ok(answer.status < 300, `${path} ${JSON.stringify(answer.body)}`); };
+	await made('/albums', { scopeType: 'channel', scopeId: talk, name: 'Holiday' });
 	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Herons', body: 'They stand still.' });
 	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Storks', body: 'They clap.' });
 	await made(`/forum/${rooms.forum}/threads`, { title: 'A quiet one', body: 'Nobody has answered this yet.' });
@@ -90,6 +100,7 @@ try {
 			if (path.endsWith('/files')) return route.fulfill({ json: ['plan.md', 'pictures/heron.png'].map((name) => ({ path: name, size: 12, status: 'clean', etag: name })) });
 			return route.fulfill({ json: { channel_id: 9065, repo_name: 'files', created_by: 1, created_at: 1, class: 'native' } });
 		});
+		await pretendMap(page);
 		await page.route(/\/api\/url-preview/, (route) => route.fulfill({ json: { title: 'The grey heron', description: 'A bird', kind: 'article' } }));
 		await page.route(/api\.giphy\.com/, (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { data: [{ id: 'g1', title: 'A heron lands', images: { fixed_height: { url: 'https://media.giphy.com/g1.gif' }, fixed_height_small: { url: 'https://media.giphy.com/g1s.gif' } } }], meta: { status: 200, msg: 'OK', response_id: 'r1' }, pagination: { total_count: 1, count: 1, offset: 0 } } }));
 		await page.route(/media\.giphy\.com/, (route) => route.fulfill({ body: picture, contentType: 'image/png' }));
@@ -135,13 +146,14 @@ try {
 			await close(page);
 			assert.deepEqual(rows, MENUS[kind], `${kind}, right button`);
 
-			const target = (await thing.evaluate((node) => node.tabIndex >= 0)) ? thing : inner;
+			// A cell has no focus of its own: the table has it.
+			const target = kind === 'cell' ? page.locator('#things .sheet-grid') : (await thing.evaluate((node) => node.tabIndex >= 0)) ? thing : inner;
 			for (const key of ['ContextMenu', 'Shift+F10']) {
 				await target.focus();
 				await page.keyboard.press(key);
 				assert.deepEqual(await menu(page), MENUS[kind], `${kind}, ${key}`);
 				await close(page);
-				assert.ok(await thing.evaluate((node) => node.contains(document.activeElement)), `${kind}: the focus comes back from the menu`);
+				assert.ok(await (kind === 'cell' ? target : thing).evaluate((node) => node.contains(document.activeElement)), `${kind}: the focus comes back from the menu`);
 			}
 
 			const dots = thing.locator('.thing-dots').first();
@@ -158,6 +170,23 @@ try {
 			}
 		});
 
+		// A head of the table is its whole row or column, and the menu has nothing about the other.
+		await right('a row and a column of a sheet', async () => {
+			await show(page, 'cell');
+			for (const [head, rows] of [
+				['th[data-head-row]', ['Cut', 'Copy', '-', 'Insert row above', 'Insert row below', '-', 'Clear contents', '-', 'Delete row']],
+				['th[data-head-col]', ['Cut', 'Copy', '-', 'Insert column left', 'Insert column right', '-', 'Fill down', 'Clear contents', '-', 'Delete column']]
+			]) {
+				await page.locator(`#things ${head}`).nth(1).click({ button: 'right' });
+				assert.deepEqual(await menu(page), rows, head);
+				await close(page);
+				// Several that are selected stay so, and there is only what goes for all of them.
+				await page.locator(`#things ${head}`).nth(3).click({ modifiers: ['Shift'] });
+				await page.locator(`#things ${head}`).nth(2).click({ button: 'right' });
+				assert.deepEqual(await menu(page), head.includes('col') ? ['Cut', 'Copy', '-', 'Fill down', 'Clear contents'] : ['Cut', 'Copy', '-', 'Clear contents'], `several of ${head}`);
+				await close(page);
+			}
+		});
 		// Shift keeps the browser's own menu, and so does a text field.
 		await right('the browser’s own menu', async () => {
 			const thing = await show(page, 'wiki_page');
@@ -196,8 +225,8 @@ try {
 			assert.equal(await page.locator('#things [data-forum-row]').count(), 1, 'the list still stands here');
 		});
 		// What takes a thing away for good asks first, and doing nothing keeps it. A note only goes to the
-		// Trash; for a place the map around the list asks.
-		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && kind !== 'place')) await right(`${kind}: the question before it goes`, async () => {
+		// Trash, a spreadsheet takes back whatever goes, a list of spots comes back with Undo; for a place the map around the list asks.
+		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && !['place', 'spot_list', 'sheet', 'cell', 'chart'].includes(kind))) await right(`${kind}: the question before it goes`, async () => {
 			const thing = await show(page, kind);
 			await thing.click({ button: 'right', ...(kind === 'day_entry' ? { position: { x: 6, y: 6 } } : {}) });
 			await page.getByRole('menuitem', { name: MENUS[kind].at(-1), exact: true }).click();
@@ -291,17 +320,20 @@ try {
 
 		// What a menu opens in a tab is the thing itself, in the same browser.
 		await page.goto(app.address);
-		for (const [kind, shows] of [['note', 'Shopping'], ['task', 'Water the plants'], ['event', 'Dentist'], ['day', 'Add Event']]) {
+		for (const [kind, shows] of [['note', 'Shopping'], ['task', 'Water the plants'], ['event', 'Dentist'], ['day', 'Add Event'], ['project', 'Garden'], ['day_entry', 'Rain']]) {
 			const thing = await show(page, kind);
 			await page.evaluate(() => { window.open = (address) => { window.__asked = address; return null; }; });
-			await thing.click({ button: 'right', ...(kind === 'day' ? { position: { x: 6, y: 6 } } : {}) });
+			await thing.click({ button: 'right', ...(['day', 'day_entry'].includes(kind) ? { position: { x: 6, y: 6 } } : {}) });
 			await page.getByRole('menuitem', { name: 'Open in a new tab' }).click();
 			const asked = new URL(await page.evaluate(() => window.__asked));
-			assert.match(asked.searchParams.get('ref'), new RegExp(`^${kind}:`));
+			assert.match(asked.searchParams.get('ref'), new RegExp(`^${kind === 'day_entry' ? 'journal' : kind}:`));
 			const tab = await app.tab(context, owner, { at: `${app.address}${asked.pathname}${asked.search}` });
 			await tab.waitForFunction((shows) => [...document.querySelectorAll('[role=dialog], .main-content')]
 				.some((part) => part.textContent.includes(shows) || [...part.querySelectorAll('input, textarea')].some((field) => field.value === shows)), shows, { timeout: 20_000 });
-			if (kind !== 'note') await tab.getByRole('dialog').first().waitFor();
+			if (['task', 'event', 'day'].includes(kind)) await tab.getByRole('dialog').first().waitFor();
+			// Their lists name them too: it is the one thing that has to be open.
+			if (kind === 'project') assert.equal(await tab.evaluate(() => localStorage.getItem('businessHubSelectedProject')), asked.searchParams.get('ref').slice('project:'.length));
+			if (kind === 'day_entry') await tab.locator('.jr-day__more').waitFor();
 			await app.picture(tab, `address-${kind}`);
 			if (kind === 'task') {
 				// One tab saves, the other has it without a reload, and can then save too.
@@ -364,11 +396,23 @@ try {
 		await phone.waitForTimeout(700);
 		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 	};
+	// Two fingers zoom: one lands after the other, and no menu comes, not even after they have left.
+	await right('two fingers on a phone', async () => {
+		const box = await (await show(phone, 'picture')).boundingBox();
+		const first = { x: box.x + 10, y: box.y + 10, id: 1 }, second = { x: box.x + 30, y: box.y + 30, id: 2 };
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first] });
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first, second] });
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		await phone.waitForTimeout(800);
+		assert.equal(await phone.locator('[role=menu]').count(), 0);
+	});
 	for (const kind of kinds) await right(`${kind} on a phone`, async () => {
 		const thing = await show(phone, kind);
 		await thing.scrollIntoViewIfNeeded();
 		const box = await thing.boundingBox();
 		if (['day', 'day_entry'].includes(kind)) await hold(box.x + 6, box.y + 6);
+		// Over the top of the map lies its search field.
+		else if (kind === 'spot') await hold(box.x + box.width / 2, box.y + box.height / 2);
 		else await hold(box.x + Math.min(box.width / 2, 90), box.y + Math.min(box.height / 2, 24));
 		const rows = entries(await menu(phone));
 		await phone.waitForTimeout(350);

@@ -14,7 +14,7 @@
  */
 import { mount } from 'svelte';
 import { longpress } from '$lib/actions/longpress';
-import { openInNewTab, showThingMenu, type Thing } from './openThing';
+import { closeMenuOf, openInNewTab, showThingMenu, type Thing } from './openThing';
 import ThingMenuHost from './ThingMenuHost.svelte';
 
 export type { Thing } from './openThing';
@@ -22,7 +22,7 @@ export type { Thing } from './openThing';
 let hosted = false;
 /** The menu itself, once per window: no page has to remember it, a panel in its own window included. */
 export function host(): void {
-	if (hosted) return;
+	if (hosted || typeof document === 'undefined') return;
 	hosted = true;
 	// By itself: mounted from within a row, it would go still with that row, and a menu whose entry takes
 	// the row away would stay open over the page.
@@ -49,6 +49,29 @@ function onMarkedText(target: Element): boolean {
 	return !!marked && !marked.isCollapsed && marked.toString().trim() !== '' && marked.containsNode(target, true);
 }
 
+/** A long press opens a menu: `open` says whether it did. Letting go is not a press then, or the thing opens behind its menu. */
+export function held(node: HTMLElement, open: (target: EventTarget | null, at: { x: number; y: number }) => boolean) {
+	host();
+	let opened = false;
+	const press = longpress(node, {
+		onLongPress(event) {
+			const touch = event.touches[0] ?? event.changedTouches[0];
+			return (opened = !!touch && open(event.target, { x: touch.clientX, y: touch.clientY }));
+		}
+	});
+	const onTouchStart = () => { opened = false; };
+	const onTouchEnd = (event: TouchEvent) => { if (opened && event.cancelable) event.preventDefault(); };
+	node.addEventListener('touchstart', onTouchStart, { passive: true });
+	node.addEventListener('touchend', onTouchEnd);
+	return {
+		destroy() {
+			press.destroy();
+			node.removeEventListener('touchstart', onTouchStart);
+			node.removeEventListener('touchend', onTouchEnd);
+		}
+	};
+}
+
 export function thing(node: HTMLElement, given: Thing | null) {
 	host();
 	let current = given;
@@ -71,17 +94,7 @@ export function thing(node: HTMLElement, given: Thing | null) {
 		event.stopPropagation();
 	}
 
-	let held = false;
-	const press = longpress(node, {
-		onLongPress(event) {
-			const touch = event.touches[0] ?? event.changedTouches[0];
-			if (!touch || !mine(event.target) || browsersOwn(node, event.target) || inWriting(node, event.target)) return false;
-			return (held = showThingMenu(current!, { x: touch.clientX, y: touch.clientY }, null, node));
-		}
-	});
-	const onTouchStart = () => { held = false; };
-	/** Letting go is not a press: without this the thing opens behind its menu. */
-	const onTouchEnd = (event: TouchEvent) => { if (held && event.cancelable) event.preventDefault(); };
+	const press = held(node, (target, at) => mine(target) && !browsersOwn(node, target) && !inWriting(node, target) && showThingMenu(current!, at, null, node));
 
 	const wantsTab = (event: MouseEvent) => event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey));
 	/** A real link and a field are the browser's. A button in the row has a meaning of its own, unless it is the one that opens the thing. */
@@ -113,8 +126,6 @@ export function thing(node: HTMLElement, given: Thing | null) {
 	node.addEventListener('click', onTabClick, { capture: true });
 	node.addEventListener('auxclick', onTabClick);
 	node.addEventListener('mousedown', onWheelDown);
-	node.addEventListener('touchstart', onTouchStart, { passive: true });
-	node.addEventListener('touchend', onTouchEnd);
 
 	return {
 		update(next: Thing | null) {
@@ -122,14 +133,13 @@ export function thing(node: HTMLElement, given: Thing | null) {
 			name();
 		},
 		destroy() {
+			closeMenuOf(node);
 			press.destroy();
 			node.removeEventListener('contextmenu', onContextMenu);
 			node.removeEventListener('keydown', onKey);
 			node.removeEventListener('click', onTabClick, { capture: true });
 			node.removeEventListener('auxclick', onTabClick);
 			node.removeEventListener('mousedown', onWheelDown);
-			node.removeEventListener('touchstart', onTouchStart);
-			node.removeEventListener('touchend', onTouchEnd);
 		}
 	};
 }

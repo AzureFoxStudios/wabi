@@ -78,15 +78,15 @@ try {
 	};
 	for (const [size, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
 		for (const [who, person] of [['member', ana], ['owner', owner]]) for (const [way, { at = address, wanted, pressed, stored, says, reconnects }] of Object.entries(ways)) for (const answer of ['late', 'early']) {
-			// The owner of a new server is taken to the set-up instead of Welcome; one way tells enough.
+			// The owner of a new server is taken nowhere: the set-up waits in Admin. One way tells enough.
 			if (who === 'owner' && way !== 'a notification for a room') continue;
 			const what = `${size}, ${who}, ${way}, ${answer} answer`;
 			const context = await app.device({ viewport, deviceScaleFactor: 1 });
 			let page;
 			try {
-				// An ordinary first visit: Welcome (or the set-up) is offered, and "general" becomes the last room.
+				// An ordinary first visit: Welcome is offered to a member, and "general" becomes the last room.
 				const first = await app.tab(context, person, { shell: false });
-				await shows(first, who === 'owner' ? 'owner set-up' : 'welcome', `${what}: the visit before`);
+				await shows(first, who === 'owner' ? 'general' : 'welcome', `${what}: the visit before`);
 				await first.close();
 
 				let answerNow = () => {};
@@ -115,7 +115,7 @@ try {
 				await app.picture(page, `${size}-${who}-${way.replaceAll(' ', '-')}-${answer}`);
 				// It was asked for once: the next visit is an ordinary one, and Welcome is offered again.
 				await page.goto(address, { waitUntil: 'load' });
-				await shows(page, who === 'owner' ? 'owner set-up' : 'welcome', `${what}: the visit after`);
+				await shows(page, who === 'owner' ? wanted : 'welcome', `${what}: the visit after`);
 				console.log(`ok    ${what}`);
 			} catch (error) {
 				failures.push(what);

@@ -1,6 +1,7 @@
 import { getContext, setContext, tick } from 'svelte';
 import { get, writable } from 'svelte/store';
 import type { MessageEntity } from './socket-types';
+import { Told } from './workspaces/said';
 
 /** What comes back with a message its writer takes back: what it answered, its marked places, and that it was covered. */
 export interface ReturnedMessage { replyTo?: string; entities?: MessageEntity[]; isSpoiler?: boolean; }
@@ -8,17 +9,19 @@ export interface ReturnedMessage { replyTo?: string; entities?: MessageEntity[];
 export interface ComposerHandoff { id: string; channelId: string; text: string; isCurrent: () => boolean; returned?: ReturnedMessage; box?: object; }
 export const composerHandoff = writable<ComposerHandoff | null>(null);
 
+/** So much text, in characters, can be handed to a message box at once. */
+export const MAX_HANDOFF = 8192;
 /** A one-shot insertion, not a send operation. Existing text and attachments remain owned by the composer. */
 export function stageComposerHandoff(channelId: string, text: string, isCurrent: () => boolean): void {
-    if (text.length > 8192) throw new Error('Invalid or oversized chat reference.');
+    if (text.length > MAX_HANDOFF) throw new Error('Invalid or oversized chat reference.');
     stage(channelId, text, isCurrent);
 }
 
 function stage(channelId: string, text: string, isCurrent: () => boolean, returned?: ReturnedMessage, box?: object): string {
-    if (!isCurrent()) throw new Error('The account or server changed before opening chat.');
+    if (!isCurrent()) throw new Told('The account or server changed before opening chat.', 'office.discuss.other_account');
     if (!channelId || !text.trim()) throw new Error('Invalid or oversized chat reference.');
     const pending = get(composerHandoff);
-    if (pending?.isCurrent()) throw new Error('A reference is already waiting in chat. Insert or dismiss it before opening another.');
+    if (pending?.isCurrent()) throw new Told('A reference is already waiting in chat. Insert or dismiss it before opening another.', 'office.discuss.waiting');
     const id = crypto.randomUUID();
     composerHandoff.set({ id, channelId, text, isCurrent, returned, box });
     return id;

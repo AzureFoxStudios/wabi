@@ -58,7 +58,7 @@ test('office tools carry PREVIEW and say when their add-on is off on this device
 	const items = fixture();
 	const documents = byId(items, 'workspace:documents');
 	expect(documents.truths).toEqual([{ kind: 'maturity', label: 'PREVIEW', title: PREVIEW_TITLE }]);
-	expect(PREVIEW_TITLE).toBe('Integration candidate, not a deployed feature');
+	expect(PREVIEW_TITLE).toBe('Still a preview: something may change or go wrong');
 	expect(byId(items, 'workspace:sheets').truths.map((truth) => truth.kind)).toEqual(['hint', 'maturity']);
 	expect(byId(items, 'workspace:sheets').truths[0]).toEqual({ kind: 'hint', label: 'off on this device' });
 	// Present is on here: PREVIEW only.

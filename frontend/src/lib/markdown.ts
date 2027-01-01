@@ -5,10 +5,9 @@ import { marked, Marked, Renderer, Tokenizer, type TokenizerAndRendererExtension
 import Prism from '$lib/prism';
 import DOMPurify from 'dompurify';
 import { neutralizeRemoteMediaHtml } from '$lib/privacy/remoteMedia';
-import katex from 'katex';
-// Phase 4 boot optimization: these stylesheets ship with THIS module (off the
+import { placeFormulas, type Formula } from './formulas';
+// Phase 4 boot optimization: this stylesheet ships with THIS module (off the
 // login boot path) instead of +layout.svelte's eager graph.
-import 'katex/dist/katex.min.css';
 import '$lib/prism-theme.css';
 import { emojis } from './emoji-store';
 import { builtInEmojiUrl } from './builtInEmoji';
@@ -321,8 +320,6 @@ function isSafeUrl(url: string): boolean {
 	return SAFE_URL_PROTOCOLS.test(trimmed);
 }
 
-type MathSlot = { token: string; tex: string; displayMode: boolean };
-
 /**
  * Protect fenced + inline code so math extractors never touch $ inside code.
  * Returns text with code regions replaced by opaque tokens, plus restore map.
@@ -364,62 +361,40 @@ function restoreCodeRegions(
  * Supports $$...$$, $...$, \\[...\\], \\(...\\), and \\begin{env}...\\end{env}.
  * Caller must protect code regions first.
  */
-function extractMathPlaceholders(text: string): { text: string; slots: MathSlot[] } {
-	const slots: MathSlot[] = [];
+export function extractMathPlaceholders(text: string): { text: string; slots: Formula[] } {
+	const slots: Formula[] = [];
+	/** Somebody wrote such a word themselves. Without that, each stands in the text once. */
+	const named = text.includes('WABIMATH');
 	let out = text;
 
-	const take = (tex: string, displayMode: boolean): string => {
+	/** `signs`: how many stand before the formula, and as many after it. */
+	const take = (match: string, signs: number, displayMode: boolean): string => {
+		// One that was found before and stands inside this one goes back to what was written.
+		const source = named ? match : match.replace(/WABIMATH(\d+)X/g, (_token, index) => slots[Number(index)].source);
 		const token = `WABIMATH${slots.length}X`;
-		slots.push({ token, tex, displayMode });
+		slots.push({ token, tex: source.slice(signs, source.length - signs), displayMode, source });
 		return token;
 	};
 
 	// Display $$...$$ (non-greedy, allow newlines)
-	out = out.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex: string) => take(tex, true));
+	out = out.replace(/\$\$[\s\S]+?\$\$/g, (m) => take(m, 2, true));
 
 	// \\[ ... \\]
-	out = out.replace(/\\\[([\s\S]+?)\\\]/g, (_m, tex: string) => take(tex, true));
+	out = out.replace(/\\\[[\s\S]+?\\\]/g, (m) => take(m, 2, true));
 
 	// \\begin{env}...\\end{env}
-	out = out.replace(
-		/\\begin\{([a-zA-Z*]+)\}([\s\S]*?)\\end\{\1\}/g,
-		(m) => take(m, true)
-	);
+	out = out.replace(/\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\1\}/g, (m) => take(m, 0, true));
 
 	// \\( ... \\)
-	out = out.replace(/\\\(([\s\S]+?)\\\)/g, (_m, tex: string) => take(tex, false));
+	out = out.replace(/\\\([\s\S]+?\\\)/g, (m) => take(m, 2, false));
 
 	// Inline $...$ — single-line, non-empty, no leading/trailing space inside
 	// Avoid currency like $5 by requiring a non-digit start after $
-	out = out.replace(
-		/(?<![\\$])\$([^\s$][^$\n]*?[^\s$])\$(?!\$)/g,
-		(_m, tex: string) => take(tex, false)
-	);
+	out = out.replace(/(?<![\\$])\$[^\s$][^$\n]*?[^\s$]\$(?!\$)/g, (m) => take(m, 1, false));
 	// Single-char math: $x$
-	out = out.replace(/(?<![\\$])\$([^\s$])\$(?!\$)/g, (_m, tex: string) => take(tex, false));
+	out = out.replace(/(?<![\\$])\$[^\s$]\$(?!\$)/g, (m) => take(m, 1, false));
 
 	return { text: out, slots };
-}
-
-function renderMathSlots(html: string, slots: MathSlot[]): string {
-	if (!slots.length) return html;
-	let out = html;
-	for (const slot of slots) {
-		let rendered: string;
-		try {
-			rendered = katex.renderToString(slot.tex, {
-				throwOnError: false,
-				displayMode: slot.displayMode,
-				output: 'html',
-				strict: 'ignore'
-			});
-		} catch {
-			rendered = `<code class="katex-error">${escapeHtml(slot.tex)}</code>`;
-		}
-		// KaTeX injects AFTER DOMPurify so inline styles/spans are not stripped
-		out = out.split(slot.token).join(rendered);
-	}
-	return out;
 }
 
 function injectMessageEntityPlaceholders(
@@ -626,19 +601,20 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 		FORBID_ATTR: ['style', 'onerror', 'onload']
 	});
 
+	// 4) The formulas go in AFTER sanitize; they draw themselves (formulas.ts)
+	const withMath = placeFormulas(clean, mathSlots);
+
 	// Content kept on the device: on the parsed, sanitized DOM, anything that would fetch from
 	// another host becomes a link (a regex before sanitizing can be bypassed by the parser).
-	const kept = remoteImages ? clean : neutralizeRemoteMediaHtml(clean, { noAudioVideo: true });
-
-	// 4) Inject trusted KaTeX HTML AFTER sanitize (keeps styles; no FORBID_ATTR widen)
-	const withMath = renderMathSlots(kept, mathSlots);
+	// Last of all: what looks like a formula in the address of a picture is part of that address.
+	const kept = remoteImages ? withMath : neutralizeRemoteMediaHtml(withMath, { noAudioVideo: true });
 
 	// "5 minutes ago" goes stale, so it is worked out again each time.
 	if (!/<t:-?\d+:R>/.test(cacheKey)) {
-		markdownRenderCache.set(cacheKey, withMath);
+		markdownRenderCache.set(cacheKey, kept);
 		pruneMarkdownRenderCache();
 	}
-	return withMath;
+	return kept;
 }
 
 /**

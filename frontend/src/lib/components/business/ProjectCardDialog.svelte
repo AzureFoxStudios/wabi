@@ -13,19 +13,23 @@
 	import { confirmAction } from '$lib/confirm';
 	import type { KanbanColumn, TodoStatus } from '$lib/business/types';
 	import { laneLabel, priorityMark } from '$lib/business/plannerBoard';
-	import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, type CardPriority, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
+	import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, type CardDraft, type CardPriority, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
+	import { keepWords, type By } from '$lib/business/projectDrafts.svelte';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import { thingInForm } from '$lib/context-menu/openThing';
 	import { cardThing } from '$lib/business/plannerThings';
+	import DraftNote from '$lib/components/ui/DraftNote.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import CardWaits from './CardWaits.svelte';
 
+	type SendCard = (run: (by: By<ProjectCard>) => Promise<ProjectCard>) => Promise<ProjectCard>;
 	interface Props {
+		channelId: string;
 		/** The card being edited (its newest revision), or null for a new one. */
 		card: ProjectCard | null;
-		/** Lane of a new card. */
+		/** Lane of a new card, when somebody chose one. */
 		status?: TodoStatus;
 		/** Due day of a new card, as a date field writes it (2026-09-23). */
 		dueDate?: string;
@@ -34,14 +38,21 @@
 		columns: KanbanColumn[];
 		saving?: boolean;
 		error?: string;
-		onsave: (fields: ReturnType<typeof cardFields>) => void;
-		onarchive: (fields: ReturnType<typeof cardFields>) => void;
+		/** The host makes the request through `send`, which keeps the draft until the server has it. */
+		onsave: (fields: ReturnType<typeof cardFields>, send: SendCard) => void;
+		onarchive: (fields: ReturnType<typeof cardFields>, send: SendCard) => void;
 		onclose: () => void;
 	}
-	let { card, status = 'todo', dueDate = '', cards, members, columns, saving = false, error = '', onsave, onarchive, onclose }: Props = $props();
+	let { channelId, card, status, dueDate = '', cards, members, columns, saving = false, error = '', onsave, onarchive, onclose }: Props = $props();
 
-	let opened = untrack(() => (card ? cardDraft(card) : { ...cardDraft(null, status), dueDate }));
+	let opened = untrack(() => (card ? cardDraft(card) : { ...cardDraft(null, status ?? 'todo'), dueDate }));
 	const draft = $state(untrack(() => structuredClone(opened)));
+	const kept = untrack(() => keepWords<{ draft: CardDraft; opened: CardDraft }>(channelId, `card:${card?.taskId ?? 'new'}`, () => {
+		const now = $state.snapshot(draft) as CardDraft;
+		return draftChanged(now, opened) ? { draft: now, opened } : null;
+	}, () => onclose()));
+	const sendCard = (fields: ReturnType<typeof cardFields>): SendCard => (run) =>
+		kept.send(card ? { what: 'card-change', id: card.taskId, revision: card.revision, fields } : { what: 'card', fields }, run);
 	let seenRevision = untrack(() => card?.revision);
 	/** Text both people wrote while the card was open: this person's is in the form, theirs is told. */
 	let both = $state<{ label: string; theirs: string }[]>([]);
@@ -50,20 +61,36 @@
 		seenRevision = card.revision;
 		const theirs = cardDraft(card);
 		untrack(() => {
-			const merged = mergeCardDraft(opened, $state.snapshot(draft) as typeof opened, theirs);
-			Object.assign(draft, structuredClone(merged.draft));
-			both = merged.both.flatMap((key) => {
-				if (key === 'title') return [{ label: $_('kanban_task.title'), theirs: theirs.title }];
-				if (key === 'description') return [{ label: $_('kanban_task.description'), theirs: theirs.description }];
-				if (key === 'notes') return [{ label: $_('places.notes'), theirs: theirs.notes }];
-				if (key === 'status') return [{ label: $_('kanban_task.status'), theirs: stateName(theirs.status) }];
-				if (key === 'assigneeUserId') return [{ label: $_('kanban_task.assignee'), theirs: memberName(Number(theirs.assigneeUserId) || null) }];
-				if (key === 'checklist') return [{ label: $_('office.editor.block_checklist'), theirs: theirs.checklist.map((item) => item.title).join(' · ') }];
-				return [];
-			});
+			take(opened, $state.snapshot(draft) as CardDraft, theirs);
 			opened = theirs;
 		});
 	});
+	/** What was typed on an older card, put on the newer one. */
+	function take(from: CardDraft, typed: CardDraft, theirs: CardDraft): void {
+		const merged = mergeCardDraft(from, typed, theirs);
+		Object.assign(draft, structuredClone(merged.draft));
+		const linked = (ids: string[]) => ids.map((id) => cards.find((one) => one.taskId === id)?.title ?? $_('spb.unavailable_card')).join(' · ');
+		const told: Record<keyof CardDraft, () => [string, string]> = {
+			title: () => [$_('kanban_task.title'), theirs.title],
+			description: () => [$_('kanban_task.description'), theirs.description],
+			notes: () => [$_('places.notes'), theirs.notes],
+			status: () => [$_('kanban_task.status'), stateName(theirs.status)],
+			priority: () => [$_('kanban_task.priority'), priorityOptions.find((one) => one.value === theirs.priority)?.label ?? theirs.priority],
+			dueDate: () => [$_('kanban_task.due_date'), theirs.dueDate],
+			assigneeUserId: () => [$_('kanban_task.assignee'), memberName(Number(theirs.assigneeUserId) || null)],
+			estimateHours: () => [$_('spb.estimate_label'), String(theirs.estimateHours ?? '')],
+			blockedReason: () => [$_('spb.blocked'), theirs.blockedReason],
+			needsDecision: () => [$_('spb.card_decision'), theirs.decisionQuestion],
+			decisionQuestion: () => [$_('spb.the_question'), theirs.decisionQuestion],
+			decisionFallback: () => [$_('spb.if_nobody'), theirs.decisionFallback],
+			decisionDeadline: () => [$_('spb.answer_by'), theirs.decisionDeadline],
+			checklist: () => [$_('office.editor.block_checklist'), theirs.checklist.map((item) => item.title).join(' · ')],
+			relatedTaskIds: () => [$_('spb.linked'), linked(theirs.relatedTaskIds)],
+			waitsOnTaskIds: () => [$_('pflow.waits_on'), linked(theirs.waitsOnTaskIds)]
+		};
+		both = merged.both.map((key) => told[key]()).map(([label, theirs]) => ({ label, theirs }));
+
+	}
 	/** The form is longer than the window: what went wrong with Save is brought to the reader. */
 	const reveal = (node: HTMLElement) => node.scrollIntoView({ block: 'nearest' });
 	let handoff = $derived(card ? cardHandoff(card, cards, members) : '');
@@ -170,17 +197,26 @@
 			const discard = await confirmAction({ title: $_('spb.discard_title'), body: $_('spb.discard_body'), confirm: $_('common.discard'), danger: true });
 			if (!discard) return;
 		}
+		kept.settle();
 		onclose();
 	}
 	async function archive(): Promise<void> {
 		// Nothing in the app brings an archived card back.
-		if (await confirmAction({ title: $_('spb.archive_title', { values: { title: draft.title } }), body: $_('spb.archive_body'), confirm: $_('spb.archive'), danger: true })) onarchive(fields('archived'));
+		if (await confirmAction({ title: $_('spb.archive_title', { values: { title: draft.title } }), body: $_('spb.archive_body'), confirm: $_('spb.archive'), danger: true })) { const now = fields('archived'); onarchive(now, sendCard(now)); }
 	}
+	// What was begun here before and not saved comes back, on the card as it is now.
+	untrack(() => {
+		const before = kept.before;
+		if (!before?.draft || !before.opened) return;
+		// A new card stays in the lane and on the day it was begun in, unless another one was chosen now.
+		take(before.opened, before.draft, card ? opened : { ...opened, status: status ?? before.draft.status, dueDate: dueDate || before.draft.dueDate });
+	});
+	const waited = untrack(() => both.length > 0);
 	const fields = (next?: TodoStatus) => cardFields($state.snapshot(draft), next, card);
 </script>
 
 <BaseModal isOpen onClose={() => void close()} size="lg" padded title={card ? $_('spb.edit_card') : $_('spb.new_card')} note={lastChange} initialFocus="#card-title" panelClass="project-card-dialog" menu={card && thingInForm(cardThing(card, { open: () => {} }))}>
-	<form bind:this={form} id="project-card-form" class="card-form" aria-label={card ? $_('spb.edit_card_aria') : $_('spb.create_card_aria')} onsubmit={(event) => { event.preventDefault(); if (!missingTitle && !saving) onsave(fields()); }}>
+	<form bind:this={form} id="project-card-form" inert={saving} class="card-form" aria-label={card ? $_('spb.edit_card_aria') : $_('spb.create_card_aria')} onsubmit={(event) => { event.preventDefault(); if (!missingTitle && !saving) { const now = fields(); onsave(now, sendCard(now)); } }}>
 		<textarea id="card-title" class="title" aria-label={$_('kanban_task.title')} placeholder={$_('kanban_task.title_ph')} rows="1" maxlength="200" required
 			bind:value={() => draft.title, (value) => (draft.title = value.replace(/\s*\n\s*/g, ' '))} use:fit={draft.title} onkeydown={titleKey}></textarea>
 
@@ -328,9 +364,9 @@
 			</section>
 		{/if}
 
-		{#if error}
+		{#if error || waited}
 			<div use:reveal>
-				<Notice title={error} />
+				<Notice tone={error ? 'danger' : 'warn'} title={error || $_('drafts.moved_on')} />
 				{#if both.length}
 					<p class="help">{$_('spb.both_changed')}</p>
 					<dl class="theirs">{#each both as field (field.label)}<dt>{field.label}</dt><dd>{field.theirs || '–'}</dd>{/each}</dl>
@@ -342,6 +378,7 @@
 	<footer class="w-dialog__foot w-dialog__foot--rule" slot="footer">
 		{#if card}<button type="button" class="w-btn w-btn--danger archive" onclick={() => void archive()} disabled={saving}>{$_('spb.archive')}</button>{/if}
 		<button type="button" class="w-btn w-btn--quiet" onclick={() => void close()} disabled={saving}>{$_('common.cancel')}</button>
+		{#if kept.written}<DraftNote kept={kept.kept} />{/if}
 		<button type="submit" form="project-card-form" class="w-btn w-btn--primary" aria-busy={saving} disabled={saving || missingTitle}>{$_('spb.save_card')}</button>
 	</footer>
 </BaseModal>

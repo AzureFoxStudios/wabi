@@ -8,7 +8,6 @@ export const ALLOWED: { where: string; why: string }[] = [
 	{ where: 'lib/api/communityEntryPoints.ts load', why: api },
 	{ where: 'lib/communityRoster.ts load', why: api },
 	{ where: 'lib/addons/server-map/map/MapViewportDetails.svelte markup', why: 'MapWorkspace resolves it with resolvePlaceAssetUrl.' },
-	{ where: 'lib/components/map/MapViewportDetails.svelte markup', why: 'MapWorkspace resolves it with resolvePlaceAssetUrl.' },
 	{ where: 'lib/components/CallsPanel.svelte markup: person.picture', why: 'The list it is taken from is built with mediaUrl.' },
 	{ where: 'lib/components/VoiceView.svelte markup: person.picture', why: 'The list it is taken from is built with mediaUrl.' },
 	{ where: 'lib/components/admin/FrontendMetadataPanel.svelte markup: source', why: 'Set just above with resolveFrontendMetadataAssetUrl.' },

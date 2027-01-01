@@ -121,8 +121,9 @@ async function uploadRefusal(response: Response, fallback: string): Promise<Erro
 	// Without this part of the app the server's English says it too.
 	const limit = typeof payload?.code === 'string' ? await import('$lib/limitRefusal').then((known) => known.limitRefusalText(payload), () => null) : null;
 	const spoken = (response.status === 403 || payload?.code) && typeof payload?.error === 'string' && payload.error.trim() ? payload.error : null;
-	return limit || spoken ? new UploadRefusedError(payload, response.status, limit || spoken)
-		: Object.assign(new Error(fallback), { status: response.status });
+	const words = limit || spoken;
+	// `said`: the words are for the person who uploads, not for the console. `limit`: without the file it would go through.
+	return Object.assign(words ? new UploadRefusedError(payload, response.status, words) : new Error(fallback), { status: response.status, said: !!words, limit: !!limit });
 }
 
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {

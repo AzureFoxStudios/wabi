@@ -42,15 +42,25 @@ export function albumUploads() {
 	/** Ends the requests of an upload that was left behind, also one that hangs. */
 	let leaving = new AbortController();
 
+	/** The answer, unless it is stopped first. For questions only: what changes something is waited for, or another try does it twice. */
+	function orStop<T>(question: Promise<T>, { signal } = leaving): Promise<T> {
+		const stopped = new Promise<never>((_, reject) => {
+			const stop = () => reject(new Error('Stopped: nobody waits for it any more'));
+			if (signal.aborted) stop();
+			else signal.addEventListener('abort', stop, { once: true });
+		});
+		return Promise.race([question, stopped]);
+	}
+
 	async function put(channelId: string, albumId: number, file: File, wish: AlbumEntryWish = {}): Promise<MediaAlbumItem> {
-		const isCurrent = wish.isCurrent ?? (() => true);
+		const isCurrent = wish.isCurrent ?? (() => true), until = leaving;
 		const there: Arrived = wish.arrived ?? arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent, leaving.signal), askedIn: null };
 		arrived.set(file, there);
 		// Sending can take longer than a sign-in lasts.
 		const token = getAuthToken();
 		if (!token || !isCurrent()) throw new Error(`Uploaded ${file.name}, but nobody waits for it any more; it is in no album`);
 		const address = plainUploadUrl(there.upload.fileUrl);
-		const entryIn = (album: number) => entryOf(token, album, address, wish);
+		const entryIn = (album: number) => orStop(entryOf(token, album, address, wish), until);
 		if (there.askedIn !== null) {
 			const before = await entryIn(there.askedIn).catch((error) => {
 				if (statusOf(error) === 404) return undefined; // that album is gone, and what was in it too
@@ -131,6 +141,12 @@ export function albumUploads() {
 	return {
 		put,
 		takeOut,
+		orStop: <T>(question: Promise<T>) => orStop(question),
+		/** What is on its way stops. A file that had arrived is not sent again by another try; one that was on its way starts over. */
+		halt: () => {
+			leaving.abort();
+			leaving = new AbortController();
+		},
 		/** They left, or are on another server or account: what is on its way stops, and what arrived before is not there. */
 		forget: () => {
 			leaving.abort();

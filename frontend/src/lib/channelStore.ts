@@ -13,7 +13,7 @@ import { createChannelApi, deleteChannelApi } from './api';
 import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
 import { API_TIMEOUT_MS } from './apiRequest';
-import { notReached } from './channelMembership';
+import { lineFailed } from './channelMembership';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
 import { getServerUrl } from './serverUrl';
 import { accountPreferenceKey } from './openingSurfacePreference';
@@ -216,7 +216,7 @@ async function askToJoin(channelId: string, timeoutMs: number): Promise<Refusal 
 		}
 		return null;
 	} catch (why) {
-		const later = notReached(why);
+		const later = lineFailed(why);
 		// The line went down on the way: the room says so itself, and is asked for again when it is back.
 		return getSocket() !== sock || sock.id !== socketId || (later && sock.connected === false) ? null : { why, later };
 	}

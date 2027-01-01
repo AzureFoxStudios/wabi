@@ -48,10 +48,9 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/flow/FlowDay.svelte: visits', why: goes },
 	{ where: 'lib/flow/FlowMaker.svelte: mistakes.slice(0, 6)', why: goes },
 	{ where: 'lib/games/GamesWorkspace.svelte: draft', why: 'The row unfolds its own settings; the shelf on the profile has the menu.' },
-	{ where: 'lib/workspaces/ArtifactLibrary.svelte: local', why: later },
-	{ where: 'lib/workspaces/ArtifactLibrary.svelte: shared', why: later },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: entry.children', why: goes },
 	{ where: 'lib/workspaces/DocumentsWorkspace.svelte: outline', why: goes },
 	{ where: 'routes/host/+page.svelte: others', why: 'Before anybody is signed in: one row, one thing to do.' },
+	{ where: 'lib/components/ComputerChats.svelte: group.chats', why: 'A chat on the own computer, only to read: opening it is all there is to do.' },
 	{ where: 'routes/opening/+page.svelte: $savedServers', why: 'Before anybody is signed in: one row, one thing to do.' }
 ];

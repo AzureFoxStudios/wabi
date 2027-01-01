@@ -23,6 +23,7 @@
 		setMapPoiDisplayPreference
 	} from '$lib/mapDisplayPreferences';
 	import {
+		buildDraftValidationIssues,
 		createEmptyPlaceDraft,
 		createEmptyMapLayerDraft,
 		createEmptyPoiDraft,
@@ -30,8 +31,6 @@
 		deletePlace,
 		loadPlaceRegistry,
 		placeRegistry,
-		placeRegistryLoading,
-		placeRegistryLoaded,
 		resolvePlaceAssetUrl,
 		savePlaceDraft,
 		type PlaceDraft,
@@ -41,7 +40,6 @@
 	} from '$lib/placeRegistry';
 	import {
 		buildDraftPreview,
-		buildDraftValidationIssues,
 		clampNormalized,
 		formatMapPlaceMeta,
 		normalizeKey,
@@ -56,7 +54,8 @@
 	import { placeThing } from './map/placeThing';
 	import MapCompactToolbar from './map/MapCompactToolbar.svelte';
 	import MapPlaceHeader from './map/MapPlaceHeader.svelte';
-	import MapEmptyStage from './map/MapEmptyStage.svelte';
+	import MapVectorStage from './map/MapVectorStage.svelte';
+	import { SERVER_KEEPS_PLACES } from '$lib/placeStore';
 	import MapViewportDetails from './map/MapViewportDetails.svelte';
 
 	export let variant: 'compact' | 'full' | 'detached' = 'full';
@@ -131,7 +130,7 @@
 	$: isCompactLayout = variant === 'compact';
 	$: compactPlaceSuggestions = isCompactLayout && normalizedQuery ? visiblePlaces.slice(0, 12) : [];
 	$: canManagePlaces =
-		!preview && variant !== 'compact' &&
+		SERVER_KEEPS_PLACES && !preview && variant !== 'compact' &&
 		($currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin');
 	$: draftPreviewPlace = buildDraftPreview(placeDraft, editorMode !== 'view');
 	$: stagePlace = editorMode === 'view' ? activePlace : draftPreviewPlace;
@@ -558,9 +557,9 @@
 		if (!canManagePlaces) return;
 		if (editorMode === 'view') {
 			if (activePlace) {
-				beginEditingCurrentPlace();
+				await beginEditingCurrentPlace();
 			} else {
-				beginNewPlace();
+				await beginNewPlace();
 			}
 		}
 		if (editorMode === 'view') return;
@@ -576,9 +575,9 @@
 		if (!canManagePlaces) return;
 		if (editorMode === 'view') {
 			if (activePlace) {
-				beginEditingCurrentPlace();
+				await beginEditingCurrentPlace();
 			} else {
-				beginNewPlace();
+				await beginNewPlace();
 			}
 		}
 		if (editorMode === 'view') return;
@@ -849,7 +848,7 @@
 <svelte:window on:mousemove={handleWindowMouseMove} on:mouseup={handleWindowMouseUp} />
 
 <div class="map-workspace {variant}" class:map-first={editorMode === 'view' && !isCompactLayout}>
-	{#if !isCompactLayout}
+	{#if !isCompactLayout && ($placeRegistry.length || SERVER_KEEPS_PLACES)}
 	<button class="w-btn places-toggle" type="button" aria-expanded={placesOpen} on:click={() => placesOpen = !placesOpen}>{$_('map.places')} {visiblePlaces.length ? `(${visiblePlaces.length})` : ''}</button>
 	<div class="places-flyout" class:places-open={placesOpen || editorMode !== 'view'}>
 	<MapPlaceSidebar
@@ -873,7 +872,7 @@
 	{/if}
 
 	<div class="map-stage">
-		{#if isCompactLayout}
+		{#if isCompactLayout && $placeRegistry.length}
 			<MapCompactToolbar
 				bind:searchQuery
 				{compactPlaceSuggestions}
@@ -960,6 +959,7 @@
 						{mapPanY}
 						{viewRotation}
 						{isCompactLayout}
+						glance={preview}
 						bind:customMapViewport
 						on:selectPoi={(event) => selectPoi(event.detail)}
 						on:viewportClick={(event) => handleViewportClick(event.detail)}
@@ -1122,7 +1122,7 @@
 							</MapViewportDetails>
 					</div>
 			{:else}
-			<MapEmptyStage {isCompactLayout} {canManagePlaces} placesAvailable={$placeRegistryLoaded} placesLoading={loading || $placeRegistryLoading} on:retry={() => void hydrateWorkspace()} on:newPlace={beginNewPlace} />
+			<MapVectorStage glance={preview} />
 		{/if}
 	</div>
 </div>
