@@ -15,8 +15,8 @@
 	let Scene = $state.raw<Component | null>(null);
 	let Feeler = $state.raw<Component | null>(null);
 
-	/** The opening page lies over the moving background and the living picture: nobody would see them. */
-	const covered = $derived(page.route.id === '/opening');
+	/** These pages lie over the moving background and the living picture: nobody would see them. */
+	const covered = $derived(['/opening', '/privacy', '/terms'].includes(page.route.id ?? ''));
 
 	const wantsAmbient = $derived(!covered && Boolean($currentTheme.ambient?.effect && $currentTheme.ambient.effect !== 'none'));
 

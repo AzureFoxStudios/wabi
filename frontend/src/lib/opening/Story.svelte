@@ -83,7 +83,6 @@
 	}
 	.different .inside {
 		margin-top: 30px;
-		color: var(--w-mute);
 	}
 	.evening {
 		position: relative;
