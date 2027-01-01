@@ -8,6 +8,9 @@
  */
 import { writable, get } from 'svelte/store';
 
+/** What is kept only in this browser and for this account (ownThings.ts). */
+export type OwnKind = 'note' | 'task' | 'event' | 'day' | 'project' | 'journal';
+
 export type NavRef =
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
 	| { kind: 'user'; userId: string }
@@ -17,6 +20,7 @@ export type NavRef =
 	| { kind: 'gallery'; channelId: string }
 	| { kind: 'gallery_work'; channelId?: string; workId: string }
 	| { kind: 'project_card'; channelId: string; taskId: string }
+	| { kind: 'own'; what: OwnKind; id: string }
 	| { kind: 'place'; placeId: string; layerId?: string; poiId?: string };
 
 const pending = writable<NavRef | null>(null);

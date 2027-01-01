@@ -14,6 +14,7 @@ export const BAN_QUEUE_ERROR = 'Not sent: server-wide bans are not available. Th
 export const CHANNEL_CLEAR_QUEUE_ERROR = 'Not sent: clearing channel history requires a live server confirmation. Review the channel and request it again while connected.';
 export const MESSAGE_QUEUE_ACTIONS = new Set(['send-message', 'message']);
 export const MESSAGE_QUEUE_OWNERSHIP_ERROR = 'Not sent automatically: this message has no verified account and server ownership. Existing queued copies are kept for review.';
+export const NO_SERVER_QUEUE_ERROR = 'Not sent: nobody can tell any more which server this was for. Please do it again.';
 
 function isUnownedMessage(action: Pick<QueuedAction, 'type' | 'authority'>): boolean {
   const realm = action.authority?.realm;

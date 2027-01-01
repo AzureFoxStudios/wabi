@@ -29,6 +29,7 @@ function fixture() {
 		fetch: (url, options) => { calls.push({ url, options }); return send(url, options); },
 		session: server => ({ ...(sessions.get(server) ?? { generation: 0, accountId: null, token: null }) }),
 		refresh: server => { refreshes.push(server); return refresh(server); },
+		isKeyOfAnotherServer: (key, url) => [...sessions].some(([server, session]) => session.token === key && !url.startsWith(`${server}/`)),
 		onSessionCleared: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
 		retryDelays: [0, 0],
 	});
@@ -49,6 +50,15 @@ describe('immutable request/refresh ownership', () => {
 		expect(apiRequestScope('https://storage.test/signed-file', A).server).toBeNull();
 		expect(accountTokenSubject(token('9007199254740993'))).toBe('9007199254740993');
 		expect(accountTokenSubject('wblore_scoped_credential')).toBeNull();
+	});
+
+	test('a key never goes to another server than the one that gave it out', async () => {
+		const f = fixture(), headers = f.headers();
+		f.select(B);
+		for (const url of ['/api/user/theme', B + '/api/auth/change-password', 'https://alpha.test/prefix-of-another/api/x', B + '/uploads/file'])
+			await expect(f.request(url, { method: 'POST', headers, body: '{}' })).rejects.toThrow('Your session changed');
+		expect(f.calls).toEqual([]);
+		expect((await f.request(A + '/api/user/theme', { headers })).status).toBe(200);
 	});
 
 	test('one same-account refresh preserves URL, body, headers and explicit credentials mode', async () => {

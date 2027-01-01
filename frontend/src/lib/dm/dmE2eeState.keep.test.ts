@@ -15,6 +15,7 @@ const store = new Map<string, string>();
 };
 
 mock.module('$lib/authSession', () => ({
+	keyOfAccount: () => null,
 	getAuthToken: () => token,
 	authSessionGeneration: () => 1,
 	onAuthSessionCleared: () => () => {}

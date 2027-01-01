@@ -6,10 +6,11 @@
 	  <ProjectCardEditor {channelId} taskId={null} dueDate="2026-09-23" … />   (a new card)
 -->
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, untrack, type ComponentProps } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { createCard, changeCard, fetchCards } from '$lib/business/projectCardApi';
 	import { projectColumns } from '$lib/business/projectColumns';
+	import { ArrivedBefore, whyNot } from '$lib/business/projectRefusal';
 	import { fetchMembers, WorkflowError } from '$lib/business/projectWorkflow';
 	import type { cardFields, ProjectCard, ProjectMember } from '$lib/business/sharedCards';
 	import { showToast } from '$lib/toast';
@@ -29,7 +30,6 @@
 	let { channelId, taskId, dueDate = '', cards: given = [], members: known = [], onclose, onsaved }: Props = $props();
 
 	const columns = $derived(projectColumns($_));
-	const operationId = crypto.randomUUID();
 	let cards = $state.raw(untrack(() => given));
 	let members = $state.raw(untrack(() => known));
 	const card = $derived(taskId ? cards.find((item) => item.taskId === taskId) ?? null : null);
@@ -50,12 +50,13 @@
 		});
 	});
 
-	async function save(fields: ReturnType<typeof cardFields>): Promise<void> {
+	async function save(fields: ReturnType<typeof cardFields>, send: Parameters<ComponentProps<typeof ProjectCardDialog>['onsave']>[1]): Promise<void> {
 		if (saving || !fields.title) return;
 		saving = true;
 		error = '';
 		try {
-			const saved = card ? await changeCard(card, fields) : await createCard(channelId, operationId, fields);
+			const task = card;
+			const saved = await send(({ operationId, correct, onto }) => (task ? changeCard(onto ?? task, fields) : createCard(channelId, operationId, fields, correct)));
 			onsaved?.(saved);
 			onclose();
 		} catch (cause) {
@@ -67,17 +68,17 @@
 	/** What went wrong, in words. After a conflict the newer card is handed to the dialog, which keeps what was typed. */
 	async function reason(cause: unknown): Promise<string> {
 		const status = cause instanceof WorkflowError ? cause.status : 0;
+		if (cause instanceof ArrivedBefore) return whyNot(cause);
 		if (status === 409) {
-			cards = await fetchCards(channelId).catch(() => cards);
+			cards = await fetchCards(channelId, true).catch(() => cards);
 			return card
 				? $_('spb.card_changed', { values: { name: members.find((member) => member.id === card.updatedByUserId)?.name ?? $_('project_schedule.member_id', { values: { id: card.updatedByUserId } }) } })
 				: $_('spb.card_removed');
 		}
-		if (status === 403) return $_('spb.no_edit_access');
-		return status ? $_('spb.save_failed_status', { values: { status } }) : $_('spb.save_failed');
+		return whyNot(cause, { notAllowed: $_('spb.no_edit_access') });
 	}
 </script>
 
 {#if card || !taskId}
-	<ProjectCardDialog {card} {dueDate} {cards} {members} {columns} {saving} {error} onsave={(fields) => void save(fields)} onarchive={(fields) => void save(fields)} {onclose} />
+	<ProjectCardDialog {channelId} {card} {dueDate} {cards} {members} {columns} {saving} {error} onsave={(fields, send) => void save(fields, send)} onarchive={(fields, send) => void save(fields, send)} {onclose} />
 {/if}

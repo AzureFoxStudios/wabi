@@ -2,7 +2,7 @@ import { get, writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { captureNotebookOwner, notebookOwner } from '$lib/notes/scope';
 import { getServerUrl, activeServerUrl } from '$lib/serverUrl';
-import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { getAuthToken, onSignedOutHere } from '$lib/authSession';
 import { tryRefresh } from '$lib/api/authRefresh';
 
 export type ArtifactKind = 'document' | 'sheets' | 'present';
@@ -34,7 +34,7 @@ activeServerUrl.subscribe(server=>{
     if(lastServer!==undefined&&server!==lastServer)targets.set({});
     lastServer=server;
 });
-onAuthSessionCleared(()=>targets.set({}));
+onSignedOutHere(()=>targets.set({}));
 
 /** The workspace view each office tab belongs to: a joined presentation is part of Present. */
 export type OfficeView = 'documents' | 'sheets' | 'present';

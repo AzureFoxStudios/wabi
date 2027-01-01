@@ -19,6 +19,12 @@ export class PlannerSession {
 		this.data = structuredClone(data); this.generation++; this.dirty = true;
 		this.changed();
 	}
+	/** What another tab saved, unless something here still waits to be saved: then that counts. */
+	adopt(saved: { revision: number; data: BusinessDataSnapshot }): boolean {
+		if (this.dirty || this.pending || saved.revision <= this.revision) return false;
+		this.data = structuredClone(saved.data); this.revision = saved.revision; this.error = null;
+		return true;
+	}
 	async flush(): Promise<boolean> {
 		if (this.pending) return this.pending;
 		if (!this.dirty) return !this.error;

@@ -1,4 +1,5 @@
 import { getAuthToken, authSessionGeneration, onAuthSessionCleared } from '$lib/authSession';
+import { askBeforeLeaving } from '$lib/askBeforeLeaving';
 import { tryRefresh } from '$lib/api/authRefresh';
 import { getServerUrl } from '$lib/serverUrl';
 import { e2eeClientRealmKey, encryptMessageForChannel, prepareIncomingE2eeMessage } from '$lib/e2ee';
@@ -79,6 +80,8 @@ export function takeSharedNoteDraft(channelId: string, surface: string): SharedN
 	drafts.delete(key);
 	return draft;
 }
+// Closed notes wait here; an open one asks for itself (SharedConversationNotes.svelte).
+askBeforeLeaving(() => drafts.size > 0);
 onAuthSessionCleared((server) => {
 	for (const key of drafts.keys()) if (key.startsWith(`${server.replace(/\/+$/, '')}|`)) drafts.delete(key);
 });

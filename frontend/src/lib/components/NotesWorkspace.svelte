@@ -28,10 +28,14 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import WritingEditor from './WritingEditor.svelte';
 	import Icon from './ui/Icon.svelte';
-	import Menu from './ui/Menu.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { openedThing } from '$lib/context-menu/openThing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { downloadThing, shareFile } from '$lib/context-menu/thingActs';
+	import { ownTab } from '$lib/context-menu/thingLinks';
 	import { _ } from '$lib/i18n';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -247,6 +251,63 @@
 		headingEl?.focus();
 		headingEl?.select();
 	}
+	const askDelete = (title: string) => confirmAction({ title: 'Delete this note permanently?', body: `“${title}” cannot be restored. Download a copy first if you might need it.`, confirm: 'Delete note', danger: true });
+
+	/** The same from the list, for a note that may not be the open one. */
+	async function changeListed(id: string, action: 'trash' | 'restore' | 'pin' | 'delete') {
+		if (editor && $draftStore?.note.id === id) return changeNote(action);
+		if (!book || busy) return;
+		const current = book;
+		busy = true;
+		try {
+			const note = await current.get(id);
+			if (!note || (action === 'delete' && !await askDelete(note.title))) return;
+			if (book !== current || !current.owner.isCurrent()) return;
+			if (action === 'delete') await current.permanentlyDelete(note.id, note.revision);
+			else if (action === 'pin') await current.save(note.id, note.revision, { pinned: !note.pinned });
+			else await current.setTrashed(note.id, note.revision, action === 'trash');
+			announceNotebookChange(current.owner.scopeId);
+		} catch (failure) { if (book === current) fail(failure, 'This change could not be saved. The note is unchanged.'); }
+		finally { busy = false; }
+	}
+
+	/** Its title is its name: open the note with the title marked. */
+	async function renameNote(id: string) {
+		if ($draftStore?.note.id !== id) await openNote(id);
+		await tick();
+		if ($draftStore?.note.id !== id) return;
+		headingEl?.focus();
+		headingEl?.select();
+	}
+
+	const noteThing = (note: NotebookNote): Thing => ({
+		kind: 'note',
+		title: note.title,
+		actions: () => {
+			const open = $draftStore?.note.id === note.id ? $draftStore : null; // what is being written counts, not what was saved last
+			const { title, text } = open ?? note;
+			const bytes = () => new Blob([`# ${title}\n\n${text}`], { type: 'text/markdown' });
+			const inTrash = note.trashedAt !== null;
+			const reader: MenuEntry = { id: 'reader', label: $_('thing_menu.reader_copy'), icon: 'bookOpen', onSelect: () => book && openReaderDocument(title, text, 'markdown', 'notes', undefined, readerNoteSourceId(book.owner.scopeId, note.id)) };
+			return {
+				open: () => openNote(note.id),
+				newTab: ownTab('note', note.id),
+				copyText: noteWritingText(text) || null,
+				share: shareFile(`${title}.md`, bytes),
+				download: () => downloadThing(`${title}.md`, bytes),
+				...(inTrash ? {
+					own: [{ id: 'restore', label: $_('notebook.restore_note'), icon: 'undo', onSelect: () => void changeListed(note.id, 'restore') }, reader],
+					remove: { label: $_('notebook.delete_permanently'), asks: 'itself', run: () => changeListed(note.id, 'delete') }
+				} : {
+					rename: () => renameNote(note.id),
+					pin: { pinned: note.pinned, run: () => changeListed(note.id, 'pin') },
+					own: [reader],
+					remove: { label: $_('thing_menu.to_trash'), asks: 'undo', run: () => changeListed(note.id, 'trash') }
+				})
+			};
+		}
+	});
+
 	async function changeNote(action: 'trash' | 'restore' | 'pin' | 'delete', color?: string) {
 		if (!book || !editor || !$draftStore || busy) return;
 		const current = book, active = editor;
@@ -256,7 +317,7 @@
 			if (book !== current || editor !== active || !current.owner.isCurrent()) return;
 			const note = get(active.state).note;
 			if (action === 'delete') {
-				if (!await confirmAction({ title: 'Delete this note permanently?', body: `“${note.title}” cannot be restored. Download a copy first if you might need it.`, confirm: 'Delete note', danger: true })) return;
+				if (!await askDelete(note.title)) return;
 				if (book !== current || editor !== active || !current.owner.isCurrent()) return;
 				await current.permanentlyDelete(note.id, note.revision);
 				if (editor === active) { editor.dispose(); editor = null; showList = true; }
@@ -411,22 +472,22 @@
 	onDestroy(() => { if (ownsHeader) clearStageHeader(HEADER_OWNER); });
 
 	// ---- the open note's ⋯ ----
-	const noteMenu = $derived.by<MenuEntry[]>(() => {
-		const draft = $draftStore;
-		if (!draft || !editor) return [];
-		const inTrash = draft.note.trashedAt !== null;
-		const colorIndex = noteColorIndex(draft.note.color, NOTE_COLORS);
-		const items: MenuEntry[] = [
-			{ id: 'pin', label: draft.note.pinned ? 'Unpin' : 'Pin to the top', icon: 'pin', disabled: locked, onSelect: () => void changeNote('pin') },
-			...(hasDrawing ? [] : [{ id: 'draw', label: 'Add a drawing', icon: 'pencil' as const, disabled: locked || inkOpen, onSelect: () => openInk('pen') }]),
-			{ id: 'download', label: 'Download as Markdown', icon: 'download', onSelect: () => editor && download('note.md', editor.downloadText()) },
-			{ id: 'reader', label: 'Open a copy in Reader', icon: 'bookOpen', onSelect: () => book && openReaderDocument(draft.title, draft.text, 'markdown', 'notes', undefined, readerNoteSourceId(book.owner.scopeId, draft.note.id)) },
-			{ id: 'color-kicker', type: 'kicker', label: 'Color' },
-			{ id: 'color-none', label: 'No color', role: 'menuitemradio', checked: colorIndex < 0, disabled: locked, onSelect: () => void changeNote('pin', '') },
-			...NOTE_COLORS.map((color, index): MenuEntry => ({ id: `color-${index}`, label: NOTE_COLOR_NAMES[index] ?? `Color ${index + 1}`, role: 'menuitemradio', checked: colorIndex === index, disabled: locked, onSelect: () => void changeNote('pin', color) }))
-		];
-		if (!inTrash) items.push({ id: 'trash-sep', type: 'separator' }, { id: 'trash', label: 'Move to Trash', icon: 'trash', danger: true, disabled: locked, onSelect: () => void changeNote('trash') });
-		return items;
+	const openNoteThing = (note: NotebookNote): Thing => openedThing(noteThing(note), (actions) => {
+		if (note.trashedAt !== null) return actions;
+		const colorIndex = noteColorIndex(note.color, NOTE_COLORS);
+		return {
+			...actions,
+			own: [
+				...(hasDrawing ? [] : [{ id: 'draw', label: 'Add a drawing', icon: 'pencil', disabled: locked || inkOpen, onSelect: () => openInk('pen') } satisfies MenuEntry]),
+				...(actions.own ?? [])
+			],
+			choices: [{
+				id: 'color', label: 'Color', options: [
+					{ id: 'none', label: 'No color', checked: colorIndex < 0, run: () => changeNote('pin', '') },
+					...NOTE_COLORS.map((color, index) => ({ id: String(index), label: NOTE_COLOR_NAMES[index] ?? `Color ${index + 1}`, checked: colorIndex === index, run: () => changeNote('pin', color) }))
+				]
+			}]
+		};
 	});
 </script>
 
@@ -496,15 +557,19 @@
 							{#each visible as note (note.id)}
 								{@const colorIndex = noteColorIndex(note.color, NOTE_COLORS)}
 								{@const selected = $draftStore?.note.id === note.id}
+								{@const itself = noteThing(note)}
+								<div class="note-line" use:thing={itself}>
 								<button type="button" class="note-row" class:selected aria-current={selected ? 'true' : undefined} onclick={() => openNote(note.id)}>
 									<strong>
 										{#if colorIndex >= 0}<i class="note-dot" style:--note-dot={NOTE_COLORS[colorIndex]} title={NOTE_COLOR_NAMES[colorIndex]} aria-hidden="true"></i>{/if}
 										<span class="note-row-title">{note.title}</span>
 										{#if note.pinned}<Icon name="pin" size={12} class="note-row-pin" label="Pinned" />{/if}
 									</strong>
-									<small>{noteListDate(note.updatedAt)}</small>
+									<small data-thing-tail>{noteListDate(note.updatedAt)}</small>
 									<span class="note-row-snippet">{noteSnippet(note.text) || 'Empty note'}</span>
 								</button>
+								<ThingDots thing={itself} over />
+								</div>
 							{/each}
 						</div>
 						<div class="note-list-foot">
@@ -526,7 +591,7 @@
 									<button type="button" aria-pressed={!reading} disabled={inkOpen} onclick={() => { reading = false; }}>{$_('notebook.write')}</button>
 									<button type="button" aria-pressed={reading} disabled={inkOpen} onclick={() => { reading = true; }}>{$_('notebook.read')}</button>
 								</div>
-								<Menu class="w-ibtn" label={$_('panels.note_actions')} triggerLabel={$_('panels.note_actions')} heading={$draftStore.title || 'Note'} align="end" items={noteMenu}><Icon name="more" /></Menu>
+								<ThingDots class="w-ibtn" label={$_('panels.note_actions')} size={18} thing={openNoteThing($draftStore.note)} />
 							</div>
 							{#if draftProblem}
 								<div class="note-notices note-notices--editor">
@@ -721,7 +786,7 @@
 		cursor: pointer;
 		transition: background-color var(--w-dur-1) var(--w-ease);
 	}
-	.note-row + .note-row { margin-top: 2px; }
+	.note-line + .note-line { margin-top: 2px; }
 	.note-row:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
 	.note-row.selected { background: var(--w-raise); }
 	.note-row:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }

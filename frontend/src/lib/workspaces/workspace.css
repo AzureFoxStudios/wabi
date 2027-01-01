@@ -130,6 +130,10 @@
 	grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 	gap: 12px;
 }
+.workspace-library__card {
+	display: grid;
+	min-width: 0;
+}
 .workspace-card {
 	display: flex;
 	flex-direction: column;
@@ -145,6 +149,7 @@
 	background: var(--w-lift);
 	color: var(--w-text);
 	text-align: start;
+	text-decoration: none;
 	cursor: pointer;
 	transition:
 		border-color var(--w-dur-1) var(--w-ease),
