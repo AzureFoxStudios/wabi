@@ -5,7 +5,7 @@ import { expect, mock, test } from 'bun:test';
 mock.module('dompurify', () => ({ default: { sanitize: (html: string, { ALLOWED_TAGS }: { ALLOWED_TAGS: string[] }) =>
 	html.replace(/<\/?([a-z]\w*)(?:"[^"]*"|[^">])*>/gi, (tag, name) => (ALLOWED_TAGS.includes(name.toLowerCase()) ? tag : '')) } }));
 const { parseMessage } = await import('./markdown');
-const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPictures, holdPieces, pieceLines, putPieces, shownWords, takePieces, veiled } = await import('./hiddenWords');
+const { COVER, coverLines, coversIn, dressCovers, drawnPlace, holdPictures, holdPieces, holdUnderCovers, pieceLines, putPieces, shownWords, takePieces, veiled } = await import('./hiddenWords');
 
 const words = (html: string) => html.replace(/<[^>]+>/g, '');
 
@@ -269,6 +269,18 @@ test('a cover says which one it is, and only what can be pressed is a button', (
 		+ '<span class="spoiler revealed" data-spoiler="true" data-covers="m&#34;1/1" tabindex="-1">b</span></p>');
 	expect(dressCovers(html, 'm', () => 'shown', '')).not.toContain('data-spoiler="true"');
 	expect(dressCovers(html, 'm', () => 'covered', '')).not.toContain('role=');
+});
+
+test('a cover typed as HTML holds its pictures back too, and only its own', () => {
+	const drawn = parseMessage('<span class="spoiler" data-spoiler="true">who <span>was</span> it ![a](/uploads/a.png)</span> ![b](/uploads/b.png)');
+	expect(drawn).toContain('data-held-src="/uploads/a.png"');
+	expect(drawn).not.toContain(' src="/uploads/a.png"');
+	expect(drawn).toContain(' src="/uploads/b.png"');
+	// However its tag is written, and neither in an open one nor in one that only sounds like it.
+	const picture = '<img src="/a.png">', held = '<img data-held-src="/a.png">';
+	expect(holdUnderCovers(`<span data-spoiler="true" class="x spoiler">${picture}<span>${picture}</span>${picture}</span>${picture}`))
+		.toBe(`<span data-spoiler="true" class="x spoiler">${held}<span>${held}</span>${held}</span>${picture}`);
+	for (const other of ['no-spoiler', 'spoiler revealed']) expect(holdUnderCovers(`<span class="${other}">${picture}</span>`)).toBe(`<span class="${other}">${picture}</span>`);
 });
 
 test('a picture under a cover keeps its address where no browser loads it, until the cover opens', () => {

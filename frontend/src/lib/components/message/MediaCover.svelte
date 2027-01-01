@@ -35,7 +35,8 @@
 		if (cover.isConnected || !place?.isConnected) return;
 		// An encrypted picture takes a moment to open. Its place is there at once.
 		const opened = place.querySelector<HTMLElement>(`[data-covers="${CSS.escape(covers)}"]`) ?? place;
-		opened.tabIndex = -1;
+		// A film takes the keyboard by itself, and keeps its place in the order.
+		if (!opened.matches('video[controls], button, a[href], [tabindex]')) opened.tabIndex = -1;
 		opened.focus();
 	}
 </script>

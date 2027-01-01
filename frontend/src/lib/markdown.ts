@@ -16,7 +16,7 @@ import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
 import { readTable } from './messageTables';
-import { BLOCK, holdsPlace, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip, type Formula } from './hiddenWords';
+import { BLOCK, holdsPlace, holdUnderCovers, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip, type Formula } from './hiddenWords';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -573,8 +573,8 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	cellsLeft = CHAT_TABLE_CELLS;
 	const around = draw(text);
 	const blocks = new Set(hiddenBlocks.values());
-	const clean = pieces.length === 0 ? around : putPieces(around, (piece, inLink) =>
-		(pieces[piece] === undefined ? undefined : draw(pieces[piece], blocks.has(piece) ? undefined : tagsInPiece(inLink))));
+	const clean = holdUnderCovers(pieces.length === 0 ? around : putPieces(around, (piece, inLink) =>
+		(pieces[piece] === undefined ? undefined : draw(pieces[piece], blocks.has(piece) ? undefined : tagsInPiece(inLink)))));
 
 	// Content kept on the device: on the parsed, sanitized DOM, anything that would fetch from
 	// another host becomes a link (a regex before sanitizing can be bypassed by the parser).

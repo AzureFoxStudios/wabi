@@ -131,6 +131,21 @@ export function hasOwnCover(file: Partial<FileAttachment>, kept: boolean): boole
 	return isImage(file.fileName) || (!kept && isVideo(file.fileName));
 }
 
+/**
+ * The addresses of a message's files that the gate for other servers has to ask about (RemoteMediaGate.svelte),
+ * as `remoteAttachmentUrls` reads them: everything that could be drawn, its own file as well as its list,
+ * whichever of the two is drawn. `waits` says which has a cover of its own that is still closed: the gate would
+ * print its address, and behind its cover it loads nothing. An album draws its files without covers.
+ */
+export function filesToAskFor<File extends Partial<FileAttachment>>(
+	message: Partial<FileAttachment> & { files?: (File | null | undefined)[] },
+	isAlbum: boolean,
+	waits: (file: Partial<FileAttachment>) => boolean
+): { fileUrl?: string; files: (File | null | undefined)[] } {
+	const asks = (file: Partial<FileAttachment> | null | undefined) => isAlbum || !file || !waits(file);
+	return { fileUrl: asks(message) ? message.fileUrl : undefined, files: (message.files ?? []).filter(asks) };
+}
+
 export function getFileIcon(fileName?: string): string {
 	if (!fileName) return '📎';
 	const ext = fileName.toLowerCase().split('.').pop() || '';

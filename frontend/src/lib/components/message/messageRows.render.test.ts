@@ -104,6 +104,22 @@ describe('a covered picture', () => {
 		expect(row(far)).toContain('remote-media-gate');
 	});
 
+	test('no mixture of fields and covers brings a picture from another server past the question', async () => {
+		const { uncover } = await import('$lib/spoilers');
+		const { markE2eeObserved } = await import('$lib/e2eeEnvelope');
+		const kept = { ...markE2eeObserved({ encrypted: true, e2ee: true, e2eeVerified: true }), type: 'file' };
+		const far = { fileUrl: 'https://pictures.example/a.png', fileName: 'a.png', fileSize: 1 };
+		const loads = (html: string) => /<(?:img|video|source)[^>]*pictures\.example/.test(html);
+		// Both the file of the message and a list, of which only one is drawn.
+		const both = row({ ...kept, id: 'both', ...far, files: [picture] });
+		expect([loads(both), both.includes('remote-media-gate')]).toEqual([false, true]);
+		// An opened album draws its files without covers of their own.
+		const album = { ...kept, id: 'album', isSpoiler: true, text: 'Shared 2 photos in album "Trip"', files: [far, { ...far, fileUrl: 'https://pictures.example/b.png' }] };
+		expect(row(album)).not.toContain('pictures.example');
+		uncover('album');
+		expect([loads(row(album)), row(album).includes('remote-media-gate')]).toEqual([false, true]);
+	});
+
 	test('a GIF, here or on another server, waits without its address', async () => {
 		const { uncover } = await import('$lib/spoilers');
 		const gif = { id: 'gif', type: 'gif', gifUrl: '/uploads/butler.gif', isSpoiler: true };
