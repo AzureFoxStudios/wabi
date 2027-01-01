@@ -83,7 +83,8 @@ export async function pasteByButton(): Promise<Carried | File | string | null> {
 			const kind = item.types.find((type) => type.startsWith('image/'));
 			if (kind) return new File([await item.getType(kind)], `picture.${kind.slice(6).replace(/\W.*/, '')}`, { type: kind });
 			const words = item.types.includes('text/plain') ? await (await item.getType('text/plain')).text() : '';
-			if (words.trim() && words !== copied?.words) return words;
+			// Windows gives lines back with another end.
+			if (words.trim() && words.replaceAll('\r\n', '\n') !== copied?.words) return words;
 		}
 	} catch { /* not on a plain http address, or the person said no */ }
 	return ours();

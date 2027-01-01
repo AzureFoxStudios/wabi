@@ -109,6 +109,11 @@ describe('a new picture lands where one can see it', () => {
 		for (const seen of [thing('main', { fillColor: 'transparent' }), thing('main', { opacity: 0.4 }), thing('main', { width: 120 })]) expect(orderForNew(small, [seen], layers, 1)).toBeLessThan(0);
 		expect(orderForNew(small, [thing('main')], [layer('main', 0, { visible: false }), layer('sketch', 5)], 1)).toBeLessThan(0);
 	});
+	test('from far away something small does not count as hiding it', () => {
+		const picture = box(0, 0, 480, 300), layers = [layer('main', 0), layer('sketch', 5)];
+		expect(orderForNew(picture, [thing('main', box(210, 120, 60, 60))], layers, 0.1)).toBeLessThan(0);
+		expect(orderForNew(picture, [thing('main')], layers, 0.1)).toBeGreaterThan(5);
+	});
 	test('and no order comes out twice, which would leave it to the clock', () => {
 		expect(orderForNew(small, [], [pasted('old', 0), layer('main', 0)], 1)).toBeLessThan(0);
 	});

@@ -493,9 +493,10 @@
 	}
 	function handlePointerUp(e: PointerEvent) {
 		if (held?.pointerId === e.pointerId) {
+			const { clientX, clientY } = held;
 			startHeld();
-			// A stroke so short that it had not begun yet is one all the same.
-			if (hand.tool === 'pen') currentInteraction?.onPointerMove(makeToolEvent(e));
+			// A stroke so short that it had not begun yet is one all the same. A tap is one dot.
+			if (hand.tool === 'pen' && Math.hypot(e.clientX - clientX, e.clientY - clientY) >= 2) currentInteraction?.onPointerMove(makeToolEvent(e));
 		}
 		if (currentInteraction && e.pointerId === hand.pointer) endInteraction(makeToolEvent(e));
 	}
@@ -510,6 +511,7 @@
 		currentInteraction = null;
 		rasterStrokeActive = false;
 		if (at) ends?.onPointerUp(at);
+		else ends?.stop?.();
 		if (interactionCanvas.hasPointerCapture(hand.pointer)) interactionCanvas.releasePointerCapture(hand.pointer);
 		requestRender();
 	}
@@ -519,7 +521,7 @@
 		if (!currentInteraction) return;
 		const half = performance.now() - hand.since < HALF_MS, { tool, from, at, undo, selection: selected } = hand;
 		// A press that stays where it is places a flow part when the finger leaves. It has not left.
-		const waits = tool === 'flow' && Math.hypot(at!.screenX - from!.screenX, at!.screenY - from!.screenY) <= 12;
+		const waits = tool === 'flow' && !currentInteraction.stop && Math.hypot(at!.screenX - from!.screenX, at!.screenY - from!.screenY) <= 12;
 		endInteraction(waits || (half && currentInteraction.getPreview()) ? null : at);
 		if (!half) return;
 		// This hand may have done nothing yet. What is older stays.

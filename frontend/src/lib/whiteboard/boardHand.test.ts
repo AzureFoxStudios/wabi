@@ -163,6 +163,22 @@ describe('pushing', () => {
 		expect(now('a').x).toBe(0);
 	});
 
+	test('what is stopped in the middle does not move a moment later', () => {
+		put(thing('a'));
+		const later: Array<() => void> = [], before = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame];
+		globalThis.requestAnimationFrame = (run: Any) => later.push(run);
+		globalThis.cancelAnimationFrame = (nth: number) => { later[nth - 1] = () => {}; };
+		try {
+			const hand = getToolHandler('select').onPointerDown(at(50, 1))!;
+			hand.onPointerMove(at(70, 1));
+			hand.stop!();
+			for (const run of later) run();
+			expect([later.length, now('a').x]).toEqual([1, 0]);
+		} finally {
+			[globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = before as Any;
+		}
+	});
+
 	test('Shift takes one more and one less', () => {
 		put(thing('a'), thing('b', { x: 300 }));
 		boardStore.select(['a']);
@@ -286,12 +302,12 @@ describe('copying', () => {
 		const found = async () => { const got = await pasteByButton(); return got && typeof got === 'object' && 'elements' in got ? got.elements.map((el: Any) => el.id) : got; };
 		try {
 			use(system);
-			put(thing('words', { type: 'text', text: 'Hello', fontSize: 16 }));
+			put(thing('words', { type: 'text', text: 'Hello\nyou', fontSize: 16 }));
 			expect(copyByButton('hand', get(boardStore))).toEqual(['words']);
-			expect([await found(), asked, written]).toEqual([['words'], 0, ['Hello']]);
+			expect([await found(), asked, written]).toEqual([['words'], 0, ['Hello\nyou']]);
 			// Somebody was elsewhere: only then is the clipboard looked into.
 			copiedElsewhere();
-			inside = [item('text/plain', 'Hello')];
+			inside = [item('text/plain', 'Hello\r\nyou')];
 			expect([await found(), asked]).toEqual([['words'], 1]);
 			inside = [item('text/plain', 'from a letter')];
 			expect(await found()).toBe('from a letter');

@@ -129,7 +129,9 @@ export function orderForNew(box: Box, elements: BoardElement[], layers: Whiteboa
 	const pile = sortWhiteboardLayers(layers), above = pile.findIndex(({ kind }) => kind === 'content');
 	if (!pile.length) return 0;
 	const top = pile[pile.length - 1].order + 1, shown = new Set(pile.slice(Math.max(0, above)).filter(({ visible, opacity }) => visible !== false && opacity > 0.95).map(({ id }) => id));
-	if (above < 0 || elements.some((el) => shown.has(el.layerId) && isSolid(el) && covers(el, box, STEP / zoom))) return top;
+	// From far away the step is larger than the picture, and something small would count as covering it.
+	const sides = Math.min(STEP / zoom, box.width / 5, box.height / 5);
+	if (above < 0 || elements.some((el) => shown.has(el.layerId) && isSolid(el) && covers(el, box, sides))) return top;
 	if (above === 0) return pile[0].order - 1;
 	const between = (pile[above - 1].order + pile[above].order) / 2;
 	return between > pile[above - 1].order && between < pile[above].order ? between : pile[0].order - 1;

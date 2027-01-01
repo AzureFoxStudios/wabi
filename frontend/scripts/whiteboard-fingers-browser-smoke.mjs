@@ -120,16 +120,16 @@ try {
 		const add = (id, x) => store((board, [id, x]) => board.addElement({ id, type: 'rect', x, y: 180, width: 60, height: 60, rotation: 0, zIndex: 1, layerId: board.getSnapshotDocument().activeLayerId, opacity: 1, strokeColor: '#cc0000', strokeWidth: 4, fillColor: '#ffcccc', borderRadius: 0, createdBy: '', updatedAt: Date.now(), locked: false }), [id, x]);
 		const names = async () => (await things()).map(({ id }) => id).sort();
 		// All at once, however busy this machine is: later than that the line would stay.
-		const late = async ([x, y]) => {
-			await canvas.evaluate((element, [x, y]) => {
+		const late = async ([x, y], far = 20) => {
+			await canvas.evaluate((element, [x, y, far]) => {
 				const send = (type, pointerId, x, y) => element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: 'touch', isPrimary: pointerId === 11, clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, pressure: 0.5 }));
 				send('pointerdown', 11, x, y);
-				send('pointermove', 11, x + 20, y);
+				send('pointermove', 11, x + far, y);
 				send('pointerdown', 12, x + 120, y + 100);
 				for (let step = 1; step <= 5; step++) send('pointermove', 12, x + 120, y + 100 + step * 8);
 				send('pointerup', 12, x + 120, y + 140);
-				send('pointerup', 11, x + 20, y);
-			}, [box.x + x, box.y + y]);
+				send('pointerup', 11, x + far, y);
+			}, [box.x + x, box.y + y, far]);
 			await pause(100);
 		};
 		for (const name of ['Eraser', 'Pen', 'Select']) {
@@ -144,6 +144,13 @@ try {
 			await late([180, 200]);
 			assert.deepEqual((await things()).map(({ id, x }) => [id, x]).sort(), [['a', 40], ['b', 160]], `${name} on a box`);
 		}
+		await wipe();
+		await store((board) => board.setTool('flow'));
+		await page.touchscreen.tap(box.x + 200, box.y + 300);
+		const [{ id, x }] = await until(things, (all) => all.length === 1, 'the tap puts a part there');
+		await pause(500);
+		await late([200, 300], 10);
+		assert.deepEqual((await things()).map((one) => [one.id, one.x]), [[id, x]], 'a part of a flow map');
 	});
 
 	await check('on a paint layer as well', async () => {
@@ -155,6 +162,15 @@ try {
 		await fingers([[120, 300], [90, 300]], [[220, 300], [250, 300]]);
 		await pause(300);
 		near(await painted(), before, 20);
+		// One tap is one dab: with half of the colour it is not darker than that.
+		await wipe();
+		await store((board) => board.setStyle({ opacity: 0.5, strokeWidth: 24 }));
+		const strongest = () => page.evaluate(() => { const { data } = [...document.querySelectorAll('.base-layer')][0].getContext('2d').getImageData(0, 0, 780, 1400); let least = 765; for (let at = 0; at < data.length; at += 4) if (data[at + 3] > 100) least = Math.min(least, data[at] + data[at + 1] + data[at + 2]); return least; });
+		const paper = await strongest();
+		await page.touchscreen.tap(box.x + 200, box.y + 200);
+		const dab = await until(strongest, (now) => now < paper - 100, 'the dab');
+		assert.ok(dab > paper * 0.4, `one dab, not two: ${dab} of ${paper}`);
+		await store((board) => board.setStyle({ opacity: 1, strokeWidth: 4 }));
 		await wipe();
 		await fingers([[100, 300], [250, 300]]);
 		await until(painted, (dark) => dark > before + 100, 'one finger paints');

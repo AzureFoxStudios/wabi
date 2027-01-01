@@ -49,6 +49,8 @@ export interface ToolPointerEvent {
 export interface ToolInteraction {
 	onPointerMove(e: ToolPointerEvent): void;
 	onPointerUp(e: ToolPointerEvent): void;
+	/** Only for what moves things already while it is pulled: nothing more of it gets onto the board. */
+	stop?(): void;
 	getPreview(): BoardElement | null;
 	getSelectionRect(): BBox | null;
 	/** What is in line with something else right now. */
@@ -499,6 +501,11 @@ function dragging(from: ToolPointerEvent, change: (e: ToolPointerEvent) => Batch
 		onPointerUp() {
 			if (frame !== null) cancelAnimationFrame(frame);
 			flush();
+		},
+		stop() {
+			if (frame !== null) cancelAnimationFrame(frame);
+			frame = null;
+			pending = [];
 		},
 		getPreview() { return null; },
 		getSelectionRect() { return null; }
