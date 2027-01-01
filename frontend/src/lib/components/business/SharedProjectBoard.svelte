@@ -7,6 +7,7 @@
 	import { limitRefusalText } from '$lib/limitRefusal';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
+	import { readProjectPeople } from '$lib/business/projectPeople';
 	import type { Todo, TodoStatus } from '$lib/business/types';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { cardFace } from '$lib/business/cardFace';
@@ -136,11 +137,8 @@
 	async function loadMembers(): Promise<void> {
 		const owner = tracker;
 		try {
-			const response = await fetchChannel(channelId, `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}/members`, { headers: headers() });
-			if (!response.ok) return;
-			const data = await response.json();
-			if (currentVisit(owner)) members = Array.isArray(data.members) ? data.members : [];
-		} catch { /* Board access errors are reported by load(). */ }
+			members = await readProjectPeople(server, channelId, () => currentVisit(owner)) ?? members;
+		} catch { /* The next look at the board asks again. */ }
 	}
 	/** `quiet` is a look nobody asked for: when it fails, the board already on screen stays. */
 	async function load(quiet = false): Promise<void> {
@@ -152,7 +150,7 @@
 			currentUserId = user;
 			if (user != null) tracker = new ProjectCardQueue(origin, user, channelId);
 			void loadMembers();
-		}
+		} else if (!members.length) void loadMembers();
 		const owner = tracker;
 		const epoch = ++requestEpoch;
 		let refused = false;
