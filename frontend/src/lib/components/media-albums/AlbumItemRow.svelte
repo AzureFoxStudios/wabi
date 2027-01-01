@@ -48,14 +48,14 @@
 		>
 			<SpoilerCover on={covered} small>
 			{#if isImageAlbumItem(item)}
-				<img src={listedAlbumPicture(item)} alt={covered ? '' : item.attachmentName} loading="lazy" decoding="async" />
+				<img src={listedAlbumPicture(item)} alt={item.attachmentName} loading="lazy" decoding="async" />
 			{:else}
 				<video muted playsinline preload="metadata"><source src={resolveAlbumAssetUrl(item.attachmentUrl)} type={item.attachmentMime || undefined} /></video>
 			{/if}
 			</SpoilerCover>
 		</button>
 	{:else if covered}
-		<button type="button" class="item-preview" title={$_('gallery.show_spoiler')} aria-label={$_('gallery.show_spoiler')} on:click={onUncover}><SpoilerCover on small><span></span></SpoilerCover></button>
+		<button type="button" class="item-preview" title={$_('gallery.show_spoiler')} aria-label={$_('gallery.show_spoiler')} on:click={onUncover}><SpoilerCover on small /></button>
 	{:else}
 		<a class="item-preview" href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer" title={item.attachmentName}>
 			<div class="item-preview-fallback">{kindLabel}</div>

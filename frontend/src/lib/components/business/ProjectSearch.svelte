@@ -76,7 +76,9 @@
 	function open(hit: Hit): void {
 		onNavigate();
 		const here = hit.roomId === channelId;
-		if (hit.kind === 'message' || (hit.kind === 'file' && hit.state)) openMessage(hit.roomId, hit.id);
+		// Under its cover it has no file to open: the gallery shows it there.
+		if (hit.workId && !hit.link) void navigateToRef({ kind: 'gallery_work', channelId: hit.roomId, workId: hit.workId });
+		else if (hit.kind === 'message' || (hit.kind === 'file' && hit.state)) openMessage(hit.roomId, hit.id);
 		else if (hit.kind === 'file') { if (hit.link) void openUploadAndTell(mediaUrl(hit.link), { name: hit.title }); }
 		else if (hit.kind === 'page') void navigateToRef({ kind: 'wiki_page', channelId: hit.roomId, pageId: hit.id });
 		else if (hit.kind === 'post') void navigateToRef({ kind: 'forum_post', channelId: hit.roomId, postId: hit.id });
@@ -103,7 +105,7 @@
 		<p class="meta" role="status">{found.total > found.items.length ? $_('pflow.se_first', { values: { n: found.items.length, total: found.total } }) : $_('pflow.se_found', { values: { n: found.total } })}{#if found.olderMessagesNotRead}{' '}{$_('pflow.se_older')}{/if}</p>
 		{#if !found.total}<p class="meta">{$_('pflow.se_nothing')}</p>{/if}
 		<ul>
-			{#each found.items as hit (`${hit.kind}/${hit.roomId}/${hit.id}/${hit.title}`)}
+			{#each found.items as hit (`${hit.kind}/${hit.roomId}/${hit.workId ?? hit.id}/${hit.title}`)}
 				<li>
 					<button type="button" onclick={() => open(hit)}>
 						{#if hit.link && isPicture({ label: hit.title, role: 'reference', link: hit.link, lore: null })}<img src={mediaUrl(hit.link)} alt="" loading="lazy" />{:else}<Icon name={ICONS[hit.kind]} size={16} />{/if}

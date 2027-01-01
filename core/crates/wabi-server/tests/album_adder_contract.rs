@@ -671,3 +671,36 @@ async fn an_album_with_very_long_captions_is_not_arranged() {
     // One moved item is little enough.
     assert_eq!(album.arrange(server.owner, &[1, 2, 0].map(|at: usize| ids[at].clone())).await.0, StatusCode::OK);
 }
+
+/// Who searches finds that something is there, and neither its name nor its words nor its file.
+#[tokio::test]
+async fn a_search_finds_a_covered_picture_and_keeps_it_covered() {
+    let album = Album::start(ChannelKind::Planning).await;
+    let server = &album.server;
+    let body = json!({"attachmentUrl": "/uploads/anna.png", "attachmentName": "the ending.png", "caption": "the gardener did it", "spoiler": true});
+    let (status, covered) = server.call("POST", &album.items(), server.ben, body).await;
+    assert_eq!(status, StatusCode::OK, "{covered}");
+    album.add(server.anna, "anna.png").await;
+    let find = async |words: &str| {
+        let (status, found) = server.call("GET", &format!("/projects/{}/search?q={words}&kind=file", album.room), server.anna, Value::Null).await;
+        assert_eq!((status, found["total"].as_u64()), (StatusCode::OK, Some(1)), "{found}");
+        found["items"][0].clone()
+    };
+    for words in ["ending", "gardener"] {
+        let hit = find(words).await;
+        assert_eq!((&hit["title"], &hit["snippet"], &hit["state"], hit.get("link")), (&json!(""), &json!(""), &json!("spoiler"), None), "{hit}");
+        assert_eq!(hit["workId"], format!("album-{}-item-{}", album.id, covered["item"]["id"].as_str().unwrap()));
+    }
+    let open = find("anna.png").await;
+    assert_eq!((&open["title"], &open["link"], open.get("state")), (&json!("anna.png"), &json!("/uploads/anna.png"), None), "{open}");
+
+    // A room that covers everything covers this one too, and what it says to those who follow it.
+    let said = server.state.wdb.send_message(&album.room, server.ben, "it was the gardener", false, &[]).await.unwrap();
+    let follow = json!({"channels": [{"channelId": album.room}]});
+    let heard = server.call("POST", "/following/poll", server.anna, follow.clone()).await.1;
+    assert_eq!(heard["channels"][0]["messages"][0]["text"], "it was the gardener", "{said:?} {heard}");
+    server.state.wdb.update_channel(&album.room, &json!({"force_spoiler": true}), server.owner).await.unwrap();
+    assert_eq!(find("anna.png").await["state"], "spoiler");
+    let heard = server.call("POST", "/following/poll", server.anna, follow).await.1;
+    assert_eq!(heard["channels"][0]["messages"][0]["text"], "Spoiler message", "{heard}");
+}
