@@ -85,13 +85,7 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, channel: &str, nam
         }
         "search" => {
             let asked = project_search::Asked::of_tool(args, args[WITHOUT_TALK] == true)?;
-            let mut found = project_search::search(State(state), bot, here, Query(asked)).await?.0;
-            let rows = found["items"].as_array_mut().map(std::mem::take).unwrap_or_default();
-            let mut out = slice(rows, args);
-            for key in ["total", "messagesRead", "olderMessagesNotRead"] {
-                out[key] = found[key].take();
-            }
-            out
+            found(project_search::search(State(state), bot, here, Query(asked)).await?.0, args)
         }
         "list_automations" => slice(in_state(project_rules::list_rules(State(state), bot, here).await?.0, "automations", args), args),
         "suggest_automation" => project_rules::create_rule(State(state), bot, here, body(automation(args)?)?).await?.0,
@@ -107,6 +101,21 @@ pub(super) async fn call(state: Arc<AppState>, bot: AuthUser, channel: &str, nam
     };
     out["contentTrust"] = json!(TRUST);
     Ok(out)
+}
+
+/// `search` of a connection for the whole server: rooms of every kind, and several at once.
+pub(super) async fn search_rooms(state: &Arc<AppState>, bot: &AuthUser, member: i64, rooms: &[&str], args: &Value) -> Result<Value> {
+    let asked = project_search::Asked::of_tool(args, false)?;
+    Ok(found(project_search::in_rooms(state, bot, member, rooms, &asked).await?, args))
+}
+
+fn found(mut found: Value, args: &Value) -> Value {
+    let rows = found["items"].as_array_mut().map(std::mem::take).unwrap_or_default();
+    let mut out = slice(rows, args);
+    for key in ["total", "messagesRead", "olderMessagesNotRead"] {
+        out[key] = found[key].take();
+    }
+    out
 }
 
 fn in_state(mut found: Value, key: &str, args: &Value) -> Vec<Value> {

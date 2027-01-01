@@ -87,6 +87,14 @@ impl Asked {
         })
     }
 
+    fn words(&self) -> Result<Vec<String>> {
+        let words: Vec<String> = self.q.split_whitespace().map(str::to_lowercase).collect();
+        if words.iter().map(|word| word.chars().count()).sum::<usize>() < 2 || self.q.chars().count() > 200 || words.len() > 12 {
+            return Err(AppError::BadRequest("Search for 2 to 200 characters, at most 12 words".into()));
+        }
+        Ok(words)
+    }
+
     fn wants(&self, kind: Kind) -> bool {
         self.kind.is_none_or(|wanted| wanted == kind) && !(self.without_talk && matches!(kind, Kind::Post | Kind::Message | Kind::File))
     }
@@ -181,10 +189,7 @@ fn snippet(text: &str, words: &[String]) -> String {
 }
 
 pub(super) async fn search(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>, Query(asked): Query<Asked>) -> Result<Json<Value>> {
-    let words: Vec<String> = asked.q.split_whitespace().map(str::to_lowercase).collect();
-    if words.iter().map(|word| word.chars().count()).sum::<usize>() < 2 || asked.q.chars().count() > 200 || words.len() > 12 {
-        return Err(AppError::BadRequest("Search for 2 to 200 characters, at most 12 words".into()));
-    }
+    let words = asked.words()?;
     if asked.everywhere && auth.is_bot {
         return Err(AppError::Forbidden("An AI account searches one room at a time".into()));
     }
@@ -206,27 +211,60 @@ pub(super) async fn search(State(state): State<Arc<AppState>>, auth: AuthUser, P
         }
         rooms
     };
-    let mut hunt = Hunt { words, asked: &asked, hits: vec![], messages_left: MOST_MESSAGES, stopped_early: false };
+    find(&state, &auth, None, Some(&channel_id), &rooms, &asked, words).await.map(Json)
+}
+
+/// For an AI that is connected to the whole server: in these rooms, whatever their kind. `member`
+/// is the person it works for, who has to be able to open each of them too.
+pub(super) async fn in_rooms(state: &Arc<AppState>, bot: &AuthUser, member: i64, ids: &[&str], asked: &Asked) -> Result<Value> {
+    let words = asked.words()?;
+    let _turn = AT_ONCE.acquire().await.map_err(|error| AppError::Internal(error.to_string()))?;
+    let rooms = {
+        let _membership = state.membership_gate.read().await;
+        let _authorization = bot.admit_current(state).await?;
+        let mut rooms = vec![];
+        for id in ids.iter().take(MOST_ROOMS) {
+            if let Ok(room) = opens(state, bot, Some(member), id).await {
+                rooms.push(room);
+            }
+        }
+        rooms
+    };
+    let here = if let [one] = ids { Some(*one) } else { None };
+    find(state, bot, Some(member), here, &rooms, asked, words).await
+}
+
+async fn opens(state: &AppState, auth: &AuthUser, member: Option<i64>, id: &str) -> Result<Channel> {
+    let room = channel_access::require_access(state, auth.user_id, id).await?;
+    if let Some(member) = member {
+        channel_access::require_access(state, member, id).await?;
+    }
+    Ok(room)
+}
+
+/// `here` is the room that was asked about: if it closes meanwhile, that is the answer.
+async fn find(state: &Arc<AppState>, auth: &AuthUser, member: Option<i64>, here: Option<&str>, rooms: &[Channel], asked: &Asked, words: Vec<String>) -> Result<Value> {
+    let mut hunt = Hunt { words, asked, hits: vec![], messages_left: MOST_MESSAGES, stopped_early: false };
     let mut open = vec![];
-    for room in &rooms {
-        if channel_access::require_access(&state, auth.user_id, &room.channel_id).await.is_err() || room_blocks_server_content(&state.config.data_dir, &room.channel_id)? {
+    for room in rooms {
+        if opens(state, auth, member, &room.channel_id).await.is_err() || room_blocks_server_content(&state.config.data_dir, &room.channel_id)? {
             continue;
         }
         open.push(room);
-        look_in(&state, &auth, room, &mut hunt).await?;
+        look_in(state, auth, room, &mut hunt).await?;
         tokio::task::yield_now().await;
     }
     // Reading took a while. A room that closed meanwhile gives nothing.
     let _membership = state.membership_gate.read().await;
-    let _authorization = auth.admit_current(&state).await?;
+    let _authorization = auth.admit_current(state).await?;
     let mut still = std::collections::HashSet::new();
     for room in &open {
-        if channel_access::require_access(&state, auth.user_id, &room.channel_id).await.is_ok() {
+        if opens(state, auth, member, &room.channel_id).await.is_ok() {
             still.insert(room.channel_id.as_str());
         }
     }
-    if !still.contains(channel_id.as_str()) {
-        channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    if let Some(here) = here.filter(|here| !still.contains(here)) {
+        opens(state, auth, member, here).await?;
     }
     let Hunt { mut hits, messages_left, stopped_early, .. } = hunt;
     hits.retain(|hit| still.contains(hit.room_id.as_str()));
@@ -234,11 +272,11 @@ pub(super) async fn search(State(state): State<Arc<AppState>>, auth: AuthUser, P
     let total = hits.len();
     hits.truncate(MOST_ROWS);
     if auth.is_guest {
-        crate::socketio::name_authors_for_guest(&state, auth.user_id, hits.iter().filter_map(|hit| hit.author_user_id.map(|id| id as i64))).await;
+        crate::socketio::name_authors_for_guest(state, auth.user_id, hits.iter().filter_map(|hit| hit.author_user_id.map(|id| id as i64))).await;
     }
-    Ok(Json(json!({
+    Ok(json!({
         "items": hits, "total": total, "roomsSearched": still.len(), "messagesRead": MOST_MESSAGES - messages_left, "olderMessagesNotRead": stopped_early,
-    })))
+    }))
 }
 
 async fn look_in(state: &AppState, auth: &AuthUser, room: &Channel, hunt: &mut Hunt<'_>) -> Result<()> {

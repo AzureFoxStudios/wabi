@@ -87,14 +87,21 @@ rename is in **What a bot did**. An AI keeps its name in the messages it wrote a
 2. The AI is in the table from then on. **Copy invite** gives a message to send. It holds an address, no secret.
 3. The person who gets it follows it, signs in to Wabi as themselves if needed, reads
    which rooms the AI will reach, and presses **Allow**. The row says at once who it is.
-4. The AI starts with `list_rooms` and passes a `roomId` from that list to its other tools. A room it can only read has
-   `readOnly` there.
+4. The AI starts with `list_rooms`. Its other tools take a room by its name or by its `roomId`. A room it can only read
+   has `readOnly` in that list.
 
 Any member can press Allow, guests cannot. The AI then reaches only the rooms that the
 owner chose **and** that this member can open. Two people with the same invite can
 therefore get different rooms. For a second AI with rooms of its own, press **+** again and give it another name.
 
 A change of its channels counts from the AI's next call. With no room open, `list_rooms` says so in a sentence.
+
+**Rooms by name:** capital letters, a `#` in front and dashes instead of spaces make no difference. If two open rooms share
+a name, the AI is told so and has to give the `roomId`. A call without a room, or with one that is not open, is answered
+with the rooms that are. So a small model on your own computer need not guess. `search` without a room looks through all
+open rooms, chats too. The separate helper of [the plugin](PROJECT_PLUGIN.md) still takes only the `roomId`.
+
+**People by name:** next to the number of an account stands its name, for example `assigneeName` beside `assigneeUserId`.
 
 **A new channel:** the form for making one has a box "AI can use this channel", for the
 owner and only while an AI is connected to the whole server. It lets every such AI in and
