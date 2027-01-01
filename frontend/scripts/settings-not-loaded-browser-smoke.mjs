@@ -88,7 +88,8 @@ try {
 	await alerts.locator('textarea, [contenteditable="true"]').first().click();
 	await alerts.keyboard.type('Pick a role');
 	await alerts.keyboard.press('Enter');
-	const message = alerts.locator('[data-message-id]', { hasText: 'Pick a role' }).first();
+	// A message the server doesn't have yet has no menu, so this waits for the one it has taken.
+	const message = alerts.locator('[data-message-id]:not([data-message-id^="optimistic:"])', { hasText: 'Pick a role' }).first();
 	await message.waitFor();
 	await message.click({ button: 'right' });
 	await alerts.getByText('Role reactions…', { exact: true }).click();
