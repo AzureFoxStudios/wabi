@@ -54,6 +54,10 @@ test('an address is a copied link only when it names something this app can open
  const read = (path: string) => readShareLink(new URL(path, 'https://wabi.test'));
  expect(read('/c/ch_4?ref=gallery_work%3Aalbum-alb_3-item-item_1')).toEqual({kind:'gallery_work',channelId:'ch_4',workId:'album-alb_3-item-item_1'});
  expect(read('/c/ch_4?ref=wiki_page%3Apage_2')).toEqual({kind:'wiki_page',channelId:'ch_4',pageId:'page_2'});
+ expect(read('/c/ch_4?ref=project_card%3Atask_auto_2')).toEqual({kind:'project_card',channelId:'ch_4',taskId:'task_auto_2'});
+ // What is kept in this browser only: no room, and a day has to be one.
+ for (const [what, id] of [['note','4a3e6f0e-8d0f-4c7c-9d7a-1c2b3a4d5e6f'],['task','1767100000000-ab12cd34e'],['event','1767100000000-x1'],['day','2026-12-31']]) expect(read(`/c/?ref=${what}%3A${id}`)).toEqual({kind:'own',what,id} as any);
+ for (const path of ['/c/?ref=day%3A2026-02-31','/c/?ref=day%3Atoday','/c/?ref=note%3Aa%2Fb','/c/?ref=project_card%3Ax']) expect(read(path)).toBeNull();
  // A place belongs to no room, and the router turns `/c/` into `/c`.
  for (const path of ['/c/?ref=place%3Ashed','/c?ref=place%3Ashed']) expect(read(path)).toEqual({kind:'place',placeId:'shed'});
  for (const path of ['/','/c/ch_4','/c/ch_4?ref=gallery_work%3Awork_1','/c/ch_4?ref=gallery_work%3Aalbum-a-item-b%2F..%2Fc','/c/ch_4/more?ref=forum_post%3Aid','/c/?ref=forum_post%3Aid','/c/%zz?ref=forum_post%3Aid','/c/ch_4?ref=user%3A7','/calls?ref=place%3Ashed','/other/c/ch_4?ref=place%3Ashed']) expect(read(path)).toBeNull();

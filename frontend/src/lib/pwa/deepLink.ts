@@ -7,6 +7,7 @@ import { get } from 'svelte/store';
 import { getServerUrl, serverOfPage } from '$lib/serverUrl';
 import { homePath } from '$lib/place';
 import { navigateToRef } from '$lib/navigateToRef';
+import type { OwnKind } from '$lib/pendingNav';
 import { browser } from '$app/environment';
 import { layoutStore } from '$lib/layoutStore';
 import { joinChannel } from '$lib/socket';
@@ -22,7 +23,9 @@ import { _ } from '$lib/i18n';
 export type WabiNavTarget =
 	| { kind: 'gallery_work'; channelId: string; workId: string }
 	| { kind: 'forum_post'; channelId: string; postId: string }
+	| { kind: 'project_card'; channelId: string; taskId: string }
 	| { kind: 'place'; placeId: string }
+	| { kind: 'own'; what: OwnKind; id: string }
 	| { kind: 'wiki_page'; channelId: string; pageId: string }
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
 	| { kind: 'channel'; channelId: string; messageId?: string }
@@ -89,6 +92,7 @@ const ROOMS_WITH = {
 	gallery_work: ['gallery', 'planning', 'lore'],
 	forum_post: ['forum', 'planning', 'lore'],
 	wiki_page: ['wiki', 'planning', 'lore'],
+	project_card: ['planning', 'lore'],
 	lore_file: ['lore']
 };
 type InsideRoom = Extract<WabiNavTarget, { kind: keyof typeof ROOMS_WITH }>;
@@ -98,6 +102,10 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 	if (!browser) return;
 	if (target.kind === 'place') {
 		void openPlace(target).catch(() => {});
+		return;
+	}
+	if (target.kind === 'own') {
+		void navigateToRef(target).catch(() => {});
 		return;
 	}
 	if (isInsideRoom(target)) {
@@ -250,7 +258,8 @@ export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	const shared = readShareLink(new URL(window.location.href));
 	const target = shared ?? parseWabiNavFromSearch(window.location.search);
 	if (!target) return null;
-	if ((shared || isInsideRoom(target)) && isForThisPagesServer()) return null;
+	// Own things lie in this browser, with the server in use.
+	if ((shared || isInsideRoom(target)) && target.kind !== 'own' && isForThisPagesServer()) return null;
 	try {
 		const url = new URL(window.location.href);
 		if (shared) {

@@ -18,8 +18,10 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { pendingNav, takePendingNav } from '$lib/pendingNav';
+	import { toast } from '$lib/toast';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import ProjectTable from './ProjectTable.svelte';
+	import { archiving, cardThing, moveTo } from '$lib/business/plannerThings';
 	import ProjectColors from './ProjectColors.svelte';
 	import ProjectWeekNav from './ProjectWeekNav.svelte';
 	import { tableRows } from '$lib/business/projectTable';
@@ -202,11 +204,11 @@
 		return () => { live?.stop(); stopAuth(); handleDragEnd(); resetVisit(); };
 	});
 	$: if (!saving && !modalOpen) live?.settled();
-	// A card pressed in the Discussion or in Activity opens here, once the board has it. A card that
-	// is gone by then is dropped, so it cannot open by surprise later.
+	// A card pressed in the Discussion or in Activity, or named by a link, opens here once the board has
+	// it. A card that is gone by then says so, and cannot open by surprise later.
 	$: if (shown && !saving && !modalOpen && $pendingNav?.kind === 'project_card') {
 		const ref = takePendingNav('project_card', channelId);
-		if (ref?.kind === 'project_card') handleCardClick({ id: ref.taskId });
+		if (ref?.kind === 'project_card' && !handleCardClick({ id: ref.taskId })) toast($_('messages.jump.card_gone'));
 	}
 
 	// The history loads when the overview or the burndown comes up, however that happens, and then
@@ -238,14 +240,15 @@
 		modalOpen = true;
 		error = '';
 	}
-	function handleCardClick(todo: Pick<Todo, 'id'>): void {
+	function handleCardClick(todo: Pick<Todo, 'id'>): boolean {
 		void loadMembers();
 		const task = tasks.find(item => item.taskId === todo.id);
-		if (!task) return;
+		if (!task) return false;
 		editing = task;
 		createOperationId = null;
 		modalOpen = true;
 		error = '';
+		return true;
 	}
 	$: if (openTaskId && shown && !modalOpen) { handleCardClick({ id: openTaskId }); onOpened(); }
 	function closeCard(): void { modalOpen = false; error = ''; }
@@ -318,6 +321,7 @@
 		handleDragEnd();
 		await moveTask(id, nextStatus);
 	}
+	const archiveTask = (id: string) => moveTask(id, 'archived' as TodoStatus);
 	async function moveTask(id: string, nextStatus: TodoStatus): Promise<void> {
 		const task = tasks.find(item => item.taskId === id);
 		if (!task || task.status === nextStatus || saving) return;
@@ -417,10 +421,16 @@
 				timeline={view === 'timeline'} who={nameOf}
 				open={(id) => handleCardClick({ id })} claim={(card) => void claimTask(toTodo(card))}
 				canClaim={(card) => claimAllowed(currentUserId, card.assigneeUserId, card.status)}
+				cardMenu={(card) => cardThing(card, {
+					open: () => handleCardClick({ id: card.taskId }),
+					claim: !saving && claimAllowed(currentUserId, card.assigneeUserId, card.status) && { label: $_(card.assigneeUserId ? 'spb.start_working' : 'spb.claim_task'), run: () => claimTask(toTodo(card)) },
+					move: saving ? undefined : moveTo(columns, card.status, (status) => moveTask(card.taskId, status)),
+					archive: saving ? undefined : () => archiveTask(card.taskId)
+				})}
 				{saving} />
 		{:else}
 		<div class="board-lanes">
-			<KanbanBoardColumns layout="grid"
+			<KanbanBoardColumns layout="grid" {channelId}
 				colorOf={(todo) => ink(lens.mode, groupKey({ ...todo, assigneeUserId: todo.assignedTo ? Number(todo.assignedTo) : null }, lens.mode))} columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
 				addLabel={$_('spb.add_card')}
 				formatEstimateHours={hoursOf}
@@ -433,6 +443,7 @@
 				getWorkingLabel={workingLabel}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}
+				cardKind="card" removeCard={(todo) => archiving(todo.title, () => archiveTask(todo.id))}
 				moveTodo={(todo, status) => moveTask(todo.id, status)} />
 		</div>
 		{/if}

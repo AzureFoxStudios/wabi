@@ -15,6 +15,8 @@
 	import { laneLabel, priorityMark } from '$lib/business/plannerBoard';
 	import { cardDraft, cardFields, cardHandoff, draftChanged, mergeCardDraft, type CardPriority, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
 	import BaseModal from '$lib/components/BaseModal.svelte';
+	import { thingInForm } from '$lib/context-menu/openThing';
+	import { cardThing } from '$lib/business/plannerThings';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
@@ -177,7 +179,7 @@
 	const fields = (next?: TodoStatus) => cardFields($state.snapshot(draft), next, card);
 </script>
 
-<BaseModal isOpen onClose={() => void close()} size="lg" padded title={card ? $_('spb.edit_card') : $_('spb.new_card')} note={lastChange} initialFocus="#card-title" panelClass="project-card-dialog">
+<BaseModal isOpen onClose={() => void close()} size="lg" padded title={card ? $_('spb.edit_card') : $_('spb.new_card')} note={lastChange} initialFocus="#card-title" panelClass="project-card-dialog" menu={card && thingInForm(cardThing(card, { open: () => {} }))}>
 	<form bind:this={form} id="project-card-form" class="card-form" aria-label={card ? $_('spb.edit_card_aria') : $_('spb.create_card_aria')} onsubmit={(event) => { event.preventDefault(); if (!missingTitle && !saving) onsave(fields()); }}>
 		<textarea id="card-title" class="title" aria-label={$_('kanban_task.title')} placeholder={$_('kanban_task.title_ph')} rows="1" maxlength="200" required
 			bind:value={() => draft.title, (value) => (draft.title = value.replace(/\s*\n\s*/g, ' '))} use:fit={draft.title} onkeydown={titleKey}></textarea>

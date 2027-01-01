@@ -53,9 +53,18 @@
 
 /* ---------- the day ---------- */
 .planner .jr-day {
+	position: relative;
 	padding-bottom: 20px;
 	margin-bottom: 20px;
 	border-bottom: var(--w-bw) solid var(--w-line);
+}
+.planner .jr-day:has(> .jr-day__more) {
+	padding-inline-end: 48px;
+}
+.planner .jr-day__more {
+	position: absolute;
+	top: 0;
+	inset-inline-end: 0;
 }
 .planner .jr-day .jr-kicker {
 	margin-bottom: 6px;

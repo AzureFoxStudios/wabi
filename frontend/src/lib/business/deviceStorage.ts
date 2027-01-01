@@ -2,7 +2,7 @@ import { writable } from 'svelte/store';
 import { browser } from '$app/environment';
 import { notebookOwner } from '../notes/scope';
 import { isPersonalWorkspace, personalPlannerOwner, personalWorkspace } from './personalWorkspace';
-import { plannerPersistence } from './persistence';
+import { plannerPersistence, type PlannerPersistence } from './persistence';
 import { PlannerSession, type PlannerOwner } from './session';
 import { getBusinessDataSnapshot, applyBusinessDataSnapshot } from './snapshot';
 import { hydratePlanner, setPlannerAdmission } from './writeGate';
@@ -30,6 +30,39 @@ function apply(data: BusinessDataSnapshot) {
 	try { hydratePlanner(() => applyBusinessDataSnapshot(structuredClone(data))); }
 	finally { applying = false; }
 }
+/** Tells the other tabs of this browser that the Planner was saved. */
+const news = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('wabi:planner:saved:v1');
+const saving: PlannerPersistence = {
+	read: (scope) => plannerPersistence.read(scope),
+	drafts: (scope) => plannerPersistence.drafts(scope),
+	async write(scope, revision, data, draftId) {
+		const next = await plannerPersistence.write(scope, revision, data, draftId);
+		news?.postMessage({ scope });
+		return next;
+	}
+};
+/** Somebody writes, or a form holds a copy of something here: saving that would put the old words over the new ones. */
+const busy = () => !!document.activeElement?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')
+	|| !!document.querySelector('[aria-modal="true"], dialog[open], [data-holds-planner]');
+let behind = false, later: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Another tab saved: take that over as soon as nobody is busy here and nothing waits to be saved. What
+ * is saved here first meets the other tab's revision, and then the person decides, as ever.
+ */
+async function catchUp(): Promise<void> {
+	if (later) { clearTimeout(later); later = null; }
+	const captured = session, ticket = epoch;
+	if (!behind || !captured || captured.error) { behind = false; return; }
+	const wait = () => { behind = true; later ??= setTimeout(() => { later = null; void catchUp(); }, 1000); };
+	if (captured.dirty || busy()) return wait();
+	behind = false;
+	const record = await plannerPersistence.read(captured.scope).catch(() => null);
+	if (!record || session !== captured || epoch !== ticket || !owner?.isCurrent() || record.revision <= captured.revision) return;
+	if (busy() || !captured.adopt(record)) return wait();
+	apply(captured.data);
+	publish();
+}
+function lookAgain(): void { behind = true; void catchUp(); }
 function changed() {
 	if (applying || isPersistSuppressed() || !session || !owner?.isCurrent()) return;
 	session.edit(getBusinessDataSnapshot());
@@ -65,7 +98,7 @@ async function switchOwner(next: PlannerOwner | null) {
 			throw error;
 		});
 		if (ticket !== epoch || !next.isCurrent()) return;
-		session = existing?.dirty ? existing : new PlannerSession(scope, record?.data ?? empty(), record?.revision ?? 0, plannerPersistence, publish);
+		session = existing?.dirty ? existing : new PlannerSession(scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish);
 		retained.set(scope, session);
 		apply(session.data);
 		let legacy = false;
@@ -90,7 +123,8 @@ export function reloadFromStorage(): void {
 	setPersistFlush(changed);
 	connectOwner();
 	window.addEventListener('pagehide', () => { void flushBusinessStorage(); });
-	document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void flushBusinessStorage(); });
+	document.addEventListener('visibilitychange', () => { void (document.visibilityState === 'hidden' ? flushBusinessStorage() : !activePersonal && lookAgain()); });
+	news?.addEventListener('message', (event) => { if (event.data?.scope === session?.scope) lookAgain(); });
 	window.addEventListener('beforeunload', event => {
 		if ([...retained.values()].some(s => s.dirty)) { event.preventDefault(); event.returnValue = ''; }
 	});
@@ -135,7 +169,7 @@ export async function keepDraftAndReload(): Promise<void> {
 	if (!captured.isCurrent()) return;
 	// Download is explicit; conflicts also have independent durable recovery copies.
 	retained.delete(captured.session.scope);
-	session = new PlannerSession(captured.session.scope, record?.data ?? empty(), record?.revision ?? 0, plannerPersistence, publish);
+	session = new PlannerSession(captured.session.scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish);
 	retained.set(session.scope, session); apply(session.data);
 	plannerStorage.update(s => ({ ...s, error: null })); publish();
 }
