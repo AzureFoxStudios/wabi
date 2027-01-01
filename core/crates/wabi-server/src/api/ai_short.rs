@@ -1,4 +1,4 @@
-//! The same rooms for a small model: eight tools instead of 48, names instead of numbers, and answers
+//! The same rooms for a small model: eight tools instead of all of them, names instead of numbers, and answers
 //! in sentences. An AI app gets them with `?short` at the end of its address; nothing about it is kept.
 //!
 //! A model on somebody's own computer has room for a few thousand words. The long list fills a third
@@ -541,17 +541,21 @@ fn not_searched(found: &Value) -> Option<String> {
 fn hit_line(hit: &Value, made: &HashMap<&str, Vec<Value>>) -> String {
     let (place, title, text) = (quoted(field(hit, "roomName")), quoted(field(hit, "title")), short(field(hit, "snippet"), TEXT));
     let at = ago(hit["atMicros"].as_i64().unwrap_or(0));
+    // Found, and behind its veil: the search gives neither what it says nor its name.
+    let covered = hit["covered"] == true || hit["state"] == "spoiler";
     match field(hit, "kind") {
         "card" => format!("Card in {place}: {} {text}", card_line(&json!({"title": hit["title"], "status": hit["state"], "assigneeName": hit["authorName"]}), false)),
         "decision" => match made.get(field(hit, "roomId")).and_then(|made| made.iter().find(|made| made["decisionId"] == hit["id"])) {
             Some(made) => decision_line(made, Some(field(hit, "roomName"))),
             None => format!("Something about {title} in {place}"),
         },
+        "review" if hit["state"] == "withdrawn" => format!("Work in {place} that nobody has to look at any more: {title}. {text}"),
         "review" => format!("Work to look at in {place}, {}: {title}. {text}", field(hit, "state").replace('_', " ")),
         "page" => format!("Wiki page {title} in {place}: {text}"),
         "post" => format!("{} wrote in the forum {place} under {title}, {at}: {text}", who(hit)),
+        "file" if covered => format!("{} put a file in {place}, {at}, that is hidden as a spoiler", who(hit)),
         "file" => format!("File in {place}: {title}"),
-        _ if hit["state"] == "spoiler" => format!("{} wrote something in {place}, {at}, that is hidden as a spoiler", who(hit)),
+        _ if covered => format!("{} wrote something in {place}, {at}, that is hidden as a spoiler", who(hit)),
         _ => format!("{} wrote in {place}, {at}: {text}", who(hit)),
     }
 }
@@ -680,6 +684,19 @@ mod tests {
         let card = json!({"title": "Fix\nthe \"fence\"", "status": "in_progress", "assigneeName": "Mia", "projectName": "garden", "blockedReason": "The posts\nare wet", "dueDateMillis": 1_798_761_600_000_i64});
         assert_eq!(card_line(&card, true), r#""Fix the \"fence\"" in "garden": in progress, Mia is on it, due on 1 January 2027. It is blocked: The posts are wet."#);
         assert_eq!(card_line(&json!({"title": "Mow", "status": "todo"}), false), r#""Mow": to do, nobody has it yet."#);
+    }
+
+    #[test]
+    fn a_covered_file_and_a_review_that_is_over_are_called_what_they_are() {
+        let line = |hit: Value| hit_line(&hit, &HashMap::new());
+        let file = json!({"kind": "file", "roomName": "Pictures", "title": "", "snippet": "", "covered": true, "authorName": "Mia", "atMicros": 0});
+        let said = line(file);
+        assert!(said.starts_with("Mia put a file in \"Pictures\", ") && said.ends_with(", that is hidden as a spoiler"), "{said}");
+        assert_eq!(line(json!({"kind": "file", "roomName": "Pictures", "title": "beans.png"})), r#"File in "Pictures": "beans.png""#);
+        // "Withdrawn" is also what a review is whose work went in.
+        let review = |state: &str| line(json!({"kind": "review", "roomName": "Garden", "title": "New gate", "snippet": "Opens both ways", "state": state}));
+        assert_eq!(review("withdrawn"), r#"Work in "Garden" that nobody has to look at any more: "New gate". Opens both ways"#);
+        assert_eq!(review("changes_requested"), r#"Work to look at in "Garden", changes requested: "New gate". Opens both ways"#);
     }
 
     /// Names and texts are what people chose. None of them can look like a line that Wabi wrote.

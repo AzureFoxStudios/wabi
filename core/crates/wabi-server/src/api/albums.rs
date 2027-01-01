@@ -406,7 +406,9 @@ pub(super) async fn publish_gallery_file(
     admit_item(state, auth, &album, &payload).await?;
     file.finish(state).await?;
     let item = store_item(state, auth, &album, payload).await?;
-    Ok(json!({ "albumId": album.album_id, "item": gallery_item(&item) }))
+    let mut row = gallery_item(&item);
+    row["spoiler"] = json!(row["spoiler"] == true || channel.force_spoiler);
+    Ok(json!({ "albumId": album.album_id, "item": row }))
 }
 
 fn gallery_item(item: &Value) -> Value {

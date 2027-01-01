@@ -1299,8 +1299,8 @@ async fn a_small_model_gets_eight_tools_that_name_the_rooms() {
     let project = w.connection().await;
     let (_, tokens) = w.sign_in(&project).await;
     for (id, access, query, many) in [
-        (&r.id, r.access.as_str(), "short=1", 8), (&r.id, &r.access, "x=1&short", 8), (&r.id, &r.access, "shorter", 48), (&r.id, &r.access, "x=short", 48),
-        (&project, tokens["access_token"].as_str().unwrap(), "short", 25),
+        (&r.id, r.access.as_str(), "short=1", 8), (&r.id, &r.access, "x=1&short", 8), (&r.id, &r.access, "shorter", 51), (&r.id, &r.access, "x=short", 51),
+        (&project, tokens["access_token"].as_str().unwrap(), "short", 27),
     ] {
         let (_, listed) = w.rpc(&format!("{id}?{query}"), access, "tools/list", json!({})).await;
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), many, "{query}");
@@ -2742,6 +2742,11 @@ async fn an_ai_puts_a_picture_in_a_gallery_and_its_member_sees_it() {
     assert_eq!(heard().await, true);
     let listed = r.tool("list_gallery", json!({"roomId": room, "albumId": done["albumId"]})).await;
     assert_eq!([&listed["items"][0]["spoiler"], &listed["items"][1]["spoiler"]], [&json!(true), &json!(true)], "{listed}");
+    let one_more = r.ready("beans.png", PNG).await;
+    assert_eq!(r.tool("publish_gallery_file", publish(&room, &one_more)).await["item"]["spoiler"], true);
+    // The short list finds it by its caption, and says neither that nor its name.
+    let found = r.says("look_up", json!({"words": "harvest"})).await;
+    assert!(found.contains("that is hidden as a spoiler") && !found.contains("File in") && !found.contains("beans.png"), "{found}");
 }
 
 /// A project holds its own forum and gallery beside its cards and wiki.
