@@ -71,7 +71,9 @@ async fn a_use_inside_the_room_does_not_count_and_every_other_does() {
         state.session_messages.write().await.entry(place.clone()).or_default()
             .push(json!({"id": format!("live_{counts}"), "files": [{"file_url": address(&file("live"))}]}));
         server.say(place, server.anna, &address(&file("words"))).await;
-        for what in ["wiki", "album", "forum", "incident", "board", "review", "live", "words"] {
+        let slides = json!({"channelId": place, "slides": [{"body": address(&file("slide"))}]});
+        state.wdb.workspace_put(server.anna, &format!("session:{}", uuid::Uuid::new_v4()), 0, server.anna, slides).await.unwrap();
+        for what in ["wiki", "album", "forum", "incident", "board", "review", "live", "words", "slide"] {
             assert!(upload_in_use_elsewhere(state, &file(what), "").await, "{what} is a use");
             assert_eq!(upload_in_use_outside_rooms(state, &file(what), &gone).await, counts, "{what}");
         }

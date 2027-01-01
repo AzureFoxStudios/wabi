@@ -819,6 +819,46 @@ async fn present_in(state: &Arc<AppState>, app: &Router, presenter: u64, channel
     session
 }
 
+/// What was presented in a room goes with it. A document that was shared there is still its
+/// owner's: it can be changed, and shared anew.
+#[tokio::test]
+async fn a_deleted_room_takes_its_presentations_and_leaves_the_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (presenter, member, channel, session, _) = channel_presentation(&state, &app, "room-goes").await;
+    let other = state.wdb.create_channel("room-stays", ChannelKind::Text, presenter, false).await.unwrap();
+    state.wdb.add_channel_member(&other, presenter, MemberRole::Owner).await.unwrap();
+    let kept = present_in(&state, &app, presenter, &other).await;
+
+    let (owner, other_person) = (jwt(&state, presenter), jwt(&state, member));
+    let (id, doc) = (uuid::Uuid::new_v4().to_string(), document());
+    let create = json!({"id":id,"kind":"document","format":"markdown","mode":"live","update":encoded(&doc)});
+    let (status, created) = request(&app, Method::POST, "/workspace/artifacts", &owner, create).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let share = |revision: u64| json!({"expectedRevision":revision,"grants":{},"channelId":channel,"channelRole":"editor","mode":"live"});
+    let access = format!("/workspace/artifacts/{id}/access");
+    let (status, shared) = request(&app, Method::POST, &access, &owner, share(1)).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    assert_eq!(sync(&app, &id, &other_person, &doc, 1).await.0, StatusCode::OK);
+
+    let admin = state.owner_user_id.read().await.unwrap() as u64;
+    let (status, answer) = request(&app, Method::DELETE, &format!("/channels/{channel}"), &jwt(&state, admin), Value::Null).await;
+    assert_eq!((status, &answer["stillErasing"]), (StatusCode::OK, &json!(false)), "{answer}");
+    assert!(state.wdb.workspace_get(&format!("session:{session}")).unwrap().is_none());
+    assert!(state.wdb.workspace_get(&format!("session:{kept}")).unwrap().is_some());
+
+    // Whoever had it only through the room has it no more.
+    assert_eq!(sync(&app, &id, &other_person, &doc, 1).await.0, StatusCode::NOT_FOUND);
+    let later = fork(&doc);
+    later.get_or_insert_text("body").insert(&mut later.transact_mut(), 0, "After the room. ");
+    let (status, saved) = sync(&app, &id, &owner, &later, 1).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    // The app sends the room along as it knows it.
+    let (status, shared) = request(&app, Method::POST, &access, &owner, share(2)).await;
+    assert_eq!((status, &shared["meta"]["channelId"]), (StatusCode::OK, &Value::Null), "{shared}");
+}
+
 /// `actor` asks to end `session`; returns the status, the body, and whether
 /// the stored session was left byte-for-byte as it was.
 async fn end_presentation(

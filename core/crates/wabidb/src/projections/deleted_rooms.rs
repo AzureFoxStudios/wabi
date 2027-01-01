@@ -13,10 +13,11 @@
 //! The log of an older version does not ask for this. What the rooms deleted back then
 //! left behind stays where it is; `inspect::left_behind` counts it.
 
+use super::audit::AuditEntry;
 use super::handler::{DurableEvent, Projection};
 use super::{
-    albums, call_participants, call_sessions, call_signals, channel_members, messages, project_decisions, project_handovers,
-    project_reviews, project_rules, project_runs, project_tasks, room_placement, voice_restrictions, webhooks,
+    albums, call_participants, call_sessions, call_signals, channel_members, lore, messages, project_decisions, project_handovers,
+    project_reviews, project_rules, project_runs, project_tasks, room_placement, voice_restrictions, webhooks, workspace,
 };
 use crate::command::{EventToWrite, RoomOwnerPrecondition};
 use crate::error::{Result, WabiError};
@@ -83,19 +84,35 @@ pub(crate) fn note(state: &ProjectionState, room: &str, seq: u64, erase: &Erase)
     state.insert(TO_ERASE, room, b"")
 }
 
-/// Erase the next part of a deleted room. [`is_left`] says whether it was the last.
-pub fn erase_some(room: &str) -> EventToWrite {
-    EventToWrite { stream_id: TABLE.into(), event_type: ERASED.into(), payload: room.as_bytes().to_vec() }
+/// What the event [`ERASED`] asks for.
+#[derive(Serialize, Deserialize)]
+struct Step {
+    room: String,
+    presentations: Vec<String>,
 }
 
-/// Nothing is written into a room that is gone, whatever let the write in before. Only the
-/// end of a call that was still on there may come: it changes nothing when the call is not
-/// there any more.
+/// Erase the next part of a deleted room. [`is_left`] says whether it was the last.
+pub fn erase_some(room: &str) -> EventToWrite {
+    erase_presentations(room, Vec::new())
+}
+
+/// Erase these presentations, which were held in a deleted room. They lie among everybody's
+/// documents, say only inside which room it was, and can have many megabytes each. So the
+/// server looks for them beside the writer, and asks for this before [`erase_some`], whose
+/// last step ends it.
+pub fn erase_presentations(room: &str, presentations: Vec<String>) -> EventToWrite {
+    let step = Step { room: room.into(), presentations };
+    EventToWrite { stream_id: TABLE.into(), event_type: ERASED.into(), payload: serde_json::to_vec(&step).expect("JSON") }
+}
+
+/// Nothing is written into a room that is gone, whatever let the write in before. Only a
+/// call that was still on there may end.
 pub(crate) fn preflight(events: &[EventToWrite], owner: Option<&RoomOwnerPrecondition>, state: &ProjectionState) -> Result<()> {
     let named = owner.map(|owner| room_of(&owner.channel_id));
     for event in events.iter().filter(|event| !matches!(&*event.event_type, "call_session_ended" | "call_participant_left")) {
         // The stream of most changes is their room.
-        let stream = Some(event.stream_id.as_str()).filter(|stream| Some(*stream) != named);
+        let of_lore = room_of_lore(event);
+        let stream = Some(of_lore.as_deref().unwrap_or(&event.stream_id)).filter(|stream| Some(*stream) != named);
         for room in named.into_iter().chain(stream) {
             if state.get(TABLE, room.as_bytes())?.is_some() {
                 return Err(WabiError::NotFound { what: format!("room {room}, which was deleted") });
@@ -103,6 +120,21 @@ pub(crate) fn preflight(events: &[EventToWrite], owner: Option<&RoomOwnerPrecond
         }
     }
     Ok(())
+}
+
+/// Lore names a room by its number. Its project itself may still change: the owner can give
+/// it to another room. So may what is written down about a file from the chat that came into
+/// the project of another room.
+fn room_of_lore(event: &EventToWrite) -> Option<String> {
+    const IN_ITS_ROOM: [&str; 4] = ["lore_binding_set", "lore_commit", "lore_file_change", "lore_token_minted"];
+    let number = || event.stream_id.parse::<i64>().ok();
+    IN_ITS_ROOM.contains(&&*event.event_type).then(number).flatten().map(|number| format!("ch_{number:x}"))
+}
+
+/// The number by which Lore names this room.
+pub fn number_of(room: &str) -> Option<i64> {
+    let number = i64::from_str_radix(room.strip_prefix("ch_")?, 16).ok()?;
+    (format!("ch_{number:x}") == room).then_some(number)
 }
 
 /// A drawing on a file stands under the name of its room and the file.
@@ -121,9 +153,16 @@ impl Projection for DeletedRoomsProjection {
     }
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let room = std::str::from_utf8(&event.payload).map_err(unreadable)?;
+        let Step { room, presentations } = serde_json::from_slice(&event.payload).map_err(unreadable)?;
+        let room = room.as_str();
         if !is_left(state, room)? {
             return Ok(());
+        }
+        if !presentations.is_empty() {
+            // Nothing else in this table goes with a room.
+            let keys = presentations.into_iter().filter(|key| key.starts_with(PRESENTATION)).map(String::into_bytes);
+            let rows = remove_each(state, workspace::INDEX, keys, usize::MAX)?;
+            return state.erase(|_| Ok(rows)).map(drop);
         }
         let mut rows = messages::erase_first(state, room)?;
         // Fewer than one step takes: these were the last. So a small room is done in one.
@@ -140,6 +179,9 @@ impl Projection for DeletedRoomsProjection {
 }
 
 // ---- What belongs to a room ------------------------------------------------
+
+/// How the name of a presentation begins, among the documents.
+pub const PRESENTATION: &str = "session:";
 
 /// Removes not more than so many rows of this table that belong to the room.
 type Remove = fn(&ProjectionState, table: &str, room: &str, most: usize) -> Result<usize>;
@@ -160,6 +202,10 @@ const IN_A_ROOM: &[(&str, Remove)] = &[
     ("gallery_feedback", begin_with),
     ("gallery_works", begin_with),
     ("incidents", begin_with),
+    ("lore_bindings", begin_with_number),
+    ("lore_commits", begin_with_number),
+    ("lore_file_changes", begin_with_number),
+    ("lore_tokens", lore_tokens_of),
     (project_decisions::INDEX_NAME, begin_with),
     (project_handovers::INDEX_NAME, begin_with),
     (project_reviews::INDEX_NAME, begin_with),
@@ -175,6 +221,8 @@ const IN_A_ROOM: &[(&str, Remove)] = &[
     ("whiteboard_docs", boards_of),
     ("wiki_pages", begin_with),
     ("wiki_revisions", begin_with),
+    // The whole table is looked through, so once, when nothing else is left.
+    ("audit_log", settings_of),
 ];
 
 /// Gone without being asked for here: the room's own rows with the delete, reactions with
@@ -182,23 +230,19 @@ const IN_A_ROOM: &[(&str, Remove)] = &[
 const GO_ALONG: &[&str] = &["channels", "reactions", super::keep_times::TABLE];
 
 /// The tables in which nothing belongs to a room, or what does stays: files (their links
-/// are closed), documents (their owner still has them), Lore (the repository is on the Lore
-/// server), what is written down about people's deeds, and private chats, which end in
-/// another way.
+/// are closed), documents (their owner still has them; the presentations beside them go with
+/// [`erase_presentations`]), the name of a Lore project (its files are on the Lore server and
+/// the owner can give it to another room), who took which file from the chat into a project,
+/// and private chats, which end in another way.
 const NOT_IN_A_ROOM: &[&str] = &[
     TABLE,
     TO_ERASE,
-    "audit_log",
     "dm_identities",
     "dm_message_recipients",
     "dm_messages",
     "emotes",
-    "lore_bindings",
-    "lore_commits",
-    "lore_file_changes",
     "lore_promotes",
     "lore_repos",
-    "lore_tokens",
     "payment_account_links",
     "payment_intents",
     "payment_policies",
@@ -217,7 +261,7 @@ const NOT_IN_A_ROOM: &[&str] = &[
     super::service_access::INDEX,
     super::upload_assets::INDEX,
     super::upload_revocations::INDEX,
-    super::workspace::INDEX,
+    workspace::INDEX,
 ];
 
 /// Tables of which nobody has said whether something in them belongs to a room. A new one
@@ -251,6 +295,39 @@ fn part(text: &str) -> Vec<u8> {
 
 fn begin_with(state: &ProjectionState, table: &str, room: &str, most: usize) -> Result<usize> {
     state.remove_first(table, &part(room), most)
+}
+
+fn begin_with_number(state: &ProjectionState, table: &str, room: &str, most: usize) -> Result<usize> {
+    number_of(room).map_or(Ok(0), |number| state.remove_first(table, &number.to_le_bytes(), most))
+}
+
+fn lore_tokens_of(state: &ProjectionState, table: &str, room: &str, most: usize) -> Result<usize> {
+    let Some(number) = number_of(room) else { return Ok(0) };
+    let mut keys = Vec::new();
+    state.for_each(table, |key, row| if lore::decode_token_record(row).is_ok_and(|token| token.channel_id == number) { keys.push(key.to_vec()) })?;
+    remove_each(state, table, keys, most)
+}
+
+/// Older versions wrote down what somebody had put into the settings of the room, its name
+/// and description included. That it was done, and to which settings, stays.
+fn settings_of(state: &ProjectionState, table: &str, room: &str, most: usize) -> Result<usize> {
+    let stream = format!("channel_settings:{room}");
+    let mut rows = Vec::new();
+    state.for_each(table, |key, row| {
+        let Ok(mut entry) = serde_json::from_slice::<AuditEntry>(row) else { return };
+        if entry.stream_id != stream {
+            return;
+        }
+        let Some(settings) = entry.payload.as_object_mut().and_then(|payload| payload.remove("settings")) else { return };
+        let names = settings.as_object().into_iter().flatten().map(|(name, _)| name).filter(|name| *name != "channel_id");
+        entry.payload["changed"] = names.cloned().collect::<Vec<_>>().into();
+        rows.push((key.to_vec(), entry));
+    })?;
+    rows.truncate(most);
+    for (key, entry) in &rows {
+        state.insert(table, key, serde_json::to_vec(entry).expect("JSON"))?;
+    }
+    Ok(rows.len())
 }
 
 fn named_like(state: &ProjectionState, table: &str, room: &str, _most: usize) -> Result<usize> {
@@ -376,7 +453,7 @@ mod tests {
     use crate::inspect::{self, LeftBehind};
     use crate::projections::message_lookup::tests::record;
     use crate::projections::messages::{MessageRecord, MessagesProjection, MOST_AT_ONCE};
-    use crate::projections::{album_items, forum, gallery, incidents, reactions, whiteboard_docs, wiki};
+    use crate::projections::{album_items, forum, gallery, incidents, lore, reactions, whiteboard_docs, wiki};
     use crate::tests::{command, event, files_with, golden_records, open};
     use std::collections::BTreeSet;
     use std::time::{Duration, Instant};
@@ -388,10 +465,14 @@ mod tests {
     /// A row of this room in one of the tables, under the key that the tools give it.
     fn row(table: &str, room: &str) -> (Vec<u8>, Vec<u8>) {
         let (album, call) = (format!("alb_{room}"), format!("call_{room}"));
+        let number = number_of(room).unwrap();
         let key = match table {
             "album_items" => album_items::encode_key(&album, "one"),
             albums::ID_INDEX => album.into_bytes(),
             "albums" => albums::encode_key("channel", room, &album),
+            "audit_log" => return (number.to_be_bytes().to_vec(), settings_changed(room, serde_json::json!({ "settings": {
+                "channel_id": room, "description": word(room), "name": word(room),
+            }}))),
             call_signals::INDEX_NAME => call_signals::encode_key(&call, 1),
             call_participants::INDEX_NAME => call_participants::encode_key(&format!("{call}:7")),
             call_sessions::INDEX_NAME => {
@@ -415,6 +496,20 @@ mod tests {
             "gallery_feedback" => gallery::encode_feedback_key(room, "one", "two"),
             "gallery_works" => gallery::encode_key(room, "one"),
             "incidents" => incidents::encode_key(room, "one"),
+            "lore_bindings" => number.to_le_bytes().to_vec(),
+            "lore_commits" => lore::encode_key(number, "one"),
+            "lore_file_changes" => lore::encode_change_key(number, 1),
+            "lore_tokens" => {
+                let token = lore::LoreTokenRecord {
+                    token_hash: format!("token_{room}"),
+                    channel_id: number,
+                    user_id: 7,
+                    scopes: word(room),
+                    created_at_micros: 1,
+                    revoked: false,
+                };
+                return (lore::encode_token_key(&token.token_hash), lore::encode_token_record(&token));
+            }
             project_tasks::INDEX_NAME => project_tasks::encode_key(room, "one"),
             voice_restrictions::DEAFENS | voice_restrictions::MUTES => voice_restrictions::encode_key(room, 7),
             "webhooks" => {
@@ -429,6 +524,17 @@ mod tests {
         (key, word(room).into_bytes())
     }
 
+    /// Somebody changed settings of this room, as a line in the audit log.
+    fn settings_changed(room: &str, payload: serde_json::Value) -> Vec<u8> {
+        let stream_id = format!("channel_settings:{room}");
+        serde_json::to_vec(&AuditEntry { commit_seq: 1, event_type: "channel_settings_updated".into(), stream_id, payload }).unwrap()
+    }
+
+    /// Two presentations held in the room.
+    fn held_in(room: &str) -> [String; 2] {
+        ["one", "two"].map(|name| format!("{PRESENTATION}{name}-{room}"))
+    }
+
     fn fill(state: &ProjectionState, room: &str) -> Result<()> {
         for (table, _) in IN_A_ROOM {
             let (key, value) = row(table, room);
@@ -438,6 +544,10 @@ mod tests {
                 _ => state.insert(table, key, value)?,
             }
         }
+        for presentation in held_in(room) {
+            state.insert(workspace::INDEX, presentation, word(room))?;
+        }
+        state.insert(workspace::INDEX, format!("artifact:{room}"), "a document of its owner")?;
         state.insert("whiteboard_docs", format!("{REVIEW}{room}:file"), word(room))
     }
 
@@ -505,12 +615,23 @@ mod tests {
 
         // Whoever was late.
         let named = |name: &str| serde_json::json!({ "channel_id": "ch_8", "name": name }).to_string().into_bytes();
-        for late in [message("ch_8", 9_000), event("channel_created", "ch_8", named("again"))] {
+        let of_lore = |kind: &str| event(kind, "8", Vec::new());
+        for late in [message("ch_8", 9_000), event("channel_created", "ch_8", named("again")), of_lore("lore_commit"), of_lore("lore_file_change")] {
             let kind = late.event_type.clone();
             assert!(matches!(run(&engine, vec![late]).await, Err(WabiError::NotFound { .. })), "{kind}");
         }
         run(&engine, vec![event("channel_updated", "channels:ch_8", named("again"))]).await.unwrap();
         assert_eq!(channels(&state), ["ch_80"]);
+        // Its owner can still give the Lore project to another room.
+        run(&engine, vec![event("lore_repo_deleted", "8", 8i64.to_le_bytes().to_vec())]).await.unwrap();
+
+        // Whoever asks for them names them. A document is none, and the room is not done with that.
+        let document = "artifact:ch_8".to_string();
+        let asked = held_in("ch_8").into_iter().chain([document.clone()]).collect();
+        run(&engine, vec![erase_presentations("ch_8", asked)]).await.unwrap();
+        assert!(is_left(&state, "ch_8").unwrap());
+        let held = |room: &str| held_in(room).map(|key| state.get(workspace::INDEX, key.as_bytes()).unwrap().is_some());
+        assert_eq!((held("ch_8"), held("ch_80")), ([false; 2], [true; 2]));
 
         let mut steps = 0;
         while is_left(engine.projection_state(), "ch_8").unwrap() {
@@ -529,7 +650,11 @@ mod tests {
         assert_eq!(others.difference(&after).collect::<Vec<_>>(), Vec::<&String>::new());
         let of_the_other = |row: &&String| row.starts_with(TABLE) || row.contains("ch_80") || fresh.contains(*row);
         let left: Vec<_> = after.iter().filter(|row| !of_the_other(row)).collect();
-        assert_eq!(left, Vec::<&String>::new());
+        // That somebody changed its settings is still known, and not what they wrote.
+        let noted = settings_changed("ch_8", serde_json::json!({ "changed": ["description", "name"] }));
+        let noted = format!("audit_log {} = {}", 8u64.to_be_bytes().escape_ascii(), noted.escape_ascii());
+        let of_its_owner = format!("{} {document} = a document of its owner", workspace::INDEX);
+        assert_eq!(left, [&noted, &of_its_owner]);
         assert_eq!(messages::count_in(state, "ch_80").unwrap(), 3);
         // Who kept a copy of the room must still learn that this one was deleted by hand.
         let line = MessagesProjection::get_message(state, "ch_8", "msg_ch_8_2").unwrap().unwrap();

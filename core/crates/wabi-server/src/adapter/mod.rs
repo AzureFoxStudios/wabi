@@ -26,7 +26,7 @@ pub(crate) mod friends;
 pub mod album_items;
 pub mod album_order;
 pub(crate) mod game_profiles;
-mod deleted_rooms;
+pub(crate) mod deleted_rooms;
 mod group_commands;
 mod keep_times;
 mod message_writes;

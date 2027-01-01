@@ -11286,6 +11286,7 @@
     "folder_holds": "{name} contiene {count, plural, one {# canal o sala} other {# canales y salas}}. Puedes conservarlos fuera de la carpeta o borrarlos con ella, con todo lo escrito en ellos.",
     "folder_empty": "{name} se quita para todos. No se puede deshacer.",
     "stays": "Los archivos subidos en lo que elimines dejan de abrirse, salvo los que se sigan usando en otro lugar. Queda una copia de ellos en el almacenamiento del servidor. Las copias de seguridad hechas antes lo conservan todo.",
+    "stays_project": "Los archivos de su repositorio de Lore se quedan en el servidor. Para borrarlos también, elimina antes el repositorio.",
     "erased": "{count, plural, one {# mensaje borrado} other {# mensajes borrados}}",
     "still_erasing": "La sala ya no está. El servidor sigue borrando {count, plural, one {# mensaje} other {# mensajes}}."
   },

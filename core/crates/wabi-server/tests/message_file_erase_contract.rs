@@ -269,6 +269,36 @@ async fn only_a_members_open_report_holds() {
     assert!(!on_disk(&flagged, &name));
 }
 
+/// The same server, as if this report were from before its files were noted.
+async fn before_files_were_noted(server: &Server, report: &str, name: &str) -> Server {
+    let older = server.after_a_crash().await;
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(older.file("server_center.json")).unwrap()).unwrap();
+    assert_eq!(saved["reportFiles"][report], json!([name]));
+    saved.as_object_mut().unwrap().remove("reportFiles");
+    std::fs::write(older.file("server_center.json"), saved.to_string()).unwrap();
+    older.after_a_crash().await
+}
+
+/// The message of such a report can have gone with its room. Nobody knows any more which
+/// files it had.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_report_from_a_deleted_room_holds_the_file_too() {
+    let server = Server::start().await;
+    erase_rule(&server, true);
+    let (room, other) = (community_room(&server, "from").await, community_room(&server, "to").await);
+    let (name, message) = post(&server, server.anna, &room).await;
+    let forward = send_files(&server, server.ben, &other, &[&name]).await;
+    let id = report(&server, server.outsider, &other, &forward).await;
+    let server = before_files_were_noted(&server, &id, &name).await;
+    let (status, answer) = server.call("DELETE", &format!("/channels/{other}"), server.owner, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    deleted(&server, server.anna, &room, &message).await;
+    assert_eq!(opens(&server, &name).await, StatusCode::GONE);
+    assert!(stays(&server, &name).await);
+    assert_eq!(settle(&server, server.owner, &id, "dismissed").await, StatusCode::OK);
+    assert!(goes(&server, &name).await);
+}
+
 /// The report is about another message that had the same file, and that is gone too.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_report_about_a_forward_holds_the_file_too() {
@@ -278,13 +308,7 @@ async fn a_report_about_a_forward_holds_the_file_too() {
     let (name, message) = post(&server, server.anna, &room).await;
     let forward = send_files(&server, server.ben, &other, &[&name]).await;
     let id = report(&server, server.outsider, &other, &forward).await;
-    // As a report from before the files were noted.
-    let older = server.after_a_crash().await;
-    let mut saved: Value = serde_json::from_slice(&std::fs::read(older.file("server_center.json")).unwrap()).unwrap();
-    assert_eq!(saved["reportFiles"][&id], json!([name]));
-    saved.as_object_mut().unwrap().remove("reportFiles");
-    std::fs::write(older.file("server_center.json"), saved.to_string()).unwrap();
-    let older = older.after_a_crash().await;
+    let older = before_files_were_noted(&server, &id, &name).await;
     for server in [&server, &older] {
         deleted(server, server.ben, &other, &forward).await;
         deleted(server, server.anna, &room, &message).await;

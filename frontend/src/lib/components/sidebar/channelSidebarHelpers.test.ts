@@ -27,7 +27,7 @@ import {
 	channelNoun,
 	deleteConfirmCopy,
 	deletedRoomWords,
-	roomsBelow
+	holdsProject, roomsBelow
 } from './channelSidebarHelpers';
 import { IntlMessageFormat } from 'intl-messageformat';
 import en from '$lib/i18n/locales/en.json';
@@ -375,6 +375,13 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 		expect(copy.message).toContain(stays);
 		expect(copy.secondary).toBeNull();
 		expect(deleteConfirmCopy('voice room', 'Studio', 1, t).message).toContain('the 1 room inside it');
+	});
+
+	test('a room with a Lore project says that its files stay, also when the project is further down', () => {
+		const rooms = [{ id: 'v', type: 'voice' }, { id: 'notes', type: 'text', parentId: 'v' }, { id: 'files', type: 'lore', parentId: 'notes' }, { id: 'other', type: 'lore' }];
+		expect([holdsProject(rooms, 'v'), holdsProject(rooms, 'files'), holdsProject(rooms.slice(0, 2), 'v')]).toEqual([true, true, false]);
+		expect(deleteConfirmCopy('voice room', 'Studio', 2, t, true).message).toEndWith('To erase them too, delete the repository first.');
+		expect(deleteConfirmCopy('voice room', 'Studio', 2, t).message).not.toContain('Lore');
 	});
 
 	test('afterwards it says how many messages went, and when some are still going', () => {

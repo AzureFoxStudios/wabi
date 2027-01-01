@@ -736,9 +736,11 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut labels_looked_through = false;
         loop {
             interval.tick().await;
             crate::room_erase::finish_pending(&erasing).await;
+            labels_looked_through = labels_looked_through || crate::forum_extras::forget_deleted_rooms(&erasing);
         }
     });
 

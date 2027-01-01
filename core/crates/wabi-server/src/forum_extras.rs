@@ -196,6 +196,19 @@ pub fn checked_labels(labels: Vec<Label>) -> Result<Vec<Label>, AppError> {
     Ok(checked)
 }
 
+/// What is still here of rooms that were deleted, because the file could not be read at
+/// that moment. False when it still cannot be read or saved.
+pub(crate) fn forget_deleted_rooms(state: &AppState) -> bool {
+    let Ok(saved) = state.forum_extras.get() else { return false };
+    let stored = state.wdb.engine().projection_state();
+    let named: HashSet<&String> = saved.labels.keys().chain(saved.awards.iter().map(|award| &award.channel_id)).collect();
+    named.into_iter().all(|room| match wabidb::projections::deleted_rooms::get(stored, room) {
+        Ok(Some(_)) => forget_room(state, room).is_ok(),
+        Ok(None) => true,
+        Err(_) => false,
+    })
+}
+
 /// The room was deleted: its labels go, and the awards for what was written there.
 /// Whoever gave one has it back.
 pub(crate) fn forget_room(state: &AppState, channel_id: &str) -> Result<(), AppError> {
@@ -204,7 +217,7 @@ pub(crate) fn forget_room(state: &AppState, channel_id: &str) -> Result<(), AppE
         saved.awards.retain(|award| award.channel_id != channel_id);
     });
     match forgotten {
-        // Nobody can read them any more either.
+        // Nobody can read them any more either. After a repair: `forget_deleted_rooms`.
         Err(SidecarError::Unreadable(_)) => Ok(()),
         done => done.map_err(not_saved),
     }

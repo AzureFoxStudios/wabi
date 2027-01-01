@@ -8,7 +8,7 @@
 	import { accessWords, hasChannelGate, OPEN_TO_ALL, roomAccess } from '../sidebar/channelSettingsModel';
 	import { listedRoles, refreshRoleHolders } from '$lib/serverRoles';
 	import RoleAccessPicker from '../sidebar/RoleAccessPicker.svelte';
-	import { channelNoun, deleteConfirmCopy, deletedRoomWords, roomsBelow } from '../sidebar/channelSidebarHelpers';
+	import { channelNoun, deleteConfirmCopy, deletedRoomWords, holdsProject, roomsBelow } from '../sidebar/channelSidebarHelpers';
 	import type { AdminChannelEntry } from '$lib/adminChannelNavigation';
 	import ChannelSettingsModal from '../sidebar/ChannelSettingsModal.svelte';
 	import { loadServerAiSpaces, spaceWord, type ServerAiSpaces } from '$lib/aiSpaceChoice';
@@ -29,7 +29,7 @@
 	let editingAccess = $state(false);
 	let confirmDelete = $state<Channel | null>(null);
 	let deleting = $state(false);
-	const deleteCopy = $derived(confirmDelete && deleteConfirmCopy(channelNoun(confirmDelete.type), confirmDelete.name, roomsBelow($channels, confirmDelete.id), $_));
+	const deleteCopy = $derived(confirmDelete && deleteConfirmCopy(channelNoun(confirmDelete.type), confirmDelete.name, roomsBelow($channels, confirmDelete.id), $_, holdsProject($channels, confirmDelete.id)));
 
 	// New channel
 	let newName = $state('');

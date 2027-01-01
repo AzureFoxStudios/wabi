@@ -71,7 +71,7 @@ writes over a row that it cannot read. `wabidb-cli check` names all such rows.
 | `room_writes` | The same for messages and reactions. A message id that belongs to another room. A reaction on a message that is not there. |
 | `call_sessions::preflight_room_writes` | A call that moves to another room, or a call event for a session nobody began. |
 | `room_placement::preflight_command` | An owner change that does not follow the one before (`epoch`). |
-| `deleted_rooms::preflight` | A change in a room that was deleted, whatever let it in before. Only a call that was still on there may end. |
+| `deleted_rooms::preflight` | A change in a room that was deleted, or in what is noted about its Lore project, whatever let it in before. Only a call that was still on there may end. |
 | `auth_revocations`, `recovery_codes` | A sign-out that would become weaker, a recovery code that was used before. |
 | `users::preflight_command` | A name that another account has, or one that looks like it. |
 

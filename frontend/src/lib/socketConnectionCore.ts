@@ -1278,6 +1278,7 @@ export class SocketManager {
 			const removed = descendantIds(all, deletedId);
 			for (const id of payload.channelIds || []) removed.add(id);
 			removed.add(deletedId);
+			forgetMediaCopies();
 			channels.update((list) => list.filter((c) => !removed.has(c.id)));
 			for (const id of removed) { gone.add(id); _forgetHistory(id); _forgetPins(id); }
 			if (get(selectedDmChannelId) && removed.has(get(selectedDmChannelId) as string)) {

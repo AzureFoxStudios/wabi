@@ -9,11 +9,14 @@ use std::time::{Duration, Instant};
 
 use wabidb::{engine::wabi_store::WabiStore, projections::deleted_rooms};
 
-use crate::{error::Result, state::AppState};
+use crate::{adapter::deleted_rooms::HeldIn, error::Result, state::AppState};
 
 /// How long the answer to a delete waits for this. Within it a hundred thousand
-/// messages go; the app waits eight seconds for the whole answer.
+/// messages go; the app waits fifteen seconds for the whole answer.
 const ANSWER_WAITS: Duration = Duration::from_secs(3);
+
+/// Presentations of so many bytes together go in one step, or a single one that is larger.
+const PRESENTATIONS_AT_ONCE: usize = 8 * 1024 * 1024;
 
 /// Between two steps others write, for as long as the step took and no longer than this.
 const LONGEST_PAUSE: Duration = Duration::from_millis(50);
@@ -65,22 +68,70 @@ fn not_yet(error: &crate::error::AppError) {
 }
 
 async fn erase(state: &AppState, rooms: &[String], until: Option<Instant>) -> Result<()> {
+    let mut left = Vec::new();
     for room in rooms {
-        let mut left = deleted_rooms::is_left(state.wdb.engine().projection_state(), room)?;
-        if left {
-            // Before the last step: after that nothing says that it is still to be done.
-            crate::forum_extras::forget_room(state, room)?;
+        if deleted_rooms::is_left(state.wdb.engine().projection_state(), room)? {
+            left.push(room.clone());
         }
-        while left {
-            let begun = Instant::now();
-            left = state.instance_operations.run(state.wdb.erase_some_of_deleted_room(room)).await?;
-            if until.is_some_and(|until| Instant::now() >= until) {
-                return Ok(());
-            }
-            if left {
-                tokio::time::sleep(begun.elapsed().min(LONGEST_PAUSE)).await;
-            }
+    }
+    if left.is_empty() {
+        return Ok(());
+    }
+    let looking = state.wdb.presentations_held_in(&left);
+    let held = match until {
+        // The answer does not wait longer for this either. The rest comes within a minute.
+        Some(until) => match tokio::time::timeout_at(until.into(), looking).await {
+            Ok(held) => held?,
+            Err(_) => return Ok(()),
+        },
+        None => looking.await?,
+    };
+    for room in &left {
+        let held = held.iter().filter(|presentation| presentation.room == *room);
+        if let Err(error) = erase_room(state, room, in_steps(held), until).await {
+            // What stands in the way of this room is nothing of the others'.
+            tracing::warn!(%room, %error, "a deleted room could not be erased yet; it is tried again in a minute");
+        }
+        if is_over(until) {
+            break;
         }
     }
     Ok(())
+}
+
+fn is_over(until: Option<Instant>) -> bool {
+    until.is_some_and(|until| Instant::now() >= until)
+}
+
+/// The names of these presentations, so many together as one step erases.
+fn in_steps<'a>(held: impl Iterator<Item = &'a HeldIn>) -> Vec<Vec<String>> {
+    let (mut steps, mut step, mut size) = (Vec::new(), Vec::new(), 0);
+    for presentation in held {
+        if !step.is_empty() && size + presentation.size > PRESENTATIONS_AT_ONCE {
+            steps.push(std::mem::take(&mut step));
+            size = 0;
+        }
+        size += presentation.size;
+        step.push(presentation.key.clone());
+    }
+    steps.push(step);
+    steps
+}
+
+/// Everything beside the tables of the room goes before the last step: after that
+/// nothing says that it is still to be done.
+async fn erase_room(state: &AppState, room: &str, mut presentations: Vec<Vec<String>>, until: Option<Instant>) -> Result<()> {
+    crate::forum_extras::forget_room(state, room)?;
+    if let Some(project) = deleted_rooms::number_of(room) {
+        state.lore_backups.forget(project);
+    }
+    loop {
+        let begun = Instant::now();
+        let next = presentations.pop().unwrap_or_default();
+        let left = state.instance_operations.run(state.wdb.erase_some_of_deleted_room(room, next)).await?;
+        if !left || is_over(until) {
+            return Ok(());
+        }
+        tokio::time::sleep(begun.elapsed().min(LONGEST_PAUSE)).await;
+    }
 }

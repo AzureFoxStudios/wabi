@@ -12,9 +12,10 @@ use rusqlite::types::ValueRef;
 use serde_json::{json, Value};
 use wabi_server::room_erase::finish_pending;
 use wabidb::{
+    command::{CommandCommit, EventToWrite},
     domain::{ChannelKind, MemberRole},
     engine::wabi_store::WabiStore,
-    projections::deleted_rooms,
+    projections::{deleted_rooms, lore::LoreBindingRecord},
 };
 
 async fn room(server: &Server, name: &str, kind: ChannelKind) -> String {
@@ -91,6 +92,36 @@ async fn fill(server: &Server, room: &str, word: &str) {
     ok(server, "POST", &format!("{project}/handovers"), owner, json!({"operationId": operation(), "taskId": card, "done": word, "left": word})).await;
     ok(server, "POST", &format!("{project}/automations"), owner, json!({"operationId": operation(), "name": word, "trigger": {"kind": "card_ready"}, "card": {"title": word, "description": word, "priority": "medium"}})).await;
     ok(server, "POST", &format!("{project}/workroom/me"), owner, json!({"state": "working", "note": word})).await;
+
+    let (files, by) = (deleted_rooms::number_of(room).unwrap(), anna as i64);
+    store.lore_commit(files, "a1", word, word, word, by).await.unwrap();
+    store.lore_file_change(files, word, "upload", Some(word), "a1", by).await.unwrap();
+    store.lore_mint_token(&format!("token-{room}"), files, by, word, 1).await.unwrap();
+    store.lore_set_binding(&LoreBindingRecord {
+        channel_id: files, repo_channel_id: files, path: format!("/{word}"), branch: word.into(), mode: "stage".into(),
+        allowed_types: vec![word.into()], auto_stage: false, updated_by: by, updated_at_micros: 1,
+    }).await.unwrap();
+
+    let presentation = json!({"channelId": room, "slides": [{"title": word}], "questions": [{"text": word}]});
+    store.workspace_put(owner, &format!("session:{}", operation()), 0, owner, presentation).await.unwrap();
+    settings_from_an_older_version(server, room, word).await;
+}
+
+/// Older versions wrote down what somebody had put into the settings of a room.
+async fn settings_from_an_older_version(server: &Server, room: &str, word: &str) {
+    let payload = json!({"channel_id": room, "settings": {"channel_id": room, "name": word, "description": word}});
+    server.state.wdb.engine().run_command(CommandCommit {
+        caller_user_id: server.owner,
+        command_name: "update_channel_settings".into(),
+        idempotency_key: None,
+        room_owner_precondition: None,
+        essential: true,
+        events: vec![EventToWrite {
+            stream_id: format!("channel_settings:{room}"),
+            event_type: "channel_settings_updated".into(),
+            payload: serde_json::to_vec(&payload).unwrap(),
+        }],
+    }).await.unwrap();
 }
 
 /// Where this word stands in what the server keeps: the tables of the database and the
@@ -138,7 +169,7 @@ async fn a_word_from_a_deleted_room_is_nowhere_and_its_neighbour_is_whole() {
     assert_eq!(deleted_rooms::unlisted_tables(server.state.wdb.engine().projection_state()), Vec::<String>::new(), "say in deleted_rooms.rs whether something in them belongs to a room");
     let before = places_with(&server, "numbatlamp").await;
     assert_eq!(places_with(&server, "quokkaphone").await, before);
-    assert!(before.len() >= 20, "nearly every tool, and the labels: {before:?}");
+    assert!(before.len() >= 25, "nearly every tool, and the labels: {before:?}");
 
     let answer = ok(&server, "DELETE", &format!("/channels/{gone}"), server.owner, Value::Null).await;
     assert_eq!((&answer["messagesErased"], &answer["stillErasing"]), (&json!(SAID), &json!(false)), "{answer}");
@@ -152,6 +183,10 @@ async fn a_word_from_a_deleted_room_is_nowhere_and_its_neighbour_is_whole() {
     assert!(store.create_wiki_page(&gone, word, word, server.anna, "", word, 0).await.is_err());
     assert!(store.create_forum_thread(&gone, word, server.anna, Some(word), None, None).await.is_err());
     assert!(store.put_whiteboard_doc(&format!("channel:{gone}"), &json!({"text": word}).to_string()).await.is_err());
+    let files = deleted_rooms::number_of(&gone).unwrap();
+    assert!(store.lore_commit(files, "b2", word, word, word, 1).await.is_err());
+    assert!(store.lore_file_change(files, word, "upload", None, "b2", 1).await.is_err());
+    assert!(store.lore_mint_token("late", files, 1, word, 1).await.is_err());
     assert_eq!(places_with(&server, word).await, Vec::<String>::new());
     // Its number is not given again: the next room begins empty.
     assert_ne!(room(&server, "three", ChannelKind::Text).await, gone);

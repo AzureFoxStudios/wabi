@@ -88,6 +88,30 @@ async fn it_is_still_set_up_after_a_restart_says_what_went_wrong_and_goes_with_t
     assert!(!std::fs::read_to_string(w.file("lore_backups.json")).unwrap().contains(TOKEN));
 }
 
+/// Nobody can reach the settings of a deleted room's project any more. So its backup ends with
+/// the room, also when an older version deleted it, and the token is in no file.
+#[tokio::test]
+async fn it_ends_with_the_room_of_the_project() {
+    for by_an_older_version in [false, true] {
+        let w = world().await;
+        let (repo, owner) = (project(&w).await, w.person(w.owner));
+        let path = format!("/addons/lore/repos/{repo}/backup");
+        assert_eq!(w.call(Method::PUT, &path, &owner, at("https://git.invalid/copy.git")).await.0, 200);
+        let kept = || std::fs::read_to_string(w.file("lore_backups.json")).unwrap();
+        assert!(kept().contains(TOKEN));
+        let room = format!("ch_{repo:x}");
+        if by_an_older_version {
+            w.state.wdb.delete_channel(&room, w.owner).await.unwrap();
+            assert!(kept().contains(TOKEN));
+            wabi_server::api::lore_backup::make_what_is_due(&w.state).await;
+        } else {
+            let (status, answer) = w.call(Method::DELETE, &format!("/channels/{room}"), &owner, Value::Null).await;
+            assert_eq!(status, 200, "{answer}");
+        }
+        assert!(!kept().contains(TOKEN), "{by_an_older_version}");
+    }
+}
+
 /// Finding the versions and writing them out is tested in `wabi_lore::git_backup`; here the
 /// copy that a look at the other side leaves on this server is made by hand.
 #[tokio::test]

@@ -67,7 +67,7 @@
 		channelNoun,
 		communityUnreadIds,
 		deleteConfirmCopy, deletedRoomWords,
-		roomsBelow,
+		holdsProject, roomsBelow,
 		dmRowLabel,
 		formatBadge,
 		formatGlimpseTime,
@@ -155,6 +155,7 @@
 	let channelToDeleteName = '';
 	let channelToDeleteNoun: ChannelNoun = 'channel';
 	let channelToDeleteChildCount = 0;
+	let channelToDeleteHasProject = false;
 	let deletingChannel = false;
 	let deleteChannelError = '';
 	let showPinnedModal = false;
@@ -1011,13 +1012,14 @@
 		createNewFolderName = '';
 	}
 	/** The confirm names what is deleted: "Delete this voice room?", never "channel" for a room. */
-	$: deleteCopy = deleteConfirmCopy(channelToDeleteNoun, channelToDeleteName || channelToDelete, channelToDeleteChildCount, $_);
+	$: deleteCopy = deleteConfirmCopy(channelToDeleteNoun, channelToDeleteName || channelToDelete, channelToDeleteChildCount, $_, channelToDeleteHasProject);
 	function handleDeleteChannel(id: string) {
 		const channel = $channels.find((item) => item.id === id);
 		channelToDelete = id;
 		channelToDeleteName = channel?.name || id;
 		channelToDeleteNoun = channelNoun(channel?.type as string | undefined);
 		channelToDeleteChildCount = roomsBelow($channels, id);
+		channelToDeleteHasProject = holdsProject($channels, id);
 		showDeleteConfirm = true;
 	}
 	async function confirmDeleteChannel() {

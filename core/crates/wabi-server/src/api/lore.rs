@@ -291,6 +291,13 @@ async fn record_lore_commit_and_change(
     out
 }
 
+/// Whether the project's room was deleted. What changes in the project then is written down
+/// nowhere: the delete erased that list, and nobody could read it.
+fn its_room_was_deleted(state: &AppState, channel_id: i64) -> bool {
+    use wabidb::projections::deleted_rooms;
+    deleted_rooms::get(state.wdb.engine().projection_state(), &format!("ch_{channel_id:x}")).is_ok_and(|room| room.is_some())
+}
+
 /// Up to this many files each stand in the feed by name. More are one line, as a snapshot is:
 /// each line is a write of its own.
 const NAMED_IN_FEED: usize = 500;
@@ -299,6 +306,10 @@ const NAMED_IN_FEED: usize = 500;
 /// left out: the server may have been ended in the middle of this. A line that cannot be read
 /// counts as missing: nobody learns of the change from it, and a line too many does no harm.
 async fn record_set(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64, repo_name: &str, set: wabi_lore::RecordedSet) -> u64 {
+    if its_room_was_deleted(state, channel_id) {
+        if let Err(error) = lore.end_set(channel_id) { warn!(channel_id, %error, "a finished Lore change could not be struck off"); }
+        return 0;
+    }
     let mut lines: Vec<(&str, &str, Option<&str>)> = set.files.iter().map(|(path, etag)| (path.as_str(), "upload", Some(etag.as_str())))
         .chain(set.removals.iter().map(|path| (path.as_str(), "delete", None))).collect();
     if lines.len() > NAMED_IN_FEED { lines = vec![("*snapshot", "snapshot", None)]; }
@@ -352,7 +363,7 @@ pub(crate) async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::L
         let known = recorded.iter().rev()
             .find(|known| known.path == change.path)
             .is_some_and(|known| known.action == action && known.etag == change.sha256 && (revision.is_empty() || known.revision == revision));
-        if known {
+        if known || its_room_was_deleted(state, channel_id) {
             lore.end_change(channel_id, &change.id).await;
             continue;
         }
@@ -1133,6 +1144,8 @@ async fn get_repo(
 /// - `delete` (default): remove the working tree AND every byte — permanent.
 /// - `detach`: unlink the channel binding only; files/history stay on disk
 ///   under the lore data dir so the space can be re-linked later.
+///
+/// The project of a room that was deleted is the owner's and the admins' to delete.
 #[derive(Deserialize)]
 struct DeleteRepoQuery {
     mode: Option<String>,
@@ -1150,7 +1163,14 @@ async fn delete_repo(
     let operation_state = state.clone();
     admission
         .run(&operation_state, move |mut rights| async move {
-            ensure_channel_contributor(&state, channel_id, &auth).await?;
+            let without_room = state.wdb.get_channel(&format!("ch_{channel_id:x}")).await?.is_none();
+            if without_room && (state.is_owner(auth.user_id).await || state.is_admin(auth.user_id).await) {
+                // The room was deleted and its project left behind. Nobody is a member there any
+                // more, so whoever may link it again may also clear it away.
+                crate::auth_extractor::ensure_active_principal(&state, auth.user_id).await?;
+            } else {
+                ensure_channel_contributor(&state, channel_id, &auth).await?;
+            }
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
                 return Err(AppError::Forbidden(
                     "Deleting a Lore repo requires the lore.admin capability".into(),
@@ -1163,6 +1183,9 @@ async fn delete_repo(
                 Some(record) => Some(record.created_by),
                 None => lore.get_repo(channel_id).await.map(|repo| repo.created_by),
             };
+            if without_room && created_by.is_none() {
+                return Err(AppError::NotFound("No Lore repo for this channel".into()));
+            }
             if let Some(created_by) = created_by {
                 if lore_rank_refuses(&state, auth.user_id, created_by).await {
                     return Err(AppError::Forbidden(

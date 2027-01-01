@@ -395,8 +395,8 @@ async fn used_in_database(state: &AppState, names: &[String], except: Except<'_>
 }
 
 /// Mark the files a stored row uses. The row contains at least one name, or is
-/// a workspace document. What lies in one of `gone_rooms` is no use; a document
-/// has an owner who still opens it, so it counts.
+/// a workspace document. What lies in one of `gone_rooms` is no use, nor a
+/// presentation held there; a document has an owner who still opens it, so it counts.
 fn row_uses(
     projections: &wabidb::store::ProjectionState,
     names: &Names,
@@ -406,7 +406,7 @@ fn row_uses(
     key: &[u8],
     value: &[u8],
 ) -> wabidb::error::Result<()> {
-    use wabidb::projections::{upload_assets, upload_revocations, workspace};
+    use wabidb::projections::{deleted_rooms, upload_assets, upload_revocations, workspace};
     let there = |room: &String| !gone_rooms.contains(room);
     // An album belongs to a room or to a private chat; both are named the same way.
     let album_there = |album: &albums::AlbumRecord| !album.is_deleted && there(&album.scope_id);
@@ -464,6 +464,10 @@ fn row_uses(
             let record = serde_json::from_slice::<Value>(value).map_err(|error| {
                 wabidb::error::WabiError::Corrupt { location: index.into(), detail: error.to_string() }
             })?;
+            let held_in = record["value"]["channelId"].as_str().filter(|_| key.starts_with(deleted_rooms::PRESENTATION.as_bytes()));
+            if gone_rooms.iter().any(|room| held_in == Some(room)) {
+                return Ok(());
+            }
             json_names(&record, names, used);
             if key.starts_with(b"artifact:") && used.contains(&false) {
                 let text = crate::api::workspace_crdt::shown_text(&record["value"]).map_err(|detail| {
@@ -1139,10 +1143,13 @@ async fn report_needs(state: &AppState, report: &crate::api::server_center::Held
     }
     let files = match &report.files {
         Some(files) => files.clone(),
-        // From before the files were noted with a report. A deleted message no
-        // longer says which files it had, so nothing goes until the report is closed.
+        // From before the files were noted with a report. A deleted message no longer says
+        // which files it had, and one that went with its room is not there at all. So
+        // nothing goes until the report is closed.
         None => match (state.wdb.get_message_typed(&report.message_id).await, names_in_message(state, &report.channel_id, &report.message_id).await) {
-            (Ok(message), Ok(files)) if !message.as_ref().is_some_and(|message| message.is_deleted) => files,
+            (Ok(Some(message)), Ok(files)) if !message.is_deleted => files,
+            // A message of a room that stores none.
+            (Ok(None), Ok(files)) if !files.is_empty() => files,
             _ => return vec![true; names.len()],
         },
     };
