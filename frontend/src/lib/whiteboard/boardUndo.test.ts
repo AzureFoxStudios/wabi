@@ -31,7 +31,7 @@ const everywhere = async (all: BoardPeople, check: (board: Any) => void) => {
 /** Everything a board shows, without when. */
 const shown = ({ elements, layers, canvasBgColor }: Any) => {
 	const plain = (list: Any[]) => JSON.parse(JSON.stringify(list.map(({ updatedAt: _, createdAt: __, ...one }) => one))).sort((a: Any, b: Any) => a.id < b.id ? -1 : 1);
-	return { elements: plain(elements), layers: plain(layers), canvasBgColor };
+	return { elements: plain(elements), layers: plain(layers), canvasBgColor: canvasBgColor ?? '#e6e6e6' };
 };
 
 describe('a step back', () => {

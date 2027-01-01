@@ -254,6 +254,12 @@ function unsavedLayers(s: BoardState, heard: Iterable<string>): Set<string> {
 	return new Set(s.layers.filter(({ id }) => keys.has(`layers:${id}`)).map(({ id }) => id));
 }
 
+/** What is known of others' layers that nobody has saved and on which this person drew. It is not forgotten when the board comes anew. */
+function underOwn(s: BoardState): BoardState['heard'] {
+	const used = new Set(s.elements.filter(({ id }) => s.own.has(`elements:${id}`)).map(({ layerId }) => `layers:${layerId}`));
+	return new Map([...s.heard].filter(([key]) => used.has(key)));
+}
+
 /** Whether everybody would see the same on both. */
 const sameBoards = (one: WhiteboardDocument, other: WhiteboardDocument): boolean => !differences(sharedIn(one), sharedIn(other)).length;
 
@@ -266,8 +272,9 @@ const sameBoards = (one: WhiteboardDocument, other: WhiteboardDocument): boolean
 function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false, unsavedOfOthers?: BoardState['heard']): number {
 	let both = 0;
 	getStore(boardId).update((s) => {
-		const sameBoard = s.boardId === (doc.boardId || s.boardId), heard = [...unsavedOfOthers?.keys() ?? []];
-		const saved = sharedIn(doc, sameBoard ? unsavedLayers(s, heard) : undefined), theirLayers = saved.layers, theirs = withHeard(saved, heard, s.own, s);
+		const sameBoard = s.boardId === (doc.boardId || s.boardId), known = new Set((doc.layers ?? []).map(({ id }) => `layers:${id}`));
+		const heard = unsavedOfOthers ?? new Map(sameBoard ? [...underOwn(s)].filter(([key]) => !known.has(key)) : []);
+		const saved = sharedIn(doc, sameBoard ? unsavedLayers(s, heard.keys()) : undefined), theirLayers = saved.layers, theirs = withHeard(saved, heard.keys(), s.own, s);
 		const unsaved = sameBoard && s.own.size > 0;
 		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
 		both = merged.both;
@@ -303,7 +310,7 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			ownAt: s.ownAt + 1,
 			saved: theirLayers,
 			server: doc,
-			heard: unsavedOfOthers ?? new Map(),
+			heard,
 			isDirty: own.size > 0
 		};
 	});
