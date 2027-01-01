@@ -364,6 +364,11 @@
 		.layer-name-input {
 			height: 44px;
 		}
+		/* The letters are larger there. */
+		.inspector-row .opacity-number {
+			flex-basis: 64px;
+			width: 64px;
+		}
 		.layer-row {
 			grid-template-columns: auto minmax(0, 1fr) 44px 44px;
 			gap: 4px;
