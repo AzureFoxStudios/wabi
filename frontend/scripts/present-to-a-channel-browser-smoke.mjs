@@ -132,6 +132,26 @@ try {
 	await b.unroute(answers);
 	await heading(b, 'Beds');
 	await b.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor({ state: 'detached' });
+	// The same, while the page is just asking how things stand. What was asked before the click says nothing about it.
+	{
+		let asking, go; const asked = new Promise((done) => { asking = done; }), held = new Promise((done) => { go = done; });
+		let reads = 0;
+		await b.route(answers, async (route) => {
+			if (route.request().method() === 'POST') { await route.fetch(); await route.abort(); return; }
+			if (reads++) { await held; await route.continue().catch(() => {}); return; }
+			const before = await route.fetch(); asking();
+			await b.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor();
+			await route.fulfill({ response: before });
+		});
+		await asked; await press(b, 'Previous slide'); await heading(o, 'Garden plan');
+		await b.waitForTimeout(800);
+		assert(await b.getByText(words.en.audience_ws.no_answer, { exact: true }).isVisible(), 'the old answer takes nothing away');
+		go(); await b.unroute(answers);
+		await heading(b, 'Garden plan'); await b.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor({ state: 'detached' });
+		await press(b, 'Next slide'); await heading(o, 'Beds');
+	}
+	await heading(b, 'Beds');
+	await b.getByText(words.en.audience_ws.no_answer, { exact: true }).waitFor({ state: 'detached' });
 	assert.equal(await b.getByText(words.en.audience_ws.command_failed, { exact: true }).count(), 0);
 	await press(b, 'Next slide'); await heading(o, 'Water');
 	console.log('- a click whose answer got lost');
@@ -153,6 +173,15 @@ try {
 	console.log('- whoever started it takes it back, and the others go on watching');
 	await press(o, 'End presentation');
 	await back.getByText(words.en.audience_ws.over_title, { exact: true }).waitFor({ timeout: 30_000 });
+
+	// ---- The start arrives, its answer doesn't, and the page is loaded anew ----
+	let lost = '';
+	await o.route(/\/api\/workspace\/presentations$/, async (route) => { lost = (await (await route.fetch()).json()).id; await route.abort(); }, { times: 1 });
+	await start('garden').then(() => assert.fail('the answer was lost'), () => {});
+	assert(lost); await o.reload(); await o.locator('.main-content').first().waitFor({ timeout: 90_000 });
+	assert.equal(await start('garden'), lost, 'the same presentation, not a second one');
+	await press(o, 'End presentation');
+	console.log('- a start whose answer got lost is found again after loading the page anew');
 
 	// ---- Where only staff may write ----
 	const news = await start('news');

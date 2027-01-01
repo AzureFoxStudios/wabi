@@ -90,8 +90,8 @@
 		error = !(e instanceof WorkspaceError) ? cause : e.status === 401 ? $_('office.trouble.signin.title') : reading && (e.status === 403 || e.status === 404) ? $_('audience_ws.no_access') : cause;
 	}
 	/** Whether a click still waits to be told what became of it. That says more than that the server can't be reached. */
-	let unsure = false;
-	function noAnswer(e: unknown) { error = ''; fail(e, $_('audience_ws.no_answer'), true); unsure = true; }
+	let unsure = false, doubts = 0;
+	function noAnswer(e: unknown) { error = ''; fail(e, $_('audience_ws.no_answer'), true); unsure = true; doubts++; }
 	function apply(next: State) {
 		if (next.id !== sessionId) throw new Error('Server returned a different presentation.');
 		if (presentationState && next.sequence < presentationState.sequence) return;
@@ -118,12 +118,14 @@
 		const owner = scope, id = sessionId, own = epoch;
 		if (!owner || !id || loading || disposed) return;
 		loading = true;
+		const before = doubts;
 		try {
 			const suffix = presentationState ? `?edition=${encodeURIComponent(presentationState.edition)}` : '';
 			const next = await request<State>(owner, `/presentations/${id}${suffix}`, undefined, undefined, abort.signal);
 			if (!current(own, owner, id)) return;
 			apply(next);
-			if (unreached) error = '';
+			// What was asked before the click can't say what became of it. The next answer does.
+			if (unreached && before === doubts) error = '';
 		} catch (e) { if (current(own, owner, id)) fail(e, $_('audience_ws.unreachable'), true); }
 		finally {
 			if (current(own, owner, id)) {
