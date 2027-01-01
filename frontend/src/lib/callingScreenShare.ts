@@ -25,8 +25,7 @@ import { getScreenShareQualityProfile } from './mediaRuntime';
 import { prefetchTurnCredentials } from './turnConfig';
 // Keep transport selection before the display picker, within user activation.
 import { wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource } from './callingWabidb';
-import { hasWebCodecs } from './wabidbVideoLane';
-import { hasPeerConnection, isWebKitGtk } from './mediaCapabilities';
+import { hasPeerConnection, hasWebCodecs, isWebKitGtk } from './mediaCapabilities';
 import { groupMembership } from './groupAccess';
 import { getServerUrl } from './serverUrl';
 import { showToast } from './toast';
