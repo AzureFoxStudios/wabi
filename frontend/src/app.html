@@ -66,6 +66,19 @@
 			})();
 		</script>
 		<script>
+			// A first visit starts in the first language of this device that Wabi has (lib/i18n/packs.ts; a test
+			// compares the list). It stands here because the next script, the start screen and the app all read
+			// it. Whoever chose a language, or was here before, keeps theirs.
+			(() => {
+				try {
+					if (localStorage.getItem('wabi_locale')) return;
+					const has = ['en', 'es', 'th'];
+					const wanted = (navigator.languages || [navigator.language]).map((tag) => tag.toLowerCase().split('-')[0]).find((code) => has.includes(code));
+					if (wanted) localStorage.setItem('wabi_locale', wanted);
+				} catch (_) { /* no storage: English */ }
+			})();
+		</script>
+		<script>
 			// The address of this server's community, like "/test". The server stamps it in (WABI_COMMUNITY_PATH);
 			// null means "/". With one, "/" is the opening page, which belongs to no server in particular.
 			window.__WABI_PLACE__ = /*__WABI_PLACE__*/null;

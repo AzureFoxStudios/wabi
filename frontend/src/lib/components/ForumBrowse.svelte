@@ -9,6 +9,7 @@
 	import EmptyState from './ui/EmptyState.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 
 	export let labels: CountedLabel[];
 	/** The ones staff set, as they are saved. */
@@ -17,6 +18,7 @@
 	export let canEdit = false;
 	export let onLabel: (name: string) => void;
 	export let onOpen: (thread: ForumPost) => void;
+	export let threadThing: (thread: ForumPost) => Thing;
 	/** Saves the list and gives threads a changed name. Null when it worked, else what went wrong. */
 	export let onSave: (labels: ForumLabel[], renamed: { from: string; to: string }[]) => Promise<{ title: string; text: string; error: string } | null>;
 
@@ -120,7 +122,7 @@
 						{#if tile.threads.length > 0}
 							<ul class="forum-tile-threads">
 								{#each tile.threads as thread (thread.post_id)}
-									<li><button type="button" on:click={() => onOpen(thread)}>
+									<li use:thing={threadThing(thread)}><button type="button" data-thing-link on:click={() => onOpen(thread)}>
 										<span class="forum-tile-thread">{thread.title}</span>
 										{#if thread.reply_count !== undefined}<span class="forum-label-count"><Icon name="reply" size={12} />{$_('forum.replies', { values: { count: thread.reply_count } })}</span>{/if}
 									</button></li>
@@ -134,7 +136,7 @@
 						<h3 class="forum-tile-head"><span class="forum-tile-open">{$_('forum_labels.without')}</span><span class="forum-label-count">{$_('forum_labels.threads', { values: { count: unlabelled.length } })}</span></h3>
 						<ul class="forum-tile-threads">
 							{#each unlabelled.slice(0, NEWEST) as thread (thread.post_id)}
-								<li><button type="button" on:click={() => onOpen(thread)}><span class="forum-tile-thread">{thread.title}</span></button></li>
+								<li use:thing={threadThing(thread)}><button type="button" data-thing-link on:click={() => onOpen(thread)}><span class="forum-tile-thread">{thread.title}</span></button></li>
 							{/each}
 						</ul>
 					</li>

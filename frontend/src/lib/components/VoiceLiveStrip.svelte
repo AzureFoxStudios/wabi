@@ -17,6 +17,8 @@
 	import { _ } from '$lib/i18n';
 	import { isInCall, callMode, openChannelCallPanel } from '$lib/calling';
 	import { voiceChannelMembers } from '$lib/presenceStore';
+	import { callThing } from '$lib/context-menu/callThing';
+	import { thing } from '$lib/context-menu/thing';
 	import { bindMediaStream } from '$lib/mediaStreamBinding';
 
 	interface StripTile {
@@ -95,6 +97,7 @@
 				type="button"
 				class="voice-live-tile"
 				class:screen={tile.isScreen}
+				use:thing={callThing({ title: tile.label, userId: tile.key.startsWith('own:') ? 'local' : tile.key.slice(0, tile.key.lastIndexOf(':')), open: openCallView })}
 				on:click={openCallView}
 				aria-label={[`${$_('calls.strip_open')}: ${tile.label}`, why].filter(Boolean).join(', ')}
 				title={$_('calls.strip_open')}

@@ -2,7 +2,7 @@ import { expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 mock.module('$lib/notes/scope', () => ({ notebookOwner:writable({owner:null}),captureNotebookOwner:async()=>({scopeId:'account',isCurrent:()=>true}) }));
 mock.module('$lib/serverUrl', () => ({getServerUrl:()=> 'https://community.test',activeServerUrl:writable('https://community.test')}));
-mock.module('$lib/authSession', () => ({getAuthToken:()=> 'token',onAuthSessionCleared:()=>()=>{}}));
+mock.module('$lib/authSession', () => ({getAuthToken:()=> 'token',onSignedOutHere:()=>()=>{}}));
 let renewals=0;
 mock.module('$lib/api/authRefresh', () => ({tryRefresh:async()=>{renewals++;return true;}}));
 const { request, openWorkspace, targets, workspaceToolFromTab, ensureWorkspaceTab, enterWorkspaceTab, workspaceTabId, OFFICE_TOOL_VIEW, OFFICE_TAB_LABEL } = await import('./bridge');

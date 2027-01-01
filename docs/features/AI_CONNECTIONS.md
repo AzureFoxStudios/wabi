@@ -318,8 +318,9 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   shows it with the levels the model has, and `!status` shows it with the link. A new thread is announced there with its link.
 - In the same private chat, `!chats` lists every chat in T3 Code on that computer that is not put away, those that wait for you
   first (`!chats beans` searches the names). `!open 3` shows number 3: what it was told last, its newest words and what it asks.
-  This covers all projects and all AIs, not only the approved ones, because you ask for it yourself. What is
-  shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats: while one is
+  This covers all AIs and the projects you chose to show in Wabi (`wabi-t3.mjs show`, see **Your computer** below), not only
+  those approved for orders. A project you left out is out of reach here too. Your own chat with the computer stays, whatever its
+  project; when you chose none, `!chats` lists nothing. What is shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats: while one is
   open, nothing you write is sent anywhere, and `!back` returns to your own chat with the computer.
 - If T3 Code on that computer is linked to another machine of yours, `!chats` lists the chats there too and names the machine.
   One that does not answer is named as missing.
@@ -330,6 +331,19 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 - Work that takes longer than ten minutes gets one line, "Still working on it". When nothing has happened for a while, the program
   asks Wabi every five seconds instead of every three.
 - Several questions of the AI in your own chat are asked one after another, and the answers go to T3 Code together.
+- **Your computer** in the DMs shows the same chats as a list, who needs you on top, and reads one beside it. Reading only:
+  you write in T3 Code. This is what holds there:
+  - The program asks once, at setup, which projects may show (all, some, none). `wabi-t3.mjs show` changes it. Until it was
+    asked, none is shown. A new choice holds from the next call on, also while the program runs: Wabi first drops the old list. A chat that is not on the list cannot be read through Wabi, whoever asks.
+  - Names go to the server only while you have the list open, the text of a chat only while you have that chat open.
+    Both are kept in memory and never written down. A text is dropped when you close its chat, or 75 seconds after
+    the page stopped asking; the names when the server restarts, you hide them on the computer or the server owner pauses your AIs.
+    The list holds 250 chats at most and says how many more there are. Of one chat 600 messages or 400 KB are held.
+    Whoever runs the server could read along while it is open, and the page says so.
+  - Only you get them. No AI does, not yours either: `list_coding_sessions` is another list, and no order can name one of these chats.
+  - What an AI is still writing is not passed on. A message comes when it is finished.
+  - Words from a chat are shown as plain text: no pictures, no links of theirs.
+  - The list sends only what changed, about every eight seconds while somebody looks.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
@@ -389,6 +403,7 @@ header `x-wabi-notice` of every answer under `/api`.
 | `<data_dir>/ai_connections.json` holds hashes of sign-in tokens, never a token. Sign-ins survive a restart. | `ai_connections.rs` |
 | "Reading" and "nothing to add" go to the devices that have the room open and are kept in memory, to say each once. | `ai_seen.rs`, `api/ai_seen.rs`, `aiSeen.ts` |
 | Orders to a member's computer and its reports are kept per member, in memory. | `ai_dispatch.rs`, `api/ai_dispatch.rs` |
+| The chats of a member's computer, for that member only, in memory. | `computer_chats.rs`, `api/my_computer.rs`, `frontend/static/computer/chats.mjs` |
 | Access tokens last an hour. Refresh tokens last 60 days and work once. | `ai_connections.rs` |
 | A used refresh token that comes back ends that one sign-in, because two parties hold its tokens. The member presses Allow again. The latest used one is only refused for 60 seconds, for an app whose answer got lost; the member's next sign-in within a day then ends the old one. (In `main` since 24 December 2026.) | `refuse_used` in `ai_connections.rs` |
 

@@ -2,7 +2,6 @@ import { wikiPageLink } from './wikiHelpers';
 import type { ObjectRefRecord, ObjectRefKind } from './objectRefRegistry';
 import { slugify } from './objectRefRegistry';
 import { getServerUrl } from './serverUrl';
-import { brandConfig } from './branding';
 
 const KIND_NS: Record<ObjectRefKind, string> = {
 	forum_post: 'f',
@@ -42,7 +41,7 @@ export function buildSharePayload(record: ObjectRefRecord, note = ''): { text: s
 	};
 }
 
-export function buildShareLink(record: ObjectRefRecord, baseUrl = getServerUrl() || `https://${brandConfig.domain}`): string {
+export function buildShareLink(record: ObjectRefRecord, baseUrl = getServerUrl()): string {
 	if (record.kind === 'wiki_page' && record.channelId) return wikiPageLink(baseUrl, record.channelId, record.id);
 	const ref = `${record.kind}:${record.id}`;
 	return `${baseUrl}/c/${record.channelId || ''}?ref=${encodeURIComponent(ref)}`;

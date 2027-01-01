@@ -11,21 +11,21 @@ export async function nativeCanvasAcceptance(page, audience, accounts, artifacts
     await page.getByLabel('Slide title', { exact: true }).fill('Canvas regression');
     await page.getByLabel('Slide text', { exact: true }).fill('Public copied text');
     // The canvas presets live in the inspector's Slide tab, always in view.
-    await page.getByLabel('Native slide preset', { exact: true }).selectOption('comparison');
-    await page.getByRole('button', { name: 'Apply native layout', exact: true }).click();
+    await page.getByLabel('Layout to start from', { exact: true }).selectOption('comparison');
+    await page.getByRole('button', { name: 'Use this layout', exact: true }).click();
     await page.locator('.designer-stage .scene').waitFor();
     const records = await page.evaluate(() => window.workspaceTest.records('present'));
     const record = records.find(item => !before.some(old => old.id === item.id));
     assert(record, 'A distinct local native deck must have been created'); checks++;
 
     await page.getByRole('button', { name: 'Add text', exact: true }).click();
-    await page.getByLabel('Object text or data', { exact: true }).fill('NATIVE_CANVAS_PERSISTED_TEXT');
+    await page.getByLabel('Text or data', { exact: true }).fill('NATIVE_CANVAS_PERSISTED_TEXT');
     await page.locator('.object-handle.chosen').press('ArrowRight');
     // The slide's theme is a Slide property: back to the Slide tab, then add the chart.
     await page.getByRole('radio', { name: 'Slide', exact: true }).click();
-    await page.getByLabel('Slide theme', { exact: true }).selectOption('night');
+    await page.getByLabel('Slide colors', { exact: true }).selectOption('night');
     await page.getByRole('button', { name: 'Add chart', exact: true }).click();
-    await page.getByLabel('Object text or data', { exact: true }).fill('Public first\t12\nPublic second\t-4');
+    await page.getByLabel('Text or data', { exact: true }).fill('Public first\t12\nPublic second\t-4');
     await page.getByLabel('Private speaker notes', { exact: true }).fill('PRIVATE_NATIVE_NOTES');
     await waitForState(page, async id => {
         const record = await window.workspaceTest.record(id);
@@ -49,7 +49,7 @@ export async function nativeCanvasAcceptance(page, audience, accounts, artifacts
     await page.screenshot({ path: path.join(artifacts, `${engineName}-native-canvas.png`) });
     const downloading = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Present options', exact: true }).click();
-    await page.getByRole('menuitem', { name: /^PPTX subset/ }).click();
+    await page.getByRole('menuitem', { name: /^PowerPoint/ }).click();
     const download = await downloading;
     const output = path.join(artifacts, `${engineName}-native-canvas.pptx`);
     await download.saveAs(output);
@@ -79,8 +79,8 @@ export async function nativeCanvasAcceptance(page, audience, accounts, artifacts
     await page.getByRole('dialog', { name: /^Share / }).waitFor({ state: 'hidden' });
     const starting = page.waitForResponse(response => response.url().endsWith('/api/workspace/presentations') && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Ways to present', exact: true }).click();
-    await page.getByRole('menuitem', { name: /^Present to channel…/ }).click();
-    await page.getByRole('button', { name: 'Start approved presentation', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Present to a channel…/ }).click();
+    await page.getByRole('button', { name: 'Start presentation', exact: true }).click();
     const response = await starting, room = await response.json();
     assert.equal(response.status(), 200, JSON.stringify(room));
     assert.equal(room.slides.length, 1); assert.equal(room.slides[0].layout, 'canvas');

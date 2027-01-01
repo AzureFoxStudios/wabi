@@ -21,7 +21,8 @@ const MAX_ARRANGED_BYTES: usize = 1024 * 1024;
 /// What became of an order somebody asked for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Arranged {
-    Saved,
+    /// So many bytes were written for it.
+    Saved(usize),
     /// It does not name exactly what the album holds.
     NotTheAlbum,
     /// The texts of the items are too long to store them all again at once.
@@ -114,9 +115,10 @@ impl WdbAdapter {
             .map(|(number, (at, _))| encode_record(&AlbumItemRecord { sort_order: number, ..items[*at].clone() }))
             .collect();
         if changed.is_empty() {
-            return Ok(Arranged::Saved);
+            return Ok(Arranged::Saved(0));
         }
-        if changed.iter().map(Vec::len).sum::<usize>() > MAX_ARRANGED_BYTES {
+        let bytes = changed.iter().map(Vec::len).sum();
+        if bytes > MAX_ARRANGED_BYTES {
             return Ok(Arranged::TooMuchText);
         }
         // One guard for all the files named: a second one could wait for a
@@ -134,7 +136,7 @@ impl WdbAdapter {
             })
             .collect();
         self.commit_events(user_id, "arrange_album", events, Some(&room_id)).await?;
-        Ok(Arranged::Saved)
+        Ok(Arranged::Saved(bytes))
     }
 }
 

@@ -165,7 +165,6 @@ export async function startDetachedSession(server: string, panelId: string): Pro
 	}, hello);
 	// Signed out in another window: a notice of the same sign-in clears it here too (notes/scope.ts).
 	onAuthSessionCleared((cleared) => { if (normalizeServerUrl(cleared) === base) endSession(base); });
-	window.addEventListener('storage', elsewhere);
 	const remembered = Boolean(getRememberedWebAuthPair(base));
 	if (!link) {
 		if (!elsewhere() && !remembered) stopFor('unreachable');

@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use crate::auth_extractor::AuthUser;
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::writing_limits::{self, Words};
 use wabidb::engine::wabi_store::WabiStore;
 
 pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
@@ -75,6 +76,8 @@ async fn create_incident(
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Incidents").await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+            let words = Words { names: vec![&payload.title, &payload.severity], body: &payload.description };
+            writing_limits::admit_entry(&state, auth.user_id, words, "", None).await?;
             let incident_id = state
                 .wdb
                 .create_incident(
@@ -152,18 +155,21 @@ async fn update_incident(
                 .await?;
             }
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
+            let title = payload.title.as_deref().unwrap_or(&existing.title);
+            let description = payload.description.as_deref().unwrap_or(&existing.description);
+            let severity = payload.severity.as_deref().unwrap_or(&existing.severity);
+            let status = payload.status.as_deref().unwrap_or(&existing.status);
+            let before = Words { names: vec![&existing.title, &existing.severity, &existing.status], body: &existing.description };
+            writing_limits::admit_entry(&state, auth.user_id, Words { names: vec![title, severity, status], body: description }, "", Some(before)).await?;
             state
                 .wdb
                 .update_incident(
                     &channel_id,
                     &incident_id,
-                    payload.title.as_deref().unwrap_or(&existing.title),
-                    payload
-                        .description
-                        .as_deref()
-                        .unwrap_or(&existing.description),
-                    payload.severity.as_deref().unwrap_or(&existing.severity),
-                    payload.status.as_deref().unwrap_or(&existing.status),
+                    title,
+                    description,
+                    severity,
+                    status,
                     payload.assigned_user_id.or(existing.assigned_user_id),
                     auth.user_id as u64,
                 )

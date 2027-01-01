@@ -2,6 +2,7 @@ import { ComposerDraftMemory } from './composerDrafts';
 import { composerDraftRealm } from './composerDraftState';
 import { onAuthSessionCleared } from './authSession';
 import { groupMembership } from './groupAccess';
+import { getServerUrl } from './serverUrl';
 
 export type WikiDraft = {
 	selectedPageId: string | null;
@@ -21,6 +22,7 @@ export type WikiDraft = {
 };
 /** Session-only editor state, separately owned by each workspace surface. */
 export const wikiDrafts = new ComposerDraftMemory<WikiDraft>(composerDraftRealm);
-onAuthSessionCleared(() => wikiDrafts.clear());
+// Signing out of another server, in another window, leaves these alone.
+onAuthSessionCleared((server) => { if (server === getServerUrl()) wikiDrafts.clear(); });
 groupMembership.onContextChanged(() => { /* leave entries intact for remount */ });
 groupMembership.onRevoked(({ channelId }) => wikiDrafts.remove(channelId));

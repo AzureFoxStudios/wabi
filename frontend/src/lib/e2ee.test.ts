@@ -33,7 +33,7 @@ let registeredDeviceId = '';
 };
 
 mock.module('$app/environment', () => ({ browser: true }));
-mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
+mock.module('$lib/authSession', () => ({ keyOfAccount: () => null, onAuthSessionCleared: () => () => {}, getAuthToken: () => token }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 

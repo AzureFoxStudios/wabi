@@ -52,6 +52,7 @@ pub(crate) mod voice_self_state;
 pub(crate) mod media_node_catalog;
 pub mod member_ai;
 pub mod member_ai_computer;
+mod my_computer;
 pub mod member_ai_connect;
 pub mod member_ai_log;
 pub mod member_ai_rooms;
@@ -101,6 +102,7 @@ pub mod network_health;
 
 pub mod service_access;
 
+pub(crate) mod whiteboard_change;
 pub mod whiteboard_policy;
 pub mod workspace;
 pub(crate) mod workspace_crdt;

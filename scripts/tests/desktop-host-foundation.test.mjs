@@ -93,7 +93,7 @@ test('desktop entrypoint delegates to the declared library', async () => {
 });
 test('shared initialization retains desktop plugins and private access commands', async () => {
   const lib = await readFile(join(root, 'src-tauri/src/lib.rs'), 'utf8');
-  for (const command of ['tailcat_register_key', 'tailcat_connect', 'tailcat_disconnect', 'tailcat_status', 'save_call_recording', 'lore_local_choose', 'open_model_viewer', 'open_external_url']) {
+  for (const command of ['tailcat_register_key', 'tailcat_connect', 'tailcat_disconnect', 'tailcat_status', 'call_recording_start', 'call_recording_append', 'call_recording_end', 'lore_local_choose', 'open_model_viewer', 'open_external_url']) {
     assert.ok(lib.includes(`::${command}`), `missing registration: ${command}`);
   }
   for (const plugin of ['notification', 'fs', 'dialog']) {

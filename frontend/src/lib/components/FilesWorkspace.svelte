@@ -55,6 +55,11 @@
 	import Select, { type SelectOption } from './ui/Select.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
 	import LoreFileViewer from './lore/LoreFileViewer.svelte';
+	import { thing } from '$lib/context-menu/thing';
+	import { openedThing, type Thing } from '$lib/context-menu/openThing';
+	import { loreFileLink, openHere } from '$lib/context-menu/thingLinks';
+	import { shareFile } from '$lib/context-menu/thingActs';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 
 	// One mounted workspace owns one session: no shared module state, so two
 	// mounted instances (or two servers/accounts) never exchange results.
@@ -391,6 +396,29 @@
 		void session.download(selectedChannelId, path);
 	}
 
+	const fileLink = (path: string, channelId = selectedChannelId) =>
+		(channelId !== null && loreFileLink(spaces[channelId]?.channelKey ?? '', path)) || undefined;
+
+	const fileThing = (path: string, open: () => void, channelId = selectedChannelId): Thing => ({
+		kind: 'file',
+		title: splitPath(path).name,
+		actions: () => channelId === null ? {} : {
+			open,
+			href: fileLink(path, channelId),
+			share: shareFile(splitPath(path).name, () => session.read(channelId, path)),
+			download: () => session.download(channelId, path)
+		}
+	});
+
+	const folderThing = (path: string, name: string): Thing => ({
+		kind: 'folder',
+		title: name,
+		actions: () => ({
+			open: () => openFolder(path),
+			own: canUpload ? [{ id: 'upload', label: $_('files_ws.upload_here'), icon: 'upload', onSelect: () => { openFolder(path); fileInput?.click(); } }] : []
+		})
+	});
+
 	/** Batched uploads keep the existing server contract (incl. post-batch reload). */
 	function handleUploadFiles(fileList: File[]) {
 		const channelId = selectedChannelId;
@@ -442,22 +470,25 @@
 	const jobWord = (status: UploadStatus) => $_(`files_ws.job_${status}`);
 </script>
 
-{#snippet pathRow(item: { path: string; size: number }, sub: string, pick: () => void)}
+{#snippet pathRow(item: { path: string; size: number }, sub: string, pick: () => void, channelId: number | null)}
 	{@const parts = splitPath(item.path)}
-	<li>
-		<button
-			type="button"
+	{@const itself = fileThing(item.path, pick, channelId)}
+	<li use:thing={itself}>
+		<a
+			href={fileLink(item.path, channelId)}
+			data-thing-link
 			class="files-row files-row--result"
 			class:selected={previewPath === item.path}
 			aria-current={previewPath === item.path ? 'true' : undefined}
 			title={item.path}
-			onclick={pick}
+			onclick={(event) => openHere(event, pick)}
 		>
 			<Icon name={fileGlyph(item.path)} size={18} />
 			<span class="files-row__name">{parts.name}</span>
-			<span class="files-row__meta">{formatBytes(item.size)}</span>
+			<span class="files-row__meta" data-thing-tail>{formatBytes(item.size)}</span>
 			{#if sub}<span class="files-row__sub">{sub}</span>{/if}
-		</button>
+		</a>
+		<ThingDots thing={itself} over />
 	</li>
 {/snippet}
 
@@ -589,7 +620,8 @@
 											{@render pathRow(
 												result,
 												[result.channelName, splitPath(result.path).dir].filter(Boolean).join(' · '),
-												() => openResult(result)
+												() => openResult(result),
+												result.channelId
 											)}
 										{/each}
 									</ul>
@@ -614,7 +646,7 @@
 								</p>
 								<ul class="files-rows" role="list">
 									{#each found.items as item (item.path)}
-										{@render pathRow(item, splitPath(item.path).dir, () => openFile(item.path))}
+										{@render pathRow(item, splitPath(item.path).dir, () => openFile(item.path), selectedChannelId)}
 									{/each}
 								</ul>
 							{/if}
@@ -705,7 +737,8 @@
 							{:else}
 								<ul class="files-rows" role="list">
 									{#each rows as node (node.path)}
-										<li>
+										{@const itself = node.isFolder ? folderThing(node.path, node.name) : fileThing(node.path, () => openFile(node.path))}
+										<li use:thing={itself}>
 											{#if node.isFolder}
 												<button type="button" class="files-row files-row--folder" onclick={() => openFolder(node.path)}>
 													<Icon name="folder" size={18} />
@@ -714,17 +747,19 @@
 													<Icon name="chevRight" size={14} class="files-row__chev" />
 												</button>
 											{:else}
-												<button
-													type="button"
+												<a
+													href={fileLink(node.path)}
+													data-thing-link
 													class="files-row"
 													class:selected={previewPath === node.path}
 													aria-current={previewPath === node.path ? 'true' : undefined}
-													onclick={() => openFile(node.path)}
+													onclick={(event) => openHere(event, () => openFile(node.path))}
 												>
 													<Icon name={fileGlyph(node.path)} size={18} />
 													<span class="files-row__name">{node.name}</span>
-													<span class="files-row__meta">{formatBytes(node.file?.size ?? 0)}</span>
-												</button>
+													<span class="files-row__meta" data-thing-tail>{formatBytes(node.file?.size ?? 0)}</span>
+												</a>
+												<ThingDots thing={itself} over />
 											{/if}
 										</li>
 									{/each}
@@ -786,6 +821,7 @@
 									<button type="button" class="w-btn w-btn--sm" onclick={() => previewPath && downloadFile(previewPath)}>
 										<Icon name="download" size={16} />{$_('files_ws.download')}
 									</button>
+									<ThingDots thing={openedThing(fileThing(previewPath, () => {}))} />
 									{#if !narrow}
 										<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('files_ws.close_preview')} title={$_('files_ws.close_preview')} onclick={clearPreview}>
 											<Icon name="x" size={16} />
@@ -1034,6 +1070,7 @@
 		color: var(--w-text);
 		font: var(--w-t-ui);
 		text-align: left;
+		text-decoration: none;
 		cursor: pointer;
 		transition: background-color var(--w-dur-1) var(--w-ease);
 	}

@@ -13,9 +13,11 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import ReviewForm from './ReviewForm.svelte';
+	import { begunOn } from '$lib/business/projectDrafts.svelte';
 	import ReviewRow from './ReviewRow.svelte';
 
-	let { channelId, onOpenCard }: { channelId: string; onOpenCard: (taskId: string) => void } = $props();
+	/** `wanted` is the draft somebody wants to go on with. */
+	let { channelId, wanted = '', onOpenCard }: { channelId: string; wanted?: string; onOpenCard: (taskId: string) => void } = $props();
 	let rows = $state<Review[]>([]);
 	let names = $state<Record<number, string>>({});
 	let loading = $state(true);
@@ -45,7 +47,17 @@
 		} finally { loading = false; }
 	}
 	onMount(() => {
-		void load();
+		// What was begun here before is open again.
+		const begun = begunOn(channelId, wanted);
+		if (begun.includes('review:new')) form = '';
+		void load().then(() => {
+			const commented = rows.find((row) => wanted === `verdict:${row.reviewId}`);
+			if (commented) show = commented.state;
+			const changed = form === null && mayJudge ? rows.find((row) => begun.includes(`review:${row.reviewId}`)) : null;
+			if (!changed) return;
+			form = changed.reviewId;
+			show = changed.state;
+		});
 		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => form !== null || writing.size > 0, look: () => load(true) });
 		return () => live?.stop();
 	});

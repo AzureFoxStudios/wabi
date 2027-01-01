@@ -103,7 +103,7 @@ Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to th
 
 ## What guards it
 
-- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with.
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open.
 - `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
 - `frontend/scripts/invitation-weak-signal-browser-smoke.mjs`, with the other browser checks: an invitation whose files come slowly, one whose stylesheets each get lost three times or are gone from the server, and one with a lost script.
 - A server test for the compressed files and their headers.

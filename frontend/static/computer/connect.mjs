@@ -5,7 +5,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-const FILES = ['wabi-t3.mjs', 'dispatch.mjs'];
+const FILES = ['wabi-t3.mjs', 'dispatch.mjs', 'chats.mjs'];
 try {
 	const address = process.argv.find((word) => /^https?:\/\/[^/\s]+\/mcp\/[A-Za-z0-9_-]+$/.test(word));
 	if (!address) throw new Error('The address is missing. Copy the whole line from Wabi.');

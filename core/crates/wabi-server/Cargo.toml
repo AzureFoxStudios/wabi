@@ -22,6 +22,8 @@ zip = { version = "9.1", default-features = false, features = ["deflate-flate2-z
 
 # Socket.IO server
 socketioxide = { version = "0.16", features = ["extensions", "state"] }
+# Our copy, for `engineioxide::visitor`.
+engineioxide = "0.16.2"
 
 # Embed static assets
 rust-embed = { version = "8", features = ["include-exclude"] }

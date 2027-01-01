@@ -997,7 +997,7 @@ may do in that room anyway.
 
 ### How much one account can write or report
 
-Built 25 December 2026, live since 26 December. Without these limits one account could fill the server's memory or slow every message down.
+Built from 25 December 2026 on. The limits for reports, wikis, forums and the length of a message are live since 26 December, the others came in January 2027. Without these limits one account could fill the server's memory or slow every message down.
 
 | What | Limit | Who is exempt |
 |---|---|---|
@@ -1009,16 +1009,31 @@ Built 25 December 2026, live since 26 December. Without these limits one account
 | A title, address, tag, category or parent in a wiki or forum | 300 characters, and 100 tags | the owner and admins |
 | A wiki page or forum post | 200,000 characters | the owner and admins |
 | All wikis and forums together | 20 MB an hour for each account; a small save counts as 10,000 bytes, and an edit counts the text it replaces too | the owner and admins |
+| Albums, galleries, incidents and new groups | They count with those 20 MB. A caption, comment or description has 20,000 characters, a link 4,000 | the owner and admins, from the 20 MB |
+| Messages, edits, pins and keys for a room | 50 MB an hour for each account, all rooms together | the owner and admins |
+| Shared documents, sheets and presentations | 100 MB an hour go in, and 2 GB an hour are stored whole again, also when a presentation starts in a channel. Taking access back goes on after that, and on a full disk, for 200 MB more | the owner and admins |
+| Layout, theme and profile | 256 KB, and 50 MB an hour | nobody |
+| Signals in calls | 20 MB an hour | the owner and admins |
+| Encryption keys | 20 new devices an hour, and the keys of all rooms of an account grow by 2 MB an hour | nobody |
+| Shared notes in chats | 10 MB for each author | nobody |
+| Live connections | 100 for each account, and 32 MB that wait on them: to be sent, or arriving and no whole message yet. The connection that gets above that ends, unless it holds next to nothing itself. Before somebody signs in, a websocket takes in 100 kB, and so does one request without a websocket | nobody |
+| Answers over HTTP that wait to be sent | 32 MB for each account; the oldest is cut off | nobody |
+| A page of messages, and what a live room opens with | 2 MB; in a stored room the rest comes with the next page. Pinned messages: 4 MB | nobody |
 
 - The limits hold for new words. A longer message or page from before stays readable, and can be deleted and made
   shorter. A long page can be edited as long as it does not grow.
 - The hour is counted in memory, so a restart begins it again. Bots count here as well as in [their own limits](#3-authorization-model--who-is-admin).
+- Whoever reaches one of the limits for writing, files, connections or answers is in the server's log, once an hour:
+  `limit reached: messages and keys in an hour (account 12)`. If that happens to people who do nothing unusual, the limit is
+  too low. A text that is too long, full notes, too many uploads and a full disk are there without the account. What ends
+  before somebody signs in is not in it, and neither are new devices or a shorter page of messages.
 - A report about a message of somebody whom staff time out or ban stays open until staff close it, and so counts.
 - The rules and reports are answered from memory. A `server_center.json` that is changed by hand is still read
   again, and a damaged one still stops messages.
 
-Contracts: `tests/one_account_limits_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs` and
-`api/server_center.rs`.
+Contracts: `tests/one_account_limits_contract.rs`, `entry_limits_contract.rs`, `latest_messages_contract.rs`,
+`private_chat_limits_contract.rs`, `answer_limits_contract.rs` and `live_accounts_contract.rs`; the numbers are in `message_content.rs`, `writing_limits.rs`,
+`live_accounts.rs`, `unsent_answers.rs` and `api/server_center.rs`.
 
 ### The desktop app's door to private access
 

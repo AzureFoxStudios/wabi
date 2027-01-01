@@ -1,0 +1,99 @@
+//! A member reads the T3 Code chats of their own computer, in their DMs. What is kept, and
+//! for how long, stands in `crate::computer_chats`; the computer brings it with its report
+//! (`super::ai_dispatch::sync`).
+//!
+//! - GET  /api/my-computer        whether this member has one, and its name
+//! - POST /api/my-computer/look   {list?, chat?}: the names and one text, only what is new
+//! - POST /api/my-computer/close  {key}: that text is dropped
+//!
+//! For the member themself and nobody else: no AI, not the owner. Reading only.
+
+use super::member_ai::{require_member, unreadable};
+use crate::{
+    auth_extractor::AuthUser,
+    computer_chats::{Has, Opened, LOOKING_SECONDS},
+    error::Result,
+    member_ai::ComputerPlace,
+    state::AppState,
+};
+use axum::{extract::State, routing::{get, post}, Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use wabidb::engine::wabi_store::WabiStore;
+
+/// Says that there is news. The page then asks for it, with what it has already.
+const EVENT: &str = "my-computer";
+
+pub(super) fn routes() -> Router<Arc<AppState>> {
+    Router::new().route("/", get(mine)).route("/look", post(look)).route("/close", post(close))
+}
+
+/// The account of the member's computer, if they have one, and whether it may report now.
+async fn place(state: &AppState, member: i64) -> Result<Option<(u64, bool)>> {
+    let (is_owner, off) = (state.is_owner(member).await, state.bot_registry.switched_off_now());
+    let ComputerPlace::Has(bot) = state.member_ais.computer_place(member as u64, is_owner, &off).map_err(|_| unreadable())? else { return Ok(None) };
+    Ok(Some((bot, state.member_ais.computer_may_report(member as u64, is_owner, &off).map_err(|_| unreadable())?)))
+}
+
+async fn mine(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    let name = match place(&state, auth.user_id).await? {
+        Some((bot, _)) => state.wdb.get_user(bot).await?.map(|user| user.username),
+        None => None,
+    };
+    Ok(Json(json!({"computer": name})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Look {
+    #[serde(default)]
+    list: Has,
+    #[serde(default)]
+    chat: Option<Opened>,
+}
+
+async fn look(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): Json<Look>) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    // Held to the end: a sign-out or a ban saved before this line is seen.
+    let _credential = auth.admit_current(&state).await?;
+    let now = crate::ai_connections::now();
+    let Some((_, may_report)) = place(&state, auth.user_id).await? else {
+        state.computer_chats.forget(auth.user_id);
+        return Ok(Json(json!({"state": "none"})));
+    };
+    if !may_report {
+        state.computer_chats.pause(auth.user_id, now);
+        return Ok(Json(json!({"state": "paused"})));
+    }
+    if asked.chat.is_some() {
+        // A text goes when its time is over, also when nobody calls any more.
+        let state = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(LOOKING_SECONDS as u64 + 1)).await;
+            state.computer_chats.sweep(crate::ai_connections::now());
+        });
+    }
+    let mut out = state.computer_chats.look(auth.user_id, &asked.list, asked.chat.as_ref(), now);
+    out["limits"] = state.ai_dispatch.limits(auth.user_id, now)["providers"].take();
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Close {
+    key: String,
+}
+
+async fn close(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): Json<Close>) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    state.computer_chats.close(auth.user_id, &asked.key, crate::ai_connections::now());
+    Ok(Json(json!({})))
+}
+
+pub(super) async fn tell(state: &AppState, member: i64) {
+    if let Some(io) = state.socket_io() {
+        let _ = io.to(format!("user-{member}")).emit(EVENT, &json!({})).await;
+    }
+}

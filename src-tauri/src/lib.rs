@@ -1,6 +1,9 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Before GTK or any thread exists: this may set an environment variable.
+    // Before GTK or any thread exists: these may set an environment variable.
+    // The second one asks what the first one chose.
+    #[cfg(target_os = "linux")]
+    linux_window::choose_backend();
     #[cfg(target_os = "linux")]
     linux_media::apply_rendering_workarounds();
     #[cfg(target_os = "linux")]
@@ -17,6 +20,7 @@ pub fn run() {
         .manage(lore_local::LocalWorkspaceState::default())
         .manage(lore_local::detection::LocalDetectionState::default())
         .manage(voice::VoiceState::default())
+        .manage(recording::Recordings::default())
         .on_page_load(|webview, payload| {
             use tauri::Manager;
             // A document starting to load means the previous page is gone and
@@ -41,6 +45,11 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build());
+
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    linux_window::start_with_gtk_frame(context.config_mut());
 
     builder
         .setup(|app| {
@@ -99,7 +108,9 @@ pub fn run() {
             shell_commands::open_external_url,
             commands::open_model_viewer,
             pop_out::open_panel_window,
-            recording::save_call_recording,
+            recording::call_recording_start,
+            recording::call_recording_append,
+            recording::call_recording_end,
             game_screenshots::game_screenshots_folders,
             game_screenshots::game_screenshots_use,
             game_screenshots::game_screenshots_choose,
@@ -146,7 +157,7 @@ pub fn run() {
             voice::voice_livekit_set_muted,
             voice::voice_shutdown
         ]))
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
             #[cfg(target_os = "macos")]
@@ -189,6 +200,8 @@ mod game_screenshots;
 mod desktop;
 #[cfg(target_os = "linux")]
 mod linux_media;
+#[cfg(target_os = "linux")]
+mod linux_window;
 mod native_language;
 mod own_page;
 mod pop_out;

@@ -17,7 +17,8 @@ import {
 	layerToDrawOn,
 	normalizeWhiteboardLayers,
 	onSavedPicture,
-	resolveWhiteboardLayerId
+	resolveWhiteboardLayerId,
+	sortWhiteboardLayers
 } from './layers';
 import {
 	cloneElements,
@@ -31,9 +32,12 @@ import {
 	type BoardDocument,
 	type PaintedStep,
 	type Step,
-	type Way
+	type Way,
+	heldByLock,
+	paintedSince
 } from './boardUndo';
-import { changedFields, confirmOwn, differences, mergeOwn, noteOthers, noteOwn, pick, stillTold, tellOwn, wouldLose as losesOwn, type Difference, type OwnChanges, type SharedBoard, type Thing } from './boardOwn';
+import { changedFields, confirmOwn, differences, eraseAgain, mergeOwn, noteErased, noteOthers, noteOwn, pick, sameAsBefore, stillTold, tellOwn, thing, withHeard, wouldLose as losesOwn, type Difference, type Erased, type OwnChanges, type SharedBoard, type Thing } from './boardOwn';
+import { applyChange, changeOfThing, fieldsOf, keysOf, type BoardChange, type ThingChange } from './boardChange';
 import { bytesOf, bytesOfList, bytesOfOne } from './boardSize';
 import * as elemOps from './boardElements';
 import * as layerOps from './boardLayerOps';
@@ -74,12 +78,21 @@ export interface BoardState {
 	/** Something here is not confirmed by the server; `own` says what. */
 	isDirty: boolean;
 	own: OwnChanges;
+	erased: Erased;
 	/** Counts this person's changes, so that a confirmed save says which of them it held. */
 	ownAt: number;
 	/** The layers of the saved board this one goes on from, which is that of `version`. */
 	saved: WhiteboardLayer[];
+	/** Paint layers that were in a saved board and are not in this one, as they were last. Somebody can take back that they went. */
+	savedBefore: WhiteboardLayer[];
+	/** That saved board itself, as the server has it. A save says what is different from it. */
+	server: WhiteboardDocument | null;
+	/** What others changed live and nobody has saved yet, and when it was heard last. */
+	heard: Map<string, number>;
 	/** The server has given this board. From then on the view, the layer drawn on and the selection are this person's. */
 	opened: boolean;
+	/** Somebody else erased the layer this person drew on, so they were put on another one. */
+	putOff: { from: string; to: string } | null;
 	canvasBgColor?: string;
 }
 
@@ -104,16 +117,21 @@ function defaultState(): BoardState {
 		redoStack: [],
 		isDirty: false,
 		own: new Map(),
+		erased: new Map(),
 		ownAt: 0,
 		saved: [],
+		savedBefore: [],
+		server: null,
+		heard: new Map(),
 		opened: false,
+		putOff: null,
 		canvasBgColor: '#e6e6e6'
 	};
 }
 
 const _boards = new Map<string, ReturnType<typeof writable<BoardState>>>();
 /** Where this person was on a board they left and, for the last one, what they can take back there. */
-const _places = new Map<string, Pick<BoardState, 'viewport' | 'activeLayerId' | 'undoStack' | 'redoStack'>>();
+const _places = new Map<string, Pick<BoardState, 'viewport' | 'activeLayerId' | 'undoStack' | 'redoStack' | 'savedBefore'>>();
 let _activeBoardId = '';
 const activeBoardStore = writable<ReturnType<typeof writable<BoardState>>>(getStore(_activeBoardId));
 
@@ -182,6 +200,7 @@ let _oneStep = false;
  * of the last one, or `none`.
  */
 function change(make: (s: BoardState) => BoardState, history: 'step' | 'more' | 'none' = 'step', store = activeStore()): void {
+	if (history !== 'none' && get(lookOnly)) return;
 	const before = _telling, told: Array<[PatchType, unknown]> = [];
 	_telling = told;
 	try {
@@ -189,13 +208,16 @@ function change(make: (s: BoardState) => BoardState, history: 'step' | 'more' | 
 			const next = make(s), changes = differences(s, next);
 			const own = noteOwn(s.own, s, next, s.ownAt + 1, changes);
 			const steps = history !== 'none' && changes.length > 0 && { undoStack: remember(s, changes, _oneStep || history === 'more'), redoStack: [] };
-			return next === s ? s : { ...next, ...steps, own, ownAt: s.ownAt + 1, isDirty: own.size > 0 };
+			return next === s ? s : { ...next, ...steps, own, erased: noteErased(s.erased, own, changes, s.server), ownAt: s.ownAt + 1, isDirty: own.size > 0 };
 		});
 	} finally {
 		_telling = before;
 	}
 	for (const [type, payload] of told) notifyPatch(type, payload);
 }
+
+/** This person may look at the board on screen and no more. Whatever would change it does nothing then; the server would refuse it. */
+export const lookOnly = writable(false);
 
 const historyOf = ({ recordHistory = true }: { recordHistory?: boolean }) => recordHistory ? 'step' : 'more';
 
@@ -204,12 +226,12 @@ function loadDocument(doc: BoardDocument): void {
 		...doc,
 		viewport: doc.viewport || { x: 0, y: 0, zoom: 1 }
 	});
-	activeStore().update((s) => ({ ...s, ...state, own: new Map(), viewport: state.viewport || { x: 0, y: 0, zoom: 1 } } as BoardState));
+	activeStore().update((s) => ({ ...s, ...state, own: new Map(), erased: new Map(), viewport: state.viewport || { x: 0, y: 0, zoom: 1 } } as BoardState));
 }
 
 /** Show this board and nothing else. */
 function setDocument(doc: WhiteboardDocument): void {
-	activeStore().update((s) => ({ ...s, own: new Map() }));
+	activeStore().update((s) => ({ ...s, own: new Map(), erased: new Map() }));
 	takeDocument(doc);
 }
 
@@ -224,15 +246,33 @@ function leftAt(doc: WhiteboardDocument): WhiteboardViewport {
 	return { x: Number.isFinite(x) ? x! : 0, y: Number.isFinite(y) ? y! : 0, zoom: Number.isFinite(zoom) ? zoom! : 1 };
 }
 
-/** What everybody shares of a saved board. */
+/**
+ * What everybody shares of a saved board. What lies on a layer that is not there stays on that one: its maker may not have
+ * saved it yet, or somebody deleted it and takes that back. Until then it is drawn under everything.
+ */
 function sharedIn(doc: WhiteboardDocument): SharedBoard {
 	const layers = normalizeWhiteboardLayers(doc.layers || [], [createDefaultWhiteboardLayer()]);
 	return {
-		elements: normalizeElements((doc.elements || []).map(fromTransportElement), layers),
+		elements: (doc.elements || []).map(fromTransportElement).flatMap((one) => one.layerId ? cloneElements([one]) : normalizeElements([one], layers)),
 		layers,
 		canvasBgColor: typeof doc.canvasBgColor === 'string' && doc.canvasBgColor ? doc.canvasBgColor : '#e6e6e6',
 		policy: doc.policy ? { ...doc.policy } : { ...DEFAULT_WHITEBOARD_POLICY }
 	};
+}
+
+/**
+ * What is known of others' layers that nobody has saved and on which this person did something: drew, `painted`, or changed
+ * the layer. It is not forgotten when the board comes anew.
+ */
+function underOwn(s: BoardState, painted: string[]): BoardState['heard'] {
+	const used = new Set([...painted, ...s.elements.filter(({ id }) => s.own.has(`elements:${id}`)).map(({ layerId }) => layerId)].map((id) => `layers:${id}`));
+	return new Map([...s.heard].filter(([key]) => used.has(key) || (key.startsWith('layers:') && s.own.has(key))));
+}
+
+function gonePaint({ saved, savedBefore }: Pick<BoardState, 'saved' | 'savedBefore'>, now: WhiteboardLayer[]): WhiteboardLayer[] {
+	const known = new Map([...savedBefore, ...saved].filter(({ assetId }) => assetId).map((layer) => [layer.id, layer]));
+	for (const { id } of now) known.delete(id);
+	return [...known.values()];
 }
 
 /** Whether everybody would see the same on both. */
@@ -241,28 +281,34 @@ const sameBoards = (one: WhiteboardDocument, other: WhiteboardDocument): boolean
 /**
  * The board as the server has it. What this person did and the server has not confirmed is put back
  * on. `away`: the connection was gone, so the others did not see it. The answer is how many things
- * both had changed, of which both versions are now there.
+ * both had changed, of which both versions are now there. `painted`: layers with strokes that are not stored yet.
  * Where this person looks, their layer and what they selected stay: the board says that of whoever saved it.
  */
-function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false): number {
+function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false, unsavedOfOthers?: BoardState['heard'], painted: string[] = []): number {
 	let both = 0;
 	getStore(boardId).update((s) => {
-		const theirs = sharedIn(doc), theirLayers = theirs.layers;
-		const sameBoard = s.boardId === (doc.boardId || s.boardId);
-		const unsaved = sameBoard && s.own.size > 0;
-		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
+		const sameBoard = s.boardId === (doc.boardId || s.boardId), known = new Set((doc.layers ?? []).map(({ id }) => `layers:${id}`));
+		const heard = unsavedOfOthers ?? new Map(sameBoard ? [...underOwn(s, painted)].filter(([key]) => !known.has(key)) : []);
+		const saved = sharedIn(doc), theirLayers = saved.layers;
+		const { own: mine, erased } = sameBoard ? eraseAgain(s.own, s.erased, saved, s.ownAt + 1) : { own: s.own, erased: new Map() };
+		const theirs = withHeard(saved, heard.keys(), mine, s), unsaved = sameBoard && mine.size > 0;
+		const merged = unsaved ? mergeOwn(mine, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
 		both = merged.both;
 		const layers = normalizeWhiteboardLayers(merged.layers, theirLayers);
-		const elements = normalizeElements(merged.elements, layers);
-		const { canvasBgColor, policy } = merged;
-		const now = { elements, layers, canvasBgColor, policy };
-		const own: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1)) : new Map();
-		showPictures(boardId, layers);
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
 		const stays = unsaved || (sameBoard && s.opened) || _places.has(boardId);
 		const layer = (sameBoard && ownLayer(boardId, s)) || (unsaved ? s.activeLayerId : '');
-		const place = _places.get(boardId), { undoStack = [], redoStack = [] } = place ?? {};
-		if (place) _places.set(boardId, { ...place, undoStack: [], redoStack: [] });
+		const drawn = layerToDrawOn(layers, layer, doc.activeLayerId);
+		// Until the board arrives there is a layer to draw on that it may not have.
+		const nowhere = !s.opened && !layers.some(({ id }) => id === DEFAULT_WHITEBOARD_LAYER_ID);
+		const elements = cloneElements(merged.elements).map((one) => nowhere && one.layerId === DEFAULT_WHITEBOARD_LAYER_ID && s.own.has(`elements:${one.id}`) ? { ...one, layerId: drawn } : one);
+		const { canvasBgColor, policy } = merged;
+		const now = { elements, layers, canvasBgColor, policy };
+		const left: OwnChanges = unsaved ? stillTold(mine, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1), !away) : new Map();
+		const own = unsavedOfOthers ? sameAsBefore(left, mine, s, now) : left;
+		showPictures(boardId, layers);
+		const place = _places.get(boardId), { undoStack = [], redoStack = [], savedBefore = [] } = place ?? {};
+		if (place) _places.set(boardId, { ...place, undoStack: [], redoStack: [], savedBefore: [] });
 		return {
 			...s,
 			opened: true,
@@ -273,19 +319,106 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			canvasBgColor,
 			elements,
 			layers,
-			activeLayerId: layerToDrawOn(layers, layer, doc.activeLayerId),
+			...(sameBoard && s.opened ? drawsOn(s, layers, drawn) : { activeLayerId: drawn, putOff: null }),
 			viewport: stays ? s.viewport : leftAt(doc),
 			selection: new Set<string>(sameBoard ? elements.filter((one) => s.selection.has(one.id)).map((one) => one.id) : []),
 			// The same board as others left it: this person's own steps can still be taken back.
 			undoStack: sameBoard ? [...undoStack, ...s.undoStack] : [],
 			redoStack: sameBoard ? [...(s.undoStack.length ? [] : redoStack), ...s.redoStack] : [],
 			own,
+			erased,
 			ownAt: s.ownAt + 1,
 			saved: theirLayers,
+			savedBefore: sameBoard ? gonePaint({ ...s, savedBefore: [...savedBefore, ...s.savedBefore] }, theirLayers) : [],
+			server: doc,
+			heard,
 			isDirty: own.size > 0
 		};
 	});
 	return both;
+}
+
+/**
+ * The layer this person draws on, after others changed the board. Whoever was put on another one because theirs was erased
+ * is on it again when it comes back, unless they picked one meanwhile.
+ */
+function drawsOn({ activeLayerId: was, putOff }: BoardState, layers: WhiteboardLayer[], next: string): Pick<BoardState, 'activeLayerId' | 'putOff'> {
+	const there = (id: string) => layers.some((layer) => layer.id === id), from = putOff?.to === was ? putOff.from : was;
+	if (there(from)) return { activeLayerId: from === was ? next : from, putOff: null };
+	return { activeLayerId: next, putOff: { from, to: next } };
+}
+
+const without = (heard: BoardState['heard'], keys: string[]): BoardState['heard'] => {
+	const next = new Map(heard);
+	for (const key of keys) next.delete(key);
+	return next;
+};
+
+/**
+ * Somebody else saved this change, and the board has this version with it. Everything it is about is then here as the
+ * server has it. False when it does not go on from the board as it was last saved, and nothing is done: something is missing.
+ */
+function takeChange(change: BoardChange, version: number, boardId = _activeBoardId): boolean {
+	const s = get(getStore(boardId)), next = s.server?.version === version - 1 ? applyChange(s.server, change, version) : null;
+	if (next) takeDocument(next, boardId, false, without(s.heard, keysOf(change)));
+	return !!next;
+}
+
+/** What somebody else changed and did not save within this time is saved from here: their page may be gone. */
+export const SAVED_BY_THEMSELVES_MS = 10_000;
+
+const lateOnes = (s: BoardState): string[] =>
+	[...s.heard].filter(([key, since]) => !s.own.has(key) && Date.now() - since >= SAVED_BY_THEMSELVES_MS).map(([key]) => key);
+
+/** How much others did that nobody has saved yet: all of it, and that which has been waiting for too long. */
+function unsavedOfOthers(boardId = _activeBoardId): { all: number; late: number } {
+	const s = get(getStore(boardId));
+	return { all: s.heard.size, late: lateOnes(s).length };
+}
+
+/** The board as it is saved, with what this person did and without what others have not saved. */
+function dropHeard(boardId = _activeBoardId): void {
+	const { heard, server } = get(getStore(boardId));
+	if (heard.size && server) takeDocument(server, boardId, false, new Map());
+}
+
+/**
+ * What to save: how each thing this person touched is now, compared with the saved board, and layers the app itself put in
+ * order. What is back as it was is said as well when others, or the server by a save whose answer never came, can have it
+ * differently. What others changed is theirs to save, unless it has been waiting for too long. Null if this board never
+ * came from a server.
+ */
+function changeToSave(boardId = _activeBoardId): BoardChange | null {
+	const s = get(getStore(boardId)), { server } = s;
+	if (!server) return null;
+	const late = lateOnes(s), change: BoardChange = {};
+	const laidOn = new Map(s.elements.map(({ id, layerId }) => [id, layerId]));
+	const byId = (list: Array<{ id?: string }>) => new Map(list.map((one): [string, Thing] => [one.id ?? '', one as Thing]));
+	for (const list of ['elements', 'layers'] as const) {
+		const was = byId(server[list] ?? []), now = byId(s[list]);
+		const touched = new Set([...s.own.keys(), ...late].filter((key) => key.startsWith(`${list}:`)).map((key) => key.slice(list.length + 1)));
+		// The layer somebody else has just made goes along with what lies on it. Without it that would lie somewhere else for everybody.
+		if (list === 'layers') for (const { id } of change.elements ?? []) {
+			const layer = laidOn.get(id);
+			if (layer && !was.has(layer) && now.has(layer)) touched.add(layer);
+		}
+		if (list === 'layers') for (const [id, one] of now) {
+			if (!id || touched.has(id) || s.heard.has(`layers:${id}`)) continue;
+			const before = was.get(id);
+			if (!before || changedFields(before, one).length) touched.add(id);
+		}
+		const things = [...touched].map((id): ThingChange =>
+			changeOfThing(id, was.get(id) ?? null, now.get(id) ?? null, s.own.get(`${list}:${id}`)?.told?.map(({ is }) => is)));
+		if (things.length) change[list] = things;
+	}
+	const { canvasBgColor, policy, activeLayerId, viewport, updatedAt } = snapshot(s, []);
+	// The colour only when somebody chose one: everybody sees the same without, and another one may be on its way.
+	const board = { ...(s.own.has('board') ? { canvasBgColor, policy } : {}), activeLayerId, viewport, updatedAt } as unknown as Thing;
+	const { set, unset } = fieldsOf(pick(server, Object.keys(board)), board);
+	if (updatedAt !== server.updatedAt) set.updatedAt = updatedAt;
+	if (unset || Object.keys(set).length) change.board = { ...(Object.keys(set).length ? { set } : {}), ...(unset ? { unset } : {}) };
+	// As it arrives there.
+	return JSON.parse(JSON.stringify(change));
 }
 
 /** Paint layers are pictures, which come on screen when they are here. */
@@ -304,9 +437,9 @@ function forget(boardId: string, left = false): void {
 	const s = get(getStore(boardId));
 	if (!left) _places.delete(boardId);
 	else if (s.opened || _places.has(boardId)) {
-		const { viewport, undoStack, redoStack } = s.opened ? s : { ..._places.get(boardId)!, viewport: s.viewport };
-		for (const [id, place] of _places) _places.set(id, { ...place, undoStack: [], redoStack: [] });
-		_places.set(boardId, { viewport, activeLayerId: ownLayer(boardId, s), undoStack, redoStack });
+		const { viewport, undoStack, redoStack, savedBefore } = s.opened ? { ...s, savedBefore: gonePaint(s, []) } : { ..._places.get(boardId)!, viewport: s.viewport };
+		for (const [id, place] of _places) _places.set(id, { ...place, undoStack: [], redoStack: [], savedBefore: [] });
+		_places.set(boardId, { viewport, activeLayerId: ownLayer(boardId, s), undoStack, redoStack, savedBefore });
 	}
 	getStore(boardId).set({ ...defaultState(), boardId });
 }
@@ -344,6 +477,7 @@ function setWhiteboardPolicy(policy: WhiteboardPolicy): void {
 
 /** Changes with `recordHistory: false` that follow, like those of a drag, are one step. */
 function pushHistoryCheckpoint(): void {
+	if (get(lookOnly)) return;
 	activeStore().update((s) => ({ ...s, undoStack: remember(s, []) }));
 }
 
@@ -393,19 +527,39 @@ function duplicateElements(ids: string[]): void {
 	change((s) => fromState(s, elemOps.duplicateElements(toState(s), ids, notifyPatch)));
 }
 
+function pasteElements(from: BoardElement[], dx: number, dy: number): void {
+	change((s) => fromState(s, elemOps.pasteElements(toState(s), from, dx, dy, notifyPatch)));
+}
+
+/** Out of a file, with its layers. The others get it with the next save: one by one it would be sent twice. */
+function bringBack({ elements, layers, canvasBgColor }: { elements: BoardElement[]; layers: WhiteboardLayer[]; canvasBgColor?: string }): void {
+	change((s) => {
+		const all = sortWhiteboardLayers([...s.layers, ...layers]);
+		return { ...s, layers: all, elements: [...s.elements, ...normalizeElements(elements, all)], canvasBgColor: canvasBgColor ?? s.canvasBgColor };
+	});
+	notifyPatch('replace', { document: null });
+	showPictures(_activeBoardId, layers);
+}
+
 /** A change that came from somebody else. */
 function fromOthers(s: BoardState, partial: Partial<BoardState>): BoardState {
-	const next = fromState(s, partial);
-	const own = noteOthers(s.own, s, next);
-	return { ...next, own, isDirty: own.size > 0 };
+	const next = fromState(s, partial), changes = differences(s, next);
+	const own = noteOthers(s.own, s, next, changes), heard = new Map(s.heard), erased = new Map(s.erased);
+	for (const [key, , is] of changes) {
+		heard.set(key, Date.now());
+		// Whoever drew it put it back.
+		if (is) erased.delete(key);
+	}
+	return { ...next, ...drawsOn(s, next.layers, next.activeLayerId), own, erased, heard, isDirty: own.size > 0 };
 }
 
 function addElementSilent(el: BoardElement): void {
 	activeStore().update((s) => fromOthers(s, elemOps.addElementSilent(toState(s), el)));
 }
 
-function updateElementSilent(id: string, partial: Partial<BoardElement>): void {
-	activeStore().update((s) => fromOthers(s, elemOps.updateElementSilent(toState(s), id, partial)));
+/** All that came at once, like everything somebody drags. */
+function updateElementsSilent(entries: Array<{ id: string; partial: Partial<BoardElement> }>): void {
+	activeStore().update((s) => fromOthers(s, elemOps.updateElementsSilent(toState(s), entries)));
 }
 
 function deleteElementsSilent(ids: string[]): void {
@@ -502,7 +656,7 @@ function reorderLayerSilent(id: string, dir: 'front' | 'back' | 'forward' | 'bac
 
 /** Which layer somebody draws on is no change of the board, and nobody is told. */
 function setActiveLayerId(id: string): void {
-	activeStore().update((s) => ({ ...s, activeLayerId: resolveWhiteboardLayerId(s.layers, id) }));
+	activeStore().update((s) => ({ ...s, activeLayerId: resolveWhiteboardLayerId(s.layers, id), putOff: null }));
 }
 
 function setLayerVisible(id: string, visible: boolean): void {
@@ -553,6 +707,8 @@ function zoomTo(zoom: number, cx: number, cy: number): void {
 	activeStore().update((s) => fromState(s, vpOps.zoomTo(toState(s), zoom, cx, cy)));
 }
 
+const MOST_ONE_BY_ONE = 50;
+
 /** Others see a step back at once, as the single changes it is. */
 function tellStep(changes: Difference[]): void {
 	const of = (list: string) => changes.filter(([key]) => key.startsWith(`${list}:`)).map(([key, was, is]) => ({ id: key.slice(list.length + 1), was, is }));
@@ -561,21 +717,25 @@ function tellStep(changes: Difference[]): void {
 	// A layer that comes back is there before what lies on it.
 	for (const { was, is } of inLayers) if (!was) notifyPatch('layer:create', is);
 	if (gone.length) notifyPatch('delete', { ids: gone.map(({ id }) => id) });
-	for (const { was, is } of inElements) if (!was) notifyPatch('create', is);
-	for (const one of inElements) if (one.was && one.is) notifyPatch('update', { id: one.id, changes: fields(one) });
+	// So many at once come with the save that follows. One by one all of it would be sent twice.
+	const back = inElements.filter(({ was }) => !was);
+	if (back.length <= MOST_ONE_BY_ONE) for (const { is } of back) notifyPatch('create', is);
+	// What it did not have before has to be said as well: left out, the others would keep it.
+	const said = (changes: Thing) => Object.fromEntries(Object.entries(changes).map(([field, value]) => [field, value ?? (field === 'angle' ? 0 : null)]));
+	for (const one of inElements) if (one.was && one.is) notifyPatch('update', { id: one.id, changes: said(fields(one)) });
 	for (const one of inLayers) if (one.was && one.is) notifyPatch('layer:update', { id: one.id, changes: fields(one) });
 	for (const { id, is } of inLayers) if (!is) notifyPatch('layer:delete', { id });
 	notifyPatch('replace', { document: null });
 }
 
-/** One step of this person back, or done again. One that changes nothing, since others changed or erased the same, is passed over. */
-function take(way: Way): void {
+/** One step of this person back, or done again. One that changes nothing, since others changed or erased the same, is passed over. `stays` is not touched. */
+function take(way: Way, stays?: ReadonlySet<Step>): void {
 	// The stroke that is being painted would come on top of what goes, and nothing could be done again.
-	if (_painting()) return;
+	if (get(lookOnly) || _painting()) return;
 	const [from, to] = way === 'undo' ? ['undoStack', 'redoStack'] as const : ['redoStack', 'undoStack'] as const;
 	for (;;) {
 		const s = get(activeStore()), step = s[from].at(-1);
-		if (!step) return;
+		if (!step || stays?.has(step) || (way === 'redo' && heldByLock(step, s.layers))) return;
 		const move = (now: BoardState, taken?: Step) => ({ [from]: s[from].slice(0, -1), ...(taken && { [to]: withStep(now[to], taken) }) });
 		if (!('changes' in step)) {
 			const there = s.layers.some(({ id }) => id === step.layerId);
@@ -584,7 +744,7 @@ function take(way: Way): void {
 			if (there) return;
 			continue;
 		}
-		const board = { ...s, ...takeStep(step, s) }, changes = differences(s, board);
+		const board = { ...s, ...takeStep(step, { ...s, saved: [...s.saved, ...paintedSince(step, s.savedBefore)] }) }, changes = differences(s, board);
 		if (!changes.length) {
 			activeStore().update((now) => ({ ...now, ...move(now) }));
 			continue;
@@ -603,6 +763,8 @@ function take(way: Way): void {
 
 const undo = (): void => take('undo');
 const redo = (): void => take('redo');
+/** Only what was done since `before`, the steps there were then. */
+const undoSince = (before: Step[]): void => take('undo', new Set(before));
 
 let _painting = (): boolean => false;
 /** Says whether somebody has the pen down on a paint layer. */
@@ -624,7 +786,8 @@ function getDocument(): BoardDocument {
 		elements: cloneElements(s.elements),
 		layers: cloneWhiteboardLayers(s.layers),
 		activeLayerId: s.activeLayerId,
-		viewport: { ...s.viewport }
+		viewport: { ...s.viewport },
+		canvasBgColor: s.canvasBgColor
 	};
 }
 
@@ -691,9 +854,18 @@ function confirmSaved(boardId: string, saved: WhiteboardDocument, through: numbe
 		const own = confirmOwn(s.own, { elements: saved.elements.map(fromTransportElement), layers: saved.layers ?? [], canvasBgColor: saved.canvasBgColor, policy: saved.policy ?? s.policy }, through);
 		// A picture that somebody else made without the saved one can have come meanwhile.
 		const layers = s.layers.map((layer) => onSavedPicture(layer, saved.layers ?? []));
-		return { ...s, own, isDirty: own.size > 0, saved: saved.layers ?? [], layers };
+		return { ...s, own, isDirty: own.size > 0, saved: saved.layers ?? [], savedBefore: gonePaint(s, saved.layers ?? []), server: saved, layers };
 	});
 	showPictures(boardId, get(getStore(boardId)).layers);
+}
+
+/** The server put this change into its board, which has this version now. False as for `takeChange`. */
+function confirmChange(boardId: string, change: BoardChange, version: number, through: number): boolean {
+	const { server } = get(getStore(boardId)), next = server?.version === version - 1 ? applyChange(server, change, version) : null;
+	if (!next) return false;
+	confirmSaved(boardId, next, through);
+	getStore(boardId).update((s) => ({ ...s, version, heard: without(s.heard, keysOf(change)) }));
+	return true;
 }
 
 function hasUnsaved(boardId = _activeBoardId): boolean {
@@ -719,6 +891,9 @@ function setVersion(version: number, boardId = _activeBoardId): void {
 	getStore(boardId).update((s) => ({ ...s, version }));
 }
 
+/** The version of the board as the server last gave it. */
+const version = (boardId = _activeBoardId): number => get(getStore(boardId)).version;
+
 export const elements = deriveActiveStore((s) => s.elements);
 export const layers = deriveActiveStore((s) => s.layers);
 export const viewport = deriveActiveStore((s) => s.viewport);
@@ -730,7 +905,7 @@ export const isDirty = deriveActiveStore((s) => s.isDirty);
 export const policy = deriveActiveStore((s) => s.policy);
 export const meta = deriveActiveStore((s) => s.meta);
 export const canUndo = deriveActiveStore((s) => canTake(s.undoStack, s.layers));
-export const canRedo = deriveActiveStore((s) => canTake(s.redoStack, s.layers));
+export const canRedo = deriveActiveStore((s) => canTake(s.redoStack, s.layers) && !heldByLock(s.redoStack.at(-1), s.layers));
 export const boardState = deriveActiveStore((s) => s);
 
 export const boardStore = {
@@ -738,6 +913,11 @@ export const boardStore = {
 	loadDocument,
 	setDocument,
 	takeDocument,
+	takeChange,
+	changeToSave,
+	unsavedOfOthers,
+	dropHeard,
+	confirmChange,
 	sameBoards,
 	reset,
 	forget,
@@ -758,8 +938,10 @@ export const boardStore = {
 	deleteElements,
 	reorderElement,
 	duplicateElements,
+	pasteElements,
+	bringBack,
 	addElementSilent,
-	updateElementSilent,
+	updateElementsSilent,
 	deleteElementsSilent,
 	ensureLayer,
 	ensureLayerSilent,
@@ -789,6 +971,7 @@ export const boardStore = {
 	panBy,
 	zoomTo,
 	undo,
+	undoSince,
 	redo,
 	getDocument,
 	getSnapshotDocument,
@@ -801,5 +984,6 @@ export const boardStore = {
 	hasUnsaved,
 	wouldLose,
 	repaint,
-	setVersion
+	setVersion,
+	version
 };

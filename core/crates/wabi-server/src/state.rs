@@ -176,6 +176,7 @@ pub struct AppState {
     pub ai_connections: crate::ai_connections::AiConnections,
     /// What members' own computers report, and what their AIs ask of them.
     pub ai_dispatch: crate::ai_dispatch::AiDispatch,
+    pub computer_chats: crate::computer_chats::ComputerChats,
     /// Which AI was shown reading which message.
     pub ai_seen: crate::ai_seen::AiSeen,
     /// Who says they are at work in which Project. Never guessed, never stored.
@@ -244,6 +245,14 @@ pub struct AppState {
     /// What each account wrote in wikis and forums in the last hour.
     pub writing_budget: crate::writing_limits::WritingBudget,
     pub document_budget: crate::writing_limits::WritingBudget,
+    pub whole_document_budget: crate::writing_limits::WritingBudget,
+    pub taking_back_budget: crate::writing_limits::WritingBudget,
+    pub settings_budget: crate::writing_limits::WritingBudget,
+    pub signal_budget: crate::writing_limits::WritingBudget,
+    pub message_budget: crate::writing_limits::WritingBudget,
+    pub key_budget: crate::writing_limits::WritingBudget,
+    pub unsent_answers: crate::unsent_answers::UnsentAnswers,
+    pub live_accounts: crate::live_accounts::LiveAccounts,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -870,6 +879,7 @@ impl AppState {
             bot_conversations: Default::default(),
             ai_connections,
             ai_dispatch: Default::default(),
+            computer_chats: Default::default(),
             ai_seen: Default::default(),
             project_presence: Default::default(),
             member_ai_use: Default::default(),
@@ -901,8 +911,16 @@ impl AppState {
             owner_addresses: Default::default(),
             member_ais,
             bot_write_budget: Default::default(),
-            writing_budget: Default::default(),
-            document_budget: Default::default(),
+            writing_budget: crate::writing_limits::WritingBudget::named("writing in an hour"),
+            document_budget: crate::writing_limits::WritingBudget::named("shared files in an hour"),
+            whole_document_budget: crate::writing_limits::WritingBudget::named("shared files stored whole in an hour"),
+            taking_back_budget: crate::writing_limits::WritingBudget::named("taking back access to shared files in an hour"),
+            settings_budget: crate::writing_limits::WritingBudget::named("settings and profile in an hour"),
+            signal_budget: crate::writing_limits::WritingBudget::named("signals in calls in an hour"),
+            message_budget: crate::writing_limits::WritingBudget::named("messages and keys in an hour"),
+            key_budget: crate::writing_limits::WritingBudget::named("new keys in an hour"),
+            unsent_answers: Default::default(),
+            live_accounts: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),

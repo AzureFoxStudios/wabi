@@ -22,7 +22,7 @@ try {
         'src/lib/components/ReaderIcon.svelte','src/lib/components/ReaderImageAnnotator.svelte', 'src/lib/components/ReaderDrawnPage.svelte', 'src/lib/readerEpub.ts', 'src/lib/readerPdf.ts', 'src/lib/bookFile.ts', 'src/lib/ask.ts', 'src/lib/confirm.ts', 'src/lib/components/ConfirmDialog.svelte', 'src/lib/components/AskDialog.svelte', 'src/lib/components/BaseModal.svelte', 'src/lib/components/ui/Icon.svelte', 'src/lib/components/ui/Notice.svelte', 'src/lib/components/ui/Segmented.svelte', 'src/lib/components/ui/icons.ts', 'src/lib/actions/modalFocus.ts', 'src/lib/actions/portal.ts','src/lib/components/readerTabHelpers.ts',
         'src/lib/components/readerDocumentTools.ts','src/lib/components/readerCode.css',
         'src/lib/readerWorkspace.ts','src/lib/readerDocuments.ts','src/lib/readerDocumentScope.ts',
-        'src/lib/readerLibrary.ts','src/lib/readerCode.ts','src/lib/prism.ts', 'src/lib/prismGrammars.ts','src/lib/privacy/remoteMedia.ts',
+        'src/lib/readerLibrary.ts','src/lib/listOfAllWindows.ts','src/lib/readerCode.ts','src/lib/prism.ts', 'src/lib/prismGrammars.ts','src/lib/privacy/remoteMedia.ts',
         'src/lib/workspaces/bridge.ts',
         'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
 		'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts',
@@ -43,7 +43,7 @@ try {
     await writeFile(path.join(fixture,'uploadLinkStore.js'),'export const shownUrl = (url) => url; export const signUploadUrl = (url) => url; export const signedUploadUrl = async (url) => url; export const replacementUrl = async () => null;');
     await writeFile(path.join(fixture,'authSession.js'),`
         let storedDbUserId=7;export const getAuthToken=()=> 'token';export const getGuestSessionId=()=>null;
-        export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};
+        export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};export const onSignedOutHere=()=>()=>{};
     `);
     await writeFile(path.join(fixture,'authRefresh.js'),'export const tryRefresh=async()=>false;');
     // No Notes source is used in this chat-source fixture. A mistaken Notes
@@ -52,13 +52,15 @@ try {
     await writeFile(path.join(fixture,'notesDb.js'),`export class LocalNotebook{constructor(){throw new Error('Unexpected Notes database access');}}`);
     await writeFile(path.join(fixture,'notesBridge.js'),`export const parseReaderNoteSource=()=>null;`);
     await writeFile(path.join(fixture,'notesWorkspace.js'),`export const openNotesSurface=()=>{throw new Error('Unexpected Notes navigation');};`);
+    // The menus have a check of their own: right-click-browser-smoke.mjs.
+    await writeFile(path.join(fixture,'thing.js'),'export const thing=()=>({update(){},destroy(){}});export const pictureThing=()=>null;export const openedThing=(thing)=>thing;export default ()=>{};');
     await writeFile(path.join(fixture,'main.js'),`
         import {mount} from 'svelte';import {get} from 'svelte/store';
         import Reader from ${file('src/lib/components/ReaderTab.svelte')};
         import ${file('src/styles/components/reader-tab.css')};import ${file('src/styles/components/reader-post.css')};
         import {initI18n} from ${file('src/lib/i18n/index.ts')};
         import {openReaderDocument,openReaderPost,readerSelection,updateReaderPreferences} from ${file('src/lib/readerWorkspace.ts')};
-        import {readerDocuments,readerDocumentSaveState,readerDocumentConflicts,readerDocumentScope} from ${file('src/lib/readerDocuments.ts')};
+        import {readerDocuments,readerDocumentSaveState,readerDocumentConflicts,readerDocumentScope,discardReaderDocument,updateReaderDocument} from ${file('src/lib/readerDocuments.ts')};
         import {targets} from ${file('src/lib/workspaces/bridge.ts')};
         import {currentUser} from ${file('presenceIdentity.js')};import {activeServerUrl} from ${file('serverUrl.js')};import {setStoredTestDbUserId} from ${file('authSession.js')};
         initI18n();updateReaderPreferences({theme:'paper',fontSize:18});mount(Reader,{target:document.getElementById('app')});
@@ -68,11 +70,11 @@ try {
             state(){const selection=get(readerSelection),docs=Object.values(get(readerDocuments));const doc=selection?docs.find(candidate=>candidate.documentId===selection.documentId||candidate.sourceDocKey===selection.sourceDocKey)||null:null;
                 return {selection,doc,count:docs.length,docs,scope:get(readerDocumentScope),save:doc?get(readerDocumentSaveState)[doc.documentId]:null,conflict:doc?get(readerDocumentConflicts)[doc.documentId]||null:null,targets:get(targets)};},
             openPost(content){openReaderPost({title:'Garden news',keyTitle:'Message from claude',content,messageId:'post-1',remoteMedia:true,post:{author:'claude',at:Date.UTC(2026,11,29),roomId:'news',room:'#garden-news',messageId:'post-1',pictures:[]}});},
-            openSource,setUser(id){setStoredTestDbUserId(id);currentUser.set({dbUserId:id});},setServer(url){activeServerUrl.set(url);}
+            openSource,discard:discardReaderDocument,edit:(id,content)=>updateReaderDocument(id,{content}),of(id){return {doc:get(readerDocuments)[id]??null,save:get(readerDocumentSaveState)[id]??null,conflict:get(readerDocumentConflicts)[id]??null};},setUser(id){setStoredTestDbUserId(id);currentUser.set({dbUserId:id});},setServer(url){activeServerUrl.set(url);}
         };
     `);
     await writeFile(path.join(fixture,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,#app{height:100%;width:100%;margin:0}body{background:#101221;font-family:system-ui}:root{--text-secondary:#d8dbea;--surface-base:#e7e1d2;--text-warning:#ffcc44;--font-sans:system-ui;--accent:#7774e7}</style></head><body><div id="app"></div><script type="module" src="/main.js"></script></body></html>');
-    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/messageLinks':'messageLinks.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/api/authRefresh':'authRefresh.js','$lib/fileLinks/uploadLinkStore':'uploadLinkStore.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js'};
+    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/messageLinks':'messageLinks.js','$lib/context-menu/thing':'thing.js','$lib/context-menu/pictureThing':'thing.js','$lib/context-menu/openThing':'thing.js','$lib/context-menu/ThingDots.svelte':'thing.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/api/authRefresh':'authRefresh.js','$lib/fileLinks/uploadLinkStore':'uploadLinkStore.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js'};
     server=await createServer({configFile:false,root:fixture,plugins:[svelte({configFile:false})],resolve:{dedupe:['svelte'],alias:[...Object.entries(overrides).map(([find,name])=>({find,replacement:path.join(fixture,name)})),{find:'$lib',replacement:path.join(fixture,'src/lib')}]},cacheDir:path.join(fixture,'.vite'),optimizeDeps:{entries:['main.js','src/**/*.{ts,svelte}'],rolldownOptions:{tsconfig:false}},server:{host:'127.0.0.1',port:0,fs:{allow:[frontend]}},logLevel:'warn'});
     await server.listen();const origin=server.resolvedUrls.local[0];
     browser=await chromium.launch({headless:false,executablePath:process.env.READER_CHROMIUM_PATH,args:['--no-sandbox']});
@@ -140,6 +142,33 @@ try {
     await page.waitForFunction(()=>document.querySelector('.reader-document-body')?.textContent?.includes('The gate is shut.')&&window.readerDocTest.state().save==='saved');
     assert.match((await page.evaluate(()=>window.readerDocTest.state())).doc.originalContent,/The gate is open/);
     await page.evaluate(()=>window.readerDocTest.openPost('# Garden news\n\nThe gate is open.\n\n## Fixed\n\n- **Gate**: Hung.'));await page.waitForFunction(()=>document.querySelector('.reader-document-bar')?.textContent?.includes('Local draft'));assert.deepEqual(pageErrors,[]);console.log('Reader local durability, source preservation, sharing handoff, account isolation and local CAS passed');
+    // A page that closed between saving and clearing up leaves a copy under its own name. It is the saved text, not a
+    // draft, and doesn't bring a discarded document back. One with other words was perhaps never saved anywhere: that stays.
+    const leftover=(other,id=null)=>page.evaluate(({other,id})=>{
+        const {doc}=id?window.readerDocTest.of(id):window.readerDocTest.state(),key=`wabi:reader:document-recovery:v2:${encodeURIComponent(doc.scopeId)}:${doc.documentId}:a-closed-page`;
+        localStorage.setItem(key,JSON.stringify(other?{...doc,updatedAt:doc.updatedAt-1000,content:'# Garden news\n\nWords of another window.'}:doc));return {id:doc.documentId,key};
+    },{other,id});
+    const again=async()=>{await page.reload();await page.waitForFunction(()=>!!window.readerDocTest&&window.readerDocTest.state().scope.includes('user:7')&&window.readerDocTest.state().count>0);};
+    const saved=await leftover(false);await again();
+    await page.waitForFunction(key=>localStorage.getItem(key)===null,saved.key);
+    const after=await page.evaluate(id=>window.readerDocTest.of(id),saved.id);assert.match(after.doc.content,/The gate is shut/);assert.equal(after.conflict,null);assert.ok(!['dirty','error'].includes(after.save),`a saved text is ${after.save}`);
+    await page.evaluate(()=>window.readerDocTest.openPost('# Garden news\n\nThe gate is open.\n\n## Fixed\n\n- **Gate**: Hung.'));await page.waitForFunction(id=>window.readerDocTest.state().doc?.documentId===id,saved.id);
+    // What this person typed before a reload goes on here. Its copy goes as soon as the newer words are saved.
+    const before=await page.evaluate(id=>{const {doc}=window.readerDocTest.of(id),key=`wabi:reader:document-recovery:v2:${encodeURIComponent(doc.scopeId)}:${doc.documentId}:before-the-reload`;
+        localStorage.setItem(key,JSON.stringify({...doc,updatedAt:doc.updatedAt+1,content:'# Garden news\n\nHalf a sent'}));return key;},saved.id);
+    await again();assert.match((await page.evaluate(id=>window.readerDocTest.of(id),saved.id)).doc.content,/Half a sent/);
+    await page.evaluate(id=>window.readerDocTest.edit(id,'# Garden news\n\nHalf a sentence and the rest.'),saved.id);
+    await page.waitForFunction(id=>window.readerDocTest.of(id).save==='saved',saved.id);
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),before),null,'older words of the same person');
+    const other=await leftover(true,saved.id);await page.evaluate(id=>window.readerDocTest.discard(id),saved.id);
+    assert.equal((await page.evaluate(id=>window.readerDocTest.of(id),saved.id)).doc,null,'the discarded text is gone');
+    assert.ok(await page.evaluate(key=>localStorage.getItem(key),other.key),'discarding one text leaves the words of another window');await again();
+    assert.match((await page.evaluate(id=>window.readerDocTest.of(id),saved.id)).doc.content,/Words of another window/);
+    await page.evaluate(id=>window.readerDocTest.discard(id),saved.id);
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),other.key),null);await page.reload();await page.waitForFunction(()=>!!window.readerDocTest&&window.readerDocTest.state().scope.includes('user:7'));
+    await page.waitForTimeout(500);
+    assert.equal((await page.evaluate(id=>window.readerDocTest.of(id),saved.id)).doc,null,'a discarded document stays away');
+    assert.deepEqual(pageErrors,[]);
 } finally {
     await browser?.close().catch(()=>{});await server?.close().catch(()=>{});await rm(fixture,{recursive:true,force:true}).catch(()=>{});
 }

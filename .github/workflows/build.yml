@@ -22,6 +22,7 @@ on:
       # Read by the server's tests, the desktop build or the Docker image, so they count as code of those.
       - 'docs/audits/**'
       - 'frontend/src/app.html'
+      - 'frontend/src/lib/whiteboard/boardChange.cases.json'
       - 'frontend/scripts/build-tauri.mjs'
       - 'frontend/scripts/fetch-openmoji.sh'
       # They build the page. The server's tests look for the file names they give, and only the
@@ -219,7 +220,7 @@ jobs:
           fi
           for attempt in 1 2 3; do
             status=0
-            bunx @tauri-apps/cli@2.11.4 build --ci ${{ matrix.args }} ${CONFIG_ARGS[@]+"${CONFIG_ARGS[@]}"} -- --locked 2>&1 | tee "$LOG" || status=$?
+            bunx @tauri-apps/cli@2.12.6 build --ci ${{ matrix.args }} ${CONFIG_ARGS[@]+"${CONFIG_ARGS[@]}"} -- --locked 2>&1 | tee "$LOG" || status=$?
             if [[ $status -eq 0 ]]; then
               exit 0
             fi
@@ -459,6 +460,11 @@ jobs:
           node scripts/write-updater-manifest.mjs --artifacts artifacts --output dist \
             --base-url "https://github.com/$GH_REPO/releases/download/dev" \
             --version "$VERSION" --notes "Development build of ${GITHUB_SHA:0:12}"
+          # The same installers under names that never change, so that a page can link straight to the
+          # file for one system. The updater goes on with the names that carry the version.
+          ln dist/Wabi_*_x64-setup.exe dist/Wabi-windows-setup.exe
+          ln dist/Wabi_*_amd64.deb dist/Wabi-linux.deb
+          ln dist/Wabi-*.x86_64.rpm dist/Wabi-linux.rpm
           if ! gh release view dev >/dev/null 2>&1; then
             gh release create dev --prerelease --target "$GITHUB_SHA" --title 'Wabi development builds' \
               --notes 'Rolling build of main for testers. Replaced on every push; not a release.'

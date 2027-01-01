@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { brotliCompress, constants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { join, relative, sep } from 'node:path';
-import { changePictures, lookAssets, onDemandAssets } from './on-demand-assets.mjs';
+import { changePictures, lookAssets, onDemandAssets, openingPictures } from './on-demand-assets.mjs';
 
 const forceStatic = process.argv.includes('--static');
 const env = { ...process.env };
@@ -87,7 +87,7 @@ if (env.STATIC_BUILD) {
 	const first = [...visit.door, ...visit.app, ...visit.languages.en.app];
 	// The 3D engine, the pictures of the looks and those in What's new stay out as well: they are stored
 	// when somebody uses them.
-	const onDemand = new Set([...changePictures(files), ...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);
+	const onDemand = new Set([...changePictures(files), ...openingPictures(files), ...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);
 	const offline = [...first, ...files.filter((file) => !first.includes(file) && !onDemand.has(file) && !/\.(?:woff|ttf)$/.test(file))];
 	const swPath = join(output, 'sw.js');
 	const sw = await readFile(swPath, 'utf8');

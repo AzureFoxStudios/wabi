@@ -13,6 +13,9 @@ const FIRST = { timeout: 45_000 };
 const named = (name) => ({ name, exact: true });
 const texts = (locator) => locator.evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()).filter(Boolean));
 
+/** A request that fails, or is still open when the window closes, fails on the page and doesn't end the tour. */
+const orGiveUp = (answer) => (route) => answer(route).catch(() => route.abort().catch(() => {}));
+
 /** A server nobody has an account on yet. */
 export async function nobodyYet({ page, stop, address }) {
 	await stop('Before signing in', 'First start of a new server', async () => {
@@ -27,6 +30,14 @@ export async function signedOut({ page, stop, address, app, world }) {
 	const press = (name) => page.getByRole('button', named(name)).first().click();
 	const heading = (name) => page.getByRole('heading', named(name)).waitFor(FIRST);
 
+	await stop('Before signing in', 'The front page, when the community has an address of its own', async () => {
+		// The server writes that address into the page (WABI_COMMUNITY_PATH), and here the walk does.
+		await page.route(`${address}/`, orGiveUp(async (route) => {
+			const response = await route.fetch();
+			await route.fulfill({ response, body: (await response.text()).replace('/*__WABI_PLACE__*/null', '"/crew"') });
+		}));
+		try { await page.goto(address); await heading('Where to?'); } finally { await page.unroute(`${address}/`); }
+	});
 	await stop('Before signing in', 'Sign in', start);
 	await stop('Before signing in', 'Create an account', async () => {
 		await start();
@@ -35,8 +46,15 @@ export async function signedOut({ page, stop, address, app, world }) {
 	});
 	await stop('Before signing in', 'Join with an invite', async () => {
 		const { token } = await world.ask('/invites', 'mira', { expiresInHours: 24, uses: 8 });
-		await page.goto(`${address}/join#invite=${token}`);
-		await heading('Join this community');
+		// An invitation from 127.0.0.1 is refused, because no guest gets there. So this page believes it is somewhere else.
+		const elsewhere = 'https://wabi.example';
+		await page.route(`${elsewhere}/**`, orGiveUp(async (route) => {
+			const { pathname, search } = new URL(route.request().url());
+			await route.fulfill({ response: await route.fetch({ url: (pathname.startsWith('/api/') ? app.server.origin : address) + pathname + search }) });
+		}));
+		await page.goto(`${elsewhere}/join#invite=${token}`);
+		await heading('Night Crew');
+		await page.getByLabel('Your name').waitFor();
 	});
 	await stop('Before signing in', 'Another server', async () => {
 		await start();

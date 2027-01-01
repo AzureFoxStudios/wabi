@@ -20,6 +20,7 @@
 	import Select from '$lib/components/ui/Select.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import DecisionForm from './DecisionForm.svelte';
+	import { projectDrafts } from '$lib/business/projectDrafts.svelte';
 	import DecisionRow from './DecisionRow.svelte';
 
 	let { channelId, onOpenCard, onOpenDecisions, onOpenReviews }: { channelId: string; onOpenCard: (taskId: string) => void; onOpenDecisions: () => void; onOpenReviews: () => void } = $props();
@@ -91,7 +92,11 @@
 		account = getStoredDbUserId(server);
 		looked = account == null ? null : lastLook(server, account, channelId, Date.now());
 		if (looked != null) span = 'look';
-		void load();
+		void load().then(() => {
+			// What was begun here before is open again.
+			const begun = projectDrafts.places(channelId);
+			if (!answering && mayDecide) answering = data?.questions.items.find((card) => begun.includes(`decision:card:${card.taskId}`))?.taskId ?? '';
+		});
 		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => !!answering, look: () => load(true) });
 		return () => { epoch++; live?.stop(); };
 	});

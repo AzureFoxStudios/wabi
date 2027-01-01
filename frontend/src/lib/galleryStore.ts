@@ -198,11 +198,16 @@ export function createGalleryWorkspace() {
 	let looks = 0;
 	let outdated = 0;
 	const uploads = albumUploads();
+	/** Counts the stops: an upload that began before the last one ends. */
+	let stops = 0;
+	/** Works that got in while the list was on its way: it can have been read before them. */
+	let arrivals: Array<{ album: MediaAlbum; entry: MediaAlbumItem }> = [];
 
 	function clear() {
 		generation += 1;
 		loadRequestId += 1;
 		takenOut.clear();
+		arrivals = [];
 		uploads.forget();
 		galleryLeaving.set(new Set());
 		galleryItems.set([]);
@@ -505,7 +510,15 @@ export function createGalleryWorkspace() {
 			galleryItems.set([]);
 			galleryCreators.set([]);
 		} finally {
-			if (requestId === loadRequestId && isCurrent()) galleryLoading.set(false);
+			if (requestId === loadRequestId && isCurrent()) {
+				galleryLoading.set(false);
+				// What the list knows already it knows better: a cover or a title can have changed since.
+				const here = new Set(get(galleryItems).map((item) => item.id));
+				const missing = arrivals.splice(0).filter(({ album, entry }) => !here.has(toGalleryItem(album, entry)?.id ?? ''));
+				for (const { album, entry } of missing) showNew(album, entry);
+				// The list was read too early for them, or they are gone again.
+				if (missing.length > 0) void look(channelId);
+			}
 		}
 	}
 
@@ -522,11 +535,28 @@ export function createGalleryWorkspace() {
 		readAgain(album.scopeId);
 	}
 
+	/** A work that got in without this page: shown if it belongs here. */
+	function added(channelId: string, album: MediaAlbum, entry: MediaAlbumItem): void {
+		if (disposed || get(galleryChannelId) !== channelId) return;
+		// The line is back, so a gallery that did not come can be read now.
+		if (get(galleryError) !== null) void loadGallery(channelId);
+		else if (get(galleryLoading)) arrivals.push({ album, entry });
+		else showNew(album, entry);
+	}
+
+	/** Stop. What is not in yet comes back as failed, and another try goes on from there. */
+	function stopUploads(): void {
+		stops += 1;
+		uploads.halt();
+	}
+
 	async function uploadGalleryImages(
 		channelId: string,
 		files: File[],
 		channelName?: string,
-		spoiler = false
+		spoiler = false,
+		/** Hears of every work the moment it is in. */
+		onadded?: (album: MediaAlbum, entry: MediaAlbumItem) => void
 	): Promise<GalleryUploadResult> {
 		const eligible = files.filter(isGalleryFile);
 		const result: GalleryUploadResult = {
@@ -548,13 +578,13 @@ export function createGalleryWorkspace() {
 		// rotation must not strand an in-flight upload.
 		const before = snapshotSession();
 		const server = before.server;
-		const version = generation;
+		const version = generation, stopsBefore = stops;
 		const channelMatches = () => {
 			const current = get(galleryChannelId);
 			return current === null || current === channelId;
 		};
 		const stillCurrent = () =>
-			!disposed && generation === version && sessionCurrent(server, before.token) && channelMatches();
+			!disposed && generation === version && stops === stopsBefore && sessionCurrent(server, before.token) && channelMatches();
 
 		const token = getAuthToken();
 		if (!token || !channelId) {
@@ -582,7 +612,7 @@ export function createGalleryWorkspace() {
 				result.errors.push('Gallery context changed before the upload could start');
 				return result;
 			}
-			const albums = await listMediaAlbums(token, 'channel', channelId, GALLERY_ALBUM_LIMIT);
+			const albums = await uploads.orStop(listMediaAlbums(token, 'channel', channelId, GALLERY_ALBUM_LIMIT));
 			if (!isCurrent()) {
 				result.errors.push('Stopped: the gallery context changed during upload');
 				return result;
@@ -615,7 +645,9 @@ export function createGalleryWorkspace() {
 					const entry = await uploads.put(channelId, targetAlbum.id, file, { mime: resolveGalleryMime(file), spoiler, isCurrent });
 					result.uploaded++;
 					// A second try can find it in the album the first one went to.
-					if (isCurrent()) showNew(albums.find((album) => album.id === entry.albumId) ?? targetAlbum, entry);
+					const album = albums.find((one) => one.id === entry.albumId) ?? targetAlbum;
+					if (get(galleryChannelId) === channelId && isCurrent()) showNew(album, entry);
+					onadded?.(album, entry);
 					result.failed = result.failed.filter((other) => other !== file);
 				} catch (error) {
 					noteRefusal(error);
@@ -630,10 +662,8 @@ export function createGalleryWorkspace() {
 			result.errors.push(error instanceof Error ? error.message : 'Failed to upload to gallery');
 		}
 
-		// Its works are on the page already, one by one. A gallery that never came is read now.
-		if (result.uploaded > 0 && isCurrent() && (get(galleryChannelId) !== channelId || get(galleryError) !== null)) {
-			await loadGallery(channelId);
-		}
+		// Its works are on the page already, one by one. A gallery that never came is read now; one nobody shows is not.
+		if (result.uploaded > 0 && isCurrent() && get(galleryChannelId) === channelId && get(galleryError) !== null) await loadGallery(channelId);
 
 		return result;
 	}
@@ -725,6 +755,8 @@ export function createGalleryWorkspace() {
 		look,
 		refresh,
 		uploadGalleryImages,
+		added,
+		stopUploads,
 		setSpoiler,
 		setWords,
 		removeWork,

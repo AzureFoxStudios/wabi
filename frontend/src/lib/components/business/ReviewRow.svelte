@@ -3,11 +3,16 @@
 	and what each person or AI said. An AI's approval reads as advice, never as approved.
 -->
 <script lang="ts">
+	import { thing } from '$lib/context-menu/thing';
+	import { pictureThing, uploadThing } from '$lib/context-menu/pictureThing';
 	import { _, dateLocale } from '$lib/i18n';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { openUploadAndTell } from '$lib/openUpload';
-	import { WorkflowError } from '$lib/business/projectWorkflow';
+	import { whyNot, WorkflowError } from '$lib/business/projectRefusal';
 	import { isPicture, judgeReview, picturePair, withdrawReview, type Review, type ReviewItem, type Verdict, type VerdictKind } from '$lib/business/projectReviews';
+	import { keepForm } from '$lib/business/projectDrafts.svelte';
+	import { untrack } from 'svelte';
+	import DraftNote from '$lib/components/ui/DraftNote.svelte';
 	import LoreChatCitation from '$lib/components/lore/LoreChatCitation.svelte';
 	import LoreImageCompare from '$lib/components/lore/LoreImageCompare.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -21,7 +26,9 @@
 	} = $props();
 
 	const id = $props.id();
-	let note = $state('');
+	const words = $state({ note: '' });
+	const draft = untrack(() => keepForm(channelId, `verdict:${row.reviewId}`, words, { revision: row.round, arrived: () => { words.note = ''; onbusy(false); onchanged(); } }));
+	const wasRound = draft.before?.revision ?? untrack(() => row.round);
 	let missing = $state(false);
 	let saving = $state(false);
 	let error = $state('');
@@ -36,20 +43,24 @@
 	const said = (row: Verdict) => $_(`pflow.rv_${row.byAi ? 'ai_' : ''}said_${row.verdict}`, { values: { name: who(row.userId, row.byAi) } });
 	const roleName = (item: ReviewItem) => (item.role === 'reference' ? item.label : `${$_(`pflow.rv_role_${item.role}`)}: ${item.label}`);
 
-	async function run(work: () => Promise<Review>): Promise<void> {
+	async function run(work: () => Promise<unknown>): Promise<void> {
 		if (saving) return;
 		saving = true;
 		error = '';
-		try { await work(); note = ''; onbusy(false); onchanged(); }
+		try { await work(); onchanged(); }
 		catch (cause) {
-			const status = cause instanceof WorkflowError ? cause.status : 0;
-			error = status === 409 ? $_('pflow.save_changed') : status === 403 ? $_('pflow.rv_not_allowed') : $_('pflow.rv_save_failed');
-			if (status === 409) onchanged();
+			error = whyNot(cause);
+			if (cause instanceof WorkflowError && cause.status === 409) onchanged();
 		} finally { saving = false; }
 	}
 	function say(verdict: VerdictKind): void {
-		missing = verdict !== 'approve' && !note.trim();
-		if (!missing) void run(() => judgeReview(channelId, row, verdict, note.trim()));
+		missing = verdict !== 'approve' && !words.note.trim();
+		const note = words.note.trim();
+		if (!missing) void run(async () => {
+			await draft.send<Review>({ what: 'verdict', id: row.reviewId, round: row.round, before: row.verdicts.length, verdict, note }, ({ onto }) => judgeReview(channelId, onto ?? row, verdict, note));
+			words.note = '';
+			onbusy(false);
+		});
 	}
 </script>
 
@@ -59,13 +70,13 @@
 	<p class="meta">{$_('pflow.rv_asked_by', { values: { name: who(row.askedByUserId, row.askedByAi), date: day(row.createdAtMicros) } })}{#if row.taskId}{' · '}<button type="button" class="link" onclick={() => onOpenCard(row.taskId!)}>{$_('pflow.open_card')}</button>{/if}</p>
 	{#if row.summary}<p class="text">{row.summary}</p>{/if}
 	{#if pair}<div class="pair"><LoreImageCompare before={mediaUrl(pair.before.link)} after={mediaUrl(pair.after.link)} /></div>{/if}
-	{#if pictures.length}<div class="pictures">{#each pictures as item}<button type="button" aria-label={roleName(item)} onclick={() => void openUploadAndTell(mediaUrl(item.link), { name: item.label })}><img src={mediaUrl(item.link)} alt={roleName(item)} loading="lazy" /></button>{/each}</div>{/if}
+	{#if pictures.length}<div class="pictures">{#each pictures as item}<button type="button" use:thing={pictureThing({ title: item.label || roleName(item), url: item.link, open: () => void openUploadAndTell(mediaUrl(item.link), { name: item.label }) })} aria-label={roleName(item)} onclick={() => void openUploadAndTell(mediaUrl(item.link), { name: item.label })}><img src={mediaUrl(item.link)} alt={roleName(item)} loading="lazy" /></button>{/each}</div>{/if}
 	{#if others.length}
 		<ul class="items">
 			{#each others as item}
 				<li>
 					{#if item.lore}<LoreChatCitation path={item.lore.path} startLine={item.lore.startLine ?? undefined} endLine={item.lore.endLine ?? undefined} {channelId} />{#if item.lore.revision}<span class="meta">{$_('pflow.rv_revision', { values: { revision: item.lore.revision } })}</span>{/if}
-					{:else if item.link.startsWith('/uploads/')}<button type="button" class="link" onclick={() => void openUploadAndTell(mediaUrl(item.link), { name: item.label })}><Icon name="file" size={14} />{roleName(item)}</button>
+					{:else if item.link.startsWith('/uploads/')}<button type="button" class="link" use:thing={uploadThing(item.label || roleName(item), item.link)} onclick={() => void openUploadAndTell(mediaUrl(item.link), { name: item.label })}><Icon name="file" size={14} />{roleName(item)}</button>
 					{:else}<a href={item.link} target="_blank" rel="noopener noreferrer">{roleName(item)}<Icon name="externalLink" size={12} /></a>{/if}
 				</li>
 			{/each}
@@ -83,11 +94,16 @@
 		</ol>
 	{/if}
 	{#if error}<Notice title={error} />{/if}
+	{#if over && words.note}
+		<p class="meta">{$_('refused.review_over')}</p>
+		<p class="text">{words.note}</p>
+	{/if}
 	{#if !over}
 		<div class="answer">
 			<label class="w-label" for="{id}-note">{$_('pflow.rv_your_words')}</label>
-			<textarea id="{id}-note" class="w-field" class:written={!!note} rows="1" maxlength="4000" bind:value={note} aria-invalid={missing} aria-describedby={missing ? `${id}-missing` : undefined} oninput={() => { missing = false; onbusy(!!note.trim()); }}></textarea>
+			<textarea id="{id}-note" class="w-field" class:written={!!words.note} rows="1" maxlength="4000" readonly={saving} bind:value={words.note} aria-invalid={missing} aria-describedby={missing ? `${id}-missing` : undefined} oninput={() => { missing = false; onbusy(!!words.note.trim()); }}></textarea>
 			{#if missing}<p id="{id}-missing" class="missing" role="alert">{$_('pflow.rv_say_what')}</p>{/if}
+			{#if draft.written && wasRound !== row.round}<p class="meta">{$_('drafts.other_round')}</p>{/if}
 			<div class="actions">
 				{#if mayJudge}
 					{#if row.state !== 'approved'}<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={saving} aria-label={$_('pflow.rv_approve_aria', { values: { title: row.title } })} onclick={() => say('approve')}>{$_('pflow.rv_approve')}</button>{/if}
@@ -98,6 +114,7 @@
 					<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={saving} onclick={() => onagain(row)}>{$_('pflow.rv_again')}</button>
 					<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={saving} onclick={() => void run(() => withdrawReview(channelId, row))}>{$_('pflow.rv_withdraw')}</button>
 				{/if}
+				{#if draft.written}<DraftNote kept={draft.kept} />{/if}
 			</div>
 		</div>
 	{:else if mayJudge}<div class="actions"><button type="button" class="w-btn w-btn--sm" onclick={() => onagain(row)}>{$_('pflow.rv_again')}</button></div>{/if}
@@ -131,5 +148,5 @@
 	textarea.w-field { font: var(--w-t-ui); min-height: 38px; }
 	textarea.w-field.written { min-height: 76px; }
 	.missing { margin-top: 4px; color: var(--w-danger); font: var(--w-t-small); }
-	.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+	.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 </style>

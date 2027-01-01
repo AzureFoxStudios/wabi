@@ -66,6 +66,13 @@
    "gate": "feature:wabi-lore"
   },
   {
+   "method": "GET",
+   "path": "/addons/lore/recordings",
+   "handler": "recordings_room",
+   "source": "core/crates/wabi-server/src/api/lore.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
    "method": "POST",
    "path": "/addons/lore/recordings",
    "handler": "upload_recording",
@@ -2016,6 +2023,27 @@
    "path": "/messages/{channel_id}",
    "handler": "get_messages",
    "source": "core/crates/wabi-server/src/api/messages.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/my-computer",
+   "handler": "mine",
+   "source": "core/crates/wabi-server/src/api/my_computer.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/my-computer/close",
+   "handler": "close",
+   "source": "core/crates/wabi-server/src/api/my_computer.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/my-computer/look",
+   "handler": "look",
+   "source": "core/crates/wabi-server/src/api/my_computer.rs",
    "gate": null
   },
   {

@@ -6,7 +6,8 @@
  * straight to the speakers, so per-call volume is impossible and spatial
  * audio can never see relay audio. This module owns the single graph:
  *
- *   session input (GainNode, per-call volume)
+ *   session input (GainNode; a recording is taken from here)
+ *     → level (GainNode, per-call volume)
  *     → StereoPanner (per-call pan; spatial engine swaps in PannerNode later)
  *     → master (GainNode)
  *     → destination
@@ -25,7 +26,12 @@ const isBrowserAudioAvailable = (): boolean =>
 	typeof (window as typeof window & { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext !== 'undefined';
 
 interface SessionChain {
+	/** Where the sound of this call comes in, as it was sent. */
 	input: GainNode;
+	/** The volume this person chose for the call. */
+	level: GainNode;
+	/** The recorder's tap, made when a recording asks for it. */
+	recorded: MediaStreamAudioDestinationNode | null;
 	panner: StereoPannerNode | null;
 	volume: number;
 	pan: number;
@@ -113,26 +119,24 @@ export function setGraphOutputMuted(muted: boolean): void {
 }
 
 /**
- * Recording tap: a MediaStreamDestination fed by the shared master bus. The
- * call recorder mixes this stream whenever remote audio rides the wabidb
- * relay (no per-peer MediaStreams exist there to record) — 2026-08-27.
- * Created lazily, never disconnected (a silent tap costs nothing).
+ * Recording tap: what one call sends to this device. Taken before volume and deafen, so turning
+ * the call down does not make a hole in the recording, and per call, so another call that is only
+ * heard beside it is not in it. Null while nothing of that call plays here (peer-to-peer calls and
+ * LiveKit have streams of their own).
  */
-let recordTap: MediaStreamAudioDestinationNode | null = null;
-
-export function getCallAudioGraphRecordStream(): MediaStream | null {
-	const handle = ensureCallAudioGraph();
-	if (!handle) return null;
-	if (!recordTap) {
+export function callAudioRecordStream(sessionId: string): MediaStream | null {
+	const chain = chains.get(sessionId);
+	if (!ctx || !chain) return null;
+	if (!chain.recorded) {
 		try {
-			recordTap = handle.ctx.createMediaStreamDestination();
-			handle.master.connect(recordTap);
+			chain.recorded = ctx.createMediaStreamDestination();
+			chain.input.connect(chain.recorded);
 		} catch (error) {
 			console.warn('[CallAudioGraph] record tap unavailable:', error);
 			return null;
 		}
 	}
-	return recordTap.stream;
+	return chain.recorded.stream;
 }
 
 function ensureChain(sessionId: string): SessionChain | null {
@@ -142,16 +146,19 @@ function ensureChain(sessionId: string): SessionChain | null {
 	if (chain) return chain;
 	const input = handle.ctx.createGain();
 	input.gain.value = 1;
+	const level = handle.ctx.createGain();
+	level.gain.value = 1;
+	input.connect(level);
 	let panner: StereoPannerNode | null = null;
 	if (typeof handle.ctx.createStereoPanner === 'function') {
 		panner = handle.ctx.createStereoPanner();
 		panner.pan.value = 0;
-		input.connect(panner);
+		level.connect(panner);
 		panner.connect(handle.master);
 	} else {
-		input.connect(handle.master);
+		level.connect(handle.master);
 	}
-	chain = { input, panner, volume: 100, pan: 0 };
+	chain = { input, level, recorded: null, panner, volume: 100, pan: 0 };
 	chains.set(sessionId, chain);
 	return chain;
 }
@@ -181,9 +188,9 @@ export function setSessionVolume(sessionId: string, volume: number): void {
 	chain.volume = clamped;
 	const gain = clamped / 100;
 	try {
-		chain.input.gain.setTargetAtTime(gain, ctx?.currentTime ?? 0, 0.03);
+		chain.level.gain.setTargetAtTime(gain, ctx?.currentTime ?? 0, 0.03);
 	} catch {
-		chain.input.gain.value = gain;
+		chain.level.gain.value = gain;
 	}
 }
 
@@ -206,6 +213,7 @@ export function detachSession(sessionId: string): void {
 	if (!chain) return;
 	try {
 		chain.input.disconnect();
+		chain.level.disconnect();
 		chain.panner?.disconnect();
 	} catch {
 		/* already detached */

@@ -309,3 +309,41 @@ async fn a_message_under_another_name_or_after_signing_out_goes_nowhere() {
     assert!(refused, "the name still leads somewhere");
     assert_eq!(texts().await, ["mine"]);
 }
+
+/// Others in a room see who is in it. What they see never opens a request in that person's place.
+#[tokio::test]
+async fn the_name_in_a_call_list_is_no_way_in() {
+    let place = place().await;
+    let state = &place.state;
+    let owner = state.owner_user_id.read().await.unwrap() as u64;
+    let second = state.wdb.create_user("second", None, "registered-test-hash").await.unwrap();
+    let (mut rooms, wanted) = (vec![], [ChannelKind::Voice, ChannelKind::Text]);
+    for kind in wanted {
+        let room = state.wdb.create_channel("Room", kind, owner, false).await.unwrap();
+        for person in [owner, second] {
+            state.wdb.add_channel_member(&room, person, MemberRole::Member).await.unwrap();
+        }
+        rooms.push(room);
+    }
+    let mut first = Client::signed_in(&place.app, &place.member).await;
+    first.emit("join", json!("owner")).await;
+    first.event("init").await;
+    first.emit("voice-channel-join", json!({ "channelId": rooms[0], "requestId": "a" })).await;
+    first.event("voice-channel-admitted").await;
+    let mut other = Client::signed_in(&place.app, &token(state, second, false)).await;
+    other.emit("join", json!("second")).await;
+    other.event("init").await;
+    other.emit("voice-channel-join", json!({ "channelId": rooms[0], "requestId": "b" })).await;
+    let list = other.event("voice-channel-state").await;
+    let name = list["members"].as_array().unwrap().iter()
+        .find(|person| person["userId"] == format!("user-{owner}")).unwrap()["socketId"].as_str().unwrap().to_owned();
+    assert!(first.path.contains(&format!("sid={name}")), "the list names the connection");
+    let path = format!("/socket.io/?EIO=4&transport=polling&sid={name}");
+    let body = format!("42{}", json!(["message", { "channelId": rooms[1], "clientMessageId": "x", "text": "x" }]));
+    let (status, said) = Client::ask(&place.app, Method::POST, &path, body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(state.wdb.list_messages_typed(&rooms[1], 100).await.unwrap().is_empty());
+    first.still_works().await;
+    other.still_works().await;
+}

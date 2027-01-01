@@ -30,6 +30,8 @@ const EXPLAINED: Record<string, string> = {
 	'src/lib/components/plugins/YouTubeWatchEmbed.svelte: a script element': "YouTube's own remote control for its player, when somebody opens the shared queue. Still a program of another host.",
 	'src/lib/wabidbMediaRelay.ts: a worker or worklet by address': 'The sound decoder of this build, put together as a blob: address.',
 	'src/lib/myAi.ts: WebAssembly by address': "The line a member pastes into a terminal to connect their computer. The page only shows it. The file is this server's own (static/computer/).",
+	'src/lib/formulas.ts: import of something worked out': 'The address this build gave KaTeX, with a number behind it, because a browser does not ask twice for a script it lost.',
+	'src/lib/formulas.ts: a script element': 'The styles of KaTeX in this build, asked for again when they got lost.',
 	'src/lib/effects/importEffect.ts: import of something worked out': 'A file the person picked on this device, as a blob: address.'
 };
 

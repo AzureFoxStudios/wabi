@@ -2,22 +2,24 @@
 //
 // Implements the wabi-protocol event surface expected by the Svelte frontend.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use socketioxide::{
+    ack::AckStream,
     extract::{AckSender, Data, SocketRef, State},
     handler::ConnectHandler,
     layer::SocketIoLayer,
-    SocketIo,
+    AckError, SendError, SocketError, SocketIo,
 };
 use tokio::sync::{Mutex as TokioMutex, RwLock};
 use tracing::{info, warn};
+use wabidb::projections::messages::MessagePageCursor;
 
-use crate::state::AppState;
+use crate::{adapter::PAGE_BYTES, state::AppState};
 
 /// Global handle to the socket.io presence map. Populated once at server
 /// startup by `create_socket_layer`; read by non-socket handlers such as the
@@ -403,6 +405,14 @@ async fn stop_shares_of(io: &SocketIo, state: &AppState, channel_id: &str, targe
     })).await;
 }
 
+/// End the recording a socket had announced in this room or group call: its slot
+/// there is gone, so its REC badge must not outlive it.
+async fn withdraw_channel_recording(io: &SocketIo, channel_id: &str, socket_id: &str, group_too: bool) {
+    let Some(mut entry) = recording_presence_drop_channel(socket_id, channel_id, group_too) else { return; };
+    let told = std::mem::take(&mut entry.told);
+    broadcast_recording_presence(io, &entry, false, told).await;
+}
+
 /// Tell the room's viewers each evicted roster slot is gone, as disconnect does,
 /// end the person's browser-to-browser shares there, and withdraw a channel
 /// recording the slot announced in the room so its REC badge does not outlive
@@ -414,19 +424,7 @@ async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channe
             "userId":    participant.stable_id,
             "socketId":  participant.socket_id,
         })).await;
-        if let Some(entry) = recording_presence_drop_channel(&participant.socket_id, channel_id) {
-            // The room's remaining roster members, as disconnect cleanup
-            // addresses them; the recorder's own room is always added.
-            let mut rooms: Vec<String> = Vec::new();
-            let voice = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
-                .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
-            if let Some(voice) = voice {
-                if let Some(members) = voice.read().await.get(channel_id) {
-                    rooms.extend(members.iter().map(|member| member.stable_id.clone()));
-                }
-            }
-            broadcast_recording_presence(io, &entry, false, rooms).await;
-        }
+        withdraw_channel_recording(io, channel_id, &participant.socket_id, false).await;
     }
     let people: HashSet<&str> = removed.iter().map(|participant| participant.stable_id.as_str()).collect();
     for person in people {
@@ -656,9 +654,10 @@ async fn authorize_socket_connect(
     State(state): State<SioState>,
 ) -> Result<(), String> {
     // "auth-failed" ends the sign-in in the app, and a guest's visit with it. While the
-    // server misses a file nobody's is over: without that word the app comes again.
+    // server misses a file, or an account has enough connections, nobody's is over: without
+    // that word the app comes again.
     authorize_socket_identity(&socket, &auth, &state).await
-        .map_err(|reason| if reason == crate::blacklist::LIST_UNKNOWN { reason.to_owned() } else { format!("auth-failed: {reason}") })
+        .map_err(|reason| if [crate::blacklist::LIST_UNKNOWN, crate::live_accounts::ENOUGH].contains(&reason) { reason.to_owned() } else { format!("auth-failed: {reason}") })
 }
 
 async fn authorize_socket_identity(
@@ -688,6 +687,9 @@ async fn authorize_socket_identity(
         Ok(Some(user)) => user.password_hash.is_empty(),
         _ => return Err("account access unavailable; please sign in again"),
     };
+    if !state.app.live_accounts.sign_in(identity.user_id, socket.req_parts()) {
+        return Err(crate::live_accounts::ENOUGH);
+    }
     if guest {
         socket.extensions.insert(GuestViewer);
     }
@@ -695,6 +697,9 @@ async fn authorize_socket_identity(
     socket.extensions.insert(AuthToken(token));
     if let Some(presence) = auth.get("presence").and_then(Value::as_str) {
         socket.extensions.insert(HandshakePresence(UserPresence::parse(presence)));
+    }
+    if auth.get("showsRecording") == Some(&Value::Bool(true)) {
+        socket.extensions.insert(ConfirmsSigns);
     }
     Ok(())
 }
@@ -1555,7 +1560,12 @@ async fn run_scoped_event<F>(
         return;
     }
     let _until_done = match entry {
-        Entry::LeftOut => return,
+        Entry::LeftOut => {
+            if let Some((name, answer)) = event.left_out() {
+                let _ = socket.emit(name, &answer);
+            }
+            return;
+        }
         Entry::Refused => {
             for (name, answer) in event.refusals() {
                 let _ = socket.emit(name, &answer);
