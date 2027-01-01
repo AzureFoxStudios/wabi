@@ -17,6 +17,8 @@ test('the names of a project are asked for again when a request is lost', async 
 test('nobody asks again without access, or when the project was left', async () => {
 	expect(await read([() => new Response('', { status: 403 }), here])).toBeNull();
 	expect(asked).toBe(1);
+	expect(await read([() => { throw new Error('You were banned from this channel'); }, here])).toBeNull();
+	expect(asked).toBe(1);
 	expect(await read([broken, here], () => asked === 0)).toBeNull();
 	expect(asked).toBe(1);
 });
