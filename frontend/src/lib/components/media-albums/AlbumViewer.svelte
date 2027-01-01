@@ -3,7 +3,7 @@
 	import { isConfirmOpen } from '$lib/confirm';
 	import MediaViewer from '../message/MediaViewer.svelte';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
-	import { openedThing } from '$lib/context-menu/openThing';
+	import { closeThingMenu, openedThing } from '$lib/context-menu/openThing';
 	import { thing, type Thing } from '$lib/context-menu/thing';
 	import Icon from '../ui/Icon.svelte';
 	import PhotoInSteps from '../ui/PhotoInSteps.svelte';
@@ -31,6 +31,9 @@
 	export let itemThing: (item: MediaAlbumItem) => Thing;
 
 	$: item = items[index];
+	$: shownId = item?.id;
+	// Another one stands here now, such as when somebody removed this one: its menu goes with it.
+	$: if (shownId) closeThingMenu();
 	$: hidden = covered(item);
 	const zoom = createPictureZoom();
 	$: canZoom = !hidden && !isVideoAlbumItem(item);

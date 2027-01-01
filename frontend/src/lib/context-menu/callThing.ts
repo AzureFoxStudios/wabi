@@ -21,7 +21,7 @@ export const callThing = ({ title, userId, pin, open }: {
 		return {
 			open: open && { run: open, label: t('calls.strip_open') },
 			pin: pin && { ...pin, label: t(pin.pinned ? 'call_tile.unpin_tile' : 'call_tile.pin_tile') },
-			own: person ? [{ id: 'profile', label: t('profile_card.view_profile'), icon: 'user', onSelect: async () => (await import('$lib/profilePanelNavigation')).openProfilePanel(person) }] : []
+			own: person ? [{ id: 'profile', label: t('profile_card.view_profile'), icon: 'user', onSelect: () => void import('$lib/profilePanelNavigation').then(({ openProfilePanel }) => openProfilePanel(person)) }] : []
 		};
 	}
 });

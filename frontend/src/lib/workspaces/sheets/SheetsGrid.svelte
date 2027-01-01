@@ -633,8 +633,14 @@
             const{row,col}=cell.dataset as{row:string;col:string};
             return(selectedSet.has(cellKey(row,col))||choose(row,col))&&showThingMenu(cellThing('cell'),at,grid,grid);
         }
-        if(row){selectRow(rowIndex.get(row)??-1);return selectedRow===row&&showThingMenu(cellThing('rows'),at,grid,grid);}
-        if(column){selectColumn(colIndex.get(column)??-1);return selectedColumn===column&&showThingMenu(cellThing('columns'),at,grid,grid);}
+        if(row){
+            const index=rowIndex.get(row)??-1,several=!!bounds&&!!current&&bounds.r1>bounds.r0&&bounds.c0===0&&bounds.c1===current.columns.length-1&&index>=bounds.r0&&index<=bounds.r1;
+            if(!several)selectRow(index);return(several||selectedRow===row)&&showThingMenu(cellThing('rows',several),at,grid,grid);
+        }
+        if(column){
+            const index=colIndex.get(column)??-1,several=!!bounds&&bounds.c1>bounds.c0&&bounds.r0===0&&bounds.r1===rows.length-1&&index>=bounds.c0&&index<=bounds.c1;
+            if(!several)selectColumn(index);return(several||selectedColumn===column)&&showThingMenu(cellThing('columns',several),at,grid,grid);
+        }
         return false;
     }
     function gridContextMenu(event:MouseEvent){
@@ -650,24 +656,25 @@
             insertAxis(session.data,current!.id,kind,list.findIndex(item=>item.id===id)+offset,session.origin);
         });
     }
-    /** `of`: what was asked for. The menu of a whole row has nothing about columns. */
-    function cellThing(of:'cell'|'rows'|'columns'):Thing{
+    /** `of`: what was asked for. The menu of a whole row has nothing about columns. `several` of them stay
+     * selected, and then only what goes for all of them is there: inserting and deleting take one at a time. */
+    function cellThing(of:'cell'|'rows'|'columns',several=false):Thing{
         const off=allowSelected?undefined:{disabled:true,hint:$_('office.sheets.protected')};
         const insert=(id:string,kind:'rows'|'columns',offset:0|1):MenuEntry=>({id:`cm-${id}`,label:$_(`office.sheets.${id.replace('-','_')}`),icon:kind==='rows'?'rowAdd':'columnAdd',onSelect:()=>insertAt(kind,offset)});
         const copies:MenuEntry={id:'cm-copy',label:$_('office.sheets.copy'),icon:'copy',shortcut:'Ctrl C',onSelect:()=>{grid?.focus();document.execCommand('copy');}};
-        return{kind:'cell',title:of==='rows'?String((sheetRow.get(selectedRow)??0)+1):of==='columns'?columnName(colIndex.get(selectedColumn)??0):cellName,actions:()=>({
+        return{kind:'cell',title:several?references(sheetRowsOf(bounds!.r0,bounds!.r1),bounds!.c0,bounds!.c1):of==='rows'?String((sheetRow.get(selectedRow)??0)+1):of==='columns'?columnName(colIndex.get(selectedColumn)??0):cellName,actions:()=>({
             own:!editable?[copies]:[
                 {id:'cm-cut',label:$_('office.sheets.cut'),icon:'copy',shortcut:'Ctrl X',onSelect:()=>{grid?.focus();document.execCommand('cut');},...off},
                 copies,
                 {id:'cm-sep-1',type:'separator'},
-                ...(of==='columns'?[]:[insert('row-above','rows',0),insert('row-below','rows',1)]),
-                ...(of==='rows'?[]:[insert('column-left','columns',0),insert('column-right','columns',1)]),
+                ...(several||of==='columns'?[]:[insert('row-above','rows',0),insert('row-below','rows',1)]),
+                ...(several||of==='rows'?[]:[insert('column-left','columns',0),insert('column-right','columns',1)]),
                 {id:'cm-sep-2',type:'separator'},
                 ...(of==='cell'?[joinItem('cm-merge')]:[]),
                 ...(of==='rows'?[]:[{id:'cm-fill-down',label:$_('office.sheets.fill_down'),icon:'arrowRight' as const,shortcut:'Ctrl D',onSelect:()=>fillBlock('down'),...off}]),
                 {id:'cm-clear',label:$_('office.sheets.clear_contents'),icon:'x',shortcut:'Delete',onSelect:clearSelection,...off}
             ],
-            remove:!editable?[]:([['rows','delete_row'],['columns','delete_column']]as const).filter(([kind])=>of==='cell'||of===kind)
+            remove:!editable||several?[]:([['rows','delete_row'],['columns','delete_column']]as const).filter(([kind])=>of==='cell'||of===kind)
                 .map(([kind,label])=>({asks:'undo'as const,label:$_(`office.sheets.${label}`),run:()=>axis(kind,true)}))
         })};
     }
@@ -1402,7 +1409,7 @@
         </section>
     {/if}
 
-    <div class="sheet-grid" class:freeze id={gridId} bind:this={grid} tabindex="0" role="region" aria-label={$_('office.sheets.grid')} aria-busy={calculating} use:held={(target,at)=>!closestTo(target,'input,textarea')&&openMenuOn(target,at)} oncontextmenu={gridContextMenu} onkeydown={keydown} onpaste={paste} oncopy={copyEvent} oncut={event=>copyEvent(event,true)} onscroll={()=>{scrollTop=grid.scrollTop;viewportHeight=grid.clientHeight;}}>
+    <div class="sheet-grid" class:freeze id={gridId} bind:this={grid} tabindex="0" role="region" aria-label={$_('office.sheets.grid')} aria-busy={calculating} use:held={(target,at)=>!closestTo(target,'input,textarea,.col-resize,.fill-handle')&&openMenuOn(target,at)} oncontextmenu={gridContextMenu} onkeydown={keydown} onpaste={paste} oncopy={copyEvent} oncut={event=>copyEvent(event,true)} onscroll={()=>{scrollTop=grid.scrollTop;viewportHeight=grid.clientHeight;}}>
         {#if current}<table role="grid" aria-label={current.name} aria-rowcount={rows.length+1} aria-colcount={current.columns.length+1} aria-multiselectable="true" style:--sheet-row={`${rowHeight}px`} style:width={`${tableWidth}px`}><colgroup><col class="sheet-col-label"/>{#each current.columns as column(column.id)}<col style:width={`${widthOf(column.id)}px`}/>{/each}</colgroup><thead><tr><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label corner" scope="col" title={$_('office.sheets.select_all')} onclick={selectAll}><span class="sr-only">{$_('office.sheets.row')}</span></th>{#each current.columns as column,index(column.id)}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th scope="col" data-head-col={column.id} class:selected-head={selectedColumns.has(column.id)} style:width={`${widthOf(column.id)}px`} onmousedown={event=>{if(wantsCell())event.preventDefault();}} onpointerdown={event=>headPointerDown(event,columnName(index))} onclick={event=>{if(!headHandled&&!pointHead(columnName(index)))selectColumn(index,event.shiftKey);headHandled=false;}}>{columnName(index)}<!-- svelte-ignore a11y_no_static_element_interactions --><span class="col-resize" aria-hidden="true" onpointerdown={event=>resizeStart(event,column.id)} onclick={event=>event.stopPropagation()} ondblclick={event=>{event.stopPropagation();autoFit(column.id);}}></span></th>{/each}</tr></thead><tbody>
             {#if first>0}<tr aria-hidden="true"><td colspan={current.columns.length+1} style:height={`${first*rowHeight}px`} class="spacer"></td></tr>{/if}
             {#each visible as row(row.id)}{@const ri=rowIndex.get(row.id)??-1}<tr aria-rowindex={ri+2} style:height={`${rowHeight}px`}><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label" data-head-row={row.id} class:selected-head={selectedRows.has(row.id)} scope="row" onmousedown={event=>{if(wantsCell())event.preventDefault();}} onpointerdown={event=>headPointerDown(event,String((sheetRow.get(row.id)??-1)+1))} onclick={event=>{if(!headHandled&&!pointHead(String((sheetRow.get(row.id)??-1)+1)))selectRow(ri,event.shiftKey);headHandled=false;}}>{(sheetRow.get(row.id)??-1)+1}</th>{#each current.columns as column(column.id)}{@const cellStyle=ysheet?styleOf(ysheet,row.id,column.id):{}}{@const isNumber=numeric(row.id,column.id)}{@const ci=colIndex.get(column.id)??-1}{@const cf=cfAt(row.id,column.id)}<td role="gridcell" class:edge-t={bounds?.r0===ri} class:edge-b={bounds?.r1===ri} class:edge-l={bounds?.c0===ci} class:edge-r={bounds?.c1===ci} aria-readonly={!editable||isProtected(row.id,column.id)} aria-selected={selectedSet.has(cellKey(row.id,column.id))} class:selected={selectedSet.has(cellKey(row.id,column.id))} class:active={row.id===activeRow&&column.id===activeColumn} class:protected={isProtected(row.id,column.id)} class:bordered={cellStyle.border} class:num={isNumber} class:old={isOld(row.id,column.id)} style:font-weight={cf?.bold||cellStyle.bold?'700':undefined} style:font-style={cellStyle.italic?'italic':undefined} style:text-decoration={cellStyle.underline?'underline':undefined} style:text-align={cellStyle.align||(isNumber?'right':undefined)} style:background-color={cf?.fill||cellStyle.fill||undefined} style:color={cf?.color||cellStyle.color||(cf?.fill||cellStyle.fill?'#172326':undefined)} style:white-space={cellStyle.wrap?'normal':undefined} style:width={`${widthOf(column.id)}px`} style:max-width={`${widthOf(column.id)}px`} class:copied={copied.has(cellKey(row.id,column.id))} class:found={findKeys.has(cellKey(row.id,column.id))} class:fillpreview={!!fillPreview&&ri>=fillPreview.r0&&ri<=fillPreview.r1&&ci>=fillPreview.c0&&ci<=fillPreview.c1} class:pointed={!!pointCells&&ri>=pointCells.r0&&ri<=pointCells.r1&&ci>=pointCells.c0&&ci<=pointCells.c1} title={cellTitle(row.id,column.id)} data-thing="cell" onpointerdown={event=>cellPointerDown(event,ri,ci,row.id,column.id)} onmousedown={event=>{if(!inEditor(event)&&wantsCell())event.preventDefault();}} data-row={row.id} data-col={column.id} onclick={event=>cellClick(event,row.id,column.id)} ondblclick={event=>{if(!inEditor(event)&&choose(row.id,column.id))startEdit();}}>{#if editing&&editSurface==='cell'&&row.id===activeRow&&column.id===activeColumn}<textarea class="sheet-cell-editor" rows={Math.min(8,draft.split('\n').length)} wrap="off" bind:this={cellEditor} style:min-width={activeJoined?`${placeOf(activeJoined).width}px`:undefined} style:min-height={activeJoined?`${placeOf(activeJoined).height}px`:undefined} role="combobox" aria-label={$_('office.sheets.editing_cell',{values:{cell:cellName}})} aria-autocomplete="list" aria-expanded={suggestions.length>0} aria-controls={suggestId} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" oninput={cellInput} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} onblur={cellBlur}></textarea>{:else}<span style:max-height={`${rowHeight-8}px`}>{value(row.id,column.id)||' '}</span>{/if}</td>{/each}</tr>{/each}

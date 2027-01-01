@@ -16,7 +16,7 @@
 	import SpoilerCover from './ui/SpoilerCover.svelte';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { thing, type Thing } from '$lib/context-menu/thing';
-	import { openedThing } from '$lib/context-menu/openThing';
+	import { closeThingMenu, openedThing } from '$lib/context-menu/openThing';
 	import ZoomButtons from './ui/ZoomButtons.svelte';
 	import { confirmAction, isConfirmOpen } from '$lib/confirm';
 	import { openShareModal } from '$lib/shareStore';
@@ -69,6 +69,9 @@
 	} = feedbackSession;
 
 	$: currentItem = items[currentIndex] || null;
+	$: shownId = currentItem?.id;
+	// Another one stands here now, such as when somebody removed this one: its menu goes with it.
+	$: if (shownId) closeThingMenu();
 	$: isHidden = currentItem !== null && covered(currentItem);
 	$: shareRecord = currentItem ? sharedGalleryRef(currentItem, channelId || '', coveredOutside(currentItem)) : null;
 	$: currentCreator = currentItem?.creator

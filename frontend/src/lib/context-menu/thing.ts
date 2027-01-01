@@ -22,7 +22,7 @@ export type { Thing } from './openThing';
 let hosted = false;
 /** The menu itself, once per window: no page has to remember it, a panel in its own window included. */
 export function host(): void {
-	if (hosted) return;
+	if (hosted || typeof document === 'undefined') return;
 	hosted = true;
 	// By itself: mounted from within a row, it would go still with that row, and a menu whose entry takes
 	// the row away would stay open over the page.

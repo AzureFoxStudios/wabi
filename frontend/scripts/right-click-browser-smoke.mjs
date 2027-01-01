@@ -176,6 +176,11 @@ try {
 				await page.locator(`#things ${head}`).nth(1).click({ button: 'right' });
 				assert.deepEqual(await menu(page), rows, head);
 				await close(page);
+				// Several that are selected stay so, and there is only what goes for all of them.
+				await page.locator(`#things ${head}`).nth(3).click({ modifiers: ['Shift'] });
+				await page.locator(`#things ${head}`).nth(2).click({ button: 'right' });
+				assert.deepEqual(await menu(page), head.includes('col') ? ['Cut', 'Copy', '-', 'Fill down', 'Clear contents'] : ['Cut', 'Copy', '-', 'Clear contents'], `several of ${head}`);
+				await close(page);
 			}
 		});
 		// Shift keeps the browser's own menu, and so does a text field.
@@ -387,6 +392,16 @@ try {
 		await phone.waitForTimeout(700);
 		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 	};
+	// Two fingers zoom: one lands after the other, and no menu comes, not even after they have left.
+	await right('two fingers on a phone', async () => {
+		const box = await (await show(phone, 'picture')).boundingBox();
+		const first = { x: box.x + 10, y: box.y + 10, id: 1 }, second = { x: box.x + 30, y: box.y + 30, id: 2 };
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first] });
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first, second] });
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		await phone.waitForTimeout(800);
+		assert.equal(await phone.locator('[role=menu]').count(), 0);
+	});
 	for (const kind of kinds) await right(`${kind} on a phone`, async () => {
 		const thing = await show(phone, kind);
 		await thing.scrollIntoViewIfNeeded();
