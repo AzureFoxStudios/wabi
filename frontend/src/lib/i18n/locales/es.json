@@ -946,7 +946,7 @@
   },
   "maturity": {
     "preview": "Vista previa",
-    "preview_title": "Candidata a integración, no es una función desplegada",
+    "preview_title": "Todavía es una vista previa: algo puede cambiar o fallar",
     "preview_hint": "vista previa",
     "optional_addon": "Complemento opcional",
     "optional_addon_preview": "Complemento opcional · Vista previa",

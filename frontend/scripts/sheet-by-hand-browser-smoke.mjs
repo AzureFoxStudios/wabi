@@ -73,6 +73,9 @@ try {
 	assert(await active(page, 'D6'), 'after an arrow key, Enter goes straight down');
 	await choose(page, 'B6'); await page.keyboard.press('Tab'); await cell(page, 'C6').click(); await page.keyboard.press('Enter');
 	assert(await active(page, 'C7'), 'after a click, Enter goes straight down');
+	// In the last row there is no next one, so the cursor stays where it is and not on the name just typed.
+	await choose(page, 'B100'); await typed([['Mia', '3']]);
+	assert(await active(page, 'C100'), 'Enter in the last row stays there');
 	console.log('- a list typed with Tab and Enter keeps its columns');
 
 	// ---- Rows somebody sorted for themselves ----

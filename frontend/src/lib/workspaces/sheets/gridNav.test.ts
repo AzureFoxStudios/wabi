@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { around, commitDirection, edgeOf, endTarget, homeTarget, jumpTarget, nextInRange, pageTarget, parseAddress, stepTo, tabbedFrom, type Pos } from './gridNav';
+import { around, backTo, commitDirection, edgeOf, endTarget, homeTarget, jumpTarget, nextInRange, pageTarget, parseAddress, stepTo, tabbedFrom, type Pos } from './gridNav';
 
 /** A column of data at C: rows 2-4 filled, a gap, then rows 7-8 filled. */
 const data = new Set(['1,2', '2,2', '3,2', '6,2', '7,2']);
@@ -62,6 +62,16 @@ test('a list goes back to the column where its Tabs began', () => {
 	expect(tabbedFrom(1, 3, 2)).toBe(1);
 	expect(tabbedFrom(1, 1, 0)).toBe(0);
 	expect(tabbedFrom(null, 2, 1)).toBe(1);
+});
+
+test('Enter after Tabs never goes back onto the row just typed', () => {
+	expect(backTo({ r: 1, c: 3 }, { r: 2, c: 3 }, 1, undefined)).toEqual({ r: 2, c: 1 });
+	expect(backTo({ r: 1, c: 3 }, { r: 2, c: 3 }, -1, undefined)).toEqual({ r: 2, c: 3 });
+	// The last row: there is no next one.
+	expect(backTo({ r: 99, c: 3 }, { r: 99, c: 3 }, 1, undefined)).toEqual({ r: 99, c: 3 });
+	// "Monday" over three rows: the second row goes on beside it. A block that begins below is a place to go to.
+	expect(backTo({ r: 1, c: 2 }, { r: 2, c: 2 }, 1, { r0: 1, r1: 3, c0: 1, c1: 1 })).toEqual({ r: 2, c: 2 });
+	expect(backTo({ r: 1, c: 2 }, { r: 2, c: 2 }, 1, { r0: 2, r1: 3, c0: 1, c1: 1 })).toEqual({ r: 2, c: 1 });
 });
 
 test('the name box takes a cell or a range, any case, with or without $', () => {

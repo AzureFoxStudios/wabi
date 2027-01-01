@@ -946,7 +946,7 @@
   },
   "maturity": {
     "preview": "Preview",
-    "preview_title": "Integration candidate, not a deployed feature",
+    "preview_title": "Still a preview: something may change or go wrong",
     "preview_hint": "preview",
     "optional_addon": "Optional add-on",
     "optional_addon_preview": "Optional add-on · Preview",

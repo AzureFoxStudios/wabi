@@ -25,7 +25,7 @@
     import type {Calculation} from './calculate';
     import {MOST_PIECES,references,sortRows,stretches,takesSeveral} from './viewRows';
     import {SheetWorker} from './workerClient';
-    import {around,commitDirection,edgeOf,endTarget,homeTarget,jumpTarget,nextInRange,pageTarget,parseAddress,stepTo,tabbedFrom,type Direction,type Pos,type RangeBounds} from './gridNav';
+    import {around,backTo,commitDirection,edgeOf,endTarget,homeTarget,jumpTarget,nextInRange,pageTarget,parseAddress,stepTo,tabbedFrom,type Direction,type Pos,type RangeBounds} from './gridNav';
     import {accept as acceptName,callAt,signatureParts,suggest} from './autocomplete';
     import {FUNCTION_CATALOG,summariesIn,type FunctionInfo} from './functionCatalog';
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
@@ -178,7 +178,7 @@
     });
     $effect(()=>{
         const raw=focusAnchor;if(!raw||raw===lastFocused)return;const anchor=parseAnchor(raw);if(anchor?.kind!=='range')return;lastFocused=raw;
-        if(!commit())return;filter='';sort='none';sheetId=anchor.sheetId;selectedRow=anchor.rows[0];selectedColumn=anchor.columns[0];endRow=anchor.rows.at(-1)||'';endColumn=anchor.columns.at(-1)||'';
+        if(!commit())return;tabs=null;filter='';sort='none';sheetId=anchor.sheetId;selectedRow=anchor.rows[0];selectedColumn=anchor.columns[0];endRow=anchor.rows.at(-1)||'';endColumn=anchor.columns.at(-1)||'';
         const target=book.sheets.find(sheet=>sheet.id===anchor.sheetId),index=target?.rows.findIndex(row=>row.id===selectedRow)??-1;if(index>=0&&grid){grid.scrollTop=index*rowHeight;scrollTop=grid.scrollTop;grid.focus();}
     });
     onDestroy(()=>{disposed=true;session.doc.off('update',changed);calculationId++;if(calculationTimer)clearTimeout(calculationTimer);engine.close();for(const worker of comparing)worker.close();if(onPaper)dropPaper();});
@@ -342,10 +342,12 @@
     /** Enter and Tab in one cell: on to the next one. After Tabs, Enter goes back under the column where they began, so a list keeps its columns. */
     function goOn(key:'Enter'|'Tab',shift:boolean){
         if(!current)return;
-        const from=activePos(),began=tabs?.at===activeRow+activeColumn?current.columns.findIndex(item=>item.id===tabs!.column):-1,to=step(from,commitDirection(key,shift));
+        const from=activePos(),began=tabs?.at===activeRow+activeColumn?current.columns.findIndex(item=>item.id===tabs!.column):-1;
         if(!commit())return;
-        selectPos(key==='Enter'&&began>=0?{r:to.r,c:began}:to);grid?.focus();
-        if(key==='Tab')tabs={column:current.columns[tabbedFrom(began>=0?began:null,from.c,to.c)].id,at:activeRow+activeColumn};
+        // Only now: what was typed can take its row out of a filtered view.
+        const next=step(from,commitDirection(key,shift));
+        selectPos(key==='Enter'?backTo(from,next,began,joinedAt(next.r,began)):next);grid?.focus();
+        if(key==='Tab')tabs={column:current.columns[tabbedFrom(began>=0?began:null,from.c,activePos().c)].id,at:activeRow+activeColumn};
     }
     /** Arrow keys while a formula wants a reference move a highlighted cell and write its address. */
     function pointMove(direction:Direction,extend:boolean){
