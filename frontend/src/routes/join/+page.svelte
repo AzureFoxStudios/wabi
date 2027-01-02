@@ -10,7 +10,8 @@
 	import GetOnWithIt from '$lib/hosting/GetOnWithIt.svelte';
 	import { askForFace, checkCommunityForJoin, faceOnThisPage, skipWelcome, type Face } from '$lib/hosting/community';
 	import { joiningWith, MadeBefore } from '$lib/hosting/joining';
-	import { plainProblem, type Problem } from '$lib/hosting/plainProblem';
+	import { PlainProblem, plainProblem, type Problem } from '$lib/hosting/plainProblem';
+	import type { HostAccount } from '$lib/hosting/status';
 	import { savedServers } from '$lib/savedServerStore';
 	import { isDesktopTauri, isTauriRuntime } from '$lib/tauri-platform';
 	import { initializeTheme } from '$lib/theme/initTheme';
@@ -27,7 +28,15 @@
 	let invitation = $state<JoinInvitation | null>(null);
 	/** The place this leads to: where the invitation comes from, or whoever sent this page. */
 	let server = $state('');
-	let join: ReturnType<typeof joiningWith>;
+	let join: ReturnType<typeof joiningWith> | undefined;
+	/** From another house: the app opens the way itself, and `server` is where that way begins. */
+	let far = $state.raw<ReturnType<typeof import('$lib/hosting/fromAfar').comeFromAfar> | null>(null);
+	/** They have an account there already: only the name and the password count. */
+	let returning = $state(false);
+	/** The account is made, but this computer is not at home there yet. Its name and password stand as they are. */
+	let made = $state.raw<HostAccount | null>(null);
+	/** Somebody left this page: nothing goes on behind the next one. */
+	let gone = false;
 	/** Who is signed in on this device while somebody else fills in the form. */
 	let before = $state('');
 	let view = $state<'form' | 'known' | 'in' | 'lost' | null>(null);
@@ -72,12 +81,17 @@
 		catch (cause) { if (location.hash.length > 1) problem = plainProblem(cause, 'join_page.problem_link'); }
 		// Admission secrets belong in memory, never browser history or request URLs.
 		history.replaceState(history.state, '', location.pathname + location.search);
-		server = invitation?.server ?? (inApp ? '' : location.origin);
+		server = invitation ? invitation.server : inApp ? '' : location.origin;
 		face = faceOnThisPage(server);
 		look();
 		void begin();
 		const again = setInterval(() => { if (away && (!busy || view === 'in')) void reach().catch(() => {}); }, 8000);
-		return () => clearInterval(again);
+		return () => {
+			gone = true;
+			clearInterval(again);
+			// The invitation's way in took the place of another one: the next page starts afresh, with its own.
+			if (far && view !== 'in') location.reload();
+		};
 	});
 	async function begin() {
 		if (isTauriRuntime() && server) await readStoredSignIn(server);
@@ -85,7 +99,10 @@
 		const member = !!server && !!getAuthToken(server) && !!getStoredUsername(server) && !isTemporaryGuestSession(server);
 		view = member ? 'known' : invitation ? 'form' : 'lost';
 		if (view === 'lost') return;
-		if (invitation) join = joiningWith(invitation);
+		if (invitation?.door) {
+			if (!inApp) { problem = { text: 'join_page.problem_needs_app' }; view = 'lost'; return; }
+			far = (await import('$lib/hosting/fromAfar')).comeFromAfar(invitation.door);
+		}
 		if (view === 'form') {
 			try { name = localStorage.getItem(TYPED) ?? ''; } catch { /* then it starts empty */ }
 			if (matchMedia('(pointer: fine)').matches) void focus('name');
@@ -97,10 +114,18 @@
 	function look() {
 		if (!face && server) looking ??= askForFace(server).then((shown) => { face = shown; }, () => { looking = null; });
 	}
+	/** Over the way from another house nobody has to be in the same Wi-Fi. */
+	function explain(cause: unknown, otherwise: string): Problem {
+		const why = plainProblem(cause, otherwise);
+		return far ? far.plainly(why) : why;
+	}
 	/** Is anybody there? Asked while somebody types, so it costs no waiting afterwards. */
 	function reach(): Promise<void> {
-		reached ??= checkCommunityForJoin(server).then(() => { away = null; look(); }, (cause) => {
-			reached = null; away = plainProblem(cause, 'join_page.problem_unreachable');
+		reached ??= (async () => {
+			if (far) server = await far.arrive();
+			else await checkCommunityForJoin(server);
+		})().then(() => { away = null; look(); }, (cause) => {
+			reached = null; away = explain(cause, 'join_page.problem_unreachable');
 			throw cause;
 		});
 		return reached;
@@ -112,7 +137,7 @@
 	}
 	async function focus(field: string) { await tick(); document.getElementById(`new-${field}`)?.focus(); }
 
-	function nameIsDone() { if (name.trim() && !suggested && picked === null) picked = spareHandle(); }
+	function nameIsDone() { if (!returning && name.trim() && !suggested && picked === null) picked = spareHandle(); }
 	function pickHandle() { picked = suggested || spareHandle(); void focus('handle'); }
 	/** "Next" on a phone's keyboard is the way to the next field, not a try to join. */
 	function next(event: KeyboardEvent) {
@@ -128,6 +153,7 @@
 
 	function wrong(): Problem | null {
 		if (!name.trim()) return { text: 'join_page.problem_name_missing' };
+		if (returning) return password ? null : { text: 'join_page.problem_password_missing' };
 		if (!HANDLE_RULE.test(handle)) return { text: 'join_page.problem_handle' };
 		return password.length < 8 ? { text: 'join_page.problem_password_short' } : null;
 	}
@@ -143,7 +169,7 @@
 		const patience = setTimeout(() => { slow = true; }, 8000);
 		let why: Problem | null = null;
 		try { await reach(); await action(); }
-		catch (cause) { if (!away) why = plainProblem(cause, 'join_page.problem_unknown'); }
+		catch (cause) { if (!away) why = explain(cause, 'join_page.problem_unknown'); }
 		clearTimeout(patience);
 		busy = ''; crowded = slow = false;
 		if (why) await refuse(why);
@@ -153,15 +179,27 @@
 		const missing = wrong();
 		if (missing) return refuse(missing);
 		await run(skip ? 'skip' : 'join', async () => {
-			const account = await join({ username: name.trim(), handle, password }, () => { crowded = true; }).catch((cause) => {
+			join ??= joiningWith({ server, token: invitation!.token });
+			let account = made ?? await (returning && far ? far.signIn(name.trim(), password) : join({ username: name.trim(), handle, password }, () => { crowded = true; })).catch((cause) => {
 				if (cause instanceof MadeBefore) ({ username: name, handle: picked, password } = cause.person);
 				throw cause;
 			});
-			useCommunityAccount(server, account);
+			if (far) {
+				made = account;
+				const username = account.user.username;
+				const home = await far.moveIn(account, () => far!.signIn(username, password)).catch((cause) => {
+					// The account is there, so nobody should think that joining failed.
+					const why = explain(cause, 'join_page.problem_almost');
+					throw new PlainProblem(/_unreachable|_no_way/.test(why.text) ? 'join_page.problem_almost' : why.text, why.detail);
+				});
+				({ server, account } = home);
+			}
+			if (gone) return;
+			useCommunityAccount(server, account, far ? face?.name || $_('join_page.friends_place') : undefined);
 			name = account.user.username;
 			password = '';
 			try { localStorage.removeItem(TYPED); } catch { /* it was never there */ }
-			await goIn(() => skipWelcome(server, skip));
+			await goIn(returning ? undefined : () => skipWelcome(server, skip));
 		});
 	}
 	/** Leaving at once would throw away what is on its way, so the app opens when all of it is here. */
@@ -172,12 +210,15 @@
 		const asked = also?.().then(() => true, () => false);
 		await Promise.all([bring(), asked]);
 		// Leaving while nobody answers would end on the browser's own error page.
-		for (reached = null; !await reach().then(() => true, () => false);) await new Promise((resolve) => setTimeout(resolve, 3000));
+		for (reached = null; !gone && !await reach().then(() => true, () => false);) await new Promise((resolve) => setTimeout(resolve, 3000));
 		// The signal was gone when it asked. A second no, and the Welcome page comes first.
 		if (also && !await asked) await also().catch(() => {});
+		if (gone) return;
 		try { sessionStorage.setItem(JOINED, '1'); } catch { /* then it starts like any other time */ }
 		await openCommunity(server, true);
 	}
+	/** Through the door for invitations the sign-in page of the place does not open, so it happens here. */
+	function toReturn() { returning = !returning; picked = null; problem = null; void focus('name'); }
 	/** Under this account or another one, but never as whoever was here before. */
 	async function signIn() {
 		if (isTauriRuntime()) await readStoredSignIn(server);
@@ -205,11 +246,12 @@
 	</p>
 {/snippet}
 {#snippet nameHint()}
-	{#if picked === null && handle}{$_('join_page.handle_line', { values: { handle: `@${handle}` } })} <button type="button" class="text-link" disabled={!!busy} onclick={pickHandle}>{$_('join_page.handle_pick')}</button>
+	{#if returning}{$_('join_page.returning_hint')}
+	{:else if picked === null && handle}{$_('join_page.handle_line', { values: { handle: `@${handle}` } })} <button type="button" class="text-link" disabled={!!busy || !!made} onclick={pickHandle}>{$_('join_page.handle_pick')}</button>
 	{:else}{$_('join_page.name_hint')}{/if}
 {/snippet}
 {#snippet handleHint()}{$_('join_page.handle_hint')}{/snippet}
-{#snippet passwordHint()}{$_(plain ? 'join_page.password_hint_http' : 'join_page.password_hint')}{/snippet}
+{#snippet passwordHint()}{$_(plain && !far ? 'join_page.password_hint_http' : 'join_page.password_hint')}{/snippet}
 
 <main class="desktop-communities one-thing">
 	<header bind:this={header} tabindex="-1">
@@ -227,8 +269,8 @@
 		{:else if view}
 			{#if view === 'in'}<p>{$_('join_page.you_are_in', { values: { name: me } })}</p>
 			{:else if view === 'form' && face?.name}<p>{$_('join_page.invited_to')}</p>{/if}
-			<h1>{face?.name || (view === 'form' ? $_('join_page.invited') : remembered || host)}</h1>
-			{#if view === 'form' && (server !== location.origin || !face?.name)}<p class="community-address">{host}</p>{/if}
+			<h1>{face?.name || (view === 'form' ? $_('join_page.invited') : remembered || (far ? $_('join_page.friends_place') : host))}</h1>
+			{#if view === 'form' && !far && (server !== location.origin || !face?.name)}<p class="community-address">{host}</p>{/if}
 		{/if}
 	</header>
 
@@ -236,24 +278,24 @@
 		<form novalidate onfocusin={() => void bring()} oninput={typed} onsubmit={(event) => { event.preventDefault(); void accept(false); }}>
 			{#if before}<p class="signs-out">{$_('join_page.signs_out', { values: { name: before } })}</p>{/if}
 			<label class="w-label" for="new-name">{$_('join_page.name')}</label>
-			<input class="w-field" id="new-name" bind:value={name} onblur={nameIsDone} onkeydown={next} disabled={!!busy} maxlength="32" autocomplete="nickname" autocapitalize="words" spellcheck="false" enterkeyhint="next" aria-invalid={at === 'name' || undefined} aria-describedby="new-name-foot" />
+			<input class="w-field" id="new-name" bind:value={name} onblur={nameIsDone} onkeydown={next} disabled={!!busy || !!made} maxlength="32" autocomplete="nickname" autocapitalize="words" spellcheck="false" enterkeyhint="next" aria-invalid={at === 'name' || undefined} aria-describedby="new-name-foot" />
 			{@render foot('name', nameHint)}
 			{#if picked !== null}
 				<label class="w-label" for="new-handle">{$_('login.field_handle')}</label>
-				<span class="w-field"><span class="handle-prefix" aria-hidden="true">@</span><input id="new-handle" bind:value={picked} onkeydown={next} disabled={!!busy} maxlength="33" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid={at === 'handle' || undefined} aria-describedby="new-handle-foot" /></span>
+				<span class="w-field"><span class="handle-prefix" aria-hidden="true">@</span><input id="new-handle" bind:value={picked} onkeydown={next} disabled={!!busy || !!made} maxlength="33" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid={at === 'handle' || undefined} aria-describedby="new-handle-foot" /></span>
 				{@render foot('handle', handleHint)}
 			{/if}
 			<!-- What a password manager keeps as the name: the @name never changes and signs in as well. -->
 			<input class="for-password-managers" type="text" name="username" autocomplete="username" value={handle} readonly tabindex="-1" aria-hidden="true" />
 			<label class="w-label" for="new-password">{$_('login.auth.password_placeholder')}</label>
-			<PasswordField id="new-password" bind:value={password} disabled={!!busy} autocomplete="new-password" enterkeyhint="go" invalid={at === 'password'} aria-describedby="new-password-foot" />
-			{@render foot('password', passwordHint)}
+			<PasswordField id="new-password" bind:value={password} disabled={!!busy || !!made} autocomplete={returning ? 'current-password' : 'new-password'} enterkeyhint="go" invalid={at === 'password'} aria-describedby="new-password-foot" />
+			{#if !returning || at === 'password'}{@render foot('password', passwordHint)}{/if}
 			{#if !at || at === 'form'}{@render trouble()}{/if}
-			<button class="w-btn w-btn--primary w-btn--lg" aria-busy={busy === 'join'} disabled={!!busy}><span class="w-btn__swap"><span>{$_('join_page.join')}</span><span>{$_('join_page.joining')}</span></span></button>
+			<button class="w-btn w-btn--primary w-btn--lg" aria-busy={busy === 'join'} disabled={!!busy}><span class="w-btn__swap"><span>{$_(returning ? 'join_page.sign_in' : 'join_page.join')}</span><span>{$_('join_page.joining')}</span></span></button>
 			<p class="w-field-hint waiting" role="status">{crowded ? $_('join_page.many_at_once') : slow ? $_('join_page.slow') : ''}</p>
 		</form>
-		<GetOnWithIt does={$_('join_page.skips_welcome')} doing={$_('join_page.joining')} busy={busy === 'skip'} disabled={!!busy} onclick={() => void accept(true)} />
-		<footer>{$_('join_page.have_account')} <button type="button" class="text-link" disabled={!!busy} onclick={() => void run('open', signIn)}>{$_('join_page.sign_in')}</button></footer>
+		{#if !returning}<GetOnWithIt does={$_('join_page.skips_welcome')} doing={$_('join_page.joining')} busy={busy === 'skip'} disabled={!!busy} onclick={() => void accept(true)} />{/if}
+		{#if !made}<footer>{#if !returning}{$_('join_page.have_account')}{' '}{/if}<button type="button" class="text-link" disabled={!!busy} onclick={() => far ? toReturn() : void run('open', signIn)}>{$_(returning ? 'join_page.new_here' : 'join_page.sign_in')}</button></footer>{/if}
 	{:else if view === 'known'}
 		<p>{$_('join_page.known', { values: { name: me } })}</p>
 		{@render trouble()}

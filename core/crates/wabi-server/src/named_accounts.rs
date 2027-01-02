@@ -103,6 +103,7 @@ mod tests {
             ("server_center.json", r#"{"welcomePending":[84]}"#, 84),
             ("e2ee_state.json", r#"{"albumAgreements":{"group-900":[85]}}"#, 85),
             ("tailcat/keys.json", r#"[{"user_id":86,"public_key":"nodekey:900"}]"#, 86),
+            ("tailcat/invitations.json", r#"{"keys":[{"publicKey":"900","endsAt":1700000000,"joinedUserId":88}]}"#, 88),
             ("join-invites-v1.json", r#"{"grants":[{"channelId":"dm-user-87-user-3","max_uses":900}]}"#, 87),
             // What a person can choose is not looked at.
             ("web_push.json", r#"{"subscriptions":{"https://push.example/9":{"user_id":5,"device_id":"user-900","label":"dm-900"}}}"#, 5),

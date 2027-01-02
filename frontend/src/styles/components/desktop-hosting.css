@@ -231,6 +231,19 @@
 	width: 100%;
 	height: 100%;
 }
+/* The whole message is there to be read before it is sent. */
+.invite-code textarea.invite-code__message {
+	resize: none;
+	font: var(--w-t-ui);
+	overflow-wrap: anywhere;
+}
+.invite-code #copy-message {
+	width: 100%;
+	margin-top: 12px;
+}
+.invite-code > h2 {
+	margin: 32px 0 4px;
+}
 .invite-code__link {
 	display: flex;
 	gap: 8px;
@@ -518,6 +531,10 @@
 	color: var(--w-mute);
 	font: var(--w-t-small);
 	text-wrap: pretty;
+}
+.desktop-communities .by-itself {
+	display: flex;
+	margin: 16px auto 0;
 }
 .one-thing .code-waiting {
 	display: flex;

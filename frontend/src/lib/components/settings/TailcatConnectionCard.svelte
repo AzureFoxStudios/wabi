@@ -15,7 +15,7 @@
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { carryPresence } from '$lib/presenceChoice';
 	import { getServerUrl, goToServerOnLoad } from '$lib/serverUrl';
-	import { clearTailcatConnection, isCurrentTailcatProxy, recoverStoppedTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
+	import { clearTailcatConnection, hasWayBack, isCurrentTailcatProxy, isPlaceOfItsOwn, recoverStoppedTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import {
 		getTailcatConnectInfo,
 		registerTailcatKey,
@@ -40,7 +40,8 @@
 
 	const desktop = $derived(isTauriRuntime());
 	/** The tunnel can run while this window is at the usual address. Then nothing here goes through it. */
-	const card = $derived(tailcatCardState({ info, desktop, connected: tunnel?.connected === true && isCurrentTailcatProxy(), refusedStatus }));
+	const place = $derived(isPlaceOfItsOwn(tunnel));
+	const card = $derived(tailcatCardState({ info, desktop, connected: place || (tunnel?.connected === true && isCurrentTailcatProxy()), refusedStatus }));
 	const LABELS = {
 		connected: 'tail.state_connected', members_only: 'tail.state_members_only', error: 'tail.state_unknown',
 		checking: 'privacy.state.checking_short', not_offered: 'tail.state_not_offered', needs_app: 'tail.state_needs_app',
@@ -209,11 +210,11 @@
 					{$_(LABELS[card])}
 				</p>
 				<p class="w-srow__hint">
-					{$_(HINTS[card])}
+					{$_(place ? 'tail.hint_place' : HINTS[card])}
 				</p>
 			</div>
 			<div class="w-srow__control">
-				{#if tunnel?.connected}
+				{#if hasWayBack(tunnel)}
 					<button type="button" class="w-btn w-btn--sm" disabled={busy} aria-busy={busy} onclick={disconnect}>{$_('tail.disconnect')}</button>
 				{/if}
 				{#if card === 'registered'}

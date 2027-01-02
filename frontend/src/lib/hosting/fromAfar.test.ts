@@ -1,0 +1,124 @@
+import { beforeEach, expect, mock, test } from 'bun:test';
+
+/** What happened, in order: the native commands and the requests. */
+const went: string[] = [];
+/** Where the requests went, whole. */
+const asked: string[] = [];
+let answers: Record<string, Array<unknown>> = {};
+mock.module('../desktopHosting', () => ({
+	hostCommand: async (name: string, args?: { address?: string; place?: boolean }) => {
+		went.push([name, args?.address, args?.place && 'place'].filter(Boolean).join(' '));
+		const wrong = answers[name]?.shift();
+		if (wrong) throw wrong;
+		if (name === 'tailcat_register_key') return 'nodekey:own';
+		return { proxyPort: name === 'tailcat_visit' ? 20111 : 20222, tunnelKey: 'ab'.repeat(32), sameAddress: true, openToLocalPrograms: false };
+	}
+}));
+mock.module('../tunnelDoor', () => ({ doorOf: () => null, useDoor: () => {} }));
+mock.module('../authSession', () => ({ clearAuthSession: () => {}, clearStoredIdentity: () => {}, getAuthToken: () => null }));
+mock.module('./community', () => ({
+	checkCommunityForJoin: async (server: string) => {
+		went.push(`look ${new URL(server).port}`);
+		const next = answers.look?.shift();
+		if (next) throw next;
+	}
+}));
+const { comeFromAfar } = await import('./fromAfar');
+const { PlainProblem } = await import('./plainProblem');
+const silence = () => new PlainProblem('join_page.problem_unreachable');
+const account = { accessToken: 'access', refreshToken: 'refresh', user: { id: 7, username: 'Mia' } };
+const door = { address: 'tcDoor', port: 3003, key: 'cd'.repeat(32) };
+/** Nobody is asked to sign in again. */
+const never = async () => { throw new Error('signed in again'); };
+const far = () => comeFromAfar(door, async () => {});
+
+beforeEach(() => {
+	went.length = asked.length = 0;
+	answers = { connect: [{ address: null }, { address: 'tcHome', pipePort: 3002 }] };
+	globalThis.fetch = (async (url: string, options: RequestInit) => {
+		const path = new URL(url).pathname.replace('/api/addons/tailcat/', '');
+		went.push(path);
+		asked.push(url);
+		if ((options.headers as Record<string, string>).Authorization === 'Bearer old') return Response.json({ error: 'Sign in again' }, { status: 401 });
+		if (path !== 'connect') return Response.json({ id: 'k' });
+		const next = answers.connect.shift();
+		if (next instanceof Error) throw next;
+		return Response.json(next);
+	}) as unknown as typeof fetch;
+});
+
+test('a contact that got lost is no answer; the place is dialled once', async () => {
+	answers.look = [silence(), silence()];
+	expect(await far().arrive()).toBe('http://127.0.0.1:20111');
+	expect(went).toEqual(['tailcat_visit tcDoor', 'look 20111', 'look 20111', 'look 20111']);
+});
+
+test('a real answer is said at once', async () => {
+	answers.look = [new PlainProblem('join_page.problem_not_ready')];
+	expect(far().arrive()).rejects.toThrow('join_page.problem_not_ready');
+});
+
+test('this computer gets in with its own key, and only after the place has let it in', async () => {
+	const way = far();
+	await way.arrive();
+	went.length = 0;
+	expect(await way.moveIn(account, never)).toEqual({ server: 'http://127.0.0.1:20222', account });
+	// The last one goes over its own way: from then on the place may end the invitation's key.
+	expect(went).toEqual(['tailcat_register_key', 'keys', 'connect', 'connect', 'tailcat_connect tcHome place', 'look 20222', 'connect']);
+	expect(asked.at(-1)).toBe('http://127.0.0.1:20222/api/addons/tailcat/connect');
+});
+
+test('when the signal is lost on the last step, the next press goes on', async () => {
+	const way = far();
+	await way.arrive();
+	answers.connect = [new TypeError('Failed to fetch'), { address: 'tcHome', pipePort: 3002 }];
+	await expect(way.moveIn(account, never)).rejects.toThrow('Failed to fetch');
+	went.length = 0;
+	expect(await way.moveIn(account, never)).toEqual({ server: 'http://127.0.0.1:20222', account });
+	// Already at home there: nothing is registered or dialled a second time.
+	went.length = 0;
+	expect(await way.moveIn(account, never)).toEqual({ server: 'http://127.0.0.1:20222', account });
+	expect(await way.arrive()).toBe('http://127.0.0.1:20222');
+	expect(went).toEqual(['look 20222', 'connect', 'look 20222']);
+});
+
+test('when the change-over itself fails, the next press tries that again and nothing before it', async () => {
+	const way = far();
+	await way.arrive();
+	answers.tailcat_connect = ['tailcat socks exited immediately (bad address or no network)', 'could not bind the private tunnel forwarder'];
+	await expect(way.moveIn(account, never)).rejects.toThrow('join_page.problem_no_way');
+	// The invitation's own way ended with the try: asking there again could never work.
+	went.length = 0;
+	await expect(way.moveIn(account, never)).rejects.toThrow('join_page.problem_no_way');
+	expect(went).toEqual(['tailcat_connect tcHome place']);
+	went.length = 0;
+	expect(await way.arrive()).toBe('http://127.0.0.1:20222');
+	expect((await way.moveIn(account, never)).server).toBe('http://127.0.0.1:20222');
+	expect(went).toEqual(['tailcat_connect tcHome place', 'look 20222', 'look 20222', 'connect']);
+});
+
+test('a sign-in that ran out meanwhile is renewed, once', async () => {
+	const way = far();
+	await way.arrive();
+	went.length = 0;
+	const old = { ...account, accessToken: 'old' };
+	let again = 0;
+	expect((await way.moveIn(old, async () => { again++; return account; })).account).toBe(account);
+	expect(again).toBe(1);
+	expect(went.slice(0, 3)).toEqual(['tailcat_register_key', 'keys', 'keys']);
+	const other = far();
+	await other.arrive();
+	await expect(other.moveIn(old, async () => old)).rejects.toThrow('Sign in again');
+});
+
+test('what the app itself says about a failure stays in the log', async () => {
+	answers.tailcat_visit = ['could not bind the private tunnel forwarder'];
+	const why = await far().arrive().catch((cause: unknown) => cause) as InstanceType<typeof PlainProblem>;
+	expect([why.text, why.detail]).toEqual(['join_page.problem_no_way', undefined]);
+});
+
+test('what a server or the browser says about a failure stays in the log too', () => {
+	const { plainly } = far();
+	expect(plainly({ text: 'join_page.problem_unknown', detail: 'Failed to fetch' })).toEqual({ text: 'join_page.problem_unknown' });
+	expect(plainly({ text: 'join_page.problem_unreachable', detail: '502' })).toEqual({ text: 'join_page.problem_unreachable_far' });
+});

@@ -4,7 +4,7 @@ import { PlainProblem } from './hosting/plainProblem';
 import type { HostCommand, HostStatus } from './hosting/status';
 
 const fresh: HostStatus = {
-	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', error: null,
+	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', byItself: false, error: null,
 	dataDirectory: '/profile/community', logDirectory: '/profile/logs', backupIds: [], binaryAvailable: true,
 	buildRevision: 'test', testBuild: true, communityName: '', hasCommunity: false, serverId: null
 };

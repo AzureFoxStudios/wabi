@@ -1,0 +1,118 @@
+/**
+ * Coming in from another home. The invitation brings a key that opens the place for joining and nothing
+ * else. Once there is an account, this computer's own key takes its place, and the app keeps the way: it
+ * connects by itself whenever it opens with this place (`tailcat_open`, `tunnelDoor.ts`).
+ * Design: docs/plans/2026-09-01-tailcat-private-access.md, "An invitation with a key of its own"
+ */
+import { clearAuthSession, clearStoredIdentity } from '../authSession';
+import { hostCommand } from '../desktopHosting';
+import type { FarDoor } from '../hostInvites';
+import { doorOf, useDoor } from '../tunnelDoor';
+import { checkCommunityForJoin } from './community';
+import { PlainProblem, type Problem } from './plainProblem';
+import type { HostAccount } from './status';
+
+interface Tunnel { proxyPort: number; tunnelKey: string; sameAddress: boolean; openToLocalPrograms: boolean }
+/** A contact that came a moment too early gets lost; after this long the other computer is probably off. */
+const PATIENCE = 20_000;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** What the app's own part says about a failure is for a log: it speaks of parts nobody here has to know. */
+async function native<T>(name: string, args?: Record<string, unknown>): Promise<T> {
+	try { return await hostCommand<T>(name, args); }
+	catch (cause) {
+		console.warn('[From another house]', name, cause);
+		throw new PlainProblem('join_page.problem_no_way');
+	}
+}
+
+async function through(opening: Promise<Tunnel>): Promise<{ server: string; before: boolean }> {
+	const tunnel = await opening;
+	// Every request needs the tunnel's key from here on.
+	useDoor(doorOf({ connected: true, ...tunnel }));
+	return { server: `http://127.0.0.1:${tunnel.proxyPort}`, before: tunnel.sameAddress };
+}
+
+/** The sign-in has run out: it lasts 15 minutes, and a lost signal can last longer. */
+class SignedOut extends Error {}
+
+async function ask<T>(url: string, options: RequestInit = {}): Promise<T> {
+	const response = await fetch(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(45_000), ...options, headers: { 'Content-Type': 'application/json', ...options.headers } });
+	const body = await response.json().catch(() => null) as { error?: unknown } | null;
+	if (!response.ok || !body) throw new (response.status === 401 ? SignedOut : Error)(String(body?.error ?? response.status));
+	return body as T;
+}
+
+export function comeFromAfar({ address, port, key }: FarDoor, pause = wait) {
+	let visited = '';
+	/** How this computer reaches the place by itself. Once the place has said it, the invitation is not needed any more. */
+	let home: { address: string; pipePort: number } | null = null;
+	/** Where the app finds the place from now on, once it does. */
+	let own = '';
+
+	/** The place answers there. The app dials again by itself meanwhile, so the first silence is no answer. */
+	async function answers(server: string): Promise<string> {
+		for (const began = Date.now(); ;) {
+			try { await checkCommunityForJoin(server); return server; }
+			catch (cause) { if (Date.now() - began > PATIENCE || !(cause instanceof PlainProblem) || !/_unreachable/.test(cause.text)) throw cause; }
+			await pause(1500);
+		}
+	}
+
+	/** Opens the way with the invitation's key, or with this computer's own once it has one. Where the place is then. */
+	async function arrive(): Promise<string> {
+		return answers(home ? await settle(home) : (visited ||= (await through(native<Tunnel>('tailcat_visit', { address, pipePort: port, key }))).server));
+	}
+
+	/** Somebody who has an account there already, on another computer or from a try before this one. */
+	const signIn = (username: string, password: string) =>
+		ask<HostAccount>(`${visited}/api/auth/login`, { method: 'POST', body: JSON.stringify({ username: username.replace(/^@/, ''), password }) });
+
+	/** This computer's own way in. The invitation's ends with it, so a failed try is made good here and not there. */
+	async function settle(at: { address: string; pipePort: number }): Promise<string> {
+		if (own) return own;
+		const { server, before } = await through(native<Tunnel>('tailcat_connect', { ...at, place: true }));
+		if (!before) {
+			// Another place may have had this port: what was kept under it is not for this one.
+			clearAuthSession(server);
+			clearStoredIdentity(server);
+		}
+		return own = server;
+	}
+
+	/** From the invitation's key to this computer's own. After a lost signal it goes on where it was. `again` signs in once more. */
+	async function moveIn(account: HostAccount, again: () => Promise<HostAccount>): Promise<{ server: string; account: HostAccount }> {
+		const member = async <T>(path: string, options: RequestInit = {}): Promise<T> => {
+			const as = () => ask<T>(`${visited}/api/addons/tailcat/${path}`, { ...options, headers: { Authorization: `Bearer ${account.accessToken}` } });
+			try { return await as(); }
+			catch (cause) {
+				if (!(cause instanceof SignedOut)) throw cause;
+				account = await again();
+				return as();
+			}
+		};
+		if (!home) {
+			const publicKey = await native<string>('tailcat_register_key');
+			await member('keys', { method: 'POST', body: JSON.stringify({ publicKey }) });
+			// The address is there once the place has let the new key in.
+			for (let tries = 0; !home; tries++) {
+				const info = await member<{ address: string | null; pipePort: number }>('connect');
+				if (info.address) home = { address: info.address, pipePort: info.pipePort };
+				else if (tries >= 20) throw new PlainProblem('join_page.problem_almost');
+				else await pause(1500);
+			}
+		}
+		// The place starts its door anew for the new key, and the app dials again until it is open.
+		const server = await answers(await settle(home));
+		// Said over this computer's own way, so the place knows that the invitation's key may end. Nobody waits for it.
+		void ask(`${server}/api/addons/tailcat/connect`, { headers: { Authorization: `Bearer ${account.accessToken}` } }).catch(() => {});
+		return { server, account };
+	}
+
+	/** Only what the app has words for. What a server or a browser says about a failure is for the log. */
+	function plainly(why: Problem): Problem {
+		if (why.detail) console.warn('[From another house]', why.text, why.detail);
+		return { text: /_unreachable/.test(why.text) ? 'join_page.problem_unreachable_far' : why.text };
+	}
+	return { arrive, signIn, moveIn, plainly };
+}
