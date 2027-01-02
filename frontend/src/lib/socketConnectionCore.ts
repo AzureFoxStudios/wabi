@@ -23,7 +23,7 @@ import { authRejectionOutcome } from './authRejection';
 import { getRefreshToken, placeWasKept, tryRefresh } from './api/authRefresh';
 import { VALID_TRANSITIONS, type ConnectionState, socket, connected, connectionState } from './socketConnectionState';
 import { callSessionManager, backfillCallSessionChannelNames } from './callSessionManager';
-import { callSocketDisconnected, callSocketInitialized } from './callSocketLifecycle';
+import { callSocketDisconnected, callSocketInitialized, callsLoaded } from './callSocketLifecycle';
 import { SocketHeartbeat } from './socketConnectionHeartbeat';
 import { SocketReconnectionManager } from './socketConnectionReconnect';
 import { drainOutboundQueue } from '$lib/wabidb/drain';
@@ -1743,8 +1743,9 @@ export class SocketManager {
 			if (!payload?.channelId || !payload.user?.userId) return;
 			_updateVoiceChannelMember(payload.channelId, payload.user.userId, payload.user);
 			// Phase 2: attributed join sound + session roster update, but only
-			// for channels WE are connected to (silent for everyone else).
-			void import('./calling').then((m) => {
+			// for channels WE are connected to (silent for everyone else). Not worth
+			// loading the calling code for, least of all while the app itself still loads.
+			if (callsLoaded()) void import('./calling').then((m) => {
 				m.handleVoiceParticipantJoined(payload.user.userId, payload.user.username, payload.channelId);
 			}).catch(() => undefined);
 		});
@@ -2091,7 +2092,7 @@ export class SocketManager {
 			if (!payload?.channelId || !payload.userId) return;
 			const gone = _removeVoiceChannelMember(payload.channelId, payload.userId, payload.socketId);
 			// Phase 2: attributed leave sound for channels we are connected to.
-			void import('./calling').then((m) => {
+			if (callsLoaded()) void import('./calling').then((m) => {
 				m.handleVoiceParticipantLeft(payload.userId, payload.channelId, gone ? undefined : payload.socketId);
 			}).catch(() => undefined);
 		});

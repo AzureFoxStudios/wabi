@@ -3,6 +3,7 @@ import { arrive, kept, load, lose, moment, openPage, SERVER } from '../../../tes
 
 const { addReaction } = await import('../messageReactions');
 const { NO_SERVER_QUEUE_ERROR } = await import('./queue/groupPolicy');
+const { getServerSettings } = await import('../serverSettings');
 
 /** What a guest left waiting. They have no account, so only the address says which server it is for. */
 const leftWaiting = (id: string, server?: string) => kept.set(`corechat:${id}`, {
@@ -30,4 +31,18 @@ test('everything that waits says which server it is for', async () => {
 	await addReaction('hall', 'm1', 'wave');
 	await moment();
 	expect([...kept.values()].map(({ type, server }) => [type, server])).toEqual([['add-reaction', SERVER]]);
+});
+
+/** It waited for a server that never kept one. */
+test('a bookmark that an older version left waiting becomes one of this device', async () => {
+	kept.clear();
+	await load();
+	leftWaiting('star', SERVER);
+	leftWaiting('no star', SERVER);
+	Object.assign(kept.get('corechat:star')!, { type: 'pin-channel', payload: { channelId: 'hall' } });
+	Object.assign(kept.get('corechat:no star')!, { type: 'unpin-channel', payload: { channelId: 'tonight' } });
+	const line = await arrive();
+	await moment();
+	expect([...line.all('pin-channel'), ...line.all('unpin-channel'), ...kept.values()]).toEqual([]);
+	expect(getServerSettings(SERVER).bookmarkedChannelIds).toEqual(['hall']);
 });

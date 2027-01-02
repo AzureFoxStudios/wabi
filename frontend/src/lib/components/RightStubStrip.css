@@ -135,24 +135,6 @@
 }
 .stub.pinned .stub-icon { color: var(--w-sig); }
 
-/* Stowed: still pinned, shown again when the stage has room. A quiet dashed outline of the tab
-   it will become; the stub's tooltip and description say it in words. */
-.stub.stowed::before {
-	content: '';
-	position: absolute;
-	inset: 4px 4px 4px 0;
-	border: var(--w-bw) dashed var(--w-line-strong);
-	border-left: 0;
-	border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
-	pointer-events: none;
-}
-.rail.side-left .stub.stowed::before {
-	inset: 4px 0 4px 4px;
-	border-left: var(--w-bw) dashed var(--w-line-strong);
-	border-right: 0;
-	border-radius: var(--radius-inner) 0 0 var(--radius-inner);
-}
-
 /* High Contrast (§5.2): hover is an inset ring instead of a fill; a peek keeps its fill and adds it. */
 :root[data-char='contrast'] .stub:not(.pinned):hover {
 	background: transparent;

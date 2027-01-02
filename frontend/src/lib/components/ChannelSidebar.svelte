@@ -256,8 +256,8 @@
 	let ownProfilePopoutAnchor: HTMLElement | null = null;
 
 	function openOwnProfilePopout(event: CustomEvent<{ anchor: HTMLElement | null }>) { if (!$currentUser) return; ownProfilePopoutAnchor = event.detail?.anchor ?? null; showOwnProfilePopout = true; }
-	// Read the per-server mute list from the store value (isServerChannelMuted() indexes the
-	// store object itself, so it never sees a mute).
+	// Read the per-server mute list from the store: isServerChannelMuted() answers once and
+	// does not follow a change.
 	$: mutedChannelIds = new Set<string>($activeServerSettings.mutedChannelIds ?? []);
 	function isChannelLocallyMuted(id: string) { return mutedChannelIds.has(id); }
 	/** Muted channels hidden by the "hide muted" setting; the open channel always stays listed. */
@@ -1093,13 +1093,13 @@
 		}
 	}
 	function closeContextMenu() { showContextMenu = false; contextMenuChannel = null; }
-	function isChannelBookmarked(ch: Channel) { return !!$currentUser?.id && (ch.pinnedBy?.includes($currentUser.id) ?? false); }
+	function isChannelBookmarked(ch: Channel) { return $activeServerSettings.bookmarkedChannelIds.includes(ch.id); }
 	function toggleChannelBookmark(ch: Channel) { isChannelBookmarked(ch) ? unpinChannel(ch.id) : pinChannel(ch.id); }
 
 	// Built when the menu opens; the reactive inputs are passed in so a mute or follow change
 	// while it is open re-renders the rows.
 	$: channelMenuItems = contextMenuChannel
-		? buildChannelMenuItems(contextMenuChannel, { muted: mutedChannelIds, followed: followedChannelIds, unreadCounts: $channelUnreadCounts, alerts: $pushChannelChoice, canCreate: canCreateChannel, layout: $layoutStore, switching: switchingAlerts, followedChannels: $currentServerFollowedChannels, followPrefs: followedChannelPreferences, categories: allCategories, canReorder: canReorderChannels, canDelete: $canDeleteCommunityChannel, user: $currentUser, rooms: $channels, breakouts: breakoutChannelsByParent })
+		? buildChannelMenuItems(contextMenuChannel, { muted: mutedChannelIds, bookmarked: $activeServerSettings.bookmarkedChannelIds, followed: followedChannelIds, unreadCounts: $channelUnreadCounts, alerts: $pushChannelChoice, canCreate: canCreateChannel, layout: $layoutStore, switching: switchingAlerts, followedChannels: $currentServerFollowedChannels, followPrefs: followedChannelPreferences, categories: allCategories, canReorder: canReorderChannels, canDelete: $canDeleteCommunityChannel, user: $currentUser, rooms: $channels, breakouts: breakoutChannelsByParent })
 		: [];
 	/**
 	 * Channel menu (spec §7.4, §9.6): sentence case at the source, kicker groups (Open, Follow,
@@ -1109,7 +1109,7 @@
 	 */
 	function buildChannelMenuItems(
 		ch: Channel,
-		state: { muted: Set<string>; followed: Set<string>; unreadCounts: Record<string, number>; alerts: PushChannelChoice; canCreate: boolean; layout: typeof $layoutStore; switching: boolean; followedChannels: typeof $currentServerFollowedChannels; followPrefs: typeof followedChannelPreferences; categories: Channel[]; canReorder: boolean; canDelete: boolean; user: typeof $currentUser; rooms: Channel[]; breakouts: typeof breakoutChannelsByParent }
+		state: { muted: Set<string>; bookmarked: string[]; followed: Set<string>; unreadCounts: Record<string, number>; alerts: PushChannelChoice; canCreate: boolean; layout: typeof $layoutStore; switching: boolean; followedChannels: typeof $currentServerFollowedChannels; followPrefs: typeof followedChannelPreferences; categories: Channel[]; canReorder: boolean; canDelete: boolean; user: typeof $currentUser; rooms: Channel[]; breakouts: typeof breakoutChannelsByParent }
 	): MenuEntry[] {
 		const sup = ch.type === 'text' || ch.type === 'public' || ch.type === 'group' || !ch.type;
 		const isCategory = (ch.type as string | undefined) === 'category';
@@ -1175,7 +1175,7 @@
 		items.push({ id: 'organize-kicker', type: 'kicker', label: $_('chan_sidebar.kick_organize') });
 		if (!isCategory) {
 			items.push(
-				{ id: 'pin-channel', label: (!!state.user?.id && (ch.pinnedBy?.includes(state.user.id) ?? false)) ? $_('chan_sidebar.remove_bookmark') : $_('chan_sidebar.bookmark_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'star', onSelect: () => toggleChannelBookmark(ch) },
+				{ id: 'pin-channel', label: state.bookmarked.includes(ch.id) ? $_('chan_sidebar.remove_bookmark') : $_('chan_sidebar.bookmark_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'star', onSelect: () => toggleChannelBookmark(ch) },
 				{ id: 'pinned-messages', label: $_('chan_sidebar.pinned_messages'), icon: 'pin', onSelect: () => handleShowPinnedMessages(ch.id) }
 			);
 		}

@@ -15,7 +15,7 @@
  import { markNotOpened, roomsNotOpened } from '$lib/roomsNotOpened';
  import { createHistoryReader } from '$lib/historyView';
  import { rowsAt } from '$lib/historyRuns';
- import { isNearMessageBottom } from '$lib/messageViewport';
+ import { showNewest, stillFollows } from '$lib/messageViewport';
  import { followGrowth } from '$lib/actions/followGrowth';
  import { onSignedOutHere } from '$lib/authSession';
  import { modalFocus } from '$lib/actions/modalFocus';
@@ -39,7 +39,7 @@
  const reader = createHistoryReader({ container: () => page, following: () => atEnd, follow: (latest) => { atEnd = latest; } });
  let historyKey = $state('');
  const messages = $derived(historyKey ? (rowsAt($channelMessages, historyKey) ?? []) : []);
- $effect(() => { if (messages.length && atEnd && page) page.scrollTop = page.scrollHeight; });
+ $effect(() => { if (messages.length && atEnd && page) showNewest(page); });
  /** The server has said what is in this room. It says so of an empty one too. */
  const answered = $derived($channelHasMoreHistory[historyKey] !== undefined);
  const waits = $derived(Boolean(historyKey) && !messages.length && !answered);
@@ -54,7 +54,7 @@
  });
  function scrolled() {
   if (!page || !historyKey) return;
-  atEnd = isNearMessageBottom(page, 80) && !$channelHasNewerHistory[historyKey];
+  atEnd = stillFollows(page, atEnd, 80) && !$channelHasNewerHistory[historyKey];
   reader.scrolled(page);
  }
  /** What is said in a live room is for those inside: from here there is only its promise. */
