@@ -157,7 +157,7 @@ try {
       const asked=route.request().method()+' '+url.pathname.slice(key.length);report.requests.at(-1).path=asked;
       if(visiting&&asked==='GET /api/setup/status'&&deafVisit-->0)return route.fulfill({status:502});
       if(!visiting&&asked==='GET /api/setup/status'&&deafOwnDoor-->0)return route.fulfill({status:502});
-      if(asked==='POST /api/auth/login'){const {username,password}=route.request().postDataJSON();return username==='mia'&&password==='mia-password'?route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...account,user:{id:74,username:'Mia'}})}):route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({error:'Invalid username or password'})});}
+      if(asked==='POST /api/auth/login'){const {username,password}=route.request().postDataJSON();return username==='mia'&&password==='mia-password'?route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...account,user:{id:74,username:'Mia'},staffPasswordReset:{at:1766000000000}})}):route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({error:'Invalid username or password'})});}
       if(asked==='POST /api/auth/register')assert.equal(route.request().postDataJSON().inviteToken,'ab'.repeat(32));
       const open={'GET /api/setup/status':{setupRequired:false},'GET /api/public/launch-page':{brandName:'Far friends'},'POST /api/invites/look':{state:'waiting'},
         'POST /api/auth/register':{...account,user:{id:74,username:'Mia'}},'POST /api/addons/tailcat/keys':{id:'k'},'GET /api/addons/tailcat/connect':{address:addressTries++<1?null:'tcMembers',pipePort:3002}};
@@ -393,6 +393,7 @@ try {
     await button('Sign in').click();await page.getByRole('alert').filter({hasText:'Name or password is wrong'}).waitFor();
     await page.getByLabel('Password',{exact:true}).fill('mia-password');await button('Sign in').click();await opened();
     assert.equal(tunnels.at(-1).name,'tailcat_connect');
+    assert.deepEqual(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('wabi.staffReset.signedIn'))),{server:'http://127.0.0.1:20222',user:74,at:1766000000000},'the app that opens says that staff set the password');await page.evaluate(()=>sessionStorage.clear());
   });
   await check('From another house: the change-over fails, the account stands, and the next press gets in',async()=>{
     await page.evaluate(()=>{localStorage.removeItem('wabi.join.name')});deadWays=1;await paste(FAR);

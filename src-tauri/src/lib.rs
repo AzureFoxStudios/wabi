@@ -64,6 +64,7 @@ pub fn run() {
             desktop::setup(app)?;
             #[cfg(not(mobile))]
             updater::setup(app.handle())?;
+            tailcat::clear_passing(app.handle());
             #[cfg(not(mobile))]
             hosting::open_by_itself(app.handle().clone());
 

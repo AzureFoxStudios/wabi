@@ -14,6 +14,7 @@
 	import { PlainProblem, plainProblem, type Problem } from '$lib/hosting/plainProblem';
 	import type { HostAccount } from '$lib/hosting/status';
 	import { savedServers } from '$lib/savedServerStore';
+	import { handOverStaffReset } from '$lib/staffPasswordReset';
 	import { isDesktopTauri, isTauriRuntime } from '$lib/tauri-platform';
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -222,6 +223,7 @@
 			}
 			if (gone) return;
 			useCommunityAccount(server, account, far ? face?.name || $_('join_page.friends_place') : undefined);
+			handOverStaffReset(server, account);
 			name = account.user.username;
 			password = '';
 			try { localStorage.removeItem(TYPED); } catch { /* it was never there */ }
