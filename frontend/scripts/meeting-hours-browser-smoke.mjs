@@ -147,6 +147,7 @@ try {
 		assert.equal(await marks(hand), before, `a finger that moves after ${hold} ms marks nothing`);
 		assert.ok(await scrolled() > 60, 'and it scrolls');
 	}
+	assert.ok((await body(hand).locator('.hours .top').first().boundingBox()).y >= (await body(hand).boundingBox()).y - 1, 'the days stay in sight');
 	await app.picture(hand, 'hours-phone-single');
 	ok('a finger marks by tapping and scrolls by moving');
 
@@ -176,6 +177,7 @@ try {
 	await offers.first().getByRole('button', { name: /^Take / }).click();
 	await card(desk, 'Plan the stall').getByText("Coming", { exact: true }).first().waitFor();
 	assert.equal(await line(desk).count(), 0);
+	await toast(desk, 'Everybody said when they can').waitFor({ state: 'detached', timeout: 2000 });
 	await line(desk, 'Next meeting').getByText("You're coming").waitFor();
 	if (!standIn) {
 		const { meetings, questions } = (await api(`/meetings/${room}`, { token: mina.token, method: 'GET' })).body;
@@ -227,6 +229,7 @@ try {
 	await card(desk, 'Taste the soup').getByRole('button', { name: 'Throw it away' }).click();
 	await desk.getByRole('alertdialog').or(desk.getByRole('dialog')).getByRole('button', { name: 'Throw it away' }).click();
 	await card(desk, 'Taste the soup').waitFor({ state: 'detached' });
+	await app.setLanguage(hand, 'en');
 	await hears(hand);
 	await card(hand, 'Taste the soup').waitFor({ state: 'detached', timeout: 30_000 });
 	ok('thrown away, it is gone for everybody');

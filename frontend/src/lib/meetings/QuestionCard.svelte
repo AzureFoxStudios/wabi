@@ -6,7 +6,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import { askAndThrowAwayQuestion, whyNot } from './actions';
-	import { meetingBook, takeHour } from './book';
+	import { meetingBook, notices, takeHour } from './book';
 	import { momentOfHalf, type Offer } from './hours';
 	import { whenOf } from './meeting';
 	import { nameOfPerson } from './names';
@@ -38,7 +38,7 @@
 	let taking = $state(false);
 	async function take(offer: Offer): Promise<void> {
 		taking = true;
-		try { await takeHour(question, momentOfHalf(question, startOf(offer))); }
+		try { await takeHour(question, momentOfHalf(question, startOf(offer))); notices.get(question.meetingId)?.(); }
 		catch (error) { showToast(whyNot(error), 'error'); }
 		finally { taking = false; }
 	}

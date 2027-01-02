@@ -21,7 +21,6 @@
 		onnights: () => void;
 	} = $props();
 
-	const DAYS_AT_ONCE = 7;
 	const DOTS = 3;
 	const locale = $derived($currentLocale ?? undefined);
 	const write = (at: number, how: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, how).format(at);
@@ -35,8 +34,9 @@
 	const days = $derived(daysOf(span, now));
 	const parts = $derived(PARTS.filter((part) => nights || part !== 'night'));
 	const hours = $derived(Array.from({ length: 24 }, (_, hour) => hour).filter((hour) => nights || hour >= 6));
-	/** Two weeks of single hours stand below each other. */
-	const weeks = $derived(Array.from({ length: Math.ceil(days.length / DAYS_AT_ONCE) }, (_, n) => days.slice(n * DAYS_AT_ONCE, (n + 1) * DAYS_AT_ONCE)));
+	/** Two weeks of single hours stand below each other. Asked from another clock there is one day more, and it stands with the others. */
+	const atOnce = $derived(days.length % 7 === 1 ? 8 : 7);
+	const weeks = $derived(Array.from({ length: Math.ceil(days.length / atOnce) }, (_, n) => days.slice(n * atOnce, (n + 1) * atOnce)));
 
 	const long = (day: Day) => write(day.at, { weekday: 'long', day: 'numeric', month: 'long' });
 	const name = (where: string, field: Field) => [where, mostIn(others, field) ? $_('meet.others_can', { values: { n: mostIn(others, field) } }) : ''].filter(Boolean).join(', ');
@@ -133,7 +133,8 @@
 	.top { min-height:44px; border-style:dashed; line-height:1.25; }
 	.more { border-color:transparent; color:var(--w-mute); }
 	.early { grid-column:1 / -1; min-height:28px; }
-	.hours .top { border-color:transparent; }
+	/* Which day it is stays in sight while the hours scroll. */
+	.hours .top { position:sticky; top:0; z-index:1; border:0; border-radius:0; background:var(--w-bg); }
 	small { display:block; color:var(--w-mute); font-size:11px; white-space:nowrap; }
 	.day { white-space:nowrap; }
 	.day small { display:inline; }
