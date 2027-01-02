@@ -68,12 +68,12 @@ describe('a piece', () => {
 	test('what is locked, and what the lock covers', async () => {
 		const { sending, opening } = await keys(), words = { codec: 'vp8', width: 640 };
 		const picture = await sealPiece({ ...head, payload: spoken('face'), at: 258, ...words }, from, sending, true);
-		expect({ ...picture, payload: '' }).toEqual({ ...head, payload: '', lock: 1 });
+		expect<Piece>({ ...picture, payload: '' }).toEqual({ ...head, payload: '', lock: 1 });
 		const inside = JSON.stringify(words), first = frameOf(picture);
 		expect(await openFrame(opening, readHeader(first)!, text('wabi-call-piece-v1', SESSION, 'user-1', 'a', 'video', 'camera', 7), first))
 			.toEqual(joined(Uint8Array.of(1 | 2 | 4), bigEndian(258, 4), bigEndian(inside.length, 2), utf8(inside), utf8('face')));
 		const only = await sealPiece({ sessionId: SESSION, kind: 'video', seq: 0, payload: '', ended: true, source: 'screen' }, from, sending), second = frameOf(only);
-		expect({ ...only, lock: '' }).toEqual({ sessionId: SESSION, kind: 'video', seq: 0, payload: '', ended: true, lock: '' });
+		expect<Piece>({ ...only, lock: '' }).toEqual({ sessionId: SESSION, kind: 'video', seq: 0, payload: '', ended: true, lock: '' });
 		expect(await openFrame(opening, readHeader(second)!, text('wabi-call-piece-v1', SESSION, 'user-1', 'a', 'words', '', 0), second))
 			.toEqual(joined(Uint8Array.of(2), bigEndian(19, 2), utf8('{"source":"screen"}')));
 	});
