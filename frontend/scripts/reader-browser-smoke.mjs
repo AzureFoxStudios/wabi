@@ -53,7 +53,7 @@ try {
 	await writeFile(path.join(fixture, 'flowShow.js'), 'export const flowMaps = () => ({});');
 	await writeFile(path.join(fixture, 'readerDocuments.js'), 'export const keptOf = () => null;');
 	await writeFile(path.join(fixture, 'contentEgress.js'), `export const forwardHint = () => '';`);
-	await writeFile(path.join(fixture, 'dmE2eeState.js'), `import { writable } from 'svelte/store'; export const e2eeStatusRevision = writable(0); export const roomContentKeepReason = () => null;`);
+	await writeFile(path.join(fixture, 'dmE2eeState.js'), `import { writable } from 'svelte/store'; export const e2eeStatusRevision = writable(0); export const roomContentKeepReason = () => null; export const refreshE2eeStatus = async () => ({});`);
 	await writeFile(path.join(fixture, 'messageLinks.js'), 'export const openMessage = (room, message) => { window.readerWentTo = [room, message]; };');
 	// The menus have a check of their own: right-click-browser-smoke.mjs.
 	await writeFile(path.join(fixture, 'thing.js'), 'export const thing = () => ({ update() {}, destroy() {} }); export const pictureThing = () => null; export const openedThing = (thing) => thing; export default () => {};');

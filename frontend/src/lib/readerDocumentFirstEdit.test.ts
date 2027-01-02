@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { createReaderDocumentRecord, documentKept } from './readerDocuments';
+import { get } from 'svelte/store';
+import { createReaderDocumentRecord, documentKept, learnReaderDocumentOrigin, readerDocuments } from './readerDocuments';
 import type { ReaderDocumentSelection } from './readerWorkspace';
 
 const base: ReaderDocumentSelection = {
@@ -43,5 +44,29 @@ describe('Reader first-edit contract', () => {
 		expect(old.sourceDocKey).toStartWith('chat:');
 		expect(documentKept(old)).not.toBeNull();
 		expect(documentKept({ source: 'pasted', sourceDocKey: 'pasted:1' })).toBeNull();
+	});
+
+	test('an older document learns its chat when its message is open again, and only then', () => {
+		const post = { author: 'anna', at: 1, roomId: 'dm_1', room: 'anna', messageId: '42', pictures: [] };
+		const written = createReaderDocumentRecord(base, 'older', 10, 'server-a|user:1');
+		const { kept: _kept, ...old } = written;
+		const learn = (record: typeof written, selection: Partial<ReaderDocumentSelection>) => {
+			readerDocuments.set({ older: record });
+			learnReaderDocumentOrigin(record, { ...base, ...selection });
+			return get(readerDocuments).older;
+		};
+		expect(learn(old, { post }).kept).toBeNull();
+		expect(learn(old, { post: { ...post, kept: 'encrypted-message' }, remoteMedia: false }).kept).toEqual({ reason: 'encrypted-message', roomId: 'dm_1' });
+		// Its draft was discarded once, and since then it only knew that nobody knows.
+		const discarded = { ...old, kept: { reason: 'encrypted-message' as const, roomId: '' } };
+		expect(learn(discarded, { post }).kept).toBeNull();
+		// A text file from a chat: the server holds it in the open.
+		expect(learn({ ...old, sourceDocKey: 'rdoc-1' }, { remoteMedia: false }).kept).toBeNull();
+		// Opened from the list, or without its room, nothing is known. What is known stays as it is.
+		expect(learn(old, { source: 'document' })).toBe(old);
+		expect(learn(discarded, { post: { ...post, roomId: '' }, remoteMedia: false })).toBe(discarded);
+		const kept = { ...old, kept: { reason: 'encrypted-message' as const, roomId: 'dm_1' } };
+		expect(learn(kept, { post })).toBe(kept);
+		readerDocuments.set({});
 	});
 });
