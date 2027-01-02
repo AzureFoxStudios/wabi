@@ -162,6 +162,27 @@ try {
 		await page.context().close();
 	}
 
+	{ // Some browsers ask again for a lost script by themselves. The page is open then, and nothing loads it anew under somebody's hands.
+		const { page } = await phone(), kept = [];
+		let hold = true;
+		await page.route('**/_app/immutable/**', async (route) => {
+			if (hold && route.request().resourceType() === 'fetch') await new Promise((go) => kept.push(go));
+			await route.continue();
+		});
+		// What such a browser says about the first try, before the app's own code runs.
+		await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { void Promise.reject(new TypeError('Importing a module script failed.')); }));
+		await page.goto(await invite(), { waitUntil: 'commit' });
+		await page.locator('#new-name').waitFor();
+		await until('the start had begun to look after its files', () => kept.length > 0);
+		await page.evaluate(() => { window.before = true; });
+		hold = false;
+		for (const go of kept) go();
+		await page.waitForTimeout(3000);
+		assert.equal(await page.evaluate(() => window.before), true, 'the page stays');
+		assert.ok(await page.locator('#new-name').isVisible(), 'with its form');
+		await page.context().close();
+	}
+
 	{ // Joined, and then the signal is gone. It comes back, and only then the app opens.
 		const { page } = await phone();
 		await page.goto(await invite());

@@ -47,9 +47,17 @@ mod tests {
 
     #[test]
     fn leaves_the_addresses_of_wabi_alone() {
-        let pages = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../frontend/src/routes")).unwrap();
-        for page in pages.map(|page| page.unwrap()).filter(|page| page.path().is_dir()) {
-            let name = page.file_name().into_string().unwrap();
+        // A folder in brackets only groups pages and is no part of their address.
+        let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../frontend/src/routes"))];
+        let mut pages = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for page in std::fs::read_dir(folder).unwrap().map(|page| page.unwrap()).filter(|page| page.path().is_dir()) {
+                let name = page.file_name().into_string().unwrap();
+                if name.starts_with('(') { folders.push(page.path()) } else { pages.push(name) }
+            }
+        }
+        assert!(pages.iter().any(|name| name == "host") && pages.iter().any(|name| name == "join"), "{pages:?}");
+        for name in pages {
             assert!(parse(&name).is_err(), "the page /{name} is missing in TAKEN");
         }
         for door in ["api", "uploads", "ws", "mcp", "livez", "readyz", "health", "c"] {

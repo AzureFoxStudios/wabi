@@ -4,7 +4,6 @@
 	 * the computer was off, or go into somebody else's. One thing at a time; `HostStep` lists the screens.
 	 */
 	import { onMount, tick } from 'svelte';
-	import { goto } from '$app/navigation';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import type { StarterChannel } from '$lib/api/auth';
 	import { getAuthToken } from '$lib/authSession';
@@ -306,7 +305,7 @@
 			parseInvitation(given);
 			leaving = true;
 			// In a browser an invitation opens on the page of its own server.
-			return isTauriRuntime() ? goto(`/join#ticket=${encodeURIComponent(given)}`) : location.assign(given);
+			return location.assign(isTauriRuntime() ? `/join#ticket=${encodeURIComponent(given)}` : given);
 		}
 		// A single word is no address, and "no https" would be a strange answer to it.
 		if (given && hasForeignScheme(given)) throw new PlainProblem('join_page.problem_link');
