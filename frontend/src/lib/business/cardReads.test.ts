@@ -10,7 +10,7 @@ let project: ReturnType<typeof made>[] = [];
 let asked: string[] = [];
 let clock = 0;
 let old = false;
-function made({ taskId, ...more }: { taskId: string; status?: string; isArchived?: boolean; waitsOnTaskIds?: string[]; title?: string; description?: string }) {
+function made({ taskId, ...more }: { taskId: string; status?: string; isArchived?: boolean; waitsOnTaskIds?: string[]; title?: string; description?: string; short?: unknown }) {
 	clock++;
 	return { taskId, title: taskId, status: 'todo', isArchived: false, createdAtMicros: clock, updatedAtMicros: clock, revision: 1, waitsOnTaskIds: [] as string[], ...more };
 }

@@ -24,7 +24,7 @@
 	let failed = $state(false);
 	/** On a good line the text is there before anybody could read that it is missing. */
 	let late = $state(false);
-	const whole = $derived(card && isShort(card) ? (fetched?.taskId === card.taskId ? fetched : null) : card);
+	const whole: ProjectCard | null = $derived(!card ? null : !isShort(card) ? card : fetched?.taskId === card.taskId ? fetched : null);
 
 	async function read(from: ListedCard, still: () => boolean): Promise<void> {
 		failed = false;
