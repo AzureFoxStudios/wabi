@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { get, writable } from 'svelte/store';
 
 // These settings are saved in the browser, so this file has a small one.
@@ -48,6 +48,9 @@ type Verb = keyof typeof QUICK_SETTINGS;
 
 const run = (input: string) => runSettingsCommand(readSettingsCommand(input)!);
 const said = () => toasts.snapshot().current;
+
+const realVideo = globalThis.HTMLVideoElement;
+afterAll(() => { Object.assign(globalThis, { HTMLVideoElement: realVideo }); delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 
 /** As the app on Windows or Android, or as the one on Linux, where a smaller video would lose its sound. */
 function asApp({ sound }: { sound: boolean }): void {

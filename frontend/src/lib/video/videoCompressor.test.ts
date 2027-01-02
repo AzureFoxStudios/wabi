@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test';
 import { compressVideoFileForUpload, smallerVideoKeepsSound } from './videoCompressor';
 
 /**
@@ -84,6 +84,9 @@ beforeEach(() => {
 		}
 	});
 });
+const { navigator } = globalThis;
+const browserIs = (value: unknown) => Object.defineProperty(globalThis, 'navigator', { configurable: true, value });
+afterEach(() => { browserIs(navigator); });
 afterAll(() => { Object.assign(globalThis, real); });
 
 test.each([['a moment', 4], ['longer than the time limit', 90]])('a video made smaller has every picture once, also when somebody looks at another tab for %s', async (_, away) => {
@@ -113,10 +116,9 @@ test('a video made smaller keeps its sound', async () => {
 });
 
 test('where the sound would be lost, no video is made smaller', async () => {
-	const { navigator } = globalThis;
-	Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15' } });
+	browserIs({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15' });
 	expect(smallerVideoKeepsSound()).toBe(false); // the Linux app, also with an engine that hands over the sound
-	Object.defineProperty(globalThis, 'navigator', { configurable: true, value: navigator });
+	browserIs(navigator);
 	expect(smallerVideoKeepsSound()).toBe(true);
 	Object.assign(globalThis, { HTMLVideoElement: class {} }); // an engine that doesn't
 	expect(smallerVideoKeepsSound()).toBe(false);
