@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { PlainProblem } from './hosting/plainProblem';
 import { parseJoinAddress } from './hostInvites';
-import { communityPathAt, communityServerBefore, hasForeignScheme } from './serverAddress';
+import { communityPathAt, communityServerBefore, hasForeignScheme, serverMeantBy } from './serverAddress';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 const status = (communityPath: string | null) => json({ setupRequired: false, communityPath });
@@ -67,6 +67,21 @@ test('a plain origin asks the server nothing', async () => {
 	expect(await communityServerBefore('https://wabi.example.org', never)).toBeNull();
 	expect(await communityServerBefore('https://wabi.example.org/', never)).toBeNull();
 	expect(calls).toBe(0);
+});
+
+test('a typed address names the server that answers, and none when nobody does', async () => {
+	const at = (...servers: string[]) => async (url: string) => {
+		const server = url.replace('/api/setup/status', '');
+		if (!servers.includes(server)) throw new Error('nobody there');
+		return status(server.endsWith('/wabi') ? null : '/test');
+	};
+	expect(await serverMeantBy('https://wabi.example.org/test', at('https://wabi.example.org'))).toBe('https://wabi.example.org');
+	// Behind a proxy Wabi lives at the typed address itself, and in front of it is something else or nothing.
+	expect(await serverMeantBy('https://example.org/wabi', at('https://example.org/wabi'))).toBe('https://example.org/wabi');
+	expect(await serverMeantBy('https://example.org/wabi/test', at('https://example.org/wabi'))).toBe('https://example.org/wabi/test');
+	expect(await serverMeantBy('https://wabi.example.org/test', at())).toBeNull();
+	// Nothing to find out: it is opened, and shows by itself whether somebody is there.
+	expect(await serverMeantBy('https://wabi.example.org', async () => { throw new Error('should not ask'); })).toBe('https://wabi.example.org');
 });
 
 test('the hosting form accepts a community address only once the server confirms its place', async () => {

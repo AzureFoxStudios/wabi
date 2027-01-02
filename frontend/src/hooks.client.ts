@@ -1,8 +1,9 @@
-import type { ClientInit } from '@sveltejs/kit';
+import type { ClientInit, HandleClientError } from '@sveltejs/kit';
 import { hydrateNativePersistentAuthToken } from '$lib/nativeAuthPersistence';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { getAuthToken } from '$lib/authSession';
 import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from '$lib/detachedSession';
+import { isFailedModuleLoad } from '$lib/failedScreenLoad';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
 import { installOutsideLinks } from '$lib/outsideLinks';
 import { getTauriPlatform, isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
@@ -15,8 +16,15 @@ export const init: ClientInit = async () => {
 	await Promise.all([begin(), window.__wabiLook?.()]);
 };
 
+// A start that lost a file begins again by itself (src/app.html). Its screen stays until then, instead of an error page.
+export const handleError: HandleClientError = ({ error }) => {
+	console.error(error); // as SvelteKit does without this hook
+	if (isFailedModuleLoad(error) && window.__wabiLostFile?.()) return new Promise<never>(() => {});
+};
+
 // SvelteKit awaits native remember-me credentials before session bootstrap.
 async function begin(): Promise<void> {
+	window.dispatchEvent(new CustomEvent('wabi:boot-gate', { detail: { gate: 'shell' } }));
 	installShowcaseBoundary();
 	if (isDesktopTauri()) {
 		installOutsideLinks();
@@ -49,7 +57,4 @@ async function begin(): Promise<void> {
 	}
 	// Keep it fresh while the app runs and when it returns from the background.
 	installAuthKeepAlive();
-	// Call comfort for backgrounded PWAs (wake lock, media session, audio resume).
-	// Lazy so the call stores stay out of the boot path.
-	void import('$lib/callBackgroundSupport').then((m) => m.installCallBackgroundSupport()).catch(() => undefined);
 }

@@ -321,7 +321,8 @@
 	}
 
 	function handleComposerKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+		if (e.isComposing || e.keyCode === 229) return;
+		if (e.key === 'Enter' && !e.shiftKey) {
 			e.preventDefault();
 			void handleSend();
 		}
@@ -351,9 +352,7 @@
 		<div class="stand" bind:this={standEl} use:zoom.frame={{ onpress: handleMediaPress }} class:stand--leaving={leaving.has(item.id)} aria-busy={leaving.has(item.id)} role="group" use:thing={openedThing(workThing(item))} on:dragstart={markOwnDrag}>
 			{#if isHidden}
 				<button type="button" class="picture picture--hidden" aria-label={$_('gallery.show_spoiler')} on:click={() => uncover(item.id)}>
-					<SpoilerCover on hug>
-						{#if isClip}<video src={shownUrl(item.attachmentUrl)} muted preload="metadata" playsinline><track kind="captions" /></video>{:else}<img src={shownUrl(listedPicture(item.attachmentUrl, item))} alt="" />{/if}
-					</SpoilerCover>
+					<SpoilerCover on own />
 				</button>
 			{:else if feedbackMode && !isClip}
 				<div class="picture" use:zoom.picture={item.id}>

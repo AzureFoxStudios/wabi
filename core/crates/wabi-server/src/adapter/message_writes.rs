@@ -5,7 +5,9 @@ use wabidb::projections::messages::{encode_record, FileAttachmentRecord, Message
 
 impl WdbAdapter {
     /// Store a message with everything a reader sees: text, files and the
-    /// reply, GIF, emoji and marked references in `extras`.
+    /// reply, GIF, emoji and marked references in `extras`. `message_id` is
+    /// a new one from the caller (`message_repeats.rs`). Returns it with the
+    /// time that was stored, in microseconds.
     pub async fn send_message_with_extras(
         &self,
         channel_id: &str,
@@ -14,15 +16,15 @@ impl WdbAdapter {
         is_spoiler: bool,
         files: &[FileAttachmentRecord],
         extras: MessageExtras,
-    ) -> Result<String> {
+        message_id: String,
+    ) -> Result<(String, i64)> {
         self.require_local_room_owner(channel_id, "send_message")?;
         let content = &crate::upload_uses::plain_upload_text(content);
         let idem = format!("send_message:{}:{}", channel_id, uuid::Uuid::new_v4());
-        // Canonical wire/DB id: UUID. Must be stamped into the record BEFORE
+        // Canonical wire/DB id. Must be stamped into the record BEFORE
         // commit so projection, session_messages, and socket emits agree.
         // Using only commit_seq caused client keyed {#each} collapses when
         // ids collided ("new message eats old").
-        let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
         // Ahead of the clock only in a DM deleted while the clock was wrong
         // (`now_in`); there each message still comes after the last.
         let mut created_at_micros = self.now_in(channel_id);
@@ -57,7 +59,7 @@ impl WdbAdapter {
             Some(idem),
         )
         .await?;
-        Ok(message_id)
+        Ok((message_id, created_at_micros))
     }
 
     /// Pin a stored message, or take its pin off. Returns the new state, or

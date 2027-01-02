@@ -667,8 +667,8 @@ When `bot_wake` or its file cannot be read, no AI answers another. A damaged val
 Contracts: `tests/bot_conversation_contract.rs`, `tests/bot_wake_rules_contract.rs`; through two invites:
 `tests/ai_connections_contract.rs`.
 
-**Human spaces** (built on 22 December 2026, in `main`
-since 24 December 2026: not on a live server).
+**Human spaces** (built on 22 December 2026 and live
+since that day, in `main` since 24 December 2026).
 A community room can be marked a human space. An AI account there (any bot key: the owner's own bots
 and the Project assistant's bot included) cannot read, write, vote, answer a
 call, or run or continue Project assistant steps; it cannot be let into the
@@ -1393,7 +1393,11 @@ Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
 - `GET  /api/operator/status` — shows current owner + whether enabled, and (in `main` since 24 December 2026) `database: stopped` with the storage error in `database_problem` while the database takes no writes. `GET /readyz` tells everybody else only `not_ready`.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
-- `POST /api/operator/revoke-all` — global token revocation.
+- `POST /api/operator/revoke-all` — global token revocation. With `{ "before": "2027-01-31T18:00:00+07:00" }`
+  only what was signed in before that moment ends: devices, Lore connect tokens and the sign-ins of
+  AIs (not bot keys). For a server that moved to another address
+  (`docs/deployment/BACKUP_AND_RECOVERY.md`, "The server has another address now"). A body it cannot
+  read, JSON without a time, or a time still to come is answered with 400 and signs nobody out.
 - `POST /api/operator/downtime` `{ "inSeconds": 120, "forSeconds": 300 }`: tells everyone
   that the server goes down for an update soon; `DELETE` takes it back. It stops nothing
   and is not stored. `scripts/going-down.sh` sends it. The owner can do the same in the app
@@ -1956,7 +1960,13 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   in `socketio/media_reactions_signaling.rs`): its file name, size, the
   sender's account and name, and the connection details with network
   addresses go only to the recipient's account room `user-<id>`, which staff
-  cannot join. The server does not store them, list them, or show them to
+  cannot join. So the recipient's app gets the sender's addresses with the
+  offer, before they have answered; the sender's app gets theirs only with the
+  yes. The app puts the file name into the offer only when the server
+  can read that chat anyway, and where somebody had to choose that, only when
+  the sender has chosen it too; in every other private chat the offer says `file`,
+  and the name goes from device to device with the file. The server does not
+  store them, list them, or show them to
   staff in the app; the test reads the decoded WabiDB event log and scans
   the plaintext read model and uploads (`realtime_security_contract.rs`
   `direct_transfer_offers_reach_only_the_recipient_not_staff`). At the default

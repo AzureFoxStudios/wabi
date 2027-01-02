@@ -18,13 +18,19 @@
 	import { openMessage } from '$lib/messageLinks';
 	import { renderPost } from '$lib/posts/postHtml';
 	import { getLongMessageStats } from './message/longMessagePreview';
+	import { opensHidden, readableText } from './message/spoilerClick';
 	import { countWords, formatSourceLabel, renderReaderHtml } from './readerTabHelpers';
 	import {
 		captureReaderAnchor, restoreReaderAnchor, readerBlocks, prepareReaderDocument,
-		prepareReaderCodeBlocks, highlightReaderCodeBlocks,
+		prepareReaderCodeBlocks, highlightReaderCodeBlocks, readableCode, readerText,
 		highlightReaderSearch, clearReaderSearch, scrollReaderToElement, readerPageMetrics,
 		type ReaderAnchor, type ReaderHeading, type ReaderCodeBlock
 	} from './readerDocumentTools';
+	import { flowMaps } from '$lib/flow/show';
+	import { keptOf } from '$lib/readerDocuments';
+	import { forwardHint } from '$lib/privacy/contentEgress';
+	import { keptNow } from '$lib/readerKept';
+	import { e2eeStatusRevision } from '$lib/dm/dmE2eeState';
 	import {
 		readerSelection, readerHistory, readerPreferences, readerProgressByDocument,
 		openReaderDocument, openReaderHistoryEntry, openTemporaryReaderFile, openReaderBook,
@@ -97,6 +103,9 @@
 	const isPrinted = $derived(!!images[0]?.draw);
 	const horizontal = $derived(isImageMode ? $readerPreferences.readingDirection === 'horizontal' : textLayout === 'paged');
 	const post = $derived($readerSelection?.post);
+	// A map in a kept message is not sent on from here either, for the reason it has in its room right now.
+	const origin = $derived($readerSelection ? keptOf($readerSelection) : null);
+	const kept = $derived(keptNow(origin, $channels, $e2eeStatusRevision));
 	const page = $derived($readerSelection && post ? renderPost($readerSelection.content, post.pictures, $_('messages.media.click_enlarge'), { remoteMedia: $readerSelection.remoteMedia !== false }) : null);
 	const html = $derived(page ? page.body : $readerSelection && !isImageMode ? renderReaderHtml($readerSelection.content, $readerSelection.format, { remoteMedia: $readerSelection.remoteMedia !== false }) : '');
 	const theme = $derived(post ? $readerPreferences.postTheme : $readerPreferences.theme === 'auto' ? (systemDark ? 'night' : 'paper') : $readerPreferences.theme);
@@ -145,7 +154,7 @@
 		html;
 		if (!selection || !view || (selection.contentType !== 'images' && !content)) return;
 		return untrack(() => {
-			let cancelled = false;
+			let cancelled = false, endColors = () => {};
 			clearTimeout(saveTimer);
 			activeDocumentKey = selection.docKey;
 			restoring = true;
@@ -162,11 +171,10 @@
 			lastAnchor = saved;
 			void tick().then(async () => {
 				if (cancelled) return;
-				wordCount = content ? countWords(content.textContent || '') : 0;
+				wordCount = content ? countWords(readerText(content)) : 0;
 				outline = content ? prepareReaderDocument(content) : [];
 				codeBlocks = content ? prepareReaderCodeBlocks(content, selection.format, selection.language, projectContext) : [];
-				if (content && codeBlocks.length) await highlightReaderCodeBlocks(content);
-				if (cancelled) return;
+				if (content && codeBlocks.length) endColors = highlightReaderCodeBlocks(content);
 				blocks = content ? readerBlocks(content) : Array.from(view.querySelectorAll<HTMLElement>('.reader-image-page'));
 				contentHasTitle = !!content?.querySelector('h1');
 				if (selection.format === 'code' && codeBlocks.length) sidebarTab = 'code';
@@ -179,6 +187,7 @@
 			});
 			return () => {
 				cancelled = true;
+				endColors();
 				clearTimeout(saveTimer);
 				if (activeDocumentKey === selection.docKey) persistPosition();
 			};
@@ -316,6 +325,8 @@
 		layout = layout === 'scroll' ? 'paged' : 'scroll';
 		try { localStorage.setItem('wabi:reader:layout:v1', layout); } catch { /* optional preference */ }
 		await tick();
+		// A flow map is another element now.
+		if (body && !isImageMode) blocks = readerBlocks(body);
 		if (viewport) restoreReaderAnchor(viewport, blocks, anchor, horizontal);
 		updateMetrics();
 	}
@@ -373,7 +384,7 @@
 		const existing = bookmarks.find((mark) => mark.anchor.block === anchor.block && Math.abs(mark.anchor.offset - anchor.offset) < 0.05);
 		if (existing) removeReaderBookmark($readerSelection.docKey, existing.id);
 		else {
-			const label = isImageMode ? $_(isPrinted ? 'rti.page_n' : 'rann.image_n', { values: { n: currentPage } }) : (blocks[anchor.block]?.textContent?.trim().slice(0, 100) || displayTitle);
+			const label = isImageMode ? $_(isPrinted ? 'rti.page_n' : 'rann.image_n', { values: { n: currentPage } }) : ((blocks[anchor.block] && readableText(blocks[anchor.block]).trim().slice(0, 100)) || displayTitle);
 			addReaderBookmark($readerSelection.docKey, label, anchor);
 		}
 	}
@@ -478,8 +489,7 @@
 		const copy = event.target.closest<HTMLButtonElement>('.reader-code-copy');
 		if (copy) {
 			const pre = copy.closest('pre');
-			const text = pre?.querySelector('code')?.textContent || '';
-			try { await navigator.clipboard.writeText(text); copy.textContent = $_('lpanel.copied'); }
+			try { await navigator.clipboard.writeText(pre ? readableCode(pre) : ''); copy.textContent = $_('lpanel.copied'); }
 			catch { copy.textContent = $_('rti.copy_failed'); }
 			setTimeout(() => { if (copy.isConnected) copy.textContent = $_('lore_viewer.copy'); }, 1500);
 			return;
@@ -507,7 +517,7 @@
 		}
 		if (event.ctrlKey || event.metaKey || event.altKey || target?.closest('input,textarea,select,[contenteditable="true"]')) return;
 		if (event.key.toLowerCase() === 'f' && $readerSelection) { focusMode = !focusMode; settingsOpen = false; return; }
-		if (target?.closest('button,a')) return;
+		if (target?.closest('button,a,summary')) return;
 		if (event.key === 'PageDown' || event.key === 'PageUp' || (horizontal && ['ArrowLeft', 'ArrowRight', ' '].includes(event.key))) {
 			event.preventDefault(); movePage(event.key === 'PageUp' || event.key === 'ArrowLeft' || event.shiftKey ? -1 : 1);
 		} else if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); seek(event.key === 'Home' ? 0 : 100); }
@@ -608,7 +618,7 @@
 							</header>
 							<!-- The delegated handler only enhances real links and real code action buttons. -->
 							<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (Delegated clicks originate from native links and buttons, which already support keyboard activation.) -->
-							<div class="reader-document-body" bind:this={body} onclick={handleArticleClick}>{@html html}</div>
+							<div class="reader-document-body" bind:this={body} use:opensHidden={{ label: $_('gallery.show_spoiler') }} use:flowMaps={{ html, mode: horizontal ? 'card' : 'page', kept: kept && (origin?.roomId ? forwardHint(kept) : $_('flow.kept_unknown')) }} onclick={handleArticleClick}>{@html html}</div>
 						</article>
 						{#if post && outline.length > 1 && textLayout === 'scroll' && !sidebarOpen}
 							<nav class="post-margin" aria-label={$_('rti.toc_aria')}>{#each outline as heading (heading.id)}<button type="button" class:active={activeHeading === heading.id} aria-current={activeHeading === heading.id ? 'true' : undefined} onclick={() => goToHeading(heading.id)}>{heading.label}{#if heading.count}<span>{heading.count}</span>{/if}</button>{/each}</nav>

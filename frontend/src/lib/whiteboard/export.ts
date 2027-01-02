@@ -7,14 +7,14 @@ import { boardFile } from './boardFiles';
 import { chosen } from './boardClipboard';
 import { angleOf, middleOf } from './coords';
 import { areaOf, dropDrawings, pictureState, preloadImage, renderLayersWithBlend } from './boardRenderer';
-import { flowElementToSvg, restingFigures } from './flowDraw';
+import { flowElementToSvg, flowLook, type FlowLook } from './flowDraw';
 import { placeFlowLinks } from './flowMap';
 import { fontComing, getActiveFontScope } from './fontAssets';
 import { sortWhiteboardLayers } from './layers';
 import { mathReady } from './mathRender';
 import { hydrateRasterLayer, isPaintHere } from './rasterLayers';
 import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR } from './textMetrics';
-import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor } from './codeHighlight';
+import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, colorsComing, highlightCodeLines, tokenColor } from './codeHighlight';
 
 function sanitizeExportBaseName(boardId: string): string {
 	const normalized = (boardId || 'whiteboard')
@@ -62,7 +62,7 @@ async function allHere(board: BoardDocument, progress?: Progress): Promise<numbe
 	// While somebody paints on it a layer gets one picture after the other.
 	const painted = (layer: WhiteboardLayer) => isPaintHere(board.boardId, boardStore.getLayer(board.boardId, layer.id) ?? layer);
 	const loading = () => next.size + pictures.filter((src) => !next.has(src) && pictureState(src) === 'coming').length + paint.filter((layer) => !failed.has(layer.id) && !painted(layer)).length;
-	const drawing = () => seen.some((el) => (el.type === 'math' && !mathReady(el.latex, el.fontSize, el.strokeColor)) || (el.type === 'text' && !!el.fontId && fontComing(fonts, el.fontId)));
+	const drawing = () => seen.some((el) => (el.type === 'math' && !mathReady(el.latex, el.fontSize, el.strokeColor)) || (el.type === 'text' && !!el.fontId && fontComing(fonts, el.fontId)) || (el.type === 'code' && colorsComing(el.language)));
 	ask();
 	for (let left = loading(), last = begun; (left || drawing()) && isOpen(board) && Date.now() - last < (left ? PATIENCE_MS : 30_000); ) {
 		if (Date.now() - begun > 1000) progress?.(pictures.length + paint.length - left, pictures.length + paint.length);
@@ -115,6 +115,7 @@ export async function exportBoardAsPng(board: BoardDocument, paper: string, prog
 	if (!ctx) throw new Error('No canvas for the picture');
 	ctx.fillStyle = paper;
 	ctx.fillRect(0, 0, width, height);
+	const flow = flowLook(board.elements, paper);
 	// On whole pixels, so that the parts fit together.
 	const left = Math.round((area.x - PADDING) * scale), top = Math.round((area.y - PADDING) * scale);
 	for (let y = 0; y < height; y += TILE) for (let x = 0; x < width; x += TILE) {
@@ -124,7 +125,7 @@ export async function exportBoardAsPng(board: BoardDocument, paper: string, prog
 		ctx.beginPath();
 		ctx.rect(0, 0, wide, high);
 		ctx.clip();
-		renderLayersWithBlend(ctx, board.elements, { x: (left + x) / scale, y: (top + y) / scale, zoom: scale }, board.layers, wide, high, 1);
+		renderLayersWithBlend(ctx, board.elements, { x: (left + x) / scale, y: (top + y) / scale, zoom: scale }, board.layers, wide, high, 1, flow);
 		ctx.restore();
 	}
 	dropDrawings();
@@ -167,7 +168,7 @@ function escapeXml(value: string): string {
 interface SvgContext {
 	vx: number;
 	vy: number;
-	figures: ReadonlyMap<string, string>;
+	flow: FlowLook;
 }
 
 function elementToSvg(el: BoardElement, ctx: SvgContext): string {
@@ -289,7 +290,7 @@ function elementToSvg(el: BoardElement, ctx: SvgContext): string {
 		}
 		case 'flow-node':
 		case 'flow-link':
-			body = flowElementToSvg(el, ctx.figures, ctx.vx, ctx.vy);
+			body = flowElementToSvg(el, ctx.flow, ctx.vx, ctx.vy);
 			break;
 		default:
 			body = `<!-- unsupported element type: ${elType} -->`;
@@ -326,7 +327,8 @@ export function exportBoardAsSvg(boardDocument: BoardDocument): void {
 	const area = exportArea(boardDocument), vx = area.x - PADDING, vy = area.y - PADDING;
 	const width = Math.ceil(area.width + PADDING * 2), height = Math.ceil(area.height + PADDING * 2);
 
-	const ctx: SvgContext = { vx, vy, figures: restingFigures(boardDocument.elements) };
+	const paper = boardDocument.canvasBgColor || '#f8fafc';
+	const ctx: SvgContext = { vx, vy, flow: flowLook(boardDocument.elements, paper) };
 
 	const groups: string[] = [];
 	const layerOrder = new Map<string, number>();
@@ -362,7 +364,7 @@ export function exportBoardAsSvg(boardDocument: BoardDocument): void {
 	const body = groups.join('\n');
 	const svg =
 		`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">\n` +
-		`<rect width="${width}" height="${height}" fill="${escapeXml(boardDocument.canvasBgColor || '#f8fafc')}"/>\n` +
+		`<rect width="${width}" height="${height}" fill="${escapeXml(paper)}"/>\n` +
 		body +
 		'\n</svg>';
 

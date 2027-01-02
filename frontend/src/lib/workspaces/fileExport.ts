@@ -16,7 +16,8 @@ const ports:ExportPorts={
     browser:(name,blob)=>{
         const url=URL.createObjectURL(blob),link=document.createElement('a');
         try {link.href=url;link.download=name;link.hidden=true;document.body.appendChild(link);link.click();}
-        finally {link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+        // Some browsers ask the person first, and need the address until there is an answer.
+        finally {link.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
     },
     digest:async buffer=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),byte=>byte.toString(16).padStart(2,'0')).join(''),
     state:state=>workspaceExportState.set(state)

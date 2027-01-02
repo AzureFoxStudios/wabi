@@ -74,7 +74,7 @@ plugins/
         └── index.ts
 ```
 
-The authoritative current manifest/tooling examples live in [`../plugins/README.md`](../plugins/README.md) and `docs/architecture/ADDON_ARCHITECTURE.md`.
+What the old server's packages looked like is in [`../plugins/README.md`](../plugins/README.md), and the plan for a new kind in [`ADDON_ARCHITECTURE.md`](architecture/ADDON_ARCHITECTURE.md). Today's server loads neither.
 
 ## Dependencies between addons/plugins
 

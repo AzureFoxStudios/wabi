@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import en from './i18n/locales/en.json';
+import es from './i18n/locales/es.json';
 import {
 	callStateWord,
 	callsSummary,
@@ -20,12 +21,13 @@ import {
  * a call you do not hear is "Silent" (critique voice#7: mute meant three things on one screen).
  */
 
-/** Resolves a key against the shipped English pack, like `$_` does at runtime. */
-const t: CallCopy = (key, values = {}) => {
-	const template = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], en);
+/** Resolves a key against a shipped pack, like `$_` does at runtime. */
+const from = (pack: object): CallCopy => (key, values = {}) => {
+	const template = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], pack);
 	if (typeof template !== 'string') throw new Error(`missing locale key ${key}`);
 	return template.replace(/\{(\w+)\}/g, (_match, name: string) => String(values[name] ?? `{${name}}`));
 };
+const t = from(en);
 
 let clock = 1;
 function session(id: string, patch: Partial<CallSession> = {}): CallSession {
@@ -245,6 +247,27 @@ describe('voiceStatusLine', () => {
 		expect(voiceStatusLine([], { t })).toBeNull();
 		expect(voiceStatusLine([session('dm', { kind: 'direct', ...micRoom })], { t })).toBeNull();
 	});
+});
+
+it('all of it is in the language of the person', () => {
+	const inSpanish = from(es), names = { nameOf: (one: CallSession) => one.name, t: inSpanish };
+	const rooms = [session('A', micRoom), session('B'), session('C', { volume: 0 })], direct = session('Mira', { kind: 'direct', channelId: null, ...micRoom });
+	expect([
+		callsSummary([session('A', micRoom)], { ...names, roomCount: 3 }),
+		callsSummary(rooms, { ...names, roomCount: 3, audio: { transmitMode: 'all-listening' } }),
+		callsSummary([direct, session('B')], { ...names, roomCount: 1 }),
+		callsSummary([session('B')], { ...names, roomCount: 1 })
+	]).toEqual(['En 1 de 3 salas · micrófono en A', 'En 3 salas · micrófono en las 3 salas', 'En 1 sala · 1 llamada · micrófono en la llamada con Mira', 'En 1 sala · solo escuchas']);
+	const line = (list: CallSession[], more: object = {}) => voiceStatusLine(list, { t: inSpanish, ...more })?.line;
+	expect([
+		line(rooms, { transmitMode: 'all-listening' }), line(rooms, { transmitMode: 'all-listening', micMuted: true }), line(rooms, { deafened: true }),
+		line([session('B'), session('C')], { deafened: true }), line([session('A', micRoom), session('C', { volume: 0 })]), line([session('B'), session('C', { volume: 0 })]),
+		line([session('A', { ...micRoom, lifecycle: 'joining' })]), line([session('A', { ...micRoom, lifecycle: 'failed' })])
+	]).toEqual([
+		'Micrófono en todas las salas que oigo', 'Silenciado · micrófono en todas las salas que oigo', 'Micrófono aquí · 2 salas más',
+		'Audio silenciado · 2 salas', 'Micrófono aquí · 1 sala en silencio', 'Escuchando · 1 sala · 1 en silencio',
+		'Conectando…', 'Problemas de conexión'
+	]);
 });
 
 describe('the name of a direct call you answered', () => {

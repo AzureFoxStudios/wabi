@@ -130,8 +130,12 @@ declare global {
 		 */
 		__wabiFetchApp?: (tell?: (here: number, all: number) => void) => Promise<unknown>;
 		__wabiFetchText?: () => Promise<unknown>;
+		/** The same for what plays a flow map, or also for the windows that make and send one. */
+		__wabiFetchFlow?: (windows?: boolean) => Promise<unknown>;
 		/** Done when the stylesheets of the page are here: the start screen does not wait for them. */
 		__wabiLook?: () => Promise<unknown>;
+		/** A file the start cannot do without got lost. Whether the start screen sees to it (src/app.html). */
+		__wabiLostFile?: () => boolean;
 		__enterReconnectMode?: () => void;
 		__WABI_BOOT_BRAND__?: BootBrandSnapshot;
 		/** Server-stamped brand injected into index.html by wabi-server. */

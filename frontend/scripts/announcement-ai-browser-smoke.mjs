@@ -65,15 +65,7 @@ async function connect() {
 	const invite = await api('/api/ai-connections/server', owner.accessToken, { app: 'claude', origin: base }, 'POST', proof);
 	for (const channelId of Object.values(room)) await api('/api/bot/channel-access', owner.accessToken, { botUserId: invite.botUserId, channelId, allow: true }, 'POST', proof);
 	const client = new AiAppClient(invite.url), page = await open({ width: 900, height: 900 });
-	const start = await client.start();
-	await page.route(`${client.back}*`, (route) => route.fulfill({ body: 'back' }));
-	await page.goto(start);
-	await page.locator('#ai-name').fill('gardener');
-	await page.locator('#ai-password').fill(password);
-	await page.getByRole('button', { name: 'Sign in' }).click();
-	await page.getByRole('button', { name: 'Allow', exact: true }).click();
-	await page.waitForURL(/45997\/callback\?code=/);
-	await client.finish(page.url());
+	await client.allowedBy(page, 'gardener', password);
 	await page.context().close();
 	return client;
 }
@@ -85,27 +77,16 @@ async function picture(words, color, width, height) {
 	await page.context().close();
 	return bytes;
 }
-/** What the tool's description tells an AI to do: ask for a place, then send the bytes in parts. */
-async function upload(client, roomId, fileName, bytes) {
-	const place = await client.tool('prepare_chat_picture', { roomId, fileName, fileSize: bytes.length, mimeType: 'image/png' });
-	if (place.refused) return place;
-	for (let sent = 0; sent < bytes.length;) {
-		const response = await fetch(`${place.chunkUrl}${sent}`, { method: 'PUT', headers: { 'x-upload-token': place.uploadToken, 'content-type': 'application/octet-stream' }, body: bytes.subarray(sent, sent + place.chunkBytes) });
-		const answer = await response.json();
-		assert(response.ok, JSON.stringify(answer));
-		assert(answer.uploadedBytes > sent, JSON.stringify(answer));
-		sent = answer.uploadedBytes;
-	}
-	return { uploadId: place.uploadId, uploadToken: place.uploadToken };
-}
 
 let ownerPage, memberPage;
 try {
 	const claude = await connect();
 	const news = room['garden-news'], text = 'The new shed is up.\n\nTwo pictures: the front and the shelves.';
+	const pictures = [];
+	for (const [name, words, color, width, height] of [['shed-front.png', 'Shed, front', '#2f6f5e', 1200, 750], ['shed-shelves.png', 'Shelves', '#7a4a2b', 1000, 750]]) pictures.push(await claude.bring(name, await picture(words, color, width, height)));
 	const early = await claude.tool('post_in_chat', { roomId: news, text });
 	assert(early.refused, 'an AI nobody picked posted');
-	assert((await upload(claude, news, 'shed-front.png', Buffer.alloc(100))).refused, 'an AI nobody picked prepared a picture');
+	assert.equal((await claude.tool('post_in_chat', { roomId: news, text, files: pictures })).refused, early.refused, 'an AI nobody picked posted with pictures');
 	ok(`before anybody picks it, the AI is refused: ${early.refused}`);
 
 	// ---- The owner picks it, in the channel's settings ----------------------------------------
@@ -145,13 +126,7 @@ try {
 	memberPage = await signIn('neighbour');
 	await memberPage.getByRole('button', { name: /garden-news/ }).first().click();
 	await memberPage.getByText('Only moderators and above post in this announcement channel.', { exact: false }).waitFor();
-	const pictures = [];
-	for (const [name, words, color, width, height] of [['shed-front.png', 'Shed, front', '#2f6f5e', 1200, 750], ['shed-shelves.png', 'Shelves', '#7a4a2b', 1000, 750]]) {
-		const place = await upload(claude, news, name, await picture(words, color, width, height));
-		assert(!place.refused, place.refused);
-		pictures.push(place);
-	}
-	const posted = await claude.tool('post_in_chat', { roomId: news, text, pictures });
+	const posted = await claude.tool('post_in_chat', { roomId: news, text, files: pictures }); // the refusal above did not use them up
 	assert(posted.messageId, JSON.stringify(posted));
 
 	const message = memberPage.locator('.message', { hasText: 'The new shed is up.' }).first();
@@ -181,9 +156,9 @@ try {
 		'## New', '- **Chat**: Tables. Paste cells and they become one.\n- **Chat**: `/mute` and more. <img src=x onerror="window.postXss = 1">\n- **Forum**: Labels on threads.\n' + Array.from({ length: 12 }, (_, i) => `- **Room ${i + 1}**: Something that changed in this room, in a line or two of plain words.`).join('\n'),
 		'## Fixed', '- **Connection**: It reconnects by itself.\n- **Gallery**: The list stays where it was.'].join('\n\n');
 	const updatePictures = [];
-	for (const [name, words, color, width, height] of [['cover.png', 'Six themes', '#3a2b52', 1600, 1000], ['profile-pages.png', 'Profile', '#7a4a2b', 1000, 750], ['uploads-get-color.png', 'Uploads', '#2f6f5e', 1000, 750]]) updatePictures.push(await upload(claude, news, name, await picture(words, color, width, height)));
+	for (const [name, words, color, width, height] of [['cover.png', 'Six themes', '#3a2b52', 1600, 1000], ['profile-pages.png', 'Profile', '#7a4a2b', 1000, 750], ['uploads-get-color.png', 'Uploads', '#2f6f5e', 1000, 750]]) updatePictures.push(await claude.bring(name, await picture(words, color, width, height)));
 	await resizeWindow(memberPage, wide);
-	const said = await claude.tool('post_in_chat', { roomId: news, text: update, pictures: updatePictures });
+	const said = await claude.tool('post_in_chat', { roomId: news, text: update, files: updatePictures });
 	assert(said.messageId, JSON.stringify(said));
 	const card = memberPage.locator('article.post', { hasText: 'Six new themes' });
 	await card.waitFor();
@@ -245,7 +220,7 @@ try {
 
 	// ---- Only there, and nothing besides posting --------------------------------------------------
 	for (const [name, id] of Object.entries(room).filter(([name]) => name !== 'garden-news')) assert((await claude.tool('post_in_chat', { roomId: id, text })).refused, `it posted in ${name}`);
-	assert((await claude.tool('post_in_chat', { roomId: news, text, pictures })).refused, 'the same pictures went out twice');
+	assert((await claude.tool('post_in_chat', { roomId: news, text, files: pictures })).refused, 'the same pictures went out twice');
 	ok('the other announcement channel and the normal room still refuse it');
 
 	// ---- The same settings on a phone, in every language -------------------------------------------

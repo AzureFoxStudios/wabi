@@ -19,8 +19,6 @@ export const MESSAGE_RETENTION_PRESETS = [
 
 export type MessageRetentionDuration = GeneratedMessageRetentionDuration;
 
-export const DEFAULT_DM_RETENTION: MessageRetentionDuration = '24h';
-
 /** Public/text channel default: ephemeral 1 day. Keep-forever is opt-in (null). */
 export const DEFAULT_CHANNEL_RETENTION: MessageRetentionDuration = '24h';
 

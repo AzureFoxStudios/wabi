@@ -126,7 +126,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 	const sounds = talk ? await mkdtemp(join(tmpdir(), 'wabi-talking-')) : null;
 	const browser = await chromium.launch({
 		headless: false,
-		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required',
+		// Three cameras: the second one Chromium makes up is a depth camera, whose picture nobody can send.
+		args: ['--use-fake-device-for-media-stream=device-count=3', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required',
 			...(sounds ? [`--use-file-for-fake-audio-capture=${await talking(sounds)}`] : [])],
 		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined,
 		ignoreDefaultArgs: hiding ? NOT_SLOWED : undefined
@@ -140,8 +141,10 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 
 	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app.
 	 *  `line`: this person's own line, see slow-line.mjs; `me.line.change` makes it worse or better.
-	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs. */
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, viewport = { width: 1280, height: 800 } } = {}) {
+	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs.
+	 *  `voiceStays`: a browser that makes no voice smaller by itself on a weak line, as Safari.
+	 *  `touch`: a device for fingers, as a phone. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, voiceStays = false, viewport = { width: 1280, height: 800 }, touch = false } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
@@ -150,10 +153,10 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 		account ??= await (registering = registering.catch(() => undefined).then(() => guest ? visitor(name) : api.register(name)));
 		const own = line && await slowLine(server.origin, line);
 		if (own) { lines.push(own); account = { ...account, origin: own.origin }; }
-		const context = await browser.newContext({ viewport, permissions: ['microphone', 'camera'] });
+		const context = await browser.newContext({ viewport, isMobile: touch, hasTouch: touch, permissions: ['microphone', 'camera'] });
 		if (own) await context.exposeFunction('__door', own.candidate);
 		if (tones) await context.addInitScript(playTones, TONES);
-		await context.addInitScript(({ account, route, guest, relayOnly, direct, through }) => {
+		await context.addInitScript(({ account, route, guest, relayOnly, direct, through, voiceStays }) => {
 			const scope = encodeURIComponent(account.origin);
 			if (through) sessionStorage.setItem('wabi.serverUrlSession', through);
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
@@ -194,8 +197,14 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 					}
 				};
 			}
+			if (voiceStays) {
+				const { getParameters, setParameters } = RTCRtpSender.prototype;
+				const plain = (settings) => { for (const one of settings.encodings ?? []) delete one.adaptivePtime; return settings; };
+				RTCRtpSender.prototype.getParameters = function () { return plain(getParameters.call(this)); };
+				RTCRtpSender.prototype.setParameters = function (settings) { return setParameters.call(this, plain(settings)); };
+			}
 			if (!direct) delete window.RTCPeerConnection;
-		}, { account, route, guest, relayOnly, direct, through: own?.origin });
+		}, { account, route, guest, relayOnly, direct, through: own?.origin, voiceStays });
 		const page = await context.newPage();
 		page.setDefaultTimeout(30_000);
 		page.setDefaultNavigationTimeout(90_000);
@@ -245,6 +254,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				if (found.length < 2 || !other.deviceId) throw new Error(`no second ${kind}`);
 				if (kind === 'audioinput') { media.setPreferredMicDeviceId(other.deviceId); await calling.applyCurrentAudioProcessingToLocalTrack(); }
 				else media.setPreferredCameraDeviceId(other.deviceId);
+				return other.deviceId;
 			}, kind),
 			/** In a group the voices come over a direct connection or through the server: what counts is that the app hears somebody. */
 			hearsInGroup: (other, wanted, why) => until(`${name} ${wanted ? 'hears' : 'does not hear'} ${other.name}, ${why}`, () => page.evaluate(async ({ id, wanted }) => {
@@ -343,9 +353,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 			/** What comes out of this person's speakers for `ms`, when the other one was opened with `tones`: see hearTones. */
 			listens: (ms) => page.evaluate(hearTones, { ...TONES, ms }),
 			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
-			 *  a picture of them moves and whether they are marked as speaking or muted. */
-			screen: () => page.evaluate(async () => {
-				(await import('/src/lib/calling.ts')).openChannelCallPanel();
+			 *  a picture of them moves and whether they are marked as speaking or muted. `open: false`: as it is, nobody opens it. */
+			screen: ({ open = true } = {}) => page.evaluate(async (open) => {
+				if (open) (await import('/src/lib/calling.ts')).openChannelCallPanel();
 				await new Promise((resolve) => setTimeout(resolve, 100));
 				const text = (within, what) => within.querySelector(what)?.textContent.trim().replace(/\s+/g, ' ') ?? null;
 				const all = [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person, .cstage-chip, .cstage-tile)')];
@@ -356,7 +366,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 					...(one.querySelector('video') ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
 					...(one.querySelector('[aria-label="Muted"], .cstage-mark--muted') ? { muted: true } : {}),
 					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };
-			}),
+			}, open),
 			/** How often the mark of who speaks comes or goes on somebody's tile in a call, within four seconds. */
 			markChanges: (other) => page.evaluate((name) => new Promise((resolve, reject) => {
 				const shown = () => [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person)')].find((one) => one.querySelector('.name > span, .cstage-person__name')?.textContent.trim() === name);
@@ -382,7 +392,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 					microphone: (read(c.localStream)?.getTracks() ?? []).filter((track) => track.readyState === 'live').length,
 					others: read(c.activeCalls).map((call) => call.userId), shares: read(c.screenShares).map((share) => share.userId) };
 			}),
-			/** What this person gets from another one now: is a camera picture shown, does it move, is there sound. */
+			/** What this person gets from another one now: is a camera picture shown, does it move, is there sound. `screen`: it moves;
+			 *  `screenShown`: it is there, moving or not. */
 			gets: (other) => page.evaluate(async ({ id, audible }) => {
 				const read = (store) => { let value; store.subscribe((next) => { value = next; })(); return value; };
 				const c = await import('/src/lib/calling.ts'), { selectedRemoteVideo } = await import('/src/lib/callingVideoState.ts');
@@ -411,8 +422,10 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				const [camera, screen] = await Promise.all([look(direct ?? relayed('camera')), look(share?.stream ?? relayed('screen')), new Promise((resolve) => setTimeout(resolve, 1300))]);
 				const after = await sound();
 				stopListening();
+				// A screen may still come straight while the call itself goes through the server: what sounds there is not the voice.
+				const throughServer = read(c.callTransportState).activeTransport === 'wabidb' || window.__peers.every((pc) => pc.connectionState !== 'connected');
 				// 'still': the app shows a camera picture that does not move.
-				return { camera: camera > 3 ? 'moving' : direct || relayed('camera') ? 'still' : 'none', screen: screen > 0, sound: after - before > audible || (window.__peers.every((pc) => pc.connectionState !== 'connected') && heard) };
+				return { camera: camera > 3 ? 'moving' : direct || relayed('camera') ? 'still' : 'none', screen: screen > 0, screenShown: Boolean(share || relayed('screen')), sound: throughServer ? heard : after - before > audible };
 			}, { id: other.stable, audible: AUDIBLE }),
 			sees: (other, wanted, why = '', timeout = 20_000) => until(`${name} gets ${JSON.stringify(wanted)} from ${other.name}${why && `, ${why}`}`, async () => {
 				const got = await me.gets(other);
@@ -494,6 +507,14 @@ export function callWalk(lab, mode) {
 			stop();
 			return pauses;
 		}, declines),
+		/** The app lets go of a connection on which the server was silent for too long. For a moment it has none at all, and in that moment they press this. */
+		between: (one, button) => one.page.evaluate(async (button) => {
+			const { socketManager, getSocket } = await import('/src/lib/socketConnection.ts');
+			socketManager.destroySocket(); socketManager.scheduleReconnect();
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			if (getSocket()) throw new Error('the app has a connection already');
+			[...document.querySelectorAll(button)].at(-1).click();
+		}, button),
 		/** Out of the app: the sign-in page is there, and nothing of the call goes on behind it. */
 		silenced: async (one) => {
 			await one.page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();

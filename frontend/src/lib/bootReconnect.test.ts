@@ -13,7 +13,7 @@ test('the start page stops probing once somebody has signed in, so nothing repla
 			disposed: false, loggedIn: signedIn, reconnectAttempts: 0, maxReconnectAttempts: 10, reconnectTimer: 1, savedUsername: null,
 			clearInterval: () => calls.push('stop'), getAuthToken: () => 'token', getApiBase: () => '', AbortSignal: { timeout: () => undefined },
 			fetch: () => ({ then: (use: (res: { ok: boolean }) => void) => { calls.push('ask'); finish = () => use({ ok: true }); return { catch() {} }; } }),
-			ensureLayoutRouter: () => {}, syncFollowNotificationPoller: () => {}, dismissDocumentBootShell: () => {},
+			ensureLayoutRouter: () => {}, dismissDocumentBootShell: () => {},
 			initSocket: () => calls.push('connect'),
 		});
 		probe();

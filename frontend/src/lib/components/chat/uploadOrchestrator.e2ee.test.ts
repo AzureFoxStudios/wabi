@@ -7,6 +7,8 @@ let uploadedNames: string[] = [];
 let sealed: File[] = [];
 
 mock.module('$lib/e2ee', () => ({
+	getE2eeRoomStatus: async () => ({ enabled: true }),
+	storedE2eeRoomStatus: () => ({ enabled: true }),
 	encryptAttachmentForChannel: async (_channelId: string, file: File) => {
 		encryptCalls += 1;
 		sealed.push(file);
@@ -19,13 +21,21 @@ mock.module('$lib/e2ee', () => ({
 		};
 	}
 }));
+let addedTo: unknown[] = [];
+const unused = async () => { throw new Error('not here'); };
 mock.module('$lib/api', () => ({
+	MediaAlbumApiError: class extends Error {},
 	createMediaAlbum: async () => ({ id: 1, name: 'Album' }),
-	addMediaAlbumItem: async () => {}
+	addMediaAlbumItem: async (_token: string, albumId: unknown) => { addedTo.push(albumId); return { albumId, spoiler: false }; },
+	checkMediaAlbum: unused, listMediaAlbums: unused, listMediaAlbumItems: unused, deleteMediaAlbumItem: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
 }));
+const session = await import('$lib/authSession');
+mock.module('$lib/authSession', () => ({ ...session, getAuthToken: () => 'token' }));
 mock.module('$lib/i18n', () => ({ _: { subscribe: () => () => {} } }));
 mock.module('$lib/confirm', () => ({ confirmAction: async () => true }));
 mock.module('./uploadResumable', () => ({
+	UploadRefusedError: class extends Error {},
+	untilAnswered: (ask: () => unknown) => ask(),
 	uploadFileResumable: async (file: File) => {
 		uploadedNames.push(file.name);
 		return { fileUrl: '/uploads/test', attachmentStorage: undefined };
@@ -34,6 +44,7 @@ mock.module('./uploadResumable', () => ({
 
 let copied: Record<string, unknown>[] = [];
 mock.module('./smallCopy', () => ({
+	makeSmallCopy: async () => null,
 	addSmallCopy: async (photo: Record<string, unknown>) => { copied.push(photo); return { width: 9, height: 6 }; }
 }));
 
@@ -53,9 +64,10 @@ function context(channelType: string) {
 		captionEntities: [],
 		createAlbum: false,
 		albumName: '',
+		albumNameSuggested: false,
 		albumScopeType: null,
 		albumScopeId: null,
-		targetAlbumId: null,
+		targetAlbum: null,
 		getCompressionMetadata: () => undefined,
 		onProgress: () => {}
 	};
@@ -66,6 +78,24 @@ describe('upload E2EE boundary', () => {
 		encryptCalls = 0;
 		uploadedNames = [];
 		copied = [];
+		addedTo = [];
+	});
+
+	const album = { authToken: 'token', createAlbum: true, albumName: 'Trip', albumScopeType: 'dm' as const, albumScopeId: 'ch_test' };
+
+	test('an album in an encrypted chat is refused before anything goes up, not after everything did', async () => {
+		const files = [context('group').files[0], context('group').files[0]];
+		await expect(orchestrateUpload({ ...context('group'), ...album, files })).rejects.toThrow('album');
+		expect(uploadedNames).toEqual([]);
+	});
+
+	test('pictures put into an album that exists say in the chat which one it is', async () => {
+		const files = [context('text').files[0], context('text').files[0]];
+		// Album ids are texts, whatever their type says.
+		const targetAlbum = { id: 'alb_7' as unknown as number, name: 'Garden' };
+		const sent = await orchestrateUpload({ ...context('text'), ...album, files, targetAlbum });
+		expect(addedTo).toEqual(['alb_7', 'alb_7']);
+		expect(sent.text).toBe('Shared 2 photos in album "Garden"');
 	});
 
 	test('the small copy is asked for after the photo, as private as the photo, and goes with the message', async () => {

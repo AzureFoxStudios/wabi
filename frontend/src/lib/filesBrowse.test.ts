@@ -11,6 +11,7 @@ import {
 	searchFiles,
 	splitPath
 } from './filesBrowse';
+import { listIsAbout } from './fileSearch';
 
 const FILES = [
 	{ path: 'README.md', size: 10 },
@@ -130,6 +131,14 @@ describe('searchFiles', () => {
 	test('numbers sort as numbers, so file2 comes before file10', () => {
 		const out = searchFiles([{ path: 'file10.txt', size: 1 }, { path: 'file2.txt', size: 1 }], 'file');
 		expect(out.items.map((f) => f.path)).toEqual(['file2.txt', 'file10.txt']);
+	});
+
+	test('what was found, or was not, belongs to the text it was searched for', () => {
+		expect(listIsAbout(' plan ', 'plan')).toBe(true);
+		// Nobody has looked for "plan" yet, only for "zzz".
+		expect(listIsAbout('plan', 'zzz')).toBe(false);
+		expect(listIsAbout('plan', '')).toBe(false);
+		expect(listIsAbout('', '')).toBe(false);
 	});
 
 	test('the input list is not reordered', () => {
