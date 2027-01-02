@@ -725,8 +725,11 @@ pub async fn host_invite(
     authorize(&window)?;
     invite(&state.0, || crate::tailcat::mint(&app), &token, &invitation, anywhere == Some(true)).await
 }
+const CHANGED: &str = "The place was closed or opened differently meanwhile. Invite again";
 /// The way out of this home can take 20 seconds. Nobody waits for the host's state
-/// meanwhile: the page asks for it all the time, and "Stop" needs it.
+/// meanwhile: the page asks for it all the time, and "Stop" needs it. So before every
+/// step this looks whether the place is still open to the same people: what somebody
+/// has just shut, an invitation must not open again.
 async fn invite(
     state: &tokio::sync::Mutex<Host>,
     mint: impl FnOnce() -> Result<(String, String)>,
@@ -739,6 +742,12 @@ async fn invite(
         let now = state.lock().await;
         Host { address: now.address, open: now.open, ..Host::default() }
     };
+    let ask = async |path: &str, body: Value| {
+        let now = state.lock().await;
+        let same = now.address == host.address && now.open == host.open;
+        drop(now);
+        if same { local_request(&host, path, Some(body), Some(token)).await } else { Err(CHANGED.to_string()) }
+    };
     if local_request(&host, "/api/setup/status", None, None).await?["setupRequired"] != false {
         return Err("Finish creating the owner before inviting anyone".into());
     }
@@ -747,10 +756,10 @@ async fn invite(
             return Err("The place is open to nobody yet".to_string());
         }
         let (private, public) = mint()?;
-        local_request(&host, "/api/addons/tailcat/enable", Some(json!({"confirm": true})), Some(token)).await?;
+        ask("/api/addons/tailcat/enable", json!({"confirm": true})).await?;
         let mut body = wanted.clone();
         body["doorKey"] = json!(public);
-        let mut made = local_request(&host, "/api/invites", Some(body), Some(token)).await?;
+        let mut made = ask("/api/invites", body).await?;
         if !made["door"].is_object() {
             return Err("The server gave no address".to_string());
         }
@@ -762,6 +771,7 @@ async fn invite(
     let problem = if anywhere {
         match far.await {
             Ok(made) => return Ok(made),
+            Err(problem) if problem == CHANGED => return Err(problem),
             // The home network is shut, so an invitation for it would lead nowhere.
             Err(problem) if host.open == Open::Away => {
                 return Err(format!("No way out of this house right now: {problem}"))
@@ -771,7 +781,7 @@ async fn invite(
     } else {
         None
     };
-    let mut made = local_request(&host, "/api/invites", Some(wanted.clone()), Some(token)).await?;
+    let mut made = ask("/api/invites", wanted.clone()).await?;
     if let Some(problem) = problem {
         log::warn!("[hosting] this invitation works at home only: {problem}");
         made["doorProblem"] = json!(problem);
@@ -900,7 +910,7 @@ pub async fn shutdown(app: tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{authority_command, authority_cors_origins, host_cors_origins, invite, local_main_origin, private_access_on, Host, Invitation, Open};
+    use super::{authority_command, authority_cors_origins, host_cors_origins, invite, local_main_origin, private_access_on, Host, Invitation, Open, CHANGED};
     use std::{ffi::OsStr, path::Path};
 
     /// "Open to friends in other houses" stands there only while that is so.
@@ -923,24 +933,33 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let state = tokio::sync::Mutex::new(Host { address: server.local_addr().ok(), open: Open::Away, ..Host::default() });
-        let answers = async {
+        let answers = async |shut_at: usize| {
             let mut asked = Vec::new();
             for said in [r#"{"setupRequired":false}"#, "{}", r#"{"token":"t","door":{"address":"tcA","port":3003}}"#] {
                 let (mut line, _) = server.accept().await.unwrap();
                 let mut read = vec![0; 4096];
                 let length = line.read(&mut read).await.unwrap();
                 asked.push(String::from_utf8_lossy(&read[..length]).split(' ').nth(1).unwrap().to_string());
-                assert!(state.try_lock().is_ok(), "held during {asked:?}");
+                let mut host = state.try_lock().unwrap_or_else(|_| panic!("held during {asked:?}"));
+                if asked.len() == shut_at { host.open = Open::Nobody; }
+                drop(host);
                 let answer = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{said}", said.len());
                 line.write_all(answer.as_bytes()).await.unwrap();
+                if asked.len() == shut_at { break; }
             }
             asked
         };
         let invitation = Invitation { expires_in_hours: Some(24), uses: Some(1), ..Invitation::default() };
         let mint = || Ok(("private".to_string(), "nodekey:public".to_string()));
-        let (made, asked) = tokio::join!(invite(&state, mint, "token", &invitation, true), answers);
+        let (made, asked) = tokio::join!(invite(&state, mint, "token", &invitation, true), answers(9));
         assert_eq!(made.unwrap()["door"]["key"], "private");
         assert_eq!(asked, ["/api/setup/status", "/api/addons/tailcat/enable", "/api/invites"]);
+        // "Only me" comes in between: nothing of the invitation reaches the place any more.
+        for shut_at in [1, 2] {
+            state.lock().await.open = Open::Home;
+            let (made, asked) = tokio::join!(invite(&state, mint, "token", &invitation, true), answers(shut_at));
+            assert_eq!((made.unwrap_err().as_str(), asked.len()), (CHANGED, shut_at));
+        }
     }
 
     /// The server gets the page's words as they are, and no field that was not picked.

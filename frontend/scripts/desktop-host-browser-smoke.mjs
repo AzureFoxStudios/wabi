@@ -409,6 +409,7 @@ try {
     await page.getByLabel('Your name',{exact:true}).fill('Mia');await page.getByLabel('Password',{exact:true}).fill('mia-password');const before=tunnels.length;deadWays=0;addressTries=-3;
     await button('Join').click();await page.waitForRequest(request=>request.url().endsWith('/api/addons/tailcat/connect'));await page.evaluate(()=>window.fixtureLeave());
     await title('My communities');await page.waitForTimeout(6000);assert.equal(new URL(page.url()).pathname,'/host');await title('My communities');
+    assert.equal(await page.locator('.community-list li',{hasText:'Far friends'}).locator('p').innerText(),'@Mia','an address on this computer says nothing');
     assert.equal(tunnels.length,before,'nothing is connected behind the next page');assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.nextWindow.serverUrl')),server);addressTries=0;
   });
   await check('Open for other houses only, with private access switched off in Admin: the page says that nobody gets in',async()=>{

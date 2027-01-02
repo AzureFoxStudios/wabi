@@ -27,7 +27,7 @@ Object.defineProperty(globalThis, 'window', {
 	}
 });
 
-const { closedToOthers, doorOf, forgetTunnelAddress, installTunnelDoor, keyedAttribute, keyedUrl, tunnelDoor, useDoor, waitsToBeOpened, withoutKey } = await import('./tunnelDoor');
+const { closedToOthers, doorOf, forgetTunnelAddress, installTunnelDoor, isTunnelAddress, keyedAttribute, keyedUrl, tunnelDoor, useDoor, waitsToBeOpened, withoutKey } = await import('./tunnelDoor');
 const view = window as unknown as { fetch: typeof fetch; XMLHttpRequest: typeof XMLHttpRequest; WebSocket: typeof WebSocket };
 const KEY = 'ab'.repeat(32);
 const DOOR = 'http://127.0.0.1:41000';
@@ -111,6 +111,8 @@ test('of two places in other houses, the one that is not connected waits', () =>
 	expect(waitsToBeOpened('https://wabi.example')).toBe(false);
 	useDoor(door());
 	expect(waitsToBeOpened(`${DOOR}/`)).toBe(false);
+	// Open or not, it is one of the tunnels'.
+	expect([`${DOOR}/`, 'http://127.0.0.1:3001', 'https://wabi.example'].map(isTunnelAddress)).toEqual([true, false, false]);
 	expect(waitsToBeOpened('http://127.0.0.1:42000')).toBe(true);
 	forgetTunnelAddress('http://127.0.0.1:42000');
 });

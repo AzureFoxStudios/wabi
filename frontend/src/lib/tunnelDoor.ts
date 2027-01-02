@@ -134,6 +134,9 @@ export function waitsToBeOpened(url: string): boolean {
 	return addresses.has(url.replace(/\/+$/, '')) && door?.origin !== url.replace(/\/+$/, '');
 }
 
+/** An address on this computer that stands for a place somewhere else: nothing to show anybody. Another window may have added it. */
+export const isTunnelAddress = (url: string): boolean => readAddresses().has(url.replace(/\/+$/, ''));
+
 /** Somebody chose this address for a server of its own, so it is no longer one of ours. */
 export function forgetTunnelAddress(url: string): boolean {
 	const origin = /^http:\/\/127\.0\.0\.1:\d+/.exec(url)?.[0];

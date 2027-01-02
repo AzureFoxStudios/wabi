@@ -33,7 +33,7 @@
 	import { savedServers } from '$lib/savedServerStore';
 	import { getConfiguredServerUrl, hasForeignScheme, schemeFor } from '$lib/serverUrl';
 	import { isTauriRuntime } from '$lib/tauri-platform';
-	import { forgetTunnelAddress } from '$lib/tunnelDoor';
+	import { forgetTunnelAddress, isTunnelAddress } from '$lib/tunnelDoor';
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import PasswordField from '$lib/components/ui/PasswordField.svelte';
@@ -436,7 +436,7 @@
 					</div>
 				</li>{/if}
 				{#each others as server (server.url)}<li>
-					<div class="community-description"><strong>{server.effectiveName}</strong><p>{server.lastUsername ? `@${server.lastUsername} · ` : ''}{server.url}</p></div>
+					<div class="community-description"><strong>{server.effectiveName}</strong><p>{[server.lastUsername && `@${server.lastUsername}`, !isTunnelAddress(server.url) && server.url].filter(Boolean).join(' · ')}</p></div>
 					<button type="button" class="w-btn" disabled={!!busy} onclick={() => run('other', () => open(server.url))}>{$_('host_page.go_in')}</button>
 				</li>{/each}
 			</ul>
