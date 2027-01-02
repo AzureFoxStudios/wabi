@@ -2600,7 +2600,50 @@ async fn a_new_room_key_takes_any_higher_number_and_names_the_key_it_follows() {
     assert_eq!(send(NOW + 60).await, StatusCode::OK, "the key that counts is the one that got through");
     assert_ne!(send(NOW + 61).await, StatusCode::OK);
     assert_eq!(set(&app, &state, &room, 0, "rekey", NOW + 61, None).await, StatusCode::OK, "an older app goes on from any number");
-    assert_eq!(set(&app, &state, &room, 0, "rekey", NOW + 61 + FURTHEST, Some(NOW + 61)).await, StatusCode::OK, "the furthest step");
+
+    // One member alone could take the furthest number. From there it goes on in small steps, so there is always a next one.
+    for (epoch, follows, expected, why) in [
+        (FURTHEST + 1, Some(NOW + 61), StatusCode::BAD_REQUEST, "beyond every time"),
+        (FURTHEST, Some(NOW + 61), StatusCode::OK, "the furthest time"),
+        (FURTHEST + 65_537, Some(FURTHEST), StatusCode::BAD_REQUEST, "a big step beyond it"),
+        (FURTHEST + 65_536, Some(FURTHEST), StatusCode::OK, "a small one"),
+        (FURTHEST + 65_537, None, StatusCode::OK, "an older app goes on there too"),
+    ] {
+        assert_eq!(set(&app, &state, &room, 0, "rekey", epoch, follows).await, expected, "{why}");
+    }
+}
+
+/// An app turns encryption on by itself once everybody has a device. Somebody can choose server-readable
+/// messages between its question and that: then only a person turns it on.
+#[tokio::test]
+async fn encryption_that_starts_by_itself_gives_way_to_a_server_readable_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let (a, b) = (user(&state, "itself-a").await, user(&state, "itself-b").await);
+    let (mine, theirs) = (device_id(a, 1), device_id(b, 1));
+    register_device(&app, &state, a, &mine).await;
+    register_device(&app, &state, b, &theirs).await;
+    let mut sio = Client::connect(&app, &token(&state, a)).await;
+    for (chosen, by_itself, expected) in [
+        (false, true, StatusCode::OK),
+        (true, true, StatusCode::CONFLICT),
+        (true, false, StatusCode::OK),
+    ] {
+        sio.emit("create-group", json!({"requestId":uuid::Uuid::new_v4().to_string(),"groupName":"itself","userIds":[format!("user-{b}")]})).await;
+        let ch = sio.event("group-created").await["channelId"].as_str().unwrap().to_string();
+        let revision = current_revision(&app, &state, a, &ch).await;
+        if chosen {
+            let (status, body) = request(&app, Method::POST, &format!("/e2ee/channels/{ch}/allow-server-readable"), &bearer(&state, b), Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        let (status, body) = request(&app, Method::POST, &format!("/e2ee/channels/{ch}/enable"), &bearer(&state, a),
+            json!({"senderDeviceId":mine,"epoch":1,"basedOnEpoch":0,"byItself":by_itself,"membershipRevision":revision,
+                "envelopes":[wrapped(a, &mine, &mine), wrapped(b, &theirs, &mine)]})).await;
+        assert_eq!(status, expected, "chosen: {chosen}, by itself: {by_itself}: {body}");
+        let (_, now) = room_status(&app, &state, a, &ch).await;
+        assert_eq!((&now["enabled"], &now["serverReadableSelected"]), (&json!(expected == StatusCode::OK), &json!(expected != StatusCode::OK)), "{now}");
+    }
 }
 
 #[tokio::test]

@@ -30,10 +30,11 @@ const MAX_SALT: usize = 128;
 /// Everybody who sends a message reads this list, and a removed device stays in it, because its
 /// key still checks old messages.
 const NEW_DEVICES_AN_HOUR: usize = 20;
-/// How much higher than the last one the number of a new room key may be. Apps take the time in
-/// seconds. Without an end one member could take the highest number there is, and no key could
-/// follow it.
-const MAX_EPOCH_STEP: u64 = u32::MAX as u64;
+/// A new room key may take any number up to here, because apps take the time in seconds.
+const MAX_TIME_EPOCH: u64 = u32::MAX as u64;
+/// From there on, numbers go up in small steps only. So no member can push them to where an app
+/// cannot count any further (2^53), and there is always one left for the next key.
+const MAX_EPOCH_STEP: u64 = 1 << 16;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +126,10 @@ struct SetRoomInput {
     /// and count one on.
     #[serde(default)]
     based_on_epoch: Option<u64>,
+    /// Nobody pressed a button for it. Then it gives way to somebody who has chosen server-readable
+    /// messages since the app last asked.
+    #[serde(default)]
+    by_itself: bool,
     membership_revision: String,
     envelopes: Vec<WrappedRoomKey>,
     /// The AI accounts the person was told get no key, when turning encryption on.
@@ -704,6 +709,9 @@ async fn set_room(
         match data.rooms.get(&channel_id) {
             Some(_) if !rekey => return Err(AppError::Conflict("This conversation is already E2EE. Downgrades are not supported; rotate the key instead.".into())),
             None if rekey => return Err(AppError::Conflict("E2EE is not enabled for this conversation yet".into())),
+            None if input.by_itself && data.new_room_policies.get(&channel_id).is_some_and(|policy| policy.mode == NewRoomMode::ServerReadable) => {
+                return Err(AppError::Conflict("A participant chose server-readable messages here. Only a person turns encryption on now.".into()))
+            }
             _ => {}
         }
         // Of two devices that make a key at the same time only one gets through: the key that the
@@ -712,7 +720,7 @@ async fn set_room(
         if input.based_on_epoch.unwrap_or(input.epoch.saturating_sub(1)) != last {
             return Err(AppError::Conflict(format!("The last E2EE epoch here is {last}. Refresh before making a new room key.")));
         }
-        if input.epoch <= last || input.epoch - last > MAX_EPOCH_STEP {
+        if input.epoch <= last || input.epoch > MAX_TIME_EPOCH.max(last.saturating_add(MAX_EPOCH_STEP)) {
             return Err(AppError::BadRequest("The next E2EE epoch must be higher than the last one, and not by too much".into()));
         }
         let before = data.rooms.get(&channel_id).map_or(0, |room| stored_bytes(&room.envelopes));
