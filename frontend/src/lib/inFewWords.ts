@@ -74,14 +74,16 @@ const typedWords = (message: Told): string =>
 /**
  * `$inFewWords(message, channelId)`, with the channel it is in: a channel can cover everything.
  * A store of a function, as `$inkFor` is, so a place that prints one follows the language, the
- * covers and the stickers by itself.
+ * covers and the stickers by itself. `filtered`: its words after this person's word filter. The cover
+ * goes by the words as they were sent.
  */
 export const inFewWords = derived(
 	[_, isCovered, channels, emojis],
-	([$_, $isCovered, $channels, $emojis]) => (message: Told, channelId: string): FewWords => {
+	([$_, $isCovered, $channels, $emojis]) => (sent: Told, channelId: string, filtered = sent.text): FewWords => {
 		const roomCovered = $channels.find((channel) => channel.id === channelId)?.forceSpoiler === true;
-		const state = quoteState(message, $isCovered, roomCovered);
+		const state = quoteState(sent, $isCovered, roomCovered);
 		if (state !== 'open') return { words: $_(state === 'sealed' ? 'messages.opening_encrypted' : 'gallery.spoiler'), own: false };
+		const message = filtered === sent.text ? sent : { ...sent, text: filtered };
 		// A sticker is sent as its name between colons. An edit changes the words and not the type:
 		// after one, the words are what the message says (as in MessageContent).
 		const named = message.type === 'emoji' && message.emojiUrl ? namesPicture(message.text ?? '', message.emojiName ?? '') : null;
