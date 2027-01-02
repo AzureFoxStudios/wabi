@@ -2,22 +2,23 @@
 // Why, and what each part brought: docs/plans/2026-12-23-first-visit.md.
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
-import { DOOR_SECTIONS, doorPart, FIRST_SECTIONS, lightPart, LIGHT_SECTIONS, OPENING_SECTIONS } from '../src/lib/i18n/door/sections';
+import { DOOR_SECTIONS, doorPart, FIRST_SECTIONS, lightPart, LIGHT_SECTIONS, OPENING_SECTIONS, SECTIONS_OF_ONE_PAGE } from '../src/lib/i18n/door/sections';
 
 const PARTS = { door: DOOR_SECTIONS, opening: OPENING_SECTIONS, first: FIRST_SECTIONS };
 
-/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, an invitation's in light/*.ts, the opening page's in opening/*.ts and those of a new server's set-up in first/*.ts. */
+/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts, an invitation's in light/*.ts, the opening page's in opening/*.ts and those of a new server's set-up in first/*.ts. The whole file, which comes with the app, goes without what only one page says. */
 export function doorMessages(): Plugin {
 	return {
 		name: 'wabi-door-messages',
 		apply: 'build',
 		enforce: 'pre',
 		load(id) {
-			const [, kind, code] = /\/src\/lib\/i18n\/(door|light|opening|first)\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/')) ?? [];
+			const [, kind, code] = /\/src\/lib\/i18n\/(door|light|opening|first|locales)\/([a-z]{2,3})\.(?:ts|json)$/.exec(id.replaceAll('\\', '/')) ?? [];
 			if (!code) return null;
 			const file = new URL(`../src/lib/i18n/locales/${code}.json`, import.meta.url);
 			this.addWatchFile(file.pathname);
 			const all = JSON.parse(readFileSync(file, 'utf8'));
+			if (kind === 'locales') return JSON.stringify(doorPart(all, Object.keys(all).filter((section) => !SECTIONS_OF_ONE_PAGE.includes(section))));
 			const part = kind === 'light' ? lightPart(all) : doorPart(all, PARTS[kind as keyof typeof PARTS]);
 			// Every page has the light words in English already.
 			if (kind === 'door' && code === 'en') for (const section of LIGHT_SECTIONS) delete part[section];

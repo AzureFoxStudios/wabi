@@ -28,6 +28,9 @@ export const OPENING_SECTIONS = ['opening_story'] as const;
 /** What the first set-up of a new server says. It comes with those pages alone (lib/firstSteps/words.ts). */
 export const FIRST_SECTIONS = ['first_steps', 'house_rules'] as const;
 
+/** Sections that a page brings in a file of its own, and nobody else says: the whole file of a language leaves them out. Settings says `house_rules` too. */
+export const SECTIONS_OF_ONE_PAGE: readonly string[] = [...OPENING_SECTIONS, 'first_steps'];
+
 export function doorPart<Messages extends object>(all: Messages, sections: readonly string[] = DOOR_SECTIONS): Messages {
 	return Object.fromEntries(Object.entries(all).filter(([section]) => sections.includes(section))) as Messages;
 }
