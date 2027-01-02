@@ -229,7 +229,7 @@ async fn a_bot_is_not_put_where_it_cannot_work() {
     // A channel for every signed-in member is open to it.
     gate(&open, json!({"minRole": "member"})).await;
     assert_eq!(rights(&w, bot.id, &open, "answer").await.0, 200);
-    // So is one whose role staff gave it.
+    // So is one whose role the owner gave it. Nobody else can give one to a bot of the owner's.
     let (status, given) = w.call(Method::PUT, &format!("/server-center/members/{}/roles", bot.id), &owner, json!({"roleIds": ["community-baker"]})).await;
     assert_eq!(status, 200, "{given}");
     assert_eq!(rights(&w, bot.id, &role_room, "answer").await.0, 200);
@@ -237,6 +237,63 @@ async fn a_bot_is_not_put_where_it_cannot_work() {
     // An AI app and a member's own AI go on as they were.
     let ai = ai_of(&w, w.hana, "nova", &[]).await;
     assert_eq!(grant(&w, &ai, &staff).await.0, 200);
+}
+
+/// Its cards, its wiki and its files are kept. An address has nothing but the chat.
+#[tokio::test]
+async fn a_bot_works_in_a_project_whose_chat_is_live_and_an_address_does_not() {
+    let w = world().await;
+    let (bot, ..) = dice(&w).await;
+    let project = w.room("Garden", ChannelKind::Planning, &[w.owner]).await;
+    assert_eq!(w.call(Method::PUT, &format!("/channels/{project}/retention"), &w.person(w.owner), json!({"retention": "live"})).await.0, 200);
+    let (status, put_in) = rights(&w, bot.id, &project, "answer").await;
+    assert_eq!(status, 200, "{put_in}");
+    let card = json!({"operationId": uuid::Uuid::new_v4(), "title": "Water the beans", "status": "todo", "priority": "medium"});
+    let (status, card) = w.call(Method::POST, &format!("/projects/{project}/tasks"), &bot.key, card).await;
+    assert_eq!(status, 200, "{card}");
+    let (status, refused) = w.proven(Method::POST, "/bot/addresses", json!({"username": "alerts", "channelId": project})).await;
+    assert!(status == 400 && why(&refused).contains("a Live channel"), "{status} {refused}");
+}
+
+/// Who may not open the outer one cannot open the inner one.
+#[tokio::test]
+async fn a_voice_room_inside_a_staff_voice_room_is_refused_like_it() {
+    let w = world().await;
+    let owner = w.person(w.owner);
+    let (bot, ..) = dice(&w).await;
+    let outer = w.room("Bridge", ChannelKind::Voice, &[w.owner]).await;
+    let middle = w.room("Stairs", ChannelKind::Voice, &[w.owner]).await;
+    let inner = w.room("Booth", ChannelKind::Voice, &[w.owner]).await;
+    let notes = chat_room(&w, "Notes", &[w.owner]).await;
+    for (room, parent) in [(&middle, &outer), (&inner, &middle), (&notes, &outer)] {
+        w.state.wdb.update_channel(room, &json!({"parent_id": parent}), w.owner).await.unwrap();
+    }
+    let gate = async |gate: Value| assert_eq!(w.call(Method::PUT, &format!("/server-center/channel-gates/{outer}"), &owner, gate).await.0, 200);
+    gate(json!({"minRole": "moderator"})).await;
+    for room in [&outer, &middle, &inner] {
+        let (status, refused) = rights(&w, bot.id, room, "answer").await;
+        assert!(status == 400 && why(&refused).contains("a staff channel"), "{status} {refused}");
+        let (status, refused) = w.proven(Method::POST, "/bot/addresses", json!({"username": "alerts", "channelId": room})).await;
+        assert!(status == 400 && why(&refused).contains("a staff channel"), "{status} {refused}");
+    }
+    // A chat that only stands in there asks nothing of the voice room, so a bot works in it.
+    assert_eq!(rights(&w, bot.id, &notes, "answer").await.0, 200);
+    let call = say(&w, w.owner, &notes, "@dice hello").await;
+    let (status, sent) = answer(&w, &bot, &notes, "7", &call).await;
+    assert_eq!(status, 200, "{sent}");
+
+    // For everybody again. The inner one asks that a bot is in the outer ones too, and an address is in one channel only.
+    gate(json!({"minRole": "member"})).await;
+    for room in [&inner, &middle, &outer] {
+        assert_eq!(rights(&w, bot.id, room, "answer").await.0, 200);
+    }
+    let call = say(&w, w.owner, &inner, "@dice hello").await;
+    let (status, sent) = answer(&w, &bot, &inner, "7", &call).await;
+    assert_eq!(status, 200, "{sent}");
+    let (status, refused) = w.proven(Method::POST, "/bot/addresses", json!({"username": "alerts", "channelId": inner})).await;
+    assert!(status == 400 && why(&refused).contains("inside another"), "{status} {refused}");
+    let (path, _) = address(&w, "alerts", &outer).await;
+    assert_eq!(post_to(&w, &path, json!({"text": "hello"})).await.0, 200);
 }
 
 #[tokio::test]
@@ -613,6 +670,17 @@ async fn a_bot_that_was_removed_can_be_made_again_and_starts_with_nothing() {
     let w = world().await;
     let (bot, room, _) = dice(&w).await;
     say(&w, w.hana, &room, "@dice hello").await;
+    // The owner made it a Baker, and it works in the Bakers' channel.
+    let (owner, bakers) = (w.person(w.owner), chat_room(&w, "Bakers", &[w.owner]).await);
+    for (path, body) in [
+        ("/server-center/community-roles".to_owned(), json!({"expectedRevision": 0, "roles": [{"id": "community-baker", "name": "Baker", "selfAssignable": false}]})),
+        (format!("/server-center/channel-gates/{bakers}"), json!({"roleIds": ["community-baker"]})),
+        (format!("/server-center/members/{}/roles", bot.id), json!({"roleIds": ["community-baker"]})),
+    ] {
+        let (status, answer) = w.call(Method::PUT, &path, &owner, body).await;
+        assert_eq!(status, 200, "{path}: {answer}");
+    }
+    assert_eq!(rights(&w, bot.id, &bakers, "answer").await.0, 200);
     w.call(Method::POST, "/bot/ais/disconnect", &w.person(w.owner), json!({"botUserId": bot.id})).await;
     let (status, again) = w.proven(Method::POST, "/bot/create", json!({"username": "@Dice"})).await;
     assert_eq!((status, &again["botUserId"], &again["username"]), (200, &json!(bot.id), &json!("Dice")), "{again}");
@@ -620,6 +688,8 @@ async fn a_bot_that_was_removed_can_be_made_again_and_starts_with_nothing() {
     assert_eq!(inbox(&w, &bot, None, 0).await.0, 401, "the old key stays dead");
     assert_eq!(w.call(Method::GET, "/bot/commands", &again.key, Value::Null).await.1["commands"], json!([]));
     assert_eq!(w.call(Method::GET, "/bot/rooms", &again.key, Value::Null).await.1["rooms"], json!([]));
+    let (status, refused) = rights(&w, bot.id, &bakers, "answer").await;
+    assert!(status == 400 && why(&refused).contains("asks for a role"), "it is still a Baker: {status} {refused}");
 
     // Nobody else's name, and nothing that is no name.
     for name in ["hana", "Dice", "", "a\u{200b}b"] {
