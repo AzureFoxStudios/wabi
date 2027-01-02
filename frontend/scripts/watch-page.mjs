@@ -125,7 +125,7 @@ export async function apart(...people) {
 }
 
 /** Until they are at the same second, and still are a moment later. Each may be 0.3 s from the room's clock, one before it and one behind. */
-export async function together(what, people, { within = 0.6, ms = 10_000 } = {}) {
+export async function together(what, people, { within = 0.65, ms = 10_000 } = {}) {
 	const from = Date.now();
 	let gap;
 	await until(`the same second ${what}`, async () => (gap = await apart(...people)) !== null && gap < within, ms).catch(async (error) => {

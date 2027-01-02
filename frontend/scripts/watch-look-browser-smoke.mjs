@@ -184,13 +184,20 @@ try {
 		await until('in the middle, and only there', async () => (await stage.locator('iframe').count()) === 1 && (await mira.frames()) === 1);
 		await until('the panel is gone', async () => !(await panel.isVisible()));
 		await together('after moving', [mira, owen]);
-		// Closing the panel is leaving.
+		// Under another panel it has as much height as it needs.
+		const people = mira.page.locator('.stub[data-panel-id="users"]');
+		await people.click();
 		await mira.button('Beside the chat').click();
 		await panel.waitFor();
+		await mira.page.locator('.right-panel .dock-section').nth(1).waitFor();
+		await holds('under People', mira);
+		await app.picture(mira.page, 'panel-with-people');
 		await until('three people', async () => (await owen.view.locator('.watch-face').count()) === 3);
-		await mira.page.locator('.right-panel').getByRole('button', { name: 'Unpin Watch' }).click();
+		// Closing it is leaving.
+		await mira.page.locator('.stub[data-panel-id="watch"]').click();
 		await until('two people', async () => (await owen.view.locator('.watch-face').count()) === 2, 6_000);
 		assert.equal(await mira.frames(), 0);
+		await people.click();
 	});
 
 	await part('a link in the chat, and the line above the messages', async () => {

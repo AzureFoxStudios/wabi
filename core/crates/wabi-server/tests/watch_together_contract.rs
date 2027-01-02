@@ -216,6 +216,8 @@ async fn the_starter_or_a_vote_controls_it() {
     refused(&mut owen, "vote_busy").await;
     owen.emit("watch-vote", json!({ "channelId": w.text, "vote": 0, "yes": true })).await;
     owen.settle().await;
+    admin.settle().await;
+    admin.events.clear();
     let asked = join(&mut admin, &w.text).await;
     assert_eq!(asked["vote"]["yes"], 1, "an answer to an older question doesn't count: {asked}");
     owen.emit("watch-vote", json!({ "channelId": w.text, "vote": voting["vote"]["id"], "yes": true })).await;
@@ -226,7 +228,7 @@ async fn the_starter_or_a_vote_controls_it() {
 #[tokio::test]
 async fn everybody_hears_when_a_vote_runs_out() {
     let w = World::new().await;
-    let (mut mira, mut owen) = w.watching(&w.text).await;
+    let (mira, mut owen) = w.watching(&w.text).await;
     press(&mira, &w.text, "mode", json!({ "mode": "vote" })).await;
     press(&mira, &w.text, "skip", json!({})).await;
     state_where(&mut owen, "the question", |state| state["vote"]["action"] == "skip").await;
@@ -294,11 +296,12 @@ async fn twenty_jumps_in_a_second_go_out_a_few_times() {
     let states = owen.count_for("watch-state", Duration::from_millis(1500)).await;
     let allowed = began.elapsed().as_millis() as usize / 250 + 2;
     assert!((1..=allowed).contains(&states), "{states} of at most {allowed}");
+    others.settle().await;
+    let notices: Vec<&Value> = others.events.iter().filter(|event| event[0] == "watch-notice").collect();
+    assert!(notices.is_empty(), "nothing new for the others: {notices:?}");
     let last = owen.events.iter().rev().find(|event| event[0] == "watch-state").unwrap()[1].clone();
     let now = join(&mut w.client(w.s.moderator).await, &w.text).await;
     assert_eq!(last["positionSec"], now["positionSec"], "everybody ends where the room is");
-    others.settle().await;
-    assert!(!others.events.iter().any(|event| event[0] == "watch-notice"), "nothing new for the others: {:?}", others.events);
 }
 
 /// The line above the messages comes and goes for people who don't watch.
@@ -365,6 +368,7 @@ async fn whoever_loses_the_channel_loses_the_video() {
 
     // The channel is deleted.
     let room = unique_room(&w.s, "short", ChannelKind::Text).await;
+    w.s.state.wdb.add_channel_member(&room, w.s.member, MemberRole::Member).await.unwrap();
     let (mut mira, mut owen) = w.watching(&room).await;
     let (status, answer) = w.s.call("DELETE", &format!("/channels/{room}"), &owner, Value::Null).await;
     assert!(status.is_success(), "{answer}");

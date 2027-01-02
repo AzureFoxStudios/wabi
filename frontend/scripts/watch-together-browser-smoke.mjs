@@ -56,6 +56,8 @@ try {
 		await owen.page.locator('.composer:visible').first().waitFor();
 		await wait(600);
 		assert.equal(await notice.count(), 0, 'whoever watches gets no line above the messages');
+		await owen.page.locator('.stub[data-panel-id="watch"]').click();
+		await notice.waitFor();
 	});
 
 	await part('4 one pull at the line is one jump, and the arrows add up', async () => {
