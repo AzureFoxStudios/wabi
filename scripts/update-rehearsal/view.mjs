@@ -3,15 +3,13 @@
 // the live connection with every message of every room, and every file.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { once, together } from './client.mjs';
-import { argument } from './server.mjs';
 import { NEW_SETTINGS } from './use-new.mjs';
 
 const table = JSON.parse(await readFile(new URL('../../docs/audits/authz-routes.json', import.meta.url))).routes;
 // Not asked: doors that fetch from other machines, or that carry somebody away from the app.
 const LEFT_OUT = /^\/(image-proxy|url-preview|steam\/(link|library)|lan\/discover)/;
-const reading = [...new Set(table.filter(({ method, path }) => method === 'GET' && !LEFT_OUT.test(path)).map(({ path }) => `/api${path}`))].sort();
+export const reading = [...new Set(table.filter(({ method, path }) => method === 'GET' && !LEFT_OUT.test(path)).map(({ path }) => `/api${path}`))].sort();
 
 /** Everybody who looks. `nobody` has not signed in. */
 export const VIEWERS = ['owner', 'admin_one', 'admin_two', 'moderator', 'member_01', 'member_02', 'member_03', 'member_04', 'member_05', 'member_07', 'member_08', 'member_10', 'member_25', 'guest', 'bot_helper', 'bot_news', 'bot_off', 'nobody'];
@@ -35,6 +33,7 @@ function choices(world, path, word) {
 export const POLICIES = ['payments_access', 'runtime_tuning', 'frontend_app_metadata', 'auth_policy', 'upload_limits', 'download_limits', 'community_node_access', 'community_node_announcements', 'translator_assist', 'staff_peer_actions', 'ai_space_marking', 'bot_blob_downloads', 'bots_paused', 'bot_activity_log', 'guest_profile_images', 'guest_default_media'];
 
 export function doors(world) {
+	if (world.doors) return world.doors; // own-data.mjs knows its rooms only when it sees them.
 	const list = [];
 	for (const path of reading) {
 		let forms = [path];
@@ -78,15 +77,14 @@ export async function look(world, server, { viewers = VIEWERS, only = () => true
 			if (answer.ok && digest(raw) !== file.sha256) mine[`file ${key}`].body = `NOT THE BYTES THAT WERE UPLOADED: ${digest(raw)}`;
 		}
 		if (name === 'nobody') continue;
-		mine.live = await live(world, person, isNewer(server));
+		mine.live = await live(world, person);
 	}
 	return seen;
 }
 
-const isNewer = server => server.program === resolve(argument('--new'));
-/** The old version opens a room with its last hundred messages, the new one with fifty and pages back. The fifty have to be the same. */
+/** A room opens with its last fifty messages and pages back from there. */
 const OPENS_WITH = 50;
-async function live(world, person, newer) {
+async function live(world, person) {
 	try { await person.connect(); } catch (error) { person.disconnect(); return { connected: false, why: String(error.message).replace(/\d+ seconds/, 'time') }; }
 	const { init } = person;
 	const mine = { connected: true, init: { ...init, session: undefined, users: undefined }, rooms: {} };
@@ -104,8 +102,7 @@ async function live(world, person, newer) {
 		mine.rooms[room] = { shown: byId(answer.messages.slice(-OPENS_WITH)), all: byId(history), order: digest(history.map(message => message.id).join()), count: history.length };
 		const missing = answer.messages.filter(({ id: shown }) => !history.some(message => message.id === shown)).length;
 		if (missing) mine.rooms[room].shownButNotInTheHistory = missing;
-		// The old version has no such question and would never answer it.
-		if (newer) mine.rooms[room].pins = byId((await person.ask('load-pins', { channelId: id }, 'pins-loaded', value => value.channelId === id, 'pins-error')).messages);
+		mine.rooms[room].pins = byId((await person.ask('load-pins', { channelId: id }, 'pins-loaded', value => value.channelId === id, 'pins-error')).messages);
 		if (person.device) {
 			const clear = {};
 			for (const message of history) if (message.text?.startsWith?.('wabi-e2ee-v1:')) clear[message.id] = await person.unwhisper(id, message.text).catch(error => `cannot be opened: ${error.message}`);
@@ -143,7 +140,7 @@ export function missingFromPicture(world, seen) {
 	has('the GIF', lobby[M.gif.id]?.gifUrl); has('the place', lobby[M.place.id]?.entities?.length === 1);
 	has('the opened secret', Object.values(seen.member_02.live.rooms.dm_secret.opened ?? {}).includes('the secret of the tomatoes'));
 	has('the opened group secret', Object.values(seen.member_01.live.rooms.group_secret.opened ?? {}).includes('meet behind the shed'));
-	has('all chat of the long room', seen.member_01.live.rooms.long.count === 100);
+	has('all chat of the long room', seen.member_01.live.rooms.long.count === I.longStored);
 	const body = (who, door) => JSON.stringify(seen[who][door]?.body ?? seen[who][door] ?? '');
 	for (const [what, who, door, words] of [
 		['the wiki', 'member_01', `/api/wiki/${R.wiki}/pages`, [I.page, I.childPage]], ['the forum thread', 'member_01', `/api/forum/${R.forum}/threads`, [I.thread]], ['the answers', 'member_01', `/api/forum/${R.forum}/threads/${I.thread}/posts`, I.posts.slice(0, 2)],

@@ -61,7 +61,7 @@ channel) the ability to host a **Lore repository** where files get:
 WabiDB itself only ever stores **metadata** about Lore (which channel owns
 which repo, what the latest revision hash is, who committed what). The actual
 bytes live in the Lore server. This separation is the whole point: WabiDB stays
-a small, fast event log, while heavy binaries live in a system built for them.
+small and fast, while heavy binaries live in a system built for them.
 
 ---
 
@@ -869,7 +869,7 @@ cd frontend && npm run check
 ### 13.3 Key invariants to respect
 
 - **Never store Lore bytes in WabiDB.** Only metadata (repo records, commit
-  records) belong in the event log.
+  records) belongs there.
 - **The `repos` map is a cache.** Always be able to rebuild it (rehydration).
 - **Frontend Lore code belongs in `loreRecording.ts`** (for recordings) or
   `api/lore.ts` (generic). Keep `callRecording.ts` Lore-agnostic.
@@ -899,7 +899,7 @@ Repos default to `Native` (test: `core/addons/lore/backend/src/lib.rs::tests::te
 a mirror only via `POST /repos/{channel_id}/external`. No test covers "only": the route test `core/crates/wabi-server/tests/lore_credential_contract.rs::write_tokens_cannot_manage_repos_or_mint_download_capabilities` shows only that a write-scoped connect token is refused there, and `mirror_manifest_reports_git_head_without_native_commit_events` calls the service method, not the route. I read that `LoreService::register_external_mirror` (`core/addons/lore/backend/src/lib.rs`) is the only non-test place that builds `RepoClass::Mirror`, and that the `/external` handler (`core/crates/wabi-server/src/api/lore.rs::register_external_mirror`) is its only caller. The `class`,
 `auto_branch_on_upload`, and `imported_from` fields live in the `.wabi-repo.json`
 sidecar in the working tree (see §7.4); that file is never a client file (test: `core/addons/lore/backend/src/lib.rs::tests::native_metadata_is_never_a_client_file_even_with_empty_ignore_rules`). The postcard `LoreRepoRecord`
-can gain a field only as a new record version through `wabidb::format::versioned`, keeping the decoder for the old one (AGENTS.md golden rule 5; `docs/architecture/STORAGE_FORMAT.md` §7.1). No Lore record has a version 2.
+can gain a field only as a new record version through `wabidb::format::versioned`, keeping the decoder for the old one (AGENTS.md golden rule 5; `docs/architecture/STORAGE_FORMAT.md` §4.1). No Lore record has a version 2.
 
 ### 14.2 Artist-friendly review flow
 

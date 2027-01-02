@@ -1,18 +1,17 @@
 //! Parent-room admission for new channel-stream workspace commands.
-//! Historical events continue through their existing replay handlers.
+//! The import does not ask this.
 
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
-    format::record::RecordKind,
     projections::{
         forum, gallery, incidents, project_decisions, project_handovers, project_reviews, project_rules, project_runs, project_tasks,
         room_placement, room_writes, wiki,
     },
-    sequencer::types::{EventToWrite, RoomOwnerPrecondition},
+    command::{EventToWrite, RoomOwnerPrecondition},
 };
 
-/// Shared by the adapter and sequencer. These events use their payload's
+/// Shared by the adapter and the writer. These events use their payload's
 /// channel ID as the stream, rather than a separate object stream.
 pub fn is_room_event(event_type: &str) -> bool {
     matches!(
@@ -55,7 +54,7 @@ fn invalid(reason: &str) -> WabiError {
 }
 
 fn parent_room(event: &EventToWrite) -> Result<String> {
-    let bytes = &event.plaintext;
+    let bytes = &event.payload;
     let room = match event.event_type.as_str() {
         "wiki_page_created" | "wiki_page_edited" | "wiki_page_deleted" => {
             wiki::decode_record(bytes)?.channel_id
@@ -114,9 +113,6 @@ pub(crate) fn preflight_command(
         .iter()
         .filter(|event| is_room_event(&event.event_type))
     {
-        if event.record_kind != RecordKind::Event || event.stream_kind != 6 {
-            return Err(invalid("invalid workspace write record or stream kind"));
-        }
         let room = parent_room(event).map_err(|_| invalid("invalid workspace write payload"))?;
         if event.stream_id != room {
             return Err(invalid(
@@ -317,9 +313,7 @@ pub(crate) mod tests {
         .map(|(kind, bytes)| EventToWrite {
             event_type: kind.into(),
             stream_id: room.into(),
-            plaintext: bytes.clone(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
+            payload: bytes.clone(),
         })
         .collect()
     }
@@ -334,8 +328,8 @@ pub(crate) mod tests {
                 )
             })
             .map(|mut event| {
-                let row = project_tasks::decode_record(&event.plaintext).unwrap();
-                event.plaintext = postcard::to_allocvec(&project_tasks::LegacyProjectTaskRecord {
+                let row = project_tasks::decode_record(&event.payload).unwrap();
+                event.payload = postcard::to_allocvec(&project_tasks::LegacyProjectTaskRecord {
                     task_id: row.task_id,
                     channel_id: row.channel_id,
                     title: row.title,
@@ -361,9 +355,7 @@ pub(crate) mod tests {
         EventToWrite {
             event_type: event.event_type.clone(),
             stream_id: event.stream_id.clone(),
-            plaintext: event.plaintext.clone(),
-            stream_kind: event.stream_kind,
-            record_kind: event.record_kind,
+            payload: event.payload.clone(),
         }
     }
 
@@ -379,7 +371,7 @@ pub(crate) mod tests {
         EventToWrite {
             event_type: room_placement::EVENT.into(),
             stream_id: room_placement::stream_id(room),
-            plaintext: serde_json::to_vec(&room_placement::RoomPlacementRecord {
+            payload: serde_json::to_vec(&room_placement::RoomPlacementRecord {
                 schema_version: 1,
                 channel_id: room.into(),
                 epoch,
@@ -387,8 +379,6 @@ pub(crate) mod tests {
                 replica_node_ids: vec![],
             })
             .unwrap(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
         }
     }
 
@@ -432,9 +422,8 @@ pub(crate) mod tests {
         state.insert(
             room_placement::INDEX,
             b"ch_actual".to_vec(),
-            placed.plaintext,
-            1,
-        );
+            placed.payload,
+        ).unwrap();
         for event in events("ch_actual")
             .into_iter()
             .chain(legacy_task_events("ch_actual"))
@@ -458,14 +447,8 @@ pub(crate) mod tests {
             let mut wrong = copy(&event);
             wrong.stream_id = "ch_other".into();
             assert!(preflight_command(&[wrong], Some(&guard("ch_actual")), &state).is_err());
-            let mut wrong = copy(&event);
-            wrong.record_kind = RecordKind::Snapshot;
-            assert!(preflight_command(&[wrong], Some(&guard("ch_actual")), &state).is_err());
-            let mut wrong = copy(&event);
-            wrong.stream_kind = 1;
-            assert!(preflight_command(&[wrong], Some(&guard("ch_actual")), &state).is_err());
             let mut wrong = event;
-            wrong.plaintext.clear();
+            wrong.payload.clear();
             assert!(preflight_command(&[wrong], Some(&guard("ch_actual")), &state).is_err());
         }
     }

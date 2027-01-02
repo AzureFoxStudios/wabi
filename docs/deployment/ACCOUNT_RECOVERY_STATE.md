@@ -7,13 +7,13 @@ instance recovery. They do not authorize standby promotion.
 ## Durable contract
 
 One-time recovery codes are now canonical in WabiDB. The additive versioned JSON
-event `recovery_codes_updated_v1` uses `recovery-codes:v1`, stream kind 6,
-and the `recovery_codes_v1` index. Only SHA-256 digests are recorded; plaintext
+event `recovery_codes_updated_v1` uses the stream `recovery-codes:v1`
+and the table `recovery_codes_v1`. Only SHA-256 digests are recorded; plaintext
 codes are returned after issuance is durable and applied. Existing postcard
 record layouts are unchanged.
 
-Code operations are isolated sequencer commands, with one event per command.
-Admission validates the full delta before preparation. A normal issuance
+Code operations are commands of their own, with one event per command.
+The writer validates the full delta before it changes anything. A normal issuance
 requires an existing account that is still the canonical owner at that point;
 a queued ownership change can invalidate an earlier request. A code can be
 spent only by its bound account. Consumed digests remain in the projection and
@@ -26,7 +26,7 @@ codes an earlier owner kept through an operator reset or through a transfer made
 before transfers spent codes; the new owner issues their own. It holds the code
 guard ahead of the revocation and owner guards, the same order as recovery. If
 the transfer then fails, the owner keeps ownership without codes and issues new
-ones. Replay reaches the same state, so after a restart those codes stay spent.
+ones. After a restart those codes stay spent.
 Operator reset does not spend codes, so a former owner replaced by a reset keeps
 live codes until the next transfer or until the new owner makes codes.
 
@@ -38,13 +38,11 @@ recovery. Validation or writer fencing refuses the operation without publishing
 any of those changes. A successful API response follows durable commit and
 complete application. Recovery reasserts ownership and revokes sessions. When the
 request brings `newPassword`, the established account event with the new hash joins the
-same command, so neither is ever written without the other; the sequencer admits that one
-extra event and nothing else. Without it the account password stays as it is. An older
-binary replays both events, because neither has a new format.
+same command, so neither is ever written without the other; the writer admits that one
+extra event and nothing else. Without it the account password stays as it is.
 
-Replay validates and applies the same compound transition. The commit watermark
-advances only after all affected rows have applied; ordinary projection reads
-still have no snapshot isolation. The Authority holds code, revocation and owner
+The rows and the number of the change are saved in one transaction: a power cut
+leaves all of them or none. The Authority holds code, revocation and owner
 guards across commit and in-memory publication in that order. Owned workers
 finish publication when a request is cancelled. Issuance and standalone code
 consumption use the same cancellation protection.
@@ -88,12 +86,10 @@ unmeasured.
 
 ## Recovery boundary
 
-A matching fenced database receiver can apply issuance and compound recovery
-events in order and preserve code, owner and session state after restart/replay.
-The component's initialization marker is not `fullInstanceReady), a lease,
+Codes, owner and session state are in the database and so in every backup of it.
+The component's initialization marker is not `fullInstanceReady`, a lease,
 quorum membership, a complete checkpoint or proof of zero acknowledged loss.
-Restoring an older database prefix can still omit a later consumption or
-revocation. Current asynchronous catch-up has no zero-loss guarantee.
+An older backup lacks what was spent or signed out after it was made.
 
 Required sidecars, uploads, configuration, optional/external stores and other
 compound operations still need the

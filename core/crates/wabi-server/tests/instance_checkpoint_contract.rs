@@ -9,7 +9,7 @@ use std::{
 };
 use wabi_server::{
     config::{LoreAddonConfig, ServerConfig, ServerRole},
-    instance_checkpoint::InstanceCheckpointBoundary,
+    instance_checkpoint::{InstanceCheckpointBoundary, StandingStill},
     state::AppState,
     upload_registry::UploadKind,
 };
@@ -41,14 +41,25 @@ fn config(data: &Path, uploads: &Path) -> ServerConfig {
     }
 }
 
+/// Longer than anything here takes.
+const LONG: Duration = Duration::from_secs(30);
+
+/// The files of the running database. A backup gets a copy of the database
+/// instead, and no lock.
+fn of_the_database(path: &Path) -> bool {
+    path.strip_prefix("wabidb").is_ok_and(|inside| {
+        let name = inside.to_string_lossy();
+        name == ".lock" || name == "copies" || name.starts_with("wabi.sqlite3")
+    })
+}
+
 fn copy_tree(source: &Path, target: &Path, relative: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(target)?;
     for entry in std::fs::read_dir(source)? {
         let entry = entry?;
         let path = relative.join(entry.file_name());
-        // Known process identity only. The new fixture tree has no running
-        // engine; arbitrary unknown files and directories are still copied.
-        if path == Path::new("wabidb/.lock") {
+        // Unknown files and directories are copied too.
+        if of_the_database(&path) {
             continue;
         }
         let metadata = std::fs::symlink_metadata(entry.path())?;
@@ -71,7 +82,7 @@ fn inventory(root: &Path) -> BTreeMap<PathBuf, (u64, String)> {
         for entry in std::fs::read_dir(path).unwrap() {
             let entry = entry.unwrap();
             let relative = entry.path().strip_prefix(root).unwrap().to_owned();
-            if relative == Path::new("wabidb/.lock") {
+            if of_the_database(&relative) {
                 continue;
             }
             if entry.file_type().unwrap().is_dir() {
@@ -148,7 +159,7 @@ async fn coordinated_fixture_copy_preserves_matching_database_sidecars_uploads_a
                 name,
                 name,
                 Some(channel.clone()),
-                Some(wabidb::sequencer::types::RoomOwnerPrecondition {
+                Some(wabidb::command::RoomOwnerPrecondition {
                     channel_id: channel.clone(),
                     owner_node_id: state.config.node_id.clone(),
                     expected_epoch: Some(1),
@@ -179,25 +190,27 @@ async fn coordinated_fixture_copy_preserves_matching_database_sidecars_uploads_a
         .await
         .unwrap();
     let position = boundary.applied_seq();
-    let prefix = boundary.prefix_fingerprint().to_owned();
+    let content = boundary.content_fingerprint().to_owned();
     let copy_data = restored.path().join("data");
     let copy_uploads = restored.path().join("uploads");
     let copied_data = copy_data.clone();
     let copied_uploads = copy_uploads.clone();
     let (source_data, source_uploads) = boundary
-        .with_files(move |state, seq, fingerprint| {
-            assert_eq!(seq, position);
-            assert_eq!(fingerprint, prefix);
-            let data = Path::new(&state.config.data_dir);
-            let uploads = Path::new(&state.config.uploads_dir);
+        .with_files(LONG, move |frozen| {
+            assert_eq!(frozen.applied_seq(), position);
+            assert_eq!(frozen.content_fingerprint(), content);
+            let data = Path::new(&frozen.state.config.data_dir);
+            let uploads = Path::new(&frozen.state.config.uploads_dir);
             let expected_data = inventory(data);
             let expected_uploads = inventory(uploads);
             copy_tree(data, &copied_data, Path::new(""))?;
             copy_tree(uploads, &copied_uploads, Path::new(""))?;
+            std::fs::copy(frozen.database(), copied_data.join("wabidb/wabi.sqlite3"))?;
             assert_eq!(inventory(data), expected_data);
             assert_eq!(inventory(uploads), expected_uploads);
             assert_eq!(inventory(&copied_data), expected_data);
             assert_eq!(inventory(&copied_uploads), expected_uploads);
+            frozen.check()?;
             Ok((expected_data, expected_uploads))
         })
         .await
@@ -207,7 +220,7 @@ async fn coordinated_fixture_copy_preserves_matching_database_sidecars_uploads_a
     let recovered = AppState::new(config(&copy_data, &copy_uploads))
         .await
         .unwrap();
-    assert_eq!(recovered.wdb.engine().barrier().current(), position);
+    assert_eq!(recovered.wdb.engine().applied_commit_seq(), position);
     assert_eq!(*recovered.owner_user_id.read().await, Some(owner as i64));
     assert!(
         recovered
@@ -289,11 +302,14 @@ async fn cancelling_a_started_copy_caller_keeps_both_guards_until_blocking_work_
     let target = copied.path().join("data");
     let caller = tokio::spawn(async move {
         boundary
-            .with_files(move |state, seq, _| {
-                assert_eq!(seq, before);
+            .with_files(LONG, move |frozen| {
+                assert_eq!(frozen.applied_seq(), before);
                 entered_tx.send(()).unwrap();
                 release_rx.recv().unwrap();
-                copy_tree(Path::new(&state.config.data_dir), &target, Path::new(""))?;
+                copy_tree(Path::new(&frozen.state.config.data_dir), &target, Path::new(""))?;
+                // It is still there, though nobody waits for this any more.
+                std::fs::copy(frozen.database(), target.join("wabidb/wabi.sqlite3"))?;
+                frozen.check()?;
                 finished_tx.send(()).unwrap();
                 Ok(())
             })
@@ -325,7 +341,7 @@ async fn cancelling_a_started_copy_caller_keeps_both_guards_until_blocking_work_
     })
     .await
     .unwrap();
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(!waiting.is_finished());
     release_tx.send(()).unwrap();
     finished_rx.await.unwrap();
@@ -339,11 +355,7 @@ async fn cancelling_a_started_copy_caller_keeps_both_guards_until_blocking_work_
         .join("after-copy.json")
         .exists());
     assert!(!copied.path().join("data/after-copy.json").exists());
-    let (_, watermark) =
-        wabidb::engine::locks::ProjectionState::load_snapshot(&copied.path().join("data/wabidb"))
-            .unwrap()
-            .unwrap();
-    assert_eq!(watermark, before);
+    assert_eq!(wabidb::inspect::newest_change(&copied.path().join("data/wabidb")).unwrap(), before);
     drop(
         InstanceCheckpointBoundary::prepare(state.clone())
             .await
@@ -396,7 +408,7 @@ async fn an_error_copy_releases_admission_and_an_admitted_controller_refuses_its
         .await
         .unwrap();
     let result = boundary
-        .with_files(|_, _, _| -> wabidb::error::Result<()> {
+        .with_files(LONG, |_| -> wabidb::error::Result<()> {
             Err(std::io::Error::other("fixture copy refused").into())
         })
         .await
@@ -421,11 +433,7 @@ async fn a_drain_deadline_releases_the_queued_pause_without_interrupting_admitte
         .await
         .unwrap(),
     );
-    assert!(
-        InstanceCheckpointBoundary::prepare_with_timeout(state.clone(), Duration::ZERO)
-            .await
-            .is_err()
-    );
+    assert!(StandingStill::begin_within(state.clone(), Duration::ZERO).await.is_err());
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let task = state.instance_operations.spawn(async move {
@@ -433,9 +441,7 @@ async fn a_drain_deadline_releases_the_queued_pause_without_interrupting_admitte
         release_rx.await.unwrap();
     });
     entered_rx.await.unwrap();
-    let result =
-        InstanceCheckpointBoundary::prepare_with_timeout(state.clone(), Duration::from_millis(10))
-            .await;
+    let result = StandingStill::begin_within(state.clone(), Duration::from_millis(10)).await;
     assert_eq!(
         result.err().unwrap().to_string(),
         "checkpoint drain deadline elapsed"
@@ -452,15 +458,70 @@ async fn a_drain_deadline_releases_the_queued_pause_without_interrupting_admitte
     .unwrap();
     release_tx.send(()).unwrap();
     task.await.unwrap();
-    drop(
-        InstanceCheckpointBoundary::prepare_with_timeout(state, Duration::from_secs(3))
-            .await
-            .unwrap(),
-    );
+    let still = async || StandingStill::begin_within(state.clone(), Duration::from_secs(3)).await.unwrap();
+    // The copy of the database has a limit of its own, and everybody goes on when
+    // it takes too long.
+    let result = still().await.copy_database_within(Duration::from_nanos(1)).await;
+    assert_eq!(result.err().unwrap().to_string(), "checkpoint database copy deadline elapsed");
+    state.wdb.create_user("after-the-limit", None, "fixture-hash").await.unwrap();
+    // The one that was given up is still made to its end, and another one waits for
+    // that. Nobody stands still for it.
+    copy_is_gone(&state).await;
+    drop(still().await.copy_database_within(Duration::from_secs(30)).await.unwrap());
 }
 
+async fn copy_is_gone(state: &AppState) {
+    tokio::time::timeout(LONG, async {
+        while !state.wdb.engine().can_make_a_temporary_copy() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// A network share that hangs, or a disk that dies. The copy cannot be stopped, but
+/// nobody has to wait for it.
 #[tokio::test]
-async fn a_panicking_copy_refuses_a_later_database_boundary() {
+async fn everybody_goes_on_when_a_disk_does_not_answer_during_a_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(
+        AppState::new(config(&dir.path().join("data"), &dir.path().join("uploads"))).await.unwrap(),
+    );
+    let boundary = InstanceCheckpointBoundary::prepare(state.clone()).await.unwrap();
+    let (answers, disk) = std::sync::mpsc::channel::<()>();
+    let (checked, told) = tokio::sync::oneshot::channel();
+    let given_up = boundary
+        .with_files(Duration::from_millis(50), move |frozen| {
+            frozen.check()?;
+            disk.recv().unwrap();
+            checked.send(frozen.check().unwrap_err().to_string()).unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap()
+        .unwrap_err()
+        .to_string();
+    assert!(given_up.contains("a disk did not answer in time"), "{given_up}");
+    tokio::time::timeout(LONG, state.instance_operations.run(async {
+        state.wdb.create_user("meanwhile", None, "fixture-hash").await.unwrap();
+    }))
+    .await
+    .expect("the server goes on");
+
+    // Every attempt would leave another copy of the database behind.
+    let refused = InstanceCheckpointBoundary::prepare(state.clone()).await.err().unwrap().to_string();
+    assert!(refused.contains("an earlier copy of the database is still being made or read"), "{refused}");
+    assert_eq!(state.instance_operations.waiting_operations(), 0);
+    answers.send(()).unwrap();
+    assert!(told.await.unwrap().contains("the server went on before everything was copied"));
+    copy_is_gone(&state).await;
+    drop(InstanceCheckpointBoundary::prepare(state).await.unwrap());
+}
+
+/// The copying does not touch the database itself, so nothing has to be repaired.
+#[tokio::test]
+async fn a_panicking_copy_leaves_the_server_as_it_was() {
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(
         AppState::new(config(
@@ -474,11 +535,11 @@ async fn a_panicking_copy_refuses_a_later_database_boundary() {
         .await
         .unwrap();
     let failed = boundary
-        .with_files(|_, _, _| -> wabidb::error::Result<()> { panic!("fixture copy panic") })
+        .with_files(LONG, |_| -> wabidb::error::Result<()> { panic!("fixture copy panic") })
         .await;
     assert!(failed.unwrap_err().is_panic());
-    assert!(!state.wdb.engine().is_healthy());
-    assert!(InstanceCheckpointBoundary::prepare(state.clone())
-        .await
-        .is_err());
+    let copies = dir.path().join("data/wabidb/copies");
+    assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 0, "a readable copy was left behind");
+    state.wdb.create_user("after-the-panic", None, "fixture-hash").await.unwrap();
+    drop(InstanceCheckpointBoundary::prepare(state.clone()).await.unwrap());
 }

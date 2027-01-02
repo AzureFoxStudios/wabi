@@ -1,7 +1,7 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, DmMessagesFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -56,7 +56,7 @@ impl DmMessagesProjection {
     /// Look up a single DM message.
     pub fn get_message(state: &ProjectionState, dm_id: &str, message_id: &str) -> Result<Option<DmMessageRecord>> {
         let key = encode_key(dm_id, message_id);
-        match state.get("dm_messages", &key) {
+        match state.get("dm_messages", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -68,11 +68,9 @@ impl DmMessagesProjection {
         prefix.extend_from_slice(&(dm_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(dm_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("dm_messages", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                results.push(record);
-            }
-        });
+        state.prefix_scan("dm_messages", &prefix, |key, value| {
+            results.extend(readable("dm_messages", key, decode_record(value)));
+        })?;
         Ok(results)
     }
 }
@@ -88,7 +86,7 @@ impl Projection for DmMessagesProjection {
         let record: DmMessageRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.dm_id, &record.message_id);
         let value = encode_record(&record);
-        state.insert("dm_messages", key, value, event.commit_seq);
+        state.insert("dm_messages", key, value)?;
         Ok(())
     }
 }
@@ -105,8 +103,8 @@ impl QueryableProjection for DmMessagesProjection {
                 let mut prefix = Vec::new();
                 prefix.extend_from_slice(&(dm_id.len() as u64).to_le_bytes());
                 prefix.extend_from_slice(dm_id.as_bytes());
-                state.prefix_scan("dm_messages", &prefix, |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.prefix_scan("dm_messages", &prefix, |key, value| {
+                    if let Some(record) = readable("dm_messages", key, decode_record(value)) {
                         if let Some(author) = filter.author_id {
                             if record.author_user_id != author {
                                 return;
@@ -114,11 +112,11 @@ impl QueryableProjection for DmMessagesProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
             None => {
-                state.for_each("dm_messages", |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.for_each("dm_messages", |key, value| {
+                    if let Some(record) = readable("dm_messages", key, decode_record(value)) {
                         if let Some(author) = filter.author_id {
                             if record.author_user_id != author {
                                 return;
@@ -126,7 +124,7 @@ impl QueryableProjection for DmMessagesProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -164,7 +162,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("dm_01", "msg_01");
-        let stored = state.get("dm_messages", &key).unwrap();
+        let stored = state.get("dm_messages", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.message_id, "msg_01");
         assert_eq!(decoded.author_user_id, 100);

@@ -4,10 +4,10 @@
 //! `call_session_ended` events.
 
 use crate::domain::CallSession;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
-use crate::sequencer::types::{EventToWrite, RoomOwnerPrecondition};
+use crate::command::{EventToWrite, RoomOwnerPrecondition};
 
 pub const INDEX_NAME: &str = "call_sessions";
 pub const DIRECT_PLACEMENT_PREFIX: &str = "call-dm-";
@@ -76,8 +76,7 @@ pub fn decode_value(bytes: &[u8]) -> Result<CallSession> {
 }
 
 /// Bind new local call writes to the parent room whose ownership was checked.
-/// Historical replay remains unchanged. Call creation commands are isolated
-/// sequencer windows so later commands see their applied parent binding.
+/// The import does not ask this. A later command sees the binding of the one before it.
 pub(crate) fn preflight_room_writes(
     events: &[EventToWrite],
     condition: Option<&RoomOwnerPrecondition>,
@@ -102,10 +101,7 @@ pub(crate) fn preflight_room_writes(
         }
         let condition =
             condition.ok_or_else(|| invalid("call write lacks a room owner condition"))?;
-        if event.stream_kind != 6 || event.record_kind != crate::format::record::RecordKind::Event {
-            return Err(invalid("invalid call write record kind"));
-        }
-        let value: serde_json::Value = serde_json::from_slice(&event.plaintext)
+        let value: serde_json::Value = serde_json::from_slice(&event.payload)
             .map_err(|_| invalid("invalid call write payload"))?;
         let session_id = value
             .get("session_id")
@@ -130,7 +126,7 @@ pub(crate) fn preflight_room_writes(
                     if let Some(bytes) = state.get(
                         crate::projections::call_participants::INDEX_NAME,
                         key.as_bytes(),
-                    ) {
+                    )? {
                         let participant =
                             crate::projections::call_participants::decode_value(&bytes)?;
                         if participant.session_id != session_id
@@ -152,7 +148,7 @@ pub(crate) fn preflight_room_writes(
             return Err(invalid("call write stream does not match its session"));
         }
         let existing = state
-            .get(INDEX_NAME, &encode_key(&session_id))
+            .get(INDEX_NAME, &encode_key(&session_id))?
             .map(|bytes| decode_value(&bytes))
             .transpose()?;
         if existing
@@ -221,7 +217,7 @@ pub(crate) fn preflight_room_writes(
             if kind == "call_session_created" && condition.expected_epoch.is_none() {
                 let initializes_owner = events.iter().skip(position + 1).any(|event| {
                     event.event_type == super::room_placement::EVENT
-                        && super::room_placement::decode(&event.plaintext).is_ok_and(|record| {
+                        && super::room_placement::decode(&event.payload).is_ok_and(|record| {
                             record.channel_id == room_id
                                 && record.epoch == 1
                                 && record.owner_node_id == condition.owner_node_id
@@ -275,13 +271,13 @@ impl Projection for CallSessionsProjection {
                     })?;
                 if event.event_type == "call_session_ended"
                     && patch.get("active").and_then(|v| v.as_bool()) == Some(false)
-                    && state.get(INDEX_NAME, &key).is_none()
+                    && state.get(INDEX_NAME, &key)?.is_none()
                 {
                     return Ok(());
                 }
                 let existing_bytes =
                     state
-                        .get(INDEX_NAME, &key)
+                        .get(INDEX_NAME, &key)?
                         .ok_or_else(|| WabiError::NotFound {
                             what: format!("call_session:{}", event.stream_id),
                         })?;
@@ -301,7 +297,7 @@ impl Projection for CallSessionsProjection {
 
         let key = encode_key(&session.session_id);
         let value = encode_value(&session)?;
-        state.insert(INDEX_NAME, key, value, event.commit_seq);
+        state.insert(INDEX_NAME, key, value)?;
         Ok(())
     }
 }
@@ -353,7 +349,6 @@ mod tests {
 
     #[test]
     fn direct_call_creation_requires_matching_atomic_placement() {
-        use crate::format::record::RecordKind;
         use crate::projections::room_placement::{self, RoomPlacementRecord};
         let state = ProjectionState::new();
         let scope = "dm:user-1:user-2";
@@ -367,9 +362,7 @@ mod tests {
         let create = || EventToWrite {
             stream_id: format!("call_session:{scope}"),
             event_type: "call_session_created".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: encode_value(&session).unwrap(),
+            payload: encode_value(&session).unwrap(),
         };
         assert!(preflight_room_writes(&[create()], Some(&condition), &state).is_err());
         let record = RoomPlacementRecord {
@@ -382,9 +375,7 @@ mod tests {
         let init = |record: &RoomPlacementRecord| EventToWrite {
             stream_id: room_placement::stream_id(&record.channel_id),
             event_type: room_placement::EVENT.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(record).unwrap(),
+            payload: serde_json::to_vec(record).unwrap(),
         };
         let events = [create(), init(&record)];
         assert!(preflight_room_writes(&events, Some(&condition), &state).is_ok());
@@ -431,27 +422,23 @@ mod tests {
             INDEX_NAME,
             encode_key(scope),
             encode_value(&session).unwrap(),
-            1,
-        );
+        ).unwrap();
         let end = EventToWrite {
             stream_id: format!("call_session:{scope}"),
             event_type: "call_session_ended".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(&serde_json::json!({
+            payload: serde_json::to_vec(&serde_json::json!({
                 "session_id":scope,"active":false,"ended_at_micros":2
             }))
             .unwrap(),
         };
         assert!(preflight_room_writes(&[end], Some(&condition), &state).is_ok());
-        crate::projections::channels::insert_raw_for_tests(&state, &room_id, &[]);
+        crate::projections::channels::insert_raw_for_tests(&state, &room_id, &[]).unwrap();
         assert!(preflight_room_writes(&events, Some(&condition), &state).is_err());
     }
 
     #[test]
     fn call_admission_binds_each_event_to_its_stored_parent_and_stream() {
         use crate::domain::{CallParticipant, CallSignal};
-        use crate::format::record::RecordKind;
 
         let state = ProjectionState::new();
         let session = CallSession::new("s_1", "ch_1", "audio-call", 1, 10, "webrtc");
@@ -459,15 +446,13 @@ mod tests {
             INDEX_NAME,
             encode_key("s_1"),
             encode_value(&session).unwrap(),
-            1,
-        );
+        ).unwrap();
         let participant = CallParticipant::new("s_1", 1, "stable-1", true);
         state.insert(
             crate::projections::call_participants::INDEX_NAME,
             b"s_1:1".to_vec(),
             crate::projections::call_participants::encode_value(&participant).unwrap(),
-            1,
-        );
+        ).unwrap();
         let signal = CallSignal {
             signal_id: 1,
             session_id: "s_1".into(),
@@ -522,9 +507,7 @@ mod tests {
             let mut event = EventToWrite {
                 stream_id: stream.into(),
                 event_type: kind.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: payload,
+                payload,
             };
             assert!(
                 preflight_room_writes(std::slice::from_ref(&event), Some(&condition), &state)
@@ -546,20 +529,6 @@ mod tests {
                 "{kind}"
             );
             event.stream_id = stream.into();
-            event.stream_kind = 0;
-            assert!(
-                preflight_room_writes(std::slice::from_ref(&event), Some(&condition), &state)
-                    .is_err(),
-                "{kind}"
-            );
-            event.stream_kind = 6;
-            event.record_kind = RecordKind::Tombstone;
-            assert!(
-                preflight_room_writes(std::slice::from_ref(&event), Some(&condition), &state)
-                    .is_err(),
-                "{kind}"
-            );
-            event.record_kind = RecordKind::Event;
             assert!(
                 preflight_room_writes(
                     std::slice::from_ref(&event),
@@ -572,7 +541,7 @@ mod tests {
             );
         }
         assert_eq!(
-            decode_value(&state.get(INDEX_NAME, b"s_1").unwrap()).unwrap(),
+            decode_value(&state.get(INDEX_NAME, b"s_1").unwrap().unwrap()).unwrap(),
             session
         );
     }
@@ -592,7 +561,7 @@ mod tests {
         for _ in 0..2 {
             CallSessionsProjection.apply(&event, &state).unwrap();
         }
-        assert!(state.get(INDEX_NAME, b"absent").is_none());
+        assert!(state.get(INDEX_NAME, b"absent").unwrap().is_none());
         for invalid in [b"not json".to_vec(), b"{}".to_vec()] {
             event.payload = invalid;
             assert!(CallSessionsProjection.apply(&event, &state).is_err());

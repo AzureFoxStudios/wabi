@@ -8,15 +8,15 @@ impl WdbAdapter {
     pub fn workspace_get(&self, key: &str) -> ApiResult<Option<WorkspaceRecord>> {
         self.engine
             .projection_state()
-            .get(workspace::INDEX, key.as_bytes())
+            .get(workspace::INDEX, key.as_bytes())?
             .map(|b| workspace::decode(&b))
             .transpose()
             .map_err(AppError::from)
     }
 
     /// Go through the records whose key begins with `prefix`, away from the tasks that answer
-    /// people. A record can have many megabytes, so each is copied by itself: a save waits for one
-    /// copy at most, never for the whole walk. `look` gets the stored bytes and keeps what it needs.
+    /// people: a record can have many megabytes. A save does not wait for it. `look` gets the
+    /// stored bytes and keeps what it needs.
     pub async fn workspace_walk<T: Send + 'static>(
         &self,
         prefix: &str,
@@ -24,15 +24,9 @@ impl WdbAdapter {
     ) -> ApiResult<Vec<T>> {
         let (records, prefix) = (self.engine.projection_state().clone(), prefix.to_owned());
         tokio::task::spawn_blocking(move || {
-            let mut keys = Vec::new();
-            records.prefix_scan(workspace::INDEX, prefix.as_bytes(), |key, _| keys.push(key.to_vec()));
             let mut kept = Vec::new();
-            for key in keys {
-                if let Some(bytes) = records.get(workspace::INDEX, &key) {
-                    kept.extend(look(&bytes)?);
-                }
-            }
-            Ok(kept)
+            records.prefix_scan(workspace::INDEX, prefix.as_bytes(), |_, bytes| kept.extend(look(bytes).transpose()))?;
+            kept.into_iter().collect()
         })
         .await
         .map_err(|error| AppError::Internal(error.to_string()))?
@@ -48,11 +42,9 @@ impl WdbAdapter {
         // Held until the document is saved, so a delete that is closing a file looks at it again.
         let _changes_document = self.upload_writes.begin_document(key).await;
         let stream_id = format!("workspace:{key}");
-        self.engine.get_or_create_stream_key(&stream_id).await?;
         self.engine
             .run_command(CommandCommit {
                 caller_user_id: actor,
-                caller_device_id: "primary".into(),
                 command_name: event_type.into(),
                 idempotency_key: None,
                 // Artifacts have private object streams; channel association is ACL-only.
@@ -61,22 +53,19 @@ impl WdbAdapter {
                 events: vec![EventToWrite {
                     stream_id,
                     event_type: event_type.into(),
-                    stream_kind: 6,
-                    record_kind: RecordKind::Event,
-                    plaintext,
+                    payload: plaintext,
                 }],
-                response_tx: tokio::sync::oneshot::channel().0,
             })
             .await?;
         Ok(())
     }
 
-    // The sequencer receipt includes projection completion. Verify the actual read
-    // model before acknowledging a write; a missing handler must not look saved.
+    // Look at the row itself before saying that it is saved: a missing handler
+    // must not look saved.
     fn workspace_receipt(&self, expected: WorkspaceRecord) -> ApiResult<WorkspaceRecord> {
         let actual = self.workspace_get(&expected.key)?;
         if actual.as_ref() != Some(&expected) {
-            return Err(AppError::Internal("Workspace commit was not applied to its read model; retain the pending local changes".into()));
+            return Err(AppError::Internal("The workspace change is not in the database; retain the pending local changes".into()));
         }
         Ok(expected)
     }

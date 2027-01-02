@@ -3,7 +3,7 @@
 //!
 //! A verdict belongs to one round. When the work comes back changed, a new round
 //! begins and an earlier approval no longer counts for it.
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
@@ -179,7 +179,7 @@ pub struct ProjectReviewProjection;
 impl ProjectReviewProjection {
     pub fn get(state: &ProjectionState, channel_id: &str, review_id: &str) -> Result<Option<ProjectReviewRecord>> {
         state
-            .get(INDEX_NAME, &encode_key(channel_id, review_id))
+            .get(INDEX_NAME, &encode_key(channel_id, review_id))?
             .map(|bytes| decode_record(&bytes))
             .transpose()
     }
@@ -187,16 +187,10 @@ impl ProjectReviewProjection {
     /// Every review of a Project, the latest change first.
     pub fn list(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectReviewRecord>> {
         let mut rows = Vec::new();
-        let mut error = None;
-        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
-            match decode_record(value) {
-                Ok(row) => rows.push(row),
-                Err(err) => error = Some(err),
-            }
-        });
-        if let Some(err) = error {
-            return Err(err);
-        }
+        state.try_prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
+            rows.push(decode_record(value)?);
+            Ok(())
+        })?;
         rows.sort_by(|a, b| {
             b.updated_at_micros
                 .cmp(&a.updated_at_micros)
@@ -217,8 +211,7 @@ impl Projection for ProjectReviewProjection {
             INDEX_NAME,
             encode_key(&record.channel_id, &record.review_id),
             encode_record(&record),
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }
