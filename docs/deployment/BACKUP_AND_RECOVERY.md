@@ -129,7 +129,7 @@ Include `channel_retention.json` in the stopped data-directory backup. It distin
 
 Include `server_center.json` in the stopped Authority data-directory backup. It stores community rules and acknowledgments, community role choices, moderation reports and actions, raid posture, and the minimal per-member pending-welcome marker. Restoring a stale copy can roll back rules acknowledgments, role access, moderation state, or first-visit progress. Restore it with the matching WabiDB and policy files; do not delete a damaged copy to make the server start.
 
-In `main` since 24 December 2026 (built 23 December 2026): the file also holds `ownerSetupPending`, whether the owner of a new server has not yet finished or skipped the first-time set-up. A copy made before that offers the set-up to the owner once more after a restore; skipping it changes nothing. A copy made afterwards, or by an older version, does not. **Going back to an older version:** it ignores the field and leaves it out at its next save, so after the next upgrade the set-up does not open by itself; the owner still finds it on Admin › Rules overview. No rule depends on it.
+In `main` since 24 December 2026 (built 23 December 2026): the file also holds `ownerSetupPending`, whether the owner of a new server has not yet finished or skipped the first-time set-up. A copy made before that offers the set-up to the owner once more after a restore; skipping it changes nothing. A copy made afterwards, or by an older version, does not. **Going back to an older version:** it ignores the field and leaves it out at its next save, so after the next upgrade Admin does not offer the set-up; the owner still finds it on Admin › Rules overview. No rule depends on it.
 
 ## Admins-on-admins switch
 
@@ -657,6 +657,17 @@ Before upgrading a server that matters:
 4. prove readiness and representative reads/writes before deleting the pre-upgrade backup.
 
 If a release changes persistent record formats or WabiDB recovery semantics, its release notes/migration plan must override this generic runbook.
+
+## The server has another address now
+
+To a browser and to the Wabi app, a new address is another server: everybody signs in there once more. The sign-ins from the old address still count for up to 30 days. If you give that address up, end them before its name runs out, because after that it can belong to somebody else. With `WABI_OPERATOR_SECRET` set, run this on the machine itself, with a time at which nobody used the old address any more:
+
+```bash
+curl -X POST -H "x-operator-secret: $WABI_OPERATOR_SECRET" -H 'content-type: application/json' \
+  -d '{"before":"2027-01-31T18:00:00+07:00"}' http://127.0.0.1:3091/api/operator/revoke-all
+```
+
+The answer repeats the time. Wabi renews a sign-in about every quarter of an hour while it is open, and the last renewal counts: whoever signed in after that time, or had Wabi open after it, stays signed in. The others sign in once more; their messages and files stay. A phone gets notifications again once Wabi was opened on it after that time. Lore folders and AIs that were connected before that time have to be connected again; the keys of bots stay as they are. An older server does not know the time and signs everybody out.
 
 ## What is **not** a backup today
 

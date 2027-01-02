@@ -1,5 +1,21 @@
 import { expect, test } from 'bun:test';
-import { documentMarked, messageMarked, unknownTagsAsText } from './markdown';
+import { documentMarked, extractMathPlaceholders, messageMarked, unknownTagsAsText } from './markdown';
+
+test('every way to write a formula is found, and money is none', () => {
+	const found = (text: string) => { const { text: rest, slots } = extractMathPlaceholders(text); return [rest, slots.map(({ tex, displayMode, source }) => [tex, displayMode, source])]; };
+	expect(found(String.raw`a $x$, $x+y$ and \(z\)`)).toEqual(['a WABIMATH2X, WABIMATH1X and WABIMATH0X', [['z', false, String.raw`\(z\)`], ['x+y', false, '$x+y$'], ['x', false, '$x$']]]);
+	expect(found('$$a\nb$$ \\[c\\]')).toEqual(['WABIMATH0X WABIMATH1X', [['a\nb', true, '$$a\nb$$'], ['c', true, '\\[c\\]']]]);
+	expect(found('Costs $5 and then $7.')).toEqual(['Costs $5 and then $7.', []]);
+});
+
+test('a formula inside the signs of another is a part of it', () => {
+	const matrix = String.raw`\begin{pmatrix}a\end{pmatrix}`;
+	expect(extractMathPlaceholders(`$${matrix}$`)).toMatchObject({ text: 'WABIMATH1X', slots: [{}, { tex: matrix, displayMode: false, source: `$${matrix}$` }] });
+	expect(extractMathPlaceholders(String.raw`\(${matrix}+1\)`).slots.at(-1)?.tex).toBe(`${matrix}+1`);
+	// A message that names them itself could grow without end that way.
+	const names = Array.from({ length: 60 }, (_, index) => `$a WABIMATH${index - 1}X WABIMATH${index - 1}X b$`).join(' ');
+	expect(JSON.stringify(extractMathPlaceholders(names).slots).length).toBeLessThan(60 * 300);
+});
 
 test('what only looks like a tag stays readable, and HTML stays HTML', () => {
 	expect(unknownTagsAsText('List<String> of <name>')).toBe('List&lt;String&gt; of &lt;name&gt;');

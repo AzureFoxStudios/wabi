@@ -545,6 +545,149 @@ if (process.env[GALLERY_FEEDBACK_FIXTURE] !== '1') {
 			}
 		});
 
+		describe('looking again by itself', () => {
+			const rows = (...ids: string[]) => Response.json({ feedback: ids.map((id) => feedbackRow({ feedback_id: id, comment: id })) });
+			const ids = (session: ReturnType<typeof createGalleryFeedbackSession>) => get(session.feedbackItems).map((item) => item.feedbackId);
+
+			test('brings what others wrote, and nobody sees it loading', async () => {
+				const harness = makeHarness();
+				harness.handler(async () => rows('one'));
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				const loading: boolean[] = [];
+				const stop = session.feedbackLoading.subscribe((value) => loading.push(value));
+				harness.handler(async () => rows('one', 'two'));
+				expect(await session.look('ch-a', 'work-a')).toBe(true);
+				expect(ids(session)).toEqual(['one', 'two']);
+				expect(loading).toEqual([false]);
+				stop();
+				session.dispose();
+			});
+
+			test('without an answer the list stays, and nothing is said', async () => {
+				const harness = makeHarness();
+				harness.handler(async () => rows('one'));
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				for (const answer of [async () => { throw new TypeError('Failed to fetch'); }, async () => new Response('', { status: 503 }), async () => Response.json({})]) {
+					harness.handler(answer);
+					expect(await session.look('ch-a', 'work-a')).toBe(true);
+					expect(ids(session)).toEqual(['one']);
+					expect(get(session.feedbackError)).toBeNull();
+				}
+				session.dispose();
+			});
+
+			test('it clears only the message about the list itself', async () => {
+				const harness = makeHarness();
+				const session = createGalleryFeedbackSession(harness.deps);
+				harness.handler(async () => new Response('', { status: 503 }));
+				await session.load('ch-a', 'work-a');
+				expect(get(session.feedbackError)).toBe('load');
+				harness.handler(async () => rows('one'));
+				await session.look('ch-a', 'work-a');
+				expect([get(session.feedbackError), get(session.feedbackListed), ids(session)]).toEqual([null, true, ['one']]);
+				harness.handler(async () => new Response('', { status: 500 }));
+				await session.remove('ch-a', 'work-a', 'one');
+				harness.handler(async () => rows('one', 'two'));
+				await session.look('ch-a', 'work-a');
+				expect([get(session.feedbackError), ids(session)]).toEqual(['delete', ['one', 'two']]);
+				session.dispose();
+			});
+
+			test('an answer that was overtaken counts no more', async () => {
+				const harness = makeHarness();
+				harness.handler(async () => rows('one'));
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				const slow = deferred<Response>();
+				harness.handler(async (_room, _url, options) => options?.method === 'POST'
+					? Response.json({ feedbackId: 'mine', feedback: [feedbackRow({ feedback_id: 'one' }), feedbackRow({ feedback_id: 'mine' })] })
+					: slow.promise);
+				const looking = session.look('ch-a', 'work-a');
+				await session.add('ch-a', 'work-a', 'Mine', 10, 20);
+				slow.resolve(rows('one'));
+				expect(await looking).toBe(false);
+				expect(ids(session)).toEqual(['one', 'mine']);
+				session.dispose();
+			});
+
+			test('a slow answer to one’s own comment does not take away what others said since', async () => {
+				const harness = makeHarness();
+				harness.handler(async () => rows('one'));
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				const slow = deferred<Response>();
+				harness.handler(async (_room, _url, options) => options?.method === 'POST' ? slow.promise : rows('one', 'theirs'));
+				const adding = session.add('ch-a', 'work-a', 'Mine', 10, 20);
+				await session.look('ch-a', 'work-a');
+				harness.handler(async () => rows('one', 'mine', 'theirs'));
+				slow.resolve(Response.json({ feedbackId: 'mine', feedback: ['one', 'mine'].map((id) => feedbackRow({ feedback_id: id })) }));
+				expect(await adding).toBe('mine');
+				expect(ids(session)).toEqual(['one', 'theirs', 'mine']);
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				expect(ids(session)).toEqual(['one', 'mine', 'theirs']);
+				session.dispose();
+			});
+
+			for (const where of ['here', 'on another device']) test(`a slow answer does not bring back a comment that was deleted ${where} meanwhile`, async () => {
+				const harness = makeHarness();
+				harness.handler(async () => rows('one'));
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				const slow = deferred<Response>();
+				harness.handler(async (_room, _url, options) => {
+					if (options?.method === 'POST') return slow.promise;
+					return options?.method === 'DELETE' ? new Response(null, { status: 204 }) : rows('one', 'mine');
+				});
+				const adding = session.add('ch-a', 'work-a', 'Mine', 10, 20);
+				await session.look('ch-a', 'work-a');
+				if (where === 'here') expect(await session.remove('ch-a', 'work-a', 'mine')).toBe(true);
+				else { harness.handler(async () => rows('one')); await session.look('ch-a', 'work-a'); }
+				harness.handler(async () => { throw new TypeError('Failed to fetch'); });
+				slow.resolve(Response.json({ feedbackId: 'mine', feedback: ['one', 'mine'].map((id) => feedbackRow({ feedback_id: id })) }));
+				await adding;
+				expect(ids(session)).toEqual(['one']);
+				session.dispose();
+			});
+
+			test('it asks nothing while the list is on its way, or about another work', async () => {
+				const harness = makeHarness();
+				const first = deferred<Response>();
+				harness.handler(() => first.promise);
+				const session = createGalleryFeedbackSession(harness.deps);
+				const loading = session.load('ch-a', 'work-a');
+				expect(await session.look('ch-a', 'work-a')).toBe(false);
+				expect(await session.look('ch-a', 'work-b')).toBe(true);
+				expect(harness.requests()).toHaveLength(1);
+				first.resolve(rows('one'));
+				await loading;
+				session.dispose();
+			});
+
+			test('what was deleted here does not come back, and an answer for another work is dropped', async () => {
+				const harness = makeHarness();
+				harness.handler(async () => rows('one', 'two'));
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				const slow = deferred<Response>();
+				harness.handler(async (_room, _url, options) => options?.method === 'DELETE' ? new Response(null, { status: 204 }) : slow.promise);
+				const looking = session.look('ch-a', 'work-a');
+				await session.remove('ch-a', 'work-a', 'one');
+				slow.resolve(rows('one', 'two'));
+				await looking;
+				expect(ids(session)).toEqual(['two']);
+				const late = deferred<Response>();
+				harness.handler(async (_room, url) => url.includes('work-b') ? rows('other') : late.promise);
+				const again = session.look('ch-a', 'work-a');
+				await session.load('ch-a', 'work-b');
+				late.resolve(rows('two'));
+				await again;
+				expect(ids(session)).toEqual(['other']);
+				session.dispose();
+			});
+		});
+
 		test('disposed sessions ignore late completions', async () => {
 			const harness = makeHarness();
 			const gate = deferred<Response>();

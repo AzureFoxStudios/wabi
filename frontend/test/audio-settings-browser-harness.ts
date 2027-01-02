@@ -84,7 +84,7 @@ async function run() {
 		results.push('settings: real Svelte component renders and device change invokes call update');
 		recordButton().click();
 		await until(() => Boolean(target.querySelector('audio[src]')), 'four-second test completes');
-		assert((constraints[0].audio as MediaTrackConstraints).deviceId === 'mic-b', 'test uses selected microphone');
+		assert(((constraints[0].audio as MediaTrackConstraints).deviceId as ConstrainDOMStringParameters)?.exact === 'mic-b', 'test uses selected microphone');
 		assert(sources[0].stream.getAudioTracks()[0].readyState === 'ended', 'completed test releases microphone');
 		assert(urls.size === 1, 'one preview URL owned');
 		results.push('settings: selected-device DSP sample records and releases capture');

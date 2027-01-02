@@ -230,7 +230,7 @@ export function estimateCompressedVideoOutput(
 }
 
 function compressedFileName(originalName: string, mimeType: string): string {
-	const ext = mimeType.includes('webm') ? 'webm' : 'bin';
+	const ext = mimeType.includes('webm') ? 'webm' : mimeType.includes('mp4') ? 'mp4' : 'bin';
 	const base = originalName.replace(/\.[^.]+$/, '') || 'video';
 	return `${base}-compressed.${ext}`;
 }
@@ -276,6 +276,34 @@ function waitForEvent(
 		target.addEventListener('error', onError, { once: true });
 		signal?.addEventListener('abort', onAbort, { once: true });
 	});
+}
+
+/**
+ * Behind another tab a browser draws nothing, and the file would show one picture for all that time.
+ * So the video and the recorder wait there until the person is back.
+ */
+async function playToTheEnd(video: HTMLVideoElement, recorder: MediaRecorder, drawFrame: () => void, signal: AbortSignal): Promise<void> {
+	let playOrWait = (): void => {};
+	try {
+		await new Promise<unknown>((resolve, reject) => {
+			playOrWait = () => {
+				if (document.hidden) {
+					recorder.pause();
+					video.pause();
+					return;
+				}
+				recorder.resume();
+				video.play().then(drawFrame, (error) => {
+					if (!document.hidden) reject(error); // else it was the pause that stopped it
+				});
+			};
+			waitForEvent(video, 'ended', signal).then(resolve, reject);
+			document.addEventListener('visibilitychange', playOrWait);
+			playOrWait();
+		});
+	} finally {
+		document.removeEventListener('visibilitychange', playOrWait);
+	}
 }
 
 function buildRecorderOptions(
@@ -324,7 +352,11 @@ export async function compressVideoFileForUpload(
 	const linkedAbortController = new AbortController();
 	const activeSignal = linkedAbortController.signal;
 	let didTimeout = false;
-	const timeoutId = window.setTimeout(() => timeoutController.abort(), timeoutMs);
+	/** Only what goes by in front of the person counts: behind another tab the work waits for them. */
+	let secondsLeft = Math.ceil(timeoutMs / 1000);
+	const timeoutId = window.setInterval(() => {
+		if (!document.hidden && --secondsLeft <= 0) timeoutController.abort();
+	}, 1000);
 	const handleTimeoutAbort = () => {
 		didTimeout = true;
 		linkedAbortController.abort();
@@ -404,6 +436,7 @@ export async function compressVideoFileForUpload(
 		});
 
 		const drawFrame = (): void => {
+			window.cancelAnimationFrame(animationFrameId); // after a pause the round from before it is still waiting
 			if (activeSignal.aborted || video.paused || video.ended) return;
 			context.drawImage(video, 0, 0, width, height);
 			if (options.onProgress) {
@@ -414,9 +447,7 @@ export async function compressVideoFileForUpload(
 		};
 
 		recorder.start(500);
-		await video.play();
-		drawFrame();
-		await waitForEvent(video, 'ended', activeSignal);
+		await playToTheEnd(video, recorder, drawFrame, activeSignal);
 		if (animationFrameId) {
 			window.cancelAnimationFrame(animationFrameId);
 			animationFrameId = 0;
@@ -460,7 +491,7 @@ export async function compressVideoFileForUpload(
 		if (animationFrameId) {
 			window.cancelAnimationFrame(animationFrameId);
 		}
-		window.clearTimeout(timeoutId);
+		window.clearInterval(timeoutId);
 		timeoutController.signal.removeEventListener('abort', handleTimeoutAbort);
 		options.signal?.removeEventListener('abort', handleExternalAbort);
 

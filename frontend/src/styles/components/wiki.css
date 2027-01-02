@@ -143,6 +143,7 @@
 	outline: none;
 }
 .wiki-tree-row {
+	position: relative;
 	display: grid;
 	grid-template-columns: 16px minmax(0, 1fr);
 	align-items: center;
@@ -190,6 +191,8 @@
 	color: var(--w-sig);
 }
 .wiki-tree-title {
+	color: inherit;
+	text-decoration: none;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -215,6 +218,13 @@
 	}
 	.wiki-tree-row:hover > .wiki-tree-add {
 		display: grid;
+	}
+	/* The three dots of a page belong to its own row: the item around it holds its sub-pages too. */
+	.wiki-tree-row:is(:hover, :focus-within, :has(> .thing-dots--open)) {
+		padding-right: 38px;
+	}
+	.wiki-tree-row:is(:hover, :focus-within) > .thing-dots {
+		opacity: 1;
 	}
 }
 .wiki-tree-empty {
@@ -1236,7 +1246,8 @@ button.wiki-crumb:hover {
 	list-style: none;
 	padding: 0 8px;
 }
-.wiki-results button {
+.wiki-results a {
+	text-decoration: none;
 	display: grid;
 	gap: 4px;
 	width: 100%;
@@ -1249,7 +1260,7 @@ button.wiki-crumb:hover {
 	overflow-wrap: anywhere;
 	cursor: pointer;
 }
-.wiki-results button:is(:hover, [aria-current]) {
+.wiki-results a:is(:hover, [aria-current]) {
 	background: var(--w-raise);
 }
 .wiki-result-parent {

@@ -14,6 +14,7 @@
 	import { gamesDialog } from '$lib/games/navigation';
 	import { gamesInCommon, onProfile } from '$lib/games/shelf';
 	import { _ } from '$lib/i18n';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 
 	let { userId, own, room, title = '', draft = null, onask, onempty, onedit }: {
 		userId: number; own: boolean;
@@ -38,6 +39,18 @@
 	const shown = $derived(all ? games : games.slice(0, room));
 
 	const client = ownGameClient();
+
+	const gameThing = (game: GameSelection): Thing => ({
+		kind: 'game',
+		title: game.title,
+		actions: () => ({
+			open: () => { picked = game.key; },
+			own: [
+				...(steamStoreUrl(game.key) ? [{ id: 'steam', label: $_('games_ws.view_on_steam'), icon: 'externalLink' as const, onSelect: () => void window.open(steamStoreUrl(game.key)!, '_blank', 'noopener') }] : []),
+				...(!own && game.invitations && onask ? [{ id: 'ask', label: $_('ppage.ask_to_play'), icon: 'gamepad' as const, onSelect: () => onask(game.title) }] : [])
+			]
+		})
+	});
 
 	async function load() {
 		phase = 'loading';
@@ -89,7 +102,7 @@
 {:else}
 	<ul class="pp-shelf" style={COVER_INK}>
 		{#each shown as game (game.key)}
-			<li>
+			<li use:thing={gameThing(game)}>
 				<button type="button" class="pp-cover" class:pp-cover--art={real[game.key]} aria-expanded={picked === game.key} onclick={() => (picked = picked === game.key ? '' : game.key)}>
 					<GameCover key={game.key} title={game.title} bind:real={() => real[game.key] ?? false, (up) => (real[game.key] = up)} />
 					<span class="pp-cover__title">{game.title}</span>

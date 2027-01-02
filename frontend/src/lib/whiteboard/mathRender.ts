@@ -29,7 +29,7 @@ import { pictureLoaded } from './pictureEpoch';
 // only html/mathml/htmlAndMathml), so we serialize the HTML output into a
 // standalone SVG via a <foreignObject>, embedding:
 //   - the KaTeX stylesheet (imported as text) in a <style> node, and
-//   - the KaTeX web fonts as bundled asset URLs (rewritten @font-face).
+//   - the KaTeX web fonts this formula is written in, as they are: a picture loads nothing by itself.
 // The SVG is loaded into an <img> from a data: URL and drawn with drawImage.
 //
 // Width/height come from measuring the rendered HTML in a hidden host div, so
@@ -39,6 +39,10 @@ import { pictureLoaded } from './pictureEpoch';
 /** Extra px of padding around the math glyph (avoids sub-pixel clipping). */
 const GLYPH_PAD = 2;
 const CACHE_LIMIT = 50;
+/** What was drawn this short a time ago is still on screen. Each picture that arrives draws the board again, so without it more than 50 formulas would push each other out for ever. */
+const ON_SCREEN_MS = 30_000;
+/** After this long a font that did not load is asked for again. */
+const FONT_AGAIN_MS = 30_000;
 const FALLBACK_ASPECT = 0.5;
 const FALLBACK_HEIGHT_MULT = 1.4;
 const PRELOAD_COLOR = '#000000';
@@ -66,19 +70,70 @@ const FONT_URLS: Record<string, string> = {
 	'KaTeX_Typewriter-Regular': KaTeX_Typewriter_Regular
 };
 
-/**
- * KaTeX stylesheet with @font-face URLs rewritten to Vite-bundled asset URLs
- * (all three formats collapse to the woff2 build), XML-escaped so it is safe
- * to embed inside an SVG <style> node. Computed once at module load.
- */
-const KATEX_CSS = (() => {
-	const rewritten = katexCss.replace(/url\(fonts\/([^)]+)\)/g, (_match, name: string) => {
-		const base = name.replace(/\.(woff2|woff|ttf)$/, '');
-		const url = FONT_URLS[base];
-		return url ? `url(${url})` : _match;
-	});
-	return rewritten.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-})();
+/** KaTeX's stylesheet without its fonts, XML-escaped so it is safe inside an SVG <style> node. */
+const KATEX_CSS = katexCss.replace(/@font-face\{[^}]*\}/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** One of KaTeX's fonts: `KaTeX_Main-Bold` is the family, then which cut of it. */
+interface Font {
+	name: string;
+	family: string;
+	bold: boolean;
+	italic: boolean;
+	/** The font itself as a data: URL. Null: it did not load, and is asked for again after a while. */
+	data?: string | null;
+	asked?: number;
+}
+
+const FONTS: Font[] = Object.keys(FONT_URLS).map((name) => {
+	const [family, cut] = name.split('-');
+	return { name, family, bold: cut.includes('Bold'), italic: cut.includes('Italic') };
+});
+
+const cutOf = ({ bold, italic }: Font): string => `font-style:${italic ? 'italic' : 'normal'};font-weight:${bold ? 700 : 400}`;
+
+async function loadFont(font: Font): Promise<void> {
+	if (font.data || (font.asked && Date.now() - font.asked < FONT_AGAIN_MS)) return;
+	font.asked = Date.now();
+	const url = FONT_URLS[font.name];
+	// The page itself measures the formula with it.
+	const measure = document.fonts.load(`${font.italic ? 'italic' : 'normal'} ${font.bold ? 700 : 400} 16px ${font.family}`);
+	try {
+		if (url.startsWith('data:')) {
+			// A small font is part of the built app, and what may be fetched does not include that.
+			await measure.catch(() => undefined);
+			font.data = url;
+			return again(font);
+		}
+		const [answer] = await Promise.all([fetch(url), measure]);
+		if (!answer.ok) throw new Error(`${answer.status}`);
+		const bytes = new Uint8Array(await answer.arrayBuffer());
+		let text = '';
+		for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192));
+		font.data = `data:font/woff2;base64,${btoa(text)}`;
+	} catch {
+		font.data = null;
+	}
+	again(font);
+}
+
+/** What was measured without this font is measured again. */
+function again(font: Font): void {
+	for (const [key, { fonts }] of renderInfoCache) if (fonts.includes(font)) renderInfoCache.delete(key);
+	pictureLoaded();
+}
+
+/** The fonts the formula in this element is written in. */
+function fontsIn(host: HTMLElement): Font[] {
+	const found = new Set<Font>();
+	for (const part of host.querySelectorAll<HTMLElement>('.katex, .katex *')) {
+		if (![...part.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())) continue;
+		const { fontFamily, fontWeight, fontStyle } = getComputedStyle(part);
+		const family = fontFamily.split(',')[0].replace(/["']/g, '').trim(), cuts = FONTS.filter((font) => font.family === family);
+		const cut = cuts.find((font) => font.bold === Number(fontWeight) >= 600 && font.italic === (fontStyle === 'italic'));
+		for (const font of cut ? [cut] : cuts) found.add(font);
+	}
+	return [...found];
+}
 
 interface RenderInfo {
 	/** KaTeX HTML output (output: 'html'). */
@@ -86,6 +141,8 @@ interface RenderInfo {
 	/** Measured rendered size in px (including GLYPH_PAD), at `fontSize`. */
 	width: number;
 	height: number;
+	/** What it is written in. */
+	fonts: Font[];
 	/** True when KaTeX reported a parse error (fallback text rendering). */
 	hasError: boolean;
 }
@@ -93,11 +150,11 @@ interface RenderInfo {
 /** Raw KaTeX output keyed by `latex\0fontSize`. Producing it (parse + layout
  *  measure) is the expensive part; it is color-neutral, so any color can be
  *  injected without re-doing it. */
-const renderInfoCache = new Map<string, RenderInfo>();
+const renderInfoCache = new Map<string, RenderInfo & { usedAt: number }>();
 
 /** Loaded <img> elements keyed by `latex\0fontSize\0color`. Color is baked
  *  into the SVG (CSS `color`), so distinct colors need distinct images. */
-const imageCache = new Map<string, HTMLImageElement>();
+const imageCache = new Map<string, { img: HTMLImageElement; usedAt: number }>();
 
 let measureHost: HTMLDivElement | null = null;
 
@@ -105,12 +162,23 @@ function cacheKey(parts: Array<string | number>): string {
 	return parts.join('\u0000');
 }
 
-function trimCache<K, V>(cache: Map<K, V>): void {
-	while (cache.size > CACHE_LIMIT) {
-		const oldest = cache.keys().next().value;
-		if (oldest === undefined) return;
+/** One that was kept, and it is the last to go now. */
+function kept<V extends { usedAt: number }>(cache: Map<string, V>, key: string): V | undefined {
+	const entry = cache.get(key);
+	if (!entry) return;
+	entry.usedAt = Date.now();
+	cache.delete(key);
+	cache.set(key, entry);
+	return entry;
+}
+
+function keep<V extends { usedAt: number }>(cache: Map<string, V>, key: string, entry: V): V {
+	cache.set(key, entry);
+	for (const [oldest, { usedAt }] of cache) {
+		if (cache.size <= CACHE_LIMIT || Date.now() - usedAt < ON_SCREEN_MS) break;
 		cache.delete(oldest);
 	}
+	return entry;
 }
 
 function escapeAttr(value: string): string {
@@ -144,7 +212,7 @@ function renderHtml(latex: string): { html: string; hasError: boolean } {
 }
 
 /** Measure the rendered KaTeX HTML at the target font size (px). */
-function measureHtml(html: string, fontSize: number): { width: number; height: number } | null {
+function measureHtml(html: string, fontSize: number): { width: number; height: number; fonts: Font[] } | null {
 	const host = getMeasureHost();
 	host.style.fontSize = `${fontSize}px`;
 	// Through a template: the desktop's content policy drops style attributes parsed straight into the
@@ -156,7 +224,8 @@ function measureHtml(html: string, fontSize: number): { width: number; height: n
 	if (rect.width > 0 && rect.height > 0) {
 		return {
 			width: Math.ceil(rect.width + GLYPH_PAD * 2),
-			height: Math.ceil(rect.height + GLYPH_PAD * 2)
+			height: Math.ceil(rect.height + GLYPH_PAD * 2),
+			fonts: fontsIn(host)
 		};
 	}
 	return null;
@@ -164,7 +233,7 @@ function measureHtml(html: string, fontSize: number): { width: number; height: n
 
 function getRenderInfo(latex: string, fontSize: number): RenderInfo | null {
 	const key = cacheKey([latex, fontSize]);
-	const cached = renderInfoCache.get(key);
+	const cached = kept(renderInfoCache, key);
 	if (cached) return cached;
 
 	const { html, hasError } = renderHtml(latex);
@@ -175,18 +244,15 @@ function getRenderInfo(latex: string, fontSize: number): RenderInfo | null {
 			html,
 			hasError,
 			width: size ? size.width : 0,
-			height: size ? size.height : 0
+			height: size ? size.height : 0,
+			fonts: size ? size.fonts : []
 		};
 	}
-	if (info) {
-		renderInfoCache.set(key, info);
-		trimCache(renderInfoCache);
-	}
-	return info;
+	return info && keep(renderInfoCache, key, { ...info, usedAt: Date.now() });
 }
 
 /** Build a standalone, self-contained SVG embedding the KaTeX HTML output. */
-function buildSvg(html: string, width: number, height: number, fontSize: number, color: string): string {
+function buildSvg({ html, width, height, fonts }: RenderInfo, fontSize: number, color: string): string {
 	const w = Math.max(1, width);
 	const h = Math.max(1, height);
 	return (
@@ -200,6 +266,7 @@ function buildSvg(html: string, width: number, height: number, fontSize: number,
 		h +
 		'">' +
 		'<style>' +
+		fonts.map((font) => font.data ? `@font-face{font-family:${font.family};${cutOf(font)};src:url(${font.data})}` : '').join('') +
 		KATEX_CSS +
 		'</style>' +
 		'<foreignObject x="0" y="0" width="' +
@@ -222,23 +289,24 @@ function buildSvg(html: string, width: number, height: number, fontSize: number,
 }
 
 function getImage(latex: string, fontSize: number, color: string): HTMLImageElement | null {
-	const key = cacheKey([latex, fontSize, color]);
-	const cached = imageCache.get(key);
-	if (cached) return cached;
-
 	const info = getRenderInfo(latex, fontSize);
 	if (!info || info.hasError) return null;
+	for (const font of info.fonts) if (!font.data) void loadFont(font);
+	// It is drawn when they are here. If one does not come, without it.
+	if (info.fonts.some(({ data }) => data === undefined)) return null;
 
-	const svg = buildSvg(info.html, info.width, info.height, fontSize, color);
+	const key = cacheKey([latex, fontSize, color, ...info.fonts.map(({ data }) => data ? 1 : 0)]);
+	const cached = kept(imageCache, key);
+	if (cached) return cached.img;
+
+	const svg = buildSvg(info, fontSize, color);
 	const img = new Image();
 	// The <img> decodes asynchronously (even for data: URLs); re-request a
 	// canvas render once it's ready so the first frame never sticks on the
 	// monospace fallback.
 	img.onload = pictureLoaded;
 	img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-	imageCache.set(key, img);
-	trimCache(imageCache);
-	return img;
+	return keep(imageCache, key, { img, usedAt: Date.now() }).img;
 }
 
 function drawFallback(
@@ -289,6 +357,13 @@ export function renderMathToCanvas(
 	}
 
 	ctx.globalAlpha = prevAlpha;
+}
+
+/** Whether a formula is drawn as one now, or never will be. Until then its text stands there. */
+export function mathReady(latex: string, fontSize: number, color: string): boolean {
+	const trimmed = (latex || '').trim();
+	if (!trimmed || fontSize <= 0 || !getRenderInfo(trimmed, fontSize) || getRenderInfo(trimmed, fontSize)!.hasError) return true;
+	return !!getImage(trimmed, fontSize, color)?.complete;
 }
 
 /**

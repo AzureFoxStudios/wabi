@@ -1,0 +1,128 @@
+//! Linux: which system draws the window, and who draws its frame.
+use tauri::WebviewWindow;
+
+type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn system(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// Whether the window will be a Wayland one. GTK takes the first backend that
+/// works; a list led by x11 is an X11 window on a Wayland session.
+pub(crate) fn draws_on_wayland(env: Env) -> bool {
+    let session =
+        env("WAYLAND_DISPLAY").is_some() || env("XDG_SESSION_TYPE").as_deref() == Some("wayland");
+    session && env("GDK_BACKEND").is_none_or(|backends| backends.split(',').next() != Some("x11"))
+}
+
+/// The start script of an AppImage chose X11 until Tauri's bundler 2.10 left
+/// the line out. The AppImage brings libraries of its own, and nobody has tried
+/// those with Wayland on real desktops yet. Unpacked, only APPDIR is set.
+fn appimage_needs_x11(env: Env) -> bool {
+    (env("APPIMAGE").is_some() || env("APPDIR").is_some()) && env("GDK_BACKEND").is_none()
+}
+
+/// Call first in `run()`, before GTK or any thread exists.
+pub fn choose_backend() {
+    if appimage_needs_x11(&system) {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
+}
+
+/// Whether a new window has to begin without decorations and get its title bar
+/// from `show_title_bar`. On Wayland that is how tao is asked for GTK's frame.
+/// Otherwise KDE draws one of its own, GTK 3 cannot take that back once Wabi's
+/// title bar is there, and the window keeps two.
+pub fn begins_bare() -> bool {
+    draws_on_wayland(&system)
+}
+
+pub fn start_with_gtk_frame(config: &mut tauri::Config) {
+    for window in config
+        .app
+        .windows
+        .iter_mut()
+        .filter(|window| window.label == "main")
+    {
+        window.decorations = window.decorations && !begins_bare();
+    }
+}
+
+/// The main window has this until Wabi's own title bar is there, and for good
+/// if the page never comes up: without one it could not be moved or closed.
+/// A panel in a window of its own keeps it. Call on the main thread.
+pub fn show_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
+    let filled = fill_title_bar(window);
+    // Whatever happened there: until this the window has no frame at all. It is also needed when
+    // GTK chose X11 in spite of the signs, where tao has no place for a title bar.
+    window.set_decorations(true)?;
+    filled
+}
+
+fn fill_title_bar(window: &WebviewWindow) -> tauri::Result<()> {
+    use gtk::prelude::*;
+    // tao's empty place for a title bar. X11 windows have none.
+    let place = window
+        .gtk_window()?
+        .titlebar()
+        .and_then(|bar| bar.downcast::<gtk::EventBox>().ok())
+        .filter(|bar| bar.child().is_none());
+    if let Some(place) = place {
+        let header = gtk::HeaderBar::builder()
+            .show_close_button(true)
+            .decoration_layout("menu:minimize,maximize,close")
+            .title(window.title()?)
+            .build();
+        place.add(&header);
+        place.show_all();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(vars: &[(&str, &str)], ask: fn(Env) -> bool) -> bool {
+        ask(&|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        })
+    }
+
+    #[test]
+    fn an_x11_window_on_a_wayland_session_is_x11() {
+        let wayland = ("WAYLAND_DISPLAY", "wayland-0");
+        assert!(with(&[wayland], draws_on_wayland));
+        assert!(with(&[("XDG_SESSION_TYPE", "wayland")], draws_on_wayland));
+        assert!(with(
+            &[wayland, ("GDK_BACKEND", "wayland,x11")],
+            draws_on_wayland
+        ));
+        assert!(!with(&[wayland, ("GDK_BACKEND", "x11")], draws_on_wayland));
+        assert!(!with(
+            &[wayland, ("GDK_BACKEND", "x11,wayland")],
+            draws_on_wayland
+        ));
+        assert!(!with(&[("DISPLAY", ":0")], draws_on_wayland));
+    }
+
+    #[test]
+    fn only_an_appimage_without_a_choice_is_sent_to_x11() {
+        let image = ("APPIMAGE", "/home/someone/Wabi.AppImage");
+        assert!(with(&[image], appimage_needs_x11));
+        assert!(with(
+            &[("APPDIR", "/home/someone/squashfs-root")],
+            appimage_needs_x11
+        ));
+        assert!(!with(
+            &[image, ("GDK_BACKEND", "wayland")],
+            appimage_needs_x11
+        ));
+        assert!(!with(
+            &[("WAYLAND_DISPLAY", "wayland-0")],
+            appimage_needs_x11
+        ));
+    }
+}

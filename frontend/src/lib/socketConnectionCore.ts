@@ -13,9 +13,10 @@ import { getStoredDbUserId } from './authSession';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { browser } from '$app/environment';
+import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
-import { getServerUrl, normalizeServerUrl } from './serverUrl';
+import { getServerUrl, normalizeServerUrl, resolveServerUrl, stillInUse } from './serverUrl';
 import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared } from './authSession';
 import { authRejectionOutcome } from './authRejection';
 import { getRefreshToken, tryRefresh } from './api/authRefresh';
@@ -30,7 +31,7 @@ import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
 import { cancelGroupOperations } from './groupOperations';
 import { removeConversationView, updateGroupPanels } from './groupClientState';
-import { applyRemoteRecordingPresence } from './callRecordingPresence';
+import { applyRemoteRecordingPresence, keepRecorders, whenSignIsHere } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
 import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
@@ -156,6 +157,7 @@ import {
 	_setRoleDefinitions,
 	_setBadgeCatalog,
 	_setUserBadges,
+	_setVoiceRooms,
 	_setVoiceChannelMembers,
 	_updateVoiceChannelMember,
 	_removeVoiceChannelMember,
@@ -329,7 +331,9 @@ export class SocketManager {
 
 	// ==================== PUBLIC API ====================
 
+	/** The connection to this window's server. One that still goes to another server is nobody's to send on. */
 	getSocket(): Socket | null {
+		if (this.currentServerUrl && normalizeServerUrl(resolveServerUrl().url) !== this.currentServerUrl) return null;
 		return this.socketInstance;
 	}
 
@@ -547,7 +551,9 @@ export class SocketManager {
 			auth: {
 				token: token || undefined,
 				sessionId: !token ? sessionId || undefined : undefined,
-				presence: getStoredPresence()
+				presence: getStoredPresence(),
+				// This page answers when it has put up the sign that a call is recorded.
+				showsRecording: true
 			},
 			forceNew: true
 		});
@@ -614,8 +620,7 @@ export class SocketManager {
 			this.lossTold = false;
 			// Drain any queued outbound actions now that we're connected.
 			drainOutboundQueue();
-			const connectedUrl = normalizeServerUrl(getServerUrl()) || this.currentServerUrl;
-			this.currentServerUrl = connectedUrl;
+			stillInUse();
 			if (this.currentServerUrl) {
 				this.reconnect.primeFailoverCandidates(this.currentServerUrl);
 				void this.reconnect.refreshFailoverCandidates(this.currentServerUrl);
@@ -926,11 +931,7 @@ export class SocketManager {
 				if (channel.type === 'dm' || channel.type === 'group') loadDmPreview(channel.id);
 			}
 
-			for (const [channelId, members] of Object.entries(payload?.voiceState || {})) {
-				if (Array.isArray(members)) {
-					_setVoiceChannelMembers(channelId, members as any[]);
-				}
-			}
+			if (payload?.voiceState) _setVoiceRooms(payload.voiceState);
 
 			console.log('[SocketManager] Init received:', {
 				channels: nextChannels.length,
@@ -1442,6 +1443,8 @@ export class SocketManager {
 		});
 
 		on('ai-seen', (payload: unknown) => _aiSeen(payload));
+		// Only the page that shows the chats of the person's computer listens, and then asks for what is new.
+		on('my-computer', () => window.dispatchEvent(new CustomEvent('wabi-my-computer')));
 
 		on('user-joined', (user: User) => {
 			if (!user?.id) return;
@@ -1580,8 +1583,7 @@ export class SocketManager {
 
 		on('voice-channel-state', (payload: { channelId?: string; members?: any[] }) => {
 			if (!payload?.channelId) return;
-			const members = Array.isArray(payload.members) ? payload.members : [];
-			_setVoiceChannelMembers(payload.channelId, members);
+			const members: any[] = _setVoiceChannelMembers(payload.channelId, Array.isArray(payload.members) ? payload.members : []);
 			// Phase 2.5: full-roster snapshots also populate the call session
 			// model — without this, session participant lists stay empty until
 			// the next incremental join/leave event.
@@ -1737,7 +1739,7 @@ export class SocketManager {
 			scope?: string;
 			channelIds?: string[];
 			recorder?: { userId?: string; username?: string; profilePicture?: string };
-		}) => {
+		}, isUp?: (up: boolean) => void) => {
 			if (typeof payload?.active !== 'boolean') return;
 			if (!payload.recorder?.userId) return;
 			const scope = payload.scope;
@@ -1748,6 +1750,11 @@ export class SocketManager {
 				channelIds: payload.channelIds ?? [],
 				recorder: payload.recorder
 			});
+			// Nobody records before every page in the call has said this.
+			if (isUp) void whenSignIsHere().then(tick).then(() => isUp(true));
+		});
+		on('call-recording-recorders', (payload: { channelId?: string; recorders?: string[] }) => {
+			if (payload?.channelId && Array.isArray(payload.recorders)) keepRecorders(payload.channelId, payload.recorders);
 		});
 
 		on('webrtc-offer', (payload: { channelId?: string; requestId?: string; senderId?: string; username?: string; offer?: RTCSessionDescriptionInit }) => {
@@ -1989,17 +1996,13 @@ export class SocketManager {
 			});
 		});
 
-		on('voice-channel-left', (payload: { channelId?: string; userId?: string }) => {
+		// The server also says 'voice-channel-left' right before this one, but not which connection of theirs has left.
+		on('voice-channel-user-left', (payload: { channelId?: string; userId?: string; socketId?: string }) => {
 			if (!payload?.channelId || !payload.userId) return;
-			_removeVoiceChannelMember(payload.channelId, payload.userId);
-		});
-
-		on('voice-channel-user-left', (payload: { channelId?: string; userId?: string }) => {
-			if (!payload?.channelId || !payload.userId) return;
-			_removeVoiceChannelMember(payload.channelId, payload.userId);
+			const gone = _removeVoiceChannelMember(payload.channelId, payload.userId, payload.socketId);
 			// Phase 2: attributed leave sound for channels we are connected to.
 			void import('./calling').then((m) => {
-				m.handleVoiceParticipantLeft(payload.userId, payload.channelId);
+				m.handleVoiceParticipantLeft(payload.userId, payload.channelId, gone ? undefined : payload.socketId);
 			}).catch(() => undefined);
 		});
 

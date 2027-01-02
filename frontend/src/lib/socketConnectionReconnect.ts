@@ -5,6 +5,7 @@
 
 import { normalizeServerUrl, getServerUrl, moveToServerAddress } from './serverUrl';
 import { authSessionGeneration, getAuthToken, getStoredDbUserId, getStoredUsername, setAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
+import { carryPresence } from './presenceChoice';
 import { canCarrySessionTo, getPinnedCommunityRoster, refreshCommunityRoster } from './communityRoster';
 
 const defaultDependencies = {
@@ -167,6 +168,7 @@ export class SocketReconnectionManager {
 			this.dependencies.setAuthToken(token, nextUrl);
 			this.dependencies.setStoredUsername(this.dependencies.getStoredUsername(currentUrl), nextUrl);
 			this.dependencies.setStoredDbUserId(accountId, nextUrl);
+			carryPresence(currentUrl, nextUrl);
 			this.dependencies.moveToServerAddress(nextUrl);
 			this.currentFailoverCandidateIndex = nextIndex;
 			console.warn(`[SocketReconnectionManager] Rotating backend endpoint: ${currentUrl} -> ${nextUrl}`);

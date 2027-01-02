@@ -1,6 +1,7 @@
 <!--
 	An opened picture: its small copy at once, and the picture itself as soon as it is here. Both stand
-	in the same place, so nothing on top moves. It fits the size container around it. Whoever goes on to
+	in the same place, so nothing on top moves. Only a picture with fewer pixels than the frame shrinks to
+	its own size when it comes: nobody knows that size before. It fits the size container around it. Whoever goes on to
 	the next one stops the download.
 
 	  <PhotoInSteps small={listedPicture(address, item)} full={address} alt="…" bind:stage />
@@ -14,10 +15,14 @@
 		small: string;
 		full: string;
 		alt: string;
+		/** The small one is a copy for sure. Otherwise its size has to tell: an address without a copy answers with the picture itself. */
+		isCopy?: boolean;
 		/** Starts at `coming` by itself, also when the same picture is opened again. `failed`: only the small one is here, or none. Setting it to `coming` tries again. */
 		stage?: 'coming' | 'here' | 'failed';
+		/** The picture itself is here, with its real size. */
+		onhere?: (image: HTMLImageElement) => void;
 	}
-	let { small, full, alt, stage = $bindable('coming') }: Props = $props();
+	let { small, full, alt, isCopy = false, stage = $bindable('coming'), onhere }: Props = $props();
 
 	/** `stage` belongs to the next picture then, and this one's download may still report how it ended. */
 	let gone = false;
@@ -30,17 +35,19 @@
 	let fetching = $state(false);
 	/** What stood here did not load: nothing, until the picture itself is here. */
 	let broken = $state(false);
-	/** Width by height of a copy that is as large as copies get. It fills the frame, and so does the picture after it. */
+	/** Width by height of a copy that is as large as copies get. It fills the frame, and so does the picture after it, as far as it has the pixels. */
 	let fills = $state<number | null>(null);
+	let most = $state<number | null>(null);
 	let shown = $state<HTMLImageElement>();
 
 	function came(event: Event): void {
 		if (gone) return;
-		const { naturalWidth: width, naturalHeight: height } = event.currentTarget as HTMLImageElement;
+		const image = event.currentTarget as HTMLImageElement;
+		const { naturalWidth: width, naturalHeight: height } = image;
 		const edge = Math.max(width, height);
-		// Larger than any small copy can be: it is the picture itself, which has no copy.
-		if (photo !== null || small === full || edge > SMALL_EDGE) { stage = 'here'; return; }
-		if (edge === SMALL_EDGE) fills = width / height;
+		// Larger than the copies Wabi makes: it is the picture itself, which has no copy.
+		if (photo !== null || small === full || (edge > SMALL_EDGE && !isCopy)) { most = width || null; stage = 'here'; onhere?.(image); return; }
+		if (edge >= SMALL_EDGE) fills = width / height;
 		fetching = true;
 	}
 
@@ -48,7 +55,7 @@
 		if (gone) return;
 		if (photo !== null || small === full) stage = 'failed';
 		// Back to the small one, and Retry asks for the picture anew.
-		if (photo !== null) photo = null;
+		if (photo !== null) photo = most = null;
 		else broken = fetching = true;
 	}
 
@@ -77,7 +84,7 @@
 		bind:this={shown}
 		src={photo ?? small}
 		{alt}
-		style:width={fills ? `min(100cqw, calc(100cqh * ${fills}))` : null}
+		style:width={fills ? `min(100cqw, calc(100cqh * ${fills})${most ? `, ${most}px` : ''})` : null}
 		onload={came}
 		onerror={lost}
 	/>

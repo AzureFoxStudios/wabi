@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 let encryptCalls = 0;
 let uploadedNames: string[] = [];
+let sealed: File[] = [];
 
 mock.module('$lib/e2ee', () => ({
 	encryptAttachmentForChannel: async (_channelId: string, file: File) => {
 		encryptCalls += 1;
+		sealed.push(file);
 		return {
 			file: new File(['ciphertext'], 'opaque.wabi', { type: 'application/octet-stream' }),
 			metadata: {
@@ -20,6 +24,7 @@ mock.module('$lib/api', () => ({
 	addMediaAlbumItem: async () => {}
 }));
 mock.module('$lib/i18n', () => ({ _: { subscribe: () => () => {} } }));
+mock.module('$lib/confirm', () => ({ confirmAction: async () => true }));
 mock.module('./uploadResumable', () => ({
 	uploadFileResumable: async (file: File) => {
 		uploadedNames.push(file.name);
@@ -96,6 +101,14 @@ describe('upload E2EE boundary', () => {
 		expect(encryptCalls).toBe(1);
 		expect(uploadedNames).toEqual(['opaque.wabi']);
 		expect(result.options.attachmentEncryption).toBeTruthy();
+	});
+
+	test('a photo loses its place before it is encrypted', async () => {
+		sealed = [];
+		const photo = new File([readFileSync(join(import.meta.dir, '../../../../test/fixtures/place/photo.jpg'))], 'boat.jpg', { type: 'image/jpeg' });
+		await orchestrateUpload({ ...context('dm'), files: [photo] });
+		expect(await photo.text()).toContain('ATLANTIC');
+		expect(await sealed[0].text()).not.toContain('ATLANTIC');
 	});
 
 	test('private group upload still encrypts before upload', async () => {

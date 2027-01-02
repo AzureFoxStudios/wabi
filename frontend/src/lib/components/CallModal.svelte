@@ -32,6 +32,8 @@
 		toggleMute,
 		toggleDeafen,
 		toggleVideo,
+		turnCamera,
+		cameraFacing,
 		startScreenShare,
 		stopScreenShare,
 		canScreenShare,
@@ -45,7 +47,8 @@
 		speakingUsers,
 		spatialSeatDebugState,
 		toggleSpatialAudioEnabled,
-		callOfflineNotice
+		callOfflineNotice,
+		screenShares as allScreenShares
 	} from '$lib/calling';
 	import {
 		selectedRemoteVideo as wabidbRemoteVideoStreams,
@@ -55,6 +58,7 @@
 		selectedLocalScreenStream as localScreenStream,
 		mediaViewSessionId
 	} from '$lib/callingVideoState';
+	import { videoStreamKey } from '$lib/pictureStreams';
 	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/context-menu/types';
@@ -70,10 +74,7 @@
 		isSameIdList,
 		isSameSpeakerState,
 		sanitizePinnedIds,
-		debugSeatStyle,
-		listMediaDevices,
-		selectAudioOutput,
-		type MediaDeviceGroups
+		debugSeatStyle
 	} from './callModalHelpers';
 	import {
 		buildActiveSpeakerLevels,
@@ -82,17 +83,20 @@
 		buildWabidbAwareParticipants,
 		buildWabidbScreenShares,
 		buildShares,
+		straightWay,
 		type RenderTile
 	} from '$lib/callRenderModel';
 	import {
 		directCallRecordingParticipants,
 		groupCallRecordingParticipants,
+		namesRecorders,
 		voiceCallRecordingParticipants
 	} from '$lib/callRecordingPresence';
-	import { callRecordingState, startCallRecording, stopCallRecording, confirmLeaveWhileRecording } from '$lib/callRecording';
+	import { callRecordingState, confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { showCallNotification, playCallRingtone, stopCallRingtone } from '$lib/notifications';
 	import { queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { boardOfCall } from '$lib/callBoard';
+	import { brokenShare, forgetBrokenShare } from '$lib/callingScreenShare';
 	import {
 		PRESENTER_OVERLAY_COLORS,
 		PRESENTER_OVERLAY_WIDTHS,
@@ -108,9 +112,14 @@
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
 	import { CALL_ROUTE_LABELS, callRoute } from '$lib/callRoute';
 	import { callConnectionDetailsOpen, leaveCall as leaveViewedCall, openConnectionDetails } from '$lib/callSurfaces';
+	import { keepLeavePlacesQuiet } from '$lib/leaveKeys';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
+	import { callDevices, lookForCallDevices, pickCallDevice } from '$lib/callDevices';
+	import { throughCallSpeaker } from '$lib/callSpeaker';
 	import CallControls from './CallControls.svelte';
+	import { stampInitial } from './userPopoutModel';
+	import RecordKey from './RecordKey.svelte';
 	import IncomingCallModal from './IncomingCallModal.svelte';
 	import OutgoingCallModal from './OutgoingCallModal.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -127,16 +136,17 @@
 		peopleCountLabel,
 		recordingNoteWords,
 		recordingReadout,
-		recordingResultWords,
-		recordingUploadWords,
 		shownConnectionState
 	} from '$lib/callShell';
-	import { onDestroy, afterUpdate, onMount } from 'svelte';
+	import { onDestroy, onMount, afterUpdate } from 'svelte';
 
 	type CallViewportMode = 'embedded' | 'focus' | 'docked';
 
 	/** Developer instruments (spatial seat debug, relay counters) exist only in dev builds (§9.4). */
 	const isDevBuild = import.meta.env.DEV;
+
+	/** A phone or a tablet: one camera on each side. On a computer the list of cameras is the way, and its only one may also say "user". */
+	const forFingers = window.matchMedia('(pointer: coarse)').matches;
 
 	let callNotification: Notification | null = null;
 	let lastIncomingCallToken: string | null = null;
@@ -167,54 +177,11 @@
 	/** The spatial seat map lives in the stage; it is opened from the header's Call options. */
 	let spatialSeatsOpen = false;
 
-	let mediaDevices: MediaDeviceGroups | null = null;
-	let selectedAudioInputId: string | null = null;
-	let selectedAudioOutputId: string | null = null;
-	let mediaDevicesLoaded = false;
-
-	const STORAGE_AUDIO_INPUT = 'wabi-call-audio-input';
-	const STORAGE_AUDIO_OUTPUT = 'wabi-call-audio-output';
-
-	onMount(() => {
-		try {
-			const storedInput = localStorage.getItem(STORAGE_AUDIO_INPUT);
-			const storedOutput = localStorage.getItem(STORAGE_AUDIO_OUTPUT);
-			if (storedInput) selectedAudioInputId = storedInput;
-			if (storedOutput) selectedAudioOutputId = storedOutput;
-		} catch {
-			/* localStorage may be unavailable */
-		}
-	});
-
-	async function handleOpenDevicePicker() {
-		if (mediaDevicesLoaded) return;
-		mediaDevicesLoaded = true;
-		mediaDevices = await listMediaDevices();
-	}
-
-	async function handleSelectDevice(kind: 'audioinput' | 'audiooutput', deviceId: string) {
-		if (kind === 'audioinput') {
-			selectedAudioInputId = deviceId;
-			try {
-				localStorage.setItem(STORAGE_AUDIO_INPUT, deviceId);
-			} catch {
-				/* ignore */
-			}
-		} else {
-			selectedAudioOutputId = deviceId;
-			try {
-				localStorage.setItem(STORAGE_AUDIO_OUTPUT, deviceId);
-			} catch {
-				/* ignore */
-			}
-			await selectAudioOutput(deviceId);
-		}
-	}
-
 	const PRESENTER_OVERLAY_MAX_HISTORY = 24;
 	const presenterOverlayTools: PresenterOverlayTool[] = ['pen', 'arrow', 'rect', 'ellipse'];
 
 	$: spatialAudioActive = $spatialAudioRuntimeStatus.active;
+	$: sharesWithSound = $allScreenShares.filter((share) => share.stream.getAudioTracks().length > 0);
 	$: spatialQuickToggleVisible = $spatialAudioRuntimeStatus.quickToggleVisible;
 	// Stage targeting (2026-09-07): the panel shows the session the user
 	// clicked from the roster, falling back to the focused session. Lets a
@@ -233,8 +200,10 @@
 	// flag is false (listen-only joins never set it).
 	$: callSurfaceLive = $isInCall || hasChannelStage;
 	// The docked bar is the minimized DM / group call. A minimized channel call (or a listen-only
-	// room, which never sets isInCall) lives in the sidebar's voice status and the Calls panel.
-	$: showDockedBar = $isInCall && callViewportMode === 'docked' && $callMode !== 'channel';
+	// room, which never sets isInCall) lives in the sidebar's voice status and the Calls panel. While
+	// a call out of a voice room still rings there is only that room, and the call has its own box.
+	$: showDockedBar = $isInCall && callViewportMode === 'docked' && $callMode !== 'channel' && !hasChannelStage;
+	$: ownCallRuns = [...$callSessions.values()].some(({ kind }) => kind !== 'channel');
 	$: showCallShell = callSurfaceLive && callViewportMode !== 'docked';
 	// Resolve the real channel name — joinVoiceChannel stores the raw id in
 	// activeVoiceChannel, so look the display name up in the channel list.
@@ -354,12 +323,9 @@
 	})();
 	$: renderTiles = buildRenderTiles(participants, shares);
 	$: tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
+	$: straightCameras = $activeGroupCall ? renderTiles.filter((tile) => straightWay(tile, $wabidbRemoteVideoStreams) === 'open').map((tile) => videoStreamKey(tile.participantId)) : [];
 	$: captureAvailable = shares.length > 0;
 	$: activeSpeakerLevels = buildActiveSpeakerLevels(participants, $activeCalls, $isLocalSpeaking, $isMuted, $isDeafened, $speakingUsers);
-	// After a recording: plain words, never the file path or the raw error (§7.16); the error is
-	// logged once instead.
-	$: recordingLabel = recordingResultWords($callRecordingState);
-	$: logRecordingError($callRecordingState.status === 'error' ? $callRecordingState.lastError : null);
 	$: selfStableUserId =
 		typeof $currentUser?.dbUserId === 'number'
 			? `user-${$currentUser.dbUserId}`
@@ -395,11 +361,12 @@
 	$: recordingPillText = recordingReadout(
 		$callRecordingState.status,
 		formatRecordingElapsed($callRecordingState.elapsedMs),
-		activeRecordingCount
+		activeRecordingCount,
+		$callRecordingState.paused
 	);
 	// Who is recording, by name once the presence echo arrives; your own recording is named by its
 	// state until then ("starting", then "You're recording" once the readout runs).
-	$: recordingPresenceCopy = recordingNoteWords(
+	$: recordingPresenceCopy = $callRecordingState.paused ? $_('recording.paused_note') : recordingNoteWords(
 		$callRecordingState.status,
 		$callRecordingState.elapsedMs,
 		activeRecordingCount > 0 ? formatRecordingPresenceCopy(activeScopeRecordingParticipants, selfStableUserId) : ''
@@ -522,7 +489,7 @@
 
 	// Auto-dock when the user navigates away from the voice channel to a text channel
 	$: {
-		if (wasChannelPanelOpen && !$channelCallPanelOpen && callSurfaceLive && callViewportMode !== 'docked') {
+		if (wasChannelPanelOpen && !$channelCallPanelOpen && callViewportMode !== 'docked') {
 			callViewportMode = 'docked';
 		}
 		wasChannelPanelOpen = $channelCallPanelOpen;
@@ -581,12 +548,12 @@
 	}
 
 	function handleReject() {
-		if (!$incomingCall || !$socket) return;
+		if (!$incomingCall) return;
 		rejectCall($socket, $incomingCall.userId, { channelId: $incomingCall.channelId });
 	}
 
 	function handleCancelOutgoing() {
-		if (!$outgoingCall || !$socket) return;
+		if (!$outgoingCall) return;
 		cancelOutgoingCall($socket);
 	}
 
@@ -597,10 +564,8 @@
 			// recording guard and supports offline voice-intent cancellation.
 			if (!(await leaveViewedCall(stageSession))) return;
 		} else {
-			if (!($socket || getSocket()) || !(await confirmLeaveWhileRecording())) return;
-			const sock = $socket || getSocket();
-			if (!sock) return;
-			endCall(sock);
+			if (!(await confirmLeaveWhileRecording())) return;
+			endCall($socket || getSocket());
 		}
 		hatchOpen = false;
 		pinnedTileIds = [];
@@ -623,20 +588,11 @@
 		}
 	}
 
-	async function handleToggleRecording() {
-		if ($callRecordingState.status === 'recording' || $callRecordingState.status === 'saving') {
-			await stopCallRecording();
-			return;
-		}
-		await startCallRecording();
-	}
-
 	async function handleToggleVideo() {
 		await toggleVideo($socket || undefined);
 	}
 
 	async function handleToggleScreenShare() {
-		if (!$socket) return;
 		if ($isSharing) {
 			stopScreenShare($socket);
 		} else {
@@ -946,12 +902,6 @@
 		connectionDetailsWereOpen = open;
 	}
 
-	let loggedRecordingError: string | null = null;
-	function logRecordingError(error: string | null | undefined): void {
-		if (error && error !== loggedRecordingError) console.warn('[CallModal] recording failed:', error);
-		loggedRecordingError = error ?? null;
-	}
-
 	/**
 	 * The call foot takes its height from the workspace above it; a stream that was showing its
 	 * newest message keeps showing it (the composer's own rule for a growing field).
@@ -1103,7 +1053,7 @@
 		const user = tile.isLocal
 			? $currentUser
 			: personById([...$users, ...$serverMembers], tile.participantId) ?? $users.find((entry) => entry.username === tile.label);
-		return { avatarUrl: user?.profilePicture || null, color: user?.color || undefined, initial: (user?.username || tile.label).charAt(0).toUpperCase() };
+		return { avatarUrl: user?.profilePicture || null, color: user?.color || undefined, initial: stampInitial(user?.username || tile.label) };
 	}
 
 
@@ -1114,6 +1064,7 @@
 		}
 	}
 
+	onMount(keepLeavePlacesQuiet);
 	onDestroy(() => {
 		stopCallRingtone();
 		callNotification?.close();
@@ -1149,9 +1100,24 @@
 			><Icon name="x" size={16} /></button>
 		</div>
 	</div>
+{:else if $brokenShare}
+	<div class="call-offline-banner w-notice w-notice--warn" transition:fade={{ duration: 160 }} role="alert">
+		<Icon name="screen" size={16} />
+		<p class="w-notice__title">{$_('calls.share_broke')}</p>
+		<div class="w-notice__actions">
+			{#if $brokenShare === 'again'}<button type="button" class="w-btn w-btn--sm" on:click={handleToggleScreenShare}>{$_('calls.share_again')}</button>{/if}
+			<button
+				type="button"
+				class="w-ibtn w-ibtn--sm"
+				on:click={forgetBrokenShare}
+				title={$_('call_modal.dismiss')}
+				aria-label={$_('call_modal.dismiss_notice')}
+			><Icon name="x" size={16} /></button>
+		</div>
+	</div>
 {/if}
 
-{#if $isInCall && $activeCalls.length > 0}
+{#if $isInCall && ($activeCalls.length > 0 || sharesWithSound.length > 0)}
 	<div class="remote-audio-sink" aria-hidden="true">
 		{#each $activeCalls as call (call.userId)}
 			<audio
@@ -1159,6 +1125,17 @@
 				playsinline
 				muted={$isDeafened || spatialAudioActive}
 				use:bindMediaStream={call.stream}
+				use:throughCallSpeaker
+			></audio>
+		{/each}
+		<!-- The tiles that show a shared screen are silent, so its sound plays here, too. -->
+		{#each sharesWithSound as share (share.userId)}
+			<audio
+				autoplay
+				playsinline
+				muted={$isDeafened || spatialAudioActive}
+				use:bindMediaStream={share.stream}
+				use:throughCallSpeaker
 			></audio>
 		{/each}
 	</div>
@@ -1191,6 +1168,7 @@
 		</div>
 		<div class="docked-actions">
 			<button type="button" class="w-btn w-btn--sm" on:click={() => setViewportMode('embedded')}>{$_('call_modal.open')}</button>
+			{#if !compactDock}<RecordKey />{/if}
 			<button
 				type="button"
 				class="w-ibtn docked-mic"
@@ -1207,7 +1185,7 @@
 				title={$isDeafened ? $_('call_modal.sound_on') : $_('call_modal.deafen')}
 				on:click={handleToggleDeafen}
 			><Icon name={$isDeafened ? 'headphonesOff' : 'headphones'} /></button>
-			<button type="button" class="w-btn w-btn--danger w-btn--sm docked-leave" on:click={handleEndCall}>
+			<button type="button" class="w-btn w-btn--danger w-btn--sm docked-leave" data-leaves={stageSession?.id} on:click={handleEndCall}>
 				<Icon name="phoneOff" />{$_('call_modal.leave')}
 			</button>
 		</div>
@@ -1279,9 +1257,7 @@
 			</header>
 
 			{#if showRecordingPresenceBanner && recordingPresenceCopy}
-				<p class="call-recording-note" role="status">{recordingPresenceCopy}</p>
-			{:else if recordingLabel && !showRecordingPresenceBanner}
-				<p class="call-recording-note" role="status">{[recordingLabel, recordingUploadWords($callRecordingState)].filter(Boolean).join(' · ')}</p>
+				<p class="call-recording-note" role="status" use:namesRecorders={activeScopeRecordingParticipants.map((one) => one.userId)}>{recordingPresenceCopy}</p>
 			{/if}
 
 			{#if $callMode === 'group' && $groupCallRingingTargets.length > 0}
@@ -1305,7 +1281,7 @@
 				</div>
 			{/if}
 
-			<div class="call-weak-line"><WeakLineNote callId={stageSession?.id ?? $mediaViewSessionId ?? ''} /></div>
+			<div class="call-weak-line"><WeakLineNote callId={stageSession?.id ?? $mediaViewSessionId ?? ''} straight={hasChannelStage ? [] : straightCameras} /></div>
 
 			<div class="call-stage" class:call-stage--grid={!hasChannelStage} bind:this={callStageElement}>
 				{#if hasChannelStage && stageSession}
@@ -1352,7 +1328,7 @@
 									style={debugSeatStyle(seat.position)}
 									title={$_('call_modal.dev_seat_title', { values: { name: seat.username, type: seat.sourceType, index: seat.seatIndex + 1, total: seat.slotCount } })}
 								>
-									{seat.username.charAt(0).toUpperCase()}
+									{stampInitial(seat.username)}
 								</div>
 							{/each}
 						</div>
@@ -1397,7 +1373,6 @@
 				canScreenShare={canScreenShare()}
 				{captureAvailable}
 				{captureBusy}
-				callRecordingStatus={$callRecordingState.status}
 				{presenterOverlayVisible}
 				{presenterOverlayAvailable}
 				{presenterOverlayCanUndo}
@@ -1408,29 +1383,33 @@
 				onToggleMute={handleToggleMute}
 				onToggleDeafen={handleToggleDeafen}
 				onToggleVideo={handleToggleVideo}
+				canTurnCamera={forFingers && $cameraFacing !== null && shownCall?.transport !== 'sfu'}
+				listCameras={shownCall?.transport !== 'sfu'}
+				onTurnCamera={() => void turnCamera()}
 				onToggleScreenShare={handleToggleScreenShare}
 				onTogglePresenterOverlay={togglePresenterOverlay}
 				onCaptureToWhiteboard={handleCaptureToWhiteboard}
 				onOpenWhiteboard={openWhiteboardFromCall}
-				onToggleRecording={handleToggleRecording}
 				onEndCall={handleEndCall}
+				callId={stageSession?.id ?? null}
 				onPresenterOverlayToolChange={(tool) => (presenterOverlayTool = tool)}
 				onPresenterOverlayColorChange={(color) => (presenterOverlayColor = color)}
 				onPresenterOverlayStrokeWidthChange={(width) => (presenterOverlayStrokeWidth = width)}
 				onPresenterOverlayUndo={undoPresenterOverlay}
 				onPresenterOverlayRedo={redoPresenterOverlay}
 				onPresenterOverlayClear={clearPresenterOverlay}
-				devices={mediaDevices}
-				selectedAudioInputId={selectedAudioInputId}
-				selectedAudioOutputId={selectedAudioOutputId}
-				onOpenDevicePicker={handleOpenDevicePicker}
-				onSelectDevice={handleSelectDevice}
+				devices={$callDevices.all}
+				selectedAudioInputId={$callDevices.microphone}
+				selectedAudioOutputId={$callDevices.speaker}
+				selectedCameraId={$callDevices.camera}
+				onOpenDevicePicker={() => void lookForCallDevices()}
+				onSelectDevice={(kind, deviceId) => void pickCallDevice(kind, deviceId)}
 			/>
 		</section>
 	</div>
 {/if}
 
-{#if $outgoingCall && !$isInCall}
+{#if $outgoingCall && !ownCallRuns}
 	<OutgoingCallModal
 		caller={$outgoingCall}
 		groupCallRingingTargets={$groupCallRingingTargets}

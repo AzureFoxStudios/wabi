@@ -7,13 +7,15 @@
 	import { wikiBacklinks, wikiChildPages, wikiLead, wikiNeighbours } from '$lib/wikiHelpers';
 	import type { WikiPage } from '$lib/wikiStore';
 	import Icon from './ui/Icon.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 
 	interface Props {
 		pages: WikiPage[];
 		page: WikiPage;
 		onopen: (page: WikiPage) => void;
+		pageThing: (page: WikiPage) => Thing;
 	}
-	let { pages, page, onopen }: Props = $props();
+	let { pages, page, onopen, pageThing }: Props = $props();
 
 	const children = $derived(wikiChildPages(pages, page.pageId).filter((child) => child.pageId !== page.pageId));
 	const neighbours = $derived(wikiNeighbours(pages, page.pageId));
@@ -26,7 +28,7 @@
 		<ul class="wiki-start-list">
 			{#each children as child (child.pageId)}
 				{@const lead = wikiLead(child.body, 110)}
-				<li><button type="button" class="wiki-start-row wiki-end-row" onclick={() => onopen(child)}><span class="wiki-start-row-title">{child.title}</span>{#if lead}<span class="wiki-end-lead">{lead}</span>{/if}</button></li>
+				<li><button type="button" class="wiki-start-row wiki-end-row" use:thing={pageThing(child)} onclick={() => onopen(child)}><span class="wiki-start-row-title">{child.title}</span>{#if lead}<span class="wiki-end-lead">{lead}</span>{/if}</button></li>
 			{/each}
 		</ul>
 	</nav>
@@ -36,7 +38,7 @@
 		<p class="w-kicker">{$_('wiki.linked_from')}</p>
 		<ul>
 			{#each backlinks as from (from.pageId)}
-				<li><button type="button" class="wiki-backlink" onclick={() => onopen(from)}>{from.title}</button></li>
+				<li><button type="button" class="wiki-backlink" use:thing={pageThing(from)} onclick={() => onopen(from)}>{from.title}</button></li>
 			{/each}
 		</ul>
 	</aside>

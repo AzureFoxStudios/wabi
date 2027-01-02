@@ -1,5 +1,6 @@
 import type { Socket } from 'socket.io-client';
 import type { Channel } from './socket-types';
+import { limitRefusalText } from './limitRefusal';
 import { membershipRevision, validGroupSnapshot } from './groupMembership';
 
 export type GroupOperation = 'create' | 'add' | 'kick' | 'leave';
@@ -38,7 +39,7 @@ export function requestGroupOperation(
           (operation !== 'create' && reply?.channelId !== data.channelId)) return;
       if (!current() || !socket.connected || socket.id !== socketId) { finish(uncertain()); return; }
       if (reply.ok === false) {
-        finish(new GroupOperationError(typeof reply.code === 'string' ? reply.code : 'DENIED', typeof reply.error === 'string' ? reply.error : 'Group operation denied'));
+        finish(new GroupOperationError(typeof reply.code === 'string' ? reply.code : 'DENIED', limitRefusalText(reply) ?? (typeof reply.error === 'string' ? reply.error : 'Group operation denied')));
       } else if (reply.ok === true && typeof reply.channelId === 'string' && membershipRevision(reply.membershipRevision) !== null &&
           ((operation === 'leave' && reply.channel === null) ||
             (validGroupSnapshot(reply.channel) && reply.channel.id === reply.channelId && reply.channel.membershipRevision === reply.membershipRevision))) {

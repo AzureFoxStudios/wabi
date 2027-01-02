@@ -11,11 +11,11 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use wabidb::projections::project_rules::{FormQuestion, ProjectRuleRecord, RuleCard, RuleState, RuleTrigger};
+use wabidb::projections::project_rules::{FormQuestion, ProjectRuleRecord, RuleCard, RuleOutcome, RuleState, RuleTrigger};
 
 use super::{project_decisions::{linked, text}, project_tasks::require_project};
 use crate::{
-    adapter::project_rules::{Cause, RuleFields, RuleWriteError},
+    adapter::project_rules::{card_text, Cause, RuleFields, RuleWriteError, MOST_ANSWERED},
     ai_spaces::is_hidden,
     auth_extractor::AuthUser,
     bot_surface_limits::admit_write,
@@ -26,6 +26,8 @@ use crate::{
 };
 
 const OF_PEOPLE: &str = "Only a person who is signed in here can turn an automation on or change it. An AI account can suggest one.";
+/// The page knows this sentence (`projectRules.ts`).
+const ANSWERED_BEFORE: &str = "These answers were sent before with other words, and that card is there";
 const RUNS_SHOWN: usize = 10;
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -185,9 +187,6 @@ pub(super) async fn fill_in(State(state): State<Arc<AppState>>, auth: AuthUser, 
             return Err(AppError::Conflict("This form changed or was closed; reload to see it".into()));
         }
         let cause_id = format!("form:{}", operation.simple());
-        if rule.runs.iter().any(|run| run.cause == cause_id) {
-            return Ok(rule);
-        }
         let mut lines = vec![];
         for (question, answer) in questions.iter().zip(&body.answers) {
             let answer = linked(&text(answer, &question.label, 2000, question.required)?);
@@ -202,12 +201,26 @@ pub(super) async fn fill_in(State(state): State<Arc<AppState>>, auth: AuthUser, 
             details: lines.iter().map(|(label, answer)| format!("**{label}**\n{answer}")).collect::<Vec<_>>().join("\n\n"),
             by_user_id: Some(auth.user_id as u64),
         };
+        let length = card_text(&rule, &cause).chars().count();
+        if length > MOST_ANSWERED {
+            return Err(AppError::BadRequest(format!("These answers are too long for one card: {length} characters, and {MOST_ANSWERED} fit")));
+        }
+        const OFTEN: &str = "This form was filled in very often today. Please try again tomorrow, or write a card";
+        // Sent again, because the answer to the first time got lost.
+        if let Some(run) = rule.runs.iter().find(|run| run.cause == cause.id) {
+            if run.outcome != RuleOutcome::Made {
+                return Err(AppError::TooManyRequests(OFTEN.into()));
+            }
+            if !state.wdb.rule_made_the_same(&rule, run.task_id.as_deref(), &cause)? {
+                return Err(AppError::Conflict(ANSWERED_BEFORE.into()));
+            }
+            return Ok(rule);
+        }
         let may_run = crate::project_rules::may_run(&state, &rule).await?;
         let assignee = crate::project_rules::still_there(&state, &rule).await;
         let saved = state.wdb.run_project_rule(&rule, cause, may_run, assignee).await.map_err(write_error)?.ok_or_else(|| write_error(RuleWriteError::Changed("This form changed; reload to see it")))?;
-        use wabidb::projections::project_rules::RuleOutcome;
         match saved.runs.first().map(|run| run.outcome) {
-            Some(RuleOutcome::TooMany) => Err(AppError::TooManyRequests("This form was filled in very often today. Please try again tomorrow, or write a card".into())),
+            Some(RuleOutcome::TooMany) => Err(AppError::TooManyRequests(OFTEN.into())),
             Some(RuleOutcome::NoRight) => Err(AppError::Conflict("This form was closed, because the person who opened it is not here any more".into())),
             _ => Ok(saved),
         }

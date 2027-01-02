@@ -5,10 +5,15 @@
 	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import Icon from './ui/Icon.svelte';
 
-	/** `callId` as in callSessionManager. */
-	let { callId }: { callId: string } = $props();
+	/** `callId` as in callSessionManager. `straight`: pictures (as in videoStreamKey) that come straight from the other computer,
+	 *  so they are there however weak the way through the server is. The Calls page gives none: it shows only what comes through the server. */
+	let { callId, straight = [] }: { callId: string; straight?: string[] } = $props();
 	const own = $derived($wabidbPictureTrouble.get(callId));
-	const words = $derived(own?.has('own:pictures') ? 'calls.pictures_away' : own?.has('own:sound') ? 'calls.screen_sound_away' : own?.has('own:cameras') ? 'calls.cameras_away' : null);
+	const away = $derived(own?.has('own:pictures') ? 'calls.pictures_away' : own?.has('own:sound') ? 'calls.screen_sound_away' : own?.has('own:cameras') ? 'calls.cameras_away' : null);
+	/** What this line leaves out: every picture, or only the cameras. A shared screen that stays can have a trouble of its own, from the line of whoever shares it. */
+	const leftOut = $derived([...(own?.keys() ?? [])].filter((key) => !key.startsWith('own:') && (own?.has('own:pictures') || key.endsWith(':camera'))));
+	const missing = $derived(own?.has('own:sound') || leftOut.some((key) => !straight.includes(key)));
+	const words = $derived(!away || !straight.length ? away : missing ? 'calls.some_away' : null);
 </script>
 
 <!-- A status that comes together with its words is not read out by most screen readers. This one is always there. -->
@@ -16,7 +21,7 @@
 {#if words}
 	<div class="weak-line">
 		<p aria-hidden="true"><Icon name="signal" size={14} /><span>{$_(words)}</span></p>
-		<button type="button" class="w-btn w-btn--sm" onclick={() => showPicturesAgain(callId)}>{$_(own?.has('own:sound') ? 'calls.all_back' : 'calls.pictures_back')}</button>
+		<button type="button" class="w-btn w-btn--sm" onclick={() => showPicturesAgain(callId)}>{$_(own?.has('own:sound') || words === 'calls.some_away' ? 'calls.all_back' : 'calls.pictures_back')}</button>
 	</div>
 {/if}
 

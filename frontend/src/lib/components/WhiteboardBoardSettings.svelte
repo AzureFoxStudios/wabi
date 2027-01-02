@@ -2,6 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import { roleDefinitions } from '$lib/presenceStore';
 	import BaseModal from './BaseModal.svelte';
+	import Icon from './ui/Icon.svelte';
 	import Segmented from './ui/Segmented.svelte';
 	import Select from './ui/Select.svelte';
 	import { portal } from '$lib/actions/portal';
@@ -54,9 +55,7 @@
 			<span class="wb-settings-label">{$_('wb.pref_viewing')}</span>
 			<Segmented label={$_('wb.board_access')} bind:value={draftAccess} options={[{ value: 'open', label: $_('wb.web_and_desktop') }, { value: 'desktop_only', label: $_('wb.desktop_app_only') }]} />
 			<span class="wb-settings-description">
-				{draftAccess === 'open'
-					? 'View and edit from web or desktop.'
-					: 'Web clients show a desktop-app requirement. This is a client preference.'}
+				{draftAccess === 'open' ? $_('wb.access_open') : $_('wb.access_desktop')}
 			</span>
 		</div>
 
@@ -64,13 +63,11 @@
 			<span class="wb-settings-label">{$_('wb.pref_drawing')}</span>
 			<Segmented label={$_('wb.devices_can_draw')} bind:value={draftWriteAccess} options={[{ value: 'anyone', label: $_('wb.web_and_desktop') }, { value: 'desktop', label: $_('wb.desktop_app_only') }]} />
 			<span class="wb-settings-description">
-				{draftWriteAccess === 'anyone'
-					? 'Web and desktop users can draw.'
-					: 'Web clients become view-only. Drawing permissions still apply to desktop users.'}
+				{draftWriteAccess === 'anyone' ? $_('wb.write_anyone') : $_('wb.write_desktop')}
 			</span>
 		</div>
 
-		<div class="wb-settings-section"><label class="wb-settings-label" for="board-draw-role">{$_('wb.who_can_draw')} <span tabindex="0" class="policy-help" aria-label={$_('wb.draw_permissions_help')} title={$_('wb.draw_permissions_tip')}>ⓘ</span></label><Select id="board-draw-role" ariaLabel={$_('wb.who_can_draw')} options={drawRoleOptions} value={draftDrawRole} onchange={(value) => (draftDrawRole = value as typeof draftDrawRole)} /><p class="wb-settings-description">Everyone with channel access can view. Drawing uses each person's current server role.</p></div>
+		<div class="wb-settings-section"><label class="wb-settings-label" for="board-draw-role">{$_('wb.who_can_draw')} <span tabindex="0" role="img" class="policy-help" aria-label={$_('wb.draw_permissions_help')} title={$_('wb.draw_permissions_tip')}><Icon name="info" size={14} /></span></label><Select id="board-draw-role" ariaLabel={$_('wb.who_can_draw')} options={drawRoleOptions} value={draftDrawRole} onchange={(value) => (draftDrawRole = value as typeof draftDrawRole)} /><p class="wb-settings-description">{$_('wb.draw_who')}</p></div>
         {#if draftDrawRole === 'custom'}
          <div class="custom-roles">
           <input class="w-field" type="search" aria-label={$_('wb.search_roles')} placeholder={$_('wb.search_server_roles')} bind:value={roleSearch} />
@@ -78,8 +75,8 @@
            {#each filteredRoles as role (role.roleName)}<label><input class="w-check" type="checkbox" checked={draftRoles.includes(role.roleName)} on:change={(event) => { draftRoles = event.currentTarget.checked ? [...new Set([...draftRoles,role.roleName])] : draftRoles.filter(name => name !== role.roleName); }} />{role.displayName}</label>{/each}
            {#if !filteredRoles.length}<p>{$_('wb.no_matching_roles')}</p>{/if}
           </div>
-          {#each draftRoles.filter(name => !availableRoles.some(role => role.roleName.toLowerCase() === name.toLowerCase())) as name}<label><input class="w-check" type="checkbox" checked on:change={() => draftRoles = draftRoles.filter(role => role !== name)} />{name} · unavailable role</label>{/each}
-          <p>{draftRoles.length} selected · roles follow each member’s current server assignment. The owner can always manage this board.</p>
+          {#each draftRoles.filter(name => !availableRoles.some(role => role.roleName.toLowerCase() === name.toLowerCase())) as name}<label><input class="w-check" type="checkbox" checked on:change={() => draftRoles = draftRoles.filter(role => role !== name)} />{$_('wb.role_gone', { values: { name } })}</label>{/each}
+          <p>{$_('wb.roles_selected', { values: { count: draftRoles.length } })}</p>
           {#if !$roleDefinitions.length}<p class="role-help">{$_('wb.no_roles_received')}</p>{/if}
          </div>
         {/if}

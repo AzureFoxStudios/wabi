@@ -20,6 +20,7 @@
 	import Select from '$lib/components/ui/Select.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import DecisionForm from './DecisionForm.svelte';
+	import { projectDrafts } from '$lib/business/projectDrafts.svelte';
 	import DecisionRow from './DecisionRow.svelte';
 
 	let { channelId, onOpenCard, onOpenDecisions, onOpenReviews }: { channelId: string; onOpenCard: (taskId: string) => void; onOpenDecisions: () => void; onOpenReviews: () => void } = $props();
@@ -91,7 +92,11 @@
 		account = getStoredDbUserId(server);
 		looked = account == null ? null : lastLook(server, account, channelId, Date.now());
 		if (looked != null) span = 'look';
-		void load();
+		void load().then(() => {
+			// What was begun here before is open again.
+			const begun = projectDrafts.places(channelId);
+			if (!answering && mayDecide) answering = data?.questions.items.find((card) => begun.includes(`decision:card:${card.taskId}`))?.taskId ?? '';
+		});
 		live = watchRoom({ kind: 'tasks', channelId: () => channelId, busy: () => !!answering, look: () => load(true) });
 		return () => { epoch++; live?.stop(); };
 	});
@@ -196,7 +201,7 @@
 									{@const card = event.row}
 									<button type="button" class="row" onclick={() => onOpenCard(card.taskId)}><span class="name">{card.title}</span><span class="meta">{[card.news.map((news) => $_(`pflow.news_${news}`)).join(', '), people(card.byUserIds)].filter(Boolean).join(' · ')}</span></button>
 								{:else if event.kind === 'review'}
-									<button type="button" class="row" onclick={onOpenReviews}><span class="name">{event.row.title}</span><span class="meta">{$_('pflow.reviews')} · {$_(`pflow.rv_state_${event.row.state}`)}</span></button>
+									<button type="button" class="row" onclick={onOpenReviews}><span class="name">{event.row.title}</span><span class="meta">{$_('pflow.reviews')} · {event.row.wentInWith ? $_('pflow.rv_went_in', { values: { with: event.row.wentInWith } }) : $_(`pflow.rv_state_${event.row.state}`)}</span></button>
 								{:else if event.kind === 'page'}
 									{@const page = event.row}
 									<button type="button" class="row" onclick={() => setPendingNav({ kind: 'wiki_page', channelId, pageId: page.pageId })}><span class="name">{page.title}</span><span class="meta">{$_(page.isNew ? 'pflow.page_new' : 'pflow.page_changed')}</span></button>

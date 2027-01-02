@@ -15,7 +15,7 @@
 	import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from '$lib/pictureStreams';
 	import { wabidbPictureTrouble, type PictureTrouble } from '$lib/pictureTrouble';
 	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
-	import { localScreenShareSessionId } from '$lib/callingStateStores';
+	import { cameraFacing, localScreenShareSessionId } from '$lib/callingStateStores';
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { applySpatialSeat, applySpatialSeatToAudio, clearSpatialSeat, isLocalSpeaking, isMuted, localScreenStream, screenShares, speakingUsers, voiceTransmitMode } from '$lib/calling';
 	import { computeSpatialPosition, loadSpatialSeats, sortByUserId } from '$lib/callingSpatialRuntime';
@@ -26,6 +26,10 @@
 	import { resolveUserDisplayColor } from '$lib/accessibility';
 	import { inkFor } from '$lib/theme/identity';
 	import { stampColumns, visibleStamps, voiceStateWord } from '$lib/callShell';
+	import { stampInitial } from './userPopoutModel';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { callThing } from '$lib/context-menu/callThing';
+	import { thing } from '$lib/context-menu/thing';
 	import Icon from './ui/Icon.svelte';
 	import VideoSink from './VideoSink.svelte';
 
@@ -120,10 +124,6 @@
 	let screenEntries = $derived(
 		mergedScreenEntries.filter((entry) => entry.isLocal || participantIds.has(entry.ownerId))
 	);
-
-	function initial(username: string): string {
-		return (username || '?').trim().charAt(0).toUpperCase();
-	}
 
 	// --- Audio room: as many stamp columns as the stage holds, four rows at most ---
 	let hasMedia = $derived(screenEntries.length > 0 || cameraEntries.length > 0 || Boolean(localCamera));
@@ -240,7 +240,7 @@
 		{#if who}
 			<span class="cstage-stamp" class:cstage-stamp--pic={Boolean(who.avatarUrl)} style={$inkFor(who.color)}>
 				{#if who.avatarUrl}<img class="cstage-stamp__img" src={mediaUrl(who.avatarUrl)} alt="" />
-				{:else}<span class="cstage-stamp__initial" aria-hidden="true">{initial(who.username || who.userId)}</span>{/if}
+				{:else}<span class="cstage-stamp__initial" aria-hidden="true">{stampInitial(who.username || who.userId)}</span>{/if}
 			</span>
 		{/if}
 	</span>
@@ -257,7 +257,9 @@
 				{#each room.shown as p (p.userId)}
 					{@const state = voiceStateWord(p)}
 					{@const trouble = troubles?.get(`${p.userId}:camera`)}
+					{@const menu = callThing({ title: p.username || p.userId, userId: p.userId })}
 					<li
+						use:thing={menu}
 						class="cstage-person"
 						class:speaking={p.isSpeaking && !p.isMuted}
 						class:muted={p.isMuted}
@@ -267,7 +269,7 @@
 							{#if p.avatarUrl}
 								<img class="cstage-stamp__img" src={mediaUrl(p.avatarUrl)} alt="" />
 							{:else}
-								<span class="cstage-stamp__initial" aria-hidden="true">{initial(p.username || p.userId)}</span>
+								<span class="cstage-stamp__initial" aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 							{/if}
 							{#if p.isMuted}
 								<span class="cstage-mark cstage-mark--muted" aria-hidden="true"><Icon name="micOff" size={14} /></span>
@@ -275,6 +277,7 @@
 								<span class="cstage-mark" aria-hidden="true"><Icon name="headphones" size={14} /></span>
 							{/if}
 						</span>
+						<ThingDots thing={menu} class="w-ibtn w-ibtn--sm cstage-dots" />
 						<span class="cstage-person__name">{p.username || p.userId}</span>
 						<span class="cstage-person__state">
 							{#if trouble}{$_(PICTURE_WORDS[trouble])}{:else if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{#if state}<span class:sr-only={!!trouble}>{$_(STATE_WORDS[state])}</span>{/if}
@@ -293,12 +296,12 @@
 	{:else}
 		<ul class="cstage-roster" aria-label={$_('call_stage.people_label')}>
 			{#each participants as p (p.userId)}
-				<li class="cstage-chip" class:speaking={p.isSpeaking && !p.isMuted} class:listening={p.isListenOnly}>
+				<li class="cstage-chip" class:speaking={p.isSpeaking && !p.isMuted} class:listening={p.isListenOnly} use:thing={callThing({ title: p.username || p.userId, userId: p.userId })}>
 					<span class="cstage-chip__stamp" style={$inkFor(p.color)}>
 						{#if p.avatarUrl}
 							<img src={mediaUrl(p.avatarUrl)} alt="" />
 						{:else}
-							<span aria-hidden="true">{initial(p.username || p.userId)}</span>
+							<span aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 						{/if}
 					</span>
 					<span class="cstage-chip__name">{p.username || p.userId}</span>
@@ -316,9 +319,11 @@
 				<div class="cstage-hero">
 					{#each screenEntries as share (share.key)}
 						{@const trouble = troubles?.get(share.isLocal ? 'own:screen' : `${share.ownerId}:screen`)}
-						<div class="cstage-hero-item" class:own={share.isLocal} class:speaking={participants.some(p => p.userId === share.ownerId && p.isSpeaking)}>
+						{@const menu = callThing({ title: share.label, userId: share.isLocal ? 'local' : share.ownerId })}
+						<div use:thing={menu} class="cstage-hero-item" class:own={share.isLocal} class:speaking={participants.some(p => p.userId === share.ownerId && p.isSpeaking)}>
 							{#if nothingToSee(trouble)}{@render nobody(personOf(share.ownerId))}{:else}<VideoSink stream={share.stream} />{/if}
 							<span class="cstage-tile-label"><Icon name="monitor" size={12} /><span>{share.label}</span>{@render words(trouble)}</span>
+							<ThingDots thing={menu} class="w-ibtn w-ibtn--sm cstage-dots" />
 						</div>
 					{/each}
 				</div>
@@ -328,18 +333,22 @@
 				<div class="cstage-tiles" class:has-hero={screenEntries.length > 0}>
 					{#if localCamera}
 						{@const trouble = troubles?.get('own:camera')}
-						<div class="cstage-tile cstage-tile-local">
-							{#if nothingToSee(trouble)}{@render nobody(personOf('local'))}{:else}<VideoSink stream={localCamera} mirror />{/if}
+						{@const menu = callThing({ title: $_('call_stage.you'), userId: 'local' })}
+						<div use:thing={menu} class="cstage-tile cstage-tile-local">
+							{#if nothingToSee(trouble)}{@render nobody(personOf('local'))}{:else}<VideoSink stream={localCamera} mirror={$cameraFacing !== 'environment'} />{/if}
 							<span class="cstage-tile-label"><span>{$_('call_stage.you')}</span>{@render words(trouble)}</span>
+							<ThingDots thing={menu} class="w-ibtn w-ibtn--sm cstage-dots" />
 						</div>
 					{/if}
 					{#each cameraEntries as [key, stream] (key)}
 						{@const userId = streamOwner(key)}
 						{@const who = participants.find((p) => p.userId === userId)}
 						{@const trouble = troubles?.get(`${userId}:camera`)}
-						<div class="cstage-tile" class:speaking={who?.isSpeaking}>
+						{@const menu = callThing({ title: who?.username || userId, userId })}
+						<div use:thing={menu} class="cstage-tile" class:speaking={who?.isSpeaking}>
 							{#if nothingToSee(trouble)}{@render nobody(who)}{:else}<VideoSink {stream} />{/if}
 							<span class="cstage-tile-label"><span>{who?.username || userId}</span>{@render words(trouble)}</span>
+							<ThingDots thing={menu} class="w-ibtn w-ibtn--sm cstage-dots" />
 						</div>
 					{/each}
 				</div>
@@ -398,7 +407,7 @@
 							{#if p.avatarUrl}
 								<img src={mediaUrl(p.avatarUrl)} alt="" />
 							{:else}
-								<span aria-hidden="true">{initial(p.username || p.userId)}</span>
+								<span aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 							{/if}
 						</span>
 						<span class="cstage-seat-name">{p.username || p.userId}</span>

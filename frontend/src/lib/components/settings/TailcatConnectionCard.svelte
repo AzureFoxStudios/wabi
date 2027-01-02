@@ -6,15 +6,16 @@
 	 * Desktop-only flow: register this device's key with the server, then
 	 * dial the server's tc… address. The Tauri shell runs the SOCKS tunnel
 	 * plus a local forwarder; the app's server URL is switched to the
-	 * forwarder (existing setConfiguredServerUrl mechanism) so server-bound
+	 * forwarder (existing goToServerOnLoad mechanism) so server-bound
 	 * API, socket.io and upload requests use the encrypted tunnel. Disconnect
 	 * restores the previous server URL.
 	 */
 	import { onMount } from 'svelte';
 	import { clearAuthSession, clearStoredIdentity, getAuthToken } from '$lib/authSession';
 	import { isTauriRuntime } from '$lib/tauri-platform';
-	import { getServerUrl, setConfiguredServerUrl } from '$lib/serverUrl';
-	import { clearTailcatConnection, recoverStoppedTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
+	import { carryPresence } from '$lib/presenceChoice';
+	import { getServerUrl, goToServerOnLoad } from '$lib/serverUrl';
+	import { clearTailcatConnection, isCurrentTailcatProxy, recoverStoppedTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import {
 		getTailcatConnectInfo,
 		registerTailcatKey,
@@ -38,7 +39,8 @@
 	let refusedStatus: number | null = $state(null);
 
 	const desktop = $derived(isTauriRuntime());
-	const card = $derived(tailcatCardState({ info, desktop, connected: tunnel?.connected === true, refusedStatus }));
+	/** The tunnel can run while this window is at the usual address. Then nothing here goes through it. */
+	const card = $derived(tailcatCardState({ info, desktop, connected: tunnel?.connected === true && isCurrentTailcatProxy(), refusedStatus }));
 	const LABELS = {
 		connected: 'tail.state_connected', members_only: 'tail.state_members_only', error: 'tail.state_unknown',
 		checking: 'privacy.state.checking_short', not_offered: 'tail.state_not_offered', needs_app: 'tail.state_needs_app',
@@ -136,7 +138,8 @@
 				clearAuthSession(proxyUrl);
 				clearStoredIdentity(proxyUrl);
 			}
-			setConfiguredServerUrl(proxyUrl, false);
+			carryPresence(previousUrl, proxyUrl);
+			goToServerOnLoad(proxyUrl, false, false);
 			// Authentication is URL-scoped. Reconnect through the new address;
 			// do not copy a bearer token to an unverified loopback proxy.
 			window.location.reload();
@@ -210,9 +213,10 @@
 				</p>
 			</div>
 			<div class="w-srow__control">
-				{#if card === 'connected'}
+				{#if tunnel?.connected}
 					<button type="button" class="w-btn w-btn--sm" disabled={busy} aria-busy={busy} onclick={disconnect}>{$_('tail.disconnect')}</button>
-				{:else if card === 'registered'}
+				{/if}
+				{#if card === 'registered'}
 					<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={busy} aria-busy={busy} onclick={connect}>{busy ? $_('tail.connecting') : $_('tail.connect')}</button>
 				{/if}
 			</div>

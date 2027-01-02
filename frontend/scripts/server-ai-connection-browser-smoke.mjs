@@ -129,8 +129,8 @@ try {
 
 	assert.match((await client.rpc('initialize', { protocolVersion: '2025-06-18' })).result.instructions, /list_rooms first/);
 	const tools = (await client.rpc('tools/list')).result.tools.map((tool) => tool.name);
-	assert.equal(tools.length, 48, tools.join(' '));
-	for (const name of ['list_rooms', 'nothing_to_add', 'list_gallery', 'prepare_gallery_image', 'publish_gallery_image', 'read_my_person_notifications', 'change_my_person_notifications', 'prepare_chat_picture', 'post_in_chat']) assert(tools.includes(name), name);
+	assert.equal(tools.length, 51, tools.join(' '));
+	for (const name of ['list_rooms', 'nothing_to_add', 'prepare_file', 'finish_file', 'list_gallery', 'publish_gallery_file', 'read_my_person_notifications', 'change_my_person_notifications', 'post_in_chat']) assert(tools.includes(name), name);
 	const listed = await client.tool('list_rooms');
 	assert.deepEqual(listed.items.map((item) => item.name), ['Garden club', 'Kitchen table', 'Recipes']);
 	const roomId = room['Garden club'];
@@ -144,8 +144,8 @@ try {
 	assert.match((await client.tool('reply_in_chat', { roomId: room['Kitchen table'], messageId: plain.id, text: 'Hi' })).refused, /@-mention/);
 	assert((await client.tool('reply_in_chat', { roomId: room['Kitchen table'], messageId: said.id, text: 'Bean soup' })).messageId);
 	ok('one sign-in works on cards, a wiki page, a forum thread and an answer in chat, in three rooms');
-	const nowhere = (await client.tool('read_chat', { roomId: 'ch_999999' })).refused;
-	for (const closed of ['Cellar', 'Diary']) assert.equal((await client.tool('read_chat', { roomId: room[closed] })).refused, nowhere);
+	const nowhere = async () => (await client.tool('read_chat', { roomId: 'ch_999999' })).refused; // it names the rooms that are open now
+	for (const closed of ['Cellar', 'Diary']) assert.equal((await client.tool('read_chat', { roomId: room[closed] })).refused, await nowhere());
 	ok('a staff room and a human space answer like a room that does not exist');
 
 	// The member's own app, open while their AI writes to them for the first time.
@@ -222,7 +222,7 @@ try {
 		await panel.getByText('Saved.', { exact: true }).waitFor();
 		await panel.getByRole('button', { name: '#Kitchen table: Off' }).waitFor();
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-rooms.png` }); throw error; }
-	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, nowhere);
+	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, await nowhere());
 	ok('a room the owner takes away is closed at the next call');
 
 	// A new channel: one box in the form it is made with.

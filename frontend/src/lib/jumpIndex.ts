@@ -57,7 +57,7 @@ export const SCOPE_GROUPS: Readonly<Record<PaletteScope, readonly JumpGroup[]>> 
 // ------------------------------------------------------------------------------------- truths
 
 /** §9.1, verbatim. */
-export const PREVIEW_TITLE = 'Integration candidate, not a deployed feature';
+export const PREVIEW_TITLE = 'Still a preview: something may change or go wrong';
 /** §9.2 office share wording: who can read a shared document. */
 export const SHARED_DOCUMENT_TITLE = 'Published to this server. The server operator can read this document.';
 export const LOCAL_DRAFT_TITLE = 'Only on this device until you share it';

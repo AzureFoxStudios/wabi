@@ -9,7 +9,7 @@ repository = "https://github.com/dotronin/wabi"
 homepage = "https://github.com/dotronin/wabi"
 keywords = ["chat", "tui", "terminal", "wabi", "cli"]
 categories = ["command-line-utilities", "network-programming"]
-rust-version = "1.75"
+rust-version = "1.88"
 exclude = [
   "../../frontend",
   "../../scripts",
@@ -17,8 +17,9 @@ exclude = [
 ]
 
 [dependencies]
-# TUI framework
-ratatui = "0.29"
+# Only what the client uses. ratatui's own defaults would put about forty more packages into Cargo.lock,
+# for terminals and widgets Wabi has no use for.
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"
 # Cell widths, the same release ratatui measures with
 unicode-width = "=0.2.0"
