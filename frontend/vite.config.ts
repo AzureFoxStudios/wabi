@@ -3,7 +3,7 @@ import { defineConfig, type Plugin } from 'vite';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { doorMessages, firstVisitChunks } from './scripts/first-visit-build';
+import { appMessages, doorMessages, firstVisitChunks } from './scripts/first-visit-build';
 import { uiSizeCss } from './scripts/ui-size-css';
 import { NEXT, isChangeNotePath, releaseDay } from '../shared/changeNotes';
 
@@ -122,6 +122,7 @@ export default defineConfig({
 	plugins: [
         workspaceBundleEvidence('bundle'),
         doorMessages(),
+        appMessages(),
         // The desktop app reads its files from its own disk and has a chunk rule of its own (scripts/build-tauri.mjs).
         !isTauri && firstVisitChunks(),
         sveltekit(),

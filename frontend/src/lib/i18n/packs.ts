@@ -21,6 +21,8 @@ export interface LanguagePack {
 	script: LanguageScript;
 	/** Resolves the message tree. Dynamic imports keep packs out of the main bundle. */
 	load: () => Promise<MessageTree>;
+	/** What `load` left out because nothing that opens with the app says it (scripts/first-visit-build.ts). Without it `load` brings everything. */
+	loadLater?: () => Promise<MessageTree>;
 	/** The few parts the sign-in page needs (door/sections.ts). Without it the whole tree is loaded there too. */
 	loadDoor?: () => Promise<MessageTree>;
 	/** What an invitation says (LIGHT_SECTIONS there). Without it the door's words are loaded there too. */
@@ -68,7 +70,8 @@ registerLanguagePack({
 	complete: true,
 	loadDoor: async () => (await import('./door/es')).default,
 	loadLight: async () => (await import('./light/es')).default,
-	load: async () => (await import('./locales/es.json')).default
+	load: async () => (await import('./app/es')).default,
+	loadLater: async () => (await import('./later/es')).default
 });
 
 registerLanguagePack({
@@ -78,7 +81,8 @@ registerLanguagePack({
 	complete: true,
 	loadDoor: async () => (await import('./door/th')).default,
 	loadLight: async () => (await import('./light/th')).default,
-	load: async () => (await import('./locales/th.json')).default,
+	load: async () => (await import('./app/th')).default,
+	loadLater: async () => (await import('./later/th')).default,
 	loadFonts: () =>
 		Promise.all([
 			import('@fontsource/noto-sans-thai/thai-400.css'),

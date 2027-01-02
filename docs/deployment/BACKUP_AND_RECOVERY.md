@@ -1,7 +1,7 @@
 # Backup and Recovery
 
 **Status:** canonical conservative runbook for the current single-Authority deployment.  
-**Updated:** 2026-12-23
+**Updated:** 2027-01-02
 
 This document intentionally describes the boring recovery path that can be reasoned about today.
 
@@ -594,6 +594,10 @@ wabi-server --data-dir data/wabi-server --write-older-files ../older
 # Docker: the new folder has to be inside the data folder, here data/wabi-server/older.
 docker compose run --rm wabi-server --data-dir /data --write-older-files /data/older
 ```
+
+### Going back after somebody made a meeting
+
+From the version with [meetings](../features/MEETINGS.md) (January 2027) to the one before it, which has the one database too: nothing has to be changed. Stop the server in the ordinary way and start the older one. It shows no meetings and knocks for none. It leaves their tables in the database alone (`meetings` and `meeting_answers`), so the next newer version has every meeting again. Tried on 2 January 2027 on a copy of a real server, back and forward again.
 
 ### Every message once
 

@@ -10,8 +10,9 @@ use super::{now_micros, WdbAdapter};
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTaskFields {
     pub title: String,
+    /// Missing keeps the stored text.
     #[serde(default)]
-    pub description: String,
+    pub description: Option<String>,
     pub status: String,
     pub priority: String,
     #[serde(default)]
@@ -139,7 +140,7 @@ impl WdbAdapter {
             if existing.created_by_user_id == actor_user_id
                 && existing.revision == 1
                 && existing.title == fields.title
-                && existing.description == fields.description
+                && existing.description == fields.description.clone().unwrap_or_default()
                 && existing.status == fields.status
                 && existing.priority == fields.priority
                 && existing.due_date_millis == fields.due_date_millis
@@ -177,7 +178,7 @@ impl WdbAdapter {
             task_id: task_id.to_owned(),
             channel_id: channel_id.to_owned(),
             title: fields.title,
-            description: fields.description,
+            description: fields.description.unwrap_or_default(),
             status: fields.status.clone(),
             priority: fields.priority,
             due_date_millis: fields.due_date_millis,
@@ -239,7 +240,9 @@ impl WdbAdapter {
             }
         }
         record.title = fields.title;
-        record.description = fields.description;
+        if let Some(description) = fields.description {
+            record.description = description;
+        }
         record.status = fields.status;
         record.priority = fields.priority;
         record.due_date_millis = fields.due_date_millis;

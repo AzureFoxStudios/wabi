@@ -13,6 +13,11 @@ fn invalid(reason: &str) -> WabiError {
     }
 }
 
+/// A group's name has up to 100 letters, in every script.
+pub(crate) fn is_group_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 100 && !name.chars().any(char::is_control)
+}
+
 impl WdbAdapter {
     pub(super) async fn commit_events(
         &self,
@@ -109,9 +114,7 @@ impl WdbAdapter {
         if !id.starts_with("group-")
             || id.len() > 128
             || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-            || name.trim().is_empty()
-            || name.len() > 100
-            || name.chars().any(char::is_control)
+            || !is_group_name(name)
             || members.len() < 2
             || members.len() > 256
             || owner == 0

@@ -645,6 +645,40 @@ async fn the_first_owner_chooses_how_long_messages_are_kept() {
     assert_eq!(s.sign_up_from(SCHOOL_WIFI, "nok", json!({ "defaultRetention": "live" })).await.0, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nobody_slips_in_between_the_first_account_and_its_answer_who_may_join() {
+    let invite = json!({ "mode": "invite", "allowRegister": true, "allowGuest": false, "emailVerifyRequired": false });
+    for (mode, allow, stranger) in [("invite", true, StatusCode::FORBIDDEN), ("open", false, StatusCode::FORBIDDEN), ("open", true, StatusCode::OK)] {
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        let state = Arc::new(writer_drain::app_state(&config(dir.path())).await.unwrap());
+        let app = create_api_router(state.clone()).with_state(state.clone());
+        let mut s = Server { state, app, dir, owner: 0 };
+        // A way in that this server doesn't have makes no account.
+        let unknown = json!({ "mode": "verified", "allowRegister": true, "allowGuest": false, "emailVerifyRequired": false });
+        assert_eq!(s.sign_up_from(SCHOOL_WIFI, "mali", json!({ "whoCanJoin": unknown })).await.0, StatusCode::BAD_REQUEST);
+        assert!(s.state.needs_setup().await);
+        // Somebody waits at the door and tries it the moment the server has an owner.
+        let waiting = {
+            let s = s.clone();
+            tokio::spawn(async move {
+                while s.state.needs_setup().await { tokio::task::yield_now().await; }
+                s.sign_up_from([203, 0, 113, 9], "stranger", json!({})).await
+            })
+        };
+        let policy = json!({ "mode": mode, "allowRegister": allow, "allowGuest": false, "emailVerifyRequired": false });
+        let (status, owner) = s.sign_up_from(SCHOOL_WIFI, "mali", json!({ "starterChannels": [], "whoCanJoin": policy })).await;
+        assert_eq!(status, StatusCode::OK, "{owner}");
+        s.owner = owner["user"]["id"].as_u64().unwrap();
+        let (status, answer) = waiting.await.unwrap();
+        assert_eq!(status, stranger, "{mode} {allow}: {answer}");
+        assert_eq!(s.call(s.owner, "GET", "/admin/policies/auth_policy", &Value::Null).await.1["config"], policy);
+        // Only the first account says so. Whoever comes later changes nothing with it.
+        let (status, _) = s.sign_up_from(SCHOOL_WIFI, "nok", json!({ "whoCanJoin": invite })).await;
+        assert!(status == StatusCode::BAD_REQUEST || status == StatusCode::FORBIDDEN, "{status}");
+        assert_eq!(s.call(s.owner, "GET", "/admin/policies/auth_policy", &Value::Null).await.1["config"], policy);
+    }
+}
+
 // ─── Rooms made by hand in a closed folder ─────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

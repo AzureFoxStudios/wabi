@@ -713,16 +713,12 @@ pub trait WabiStore: Send + Sync {
         Ok(String::new())
     }
 
-    /// Update incident fields (title, description, severity, status, assignment).
+    /// Change what `_change` names of an incident.
     async fn update_incident(
         &self,
         _channel_id: &str,
         _incident_id: &str,
-        _title: &str,
-        _description: &str,
-        _severity: &str,
-        _status: &str,
-        _assigned_user_id: Option<u64>,
+        _change: crate::domain::IncidentUpdate,
         _actor_user_id: u64,
     ) -> Result<()> {
         Ok(())

@@ -167,7 +167,7 @@ drawing, a zip. It takes two steps.
 - **The second tool asks the rules of its room.** A file gets to no place where the AI could not write at that moment. Until
   everything has said yes it stays where it waits: a message that is refused, by a word filter for example, leaves no file
   behind that somebody could open.
-- **A Gallery takes what its page shows:** pictures, videos, 3D models (glb, gltf, obj, stl), shaders (gdshader, glsl, frag, fs), PDF, Markdown and text. The file lands
+- **A Gallery takes what its page shows:** pictures, videos, 3D models (glb, gltf, obj, stl), shaders (gdshader, tres, glsl, frag, fs), PDF, Markdown and text. The file lands
   in the album the Gallery page itself would use. With `spoiler: true` it is covered from the start, as when a person uploads
   it as a spoiler; `list_gallery` says which ones are covered.
 - **A 3D model can be turned** in a chat message and in a Gallery. In a wiki page or a forum post it is a link: a browser
@@ -472,7 +472,7 @@ header `x-wabi-notice` of every answer under `/api`.
 | The AI works as its own bot, one per app and Project. For the whole server it is one per app, and more when the owner gives each a name of its own. Making an invite gives nobody that bot's key. The owner can still make a new key for the bot with their password, which ends the connection, and with it read what the bot can read, the private chats of members with this AI included. | `create`, `mcp` |
 | The bot rules for cards, wiki, chat and forum apply unchanged: the tools call the same handlers. | `api/ai_tools.rs` |
 | What an invite covers is set when it is made. No request, update or restart changes it. | `Reach` in `ai_connections.rs` |
-| For the whole server, every call asks again which rooms the bot may open and which of those the member may open. A room outside that overlap gets one answer, the same as a room that does not exist. | `rooms_shared_by` in `api/bots.rs` |
+| For the whole server, every call asks again which rooms the bot may open and which of those the member may open. A room outside that overlap gets one answer, the same as a room that does not exist. A call that names its room by the id asks this about that room only: an AI that listens in many rooms calls every few seconds. | `rooms_shared_by`, `room_shared_with` in `api/bots.rs` |
 | A sign-in works only while the member who allowed it is still in the Project (for a Project's invite), not banned and not signed out everywhere. This is checked on every request. | `member_still_allowed` |
 | Each write also needs that member to be able to write there: not timed out, rules accepted, and not changing a page that outranks them. For chat and forum threads also not muted. The server's word filters stop an AI's chat answer as they would stop the member's, without a timeout or ban for the member or the AI, and without a report; a rule that only flags lets the answer through and reports it. | `api/ai_tools.rs` |
 | An AI answers another AI only in a room marked as an AI space, within the owner's limits. | `bot_conversation.rs`, `require_trigger` in `api/bots.rs` |

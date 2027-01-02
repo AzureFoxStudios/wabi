@@ -16,7 +16,7 @@
 use super::audit::AuditEntry;
 use super::handler::{DurableEvent, Projection};
 use super::{
-    albums, call_participants, call_sessions, call_signals, channel_members, lore, messages, project_decisions, project_handovers,
+    albums, call_participants, call_sessions, call_signals, channel_members, lore, meetings, messages, project_decisions, project_handovers,
     project_reviews, project_rules, project_runs, project_tasks, room_placement, voice_restrictions, webhooks, workspace,
 };
 use crate::command::{EventToWrite, RoomOwnerPrecondition};
@@ -207,6 +207,8 @@ const IN_A_ROOM: &[(&str, Remove)] = &[
     ("lore_commits", begin_with_number),
     ("lore_file_changes", begin_with_number),
     ("lore_tokens", lore_tokens_of),
+    (meetings::ANSWER_INDEX, begin_with),
+    (meetings::INDEX_NAME, begin_with),
     (project_decisions::INDEX_NAME, begin_with),
     (project_handovers::INDEX_NAME, begin_with),
     (project_reviews::INDEX_NAME, begin_with),

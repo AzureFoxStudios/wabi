@@ -3,6 +3,7 @@
 use super::WdbAdapter;
 use crate::error::Result as ApiResult;
 use serde::Deserialize;
+use std::sync::atomic::Ordering;
 use wabidb::{
     error::Result,
     projections::deleted_rooms::{self, PRESENTATION},
@@ -22,7 +23,12 @@ impl WdbAdapter {
     /// none, what is next. False when that was the last.
     pub(crate) async fn erase_some_of_deleted_room(&self, room: &str, presentations: Vec<String>) -> Result<bool> {
         self.commit_events(0, "erase_deleted_room", vec![deleted_rooms::erase_presentations(room, presentations)], None).await?;
-        deleted_rooms::is_left(self.engine.projection_state(), room)
+        let left = deleted_rooms::is_left(self.engine.projection_state(), room)?;
+        if !left {
+            // Its meetings are also kept in memory: they are read anew.
+            self.meetings_saved.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(left)
     }
 
     /// The presentations that were held in these rooms. It reads those of everybody, and the

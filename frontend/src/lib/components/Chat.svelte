@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy, tick, createEventDispatcher } from 'svelte';
+	import { onMount, onDestroy, setContext, tick, createEventDispatcher } from 'svelte';
 	import { get, readable } from 'svelte/store';
 	import {
 		channelMessagesStore,
@@ -22,6 +22,7 @@
 		loadLatestHistory,
 		loadOlderMessages,
 		channelLoadingOlder,
+		voiceChannelMembers,
 		type Message,
 		type User,
 		type Channel
@@ -35,10 +36,11 @@
 	import { goInto, goOutOf, visitOver } from '$lib/liveVisit';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
+	import { activeVoiceChannel, callMode, isInCall, listeningVoiceChannels } from '$lib/callingStateStores';
 	import VideoBackground from './VideoBackground.svelte';
 	import { _ } from '$lib/i18n';
 	import { animationPassStore } from '$lib/animationPass';
-	import { getAuthToken } from '$lib/authSession';
+	import { getAuthToken, isTemporaryGuestSession } from '$lib/authSession';
 	import { paymentAccessStore, refreshPaymentAccess } from '$lib/payments/paymentAccessStore';
 	import ConversationPayment from '$lib/payments/ConversationPayment.svelte';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
@@ -62,13 +64,18 @@
 	import { filterMessages, getChannelHistoryFlags, waitForHistoryIdle } from './chat/search';
 	import { formatTypingUsers, getVisibleTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
-	import { isNearMessageBottom } from '$lib/messageViewport';
+	import { showNewest, stillFollows } from '$lib/messageViewport';
 	import { keepAround, showMessage } from '$lib/messagePagination';
 	import { createHistoryReader } from '$lib/historyView';
 	import { latestStored } from '$lib/historyWindow';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { followProjectCards, NO_CARDS } from '$lib/projectCards';
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
+	import { lookBack, meetingBook, meetingsIn, onScreen } from '$lib/meetings/book';
+	import { DAY, inStream, type Meeting } from '$lib/meetings/meeting';
+	import { meetingRow } from '$lib/meetings/later';
+	import { roomToHopInto } from '$lib/meetings/hopIn';
+	import MeetingLine from '$lib/meetings/MeetingLine.svelte';
 
 	const dispatch = createEventDispatcher();
 	holdOwnBox();
@@ -140,6 +147,26 @@
 	$: discussionProjectId = projectChannelMode === 'chat' ? viewChannelId : '';
 	$: projectCards = discussionProjectId ? followProjectCards(discussionProjectId) : noProjectCards;
 	$: projectNews = discussionProjectId ? followProjectNews(discussionProjectId) : noProjectNews;
+	// Meetings of this room. The server cannot read a private chat, so there are none in it.
+	$: hasMeetings = channelUsesChatStream && !isLiveChannel && !isDMChannel && !isGroupChannel && $meetingBook.available !== false;
+	$: roomMeetings = hasMeetings ? meetingsIn($meetingBook, viewChannelId) : [];
+	// They come in together with what draws them, so that nothing jumps.
+	$: if (roomMeetings.length) meetingRow.bring();
+	$: streamMeetings = !$meetingRow ? [] : inStream(roomMeetings, messages.length ? Number(messages[0].timestamp) : undefined, Date.now());
+	// Whoever reads back past yesterday also sees the meetings of that time.
+	$: if (hasMeetings && $meetingBook.available && messages.length && Number(messages[0].timestamp) < Date.now() - DAY) void lookBack(viewChannelId).catch(() => {});
+	$: mayMakeMeeting = hasMeetings && $meetingBook.available === true && Boolean($currentUser) && !isTemporaryGuestSession();
+	// The lightest way to meet: no hour, no answers. A private chat has its own call button.
+	$: hopRoom = channelUsesChatStream && !isDMChannel && !isGroupChannel ? roomToHopInto(viewChannelId, $channels, $voiceChannelMembers) : null;
+	$: hopInto = hopRoom && hopRoom.id !== $activeVoiceChannel?.id && !$listeningVoiceChannels.includes(hopRoom.id) ? hopRoom : null;
+	/** A form: null for a new meeting. Undefined: no form. */
+	let meetingForm: Meeting | null | undefined;
+	let showMeetings: false | 'ahead' | 'back' = false;
+	$: if (viewChannelId) { meetingForm = undefined; showMeetings = false; }
+	let leaveMeetings = () => {};
+	$: { leaveMeetings(); leaveMeetings = hasMeetings ? onScreen(viewChannelId) : () => {}; }
+	onDestroy(() => leaveMeetings());
+	setContext('change-meeting', (meeting: Meeting) => { showMeetings = false; meetingForm = meeting; });
 	// A room set to Live has a door that says nothing is saved. Behind it is the ordinary chat.
 	$: isLiveChannel = channelUsesChatStream && isLiveRoom(currentChannelData);
 	/** The live room this view is inside of. Another room starts at its own door. */
@@ -284,12 +311,12 @@
 		await tick();
 		// Something may have asked for an older message meanwhile.
 		if (!chatContainer || (!force && !followLatestMessages)) return;
-		chatContainer.scrollTop = chatContainer.scrollHeight;
+		showNewest(chatContainer);
 		followLatestMessages = true;
 	}
 
 	function handleConversationScroll(target: HTMLElement): void {
-		followLatestMessages = isNearMessageBottom(target) && !$channelHasNewerHistory[historyKey];
+		followLatestMessages = stillFollows(target, followLatestMessages) && !$channelHasNewerHistory[historyKey];
 		if (chatSurface === 'messages' && !searchInput.trim()) historyReader.scrolled(target);
 	}
 
@@ -309,9 +336,9 @@
 			if (sameRoom && newest && newest.deliveryState && newest.deliveryState !== 'failed' && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
 		}
 	}
-	$: if (messages.length || pinnedMessages.length || $projectCards.cards.length || $projectNews !== NO_NEWS) void scrollToBottom();
+	$: if (messages.length || pinnedMessages.length || streamMeetings.length || $projectCards.cards.length || $projectNews !== NO_NEWS) void scrollToBottom();
 	// A post that gets an answer moves down. Whoever reads further up stays where they are.
-	$: if ($projectNews !== NO_NEWS || $projectCards !== NO_CARDS) void holdPlace();
+	$: if ($projectNews !== NO_NEWS || $projectCards !== NO_CARDS || streamMeetings.length) void holdPlace();
 	async function holdPlace(): Promise<void> {
 		const putBack = historyReader.hold();
 		await tick();
@@ -460,6 +487,9 @@
 	{/if}
 
 	{#if isLiveChannel && !atLiveDoor && chatSurface === 'messages'}<LiveRoomBar onLeave={() => void leaveLive()} />{/if}
+	{#if roomMeetings.length && chatSurface === 'messages'}
+		<MeetingLine meetings={roomMeetings} me={$meetingBook.me} onopen={() => (showMeetings = 'ahead')} />
+	{/if}
 
 	<!-- TEMPORARY: DMs now render in center like channels -->
 	<div
@@ -502,6 +532,7 @@
 				{pinnedMessages}
 				projectCards={$projectCards}
 				projectNews={$projectNews}
+				meetings={streamMeetings}
 				firstUnreadMessageId={companion ? null : ($channelFirstUnread[viewChannelId] ?? null)}
 				{channelPaneAnimation}
 				{searchBackfillBusy}
@@ -515,6 +546,7 @@
 				{visibleTypingUsers}
 				{channelPaneInTransition}
 				{channelPaneOutTransition}
+				onRoomBeforeGoes={() => { void holdPlace(); void scrollToBottom(); }}
 				{formatTypingUsers}
 				onSearchCurrentQueryInBrowser={searchCurrentQueryInBrowser}
 				onToggleFullHistorySearchBackfill={toggleFullHistorySearchBackfill}
@@ -553,10 +585,25 @@
 				bind:replyingTo
 				bind:isTextareaFocused
 				onOpenPaymentSheet={(prefill) => void paymentSheet?.show(prefill)}
+				{hopInto}
+				onEarlierMeetings={hasMeetings && $meetingBook.available === true ? () => (showMeetings = 'back') : null}
+				onMakeMeeting={mayMakeMeeting ? () => (meetingForm = null) : null}
 			/>
 			{/key}
 		{/if}
 	</div>
+
+	<!-- Loaded when somebody asks for it. -->
+	{#if showMeetings}
+		{#await import('$lib/meetings/MeetingsDialog.svelte') then module}
+			<svelte:component this={module.default} channelId={viewChannelId} back={showMeetings === 'back'} meetings={roomMeetings} me={$meetingBook.me} onclose={() => (showMeetings = false)} onchange={(meeting) => { showMeetings = false; meetingForm = meeting; }} />
+		{/await}
+	{/if}
+	{#if meetingForm !== undefined}
+		{#await import('$lib/meetings/MeetingForm.svelte') then module}
+			<svelte:component this={module.default} channelId={viewChannelId} meeting={meetingForm} onclose={() => (meetingForm = undefined)} onearlier={() => { meetingForm = undefined; showMeetings = 'back'; }} />
+		{/await}
+	{/if}
 
 		{#key viewChannelId}
 		<ConversationPayment

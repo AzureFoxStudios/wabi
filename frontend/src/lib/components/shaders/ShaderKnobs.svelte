@@ -4,7 +4,7 @@
 	import ColorField from '../ui/ColorField.svelte';
 	import Select from '../ui/Select.svelte';
 	import Switch from '../ui/Switch.svelte';
-	import { colorOf, hexOf, knobLabel, placesOf } from '$lib/shaders/knobWords';
+	import { colorOf, hexOf, knobLabel, ownPictureNames, placesOf } from '$lib/shaders/knobWords';
 	import type { Knob } from '$lib/shaders/plan';
 	import { valueIn, type KnobValues } from '$lib/shaders/shaderFile';
 
@@ -21,8 +21,7 @@
 	const id = $props.id();
 	const AXES = ['x', 'y', 'z', 'w'];
 	const fill = (value: number, min: number, max: number) => `--w-range-fill: ${Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100))}%`;
-	/** What is drawn here; the last two only where the file asks for them. */
-	const own = (asked: string) => ['noise', 'sprite', 'white', 'black', ...(asked === 'flat' || asked === 'clear' ? [asked] : [])].map((value) => ({ value, label: $_(`shader.picture.${value}`) }));
+	const own = (knob: Knob) => ownPictureNames(knob).map((value) => ({ value, label: $_(`shader.picture.${value}`) }));
 </script>
 
 <div class="knobs">
@@ -57,7 +56,7 @@
 		{:else}
 			<div class="knob knob--line" title={knob.name}>
 				<span class="knob__name">{label}</span>
-				<Select ariaLabel={label} options={[...pictures, ...own(knob.own)]} value={picked.get(knob.name) ?? knob.own} onchange={(value: string) => onpick(knob.name, value)} />
+				<Select ariaLabel={label} options={[...pictures, ...own(knob)]} value={picked.get(knob.name) ?? knob.own} onchange={(value: string) => onpick(knob.name, value)} />
 			</div>
 		{/if}
 	{/each}

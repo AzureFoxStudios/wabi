@@ -762,6 +762,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     crate::freed_memory::spawn_handing_back();
     crate::project_rules::spawn(state.clone());
+    crate::meeting_knocks::spawn(state.clone());
     // Lists the disk refused (it was full, for example) are saved once it takes them again.
     let lists = state.clone();
     tokio::spawn(async move {

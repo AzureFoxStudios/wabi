@@ -50,6 +50,8 @@ fn own() -> Vec<Arc<dyn Projection>> {
         Arc::new(lore::LorePromoteProjection),
         Arc::new(lore::LoreRepoProjection),
         Arc::new(lore::LoreTokenProjection),
+        Arc::new(meetings::MeetingAnswerProjection),
+        Arc::new(meetings::MeetingProjection),
         Arc::new(messages::MessagesProjection),
         Arc::new(noop::NoopProjection),
         Arc::new(owner::OwnerProjection),

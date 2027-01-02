@@ -83,6 +83,12 @@ async fn fill(server: &Server, room: &str, word: &str) {
     store.emit_call_signal(call, anna, "offer".into(), None, word.into(), 1).await.unwrap();
     store.upsert_webhook(room, word, "https://example.org/hook").await.unwrap();
 
+    let meetings = format!("/meetings/{room}");
+    let soon = chrono::Utc::now().timestamp_millis() + 3_600_000;
+    let meeting = ok(server, "POST", &meetings, anna, json!({"operationId": operation(), "title": word, "note": word, "startsAtMillis": soon, "lengthMinutes": 30})).await;
+    let meeting = find(&meeting, &["meetingId"]).unwrap_or_else(|| panic!("{meeting}"));
+    ok(server, "POST", &format!("{meetings}/{meeting}/answer"), ben, json!({"coming": "yes", "forMove": 0})).await;
+
     let project = format!("/projects/{room}");
     let card = ok(server, "POST", &format!("{project}/tasks"), owner, json!({"operationId": operation(), "title": word, "description": word, "status": "todo", "priority": "medium"})).await;
     let card = find(&card, &["taskId", "task_id"]).unwrap_or_else(|| panic!("{card}"));
@@ -170,12 +176,17 @@ async fn a_word_from_a_deleted_room_is_nowhere_and_its_neighbour_is_whole() {
     let before = places_with(&server, "numbatlamp").await;
     assert_eq!(places_with(&server, "quokkaphone").await, before);
     assert!(before.len() >= 25, "nearly every tool, and the labels: {before:?}");
+    // The meetings of every room, and who comes to them.
+    let meetings = || server.state.wdb.meetings_now(chrono::Utc::now().timestamp_millis()).unwrap().iter().map(|row| row.channel_id.clone()).collect::<Vec<_>>();
+    let answers = || server.state.wdb.engine().projection_state().index_len(wabidb::projections::meetings::ANSWER_INDEX).unwrap();
+    assert_eq!((meetings().len(), answers()), (2, 4));
 
     let answer = ok(&server, "DELETE", &format!("/channels/{gone}"), server.owner, Value::Null).await;
     assert_eq!((&answer["messagesErased"], &answer["stillErasing"]), (&json!(SAID), &json!(false)), "{answer}");
     assert_eq!(places_with(&server, "quokkaphone").await, Vec::<String>::new());
     assert_eq!(places_with(&server, "numbatlamp").await, before);
     assert_eq!(server.state.wdb.list_messages_typed(&stays, 50).await.unwrap().len() as u64, SAID);
+    assert_eq!((meetings(), answers()), (vec![stays.clone()], 2));
 
     // Whoever was let in before the delete comes too late.
     let (store, word) = (&server.state.wdb, "dunnartcomb");
