@@ -175,10 +175,10 @@ describe('from a template to a plan', () => {
 	test('a room the owner gave to two roles stays that way when the role everybody had changes', () => {
 		const channels = [channel(1, 0, 'hall', null, hidden(1)), channel(2, 0, 'both', null, hidden(1, 2))];
 		const before = move(channels, [crew, captain]).blueprint, next = move(channels, [crew, captain], { everybody: '1' }).blueprint;
-		const now = { ...before, rooms: before.rooms.map((room) => room.name === 'both' ? { ...room, access: { who: 'role' as const, roles: ['r1', 'r2'] } } : room) };
+		const now = { ...before, rooms: before.rooms.map((room) => room.name === 'both' ? { ...room, access: { who: 'role' as const, role: 'r2' } } : room) };
 		const kept = keepChanges(before, now, next, 'r1');
-		expect(kept.rooms.map((room) => [room.name, room.access])).toEqual([['hall', { who: 'members' }], ['both', { who: 'role', roles: ['r1', 'r2'] }]]);
-		expect(kept.roles.map((one) => one.name).sort()).toEqual(['Captain', 'Crew']);
+		expect(kept.rooms.map((room) => [room.name, room.access])).toEqual([['hall', { who: 'members' }], ['both', { who: 'role', role: 'r2' }]]);
+		expect(kept.roles.map((one) => one.name)).toEqual(['Captain']);
 	});
 
 	test('who was shut out is told, also somebody with power, and not when another role let them in', () => {
