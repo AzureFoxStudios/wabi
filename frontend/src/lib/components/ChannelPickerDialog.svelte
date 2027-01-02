@@ -4,10 +4,11 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { channels, currentUser } from '$lib/socket';
+	import { channels, currentUser, userLookup } from '$lib/socket';
 	import type { Channel } from '$lib/socket-types';
 	import { _ } from '$lib/i18n';
 	import { channelGlyph, takesMessages } from '$lib/channelGlyph';
+	import { roomName } from '$lib/pickableRooms';
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
 
@@ -25,26 +26,31 @@
 		overlayZIndex?: string;
 		/** What is being sent, when one line does not say it. */
 		preview?: Snippet;
+		/** A list of a few rows, where what stands above it needs the room. */
+		short?: boolean;
 		/** False while there is nothing to send. */
 		ready?: boolean;
 		/** Off where the search field would raise a phone's keyboard over the preview. */
 		focusSearch?: boolean;
+		/** The kinds of channel this person can send it to. All that take messages from them without it. */
+		takes?: (type: string | null | undefined, highestRole: string | null | undefined) => boolean;
 		/** Leaves out channels this cannot go to. */
 		fits?: (channel: Channel) => boolean;
-		nameOf?: (channel: Channel) => string;
 		onpick: (channelId: string, note: string) => void | Promise<void>;
 		onclose: () => void;
 	}
-	let { title, what = '', action, except = null, first = null, note = false, overlayZIndex, preview, ready = true, focusSearch = true, fits = () => true, nameOf = (channel) => channel.name, onpick, onclose }: Props = $props();
+	let { title, what = '', action, except = null, first = null, note = false, overlayZIndex, preview, short = false, ready = true, focusSearch = true, takes = takesMessages, fits = () => true, onpick, onclose }: Props = $props();
 
 	let query = $state('');
 	let words = $state('');
 	// svelte-ignore state_referenced_locally -- picked when it opens; after that the person picks
 	let chosen = $state<string | null>(first);
 	let busy = $state(false);
+	const rooms = $derived($channels.filter((channel) => channel.id !== except && takes(channel.type, $currentUser?.highestRole) && fits(channel))
+		.map((channel) => ({ id: channel.id, type: channel.type, name: roomName(channel, $currentUser, $userLookup) })));
 	const rows = $derived.by(() => {
 		const wanted = query.trim().toLowerCase().replace(/^#/, '');
-		return $channels.filter((channel) => channel.id !== except && takesMessages(channel.type, $currentUser?.highestRole) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted))
+		return rooms.filter((channel) => channel.name.toLowerCase().includes(wanted))
 			.sort((a, b) => Number(b.id === first) - Number(a.id === first));
 	});
 	const target = $derived(rows.find((channel) => channel.id === chosen) ?? null);
@@ -64,13 +70,13 @@
 		{#if what}<p class="what">{what}</p>{/if}
 		{@render preview?.()}
 		<label class="w-field"><Icon name="search" /><input id="channel-picker-search" type="search" placeholder={$_('channel_picker.search')} aria-label={$_('channel_picker.search')} bind:value={query} /></label>
-		<div class="rows" role="radiogroup" aria-label={$_('channel_picker.channels')}>
+		<div class="rows" class:rows--few={short} role="radiogroup" aria-label={$_('channel_picker.channels')}>
 			{#each rows as channel (channel.id)}
 				{@const glyph = channelGlyph(channel.type)}
 				<label class="row" class:on={chosen === channel.id}>
 					<input class="sr-only" type="radio" name="channel" value={channel.id} bind:group={chosen} />
 					<span class="row__glyph" aria-hidden="true">{#if glyph}<Icon name={glyph} size={16} />{:else}#{/if}</span>
-					<span class="row__name">{nameOf(channel)}</span>
+					<span class="row__name">{channel.name}</span>
 					{#if chosen === channel.id}<Icon name="check" size={16} />{/if}
 				</label>
 			{:else}<p class="none">{$_('channel_picker.none')}</p>{/each}
@@ -87,6 +93,7 @@
 	form { display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; }
 	.what { margin: 0; overflow: hidden; color: var(--w-mute); font: var(--w-t-ui); text-overflow: ellipsis; white-space: nowrap; }
 	.rows { display: flex; flex-direction: column; gap: 1px; height: min(264px, 40vh); margin-inline: -8px; overflow-y: auto; }
+	.rows--few { height: min(176px, 22vh); min-height: 102px; }
 	.row { position: relative; display: flex; flex: none; align-items: center; gap: 10px; height: 34px; padding: 0 10px 0 8px; border-radius: var(--radius-md); color: var(--w-mute); font: var(--w-t-ui); cursor: pointer; }
 	.row:hover, .row.on { background: var(--w-raise); color: var(--w-text); }
 	.row:has(:focus-visible) { outline: 2px solid var(--w-accent); outline-offset: -2px; }

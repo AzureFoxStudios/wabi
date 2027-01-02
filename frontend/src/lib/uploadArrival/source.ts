@@ -41,7 +41,7 @@ async function openImage(file: File, url: string): Promise<Opened> {
 				small.close();
 				return pixels;
 			}
-			await image.decode();
+			if (!(await image.decode().then(() => true, () => false))) return null;
 			return read(image, image.naturalWidth || width, image.naturalHeight || height, width, height);
 		},
 		close() {

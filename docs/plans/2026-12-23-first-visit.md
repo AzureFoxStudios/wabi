@@ -103,7 +103,7 @@ Not changed: anywhere else in Wabi a lost stylesheet of a page still leads to th
 
 ## What guards it
 
-- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open.
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (14 and 384 on 1 January 2027), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with. And when the app brings KaTeX or yjs along at the start: until 1 January 2027 it did, 98 of its 695 kB, for formulas and shared documents most people never open. And when the sign-in page brings along what carries a call.
 - `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
 - `frontend/scripts/invitation-weak-signal-browser-smoke.mjs`, with the other browser checks: an invitation whose files come slowly, one whose stylesheets each get lost three times or are gone from the server, and one with a lost script.
 - A server test for the compressed files and their headers.
@@ -122,6 +122,16 @@ It confirmed that an open page goes on when the server is replaced, old to new a
 
 The styles of every element were compared between both versions on 19 screens at two widths: no difference.
 
+## A lost file of the start itself (2 January 2027)
+
+The files of the app are asked for again until they are here, those of the start were not. Each of the 14 was cut off once: with 10 of them Wabi did not open. Either nothing ran and the start screen stayed, or the error page came, and only in two cases did the button on that page help. It was found without a bad line: a made-up phone that loaded Wabi again and again as fast as it could lost such a file three times in some 1,300 rounds. What broke it off there is not known.
+
+- The start screen in `src/app.html` now asks for all files of the start until they are on the device. Then it loads the page again, and that one finds them there.
+- Before the app's code runs, the sign of it is the import that failed. After that SvelteKit reports the loss to `handleError` in `src/hooks.client.ts`, which keeps it from showing its error page.
+- Three times at most, because a mistake in a file looks the same as a lost one. Then the page says that a part of it got lost, and "Try again" loads it. The count is kept in the session storage; where a browser blocks that, the page does not load itself again, it only says so.
+- An invitation keeps its own words and its button. Screens that are opened later are as they were.
+- `first-visit-browser-smoke.mjs` loses one file of each kind, and lets one stay away.
+
 ## Chosen without asking
 
 - **No message field before the rooms have arrived,** and none on a server without rooms. What was typed there was lost.
@@ -134,6 +144,6 @@ The styles of every element were compared between both versions on 19 screens at
 
 - A real phone, Firefox, Safari, the packaged desktop app, a real proxy (nginx, Caddy, a tunnel).
 - Guest sign-in, a custom brand in the browser, sheets, documents and the whiteboard with real files, each page of Admin.
-- The sign-in page still carries the code for the live connection and calls, roughly 100 kB. Taking it out means changing how the first page, the layout and the sign-in form share it.
+- The sign-in page still carries the code for the live connection. Taking it out means changing how the first page, the layout and the sign-in form share it. What carries a call left it on 1 January 2027: 39 of its 423 kB, which come with the app now. On the line like one bar of signal from above, in the middle of three runs each, the form is there after 52.6 s instead of 57.8 s. Somebody who signs in at once can write after 140.9 s instead of 139 s, no more than two such runs differ anyway: nothing won and nothing lost for them.
 - When a file never arrives and never fails, the person stays on the sign-in page without a word. Not compared with the old version.
 - With all browser storage blocked, Wabi does not start. The same before.

@@ -6,7 +6,7 @@
 	 */
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
-	import type { RenderTile } from '$lib/callRenderModel';
+	import { straightWay, type RenderTile } from '$lib/callRenderModel';
 	import type { CallLayoutTemplate } from '$lib/callLayoutManager';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { isMuted } from '$lib/calling';
@@ -51,8 +51,7 @@
 	};
 	/** Why this picture is not what it should be. */
 	const troubleOf = (tile: RenderTile) => $selectedPictureTrouble.get(keyOf(tile)) ?? null;
-	/** In a group a camera can come straight from the other computer as well, and that way has the first word. */
-	const isDirect = (tile: RenderTile) => Boolean($activeGroupCall) && tile.kind === 'video' && !tile.isLocal && !!tile.stream && tile.stream !== $selectedRemoteVideo.get(keyOf(tile));
+	const straightOf = (tile: RenderTile) => ($activeGroupCall ? straightWay(tile, $selectedRemoteVideo) : null);
 	const mutedOf = (tile: RenderTile) => tile.kind !== 'screen' && Boolean(tile.isLocal ? $isMuted : tile.isMuted);
 </script>
 
@@ -68,7 +67,7 @@
 			isMuted={mutedOf(tile)}
 			isAway={awayOf(tile)}
 			trouble={troubleOf(tile)}
-			isDirect={isDirect(tile)}
+			straight={straightOf(tile)}
 			{onPin}
 			{presenterOverlayVisible}
 			{activePresenterOverlayTileId}
@@ -142,6 +141,29 @@
 	}
 	.strip > :global(*) {
 		flex: 0 0 clamp(132px, 20%, 220px);
+	}
+	/* On a tile this small the name would cover the lower half of the face, and words under the name all of it. */
+	.strip :global(.stamp) {
+		margin-bottom: 26px;
+	}
+	.strip :global(.media-tile:has(.away) .stamp) {
+		visibility: hidden;
+	}
+	/* Under a finger two keys of 44 px would cover half of such a picture, and the name. The pin stays and is
+	   drawn smaller than it can be pressed; the menu is on the long press. */
+	@media (hover: none) and (pointer: coarse) {
+		.strip :global(.corner) {
+			top: 0;
+			right: 0;
+		}
+		.strip :global(.thing-dots) {
+			display: none;
+		}
+		.strip :global(.pin) {
+			padding: 8px;
+			border-radius: calc(8px + var(--radius-inner));
+			background-clip: content-box;
+		}
 	}
 	.even {
 		display: grid;

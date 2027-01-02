@@ -28,8 +28,32 @@ export function closeRun(key: string): void {
 /** The latest end of the room, and the rows of each view of it. */
 export const runsOf = (channelId: string): string[] => [channelId, ...(open.get(channelId) ?? [])];
 
-/** Rooms somebody has open in a view that can read back. */
-export const roomsInView = (): string[] => [...open.keys()];
+/** Live rooms somebody here has gone into, and with how many views: the middle, a side panel. They have no runs, for nothing can be read back there. */
+const inside = new Map<string, number>();
+export function enterRoom(channelId: string): void {
+	inside.set(channelId, (inside.get(channelId) ?? 0) + 1);
+}
+/** True when that was the last view of it. */
+export function leaveRoom(channelId: string): boolean {
+	const left = (inside.get(channelId) ?? 0) - 1;
+	if (left > 0) inside.set(channelId, left);
+	else inside.delete(channelId);
+	return left === 0;
+}
+export const insideRoom = (channelId: string): boolean => inside.has(channelId);
+
+const shownOut = new Set<(channelId: string) => void>();
+/** Hear when the server does not let this person back into a live room after a lost connection: its views stand at the door again. */
+export function onSentAway(listener: (channelId: string) => void): () => void {
+	shownOut.add(listener);
+	return () => { shownOut.delete(listener); };
+}
+export function sendAway(channelId: string): void {
+	for (const listener of [...shownOut]) listener(channelId);
+}
+
+/** Rooms somebody has open in a view that can read back, or is inside of. After a lost connection they are asked for what came meanwhile. */
+export const roomsInView = (): string[] => [...new Set([...open.keys(), ...inside.keys()])];
 
 type Rows = Record<string, Message[]>;
 

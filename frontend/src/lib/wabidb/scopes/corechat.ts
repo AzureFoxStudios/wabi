@@ -7,7 +7,7 @@ export function createCoreChatScope(): OfflineScopeDescriptor {
 		description: 'Message history (opt-in), drafts, outbound queue, presence/profile snapshots, local search index',
 		backend: 'indexeddb',
 		blobSupport: false,
-		defaultEnabled: false,
+		defaultEnabled: true,
 		userControl: 'opt-in',
 	};
 }

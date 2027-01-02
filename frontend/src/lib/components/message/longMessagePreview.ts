@@ -1,3 +1,4 @@
+import { outsideFlows } from '../../flow/fences';
 import { quotedWords } from '../../messageQuote';
 import { outsideTables } from '../../messageTables';
 
@@ -11,7 +12,8 @@ export interface LongMessageStats {
 }
 
 export function shouldPromoteLongMessage(messageType: string, text: string): boolean {
-	if (messageType !== 'text') return false;
+	// Hardly any message is that long, and that is seen without counting its signs one by one.
+	if (messageType !== 'text' || text.length <= LONG_MESSAGE_READER_THRESHOLD) return false;
 	return Array.from(outsideTables(text).trim()).length > LONG_MESSAGE_READER_THRESHOLD;
 }
 
@@ -33,8 +35,9 @@ export function createLongMessageExcerpt(
 	return `${head.slice(0, end).trimEnd()}…`;
 }
 
+/** The lines of a flow map are not read by anybody: it shows as a picture. */
 export function getLongMessageStats(text: string): LongMessageStats {
-	const normalized = text.trim();
+	const normalized = outsideFlows(text).trim();
 	const characterCount = Array.from(normalized).length;
 	const words = normalized ? normalized.split(/\s+/).filter(Boolean) : [];
 	const wordCount = words.length;

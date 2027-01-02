@@ -9,6 +9,7 @@
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
+	import { messageDeliveries } from '$lib/messageDelivery';
 	import { requestNotificationPermission } from '$lib/notificationPermission';
 	import Login from '$lib/components/Login.svelte';
 	import AppLoading from '$lib/components/AppLoading.svelte';
@@ -144,7 +145,6 @@
 				// All at once: each of these waiting for the one before cost seconds on a slow line.
 				.then(() => Promise.all([
 					withRetries(() => withStyles(() => import('$lib/components/LayoutRouter.svelte'))),
-					withRetries(() => import('$lib/prism').then((prismModule) => prismModule.ensurePrismGrammars())),
 					withRetries(loadAllMessages)
 				]))
 				.then(([m]) => {
@@ -607,6 +607,7 @@
 			else loginNoticeKey = warning;
 		});
 
+		if ($socket) messageDeliveries.forget($socket);
 		leaveApp();
 		clearAuthSession();
 		clearStoredIdentity();

@@ -2,10 +2,11 @@
 	import { _ } from '$lib/i18n';
 	import type { Message } from '$lib/socket';
 	import { openPostInReader } from '$lib/posts/openPost';
+	import type { KeepReason } from '$lib/privacy/contentEgress';
 	import { readPost } from '$lib/posts/postParts';
 	import { quotedWords } from '$lib/messageQuote';
 	import { veiled } from '$lib/hiddenWords';
-	import { uncover } from '$lib/spoilers';
+	import { coverOfAll, uncover } from '$lib/spoilers';
 	import { createLongMessageExcerpt, getLongMessageStats } from './longMessagePreview';
 
 	export let message: Message;
@@ -13,7 +14,7 @@
 	export let room: { id: string; label: string; kind?: string } = { id: '', label: '' };
 	export let spoiler = false;
 	/** Kept content (privacy/contentEgress.ts): the Reader renders media from other hosts as links. */
-	export let keepOnDevice = false;
+	export let keepReason: KeepReason | null = null;
 
 	$: title = spoiler ? '' : quotedWords(readPost(text).title);
 	// The title is the first line. The rest is shown as plain words, so the signs for bold go. Hidden
@@ -23,8 +24,8 @@
 	$: stats = getLongMessageStats(text);
 
 	function openInReader(): void {
-		if (spoiler) uncover(message.id);
-		openPostInReader(message, text, room, { keepOnDevice });
+		if (spoiler) uncover(coverOfAll(message));
+		openPostInReader(message, text, room, { keepReason });
 	}
 </script>
 

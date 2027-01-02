@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { groups, merge, nothing, question, type ComputerChat } from './computerChats';
+import { groups, merge, inTurns, stillOurs, onTheWay, nothing, question, type ComputerChat } from './computerChats';
 
 const chat = (key: string, more: Partial<ComputerChat> = {}): ComputerChat => ({ key, title: key, project: 'Garden', machine: null, doing: 'finished', model: 'opus', by: 'claudeAgent', link: 'https://app.t3.codes/', updatedAtMillis: 1, ...more });
 const list = (more = {}) => ({ id: 'L', seen: 1, whole: true, loaded: true, chats: [chat('a'), chat('b')], gone: [], away: [], ...more });
@@ -38,9 +38,44 @@ describe('the chats of a computer', () => {
 		expect(groups(all).map((group) => [group.id, group.chats.map((row) => row.key)])).toEqual([['needs_you', ['asks']], ['working', ['works']], ['resting', ['new', 'broke', 'old']]]);
 		expect(groups(all, 'zephyr GARDEN').flatMap((group) => group.chats.map((row) => row.key))).toEqual(['works']);
 	});
+	test('words that were written here stand below the chat once, until they are in it', () => {
+		const words = (own: string, stage: 'waiting' | 'sending' | 'refused') => ({ own, text: own, stage, why: null, atMillis: 1 });
+		const data = merge(nothing(), { state: 'connected', list: list(), chat: text({ may: true, mine: [2], words: [words('a', 'waiting')] }) }, 'a');
+		expect(data.text).toMatchObject({ may: true, mine: [2] });
+		expect(onTheWay(data.text!.words, [words('a', 'sending'), words('b', 'sending')]).map((one) => [one.own, one.stage])).toEqual([['a', 'waiting'], ['b', 'sending']]);
+		expect(onTheWay([words('a', 'refused')], [], ['a'])).toEqual([]);
+		expect(onTheWay([{ own: 'a', text: '', stage: 'sent', why: null, atMillis: 1, arrived: true }], [words('a', 'sending')])).toEqual([]);
+		// A server from before this says nothing of writing.
+		expect(merge(nothing(), { state: 'connected', list: list(), chat: text() }, 'a').text).toMatchObject({ may: false, mine: [], words: [] });
+	});
 	test('only the week of a whole subscription is shown', () => {
 		const window = (id: string, windowMinutes: number, leftPercent: number | null) => ({ id, windowMinutes, leftPercent, resetsAtMillis: null });
 		const limits = [{ provider: 'claudeAgent', windows: [window('five_hour', 300, 10), window('seven_day_opus', 10080, 20), window('seven_day', 10080, 38.4)] }, { provider: 'codex', windows: [window('secondary', 10080, null)] }];
 		expect(merge(nothing(), { state: 'connected', list: list(), limits }, null).left).toEqual([{ provider: 'claudeAgent', percent: 38 }]);
 	});
+});
+
+test('words that wait for their turn do not go out in the name of whoever signs in meanwhile', async () => {
+	let account = 1;
+	let free = () => {};
+	const went: string[] = [], turns = inTurns(() => { const mine = account; return () => mine === account; });
+	turns.add('a', async () => { went.push('first'); await new Promise<void>((done) => { free = done; }); });
+	turns.add('a', async () => { went.push('second'); });
+	await Promise.resolve(); await Promise.resolve();
+	account = 2;
+	turns.clear();
+	turns.add('a', async () => { went.push('of the next one'); });
+	free();
+	await new Promise((next) => setTimeout(next));
+	expect(went).toEqual(['first', 'of the next one']);
+});
+
+test('a copy that Wabi took and does not know any more is not on its way for good', () => {
+	const words = { own: 'x', text: 'Go on', stage: 'waiting' as const, why: null, atMillis: 1000, takenMillis: 2000 };
+	expect(stillOurs([words], [{ own: 'x' }], 3000, 3000)).toEqual([]);
+	expect(stillOurs([words], [], 1500, 3000)).toEqual([words]); // Asked before Wabi had them.
+	expect(stillOurs([words], [], 3000, 3000)[0].stage).toBe('unsure'); // The server was restarted.
+	expect(stillOurs([words], [], 5_000_000, 5_000_000)).toEqual([]); // Long over.
+	const sending = { ...words, stage: 'sending' as const, takenMillis: undefined };
+	expect(stillOurs([sending], [], 5_000_000, 5_000_000)).toEqual([sending]);
 });

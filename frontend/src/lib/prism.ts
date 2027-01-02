@@ -1,4 +1,6 @@
 import Prism from 'prismjs';
+import { readable } from 'svelte/store';
+import { askUntilThere, scriptLater } from './loadLater';
 
 // prismjs grammar components are classic scripts that mutate the GLOBAL Prism
 // object. In the Rollup production build their top-level code can be inlined
@@ -14,20 +16,33 @@ if (!globalScope.Prism) {
 	globalScope.Prism = Prism;
 }
 
-let grammarsPromise: Promise<void> | null = null;
-
 // Every grammar the app uses, as one download (prismGrammars.ts lists them in the order they
 // build on each other). One import per grammar, each waiting for the one before, cost 21 round
-// trips in a row before the app could open. The import stays dynamic: it must not run before the pin.
-export function ensurePrismGrammars(): Promise<void> {
-	grammarsPromise ??= import('./prismGrammars').then(
-		() => undefined,
-		(error) => {
-			grammarsPromise = null; // a dropped download may be asked for again
-			throw error;
-		}
-	);
-	return grammarsPromise;
+// trips in a row. The import stays dynamic: it must not run before the pin.
+const getGrammars = scriptLater(() => import('./prismGrammars'), import.meta.url, () => true);
+
+/**
+ * True once the grammars have arrived. Who shows code in one color until then shows it again. They come with the first
+ * code somebody sees, not with the app: while anybody follows this, they are asked for until they are there.
+ */
+export const grammarsHere = readable(false, (set) => {
+	let wanted = true;
+	// A look in passing (`get`) asks for nothing.
+	void Promise.resolve().then(() => askUntilThere(getGrammars, () => wanted)).then((came) => { if (came) set(true); });
+	return () => { wanted = false; };
+});
+
+/** Once, as soon as they are there. Never wait for them with anything else: code can be read without. What it gives back ends the waiting. */
+export function whenGrammarsHere(then: () => void): () => void {
+	let done = false, stop: (() => void) | undefined;
+	stop = grammarsHere.subscribe((here) => {
+		if (!here || done) return;
+		done = true;
+		stop?.();
+		then();
+	});
+	if (done) stop();
+	return stop;
 }
 
 export default Prism;

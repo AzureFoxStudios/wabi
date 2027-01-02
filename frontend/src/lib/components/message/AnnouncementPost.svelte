@@ -12,6 +12,8 @@
 	import { isCovered } from '$lib/spoilers';
 	import { pressCover } from './spoilerClick';
 	import { currentUser } from '$lib/presenceIdentity';
+	import { flowMaps } from '$lib/flow/show';
+	import { outsideFlows } from '$lib/flow/fences';
 	import { openPostInReader, type PostPicture } from '$lib/posts/openPost';
 	import { countEntries, groupEntries, placePictures, readPost, type PostBlock, type PostEntry } from '$lib/posts/postParts';
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
@@ -35,7 +37,7 @@
 
 	const post = $derived(readPost(text));
 	const placed = $derived(placePictures(post, pictures));
-	const lengthOf = (block: PostBlock) => (block.kind === 'text' ? block.text.length : block.entries.reduce((sum, entry) => sum + entry.text.length, 0));
+	const lengthOf = (block: PostBlock) => (block.kind === 'text' ? outsideFlows(block.text).length : block.entries.reduce((sum, entry) => sum + entry.text.length, 0));
 	const tooLong = $derived(post.lead.reduce((sum, block) => sum + lengthOf(block), 0) > LONG_MESSAGE_READER_THRESHOLD);
 	const words = $derived(post.lead.flatMap((block) => (block.kind === 'text' ? [tooLong ? createLongMessageExcerpt(block.text) : block.text] : [])).slice(0, tooLong ? 1 : undefined));
 	const opening = $derived(post.lead.flatMap((block) => (block.kind === 'entries' ? block.entries : [])));
@@ -87,7 +89,7 @@
 <article class="post" onclick={onWordsClick} onkeydown={pressCover}>
 	{#if placed.cover}{@render key(placed.cover, 'cover', placed.cover.alt)}{/if}
 	{#if post.title}<h3>{quotedWords(post.title)}</h3>{/if}
-	{#each words as part, index (index)}<div class="markdown-content" class:under={index === 0 && post.title}>{@html html(part, `w${index}`)}</div>{/each}
+	{#each words as part, index (index)}{@const drawn = html(part, `w${index}`)}<div class="markdown-content" class:under={index === 0 && post.title} use:flowMaps={{ html: drawn }}>{@html drawn}</div>{/each}
 	{#if tiles.length}
 		<ul class="tiles">
 			{#each tiles as entry, index (entry)}

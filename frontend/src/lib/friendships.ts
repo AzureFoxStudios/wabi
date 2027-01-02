@@ -12,6 +12,7 @@ import {
 	type FriendsSnapshot
 } from './api/friends';
 import { getApiBase } from './api/utils';
+import { isGuestAccount } from './guestAccount';
 
 export interface FriendshipState extends FriendsSnapshot {
 	loading: boolean;
@@ -58,7 +59,8 @@ function alignScope(): string {
 export async function refreshFriendships(): Promise<void> {
 	const scope = alignScope();
 	const sequence = ++loadSequence;
-	if (!getAuthToken(getApiBase())) {
+	// The server keeps no friends for a guest and refuses the question.
+	if (!getAuthToken(getApiBase()) || isGuestAccount(get(currentUser))) {
 		stateStore.set(EMPTY_STATE);
 		return;
 	}
@@ -96,7 +98,8 @@ export function startFriendshipSync(): () => void {
 		let observedScope = '';
 		const onUpdate = () => { void refreshFriendships(); };
 		const onScopeChange = () => {
-			const scope = scopeKey();
+			// Who is signed in can turn up after the first question, and be a guest.
+			const scope = `${scopeKey()}|${isGuestAccount(get(currentUser))}`;
 			if (scope === observedScope) return;
 			observedScope = scope;
 			void refreshFriendships();

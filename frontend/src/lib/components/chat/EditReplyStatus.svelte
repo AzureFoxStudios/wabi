@@ -7,12 +7,17 @@
 	import type { Message } from '$lib/socket';
 
 	export let editingMessage: Message | null = null;
+	/** Only an id when it is not loaded here. */
 	export let replyingTo: Message | null = null;
 	/** The channel hides every message. */
 	export let roomCovered = false;
 	export let onCancelEdit: () => void;
 	export let onCancelReply: () => void;
-	$: words = !replyingTo ? '' : quoteState(replyingTo, $isCovered, roomCovered) === 'covered' ? $_('gallery.spoiler') : $inFewWords(replyingTo, '').words;
+	/** What stands in the field goes out under a cover. Files have a switch for that in their card. */
+	export let covered = false;
+	export let onUncover: () => void = () => {};
+	$: loaded = replyingTo?.type !== undefined;
+	$: words = !replyingTo || !loaded ? '' : quoteState(replyingTo, $isCovered, roomCovered) === 'covered' ? $_('gallery.spoiler') : $inFewWords(replyingTo, '').words;
 </script>
 
 {#if editingMessage}
@@ -26,9 +31,18 @@
 {:else if replyingTo}
 	<div class="reply-bar">
 		<div class="reply-info">
-			<span class="reply-label">{$_('chat.compose.replying_to', { values: { user: replyingTo.user } })}</span>
-			<span class="reply-preview">{words.substring(0, 50)}{words.length > 50 ? '…' : ''}</span>
+			<span class="reply-label">{loaded ? $_('chat.compose.replying_to', { values: { user: replyingTo.user || $_('messages.unknown_user') } }) : $_('chat.compose.replying_to_earlier')}</span>
+			{#if loaded}<span class="reply-preview">{words.substring(0, 50)}{words.length > 50 ? '…' : ''}</span>{/if}
 		</div>
 		<button type="button" class="cancel-reply" aria-label={$_('common.cancel')} title={$_('common.cancel')} on:click={onCancelReply}><Icon name="x" size={14} /></button>
+	</div>
+{/if}
+{#if covered && !editingMessage}
+	<div class="cover-bar">
+		<div class="cover-info">
+			<span class="cover-label">{$_('gallery.spoiler')}</span>
+			<span class="cover-hint">{$_('chat.compose.cover_hint')}</span>
+		</div>
+		<button type="button" class="cancel-cover" aria-label={$_('gallery.unmark_spoiler')} title={$_('gallery.unmark_spoiler')} on:click={onUncover}><Icon name="x" size={14} /></button>
 	</div>
 {/if}

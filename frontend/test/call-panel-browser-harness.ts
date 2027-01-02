@@ -147,6 +147,9 @@ async function run() {
     groupMembership.apply({ id: 'group-panel', name: 'Group', type: 'group', createdAt: 0,
       ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '3' }, realm);
     await startGroupCall(socket as any, 'group-panel', 'New explicit group call'); await tick();
+    const showsRoomB = () => [...panelRoot.querySelectorAll('.cstage video')].some(node => (node as HTMLVideoElement).srcObject === screenB);
+    check(get(channelCallPanelOpen) && !!panelRoot.querySelector('.call-shell') && !showsRoomB(), 'the open view turns to the call that was started');
+    toggleChannelCallPanelFor('voice-b'); await until(showsRoomB, 'room B in the view again');
     toggleChannelCallPanelFor('voice-b'); await tick();
     check(!get(channelCallPanelOpen) && !panelRoot.querySelector('.call-shell') && callSessionManager.list().length === 3, 'second click actually closes view without leaving calls');
     toggleChannelCallPanelFor('voice-b'); await tick();

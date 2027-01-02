@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { stampInitial } from './userPopoutModel';
 	type CallerInfo = {
 		username: string;
 		isVideoCall: boolean;
@@ -18,7 +19,7 @@
 <div class="call-modal-overlay" role="dialog" aria-modal="true" tabindex="-1">
 	<div class="incoming-call-modal">
 		<div class="caller-info">
-			<div class="caller-avatar">{caller.username.charAt(0).toUpperCase()}</div>
+			<div class="caller-avatar">{stampInitial(caller.username)}</div>
 			<h2>{caller.username}</h2>
 			<p class="call-type">{caller.isVideoCall ? $_('chat.dm.video') : $_('sidebar.voice')} {caller.channelId ? $_('incoming_call.group_call') : $_('chat.dm.call')}</p>
 			{#if caller.channelName}

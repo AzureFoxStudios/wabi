@@ -192,13 +192,17 @@ describe('a spoiler room covers every message', () => {
 	});
 
 	test('once opened it is open, and somebody who shows everything sees it at once', async () => {
-		const { uncover } = await import('$lib/spoilers');
+		const { coverOfAll, uncover } = await import('$lib/spoilers');
 		const message = { id: 'opened', text: 'see https://news.example/who' };
-		expect(row(message, SPOILER_ROOM)).toContain('data-covers="opened"');
-		uncover('opened');
+		expect(row(message, SPOILER_ROOM)).toContain(`data-covers="${coverOfAll(message)}"`);
+		uncover(coverOfAll(message));
 		const html = row(message, SPOILER_ROOM);
 		expect(html).toContain('data-link-preview');
 		expect(html).not.toContain('data-spoiler');
+		// Its writer changes it: what stands there now was not opened by anybody.
+		const edited = row({ ...message, text: 'it was https://news.example/butler' }, SPOILER_ROOM);
+		expect(edited).toContain('data-spoiler="true"');
+		expect(edited).not.toContain('data-link-preview');
 	});
 });
 

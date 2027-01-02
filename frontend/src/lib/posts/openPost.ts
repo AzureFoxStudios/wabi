@@ -3,6 +3,7 @@ import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import type { FileAttachment, Message } from '$lib/socket';
 import { openReaderPost } from '$lib/readerWorkspace';
+import type { KeepReason } from '$lib/privacy/contentEgress';
 import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
 import { plainUploadUrl, smallUrl } from '$lib/fileLinks/uploadLinks';
 import { isEncryptedAttachment, isImage } from '$lib/components/message/messageItemUtils';
@@ -43,7 +44,7 @@ export function postWords(message: Message, text: string): string {
 	return text;
 }
 
-export function openPostInReader(message: Message, text: string, room: { id: string; label: string; kind?: string }, options: { keepOnDevice?: boolean; pictures?: readonly PostPicture[] } = {}): void {
+export function openPostInReader(message: Message, text: string, room: { id: string; label: string; kind?: string }, options: { keepReason?: KeepReason | null; pictures?: readonly PostPicture[] } = {}): void {
 	const say = get(_);
 	const madeUp = (place: string) => place
 		? say('lmp.reader_title_ctx', { values: { user: message.user, context: place } })
@@ -57,9 +58,10 @@ export function openPostInReader(message: Message, text: string, room: { id: str
 		keyTitle: madeUp(room.label),
 		content: text,
 		messageId: String(message.id),
-		remoteMedia: !options.keepOnDevice,
+		remoteMedia: !options.keepReason,
 		post: {
 			author: message.user, at: Number(new Date(message.timestamp)), roomId: room.id, room: place, messageId: String(message.id),
+			...(options.keepReason ? { kept: options.keepReason } : {}),
 			pictures: [...(options.pictures ?? [])]
 		}
 	});

@@ -23,7 +23,7 @@ describe('a few words of a message, outside the stream', () => {
 	});
 
 	test('a message is asked about before its words are shown', () => {
-		const marked = (_id: string, own: boolean, room = false) => own || room;
+		const marked = (_message: unknown, own: boolean, room = false) => own || room;
 		expect(quoteState({ id: 'm', text: 'hi' }, marked)).toBe('open');
 		expect(quoteState({ id: 'm', text: 'hi', isSpoiler: true }, marked)).toBe('covered');
 		expect(quoteState({ id: 'm', text: 'hi' }, marked, true)).toBe('covered');

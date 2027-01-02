@@ -16,9 +16,9 @@ export async function pictureRooms(chromium, name) {
 	if (folder) await mkdir(folder, { recursive: true });
 	let shots = 0;
 
-	async function call(path, method = 'GET', body, person) {
+	async function call(path, method = 'GET', body, person, more = {}) {
 		const response = await fetch(`${origin}/api${path}`, {
-			method, headers: { 'Content-Type': 'application/json', ...(person ? { Authorization: `Bearer ${person.accessToken}` } : {}) },
+			method, headers: { 'Content-Type': 'application/json', ...(person ? { Authorization: `Bearer ${person.accessToken}` } : {}), ...more },
 			body: body ? JSON.stringify(body) : undefined
 		});
 		const text = await response.text();

@@ -1,10 +1,8 @@
 import { shownUrl } from './fileLinks/uploadLinkStore';
 import { marked, Marked, Renderer, Tokenizer, type TokenizerAndRendererExtension, type Tokens } from 'marked';
-// Prism grammar components are loaded by $lib/prism (see that module for why
-// they must not be statically imported here).
-import Prism from '$lib/prism';
 import DOMPurify from 'dompurify';
 import { neutralizeRemoteMediaHtml } from '$lib/privacy/remoteMedia';
+import { colorCode, colorsLater, hasColors } from './codeColors';
 import { placeFormulas } from './formulas';
 // Phase 4 boot optimization: this stylesheet ships with THIS module (off the
 // login boot path) instead of +layout.svelte's eager graph.
@@ -14,6 +12,7 @@ import { builtInEmojiUrl } from './builtInEmoji';
 import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
+import { flowBlock } from './flow/fences';
 import { readTable } from './messageTables';
 import { BLOCK, holdsPlace, holdUnderCovers, mapPieces, placeOf, placeOfBlock, putBack, putPieces, STAND_IN, tagsInPiece, takeChips, takeCode, takeMath, type Chip } from './hiddenWords';
 
@@ -32,7 +31,7 @@ let emojiCacheVersion = 0;
 let emoteCacheVersion = 0;
 let emojiByName = new Map<string, { name: string; url: string }>();
 
-function clearMarkdownRenderCache(): void {
+export function clearMarkdownRenderCache(): void {
 	markdownRenderCache.clear();
 }
 
@@ -107,6 +106,9 @@ const renderer = {
     let lang = token.lang;
     // The block that holds the place of a hidden one is not there itself.
     if (!code && holdsPlace(lang ?? '')) return escapeHtml(lang);
+    // A flow map: lib/flow/show.ts draws it over these lines.
+    const map = flowBlock(lang, code);
+    if (map) return map;
 
     // Map common aliases to full language names
     if (lang && languageAliases[lang.toLowerCase()]) {
@@ -114,15 +116,7 @@ const renderer = {
     }
 
     // Code with no end reaches over hidden words. Colored, their place would fall apart.
-    if (lang && Prism.languages[lang] && !holdsPlace(code)) {
-      try {
-        const highlighted = Prism.highlight(code, Prism.languages[lang], lang);
-        return `<pre class="language-${lang}"><code class="language-${lang}">${highlighted}</code></pre>`;
-      } catch (e) {
-        console.error('Prism highlighting failed for', lang, ':', e);
-        return `<pre class="language-${lang}"><code class="language-${lang}">${escapeHtml(code)}</code></pre>`;
-      }
-    }
+    if (lang && hasColors(lang) && !holdsPlace(code)) return `<pre class="language-${lang}"><code class="language-${lang}">${colorCode(code, lang)}</code></pre>`;
     return `<pre><code>${escapeHtml(code)}</code></pre>`;
   },
   link(this: any, token: any) {
@@ -554,8 +548,8 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	const clean = holdUnderCovers(pieces.length === 0 ? around : putPieces(around, (piece, inLink) =>
 		(pieces[piece] === undefined ? undefined : draw(pieces[piece], blocks.has(piece) ? undefined : tagsInPiece(inLink)))));
 
-	// The formulas go in AFTER sanitize; they draw themselves (formulas.ts)
-	const withMath = placeFormulas(clean, math.map(({ token, tex, displayMode }) => ({ token, tex: asTyped(tex), displayMode, source: asTyped(token) })), STAND_IN);
+	// The formulas go in AFTER sanitize; they draw themselves (formulas.ts), as code colors itself (codeColors.ts)
+	const withMath = placeFormulas(colorsLater(clean), math.map(({ token, tex, displayMode }) => ({ token, tex: asTyped(tex), displayMode, source: asTyped(token) })), STAND_IN);
 
 	// Content kept on the device: on the parsed, sanitized DOM, anything that would fetch from
 	// another host becomes a link (a regex before sanitizing can be bypassed by the parser).

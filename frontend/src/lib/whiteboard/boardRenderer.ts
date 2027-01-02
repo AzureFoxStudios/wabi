@@ -13,9 +13,9 @@ import { renderMathToCanvas } from './mathRender';
 import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
 import { paintedArea, renderRasterLayer } from './rasterLayers';
 import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont, measureCodeCard, measureText } from './textMetrics';
-import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor, type HighlightedLine } from './codeHighlight';
-import { drawFlowElement, flowDrawKey, restingFigures } from './flowDraw';
-import { placeFlowLinks } from './flowMap';
+import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, normalizeCodeLanguage, tokenColor, type HighlightedLine } from './codeHighlight';
+import { drawFlowElement, flowDrawKey, flowLook, type FlowLook } from './flowDraw';
+import { FLOW_NODE_HEIGHT, placeFlowLinks } from './flowMap';
 import { ensureBoardFont, getActiveFontScope, getFontEpoch, resolveFontFamily } from './fontAssets';
 
 // ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ export function renderElements(
 	elements: BoardElement[],
 	viewport: WhiteboardViewport,
 	layers: WhiteboardLayer[] = [],
-	figures: ReadonlyMap<string, string> = restingFigures(elements)
+	flow: FlowLook = flowLook(elements)
 ): void {
 	elements = placeFlowLinks(elements);
 	ctx.save();
@@ -133,7 +133,7 @@ export function renderElements(
 		const layer = visibleLayers.get(el.layerId || '') || null;
 		if (layer && layer.visible === false) continue;
 		ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity * (layer ? layerOpacity.get(layer.id) ?? 1 : 1)));
-		drawElement(ctx, el, figures);
+		drawElement(ctx, el, flow);
 	}
 	ctx.globalAlpha = 1;
 	ctx.restore();
@@ -192,7 +192,7 @@ function covers({ canvas, scale, left, top }: LayerDrawing, part: Box): boolean 
 }
 
 /** This part of a layer, drawn at this scale. */
-function drawLayer(layerId: string, els: BoardElement[], part: Box, scale: number, contentKey: string, figures: ReadonlyMap<string, string>): LayerDrawing {
+function drawLayer(layerId: string, els: BoardElement[], part: Box, scale: number, contentKey: string, flow: FlowLook): LayerDrawing {
 	const canvas = layerCanvasCache.get(layerId)?.canvas ?? document.createElement('canvas');
 	const left = Math.floor(part.minX * scale), top = Math.floor(part.minY * scale);
 	const width = Math.max(1, Math.ceil(part.maxX * scale) - left), height = Math.max(1, Math.ceil(part.maxY * scale) - top);
@@ -203,7 +203,7 @@ function drawLayer(layerId: string, els: BoardElement[], part: Box, scale: numbe
 	ctx.save();
 	ctx.translate(-left, -top);
 	ctx.scale(scale, scale);
-	drawSortedElements(ctx, els.filter((el) => !isEmpty(shared(grown(drawnBox(el), LAYER_MARGIN), part))), figures);
+	drawSortedElements(ctx, els.filter((el) => !isEmpty(shared(grown(drawnBox(el), LAYER_MARGIN), part))), flow);
 	ctx.restore();
 	const drawing = { canvas, ctx, scale, left, top, contentKey, lastUsed: ++layerCacheClock };
 	layerCanvasCache.set(layerId, drawing);
@@ -227,12 +227,12 @@ function enforceLayerCacheCap(): void {
  * the element renderers. Each element's own opacity is applied via globalAlpha.
  * Shared by the orphan path and the drawings of the layers, so both look the same.
  */
-function drawSortedElements(ctx: CanvasRenderingContext2D, els: BoardElement[], figures: ReadonlyMap<string, string>): void {
+function drawSortedElements(ctx: CanvasRenderingContext2D, els: BoardElement[], flow: FlowLook): void {
 	const sorted = [...els].sort((a, b) => a.zIndex - b.zIndex);
 	for (const el of sorted) {
 		ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity ?? 1));
 		if (el.locked) drawTurned(ctx, el, () => strikeThrough(ctx, el));
-		drawElement(ctx, el, figures);
+		drawElement(ctx, el, flow);
 	}
 	ctx.globalAlpha = 1;
 }
@@ -247,13 +247,13 @@ function drawElementsToCtx(
 	els: BoardElement[],
 	viewport: WhiteboardViewport,
 	dpr: number,
-	figures: ReadonlyMap<string, string>
+	flow: FlowLook
 ): void {
 	ctx.save();
 	ctx.scale(dpr, dpr);
 	ctx.scale(viewport.zoom, viewport.zoom);
 	ctx.translate(-viewport.x, -viewport.y);
-	drawSortedElements(ctx, els, figures);
+	drawSortedElements(ctx, els, flow);
 	ctx.restore();
 }
 
@@ -288,6 +288,8 @@ function uprightBox(el: BoardElement): Box {
 function drawnBox(el: BoardElement): Box {
 	const { minX, minY, maxX, maxY } = uprightBox(el), size = el.strokeWidth || 0;
 	const hardness = typeof el.hardness === 'number' ? Math.max(0, Math.min(1, el.hardness)) : 1;
+	// The name of a flow part stands outside its box, and so may a small line under it.
+	if (el.type === 'flow-node') return grown({ minX, minY, maxX, maxY }, 44 * Math.max(1, (maxY - minY) / FLOW_NODE_HEIGHT));
 	// The head of an arrow is twice as wide as its line, and five wide at least.
 	const pad = el.type === 'arrow' ? Math.max(5, size * 2) : size / 2 + (el.type === 'stroke' && hardness < 0.999 ? (1 - hardness) * size * 2 : 0);
 	return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
@@ -333,13 +335,12 @@ export function renderLayersWithBlend(
 	canvasW: number,
 	canvasH: number,
 	dpr: number,
-	/** The numbers of a running flow map. Without them its parts show how they start. */
-	flowFigures?: ReadonlyMap<string, string>,
+	/** A running flow map, and the paper it is on. Without it its parts show how they start, on white. */
+	flow: FlowLook = flowLook(elements),
 	moving = false
 ): boolean {
 	drawnBefore = drawnAt;
 	drawnAt = layerCacheClock;
-	const figures = flowFigures ?? restingFigures(elements);
 	// Before the layers are split up: the two parts of a link can be on different ones.
 	elements = placeFlowLinks(elements);
 	const layerIds = new Set(layers.map((layer) => layer.id));
@@ -363,7 +364,7 @@ export function renderLayersWithBlend(
 	// (source-over), mirroring renderElements' layer-order 0 default. Drawn onto
 	// the already-dpr-scaled main context, so dpr = 1 here.
 	if (orphaned.length > 0) {
-		drawElementsToCtx(ctx, orphaned, viewport, 1, figures);
+		drawElementsToCtx(ctx, orphaned, viewport, 1, flow);
 	}
 
 	const { x, y, zoom } = viewport, scale = dpr * zoom;
@@ -399,13 +400,13 @@ export function renderLayersWithBlend(
 		// do not change when their font finishes loading, but their raster must. So does the
 		// picture epoch for an image or a formula that arrives late.
 		const contentKey = `${getFontEpoch()}:${getPictureEpoch()}|${els
-			.map((el) => `${el.id}:${el.updatedAt}:${el.zIndex}:${el.opacity}:${el.locked}${flowDrawKey(el, figures)}`)
+			.map((el) => `${el.id}:${el.updatedAt}:${el.zIndex}:${el.opacity}:${el.locked}${flowDrawKey(el, flow)}`)
 			.join('|')}`;
 
 		let drawing = layerCanvasCache.get(layer.id);
 		if (!drawing || drawing.contentKey !== contentKey || !(drawing.scale === scale || moving) || !covers(drawing, part)) {
 			const wide = grown(screen, BEYOND * (screen.maxX - screen.minX), BEYOND * (screen.maxY - screen.minY));
-			drawing = drawLayer(layer.id, els, shared(wide, box), scale, contentKey, figures);
+			drawing = drawLayer(layer.id, els, shared(wide, box), scale, contentKey, flow);
 		}
 		drawing.lastUsed = ++layerCacheClock;
 
@@ -458,7 +459,7 @@ function drawTurned(ctx: CanvasRenderingContext2D, el: BoardElement, draw: () =>
 	ctx.restore();
 }
 
-function drawElement(ctx: CanvasRenderingContext2D, el: BoardElement, figures: ReadonlyMap<string, string>): void {
+function drawElement(ctx: CanvasRenderingContext2D, el: BoardElement, flow: FlowLook): void {
 	drawTurned(ctx, el, () => {
 		switch (el.type) {
 			case 'stroke': renderStroke(ctx, el); break;
@@ -471,7 +472,7 @@ function drawElement(ctx: CanvasRenderingContext2D, el: BoardElement, figures: R
 			case 'image': renderImage(ctx, el); break;
 			case 'math': renderMath(ctx, el); break;
 			case 'flow-node':
-			case 'flow-link': drawFlowElement(ctx, el, figures); break;
+			case 'flow-link': drawFlowElement(ctx, el, flow); break;
 		}
 	});
 }
@@ -720,7 +721,8 @@ const CODE_LAYOUT_CACHE_MAX = 60;
 
 function layoutCode(el: BoardElement, fontSize: number): CodeLayout {
 	const ce = el as any;
-	const key = `${el.id}:${ce.updatedAt}:${Math.round(fontSize)}:${ce.code.length}`;
+	// With its language, which has no name until the grammar is there: then it is laid out again, in color.
+	const key = `${el.id}:${ce.updatedAt}:${Math.round(fontSize)}:${ce.code.length}:${normalizeCodeLanguage(String(ce.language || ''))}`;
 	const hit = codeLayoutCache.get(key);
 	if (hit) {
 		codeLayoutCache.delete(key);
@@ -897,7 +899,7 @@ export function renderDrawPreview(
 	ctx.scale(viewport.zoom, viewport.zoom);
 	ctx.translate(-viewport.x, -viewport.y);
 	ctx.globalAlpha = previewEl.opacity;
-	drawElement(ctx, previewEl, restingFigures([previewEl]));
+	drawElement(ctx, previewEl, flowLook([previewEl]));
 
 	ctx.restore();
 }

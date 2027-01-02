@@ -2,8 +2,9 @@ import { get, writable } from 'svelte/store';
 import { boardStore } from './boardStore';
 import { pickElement } from './coords';
 import type { ArrowElement, BoardElement, FlowNodeElement, FlowRole } from './elementTypes';
-import { canGive, flowHandleOf, flowHandleReach } from './flowDraw';
-import { canLink, isFlowLink, isFlowNode } from './flowMap';
+import { canGive, flowHandleOf, onFlowHandle } from './flowDraw';
+import { canLink, flowSpots, isFlowLink, isFlowNode } from './flowMap';
+import { edge, gapAt } from '$lib/flow/signs';
 import { newFlowLink, newFlowNode } from './flowParts';
 import { resolveFlowLayerId } from './layers';
 import type { ToolHandler, ToolInteraction, ToolPointerEvent } from './tools';
@@ -67,11 +68,12 @@ export function createFlowTool(move: (e: ToolPointerEvent) => ToolInteraction): 
 		onPointerDown(e) {
 			const state = get(boardStore);
 			const { zoom } = state.viewport;
+			const spots = flowSpots(state.elements);
+			const away = (el: FlowNodeElement) => Math.hypot(e.boardX - flowHandleOf(spots.get(el.id)!).x, e.boardY - flowHandleOf(spots.get(el.id)!).y);
 			const near = flowHandleParts(state.elements)
-				.map((el) => ({ el, away: Math.hypot(e.boardX - flowHandleOf(el).x, e.boardY - flowHandleOf(el).y) }))
-				.filter(({ el, away }) => away <= flowHandleReach(el, zoom))
-				.sort((a, b) => a.away - b.away)[0];
-			if (near) return pullLink(near.el, e);
+				.filter((el) => onFlowHandle(spots.get(el.id)!, e.boardX, e.boardY, zoom))
+				.sort((a, b) => away(a) - away(b))[0];
+			if (near) return pullLink(near, e);
 
 			const hit = pickElement(state.elements.filter((el) => isFlowNode(el) || isFlowLink(el)), e.boardX, e.boardY, 6 / zoom, state.layers);
 			if (hit) {
@@ -98,12 +100,19 @@ function pullLink(from: FlowNodeElement, start: ToolPointerEvent): ToolInteracti
 		const under = pickElement(state.elements.filter((el) => isFlowNode(el) && canLink(from, el)), e.boardX, e.boardY, 10 / state.viewport.zoom, state.layers);
 		return isFlowNode(under) ? under : null;
 	};
-	const origin = flowHandleOf(from);
+	const spots = flowSpots(get(boardStore).elements);
+	const origin = flowHandleOf(spots.get(from.id)!);
 	let end = { x: start.boardX, y: start.boardY };
 	return {
 		onPointerMove(e) {
 			const to = target(e);
-			end = to ? { x: to.x, y: to.y + to.height / 2 } : { x: e.boardX, y: e.boardY };
+			const spot = to && flowSpots(get(boardStore).elements).get(to.id);
+			if (spot) {
+				// Up to the sign, as the link will be.
+				const [dx, dy] = [origin.x - spot.x, origin.y - spot.y];
+				const far = (edge(spot.form, spot.w, spot.h, dx, dy, spot.turn) + gapAt(spot.form)) / (Math.hypot(dx, dy) || 1);
+				end = { x: spot.x + dx * far, y: spot.y + dy * far };
+			} else end = { x: e.boardX, y: e.boardY };
 		},
 		onPointerUp(e) {
 			const to = target(e);

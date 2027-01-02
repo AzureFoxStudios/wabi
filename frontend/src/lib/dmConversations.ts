@@ -1,5 +1,6 @@
-import type { Channel, User } from './socket-types';
+import type { Channel, Message, User } from './socket-types';
 import { getDmDirectoryKey } from './dmUserDirectory';
+import { latestNews } from './historyWindow';
 
 const FALLBACK_DM_COLOR = '#98D8C8';
 
@@ -142,4 +143,35 @@ export function buildDmPlaceholderChannel(channelId: string, targetUser: User, c
 		memberUsers: currentUser ? [currentUser, targetUser] : [targetUser],
 		minRole: 'member'
 	} as Channel;
+}
+
+/** Message ids are `msg_<commit number>`: later messages have the higher number, also within a millisecond. */
+function messageNumber(message: Message | undefined): number {
+	const hex = /^msg_([0-9a-f]+)/.exec(message?.id ?? '');
+	return hex ? parseInt(hex[1], 16) : -1;
+}
+
+/** The one order of both lists of conversations: pinned first, then the newest message, then by name. */
+export function sortConversations(
+	list: readonly Channel[],
+	pinned: ReadonlySet<string>,
+	messages: Record<string, Message[]>,
+	self: User | null | undefined,
+	onlineUsers: User[],
+	serverMembers: User[]
+): Channel[] {
+	return list
+		.map((channel) => ({
+			channel,
+			pinned: pinned.has(channel.id),
+			last: latestNews(messages[channel.id]),
+			name: (channel.type === 'group' ? channel.name : resolveDmOtherUser(channel, self, onlineUsers, serverMembers)?.username) || ''
+		}))
+		.sort((a, b) =>
+			Number(b.pinned) - Number(a.pinned)
+			|| (b.last?.timestamp ?? 0) - (a.last?.timestamp ?? 0)
+			|| messageNumber(b.last) - messageNumber(a.last)
+			|| a.name.localeCompare(b.name)
+		)
+		.map(({ channel }) => channel);
 }

@@ -1,15 +1,15 @@
 import { tick } from 'svelte';
-import { CLOSED, copiedText } from '$lib/copiedText';
+import { CLOSED, copiedText, COVER_TURNED } from '$lib/copiedText';
 import { loadHeld } from '$lib/hiddenWords';
 
 export { CLOSED };
 
 /** What takes its own press in words that are open. */
-const PRESSED = 'a, button, [data-ref-kind], .mention-token';
+const PRESSED = 'a, button, .flow-place, [data-ref-kind], .mention-token';
 
 /**
  * Whether the list leaves a click on a spoiler to what was clicked. Words toggle between hidden and
- * shown, but a link, a mention or a button in them takes its own press. An opened picture or video
+ * shown, but a link, a mention, a button or a flow map in them takes its own press. An opened picture or video
  * does not hide again: the next click enlarges or plays it.
  */
 export function spoilerKeepsClick(spoiler: Element, revealAll: boolean, target?: Element): boolean {
@@ -37,8 +37,9 @@ export function namedUnderCover(page: ParentNode): string[] {
 	return names.closed.filter((name) => !names.open.includes(name));
 }
 
-/** What stands readable in a part of a page, for a list of headings, a bookmark or the name of a link. A formula (formulas.ts) is in it as it was written, drawn or not. */
+/** What stands readable in a part of a page, for a list of headings, a bookmark or the name of a link: ••• for what nobody opened there. A formula (formulas.ts) is in it as it was written, drawn or not. */
 export function readableText(part: Element): string {
+	if (part.closest(CLOSED)) return '•••';
 	const formulas = part.querySelectorAll<Element & { tex?: string | null }>('wabi-math');
 	if (!formulas.length && !part.querySelector(CLOSED)) return part.textContent ?? '';
 	const copy = part.cloneNode(true) as Element;
@@ -84,6 +85,7 @@ export function opensHidden(page: HTMLElement, { label, changed }: { label: stri
 		event.preventDefault();
 		event.stopPropagation();
 		changed?.();
+		page.dispatchEvent(new Event(COVER_TURNED));
 	};
 	const key = (event: KeyboardEvent) => {
 		if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).matches('.spoiler')) press(event);

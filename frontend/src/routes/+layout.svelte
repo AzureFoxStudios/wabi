@@ -56,7 +56,7 @@
 	import type { Component } from 'svelte';
 	import { get, writable, type Writable } from 'svelte/store';
 	import { closePalette, palette, togglePalette } from '$lib/jumpPalette';
-	import { bufferedPaletteKey, paletteKeyAction, type PendingPaletteKey } from '$lib/jumpIndex';
+	import { bufferedPaletteKey, paletteKeyAction, type PendingPaletteKey } from '$lib/jumpKeys';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 
 	initI18n();
@@ -400,20 +400,6 @@ function isLocalPreviewHost(): boolean {
 		}
 	});
 </script>
-
-<svelte:head>
-	<meta name="description" content="{$_('layout.meta_desc')}" />
-	<meta property="og:site_name" content="Wabi" />
-	<meta property="og:type" content="website" />
-	<meta property="og:title" content="{$_('layout.meta_title')}" />
-	<meta property="og:description" content="{$_('layout.meta_desc')}" />
-	<meta property="og:image" content="/screenshot-wide.png" />
-	<meta property="og:image:alt" content="{$_('layout.meta_img_alt')}" />
-	<meta name="twitter:card" content="summary_large_image" />
-	<meta name="twitter:title" content="{$_('layout.meta_title')}" />
-	<meta name="twitter:description" content="{$_('layout.meta_desc')}" />
-	<meta name="twitter:image" content="/screenshot-wide.png" />
-</svelte:head>
 
 <svelte:window on:keydown={handlePaletteShortcut} on:keydown|capture={bufferPaletteKey} />
 

@@ -15,16 +15,22 @@
 		openReaderStableDocument,
 		readerSelection,
 		updateReaderSelectionDocument,
-		type ReaderDocumentSelection
+		type ReaderDocumentSelection,
+		type ReaderKept
 	} from '$lib/readerWorkspace';
+	import { keptNow } from '$lib/readerKept';
+	import { refreshE2eeStatus } from '$lib/dm/dmE2eeState';
+	import { channels } from '$lib/channelStore';
 	import {
 		acceptReaderSuggestion,
 		addReaderDocumentComment,
 		discardReaderDocument,
+		documentKept,
 		ensureReaderDocument,
 		findReaderDocumentForSelection,
 		flushReaderDocument,
 		hydrateReaderDocuments,
+		learnReaderDocumentOrigin,
 		promoteReaderDocument,
 		readerDocuments,
 		readerDocumentsHydrated,
@@ -90,6 +96,7 @@
 		documentMap;
 		const existing = findReaderDocumentForSelection(selection);
 		if (existing && activeDocumentId !== existing.documentId) activeDocumentId = existing.documentId;
+		if (existing) learnReaderDocumentOrigin(existing, selection);
 		if (selection.source === 'document' && existing && mode === 'read' &&
 			(selection.content !== existing.content || selection.title !== existing.title)) {
 			updateReaderSelectionDocument({ title: existing.title, content: existing.content });
@@ -262,18 +269,50 @@
 			content: document.content,
 			format: document.format,
 			language: document.language,
-			sourceDocKey: document.sourceDocKey
+			sourceDocKey: document.sourceDocKey,
+			kept: documentKept(document)
 		});
 	}
 
+	/**
+	 * Share, Collaborate and Make presentation each make a copy that no longer knows where it came from, and that copy
+	 * can be shared. So what came out of an encrypted chat stops here, and is told why.
+	 */
+	async function staysHere(origin: ReaderKept | null, over: () => boolean): Promise<boolean> {
+		const rooms = get(channels);
+		let kept = keptNow(origin, rooms);
+		remoteNotice = '';
+		if (!kept || !origin) return false;
+		if (!origin.roomId) { remoteNotice = $_('reader_doc.kept_unknown'); return true; }
+		if (kept !== 'encrypted-message' && kept !== 'experimental-encryption') {
+			// This reason can be over, and nobody else asks while the chat itself is closed.
+			if (!rooms.some((room) => room.id === origin.roomId)) { remoteNotice = $_('reader_doc.kept_room_gone'); return true; }
+			remoteNotice = $_(kept === 'encryption-pending' ? 'reader_doc.kept_encryption_pending' : 'reader_doc.kept_checking');
+			await refreshE2eeStatus(origin.roomId).catch(() => {});
+			if (over()) return true;
+			kept = keptNow(origin, get(channels));
+			remoteNotice = '';
+			if (!kept) return false;
+			if (kept === 'checking') kept = 'status-unavailable';
+		}
+		remoteNotice = $_(`reader_doc.kept_${kept.replaceAll('-', '_')}`);
+		return true;
+	}
+
+	/** Only the last press counts, and only while its document is still open here: an answer can take long on a weak line. */
+	let presses = 0;
+	let closed = false;
+	onDestroy(() => { closed = true; });
+
 	async function prepareWorkspaceSource() {
         if (!activeDocumentId || !selection) return null;
-        const id = activeDocumentId, selected = selection.id, scope = get(readerDocumentScope);
+        const id = activeDocumentId, selected = selection.id, scope = get(readerDocumentScope), press = ++presses;
+        const over = () => closed || press !== presses || get(readerDocumentScope) !== scope || get(readerSelection)?.id !== selected || !get(readerDocuments)[id];
+        if (over() || await staysHere(documentKept(get(readerDocuments)[id]), over)) return null;
         await flushReaderDocument(id);
-        if (get(readerDocumentScope) !== scope || get(readerSelection)?.id !== selected) return null;
+        if (over()) return null;
         if (get(readerDocumentSaveState)[id] === 'error') { remoteNotice = $_('reader_doc.local_save_failed'); return null; }
         const document = get(readerDocuments)[id];
-        if (!document) return null;
         return { title: document.title, content: document.content, format: document.format, sourceKey: `reader:${document.documentId}:revision:${document.revision}` };
     }
     async function explainRemoteState(action: 'share' | 'live'): Promise<void> {

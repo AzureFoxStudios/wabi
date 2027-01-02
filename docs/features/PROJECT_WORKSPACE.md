@@ -77,9 +77,9 @@ Work that should be looked at before it counts as finished: a change, artwork, a
 | Ask for one | `POST /api/projects/CHANNEL_ID/reviews` | `operationId` UUID, `title`, `kind`, optional `summary`, `items`, `checks`, `taskId` |
 | Bring it back changed (a new round) | `PUT /api/projects/CHANNEL_ID/reviews/REVIEW_ID` | `expectedRevision` and the same fields |
 | Approve, ask for changes, comment | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/verdicts` | `expectedRevision`, `verdict` (`approve`, `request_changes`, `comment`), `note` |
-| Take it back | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/withdraw` | `expectedRevision` |
+| Take it back, or say what the work went in with | `POST /api/projects/CHANNEL_ID/reviews/REVIEW_ID/withdraw` | `expectedRevision`, optional `wentInWith` such as `commit 1a2b3c4` |
 
-- A review is `open`, `approved`, `changes_requested` or `withdrawn`. Only a signed-in person's verdict changes that. An AI's verdict is stored and shown as advice, and an AI cannot judge work it brought itself. A guest can comment.
+- A review is `open`, `approved`, `changes_requested` or `withdrawn`. Only a signed-in person's verdict approves it or asks for changes. A `withdrawn` one with `wentInWith` was taken over; the page shows "Went in with …", which is not an approval. While a person wants changes, an AI can neither take its work back nor say that it went in: it brings a new round first. After that it can, also before anybody has looked at the new round. An AI's verdict is stored and shown as advice, and an AI cannot judge work it brought itself. A guest can comment.
 - A person can approve work they brought themselves. The page shows both names, so it is not hidden, and a small team is not stuck.
 - **Approving does nothing else.** It does not merge, publish, finish a card or move a Lore line. It also does not lock the thing behind a link: what a web address shows can change after the approval.
 - A new round sets the state back to `open`. What was said before stays readable with its round and no longer counts.

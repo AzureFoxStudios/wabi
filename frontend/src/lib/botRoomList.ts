@@ -5,7 +5,7 @@
  */
 import { isMore, type BotRoomAccess, type Rights, type RoomChange, type SavedBotRoom } from './botRoomAccess';
 import { getChannelTypeLabelKey } from './channelTypes';
-import { looksLikePrivateConversationId } from './dm/dmE2eeState';
+import { looksLikePrivateConversationId } from './e2eeChannelPolicy';
 
 export type BotRoom = SavedBotRoom;
 type ChannelSource = { id: string; name: string; type?: string | null };

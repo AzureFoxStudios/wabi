@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
+	import { inkLogo } from '$lib/actions/inkLogo';
 	import { createEventDispatcher, onDestroy, onMount, tick, type Component } from 'svelte';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { fly, slide } from 'svelte/transition';
@@ -99,7 +100,7 @@
 	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
-	import { isTextLikeChannelType } from '$lib/channelTypes';
+	import { isLiveRoom, isTextLikeChannelType } from '$lib/channelTypes';
 	import {
 		FOLLOW_ALERT_LEVEL_KEYS,
 		currentServerFollowedChannels,
@@ -404,6 +405,8 @@
 		dispatch('close');
 	}
 	$: glimpseChannel = glimpseChannelId ? ($channels.find((c) => c.id === glimpseChannelId) || null) : null;
+	/** What is said in a live room is for those inside: from here there is only its promise. */
+	$: glimpseLive = isLiveRoom(glimpseChannel);
 	// Store-reactive ($channelMessages auto-subscribes; an imperative get()
 	// here would freeze the peek on its first evaluation). Chat order,
 	// oldest→newest — the popout opens auto-scrolled to the bottom.
@@ -989,6 +992,7 @@
 			createFolderChoice = 'none';
 			createNewFolderName = '';
 			showCreateInput = false;
+			if (createdId) void showNew(createdId, parentId);
 			// Project channels land in the shared Project workspace.
 			if ((createdType === 'lore' || createdType === 'planning') && createdId) {
 				// give the optimistic upsert a tick, then switch into it
@@ -1000,6 +1004,15 @@
 		} finally {
 			creatingChannel = false;
 		}
+	}
+	/** What was just made is seen: the folders around it open, and a long list moves just far enough. */
+	async function showNew(id: string, folderId: string | null) {
+		const folder = mixedRootItems.find((item) => item.id === folderId);
+		if (folder?.kind === 'folder') for (const shut of [folder.id, ...folder.within]) if (collapsedCategories.has(shut)) toggleCategory(shut);
+		isTextSectionExpanded = true;
+		await tick();
+		const row = CSS.escape(id);
+		channelSectionEl?.querySelector(`[data-channel-id="${row}"], [data-folder-id="${row}"]`)?.scrollIntoView({ block: 'nearest' });
 	}
 	function closeCreateForm() {
 		showCreateInput = false;
@@ -1106,6 +1119,9 @@
 		const muted = state.muted.has(ch.id);
 		const items: MenuEntry[] = [];
 
+		if (isCategory && canCreateChannel) {
+			items.push({ id: 'new-channel-here', label: $_('chan_sidebar.new_channel_here'), icon: 'plus', onSelect: () => openCreateForm('text', ch.id) });
+		}
 		if (!isCategory) {
 			const ways: MenuEntry[] = [];
 			// Beside the page: the stage keeps its channel and this one opens in the dock. A phone has no beside.
@@ -1212,15 +1228,13 @@
 		return items;
 	}
 
-	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons). */
-	function openCreateForm(type: CreateableChannelType) {
+	/** Open the create dialog on a kind (the CHANNELS / VOICE menus and buttons), or in a folder (its own + and menu). */
+	function openCreateForm(type: CreateableChannelType, folderId = 'none') {
 		if (type === 'lore' && !loreAvailable) return;
 		newChannelType = type;
 		createChannelError = '';
-		if (type === 'category') {
-			createFolderChoice = 'none';
-			createNewFolderName = '';
-		}
+		createFolderChoice = type === 'category' ? 'none' : folderId;
+		createNewFolderName = '';
 		showCreateInput = true;
 		// Re-probe lore capability when the form opens: the mount-time check
 		// may have raced the very first page load and returned false, which
@@ -1299,7 +1313,7 @@
 			on:click={() => { dispatch('openServerHub'); dispatch('close'); }}
 		>
 			{#if serverIdentityIconUrl && !serverIdentityImageFailed}
-				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" on:error={() => (serverIdentityImageFailed = true)} />
+				<img src={serverIdentityIconUrl} alt="" class="sb-mark sb-mark--image" use:inkLogo on:error={() => (serverIdentityImageFailed = true)} />
 			{:else}
 				<span class="sb-mark sb-enso" aria-hidden="true"></span>
 			{/if}
@@ -1439,6 +1453,11 @@
 				<Tooltip text={item.channel.name} placement="right" describe={false}>{@render folderToggle()}</Tooltip>
 			{:else}
 				{@render folderToggle()}
+				{#if canCreateChannel}
+					<Tooltip text={$_('sidebar.new_channel')}>
+						<button class="w-ibtn category-add" type="button" aria-label={$_('chan_sidebar.new_channel_in', { values: { name: item.channel.name } })} on:click={() => openCreateForm('text', item.id)}><Icon name="plus" size={14} /></button>
+					</Tooltip>
+				{/if}
 			{/if}
 		</div>
 		{#if !collapsedCategories.has(item.id)}
@@ -1537,7 +1556,7 @@
 					>
 						#{glimpseChannel.name}
 					</button>
-					<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>
+					{#if !glimpseLive}<small>{glimpseChannelMessages.length > 0 ? $_('chan_sidebar.n_recent', { values: { count: glimpseChannelMessages.length } }) : glimpseHydrated ? $_('chan_sidebar.no_recent') : $_('chan_sidebar.loading')}</small>{/if}
 				</div>
 				<button
 					type="button"
@@ -1549,7 +1568,9 @@
 					{followedChannelIds.has(glimpseChannel.id) ? $_('chan_sidebar.following') : $_('chan_sidebar.follow')}
 				</button>
 			</div>
-			{#if glimpseChannelMessages.length > 0}
+			{#if glimpseLive}
+				<p class="channel-glimpse-empty">{$_('live.promise')}</p>
+			{:else if glimpseChannelMessages.length > 0}
 				<div class="channel-glimpse-messages" bind:this={glimpseMessagesEl}>
 					{#each glimpseChannelMessages as message, messageIndex (message.id || message.clientMessageId || `glimpse-${messageIndex}`)}
 						<div class="channel-glimpse-message">

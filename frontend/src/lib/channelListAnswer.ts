@@ -12,3 +12,11 @@ export function roomsAfterAnswer<T extends { id: string }>(known: ReadonlySet<st
 		...current.filter((room) => !known.has(room.id) && !answered.has(room.id))
 	];
 }
+
+/**
+ * A room as the answer has it, over what is known of it here. Only how long it keeps its messages
+ * stays as it is known: a change of that is told at once, and may have overtaken the answer.
+ */
+export function roomOverKnown<T extends { autoDeleteAfter?: unknown }>(known: T | undefined, answered: T): T {
+	return { ...known, ...answered, ...(known?.autoDeleteAfter !== undefined ? { autoDeleteAfter: known.autoDeleteAfter } : {}) };
+}

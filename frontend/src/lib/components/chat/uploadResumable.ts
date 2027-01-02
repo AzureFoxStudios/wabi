@@ -77,6 +77,19 @@ const unlessStopped = <T>(work: Promise<T>, signal?: AbortSignal) => new Promise
 	void work.then(resolve, reject).finally(() => signal?.removeEventListener('abort', stopped));
 });
 
+/** Asks with the same breaks for as long as there is `noAnswer`, or until the member presses Stop. */
+export async function untilAnswered<T>(ask: () => Promise<T>, noAnswer: (error: unknown) => boolean, signal?: AbortSignal): Promise<T> {
+	for (let tries = 0; ; tries++) {
+		try { return await ask(); }
+		catch (error) {
+			if (!noAnswer(error)) throw error;
+			if (!patienceLeft(tries)) { gaveUpAt = performance.now(); throw error; }
+			await pause(BREAKS_MS[tries], signal);
+			if (signal?.aborted) throw error;
+		}
+	}
+}
+
 function getUploadAuthHeaders(includeJsonContentType = false): Record<string, string> {
 	const headers: Record<string, string> = {};
 	if (includeJsonContentType) {
@@ -94,15 +107,23 @@ function getUploadAuthHeaders(includeJsonContentType = false): Record<string, st
 	return headers;
 }
 
-/** A refusal in the reader's language (limits) or in the server's own words (guests, room rules). Every failure keeps its status. */
+/** The server does not take the file and says why, in the reader's language (limits) or in its own words (guests, room rules). `answer` also holds the code and the end of a mute or time-out. */
+export class UploadRefusedError extends Error {
+	constructor(readonly answer: { error?: string; code?: string; until?: string | null }, readonly status = 403, words = answer.error) {
+		super(words);
+		this.name = 'UploadRefusedError';
+	}
+}
+
+/** What the server said to a file it did not take. Every failure keeps its status. */
 async function uploadRefusal(response: Response, fallback: string): Promise<Error & { status: number }> {
 	const payload = await response.json().catch(() => null);
 	// Without this part of the app the server's English says it too.
 	const limit = typeof payload?.code === 'string' ? await import('$lib/limitRefusal').then((known) => known.limitRefusalText(payload), () => null) : null;
-	const spoken = response.status === 403 || payload?.code;
-	const words = limit || (spoken && typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback);
+	const spoken = (response.status === 403 || payload?.code) && typeof payload?.error === 'string' && payload.error.trim() ? payload.error : null;
+	const words = limit || spoken;
 	// `said`: the words are for the person who uploads, not for the console. `limit`: without the file it would go through.
-	return Object.assign(new Error(words), { status: response.status, said: words !== fallback, limit: !!limit });
+	return Object.assign(words ? new UploadRefusedError(payload, response.status, words) : new Error(fallback), { status: response.status, said: !!words, limit: !!limit });
 }
 
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {
@@ -110,11 +131,15 @@ function getResumeStorageKey(realm: string | null, channelId: string, file: File
 	return `upload-resume:v2:${JSON.stringify([realm, channelId, file.name, file.size, file.lastModified])}`;
 }
 
+/** Holds the number of an upload in memory only, for as long as the caller keeps it. */
+export type UploadInMemory = { uploadId?: string };
+
 export async function uploadFileResumable(
 	file: File,
 	channelId: string,
 	onProgress: (fileProgressPercent: number) => void,
-	allowPersistentResume = true,
+	/** Where the number is noted that a later try goes on with: on this device, in what the caller holds, or nowhere. */
+	resume: boolean | UploadInMemory = true,
 	videoCompression?: UploadVideoCompressionMetadata,
 	isCurrent: () => boolean = () => true,
 	/**
@@ -144,7 +169,9 @@ export async function uploadFileResumable(
 	assertCurrent();
 	file = await withoutPlace(file);
 	const resumeKey = getResumeStorageKey(realm, channelId, file);
-	const previousUploadId = allowPersistentResume ? localStorage.getItem(resumeKey) || undefined : undefined;
+	const inMemory = typeof resume === 'object' ? resume : null;
+	const onDevice = resume === true;
+	const previousUploadId = onDevice ? localStorage.getItem(resumeKey) || undefined : inMemory?.uploadId;
 
 	/** The renewal of the sign-in did not get through, and there is still something to renew it with. */
 	let renewLater = false;
@@ -206,7 +233,8 @@ export async function uploadFileResumable(
 			throw await uploadRefusal(response, `Resumable init failed (${response.status})${response.status === 401 ? ', please sign in again' : ''}`);
 		}
 		assertCurrent();
-		if (allowPersistentResume) localStorage.setItem(resumeKey, answer.uploadId as string);
+		if (onDevice) localStorage.setItem(resumeKey, answer.uploadId as string);
+		if (inMemory) inMemory.uploadId = answer.uploadId as string;
 		return answer;
 	};
 
@@ -215,7 +243,7 @@ export async function uploadFileResumable(
 	let uploadToken = initResult.uploadToken as string;
 
 	if (initResult.completed && initResult.fileUrl) {
-		if (allowPersistentResume) localStorage.removeItem(resumeKey);
+		if (onDevice) localStorage.removeItem(resumeKey);
 		return {
 			fileUrl: initResult.fileUrl as string,
 			fileName: file.name,
@@ -257,7 +285,7 @@ export async function uploadFileResumable(
 				report();
 				continue;
 			}
-			failure = new Error(`Chunk upload failed (${response.status})`);
+			failure = Object.assign(new Error(`Chunk upload failed (${response.status})`), { status: response.status });
 		} catch (error) {
 			assertCurrent();
 			failure = error;
@@ -289,7 +317,7 @@ export async function uploadFileResumable(
 	}
 
 	assertCurrent();
-	if (allowPersistentResume) localStorage.removeItem(resumeKey);
+	if (onDevice) localStorage.removeItem(resumeKey);
 
 	return {
 		fileUrl: completeResult.fileUrl as string,

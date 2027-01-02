@@ -9,7 +9,7 @@ mock.module('$lib/addonInventory', () => ({ hasAddonCapability: async () => fals
 
 (await import('$lib/i18n')).initI18n();
 const { render } = await import('svelte/server');
-const { uncover, coverAgain } = await import('$lib/spoilers');
+const { uncover, coverAgain, coverOfAll } = await import('$lib/spoilers');
 const { setServerSpoilAll, setServerUnspoilAll } = await import('$lib/serverSettings');
 const { default: MessageContent } = await import('./MessageContent.svelte');
 const { default: WikiChanges } = await import('../WikiChanges.svelte');
@@ -25,7 +25,7 @@ let count = 0;
 function message(text: string, more: Record<string, unknown> = {}) {
 	const own = { id: `m-${++count}`, user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', text, ...more };
 	return {
-		id: own.id,
+		whole: coverOfAll(own),
 		draw: (room: Record<string, unknown> = ROOM, props: Record<string, unknown> = {}): string => render(MessageContent as any, {
 			props: {
 				message: own, messageText: text, albumAnnouncementUploadName: null, translatedText: undefined, translationLoading: false,
@@ -96,10 +96,10 @@ test('the card of a linked page and of code waits too', () => {
 
 test('one press: a message covered as a whole, by its writer or its room, has one button and is open after it', () => {
 	for (const [more, room] of [[{ isSpoiler: true }, ROOM], [{}, { ...ROOM, forceSpoiler: true }]]) {
-		const { id, draw } = message(`||like ${LINK} says||`, more);
+		const { whole, draw } = message(`||like ${LINK} says||`, more);
 		expect(buttons(draw(room))).toBe(1);
 		expect(cards(draw(room))).toBe(0);
-		uncover(id);
+		uncover(whole);
 		expect(buttons(draw(room))).toBe(0);
 		expect(draw(room)).not.toContain('data-spoiler="true"');
 		expect(cards(draw(room))).toBe(1);
@@ -120,8 +120,8 @@ test('a hidden block of code is one cover, wherever it begins, and keeps the car
 
 test('somebody who hides everything for themselves still opens hidden words one by one', () => {
 	setServerSpoilAll(true);
-	const { id, draw } = message(`it ends ||like ${LINK} says||`);
-	uncover(id);
+	const { whole, draw } = message(`it ends ||like ${LINK} says||`);
+	uncover(whole);
 	expect(buttons(draw())).toBe(1);
 	expect(cards(draw())).toBe(0);
 	uncover(keyOf(draw()));

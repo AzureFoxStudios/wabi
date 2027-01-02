@@ -17,8 +17,9 @@ use socketioxide::{
 };
 use tokio::sync::{Mutex as TokioMutex, RwLock};
 use tracing::{info, warn};
+use wabidb::projections::messages::MessagePageCursor;
 
-use crate::state::AppState;
+use crate::{adapter::PAGE_BYTES, state::AppState};
 
 /// Global handle to the socket.io presence map. Populated once at server
 /// startup by `create_socket_layer`; read by non-socket handlers such as the
@@ -653,9 +654,10 @@ async fn authorize_socket_connect(
     State(state): State<SioState>,
 ) -> Result<(), String> {
     // "auth-failed" ends the sign-in in the app, and a guest's visit with it. While the
-    // server misses a file nobody's is over: without that word the app comes again.
+    // server misses a file, or an account has enough connections, nobody's is over: without
+    // that word the app comes again.
     authorize_socket_identity(&socket, &auth, &state).await
-        .map_err(|reason| if reason == crate::blacklist::LIST_UNKNOWN { reason.to_owned() } else { format!("auth-failed: {reason}") })
+        .map_err(|reason| if [crate::blacklist::LIST_UNKNOWN, crate::live_accounts::ENOUGH].contains(&reason) { reason.to_owned() } else { format!("auth-failed: {reason}") })
 }
 
 async fn authorize_socket_identity(
@@ -685,6 +687,9 @@ async fn authorize_socket_identity(
         Ok(Some(user)) => user.password_hash.is_empty(),
         _ => return Err("account access unavailable; please sign in again"),
     };
+    if !state.app.live_accounts.sign_in(identity.user_id, socket.req_parts()) {
+        return Err(crate::live_accounts::ENOUGH);
+    }
     if guest {
         socket.extensions.insert(GuestViewer);
     }
@@ -1798,17 +1803,31 @@ async fn require_socket_channel(socket: &SocketRef, state: &SioState, channel_id
 /// the durable message's parent even for administrators and original authors.
 /// A message that is hidden from this person (a DM they deleted once) is not
 /// in the channel for them.
-async fn message_in_channel(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> bool {
-    match (dm_cutoff(state, user_id, channel_id).await, crate::message_content::message_time(&state.app, channel_id, message_id).await) {
-        (Ok(None), _) => {}
-        (Ok(Some(cutoff)), Ok(Some(written))) if written >= cutoff => {}
-        _ => return false,
+async fn message_in_channel(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> crate::error::Result<bool> {
+    if let Some(cutoff) = dm_cutoff(state, user_id, channel_id).await? {
+        match crate::message_content::message_time(&state.app, channel_id, message_id).await? {
+            Some(written) if written >= cutoff => {}
+            _ => return Ok(false),
+        }
     }
-    match state.app.wdb.get_message_typed(message_id).await {
-        Ok(Some(message)) => message.channel_id == channel_id && !message.is_deleted,
-        Ok(None) => state.app.session_messages.read().await.get(channel_id)
+    Ok(match state.app.wdb.get_message_typed(message_id).await? {
+        Some(message) => message.channel_id == channel_id && !message.is_deleted,
+        None => state.app.session_messages.read().await.get(channel_id)
             .is_some_and(|messages| messages.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(message_id))),
-        Err(_) => false,
+    })
+}
+
+/// Why nothing can be done with this message, as the app is told, or `None` when it is there.
+/// A lookup that failed is an answer of its own: from "not found" an app learns that the
+/// message is gone, and lets go of what somebody wanted to change.
+async fn message_missing(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> Option<Value> {
+    match message_in_channel(state, user_id, channel_id, message_id).await {
+        Ok(true) => None,
+        Ok(false) => Some(json!({"messageId": message_id, "error": "Message not found in channel"})),
+        Err(error) => {
+            warn!("[sio] could not look for message {message_id}: {error}");
+            Some(json!({"messageId": message_id, "code": "authorization_unavailable", "error": "The message could not be looked up. Nothing was changed."}))
+        }
     }
 }
 
