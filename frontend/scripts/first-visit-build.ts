@@ -33,6 +33,7 @@ const OPENS_WITH_THE_APP = [
 	/\/src\/routes\/\(app\)\/\+(?:layout|error|page)\.svelte$/, /\/src\/routes\/\+(?:layout\.ts|error\.svelte)$/,
 	/\/src\/lib\/components\/(?:LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/
 ];
+const SET_UP = /\/src\/lib\/firstSteps\/FirstSteps\.svelte$/;
 const isSource = (id: string) => /\/src\/.*\.(?:svelte|ts)$/.test(id) && !/\/node_modules\/|\/src\/lib\/i18n\//.test(id);
 
 /**
@@ -96,10 +97,12 @@ export function appMessages(): Plugin {
 					const early = first(chunks);
 					return JSON.stringify(JSON.stringify(textsWith(catalog(language), (key) => !comesAnyway(key) && early.has(key) === (part === 'app'))));
 				});
+				/** The set-up of a new server opens with words of its own (src/lib/firstSteps/load.ts), and Settings says some of them too. */
+				const bringsItself = (file: string, key: string) => (FIRST_SECTIONS as readonly string[]).includes(key.split('.')[0]) && Object.keys(chunks[file]?.modules ?? {}).some((id) => SET_UP.test(id.replaceAll('\\', '/')));
 				const waits = (file: string) => {
 					if (/\/nodes\/\d+\.js$/.test((chunks[file]?.facadeModuleId ?? '').replaceAll('\\', '/'))) return false;
 					const early = first(chunks);
-					return [...withImports(chunks, [file])].some((one) => Object.keys(chunks[one].modules).some((id) => says(id).some((key) => !comesAnyway(key) && !early.has(key))));
+					return [...withImports(chunks, [file])].some((one) => Object.keys(chunks[one].modules).some((id) => says(id).some((key) => !comesAnyway(key) && !early.has(key) && !bringsItself(file, key))));
 				};
 				const gated = new Set(chunk.dynamicImports.filter(waits).map((file) => file.split('/').at(-1)));
 				const done = new Set<string | undefined>();

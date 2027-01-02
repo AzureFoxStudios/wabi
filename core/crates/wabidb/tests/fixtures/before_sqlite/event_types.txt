@@ -54,6 +54,8 @@ lore_repo_deleted
 lore_repo_registered
 lore_token_minted
 lore_token_revoked
+meeting_answered
+meeting_saved
 member_joined
 member_left
 message_created

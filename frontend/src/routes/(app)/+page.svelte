@@ -1,4 +1,6 @@
 <script lang="ts">
+	// Hears a sign-out from the first moment, also one that happens before the rooms are there.
+	import '$lib/meetings/keep';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';

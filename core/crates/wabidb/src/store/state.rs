@@ -254,6 +254,14 @@ impl ProjectionState {
         })
     }
 
+    /// [`Self::remove`] for a row with text that must be gone when the change is answered, as
+    /// [`Self::erase`] does it. For a row that stays with less in it: erase it, then insert it.
+    pub fn erase_row(&self, table: &str, key: &[u8]) -> Result<bool> {
+        let removed = self.remove(table, key)?;
+        self.erase(|_| Ok(usize::from(removed)))?;
+        Ok(removed)
+    }
+
     /// Remove a row of a table with columns of its own. `false`: there was none.
     pub(crate) fn remove_row_of(&self, table: Table, key: &[u8]) -> Result<bool> {
         self.write_with(|writing| {
