@@ -551,7 +551,7 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let mut names = HashSet::new();
         let commands = fs::read_to_string(root.join("frontend/src/lib/commands.ts")).expect("commands.ts");
-        for cap in regex::Regex::new(r"name: '([^']+)'").unwrap().captures_iter(&commands) {
+        for cap in regex::Regex::new(r"(?m)^\t\tname: '([^']+)'").unwrap().captures_iter(&commands) {
             names.insert(cap[1].to_ascii_lowercase());
         }
         for cap in regex::Regex::new(r"aliases: \[([^\]]+)\]").unwrap().captures_iter(&commands) {
@@ -575,15 +575,24 @@ mod tests {
         }
         names.extend(["me", "spoiler", "delete", "deletemode"].into_iter().map(str::to_string));
         let settings = fs::read_to_string(root.join("frontend/src/lib/commands/quickSettings.ts")).expect("quickSettings.ts");
-        for cap in regex::Regex::new(r"(?m)^\t([a-z0-9_-]+):").unwrap().captures_iter(&settings) {
-            names.insert(cap[1].to_string());
+        for block in ["QUICK_SETTINGS = {", "QUICK_WORDS:"] {
+            if let Some(rest) = settings.split(block).nth(1) {
+                let body = rest.split("};").next().unwrap_or(rest);
+                for cap in regex::Regex::new(r"(?m)^\t([a-z0-9_-]+):").unwrap().captures_iter(body) {
+                    names.insert(cap[1].to_string());
+                }
+                for line in body.lines().filter(|line| line.contains("page:") && line.contains("also:")) {
+                    if let Some(cap) = regex::Regex::new(r"also: \[([^\]]+)\]").unwrap().captures(line) {
+                        for piece in cap[1].split(',') {
+                            let name = piece.trim().trim_matches('\'');
+                            if valid_name(name) {
+                                names.insert(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
         }
-        for cap in regex::Regex::new(r"also: \['([^']+)'\]").unwrap().captures_iter(&settings) {
-            names.insert(cap[1].to_string());
-        }
-        names.insert("lang".into());
-        names.insert("notifs".into());
-        names.insert("preview".into());
         names.insert("poll".into());
         let reserved: HashSet<_> = PAGE_COMMANDS.iter().map(|name| name.to_string()).collect();
         for name in &names {
