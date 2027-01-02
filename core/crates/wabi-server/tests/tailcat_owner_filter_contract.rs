@@ -295,6 +295,21 @@ async fn guest_bot_and_missing_account_keys_never_reach_the_listener() {
         "a blocked device reached the listener: {args}"
     );
 
+    // 5) Switched on once more, as every invitation does it: nothing happens while the list is
+    // the same, and a device that was blocked meanwhile goes.
+    for _ in 0..50 {
+        if state.tailcat.status().await.running { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let before = spawn_count(&args_log);
+    state.tailcat.set_enabled(true, owner).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(spawn_count(&args_log), before, "nobody is hung up on for nothing");
+    write_keys(&data_dir, &[record("member-key", member, 'd', false), record("other-key", member, 'e', true)]);
+    state.tailcat.set_enabled(true, owner).await.unwrap();
+    let args = wait_for_spawn_after(&args_log, before, "switched on again with another list").await;
+    assert!(args.contains(&nodekey('e')) && !args.contains(&nodekey('d')), "{args}");
+
     state.tailcat.set_enabled(false, owner).await.unwrap();
     state.tailcat.shutdown().await;
     std::env::remove_var("WABI_TAILCAT_BINARY");
