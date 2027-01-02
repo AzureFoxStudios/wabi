@@ -3300,7 +3300,7 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
             Ok(false) => {}
             Ok(true) => {
                 hidden_private_files += 1;
-                hidden_lost_files += usize::from(state.upload_registry.is_lost(&upload.filename).await);
+                hidden_lost_files += usize::from(state.upload_registry.is_lost_or_away(&upload.filename).await);
                 continue;
             }
             Err(error) => {

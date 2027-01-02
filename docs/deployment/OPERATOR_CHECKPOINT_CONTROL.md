@@ -102,7 +102,8 @@ with `storage_budget_failed` until that disk answers again. When the copy of the
 is still being written after its limit, the next request fails with
 `checkpoint_drain_failed` until that copy has ended. With `checkpoint_uploads_missing`
 most of the uploaded files are gone at once, as with a disk that is away: such a backup
-would be taken for a whole one, so none is made. Files that the server starts without,
+would be taken for a whole one, so none is made (`checkpoint_copy_failed` when they went
+away during the copy). Files that the server starts without,
 because you said that they are gone for good, do not count
 ([lost files](BACKUP_AND_RECOVERY.md#upload-registry-and-revocations)). An interrupted admitted
 application operation still vetoes further checkpoints until restart/recovery.

@@ -14,7 +14,7 @@ use wabi_server::{
     },
     instance_checkpoint::InstanceCheckpointBoundary,
     state::AppState,
-    upload_registry::UploadKind,
+    upload_registry::{Lost, UploadKind},
 };
 use wabidb::{
     domain::{ChannelKind, MemberRole},
@@ -159,7 +159,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
         .await
         .unwrap();
     state.wdb.delete_message(&deleted, user).await.unwrap();
-    for name in ["kept.bin", "denied.bin", "lost.bin"] {
+    for name in ["kept.bin", "denied.bin", "lost.bin", "late.bin"] {
         state
             .upload_registry
             .publish_bytes(
@@ -217,11 +217,14 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     let output = temp.path().join("checkpoint.age");
     let boundary = InstanceCheckpointBoundary::prepare(state.clone()).await.unwrap();
     let seq = boundary.applied_seq();
+    // And this one at the last moment, when whoever makes the backup has looked already.
+    std::fs::remove_file(uploads.join("late.bin")).unwrap();
     let receipt = boundary
         .export_encrypted(recipient, output.clone(), limits())
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(receipt.without, [("late.bin".to_owned(), Lost::Missing)], "the other one is known");
     assert!(!receipt.full_instance_ready);
     assert_eq!(receipt.applied_commit_seq, seq);
     let ciphertext = std::fs::read(&output).unwrap();
@@ -280,7 +283,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     assert_eq!(offline.database.watermark, seq);
     assert!(offline.active_bundle_keys_match && offline.inactive_guards_preserved);
     assert!(offline.source_receipt_matched);
-    assert_eq!((offline.published_uploads_checked, offline.published_uploads_lost), (1, 1));
+    assert_eq!((offline.published_uploads_checked, offline.published_uploads_lost), (1, 2));
     assert_eq!(offline.upload_denials_checked, 1);
     assert!(!offline.full_instance_ready && !offline.external_state_verified);
     let public = serde_json::to_string(&offline).unwrap();

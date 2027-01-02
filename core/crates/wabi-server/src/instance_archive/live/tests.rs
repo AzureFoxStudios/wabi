@@ -101,10 +101,16 @@ impl Fixture {
     }
 
     fn export(&self, name: &str, metadata: LiveCheckpointMetadata) -> Result<LiveArchiveReceipt> {
-        self.export_while(name, metadata, false)
+        self.export_while(name, metadata, false, &|| Ok(Vec::new()))
     }
 
-    fn export_while(&self, name: &str, metadata: LiveCheckpointMetadata, went_on: bool) -> Result<LiveArchiveReceipt> {
+    fn export_while(
+        &self,
+        name: &str,
+        metadata: LiveCheckpointMetadata,
+        went_on: bool,
+        gone: &dyn Fn() -> Result<Vec<(String, Lost)>>,
+    ) -> Result<LiveArchiveReceipt> {
         export_frozen(
             FrozenExport {
                 data: &self.data,
@@ -114,6 +120,7 @@ impl Fixture {
                 root_key: &self.root,
                 metadata,
                 went_on: &Arc::new(AtomicBool::new(went_on)),
+                gone,
             },
             &self.recipient.to_string(),
             &self.temp.path().join(name),
@@ -469,8 +476,8 @@ fn an_upload_that_cannot_be_read_is_named_and_everything_else_is_saved() {
         return; // root may read everything
     }
     let receipt = fixture.export("with-zeros.age", fixture.metadata()).unwrap();
-    assert_eq!(receipt.unreadable, ["uploads/test.bin"]);
-    assert!(!serde_json::to_string(&receipt).unwrap().contains("unreadable"), "older versions read receipts strictly");
+    assert_eq!(receipt.without, [("test.bin".to_owned(), Lost::Unreadable)]);
+    assert!(!serde_json::to_string(&receipt).unwrap().contains("without"), "older versions read receipts strictly");
     let target = fixture.temp.path().join("back");
     restore_inactive(&fixture.temp.path().join("with-zeros.age"), &fixture.identity_path, &target).unwrap();
     assert_eq!(fs::read(target.join("uploads/test.bin")).unwrap(), vec![0; b"test-payload-archiveonly".len()]);
@@ -531,12 +538,14 @@ fn invalid_and_elapsed_limits_refuse() {
 }
 
 /// The server went on before everything was copied, so the files and the database
-/// need not belong together.
+/// need not belong together. Or most of the uploads went away meanwhile.
 #[test]
-fn a_backup_that_nobody_stood_still_for_is_not_made() {
+fn a_backup_that_would_not_be_whole_is_not_made() {
     let fixture = Fixture::new();
-    let refused = fixture.export_while("too-late.age", fixture.metadata(), true).unwrap_err();
-    assert!(refused.to_string().contains("deadline elapsed"), "{refused}");
+    let too_late = fixture.export_while("too-late.age", fixture.metadata(), true, &|| Ok(Vec::new())).unwrap_err();
+    assert!(too_late.to_string().contains("deadline elapsed"), "{too_late}");
+    let without_uploads = fixture.export_while("without.age", fixture.metadata(), false, &|| bail!("most are gone")).unwrap_err();
+    assert_eq!(without_uploads.to_string(), "most are gone");
     let left = fs::read_dir(fixture.temp.path()).unwrap().map(|entry| entry.unwrap().file_name());
     assert!(left.into_iter().all(|name| !name.to_string_lossy().contains(".age") && !name.to_string_lossy().contains(".tmp")));
 }
@@ -756,7 +765,7 @@ impl Older {
             inventory_sha256: hex::encode(inventory.hash.finalize()),
             encrypted_archive_sha256: hex::encode(Sha256::digest(encrypted)),
             full_instance_ready: false,
-            unreadable: Vec::new(),
+            without: Vec::new(),
         };
         (archive, receipt)
     }

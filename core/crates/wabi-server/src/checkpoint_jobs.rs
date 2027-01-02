@@ -1,7 +1,7 @@
 //! Local operator control for owned, bounded encrypted core checkpoint jobs.
 //! This module is outside normal operation admission; it never promotes a copy.
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     fs::{self, OpenOptions},
     io::Write,
     net::SocketAddr,
@@ -489,23 +489,23 @@ async fn look_at_the_uploads(state: &AppState, at_most: Duration) -> Result<Vec<
     Ok(gone.await.context("the disk with the uploaded files does not answer")??)
 }
 
-/// A backup has what was there. Whoever relies on it has to know what was not: `gone` is what the
-/// look before it found, and `unreadable` are the uploads that it could not read.
-async fn say_what_is_missing(state: &AppState, id: &str, mut gone: Vec<(String, Lost)>, unreadable: &[String]) {
-    let names = unreadable.iter().filter_map(|path| path.rsplit('/').next());
-    gone.extend(names.map(|name| (name.to_owned(), Lost::Unreadable)));
-    let noted = state.instance_operations.run(state.upload_registry.note_lost(&gone)).await;
-    if let Err(error) = noted {
+/// A backup has what was there. Whoever relies on it has to know what was not: `without`, and what
+/// was lost before. `gone` is what the look before it found; that can be back by now.
+async fn say_what_is_missing(state: &AppState, id: &str, mut gone: Vec<(String, Lost)>, without: Vec<(String, Lost)>) {
+    let mut missing = BTreeSet::from_iter(without.iter().map(|(name, _)| name.clone()));
+    gone.extend(without);
+    let noted = state.upload_registry.note_lost(&gone, Path::new(&state.config.uploads_dir));
+    if let Err(error) = state.instance_operations.run(noted).await {
         tracing::warn!(%error, "the uploads that are missing in the backup were not noted");
     }
-    let lost = state.upload_registry.all_lost().await;
-    if !lost.is_empty() {
-        let first = lost.iter().take(5).map(String::as_str).collect::<Vec<_>>().join(", ");
-        let more = if lost.len() > 5 { " and more" } else { "" };
+    missing.extend(state.upload_registry.all_lost().await);
+    if !missing.is_empty() {
+        let first = missing.iter().take(5).map(String::as_str).collect::<Vec<_>>().join(", ");
+        let more = if missing.len() > 5 { " and more" } else { "" };
         let told = format!(
             "the live backup {id} is without the bytes of {} uploaded file(s), which are missing or cannot be read: \
              {first}{more}. Admin › Storage lists them",
-            lost.len(),
+            missing.len(),
         );
         tracing::warn!("{told}");
         eprintln!("Wabi: {told}");
@@ -594,7 +594,7 @@ async fn execute(
         .source_directory
         .as_ref()
         .map(|_| boundary.source_identity());
-    let receipt = boundary
+    let mut receipt = boundary
         .export_encrypted(
             policy.recipient.clone(),
             policy.directory.join(format!("{}.age", job.id)),
@@ -603,7 +603,7 @@ async fn execute(
         .await
         .map_err(|error| failed("checkpoint_copy_failed", error))?
         .map_err(|error| failed("checkpoint_copy_failed", error))?;
-    say_what_is_missing(&state, &job.id, gone, &receipt.unreadable).await;
+    say_what_is_missing(&state, &job.id, gone, std::mem::take(&mut receipt.without)).await;
     if let (Some(source), Some(directory)) = (source, manager.0.source_directory.clone()) {
         // The completed export is tied to the identity captured under both
         // guards. No caller can supply its own claims or signing bytes.

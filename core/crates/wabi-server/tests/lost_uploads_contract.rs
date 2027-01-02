@@ -128,6 +128,14 @@ async fn storage_says_what_is_missing_and_where_it_belongs() {
     assert_eq!(row(&storage(s.owner).await, &gone.0).unwrap()["lost"], Value::Null);
     assert_eq!(overview().await, 0);
     assert_eq!(open(&s, &gone.0).await.0, StatusCode::OK);
+
+    // The whole folder is away, and both pages still say the same number.
+    std::fs::rename(s.file("uploads"), s.file("unplugged")).unwrap();
+    assert_eq!(storage(s.admin).await["hiddenLostFiles"], 6);
+    assert_eq!(overview().await, 6);
+    std::fs::rename(s.file("unplugged"), s.file("uploads")).unwrap();
+    assert_eq!(storage(s.admin).await["hiddenLostFiles"], 0);
+    assert_eq!(overview().await, 0);
 }
 
 /// A chat that both have deleted. One of its files had been closed before, and was away with its
